@@ -692,7 +692,7 @@ function App() {
     const clearTarget = () => { if (fileDrags.current === drag) pickDropTarget(null) }
     // repakxtra: a preview kit zip installs as the kit (after a confirm), not as a mod. Decided before the first await:
     // first run's drop listener can end its loadout page (which waits for mods) meanwhile
-    if (!asMods && await installDroppedKit(paths, alert, installOpen.current)) return
+    if (!asMods && await installDroppedKit(paths, alert, installOpen.current)) { clearTarget(); return } // repakxtra: a kit leaves no folder behind
     paths = await stageOffFiles(paths) // repakxtra: .pak.off sets install like .pak
     console.log('Dropped items:', paths)
 
@@ -1723,12 +1723,14 @@ function App() {
     // Listen for Tauri drag-leave event (when files leave the window)
     const unlistenDragLeave = listen('tauri://drag-leave', () => {
       console.log('Tauri drag-leave detected')
+      pickDropTarget(null) // repakxtra: Add files after a drag that left the window must not use its folder
       setIsDragging(false)
     })
 
     // Also reset on drag-cancelled
     const unlistenDragCancelled = listen('tauri://drag-cancelled', () => {
       console.log('Tauri drag-cancelled detected')
+      pickDropTarget(null) // repakxtra
       setIsDragging(false)
     })
 

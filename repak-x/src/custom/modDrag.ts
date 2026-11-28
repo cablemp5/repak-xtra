@@ -111,8 +111,12 @@ export function useModDrag(onDrop: (path: string, folderId: string) => void, cou
       delete document.documentElement.dataset.dragSet
       card.removeAttribute('data-drag-source')
       // The release would land as a click: on the row (select it) or on the folder (open it)
-      const swallow = (c: MouseEvent) => { c.stopPropagation(); c.preventDefault() }
-      window.addEventListener('click', swallow, { capture: true, once: true })
+      const swallow = (c: MouseEvent) => {
+        if (c instanceof PointerEvent && c.pointerId !== pointerId) return // only the drag's own release: a touch tap or a key's click (-1) keeps its click
+        window.removeEventListener('click', swallow, { capture: true })
+        c.stopPropagation(); c.preventDefault()
+      }
+      window.addEventListener('click', swallow, { capture: true })
       const unswallow = (ev?: Event) => {
         if (ev instanceof PointerEvent && ev.pointerId !== pointerId) return // a finger's cancel is not this button's release
         window.removeEventListener('pointerup', unswallow)
