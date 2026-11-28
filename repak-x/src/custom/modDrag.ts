@@ -113,7 +113,8 @@ export function useModDrag(onDrop: (path: string, folderId: string) => void, cou
       // The release would land as a click: on the row (select it) or on the folder (open it)
       const swallow = (c: MouseEvent) => { c.stopPropagation(); c.preventDefault() }
       window.addEventListener('click', swallow, { capture: true, once: true })
-      const unswallow = () => {
+      const unswallow = (ev?: Event) => {
+        if (ev instanceof PointerEvent && ev.pointerId !== pointerId) return // a finger's cancel is not this button's release
         window.removeEventListener('pointerup', unswallow)
         window.removeEventListener('pointercancel', unswallow)
         window.removeEventListener('blur', unswallow)

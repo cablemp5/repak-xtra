@@ -486,7 +486,6 @@ function App() {
   const [characterData, setCharacterData] = useState<CharacterDataEntry[]>(characterDataStatic as CharacterDataEntry[])
   const { list: builtinList, busy: builtinBusy } = useBuiltins() // repakxtra: built-in mods, listed in the Library
   const [isDragging, setIsDragging] = useState(false)
-  const [dropTargetFolder, setDropTargetFolder] = useState<string | null>(null)
   const [renamingModPath, setRenamingModPath] = useState<string | null>(null) // Track which mod should start inline renaming
   const [showOnboarding, setShowOnboarding] = useState(false)
   const [newFolderPrompt, setNewFolderPrompt] = useState<NewFolderPromptState | null>(null) // {paths: []} when prompting for new folder name
@@ -506,8 +505,10 @@ function App() {
   const [promiseLoaderMessage, setPromiseLoaderMessage] = useState('Working...')
 
   const dropTargetFolderRef = useRef<string | null>(null)
-  // repakxtra: the ref too, at once: a drop in the same frame as the last drag-over reads it before any re-render
-  const pickDropTarget = (folder: string | null) => { dropTargetFolderRef.current = folder; setDropTargetFolder(folder) }
+  // repakxtra: kept in the ref alone, written at once: a drop in the same frame as the last drag-over reads it before any
+  // re-render. fileDrags counts file drags, so a finished drop clears only its own drag's folder, never a next one's
+  const pickDropTarget = (folder: string | null) => { dropTargetFolderRef.current = folder }
+  const fileDrags = useRef(0)
   const searchInputRef = useRef<HTMLInputElement | null>(null)
   const modsGridRef = useRef<HTMLDivElement | null>(null)
   const gameRunningRef = useRef(false)
@@ -687,6 +688,8 @@ function App() {
     if (!paths || paths.length === 0) return
     // repakxtra: this drop's Quick Organize folder, read before the first await (a next drag resets or changes it)
     const targetFolder = dropTargetFolderRef.current
+    const drag = fileDrags.current
+    const clearTarget = () => { if (fileDrags.current === drag) pickDropTarget(null) }
     // repakxtra: a preview kit zip installs as the kit (after a confirm), not as a mod. Decided before the first await:
     // first run's drop listener can end its loadout page (which waits for mods) meanwhile
     if (!asMods && await installDroppedKit(paths, alert, installOpen.current)) return
@@ -702,7 +705,7 @@ function App() {
       if (targetFolder === '__NEW_FOLDER__') {
         // Show the custom folder name prompt modal
         setNewFolderPrompt({ paths })
-        setDropTargetFolder(cur => (cur === targetFolder ? null : cur)) /* repakxtra: never a next drag's folder */
+        clearTarget()
         return
       }
 
@@ -716,7 +719,7 @@ function App() {
 
         if (hasFolderWithUassets) {
           // Cancel quick-organize and show alert
-          setDropTargetFolder(cur => (cur === targetFolder ? null : cur)) /* repakxtra: never a next drag's folder */
+          clearTarget()
           alert.warning(
             'Cannot Quick-Organize Folder Mods',
             'Folder mods with UAssets need to be processed. Drop them on the Install Mods area.',
@@ -736,7 +739,7 @@ function App() {
       const pathsCopy = [...paths]
       const folderName = targetFolder
 
-      setDropTargetFolder(cur => (cur === targetFolder ? null : cur)) // Reset for next drop. repakxtra: never a next drag's folder
+      clearTarget() // Reset for next drop
 
       // Start progress bar (indeterminate since quick_organize doesn't report progress)
       setIsModsLoading(true)
@@ -1710,6 +1713,7 @@ function App() {
     // Listen for Tauri drag-enter event (when files first enter the window)
     const unlistenDragEnter = listen('tauri://drag-enter', () => {
       console.log('Tauri drag-enter detected')
+      fileDrags.current++
       pickDropTarget(null) // repakxtra: a new drag starts with no folder, never the last (cancelled) drag's
       if (!panelsRef.current.install && (document.documentElement.dataset.view !== 'sounds' || modalOpen())) { // repakxtra: no install overlay over the Sounds tab
         setIsDragging(true)
@@ -1734,11 +1738,6 @@ function App() {
       unlistenDragCancelled.then(f => f())
     }
   }, [])
-
-  // Keep the ref in sync with state for access in event listener closures
-  useEffect(() => {
-    dropTargetFolderRef.current = dropTargetFolder
-  }, [dropTargetFolder])
 
   // Keep gameRunning ref in sync for event listener closures
   useEffect(() => {
