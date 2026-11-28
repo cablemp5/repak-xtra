@@ -334,6 +334,7 @@ const ModItem = memo(function ModItem({
             // Lets the app scroll a specific mod into view without threading a
             // ref per card (see the reveal effect in App.tsx).
             data-mod-path={mod.path}
+            data-builtin={builtin ? '' : undefined} // repakxtra: never moved by a drag (custom/modDrag.ts)
             onContextMenu={(e) => onContextMenu(e, mod)}
         >
             {/* Blurred hero background for all views */}

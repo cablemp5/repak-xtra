@@ -2785,7 +2785,7 @@ html.is-dragging-card .lo-card:hover { border-color: var(--panel-border); }
   transition: transform var(--toggle-dur) var(--toggle-ease), opacity 120ms ease; }
 .mod-drag-ghost.is-lifted .mod-drag-ghost-inner { opacity: 1; transform: none; }
 html.is-dragging-mods, html.is-dragging-mods * { cursor: grabbing !important; user-select: none !important; }
-.mod-card[data-drag-source], html[data-drag-set="selection"] .mod-card.selected { opacity: 0.45; transition: opacity 150ms ease; }
+.mod-card[data-drag-source], html[data-drag-set="selection"] .mod-card.selected:not([data-builtin]) { opacity: 0.45; transition: opacity 150ms ease; }
 html.is-dragging-mods .folder-tree .node-content { transition: background-color 160ms ease, box-shadow 160ms ease; }
 .folder-tree .node-content[data-drop] { background: color-mix(in srgb, var(--accent-primary), transparent 93%);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-primary), transparent 62%); color: var(--text-primary); }

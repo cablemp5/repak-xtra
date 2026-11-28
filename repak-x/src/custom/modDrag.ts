@@ -42,8 +42,11 @@ export function useModDrag(onDrop: (path: string, folderId: string) => void, cou
     const swipeRow = Boolean(card.closest('.view-list, .view-list-compact'))
     const sx = e.clientX, sy = e.clientY, pointerId = e.pointerId
     let x = sx, y = sy, frame = 0, openTimer = 0
-    let ghost: HTMLDivElement | null = null, target: HTMLElement | null = null
+    let ghost: HTMLDivElement | null = null, target: HTMLElement | null = null, moving = 0
+    const name = card.querySelector('.mod-name-inner')?.textContent?.trim() || 'Mod'
+    const under = () => document.elementFromPoint(x, y)?.closest<HTMLElement>('.folder-tree :is([data-folder-id], [data-can-open])') ?? null
 
+    // The folder row under the pointer: a real folder takes the drop, a closed one (a virtual group too) opens.
     // data attributes, not classes: React rewrites className when a row or folder re-renders mid-drag
     const setTarget = (el: HTMLElement | null) => {
       if (el === target) return
@@ -51,28 +54,33 @@ export function useModDrag(onDrop: (path: string, folderId: string) => void, cou
       clearTimeout(openTimer)
       target = el
       if (!el) return
-      el.setAttribute('data-drop', '')
-      cue('select', { emphasis: 'subtle', volume: 0.6 })
+      if (el.dataset.folderId) { el.setAttribute('data-drop', ''); cue('select', { emphasis: 'subtle', volume: 0.6 }) }
       if (el.hasAttribute('data-can-open')) openTimer = window.setTimeout(() => el.querySelector<HTMLElement>('.node-toggle-icon')?.click(), OPEN_AFTER)
+    }
+    /** The copy's words and what dims say what a drop moves now (a mod checked mid-drag joins it) */
+    const label = () => {
+      const n = live.current.countFor(path)
+      if (!ghost || n === moving) return
+      moving = n
+      ghost.firstElementChild!.textContent = n > 1 ? `${n.toLocaleString()} mods` : name
+      if (n > 1) { document.documentElement.dataset.dragSet = 'selection'; card.removeAttribute('data-drag-source') }
+      else { delete document.documentElement.dataset.dragSet; card.setAttribute('data-drag-source', '') }
     }
     const tick = () => {
       frame = 0
       if (!ghost) return
       ghost.style.transform = `translate(${x + 14}px, ${y + 10}px)`
-      setTarget(document.elementFromPoint(x, y)?.closest<HTMLElement>('.folder-tree [data-folder-id]') ?? null)
+      label()
+      setTarget(under())
     }
     const begin = () => {
-      const n = live.current.countFor(path)
       ghost = document.createElement('div')
       ghost.className = 'mod-drag-ghost'
       const inner = document.createElement('div')
       inner.className = 'mod-drag-ghost-inner'
-      inner.textContent = n > 1 ? `${n.toLocaleString()} mods` : card.querySelector('.mod-name-inner')?.textContent?.trim() || 'Mod'
       ghost.appendChild(inner)
       document.body.appendChild(ghost)
       document.documentElement.classList.add('is-dragging-mods')
-      if (n > 1) document.documentElement.dataset.dragSet = 'selection'
-      else card.setAttribute('data-drag-source', '')
       window.getSelection()?.removeAllRanges()
       try { card.setPointerCapture(pointerId) } catch { /* the row scrolled out of the list */ } // the release still arrives off the window
       tick()
@@ -83,14 +91,17 @@ export function useModDrag(onDrop: (path: string, folderId: string) => void, cou
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', up)
       window.removeEventListener('pointercancel', cancel)
-      window.removeEventListener('blur', cancel)
+      window.removeEventListener('blur', lost)
       window.removeEventListener('keydown', esc, true)
+      window.removeEventListener('scroll', scrolled, true)
     }
     const end = (drop: boolean) => {
       detach()
       cancelAnimationFrame(frame)
       if (!ghost) return
-      const folderId = drop ? target?.dataset.folderId : undefined
+      label()
+      // the folder under the pointer at release: a folder list scrolled by the wheel moves another one under it
+      const folderId = drop ? under()?.dataset.folderId : undefined
       setTarget(null)
       ghost.remove()
       ghost = null
@@ -105,6 +116,7 @@ export function useModDrag(onDrop: (path: string, folderId: string) => void, cou
       else cue('navigate', { direction: 'back', emphasis: 'subtle' })
     }
     const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return // a finger on a touch screen is another pointer
       x = ev.clientX
       y = ev.clientY
       if (!ghost) {
@@ -115,14 +127,17 @@ export function useModDrag(onDrop: (path: string, folderId: string) => void, cou
       }
       if (!frame) frame = requestAnimationFrame(tick)
     }
-    const up = () => end(true)
-    const cancel = () => end(false)
+    const up = (ev: PointerEvent) => { if (ev.pointerId === pointerId) end(true) }
+    const cancel = (ev: PointerEvent) => { if (ev.pointerId === pointerId) end(false) }
+    const lost = () => end(false)
+    const scrolled = () => { if (ghost && !frame) frame = requestAnimationFrame(tick) } // the list moved under a still pointer
     const esc = (ev: KeyboardEvent) => { if (ev.key === 'Escape' && ghost) { ev.stopPropagation(); ev.preventDefault(); end(false) } }
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', up)
     window.addEventListener('pointercancel', cancel)
-    window.addEventListener('blur', cancel)
+    window.addEventListener('blur', lost)
     window.addEventListener('keydown', esc, true)
+    window.addEventListener('scroll', scrolled, true)
   }
 
   // Hero icons are <img>, which start the browser's own drag that Tauri then takes as a file drop

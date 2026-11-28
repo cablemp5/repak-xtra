@@ -1707,6 +1707,7 @@ function App() {
     // Listen for Tauri drag-enter event (when files first enter the window)
     const unlistenDragEnter = listen('tauri://drag-enter', () => {
       console.log('Tauri drag-enter detected')
+      setDropTargetFolder(null) // repakxtra: a new drag starts with no folder, never the last (cancelled) drag's
       if (!panelsRef.current.install && (document.documentElement.dataset.view !== 'sounds' || modalOpen())) { // repakxtra: no install overlay over the Sounds tab
         setIsDragging(true)
       }
@@ -2108,7 +2109,7 @@ function App() {
     setSelectedCategories(prev => {
       const next = new Set<string>()
       for (const v of prev) {
-        if (validCats.has(v) || v === NEXUS_TYPE) next.add(v) // repakxtra: Nexus is a filter, not a detected type
+        if (validCats.has(v) || v === NEXUS_TYPE || isFormat(v)) next.add(v) // repakxtra: Nexus and the formats are filters, not detected types
       }
       return next
     })
