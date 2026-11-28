@@ -683,6 +683,8 @@ function App() {
   const installOpen = useRef(false); installOpen.current = panels.install // repakxtra: read by the drop listener's old closure
   const handleFileDrop = async (paths: string[], asMods = false) => {
     if (!paths || paths.length === 0) return
+    // repakxtra: this drop's Quick Organize folder, read before the first await (a next drag resets or changes it)
+    const targetFolder = dropTargetFolderRef.current
     // repakxtra: a preview kit zip installs as the kit (after a confirm), not as a mod. Decided before the first await:
     // first run's drop listener can end its loadout page (which waits for mods) meanwhile
     if (!asMods && await installDroppedKit(paths, alert, installOpen.current)) return
@@ -692,8 +694,7 @@ function App() {
     // repakxtra: no Project Galacta update here. Setup installs and updates the loader, a dropped archive's copy is
     // skipped and the rest installs (install_mod.rs)
 
-    // Check if we should quick-organize to a folder (using ref for current value in closure)
-    const targetFolder = dropTargetFolderRef.current
+    // Check if we should quick-organize to a folder (read at the top, before the awaits)
     if (targetFolder) {
       // Special case: user dropped on "New Folder" target
       if (targetFolder === '__NEW_FOLDER__') {

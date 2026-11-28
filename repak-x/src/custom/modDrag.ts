@@ -42,7 +42,7 @@ export function useModDrag(onDrop: (path: string, folderId: string) => void, cou
     const swipeRow = Boolean(card.closest('.view-list, .view-list-compact'))
     const sx = e.clientX, sy = e.clientY, pointerId = e.pointerId
     let x = sx, y = sy, frame = 0, openTimer = 0
-    let ghost: HTMLDivElement | null = null, target: HTMLElement | null = null, moving = 0
+    let ghost: HTMLDivElement | null = null, target: HTMLElement | null = null, moving = -1
     const name = card.querySelector('.mod-name-inner')?.textContent?.trim() || 'Mod'
     const under = () => document.elementFromPoint(x, y)?.closest<HTMLElement>('.folder-tree :is([data-folder-id], [data-can-open])') ?? null
 
@@ -114,7 +114,8 @@ export function useModDrag(onDrop: (path: string, folderId: string) => void, cou
       const swallow = (c: MouseEvent) => { c.stopPropagation(); c.preventDefault() }
       window.addEventListener('click', swallow, { capture: true, once: true })
       const unswallow = () => setTimeout(() => window.removeEventListener('click', swallow, { capture: true }), 0)
-      if (held) window.addEventListener('pointerup', unswallow, { once: true })
+      // a release made in another window never arrives here: leaving the window ends the swallow too
+      if (held) { window.addEventListener('pointerup', unswallow, { once: true }); window.addEventListener('blur', unswallow, { once: true }) }
       else unswallow()
       if (folderId) { cue('close', { emphasis: 'subtle' }); live.current.onDrop(path, folderId) }
       else cue('navigate', { direction: 'back', emphasis: 'subtle' })
