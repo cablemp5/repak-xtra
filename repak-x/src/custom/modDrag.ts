@@ -41,7 +41,7 @@ export function useModDrag(onDrop: (path: string, folderId: string) => void, cou
     if (!card || !path || !live.current.countFor(path) || card.querySelector('.mod-rename-input')) return // a rename in progress keeps the row
     const swipeRow = Boolean(card.closest('.view-list, .view-list-compact'))
     const sx = e.clientX, sy = e.clientY, pointerId = e.pointerId
-    let x = sx, y = sy, frame = 0, openTimer = 0
+    let x = sx, y = sy, frame = 0, openTimer = 0, buttons = 1
     let ghost: HTMLDivElement | null = null, target: HTMLElement | null = null, moving = -1
     const name = card.querySelector('.mod-name-inner')?.textContent?.trim() || 'Mod'
     const under = () => document.elementFromPoint(x, y)?.closest<HTMLElement>('.folder-tree :is([data-folder-id], [data-can-open])') ?? null
@@ -113,15 +113,21 @@ export function useModDrag(onDrop: (path: string, folderId: string) => void, cou
       // The release would land as a click: on the row (select it) or on the folder (open it)
       const swallow = (c: MouseEvent) => { c.stopPropagation(); c.preventDefault() }
       window.addEventListener('click', swallow, { capture: true, once: true })
-      const unswallow = () => setTimeout(() => window.removeEventListener('click', swallow, { capture: true }), 0)
-      // a release made in another window never arrives here: leaving the window ends the swallow too
-      if (held) { window.addEventListener('pointerup', unswallow, { once: true }); window.addEventListener('blur', unswallow, { once: true }) }
+      const unswallow = () => {
+        window.removeEventListener('pointerup', unswallow)
+        window.removeEventListener('pointercancel', unswallow)
+        window.removeEventListener('blur', unswallow)
+        setTimeout(() => window.removeEventListener('click', swallow, { capture: true }), 0)
+      }
+      // the release normally arrives as a pointerup, leaving the window ends the swallow too in case it does not
+      if (held) for (const type of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(type, unswallow)
       else unswallow()
       if (folderId) { cue('close', { emphasis: 'subtle' }); live.current.onDrop(path, folderId) }
       else cue('navigate', { direction: 'back', emphasis: 'subtle' })
     }
     const move = (ev: PointerEvent) => {
       if (ev.pointerId !== pointerId) return // a finger on a touch screen is another pointer
+      buttons = ev.buttons
       x = ev.clientX
       y = ev.clientY
       if (!ghost) {
@@ -136,7 +142,7 @@ export function useModDrag(onDrop: (path: string, folderId: string) => void, cou
     const cancel = (ev: PointerEvent) => { if (ev.pointerId === pointerId) end(false) }
     const lost = () => end(false)
     const scrolled = () => { if (ghost && !frame) frame = requestAnimationFrame(tick) } // the list moved under a still pointer
-    const esc = (ev: KeyboardEvent) => { if (ev.key === 'Escape' && ghost) { ev.stopPropagation(); ev.preventDefault(); end(false, true) } }
+    const esc = (ev: KeyboardEvent) => { if (ev.key === 'Escape' && ghost) { ev.stopPropagation(); ev.preventDefault(); end(false, (buttons & 1) === 1) } }
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', up)
     window.addEventListener('pointercancel', cancel)

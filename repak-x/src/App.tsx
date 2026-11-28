@@ -506,6 +506,8 @@ function App() {
   const [promiseLoaderMessage, setPromiseLoaderMessage] = useState('Working...')
 
   const dropTargetFolderRef = useRef<string | null>(null)
+  // repakxtra: the ref too, at once: a drop in the same frame as the last drag-over reads it before any re-render
+  const pickDropTarget = (folder: string | null) => { dropTargetFolderRef.current = folder; setDropTargetFolder(folder) }
   const searchInputRef = useRef<HTMLInputElement | null>(null)
   const modsGridRef = useRef<HTMLDivElement | null>(null)
   const gameRunningRef = useRef(false)
@@ -700,7 +702,7 @@ function App() {
       if (targetFolder === '__NEW_FOLDER__') {
         // Show the custom folder name prompt modal
         setNewFolderPrompt({ paths })
-        setDropTargetFolder(null)
+        setDropTargetFolder(cur => (cur === targetFolder ? null : cur)) /* repakxtra: never a next drag's folder */
         return
       }
 
@@ -714,7 +716,7 @@ function App() {
 
         if (hasFolderWithUassets) {
           // Cancel quick-organize and show alert
-          setDropTargetFolder(null)
+          setDropTargetFolder(cur => (cur === targetFolder ? null : cur)) /* repakxtra: never a next drag's folder */
           alert.warning(
             'Cannot Quick-Organize Folder Mods',
             'Folder mods with UAssets need to be processed. Drop them on the Install Mods area.',
@@ -734,7 +736,7 @@ function App() {
       const pathsCopy = [...paths]
       const folderName = targetFolder
 
-      setDropTargetFolder(null) // Reset for next drop
+      setDropTargetFolder(cur => (cur === targetFolder ? null : cur)) // Reset for next drop. repakxtra: never a next drag's folder
 
       // Start progress bar (indeterminate since quick_organize doesn't report progress)
       setIsModsLoading(true)
@@ -1708,7 +1710,7 @@ function App() {
     // Listen for Tauri drag-enter event (when files first enter the window)
     const unlistenDragEnter = listen('tauri://drag-enter', () => {
       console.log('Tauri drag-enter detected')
-      setDropTargetFolder(null) // repakxtra: a new drag starts with no folder, never the last (cancelled) drag's
+      pickDropTarget(null) // repakxtra: a new drag starts with no folder, never the last (cancelled) drag's
       if (!panelsRef.current.install && (document.documentElement.dataset.view !== 'sounds' || modalOpen())) { // repakxtra: no install overlay over the Sounds tab
         setIsDragging(true)
       }
@@ -3822,15 +3824,15 @@ function App() {
         isAprilFools={isAprilFools}
         onInstallDrop={() => {
           // Just signals intent - actual files come from Tauri event
-          setDropTargetFolder(null)
+          pickDropTarget(null)
         }}
         onQuickOrganizeDrop={(folderId) => {
           // Store the target folder for when Tauri fires the drop event
-          setDropTargetFolder(folderId)
+          pickDropTarget(folderId)
         }}
         onNewFolderDrop={() => {
           // Special marker to indicate we should prompt for new folder on drop
-          setDropTargetFolder('__NEW_FOLDER__')
+          pickDropTarget('__NEW_FOLDER__')
         }}
         onClose={() => setIsDragging(false)}
         onCreateFolder={handleCreateFolderAndReturn}
