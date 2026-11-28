@@ -1,6 +1,6 @@
 // repakxtra: sidebar filters as T3-style rows. Heroes with portrait and count (skins expand under
 // their hero), types with a color dot and count, then Nexus (installed from Nexus Mods, nexusSource.tsx) and Project
-// Galacta with their logos. Everything is multi-select; one Clear resets both.
+// Galacta with their logos, then Format (IoStore, Legacy, Hybrid). Everything is multi-select; one Clear resets them all.
 import { useMemo, useState } from 'react'
 import { Check, ChevronRight } from 'lucide-react'
 import { resolveHeroImage, useHeroImages } from '../utils/heroImages'
@@ -13,7 +13,7 @@ import nexusLogo from './logos/nexus.png'
 import { RarityIcon } from './icons/rivals'
 import { skinRarity } from './skinRarity'
 
-type Details = { character_name?: string; category?: string }
+type Details = { character_name?: string; category?: string; is_iostore?: boolean; is_hybrid?: boolean }
 type Character = { name: string; id: string; skinid?: string; skin_name?: string }
 type Props = {
   availableCharacters: string[]
@@ -30,6 +30,14 @@ const COLLAPSED_HEROES = 6
 const CLOSED_KEY = 'repakxtra.filters.closed' // the sections folded shut, kept between runs
 const GALACTA = 'Project Galacta'   // an additional category the classifier appends ("Skin [Project Galacta]")
 const SPECIAL: Record<string, string> = { __multi: 'Multiple heroes', __generic: 'No Hero' }
+/** The Format section's filters. They ride in selectedCategories (so Clear, the title line, and the reset cover them)
+ *  but narrow on their own: any picked format, and any picked type (App.tsx keepMod). A Hybrid mod is IoStore too. */
+export const FORMATS = { IoStore: (d: Details) => Boolean(d.is_iostore), Legacy: (d: Details) => !d.is_iostore, Hybrid: (d: Details) => Boolean(d.is_hybrid) }
+export const isFormat = (key: string): key is keyof typeof FORMATS => Object.prototype.hasOwnProperty.call(FORMATS, key)
+const FORMAT_TITLES: Record<keyof typeof FORMATS, string> = {
+  IoStore: 'IoStore bundles (.utoc and .ucas next to the .pak)', Legacy: 'Plain .pak mods with no IoStore bundle',
+  Hybrid: 'IoStore bundles whose .pak also carries loose assets',
+}
 
 /** The Library title's filter line: a hero picked whole reads as just the hero; skins show only when picked one by one */
 export const filterScope = (chars: Set<string>, cats: Set<string>) =>
@@ -73,12 +81,14 @@ export default function FilterPanel(p: Props) {
     )
   }
 
-  const { heroes, typeCounts } = useMemo(() => {
+  const { heroes, typeCounts, formatCounts } = useMemo(() => {
     const counts: Record<string, number> = {}
     const types: Record<string, number> = {}
+    const formats: Record<string, number> = {}
     for (const [path, d] of Object.entries(p.modDetails || {})) {
       // the Project Galacta mod itself names the Galacta hero: it alone does not make Galacta a hero to filter by
       if (d?.character_name && loadoutable(modKey(path))) counts[d.character_name] = (counts[d.character_name] || 0) + 1
+      if (d && loadoutable(modKey(path))) for (const [f, has] of Object.entries(FORMATS)) if (has(d)) formats[f] = (formats[f] || 0) + 1
       // main category plus the additive ones upstream appends as "... [Blueprint, Project Galacta]"
       const extra = (d as { mod_type?: string })?.mod_type?.match(/\[([^\]]+)\]$/)?.[1].split(', ') ?? []
       for (const cat of new Set([d?.category, ...extra])) if (cat) types[cat] = (types[cat] || 0) + 1
@@ -92,17 +102,19 @@ export default function FilterPanel(p: Props) {
       g.count += counts[c] || 0
     }
     const list = Object.values(groups).filter(g => g.count > 0 || g.name !== 'Galacta').sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
-    return { heroes: list, typeCounts: types }
+    return { heroes: list, typeCounts: types, formatCounts: formats }
   }, [p.availableCharacters, p.modDetails])
 
   const rarityOf = useMemo(() => new Map(p.characterData.map(c => [`${c.name} - ${c.skin_name}`, skinRarity(c.skinid)])), [p.characterData])
   const specials = p.availableCharacters.filter(c => SPECIAL[c])
   const visibleHeroes = showAllHeroes ? heroes : heroes.slice(0, COLLAPSED_HEROES)
   const active = p.selectedCharacters.size + p.selectedCategories.size
+  const pickedFormats = [...p.selectedCategories].filter(isFormat).length
+  const formatRows = (Object.keys(FORMATS) as (keyof typeof FORMATS)[]).filter(f => formatCounts[f] || p.selectedCategories.has(f))
 
-  const row = (key: string, label: string, count: number | undefined, pressed: boolean, onClick: () => void, lead: React.ReactNode, trail?: React.ReactNode) => (
+  const row = (key: string, label: string, count: number | undefined, pressed: boolean, onClick: () => void, lead: React.ReactNode, trail?: React.ReactNode, title = label) => (
     <div className="fp-row-wrap" key={key}>
-      <button type="button" className="fp-row" aria-pressed={pressed} onClick={onClick} title={label}>
+      <button type="button" className="fp-row" aria-pressed={pressed} onClick={onClick} title={title}>
         <span className="fp-lead">{lead}</span>
         <span className="fp-label">{label}</span>
         {count !== undefined && <span className="fp-count">{count}</span>}
@@ -117,7 +129,7 @@ export default function FilterPanel(p: Props) {
       <div className="fp-head">
         <span className="fp-title">Filters</span>
         {active > 0 && (
-          <button type="button" className="fp-clear" title="Clear the hero and type filters" data-hotkey="X" onClick={() => { p.setSelectedCharacters(new Set()); p.setSelectedCategories(new Set()) }}>
+          <button type="button" className="fp-clear" title="Clear the hero, type, and format filters" data-hotkey="X" onClick={() => { p.setSelectedCharacters(new Set()); p.setSelectedCategories(new Set()) }}>
             Clear {active}
           </button>
         )}
@@ -162,7 +174,7 @@ export default function FilterPanel(p: Props) {
         () => p.setSelectedCharacters(toggled(p.selectedCharacters, [s])), <span className="fp-avatar fp-avatar-empty" />))}
       </>)}
 
-      {p.availableCategories.length > 0 && section('types', 'Types', p.selectedCategories.size, <>
+      {p.availableCategories.length > 0 && section('types', 'Types', p.selectedCategories.size - pickedFormats, <>
       {p.availableCategories.filter(cat => cat !== GALACTA).map(cat =>
         row(cat, cat, typeCounts[cat], p.selectedCategories.has(cat),
           () => p.setSelectedCategories(toggled(p.selectedCategories, [cat])),
@@ -171,6 +183,11 @@ export default function FilterPanel(p: Props) {
         () => p.setSelectedCategories(toggled(p.selectedCategories, [NEXUS_TYPE])), <img src={nexusLogo} alt="" className="fp-logo" />)}
       {p.availableCategories.includes(GALACTA) && row(GALACTA, GALACTA, typeCounts[GALACTA], p.selectedCategories.has(GALACTA),
         () => p.setSelectedCategories(toggled(p.selectedCategories, [GALACTA])), <i className="fp-logo pg-logo" aria-hidden="true" />)}
+      </>)}
+
+      {formatRows.length > 0 && section('formats', 'Format', pickedFormats, <>
+      {formatRows.map(f => row(f, f, formatCounts[f] ?? 0, p.selectedCategories.has(f),
+        () => p.setSelectedCategories(toggled(p.selectedCategories, [f])), <span className="fp-avatar-empty" />, undefined, FORMAT_TITLES[f]))}
       </>)}
     </div>
   )
