@@ -390,6 +390,9 @@ function App() {
   // repakxtra: the checked mods without the built-in rows (custom/builtinRows.ts): every file action (delete, move,
   // tags, loadouts, the menu) uses this, only Enable and Disable reach a built-in, through its own switch
   const selectedFiles = useMemo(() => new Set([...selectedMods].filter(p => !isBuiltin(p))), [selectedMods])
+  // repakxtra: the selection bar keeps its last count while it fades out, instead of rolling to 0
+  const lastSelectionCount = useRef(0)
+  if (selectedMods.size > 0) lastSelectionCount.current = selectedMods.size
   const [showBulkActions, setShowBulkActions] = useState(false)
   const [newTagInput, setNewTagInput] = useState('')
   const [allTags, setAllTags] = useState<string[]>([])
@@ -3824,6 +3827,7 @@ function App() {
         }}
         onClose={() => setIsDragging(false)}
         onCreateFolder={handleCreateFolderAndReturn}
+        currentFolderId={selectedFolderId} // repakxtra: a drop on the card itself goes to the folder being viewed
       />
 
       {/* New Folder Prompt Modal - for creating folders during drop */}
@@ -4296,7 +4300,7 @@ function App() {
               {/* Bulk Actions Toolbar */}
               <div className={`bulk-actions-toolbar ${selectedMods.size === 0 ? 'inactive' : ''}`}>
                 <div className="selection-info">
-                  <span className="bulk-count">Selected<span className="mod-state-count bulk-count-value"><Num id="bulk-count" value={selectedMods.size.toLocaleString()} /></span></span>{/* repakxtra: the filter tabs' count chip */}
+                  <span className="bulk-count">Selected<span className="mod-state-count bulk-count-value"><Num id="bulk-count" value={(selectedMods.size || lastSelectionCount.current).toLocaleString()} /></span></span>{/* repakxtra: the filter tabs' count chip */}
                   <button onClick={() => {
                     const allPaths = shownMods.map(m => m.path) // repakxtra: the rows shown, built-ins and close matches too
                     setSelectedMods(new Set(allPaths))
