@@ -34,6 +34,10 @@ const SPECIAL: Record<string, string> = { __multi: 'Multiple heroes', __generic:
  *  but narrow on their own: any picked format, and any picked type (App.tsx keepMod). A Hybrid mod is IoStore too. */
 export const FORMATS = { IoStore: (d: Details) => Boolean(d.is_iostore), Legacy: (d: Details) => !d.is_iostore, Hybrid: (d: Details) => Boolean(d.is_hybrid) }
 export const isFormat = (key: string): key is keyof typeof FORMATS => Object.prototype.hasOwnProperty.call(FORMATS, key)
+if (import.meta.env.DEV) {
+  console.assert(isFormat('Hybrid') && !isFormat('Skin') && !isFormat('toString'), 'FilterPanel: only the three formats are formats')
+  console.assert(FORMATS.Legacy({}) && !FORMATS.IoStore({}) && FORMATS.IoStore({ is_iostore: true, is_hybrid: true }) && FORMATS.Hybrid({ is_iostore: true, is_hybrid: true }), 'FilterPanel: a Hybrid mod is IoStore too, no bundle is Legacy')
+}
 const FORMAT_TITLES: Record<keyof typeof FORMATS, string> = {
   IoStore: 'IoStore bundles (.utoc and .ucas next to the .pak)', Legacy: 'Plain .pak mods with no IoStore bundle',
   Hybrid: 'IoStore bundles whose .pak also carries loose assets',
