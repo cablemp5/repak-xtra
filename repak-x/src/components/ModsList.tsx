@@ -32,6 +32,7 @@ import { useRowWindow } from '../custom/virtualRows' // repakxtra: long lists mo
 import SwipeDelete from '../custom/SwipeDelete' // repakxtra: list rows swipe left to delete
 import { useListReflow } from '../custom/listReflow' // repakxtra: slide rows into place after deletion or restoration
 import { APP_NAME } from '../custom/edition' // repakxtra
+import { useModDrag } from '../custom/modDrag' // repakxtra: drag mods onto a folder in the folder tree
 import './ModDetailsPanel.css'
 
 type CharacterDataEntry = {
@@ -96,6 +97,8 @@ type ModItemProps = {
 type ModsListProps = {
     emptyState?: React.ReactNode // repakxtra: says why the list is empty and how to get mods back
     reflowKey?: string // repakxtra
+    onDropToFolder?: (modPath: string, folderId: string) => void // repakxtra: a mod dropped on a folder (custom/modDrag.ts)
+    dragCount?: (modPath: string) => number // repakxtra: how many mods a drag from this one moves, 0 for none
     mods: ModRecord[]
     viewMode: ViewMode
     selectedMod: ModRecord | null
@@ -603,8 +606,11 @@ export default function ModsList({
     holdToDelete,
     reflowKey, // repakxtra: search, filter, and folder, so hiding rows never plays the delete motion
     enableAnimations = true,
-    emptyState
+    emptyState,
+    onDropToFolder,
+    dragCount
 }: ModsListProps) {
+    const drag = useModDrag((path, folderId) => onDropToFolder?.(path, folderId), path => (onDropToFolder ? dragCount?.(path) ?? 1 : 0)) // repakxtra
     // Stem key: a toggle renames the file but must not remount the card. An enabled
     // and a disabled copy of one mod share a stem though, and duplicate keys leave
     // ghost cards behind that no refresh removes - the later copy keys on its path.
@@ -625,7 +631,7 @@ export default function ModsList({
     useListReflow(wrapRef, mods.map(mod => mod.path), viewMode, enableAnimations, reflowKey) // repakxtra
 
     return (
-        <div className="mods-list-wrapper" ref={wrapRef}
+        <div className="mods-list-wrapper" ref={wrapRef} {...drag}
             onFocusCapture={e => { const t = e.target as HTMLElement; const next = t.tagName === 'INPUT' ? t.closest('.mod-card')?.getAttribute('data-mod-path') ?? null : null; if (next !== editing) setEditing(next) }}>
             <div
                 key={viewMode}

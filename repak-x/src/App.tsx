@@ -4448,6 +4448,8 @@ function App() {
                 gameRunning={gameRunning && !bypassGameRunningLock}
                 holdToDelete={holdToDelete}
                 enableAnimations={enableAnimations}
+                onDropToFolder={(path, folderId) => selectedFiles.has(path) ? handleAssignToFolder(folderId) : handleMoveSingleMod(path, folderId)} // repakxtra: a checked mod moves the selection, like the selection bar's Move
+                dragCount={path => (isBuiltin(path) ? 0 : selectedFiles.has(path) ? selectedFiles.size : 1)}
                 reflowKey={[searchQuery, exactSearch, closeMods.length > 0, modState, filterTag, selectedFolderId, [...selectedCharacters].join(), [...selectedCategories].join()].join('|')} // repakxtra
                 emptyState={/* repakxtra: name the reason the list is empty and offer the way back */
                   searchQuery ? (

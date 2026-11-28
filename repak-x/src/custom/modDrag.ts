@@ -1,0 +1,130 @@
+// repakxtra: drag Library mods onto a folder in the sidebar's folder tree to move them (upstream v2.4.0's
+// useModDragToFolder, in pointer events). The browser's own drag and drop cannot work here: Tauri keeps WebView2's file
+// drop for installs (cardDrag.ts says why). A press on a mod becomes a drag after a short move. In the list views only a
+// first move up or down starts it, because a sideways one is SwipeDelete's swipe to delete. A checked mod moves the
+// whole selection. A small copy with the name (or "N mods") lifts and follows the pointer, the mods that move dim, the
+// folder row under the pointer takes the drop look, and resting on a closed folder opens it. Esc cancels. Motion and
+// sounds are the loadout card drag's (theme.css, cardDrag.ts cues).
+import type React from 'react'
+import { useRef } from 'react'
+import { cue } from './sounds'
+
+const START = 6        // px a card press moves before it becomes a drag (less stays a click)
+const SWIPE = 10       // SwipeDelete's own start: past this sideways first, the press is its swipe
+const OPEN_AFTER = 600 // ms resting on a closed folder before it opens
+// Controls on a row keep their own job (SwipeDelete's list, plus the Library's own fields and hold buttons)
+const NO_DRAG = 'input, textarea, select, a, [role="switch"], [role="checkbox"], button:not(.mod-name-button), [contenteditable="true"], .mod-checkbox-wrapper, .mod-switch-wrapper, .hold-delete, .number-input-container'
+
+/** Whether a press that has moved dx, dy px (absolute) is a drag now: true, not yet: false, never (it is a swipe): null.
+ *  List rows follow SwipeDelete's rule: up or down past 10px first lets the swipe go, sideways past 10px first is the swipe. */
+export const dragStart = (dx: number, dy: number, swipeRow: boolean): boolean | null =>
+  swipeRow ? (dy > SWIPE && dy >= dx ? true : dx >= SWIPE ? null : false) : Math.hypot(dx, dy) >= START
+
+if (import.meta.env.DEV) {
+  console.assert(dragStart(0, 11, true) === true && dragStart(11, 11, true) === true, 'modDrag: a list row drags on an up or down first move')
+  console.assert(dragStart(10, 4, true) === null && dragStart(12, 11, true) === null, 'modDrag: a sideways first move on a list row is the swipe')
+  console.assert(dragStart(3, 9, true) === false, 'modDrag: a list row waits until a move picks a side')
+  console.assert(dragStart(5, 0, false) === false && dragStart(6, 0, false) === true, 'modDrag: a card drags after 6px any way')
+}
+
+/** countFor: how many mods a drag from this one moves (0: it cannot be dragged, a built-in row). */
+export function useModDrag(onDrop: (path: string, folderId: string) => void, countFor: (path: string) => number) {
+  const live = useRef({ onDrop, countFor })
+  live.current = { onDrop, countFor }
+
+  const onPointerDown = (e: React.PointerEvent<HTMLElement>) => {
+    if (e.button !== 0 || !e.isPrimary || e.pointerType === 'touch') return // touch scrolls the list
+    const t = e.target as HTMLElement
+    if (t.closest(NO_DRAG)) return
+    const card = t.closest<HTMLElement>('.mod-card[data-mod-path]')
+    const path = card?.dataset.modPath
+    if (!card || !path || !live.current.countFor(path)) return
+    const swipeRow = Boolean(card.closest('.view-list, .view-list-compact'))
+    const sx = e.clientX, sy = e.clientY, pointerId = e.pointerId
+    let x = sx, y = sy, frame = 0, openTimer = 0
+    let ghost: HTMLDivElement | null = null, target: HTMLElement | null = null
+
+    // data attributes, not classes: React rewrites className when a row or folder re-renders mid-drag
+    const setTarget = (el: HTMLElement | null) => {
+      if (el === target) return
+      target?.removeAttribute('data-drop')
+      clearTimeout(openTimer)
+      target = el
+      if (!el) return
+      el.setAttribute('data-drop', '')
+      cue('select', { emphasis: 'subtle', volume: 0.6 })
+      if (el.hasAttribute('data-can-open')) openTimer = window.setTimeout(() => el.querySelector<HTMLElement>('.node-toggle-icon')?.click(), OPEN_AFTER)
+    }
+    const tick = () => {
+      frame = 0
+      if (!ghost) return
+      ghost.style.transform = `translate(${x + 14}px, ${y + 10}px)`
+      setTarget(document.elementFromPoint(x, y)?.closest<HTMLElement>('.folder-tree [data-folder-id]') ?? null)
+    }
+    const begin = () => {
+      const n = live.current.countFor(path)
+      ghost = document.createElement('div')
+      ghost.className = 'mod-drag-ghost'
+      const inner = document.createElement('div')
+      inner.className = 'mod-drag-ghost-inner'
+      inner.textContent = n > 1 ? `${n.toLocaleString()} mods` : card.querySelector('.mod-name-inner')?.textContent?.trim() || 'Mod'
+      ghost.appendChild(inner)
+      document.body.appendChild(ghost)
+      document.documentElement.classList.add('is-dragging-mods')
+      if (n > 1) document.documentElement.dataset.dragSet = 'selection'
+      else card.setAttribute('data-drag-source', '')
+      window.getSelection()?.removeAllRanges()
+      try { card.setPointerCapture(pointerId) } catch { /* the row scrolled out of the list */ } // the release still arrives off the window
+      tick()
+      requestAnimationFrame(() => ghost?.classList.add('is-lifted')) // the lift plays from its small size
+      cue('open', { emphasis: 'subtle' })
+    }
+    const detach = () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      window.removeEventListener('pointercancel', cancel)
+      window.removeEventListener('blur', cancel)
+      window.removeEventListener('keydown', esc, true)
+    }
+    const end = (drop: boolean) => {
+      detach()
+      cancelAnimationFrame(frame)
+      if (!ghost) return
+      const folderId = drop ? target?.dataset.folderId : undefined
+      setTarget(null)
+      ghost.remove()
+      ghost = null
+      document.documentElement.classList.remove('is-dragging-mods')
+      delete document.documentElement.dataset.dragSet
+      card.removeAttribute('data-drag-source')
+      // The release would land as a click: on the row (select it) or on the folder (open it)
+      const swallow = (c: MouseEvent) => { c.stopPropagation(); c.preventDefault() }
+      window.addEventListener('click', swallow, { capture: true, once: true })
+      setTimeout(() => window.removeEventListener('click', swallow, { capture: true }), 0)
+      if (folderId) { cue('close', { emphasis: 'subtle' }); live.current.onDrop(path, folderId) }
+      else cue('navigate', { direction: 'back', emphasis: 'subtle' })
+    }
+    const move = (ev: PointerEvent) => {
+      x = ev.clientX
+      y = ev.clientY
+      if (!ghost) {
+        const go = dragStart(Math.abs(x - sx), Math.abs(y - sy), swipeRow)
+        if (go === null) detach()
+        if (!go) return
+        begin()
+      }
+      if (!frame) frame = requestAnimationFrame(tick)
+    }
+    const up = () => end(true)
+    const cancel = () => end(false)
+    const esc = (ev: KeyboardEvent) => { if (ev.key === 'Escape' && ghost) { ev.stopPropagation(); ev.preventDefault(); end(false) } }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+    window.addEventListener('pointercancel', cancel)
+    window.addEventListener('blur', cancel)
+    window.addEventListener('keydown', esc, true)
+  }
+
+  // Hero icons are <img>, which start the browser's own drag that Tauri then takes as a file drop
+  return { onPointerDown, onDragStart: (e: React.DragEvent) => e.preventDefault() }
+}
