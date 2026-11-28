@@ -38,7 +38,7 @@ export function useModDrag(onDrop: (path: string, folderId: string) => void, cou
     if (t.closest(NO_DRAG)) return
     const card = t.closest<HTMLElement>('.mod-card[data-mod-path]')
     const path = card?.dataset.modPath
-    if (!card || !path || !live.current.countFor(path)) return
+    if (!card || !path || !live.current.countFor(path) || card.querySelector('.mod-rename-input')) return // a rename in progress keeps the row
     const swipeRow = Boolean(card.closest('.view-list, .view-list-compact'))
     const sx = e.clientX, sy = e.clientY, pointerId = e.pointerId
     let x = sx, y = sy, frame = 0, openTimer = 0
@@ -95,10 +95,12 @@ export function useModDrag(onDrop: (path: string, folderId: string) => void, cou
       window.removeEventListener('keydown', esc, true)
       window.removeEventListener('scroll', scrolled, true)
     }
-    const end = (drop: boolean) => {
+    /** held: the button is still down (Esc), so the click its later release makes is swallowed too */
+    const end = (drop: boolean, held = false) => {
       detach()
       cancelAnimationFrame(frame)
       if (!ghost) return
+      try { card.releasePointerCapture(pointerId) } catch { /* already released */ }
       label()
       // the folder under the pointer at release: a folder list scrolled by the wheel moves another one under it
       const folderId = drop ? under()?.dataset.folderId : undefined
@@ -111,7 +113,9 @@ export function useModDrag(onDrop: (path: string, folderId: string) => void, cou
       // The release would land as a click: on the row (select it) or on the folder (open it)
       const swallow = (c: MouseEvent) => { c.stopPropagation(); c.preventDefault() }
       window.addEventListener('click', swallow, { capture: true, once: true })
-      setTimeout(() => window.removeEventListener('click', swallow, { capture: true }), 0)
+      const unswallow = () => setTimeout(() => window.removeEventListener('click', swallow, { capture: true }), 0)
+      if (held) window.addEventListener('pointerup', unswallow, { once: true })
+      else unswallow()
       if (folderId) { cue('close', { emphasis: 'subtle' }); live.current.onDrop(path, folderId) }
       else cue('navigate', { direction: 'back', emphasis: 'subtle' })
     }
@@ -127,11 +131,11 @@ export function useModDrag(onDrop: (path: string, folderId: string) => void, cou
       }
       if (!frame) frame = requestAnimationFrame(tick)
     }
-    const up = (ev: PointerEvent) => { if (ev.pointerId === pointerId) end(true) }
+    const up = (ev: PointerEvent) => { if (ev.pointerId === pointerId) { x = ev.clientX; y = ev.clientY; end(true) } }
     const cancel = (ev: PointerEvent) => { if (ev.pointerId === pointerId) end(false) }
     const lost = () => end(false)
     const scrolled = () => { if (ghost && !frame) frame = requestAnimationFrame(tick) } // the list moved under a still pointer
-    const esc = (ev: KeyboardEvent) => { if (ev.key === 'Escape' && ghost) { ev.stopPropagation(); ev.preventDefault(); end(false) } }
+    const esc = (ev: KeyboardEvent) => { if (ev.key === 'Escape' && ghost) { ev.stopPropagation(); ev.preventDefault(); end(false, true) } }
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', up)
     window.addEventListener('pointercancel', cancel)
