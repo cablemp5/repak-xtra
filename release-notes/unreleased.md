@@ -72,4 +72,5 @@
 - Added Galacta Mode in Settings > Library (off by default): while the game runs, only the mods Project Galacta has loaded are locked, and the app says which key unloads them
 - Fixed mod files that could still change while the game runs, through Quick Organize, folder renames and deletes, installs over a mod, and Recompress: each now checks right before it moves a file
 - Changed loadouts and the Library's selection to switch whole or not at all when the game has one of their mods locked
+- Fixed an update, a restore from Recently deleted or a backup, and Recompress leaving half a mod when a file could not move
 - Changed Decrypt to decrypt each block in place and check every chunk before anything is replaced: about 3 to 9 times faster on large mods
