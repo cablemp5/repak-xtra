@@ -65,3 +65,7 @@
 - Fixed a drop on the Quick Organize card itself installing to the root folder: it now installs to the folder you are viewing
 - Fixed Quick Organize installing into a folder next to the one under the pointer when Windows scaling or the app's zoom is not 100%, and a drop outside its card going into the last folder crossed
 - Fixed the selection bar counting down to 0 as it hides
+- Added a Game install card in Setup, and the same list in first run, when Marvel Rivals is installed more than once (Steam, Epic Games, and Loading Bay): the recommended install is marked, and switching keeps your tags and loadouts
+- Added Epic Games installs to what Find it and Auto-detect look for
+- Changed five heroes to the names the game uses now: Bruce Banner, The Punisher, Jeff The Land Shark, Iron Fist, and Gorr The God Butcher, and searches that look at heroes still find them by their old names
+- Fixed a backup of one game install being reported as files missing from another
