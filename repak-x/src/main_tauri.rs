@@ -777,8 +777,9 @@ async fn get_pak_files(state: State<'_, Arc<Mutex<AppState>>>) -> Result<Vec<Mod
 }
 
 /// repakxtra: the mod list. When another window's scan changed the records during the walk, nothing follows from it and
-/// nothing would ask again, so it walks once more: the records then hold still unless a mod changes again, which the
-/// watcher reports. `walked` runs after each walk (a test's other window).
+/// nothing would ask again, so it walks once more. Not while a mod change runs (it could not relink then either, and would
+/// list what that change is adding): such a list stays held, as before. `walked` runs after each walk (a test's other
+/// window).
 fn list_mods(state: &Arc<Mutex<AppState>>, walked: &dyn Fn()) -> Result<Vec<ModEntry>, String> {
     match walk_mods(state, walked)? {
         (_, true) => walk_mods(state, walked).map(|(mods, _)| mods),
@@ -911,7 +912,11 @@ fn walk_mods(state: &Arc<Mutex<AppState>>, walked: &dyn Fn()) -> Result<(Vec<Mod
     walked();
     let relinked = !walk_failed && crate::xtra_respace::relink(game_path, &paths, state, era, seen.clone());
     let unhashed = crate::xtra_fingerprints::unhashed;
-    let outdated = !relinked && !walk_failed && unhashed(&crate::xtra_fingerprints::records(game_path, state)) != unhashed(&seen);
+    let outdated = !relinked
+        && !walk_failed
+        && crate::xtra_mutation::era().is_some()
+        && state.lock().unwrap().game_path == *game_path
+        && unhashed(&crate::xtra_fingerprints::records(game_path, state)) != unhashed(&seen);
     {
         // tags as they are now: this scan or another one running beside it (VFX Updater, Galacta) may have moved some
         let from = crate::xtra_fingerprints::relinked_from(game_path, &paths, state);
@@ -4417,6 +4422,26 @@ mod list_mods_tests {
             })
             .unwrap();
             assert_eq!((walks.get(), list[0].relink_held), (1, changing));
+        }
+        // nor one another window's scan made out of date while a mod change (an install) runs, or another folder was picked
+        for (name, picked) in [("zzListBowler_9999999_P.pak", false), ("zzListFez_9999999_P.pak", true)] {
+            let now = std::fs::read_dir(&mods).unwrap().flatten().next().unwrap().path();
+            std::fs::rename(now, mods.join(name)).unwrap();
+            walks.set(0);
+            let edit = Cell::new(None);
+            list_mods(&state, &|| {
+                walks.set(walks.get() + 1);
+                if walks.get() == 1 {
+                    walk_mods(&state, &|| ()).unwrap();
+                    if picked {
+                        state.lock().unwrap().game_path = dir.path().to_path_buf();
+                    } else {
+                        edit.set(crate::xtra_mutation::edit().ok());
+                    }
+                }
+            })
+            .unwrap();
+            assert_eq!(walks.get(), 1, "{name}");
         }
     }
 }
