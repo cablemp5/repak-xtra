@@ -1907,7 +1907,8 @@ function App() {
       setStatus('Loading mods...')
 
       // repakxtra: the listing was its own get_pak_files; and what other installs of the game hold (null: not known)
-      const [modList, away] = await Promise.all([listing as any, invoke<string[]>('xtra_other_install_keys').catch(() => null)])
+      const modList = await listing as any
+      const away = await invoke<string[] | null>('xtra_other_install_keys').catch(() => null) // after the scan, which reads them
       console.log('Loaded mods:', modList)
       if (mine !== loadModsSeq.current) return modList as ModRecord[] // a newer load is on its way, with the newer list
       syncLoadoutKeys(modList, away) // repakxtra: loadout members follow moved mods and old saves migrate, before the list shows
@@ -2658,7 +2659,7 @@ function App() {
   const moveMod = async (modPath: string, folderId: string | null, what: string) => {
     const r = await runOp(what, mode => invoke<string>('assign_mod_to_folder', { modPath, folderId, mode }))
     if (r && nameKey(r.value) !== nameKey(modPath)) {
-      renameModKey(modKey(modPath), modKey(r.value))
+      renameModKey(modKey(modPath), modKey(r.value), true)
       renameSource(nameKey(modPath), nameKey(r.value))
     }
     return r

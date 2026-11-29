@@ -390,10 +390,8 @@ fn of_another(snap: &Path, mods: &Path) -> bool {
 pub async fn snapshot_missing(state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<Option<(Snapshot, usize, usize)>, String> {
     let (mods, win64) = dirs_of(&state)?;
     blocking(move || {
-        let Some(newest) = list_at(&root()).into_iter().next() else { return Ok(None) };
-        if of_another(&root().join(&newest.id), &mods) {
-            return Ok(None); // another install's backup: nothing of this one is gone
-        }
+        // another install's backups say nothing about this one
+        let Some(newest) = list_at(&root()).into_iter().find(|s| !of_another(&root().join(&s.id), &mods)) else { return Ok(None) };
         let (m, s) = missing_at(&root().join(&newest.id), &mods, &win64);
         Ok(Some((newest, m.len(), s.len())))
     }).await

@@ -134,15 +134,20 @@ pub struct Installed {
     size: u64,
 }
 
-fn installed(root: &Path) -> Vec<Installed> {
+/// Every mod's .pak (on or off) under a mods folder, as the Library lists them.
+pub fn mod_files(root: &Path) -> impl Iterator<Item = PathBuf> {
     walkdir::WalkDir::new(root)
         .into_iter()
         .filter_entry(crate::xtra_bundle::library_walk)
         .flatten()
         .filter(|e| e.file_type().is_file() && !crate::xtra_builtins::is_own(e.path()))
         .filter(|e| matches!(e.path().extension().and_then(|x| x.to_str()), Some("pak" | "bak_repak" | "pak_disabled")))
-        .map(|e| {
-            let pak = e.path().to_path_buf();
+        .map(|e| e.into_path())
+}
+
+fn installed(root: &Path) -> Vec<Installed> {
+    mod_files(root)
+        .map(|pak| {
             let mut files = vec![pak.clone()];
             files.extend(crate::xtra_bundle::existing_companions(&pak));
             let size = files.iter().map(|f| std::fs::metadata(f).map_or(0, |m| m.len())).sum();

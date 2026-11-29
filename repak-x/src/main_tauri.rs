@@ -223,6 +223,9 @@ struct AppState {
     /// (xtra_fingerprints.rs)
     #[serde(default)]
     mod_fingerprints: std::collections::BTreeMap<String, xtra_fingerprints::Prints>,
+    /// repakxtra: the keys other installs' mods have, and the mods folder that was asked for (xtra_fingerprints.rs elsewhere)
+    #[serde(skip)]
+    away: Option<(String, std::collections::HashSet<String>)>,
     /// Last known crash folder name for detecting crashes from previous sessions
     #[serde(default)]
     last_known_crash_folder: Option<String>,
@@ -319,6 +322,7 @@ impl Default for AppState {
             mod_tags_by_key: Default::default(), // repakxtra
             mod_tags_migrated: Default::default(),
             mod_fingerprints: Default::default(),
+            away: None,
             last_known_crash_folder: None,
             last_known_crash_created: None,
             mod_details_cache: std::collections::HashMap::new(),
@@ -597,6 +601,7 @@ async fn set_game_path(
             state.game_path = old;
             return Err(format!("The game folder could not be saved, so it was not changed: {e}"));
         }
+        xtra_fingerprints::leaving(&mut state, &old);
     }
     // repakxtra: the watcher follows the new folder. Without it the list does not refresh by itself, which the Logs say
     if let Err(e) = watch_mods_folder(&window, &mods_path, &watcher_state) {
@@ -631,11 +636,14 @@ async fn auto_detect_game_path(
     match picked {
         Some((game_root, launcher)) => {
             // game_path should be the ~mods directory (matching egui behavior)
-            let mods_path = game_root.join("~mods");
+            let mut mods_path = game_root.join("~mods");
 
             // repakxtra: a saved folder that still exists is never replaced without asking: it stays, and the found one
             // comes back as `found` for the caller to offer (replace: true is the yes)
             let saved = state.lock().unwrap().game_path.clone();
+            if xtra_installs::same(&saved, &mods_path) {
+                mods_path = saved.clone(); // the same folder, as it is saved (a junction stays one)
+            }
             if !replace && !saved.as_os_str().is_empty() && saved.is_dir() && !xtra_installs::same(&saved, &mods_path) {
                 ui_log::info("GamePath", format!("Kept the saved mods folder {} (found {})", saved.display(), mods_path.display()));
                 return Ok(serde_json::json!({ "path": saved.to_string_lossy(), "found": mods_path.to_string_lossy() }));
@@ -663,6 +671,7 @@ async fn auto_detect_game_path(
                     state.game_path = old;
                     return Err(format!("The game folder could not be saved, so it was not changed: {e}"));
                 }
+                xtra_fingerprints::leaving(&mut state, &old);
             }
             let _ = watch_mods_folder(&window, &mods_path, &watcher_state); // repakxtra: the watcher follows the new folder
             ui_log::success(
@@ -1043,7 +1052,8 @@ async fn set_mod_priority(
         None
     };
     let preview_key_shared = preview_hold.is_some()
-        && another_mod_uses_key(&game_path, &path, &old_preview_key, crate::xtra_previews::mod_key);
+        && (another_mod_uses_key(&game_path, &path, &old_preview_key, crate::xtra_previews::mod_key)
+            || state.lock().unwrap().away.as_ref().is_some_and(|(_, keys)| xtra_fingerprints::name_away(keys, &old_preview_key)));
     let preview_migration = if let Some(ref hold) = preview_hold {
         crate::xtra_previews::migrate_key_with_hold(hold, &old_preview_key, &new_preview_key, preview_key_shared)?
     } else {

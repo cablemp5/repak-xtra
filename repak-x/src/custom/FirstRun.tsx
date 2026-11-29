@@ -495,7 +495,7 @@ export default function FirstRun({ alert, gamePath, mods: allMods, details, inst
   const kit = usePreviewKit(alert)
   const shortcut = useShortcut()
   const detected = useRef(false)
-  const installs = useInstalls(gamePath, open)
+  const [installs, findInstalls] = useInstalls(gamePath, open)
   const [picking, setPicking] = useState<string | null>(null)
   const startMods = useRef<Set<string> | null>(null) // the mods there when the flow opened: the rest are "just added"
   const resume = useRef<{ count: number; seen: boolean } | null>(null) // hidden for an install: the mod count then, and whether the install panel opened
@@ -635,8 +635,8 @@ export default function FirstRun({ alert, gamePath, mods: allMods, details, inst
     return did
   }
   const pickInstall = async (i: Install) => {
-    setPicking(i.paks)
-    try { await onPickInstall(i) } finally { setPicking(null) }
+    setPicking(i.paks); setBusy('find') // the installs' buttons wait: they act on the one in use
+    try { await onPickInstall(i) } finally { setPicking(null); setBusy(null) }
   }
   const setUpAll = async () => {
     const best = recommended(installs) // several installs: the recommended one (without one the button waits for a pick)
@@ -661,7 +661,7 @@ export default function FirstRun({ alert, gamePath, mods: allMods, details, inst
 
   const f: Flow = {
     alert, gamePath, hasMods, installedCount: installed.length, smart, shots, freeCount: free.length, newMods, made, auto, setAuto, busy, finished, bypass, bypassError, galacta, galactaStep, checkStatus, run, installBypass, installGalacta,
-    setUpAll, setUpMissing, onAutoDetect, onBrowse, installs, picking, pickInstall, addFiles, kit, shortcut, enableDrp, onSetDrp, finish: finishFlow, answer,
+    setUpAll, setUpMissing, onAutoDetect: async () => { await onAutoDetect(); findInstalls() }, onBrowse, installs, picking, pickInstall, addFiles, kit, shortcut, enableDrp, onSetDrp, finish: finishFlow, answer,
     next: () => move(1), back: () => move(-1), close,
   }
   const last = at === ids[ids.length - 1]

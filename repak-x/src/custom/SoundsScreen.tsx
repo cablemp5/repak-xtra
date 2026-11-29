@@ -13,6 +13,7 @@ import { listen } from '@tauri-apps/api/event'
 import { open as pick } from '@tauri-apps/plugin-dialog'
 import { Box, ChevronDown, FolderOpen, Lock, Play, Search, Square, Volume2, X } from 'lucide-react'
 import data from '../data/sound_slots.json'
+import { oldNames } from './heroAliases'
 import type { LoadoutProps } from './Loadouts'
 import { useView } from './loadoutStore'
 import { modalOpen } from './dialogFocus'
@@ -34,8 +35,9 @@ const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p
  *  it ("Double kill.wav", while a plain "Victory.wav" fills neither Match's nor the announcer's) */
 const slotFor = (path: string) => {
   const n = norm(fileName(path))
-  const full = SLOTS.find(s => norm(`${GROUPS.find(g => g.id === s.group)?.name} ${s.name}`) === n)
-  const plain = SLOTS.filter(s => norm(s.name) === n)
+  const names = (s: Slot) => [s.name, ...oldNames(s.name)] // a hero's old name too ("Hulk.wav")
+  const full = SLOTS.find(s => names(s).some(x => norm(`${GROUPS.find(g => g.id === s.group)?.name} ${x}`) === n))
+  const plain = SLOTS.filter(s => names(s).some(x => norm(x) === n))
   return full ?? (plain.length === 1 ? plain[0] : undefined)
 }
 
@@ -186,7 +188,7 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
     const bySlot = new Map<string, readonly [Slot, string]>()
     for (const f of files) {
       const s = slotFor(f)
-      const full = s && norm(fileName(f)) !== norm(s.name)
+      const full = s && ![s.name, ...oldNames(s.name)].some(x => norm(fileName(f)) === norm(x))
       if (s && (!bySlot.has(s.id) || full)) bySlot.set(s.id, [s, f])
     }
     const pairs = [...bySlot.values()]
@@ -311,7 +313,7 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
   const words = (t: string) => ` ${t.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()} ` // spaces kept: "overtime" is not "over time"
   const q = words(query).trim()
   const groupOf = (s: Slot) => GROUPS.find(g => g.id === s.group)?.name ?? ''
-  const inGroup = q ? SLOTS.filter(s => words(`${groupOf(s)} ${s.name}`).includes(` ${q}`)) : SLOTS.filter(s => s.group === group)
+  const inGroup = q ? SLOTS.filter(s => [s.name, ...oldNames(s.name)].some(n => words(`${groupOf(s)} ${n}`).includes(` ${q}`))) : SLOTS.filter(s => s.group === group)
   const groupDone = inGroup.filter(s => st.names[s.id]).length
 
   return (

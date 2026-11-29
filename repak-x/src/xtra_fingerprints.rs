@@ -8,7 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -240,32 +240,91 @@ pub fn scan(root: &Path, paths: &[PathBuf], state: &Arc<Mutex<crate::AppState>>)
     relinks.into_iter().map(|(_, new, old)| (at(root, &old), at(root, &next[&new].path))).collect()
 }
 
-/// The keys of the mods other mods folders (another install of the game) had at their last scan. Tags, loadouts, and the
-/// rest are kept by key for all of them, so a mod gone from this folder but still in another one was not renamed here:
-/// its data never moves away. One that is gone or was left behind (the game moved or was uninstalled) holds none.
-pub fn elsewhere(s: &crate::AppState) -> std::collections::HashSet<String> {
-    let here = root_key(&s.game_path);
-    s.mod_fingerprints
-        .iter()
-        .filter(|(root, _)| **root != here && still_there(Path::new(root)))
-        .flat_map(|(_, prints)| prints.iter().filter(|(_, p)| p.missing_since.is_none()).map(|(k, _)| k.clone()))
-        .collect()
+/// The keys of the mods the other mods folders this app has used (another install of the game) hold now. Tags, loadouts,
+/// and the rest are kept by key for all of them, so a mod gone from `root` but still in another one was not renamed
+/// here: its data never moves away. A folder that is gone or was left behind (the game moved or was uninstalled) holds
+/// none, one on a drive that is not there (unplugged) what its last scan found, and one inside `root` or around it is the
+/// same folder. Kept in the state for the changes in between (`is_away`). Reads other folders: never with the state locked.
+pub fn elsewhere(root: &Path, state: &Mutex<crate::AppState>) -> HashSet<String> {
+    let here = root_key(root);
+    let others: Vec<(PathBuf, Vec<String>)> = {
+        let s = state.lock().unwrap_or_else(|e| e.into_inner());
+        let kept = |p: &Prints| p.iter().filter(|(_, p)| p.missing_since.is_none()).map(|(k, _)| k.clone()).collect();
+        s.mod_fingerprints.iter().filter(|(r, _)| **r != here).map(|(r, p)| (PathBuf::from(r), kept(p))).collect()
+    };
+    let real = root.canonicalize().ok();
+    let mut away = HashSet::new();
+    for (other, kept) in others {
+        match there(&other) {
+            There::Unplugged => away.extend(kept),
+            There::Gone => {}
+            There::Yes => {
+                let other_real = other.canonicalize().ok();
+                if !matches!((&real, &other_real), (Some(a), Some(b)) if a.starts_with(b) || b.starts_with(a)) {
+                    away.extend(crate::xtra_dupes::mod_files(&other).map(|p| crate::xtra_dupes::key(&other, &p)));
+                }
+            }
+        }
+    }
+    let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
+    if s.game_path == root {
+        s.away = Some((here, away.clone()));
+    }
+    away
 }
 
-/// The folder is there, with the game's paks beside it when it sits in a Paks folder (an uninstall leaves ~mods behind),
-/// or its drive is not (unplugged): only a drive that answers can say a folder is gone.
-fn still_there(root: &Path) -> bool {
+/// Another install has the mod with this key (as the last scan of this folder found it).
+pub fn is_away(s: &crate::AppState, key: &str) -> bool {
+    s.away.as_ref().is_some_and(|(root, keys)| *root == root_key(&s.game_path) && keys.contains(key))
+}
+
+/// Another install has a mod with this name (a preview key or an old tag name, "!" and case aside), in any folder.
+pub fn name_away(away: &HashSet<String>, name: &str) -> bool {
+    let name = name.trim_start_matches('!').to_lowercase();
+    away.iter().any(|k| k.rsplit('|').next() == Some(name.as_str()))
+}
+
+/// The mods folder is switched away from `old`: it counts as another install's from now on, also before its first scan.
+pub fn leaving(s: &mut crate::AppState, old: &Path) {
+    if old.is_absolute() && old.is_dir() {
+        s.mod_fingerprints.entry(root_key(old)).or_default();
+    }
+}
+
+enum There {
+    Yes,
+    Gone,
+    Unplugged,
+}
+
+/// Whether a mods folder is still one: there, with the game's paks beside it when it sits in a Paks folder (an uninstall
+/// leaves ~mods behind). Only a drive that answers can say a folder is gone, and one that does not (a network drive) is
+/// asked again after 5 minutes, since each ask can wait for a timeout.
+fn there(root: &Path) -> There {
+    static SILENT: Mutex<Option<HashMap<PathBuf, std::time::Instant>>> = Mutex::new(None);
+    let drive = root.ancestors().last().unwrap_or(root).to_path_buf();
+    let silent = |d: &PathBuf| SILENT.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).get(d).is_some_and(|t| t.elapsed().as_secs() < 300);
+    if silent(&drive) {
+        return There::Unplugged;
+    }
     if !root.is_dir() {
-        return root.ancestors().last().is_some_and(|drive| !drive.exists());
+        if drive.exists() {
+            return There::Gone;
+        }
+        SILENT.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(drive, std::time::Instant::now());
+        return There::Unplugged;
     }
     let paks = root.parent().filter(|p| p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("Paks")));
-    paks.map_or(true, |p| std::fs::read_dir(p).into_iter().flatten().flatten().any(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("pak"))))
+    let game = paks.map_or(true, |p| std::fs::read_dir(p).into_iter().flatten().flatten().any(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("pak"))));
+    if game { There::Yes } else { There::Gone }
 }
 
-/// `elsewhere` for the loadouts (loadoutStore.ts syncLoadoutKeys).
+/// `elsewhere` as the last scan of this folder found it, for the loadouts (loadoutStore.ts syncLoadoutKeys). None before
+/// the first one.
 #[tauri::command]
-pub async fn xtra_other_install_keys(state: tauri::State<'_, Arc<Mutex<crate::AppState>>>) -> Result<Vec<String>, String> {
-    Ok(elsewhere(&state.lock().unwrap_or_else(|e| e.into_inner())).into_iter().collect())
+pub async fn xtra_other_install_keys(state: tauri::State<'_, Arc<Mutex<crate::AppState>>>) -> Result<Option<Vec<String>>, String> {
+    let s = state.lock().unwrap_or_else(|e| e.into_inner());
+    Ok(s.away.as_ref().filter(|(root, _)| *root == root_key(&s.game_path)).map(|(_, keys)| keys.iter().cloned().collect()))
 }
 
 /// The path each mod at `paths` had before a relink in the last 7 days, by index (for the scan's mod list).
@@ -485,24 +544,56 @@ mod tests {
     #[test]
     fn another_install_counts_while_it_is_there() {
         let dir = tempfile::tempdir().unwrap();
-        let paks = dir.path().join("Game").join("Paks");
+        let (paks, here) = (dir.path().join("Game").join("Paks"), dir.path().join("Here").join("~mods"));
         let mods = paks.join("~mods");
-        std::fs::create_dir_all(&mods).unwrap();
-        assert!(!still_there(&mods), "an uninstall left its mods folder behind");
+        std::fs::create_dir_all(mods.join("Sub")).unwrap();
+        std::fs::create_dir_all(&here).unwrap();
+        std::fs::write(mods.join("A_9999999_P.bak_repak"), b"x").unwrap();
+        std::fs::write(mods.join("Sub").join("!B.pak"), b"x").unwrap();
+        std::fs::write(mods.join("Sub").join("B.ucas"), b"x").unwrap();
+        let state = Mutex::new(crate::AppState { game_path: here.clone(), ..Default::default() });
+        let held = || {
+            let mut v: Vec<String> = elsewhere(&here, &state).into_iter().collect();
+            v.sort();
+            v
+        };
+        // switched from it: known before its first scan, but an uninstall only left its mods folder behind
+        leaving(&mut state.lock().unwrap(), &mods);
+        leaving(&mut state.lock().unwrap(), &PathBuf::new());
+        assert_eq!(state.lock().unwrap().mod_fingerprints.len(), 1);
+        assert!(held().is_empty());
         std::fs::write(paks.join("pakchunk0.pak"), b"x").unwrap();
-        assert!(still_there(&mods));
-        assert!(still_there(dir.path()), "a custom mods folder has no game beside it");
-        assert!(!still_there(&dir.path().join("gone")));
-        let unplugged = ('A'..='Z').map(|d| PathBuf::from(format!(r"{d}:\"))).find(|d| !d.exists());
-        if let Some(drive) = unplugged {
-            assert!(still_there(&drive.join("Game").join("Paks").join("~mods")), "its drive is not there to ask");
+        assert_eq!(held(), ["sub|b", "|a"], "what it holds now, on or off, whatever its records say");
+        {
+            let s = state.lock().unwrap();
+            assert!(is_away(&s, "sub|b") && !is_away(&s, "|b"));
         }
-        let mut s = crate::AppState { game_path: dir.path().join("here"), ..Default::default() };
-        let mut gone = p("|gone", "g", None);
-        gone.1.missing_since = Some(1);
-        s.mod_fingerprints.insert(root_key(&mods), prints(&[p("|a", "s", None), gone]));
-        s.mod_fingerprints.insert(root_key(&s.game_path.clone()), prints(&[p("|here", "h", None)]));
-        assert_eq!(elsewhere(&s).into_iter().collect::<Vec<_>>(), ["|a"], "what another install has, not this one's nor what it lost");
+        assert!(name_away(&elsewhere(&here, &state), "!B") && !name_away(&elsewhere(&here, &state), "C"));
+        std::fs::remove_file(mods.join("A_9999999_P.bak_repak")).unwrap();
+        std::fs::remove_dir_all(mods.join("Sub")).unwrap();
+        state.lock().unwrap().mod_fingerprints.insert(root_key(&mods), prints(&[p("|a", "s", None)]));
+        assert!(held().is_empty(), "emptied: its old records hold nothing");
+        // the same folder another way, and one around or inside this one, are no other install
+        std::fs::write(here.join("Mine_9999999_P.pak"), b"x").unwrap();
+        for same in [dir.path().join("Here"), here.join("Sub"), PathBuf::from(format!(r"{}\.\~mods", dir.path().join("Here").display()))] {
+            std::fs::create_dir_all(&same).unwrap();
+            leaving(&mut state.lock().unwrap(), &same);
+        }
+        let link = dir.path().join("Link");
+        let made = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(&link).arg(dir.path().join("Here")).output().unwrap();
+        assert!(made.status.success());
+        leaving(&mut state.lock().unwrap(), &link.join("~mods"));
+        assert!(held().is_empty());
+        // its drive is not there to ask: what the last scan found, not what it had lost by then
+        if let Some(drive) = ('A'..='Z').map(|d| PathBuf::from(format!(r"{d}:\"))).find(|d| !d.exists()) {
+            let mut gone = p("|gone", "g", None);
+            gone.1.missing_since = Some(1);
+            state.lock().unwrap().mod_fingerprints.insert(root_key(&drive.join("Game").join("Paks").join("~mods")), prints(&[p("|far", "s", None), gone]));
+            assert_eq!(held(), ["|far"]);
+        }
+        // and a folder no longer in use answers for nothing
+        state.lock().unwrap().game_path = mods;
+        assert!(!is_away(&state.lock().unwrap(), "|far"));
     }
 
     #[test]

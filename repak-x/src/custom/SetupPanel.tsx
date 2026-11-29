@@ -221,7 +221,7 @@ const withLastCheck = (g: Galacta): Galacta => lastCheck && !g.latest && lastChe
 export function SetupPanel({ alert, onClose, focus, gamePath, onPickInstall }: {
   alert: Alert; onClose: () => void; focus?: string | null; gamePath: string; onPickInstall: (i: Install) => Promise<void>
 }) {
-  const installs = useInstalls(gamePath)
+  const [installs] = useInstalls(gamePath)
   const [picking, setPicking] = useState<string | null>(null) // the install being switched to
   const [bypass, setBypass] = useState<Bypass | null>(null)
   const [galacta, setGalacta] = useState<Galacta | null>(lastCheck)
@@ -244,22 +244,25 @@ export function SetupPanel({ alert, onClose, focus, gamePath, onPickInstall }: {
   // repakxtra: and a startup toast's card (Snapshots, Ban risk)
   useEffect(() => { const card = focus && ({ previews: '.su-previews', snapshots: '.su-snapshots', safety: '.su-safety-card', installs: '.su-installs' } as Record<string, string>)[focus]; if (card) document.querySelector(card)?.scrollIntoView({ block: 'start' }) }, [focus])
   useEffect(() => { // again when another install was picked: the bypass, Galacta, and the folders are each install's own
-    setBypassError(false); setGalactaError(null)
-    invoke<Bypass>('setup_bypass_status').then(setBypass).catch(e => { setBypassError(true); alert.warning('Signature bypass not checked', String(e)) }) // repakxtra: the card says so too
+    let live = true // an answer about the install before never lands here
+    invoke<Bypass>('setup_bypass_status').then(b => { if (live) setBypass(b) }).catch(e => { if (!live) return; setBypassError(true); alert.warning('Signature bypass not checked', String(e)) }) // repakxtra: the card says so too
     // Its version, What's new and Up to date from the start: without a check this run, a quiet one now (offline: none)
     const at = acted.current // an action from here on makes the quiet check out of date
     invoke<Galacta>('setup_galacta_status', { online: false }).then(g => {
+      if (!live) return
       const known = withLastCheck(g)
       setGalacta(known)
-      if (!known.latest && autoCheck()) invoke<Galacta>('setup_galacta_status', { online: true }).then(o => { if (acted.current === at) setGalacta(remember(o)) }).catch(() => {})
-    }).catch(e => setGalactaError(String(e))) // repakxtra: never Checking… for ever
+      if (!known.latest && autoCheck()) invoke<Galacta>('setup_galacta_status', { online: true }).then(o => { if (live && acted.current === at) setGalacta(remember(o)) }).catch(() => {})
+    }).catch(e => { if (live) setGalactaError(String(e)) }) // repakxtra: never Checking… for ever
     invoke<{ id: string; depth: number }[]>('get_folders')   // subfolders by their path below ~mods ("A/B")
-      .then(fs => setFolders((fs ?? []).filter(f => f.depth > 0).map(f => f.id))).catch(() => {})
+      .then(fs => { if (live) setFolders((fs ?? []).filter(f => f.depth > 0).map(f => f.id)) }).catch(() => {})
+    return () => { live = false; setBypass(null); setBypassError(false); setGalacta(null); setGalactaError(null) }
   }, [gamePath])
   const pick = async (i: Install) => {
-    setPicking(i.paks)
-    acted.current++ // a check of the other install that is still out never lands here
-    try { await onPickInstall(i) } finally { setPicking(null) }
+    setPicking(i.paks); setBusy('pick') // every card's buttons wait: they act on the install in use
+    setConfirmOff(null); setAskGalacta(false) // a question asked about the other one
+    acted.current++
+    try { await onPickInstall(i) } finally { setPicking(null); setBusy(null) }
   }
 
   const run = async <T,>(what: string, f: () => Promise<T>) => {
@@ -456,8 +459,8 @@ export function SetupPanel({ alert, onClose, focus, gamePath, onPickInstall }: {
           </button>
           <div className="t-acc-panel" data-open={advanced} ref={el => el?.toggleAttribute('inert', !advanced)}>
             <div className="t-acc-panel-inner su-group-inner">
-              <SnapshotCard alert={alert} primary={!bypassNext && !galactaNext && !previewNext} />
-              <SafetyCard alert={alert} />
+              <SnapshotCard key={`s${gamePath}`} alert={alert} primary={!bypassNext && !galactaNext && !previewNext} />
+              <SafetyCard key={`p${gamePath}`} alert={alert} />
             </div>
           </div>
         </div>

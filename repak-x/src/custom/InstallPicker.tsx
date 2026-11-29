@@ -22,16 +22,17 @@ export const recommended = (installs: Install[]) => installs.find(i => i.reason)
 /** Opens Setup at its Game install card. */
 export const openInstallSetup = () => window.dispatchEvent(new CustomEvent('repakxtra-open-setup', { detail: 'installs' }))
 
-/** The installs found, asked again when the mods folder changes. Fewer than two: nothing to pick. */
-export function useInstalls(gamePath: string, on = true) {
+/** The installs found (asked again when the mods folder changes), and a way to ask again. Fewer than two: nothing to pick. */
+export function useInstalls(gamePath: string, on = true): [Install[], () => void] {
   const [installs, setInstalls] = useState<Install[]>([])
+  const [again, setAgain] = useState(0)
   useEffect(() => {
     if (!on) return
     let live = true
     invoke<Install[]>('xtra_game_installs').then(list => { if (live) setInstalls(list ?? []) }, () => undefined)
     return () => { live = false }
-  }, [gamePath, on])
-  return installs.length > 1 ? installs : []
+  }, [gamePath, on, again])
+  return [installs.length > 1 ? installs : [], () => setAgain(n => n + 1)]
 }
 
 /** One row per install, the whole row picks it. */

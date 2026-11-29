@@ -87,7 +87,7 @@ if (import.meta.env.DEV) {
   console.assert(heroInTitle('Venom replaces Hulk', cast) === 'Hulk' && heroInTitle('Hulk and Venom', cast) === 'Hulk', 'replace: the second')
   console.assert(heroInTitle('Big Smoke as Punisher', cast) === 'The Punisher' && heroInTitle('Spiderman Miles', cast) === 'Spider-Man' && heroInTitle('Dr. Strange cape', cast) === 'Doctor Strange', 'other spellings')
   const now = ['Bruce Banner', 'Venom', 'Iron Man', 'Jeff The Land Shark', 'Gorr The God Butcher']
-  console.assert(heroInTitle('Venom replaces Hulk', now) === 'Bruce Banner' && heroInTitle('Jeff Plush', now) === 'Jeff The Land Shark' && heroInTitle('Gorr recolor', now) === 'Gorr The God Butcher', 'a renamed hero by its old name')
+  console.assert(heroInTitle('Venom replaces Hulk', now) === 'Bruce Banner' && heroInTitle('Jeff Plush', now) === 'Jeff The Land Shark' && heroInTitle('Gorr recolor', now) === 'Gorr The God Butcher' && heroInTitle('Armor recolor for Iron Man', now) === 'Iron Man', 'a renamed hero by its old name')
   console.assert(heroOfName('Hulk - Maestro') === 'Bruce Banner' && norm('Hulk') === norm('Bruce Banner'), 'an old name is the hero, and finds its portrait')
   console.assert(heroInTitle('Skip intro movies', cast) === '' && heroInTitle('Ironmanic', cast) === '', 'whole words only')
   console.assert(norm('Jeff the Land Shark') === norm('Jeff the Landshark'), "Nexus's spelling finds the game's")

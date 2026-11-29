@@ -64,6 +64,23 @@ try {
     writeLoadouts([{ id: 'x', name: 'X', label: 'Other', on: ['|Cap'], scope: ['|Cap'] }])
     syncLoadoutKeys(listed, ['|cap'])
     assert.equal(readLoadouts()[0].on.join(), '|Cap', 'not put back')
+    // renamed while the app was closed: the first list after a start adds it too, once
+    localStorage.clear()
+    writeLoadouts([{ id: 'x', name: 'X', label: 'Other', on: ['|Cap'], scope: ['|Cap'] }])
+    setModsRoot(B); syncLoadoutKeys(list(B, ['Other.pak']), []); setModsRoot(A)
+    syncLoadoutKeys(listed, ['|cap'])
+    assert.equal(readLoadouts()[0].on.join(), '|Cap,|Hat')
+    // an in-app rename or Keep both of a mod both have: the new key beside the old one, also in Recently deleted
+    const { renameModKey } = await server.ssrLoadModule('/src/custom/loadoutStore.ts')
+    renameModKey('|Cap', '|Bowler', true)
+    assert.equal(readLoadouts()[0].on.join(), '|Cap,|Hat,|Bowler')
+    renameModKey('|Hat', '|Fez', true)
+    assert.equal(readLoadouts()[0].on.join(), '|Cap,|Fez,|Bowler', 'one only this install has is replaced')
+    const { renameSource } = await server.ssrLoadModule('/src/custom/nexusSource.tsx')
+    const K = 'repakxtra.nexusSources', src = { modId: 1, fileId: 2 }
+    localStorage.setItem(K, JSON.stringify({ cap: src, hat: src }))
+    renameSource('Cap', 'Bowler'); renameSource('Hat', 'Fez')
+    assert.deepEqual(Object.keys(JSON.parse(localStorage.getItem(K))).sort(), ['bowler', 'cap', 'fez'], 'a Nexus source stays for the mod the other install has')
     localStorage.clear()
     setModsRoot('')
     console.log('PASS loadouts: two installs')

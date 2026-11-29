@@ -223,6 +223,9 @@ export function sweepMediaOnce() {
 }
 
 let lastKeys: string[] | null = null
+/** "old key>new key" of the moves syncLoadoutKeys added beside the old key (another install of the game has that mod). */
+const KEPT_BOTH = 'repakxtra.loadouts.keptBoth'
+const keptBoth = (): string[] => { try { const v = JSON.parse(localStorage.getItem(KEPT_BOTH) ?? '[]'); return Array.isArray(v) ? v : [] } catch { return [] } }
 let lastRoot = '' // the mods folder lastKeys is of
 const BACKUP = 'repakxtra.loadouts.backupV1'
 const hasLegacy = (l: Loadout) => [...l.on, ...l.scope].some(k => !isMemberKey(k))
@@ -252,8 +255,8 @@ export function syncLoadoutKeys(mods: Mod[], away: string[] | null = []) {
   for (const m of held ? [] : mods) {
     const from = (m as { relinked_from?: string }).relinked_from
     // one old key two mods name (renamed twice within the 7 days): neither, and no name guess for it either ('')
-    // one another install still has follows only as it happens: later lists say it again, also after the user removed it
-    if (from && isAway(modKey(from)) && !lastKeys?.includes(modKey(from))) continue
+    // one another install still has is added once: later lists say it again, also after the user took it out again
+    if (from && isAway(modKey(from)) && keptBoth().includes(`${modKey(from)}>${modKey(m.path)}`)) continue
     if (from && !installed.has(modKey(from))) found.set(modKey(from), found.has(modKey(from)) ? '' : modKey(m.path))
   }
   const ends = new Set([...found.values()].filter(Boolean))
@@ -283,6 +286,8 @@ export function syncLoadoutKeys(mods: Mod[], away: string[] | null = []) {
       const fixed = all.map(r => { if (!restorable(r)) return r; const l = resolveKeys(r.loadout, byName, moved, opts); return l === r.loadout ? r : { ...r, loadout: l } })
       if (fixed.some((r, i) => r !== all[i])) { putDeleted(LIVE, fixed); notify() }
     }
+    const both = [...found].filter(([from, to]) => to && isAway(from)).map(([from, to]) => `${from}>${to}`)
+    if (both.length) localStorage.setItem(KEPT_BOTH, JSON.stringify([...keptBoth(), ...both].slice(-300)))
     if (relinked?.size) recordActivity('relink', [...relinked]) // What changed? folds it into the scan's Rust row
   } catch (e) {
     console.warn('Loadout members not updated:', e) // left as they were; the next list tries again
@@ -365,13 +370,14 @@ export const renameModKey = (oldKey: string, newKey: string, keep = false) => {
   if (normKey(oldKey) === normKey(newKey)) return
   if (keep && isAway(normKey(oldKey))) {
     const add = (keys: string[]) => keys.some(k => normKey(k) === normKey(oldKey)) ? [...new Set([...keys, normKey(newKey)])] : keys
-    writeLoadouts(readLoadouts().map(l => ({ ...l, on: add(l.on), scope: add(l.scope) })))
-    return
-  }
-  writeLoadouts(renameKeyIn(readLoadouts(), oldKey, newKey))
+    rename(list => list.map(l => ({ ...l, on: add(l.on), scope: add(l.scope) })))
+  } else rename(list => renameKeyIn(list, oldKey, newKey))
+}
+const rename = (to: (list: Loadout[]) => Loadout[]) => {
+  writeLoadouts(to(readLoadouts()))
   try { // and in Recently deleted, so a restored loadout still finds it
     const items = parseDeleted(LIVE.getItem(DELETED))
-    const moved = renameKeyIn(items.map(r => r.loadout), oldKey, newKey)
+    const moved = to(items.map(r => r.loadout))
     putDeleted(LIVE, items.map((r, i) => ({ ...r, loadout: moved[i] })))
   } catch (e) { console.warn('Deleted loadouts not renamed:', e) }
 }

@@ -5,7 +5,7 @@
 // two looks merged, a look kept apart, heroes kept together, a mod moved by hand, a name. Every proposal says why it
 // formed (Why), so the page can show it. Pure.
 import { memberName } from './loadoutIdentity'
-import { heroName, oldNames, savedName } from './heroAliases'
+import { heroName, savedName } from './heroAliases'
 
 export type Candidate = { key: string; hero: string } // hero: '' when the mod names none (or several)
 
@@ -50,7 +50,8 @@ export const ruleWords = (text: string) => [...new Set((text.match(PIECE) ?? [])
 
 /** Every word in a mod's name and what it did. `hero`'s own words, type words and numbers drop out unless kept. */
 export function explain(name: string, hero = '', rules: Rules = NO_RULES): Word[] {
-  const own = new Set([hero, ...oldNames(hero)].join(' ').toLowerCase().split(/\W+/).filter(Boolean)) // its old names' words too
+  // a renamed hero by its old name's words only: the rules saved for it name looks without those
+  const own = new Set(savedName(hero).toLowerCase().split(/\W+/).filter(Boolean))
   return (name.match(PIECE) ?? []).map(text => {
     const word = text.toLowerCase()
     const kind: WordKind = rules.ignore.includes(word) ? 'ignored' : rules.keep.includes(word) ? 'look'
@@ -304,6 +305,7 @@ if (import.meta.env.DEV) {
     console.assert(read.pins.y === 'mod:a@Hulk', "a mod's own key is no hero")
     const back = JSON.parse(writeRules(read)), was = JSON.parse(saved)
     console.assert(['names', 'merge', 'split', 'pins', 'keep'].every(x => JSON.stringify(back[x]) === JSON.stringify(was[x])), 'saved again as an older build reads them')
+    console.assert(words('JeffSharkPajamasMesh', 'Jeff The Land Shark').join() === 'shark pajamas'.split(' ').join() && words('GorrGoldArmorMesh', 'Gorr The God Butcher').join() === 'gold,armor', 'a look saved before the rename keeps its words')
     console.assert(words('HulkGreenMesh', 'Bruce Banner').join() === 'green' && words('JeffLandsharkPink', 'Jeff The Land Shark').join() === 'pink', "a hero's old name never names a look")
     console.assert(names(propose([m('HulkGreenMesh', 'Bruce Banner'), m('GreenIcons', 'Bruce Banner')], [], read)) === 'Gamma:2', 'and its saved name still applies')
   }

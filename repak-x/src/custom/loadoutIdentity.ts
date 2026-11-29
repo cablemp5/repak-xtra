@@ -17,6 +17,8 @@ export const modsRoot = () => root
 // every install, so a member another one still has is never replaced: a move seen here adds the new key beside it
 let away = new Set<string>(), awayNames = new Set<string>()
 export const isAway = (key: string) => away.has(memberKey(key).toLowerCase())
+/** The names (lowercase) of the mods other installs have, for what is kept by name. */
+export const awayModNames = () => awayNames
 export const setAway = (keys: string[]) => { away = new Set(keys); awayNames = new Set(keys.map(k => k.slice(k.lastIndexOf(SEP) + 1))) }
 /** File name without on/off extension and priority suffix ("!" kept): the preview cache key, and the name a mod shows.
  *  A member key gives its name. */

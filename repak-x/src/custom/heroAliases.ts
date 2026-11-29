@@ -4,7 +4,8 @@ import aliases from '../data/hero_aliases.json'
 
 const key = (name: string) => name.trim().toLowerCase()
 const byOld = new Map(aliases.flatMap(a => a.old.map(o => [key(o), a.name] as const)))
-const oldOf = new Map(aliases.map(a => [key(a.name), a.old]))
+// "Armor**" (a placeholder the hero list had) is no name anyone types
+const oldOf = new Map(aliases.map(a => [key(a.name), a.old.filter(o => !o.includes('*'))]))
 
 /** A hero's name today, from any name it had ("Hulk", "Hulk - Maestro"). Any other text comes back as it is. Pure. */
 export const heroName = (name: string) => {
@@ -31,5 +32,6 @@ if (import.meta.env?.DEV) {
   }
   console.assert(savedName('Bruce Banner') === 'Hulk' && savedName('Iron Fist') === 'Iron Fist' && savedName('Black Panther') === 'Black Panther', 'saved as builds from before the rename write it')
   console.assert(heroName('Hulkbuster') === 'Hulkbuster' && heroName('') === '' && !heroMatches('Black Panther', 'hulk'), 'other names stay')
+  console.assert(!heroMatches('Gorr The God Butcher', 'armor') && heroName('Armor**') === 'Gorr The God Butcher', 'a placeholder is the hero, but no name to search by')
   console.assert(heroMatches('Jeff The Land Shark', 'landshark'), 'an old spelling finds it')
 }
