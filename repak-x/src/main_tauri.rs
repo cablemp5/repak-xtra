@@ -773,6 +773,21 @@ fn watch_mods_folder(window: &Window, game_path: &Path, watcher_state: &WatcherS
 
 #[tauri::command]
 async fn get_pak_files(state: State<'_, Arc<Mutex<AppState>>>) -> Result<Vec<ModEntry>, String> {
+    list_mods(state.inner(), &|| ()) // repakxtra
+}
+
+/// repakxtra: the mod list. When another window's scan changed the records during the walk, nothing follows from it and
+/// nothing would ask again, so it walks once more: the records then hold still unless a mod changes again, which the
+/// watcher reports. `walked` runs after each walk (a test's other window).
+fn list_mods(state: &Arc<Mutex<AppState>>, walked: &dyn Fn()) -> Result<Vec<ModEntry>, String> {
+    match walk_mods(state, walked)? {
+        (_, true) => walk_mods(state, walked).map(|(mods, _)| mods),
+        (mods, false) => Ok(mods),
+    }
+}
+
+/// repakxtra: the list, and whether another scan's newer records held it back.
+fn walk_mods(state: &Arc<Mutex<AppState>>, walked: &dyn Fn()) -> Result<(Vec<ModEntry>, bool), String> {
     let scan_started = std::time::Instant::now();
     // repakxtra: copies what the scan needs and lets go of the state, so the walk never holds up other commands
     let game_path = state.lock().unwrap().game_path.clone(); // repakxtra: tags are read after the walk
@@ -781,7 +796,7 @@ async fn get_pak_files(state: State<'_, Arc<Mutex<AppState>>>) -> Result<Vec<Mod
     info!("Loading mods from: {}", game_path.display());
 
     if game_path.as_os_str().is_empty() {
-        return Ok(Vec::new()); // repakxtra: no game folder yet (a first launch): no mods, not an error toast
+        return Ok((Vec::new(), false)); // repakxtra: no game folder yet (a first launch): no mods, not an error toast
     }
     if !game_path.exists() {
         ui_log::error(
@@ -797,7 +812,7 @@ async fn get_pak_files(state: State<'_, Arc<Mutex<AppState>>>) -> Result<Vec<Mod
     // Scan root ~mods directory and all subdirectories recursively (no depth limit)
     let mut walk_failed = false; // repakxtra: a folder it could not read hides mods, so nothing relinks then
     let era = crate::xtra_mutation::era(); // repakxtra: and any mod change during the walk
-    let seen = crate::xtra_fingerprints::records(game_path, state.inner()); // repakxtra: and any other scan's
+    let seen = crate::xtra_fingerprints::records(game_path, state); // repakxtra: and any other scan's
     for entry in WalkDir::new(&game_path).into_iter().filter_entry(crate::xtra_bundle::library_walk) /* repakxtra */.filter_map(|e| e.map_err(|_| walk_failed = true).ok()) {
         // repakxtra: a .pak.off set (RivalsFPS's off state) becomes this app's off state here, so every feature knows it
         let adopted = entry.file_type().is_file().then(|| crate::xtra_offfiles::adopt(entry.path())).flatten();
@@ -893,10 +908,13 @@ async fn get_pak_files(state: State<'_, Arc<Mutex<AppState>>>) -> Result<Vec<Mod
         log::warn!("[relink] skipped: a folder in the mods folder could not be read");
     }
     let paths: Vec<PathBuf> = mods.iter().map(|m| m.path.clone()).collect();
-    let relinked = !walk_failed && crate::xtra_respace::relink(game_path, &paths, state.inner(), era, seen);
+    walked();
+    let relinked = !walk_failed && crate::xtra_respace::relink(game_path, &paths, state, era, seen.clone());
+    let unhashed = crate::xtra_fingerprints::unhashed;
+    let outdated = !relinked && !walk_failed && unhashed(&crate::xtra_fingerprints::records(game_path, state)) != unhashed(&seen);
     {
         // tags as they are now: this scan or another one running beside it (VFX Updater, Galacta) may have moved some
-        let from = crate::xtra_fingerprints::relinked_from(game_path, &paths, state.inner());
+        let from = crate::xtra_fingerprints::relinked_from(game_path, &paths, state);
         let s = state.lock().unwrap();
         for (m, from) in mods.iter_mut().zip(from) {
             m.custom_tags = xtra_tags::of(&s, &m.path);
@@ -916,7 +934,7 @@ async fn get_pak_files(state: State<'_, Arc<Mutex<AppState>>>) -> Result<Vec<Mod
             scan_started.elapsed().as_millis()
         ),
     );
-    Ok(mods)
+    Ok((mods, outdated))
 }
 
 #[tauri::command]
@@ -4358,6 +4376,48 @@ mod toggle_and_delete_tests {
         assert!(super::another_mod_uses_key(dir.path(), &a_new, "Skin", super::get_mod_key));
         std::fs::remove_file(&b_copy).unwrap();
         assert!(!super::another_mod_uses_key(dir.path(), &a_new, "Skin", super::get_mod_key));
+    }
+}
+
+#[cfg(test)]
+mod list_mods_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    /// The Mod Updater lists the folder beside the Library: whichever gets there second still says what was renamed.
+    #[test]
+    fn a_list_held_back_by_another_windows_scan_walks_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let mods = dir.path().join("~mods");
+        std::fs::create_dir_all(&mods).unwrap();
+        std::fs::write(mods.join("zzListCap_9999999_P.pak"), b"mod").unwrap();
+        let state = Arc::new(Mutex::new(AppState { game_path: mods.clone(), ..Default::default() }));
+        assert!(!list_mods(&state, &|| ()).unwrap()[0].relink_held);
+        std::fs::rename(mods.join("zzListCap_9999999_P.pak"), mods.join("zzListHat_9999999_P.pak")).unwrap();
+        let walks = Cell::new(0);
+        let other_window = || {
+            walks.set(walks.get() + 1);
+            if walks.get() == 1 {
+                walk_mods(&state, &|| ()).unwrap();
+            }
+        };
+        let list = list_mods(&state, &other_window).unwrap();
+        assert_eq!(walks.get(), 2);
+        assert!(!list[0].relink_held);
+        assert_eq!(list[0].relinked_from.as_deref(), Some(mods.join("zzListCap_9999999_P.pak").as_path()));
+        // a list nothing held back, or one a mod change held back, walks once
+        for changing in [false, true] {
+            walks.set(0);
+            let edit = Cell::new(None);
+            let list = list_mods(&state, &|| {
+                walks.set(walks.get() + 1);
+                if changing {
+                    edit.set(crate::xtra_mutation::edit().ok());
+                }
+            })
+            .unwrap();
+            assert_eq!((walks.get(), list[0].relink_held), (1, changing));
+        }
     }
 }
 

@@ -227,7 +227,7 @@ export function SetupPanel({ alert, onClose, focus, gamePath, onPickInstall }: {
   const [galacta, setGalacta] = useState<Galacta | null>(lastCheck)
   const [galactaError, setGalactaError] = useState<string | null>(null) // repakxtra: its state could not be read
   const [bypassError, setBypassError] = useState(false) // repakxtra: the same for the bypass
-  const [folders, setFolders] = useState<string[]>([])
+  const [folders, setFolders] = useState<string[] | null>(null) // null: not read yet, so an install waits for it
   const [folder, setFolder] = useState(HERE) // the saved one, once this install's folders show it has it
   const [auto, setAuto] = useState(autoCheck())
   const [busy, setBusy] = useState<string | null>(null)
@@ -260,8 +260,8 @@ export function SetupPanel({ alert, onClose, focus, gamePath, onPickInstall }: {
         const there = (fs ?? []).filter(f => f.depth > 0).map(f => f.id), saved = savedItem(FOLDER_KEY)
         setFolders(there)
         setFolder(saved && there.includes(saved) ? saved : HERE) // a folder picked for another install is none of this one's
-      }).catch(() => { if (live) setFolder(HERE) })
-    return () => { live = false; setFolders([]); setFolder(HERE); setBypass(null); setBypassError(false); setGalacta(null); setGalactaError(null) }
+      }).catch(() => { if (live) { setFolders([]); setFolder(HERE) } })
+    return () => { live = false; setFolders(null); setFolder(HERE); setBypass(null); setBypassError(false); setGalacta(null); setGalactaError(null) }
   }, [gamePath])
   const pick = async (i: Install) => {
     setPicking(i.paks); setBusy('pick') // every card's buttons wait: they act on the install in use
@@ -444,13 +444,13 @@ export function SetupPanel({ alert, onClose, focus, gamePath, onPickInstall }: {
             )}
             {(!g?.installed || g.up_to_date === false) && (
               <div className="su-actions">
-                <button type="button" className={mainBtn(galactaNext && !g?.disabled)} disabled={Boolean(busy)} onClick={install}>
+                <button type="button" className={mainBtn(galactaNext && !g?.disabled)} disabled={Boolean(busy) || !folders} onClick={install}>
                   {busy === 'install-galacta' ? 'Installing…' : g?.installed ? `Update${g.latest ? ` to ${g.latest}` : ''}` : 'Install'}
                 </button>
                 <span className="su-option">
                   <span>into</span>
                   <CustomDropdown value={folder} onChange={v => { setFolder(v); localStorage.setItem(FOLDER_KEY, v) }}
-                    options={[{ value: HERE, label: g?.installed ? 'Where it is now' : 'Mods folder' }, ...folders.map(f => ({ value: f, label: `~mods/${f}` }))]} />
+                    options={[{ value: HERE, label: g?.installed ? 'Where it is now' : 'Mods folder' }, ...(folders ?? []).map(f => ({ value: f, label: `~mods/${f}` }))]} />
                 </span>
               </div>
             )}
