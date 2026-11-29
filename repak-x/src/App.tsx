@@ -2165,8 +2165,7 @@ function App() {
       setGamePath(path)
       if (launcherType !== i.launcher) void saveAllSettings({ launcherType: i.launcher })
       setStatus('Game path set: ' + path)
-      await loadMods()
-      await loadFolders()
+      void loadMods().then(loadFolders) // not waited for: it reads every mod's details, and the folder is already the new one
     } catch (error) {
       setStatus('Error setting game path: ' + error)
       alert.error('Game folder not set', String(error))

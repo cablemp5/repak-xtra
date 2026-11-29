@@ -253,11 +253,12 @@ export function syncLoadoutKeys(mods: Mod[], away: string[] | null = []) {
   // has the old key again.
   const installed = new Set(keys)
   const found = new Map<string, string>()
+  const kept = keptBoth()
   for (const m of held ? [] : mods) {
     const from = (m as { relinked_from?: string }).relinked_from
     // one old key two mods name (renamed twice within the 7 days): neither, and no name guess for it either ('')
     // one another install still has is added once: later lists say it again, also after the user took it out again
-    if (from && isAway(modKey(from)) && keptBoth().includes(`${modKey(from)}>${modKey(m.path)}`)) continue
+    if (from && isAway(modKey(from)) && !lastKeys?.includes(modKey(from)) && kept.includes(`${modKey(from)}>${modKey(m.path)}`)) continue
     if (from && !installed.has(modKey(from))) found.set(modKey(from), found.has(modKey(from)) ? '' : modKey(m.path))
   }
   const ends = new Set([...found.values()].filter(Boolean))
@@ -288,7 +289,9 @@ export function syncLoadoutKeys(mods: Mod[], away: string[] | null = []) {
       if (fixed.some((r, i) => r !== all[i])) { putDeleted(LIVE, fixed); notify() }
     }
     const both = [...found].filter(([from, to]) => to && isAway(from)).map(([from, to]) => `${from}>${to}`)
-    if (both.length) localStorage.setItem(KEPT_BOTH, JSON.stringify([...keptBoth(), ...both].slice(-300)))
+    // one whose old key is here again can be renamed again
+    const marks = held ? kept : [...new Set([...kept, ...both])].filter(k => !installed.has(k.slice(0, k.indexOf('>')))).slice(-300)
+    if (marks.join() !== kept.join()) localStorage.setItem(KEPT_BOTH, JSON.stringify(marks))
     if (relinked?.size) recordActivity('relink', [...relinked]) // What changed? folds it into the scan's Rust row
   } catch (e) {
     console.warn('Loadout members not updated:', e) // left as they were; the next list tries again

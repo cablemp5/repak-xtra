@@ -134,19 +134,21 @@ pub struct Installed {
     size: u64,
 }
 
-/// Every mod's .pak (on or off) under a mods folder, as the Library lists them.
-pub fn mod_files(root: &Path) -> impl Iterator<Item = PathBuf> {
+/// Every mod's .pak (on or off) under a mods folder, as the Library lists them. `unread`: a folder could not be read.
+pub fn mod_files(root: &Path, unread: &mut bool) -> Vec<PathBuf> {
     walkdir::WalkDir::new(root)
         .into_iter()
         .filter_entry(crate::xtra_bundle::library_walk)
-        .flatten()
+        .filter_map(|e| e.map_err(|_| *unread = true).ok())
         .filter(|e| e.file_type().is_file() && !crate::xtra_builtins::is_own(e.path()))
         .filter(|e| matches!(e.path().extension().and_then(|x| x.to_str()), Some("pak" | "bak_repak" | "pak_disabled")))
         .map(|e| e.into_path())
+        .collect()
 }
 
 fn installed(root: &Path) -> Vec<Installed> {
-    mod_files(root)
+    mod_files(root, &mut false)
+        .into_iter()
         .map(|pak| {
             let mut files = vec![pak.clone()];
             files.extend(crate::xtra_bundle::existing_companions(&pak));
@@ -232,12 +234,12 @@ pub fn record(root: &Path, pak: &Path, mut source: Source) {
 
 /// Records follow mods renamed outside the app with "_" for spaces, or renamed or moved any other way (`moved`: old and
 /// new keys, xtra_respace.rs). Returns the new keys.
-pub fn relink(root: &Path, paths: &[PathBuf], moved: &[(String, String)], fresh: usize, away: &std::collections::HashSet<String>) -> Vec<String> {
+pub fn relink(root: &Path, paths: &[PathBuf], moved: &[(String, String)], away: &std::collections::HashSet<String>) -> Vec<String> {
     let installed: Vec<String> = paths.iter().map(|p| key(root, p)).collect();
     with_sources(|map| {
-        let now = &moved[..fresh];
-        let mut moved = crate::xtra_respace::pairs(map.keys(), &installed, moved);
-        moved.retain(|(old, new)| !away.contains(old) || now.iter().any(|(o, n)| o == old && n == new));
+        let found = moved;
+        let mut moved = crate::xtra_respace::pairs(map.keys(), &installed, found);
+        moved.retain(|(old, new)| !away.contains(old) || found.iter().any(|(o, n)| o == old && n == new));
         for (old, new) in &moved {
             let s = if away.contains(old) { map.get(old).cloned() } else { map.remove(old) };
             if let Some(s) = s {

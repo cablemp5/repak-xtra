@@ -70,6 +70,19 @@ try {
     setModsRoot(B); syncLoadoutKeys(list(B, ['Other.pak']), []); setModsRoot(A)
     syncLoadoutKeys(listed, ['|cap'])
     assert.equal(readLoadouts()[0].on.join(), '|Cap,|Hat')
+    // renamed, back, and again: a real second rename is added again, also when every step was while the app was closed
+    for (const closed of [false, true]) {
+      localStorage.clear()
+      writeLoadouts([{ id: 'x', name: 'X', label: 'Other', on: ['|Cap'], scope: ['|Cap'] }])
+      const start = () => { if (closed) { setModsRoot(B); syncLoadoutKeys(list(B, ['Other.pak']), []); setModsRoot(A) } }
+      const cap = [{ path: `${A}/Cap_9999999_P.pak`, enabled: true, relinked_from: `${A}/Hat_9999999_P.pak` }]
+      setModsRoot(A); start(); syncLoadoutKeys(list(A, ['Cap_9999999_P.pak']), ['|cap'])
+      start(); syncLoadoutKeys(listed, ['|cap'])
+      start(); syncLoadoutKeys(cap, ['|cap'])
+      writeLoadouts([{ id: 'x', name: 'X', label: 'Other', on: ['|Cap'], scope: ['|Cap'] }])
+      start(); syncLoadoutKeys(listed, ['|cap'])
+      assert.equal(readLoadouts()[0].on.join(), '|Cap,|Hat', `the second rename, closed: ${closed}`)
+    }
     // an in-app rename or Keep both of a mod both have: the new key beside the old one, also in Recently deleted
     const { renameModKey } = await server.ssrLoadModule('/src/custom/loadoutStore.ts')
     renameModKey('|Cap', '|Bowler', true)

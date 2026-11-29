@@ -457,7 +457,7 @@ export function SetupPanel({ alert, onClose, focus, gamePath, onPickInstall }: {
           <button type="button" className="su-group" aria-expanded={advanced} onClick={() => setAdvanced(v => !v)}>
             Advanced <ChevronRight size={14} className="su-caret" aria-hidden="true" />
           </button>
-          <div className="t-acc-panel" data-open={advanced} ref={el => el?.toggleAttribute('inert', !advanced)}>
+          <div className="t-acc-panel" data-open={advanced} ref={el => el?.toggleAttribute('inert', !advanced || Boolean(picking))}>
             <div className="t-acc-panel-inner su-group-inner">
               <SnapshotCard key={`s${gamePath}`} alert={alert} primary={!bypassNext && !galactaNext && !previewNext} />
               <SafetyCard key={`p${gamePath}`} alert={alert} />

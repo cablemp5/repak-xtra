@@ -597,11 +597,11 @@ async fn set_game_path(
         let mut state = state.lock().unwrap();
         // repakxtra: a folder that could not be saved is not used either, so this run and the next agree
         let old = std::mem::replace(&mut state.game_path, mods_path.clone());
+        xtra_fingerprints::leaving(&mut state, &old);
         if let Err(e) = save_state(&state) {
             state.game_path = old;
             return Err(format!("The game folder could not be saved, so it was not changed: {e}"));
         }
-        xtra_fingerprints::leaving(&mut state, &old);
     }
     // repakxtra: the watcher follows the new folder. Without it the list does not refresh by itself, which the Logs say
     if let Err(e) = watch_mods_folder(&window, &mods_path, &watcher_state) {
@@ -667,11 +667,11 @@ async fn auto_detect_game_path(
                 let mut state = state.lock().unwrap();
                 // repakxtra: a folder that could not be saved is not used either, so this run and the next agree
                 let old = std::mem::replace(&mut state.game_path, mods_path.clone());
+                xtra_fingerprints::leaving(&mut state, &old);
                 if let Err(e) = save_state(&state) {
                     state.game_path = old;
                     return Err(format!("The game folder could not be saved, so it was not changed: {e}"));
                 }
-                xtra_fingerprints::leaving(&mut state, &old);
             }
             let _ = watch_mods_folder(&window, &mods_path, &watcher_state); // repakxtra: the watcher follows the new folder
             ui_log::success(
@@ -1053,7 +1053,7 @@ async fn set_mod_priority(
     };
     let preview_key_shared = preview_hold.is_some()
         && (another_mod_uses_key(&game_path, &path, &old_preview_key, crate::xtra_previews::mod_key)
-            || state.lock().unwrap().away.as_ref().is_some_and(|(_, keys)| xtra_fingerprints::name_away(keys, &old_preview_key)));
+            || xtra_fingerprints::is_name_away(&state.lock().unwrap(), &old_preview_key));
     let preview_migration = if let Some(ref hold) = preview_hold {
         crate::xtra_previews::migrate_key_with_hold(hold, &old_preview_key, &new_preview_key, preview_key_shared)?
     } else {

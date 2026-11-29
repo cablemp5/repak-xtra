@@ -112,7 +112,8 @@ pub fn relink(root: &Path, paths: &[PathBuf], state: &Arc<Mutex<crate::AppState>
     // it) or runs now may have left the walk a half-done folder: the next scan relinks. Holding the gate
     // keeps restores and cleanups out until it is done, without counting as one (scans beside it stay quiet).
     let Some(_reading) = crate::xtra_mutation::reading() else { return false };
-    // what another install of the game still has is not gone: its data stays, and a mod renamed here gets a copy, once
+    // what another install of the game still has is not gone: its data stays, and a mod renamed here gets a copy (tags as
+    // the rename is found, the rest also on a later scan)
     let away = crate::xtra_fingerprints::elsewhere(root, state);
     if era.is_none() || crate::xtra_mutation::era() != era {
         return false;
@@ -137,10 +138,11 @@ pub fn relink(root: &Path, paths: &[PathBuf], state: &Arc<Mutex<crate::AppState>
 
     let tag_key = |p: &Path| crate::xtra_dupes::key(root, p);
     let tag_keys = keys(&tag_key);
-    let renamed_here = |old: &str, new: &str, moved: &[(String, String)]| moved[..fresh].iter().any(|(o, n)| o == old && n == new);
     let tags = {
         let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
         if s.game_path != root {
+            drop(s);
+            crate::xtra_fingerprints::unfind(root, &found[..fresh], state); // tags copy only as a rename is found
             return false;
         }
         let (changed, moved) = follow_tags(&mut s, root, paths, &found, fresh, &away);
@@ -159,7 +161,7 @@ pub fn relink(root: &Path, paths: &[PathBuf], state: &Arc<Mutex<crate::AppState>
         let stored: Vec<String> = crate::xtra_previews::list_mod_previews().into_iter().filter(|k| !form(k)).collect();
         pairs(&stored, &preview_keys, &preview_moved)
             .into_iter()
-            .filter(|(old, new)| !preview_away(old) || renamed_here(old, new, &preview_moved))
+            .filter(|(old, new)| !preview_away(old) || preview_moved.iter().any(|(o, n)| o == old && n == new))
             .filter(|(old, new)| !preview_keys.iter().any(|k| [old, new].iter().any(|o| k.strip_prefix(o.as_str()).is_some_and(|r| r.starts_with('@') && form(r)))))
             .collect()
     };
@@ -183,7 +185,7 @@ pub fn relink(root: &Path, paths: &[PathBuf], state: &Arc<Mutex<crate::AppState>
     if switched() {
         return false;
     }
-    let sources = crate::xtra_dupes::relink(root, paths, &moved(&tag_key), fresh, &away).len();
+    let sources = crate::xtra_dupes::relink(root, paths, &moved(&tag_key), &away).len();
     crate::details_after_scan(state, &found);
 
     let (tags_to, previews_to): (HashSet<&str>, HashSet<&str>) =
@@ -252,12 +254,14 @@ mod tests {
     #[test]
     fn switching_to_another_install_and_back_keeps_records_and_tags() {
         let dir = tempfile::tempdir().unwrap();
-        let (a, b) = (dir.path().join(r"A\~mods"), dir.path().join(r"B\~mods"));
+        let (a, b) = (dir.path().join(r"A\Paks\~mods"), dir.path().join(r"B\Paks\~mods"));
         let put = |root: &Path, rel: &str, text: &str| {
             let p = root.join(rel);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(p, text).unwrap();
         };
+        put(a.parent().unwrap(), "pakchunk0.pak", "game");
+        put(b.parent().unwrap(), "pakchunk0.pak", "game");
         // only in A, in both, and one B has as Repak X renames it
         for (rel, text) in [("Only_9999999_P.pak", "only"), ("Sub/Skin_9999999_P.pak", "skin"), ("My Mod_9999999_P.pak", "mine"), ("Both_9999999_P.pak", "both")] {
             put(&a, rel, text);
@@ -297,6 +301,16 @@ mod tests {
             assert_eq!(crate::xtra_tags::of(&s, &a.join("Both_9999999_P.pak")), ["Both_9999999_P.pak"]);
             assert_eq!(crate::xtra_tags::of(&s, &a.join("My Mod_9999999_P.pak")), ["My Mod_9999999_P.pak"]);
         }
+        // a rename found just as the other install is picked is found again by the next scan
+        std::fs::rename(b.join("Skin_9999999_P.pak"), b.join("Coat_9999999_P.pak")).unwrap();
+        let paths: Vec<PathBuf> = std::fs::read_dir(&b).unwrap().flatten().map(|e| e.path()).collect();
+        state.lock().unwrap().game_path = b.clone();
+        let found = crate::xtra_fingerprints::scan(&b, &paths, &state);
+        assert_eq!(found.len(), 1);
+        crate::xtra_fingerprints::unfind(&b, &found, &state);
+        assert_eq!(scan(&b, &state), found);
+        std::fs::rename(b.join("Coat_9999999_P.pak"), b.join("Skin_9999999_P.pak")).unwrap();
+        scan(&b, &state);
         // later scans say the rename again: tags taken off it in B stay off
         scan(&b, &state);
         crate::xtra_tags::set(&mut state.lock().unwrap(), &b.join("Renamed_9999999_P.pak"), vec![]);
