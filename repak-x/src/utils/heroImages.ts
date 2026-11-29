@@ -12,6 +12,7 @@
 import { convertFileSrc, invoke } from '@tauri-apps/api/core'
 import { useSyncExternalStore } from 'react'
 import { uiLog } from './uiLog'
+import { heroName as currentHero } from '../custom/heroAliases' // repakxtra
 
 export type CharacterDataEntry = {
   name: string
@@ -139,8 +140,8 @@ export function resolveHeroImage(
   if (lowered.includes('unknown') || lowered.includes('multiple')) return fallback
 
   // Fallback: find by base hero name in character data
-  const baseName = heroName.includes(' - ') ? heroName.split(' - ')[0] : heroName
-  const char = (characterData || []).find(c => c.name === baseName)
+  const baseName = currentHero(heroName.includes(' - ') ? heroName.split(' - ')[0] : heroName) // repakxtra: an old name is the hero too
+  const char = (characterData || []).find(c => currentHero(c.name) === baseName)
   const byName = getHeroImageById(char?.id)
   if (byName) return byName
 

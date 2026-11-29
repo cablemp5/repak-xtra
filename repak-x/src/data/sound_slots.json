@@ -804,7 +804,7 @@
   {
    "id": "ult-1011-hero-hulk-team",
    "group": "ult-team",
-   "name": "Hulk",
+   "name": "Bruce Banner",
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1011001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1011001.bnk",
@@ -869,7 +869,7 @@
   {
    "id": "ult-1047-team",
    "group": "ult-team",
-   "name": "Jeff the Landshark",
+   "name": "Jeff The Land Shark",
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1047001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1047001.bnk",
@@ -1548,7 +1548,7 @@
   {
    "id": "ult-1011-hero-hulk-enemy",
    "group": "ult-enemy",
-   "name": "Hulk",
+   "name": "Bruce Banner",
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1011001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1011001.bnk",
@@ -1613,7 +1613,7 @@
   {
    "id": "ult-1047-enemy",
    "group": "ult-enemy",
-   "name": "Jeff the Landshark",
+   "name": "Jeff The Land Shark",
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1047001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1047001.bnk",

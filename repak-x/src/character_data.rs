@@ -236,7 +236,13 @@ pub(crate) fn init_test_cache() {
     cache_character_data(serde_json::from_str(include_str!("data/character_data.json")).unwrap());
 }
 
-fn cache_character_data(skins: Vec<CharacterSkin>) {
+fn cache_character_data(mut skins: Vec<CharacterSkin>) {
+    // repakxtra: renamed heroes under their new names (the saved file keeps its source's, xtra_heroes.rs)
+    for s in &mut skins {
+        if let Some(name) = crate::xtra_heroes::current_name(&s.id, &s.name) {
+            s.name = name.to_string();
+        }
+    }
     crate::xtra_details_cache::character_data_loaded(&skins); // repakxtra: the mod details cache is stamped from this list
     let mut cache = CHARACTER_CACHE.write().unwrap();
     cache.by_skin_id.clear();

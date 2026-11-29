@@ -10,6 +10,7 @@ import TitleBar from '../components/TitleBar'
 import Checkbox from '../components/ui/Checkbox'
 import { useGlobalTooltips } from '../hooks/useGlobalTooltips'
 import { HeroFilter, heroOfName } from './heroFilter'
+import { heroMatches } from './heroAliases'
 import ModRowsSkeleton from './ModRowsSkeleton'
 import { usmapPath } from './ko/load'
 import { canonKey } from './loadoutIdentity'
@@ -103,7 +104,7 @@ function GalactaPanel() {
   const needle = q.trim().toLowerCase()
   const order = (a: Mod, b: Mod) => b.modified - a.modified || a.name.localeCompare(b.name) // newest first
   const heroes = [...new Set(all.map(m => m.hero).filter(Boolean))].sort()
-  const shown = all.filter(m => (!needle || m.name.toLowerCase().includes(needle) || m.hero.toLowerCase().includes(needle)) && (!hero || m.hero === hero)).sort(order)
+  const shown = all.filter(m => (!needle || m.name.toLowerCase().includes(needle) || heroMatches(m.hero, needle)) && (!hero || m.hero === hero)).sort(order)
   // converted mods (their Galacta version is beside them) get their own group, like the Mod Updater's Updated. Rows move
   // there when the list is read again after a run, never in the middle of one
   const groups = [

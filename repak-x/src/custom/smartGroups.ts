@@ -5,6 +5,7 @@
 // two looks merged, a look kept apart, heroes kept together, a mod moved by hand, a name. Every proposal says why it
 // formed (Why), so the page can show it. Pure.
 import { memberName } from './loadoutIdentity'
+import { heroName, oldNames, savedName } from './heroAliases'
 
 export type Candidate = { key: string; hero: string } // hero: '' when the mod names none (or several)
 
@@ -49,7 +50,7 @@ export const ruleWords = (text: string) => [...new Set((text.match(PIECE) ?? [])
 
 /** Every word in a mod's name and what it did. `hero`'s own words, type words and numbers drop out unless kept. */
 export function explain(name: string, hero = '', rules: Rules = NO_RULES): Word[] {
-  const own = new Set(hero.toLowerCase().split(/\W+/).filter(Boolean))
+  const own = new Set([hero, ...oldNames(hero)].join(' ').toLowerCase().split(/\W+/).filter(Boolean)) // its old names' words too
   return (name.match(PIECE) ?? []).map(text => {
     const word = text.toLowerCase()
     const kind: WordKind = rules.ignore.includes(word) ? 'ignored' : rules.keep.includes(word) ? 'look'
@@ -197,17 +198,33 @@ export function rekey(rules: Rules, moves: (key: string) => boolean, to: string,
   return { ...rules, names, merge, split: [...new Set(rules.split.map(m))], pins: Object.fromEntries(Object.entries(rules.pins).map(([k, v]) => [k, m(v)])) }
 }
 
-/** Rules read from storage: anything unreadable is no rule. Pure. */
+/** A look key with its hero's name put through `to` (a mod's own key, "mod:...", names no hero). Pure. */
+const lookHero = (key: string, to: (hero: string) => string) => {
+  const at = key.startsWith('mod:') ? -1 : key.lastIndexOf('@')
+  return at < 0 ? key : key.slice(0, at + 1) + to(key.slice(at + 1))
+}
+const withHeroes = (r: Rules, to: (hero: string) => string): Rules => {
+  const k = (key: string) => lookHero(key, to)
+  return {
+    ...r, split: [...new Set(r.split.map(k))], merge: r.merge.map(m => ({ from: k(m.from), into: k(m.into) })),
+    pins: Object.fromEntries(Object.entries(r.pins).map(([mod, look]) => [mod, k(look)])),
+    names: Object.fromEntries(Object.entries(r.names).map(([look, name]) => [k(look), name])),
+  }
+}
+/** Rules as they are saved: a renamed hero under the name builds from before the rename know. Pure. */
+export const writeRules = (r: Rules) => JSON.stringify(withHeroes(r, savedName))
+
+/** Rules read from storage, a renamed hero under any name it had: anything unreadable is no rule. Pure. */
 export function readRules(json: string | null): Rules {
   try {
     const v = JSON.parse(json ?? 'null') ?? {}
     const strs = (x: unknown) => (Array.isArray(x) ? x.filter((s): s is string => typeof s === 'string') : [])
     const map = (x: unknown) => (x && typeof x === 'object' && !Array.isArray(x)
       ? Object.fromEntries(Object.entries(x).filter((e): e is [string, string] => typeof e[1] === 'string')) : {})
-    return {
+    return withHeroes({
       ignore: strs(v.ignore), keep: strs(v.keep), split: strs(v.split), together: strs(v.together), pins: map(v.pins), names: map(v.names),
       merge: Array.isArray(v.merge) ? v.merge.filter((m: { from?: unknown; into?: unknown }) => typeof m?.from === 'string' && typeof m?.into === 'string') : [],
-    }
+    }, heroName)
   } catch { return NO_RULES }
 }
 
@@ -280,6 +297,16 @@ if (import.meta.env.DEV) {
   }
   console.assert(propose([m('CatboyMesh')], [], r({ names: { [cat]: 'Kitty' } }))[0].name === 'Kitty', 'a name given is kept')
   console.assert(readRules('{"ignore":["a",1],"pins":{"x":"y","z":2},"merge":[{"from":"a"},{"from":"a","into":"b"}]}').ignore.join() === 'a', 'stored rules are checked')
+  {
+    const saved = '{"names":{"green@Hulk":"Gamma"},"merge":[{"from":"a@Hulk","into":"b@Punisher"}],"split":["c@Gorr"],"pins":{"x":"d@Jeff the Landshark","y":"mod:a@Hulk"},"keep":["shiny"]}'
+    const read = readRules(saved)
+    console.assert(read.names['green@Bruce Banner'] === 'Gamma' && read.merge[0].into === 'b@The Punisher' && read.split[0] === 'c@Gorr The God Butcher' && read.pins.x === 'd@Jeff The Land Shark', 'rules saved under old hero names')
+    console.assert(read.pins.y === 'mod:a@Hulk', "a mod's own key is no hero")
+    const back = JSON.parse(writeRules(read)), was = JSON.parse(saved)
+    console.assert(['names', 'merge', 'split', 'pins', 'keep'].every(x => JSON.stringify(back[x]) === JSON.stringify(was[x])), 'saved again as an older build reads them')
+    console.assert(words('HulkGreenMesh', 'Bruce Banner').join() === 'green' && words('JeffLandsharkPink', 'Jeff The Land Shark').join() === 'pink', "a hero's old name never names a look")
+    console.assert(names(propose([m('HulkGreenMesh', 'Bruce Banner'), m('GreenIcons', 'Bruce Banner')], [], read)) === 'Gamma:2', 'and its saved name still applies')
+  }
   console.assert(readRules('garbage').ignore.length === 0, 'unreadable rules are none')
   console.assert(ruleWords('Cat Boy').join() === 'cat,boy' && ruleWords('CatBoy').join() === 'cat,boy' && ruleWords('!!').length === 0, 'a typed rule is cut as names are')
   {

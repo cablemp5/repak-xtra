@@ -13,6 +13,7 @@ import BuiltinMods from './BuiltinMods'
 import { loadoutNames, matchesLoadout } from './homeSearch'
 import { closeMatches } from './smartSearch'
 import { memberName } from './loadoutIdentity'
+import { heroName, oldNames } from './heroAliases'
 import { isTyping } from './hotkeys'
 import { modalOpen } from './dialogFocus'
 import { CardMedia, OnDot } from './loadoutBits'
@@ -59,7 +60,7 @@ function topHero(keys: string[], byKey: Map<string, Mod>, details: LoadoutProps[
     let hero = mod && details?.[mod.path]?.character_name
     if (!hero) continue
     if (hero.startsWith('Multiple Heroes')) hero = 'Multiple heroes'
-    hero = hero.split(' - ')[0] // the backend names skin-specific mods "Hero - Skin"; group by the hero
+    hero = heroName(hero.split(' - ')[0]) // the backend names skin-specific mods "Hero - Skin"; group by the hero
     counts.set(hero, (counts.get(hero) ?? 0) + 1)
   }
   return [...counts].sort((a, b) => b[1] - a[1])[0]?.[0]
@@ -660,7 +661,7 @@ function LoadoutsHome(p: LoadoutProps) {
 
         {close.length > 0 && <p className="lib-close-label lo-close-label">Close matches for “{q}”</p>}
         {groups.map(([group, list]) => {
-          const foldId = groupBy === 'group' ? `group:${groupKey(group)}` : `hero:${group}`
+          const foldId = groupBy === 'group' ? `group:${groupKey(group)}` : `hero:${oldNames(group)[0] ?? group}`
           const isFolded = folded.has(foldId) && drag.dragId === null && !q // a drag or a search opens every group (the saved folding stays)
           return (
           // A collection lights up while a card from another one would land in it

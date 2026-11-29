@@ -25,9 +25,51 @@ pub fn hero_skin(path: &str) -> Option<HeroSkin> {
     Some(HeroSkin { hero: hero.to_string(), skin })
 }
 
+#[derive(serde::Deserialize)]
+struct Alias {
+    id: String,
+    name: String,
+    old: Vec<String>,
+}
+
+/// Heroes whose shown name changed, shared with custom/heroAliases.ts.
+static ALIASES: once_cell::sync::Lazy<Vec<Alias>> = once_cell::sync::Lazy::new(|| serde_json::from_str(include_str!("data/hero_aliases.json")).unwrap_or_default());
+
+/// A hero's name today. `name` is the hero list's, which may still say an old one ("Hulk" for 1011): the file the list
+/// is saved in keeps its source's names (older builds read it too), and the list in memory has the new ones.
+pub fn current_name(id: &str, name: &str) -> Option<&'static str> {
+    ALIASES.iter().find(|a| a.id == id && a.old.iter().any(|o| o.eq_ignore_ascii_case(name.trim()))).map(|a| a.name.as_str())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_renamed_hero_reads_by_its_old_names_and_only_under_its_own_id() {
+        assert!(ALIASES.len() == 5, "the alias file reads");
+        for (id, old, new) in [
+            ("1011", "Hulk", "Bruce Banner"),
+            ("1014", "Punisher", "The Punisher"),
+            ("1047", "Jeff the Landshark", "Jeff The Land Shark"),
+            ("1052", "Iron Fist (lin Lie)", "Iron Fist"),
+            ("1067", "Gorr", "Gorr The God Butcher"),
+        ] {
+            assert_eq!(current_name(id, old), Some(new));
+            assert_eq!(current_name(id, &old.to_uppercase()), Some(new), "any case");
+            assert_eq!(current_name(id, new), None, "a new name stays");
+        }
+        assert_eq!(current_name("1026", "Hulk"), None);
+        assert_eq!(current_name("1011", "Hulkbuster"), None);
+    }
+
+    #[test]
+    fn the_bundled_hero_list_has_no_old_name() {
+        let list: Vec<serde_json::Value> = serde_json::from_str(include_str!("data/character_data.json")).unwrap();
+        for s in &list {
+            assert_eq!(current_name(s["id"].as_str().unwrap(), s["name"].as_str().unwrap()), None, "{s}");
+        }
+    }
 
     fn hs(hero: &str, skin: Option<&str>) -> Option<HeroSkin> {
         Some(HeroSkin { hero: hero.into(), skin: skin.map(Into::into) })

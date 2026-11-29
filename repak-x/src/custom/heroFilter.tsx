@@ -6,25 +6,26 @@ import { invoke } from '@tauri-apps/api/core'
 import { Users } from 'lucide-react'
 import CustomDropdown from '../components/CustomDropdown'
 import bundled from '../data/character_data.json'
+import { heroName, oldNames } from './heroAliases'
 import { FALLBACK_HERO_ID, getHeroImageById, initHeroImages, useHeroImages } from '../utils/heroImages'
 
 type Row = { id: string; name: string }
 // spaces and punctuation left out too, so Nexus's "Jeff the Land Shark" finds "Jeff the Landshark"
-const norm = (name: string) => name.replace(/\s*\(.*\)\s*$/, '').toLowerCase().replace(/[^a-z0-9]/g, '')
+const norm = (name: string) => heroName(name).replace(/\s*\(.*\)\s*$/, '').toLowerCase().replace(/[^a-z0-9]/g, '')
 const idsOf = (rows: Row[]) => new Map(rows.filter(r => /^10\d\d$/.test(r.id)).map(r => [norm(r.name), r.id]))
 let live: Map<string, string> | null = null
 let pending: Promise<Map<string, string>> | null = null
 
 /** The one hero a mod is for, from its character name ("Black Panther - Catboy" -> Black Panther), or '' for none or
  *  several. A note in brackets is not part of the name. */
-export const heroOfName = (c?: string | null) => (c && !c.startsWith('Multiple') ? c.split(' - ')[0].replace(/\s*\(.*\)$/, '').trim() : '')
+export const heroOfName = (c?: string | null) => (c && !c.startsWith('Multiple') ? heroName(c.split(' - ')[0]).replace(/\s*\(.*\)$/, '').trim() : '')
 
 const spaced = (s: string) => s.toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim()
 /** The ways a title may write a hero: whole, run together ("Spiderman"), without "The", only the part before "the"
  *  ("Jeff" for Jeff the Landshark), or "Dr" for Doctor. */
-const spellings = (hero: string) => {
+const spellings = (hero: string): string[] => {
   const n = spaced(hero)
-  return [...new Set([n, n.replace(/ /g, ''), n.replace(/^the /, ''), n.split(' the ')[0], n.replace(/^doctor /, 'dr '), ...(NICKNAMES[n] ?? [])])]
+  return [...new Set([...oldNames(hero).flatMap(spellings), n, n.replace(/ /g, ''), n.replace(/^the /, ''), n.split(' the ')[0], n.replace(/^doctor /, 'dr '), ...(NICKNAMES[n] ?? [])])]
 }
 /** Heroes titles often name by one word (cable, 2026-10-30: "Luna" or "Snow" is a Luna Snow mod) */
 const NICKNAMES: Record<string, string[]> = { 'luna snow': ['luna', 'snow'] }
@@ -85,6 +86,9 @@ if (import.meta.env.DEV) {
   console.assert(heroInTitle('Vegeta (Dragon Ball) as Iron Man', cast) === 'Iron Man' && heroInTitle('Pochita Jeff', cast) === 'Jeff the Landshark', 'a hero in the title, a short name too')
   console.assert(heroInTitle('Venom replaces Hulk', cast) === 'Hulk' && heroInTitle('Hulk and Venom', cast) === 'Hulk', 'replace: the second')
   console.assert(heroInTitle('Big Smoke as Punisher', cast) === 'The Punisher' && heroInTitle('Spiderman Miles', cast) === 'Spider-Man' && heroInTitle('Dr. Strange cape', cast) === 'Doctor Strange', 'other spellings')
+  const now = ['Bruce Banner', 'Venom', 'Iron Man', 'Jeff The Land Shark', 'Gorr The God Butcher']
+  console.assert(heroInTitle('Venom replaces Hulk', now) === 'Bruce Banner' && heroInTitle('Jeff Plush', now) === 'Jeff The Land Shark' && heroInTitle('Gorr recolor', now) === 'Gorr The God Butcher', 'a renamed hero by its old name')
+  console.assert(heroOfName('Hulk - Maestro') === 'Bruce Banner' && norm('Hulk') === norm('Bruce Banner'), 'an old name is the hero, and finds its portrait')
   console.assert(heroInTitle('Skip intro movies', cast) === '' && heroInTitle('Ironmanic', cast) === '', 'whole words only')
   console.assert(norm('Jeff the Land Shark') === norm('Jeff the Landshark'), "Nexus's spelling finds the game's")
 }
