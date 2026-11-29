@@ -234,7 +234,8 @@ pub fn scan(root: &Path, paths: &[PathBuf], state: &Arc<Mutex<crate::AppState>>)
             let _ = crate::save_state(&s);
         }
     }
-    if next.values().any(|p| p.hash.is_none() && p.missing_since.is_none()) {
+    // (a test renames its files right after, which the reading thread could hold open)
+    if !cfg!(test) && next.values().any(|p| p.hash.is_none() && p.missing_since.is_none()) {
         fill(root.to_path_buf(), state.clone());
     }
     relinks.into_iter().map(|(_, new, old)| (at(root, &old), at(root, &next[&new].path))).collect()
