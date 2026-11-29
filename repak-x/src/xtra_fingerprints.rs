@@ -220,7 +220,6 @@ pub fn scan(root: &Path, paths: &[PathBuf], state: &Arc<Mutex<crate::AppState>>)
         // a scan beside this one got there first: its answer stands, this one relinks nothing. Hashes `fill` added
         // meanwhile are no such change: they are kept.
         let now_held = s.mod_fingerprints.get(&rk).cloned().unwrap_or_default();
-        let unhashed = |m: &Prints| m.iter().map(|(k, p)| (k.clone(), Print { hash: None, ..p.clone() })).collect::<Prints>();
         if s.game_path != root || unhashed(&now_held) != unhashed(&before) {
             return Vec::new();
         }
@@ -241,16 +240,21 @@ pub fn scan(root: &Path, paths: &[PathBuf], state: &Arc<Mutex<crate::AppState>>)
     relinks.into_iter().map(|(_, new, old)| (at(root, &old), at(root, &next[&new].path))).collect()
 }
 
+/// Records without their hashes, which `fill` adds at any time.
+pub fn unhashed(m: &Prints) -> Prints {
+    m.iter().map(|(k, p)| (k.clone(), Print { hash: None, ..p.clone() })).collect()
+}
+
 /// The records of `root`, for `unscan`.
-pub fn records(root: &Path, state: &Mutex<crate::AppState>) -> Option<Prints> {
-    state.lock().unwrap_or_else(|e| e.into_inner()).mod_fingerprints.get(&root_key(root)).cloned()
+pub fn records(root: &Path, state: &Mutex<crate::AppState>) -> Prints {
+    state.lock().unwrap_or_else(|e| e.into_inner()).mod_fingerprints.get(&root_key(root)).cloned().unwrap_or_default()
 }
 
 /// What a scan found could not be followed (another install was picked right then): `root` has its records from before
 /// it again, so the next scan of it finds the same.
-pub fn unscan(root: &Path, before: Option<Prints>, state: &Mutex<crate::AppState>) {
+pub fn unscan(root: &Path, before: Prints, state: &Mutex<crate::AppState>) {
     let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
-    s.mod_fingerprints.insert(root_key(root), before.unwrap_or_default());
+    s.mod_fingerprints.insert(root_key(root), before);
     let _ = crate::save_state(&s);
 }
 

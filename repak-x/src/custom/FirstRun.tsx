@@ -638,7 +638,7 @@ export default function FirstRun({ alert, gamePath, mods: allMods, details, inst
     setPicking(i.paks); setBusy('find') // the installs' buttons wait: they act on the one in use
     try {
       const there = await onPickInstall(i)
-      if (there) startMods.current = new Set(there) // what the install already holds is not "just added"
+      startMods.current = there ? new Set(there) : null // what the install already holds is not "just added" (unread: nothing is)
     } finally { setPicking(null); setBusy(b => (b === 'find' ? null : b)) } // the background setup may have begun its own step
   }
   const setUpAll = async () => {

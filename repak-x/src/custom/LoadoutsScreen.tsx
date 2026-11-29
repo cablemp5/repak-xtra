@@ -661,7 +661,9 @@ function LoadoutsHome(p: LoadoutProps) {
 
         {close.length > 0 && <p className="lib-close-label lo-close-label">Close matches for “{q}”</p>}
         {groups.map(([group, list]) => {
-          const foldId = groupBy === 'group' ? `group:${groupKey(group)}` : `hero:${oldNames(group)[0] ?? group}`
+          // a hero's fold is saved under any name it had (older builds wrote "Iron Fist" or "Iron Fist (lin Lie)"), its old one for them
+          const names = [...oldNames(group), group]
+          const foldId = groupBy === 'group' ? `group:${groupKey(group)}` : `hero:${names.find(n => folded.has(`hero:${n}`)) ?? names[0]}`
           const isFolded = folded.has(foldId) && drag.dragId === null && !q // a drag or a search opens every group (the saved folding stays)
           return (
           // A collection lights up while a card from another one would land in it

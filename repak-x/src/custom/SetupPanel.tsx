@@ -255,8 +255,13 @@ export function SetupPanel({ alert, onClose, focus, gamePath, onPickInstall }: {
       if (!known.latest && autoCheck()) invoke<Galacta>('setup_galacta_status', { online: true }).then(o => { if (live && acted.current === at) setGalacta(remember(o)) }).catch(() => {})
     }).catch(e => { if (live) setGalactaError(String(e)) }) // repakxtra: never Checking… for ever
     invoke<{ id: string; depth: number }[]>('get_folders')   // subfolders by their path below ~mods ("A/B")
-      .then(fs => { if (live) setFolders((fs ?? []).filter(f => f.depth > 0).map(f => f.id)) }).catch(() => {})
-    return () => { live = false; setBypass(null); setBypassError(false); setGalacta(null); setGalactaError(null) }
+      .then(fs => {
+        if (!live) return
+        const there = (fs ?? []).filter(f => f.depth > 0).map(f => f.id), saved = savedItem(FOLDER_KEY)
+        setFolders(there)
+        setFolder(saved && there.includes(saved) ? saved : HERE) // a folder picked for another install is none of this one's
+      }).catch(() => { if (live) setFolder(HERE) })
+    return () => { live = false; setFolders([]); setFolder(HERE); setBypass(null); setBypassError(false); setGalacta(null); setGalactaError(null) }
   }, [gamePath])
   const pick = async (i: Install) => {
     setPicking(i.paks); setBusy('pick') // every card's buttons wait: they act on the install in use
