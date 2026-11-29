@@ -63,4 +63,5 @@
 - Added dragging mods, or all checked mods, onto a folder in the Library's folder tree to move them, and a closed folder opens when you rest on it
 - Added IoStore, Legacy, and Hybrid filters under Format in the Library's Filters
 - Fixed a drop on the Quick Organize card itself installing to the root folder: it now installs to the folder you are viewing
+- Fixed Quick Organize installing into a folder next to the one under the pointer when Windows scaling or the app's zoom is not 100%, and a drop outside its card going into the last folder crossed
 - Fixed the selection bar counting down to 0 as it hides

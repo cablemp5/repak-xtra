@@ -621,6 +621,9 @@ html:not([data-show-encrypted]) :is(.iostore-badge, .hybrid-badge):has(+ .encryp
 html:not([data-show-broken]) .broken-badge { display: none !important; }
 /* Quick Organize off (the default): dragging files in shows only the Install panel, at a readable width */
 html:not([data-show-quick-organize]) .dropzone-card.organize-zone { display: none !important; }
+/* The scroll strips lie over the first and last folder rows, and a drop aimed at those rows missed them (the root row went to
+   the folder open in the Library). Scrolling goes by the pointer's place, so they take no hits */
+.dropzone-overlay .scroll-zone { pointer-events: none; }
 html:not([data-show-quick-organize]) .dropzone-container { max-width: 720px; }
 
 /* ---------- icon sizes: one size per area ---------- */
