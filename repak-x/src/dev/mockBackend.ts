@@ -245,7 +245,7 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
       // localStorage 'mock.installs' = '2' or '3': several installs of the game, the recommended one is Epic's ('mock.noPick'
       // = '1': none is). The folder in use is the first one's until another is picked
       case 'xtra_game_installs': return installs().map(i => ({ ...i, current: data.gamePath === `${i.paks}\\~mods` })).sort((a, b) => Number(!a.reason) - Number(!b.reason))
-      case 'xtra_other_install_keys': return []
+      case 'xtra_other_install_keys': return [data.gamePath.replace(/\\/g, '/').toLowerCase(), []]
       case 'auto_detect_game_path': {
         if (args?.paks) { data.gamePath = `${args.paks}\\~mods`; return wait(0.8).then(() => ({ path: data.gamePath, launcher: installs().find(i => i.paks === args.paks)?.launcher })) }
         if (installs().length > 1) return { path: data.gamePath, several: true }

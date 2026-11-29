@@ -43,7 +43,7 @@ import KoEditor from './custom/ko/KoView' // repakxtra: the KO Editor view, its 
 import SoundsScreen from './custom/SoundsScreen' // repakxtra: the Sounds tab, a sound mod maker
 import ViewModeMenu from './custom/ViewModeMenu' // repakxtra: view buttons folded into one when narrow
 import { loadoutable, modKey, nameKey, renameModKey, setView, syncLoadoutKeys } from './custom/loadoutStore' // repakxtra
-import { setModsRoot } from './custom/loadoutIdentity' // repakxtra
+import { modsRoot, setModsRoot } from './custom/loadoutIdentity' // repakxtra
 import { OpDialogs, gameClosed, opText, retryAfter, runOp, silentRefusal } from './custom/opDialogs' // repakxtra: game open, file in use, name taken
 
 // repakxtra: a quick install asks when the game or another program holds a file, and nothing installed never reads as installed
@@ -1758,6 +1758,7 @@ function App() {
   const loadInitialData = async () => {
     try {
       const path = await invoke('get_game_path').catch(e => { setGamePathLoaded(true); throw e }) as any
+      setModsRoot(path) // repakxtra
       setGamePath(path)
       setGamePathLoaded(true)
 
@@ -1908,7 +1909,9 @@ function App() {
 
       // repakxtra: the listing was its own get_pak_files; and what other installs of the game hold (null: not known)
       const modList = await listing as any
-      const away = await invoke<string[] | null>('xtra_other_install_keys').catch(() => null) // after the scan, which reads them
+      // after the scan, which reads them; of another folder (one picked meanwhile) they say nothing about this list
+      const held = await invoke<[string, string[]] | null>('xtra_other_install_keys').catch(() => null)
+      const away = held && (!modsRoot() || held[0] === modsRoot()) ? held[1] : null
       console.log('Loaded mods:', modList)
       if (mine !== loadModsSeq.current) return modList as ModRecord[] // a newer load is on its way, with the newer list
       syncLoadoutKeys(modList, away) // repakxtra: loadout members follow moved mods and old saves migrate, before the list shows

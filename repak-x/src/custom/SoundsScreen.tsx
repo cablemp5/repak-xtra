@@ -35,10 +35,19 @@ const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p
  *  it ("Double kill.wav", while a plain "Victory.wav" fills neither Match's nor the announcer's) */
 const slotFor = (path: string) => {
   const n = norm(fileName(path))
-  const names = (s: Slot) => [s.name, ...oldNames(s.name)] // a hero's old name too ("Hulk.wav")
-  const full = SLOTS.find(s => names(s).some(x => norm(`${GROUPS.find(g => g.id === s.group)?.name} ${x}`) === n))
-  const plain = SLOTS.filter(s => names(s).some(x => norm(x) === n))
-  return full ?? (plain.length === 1 ? plain[0] : undefined)
+  const called = (names: (s: Slot) => string[]) => {
+    const full = SLOTS.find(s => names(s).some(x => norm(`${GROUPS.find(g => g.id === s.group)?.name} ${x}`) === n))
+    const plain = SLOTS.filter(s => names(s).some(x => norm(x) === n))
+    return full ?? (plain.length === 1 ? plain[0] : undefined)
+  }
+  return called(s => [s.name]) ?? called(s => oldNames(s.name)) // a slot of that name, then a hero's old one ("Hulk" is a slot too)
+}
+
+if (import.meta.env?.DEV) {
+  const friendly = GROUPS.find(g => g.id === 'ult-team')?.name
+  const id = (name: string) => slotFor(`C:\\x\\${friendly} ${name}.wav`)?.id
+  console.assert(id('Hulk') === 'ult-1011-hero-hulk-team' && id('Bruce Banner') === 'ult-1011-banner-team', "a hero's form keeps its own slot")
+  console.assert(Boolean(id('Jeff the Landshark')) && id('Jeff the Landshark') === id('Jeff The Land Shark') && id('Punisher') === id('The Punisher'), 'and an old name finds its hero')
 }
 
 /** Audio as a 16-bit WAV at its own rate (48 kHz here), at most two channels. */

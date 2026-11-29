@@ -804,7 +804,7 @@
   {
    "id": "ult-1011-hero-hulk-team",
    "group": "ult-team",
-   "name": "Bruce Banner",
+   "name": "Hulk",
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1011001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1011001.bnk",
@@ -1548,7 +1548,7 @@
   {
    "id": "ult-1011-hero-hulk-enemy",
    "group": "ult-enemy",
-   "name": "Bruce Banner",
+   "name": "Hulk",
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1011001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1011001.bnk",

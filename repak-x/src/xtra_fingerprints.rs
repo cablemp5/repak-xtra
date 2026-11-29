@@ -319,12 +319,11 @@ fn there(root: &Path) -> There {
     if game { There::Yes } else { There::Gone }
 }
 
-/// `elsewhere` as the last scan of this folder found it, for the loadouts (loadoutStore.ts syncLoadoutKeys). None before
-/// the first one.
+/// `elsewhere` as the last scan found it, and the mods folder that scan was of (loadoutIdentity.ts modsRoot's spelling), for
+/// the loadouts (loadoutStore.ts syncLoadoutKeys). None before the first one.
 #[tauri::command]
-pub async fn xtra_other_install_keys(state: tauri::State<'_, Arc<Mutex<crate::AppState>>>) -> Result<Option<Vec<String>>, String> {
-    let s = state.lock().unwrap_or_else(|e| e.into_inner());
-    Ok(s.away.as_ref().filter(|(root, _)| *root == root_key(&s.game_path)).map(|(_, keys)| keys.iter().cloned().collect()))
+pub async fn xtra_other_install_keys(state: tauri::State<'_, Arc<Mutex<crate::AppState>>>) -> Result<Option<(String, HashSet<String>)>, String> {
+    Ok(state.lock().unwrap_or_else(|e| e.into_inner()).away.clone())
 }
 
 /// The path each mod at `paths` had before a relink in the last 7 days, by index (for the scan's mod list).
