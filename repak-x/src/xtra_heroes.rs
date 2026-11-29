@@ -41,6 +41,13 @@ pub fn current_name(id: &str, name: &str) -> Option<&'static str> {
     ALIASES.iter().find(|a| a.id == id && a.old.iter().any(|o| o.eq_ignore_ascii_case(name.trim()))).map(|a| a.name.as_str())
 }
 
+/// The name a saved hero list has for a hero: the one builds from before the rename, and GitHub's list, know. Every save
+/// writes it, so a file never holds one hero under two names (the bundled list has the new ones).
+pub fn saved_name(id: &str, name: &str) -> Option<&'static str> {
+    let now = current_name(id, name).unwrap_or(name.trim());
+    ALIASES.iter().find(|a| a.id == id && a.name == now).and_then(|a| a.old.first()).map(String::as_str)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

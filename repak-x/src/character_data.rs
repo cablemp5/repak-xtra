@@ -169,9 +169,21 @@ pub fn load_character_data() -> Vec<CharacterSkin> {
     Vec::new()
 }
 
+/// repakxtra: the list as it is saved (xtra_heroes.rs saved_name). Reading it back gives the new names (cache_character_data).
+fn under_saved_names(skins: &[CharacterSkin]) -> Vec<CharacterSkin> {
+    let mut skins = skins.to_vec();
+    for s in &mut skins {
+        if let Some(name) = crate::xtra_heroes::saved_name(&s.id, &s.name) {
+            s.name = name.to_string();
+        }
+    }
+    skins
+}
+
 /// Save character data to external JSON file with backup and sorting
 pub fn save_character_data(skins: &[CharacterSkin]) -> Result<(), String> {
     let path = character_data_path();
+    let skins = &under_saved_names(skins); // repakxtra
     // repakxtra: the list the file already holds is not saved again (no backup either), so a daily check that finds
     // nothing new leaves the file, and the mod details cache stamped from it, as they are
     if crate::xtra_details_cache::same_list(&path, skins) {
@@ -954,4 +966,33 @@ pub fn identify_mod_from_paths(file_paths: &[String]) -> Option<(String, String)
     }
 
     None
+}
+
+#[cfg(test)]
+mod saved_name_tests {
+    use super::*;
+
+    /// A fresh PC saves the bundled list, then GitHub's names merge into it: never one hero under two names.
+    #[test]
+    fn a_saved_list_has_one_name_per_hero_which_older_builds_know() {
+        let skin = |id: &str, n: u32, name: &str| CharacterSkin { name: name.into(), id: id.into(), skinid: format!("{id}{n:03}"), skin_name: "Default".into() };
+        let bundled: Vec<CharacterSkin> = serde_json::from_str(include_str!("data/character_data.json")).unwrap();
+        let github = [("1011", "Hulk"), ("1014", "Punisher"), ("1047", "Jeff the Landshark"), ("1052", "Iron Fist (lin Lie)"), ("1067", "Gorr"), ("1026", "Black Panther")];
+        let mut mixed = under_saved_names(&bundled);
+        for (id, name) in github {
+            mixed.push(skin(id, 900, name));
+            // what an update, a daily check, or a Repak X file carried over can bring
+            mixed.push(skin(id, 901, crate::xtra_heroes::current_name(id, name).unwrap_or(name)));
+        }
+        mixed.push(skin("1067", 902, "Armor**"));
+        let saved = under_saved_names(&mixed);
+        for (id, name) in github {
+            let names: std::collections::BTreeSet<&str> = saved.iter().filter(|s| s.id == id).map(|s| s.name.as_str()).collect();
+            assert_eq!(names.into_iter().collect::<Vec<_>>(), [name], "{id}");
+        }
+        let again = under_saved_names(&saved);
+        assert!(again.iter().zip(&saved).all(|(a, b)| a.name == b.name), "saved again, the same");
+        let renamed = |s: &CharacterSkin| github.iter().any(|(id, _)| *id == s.id);
+        assert!(bundled.iter().zip(&saved).filter(|(b, _)| !renamed(b)).all(|(b, s)| b.name == s.name), "every other hero as it was");
+    }
 }
