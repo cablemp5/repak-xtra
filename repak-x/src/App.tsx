@@ -2155,8 +2155,9 @@ function App() {
     if (/[\\/]Loading Bay Games[\\/]/i.test(path) && launcherType !== 'loadingbay') void saveAllSettings({ launcherType: 'loadingbay' })
   }
 
-  // repakxtra: the install picked in first run or Setup. Its launcher is the one Launch uses from now on
-  const pickInstall = async (i: Install) => {
+  // repakxtra: the install picked in first run or Setup. Its launcher is the one Launch uses from now on. Gives the mods
+  // it holds (paths), or null when it was not switched to or could not be listed
+  const pickInstall = async (i: Install): Promise<string[] | null> => {
     try {
       const { path } = await invoke<{ path: string }>('auto_detect_game_path', { paks: i.paks })
       setFoundGamePath(null)
@@ -2167,11 +2168,14 @@ function App() {
       setStatus('Game path set: ' + path)
       // nothing of the other install stays on screen to act on: a folder's name would mean this install's
       setFolders([]); setMods([]); shownList.current = null; setSelectedMod(null); setSelectedMods(new Set())
-      void loadMods() // not waited for: it reads every mod's details, and the folder is already the new one
+      const listing = listMods()
+      void showMods(listing) // not waited for: it reads every mod's details, and the folder is already the new one
       await loadFolders()
+      return await listing.then(l => l.map(m => m.path), () => null)
     } catch (error) {
       setStatus('Error setting game path: ' + error)
       alert.error('Game folder not set', String(error))
+      return null
     }
   }
 

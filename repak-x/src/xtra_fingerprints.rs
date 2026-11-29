@@ -590,7 +590,7 @@ mod tests {
         assert_eq!(state.lock().unwrap().mod_fingerprints.len(), 1);
         assert!(held().is_empty());
         std::fs::write(paks.join("pakchunk0.pak"), b"x").unwrap();
-        std::fs::write(mods.join("Fps_9999999_P.pak.off"), b"x").unwrap();
+        std::fs::write(mods.join("Fps_9999999_P.PAK.off"), b"x").unwrap();
         std::fs::write(mods.join("Fps_9999999_P.utoc.off"), b"x").unwrap();
         assert_eq!(held(), ["sub|b", "|a", "|fps"], "what it holds now, on or off, whatever its records say");
         assert!(mods.join("Fps_9999999_P.pak.off").is_file(), "nothing there is renamed");

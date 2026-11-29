@@ -219,7 +219,7 @@ const withLastCheck = (g: Galacta): Galacta => lastCheck && !g.latest && lastChe
   : g
 
 export function SetupPanel({ alert, onClose, focus, gamePath, onPickInstall }: {
-  alert: Alert; onClose: () => void; focus?: string | null; gamePath: string; onPickInstall: (i: Install) => Promise<void>
+  alert: Alert; onClose: () => void; focus?: string | null; gamePath: string; onPickInstall: (i: Install) => Promise<unknown>
 }) {
   const [installs] = useInstalls(gamePath)
   const [picking, setPicking] = useState<string | null>(null) // the install being switched to
@@ -480,7 +480,7 @@ let startupChecked = false
 let bypassToastShown = false
 
 /** Header button. Shows a dot when the bypass is missing or Galacta has an update, and checks once at start. */
-export default function SetupButton({ alert, gamePath, onPickInstall }: { alert: Alert; gamePath: string; onPickInstall: (i: Install) => Promise<void> }) {
+export default function SetupButton({ alert, gamePath, onPickInstall }: { alert: Alert; gamePath: string; onPickInstall: (i: Install) => Promise<unknown> }) {
   const [open, setOpen] = useState(false)
   const [focus, setFocus] = useState<string | null>(null)
   const [attention, setAttention] = useState(false)

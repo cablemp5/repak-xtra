@@ -143,7 +143,9 @@ pub fn relink(root: &Path, paths: &[PathBuf], state: &Arc<Mutex<crate::AppState>
         let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
         if s.game_path != root {
             drop(s);
-            crate::xtra_fingerprints::unscan(root, before, state); // tags copy only as a rename is found
+            if fresh > 0 {
+                crate::xtra_fingerprints::unscan(root, before, state); // tags copy only as a rename is found, so by the scan that found it
+            }
             return false;
         }
         let (changed, moved) = follow_tags(&mut s, root, paths, &found, fresh, &away);

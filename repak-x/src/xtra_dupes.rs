@@ -147,7 +147,10 @@ pub fn mod_files(root: &Path, unread: &mut bool, off: bool) -> Vec<PathBuf> {
             Some(real) if off => p.with_file_name(real),
             _ => p,
         })
-        .filter(|p| matches!(p.extension().and_then(|x| x.to_str()), Some("pak" | "bak_repak" | "pak_disabled")))
+        .filter(|p| {
+            let ext = p.extension().and_then(|x| x.to_str()).unwrap_or_default();
+            matches!(ext, "pak" | "bak_repak" | "pak_disabled") || (off && ext.eq_ignore_ascii_case("pak")) // "X.PAK.off" is adopted too
+        })
         .collect()
 }
 
