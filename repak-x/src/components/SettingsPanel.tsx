@@ -61,6 +61,7 @@ type SettingsPayload = {
   holdToDelete: boolean;
   showSubfolderMods: boolean;
   bypassGameRunningLock: boolean;
+  galactaMode: boolean; // repakxtra
   allowModOverwrite: boolean;
   launcherType: 'steam' | 'epic' | 'loadingbay';
   enableAnimations: boolean;
@@ -119,6 +120,7 @@ export default function SettingsPanel({ settings, onSave, onClose, theme, setThe
   const [holdToDelete, setHoldToDelete] = useState(settings.holdToDelete !== false);
   const [showSubfolderMods, setShowSubfolderMods] = useState(settings.showSubfolderMods !== false);
   const [bypassGameRunningLock, setBypassGameRunningLock] = useState(settings.bypassGameRunningLock || false);
+  const [galactaMode, setGalactaMode] = useState(settings.galactaMode || false); // repakxtra
   const [allowModOverwrite, setAllowModOverwrite] = useState(settings.allowModOverwrite || false);
   const [enableDrp, setEnableDrp] = useState(settings.enableDrp !== false);
   const [launcherType, setLauncherType] = useState<'steam' | 'epic' | 'loadingbay'>(settings.launcherType || 'steam');
@@ -144,9 +146,9 @@ export default function SettingsPanel({ settings, onSave, onClose, theme, setThe
   const resetSection = <ResetInterface onReset={() => {
     resetUiPrefs()
     onSave({ hideSuffix: true, autoOpenDetails: false, showHeroIcons: true, showHeroBg: true, showModType: true,
-      showSubfolderMods: true, enableAnimations: true, holdToDelete: false, bypassGameRunningLock: false, allowModOverwrite: false })
+      showSubfolderMods: true, enableAnimations: true, holdToDelete: false, bypassGameRunningLock: false, galactaMode: false, allowModOverwrite: false })
     setHideSuffix(true); setAutoOpenDetails(false); setShowHeroIcons(true); setShowHeroBg(true); setShowModType(true)
-    setShowSubfolderMods(true); setEnableAnimations(true); setHoldToDelete(false); setBypassGameRunningLock(false); setAllowModOverwrite(false)
+    setShowSubfolderMods(true); setEnableAnimations(true); setHoldToDelete(false); setBypassGameRunningLock(false); setGalactaMode(false); setAllowModOverwrite(false)
     void invoke('preview_rim_set', { on: false })
       .then(() => window.dispatchEvent(new CustomEvent('repakxtra-preview-rim-changed', { detail: false })))
       .catch(e => alert.warning('Could not reset Rim lighting', String(e)))
@@ -170,6 +172,10 @@ export default function SettingsPanel({ settings, onSave, onClose, theme, setThe
   useEffect(() => {
     setBypassGameRunningLock(settings.bypassGameRunningLock || false);
   }, [settings.bypassGameRunningLock]);
+
+  useEffect(() => {
+    setGalactaMode(settings.galactaMode || false); // repakxtra
+  }, [settings.galactaMode]);
 
   useEffect(() => {
     setAllowModOverwrite(settings.allowModOverwrite || false);
@@ -494,6 +500,22 @@ export default function SettingsPanel({ settings, onSave, onClose, theme, setThe
                       </p>
                       {/* repakxtra: the risk as a warning line under the setting, the same look as other risky settings */}
                       {bypassGameRunningLock && <p className="setting-warn"><TriangleAlert size={14} aria-hidden="true" />A change can crash the game or not load until a restart.</p>}
+                    </div>
+                    {/* repakxtra: Galacta Mode (xtra_lock.rs). It says nothing while the setting above opens everything */}
+                    <div className="setting-item">
+                      <Checkbox
+                        checked={galactaMode}
+                        onChange={(checked: boolean) => live('galactaMode', setGalactaMode)(checked)}
+                      >
+                        <span>Galacta Mode</span>
+                      </Checkbox>
+                      <p className="setting-subtext">
+                        {galactaMode && bypassGameRunningLock
+                          ? 'On, but Allow mod changes while the game runs already opens every mod.'
+                          : galactaMode
+                            ? 'While the game runs, only the mods Project Galacta has loaded are locked. Its toggle key in the game unloads them.'
+                            : 'Off: every mod is locked while the game runs. On needs Project Galacta 1.6.0 or newer.'}
+                      </p>
                     </div>
                   </div>
                 </div>

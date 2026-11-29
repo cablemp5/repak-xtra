@@ -110,7 +110,7 @@ try {
   const otherPath = 'Marvel/Content/Marvel/Characters/1026/1026300/Meshes/SK_1026_1026300.uasset'
   const first = { id: 'first', name: 'Catboy', label: 'Other', on: [modKey(a.path)], scope: [modKey(a.path)] }
   const second = { id: 'second', name: 'Electric', label: 'Other', on: [modKey(b.path)], scope: [modKey(b.path)] }
-  for (const scenario of ['same', 'different', 'missing', 'failed']) {
+  for (const scenario of ['same', 'different', 'missing', 'failed', 'refused']) {
     localStorage.clear()
     writeLoadouts([first, second])
     const source = {
@@ -122,7 +122,9 @@ try {
     __TAURI_INTERNALS__.invoke = async (command, args) => {
       calls.push(command)
       if (command === 'get_mod_details') return source[args.modPath]
-      if (command === 'toggle_mod' && scenario === 'failed') throw new Error('file locked')
+      // refused: the game has one of them loaded (xtra_toggle.rs), the whole switch stops before a file moves
+      if (command === 'xtra_toggle_mods' && scenario === 'refused') throw '[loaded] The game has X loaded: press F7 in the game to unload its mods, or close the game. Nothing was changed.'
+      if (command === 'xtra_toggle_mods') return scenario === 'failed' ? args.modPaths.map(path => ({ path, error: 'file locked' })) : []
       return null
     }
     const alert = { warning: (...args) => { warnings.push(args); return 'warning' }, info: () => '', success: () => '', dismissAlert() {} }
@@ -131,6 +133,11 @@ try {
     }, second, [b], 'on')
     const conflicts = warnings.filter(([title]) => title === 'Catboy is also on')
     assert.equal(conflicts.length, scenario === 'same' || scenario === 'missing' ? 1 : 0, scenario)
+    if (scenario === 'refused') {
+      assert.deepEqual(warnings, [['Electric not switched', 'The game has X loaded: press F7 in the game to unload its mods, or close the game. Nothing was changed.']])
+      assert.equal(calls.filter(c => c === 'xtra_toggle_mods').length, 1)
+      assert.ok(!calls.includes('toggle_mod') && !calls.includes('xtra_activity_record'), 'nothing is recorded as switched')
+    }
     if (scenario === 'missing') assert.equal(calls.filter(c => c === 'get_mod_details').length, 2)
     console.log('PASS loadout warning: ' + scenario)
   }

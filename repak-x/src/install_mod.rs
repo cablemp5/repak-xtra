@@ -53,6 +53,12 @@ pub struct InstallableMod {
     /// repakxtra: keep mod_name as-is instead of running install_name (used by update_mod to preserve old priority/Special/Unranked)
     #[serde(default)]
     pub keep_exact_name: bool,
+    /// repakxtra: files of the mod this one replaces under another name (update_mod): they go to Recently deleted in the same
+    /// step the new ones come in. And whether it comes in off, as the mod it replaces was
+    #[serde(skip)]
+    pub replaces: Vec<PathBuf>,
+    #[serde(skip)]
+    pub install_off: bool,
     /// repakxtra: the path that was dropped (an archive or folder for a mod unpacked from it), which the install card's
     /// row carries: a single-pak archive's row is named after the archive, the mod after its pak
     #[serde(skip)]
@@ -87,6 +93,8 @@ impl Default for InstallableMod {
             hybrid: false,
             keep_both: false,
             keep_exact_name: false,
+            replaces: Vec::new(),
+            install_off: false,
         }
     }
 }

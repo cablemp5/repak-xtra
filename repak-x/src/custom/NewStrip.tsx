@@ -52,7 +52,8 @@ export default function NewStrip(p: LoadoutProps) {
     if (swap.length) await p.reload()
     const was = { [oldKey]: oldOn, [newKey]: newOn }
     const oldV = `v${versionOf(oldKey)?.n}`, newV = `v${versionOf(newKey)?.n}`
-    const text = failed.length ? `Could not switch ${failed.map(m => nameKey(m.path)).join(', ')}; ${l.name} now lists ${newV}.`
+    const text = failed.refused ? `${failed.reason} ${l.name} now lists ${newV}.`
+      : failed.length ? `Could not switch ${failed.map(m => nameKey(m.path)).join(', ')}; ${l.name} now lists ${newV}.`
       : oldOn && blocked ? `${l.name} now lists ${newV}; the game is running, so no files were switched.`
       : oldOn && newOn ? `${newV} was already on; ${oldV} is off.`
       : oldOn ? `${newV} is on, ${oldV} is off.`

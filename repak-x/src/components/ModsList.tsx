@@ -1,3 +1,4 @@
+import { LoadedLock, isLoaded, useLock } from '../custom/galactaLock' // repakxtra
 import React, { useState, useRef, useEffect, memo } from 'react'
 import { ModName } from '../custom/modName'
 import { motion } from 'framer-motion'
@@ -539,6 +540,7 @@ const ModItem = memo(function ModItem({
                 <div className="actions-right">
                     {!builtin && <PriorityControl path={mod.path} priority={mod.priority} disabled={gameRunning}
                         onChange={(p, special) => handleSetPriority(mod.path, p, special)} />}{/* repakxtra: 1 to 7, Unranked, and Special (!) */}
+                    <LoadedLock path={mod.path} />{/* repakxtra: the game has it loaded */}
                     <div className="mod-switch-wrapper" onClick={(e) => e.stopPropagation()} >
                         <Switch title={mod.enabled ? 'Turn off' : 'Turn on'} aria-label={mod.enabled ? `Turn ${cleanName} off` : `Turn ${cleanName} on`}
                             size="sm"
@@ -611,6 +613,7 @@ export default function ModsList({
     onDropToFolder,
     dragCount
 }: ModsListProps) {
+    const lock = useLock() // repakxtra
     const drag = useModDrag((path, folderId) => onDropToFolder?.(path, folderId), path => (onDropToFolder ? dragCount?.(path) ?? 1 : 0)) // repakxtra
     // Stem key: a toggle renames the file but must not remount the card. An enabled
     // and a disabled copy of one mod share a stem though, and duplicate keys leave
@@ -677,7 +680,7 @@ export default function ModsList({
                                 onRename={onRename}
                                 shouldStartRenaming={renamingModPath === mod.path}
                                 onClearRenaming={onClearRenaming}
-                                gameRunning={gameRunning}
+                                gameRunning={gameRunning || isLoaded(mod.path, lock) /* repakxtra: Galacta Mode */}
                                 onRenameBlocked={onRenameBlocked}
                                 onDeleteBlocked={onDeleteBlocked}
                                 holdToDelete={holdToDelete}

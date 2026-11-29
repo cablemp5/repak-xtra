@@ -1,0 +1,70 @@
+// repakxtra: Galacta Mode's side of the window. The backend decides (xtra_lock.rs, right before each file moves). This is
+// the hint: which rows show a lock, what the toggle key is, and the quiet strip that says it. The state is read with the
+// app's own game check (every 5 s) and the moment Project Galacta rewrites its mod state.
+// Group instead of repeating badges (Von Restorff): one strip for what to do, a small grey lock on the rows it is about.
+import { useEffect, useSyncExternalStore } from 'react'
+import { invoke } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
+import { LockKeyhole } from 'lucide-react'
+import { plural } from './modName'
+
+/** open: nothing is locked. all: every mod is. loaded: only `keys` are. (xtra_lock.rs Status) */
+export type LockStatus = { mode: 'open' | 'all' | 'loaded'; keys: string[]; toggleKey: string }
+const OPEN: LockStatus = { mode: 'open', keys: [], toggleKey: 'F7' }
+let now = OPEN
+const subs = new Set<() => void>()
+
+/** The same key xtra_lock.rs gives a mod: its path under Paks, lowercase, without the mod extension. */
+export const lockKey = (path: string) => {
+  const p = path.replace(/\\/g, '/').toLowerCase()
+  const at = p.lastIndexOf('/marvel/content/paks/')
+  return at < 0 ? '' : p.slice(at + '/marvel/content/paks/'.length).replace(/(\.pak)?\.bak_repak$|\.pak_disabled$|\.pak$|\.utoc$|\.ucas$/, '')
+}
+
+let asked = 0
+/** Reads the state again (App's game check, the watcher's event, a settings save). `running` false needs no question. */
+export async function refreshLock(running = true) {
+  const mine = ++asked
+  const next = running ? await invoke<LockStatus | null>('xtra_lock_status').catch(() => null) : OPEN
+  if (mine !== asked) return // a newer question is out
+  // no answer: everything counts as locked, as the backend treats what it cannot read
+  const s = next ?? { ...now, mode: 'all' as const, keys: [] }
+  if (JSON.stringify(s) === JSON.stringify(now)) return
+  now = s
+  subs.forEach(f => f())
+}
+
+export const lockStatus = () => now
+export const useLock = () => useSyncExternalStore(f => { subs.add(f); return () => { subs.delete(f) } }, lockStatus)
+
+/** Only what the game has loaded is locked, so the app's own "close the game first" stays out of the way. */
+export const lockNarrowed = () => now.mode === 'loaded'
+const isLoader = (path: string) => /project(galacta|sigeon)/i.test(path.split(/[\\/]/).pop() ?? '')
+export const isLoaded = (path: string, s: LockStatus = now) => s.mode === 'loaded' && (s.keys.includes(lockKey(path)) || isLoader(path))
+export const loadedTitle = (path: string, s: LockStatus = now) => isLoader(path) && !s.keys.includes(lockKey(path))
+  ? 'A mod loader stays loaded while the game runs. Close the game to change it.'
+  : `The game has this mod loaded. Press ${s.toggleKey} in the game to unload it, or close the game.`
+
+/** The grey lock on a loaded mod's row. */
+export function LoadedLock({ path }: { path: string }) {
+  const s = useLock()
+  if (!isLoaded(path, s)) return null
+  const title = loadedTitle(path, s)
+  return <span className="gl-lock" title={title} role="img" aria-label={title}><LockKeyhole size={14} aria-hidden="true" /></span>
+}
+
+/** The strip under the header while the game runs with Galacta Mode on. */
+export function GalactaNotice({ on, running }: { on: boolean; running: boolean }) {
+  const s = useLock()
+  useEffect(() => {
+    const un = listen('galacta_mod_state_changed', () => void refreshLock())
+    return () => { void un.then(f => f()) }
+  }, [])
+  if (!on || !running || s.mode === 'open') return null
+  const n = s.keys.length
+  const text = s.mode === 'all'
+    ? 'Galacta Mode cannot tell which mods the game has loaded, so every mod is locked until it can or the game closes.'
+    : n ? `The game has ${plural(n, 'mod')} loaded. Press ${s.toggleKey} in the game to unload ${n === 1 ? 'it' : 'them'}, then change ${n === 1 ? 'it' : 'them'} here. Every other mod can change now.`
+    : `Project Galacta has unloaded its mods, so they can change now. Press ${s.toggleKey} in the game to load them again.`
+  return <p className="beta-note gl-notice t-rise-in" role="status"><LockKeyhole size={16} aria-hidden="true" /><span>{text}</span></p>
+}

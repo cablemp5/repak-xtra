@@ -246,7 +246,14 @@ fn existing_mod_variants(output_dir: &Path, base_name: &str) -> Vec<PathBuf> {
 /// when it succeeds are they swapped in, with the replaced copy (`existing_mod_variants`) moved to Recently deleted in
 /// the same step. A failed build or swap leaves the installed copy exactly as it was.
 /// `source` is the mod being installed: its files keep when it was made (xtra_made.rs).
+#[cfg(test)]
 fn install_staged(output_dir: &Path, base: &str, source: &Path, build: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
+    install_staged_as(output_dir, base, source, &[], false, build)
+}
+
+/// `install_staged`, with `replaces` (files of the mod it takes the place of, under another name) going in the same step,
+/// and coming in off when `off`: an update is one swap, so a lock that comes in between leaves the old version as it was.
+fn install_staged_as(output_dir: &Path, base: &str, source: &Path, replaces: &[PathBuf], off: bool, build: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
     let made = crate::xtra_made::made_at(source);
     let staging = crate::xtra_bundle::staging_dir(output_dir, "installing")?;
     let result = build(&staging).and_then(|_| {
@@ -254,13 +261,18 @@ fn install_staged(output_dir: &Path, base: &str, source: &Path, build: impl FnOn
             .map_err(|e| e.to_string())?
             .flatten()
             .filter(|e| e.file_type().map_or(false, |t| t.is_file()))
-            .map(|e| (e.path(), output_dir.join(e.file_name())))
+            .map(|e| {
+                let to = output_dir.join(e.file_name());
+                let on = to.extension().is_some_and(|x| x.eq_ignore_ascii_case("pak"));
+                (e.path(), if off && on { to.with_extension("bak_repak") } else { to })
+            })
             .collect();
         if moves.is_empty() {
             return Err("The install produced no files".to_string());
         }
         crate::xtra_made::stamp(&moves.iter().map(|(from, _)| from.as_path()).collect::<Vec<_>>(), made);
-        let old = existing_mod_variants(output_dir, base);
+        let mut old = existing_mod_variants(output_dir, base);
+        old.extend(replaces.iter().cloned());
         crate::xtra_bundle::replace_all_retiring(&moves, &old).map(|_| ())
     });
     let _ = fs::remove_dir_all(&staging);
@@ -271,7 +283,15 @@ fn install_staged(output_dir: &Path, base: &str, source: &Path, build: impl FnOn
 /// `output_dir` holds yet: none of its on, off or IoStore copies, none under another priority, none of the Mod Updater's
 /// copies of it (existing_mod_variants). A copy named `Name (1)` already gets `(2)`, never `Name (1) (1)`.
 pub fn free_name(output_dir: &Path, name: &str) -> String {
-    if existing_mod_variants(output_dir, name).is_empty() {
+    free_name_beside(output_dir, name, &[])
+}
+
+/// `free_name`, with `planned` (the stems other mods of the same step go to) taken too.
+pub(crate) fn free_name_beside(output_dir: &Path, name: &str, planned: &[String]) -> String {
+    let same = |stem: &str| split_mod_name(stem).1.to_lowercase();
+    let planned: Vec<String> = planned.iter().map(|p| same(p)).collect();
+    let free = |stem: &str| existing_mod_variants(output_dir, stem).is_empty() && !planned.contains(&same(stem));
+    if free(name) {
         return name.to_string();
     }
     let (bang, base, nines) = split_mod_name(name);
@@ -279,7 +299,7 @@ pub fn free_name(output_dir: &Path, name: &str) -> String {
     let root = base.rsplit_once(" (").filter(|(_, n)| n.strip_suffix(')').is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))).map_or(base.as_str(), |(r, _)| r).to_string();
     (1..)
         .map(|n| format!("{}{root} ({n})_{}_P", if bang { "!" } else { "" }, "9".repeat(nines.unwrap_or(BASE_MOD_NINES))))
-        .find(|c| existing_mod_variants(output_dir, c).is_empty())
+        .find(|c| free(c))
         .unwrap_or_else(|| name.to_string())
 }
 
@@ -465,7 +485,7 @@ pub fn install_mods_in_viewport(
             ];
 
             let mut copy_errors: Vec<String> = Vec::new();
-            let staged = install_staged(&output_directory, &base, &source, |staging| {
+            let staged = install_staged_as(&output_directory, &base, &source, &installable_mod.replaces.clone(), installable_mod.install_off, |staging| {
                 for (src, dest_name) in dests {
                     crate::install_mod::write_install_debug(&format!(
                         "  Copying {} -> {}",
@@ -530,7 +550,7 @@ pub fn install_mods_in_viewport(
                 continue;
             }
             // Use optimized path: UAssetTool extracts PAK internally, no Rust-side temp dir
-            let staged = install_staged(&output_directory, &base, &source, |staging| {
+            let staged = install_staged_as(&output_directory, &base, &source, &installable_mod.replaces.clone(), installable_mod.install_off, |staging| {
                 pak_files::create_repak_from_pak_fast(installable_mod, staging.to_path_buf(), installed_mods_ptr)
             });
             match staged {
@@ -572,7 +592,7 @@ pub fn install_mods_in_viewport(
             let dest = output_directory.join(format!("{}.pak", &base));
             let src = installable_mod.mod_path.clone();
             let file_name = format!("{}.pak", &base);
-            match install_staged(&output_directory, &base, &source, |staging| {
+            match install_staged_as(&output_directory, &base, &source, &installable_mod.replaces.clone(), installable_mod.install_off, |staging| {
                 std::fs::copy(&src, staging.join(&file_name)).map(|_| ()).map_err(|e| e.to_string())
             }) {
                 Ok(_) => {
@@ -649,7 +669,7 @@ pub fn install_mods_in_viewport(
             }
             info!("Copied mod files to temp directory for processing");
 
-            let res = install_staged(&output_directory, &base, &source, |staging| {
+            let res = install_staged_as(&output_directory, &base, &source, &installable_mod.replaces.clone(), installable_mod.install_off, |staging| {
                 convert_to_iostore_directory(installable_mod, staging.to_path_buf(), temp_path, installed_mods_ptr)
             });
             // temp_dir is automatically cleaned up when it goes out of scope
@@ -685,6 +705,32 @@ pub fn install_mods_in_viewport(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_update_replaces_the_old_version_whole_in_any_folder() {
+        for sub in ["", "Sub", "Sub/Deep"] {
+            for off in [false, true] {
+                for name in ["A_9999999_P", "B_9999999_P"] {
+                    let d = tempfile::tempdir().unwrap();
+                    // as update_mod joins it: the folder id has forward slashes, the Library's path does not
+                    let out = if sub.is_empty() { d.path().to_path_buf() } else { d.path().join(sub) };
+                    let lib = sub.split('/').filter(|s| !s.is_empty()).fold(d.path().to_path_buf(), |p, s| p.join(s));
+                    fs::create_dir_all(&lib).unwrap();
+                    let main = if off { "bak_repak" } else { "pak" };
+                    let old: Vec<PathBuf> = [main, "utoc", "ucas"].iter().map(|x| lib.join(format!("A_9999999_P.{x}"))).collect();
+                    old.iter().for_each(|p| fs::write(p, "old").unwrap());
+                    install_staged_as(&out, name, d.path(), &old, off, |s| {
+                        ["pak", "utoc", "ucas"].iter().for_each(|x| fs::write(s.join(format!("{name}.{x}")), "new").unwrap());
+                        Ok(())
+                    }).unwrap_or_else(|e| panic!("{sub} {off} {name}: {e}"));
+                    let mut left: Vec<String> = fs::read_dir(&lib).unwrap().flatten().filter(|e| e.path().is_file()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+                    left.sort();
+                    assert_eq!(left, [format!("{name}.{main}"), format!("{name}.ucas"), format!("{name}.utoc")], "{sub} {off}");
+                    assert!(left.iter().all(|n| fs::read(lib.join(n)).unwrap() == b"new"));
+                }
+            }
+        }
+    }
 
     #[test]
     fn normalize_appends_baseline_suffix() {

@@ -119,7 +119,7 @@ pub async fn xtra_safety_plugins(state: State<'_, Arc<Mutex<crate::AppState>>>) 
 pub async fn xtra_safety_remove_plugin(name: String, place: String, state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<Vec<Plugin>, String> {
     let _mutation = crate::xtra_mutation::edit()?;
     crate::xtra_identity::upstream_guard()?;
-    if crate::is_game_process_running() {
+    if crate::xtra_lock::game_open() {
         return Err("Marvel Rivals is running. Close it first.".into());
     }
     let win64 = crate::xtra_setup::win64_dir(&mods_dir(&state)).ok_or("Set the game mods path in Settings first")?;

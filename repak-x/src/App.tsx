@@ -44,7 +44,8 @@ import SoundsScreen from './custom/SoundsScreen' // repakxtra: the Sounds tab, a
 import ViewModeMenu from './custom/ViewModeMenu' // repakxtra: view buttons folded into one when narrow
 import { loadoutable, modKey, nameKey, renameModKey, setView, syncLoadoutKeys } from './custom/loadoutStore' // repakxtra
 import { modsRoot, setModsRoot } from './custom/loadoutIdentity' // repakxtra
-import { OpDialogs, gameClosed, opText, retryAfter, runOp, silentRefusal } from './custom/opDialogs' // repakxtra: game open, file in use, name taken
+import { GalactaNotice, lockNarrowed, refreshLock, useLock } from './custom/galactaLock' // repakxtra: Galacta Mode
+import { OpDialogs, gameClosed, opKind, opText, retryAfter, runOp, silentRefusal } from './custom/opDialogs' // repakxtra: game open, file in use, name taken
 
 // repakxtra: a quick install asks when the game or another program holds a file, and nothing installed never reads as installed
 const quickInstall = async (args: Record<string, unknown>) => {
@@ -282,6 +283,7 @@ type AppSettings = {
   holdToDelete: boolean
   showSubfolderMods: boolean
   bypassGameRunningLock: boolean
+  galactaMode: boolean // repakxtra
   allowModOverwrite: boolean
   launcherType: 'steam' | 'epic' | 'loadingbay'
   enableAnimations: boolean
@@ -321,6 +323,7 @@ function App() {
   const [parallelProcessing, setParallelProcessing] = useState(false);
   const [holdToDelete, setHoldToDelete] = useState(false); // repakxtra: off by default
   const [bypassGameRunningLock, setBypassGameRunningLock] = useState(false);
+  const [galactaMode, setGalactaMode] = useState(false); // repakxtra: only what the game has loaded is locked (xtra_lock.rs)
   const [allowModOverwrite, setAllowModOverwrite] = useState(false);
   const [launcherType, setLauncherType] = useState<'steam' | 'epic' | 'loadingbay'>('steam');
   const [enableAnimations, setEnableAnimations] = useState(true);
@@ -513,7 +516,10 @@ function App() {
   const modsGridRef = useRef<HTMLDivElement | null>(null)
   const gameRunningRef = useRef(false)
   const bypassRef = useRef(false); bypassRef.current = bypassGameRunningLock // repakxtra: live game lock for Undo toasts
-  const undoBlocked = () => gameRunningRef.current && !bypassRef.current // repakxtra
+  const undoBlocked = () => gameRunningRef.current && !bypassRef.current && !lockNarrowed() // repakxtra
+  // repakxtra: every mod is locked while the game runs. With Galacta Mode's list read, the backend locks the loaded ones
+  const lockMode = useLock().mode
+  const gameLocked = gameRunning && !bypassGameRunningLock && lockMode !== 'loaded'
   setModsBlocked(undoBlocked) // repakxtra: the same guard for Setup's Ban risk and Why isn't it working? (refs keep it live)
   const lastSelectedModIndex = useRef<number | null>(null) // For Shift+click range selection
   const filteredModsRef = useRef<ModRecord[]>([]) // Keep in sync with filteredMods for selection handler
@@ -1022,7 +1028,7 @@ function App() {
 
   // repakxtra: priority 1 is _9999999_P (0 Unranked), special sets or clears only the leading ! (undefined keeps it)
   const handleSetPriority = async (modPath: string, priority: number, special?: boolean) => {
-    if (gameRunning && !bypassGameRunningLock && !(await gameClosed('change its priority'))) return // repakxtra: waits for the game to close, then goes on (custom/opDialogs.tsx)
+    if (gameLocked && !(await gameClosed('change its priority'))) return // repakxtra: waits for the game to close, then goes on (custom/opDialogs.tsx)
     try {
       const changed = await runOp('change its priority', () => invoke<string>('set_mod_priority', { modPath, priority, special }), { modes: false }) // repakxtra: game open or file in use asks
       if (!changed) return
@@ -1211,7 +1217,7 @@ function App() {
       if (selectedMods.size) alert.warning('Built-in mods are not deleted', 'Turn them off with their switch instead.')
       return
     }
-    if (gameRunning && !bypassGameRunningLock && !(await gameClosed(`delete ${plural(selectedFiles.size, 'mod')}`))) return // repakxtra: waits for the game to close, then goes on (custom/opDialogs.tsx)
+    if (gameLocked && !(await gameClosed(`delete ${plural(selectedFiles.size, 'mod')}`))) return // repakxtra: waits for the game to close, then goes on (custom/opDialogs.tsx)
 
     try {
       setStatus(`Deleting ${selectedFiles.size} mods...`)
@@ -1278,13 +1284,14 @@ function App() {
 
   const handleBulkToggle = async (enable: boolean) => {
     if (selectedMods.size === 0) return
-    if (gameRunning && !bypassGameRunningLock && !(await gameClosed(`turn ${enable ? 'on' : 'off'} ${plural(selectedMods.size, 'mod')}`))) return // repakxtra: waits for the game to close, then goes on (custom/opDialogs.tsx)
+    if (gameLocked && !(await gameClosed(`turn ${enable ? 'on' : 'off'} ${plural(selectedMods.size, 'mod')}`))) return // repakxtra: waits for the game to close, then goes on (custom/opDialogs.tsx)
     const targetMods = mods.filter(m => selectedMods.has(m.path) && m.enabled !== enable)
     // repakxtra: checked built-ins switch too (each rebuilds or removes its own files), not waited for: a build takes a
     // while and the other mods switch at once
     const builtinTargets = builtinList.filter(b => selectedMods.has(b.path) && b.on !== enable && !builtinBusy.has(b.id))
-    void (async () => { for (const b of builtinTargets) await toggleBuiltin(b.id, enable, alert) })()
-    if (targetMods.length === 0) return
+    // after the mods: a selection the game refuses switches nothing, built-ins included
+    const switchBuiltins = () => void (async () => { for (const b of builtinTargets) await toggleBuiltin(b.id, enable, alert) })()
+    if (targetMods.length === 0) { switchBuiltins(); return }
 
     try {
       setStatus(`${enable ? 'Enabling' : 'Disabling'} ${targetMods.length} mods...`)
@@ -1299,16 +1306,29 @@ function App() {
         targetCount: targetMods.length
       })
 
+      // repakxtra: the selection switches whole: one mod the game has loaded refuses all of it, before any file moves
       let refused = '' // a refusal the backend sends no toast for (a backup running, Repak X open): one notice says it
-      for (const mod of targetMods) {
+      let builtinsSent = false
+      let left = targetMods.map(m => m.path)
+      while (left.length) {
         try {
-          if (!(await runOp(`turn ${enable ? 'on' : 'off'} this mod`, () => invoke('toggle_mod', { modPath: mod.path }), { modes: false }))) break // repakxtra: game open or file in use asks, Cancel stops the rest
-          count++
+          const sent = left
+          const r = await runOp(`turn ${enable ? 'on' : 'off'} ${plural(sent.length, 'mod')}`, () => invoke<{ path: string; error: string }[]>('xtra_toggle_mods', { modPaths: sent, also: builtinsSent ? [] : builtinTargets.map(b => b.path) }), { modes: false }) // game open or a mod loaded asks, Cancel changes nothing
+          left = []
+          if (!r) break
+          if (!builtinsSent) { builtinsSent = true; switchBuiltins() }
+          count += sent.length - r.value.length
+          for (const { path, error } of r.value) {
+            const why = blockedReason(error) // turned off because it can crash the game
+            if (why) keptOff.push({ path, reason: why })
+            else { console.error(`Failed to toggle ${path}:`, error); uiLog.error('Mods', `Could not turn ${enable ? 'on' : 'off'} ${nameKey(path)}: ${error}`) }
+          }
+          // a file another program holds: asked for those, Retry sends just them again
+          const held = r.value.filter(f => opKind(f.error))
+          if (held.length && await retryAfter(held[0].error, `turn ${enable ? 'on' : 'off'} this mod`)) left = held.map(f => f.path)
         } catch (e) {
-          const why = blockedReason(e) // repakxtra: turned off because it can crash the game
-          if (why) keptOff.push({ path: mod.path, reason: why })
-          else if (silentRefusal(e)) { refused = opText(e); break } // the rest would be refused too: stop, say it once
-          else { console.error(`Failed to toggle ${mod.path}:`, e); uiLog.error('Mods', `Could not turn ${enable ? 'on' : 'off'} ${nameKey(mod.path)}: ${e}`) }
+          left = []
+          refused = opText(e)
         }
       }
       showKeptOff(alert, keptOff, loadMods) // repakxtra
@@ -1444,12 +1464,14 @@ function App() {
       setModLoadingProgress(-1)
       setIsModsLoading(true)
 
-      const result = await invoke('update_mod', {
+      const updated = await runOp('update this mod', () => invoke<{ new_mod_path: string }>('update_mod', { // repakxtra: game open or the mod loaded asks
         oldModPath: mod.path,
         newModSource: newSourcePath,
         preserveName: preserveName,
         obfuscate: obfuscate
-      }) as { new_mod_path: string }
+      }), { modes: false })
+      if (!updated) return
+      const result = updated.value
 
       console.log('Update result:', result)
 
@@ -2140,6 +2162,7 @@ function App() {
     try {
       const running = await invoke('check_game_running') as any
       setGameRunning(running)
+      void refreshLock(Boolean(running)) // repakxtra
       // repakxtra: a crash gets its toast once the game is gone, not only on the next start. Every poll while it is
       // closed (one folder listing): a crash at startup can begin and end between two polls, and its report can land
       // late. A crash already told stays quiet (the last known folder)
@@ -2293,7 +2316,7 @@ function App() {
   }
 
   const handleDeleteMod = async (modPath: string) => {
-    if (gameRunning && !bypassGameRunningLock && !(await gameClosed('delete this mod'))) return false // repakxtra: waits for the game to close, then goes on (custom/opDialogs.tsx)
+    if (gameLocked && !(await gameClosed('delete this mod'))) return false // repakxtra: waits for the game to close, then goes on (custom/opDialogs.tsx)
     // No confirmation prompt needed here, the hold-to-delete button handles the intent
 
     try {
@@ -2322,7 +2345,7 @@ function App() {
 
   const togglingModsRef = useRef<Set<string>>(new Set())
   const handleToggleMod = async (modPath: string) => {
-    if (gameRunning && !bypassGameRunningLock && !(await gameClosed('switch this mod'))) return // repakxtra: waits for the game to close, then goes on (custom/opDialogs.tsx)
+    if (gameLocked && !(await gameClosed('switch this mod'))) return // repakxtra: waits for the game to close, then goes on (custom/opDialogs.tsx)
     if (isBuiltin(modPath)) { // repakxtra: the built-in's own switch (it rebuilds or removes its files), one change at a time
       const b = builtinList.find(x => x.path.toLowerCase() === modPath.replace(/\.bak_repak$/i, '.pak').toLowerCase())
       if (b && !builtinBusy.has(b.id)) await toggleBuiltin(b.id, !b.on, alert)
@@ -2413,7 +2436,7 @@ function App() {
       }
     }
 
-    if ((isMoveAfterCreate || isMoveModsAfterCreate) && gameRunning && !bypassGameRunningLock) {
+    if ((isMoveAfterCreate || isMoveModsAfterCreate) && gameLocked) {
       setNewFolderPrompt(null)
       if (!(await gameClosed(isMoveModsAfterCreate ? 'move mods' : 'move this folder'))) return // repakxtra: waits for the game to close, then goes on (custom/opDialogs.tsx)
     }
@@ -2437,7 +2460,9 @@ function App() {
           await loadFolders()
 
           if (isMoveAfterCreate && moveFolderId) {
-            const newId = await invoke('move_folder', { id: moveFolderId, newParentId: finalFolderName }) as string
+            const moved = await runOp('move this folder', () => invoke<string>('move_folder', { id: moveFolderId, newParentId: finalFolderName }), { modes: false }) // repakxtra: game open or a mod loaded asks
+            if (!moved) return { folder: finalFolderName, movedFolderId: null, isInstall: false, isMove: false } // cancelled: the new folder stays, nothing moved
+            const newId = moved.value
             if (selectedFolderId === moveFolderId) {
               setSelectedFolderId(newId)
             }
@@ -2536,7 +2561,9 @@ function App() {
     // No confirmation prompt needed here, the hold-to-delete button handles the intent
 
     try {
-      const trashIds = await invoke<string[] | null>('delete_folder', { id: folderId })
+      const deleted = await runOp('delete this folder', () => invoke<string[] | null>('delete_folder', { id: folderId }), { modes: false }) // repakxtra: game open or a mod loaded asks
+      if (!deleted) return
+      const trashIds = deleted.value
       if (selectedFolderId === folderId) {
         setSelectedFolderId('all')
       }
@@ -2580,9 +2607,11 @@ function App() {
   }
 
   const handleMoveFolder = async (folderId: string, newParentId: string | null) => {
-    if (gameRunning && !bypassGameRunningLock && !(await gameClosed('move this folder'))) return // repakxtra: waits for the game to close, then goes on (custom/opDialogs.tsx)
+    if (gameLocked && !(await gameClosed('move this folder'))) return // repakxtra: waits for the game to close, then goes on (custom/opDialogs.tsx)
     try {
-      const newId = await invoke('move_folder', { id: folderId, newParentId }) as string
+      const moved = await runOp('move this folder', () => invoke<string>('move_folder', { id: folderId, newParentId }), { modes: false }) // repakxtra: game open or a mod loaded asks
+      if (!moved) return
+      const newId = moved.value
       if (selectedFolderId === folderId) {
         setSelectedFolderId(newId)
       }
@@ -2600,7 +2629,9 @@ function App() {
     setRenameFolderPrompt(null)
 
     try {
-      const newId = await invoke('rename_folder', { id: folderId, newName: newName }) as any
+      const renamed = await runOp('rename this folder', () => invoke<string>('rename_folder', { id: folderId, newName: newName }), { modes: false }) // repakxtra: game open or a mod loaded asks
+      if (!renamed) return
+      const newId = renamed.value
       if (selectedFolderId === folderId) {
         setSelectedFolderId(newId)
       }
@@ -2675,7 +2706,7 @@ function App() {
   }
 
   const handleAssignToFolder = async (folderId: string | null) => {
-    if (gameRunning && !bypassGameRunningLock && !(await gameClosed('move mods'))) return // repakxtra: waits for the game to close, then goes on (custom/opDialogs.tsx)
+    if (gameLocked && !(await gameClosed('move mods'))) return // repakxtra: waits for the game to close, then goes on (custom/opDialogs.tsx)
 
     if (selectedFiles.size === 0) {
       setStatus('No mods selected')
@@ -2713,7 +2744,7 @@ function App() {
   }
 
   const handleMoveSingleMod = async (modPath: string, folderId: string | null) => {
-    if (gameRunning && !bypassGameRunningLock && !(await gameClosed('move mods'))) return // repakxtra: waits for the game to close, then goes on (custom/opDialogs.tsx)
+    if (gameLocked && !(await gameClosed('move mods'))) return // repakxtra: waits for the game to close, then goes on (custom/opDialogs.tsx)
 
     // Check if folderId corresponds to the root folder (depth 0)
     const targetFolder = folders.find(f => f.id === folderId)
@@ -2852,7 +2883,7 @@ function App() {
 
   // Rename a mod (calls backend to rename actual file)
   const handleRenameMod = async (modPath: string, newName: string) => {
-    if (gameRunning && !bypassGameRunningLock && !(await gameClosed('rename this mod'))) return // repakxtra: waits for the game to close, then goes on (custom/opDialogs.tsx)
+    if (gameLocked && !(await gameClosed('rename this mod'))) return // repakxtra: waits for the game to close, then goes on (custom/opDialogs.tsx)
 
     try {
       // repakxtra: file in use or name taken asks (Keep both, Replace) through the shared dialog
@@ -2911,7 +2942,8 @@ function App() {
   })
   const stableClearRenaming = useStableCallback(() => setRenamingModPath(null))
   const stableRenameBlocked = useStableCallback(() =>
-    alert.warning('Game running', 'Cannot rename mods while game is running.')
+    lockNarrowed() ? alert.warning('Mod loaded', 'The game has this mod loaded. The lock on its row says how to unload it.') // repakxtra: Galacta Mode
+      : alert.warning('Game running', 'Cannot rename mods while game is running.')
   )
   // repakxtra: a row's Delete while the game runs: the delete waits for the game to close (handleDeleteMod asks)
   const stableDeleteBlocked = useStableCallback((path?: string) => { if (path) void handleDeleteMod(path) })
@@ -3198,13 +3230,13 @@ function App() {
       // Ctrl+E - Toggle mod enabled/disabled
       else if (ctrl && key === 'e' && selectedMod) {
         e.preventDefault()
-        if (!(gameRunning && !bypassGameRunningLock)) cue('toggle', { direction: selectedMod.enabled ? 'back' : 'forward' }) // repakxtra
+        if (!(gameLocked)) cue('toggle', { direction: selectedMod.enabled ? 'back' : 'forward' }) // repakxtra
         handleToggleMod(selectedMod.path)
       }
       // F2 - Rename mod
       else if (key === 'f2' && selectedMod) {
         e.preventDefault()
-        if (gameRunning && !bypassGameRunningLock) {
+        if (gameLocked) {
           alert.warning(
             'Game running',
             'Cannot rename mods while game is running.'
@@ -3562,6 +3594,7 @@ function App() {
     const newHoldToDelete = overrides.holdToDelete !== undefined ? overrides.holdToDelete : holdToDelete;
     const newShowSubfolderMods = overrides.showSubfolderMods !== undefined ? overrides.showSubfolderMods : showSubfolderMods;
     const newBypassGameRunningLock = overrides.bypassGameRunningLock !== undefined ? overrides.bypassGameRunningLock : bypassGameRunningLock;
+    const newGalactaMode = overrides.galactaMode !== undefined ? overrides.galactaMode : galactaMode; // repakxtra
     const newAllowModOverwrite = overrides.allowModOverwrite !== undefined ? overrides.allowModOverwrite : allowModOverwrite;
     const newLauncherType = overrides.launcherType !== undefined ? overrides.launcherType : launcherType;
     const newEnableAnimations = overrides.enableAnimations !== undefined ? overrides.enableAnimations : enableAnimations;
@@ -3586,6 +3619,7 @@ function App() {
       holdToDelete: newHoldToDelete,
       showSubfolderMods: newShowSubfolderMods,
       bypassGameRunningLock: newBypassGameRunningLock,
+      galactaMode: newGalactaMode, // repakxtra
       allowModOverwrite: newAllowModOverwrite,
       launcherType: newLauncherType,
       enableAnimations: newEnableAnimations,
@@ -3593,6 +3627,7 @@ function App() {
 
     // 4. Save to backend
     await invoke('save_app_settings', { settings: payload }).catch(console.warn);
+    if (overrides.galactaMode !== undefined || overrides.bypassGameRunningLock !== undefined) void refreshLock(gameRunning) // repakxtra
 
     // 5. Update React states immediately
     if (overrides.theme !== undefined) {
@@ -3624,6 +3659,7 @@ function App() {
     if (overrides.holdToDelete !== undefined) setHoldToDelete(newHoldToDelete);
     if (overrides.showSubfolderMods !== undefined) setShowSubfolderMods(newShowSubfolderMods);
     if (overrides.bypassGameRunningLock !== undefined) setBypassGameRunningLock(newBypassGameRunningLock);
+    if (overrides.galactaMode !== undefined) setGalactaMode(newGalactaMode); // repakxtra
     if (overrides.allowModOverwrite !== undefined) setAllowModOverwrite(newAllowModOverwrite);
     if (overrides.launcherType !== undefined) setLauncherType(newLauncherType);
     if (overrides.enableAnimations !== undefined) setEnableAnimations(newEnableAnimations);
@@ -3701,6 +3737,7 @@ function App() {
         setHoldToDelete(settings.holdToDelete);
         setShowSubfolderMods(settings.showSubfolderMods);
         setBypassGameRunningLock(settings.bypassGameRunningLock);
+        setGalactaMode(Boolean(settings.galactaMode)); // repakxtra
         setAllowModOverwrite(settings.allowModOverwrite);
         setEnableDrp(settings.enableDrp);
         if (settings.launcherType) setLauncherType(settings.launcherType);
@@ -3788,7 +3825,7 @@ function App() {
           onToggleMod={stableToggleMod}
           onKeep={(keep, others) => keepThisOne({ alert, isBlocked: undoBlocked, reload: loadMods }, keep, others)} /* repakxtra */
           onRemoveDuplicates={async paths => { // repakxtra: Duplicates' copies, each its own Recently deleted entry, one Undo for all
-            if (gameRunning && !bypassGameRunningLock && !(await gameClosed('remove the copies'))) return
+            if (gameLocked && !(await gameClosed('remove the copies'))) return
             const done: TrashedMod[] = []
             for (const path of paths) {
               const trashId = crypto.randomUUID()
@@ -3809,7 +3846,7 @@ function App() {
 
       {panels.settings && (
         <Suspense fallback={null}><SettingsPanel
-          settings={{ hideSuffix, autoOpenDetails, showHeroIcons, showHeroBg, showModType, showExperimental, enableDrp, parallelProcessing, autoCheckUpdates, holdToDelete, showSubfolderMods, bypassGameRunningLock, allowModOverwrite, launcherType, enableAnimations }}
+          settings={{ hideSuffix, autoOpenDetails, showHeroIcons, showHeroBg, showModType, showExperimental, enableDrp, parallelProcessing, autoCheckUpdates, holdToDelete, showSubfolderMods, bypassGameRunningLock, galactaMode, allowModOverwrite, launcherType, enableAnimations }}
           onSave={handleSaveSettings}
           onClose={() => setPanel('settings', false)}
           theme={theme}
@@ -4102,6 +4139,7 @@ function App() {
       </header>
 
       <div className="container">
+        <GalactaNotice on={galactaMode} running={gameRunning && !bypassGameRunningLock} />{/* repakxtra: what the game has loaded, and the key that unloads it */}
         <VfxNotice mods={mods} reload={loadMods} />{/* repakxtra: the game updated, VFX mods to fix */}
         {/* repakxtra: Home view (custom/LoadoutsScreen.tsx); the action bar and panels below are the Library */}
         <LoadoutsScreen
@@ -4109,26 +4147,26 @@ function App() {
           modDetails={modDetails}
           scopeMods={folderMods}
           scopeLabel={[...selectedCharacters, ...selectedCategories].join(', ') || 'all mods'}
-          blocked={gameRunning && !bypassGameRunningLock}
+          blocked={gameLocked}
           isBlocked={undoBlocked} /* repakxtra: live game lock for Undo */
           reload={loadMods}
           alert={alert}
           onModContextMenu={(e, m, rename) => { handleContextMenu(e, m as ModRecord); setContextMenu(c => c && { ...c, fromLoadout: true, rename }) }} /* repakxtra: a loadout page's rows open the Library's menu, for that row */
         />
-        <KoEditor alert={alert} blocked={gameRunning && !bypassGameRunningLock} onInstall={async path => {
+        <KoEditor alert={alert} blocked={gameLocked} onInstall={async path => {
           const parsed = await invoke<DroppedModParse[]>('parse_dropped_files', { paths: [path] })
           if (!parsed.length) throw new Error('The generated KO prompt could not be opened for installation.')
           setModsToInstall(parsed)
           setPanel('install', true)
         }} onReplace={(oldPath, path) => handleConfirmUpdate(true, false, { mod: mods.find(m => m.path === oldPath) ?? { path: oldPath }, newSourcePath: path })} />{/* repakxtra: KO Editor view */}
-        <SoundsScreen alert={alert} blocked={gameRunning && !bypassGameRunningLock} onInstall={async path => {
+        <SoundsScreen alert={alert} blocked={gameLocked} onInstall={async path => {
           const parsed = await invoke<DroppedModParse[]>('parse_dropped_files', { paths: [path] })
           if (!parsed.length) throw new Error('The sound mod could not be opened for installation.')
           setModsToInstall(parsed)
           setPanel('install', true)
         }} />{/* repakxtra: Sounds tab, its made mod goes through the install card as the KO Editor's does */}
         {/* repakxtra: Ctrl+1..9 switches pinned loadouts on every view (custom/Loadouts.tsx) */}
-        <LoadoutHotkeys mods={mods} scopeMods={folderMods} scopeLabel="all mods" blocked={gameRunning && !bypassGameRunningLock}
+        <LoadoutHotkeys mods={mods} scopeMods={folderMods} scopeLabel="all mods" blocked={gameLocked}
           isBlocked={undoBlocked} reload={loadMods} alert={alert} modDetails={modDetails} />
         {/* Main Action Bar */}
         <div className="main-action-bar">
@@ -4481,7 +4519,7 @@ function App() {
                 renamingModPath={renamingModPath}
                 onClearRenaming={stableClearRenaming}
                 gridRef={modsGridRef}
-                gameRunning={gameRunning && !bypassGameRunningLock}
+                gameRunning={gameLocked}
                 holdToDelete={holdToDelete}
                 enableAnimations={enableAnimations}
                 onDropToFolder={(path, folderId) => selectedFiles.has(path) ? handleAssignToFolder(folderId) : handleMoveSingleMod(path, folderId)} // repakxtra: a checked mod moves the selection, like the selection bar's Move
@@ -4607,7 +4645,7 @@ function App() {
                 paths={menuSelection.has(contextMenu.mod!.path) ? [...menuSelection] : [contextMenu.mod!.path]} />)) : undefined}
             onRename={() => {
               if (contextMenu.mod) {
-                if (gameRunning && !bypassGameRunningLock) {
+                if (gameLocked) {
                   alert.warning(
                     'Game running',
                     'Cannot rename mods while game is running.'

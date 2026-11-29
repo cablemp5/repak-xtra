@@ -1,6 +1,7 @@
 // Browser preview only: `npm run dev` opened in a normal browser has no Rust backend,
 // so this answers invoke() calls from a snapshot of the real library.
 // Refresh the snapshot with `node scripts/capture-dev-fixture.mjs`. Never active inside the app.
+import { lockKey } from '../custom/galactaLock'
 import soundSlots from '../data/sound_slots.json'
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks'
 import { emit } from '@tauri-apps/api/event'
@@ -271,6 +272,22 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
       case 'get_last_seen_version': return __APP_VERSION__
       case 'get_sig_bypasser_status': return 'installed'
       case 'check_game_running': return Boolean(mock.__mockGameRunning)
+      // Galacta Mode (xtra_lock.rs): window.__mockLoaded = parts of paths the game has loaded ([] unloaded), unset: every mod is locked
+      case 'xtra_lock_status': return !mock.__mockGameRunning ? { mode: 'open', keys: [], toggleKey: 'F7' }
+        : !mock.__mockLoaded ? { mode: 'all', keys: [], toggleKey: 'F7' }
+        : { mode: 'loaded', toggleKey: mock.__mockToggleKey ?? 'F7', keys: data.mods.map((m: any) => m.path).filter((p: string) => mock.__mockLoaded.some((x: string) => p.includes(x))).map(lockKey) }
+      case 'xtra_toggle_mods': { // whole or not at all, as xtra_toggle.rs
+        const paths = args?.modPaths as string[]
+        const held = paths.filter(p => mock.__mockGameRunning && mock.__mockLoaded?.some((x: string) => p.includes(x)))
+        if (held.length) throw `[loaded] The game has ${held[0].split(/[\\/]/).pop()}${held.length > 1 ? ` and ${held.length - 1} more` : ''} loaded: press F7 in the game to unload its mods, or close the game. Nothing was changed.`
+        if (mock.__repakXOpen) throw 'Repak X is open too. Close it to change mods in repakxtra: both apps change the same files.'
+        return paths.flatMap(p => {
+          if (mock.__toggleFail && p.includes(mock.__toggleFail)) return [{ path: p, error: 'The file is in use' }]
+          const mod = data.mods.find((m: any) => m.path === p)
+          if (mod) mod.enabled = !mod.enabled
+          return mod ? [] : [{ path: p, error: 'Mod file does not exist' }]
+        })
+      }
       case 'delete_mod': {
         if (trash.has(args?.trashId)) throw `Trash id ${args?.trashId} is already used`
         const i = data.mods.findIndex((m: any) => m.path === args?.path)
@@ -490,6 +507,7 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
         if (mock.__mockLocked && String(args?.modPath).includes(mock.__mockLocked)) throw '[locked] Another program is using this mod file. If the game just closed, wait a few seconds, then try again.'
         if (mock.__toggleFail && String(args?.modPath).includes(mock.__toggleFail)) throw 'The file is in use' // window.__toggleFail = part of a path
         if (mock.__repakXOpen) throw 'Repak X is open too. Close it to change mods in repakxtra: both apps change the same files.' // window.__repakXOpen = true
+        if (mock.__mockGameRunning && mock.__mockLoaded?.some((x: string) => String(args?.modPath).includes(x))) throw `[loaded] The game has ${String(args?.modPath).split(/[\\/]/).pop()} loaded: press F7 in the game to unload its mods, or close the game. Nothing was changed.`
         const mod = data.mods.find((m: any) => m.path === args?.modPath)
         if (mod) mod.enabled = !mod.enabled
         return mod?.enabled ?? null

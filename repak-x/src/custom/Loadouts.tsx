@@ -162,7 +162,9 @@ export async function runChanges(p: LoadoutProps, l: Loadout, changes: Mod[], ve
     const flagged = verb === 'on' && brokenShown() ? changes.map(m => verdictOf(m.path)).filter((v): v is Verdict => Boolean(v)) : []
     const started = Math.floor(Date.now() / 1000)
     const failed = await flipMods(changes)
-    await p.reload()
+    // refused whole (the game has one of them loaded, or Repak X is open): nothing moved, and the reason names them
+    await p.reload() // a refusal too: it can name a mod that had to stay switched
+    if (failed.refused) { p.alert.warning(`${l.name} not switched`, failed.reason); return }
     showKeptOff(p.alert, failed.keptOff ?? [], p.reload) // repakxtra: mods turned off because they can crash stay off
     const flipped = new Set(changes.filter(m => !failed.includes(m)).map(m => m.path))
     const after = p.mods.map(m => (flipped.has(m.path) ? { ...m, enabled: !m.enabled } : m))

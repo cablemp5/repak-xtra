@@ -39,10 +39,9 @@ fn decrypt(mod_path: &Path) -> Result<PathBuf, String> {
     if !encrypted(&toc) {
         return Ok(toc);
     }
-    if crate::is_game_process_running() {
-        return Err("Close Marvel Rivals before updating mods.".into());
-    }
     let _mutation = crate::xtra_mutation::alone("updating it")?;
+    let allowed = || crate::xtra_lock::change_always(&[&toc]).map_err(crate::xtra_lock::plain);
+    allowed()?;
     let parent = toc.parent().ok_or("The mod has no folder")?;
     // a staging folder the start-up sweep removes if this is cut short (xtra_bundle::sweep_staging)
     let work = tempfile::Builder::new().prefix(".repakxtra-encrypt-").tempdir_in(parent).map_err(|e| e.to_string())?;
@@ -53,10 +52,8 @@ fn decrypt(mod_path: &Path) -> Result<PathBuf, String> {
         return Err("The decrypted copy is incomplete. The mod was not changed.".into());
     }
     crate::xtra_made::stamp(&[&out, &out_cas], crate::xtra_made::made_at(&toc));
-    if crate::is_game_process_running() {
-        return Err("Marvel Rivals started while the mod was decrypted. The mod was not changed.".into());
-    }
-    crate::xtra_bundle::replace_all(&[(out, toc.clone()), (out_cas, cas)])?;
+    allowed()?; // the game may have started, or loaded it, while it was decrypted
+    crate::xtra_lock::strictly(|| crate::xtra_bundle::replace_all(&[(out, toc.clone()), (out_cas, cas)])).map_err(crate::xtra_lock::plain)?;
     Ok(toc)
 }
 
@@ -78,9 +75,11 @@ pub async fn xtra_decrypt_mod(mod_path: String) -> Result<String, String> {
 pub async fn xtra_encrypt_staged(utoc: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let toc = PathBuf::from(utoc);
+        crate::xtra_lock::output(&toc).map_err(crate::xtra_lock::plain)?;
         let dir = tempfile::Builder::new().prefix("encrypt-").tempdir_in(toc.parent().ok_or("No folder")?).map_err(|e| e.to_string())?;
         let out = dir.path().join(toc.file_name().ok_or("No file name")?);
         tool("encrypt_iostore", &toc, &out)?;
+        crate::xtra_lock::output(&toc).map_err(crate::xtra_lock::plain)?; // the tool took a while
         for x in ["utoc", "ucas"] {
             std::fs::rename(companion(&out, x), companion(&toc, x)).map_err(|e| e.to_string())?;
         }

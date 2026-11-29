@@ -446,7 +446,11 @@ async fn build(utoc: &Path, original: &Path, name: &str, paks: &Path, usmap: &st
 /// Undoes `install`: its files go, and the copy it replaced comes back from Recently deleted.
 struct Undo { new: Vec<PathBuf>, old: Vec<PathBuf>, trash: Option<PathBuf> }
 impl Undo {
-    fn run(self) {
+    /// False when the game could have the new copy by now: it stays, whole.
+    fn run(self) -> bool {
+        if crate::xtra_lock::change(&self.new).is_err() {
+            return false;
+        }
         for n in &self.new {
             let _ = std::fs::remove_file(n);
         }
@@ -456,6 +460,7 @@ impl Undo {
             }
             crate::xtra_trash::release_if_empty(t);
         }
+        true
     }
 }
 
@@ -479,7 +484,7 @@ fn install(base: &Path, dir: &Path, stem: &str, on: bool) -> Result<(PathBuf, Un
         }
         moves.push((staged, to.clone()));
     }
-    let placed = crate::xtra_bundle::replace_all_retiring(&moves, &[retire]);
+    let placed = crate::xtra_lock::change(&[&pak]).and_then(|()| crate::xtra_bundle::replace_all_retiring(&moves, &[retire])); // right before the swap
     let _ = std::fs::remove_dir_all(&stage);
     let trash = placed?.map(|id| crate::xtra_trash::trash_dir().join(id));
     Ok((pak, Undo { new: dests.to_vec(), old, trash }))
@@ -564,13 +569,11 @@ pub async fn xtra_galacta_make(window: tauri::Window, path: String, name: String
             let content = paks.parent().ok_or("The game folder has no Content folder")?.to_path_buf();
             let dir = utoc.parent().ok_or("The mod has no folder")?.to_path_buf();
             let stem = copy_stem(&original);
-            let bypass = state.lock().unwrap().bypass_game_running_lock;
             crate::blocking(move || {
                 let _mutation = crate::xtra_mutation::edit()?;
                 crate::xtra_identity::upstream_guard()?;
-                if !bypass && crate::is_game_process_running() {
-                    return Err("Marvel Rivals is running. Close it, then try again.".into());
-                }
+                // the copy's own name, on or off, and Galacta's skin list, which it reads while the game runs
+                crate::xtra_lock::change(&[dir.join(format!("{stem}.pak"))]).map_err(crate::xtra_lock::plain)?;
                 // the skin list is written beside the old one first, so a failure on either side changes neither
                 let manifest = if on { Some(stage_manifest(&content, &lines)?) } else { None };
                 let (pak, undo) = match install(&base, &dir, &stem, on) {
@@ -582,8 +585,7 @@ pub async fn xtra_galacta_make(window: tauri::Window, path: String, name: String
                 };
                 if let Some(m) = manifest {
                     if let Err(e) = m.commit() {
-                        undo.run();
-                        return Err(e);
+                        return Err(if undo.run() { e } else { format!("{e} The copy stays in the mods folder, because the game may have loaded it.") });
                     }
                 }
                 Ok(Made { path: pak.to_string_lossy().into_owned(), skins, left_out, note: None })
@@ -598,7 +600,7 @@ pub async fn xtra_galacta_make(window: tauri::Window, path: String, name: String
     let original_on = original.extension().is_some_and(|x| x.eq_ignore_ascii_case("pak"));
     if on && original_on {
         if let Err(e) = crate::toggle_mod(path, window, state).await {
-            made.note = Some(format!("The original is still on: {e}"));
+            made.note = Some(format!("The original is still on: {}", crate::xtra_lock::plain(e)));
         }
     }
     Ok(made)
@@ -772,6 +774,19 @@ mod tests {
         let (pak, _) = install(&base, &mods, "T", true).unwrap();
         assert_eq!(pak, mods.join("T.pak"));
         assert!(!mods.join("T.bak_repak").exists());
+    }
+
+    #[test]
+    fn a_loaded_copy_is_never_replaced() {
+        use crate::xtra_lock::test::*;
+        let f = Fake::new(&["S.pak", "S.utoc", "S.ucas"]);
+        let base = f.dir.path().join("built");
+        for x in ["pak", "utoc", "ucas"] { std::fs::write(format!("{}.{x}", base.display()), "new").unwrap(); }
+        let before = f.tree();
+        f.loaded(&["S"]);
+        f.run(|| assert!(install(&base, &f.mods, "S", true).is_err()));
+        assert_eq!(f.tree(), before, "and no staging folder is left");
+        f.run(|| assert!(install(&base, &f.mods, "T", true).is_ok(), "a new copy under a free name"));
     }
 
     #[test]

@@ -32,6 +32,12 @@ pub fn strip_off_names(dir: &Path) {
 pub fn adopt(path: &Path) -> Option<PathBuf> {
     let real = strip_off(path.file_name()?.to_str()?)?;
     let stem = &real[..real.len() - 4 - usize::from(!real.to_ascii_lowercase().ends_with(".pak"))];
+    // not while a backup or a restore reads the folder, and not into the name of a mod the game has (or could have). A
+    // free name touches no mod, so a set turned off elsewhere still lists while the game runs
+    let Some(_reading) = crate::xtra_mutation::reading() else { return None };
+    if crate::xtra_lock::moves(&[(path.to_path_buf(), path.with_file_name(format!("{stem}.bak_repak")))], &[]).is_err() {
+        return None;
+    }
     let side = |ext: &str| {
         let (from, to) = (path.with_file_name(format!("{stem}.{ext}.off")), path.with_file_name(format!("{stem}.{ext}")));
         if from.is_file() && !to.exists() {

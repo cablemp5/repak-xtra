@@ -44,7 +44,7 @@ export async function turnOffWithUndo(d: KeepDeps, mods: Mod[], title: string, t
   if (d.isBlocked()) { d.alert.warning(...GAME_RUNNING); return false }
   const refused = await flipAll(off)
   await d.reload()
-  if (refused) { d.alert.warning('Nothing changed', refused); return false }
+  if (refused) { d.alert.warning(/These stayed switched/.test(refused) ? 'Not all switched back' : 'Nothing changed', refused); return false }
   const stems = new Set(off.map(m => stem(m.path)))
   const id = d.alert.success(title, text, {
     duration: 10000,

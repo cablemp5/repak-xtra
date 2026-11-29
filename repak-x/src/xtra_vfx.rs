@@ -740,6 +740,12 @@ fn place(source: &Path, staged_base: &Path, turn_off_original: bool, keep_name: 
         }
     }
 
+    // every mod this touches: the original, the names the update and the original take, and the copies they replace.
+    // Asked now, and again after the copy, right before the first rename
+    let touched: Vec<PathBuf> = [&stem, &target, &kept].into_iter().chain(superseded.as_ref()).map(|s| dir.join(format!("{s}.utoc"))).collect();
+    crate::xtra_lock::change(&touched)?;
+    crate::xtra_lock::output(&staged("utoc"))?; // the update itself comes from a run's own folder, never a library mod
+
     // 1. the update into the mods folder under temporary names (the game loads none of them): a copy that fails part way
     //    leaves only these, and they go
     let tmp = |x: &str| dir.join(format!("{target}.{x}.repakxtra-tmp"));
@@ -797,6 +803,8 @@ fn place(source: &Path, staged_base: &Path, turn_off_original: bool, keep_name: 
         })
         .filter(|(from, to)| from != to)
         .collect();
+    let mut originals = originals;
+    originals.sort_by_key(|(_, to)| crate::xtra_bundle::is_main(to)); // the main file last, the game mounts the mod by it
     let plan = crate::xtra_journal::begin(&crate::xtra_journal::Plan { trash: trash.clone(), trashed: existing.clone(), renames: originals.iter().cloned().chain(finals.iter().cloned()).collect(), ..Default::default() });
     let plan = match plan {
         Ok(p) => p,
@@ -836,12 +844,25 @@ fn place(source: &Path, staged_base: &Path, turn_off_original: bool, keep_name: 
             format!("{msg} Some files could not be put back: {}.", stuck.join(". "))
         }
     };
+    if let Err(e) = crate::xtra_lock::change(&touched) {
+        drop_temps();
+        undo(&trashed, &renamed); // nothing moved yet: lets the reserved deletion go
+        return Err(e);
+    }
     for p in &existing {
         if let Err(e) = crate::xtra_trash::discard(trash.as_ref().unwrap(), p) {
             drop_temps();
             return Err(fail(format!("Could not move {} to Recently deleted: {e}.", p.display()), undo(&trashed, &renamed)));
         }
         trashed.push(p.clone());
+    }
+
+    // moving those to another drive takes a while. From here on only renames in one folder are left, so a refusal now has
+    // only free names to fill again, and nothing after it is undone under a mod the game could have loaded meanwhile
+    if let Err(e) = crate::xtra_lock::change(&touched) {
+        drop_temps();
+        let stuck = undo(&trashed, &renamed);
+        return Err(if stuck.is_empty() { e } else { plan.keep(); crate::xtra_lock::stayed(e, "Some files could not be put back", &stuck) });
     }
 
     // 3. the original to its new name, and off
@@ -875,7 +896,7 @@ fn place(source: &Path, staged_base: &Path, turn_off_original: bool, keep_name: 
     let gone_word = |e: &str| format!("The original could not go to Recently deleted ({e}), so it stays in the mods folder, off.");
     let trashed = trash_original && !replace && {
         let gone = files(&kept);
-        match crate::xtra_trash::reserve_in(trash_root, None) {
+        match crate::xtra_lock::change(&gone).map_err(crate::xtra_lock::plain).and_then(|()| crate::xtra_trash::reserve_in(trash_root, None)) {
             Ok(t) => {
                 let mut moved = Vec::new();
                 let mut err = None;
@@ -923,13 +944,9 @@ pub async fn xtra_vfx_place(source: String, staged_base: String, turn_off_origin
     crate::blocking(move || {
     let _mutation = crate::xtra_mutation::edit()?;
     crate::xtra_identity::upstream_guard()?;
-    // renaming or replacing containers the game has loaded: not while it runs, as every other mod change
-    let bypass = state.lock().map(|s| s.bypass_game_running_lock).unwrap_or(false);
-    if !bypass && crate::is_game_process_running() {
-        return Err("Marvel Rivals is running. Close it, then update again. The mod was not changed.".into());
-    }
+    // renaming or replacing containers the game has loaded: never, as every other mod change (place asks the lock)
     let trash_original = trash_original.unwrap_or(false);
-    let (placed, from, to) = place(Path::new(&source), Path::new(&staged_base), turn_off_original, keep_name.unwrap_or(true), trash_original, partial.unwrap_or(false), &crate::xtra_trash::trash_dir())?;
+    let (placed, from, to) = place(Path::new(&source), Path::new(&staged_base), turn_off_original, keep_name.unwrap_or(true), trash_original, partial.unwrap_or(false), &crate::xtra_trash::trash_dir()).map_err(crate::xtra_lock::plain)?;
     let mut s = state.lock().unwrap();
     // the tags by folder + name, the old map mirrored (xtra_tags.rs)
     let dir = Path::new(&source).parent().unwrap_or(Path::new("")).to_path_buf();
@@ -959,10 +976,7 @@ pub async fn xtra_vfx_turn_off(window: Window, mod_path: String, reason: Option<
     if !pak.is_file() {
         return Ok(None);
     }
-    let bypass = state.lock().map(|s| s.bypass_game_running_lock).unwrap_or(false);
-    if !bypass && crate::is_game_process_running() {
-        return Err("Marvel Rivals is running. Close it, then try again.".into());
-    }
+    crate::xtra_lock::change(&[&pak]).map_err(crate::xtra_lock::plain)?; // toggle_file asks again
     crate::toggle_mod(pak.to_string_lossy().to_string(), window, state).await?;
     Ok(Some(pak.with_extension("bak_repak").to_string_lossy().to_string()))
 }
@@ -1118,6 +1132,7 @@ pub(crate) fn pak_half(main: &Path, out: &Path) -> Result<Vec<String>, String> {
 /// pipeline.ts: pak_half for the mod at `mod_path` into the run's mod extract.
 #[tauri::command]
 pub async fn xtra_vfx_pak_half(mod_path: String, mod_extract: String) -> Result<Vec<String>, String> {
+    crate::xtra_lock::output(Path::new(&mod_extract)).map_err(crate::xtra_lock::plain)?;
     tauri::async_runtime::spawn_blocking(move || pak_half(Path::new(&mod_path), Path::new(&mod_extract))).await.map_err(|e| e.to_string())?
 }
 
@@ -1583,6 +1598,31 @@ mod tests {
         assert_eq!(trashed_originals(&mods.join("Solo_UPDATED_9999999_P.utoc"), &trash), vec![trash.join("4-0").join("Solo_9999999_P.utoc")], "the name an _UPDATED copy was made from");
         assert!(trashed_originals(&mods.join("Solo_9999999_P.utoc"), &trash).is_empty(), "never the mod itself");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_update_never_touches_a_loaded_mod() {
+        use crate::xtra_lock::test::*;
+        for keep_name in [true, false] {
+            let f = Fake::new(&["A_9999999_P.pak", "A_9999999_P.utoc", "A_9999999_P.ucas", "A_BROKEN_9999999_P.utoc", "A_BROKEN_9999999_P.bak_repak", "Other_P.pak"]);
+            let before = f.tree();
+            let out = f.dir.path().join("stage");
+            let stage = || { std::fs::create_dir_all(&out).unwrap(); for x in ["pak", "utoc", "ucas"] { std::fs::write(out.join(format!("out.{x}")), "new").unwrap(); } };
+            let trash = f.dir.path().join("trash");
+            let update = || { stage(); place(&f.p("A_9999999_P.utoc"), &out.join("out"), true, keep_name, false, false, &trash) };
+            for state in ["", "mounted|../../../Marvel/Content/Paks/~mods/A_9999999_P.pak|end"] {
+                f.state(state);
+                f.run(|| assert!(crate::xtra_ops::tagged(&update().unwrap_err())));
+                assert_eq!(f.tree(), before, "no temporary copy is left either");
+            }
+            // the key pressed at every point of it: the mod is as it was each time
+            for checks in 1..3 {
+                pressed_after(&f, checks, &["A_9999999_P"], || assert!(crate::xtra_ops::tagged(&update().unwrap_err()), "{checks}"));
+                assert_eq!(f.tree(), before, "pressed after {checks} checks");
+            }
+            f.loaded(&["Other_P"]);
+            f.run(|| assert!(update().is_ok(), "another mod loaded is no reason"));
+        }
     }
 
     #[test]
