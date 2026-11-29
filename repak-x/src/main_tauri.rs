@@ -783,11 +783,10 @@ async fn get_pak_files(state: State<'_, Arc<Mutex<AppState>>>) -> Result<Vec<Mod
 /// other window).
 fn list_mods(state: &Arc<Mutex<AppState>>, at: &dyn Fn(ListStep)) -> Result<Vec<ModEntry>, String> {
     let game_path = state.lock().unwrap().game_path.clone(); // copied, so the walk never holds up other commands
-    let era = crate::xtra_mutation::era(); // any mod change during the walk
-    let (mods, walk) = walk_mods(state, &game_path, era, at)?;
-    if walk == Walk::Outdated {
+    let (mods, walk) = walk_mods(state, &game_path, None, at)?;
+    if let Walk::Outdated(era) = walk {
         at(ListStep::Again);
-        if let Ok((again, Walk::Followed)) = walk_mods(state, &game_path, era, at) {
+        if let Ok((again, Walk::Followed)) = walk_mods(state, &game_path, Some(era), at) {
             return Ok(again);
         }
     }
@@ -797,21 +796,21 @@ fn list_mods(state: &Arc<Mutex<AppState>>, at: &dyn Fn(ListStep)) -> Result<Vec<
 /// repakxtra: a step of list_mods.
 #[derive(PartialEq, Clone, Copy)]
 enum ListStep {
+    Begins,
     Walked,
     Again,
 }
 
 /// repakxtra: what became of a walk: tags, previews, and loadouts follow it, they wait for a later one, or they wait because
-/// another scan's records are newer.
-#[derive(PartialEq)]
+/// another scan's records are newer (with the mutation era the walk began in, which is still the one now).
 enum Walk {
     Followed,
     Held,
-    Outdated,
+    Outdated(u64),
 }
 
-/// repakxtra: the mods in `game_path`. `era`: xtra_mutation::era from before it (and before the walk it repeats).
-fn walk_mods(state: &Arc<Mutex<AppState>>, game_path: &PathBuf, era: Option<u64>, at: &dyn Fn(ListStep)) -> Result<(Vec<ModEntry>, Walk), String> {
+/// repakxtra: the mods in `game_path`. `since`: the era the walk this one repeats began in.
+fn walk_mods(state: &Arc<Mutex<AppState>>, game_path: &PathBuf, since: Option<u64>, at: &dyn Fn(ListStep)) -> Result<(Vec<ModEntry>, Walk), String> {
     let scan_started = std::time::Instant::now();
 
     info!("Loading mods from: {}", game_path.display());
@@ -832,6 +831,8 @@ fn walk_mods(state: &Arc<Mutex<AppState>>, game_path: &PathBuf, era: Option<u64>
 
     // Scan root ~mods directory and all subdirectories recursively (no depth limit)
     let mut walk_failed = false; // repakxtra: a folder it could not read hides mods, so nothing relinks then
+    at(ListStep::Begins); // repakxtra
+    let era = since.or_else(crate::xtra_mutation::era); // repakxtra: and any mod change during the walk (none before it counts)
     let seen = crate::xtra_fingerprints::records(game_path, state); // repakxtra: and any other scan's
     for entry in WalkDir::new(&game_path).into_iter().filter_entry(crate::xtra_bundle::library_walk) /* repakxtra */.filter_map(|e| e.map_err(|_| walk_failed = true).ok()) {
         // repakxtra: a .pak.off set (RivalsFPS's off state) becomes this app's off state here, so every feature knows it
@@ -931,11 +932,14 @@ fn walk_mods(state: &Arc<Mutex<AppState>>, game_path: &PathBuf, era: Option<u64>
     at(ListStep::Walked);
     let relinked = !walk_failed && crate::xtra_respace::relink(game_path, &paths, state, era, seen.clone());
     let unhashed = crate::xtra_fingerprints::unhashed;
-    let outdated = !relinked
-        && !walk_failed
-        && crate::xtra_mutation::era() == era
-        && state.lock().unwrap().game_path == *game_path
-        && unhashed(&crate::xtra_fingerprints::records(game_path, state)) != unhashed(&seen);
+    // a change running when the walk began (no era) never relinks, so nothing would come of another walk
+    let outdated = era.filter(|_| {
+        !relinked
+            && !walk_failed
+            && crate::xtra_mutation::era() == era
+            && state.lock().unwrap().game_path == *game_path
+            && unhashed(&crate::xtra_fingerprints::records(game_path, state)) != unhashed(&seen)
+    });
     {
         // tags as they are now: this scan or another one running beside it (VFX Updater, Galacta) may have moved some
         let from = crate::xtra_fingerprints::relinked_from(game_path, &paths, state);
@@ -958,7 +962,7 @@ fn walk_mods(state: &Arc<Mutex<AppState>>, game_path: &PathBuf, era: Option<u64>
             scan_started.elapsed().as_millis()
         ),
     );
-    let walk = if relinked { Walk::Followed } else if outdated { Walk::Outdated } else { Walk::Held };
+    let walk = if relinked { Walk::Followed } else { outdated.map_or(Walk::Held, Walk::Outdated) };
     Ok((mods, walk))
 }
 
@@ -4428,7 +4432,7 @@ mod list_mods_tests {
         }
         /// The Mod Updater's window lists the folder at the same time and is first to the records.
         fn other_window(&self) {
-            walk_mods(&self.state, &self.mods, crate::xtra_mutation::era(), &|_| ()).unwrap();
+            walk_mods(&self.state, &self.mods, None, &|_| ()).unwrap();
         }
         fn add(&self, name: &str) {
             std::fs::write(self.mods.join(name), b"new").unwrap();
@@ -4467,6 +4471,20 @@ mod list_mods_tests {
         assert_eq!(r.list(|_, _| ()).1, 1);
         let edit = RefCell::new(None);
         let (list, walks) = r.list(|_, _| *edit.borrow_mut() = crate::xtra_mutation::edit().ok());
+        assert_eq!((walks, list.unwrap()[0].relink_held), (1, true));
+    }
+
+    #[test]
+    fn a_mod_change_before_the_walk_holds_nothing_back() {
+        let r = Renamed::new();
+        let (list, walks) = r.list(|step, _| if step == ListStep::Begins { drop(crate::xtra_mutation::edit().unwrap()) });
+        assert_eq!((walks, list.unwrap()[0].relink_held), (1, false), "over by the time it began");
+        // one running as it began: another scan's records (begun before that change) are no reason to walk again
+        let (r, edit) = (Renamed::new(), RefCell::new(None));
+        let (list, walks) = r.list(|step, _| match step {
+            ListStep::Begins => *edit.borrow_mut() = crate::xtra_mutation::edit().ok(),
+            _ => r.state.lock().unwrap().mod_fingerprints.clear(),
+        });
         assert_eq!((walks, list.unwrap()[0].relink_held), (1, true));
     }
 

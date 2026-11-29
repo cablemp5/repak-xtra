@@ -182,7 +182,10 @@ fn under_saved_names(skins: &[CharacterSkin]) -> Vec<CharacterSkin> {
 
 /// Save character data to external JSON file with backup and sorting
 pub fn save_character_data(skins: &[CharacterSkin]) -> Result<(), String> {
-    let path = character_data_path();
+    save_to(character_data_path(), skins) // repakxtra
+}
+
+fn save_to(path: PathBuf, skins: &[CharacterSkin]) -> Result<(), String> {
     let skins = &under_saved_names(skins); // repakxtra
     // repakxtra: the list the file already holds is not saved again (no backup either), so a daily check that finds
     // nothing new leaves the file, and the mod details cache stamped from it, as they are
@@ -249,7 +252,7 @@ pub(crate) fn init_test_cache() {
 }
 
 fn cache_character_data(mut skins: Vec<CharacterSkin>) {
-    // repakxtra: renamed heroes under their new names (the saved file keeps its source's, xtra_heroes.rs)
+    // repakxtra: renamed heroes under their new names (the saved file has the old ones, xtra_heroes.rs)
     for s in &mut skins {
         if let Some(name) = crate::xtra_heroes::current_name(&s.id, &s.name) {
             s.name = name.to_string();
@@ -992,6 +995,19 @@ mod saved_name_tests {
         }
         let again = under_saved_names(&saved);
         assert!(again.iter().zip(&saved).all(|(a, b)| a.name == b.name), "saved again, the same");
+        // what a save writes, also over a file that already holds both names
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("character_data.json");
+        fs::write(&file, serde_json::to_string(&mixed).unwrap()).unwrap();
+        let on_disk = || -> std::collections::BTreeSet<(String, String)> {
+            let list: Vec<CharacterSkin> = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+            list.into_iter().filter(|s| github.iter().any(|(id, _)| *id == s.id)).map(|s| (s.id, s.name)).collect()
+        };
+        save_to(file.clone(), &mixed).unwrap();
+        let wanted: std::collections::BTreeSet<(String, String)> = github.iter().map(|(id, name)| (id.to_string(), name.to_string())).collect();
+        assert_eq!(on_disk(), wanted);
+        save_to(file.clone(), &bundled).unwrap();
+        assert!(on_disk().is_subset(&wanted), "the bundled list, as a fresh PC saves it");
         let renamed = |s: &CharacterSkin| github.iter().any(|(id, _)| *id == s.id);
         assert!(bundled.iter().zip(&saved).filter(|(b, _)| !renamed(b)).all(|(b, s)| b.name == s.name), "every other hero as it was");
     }

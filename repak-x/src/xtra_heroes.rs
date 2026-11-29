@@ -35,8 +35,8 @@ struct Alias {
 /// Heroes whose shown name changed, shared with custom/heroAliases.ts.
 static ALIASES: once_cell::sync::Lazy<Vec<Alias>> = once_cell::sync::Lazy::new(|| serde_json::from_str(include_str!("data/hero_aliases.json")).unwrap_or_default());
 
-/// A hero's name today. `name` is the hero list's, which may still say an old one ("Hulk" for 1011): the file the list
-/// is saved in keeps its source's names (older builds read it too), and the list in memory has the new ones.
+/// A hero's name today. `name` is the hero list's, which may still say an old one ("Hulk" for 1011): the file the list is
+/// saved in has the names older builds know (`saved_name`), and the list in memory has the new ones.
 pub fn current_name(id: &str, name: &str) -> Option<&'static str> {
     ALIASES.iter().find(|a| a.id == id && a.old.iter().any(|o| o.eq_ignore_ascii_case(name.trim()))).map(|a| a.name.as_str())
 }
