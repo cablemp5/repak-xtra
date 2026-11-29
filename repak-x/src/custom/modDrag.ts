@@ -66,9 +66,11 @@ export function useModDrag(onDrop: (path: string, folderId: string) => void, cou
       if (n > 1) { document.documentElement.dataset.dragSet = 'selection'; card.removeAttribute('data-drag-source') }
       else { delete document.documentElement.dataset.dragSet; card.setAttribute('data-drag-source', '') }
     }
+    // every frame, not only on a move: rows that shift under a still pointer (a list that scrolls or reloads) must never
+    // leave one folder highlighted while a release would drop on another
     const tick = () => {
-      frame = 0
       if (!ghost) return
+      frame = requestAnimationFrame(tick)
       ghost.style.transform = `translate(${x + 14}px, ${y + 10}px)`
       label()
       setTarget(under())
@@ -93,7 +95,6 @@ export function useModDrag(onDrop: (path: string, folderId: string) => void, cou
       window.removeEventListener('pointercancel', cancel)
       window.removeEventListener('blur', lost)
       window.removeEventListener('keydown', esc, true)
-      window.removeEventListener('scroll', scrolled, true)
     }
     /** held: the button is still down (Esc), so the click its later release makes is swallowed too */
     const end = (drop: boolean, held = false) => {
@@ -141,19 +142,16 @@ export function useModDrag(onDrop: (path: string, folderId: string) => void, cou
         if (!go) return
         begin()
       }
-      if (!frame) frame = requestAnimationFrame(tick)
     }
     const up = (ev: PointerEvent) => { if (ev.pointerId === pointerId) { x = ev.clientX; y = ev.clientY; end(true) } }
     const cancel = (ev: PointerEvent) => { if (ev.pointerId === pointerId) end(false) }
     const lost = () => end(false)
-    const scrolled = () => { if (ghost && !frame) frame = requestAnimationFrame(tick) } // the list moved under a still pointer
     const esc = (ev: KeyboardEvent) => { if (ev.key === 'Escape' && ghost) { ev.stopPropagation(); ev.preventDefault(); end(false, (buttons & 1) === 1) } }
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', up)
     window.addEventListener('pointercancel', cancel)
     window.addEventListener('blur', lost)
     window.addEventListener('keydown', esc, true)
-    window.addEventListener('scroll', scrolled, true)
   }
 
   // Hero icons are <img>, which start the browser's own drag that Tauri then takes as a file drop
