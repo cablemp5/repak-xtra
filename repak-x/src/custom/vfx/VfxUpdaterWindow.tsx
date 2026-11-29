@@ -29,6 +29,7 @@ import { sourceOf } from '../nexusSource'
 import { openNexusPage } from '../nexus'
 import { SCAN_DONE, modLabel, type ScanStep } from '../scanProgress'
 import { HeroFilter, heroOfName } from '../heroFilter'
+import { heroMatches } from '../heroAliases'
 import './vfx.css'
 import ModRowsSkeleton from '../ModRowsSkeleton'
 
@@ -855,7 +856,7 @@ export function VfxUpdaterPanel() {
   const list = [...(mods ?? [])].sort((a, b) => Number(Boolean(needsOf(b))) - Number(Boolean(needsOf(a))) || order(a, b))
   const needle = q.trim().toLowerCase()
   const heroes = [...new Set(list.map(m => heroOfName(m.hero)).filter(Boolean))].sort()
-  const shown = list.filter(m => (!needle || m.name.toLowerCase().includes(needle) || (m.hero ?? '').toLowerCase().includes(needle)) && (!hero || heroOfName(m.hero) === hero))
+  const shown = list.filter(m => (!needle || m.name.toLowerCase().includes(needle) || heroMatches(m.hero ?? '', needle)) && (!hero || heroOfName(m.hero) === hero))
   // groups: chosen files, the mods that need an update (with any that ran this session and did not update), all other
   // mods, the ones in the run now, and the ones updated this session
   const updatedNow = (m: Mod) => runs[norm(m.utoc)]?.status === 'fixed'

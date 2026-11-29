@@ -51,6 +51,7 @@ mod xtra_mutation;
 mod xtra_updater; // repakxtra: applies an update without string-built shell commands
 mod xtra_repair; // repakxtra: Settings > Check app files and Repair
 mod xtra_conflicts; // repakxtra: conflict comparison by normalized asset path, cached file lists
+mod xtra_installs; // repakxtra: the game installs found, and the recommended one
 mod xtra_heroes; // repakxtra: the hero and skin folder of an asset path
 mod xtra_game; // repakxtra: the game update notice
 mod xtra_role; // repakxtra: Claim role on cable's Discord card
@@ -222,6 +223,9 @@ struct AppState {
     /// (xtra_fingerprints.rs)
     #[serde(default)]
     mod_fingerprints: std::collections::BTreeMap<String, xtra_fingerprints::Prints>,
+    /// repakxtra: the keys other installs' mods have, and the mods folder that was asked for (xtra_fingerprints.rs elsewhere)
+    #[serde(skip)]
+    away: Option<(String, std::collections::HashSet<String>)>,
     /// Last known crash folder name for detecting crashes from previous sessions
     #[serde(default)]
     last_known_crash_folder: Option<String>,
@@ -318,6 +322,7 @@ impl Default for AppState {
             mod_tags_by_key: Default::default(), // repakxtra
             mod_tags_migrated: Default::default(),
             mod_fingerprints: Default::default(),
+            away: None,
             last_known_crash_folder: None,
             last_known_crash_created: None,
             mod_details_cache: std::collections::HashMap::new(),
@@ -592,6 +597,7 @@ async fn set_game_path(
         let mut state = state.lock().unwrap();
         // repakxtra: a folder that could not be saved is not used either, so this run and the next agree
         let old = std::mem::replace(&mut state.game_path, mods_path.clone());
+        xtra_fingerprints::leaving(&mut state, &old);
         if let Err(e) = save_state(&state) {
             state.game_path = old;
             return Err(format!("The game folder could not be saved, so it was not changed: {e}"));
@@ -604,23 +610,41 @@ async fn set_game_path(
     Ok(mods_path.to_string_lossy().to_string()) // repakxtra: the folder actually stored
 }
 
+/// repakxtra: `paks` picks one of xtra_game_installs, replacing the saved folder. Without it a single install is used
+/// (`launcher` says whose), and with several nothing changes: `several` tells the caller to let the user pick.
 #[tauri::command]
 async fn auto_detect_game_path(
     state: State<'_, Arc<Mutex<AppState>>>,
     window: Window,
     watcher_state: State<'_, WatcherState>,
     replace: Option<bool>,
+    paks: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    match find_marvel_rivals() {
-        Some(game_root) => {
+    let installs = find_marvel_rivals();
+    let replace = replace == Some(true) || paks.is_some();
+    let picked = match &paks {
+        Some(p) => match installs.into_iter().find(|(path, _)| xtra_installs::same(path, Path::new(p))) {
+            Some(found) => Some(found),
+            None => return Err("That install was not found any more. Look again.".to_string()),
+        },
+        None if installs.len() > 1 => {
+            let saved = state.lock().unwrap().game_path.clone();
+            return Ok(serde_json::json!({ "path": saved.to_string_lossy(), "several": true }));
+        }
+        None => installs.into_iter().next(),
+    };
+    match picked {
+        Some((game_root, launcher)) => {
             // game_path should be the ~mods directory (matching egui behavior)
-            let mods_path = game_root.join("~mods");
+            let mut mods_path = game_root.join("~mods");
 
             // repakxtra: a saved folder that still exists is never replaced without asking: it stays, and the found one
             // comes back as `found` for the caller to offer (replace: true is the yes)
             let saved = state.lock().unwrap().game_path.clone();
-            let same = |a: &Path, b: &Path| a.to_string_lossy().replace('/', "\\").to_lowercase() == b.to_string_lossy().replace('/', "\\").to_lowercase();
-            if replace != Some(true) && !saved.as_os_str().is_empty() && saved.is_dir() && !same(&saved, &mods_path) {
+            if xtra_installs::same(&saved, &mods_path) {
+                mods_path = saved.clone(); // the same folder, as it is saved (a junction stays one)
+            }
+            if !replace && !saved.as_os_str().is_empty() && saved.is_dir() && !xtra_installs::same(&saved, &mods_path) {
                 ui_log::info("GamePath", format!("Kept the saved mods folder {} (found {})", saved.display(), mods_path.display()));
                 return Ok(serde_json::json!({ "path": saved.to_string_lossy(), "found": mods_path.to_string_lossy() }));
             }
@@ -641,15 +665,20 @@ async fn auto_detect_game_path(
 
             {
                 let mut state = state.lock().unwrap();
-                state.game_path = mods_path.clone();
-                save_state(&state).map_err(|e| e.to_string())?;
+                // repakxtra: a folder that could not be saved is not used either, so this run and the next agree
+                let old = std::mem::replace(&mut state.game_path, mods_path.clone());
+                xtra_fingerprints::leaving(&mut state, &old);
+                if let Err(e) = save_state(&state) {
+                    state.game_path = old;
+                    return Err(format!("The game folder could not be saved, so it was not changed: {e}"));
+                }
             }
             let _ = watch_mods_folder(&window, &mods_path, &watcher_state); // repakxtra: the watcher follows the new folder
             ui_log::success(
                 "GamePath",
                 format!("Detected Marvel Rivals mods folder: {}", mods_path.display()),
             );
-            Ok(serde_json::json!({ "path": mods_path.to_string_lossy() }))
+            Ok(serde_json::json!({ "path": mods_path.to_string_lossy(), "launcher": launcher }))
         }
         None => {
             let error_msg = "Could not auto-detect Marvel Rivals installation".to_string();
@@ -744,15 +773,50 @@ fn watch_mods_folder(window: &Window, game_path: &Path, watcher_state: &WatcherS
 
 #[tauri::command]
 async fn get_pak_files(state: State<'_, Arc<Mutex<AppState>>>) -> Result<Vec<ModEntry>, String> {
+    list_mods(state.inner(), &|_| ()) // repakxtra
+}
+
+/// repakxtra: the mod list. When another window's scan changed the records during the walk, nothing follows from it and
+/// nothing would ask again, so it walks once more. That list is used only when it followed: it reads the same folder, and
+/// relink refuses it when a mod change ran since the first walk began or another folder was picked. Else the first one
+/// stands, held, as before (it is what its caller asked for: an install's "before" list). `at` is told each step (a test's
+/// other window).
+fn list_mods(state: &Arc<Mutex<AppState>>, at: &dyn Fn(ListStep)) -> Result<Vec<ModEntry>, String> {
+    let game_path = state.lock().unwrap().game_path.clone(); // copied, so the walk never holds up other commands
+    let (mods, walk) = walk_mods(state, &game_path, None, at)?;
+    if let Walk::Outdated(era) = walk {
+        at(ListStep::Again);
+        if let Ok((again, Walk::Followed)) = walk_mods(state, &game_path, Some(era), at) {
+            return Ok(again);
+        }
+    }
+    Ok(mods)
+}
+
+/// repakxtra: a step of list_mods.
+#[derive(PartialEq, Clone, Copy)]
+enum ListStep {
+    Begins,
+    Walked,
+    Again,
+}
+
+/// repakxtra: what became of a walk: tags, previews, and loadouts follow it, they wait for a later one, or they wait because
+/// another scan's records are newer (with the mutation era the walk began in, which is still the one now).
+enum Walk {
+    Followed,
+    Held,
+    Outdated(u64),
+}
+
+/// repakxtra: the mods in `game_path`. `since`: the era the walk this one repeats began in.
+fn walk_mods(state: &Arc<Mutex<AppState>>, game_path: &PathBuf, since: Option<u64>, at: &dyn Fn(ListStep)) -> Result<(Vec<ModEntry>, Walk), String> {
     let scan_started = std::time::Instant::now();
-    // repakxtra: copies what the scan needs and lets go of the state, so the walk never holds up other commands
-    let game_path = state.lock().unwrap().game_path.clone(); // repakxtra: tags are read after the walk
-    let game_path = &game_path;
 
     info!("Loading mods from: {}", game_path.display());
 
     if game_path.as_os_str().is_empty() {
-        return Ok(Vec::new()); // repakxtra: no game folder yet (a first launch): no mods, not an error toast
+        return Ok((Vec::new(), Walk::Followed)); // repakxtra: no game folder yet (a first launch): no mods, not an error toast
     }
     if !game_path.exists() {
         ui_log::error(
@@ -767,7 +831,9 @@ async fn get_pak_files(state: State<'_, Arc<Mutex<AppState>>>) -> Result<Vec<Mod
 
     // Scan root ~mods directory and all subdirectories recursively (no depth limit)
     let mut walk_failed = false; // repakxtra: a folder it could not read hides mods, so nothing relinks then
-    let era = crate::xtra_mutation::era(); // repakxtra: and any mod change during the walk
+    at(ListStep::Begins); // repakxtra
+    let era = since.or_else(crate::xtra_mutation::era); // repakxtra: and any mod change during the walk (none before it counts)
+    let seen = crate::xtra_fingerprints::records(game_path, state); // repakxtra: and any other scan's
     for entry in WalkDir::new(&game_path).into_iter().filter_entry(crate::xtra_bundle::library_walk) /* repakxtra */.filter_map(|e| e.map_err(|_| walk_failed = true).ok()) {
         // repakxtra: a .pak.off set (RivalsFPS's off state) becomes this app's off state here, so every feature knows it
         let adopted = entry.file_type().is_file().then(|| crate::xtra_offfiles::adopt(entry.path())).flatten();
@@ -863,10 +929,20 @@ async fn get_pak_files(state: State<'_, Arc<Mutex<AppState>>>) -> Result<Vec<Mod
         log::warn!("[relink] skipped: a folder in the mods folder could not be read");
     }
     let paths: Vec<PathBuf> = mods.iter().map(|m| m.path.clone()).collect();
-    let relinked = !walk_failed && crate::xtra_respace::relink(game_path, &paths, state.inner(), era);
+    at(ListStep::Walked);
+    let relinked = !walk_failed && crate::xtra_respace::relink(game_path, &paths, state, era, seen.clone());
+    let unhashed = crate::xtra_fingerprints::unhashed;
+    // a change running when the walk began (no era) never relinks, so nothing would come of another walk
+    let outdated = era.filter(|_| {
+        !relinked
+            && !walk_failed
+            && crate::xtra_mutation::era() == era
+            && state.lock().unwrap().game_path == *game_path
+            && unhashed(&crate::xtra_fingerprints::records(game_path, state)) != unhashed(&seen)
+    });
     {
         // tags as they are now: this scan or another one running beside it (VFX Updater, Galacta) may have moved some
-        let from = crate::xtra_fingerprints::relinked_from(game_path, &paths, state.inner());
+        let from = crate::xtra_fingerprints::relinked_from(game_path, &paths, state);
         let s = state.lock().unwrap();
         for (m, from) in mods.iter_mut().zip(from) {
             m.custom_tags = xtra_tags::of(&s, &m.path);
@@ -886,7 +962,8 @@ async fn get_pak_files(state: State<'_, Arc<Mutex<AppState>>>) -> Result<Vec<Mod
             scan_started.elapsed().as_millis()
         ),
     );
-    Ok(mods)
+    let walk = if relinked { Walk::Followed } else { outdated.map_or(Walk::Held, Walk::Outdated) };
+    Ok((mods, walk))
 }
 
 #[tauri::command]
@@ -1023,7 +1100,8 @@ async fn set_mod_priority(
         None
     };
     let preview_key_shared = preview_hold.is_some()
-        && another_mod_uses_key(&game_path, &path, &old_preview_key, crate::xtra_previews::mod_key);
+        && (another_mod_uses_key(&game_path, &path, &old_preview_key, crate::xtra_previews::mod_key)
+            || xtra_fingerprints::is_name_away(&state.lock().unwrap(), &old_preview_key));
     let preview_migration = if let Some(ref hold) = preview_hold {
         crate::xtra_previews::migrate_key_with_hold(hold, &old_preview_key, &new_preview_key, preview_key_shared)?
     } else {
@@ -4331,6 +4409,153 @@ mod toggle_and_delete_tests {
 }
 
 #[cfg(test)]
+mod list_mods_tests {
+    use super::*;
+    use std::cell::{Cell, RefCell};
+
+    /// A mods folder listed once, then its mod renamed outside the app (the records still have the old name).
+    struct Renamed {
+        _dir: tempfile::TempDir,
+        mods: PathBuf,
+        state: Arc<Mutex<AppState>>,
+    }
+    impl Renamed {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let mods = dir.path().join("~mods");
+            std::fs::create_dir_all(&mods).unwrap();
+            std::fs::write(mods.join("zzListCap_9999999_P.pak"), b"mod").unwrap();
+            let state = Arc::new(Mutex::new(AppState { game_path: mods.clone(), ..Default::default() }));
+            assert!(!list_mods(&state, &|_| ()).unwrap()[0].relink_held);
+            std::fs::rename(mods.join("zzListCap_9999999_P.pak"), mods.join("zzListHat_9999999_P.pak")).unwrap();
+            Self { _dir: dir, mods, state }
+        }
+        /// The Mod Updater's window lists the folder at the same time and is first to the records.
+        fn other_window(&self) {
+            walk_mods(&self.state, &self.mods, None, &|_| ()).unwrap();
+        }
+        fn add(&self, name: &str) {
+            std::fs::write(self.mods.join(name), b"new").unwrap();
+        }
+        /// The list while `during` runs at each step (with how many walks there were), and the walks it took.
+        fn list(&self, during: impl Fn(ListStep, usize)) -> (Result<Vec<ModEntry>, String>, usize) {
+            let walks = Cell::new(0);
+            let list = list_mods(&self.state, &|step| {
+                if step == ListStep::Walked {
+                    walks.set(walks.get() + 1);
+                }
+                during(step, walks.get());
+            });
+            (list, walks.get())
+        }
+    }
+    fn names(list: &[ModEntry]) -> Vec<String> {
+        let mut v: Vec<String> = list.iter().map(|m| m.path.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        v.sort();
+        v
+    }
+    const HAT: &str = "zzListHat_9999999_P.pak";
+
+    #[test]
+    fn a_list_held_back_by_another_windows_scan_walks_again() {
+        let r = Renamed::new();
+        let (list, walks) = r.list(|step, n| if (step, n) == (ListStep::Walked, 1) { r.other_window() });
+        let list = list.unwrap();
+        assert_eq!((walks, list[0].relink_held), (2, false));
+        assert_eq!(list[0].relinked_from.as_deref(), Some(r.mods.join("zzListCap_9999999_P.pak").as_path()));
+    }
+
+    #[test]
+    fn a_list_nothing_or_only_a_mod_change_held_back_walks_once() {
+        let r = Renamed::new();
+        assert_eq!(r.list(|_, _| ()).1, 1);
+        let edit = RefCell::new(None);
+        let (list, walks) = r.list(|_, _| *edit.borrow_mut() = crate::xtra_mutation::edit().ok());
+        assert_eq!((walks, list.unwrap()[0].relink_held), (1, true));
+    }
+
+    #[test]
+    fn a_mod_change_before_the_walk_holds_nothing_back() {
+        let r = Renamed::new();
+        let (list, walks) = r.list(|step, _| if step == ListStep::Begins { drop(crate::xtra_mutation::edit().unwrap()) });
+        assert_eq!((walks, list.unwrap()[0].relink_held), (1, false), "over by the time it began");
+        // one running as it began: another scan's records (begun before that change) are no reason to walk again
+        let (r, edit) = (Renamed::new(), RefCell::new(None));
+        let (list, walks) = r.list(|step, _| match step {
+            ListStep::Begins => *edit.borrow_mut() = crate::xtra_mutation::edit().ok(),
+            _ => r.state.lock().unwrap().mod_fingerprints.clear(),
+        });
+        assert_eq!((walks, list.unwrap()[0].relink_held), (1, true));
+    }
+
+    /// An install's "before" list never holds what the install adds, whenever it starts or ends.
+    #[test]
+    fn a_mod_change_beside_the_list_leaves_the_first_walk() {
+        // running since the first walk
+        let (r, edit) = (Renamed::new(), RefCell::new(None));
+        let (list, walks) = r.list(|step, n| if (step, n) == (ListStep::Walked, 1) {
+            r.other_window();
+            *edit.borrow_mut() = crate::xtra_mutation::edit().ok();
+            r.add("zzListNew_9999999_P.pak");
+        });
+        assert_eq!((names(&list.unwrap()), walks), (vec![HAT.to_string()], 1), "running at the check");
+        drop(edit);
+        // begun and ended before the check, its file already in the records
+        let r = Renamed::new();
+        let (list, walks) = r.list(|step, n| if (step, n) == (ListStep::Walked, 1) {
+            drop(crate::xtra_mutation::edit().unwrap());
+            r.add("zzListNew_9999999_P.pak");
+            r.other_window();
+        });
+        assert_eq!((names(&list.unwrap()), walks), (vec![HAT.to_string()], 1), "over before the check");
+        // begun right after the check: running through the second walk, or over before its end
+        for over in [false, true] {
+            let (r, edit) = (Renamed::new(), RefCell::new(None));
+            let (list, walks) = r.list(|step, n| match (step, n) {
+                (ListStep::Walked, 1) => r.other_window(),
+                (ListStep::Again, _) => {
+                    *edit.borrow_mut() = crate::xtra_mutation::edit().ok();
+                    r.add("zzListNew_9999999_P.pak");
+                    if over {
+                        edit.borrow_mut().take();
+                    }
+                }
+                _ => {}
+            });
+            assert_eq!((names(&list.unwrap()), walks), (vec![HAT.to_string()], 2), "after the check, over: {over}");
+        }
+    }
+
+    /// A list answers for the folder it was asked about.
+    #[test]
+    fn another_folder_or_none_beside_the_list_leaves_the_first_walk() {
+        for (when, walks_wanted) in [(ListStep::Walked, 1), (ListStep::Again, 2)] {
+            let r = Renamed::new();
+            let other = r.mods.with_file_name("other");
+            std::fs::create_dir_all(&other).unwrap();
+            std::fs::write(other.join("zzListOther_9999999_P.pak"), b"x").unwrap();
+            let (list, walks) = r.list(|step, n| {
+                if (step, n) == (ListStep::Walked, 1) {
+                    r.other_window();
+                }
+                if (step, n) == (when, 1) {
+                    r.state.lock().unwrap().game_path = other.clone();
+                }
+            });
+            assert_eq!((names(&list.unwrap()), walks), (vec![HAT.to_string()], walks_wanted));
+        }
+        // the folder went away between the walks: no error in place of a good list
+        let r = Renamed::new();
+        let (list, _) = r.list(|step, n| match (step, n) {
+            (ListStep::Walked, 1) => r.other_window(),
+            (ListStep::Again, _) => std::fs::rename(&r.mods, r.mods.with_file_name("gone")).unwrap(),
+            _ => {}
+        });
+        assert_eq!(names(&list.unwrap()), [HAT]);
+    }
+}
+
+#[cfg(test)]
 mod rename_mod_files_tests {
     use super::{rename_mod_files, replace_mod_files};
 
@@ -7573,6 +7798,9 @@ fn log_dir() -> PathBuf {
 }
 
 fn save_state(state: &AppState) -> std::io::Result<()> {
+    if cfg!(test) {
+        return Ok(()); // repakxtra: tests never touch the real settings
+    }
     let dir = app_dir();
     std::fs::create_dir_all(&dir)?;
     let path = dir.join("repakxtra-state.json"); // repakxtra: its own file, so an open Repak X never overwrites it
@@ -9122,6 +9350,8 @@ fn main() {
             get_game_path,
             set_game_path,
             auto_detect_game_path,
+            xtra_installs::xtra_game_installs, // repakxtra
+            xtra_fingerprints::xtra_other_install_keys, // repakxtra
             start_file_watcher,
             get_pak_files,
             get_pak_files_in_folder,

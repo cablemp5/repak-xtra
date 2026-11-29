@@ -134,15 +134,30 @@ pub struct Installed {
     size: u64,
 }
 
-fn installed(root: &Path) -> Vec<Installed> {
+/// Every mod's .pak (on or off) under a mods folder, as the Library lists them. `unread`: a folder could not be read.
+/// `off`: also the .pak.off ones the Library's next list adopts (xtra_offfiles.rs), under their real names.
+pub fn mod_files(root: &Path, unread: &mut bool, off: bool) -> Vec<PathBuf> {
     walkdir::WalkDir::new(root)
         .into_iter()
         .filter_entry(crate::xtra_bundle::library_walk)
-        .flatten()
+        .filter_map(|e| e.map_err(|_| *unread = true).ok())
         .filter(|e| e.file_type().is_file() && !crate::xtra_builtins::is_own(e.path()))
-        .filter(|e| matches!(e.path().extension().and_then(|x| x.to_str()), Some("pak" | "bak_repak" | "pak_disabled")))
-        .map(|e| {
-            let pak = e.path().to_path_buf();
+        .map(|e| e.into_path())
+        .map(|p| match p.file_name().and_then(|n| n.to_str()).and_then(crate::xtra_offfiles::strip_off) {
+            Some(real) if off => p.with_file_name(real),
+            _ => p,
+        })
+        .filter(|p| {
+            let ext = p.extension().and_then(|x| x.to_str()).unwrap_or_default();
+            matches!(ext, "pak" | "bak_repak" | "pak_disabled") || (off && ext.eq_ignore_ascii_case("pak")) // "X.PAK.off" is adopted too
+        })
+        .collect()
+}
+
+fn installed(root: &Path) -> Vec<Installed> {
+    mod_files(root, &mut false, false)
+        .into_iter()
+        .map(|pak| {
             let mut files = vec![pak.clone()];
             files.extend(crate::xtra_bundle::existing_companions(&pak));
             let size = files.iter().map(|f| std::fs::metadata(f).map_or(0, |m| m.len())).sum();
@@ -227,12 +242,15 @@ pub fn record(root: &Path, pak: &Path, mut source: Source) {
 
 /// Records follow mods renamed outside the app with "_" for spaces, or renamed or moved any other way (`moved`: old and
 /// new keys, xtra_respace.rs). Returns the new keys.
-pub fn relink(root: &Path, paths: &[PathBuf], moved: &[(String, String)]) -> Vec<String> {
+pub fn relink(root: &Path, paths: &[PathBuf], moved: &[(String, String)], away: &std::collections::HashSet<String>) -> Vec<String> {
     let installed: Vec<String> = paths.iter().map(|p| key(root, p)).collect();
     with_sources(|map| {
-        let moved = crate::xtra_respace::pairs(map.keys(), &installed, moved);
+        let found = moved;
+        let mut moved = crate::xtra_respace::pairs(map.keys(), &installed, found);
+        moved.retain(|(old, new)| !away.contains(old) || found.iter().any(|(o, n)| o == old && n == new));
         for (old, new) in &moved {
-            if let Some(s) = map.remove(old) {
+            let s = if away.contains(old) { map.get(old).cloned() } else { map.remove(old) };
+            if let Some(s) = s {
                 map.insert(new.clone(), s);
             }
         }

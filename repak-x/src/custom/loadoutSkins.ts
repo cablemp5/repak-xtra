@@ -1,5 +1,6 @@
 import characters from '../data/character_data.json'
 import { canonKey, memberKey } from './loadoutIdentity'
+import { heroName } from './heroAliases'
 const shownNames = new Map(characters.map(c => [c.skinid, `${c.name} - ${c.skin_name}`]))
 const skinNames = new Map([...shownNames].map(([id, name]) => [id, name.toLowerCase()]))
 const skinIds = new Map<string, string | null>()
@@ -11,7 +12,7 @@ export type SkinDetails = { character_name?: string | null; skin_name?: string |
 
 /** A known skin label is a fallback for details without an asset listing, never a guess that a bare hero means Default. */
 export function skinLook(d: SkinDetails) {
-  const [hero, ...parts] = (d.character_name ?? '').split(' - ')
+  const [hero, ...parts] = heroName(d.character_name ?? '').split(' - ')
   const skin = d.skin_name?.trim() || parts.join(' - ').trim()
   return hero && skin && !hero.startsWith('Multiple') ? `${hero.trim()} - ${skin}`.toLowerCase() : null
 }

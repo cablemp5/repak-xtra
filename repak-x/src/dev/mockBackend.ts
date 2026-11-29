@@ -34,6 +34,10 @@ if (many > 0 && data.mods.length) {
   })
 }
 const freshGame = data.gamePath
+const installs = () => [['steam', freshGame.replace(/[\\/]~mods$/, '')],
+  ['epic', 'E:\\Epic Games\\A very long library folder name that does not fit in the row at all, not even a wide one\\MarvelRivals\\MarvelGame\\Marvel\\Content\\Paks'],
+  ['loadingbay', 'F:\\Loading Bay Games\\Marvel Rivals\\MarvelGame\\Marvel\\Content\\Paks']].slice(0, Number(localStorage.getItem('mock.installs') ?? 1))
+  .map(([launcher, paks]) => ({ paks, launcher, reason: launcher === 'epic' && localStorage.getItem('mock.noPick') !== '1' ? 'has your mods' : null }))
 if (fresh) data.gamePath = ''
 // localStorage 'mock.slow' = ms: installs take about that long and report progress like the real ones (README demos)
 const slow = () => Number(localStorage.getItem('mock.slow') || 0)
@@ -238,7 +242,13 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
       case 'set_game_path': if (fresh) data.gamePath = String(args?.path ?? ''); return String(args?.path ?? '')
       // localStorage 'mock.noGame' = '1': the search finds nothing (an Epic install or a moved folder), like the backend's error
       // localStorage 'mock.foundGame' = a path: the search finds another install while the saved folder exists (the ask)
+      // localStorage 'mock.installs' = '2' or '3': several installs of the game, the recommended one is Epic's ('mock.noPick'
+      // = '1': none is). The folder in use is the first one's until another is picked
+      case 'xtra_game_installs': return installs().map(i => ({ ...i, current: data.gamePath === `${i.paks}\\~mods` })).sort((a, b) => Number(!a.reason) - Number(!b.reason))
+      case 'xtra_other_install_keys': return [data.gamePath.replace(/\\/g, '/').toLowerCase(), []]
       case 'auto_detect_game_path': {
+        if (args?.paks) { data.gamePath = `${args.paks}\\~mods`; return wait(0.8).then(() => ({ path: data.gamePath, launcher: installs().find(i => i.paks === args.paks)?.launcher })) }
+        if (installs().length > 1) return { path: data.gamePath, several: true }
         if (localStorage.getItem('mock.noGame') === '1') throw 'Could not auto-detect Marvel Rivals installation'
         const other = localStorage.getItem('mock.foundGame')
         if (other && data.gamePath && !args?.replace) return { path: data.gamePath, found: other }

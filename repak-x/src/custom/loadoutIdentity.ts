@@ -11,6 +11,15 @@ const PRIORITY = /(_\d+_P)+$/i
 let root = '' // the mods folder, lowercase with "/"; empty until App knows it
 /** App passes its game path (the mods folder) here, so keys are relative to it. */
 export const setModsRoot = (path: string) => { root = (path || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase(); keyCache.clear() }
+/** The mods folder this module's keys are relative to ('' until App knows it). */
+export const modsRoot = () => root
+// the member keys (lowercase) other installs of the game have (xtra_fingerprints.rs elsewhere). Loadouts are the same for
+// every install, so a member another one still has is never replaced: a move seen here adds the new key beside it
+let away = new Set<string>(), awayNames = new Set<string>()
+export const isAway = (key: string) => away.has(memberKey(key).toLowerCase())
+/** The names (lowercase) of the mods other installs have, for what is kept by name. */
+export const awayModNames = () => awayNames
+export const setAway = (keys: string[]) => { away = new Set(keys); awayNames = new Set(keys.map(k => k.slice(k.lastIndexOf(SEP) + 1))) }
 /** File name without on/off extension and priority suffix ("!" kept): the preview cache key, and the name a mod shows.
  *  A member key gives its name. */
 export const nameKey = (path: string) => path.includes(SEP)
@@ -85,7 +94,7 @@ export const respaced = (name: string) => name.replace(/[^\S\uFEFF]|\u0085/g, '_
 const installedIn = (key: string, byName: Map<string, string[]>) => byName.get(memberName(key))?.includes(key) ?? false
 /** The one installed mod a gone member key was renamed to, its spaces as "_", in its own folder. Pure. */
 const renameTarget = (k: string, byName: Map<string, string[]>, moved: Map<string, string>) => {
-  if (!isMemberKey(k)) return undefined
+  if (!isMemberKey(k) || isAway(k)) return undefined
   const c = moved.get(memberKey(k)) ?? memberKey(k), to = `${memberFolder(c)}${SEP}${respaced(memberName(c))}`
   return to !== c && !installedIn(c, byName) && installedIn(to, byName) ? to : undefined
 }
@@ -117,7 +126,7 @@ export function resolveKeys<T extends Members>(l: T, byName: Map<string, string[
   // what a key means without any relink: a member key as it is (or where it moved), a legacy name its one match
   const resolved = (k: string) => {
     if (isMemberKey(k)) return current(k)
-    const hits = legacy ? byName.get(bare(k)) ?? [] : []
+    const hits = legacy && !awayNames.has(bare(k).toLowerCase()) ? byName.get(bare(k)) ?? [] : []
     return hits.length === 1 ? hits[0] : k
   }
   const renamedTo = (k: string) => (relinked ? renameTarget(k, byName, moved) : undefined)
@@ -135,7 +144,7 @@ export function resolveKeys<T extends Members>(l: T, byName: Map<string, string[
     if (to && claims.get(to)?.size === 1 && !contested?.has(to)) { relinked?.add(memberName(to)); return to }
     return resolved(k)
   }
-  const swap = (keys: string[]) => [...new Set(keys.map(fix))]
+  const swap = (keys: string[]) => [...new Set(keys.flatMap(k => (isMemberKey(k) && isAway(k) ? [memberKey(k), fix(k)] : [fix(k)])))]
   const on = swap(l.on), scope = swap(l.scope)
   return on.join('\n') === l.on.join('\n') && scope.join('\n') === l.scope.join('\n') ? l : { ...l, on, scope }
 }
@@ -184,5 +193,11 @@ if (import.meta.env.DEV) {
   console.assert(resolveKeys(L(['Solo']), by, undefined, { legacy: false }).on.join() === 'Solo', 'a held scan leaves legacy names as they are')
   const heldLegacy = resolveKeys({ on: ['|Held One'], scope: ['|Held One', 'Held_One'] }, keysByName(['|Held_One']), undefined, { relinked: new Set() })
   console.assert(heldLegacy.on.join() === '|Held One' && heldLegacy.scope.join() === '|Held One,|Held_One', 'nor one a legacy name of the loadout already means')
+  // a member another install still has: a move here adds its new key, no rename is guessed, and a legacy name waits
+  setAway(['|my mod', 'a|skin', '|solo'])
+  const two2 = resolveKeys(L(['|My Mod', 'a|Skin', 'Solo']), keysByName(['|My_Mod', 'c|Skin', '|Solo']), new Map([['a|Skin', 'c|Skin']]), { relinked: new Set() })
+  console.assert(two2.on.join() === '|My Mod,a|Skin,c|Skin,Solo', `what another install has stays: ${two2.on}`)
+  console.assert(resolveKeys(two2, keysByName(['|My_Mod', 'c|Skin', '|Solo']), undefined, { relinked: new Set() }) === two2, 'and again changes nothing')
+  setAway([])
   console.assert(movesBetween(['a|Skin', 'b|Skin'], ['c|Skin', 'd|Skin']).size === 0 && movesBetween(['a|Skin'], []).size === 0, 'two same-named moves, or a delete, are not followed')
 }

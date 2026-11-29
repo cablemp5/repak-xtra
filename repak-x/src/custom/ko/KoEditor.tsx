@@ -21,6 +21,7 @@ import { randomizeColors } from './randomize'
 import RandomizeButton from './RandomizeButton'
 import { MOD_EXT, takeKoOpen, useKoOpen } from './openMod'
 import ConfirmRow from '../ConfirmRow'
+import { heroMatches } from '../heroAliases'
 import './ko.css'
 import { useSkeletonFill } from '../useSkeletonFill'
 
@@ -312,7 +313,7 @@ function Editor({ onInstall, onReplace, alert, blocked, shown }: KoEditorProps &
     all[Math.max(0, Math.min(all.length - 1, to))].focus()
   }
   const why = !scene ? 'Load a KO prompt first' : blocked ? 'Close Marvel Rivals first' : !edited.length ? 'Change a color first' : !name.trim() ? 'Give it a name first' : null
-  const shownHeroes = (heroes ?? []).filter(h => h.name.toLowerCase().includes(query.trim().toLowerCase()))
+  const shownHeroes = (heroes ?? []).filter(h => heroMatches(h.name, query.trim().toLowerCase()))
   const phases = scene?.phases ?? []
   // a gap in the track where each phase starts, under the labels above it
   const gaps = phases.slice(1).map(ph => { const at = (ph.start / total) * 100; return `linear-gradient(90deg, transparent calc(${at}% - 1.5px), var(--bg-darkest) calc(${at}% - 1.5px), var(--bg-darkest) calc(${at}% + 1.5px), transparent calc(${at}% + 1.5px))` }).join(', ') || 'none'

@@ -217,7 +217,7 @@ export default function LoadoutPage({ p, l, busy, onToggle, onBack, onPickMedia,
     if (p.isBlocked()) { p.alert.warning('Game running', 'Cannot rename mods while game is running.'); return }
     try {
       const path = await invoke<string>('rename_mod', { modPath: mod.path, newName: next })
-      renameModKey(from, modKey(path))
+      renameModKey(from, modKey(path), true)
       renameSource(nameKey(mod.path), nameKey(path)) // its Nexus source too, as the Library's rename does
       await p.reload()
     } catch (e) {

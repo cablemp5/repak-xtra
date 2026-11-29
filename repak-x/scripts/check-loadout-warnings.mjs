@@ -31,6 +31,78 @@ const server = await createServer({ root, cacheDir: 'node_modules/.vite-checks/c
 try {
   const { runChanges } = await server.ssrLoadModule('/src/custom/Loadouts.tsx')
   const { writeLoadouts, modKey } = await server.ssrLoadModule('/src/custom/loadoutStore.ts')
+
+  // two installs of the game: switching to the other one and back leaves every loadout as it was
+  {
+    const { readLoadouts, syncLoadoutKeys } = await server.ssrLoadModule('/src/custom/loadoutStore.ts')
+    const { setModsRoot } = await server.ssrLoadModule('/src/custom/loadoutIdentity.ts')
+    const A = 'C:/Steam/~mods', B = 'D:/Epic/~mods'
+    const list = (root, rels) => rels.map(r => ({ path: `${root}/${r}`, enabled: true }))
+    const inA = ['Only_9999999_P.pak', 'Sub/Skin_9999999_P.pak', 'My Mod_9999999_P.pak'], inB = ['Skin_9999999_P.pak', 'My_Mod_9999999_P.pak']
+    const keysOf = { [A]: ['|only', 'sub|skin', '|my mod'], [B]: ['|skin', '|my_mod'] }
+    const on = ['|Only', 'sub|Skin', '|My Mod']
+    writeLoadouts([{ id: 'x', name: 'X', label: 'Other', on, scope: on }])
+    const visit = (root, rels, away) => { setModsRoot(root); syncLoadoutKeys(list(root, rels), away); return readLoadouts()[0].on.join() }
+    assert.equal(visit(A, inA, []), on.join(), 'A, its members installed')
+    assert.equal(visit(B, inB, keysOf[A]), on.join(), 'B: a same-named mod in another folder is no move, a respaced name no rename')
+    assert.equal(visit(B, inB, keysOf[A]), on.join(), 'B again')
+    setModsRoot(B)
+    syncLoadoutKeys(list(A, inA), keysOf[A]) // A's list, answered after the switch
+    assert.equal(visit(B, inB, null), on.join(), 'what A holds could not be read: nothing follows')
+    assert.equal(visit(A, inA, keysOf[B]), on.join(), 'back in A')
+    assert.equal(visit(A, ['Only_9999999_P.pak', 'Moved/Skin_9999999_P.pak', 'My Mod_9999999_P.pak'], keysOf[B]), '|Only,moved|Skin,|My Mod', 'a real move in A still follows')
+    // a mod both have, moved here: the loadout gets its new key and keeps the one the other install has
+    assert.equal(visit(A, ['In/Only_9999999_P.pak', 'Moved/Skin_9999999_P.pak', 'My Mod_9999999_P.pak'], ['|only']), '|Only,in|Only,moved|Skin,|My Mod')
+    assert.equal(visit(B, ['Only_9999999_P.pak'], ['in|only', 'moved|skin', '|my mod']), '|Only,in|Only,moved|Skin,|My Mod', 'and B still finds its own')
+    // renamed outside the app, said again by every list for a week: added once, and gone again once the user removes it
+    const listed = [{ path: `${A}/Hat_9999999_P.pak`, enabled: true, relinked_from: `${A}/Cap_9999999_P.pak` }]
+    localStorage.clear()
+    writeLoadouts([{ id: 'x', name: 'X', label: 'Other', on: ['|Cap'], scope: ['|Cap'] }])
+    visit(A, ['Cap_9999999_P.pak'], ['|cap'])
+    syncLoadoutKeys(listed, ['|cap'])
+    assert.equal(readLoadouts()[0].on.join(), '|Cap,|Hat')
+    writeLoadouts([{ id: 'x', name: 'X', label: 'Other', on: ['|Cap'], scope: ['|Cap'] }])
+    syncLoadoutKeys(listed, ['|cap'])
+    assert.equal(readLoadouts()[0].on.join(), '|Cap', 'not put back')
+    // nor after a visit to the install that still has it
+    visit(B, ['Cap_9999999_P.pak'], ['|hat'])
+    setModsRoot(A)
+    syncLoadoutKeys(listed, ['|cap'])
+    assert.equal(readLoadouts()[0].on.join(), '|Cap', 'not put back after the other install was used')
+    // renamed while the app was closed: the first list after a start adds it too, once
+    localStorage.clear()
+    writeLoadouts([{ id: 'x', name: 'X', label: 'Other', on: ['|Cap'], scope: ['|Cap'] }])
+    setModsRoot(B); syncLoadoutKeys(list(B, ['Other.pak']), []); setModsRoot(A)
+    syncLoadoutKeys(listed, ['|cap'])
+    assert.equal(readLoadouts()[0].on.join(), '|Cap,|Hat')
+    // renamed, back, and again: a real second rename is added again, also when every step was while the app was closed
+    for (const closed of [false, true]) {
+      localStorage.clear()
+      writeLoadouts([{ id: 'x', name: 'X', label: 'Other', on: ['|Cap'], scope: ['|Cap'] }])
+      const start = () => { if (closed) { setModsRoot(B); syncLoadoutKeys(list(B, ['Other.pak']), []); setModsRoot(A) } }
+      const cap = [{ path: `${A}/Cap_9999999_P.pak`, enabled: true, relinked_from: `${A}/Hat_9999999_P.pak` }]
+      setModsRoot(A); start(); syncLoadoutKeys(list(A, ['Cap_9999999_P.pak']), ['|cap'])
+      start(); syncLoadoutKeys(listed, ['|cap'])
+      start(); syncLoadoutKeys(cap, ['|cap'])
+      writeLoadouts([{ id: 'x', name: 'X', label: 'Other', on: ['|Cap'], scope: ['|Cap'] }])
+      start(); syncLoadoutKeys(listed, ['|cap'])
+      assert.equal(readLoadouts()[0].on.join(), '|Cap,|Hat', `the second rename, closed: ${closed}`)
+    }
+    // an in-app rename or Keep both of a mod both have: the new key beside the old one, also in Recently deleted
+    const { renameModKey } = await server.ssrLoadModule('/src/custom/loadoutStore.ts')
+    renameModKey('|Cap', '|Bowler', true)
+    assert.equal(readLoadouts()[0].on.join(), '|Cap,|Hat,|Bowler')
+    renameModKey('|Hat', '|Fez', true)
+    assert.equal(readLoadouts()[0].on.join(), '|Cap,|Fez,|Bowler', 'one only this install has is replaced')
+    const { renameSource } = await server.ssrLoadModule('/src/custom/nexusSource.tsx')
+    const K = 'repakxtra.nexusSources', src = { modId: 1, fileId: 2 }
+    localStorage.setItem(K, JSON.stringify({ cap: src, hat: src }))
+    renameSource('Cap', 'Bowler'); renameSource('Hat', 'Fez')
+    assert.deepEqual(Object.keys(JSON.parse(localStorage.getItem(K))).sort(), ['bowler', 'cap', 'fez'], 'a Nexus source stays for the mod the other install has')
+    localStorage.clear()
+    setModsRoot('')
+    console.log('PASS loadouts: two installs')
+  }
   const a = { path: 'C:/Game/~mods/CatboyPantherMesh.pak', enabled: true }
   const b = { path: 'C:/Game/~mods/ElectricBluePantherBPMESH.bak_repak', enabled: false }
   const defaultPath = 'Marvel/Content/Marvel/Characters/1026/1026001/Meshes/SK_1026_1026001.uasset'

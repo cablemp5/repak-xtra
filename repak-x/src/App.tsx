@@ -43,7 +43,7 @@ import KoEditor from './custom/ko/KoView' // repakxtra: the KO Editor view, its 
 import SoundsScreen from './custom/SoundsScreen' // repakxtra: the Sounds tab, a sound mod maker
 import ViewModeMenu from './custom/ViewModeMenu' // repakxtra: view buttons folded into one when narrow
 import { loadoutable, modKey, nameKey, renameModKey, setView, syncLoadoutKeys } from './custom/loadoutStore' // repakxtra
-import { setModsRoot } from './custom/loadoutIdentity' // repakxtra
+import { modsRoot, setModsRoot } from './custom/loadoutIdentity' // repakxtra
 import { OpDialogs, gameClosed, opText, retryAfter, runOp, silentRefusal } from './custom/opDialogs' // repakxtra: game open, file in use, name taken
 
 // repakxtra: a quick install asks when the game or another program holds a file, and nothing installed never reads as installed
@@ -74,6 +74,7 @@ import { reportSource } from './custom/setupReport' // repakxtra: Copy setup rep
 import { oneAtATime } from './custom/oneAtATime' // repakxtra
 import { finishInstallLoadout, sameRow, type SameMod } from './custom/installLoadout'
 import SetupButton from './custom/SetupPanel'
+import { openInstallSetup, type Install, type Launcher } from './custom/InstallPicker' // repakxtra
 import { REPAKXTRA_VERSION, latestRelease, versionTag } from './custom/version'
 import { installedReleaseNotes } from './custom/releaseNotes'
 import { APP_NAME } from './custom/edition'
@@ -1757,6 +1758,7 @@ function App() {
   const loadInitialData = async () => {
     try {
       const path = await invoke('get_game_path').catch(e => { setGamePathLoaded(true); throw e }) as any
+      setModsRoot(path) // repakxtra
       setGamePath(path)
       setGamePathLoaded(true)
 
@@ -1905,11 +1907,15 @@ function App() {
       setModLoadingProgress(-1) // Indeterminate while fetching list
       setStatus('Loading mods...')
 
-      const modList = await listing as any // repakxtra: was its own get_pak_files
+      // repakxtra: the listing was its own get_pak_files; and what other installs of the game hold (null: not known)
+      const modList = await listing as any
+      // after the scan, which reads them; of another folder (one picked meanwhile) they say nothing about this list
+      const held = await invoke<[string, string[]] | null>('xtra_other_install_keys').catch(() => null)
+      const away = held && (!modsRoot() || held[0] === modsRoot()) ? held[1] : null
       console.log('Loaded mods:', modList)
       if (mine !== loadModsSeq.current) return modList as ModRecord[] // a newer load is on its way, with the newer list
-      syncLoadoutKeys(modList) // repakxtra: loadout members follow moved mods and old saves migrate, before the list shows
-      followRelinks(modList) // repakxtra: and Nexus sources follow mods renamed outside the app
+      syncLoadoutKeys(modList, away) // repakxtra: loadout members follow moved mods and old saves migrate, before the list shows
+      followRelinks(modList, away) // repakxtra: and Nexus sources follow mods renamed outside the app
       shownList.current = modList // repakxtra
       setMods(modList)
       requestAnimationFrame(hideSplash) // repakxtra: after the list paints
@@ -2149,15 +2155,46 @@ function App() {
     if (/[\\/]Loading Bay Games[\\/]/i.test(path) && launcherType !== 'loadingbay') void saveAllSettings({ launcherType: 'loadingbay' })
   }
 
+  // repakxtra: the install picked in first run or Setup. Its launcher is the one Launch uses from now on. Gives the mods
+  // it holds (paths), null when they could not be listed, or undefined when it was not switched to
+  const pickInstall = async (i: Install): Promise<string[] | null | undefined> => {
+    try {
+      const { path } = await invoke<{ path: string }>('auto_detect_game_path', { paks: i.paks })
+      setFoundGamePath(null)
+      setSelectedFolderId('all') // the other install's folders are gone from the list
+      setModsRoot(path) // now, not after the next render: the list asked for below is that folder's
+      setGamePath(path)
+      if (launcherType !== i.launcher) void saveAllSettings({ launcherType: i.launcher })
+      setStatus('Game path set: ' + path)
+      // nothing of the other install stays on screen to act on: a folder's name would mean this install's
+      setFolders([]); setMods([]); shownList.current = null; setSelectedMod(null); setSelectedMods(new Set())
+      const listing = listMods()
+      void showMods(listing) // not waited for: it reads every mod's details, and the folder is already the new one
+      await loadFolders()
+      return await listing.then(l => l.map(m => m.path), () => null)
+    } catch (error) {
+      setStatus('Error setting game path: ' + error)
+      alert.error('Game folder not set', String(error))
+      return undefined
+    }
+  }
+
   const handleAutoDetect = async (quiet = false, replace = false) => {
     try {
       setLoading(true)
-      // repakxtra: a saved folder that still exists stays, and the found one is asked about (Settings) instead
-      const { path, found } = await invoke<{ path: string; found?: string }>('auto_detect_game_path', { replace })
+      // repakxtra: a saved folder that still exists stays, and the found one is asked about (Settings) instead. With
+      // several installs nothing is picked here: first run shows them in its own step, Settings sends to Setup's
+      const { path, found, several, launcher } = await invoke<{ path: string; found?: string; several?: boolean; launcher?: Launcher }>('auto_detect_game_path', { replace })
+      setModsRoot(path)
       setGamePath(path)
       setFoundGamePath(found && !quiet ? found : null)
-      if (found) return
-      launcherFor(path)
+      if (several && !quiet) alert.info('Marvel Rivals is installed more than once', 'Pick the install mods go in on the Game install card in Setup.', {
+        action: { label: 'Open Setup', onClick: () => { setPanel('settings', false); openInstallSetup() } },
+      })
+      if (found || several) return
+      // a first folder in an Epic or Loading Bay install: Launch would start Steam's
+      if (!gamePath && launcher && launcher !== 'steam' && launcher !== launcherType) void saveAllSettings({ launcherType: launcher })
+      else launcherFor(path)
       setStatus('Game path detected: ' + path)
       await loadMods()
       await loadFolders()
@@ -2172,6 +2209,7 @@ function App() {
   const applyGamePath = async (selected: string) => {
     try {
       const stored = await invoke<string>('set_game_path', { path: selected }) // repakxtra: the game folder means its ~mods
+      setModsRoot(stored) // repakxtra: now, not after the next render
       setGamePath(stored)
       launcherFor(stored)
       uiLog.info('GamePath', `Mods folder set to ${stored}`)
@@ -2630,7 +2668,7 @@ function App() {
   const moveMod = async (modPath: string, folderId: string | null, what: string) => {
     const r = await runOp(what, mode => invoke<string>('assign_mod_to_folder', { modPath, folderId, mode }))
     if (r && nameKey(r.value) !== nameKey(modPath)) {
-      renameModKey(modKey(modPath), modKey(r.value))
+      renameModKey(modKey(modPath), modKey(r.value), true)
       renameSource(nameKey(modPath), nameKey(r.value))
     }
     return r
@@ -2821,7 +2859,7 @@ function App() {
       const renamed = await runOp('rename this mod', mode => invoke<string>('rename_mod', { modPath, newName, mode }))
       if (!renamed) return
       const newPath = renamed.value
-      renameModKey(modKey(modPath), modKey(newPath)) // repakxtra: loadouts follow the rename
+      renameModKey(modKey(modPath), modKey(newPath), true) // repakxtra: loadouts follow the rename
       renameSource(nameKey(modPath), nameKey(newPath)) // repakxtra: so does its Nexus source
       setStatus(`Renamed to "${newName}"`)
       if (selectedMod?.path === modPath) setSelectedMod({ ...selectedMod, path: newPath }) // repakxtra: details read the new file, not the old path
@@ -4039,7 +4077,7 @@ function App() {
           </button>
           <GalactaMods />{/* repakxtra */}
 
-          <SetupButton alert={alert} />{/* repakxtra: signature bypass and Project Galacta */}
+          <SetupButton alert={alert} gamePath={gamePath} onPickInstall={pickInstall} />{/* repakxtra: signature bypass and Project Galacta */}
           <button
             onClick={() => setPanel('tools', true)}
             className="btn-settings"
@@ -4621,7 +4659,7 @@ function App() {
         onClose={handleCloseTour}
       />
       {gamePathLoaded && <FirstRun alert={alert} gamePath={gamePath} mods={mods} details={modDetails} installing={panels.install} enableDrp={enableDrp} onSetDrp={on => saveAllSettings({ enableDrp: on })}
-        onAutoDetect={() => handleAutoDetect(true)} onBrowse={handleBrowseGamePath} onAddFiles={handleFileDrop} onTour={() => setShowOnboarding(true)} />}{/* repakxtra */}
+        onAutoDetect={() => handleAutoDetect(true)} onPickInstall={pickInstall} onBrowse={handleBrowseGamePath} onAddFiles={handleFileDrop} onTour={() => setShowOnboarding(true)} />}{/* repakxtra */}
     </div >
   )
 }

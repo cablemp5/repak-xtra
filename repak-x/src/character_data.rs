@@ -169,9 +169,24 @@ pub fn load_character_data() -> Vec<CharacterSkin> {
     Vec::new()
 }
 
+/// repakxtra: the list as it is saved (xtra_heroes.rs saved_name). Reading it back gives the new names (cache_character_data).
+fn under_saved_names(skins: &[CharacterSkin]) -> Vec<CharacterSkin> {
+    let mut skins = skins.to_vec();
+    for s in &mut skins {
+        if let Some(name) = crate::xtra_heroes::saved_name(&s.id, &s.name) {
+            s.name = name.to_string();
+        }
+    }
+    skins
+}
+
 /// Save character data to external JSON file with backup and sorting
 pub fn save_character_data(skins: &[CharacterSkin]) -> Result<(), String> {
-    let path = character_data_path();
+    save_to(character_data_path(), skins) // repakxtra
+}
+
+fn save_to(path: PathBuf, skins: &[CharacterSkin]) -> Result<(), String> {
+    let skins = &under_saved_names(skins); // repakxtra
     // repakxtra: the list the file already holds is not saved again (no backup either), so a daily check that finds
     // nothing new leaves the file, and the mod details cache stamped from it, as they are
     if crate::xtra_details_cache::same_list(&path, skins) {
@@ -236,7 +251,13 @@ pub(crate) fn init_test_cache() {
     cache_character_data(serde_json::from_str(include_str!("data/character_data.json")).unwrap());
 }
 
-fn cache_character_data(skins: Vec<CharacterSkin>) {
+fn cache_character_data(mut skins: Vec<CharacterSkin>) {
+    // repakxtra: renamed heroes under their new names (the saved file has the old ones, xtra_heroes.rs)
+    for s in &mut skins {
+        if let Some(name) = crate::xtra_heroes::current_name(&s.id, &s.name) {
+            s.name = name.to_string();
+        }
+    }
     crate::xtra_details_cache::character_data_loaded(&skins); // repakxtra: the mod details cache is stamped from this list
     let mut cache = CHARACTER_CACHE.write().unwrap();
     cache.by_skin_id.clear();
@@ -948,4 +969,50 @@ pub fn identify_mod_from_paths(file_paths: &[String]) -> Option<(String, String)
     }
 
     None
+}
+
+#[cfg(test)]
+mod saved_name_tests {
+    use super::*;
+
+    /// A fresh PC saves the bundled list, then GitHub's names merge into it: never one hero under two names.
+    #[test]
+    fn a_saved_list_has_one_name_per_hero_which_older_builds_know() {
+        let skin = |id: &str, n: u32, name: &str| CharacterSkin { name: name.into(), id: id.into(), skinid: format!("{id}{n:03}"), skin_name: "Default".into() };
+        let bundled: Vec<CharacterSkin> = serde_json::from_str(include_str!("data/character_data.json")).unwrap();
+        let github = [("1011", "Hulk"), ("1014", "Punisher"), ("1047", "Jeff the Landshark"), ("1052", "Iron Fist (lin Lie)"), ("1067", "Gorr"), ("1026", "Black Panther")];
+        let mut mixed = under_saved_names(&bundled);
+        for (id, name) in github {
+            mixed.push(skin(id, 900, name));
+            // what an update, a daily check, or a Repak X file carried over can bring
+            mixed.push(skin(id, 901, crate::xtra_heroes::current_name(id, name).unwrap_or(name)));
+        }
+        mixed.push(skin("1067", 902, "Armor**"));
+        let saved = under_saved_names(&mixed);
+        for (id, name) in github {
+            let names: std::collections::BTreeSet<&str> = saved.iter().filter(|s| s.id == id).map(|s| s.name.as_str()).collect();
+            assert_eq!(names.into_iter().collect::<Vec<_>>(), [name], "{id}");
+        }
+        let again = under_saved_names(&saved);
+        assert!(again.iter().zip(&saved).all(|(a, b)| a.name == b.name), "saved again, the same");
+        // what a save writes, also over a file that already holds both names
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("character_data.json");
+        fs::write(&file, serde_json::to_string(&mixed).unwrap()).unwrap();
+        let on_disk = || -> std::collections::BTreeSet<(String, String)> {
+            let list: Vec<CharacterSkin> = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+            list.into_iter().filter(|s| github.iter().any(|(id, _)| *id == s.id)).map(|s| (s.id, s.name)).collect()
+        };
+        save_to(file.clone(), &mixed).unwrap();
+        let wanted: std::collections::BTreeSet<(String, String)> = github.iter().map(|(id, name)| (id.to_string(), name.to_string())).collect();
+        assert_eq!(on_disk(), wanted);
+        // a fresh PC: no file yet, the bundled list is saved whole
+        let fresh = dir.path().join("fresh.json");
+        save_to(fresh.clone(), &bundled).unwrap();
+        let rows = |list: &[CharacterSkin]| -> std::collections::BTreeSet<[String; 4]> { list.iter().map(|s| [s.id.clone(), s.skinid.clone(), s.name.clone(), s.skin_name.clone()]).collect() };
+        let read: Vec<CharacterSkin> = serde_json::from_str(&fs::read_to_string(&fresh).unwrap()).unwrap();
+        assert_eq!((read.len(), rows(&read)), (bundled.len(), rows(&under_saved_names(&bundled))));
+        let renamed = |s: &CharacterSkin| github.iter().any(|(id, _)| *id == s.id);
+        assert!(bundled.iter().zip(&saved).filter(|(b, _)| !renamed(b)).all(|(b, s)| b.name == s.name), "every other hero as it was");
+    }
 }

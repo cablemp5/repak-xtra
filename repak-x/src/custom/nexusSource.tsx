@@ -6,6 +6,7 @@ import { useEffect, useSyncExternalStore } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { ExternalLink } from 'lucide-react'
 import { nameKey } from './loadoutStore'
+import { awayModNames } from './loadoutIdentity'
 import { installedKey } from './installLoadout'
 import { savedItem } from './storageCarryOver'
 import nexusLogo from './logos/nexus.png'
@@ -103,14 +104,15 @@ export function renameSource(oldKey: string, ...newKeys: string[]) {
   const store = read(), from = norm(oldKey), to = newKeys.map(norm)
   if (!store[from] || to.every(k => k === from)) return
   for (const k of to) store[k] = store[from]
-  if (!to.includes(from)) delete store[from]
+  // another install of the game has a mod with the old name: it keeps its source
+  if (!to.includes(from) && ![...awayModNames()].some(n => norm(n) === from)) delete store[from]
   write(store)
 }
 
 /** Sources follow mods Rust found renamed outside the app (xtra_fingerprints.rs, a mod's relinked_from), while no mod
  *  has the old name, one mod has the new one (sources are kept by name), and it has no source of its own. */
-export function followRelinks(mods: { path: string; relinked_from?: string; relink_held?: boolean }[]) {
-  if (mods.some(m => m.relink_held)) return // a scan that may have missed a mod with the old name
+export function followRelinks(mods: { path: string; relinked_from?: string; relink_held?: boolean }[], away: string[] | null = []) {
+  if (!away || mods.some(m => m.relink_held)) return // a scan that may have missed a mod with the old name
   const count = new Map<string, number>()
   for (const m of mods) { const n = norm(nameKey(m.path)); count.set(n, (count.get(n) ?? 0) + 1) }
   for (const m of mods) {
