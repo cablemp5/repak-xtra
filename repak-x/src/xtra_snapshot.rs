@@ -299,22 +299,55 @@ fn missing_at(snap: &Path, mods: &Path, win64: &Path) -> (Vec<(PathBuf, PathBuf)
 
 fn restore_at(snap: &Path, mods: &Path, win64: &Path) -> Result<Restored, String> {
     let (gone_mods, gone_setup) = missing_at(snap, mods, win64);
-    let put = |list: &[(PathBuf, PathBuf)], from: &Path, to: &Path| -> Result<usize, String> {
-        let mut n = 0;
-        for (rel, back) in list.iter().filter(|(_, back)| !to.join(back).exists()) {
+    // (the snapshot's file, its temporary name, where it goes)
+    let plan = |list: &[(PathBuf, PathBuf)], from: &Path, to: &Path| -> Vec<(PathBuf, PathBuf, PathBuf)> {
+        list.iter().filter(|(_, back)| !to.join(back).exists()).map(|(rel, back)| {
             let dest = to.join(back);
-            // a temporary name first: a copy cut short (a full disk) never counts as put back on the next restore
-            let tmp = dest.with_file_name(format!("{}.repakxtra-restoring", dest.file_name().unwrap_or_default().to_string_lossy()));
-            let done = fs::create_dir_all(dest.parent().unwrap_or(to)).and_then(|_| fs::copy(from.join(rel), &tmp)).and_then(|_| fs::rename(&tmp, &dest));
-            if let Err(e) = done {
-                let _ = fs::remove_file(&tmp);
-                return Err(format!("Could not put back {}: {e}", rel.display()));
-            }
-            n += 1;
-        }
-        Ok(n)
+            (from.join(rel), dest.with_file_name(format!("{}.repakxtra-restoring", dest.file_name().unwrap_or_default().to_string_lossy())), dest)
+        }).collect()
     };
-    Ok(Restored { mods: put(&gone_mods, &snap.join("mods"), mods)?, setup: put(&gone_setup, &snap.join("win64"), win64)? })
+    let (mods_plan, setup_plan) = (plan(&gone_mods, &snap.join("mods"), mods), plan(&gone_setup, &snap.join("win64"), win64));
+    let allowed = || {
+        // the loader's own files never go back while the game runs, and one locked mod refuses the whole restore
+        if !setup_plan.is_empty() && crate::xtra_lock::game_open() {
+            return Err("Marvel Rivals is running. Close it first. Nothing was restored.".to_string());
+        }
+        crate::xtra_lock::change_always(&mods_plan.iter().map(|p| &p.2).collect::<Vec<_>>())
+    };
+    allowed()?;
+    // every copy first, under its temporary name: one cut short (a full disk) never counts as put back on the next
+    // restore, and a refusal after it leaves nothing behind
+    let all: Vec<_> = mods_plan.iter().chain(&setup_plan).collect();
+    let drop_tmps = || mods_plan.iter().chain(&setup_plan).for_each(|p| { let _ = fs::remove_file(&p.1); });
+    for (from, tmp, dest) in &all {
+        if let Err(e) = fs::create_dir_all(dest.parent().unwrap_or(mods)).and_then(|_| fs::copy(from, tmp)) {
+            drop_tmps();
+            return Err(format!("Could not put back {}: {e}", dest.display()));
+        }
+    }
+    // Setup's files first, right after the lock was asked, then every .pak after its .utoc and .ucas, so the game never
+    // sees one without them
+    let mut all = all;
+    all.sort_by_key(|p| (p.2.starts_with(mods), [".pak", ".bak_repak", ".pak_disabled"].iter().any(|x| p.2.to_string_lossy().to_lowercase().ends_with(x))));
+    // the copies took a while: asked again right before the first rename. From here on only renames in one folder are
+    // left, one step like every other swap. None of these names was there before, so taking them back is an undo
+    if let Err(e) = allowed() {
+        drop_tmps();
+        return Err(e);
+    }
+    let mut placed: Vec<&Path> = Vec::new();
+    for (_, tmp, dest) in &all {
+        let r = if dest.exists() { Err(format!("{} is there again", dest.display())) } else { fs::rename(tmp, dest).map_err(|e| format!("Could not put back {}: {e}", dest.display())) };
+        if let Err(e) = r {
+            // never one the game could have by now: it stays and is named
+            let stays = |p: &Path| if p.starts_with(mods) { crate::xtra_lock::change_always(&[p]).is_err() } else { crate::xtra_lock::game_open() };
+            let stuck: Vec<String> = placed.iter().rev().filter(|p| stays(p) || fs::remove_file(p).is_err()).map(|p| p.display().to_string()).collect();
+            drop_tmps();
+            return Err(crate::xtra_lock::stayed(e, "These went back before it stopped", &stuck));
+        }
+        placed.push(dest);
+    }
+    Ok(Restored { mods: mods_plan.len(), setup: setup_plan.len() })
 }
 
 /// Snapshot ids are folder names: digits only, so an id never reaches outside the snapshots folder.
@@ -357,6 +390,7 @@ pub async fn snapshot_export(id: String, path: String) -> Result<u64, String> {
     let snap = snap_dir(&id)?;
     let to = PathBuf::from(path);
     if !to.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) { return Err("Save it as a .zip file.".into()) }
+    crate::xtra_lock::output(&to).map_err(crate::xtra_lock::plain)?;
     blocking(move || export_at(&snap, &to)).await
 }
 
@@ -401,12 +435,9 @@ pub async fn snapshot_missing(state: State<'_, Arc<Mutex<crate::AppState>>>) -> 
 pub async fn snapshot_restore(id: String, state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<Restored, String> {
     let _alone = crate::xtra_mutation::alone("a restore")?;
     crate::xtra_identity::upstream_guard()?;
-    if crate::is_game_process_running() {
-        return Err("Marvel Rivals is running. Close it first.".into());
-    }
     let (mods, win64) = dirs_of(&state)?;
     let snap = snap_dir(&id)?;
-    blocking(move || restore_at(&snap, &mods, &win64)).await
+    blocking(move || restore_at(&snap, &mods, &win64).map_err(crate::xtra_lock::plain)).await // restore_at asks the lock
 }
 
 #[tauri::command]
@@ -468,6 +499,46 @@ mod tests {
         assert!(!win64.join("dsound.dll").exists(), "the loader stays off");
         assert_eq!(fs::read_to_string(mods.join("Edited_P.pak")).unwrap(), "new", "a changed file is never overwritten");
         assert_eq!(restore_at(&root.join("100"), &mods, &win64).unwrap(), Restored { mods: 0, setup: 0 }, "a second restore changes nothing");
+    }
+
+    #[test]
+    fn a_restore_is_refused_whole() {
+        use crate::xtra_lock::test::*;
+        let f = Fake::new(&["A_P.pak", "Sub/B_P.pak", "Sub/B_P.utoc", "C_P.pak"]);
+        let (root, win64) = (f.dir.path().join("snaps"), f.dir.path().join("win64"));
+        put(&win64.join("dsound.dll"), "loader");
+        create_at(&root, "1", &f.mods, &win64).unwrap();
+        for n in ["A_P.pak", "Sub/B_P.pak", "Sub/B_P.utoc"] {
+            fs::remove_file(f.p(n)).unwrap();
+        }
+        let before = f.tree();
+        let restore = || restore_at(&root.join("1"), &f.mods, &win64);
+        let refused = |why: &str| {
+            let e = restore().unwrap_err();
+            assert!(e.contains(why), "{e}");
+            assert_eq!(f.tree(), before, "{why}: no file and no half copy");
+        };
+        // the list names a mod that is gone from the library: nothing can be matched
+        f.loaded(&["A_P"]);
+        f.run(|| refused("[game_running]"));
+        f.state("mounted|");
+        f.run(|| refused("[game_running]"));
+        // the bypass never opened a restore
+        with(vec![Game { bypass: true, ..f.game.clone() }], || refused("[game_running]"));
+        // the key pressed while the copies are made: asked again before the first file goes in
+        for state in [vec!["A_P"], vec!["Nowhere_P"]] {
+            pressed_after(&f, 1, &state, || refused("[game_running]"));
+        }
+        pressed_after(&f, 1, &["C_P"], || assert!(restore().is_ok(), "another mod loaded is no reason"));
+        for n in ["A_P.pak", "Sub/B_P.pak", "Sub/B_P.utoc"] {
+            fs::remove_file(f.p(n)).unwrap();
+        }
+        // a loader file to put back: never while the game runs
+        fs::remove_file(win64.join("dsound.dll")).unwrap();
+        f.state("unmounted|end");
+        f.run(|| refused("Nothing was restored"));
+        assert!(!win64.join("dsound.dll").exists());
+        assert_eq!(restore().unwrap(), Restored { mods: 3, setup: 1 }, "the game closed");
     }
 
     #[test]

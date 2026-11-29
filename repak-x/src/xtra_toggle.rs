@@ -1,0 +1,187 @@
+//! repakxtra: switches several mods as one (a loadout, Keep this one, the Library's selection). While the game has any of
+//! them locked (xtra_lock.rs) the whole set is refused before the first file moves, and asked again before each one: a
+//! lock that comes in between (the toggle key pressed) puts back what this switch already moved.
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use tauri::State;
+
+/// A mod that was not switched, and why (its own reason: missing, an on and an off copy, kept off for safety).
+#[derive(serde::Serialize, Debug)]
+pub struct Failed {
+    path: String,
+    error: String,
+}
+
+/// The other name of a mod's main file: what a switch renames it to.
+fn flipped(path: &Path) -> PathBuf {
+    path.with_extension(if path.extension().is_some_and(|x| x == "pak") { "bak_repak" } else { "pak" })
+}
+
+fn put_back(path: &Path) -> bool {
+    !path.exists() && std::fs::rename(flipped(path), path).is_ok()
+}
+
+/// The other copy of a mod that a switch would replace (an on and an off copy side by side, with overwriting allowed): set
+/// aside until the whole set is through, under the name the start sweep knows (xtra_bundle.rs), so a refusal puts it back.
+fn set_aside(path: &Path) -> Result<Option<(PathBuf, PathBuf)>, String> {
+    let other = flipped(path);
+    if !other.exists() {
+        return Ok(None);
+    }
+    let aside = PathBuf::from(format!("{}.repakx_replaced", other.display()));
+    std::fs::rename(&other, &aside).map_err(|e| crate::xtra_ops::io(&e).unwrap_or_else(|| format!("{}: {e}", other.display())))?;
+    Ok(Some((other, aside)))
+}
+
+/// Switches each of `paths` with `one` (which asks the lock right before its rename), whole or not at all as far as the
+/// lock goes. A mod's own failure stays its own: the rest go on, as before. `overwrite`: Settings lets a switch replace.
+fn toggle_all(paths: &[String], mut one: impl FnMut(&Path) -> Result<(), String>, overwrite: bool, mut back: impl FnMut(&Path) -> bool) -> Result<Vec<Failed>, String> {
+    crate::xtra_lock::change(paths)?;
+    let (mut done, mut failed): (Vec<PathBuf>, Vec<Failed>) = (Vec::new(), Vec::new());
+    let mut aside: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let mut refusal = None;
+    for p in paths {
+        let path = Path::new(p);
+        let kept = if overwrite && path.exists() { crate::xtra_lock::change(&[path]).and_then(|()| set_aside(path)) } else { Ok(None) };
+        let r = match kept {
+            Ok(kept) => one(path).map(|()| kept.clone()).inspect_err(|_| kept.iter().for_each(|(o, a)| { let _ = std::fs::rename(a, o); })),
+            Err(e) => Err(e),
+        };
+        match r {
+            Ok(kept) => {
+                done.push(path.to_path_buf());
+                aside.extend(kept);
+            }
+            Err(e) if crate::xtra_lock::refused(&e) => {
+                refusal = Some(e);
+                break;
+            }
+            Err(error) => failed.push(Failed { path: p.clone(), error }),
+        }
+    }
+    let Some(e) = refusal else {
+        for (_, a) in aside {
+            let _ = std::fs::remove_file(a); // replaced, as Settings allows
+        }
+        return Ok(failed);
+    };
+    // back under their old names, but never one the game could have by now: the key that stopped this can have loaded
+    // what this had just turned on
+    let mut stuck = Vec::new();
+    for d in done.iter().rev() {
+        if crate::xtra_lock::change(&[d]).is_err() || !back(d) {
+            stuck.push(crate::xtra_dupes::bare_name(d));
+        } else if let Some((o, a)) = aside.iter().find(|(o, _)| *o == flipped(d)) {
+            let _ = std::fs::rename(a, o);
+        }
+    }
+    Err(crate::xtra_lock::stayed(e, "These stayed switched", &stuck))
+}
+
+#[tauri::command]
+pub async fn xtra_toggle_mods(mod_paths: Vec<String>, also: Option<Vec<String>>, window: tauri::Window, state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<Vec<Failed>, String> {
+    let _mutation = crate::xtra_mutation::edit()?;
+    crate::xtra_identity::upstream_guard()?;
+    // the built-ins of the same selection (their own command switches them after): locked too, nothing switches
+    crate::xtra_lock::change(&mod_paths.iter().chain(also.iter().flatten()).collect::<Vec<_>>())?;
+    let state = state.inner().clone();
+    let overwrite = state.lock().unwrap().allow_mod_overwrite;
+    // many mods: off the async workers every other command shares
+    crate::blocking(move || toggle_all(&mod_paths, |p| crate::toggle_one(p.to_string_lossy().into_owned(), &window, &state).map(|_| ()), overwrite, |p| {
+        let back = put_back(p);
+        if back {
+            crate::move_details(&mut state.lock().unwrap(), &flipped(p), p);
+            crate::xtra_activity::record(if p.extension().is_some_and(|x| x == "pak") { "enable" } else { "disable" }, &[p.to_string_lossy().into_owned()], &[], "");
+        }
+        back
+    })).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::xtra_lock::test::*;
+
+    fn run(f: &Fake, names: &[&str]) -> Result<Vec<Failed>, String> {
+        run_with(f, names, false)
+    }
+    fn run_with(f: &Fake, names: &[&str], overwrite: bool) -> Result<Vec<Failed>, String> {
+        let paths: Vec<String> = names.iter().map(|n| f.p(n).to_string_lossy().into_owned()).collect();
+        toggle_all(&paths, |p| crate::toggle_file(p, overwrite).map(|_| ()), overwrite, put_back)
+    }
+
+    #[test]
+    fn one_loaded_member_refuses_the_whole_loadout() {
+        let f = Fake::new(&["A_P.pak", "B_P.bak_repak", "Sub/C_P.pak", "Sub/C_P.utoc"]);
+        let before = f.tree();
+        f.loaded(&["Sub/C_P"]);
+        let e = f.run(|| run(&f, &["A_P.pak", "B_P.bak_repak", "Sub/C_P.pak"])).unwrap_err();
+        assert!(e.starts_with("[loaded] The game has C_P loaded: press F7 in the game"), "{e}");
+        assert_eq!(f.tree(), before, "nothing was touched");
+        f.state("mounted|");
+        assert!(f.run(|| run(&f, &["A_P.pak"])).unwrap_err().starts_with("[game_running]"));
+        assert_eq!(f.tree(), before);
+        f.state("unmounted|end");
+        assert!(f.run(|| run(&f, &["A_P.pak", "B_P.bak_repak", "Sub/C_P.pak"])).unwrap().is_empty());
+        assert!(f.p("A_P.bak_repak").exists() && f.p("B_P.pak").exists() && f.p("Sub/C_P.bak_repak").exists());
+    }
+
+    #[test]
+    fn the_toggle_key_pressed_part_way_puts_everything_back() {
+        // asked for the set, then before each file: every point the press can fall at
+        for checks in 1..4 {
+            let f = Fake::new(&["A_P.pak", "B_P.bak_repak", "C_P.pak"]);
+            let before = f.tree();
+            pressed_after(&f, checks, &["C_P"], || {
+                let e = run(&f, &["A_P.pak", "B_P.bak_repak", "C_P.pak"]).unwrap_err();
+                assert!(e.contains("[loaded]") && e.contains("Nothing was changed"), "{checks}: {e}");
+            });
+            assert_eq!(f.tree(), before, "pressed after {checks} checks");
+        }
+    }
+
+    #[test]
+    fn the_undo_never_moves_a_mod_the_key_press_loaded() {
+        let f = Fake::new(&["A_P.bak_repak", "B_P.bak_repak", "C_P.pak"]);
+        pressed_after(&f, 3, &["A_P", "C_P"], || {
+            let e = run(&f, &["A_P.bak_repak", "B_P.bak_repak", "C_P.pak"]).unwrap_err();
+            assert!(e.ends_with("These stayed switched: A_P.") && !e.contains("Nothing was changed"), "{e}");
+        });
+        assert!(f.p("A_P.pak").exists(), "loaded by now, so it stays on and is named");
+        assert!(f.p("B_P.bak_repak").exists() && f.p("C_P.pak").exists(), "the rest are back");
+    }
+
+    #[test]
+    fn a_replaced_copy_comes_back_with_the_refusal() {
+        let f = Fake::new(&["A_P.pak", "B_P.pak"]);
+        std::fs::write(f.p("A_P.bak_repak"), "the other copy").unwrap();
+        let before = f.tree();
+        // set, A's own copy, A's rename, then B: pressed before B
+        pressed_after(&f, 4, &["B_P"], || assert!(run_with(&f, &["A_P.pak", "B_P.pak"], true).unwrap_err().contains("Nothing was changed")));
+        assert_eq!(f.tree(), before);
+        f.state("unmounted|end");
+        assert!(f.run(|| run_with(&f, &["A_P.pak", "B_P.pak"], true)).unwrap().is_empty());
+        assert_eq!(f.tree().len(), 2, "the replaced copy is gone once the whole set is through");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_held_file_fails_alone_also_while_the_game_runs() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let f = Fake::new(&["A_P.pak", "B_P.pak", "C_P.pak"]);
+        let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(f.p("B_P.pak")).unwrap();
+        let r = with(vec![Game { bypass: true, ..f.game.clone() }], || run(&f, &["A_P.pak", "B_P.pak", "C_P.pak"])).unwrap();
+        drop(held);
+        assert_eq!(r.len(), 1);
+        assert!(f.p("A_P.bak_repak").exists() && f.p("B_P.pak").exists() && f.p("C_P.bak_repak").exists());
+    }
+
+    #[test]
+    fn a_mod_that_is_gone_fails_alone() {
+        let f = Fake::new(&["A_P.pak"]);
+        let failed = run(&f, &["Gone_P.pak", "A_P.pak"]).unwrap();
+        assert_eq!(failed.len(), 1);
+        assert!(failed[0].path.ends_with("Gone_P.pak") && f.p("A_P.bak_repak").exists());
+    }
+}

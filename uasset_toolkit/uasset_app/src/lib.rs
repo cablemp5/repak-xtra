@@ -138,7 +138,7 @@ impl SyncToolkit {
     /// Low-level FFI call: send a raw JSON request envelope and return the raw JSON
     /// response string. Serializes concurrent calls into the native tool via `call_lock`.
     fn invoke_raw(&self, request_json: &str) -> Result<String> {
-        log::debug!("[SyncToolkit] Invoking native: {}...", log_preview(request_json));
+        log::debug!("[SyncToolkit] Invoking native: {}...", log_preview(&without_key(request_json))); // repakxtra: never the key
 
         // JSON text never contains an interior NUL, but guard anyway rather than panic.
         let c_request = CString::new(request_json)
@@ -1135,6 +1135,17 @@ pub struct IoStoreListResult {
     pub files: Vec<String>,
 }
 
+/// repakxtra: a request with its `aes_key` value taken out, for the log.
+fn without_key(s: &str) -> String {
+    let Some(at) = s.find("\"aes_key\"") else { return s.to_string() };
+    let value = at + "\"aes_key\"".len();
+    // the value is a JSON string (or null): from its opening quote to the next one
+    let end = s[value..].find('"').and_then(|q| s[value + q + 1..].find('"').map(|e| value + q + 1 + e + 1)).unwrap_or(s.len());
+    let rest = &s[value..];
+    if rest.trim_start_matches([':', ' ']).starts_with("null") { return s.to_string() }
+    format!("{}:\"(key)\"{}", &s[..value], &s[end..])
+}
+
 /// First 200 bytes of a request for the log, cut back to a character boundary so a
 /// multibyte path character can't panic the slice.
 fn log_preview(s: &str) -> &str {
@@ -1147,7 +1158,15 @@ fn log_preview(s: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use super::log_preview;
+    use super::{log_preview, without_key};
+
+    #[test]
+    fn the_logged_request_has_no_key() {
+        assert_eq!(without_key(r#"{"action":"a","aes_key":"0C26","file_path":"x"}"#), r#"{"action":"a","aes_key":"(key)","file_path":"x"}"#);
+        assert_eq!(without_key(r#"{"aes_key": "0C26"}"#), r#"{"aes_key":"(key)"}"#);
+        assert_eq!(without_key(r#"{"aes_key":null,"b":"c"}"#), r#"{"aes_key":null,"b":"c"}"#);
+        assert_eq!(without_key(r#"{"b":"c"}"#), r#"{"b":"c"}"#);
+    }
 
     #[test]
     fn log_preview_never_splits_a_character() {

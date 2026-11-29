@@ -260,6 +260,17 @@ fn find_galacta(mods: &Path) -> Option<PathBuf> {
     find_loader(mods, GALACTA_STEM)
 }
 
+/// Another mod loader is on: it mounts mods Galacta's state file knows nothing of (xtra_lock.rs).
+pub(crate) fn other_loader_on(mods: &Path) -> bool {
+    let like = |e: &walkdir::DirEntry| {
+        let n = e.file_name().to_string_lossy().to_lowercase();
+        !e.file_type().is_dir() && n.ends_with(".pak") /* a link to one too */ && n.contains("projectsigeon")
+    };
+    // a renamed copy too, as long as its name still says what it is, and one right in Paks
+    walkdir::WalkDir::new(mods).into_iter().flatten().any(|e| like(&e))
+        || mods.parent().is_some_and(|p| walkdir::WalkDir::new(p).max_depth(1).into_iter().flatten().any(|e| like(&e)))
+}
+
 fn find_loader(mods: &Path, stem: &str) -> Option<PathBuf> {
     find_loader_matching(mods, stem, false)
 }
@@ -461,6 +472,9 @@ pub async fn setup_galacta_install(app: AppHandle, folder: Option<String>, state
     let (_, _, _, _, zip) = latest_release(Some(&app)).await?;
     let files = zip_files(&zip)?;
     tell(Some(&app), "install", 0, 0);
+    if crate::xtra_lock::game_open() { // the download took a while
+        return Err("Marvel Rivals is running. Close it first.".into());
+    }
     let target = match folder.filter(|f| !f.trim().is_empty()) {
         // a subfolder by its relative path ("A/B"), never "..", a drive or an absolute path
         Some(f) if Path::new(&f).components().all(|c| matches!(c, std::path::Component::Normal(_))) => mods.join(f),

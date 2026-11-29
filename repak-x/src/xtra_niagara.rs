@@ -1079,6 +1079,7 @@ pub(crate) async fn run(game_paks: &str, usmap: &str, mod_extract: &Path, files:
 #[allow(clippy::too_many_arguments)]
 pub async fn xtra_vfx_niagara(window: Window, game_paks: String, usmap_path: String, mod_extract: String, files: Vec<String>, final_uassets: String, stage_dir: String, vanilla_extract: String, quiet: Option<bool>) -> Result<NiagaraRun, String> {
     let vanilla = Path::new(&vanilla_extract).parent().map(Path::to_path_buf).ok_or("No cache folder")?;
+    for p in [Path::new(&final_uassets), Path::new(&stage_dir), &vanilla] { crate::xtra_lock::output(p).map_err(crate::xtra_lock::plain)? }
     let work = Path::new(&stage_dir).join("niagara");
     let _scan = SCANNING.lock().await; // as xtra_vfx_old_layout: never beside the background scan on the game cache
     // quiet: it runs beside the update's earlier steps (pipeline.ts), whose own progress the row shows

@@ -466,8 +466,9 @@ pub async fn sound_merge_make(paths: Vec<String>, picks: BTreeMap<String, BTreeM
     state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<Made, String> {
     let paks = paks_of(&state).ok_or("The game folder is not set.")?;
     tauri::async_runtime::spawn_blocking(move || {
-        if crate::xtra_vfx::game_running() {
-            return Err("Close the game first: it holds the sound files while it runs.".to_string());
+        const OPEN: &str = "Close the game first: it holds the sound files while it runs.";
+        if crate::xtra_lock::game_open() {
+            return Err(OPEN.to_string());
         }
         let src = sources(&paths);
         if src.len() < 2 {
@@ -544,11 +545,17 @@ pub async fn sound_merge_make(paths: Vec<String>, picks: BTreeMap<String, BTreeM
         let part = dest.with_extension("pak.part");
         let made = uasset_toolkit::create_pak(&part.to_string_lossy(), entries, Some("../../../"), Some(0), Some(AES_KEY_HEX))
             .map_err(|e| format!("Could not pack the merged sounds: {e}"))
-            .and_then(|_| std::fs::rename(&part, &dest).map_err(|e| format!("Could not put the merged sounds in place: {e}")));
-        if let Err(e) = made {
-            let _ = std::fs::remove_file(&part);
-            return Err(e);
-        }
+            // building the pak takes a while: the gate and the game, right before the swap
+            .and_then(|_| crate::xtra_mutation::edit())
+            .and_then(|g| { crate::xtra_identity::upstream_guard()?; if crate::xtra_lock::game_open() { Err(OPEN.to_string()) } else { Ok(g) } })
+            .and_then(|g| std::fs::rename(&part, &dest).map(|_| g).map_err(|e| format!("Could not put the merged sounds in place: {e}")));
+        let _gate = match made {
+            Ok(g) => g,
+            Err(e) => {
+                let _ = std::fs::remove_file(&part);
+                return Err(e);
+            }
+        };
         let mut store = read_store();
         if let Some(old) = replace.filter(|o| o.to_string_lossy().to_lowercase() != dest.to_string_lossy().to_lowercase()) {
             let _ = std::fs::remove_file(&old);
@@ -602,7 +609,8 @@ pub fn sound_merge_info(path: String) -> Option<MergeInfo> {
 pub fn sound_merge_cleanup(state: State<'_, Arc<Mutex<crate::AppState>>>) {
     let Some(paks) = paks_of(&state) else { return };
     let old = paks.join("~mods").join(".repakxtra-sounds");
-    if old.exists() && !crate::xtra_vfx::game_running() {
+    let gate = crate::xtra_mutation::edit();
+    if old.exists() && gate.is_ok() && !crate::xtra_lock::game_open() {
         let _ = std::fs::remove_dir_all(old);
     }
     let _ = std::fs::remove_file(crate::app_dir().join("sound-merge.json"));

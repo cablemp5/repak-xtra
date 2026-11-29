@@ -75,6 +75,7 @@ fn write_zip(paths: &[String], dest: &Path) -> io::Result<usize> {
 pub async fn export_loadout_zip(paths: Vec<String>, dest: String) -> Result<usize, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let dest = PathBuf::from(dest);
+        crate::xtra_lock::output(&dest).map_err(crate::xtra_lock::plain)?;
         let part = dest.with_extension(format!("zip.{}.part", uuid::Uuid::new_v4().simple()));
         let result = write_zip(&paths, &part).and_then(|n| std::fs::rename(&part, &dest).map(|_| n));
         if result.is_err() {

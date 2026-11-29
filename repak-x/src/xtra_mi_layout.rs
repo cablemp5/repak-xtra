@@ -373,6 +373,7 @@ pub(crate) async fn relayout(usmap: &str, mod_extract: &Path, rels: &[String], o
 /// older one. `mod_path`: the mod's .utoc, whose date says whether it predates the game's last update.
 #[tauri::command]
 pub async fn xtra_vfx_relayout(window: Window, mod_path: String, game_paks: String, usmap_path: String, mod_extract: String, files: Vec<String>, stage_dir: String) -> Result<Relaid, String> {
+    for p in [&mod_extract, &stage_dir] { crate::xtra_lock::output(Path::new(p)).map_err(crate::xtra_lock::plain)? }
     run(&mod_path, &game_paks, &usmap_path, &mod_extract, &files, &stage_dir, &TauriVfxProgressSink::new(&window)).await
 }
 
@@ -423,6 +424,7 @@ fn raw_count(p: &Path) -> Option<usize> {
 /// 2026-10-31), so a rebuild is held to its source, not to none. A rebuild that reads worse would crash the game.
 #[tauri::command]
 pub async fn xtra_vfx_verify(window: Window, usmap_path: String, dir: String, rels: Vec<String>, json_dir: String, stage_dir: String) -> Result<Vec<String>, String> {
+    for p in [&json_dir, &stage_dir] { crate::xtra_lock::output(Path::new(p)).map_err(crate::xtra_lock::plain)? }
     verify(&usmap_path, &dir, &rels, &json_dir, &stage_dir, &TauriVfxProgressSink::new(&window)).await
 }
 

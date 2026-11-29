@@ -270,6 +270,7 @@ fn fits(id: &str, s: &Saved, build: &str) -> bool {
 fn park(dir: &Path, id: &str) -> Result<(), String> {
     let pak = &files_of(dir, id)[0];
     if pak.exists() {
+        crate::xtra_lock::change(&[pak]).map_err(crate::xtra_lock::plain)?;
         let _ = std::fs::remove_file(parked(dir, id));
         std::fs::rename(pak, parked(dir, id)).map_err(|e| format!("{}: {e}. Close the game and try again", pak.display()))?;
     }
@@ -281,6 +282,7 @@ fn unpark(dir: &Path, id: &str) -> Result<(), String> {
     let [pak, utoc, ucas] = files_of(dir, id);
     let off = parked(dir, id);
     if off.exists() && !pak.exists() && utoc.exists() && ucas.exists() {
+        crate::xtra_lock::change(&[&pak]).map_err(crate::xtra_lock::plain)?;
         std::fs::rename(&off, &pak).map_err(|e| format!("{}: {e}. Close the game and try again", off.display()))?;
     }
     Ok(())
@@ -726,7 +728,7 @@ async fn build(app: &tauri::AppHandle, id: &str, dir: &Path, paks: &Path) -> Res
     }
     // the game or Repak X may have opened while it built: checked again before any file moves
     use tauri::Manager;
-    let blocked = gate.as_ref().err().cloned().or_else(|| app.try_state::<Arc<Mutex<AppState>>>().map_or(Ok(()), |st| game_guard(st.inner())).and_then(|_| crate::xtra_identity::upstream_guard()).err());
+    let blocked = gate.as_ref().err().cloned().or_else(|| app.try_state::<Arc<Mutex<AppState>>>().map_or(Ok(()), |st| game_guard(st.inner(), &[id])).and_then(|_| crate::xtra_identity::upstream_guard()).err());
     let made = if game_build(paks) != build_at_start { Err("The game updated during the build. Check again to rebuild from the new game files".into()) } else { made };
     let result = match (made, &blocked) {
         (Ok(summary), Some(_)) if gate.is_err() => Err(match keep(&from, &pending, id, &made_for, &summary, &waited) {
@@ -734,8 +736,8 @@ async fn build(app: &tauri::AppHandle, id: &str, dir: &Path, paks: &Path) -> Res
             Err(e) => format!("A backup, restore, storage cleanup, or encryption was running, so the new build was not installed ({e}). Try again when it is done"),
         }),
         (Ok(summary), Some(_)) => Err(match keep(&from, &pending, id, &made_for, &summary, &waited) {
-            Ok(()) => "Marvel Rivals or Repak X opened while it built, so the new build waits. Close it, then try again to put it in".to_string(),
-            Err(e) => format!("Marvel Rivals or Repak X opened while it built, so the new build was not installed ({e}). Close it, then try again"),
+            Ok(()) => "Marvel Rivals or Repak X opened, or the game loaded it, while it built, so the new build waits. Close it, then try again to put it in".to_string(),
+            Err(e) => format!("Marvel Rivals or Repak X opened, or the game loaded it, while it built, so the new build was not installed ({e}). Close it, then try again"),
         }),
         (Ok(made), None) => place(&from, dir, id).map(|_| made),
         (Err(e), _) => Err(e),
@@ -820,6 +822,7 @@ fn with_ext(p: &Path, x: &str) -> PathBuf {
 /// Moves the current files aside (`.old`), all or none: a failure puts back the ones moved. Returns the moved pairs.
 fn set_aside(targets: &[PathBuf]) -> Result<Vec<(PathBuf, PathBuf)>, String> {
     let mut moved = Vec::new();
+    crate::xtra_lock::change(targets).map_err(crate::xtra_lock::plain)?; // the last thing before the first rename
     for t in targets.iter().filter(|t| t.exists()) {
         let old = with_ext(t, "old");
         let _ = std::fs::remove_file(&old);
@@ -852,9 +855,11 @@ fn place(out_base: &Path, dir: &Path, id: &str) -> Result<(), String> {
         }
     }
     let moved = set_aside(&targets).inspect_err(|_| drop_tmps())?;
-    for (i, (tmp, to)) in tmps.iter().zip(&targets).enumerate() {
+    // the .pak (first in files_of) goes in last: the game mounts the set by it
+    for (n, i) in [1, 2, 0].into_iter().enumerate() {
+        let (tmp, to) = (&tmps[i], &targets[i]);
         if let Err(e) = std::fs::rename(tmp, to) {
-            targets[..i].iter().for_each(|t| { let _ = std::fs::remove_file(t); });
+            [1, 2, 0][..n].iter().for_each(|&i| { let _ = std::fs::remove_file(&targets[i]); });
             for (a, b) in &moved {
                 let _ = std::fs::rename(b, a);
             }
@@ -881,13 +886,11 @@ pub fn xtra_builtins_list(state: State<'_, Arc<Mutex<AppState>>>) -> Vec<Builtin
     views(&state)
 }
 
-/// Built-ins change files the game loads: not while it runs, as every other mod change (the bypass setting aside).
-fn game_guard(state: &Arc<Mutex<AppState>>) -> Result<(), String> {
-    let bypass = state.lock().map(|s| s.bypass_game_running_lock).unwrap_or(false);
-    if !bypass && crate::is_game_process_running() {
-        return Err("Marvel Rivals is running. Close it, then change built-in mods.".into());
-    }
-    Ok(())
+/// Built-ins change files the game loads: not while it has any of them locked (xtra_lock.rs), as every other mod change.
+/// Each file change asks again for its own.
+fn game_guard(state: &Arc<Mutex<AppState>>, ids: &[&str]) -> Result<(), String> {
+    let Ok((dir, _)) = dirs_of(state) else { return Ok(()) }; // no mods folder: the caller says so
+    crate::xtra_lock::change(&ids.iter().map(|id| files_of(&dir, id)[0].clone()).collect::<Vec<_>>()).map_err(crate::xtra_lock::plain)
 }
 
 /// Turns a built-in on or off, building or removing its files to match.
@@ -897,7 +900,7 @@ pub async fn xtra_builtins_set(app: tauri::AppHandle, id: String, on: Option<boo
         return Err(format!("No built-in mod called {id}"));
     }
     crate::xtra_identity::upstream_guard()?;
-    game_guard(state.inner())?;
+    game_guard(state.inner(), &[&id])?;
     let (dir, paks) = dirs_of(&state)?;
     let now_on = update(|all| {
         let s = all.entry(id.clone()).or_default();
@@ -940,7 +943,7 @@ pub async fn xtra_builtins_set(app: tauri::AppHandle, id: String, on: Option<boo
 #[tauri::command]
 pub async fn xtra_builtins_refresh(app: tauri::AppHandle, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Vec<BuiltinView>, String> {
     let (dir, paks) = dirs_of(&state)?;
-    if crate::xtra_identity::upstream_guard().is_err() || game_guard(state.inner()).is_err() {
+    if crate::xtra_identity::upstream_guard().is_err() || game_guard(state.inner(), &IDS).is_err() {
         return Ok(views(&state)); // Repak X or the game is open: wait for the next check
     }
     usmap_arrived(&paks);
@@ -1202,6 +1205,33 @@ mod tests {
     }
 
 
+
+    #[test]
+    fn a_loaded_builtin_is_never_switched_rebuilt_or_removed() {
+        use crate::xtra_lock::test::*;
+        let f = Fake::new(&[]);
+        let dir = f.mods.join(FOLDER);
+        std::fs::create_dir_all(&dir).unwrap();
+        files_of(&dir, SKIP_INTRO).iter().for_each(|p| std::fs::write(p, b"x").unwrap());
+        let new = f.dir.path().join("new");
+        ["pak", "utoc", "ucas"].iter().for_each(|x| std::fs::write(new.with_extension(x), b"new").unwrap());
+        let before = f.tree();
+        let name = format!("{FOLDER}/{}", stem(SKIP_INTRO));
+        for state in [vec![name.as_str()], vec!["Nowhere_P"]] {
+            f.loaded(&state);
+            f.run(|| {
+                assert!(park(&dir, SKIP_INTRO).is_err());
+                assert!(remove(&dir, SKIP_INTRO).is_err());
+                assert!(place(&new, &dir, SKIP_INTRO).is_err());
+            });
+            assert_eq!(f.tree(), before);
+        }
+        f.state("unmounted|end");
+        f.run(|| park(&dir, SKIP_INTRO).unwrap());
+        f.state("");
+        f.run(|| assert!(unpark(&dir, SKIP_INTRO).is_err()));
+        assert!(parked(&dir, SKIP_INTRO).exists());
+    }
 
     #[test]
     fn the_warning_bar_shrinks_to_a_tick() {

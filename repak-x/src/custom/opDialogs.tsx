@@ -1,6 +1,6 @@
-// repakxtra: the three ways a change to the mods folder gets refused (xtra_ops.rs), one small dialog each, shared by every
+// repakxtra: the four ways a change to the mods folder gets refused (xtra_ops.rs), one small dialog each, shared by every
 // change to mod files: install, delete, rename, on/off, priority, move, and restore. Game open waits for the game to
-// close and goes on by itself. File in use offers Retry. Name taken offers Keep both (the safe one, blue), Replace (the
+// close and goes on by itself. A mod the game has loaded (Galacta Mode) is refused, with Retry once it is unloaded. File in use offers Retry. Name taken offers Keep both (the safe one, blue), Replace (the
 // mod there goes to Recently deleted), and Cancel. One blue action per dialog (Hick), Windows' own words for the same
 // situations (Jakob), and the words describe the PC, never the app. One dialog at a time: a second request waits.
 // The same dialog asks before a preview kit installs from a file (confirmKitFile): it holds programs the app runs.
@@ -12,10 +12,10 @@ import { useDialogFocus } from './dialogFocus'
 import { cue } from './sounds'
 import { APP_NAME } from './edition'
 
-export type OpKind = 'game_running' | 'locked' | 'collision'
+export type OpKind = 'game_running' | 'locked' | 'collision' | 'loaded'
 export type OpMode = 'replace' | 'keep_both'
 type Answer = 'retry' | 'install' | OpMode | null
-const TAG = /\[(game_running|locked|collision)\]\s*/
+const TAG = /\[(game_running|locked|collision|loaded)\]\s*/
 
 /** The tag xtra_ops.rs put on a refusal, or null for any other error. */
 export const opKind = (e: unknown) => (String(e).match(TAG)?.[1] as OpKind | undefined) ?? null
@@ -38,7 +38,7 @@ const ask = (kind: Ask['kind'], what: string, text = '', modes = true, kit?: Kit
   new Promise<Answer>(resolve => { queue = [...queue, { kind, what, text, modes, kit, resolve }]; emit() })
 const answer = (a: Answer) => { const [first, ...rest] = queue; queue = rest; emit(); first?.resolve(a) }
 
-/** Runs a change to mod files. Refused for one of the three reasons, it asks and runs again with the answer (Replace or
+/** Runs a change to mod files. Refused for one of the four reasons, it asks and runs again with the answer (Replace or
  *  Keep both go in as `mode`). Resolves with { value } (the change's result), or null when cancelled. Other errors throw.
  *  `what` finishes "Close the game to ...": "rename this mod", "turn off 3 mods". */
 export async function runOp<T>(what: string, op: (mode?: OpMode) => Promise<T>, { modes = true } = {}): Promise<{ value: T } | null> {
@@ -86,10 +86,12 @@ function OpDialog({ a }: { a: Ask }) {
     let timer = setTimeout(check, 1500)
     return () => { live = false; clearTimeout(timer) }
   }, [a])
-  const title = a.kind === 'game_running' ? `Close the game to ${a.what}`
+  const title = a.kind === 'loaded' ? 'Unload it in the game first'
+    : a.kind === 'game_running' ? `Close the game to ${a.what}`
     : a.kind === 'locked' ? 'Another program is using this mod'
     : a.text || 'A mod with this name is already there'
-  const body = a.kind === 'game_running' ? 'The game keeps the mods it loaded open. This finishes by itself once the game closes.'
+  const body = a.kind === 'loaded' ? a.text
+    : a.kind === 'game_running' ? 'The game keeps the mods it loaded open. This finishes by itself once the game closes.'
     : a.kind === 'locked' ? (a.text || 'Close the program using it, then try again.')
     : a.modes ? 'Keep both adds a number to this one. Replace moves the one there to Recently deleted.' : 'Pick another name, or move the one there first.'
   return (
@@ -105,7 +107,7 @@ function OpDialog({ a }: { a: Ask }) {
         )}
         <div className="op-actions">
           <button type="button" className="lo-text-btn" onClick={() => answer(null)}>Cancel</button>
-          {(a.kind === 'locked' || unsure) && <button type="button" className="btn-primary" onClick={() => answer('retry')}>Retry</button>}
+          {(a.kind === 'locked' || a.kind === 'loaded' || unsure) && <button type="button" className="btn-primary" onClick={() => answer('retry')}>Retry</button>}
           {a.kind === 'collision' && a.modes && <>
             <button type="button" className="lo-text-btn" onClick={() => answer('replace')}>Replace</button>
             <button type="button" className="btn-primary" onClick={() => answer('keep_both')}>Keep both</button>

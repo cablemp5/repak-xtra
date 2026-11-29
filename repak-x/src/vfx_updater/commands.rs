@@ -65,6 +65,7 @@ pub async fn vfx_extract_mod_assets(
     mod_path: String,
     output_dir: String,
 ) -> Result<Vec<String>, String> {
+    crate::xtra_lock::output(std::path::Path::new(&output_dir)).map_err(crate::xtra_lock::plain)?; // repakxtra
     let tool_path = get_uasset_tool_path(&app)?;
     let progress = TauriVfxProgressSink::new(&window);
 
@@ -79,6 +80,7 @@ pub async fn vfx_convert_uassets_to_json(
     input_dir: String,
     output_dir: String,
 ) -> Result<Vec<String>, String> {
+    crate::xtra_lock::output(std::path::Path::new(&output_dir)).map_err(crate::xtra_lock::plain)?; // repakxtra
     let tool_path = get_uasset_tool_path(&app)?;
     let progress = TauriVfxProgressSink::new(&window);
 
@@ -94,6 +96,7 @@ pub async fn vfx_extract_vanilla_assets(
     filter_patterns: Vec<String>,
     no_deps: Option<Vec<String>>, // repakxtra: the material instances, extracted without dependencies
 ) -> Result<Vec<String>, String> {
+    crate::xtra_lock::output(std::path::Path::new(&output_dir)).map_err(crate::xtra_lock::plain)?; // repakxtra
     let tool_path = get_uasset_tool_path(&app)?;
     let progress = TauriVfxProgressSink::new(&window);
 
@@ -116,6 +119,7 @@ pub async fn vfx_convert_json_to_uassets(
     input_dir: String,
     output_dir: String,
 ) -> Result<Vec<String>, String> {
+    crate::xtra_lock::output(std::path::Path::new(&output_dir)).map_err(crate::xtra_lock::plain)?; // repakxtra
     let tool_path = get_uasset_tool_path(&app)?;
     let progress = TauriVfxProgressSink::new(&window);
 
@@ -131,6 +135,7 @@ pub async fn vfx_pack_to_iostore(
     output_base: String,
     allowed_assets: Option<Vec<String>>,
 ) -> Result<String, String> {
+    crate::xtra_lock::output(std::path::Path::new(&format!("{output_base}.utoc"))).map_err(crate::xtra_lock::plain)?; // repakxtra: a run's own folder, never a library mod
     let tool_path = get_uasset_tool_path(&app)?;
     let progress = TauriVfxProgressSink::new(&window);
 
@@ -171,6 +176,8 @@ pub fn vfx_get_temp_dir() -> Result<String, String> {
 
 #[tauri::command(async)]
 pub fn vfx_create_step_directory(step_name: String) -> Result<String, String> {
+    // repakxtra: a name, never a path out of the work folder (the step's folder is emptied)
+    if !std::path::Path::new(&step_name).components().all(|c| matches!(c, std::path::Component::Normal(_))) { return Err("Invalid step name".into()) }
     let dir = create_step_directory(&step_name)?;
     Ok(dir.to_string_lossy().to_string())
 }
@@ -241,6 +248,7 @@ pub async fn vfx_copy_uasset_files(
 ) -> Result<Vec<String>, String> {
     use std::path::{Path, PathBuf};
 
+    crate::xtra_lock::output(Path::new(&dest_base_dir)).map_err(crate::xtra_lock::plain)?; // repakxtra
     let mut copied = Vec::new();
 
     // Normalize base dir for comparison
@@ -303,6 +311,7 @@ pub async fn vfx_read_json_file(path: String) -> Result<String, String> {
 
 #[tauri::command]
 pub async fn vfx_write_json_file(path: String, content: String) -> Result<(), String> {
+    crate::xtra_lock::output(std::path::Path::new(&path)).map_err(crate::xtra_lock::plain)?; // repakxtra
     write_json_file(&path, &content)
 }
 
@@ -956,6 +965,7 @@ pub async fn vfx_recover_raw_materials(
     output_dir: String,
     material_assets: Vec<String>,
 ) -> Result<VfxRawMaterialRecovery, String> {
+    crate::xtra_lock::output(std::path::Path::new(&output_dir)).map_err(crate::xtra_lock::plain)?; // repakxtra
     let mut raw = find_raw_assets(&output_dir, &material_assets);
     if raw.is_empty() {
         return Ok(VfxRawMaterialRecovery::default());

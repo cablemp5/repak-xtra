@@ -111,6 +111,7 @@ fn merge(game: &Value, ours: &Value) -> Result<(Value, Merged), String> {
 /// current copies and written into `out` (the update's folder). Each file's result; one that failed is left as it was.
 #[tauri::command]
 pub async fn xtra_vfx_merge_tables(window: Window, game_paks: String, usmap_path: String, mod_extract: String, files: Vec<String>, out: String, stage_dir: String) -> Result<Vec<Merged>, String> {
+    for p in [&out, &stage_dir] { crate::xtra_lock::output(Path::new(p)).map_err(crate::xtra_lock::plain)? }
     merge_tables(&game_paks, &usmap_path, &mod_extract, &files, &out, &stage_dir, &TauriVfxProgressSink::new(&window)).await
 }
 

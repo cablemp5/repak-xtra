@@ -29,9 +29,16 @@ pub fn existing_companions(pak: &Path) -> Vec<PathBuf> {
     ["utoc", "ucas"].iter().map(|e| companion(pak, e)).filter(|p| p.is_file()).collect()
 }
 
+/// Whether this is a mod's main file, which the game mounts it by (on, or the name it gets while off).
+pub(crate) fn is_main(p: &Path) -> bool {
+    let n = p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    [".pak", ".bak_repak", ".pak_disabled"].iter().any(|x| n.ends_with(x))
+}
+
 /// Two paths name the same file on Windows (case and trailing dots or spaces do not count).
 fn same_name(a: &Path, b: &Path) -> bool {
-    let norm = |p: &Path| p.to_string_lossy().trim_end_matches(['.', ' ']).to_lowercase();
+    // both slashes: a subfolder id ("Sub/Deep") joined to a path names the same file
+    let norm = |p: &Path| p.to_string_lossy().replace('/', "\\").trim_end_matches(['.', ' ']).to_lowercase();
     norm(a) == norm(b)
 }
 
@@ -47,8 +54,12 @@ pub fn move_all(moves: &[(PathBuf, PathBuf)]) -> Result<(), String> {
             return Err(format!("{} already exists", to.display()));
         }
     }
+    crate::xtra_lock::moves(moves, &[])?; // the last thing before the first rename
     let mut done: Vec<&(PathBuf, PathBuf)> = Vec::new();
-    for pair in moves {
+    // a .pak after its .utoc and .ucas: the game mounts a container by it
+    let mut order: Vec<&(PathBuf, PathBuf)> = moves.iter().collect();
+    order.sort_by_key(|m| is_main(&m.1));
+    for pair in order {
         if let Err(e) = fs::rename(&pair.0, &pair.1) {
             let mut stuck = Vec::new();
             for (from, to) in done.iter().rev() {
@@ -86,15 +97,17 @@ pub fn replace_all_retiring(moves: &[(PathBuf, PathBuf)], retire: &[PathBuf]) ->
     if old.is_empty() {
         return move_all(moves).map(|_| None);
     }
+    // the whole set, before a deletion is reserved. Asked again before the old files go and before the new ones come in
+    crate::xtra_lock::moves(moves, retire)?;
     replace_with(moves, &old, &crate::xtra_trash::reserve(None)?)
 }
 
 fn replace_with(moves: &[(PathBuf, PathBuf)], old: &[&PathBuf], dir: &Path) -> Result<Option<String>, String> {
-    // true: every file is back
+    // the files that could not go back
     let put_back = |done: &[&PathBuf]| {
-        let back = done.iter().rev().fold(true, |ok, d| crate::xtra_trash::put_back(dir, d).is_ok() && ok);
+        let stuck: Vec<String> = done.iter().rev().filter(|d| crate::xtra_trash::put_back(dir, d).is_err()).map(|d| d.display().to_string()).collect();
         crate::xtra_trash::release_if_empty(dir);
-        back
+        stuck
     };
     // noted first, so a crash in between puts every file back at the next start (xtra_journal.rs)
     let plan = crate::xtra_journal::begin(&crate::xtra_journal::Plan { trash: Some(dir.to_path_buf()), trashed: old.iter().map(|p| p.to_path_buf()).collect(), renames: moves.to_vec(), ..Default::default() })?;
@@ -102,14 +115,17 @@ fn replace_with(moves: &[(PathBuf, PathBuf)], old: &[&PathBuf], dir: &Path) -> R
         if e.to_string().contains("Still in Recently deleted") {
             plan.keep();
         }
-        return Err(format!("Could not move the old {} aside: {}", d.display(), e));
+        return Err(if crate::xtra_ops::tagged(&e.to_string()) { e.to_string() } else { format!("Could not move the old {} aside: {}", d.display(), e) });
     }
-    if let Err(e) = move_all(moves) {
+    // the replaced names are free now, so move_all sees new mods: asked for them as the mods they were
+    let was: Vec<&Path> = moves.iter().map(|m| m.1.as_path()).chain(old.iter().map(|p| p.as_path())).collect();
+    if let Err(e) = crate::xtra_lock::change(&was).and_then(|()| move_all(moves)) {
         // move_all names the files it could not put back: the plan stays for the next start then
-        if !put_back(old) || e.contains("could not be put back") {
+        let stuck = put_back(old); // never over a file that took the name meanwhile: that one stays, the old copy is named
+        if !stuck.is_empty() || e.contains("could not be put back") {
             plan.keep();
         }
-        return Err(e);
+        return Err(crate::xtra_lock::stayed(e, "Still in Settings > Recently deleted", &stuck));
     }
     Ok(dir.file_name().map(|n| n.to_string_lossy().to_string()))
 }
@@ -321,6 +337,37 @@ mod tests {
         assert_eq!(fs::read(d.join("M.pak")).unwrap(), b"new");
         assert!(d.join("stage").join("M.pak.part").exists());
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_loaded_mod_is_never_moved_or_replaced() {
+        use crate::xtra_lock::test::*;
+        let f = Fake::new(&["A_P.pak", "A_P.utoc", "B_P.pak", ".repakxtra-installing-1/A_P.pak", ".repakxtra-installing-1/New_P.pak"]);
+        let before = f.tree();
+        let stage = |n: &str| f.p(&format!(".repakxtra-installing-1/{n}"));
+        let trash = f.dir.path().join("trash");
+        std::fs::create_dir(&trash).unwrap();
+        let swap = [(stage("A_P.pak"), f.p("A_P.pak"))];
+        for state in [Some(["A_P"]), None] {
+            match state { Some(s) => f.loaded(&s), None => f.state("") }
+            f.run(|| {
+                assert!(move_all(&[(f.p("A_P.utoc"), f.p("C_P.utoc"))]).is_err(), "a companion is the mod too");
+                assert!(replace_all(&swap).is_err(), "nothing reaches Recently deleted either");
+                assert!(replace_all_retiring(&[(stage("New_P.pak"), f.p("New_P.pak"))], &[f.p("A_P.utoc")]).is_err());
+            });
+            assert_eq!(f.tree(), before);
+        }
+        // the key pressed at each point of one swap: before the old files go (the journal is written, so only its undo
+        // paths run here), and between that and the new ones coming in
+        pressed_after(&f, 1, &["A_P"], || assert!(replace_with(&swap, &[&f.p("A_P.pak")], &trash).is_err_and(|e| crate::xtra_ops::tagged(&e))));
+        assert_eq!(f.tree(), before, "what was set aside is back");
+        // the whole mod replaced: every name is free by then, and the game starting in between still stops it
+        let _ = std::fs::create_dir(&trash);
+        let started = Game { galacta_mode: false, ..f.game.clone() };
+        let all = [f.p("A_P.pak"), f.p("A_P.utoc")];
+        with(vec![Game::default(), started], || assert!(replace_with(&swap, &[&all[0], &all[1]], &trash).is_err_and(|e| crate::xtra_ops::tagged(&e))));
+        assert_eq!(f.tree(), before);
+        assert!(std::fs::read_dir(f.dir.path().join("trash")).map_or(true, |d| d.count() == 0));
     }
 
     #[test]

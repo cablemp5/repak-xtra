@@ -1172,7 +1172,7 @@ html:not([data-view="library"]) .container > .main-panels,
 html:not([data-view="library"]) .container > .config-warning { display: none !important; }
 html:not([data-view="library"]) .container { padding-top: 0; }
 /* the Library's 24px under the header (the container's padding there), and 24px above the title (its head's 20px padding below) */
-html:not([data-view="library"]) .container > .vfx-notice { margin: 24px 0 4px; }
+html:not([data-view="library"]) .container > :is(.vfx-notice, .gl-notice) { margin: 24px 0 4px; }
 .lo-screen { position: relative !important; inset: auto !important; z-index: auto !important; animation: none !important;
   flex: 1 1 auto; min-height: 0; background: transparent !important; }   /* no frame: the cards are the boxes (Law of Common Region) */
 .lo-screen-head { padding: 20px 24px 16px; }
@@ -3295,6 +3295,10 @@ html[data-motion="off"] .ct-pop, html[data-motion="off"] .ct-btn svg { animation
   font-size: 13px; line-height: 1.5; color: var(--text-secondary); border: 1px solid var(--panel-border); border-radius: 10px; background: transparent; }
 /* the mark beside the note: its picture as a mask, in the note's grey */
 .beta-mark { display: block; width: 20px; height: 20px; background: currentColor; mask: center / contain no-repeat; -webkit-mask: center / contain no-repeat; }
+/* Galacta Mode (galactaLock.tsx): the strip is the Info strip, the row's lock a grey mark in the switch's line */
+.gl-notice { flex: none; margin: 0 0 10px; }
+.gl-notice > svg { color: var(--text-secondary); }
+.gl-lock { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; color: var(--text-secondary); cursor: help; }
 .beta-note a { color: var(--text-primary); text-decoration: underline; text-underline-offset: 2px; }
 .wi-beta { margin: 0 28px 20px; }
 
@@ -3584,7 +3588,7 @@ html[data-toasts-held] .toast-container { display: none; }   /* the welcome flow
 .op-modal { width: min(420px, calc(100vw - 32px)) !important; max-width: none !important; padding: 20px !important; display: flex; flex-direction: column; gap: 8px; }
 .op-modal:focus { outline: none; }
 .op-title { margin: 0; font-size: 15px !important; font-weight: 600; line-height: 1.4; color: var(--text-primary); text-wrap: balance; }
-.op-body { margin: 0; font-size: 13px; line-height: 1.5; color: var(--text-secondary); text-wrap: pretty; }
+.op-body { margin: 0; overflow-wrap: anywhere; font-size: 13px; line-height: 1.5; color: var(--text-secondary); text-wrap: pretty; }
 .op-wait { margin: 4px 0 0; display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-secondary); }
 .op-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 /* the kit confirm's file: one hairline row, name in mono cut with ..., size on the right; its match line in the app's

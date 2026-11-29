@@ -28,6 +28,7 @@ mod xtra_viewer; // repakxtra: Rotate in 3D and the texture check (preview kit 1
 mod xtra_soundmerge; // repakxtra: Merge sounds, sound mods that share a bank in one pak with your picks
 mod xtra_wem; // repakxtra: Wwise Vorbis encoder for the Sounds tab
 mod xtra_sounds; // repakxtra: Sounds tab, replace hit, kill, announcer, and other game sounds
+mod xtra_toggle; // repakxtra: several switches as one
 mod xtra_trash; // repakxtra: undoable delete
 mod xtra_capture; // repakxtra: capture preview in game
 mod xtra_update; // repakxtra: updates from repakxtra's own releases
@@ -47,10 +48,12 @@ mod xtra_offfiles; // repakxtra: .pak.off files install like .pak
 mod xtra_bundle; // repakxtra: a mod's pak/utoc/ucas found and moved as one set
 mod xtra_journal; // repakxtra: a swap a crash cut short is put back at the next start
 mod xtra_encrypt;
+mod xtra_lock; // repakxtra: the game lock every mod change asks, Galacta Mode
 mod xtra_mutation;
 mod xtra_updater; // repakxtra: applies an update without string-built shell commands
 mod xtra_repair; // repakxtra: Settings > Check app files and Repair
 mod xtra_conflicts; // repakxtra: conflict comparison by normalized asset path, cached file lists
+mod xtra_container; // repakxtra: the check a decrypted mod passes before it goes in
 mod xtra_installs; // repakxtra: the game installs found, and the recommended one
 mod xtra_heroes; // repakxtra: the hero and skin folder of an asset path
 mod xtra_game; // repakxtra: the game update notice
@@ -201,6 +204,8 @@ struct AppState {
     show_subfolder_mods: bool,
     #[serde(default)]
     bypass_game_running_lock: bool,
+    #[serde(default)] // repakxtra: Galacta Mode (xtra_lock.rs), off by default
+    galacta_mode: bool,
     #[serde(default)]
     allow_mod_overwrite: bool,
     #[serde(default = "default_true")]
@@ -313,6 +318,7 @@ impl Default for AppState {
             hold_to_delete: false, // repakxtra
             show_subfolder_mods: default_true(),
             bypass_game_running_lock: false,
+            galacta_mode: false, // repakxtra
             allow_mod_overwrite: false,
             enable_drp: default_true(),
             launcher_type: default_launcher_type(),
@@ -441,6 +447,8 @@ struct AppSettings {
     hold_to_delete: bool,
     show_subfolder_mods: bool,
     bypass_game_running_lock: bool,
+    #[serde(default)] // repakxtra
+    galacta_mode: bool,
     #[serde(default)]
     allow_mod_overwrite: bool,
     enable_drp: bool,
@@ -478,6 +486,7 @@ async fn get_app_settings(state: State<'_, Arc<Mutex<AppState>>>) -> Result<AppS
         hold_to_delete: state.hold_to_delete,
         show_subfolder_mods: state.show_subfolder_mods,
         bypass_game_running_lock: state.bypass_game_running_lock,
+        galacta_mode: state.galacta_mode, // repakxtra
         allow_mod_overwrite: state.allow_mod_overwrite,
         enable_drp: state.enable_drp,
         launcher_type: state.launcher_type.clone(),
@@ -512,6 +521,8 @@ async fn save_app_settings(
     state.hold_to_delete = settings.hold_to_delete;
     state.show_subfolder_mods = settings.show_subfolder_mods;
     state.bypass_game_running_lock = settings.bypass_game_running_lock;
+    state.galacta_mode = settings.galacta_mode; // repakxtra
+    crate::xtra_lock::settings(state.bypass_game_running_lock, state.galacta_mode); // repakxtra: the lock's own copy
     state.allow_mod_overwrite = settings.allow_mod_overwrite;
     state.enable_drp = settings.enable_drp;
     state.launcher_type = settings.launcher_type;
@@ -1087,6 +1098,7 @@ async fn set_mod_priority(
     if planned_path.exists() {
         return Err("A mod with this priority already exists".to_string());
     }
+    crate::xtra_lock::change(&[&path, &planned_path])?; // repakxtra: before the previews move (rename_priority asks again)
     let game_path = {
         let state_guard = state.lock().unwrap();
         state_guard.game_path.clone()
@@ -1200,6 +1212,7 @@ fn rename_priority(path: &Path, priority: usize, special: Option<bool>) -> Resul
         }
     }
     crate::xtra_bundle::move_all(&moves).map_err(|e| match e.contains("os error 32") { // repakxtra: the shared in-use dialog
+        _ if xtra_ops::tagged(&e) => e, // the lock's refusal, as it is
         true => xtra_ops::io(&std::io::Error::from_raw_os_error(32)).unwrap_or(e),
         false => format!("Failed to rename mod: {}", e),
     })?;
@@ -2352,11 +2365,9 @@ async fn quick_organize_locked(
         let new_pak = output_dir.join(format!("{}.pak", new_base_name));
         if new_pak.exists() {
             let disabled_path = output_dir.join(format!("{}.{}", new_base_name, ext));
-            if let Err(e) = std::fs::rename(&new_pak, &disabled_path) {
-                warn!(
-                    "Failed to restore disabled state after locked update: {}",
-                    e
-                );
+            // repakxtra: the lock, right before this rename too
+            if let Err(e) = crate::xtra_lock::change_io(&[&new_pak]).and_then(|()| std::fs::rename(&new_pak, &disabled_path)) {
+                return Err(format!("It was updated, but it could not be turned off again as it was before: {}", crate::xtra_lock::plain(e.to_string()))); // repakxtra
             }
         }
     }
@@ -2913,6 +2924,7 @@ fn quick_organize_impl(
     // every file that moves out must be free first, so the game holding one .ucas never leaves a mixed mod
     let mut in_place: Vec<PathBuf> = moves.iter().map(|(_, to)| to.clone()).collect();
     in_place.extend(retire.iter().cloned());
+    crate::xtra_lock::moves(&moves, &retire)?; // repakxtra: in words that say which mod the game has
     xtra_ops::all_free(&in_place)?;
     for (_, to) in &moves {
         if let Some(dir) = to.parent() {
@@ -3637,12 +3649,17 @@ async fn delete_mod(
     window: Window,
     state: State<'_, Arc<Mutex<AppState>>>,
 ) -> Result<(), String> {
+    let _one = xtra_trash::ONE_MOVE.lock().await; // repakxtra: never beside a restore
     let _mutation = crate::xtra_mutation::edit()?;
     crate::xtra_identity::upstream_guard()?; // repakxtra: not while Repak X is open (both change the same files)
     log::info!("delete_mod called with path: {}", path);
     let trash = xtra_trash::reserve(trash_id)?; // repakxtra: undoable delete
 
     let (actual_path, doomed) = delete_set(&path);
+    if let Err(e) = crate::xtra_lock::change(&[&actual_path]) { // repakxtra: discard_all asks again
+        xtra_trash::release_if_empty(&trash);
+        return Err(e);
+    }
     // repakxtra: nothing moves unless every file of the mod can (the game or another program can hold the .ucas alone)
     if let Err(e) = xtra_ops::all_free(&[actual_path.clone(), crate::xtra_bundle::companion(&actual_path, "utoc"), crate::xtra_bundle::companion(&actual_path, "ucas")]) {
         xtra_trash::release_if_empty(&trash);
@@ -3678,6 +3695,11 @@ struct UpdateModResult {
     /// The preserved metadata that was applied
     preserved_enabled_state: bool,
     preserved_folder: Option<String>,
+}
+
+/// repakxtra: where an update's main file is: install_staged_as brings it in off when the old version was off.
+fn xtra_update_path(pak: &Path, off: bool) -> PathBuf {
+    if off { pak.with_extension("bak_repak") } else { pak.to_path_buf() }
 }
 
 /// Update (replace) an existing mod with new mod files.
@@ -3800,6 +3822,8 @@ async fn update_mod(
         .chain(crate::xtra_bundle::existing_companions(&actual_old_path))
         .collect();
 
+    crate::xtra_lock::change(&[&actual_old_path])?; // repakxtra: before the new version is built
+
     // ========================================================================
     // Step 3: Install the new mod
     // ========================================================================
@@ -3846,6 +3870,9 @@ async fn update_mod(
         installable.keep_exact_name = true;
         installable.install_subfolder = install_subfolder.clone();
         installable.obfuscate = obfuscate;
+        // repakxtra: the old version goes in the same swap the new one comes in, off when it was off
+        installable.replaces = old_files.clone();
+        installable.install_off = was_disabled;
     }
 
     // Install synchronously for update operation (we need to know the result)
@@ -3868,6 +3895,7 @@ async fn update_mod(
 
     use crate::install_mod::install_mod_logic::install_mods_in_viewport;
 
+    crate::xtra_lock::change(&[&actual_old_path])?; // repakxtra: both versions side by side is no update
     let update_results = install_mods_in_viewport(
         &mut installable_mods,
         &mod_directory,
@@ -3876,12 +3904,18 @@ async fn update_mod(
     );
 
     // If any mod failed in the update, surface the error instead of pretending it worked
-    if let Some(failed) = update_results.iter().find(|r| !r.success) {
+    // repakxtra: the first is the mod that was replaced. With it in, another one of the archive that failed is a warning,
+    // and the rest (tags, the new path) still follows
+    let others: Vec<String> = update_results.iter().skip(1).filter(|r| !r.success)
+        .map(|r| format!("{}: {}", r.mod_name, crate::xtra_lock::plain(r.error.clone().unwrap_or_default()))).collect();
+    if let Some(failed) = update_results.first().filter(|r| !r.success) {
         let err_msg = failed
             .error
             .clone()
             .unwrap_or_else(|| "Unknown error".to_string());
-        let msg = format!("Update failed for '{}': {}", failed.mod_name, err_msg);
+        // repakxtra: the shared dialog, when nothing of the archive went in
+        if crate::xtra_lock::refused(&err_msg) && !update_results.iter().any(|r| r.success) { return Err(err_msg) }
+        let msg = format!("Update failed for '{}': {}", failed.mod_name, crate::xtra_lock::plain(err_msg));
         window_clone.emit("install_log", &msg).ok();
         toast_events::emit_installation_failed(&window_clone, &msg);
         return Err(msg);
@@ -3902,24 +3936,15 @@ async fn update_mod(
             .join(&new_mod_filename)
     };
 
-    // repakxtra: a new version under another name left the old files where they were: they go to Recently deleted now
-    // repakxtra: under the same name the install already swapped the old files out: those paths now hold the new version
-    let key = |p: &Path| p.to_string_lossy().replace('/', "\\").to_lowercase();
-    let new_files: Vec<String> = ["pak", "utoc", "ucas"].iter().map(|e| key(&new_mod_path.with_extension(e))).collect();
-    let leftover: Vec<&PathBuf> = old_files.iter().filter(|p| p.exists() && !new_files.contains(&key(p))).collect();
-    let mut old_deleted = leftover.is_empty();
-    if !leftover.is_empty() {
-        match xtra_trash::reserve(None) {
-            Ok(trash) => {
-                // repakxtra: all of the old version goes, or all of it stays (never half of it in Recently deleted)
-                old_deleted = xtra_trash::discard_all(&trash, &leftover.iter().map(|p| p.as_path()).collect::<Vec<_>>()).is_ok();
-                xtra_trash::release_if_empty(&trash);
-            }
-            Err(e) => warn!("Failed to move the old version aside: {}", e),
-        }
-        if !old_deleted {
-            warn!("The old version is still installed next to the new one");
-        }
+    // repakxtra: the old files went to Recently deleted in the swap that brought the new ones in (install_staged_as), off
+    // when the old version was off
+    let new_mod_path = xtra_update_path(&new_mod_path, was_disabled);
+    let old_deleted = true;
+    if !new_mod_path.exists() {
+        return Err(format!("The update was installed, but {} is not where it should be. Look in the Library for it.", new_mod_path.display()));
+    }
+    if !others.is_empty() {
+        toast_events::emit_installation_failed(&window, &format!("The mod was updated. Not installed: {}", others.join(". ")));
     }
 
     {
@@ -3930,23 +3955,6 @@ async fn update_mod(
     }
 
     info!("Expected new mod path: {:?}", new_mod_path);
-
-    // If the old mod was disabled, disable the new one too
-    let mut new_mod_path = new_mod_path; // repakxtra: the path returned is the file as it ends up (.bak_repak when off)
-    if was_disabled && new_mod_path.exists() {
-        let disabled_path = PathBuf::from(format!(
-            "{}.bak_repak",
-            new_mod_path.to_string_lossy().trim_end_matches(".pak")
-        ));
-        // repakxtra: rename replaces an existing file on Windows, so a .bak_repak already there is never overwritten
-        let renamed = if disabled_path.exists() { Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists)) } else { std::fs::rename(&new_mod_path, &disabled_path) };
-        if let Err(e) = renamed {
-            warn!("Failed to disable new mod to match old state: {}", e);
-        } else {
-            info!("Disabled new mod to match old mod's state");
-            new_mod_path = disabled_path; // repakxtra
-        }
-    }
 
     // Metadata updates removed (deprecated)
 
@@ -4201,6 +4209,8 @@ fn rename_mod_files(old: &Path, new: &Path) -> std::io::Result<()> {
     }
 
     let mut done: Vec<&(PathBuf, PathBuf)> = Vec::new();
+    pairs.rotate_left(1); // repakxtra: the main file last, the game mounts the mod by it
+    crate::xtra_lock::change_io(&[old, new])?; // repakxtra: the last thing before the first rename
     for pair in &pairs {
         let (from, to) = pair;
         // rename() replaces an existing file, which would erase another mod's data
@@ -4213,10 +4223,9 @@ fn rename_mod_files(old: &Path, new: &Path) -> std::io::Result<()> {
             rename_path_case_safe(from, to)
         };
         if let Err(e) = result {
-            for (from, to) in done.into_iter().rev() {
-                let _ = std::fs::rename(to, from);
-            }
-            return Err(e);
+            // repakxtra: a file that could not go back is named
+            let stuck: Vec<String> = done.into_iter().rev().filter(|(from, to)| std::fs::rename(to, from).is_err()).map(|(from, to)| format!("{} (should be {})", to.display(), from.display())).collect();
+            return Err(if stuck.is_empty() { e } else { std::io::Error::new(e.kind(), crate::xtra_lock::stayed(format!("{e}."), "These files could not be put back", &stuck)) });
         }
         done.push(pair);
     }
@@ -4242,6 +4251,7 @@ fn replace_mod_files(old: &Path, new: &Path) -> std::io::Result<()> {
         }
     }
 
+    crate::xtra_lock::change_io(&[old, new])?; // repakxtra: before the mod there is set aside (rename_mod_files asks again)
     let mut set_aside: Vec<(PathBuf, PathBuf)> = Vec::new();
     let mut result = Ok(());
     // repakxtra: never the mod's own .utoc and .ucas, which it can share with `new` (Name.pak.bak_repak, Name.bak_repak)
@@ -4270,8 +4280,15 @@ fn replace_mod_files(old: &Path, new: &Path) -> std::io::Result<()> {
     for (path, backup) in set_aside {
         if result.is_ok() {
             let _ = std::fs::remove_file(&backup);
-        } else {
+        } else if !path.exists() {
             let _ = std::fs::rename(&backup, &path);
+        } else if let Ok(trash) = xtra_trash::reserve(None) {
+            // repakxtra: never over a file that could not go back. The start sweep would delete it, Recently deleted keeps it
+            // its record says the name it had, not the one it was set aside under
+            if xtra_trash::discard(&trash, &backup).is_ok() {
+                let _ = std::fs::write(trash.join(format!("{}.from", backup.file_name().unwrap_or_default().to_string_lossy())), path.to_string_lossy().as_bytes());
+            }
+            xtra_trash::release_if_empty(&trash);
         }
     }
     result
@@ -4306,6 +4323,34 @@ mod toggle_and_delete_tests {
         assert_eq!(std::fs::read_to_string(p("M_P.bak_repak")).unwrap(), "M_P.bak_repak", "the off copy is untouched");
         assert!(toggle_file(&p("Gone_P.pak"), false).is_err(), "a missing file fails without touching anything");
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn a_loaded_mod_is_never_switched_renamed_replaced_or_reranked() {
+        use crate::xtra_lock::test::*;
+        let f = Fake::new(&["A_9999999_P.pak", "A_9999999_P.utoc", "A_9999999_P.ucas", "B_P.pak", "B_P.utoc"]);
+        let before = f.tree();
+        let (a, b, c) = (f.p("A_9999999_P.pak"), f.p("B_P.pak"), f.p("C_P.pak"));
+        let all_refused = || {
+            assert!(toggle_file(&a, true).is_err());
+            assert!(super::rename_mod_files(&a, &c).is_err());
+            assert!(super::replace_mod_files(&a, &b).is_err());
+            assert!(super::replace_mod_files(&b, &a).is_err(), "the mod in the way is the loaded one");
+            assert!(super::rename_priority(&a, 3, None).is_err_and(|e| crate::xtra_ops::tagged(&e)));
+            assert!(super::recompress_pak_file(&a).is_err_and(|e| crate::xtra_ops::tagged(&e)));
+            assert!(super::recompress_iostore_staged(&f.p("A_9999999_P.utoc")).is_err_and(|e| crate::xtra_ops::tagged(&e)));
+            assert!(crate::xtra_lock::folder(&f.mods).is_err());
+            assert_eq!(f.tree(), before);
+        };
+        f.loaded(&["A_9999999_P"]);
+        f.run(all_refused);
+        f.state("mounted|../../../Marvel/Content/Paks/~mods/A_9999999_P.pak");
+        f.run(all_refused);
+        // replace: pressed between the mod in the way being set aside and the rename, which then puts it back
+        pressed_after(&f, 1, &["A_9999999_P"], || assert!(super::replace_mod_files(&b, &a).is_err()));
+        assert_eq!(f.tree(), before);
+        f.loaded(&["A_9999999_P"]);
+        f.run(|| assert!(super::rename_mod_files(&b, &c).is_ok(), "a mod that is not loaded changes"));
     }
 
     #[test]
@@ -4736,8 +4781,12 @@ async fn rename_mod(
         format!("{}.{}", new_stem, extension)
     };
     let new_path = parent.join(&new_file_name);
+    crate::xtra_lock::change(&[&old_path_buf])?; // repakxtra: before a Replace moves the mod there aside
     // repakxtra: a picked Replace (the mod there to Recently deleted) or Keep both ("Name (1)")
-    let new_path = if mode.is_some() && is_pak_type { xtra_ops::place(&new_path, &old_path_buf, mode.as_deref())? } else { new_path };
+    let (new_path, aside) = match mode.as_deref() {
+        Some(m) if is_pak_type => { let (p, a) = xtra_ops::place(&new_path, &old_path_buf, Some(m))?; (p, Some(a)) }
+        _ => (new_path, None),
+    };
 
     let overwrite = mode.is_none() && is_pak_type && state.lock().unwrap().allow_mod_overwrite; // repakxtra: mode
     if !overwrite && mode.is_none() { // repakxtra: mode
@@ -4758,9 +4807,10 @@ async fn rename_mod(
     } else if is_pak_type {
         rename_mod_files(&old_path_buf, &new_path)
     } else {
-        rename_path_case_safe(&old_path_buf, &new_path)
+        crate::xtra_lock::change_io(&[&old_path_buf, &new_path]).and_then(|()| rename_path_case_safe(&old_path_buf, &new_path))
     };
     if let Err(e) = renamed {
+        if let Some(a) = aside { a.put_back() } // repakxtra: nothing took its place
         let error_msg = xtra_ops::io(&e).unwrap_or_else(|| format!("Failed to rename file: {}", e)); // repakxtra
         toast_events::emit_rename_failed(&window, &error_msg);
         return Err(error_msg);
@@ -4998,6 +5048,7 @@ async fn delete_folder(
     state: State<'_, Arc<Mutex<AppState>>>,
     window: Window,
 ) -> Result<Vec<String>, String> { // repakxtra: the trash ids of its files, for Undo
+    let _one = xtra_trash::ONE_MOVE.lock().await; // repakxtra: never beside a restore
     let _mutation = crate::xtra_mutation::edit()?;
     crate::xtra_identity::upstream_guard()?; // repakxtra: not while Repak X is open (both change the same files)
     let state = state.lock().unwrap();
@@ -5053,6 +5104,7 @@ async fn delete_folder(
     match xtra_trash::discard_tree(&folder_path) { // repakxtra: its mods go to Recently deleted (plain path: shown there)
         Ok(ids) => Ok(ids),
         Err(e) => {
+            if xtra_ops::tagged(&e) { return Err(e) } // repakxtra: the shared dialog
             let error_msg = format!("Failed to delete folder: {}", e);
             toast_events::emit_folder_delete_failed(&window, &error_msg);
             Err(error_msg)
@@ -5113,6 +5165,7 @@ async fn rename_folder(
         return Err(error_msg);
     }
 
+    crate::xtra_lock::folder(&old_path)?; // repakxtra: every mod in it
     // Rename the physical directory
     if let Err(e) = rename_path_case_safe(&old_path, &new_path) {
         let error_msg = format!("Failed to rename folder: {}", e);
@@ -5214,6 +5267,7 @@ async fn move_folder(
         return Err(error_msg);
     }
 
+    crate::xtra_lock::folder(&old_path)?; // repakxtra: every mod in it
     if let Err(e) = std::fs::rename(&old_path, &new_path) {
         let error_msg = format!("Failed to move folder: {}", e);
         toast_events::emit_folder_rename_failed(&window, &error_msg);
@@ -5269,7 +5323,11 @@ async fn assign_mod_to_folder(
 
     // repakxtra: on Windows a rename replaces the file already there, which would delete a same-named mod in that folder
     // (on or off, and its .utoc/.ucas). Unless Settings allows overwriting
-    let dest_path = if mode.is_some() { xtra_ops::place(&dest_path, &source_path, mode.as_deref())? } else { dest_path }; // repakxtra
+    crate::xtra_lock::change(&[&source_path])?; // repakxtra: before a Replace moves the mod there aside
+    let (dest_path, aside) = match mode.as_deref() { // repakxtra
+        Some(m) => { let (p, a) = xtra_ops::place(&dest_path, &source_path, Some(m))?; (p, Some(a)) }
+        None => (dest_path, None),
+    };
     let taken = ["pak", "bak_repak", "pak_disabled", "utoc", "ucas"].iter().any(|x| dest_path.with_extension(x).exists());
     if mode.is_none() && !state.allow_mod_overwrite && dest_path.parent() != source_path.parent() && taken {
         let error_msg = xtra_ops::collision("A mod with the same file name is already in that folder."); // repakxtra: the shared dialog
@@ -5284,6 +5342,7 @@ async fn assign_mod_to_folder(
         rename_mod_files(&source_path, &dest_path)
     };
     if let Err(e) = moved {
+        if let Some(a) = aside { a.put_back() } // repakxtra: nothing took its place
         let error_msg = xtra_ops::io(&e).unwrap_or_else(|| format!("Failed to move mod: {}", e)); // repakxtra
         toast_events::emit_move_failed(&window, &error_msg);
         return Err(error_msg);
@@ -5383,6 +5442,7 @@ fn toggle_file(path: &Path, allow_overwrite: bool) -> Result<PathBuf, String> {
         return Err(format!("Both an on and an off copy of {} are in the mods folder. Delete one of them, then switch it.",
             path.file_stem().and_then(|s| s.to_str()).unwrap_or("this mod")));
     }
+    crate::xtra_lock::change(&[path, &new_path])?; // the last thing before the rename
     std::fs::rename(path, &new_path).map_err(|e| xtra_ops::io(&e).unwrap_or_else(|| format!("Failed to toggle mod: {}", e)))?; // says when the game holds it
     Ok(new_path)
 }
@@ -5395,6 +5455,11 @@ async fn toggle_mod(
 ) -> Result<bool, String> {
     let _mutation = crate::xtra_mutation::edit()?;
     crate::xtra_identity::upstream_guard()?; // repakxtra: not while Repak X is open (both change the same files)
+    toggle_one(mod_path, &window, state.inner())
+}
+
+/// repakxtra: one switch, the mutation gate held by the caller (toggle_mod, xtra_toggle.rs).
+pub(crate) fn toggle_one(mod_path: String, window: &Window, state: &Arc<Mutex<AppState>>) -> Result<bool, String> {
     let path = PathBuf::from(&mod_path);
 
     if !path.exists() {
@@ -5532,6 +5597,7 @@ async fn extract_pak_to_destination(mod_path: String, dest_path: String) -> Resu
         return Err("Pak file not found".to_string());
     }
 
+    crate::xtra_lock::output(Path::new(&dest_path)).map_err(crate::xtra_lock::plain)?; // repakxtra: never over a library mod the game has
     let dest_dir = PathBuf::from(&dest_path);
     let mod_name = pak_path.file_stem().unwrap().to_string_lossy().to_string();
     let to_create = dest_dir.join(&mod_name);
@@ -5565,6 +5631,7 @@ async fn extract_mod_assets(
     window: Window,
     _state: State<'_, Arc<Mutex<AppState>>>,
 ) -> Result<usize, String> {
+    crate::xtra_lock::output(Path::new(&dest_path)).map_err(crate::xtra_lock::plain)?; // repakxtra: never over a library mod the game has
     extract_mod_assets_inner(mod_path, dest_path, window).await
 }
 
@@ -5878,6 +5945,7 @@ async fn check_game_running(state: State<'_, Arc<Mutex<AppState>>>) -> Result<bo
 /// Reliable game process detection using multiple methods
 /// Uses exe() path as primary method, falls back to name() matching
 pub(crate) fn is_game_process_running() -> bool {
+    if let Some(game) = crate::xtra_lock::sandbox_game() { return game.is_some() } // repakxtra: dev.ps1 -Sandbox, debug builds only
     use sysinfo::{ProcessRefreshKind, RefreshKind, System};
 
     // repakxtra: on Windows a process name is its exe file name, so names alone answer this. Reading every
@@ -6307,6 +6375,10 @@ async fn toggle_sig_bypasser(state: State<'_, Arc<Mutex<AppState>>>) -> Result<S
 
     let dsound_path = binaries_path.join("dsound.dll");
     let dsound_disabled_path = binaries_path.join("dsound.dll.disabled");
+    let _mutation = crate::xtra_mutation::edit()?; // repakxtra
+    if crate::xtra_lock::game_open() { // repakxtra: the loader's own files stay put while the game runs
+        return Err("Marvel Rivals is running. Close it first.".to_string());
+    }
 
     if dsound_path.exists() {
         // Currently enabled, disable it
@@ -6475,7 +6547,7 @@ fn recompress_mods_now(game_path: PathBuf, window: Window) -> Result<RecompressR
                     }),
                 );
 
-                match uasset_toolkit::recompress_iostore(&utoc_path.to_string_lossy()) {
+                match recompress_iostore_staged(&utoc_path) { // repakxtra: a staged copy, swapped in if the lock says so
                     Ok(_) => {
                         let new_ucas_size =
                             std::fs::metadata(&ucas_path).map(|m| m.len()).unwrap_or(0);
@@ -6593,10 +6665,31 @@ fn recompress_mods_now(game_path: PathBuf, window: Window) -> Result<RecompressR
     Ok(result)
 }
 
+/// repakxtra: the tool deletes the .utoc and .ucas before it puts the new ones in, so it works on a copy. The checked copy
+/// is then swapped in as one set (its old files are the same mod, so they do not stay in Recently deleted).
+fn recompress_iostore_staged(utoc: &Path) -> Result<(), String> {
+    crate::xtra_lock::change(&[utoc])?;
+    let work = tempfile::Builder::new().prefix(".repakxtra-encrypt-").tempdir_in(utoc.parent().ok_or("No folder")?).map_err(|e| e.to_string())?;
+    let copy = work.path().join(utoc.file_name().ok_or("No file name")?);
+    for (from, to) in [(utoc.to_path_buf(), copy.clone()), (crate::xtra_bundle::companion(utoc, "ucas"), crate::xtra_bundle::companion(&copy, "ucas"))] {
+        std::fs::copy(&from, &to).map_err(|e| format!("{}: {e}", from.display()))?;
+    }
+    uasset_toolkit::recompress_iostore(&copy.to_string_lossy()).map_err(|e| e.to_string())?;
+    // the tool leaves out a chunk it cannot read and still succeeds: the copy must hold every one, with the same bytes
+    let oodle = crate::xtra_container::oodle().ok_or("Oodle is not loaded, so the recompressed copy could not be checked")?;
+    crate::xtra_container::same_chunks(utoc, &copy, crate::install_mod::AES_KEY_HEX, &oodle)?;
+    let swap = [(copy.clone(), utoc.to_path_buf()), (crate::xtra_bundle::companion(&copy, "ucas"), crate::xtra_bundle::companion(utoc, "ucas"))];
+    if let Some(id) = crate::xtra_bundle::replace_all(&swap)? {
+        let _ = std::fs::remove_dir_all(xtra_trash::trash_dir().join(id));
+    }
+    Ok(())
+}
+
 /// Recompress a single PAK file by extracting to temp dir and repacking via UAssetTool
 fn recompress_pak_file(pak_path: &Path) -> Result<u64, String> {
     use tempfile::tempdir;
 
+    crate::xtra_lock::change(&[pak_path])?; // repakxtra: and again right before the swap below
     let temp_dir = tempdir().map_err(|e| format!("Failed to create temp dir: {}", e))?;
     let temp_path = temp_dir.path();
 
@@ -6626,14 +6719,19 @@ fn recompress_pak_file(pak_path: &Path) -> Result<u64, String> {
     }
 
     // Repack with UAssetTool (uses Oodle by default)
+    // repakxtra: beside it under a name the game never loads (swept at the next start), then swapped in if the lock says so
+    let part = pak_path.with_extension("pak.part");
     uasset_toolkit::create_pak(
-        pak_path.to_str().unwrap_or_default(),
+        part.to_str().unwrap_or_default(),
         file_entries,
         Some("../../../"),
         None,
         Some(crate::install_mod::AES_KEY_HEX),
     )
-    .map_err(|e| format!("Failed to repack: {}", e))?;
+    .map_err(|e| format!("Failed to repack: {}", e))
+    .and_then(|_| crate::xtra_lock::change(&[pak_path]))
+    .and_then(|()| std::fs::rename(&part, pak_path).map_err(|e| format!("Failed to repack: {}", e)))
+    .inspect_err(|_| { let _ = std::fs::remove_file(&part); })?;
 
     let new_size = std::fs::metadata(pak_path).map(|m| m.len()).unwrap_or(0);
     Ok(new_size)
@@ -7804,13 +7902,16 @@ fn save_state(state: &AppState) -> std::io::Result<()> {
     let dir = app_dir();
     std::fs::create_dir_all(&dir)?;
     let path = dir.join("repakxtra-state.json"); // repakxtra: its own file, so an open Repak X never overwrites it
+    let mods = state.game_path.clone();
     // repakxtra: written beside it, then swapped in, so a crash mid-save never leaves half a file (load would reset it)
     let tmp = dir.join("repakxtra-state.json.tmp");
     let file = File::create(&tmp)?;
     serde_json::to_writer_pretty(&file, state)?;
     file.sync_all()?;
     drop(file);
-    std::fs::rename(&tmp, &path)
+    std::fs::rename(&tmp, &path)?;
+    crate::xtra_lock::mods(mods); // repakxtra: the folder the lock resolves a caller's path against
+    Ok(())
 }
 
 fn load_state() -> AppState {
@@ -9021,6 +9122,7 @@ fn main() {
     character_data::refresh_cache();
 
     let state = Arc::new(Mutex::new(load_state()));
+    { let s = state.lock().unwrap(); xtra_lock::settings(s.bypass_game_running_lock, s.galacta_mode); xtra_lock::mods(s.game_path.clone()); } // repakxtra
     // repakxtra: last launch's mod details come back before the window opens and asks for them (entries computed meanwhile win), then changes are saved every 15 s
     let details_state = state.clone();
     std::thread::spawn(move || {
@@ -9156,10 +9258,12 @@ fn main() {
             let mods = app.state::<Arc<Mutex<AppState>>>().lock().unwrap().game_path.clone();
             std::thread::spawn(move || {
                 // first: a cut-short swap's files may still sit in a staging folder the sweep removes
-                for s in crate::xtra_journal::recover() {
+                let (said, waits) = crate::xtra_journal::recover();
+                for s in said {
                     ui_log::warn("Mods", s);
                 }
-                crate::xtra_bundle::sweep_staging(&mods, started);
+                // one that waits for the game to close needs its staging folder at the next start
+                if !waits { crate::xtra_bundle::sweep_staging(&mods, started); }
                 crate::xtra_snapshot::sweep_staging(started);
             });
             crate::xtra_kit::sweep(&crate::xtra_kit::kit_dir()); // repakxtra: what a kit install stopped half way left
@@ -9308,6 +9412,8 @@ fn main() {
             xtra_vfx::xtra_vfx_lock,
             xtra_vfx::xtra_scan_stopped,
             xtra_vfx::xtra_scan_hold, // repakxtra: the header's Pause and Cancel for the mod checks
+            xtra_lock::xtra_lock_status, // repakxtra: the game lock's hint for the interface
+            xtra_toggle::xtra_toggle_mods, // repakxtra: loadouts and batches switch whole or not at all
             xtra_encrypt::xtra_mod_encrypted, // repakxtra: Season 11, the Mod Updater decrypts
             xtra_encrypt::xtra_decrypt_mod,
             xtra_encrypt::xtra_encrypt_staged,

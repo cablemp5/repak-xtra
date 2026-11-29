@@ -1,11 +1,11 @@
-//! repakxtra: the three ways a change to the mods folder gets refused, in one shape, so every operation shows the same
+//! repakxtra: the four ways a change to the mods folder gets refused, in one shape, so every operation shows the same
 //! dialog for each (custom/opDialogs.tsx): the game is open (the dialog waits for it to close, then retries), another
-//! program holds a file (Retry), or the name is taken (Replace, Keep both). The tag leads the error text, as in
+//! program holds a file (Retry), the name is taken (Replace, Keep both), or the game has the mod loaded (xtra_lock.rs). The tag leads the error text, as in
 //! "[locked] Another program is using this mod file...", and toast_events leaves tagged errors to that dialog.
 
 use std::path::{Path, PathBuf};
 
-const TAGS: [&str; 3] = ["[game_running]", "[locked]", "[collision]"];
+const TAGS: [&str; 4] = ["[game_running]", "[locked]", "[collision]", "[loaded]"];
 
 /// Whether an error carries one of the tags (anywhere: callers may prefix their own words).
 pub fn tagged(msg: &str) -> bool {
@@ -14,6 +14,15 @@ pub fn tagged(msg: &str) -> bool {
 
 pub fn game_running(msg: impl std::fmt::Display) -> String {
     format!("[game_running] {msg}")
+}
+
+/// The game has the mod loaded, the rest can change (xtra_lock.rs, Galacta Mode).
+pub fn loaded(msg: impl std::fmt::Display) -> String {
+    format!("[loaded] {msg}")
+}
+
+pub fn locked(msg: impl std::fmt::Display) -> String {
+    format!("[locked] {msg}")
 }
 
 pub fn collision(msg: impl std::fmt::Display) -> String {
@@ -51,13 +60,14 @@ fn taken(dest: &Path, own: &Path) -> Vec<PathBuf> {
 /// Where a mod moving to `dest` lands. A free name is used as is. A taken one: "replace" first moves the mod there to
 /// Recently deleted (never deleted for good), "keep_both" takes the next free "Name (1)" name, and no mode is a
 /// collision error for the dialog to ask about.
-pub fn place(dest: &Path, own: &Path, mode: Option<&str>) -> Result<PathBuf, String> {
+pub fn place(dest: &Path, own: &Path, mode: Option<&str>) -> Result<(PathBuf, Aside), String> {
     let there = taken(dest, own);
     if there.is_empty() {
-        return Ok(dest.to_path_buf());
+        return Ok((dest.to_path_buf(), Aside(None)));
     }
     match mode {
         Some("replace") => {
+            crate::xtra_lock::change(&there)?;
             // every file must be free before the first one moves, or the mod there would be left half in the trash
             for p in &there {
                 if let Err(e) = std::fs::OpenOptions::new().write(true).open(p) {
@@ -69,16 +79,31 @@ pub fn place(dest: &Path, own: &Path, mode: Option<&str>) -> Result<PathBuf, Str
             if let Err((p, e)) = crate::xtra_trash::discard_all(&trash, &there.iter().map(|p| p.as_path()).collect::<Vec<_>>()) {
                 return Err(io(&e).unwrap_or_else(|| format!("{}: {e}", p.display())));
             }
-            Ok(dest.to_path_buf())
+            Ok((dest.to_path_buf(), Aside(Some((trash, there)))))
         }
         Some("keep_both") => {
             let dir = dest.parent().unwrap_or(Path::new(""));
             let name = dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let stem = crate::xtra_bundle::stem(&name);
             let free = crate::install_mod::install_mod_logic::free_name(dir, stem);
-            Ok(dir.join(format!("{free}{}", &name[stem.len()..])))
+            Ok((dir.join(format!("{free}{}", &name[stem.len()..])), Aside(None)))
         }
         _ => Err(collision(format!("A mod named {} is already there.", crate::xtra_dupes::bare_name(dest)))),
+    }
+}
+
+/// What a Replace moved aside, so a move that is refused after it puts it back.
+#[derive(Debug)]
+pub struct Aside(Option<(PathBuf, Vec<PathBuf>)>);
+impl Aside {
+    pub fn put_back(self) {
+        let Some((trash, files)) = self.0 else { return };
+        for f in &files {
+            if let Err(e) = crate::xtra_trash::put_back(&trash, f) {
+                log::warn!("{} stays in Recently deleted: {e}", f.display());
+            }
+        }
+        crate::xtra_trash::release_if_empty(&trash);
     }
 }
 
@@ -97,8 +122,18 @@ mod tests {
         let dest = p("Sub/A_9999999_P.pak");
         let err = place(&dest, &p("A_9999999_P.pak"), None).unwrap_err();
         assert!(err.starts_with("[collision]") && tagged(&err), "{err}");
-        assert_eq!(place(&dest, &p("A_9999999_P.pak"), Some("keep_both")).unwrap(), p("Sub/A (1)_9999999_P.pak"));
-        assert_eq!(place(&p("Sub/Free_9999999_P.pak"), &p("A_9999999_P.pak"), None).unwrap(), p("Sub/Free_9999999_P.pak"));
+        assert_eq!(place(&dest, &p("A_9999999_P.pak"), Some("keep_both")).unwrap().0, p("Sub/A (1)_9999999_P.pak"));
+        assert_eq!(place(&p("Sub/Free_9999999_P.pak"), &p("A_9999999_P.pak"), None).unwrap().0, p("Sub/Free_9999999_P.pak"));
+    }
+
+    #[test]
+    fn replace_never_moves_a_loaded_mod_aside() {
+        use crate::xtra_lock::test::*;
+        let f = Fake::new(&["A_P.pak", "Sub/A_P.pak", "Sub/A_P.ucas"]);
+        let before = f.tree();
+        f.loaded(&["Sub/A_P"]);
+        f.run(|| assert!(place(&f.p("Sub/A_P.pak"), &f.p("A_P.pak"), Some("replace")).unwrap_err().contains("[loaded]")));
+        assert_eq!(f.tree(), before);
     }
 
     #[cfg(windows)]

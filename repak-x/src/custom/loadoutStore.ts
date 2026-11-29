@@ -435,24 +435,26 @@ export const displayName = normKey
 /** The backend's refusal while Repak X is open (xtra_identity.rs upstream_guard), or null for any other error. */
 export const repakXOpen = (e: unknown) => (/^Repak X is open/.test(String(e)) ? String(e) : null)
 
-/** Toggle each mod through the backend; returns the mods that could not be switched, with the reason when Repak X is
- *  open (then the rest are not tried: every one would be refused). */
+/** Switches these mods through the backend, as one: while the game has one of them locked, or Repak X is open, none of
+ *  them is switched (`refused`, with the reason). Else returns the mods that could not be switched, each for its own. */
 export const flipMods = async (changes: Mod[]) => {
-  const failed: Mod[] & { reason?: string; keptOff?: { path: string; reason: string }[] } = []
-  for (const [i, m] of changes.entries()) {
-    try { await invoke('toggle_mod', { modPath: m.path }) } catch (e) {
-      // turned off because it can crash the game (custom/safeOff.ts): kept off, said apart from the failures
-      const why = blockedReason(e)
-      if (why) {
-        // not switched: a failure to every caller (none reports it switched), its reason kept for Turn on anyway
-        (failed.keptOff ??= []).push({ path: m.path, reason: why })
-        failed.push(m)
-        continue
-      }
-      failed.push(m)
-      failed.reason = repakXOpen(e) ?? undefined
-      if (failed.reason) { failed.push(...changes.slice(i + 1)); break }
-    }
+  const failed: Mod[] & { reason?: string; refused?: boolean; keptOff?: { path: string; reason: string }[] } = []
+  if (!changes.length) return failed
+  let bad: { path: string; error: string }[]
+  try { bad = await invoke('xtra_toggle_mods', { modPaths: changes.map(m => m.path) }) } catch (e) {
+    failed.push(...changes)
+    failed.reason = repakXOpen(e) ?? String(e).replace(/^\[(game_running|locked|loaded)\]\s*/, '')
+    failed.refused = true
+    return failed
+  }
+  for (const { path, error } of bad) {
+    const m = changes.find(c => c.path === path)
+    if (!m) continue
+    // turned off because it can crash the game (custom/safeOff.ts): not switched, so a failure to every caller, its
+    // reason kept for Turn on anyway
+    const why = blockedReason(error)
+    if (why) (failed.keptOff ??= []).push({ path, reason: why })
+    failed.push(m)
   }
   return failed
 }
