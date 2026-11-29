@@ -1006,8 +1006,12 @@ mod saved_name_tests {
         save_to(file.clone(), &mixed).unwrap();
         let wanted: std::collections::BTreeSet<(String, String)> = github.iter().map(|(id, name)| (id.to_string(), name.to_string())).collect();
         assert_eq!(on_disk(), wanted);
-        save_to(file.clone(), &bundled).unwrap();
-        assert!(on_disk().is_subset(&wanted), "the bundled list, as a fresh PC saves it");
+        // a fresh PC: no file yet, the bundled list is saved whole
+        let fresh = dir.path().join("fresh.json");
+        save_to(fresh.clone(), &bundled).unwrap();
+        let rows = |list: &[CharacterSkin]| -> std::collections::BTreeSet<[String; 4]> { list.iter().map(|s| [s.id.clone(), s.skinid.clone(), s.name.clone(), s.skin_name.clone()]).collect() };
+        let read: Vec<CharacterSkin> = serde_json::from_str(&fs::read_to_string(&fresh).unwrap()).unwrap();
+        assert_eq!((read.len(), rows(&read)), (bundled.len(), rows(&under_saved_names(&bundled))));
         let renamed = |s: &CharacterSkin| github.iter().any(|(id, _)| *id == s.id);
         assert!(bundled.iter().zip(&saved).filter(|(b, _)| !renamed(b)).all(|(b, s)| b.name == s.name), "every other hero as it was");
     }
