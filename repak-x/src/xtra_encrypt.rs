@@ -1,7 +1,9 @@
 //! repakxtra: Season 11's file check reads every mod container's file list, reports an encrypted one (it cannot read
-//! it), and Project Galacta skips it. The Mod Updater decrypts such a mod (`decrypt_iostore`, uassettool-patches 0020:
-//! the same chunks, the file list in plain text), staged beside it, verified with no key, then swapped in with the old
-//! .utoc and .ucas going to Recently deleted (journaled, xtra_journal.rs). Its .pak is left as it is. With Keep mods
+//! it), and Project Galacta skips it. The Mod Updater decrypts such a mod (`deobfuscate_iostore`, upstream's: each block
+//! decrypted where it sits, nothing repacked), staged beside it, every chunk read back here (xtra_container.rs), then
+//! swapped in with the old .utoc and .ucas going to Recently deleted (journaled, xtra_journal.rs). Two kinds keep the
+//! earlier engine (`decrypt_iostore`, uassettool-patches 0020, which checks its own output): a container in several
+//! parts, and one without a compressed block. Its .pak is left as it is. With Keep mods
 //! encrypted on (the Mod Updater's Advanced), an update of an encrypted mod is encrypted again before it goes in.
 use std::path::{Path, PathBuf};
 
@@ -13,17 +15,52 @@ pub(crate) fn encrypted(utoc: &Path) -> bool {
     std::fs::File::open(utoc).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head)).is_ok() && head.starts_with(b"-==--==--==--==-") && head[80] & 2 != 0
 }
 
-/// One UAssetTool request (`decrypt_iostore` or `encrypt_iostore`): it writes `from` into `to`, then reads it back and
-/// compares every chunk, so a success means the payloads are unchanged.
+/// One UAssetTool request that writes `from` into `to`. `encrypt_iostore` and `decrypt_iostore` then read it back and
+/// compare every chunk themselves. `deobfuscate_iostore` does not: decrypt_to does (xtra_container.rs).
 fn tool(action: &str, from: &Path, to: &Path) -> Result<(), String> {
     let mut request = serde_json::json!({ "action": action, "file_path": from, "output_path": to });
-    if action == "decrypt_iostore" {
+    if action != "encrypt_iostore" {
         request["aes_key"] = crate::install_mod::AES_KEY_HEX.into();
     }
-    let answer = uasset_toolkit::invoke_json(&request.to_string()).map_err(|e| e.to_string())?;
-    let answer: serde_json::Value = serde_json::from_str(&answer).map_err(|e| e.to_string())?;
+    let answer = uasset_toolkit::invoke_json(&request.to_string()).map_err(|e| no_key(&e.to_string()))?;
+    let answer: serde_json::Value = serde_json::from_str(&answer).map_err(|e| no_key(&e.to_string()))?;
     if answer["success"] != true {
-        return Err(answer["message"].as_str().unwrap_or("The tool could not do it").into());
+        return Err(no_key(answer["message"].as_str().unwrap_or("The tool could not do it")));
+    }
+    Ok(())
+}
+
+/// An error that quotes the request never shows the key in it.
+fn no_key(msg: &str) -> String {
+    let at = msg.to_ascii_lowercase().find(&crate::install_mod::AES_KEY_HEX.to_ascii_lowercase());
+    at.map_or_else(|| msg.to_string(), |i| no_key(&format!("{}(key){}", &msg[..i], &msg[i + crate::install_mod::AES_KEY_HEX.len()..])))
+}
+
+/// Writes `toc` decrypted to `out` (a .utoc in the staging folder `work`) and checks it. Nothing outside `work` changes.
+fn decrypt_to(toc: &Path, out: &Path, work: &Path) -> Result<(), String> {
+    if crate::xtra_container::old_engine(toc)? {
+        tool("decrypt_iostore", toc, out)?; // it reads every chunk back itself
+    } else {
+        // the tool copies the .pak beside its source along: from links without one, so no complete set of three lies
+        // in the mods folder for the game to mount
+        let from = work.join("from");
+        std::fs::create_dir(&from).map_err(|e| e.to_string())?;
+        let src = from.join(toc.file_name().ok_or("Invalid mod filename")?);
+        for x in ["utoc", "ucas"] {
+            let (a, b) = (companion(toc, x), companion(&src, x));
+            std::fs::hard_link(&a, &b).or_else(|_| std::fs::copy(&a, &b).map(|_| ())).map_err(|e| format!("Could not stage its .{x}: {e}"))?;
+        }
+        tool("deobfuscate_iostore", &src, out)?;
+        let oodle = crate::xtra_container::oodle().ok_or("Oodle is not loaded, so the decrypted copy could not be checked")?;
+        crate::xtra_container::read_back(toc, out, crate::install_mod::AES_KEY_HEX, &oodle)?;
+        let list = |p: &Path, key: Option<&str>| uasset_toolkit::list_iostore_files(&p.to_string_lossy(), key).map(|l| l.files).map_err(|e| no_key(&e.to_string()));
+        let files = list(out, None)?;
+        if files.is_empty() || files != list(toc, Some(crate::install_mod::AES_KEY_HEX))? {
+            return Err("The decrypted copy lists other files than the mod".into());
+        }
+    }
+    if !companion(out, "ucas").is_file() || encrypted(out) {
+        return Err("The decrypted copy is incomplete".into());
     }
     Ok(())
 }
@@ -46,11 +83,8 @@ fn decrypt(mod_path: &Path) -> Result<PathBuf, String> {
     // a staging folder the start-up sweep removes if this is cut short (xtra_bundle::sweep_staging)
     let work = tempfile::Builder::new().prefix(".repakxtra-encrypt-").tempdir_in(parent).map_err(|e| e.to_string())?;
     let out = work.path().join(toc.file_name().ok_or("Invalid mod filename")?);
-    tool("decrypt_iostore", &toc, &out)?;
+    decrypt_to(&toc, &out, work.path()).map_err(|e| format!("{}. The mod was not changed.", e.trim_end_matches('.')))?;
     let out_cas = companion(&out, "ucas");
-    if !out_cas.is_file() || encrypted(&out) {
-        return Err("The decrypted copy is incomplete. The mod was not changed.".into());
-    }
     crate::xtra_made::stamp(&[&out, &out_cas], crate::xtra_made::made_at(&toc));
     allowed()?; // the game may have started, or loaded it, while it was decrypted
     crate::xtra_lock::strictly(|| crate::xtra_bundle::replace_all(&[(out, toc.clone()), (out_cas, cas)])).map_err(crate::xtra_lock::plain)?;
@@ -92,6 +126,89 @@ pub async fn xtra_encrypt_staged(utoc: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Compares the two engines on real encrypted mods, in a temp folder (nothing in the library is touched):
+    ///   REPAKXTRA_DECRYPT_DIR=<a folder of .utoc and .ucas copies> cargo test -p repak-x --bin REPAK-X both_engines -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn both_engines_agree() {
+        let Some(dir) = std::env::var_os("REPAKXTRA_DECRYPT_DIR").map(PathBuf::from) else { return };
+        let mut raw_done = false;
+        for toc in std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "utoc")) {
+            let name = toc.file_name().unwrap().to_string_lossy().into_owned();
+            if !encrypted(&toc) {
+                println!("{name}: not encrypted");
+                continue;
+            }
+            let d = tempfile::tempdir().unwrap();
+            let (old_dir, new_dir) = (d.path().join("old"), d.path().join("new"));
+            [&old_dir, &new_dir].iter().for_each(|p| std::fs::create_dir(p).unwrap());
+            let (old, new) = (old_dir.join(&name), new_dir.join(&name));
+            let t = std::time::Instant::now();
+            let a = tool("decrypt_iostore", &toc, &old);
+            let old_s = t.elapsed().as_secs_f32();
+            let t = std::time::Instant::now();
+            let kind = crate::xtra_container::old_engine(&toc);
+            let b = decrypt_to(&toc, &new, &new_dir);
+            let new_s = t.elapsed().as_secs_f32();
+            println!("{name}: kept for the old engine {kind:?}, old {a:?} {old_s:.2} s, chosen {b:?} {new_s:.2} s");
+            assert_eq!(a.is_ok(), b.is_ok(), "{name}");
+            if a.is_err() {
+                continue;
+            }
+            assert!(!new_dir.join(&name).with_extension("pak").exists(), "no complete set in the staging folder");
+            // chunk by chunk: the same ids, each with the same bytes
+            let oodle = crate::xtra_container::oodle().unwrap();
+            let chunks = |p: &Path| crate::xtra_container::plain_chunks(p, &oodle).unwrap();
+            let (x, y) = (chunks(&old), chunks(&new));
+            assert!(!x.is_empty() && x == y, "{name}: {} and {} chunks", x.len(), y.len());
+            println!("{name}: {} chunks, {} bytes unpacked, the same from both", x.len(), x.values().map(Vec::len).sum::<usize>());
+            // the kind with no compressed block: the old engine takes it, and its chunks are still the same
+            if !raw_done && y.len() > 20 {
+                raw_done = true;
+                let raw = d.path().join("zz-no-compressed-block.utoc");
+                crate::xtra_container::store_raw(&new, &raw, Some(crate::install_mod::AES_KEY_HEX), &oodle);
+                assert_eq!(crate::xtra_container::old_engine(&raw), Ok(true));
+                let (dir, out) = (d.path().join("raw"), d.path().join("raw").join("zz-no-compressed-block.utoc"));
+                std::fs::create_dir(&dir).unwrap();
+                decrypt_to(&raw, &out, &dir).unwrap();
+                assert!(chunks(&out) == y);
+                assert!(!dir.join("from").exists(), "the new engine was not asked");
+                println!("zz-no-compressed-block.utoc (from {name}): the old engine, {} chunks the same", y.len());
+                // Recompress on an uncompressed one: a staged copy, swapped in whole
+                let lib = d.path().join("lib");
+                std::fs::create_dir(&lib).unwrap();
+                let plain = lib.join("zz-uncompressed.utoc");
+                crate::xtra_container::store_raw(&new, &plain, None, &oodle);
+                let size = std::fs::metadata(companion(&plain, "ucas")).unwrap().len();
+                crate::recompress_iostore_staged(&plain).unwrap();
+                assert!(std::fs::metadata(companion(&plain, "ucas")).unwrap().len() < size && chunks(&plain) == y);
+                assert_eq!(std::fs::read_dir(&lib).unwrap().count(), 2, "no staging folder stays");
+                println!("zz-uncompressed.utoc: recompressed, {} chunks the same", y.len());
+            }
+            // a corrupted copy must not pass: a byte of every megabyte, one at a time
+            if kind == Ok(false) {
+                let cas = companion(&new, "ucas");
+                let good = std::fs::read(&cas).unwrap();
+                for at in (0..good.len()).step_by(good.len().div_ceil(12)) {
+                    let mut bad = good.clone();
+                    bad[at] ^= 0x10;
+                    std::fs::write(&cas, &bad).unwrap();
+                    assert!(crate::xtra_container::read_back(&toc, &new, crate::install_mod::AES_KEY_HEX, &oodle).is_err(), "{name}: byte {at}");
+                }
+                println!("{name}: 12 corrupted copies rejected");
+            }
+        }
+    }
+
+    #[test]
+    fn an_error_never_shows_the_key() {
+        let key = crate::install_mod::AES_KEY_HEX;
+        for k in [key.to_string(), key.to_lowercase()] {
+            let shown = no_key(&format!("bad request {k} and {k}"));
+            assert_eq!(shown, "bad request (key) and (key)");
+        }
+    }
 
     #[test]
     fn the_header_flag_says_encrypted() {
