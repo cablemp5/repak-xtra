@@ -240,8 +240,9 @@ const hasLegacy = (l: Loadout) => [...l.on, ...l.scope].some(k => !isMemberKey(k
 export function syncLoadoutKeys(mods: Mod[], away: string[] | null = []) {
   const root = modsRoot()
   if (root && mods.some(m => !`${m.path.replace(/\\/g, '/').toLowerCase()}/`.startsWith(`${root}/`))) return
-  if (root !== lastRoot) { lastRoot = root; lastKeys = null }
-  setAway(away ?? [])
+  const switched = root !== lastRoot
+  if (switched) { lastRoot = root; lastKeys = null }
+  if (away || switched) setAway(away ?? []) // unread: what the last list of this folder knew still holds for in-app renames
   const keys = mods.map(m => modKey(m.path))
   // a scan Rust could not relink from (a folder it could not read, a mod change during it) is no ground for loadouts
   // either: no relink, no moves (compared with the last full scan instead), and legacy names wait for a full scan
