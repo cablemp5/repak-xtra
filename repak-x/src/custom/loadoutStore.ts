@@ -223,7 +223,7 @@ export function sweepMediaOnce() {
 }
 
 let lastKeys: string[] | null = null
-/** "old key>new key" of the moves syncLoadoutKeys added beside the old key (another install of the game has that mod). */
+/** "<mods folder>*old key>new key" of the moves syncLoadoutKeys added beside the old key (another install of the game has that mod). */
 const KEPT_BOTH = 'repakxtra.loadouts.keptBoth'
 const keptBoth = (): string[] => { try { const v = JSON.parse(localStorage.getItem(KEPT_BOTH) ?? '[]'); return Array.isArray(v) ? v : [] } catch { return [] } }
 let lastRoot = '' // the mods folder lastKeys is of
@@ -258,7 +258,7 @@ export function syncLoadoutKeys(mods: Mod[], away: string[] | null = []) {
     const from = (m as { relinked_from?: string }).relinked_from
     // one old key two mods name (renamed twice within the 7 days): neither, and no name guess for it either ('')
     // one another install still has is added once: later lists say it again, also after the user took it out again
-    if (from && isAway(modKey(from)) && !lastKeys?.includes(modKey(from)) && kept.includes(`${modKey(from)}>${modKey(m.path)}`)) continue
+    if (from && isAway(modKey(from)) && !lastKeys?.includes(modKey(from)) && kept.includes(`${root}*${modKey(from)}>${modKey(m.path)}`)) continue
     if (from && !installed.has(modKey(from))) found.set(modKey(from), found.has(modKey(from)) ? '' : modKey(m.path))
   }
   const ends = new Set([...found.values()].filter(Boolean))
@@ -288,9 +288,10 @@ export function syncLoadoutKeys(mods: Mod[], away: string[] | null = []) {
       const fixed = all.map(r => { if (!restorable(r)) return r; const l = resolveKeys(r.loadout, byName, moved, opts); return l === r.loadout ? r : { ...r, loadout: l } })
       if (fixed.some((r, i) => r !== all[i])) { putDeleted(LIVE, fixed); notify() }
     }
-    const both = [...found].filter(([from, to]) => to && isAway(from)).map(([from, to]) => `${from}>${to}`)
-    // one whose old key is here again can be renamed again
-    const marks = held ? kept : [...new Set([...kept, ...both])].filter(k => !installed.has(k.slice(0, k.indexOf('>')))).slice(-300)
+    const both = [...found].filter(([from, to]) => to && isAway(from)).map(([from, to]) => `${root}*${from}>${to}`)
+    // one whose old key is in this folder again can be renamed again
+    const back = (mark: string) => mark.startsWith(`${root}*`) && installed.has(mark.slice(root.length + 1, mark.indexOf('>')))
+    const marks = held ? kept : [...new Set([...kept, ...both])].filter(k => !back(k)).slice(-300)
     if (marks.join() !== kept.join()) localStorage.setItem(KEPT_BOTH, JSON.stringify(marks))
     if (relinked?.size) recordActivity('relink', [...relinked]) // What changed? folds it into the scan's Rust row
   } catch (e) {

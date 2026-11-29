@@ -240,17 +240,16 @@ pub fn scan(root: &Path, paths: &[PathBuf], state: &Arc<Mutex<crate::AppState>>)
     relinks.into_iter().map(|(_, new, old)| (at(root, &old), at(root, &next[&new].path))).collect()
 }
 
-/// The renames a scan found could not be followed (another install was picked right then): they are found again by the
-/// next scan of `root`, as if this one never ran.
-pub fn unfind(root: &Path, found: &[(PathBuf, PathBuf)], state: &Mutex<crate::AppState>) {
+/// The records of `root`, for `unscan`.
+pub fn records(root: &Path, state: &Mutex<crate::AppState>) -> Option<Prints> {
+    state.lock().unwrap_or_else(|e| e.into_inner()).mod_fingerprints.get(&root_key(root)).cloned()
+}
+
+/// What a scan found could not be followed (another install was picked right then): `root` has its records from before
+/// it again, so the next scan of it finds the same.
+pub fn unscan(root: &Path, before: Option<Prints>, state: &Mutex<crate::AppState>) {
     let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(prints) = s.mod_fingerprints.get_mut(&root_key(root)) else { return };
-    for (old, new) in found {
-        if let Some(p) = prints.remove(&crate::xtra_dupes::key(root, new)) {
-            let path = old.strip_prefix(root).unwrap_or(old).to_string_lossy().replace('\\', "/");
-            prints.insert(crate::xtra_dupes::key(root, old), Print { path, from: None, ..p });
-        }
-    }
+    s.mod_fingerprints.insert(root_key(root), before.unwrap_or_default());
     let _ = crate::save_state(&s);
 }
 
@@ -277,7 +276,7 @@ pub fn elsewhere(root: &Path, state: &Mutex<crate::AppState>) -> HashSet<String>
                 let other_real = other.canonicalize().ok();
                 if !matches!((&real, &other_real), (Some(a), Some(b)) if a.starts_with(b) || b.starts_with(a)) {
                     let mut unread = false;
-                    away.extend(crate::xtra_dupes::mod_files(&other, &mut unread).iter().map(|p| crate::xtra_dupes::key(&other, p)));
+                    away.extend(crate::xtra_dupes::mod_files(&other, &mut unread, true).iter().map(|p| crate::xtra_dupes::key(&other, p)));
                     if unread {
                         away.extend(kept); // a folder it could not read hides mods
                     }
@@ -590,7 +589,11 @@ mod tests {
         assert_eq!(state.lock().unwrap().mod_fingerprints.len(), 1);
         assert!(held().is_empty());
         std::fs::write(paks.join("pakchunk0.pak"), b"x").unwrap();
-        assert_eq!(held(), ["sub|b", "|a"], "what it holds now, on or off, whatever its records say");
+        std::fs::write(mods.join("Fps_9999999_P.pak.off"), b"x").unwrap();
+        std::fs::write(mods.join("Fps_9999999_P.utoc.off"), b"x").unwrap();
+        assert_eq!(held(), ["sub|b", "|a", "|fps"], "what it holds now, on or off, whatever its records say");
+        assert!(mods.join("Fps_9999999_P.pak.off").is_file(), "nothing there is renamed");
+        std::fs::remove_file(mods.join("Fps_9999999_P.pak.off")).unwrap();
         {
             let s = state.lock().unwrap();
             assert!(is_away(&s, "sub|b") && !is_away(&s, "|b"));

@@ -64,6 +64,11 @@ try {
     writeLoadouts([{ id: 'x', name: 'X', label: 'Other', on: ['|Cap'], scope: ['|Cap'] }])
     syncLoadoutKeys(listed, ['|cap'])
     assert.equal(readLoadouts()[0].on.join(), '|Cap', 'not put back')
+    // nor after a visit to the install that still has it
+    visit(B, ['Cap_9999999_P.pak'], ['|hat'])
+    setModsRoot(A)
+    syncLoadoutKeys(listed, ['|cap'])
+    assert.equal(readLoadouts()[0].on.join(), '|Cap', 'not put back after the other install was used')
     // renamed while the app was closed: the first list after a start adds it too, once
     localStorage.clear()
     writeLoadouts([{ id: 'x', name: 'X', label: 'Other', on: ['|Cap'], scope: ['|Cap'] }])

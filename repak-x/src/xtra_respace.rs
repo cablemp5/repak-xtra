@@ -127,6 +127,7 @@ pub fn relink(root: &Path, paths: &[PathBuf], state: &Arc<Mutex<crate::AppState>
     // mods renamed or moved outside the app (xtra_fingerprints.rs), (old path, new path): those found now and, again,
     // those found in the last 7 days, so a store that had to wait (a preview run holding the folder) follows on a later
     // scan. Each store keys them its own way, and `pairs` never moves anything twice (the old key must still hold data).
+    let before = crate::xtra_fingerprints::records(root, state);
     let mut found = crate::xtra_fingerprints::scan(root, paths, state);
     let fresh = found.len(); // found by this scan; the rest are replays
     for (p, from) in paths.iter().zip(crate::xtra_fingerprints::relinked_from(root, paths, state)) {
@@ -142,7 +143,7 @@ pub fn relink(root: &Path, paths: &[PathBuf], state: &Arc<Mutex<crate::AppState>
         let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
         if s.game_path != root {
             drop(s);
-            crate::xtra_fingerprints::unfind(root, &found[..fresh], state); // tags copy only as a rename is found
+            crate::xtra_fingerprints::unscan(root, before, state); // tags copy only as a rename is found
             return false;
         }
         let (changed, moved) = follow_tags(&mut s, root, paths, &found, fresh, &away);
@@ -263,10 +264,10 @@ mod tests {
         put(a.parent().unwrap(), "pakchunk0.pak", "game");
         put(b.parent().unwrap(), "pakchunk0.pak", "game");
         // only in A, in both, and one B has as Repak X renames it
-        for (rel, text) in [("Only_9999999_P.pak", "only"), ("Sub/Skin_9999999_P.pak", "skin"), ("My Mod_9999999_P.pak", "mine"), ("Both_9999999_P.pak", "both")] {
+        for (rel, text) in [("Only_9999999_P.pak", "only"), ("Sub/Skin_9999999_P.pak", "skin."), ("My Mod_9999999_P.pak", "mine too"), ("Both_9999999_P.pak", "both")] {
             put(&a, rel, text);
         }
-        for (rel, text) in [("Skin_9999999_P.pak", "skin"), ("My_Mod_9999999_P.pak", "mine"), ("Both_9999999_P.pak", "both")] {
+        for (rel, text) in [("Skin_9999999_P.pak", "skin."), ("My_Mod_9999999_P.pak", "mine too"), ("Both_9999999_P.pak", "both")] {
             put(&b, rel, text);
         }
         let state = Arc::new(Mutex::new(crate::AppState::default()));
@@ -305,9 +306,11 @@ mod tests {
         std::fs::rename(b.join("Skin_9999999_P.pak"), b.join("Coat_9999999_P.pak")).unwrap();
         let paths: Vec<PathBuf> = std::fs::read_dir(&b).unwrap().flatten().map(|e| e.path()).collect();
         state.lock().unwrap().game_path = b.clone();
+        let (before, was) = (crate::xtra_fingerprints::records(&b, &state), held());
         let found = crate::xtra_fingerprints::scan(&b, &paths, &state);
         assert_eq!(found.len(), 1);
-        crate::xtra_fingerprints::unfind(&b, &found, &state);
+        crate::xtra_fingerprints::unscan(&b, before.clone(), &state);
+        assert!(held() == was && crate::xtra_fingerprints::records(&b, &state) == before);
         assert_eq!(scan(&b, &state), found);
         std::fs::rename(b.join("Coat_9999999_P.pak"), b.join("Skin_9999999_P.pak")).unwrap();
         scan(&b, &state);

@@ -135,19 +135,24 @@ pub struct Installed {
 }
 
 /// Every mod's .pak (on or off) under a mods folder, as the Library lists them. `unread`: a folder could not be read.
-pub fn mod_files(root: &Path, unread: &mut bool) -> Vec<PathBuf> {
+/// `off`: also the .pak.off ones the Library's next list adopts (xtra_offfiles.rs), under their real names.
+pub fn mod_files(root: &Path, unread: &mut bool, off: bool) -> Vec<PathBuf> {
     walkdir::WalkDir::new(root)
         .into_iter()
         .filter_entry(crate::xtra_bundle::library_walk)
         .filter_map(|e| e.map_err(|_| *unread = true).ok())
         .filter(|e| e.file_type().is_file() && !crate::xtra_builtins::is_own(e.path()))
-        .filter(|e| matches!(e.path().extension().and_then(|x| x.to_str()), Some("pak" | "bak_repak" | "pak_disabled")))
         .map(|e| e.into_path())
+        .map(|p| match p.file_name().and_then(|n| n.to_str()).and_then(crate::xtra_offfiles::strip_off) {
+            Some(real) if off => p.with_file_name(real),
+            _ => p,
+        })
+        .filter(|p| matches!(p.extension().and_then(|x| x.to_str()), Some("pak" | "bak_repak" | "pak_disabled")))
         .collect()
 }
 
 fn installed(root: &Path) -> Vec<Installed> {
-    mod_files(root, &mut false)
+    mod_files(root, &mut false, false)
         .into_iter()
         .map(|pak| {
             let mut files = vec![pak.clone()];
