@@ -11,7 +11,7 @@ import { isTyping } from './hotkeys'
 import { modalOpen } from './dialogFocus'
 import { MOD_LOADERS } from './edition'
 import { recordActivity } from './crashTimeline'
-import { canonKey, contestedTargets, isMemberKey, keysByName, memberFolder, memberKey, memberName, movesBetween, nameKey, resolveKeys, respaced } from './loadoutIdentity'
+import { canonKey, contestedTargets, isAway, isMemberKey, keysByName, memberFolder, memberKey, memberName, modsRoot, movesBetween, nameKey, resolveKeys, respaced, setAway } from './loadoutIdentity'
 export { memberName, nameKey } from './loadoutIdentity'
 
 export type Mod = { path: string; enabled?: boolean; modified_date?: number }
@@ -223,18 +223,26 @@ export function sweepMediaOnce() {
 }
 
 let lastKeys: string[] | null = null
+let lastRoot = '' // the mods folder lastKeys is of
 const BACKUP = 'repakxtra.loadouts.backupV1'
 const hasLegacy = (l: Loadout) => [...l.on, ...l.scope].some(k => !isMemberKey(k))
 /** App calls this with each fresh mod list, before showing it. Saved members (live and deleted loadouts) follow mods
  *  moved to another folder since the last list, and legacy name-only members with exactly one installed match become
  *  member keys (loadoutIdentity.ts resolveKeys). Before the first legacy member changes, the list is copied once to
  *  BACKUP (without inline images, which stay in the list). Data from an older copy (devStorage.ts) is migrated again
- *  on its next list, and that write is the newest save. An empty list (a failed scan) changes nothing. */
-export function syncLoadoutKeys(mods: Mod[]) {
+ *  on its next list, and that write is the newest save. An empty list (a failed scan) changes nothing. `away`: the keys
+ *  other installs of the game have (loadoutIdentity.ts setAway), null when they could not be read (nothing follows). The
+ *  list of another mods folder than App's (it answered after a switch) changes nothing, and the first list after a
+ *  switch is compared with none: the other install's mods did not move here. */
+export function syncLoadoutKeys(mods: Mod[], away: string[] | null = []) {
+  const root = modsRoot()
+  if (root && mods.some(m => !`${m.path.replace(/\\/g, '/').toLowerCase()}/`.startsWith(`${root}/`))) return
+  if (root !== lastRoot) { lastRoot = root; lastKeys = null }
+  setAway(away ?? [])
   const keys = mods.map(m => modKey(m.path))
   // a scan Rust could not relink from (a folder it could not read, a mod change during it) is no ground for loadouts
   // either: no relink, no moves (compared with the last full scan instead), and legacy names wait for a full scan
-  const held = mods.some(m => (m as { relink_held?: boolean }).relink_held)
+  const held = !away || mods.some(m => (m as { relink_held?: boolean }).relink_held)
   const moved = lastKeys && !held ? movesBetween(lastKeys, keys) : new Map<string, string>()
   // mods Rust found renamed or moved outside the app (xtra_fingerprints.rs: same files, the only match) beat a guess by
   // name: a name move that ends at one of them, or starts at one of theirs, goes. Never from a held scan, nor while a mod
@@ -244,6 +252,8 @@ export function syncLoadoutKeys(mods: Mod[]) {
   for (const m of held ? [] : mods) {
     const from = (m as { relinked_from?: string }).relinked_from
     // one old key two mods name (renamed twice within the 7 days): neither, and no name guess for it either ('')
+    // one another install still has follows only as it happens: later lists say it again, also after the user removed it
+    if (from && isAway(modKey(from)) && !lastKeys?.includes(modKey(from))) continue
     if (from && !installed.has(modKey(from))) found.set(modKey(from), found.has(modKey(from)) ? '' : modKey(m.path))
   }
   const ends = new Set([...found.values()].filter(Boolean))
@@ -350,9 +360,14 @@ export const renameKeyIn = (list: Loadout[], oldKey: string, newKey: string): Lo
     : keys)
   return list.map(l => ({ ...l, on: swap(l.on), scope: swap(l.scope) }))
 }
-/** A renamed mod stays in its loadouts. */
-export const renameModKey = (oldKey: string, newKey: string) => {
+/** A renamed mod stays in its loadouts. `keep`: its old key too while another install of the game has that mod. */
+export const renameModKey = (oldKey: string, newKey: string, keep = false) => {
   if (normKey(oldKey) === normKey(newKey)) return
+  if (keep && isAway(normKey(oldKey))) {
+    const add = (keys: string[]) => keys.some(k => normKey(k) === normKey(oldKey)) ? [...new Set([...keys, normKey(newKey)])] : keys
+    writeLoadouts(readLoadouts().map(l => ({ ...l, on: add(l.on), scope: add(l.scope) })))
+    return
+  }
   writeLoadouts(renameKeyIn(readLoadouts(), oldKey, newKey))
   try { // and in Recently deleted, so a restored loadout still finds it
     const items = parseDeleted(LIVE.getItem(DELETED))

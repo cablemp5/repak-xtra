@@ -227,12 +227,15 @@ pub fn record(root: &Path, pak: &Path, mut source: Source) {
 
 /// Records follow mods renamed outside the app with "_" for spaces, or renamed or moved any other way (`moved`: old and
 /// new keys, xtra_respace.rs). Returns the new keys.
-pub fn relink(root: &Path, paths: &[PathBuf], moved: &[(String, String)]) -> Vec<String> {
+pub fn relink(root: &Path, paths: &[PathBuf], moved: &[(String, String)], fresh: usize, away: &std::collections::HashSet<String>) -> Vec<String> {
     let installed: Vec<String> = paths.iter().map(|p| key(root, p)).collect();
     with_sources(|map| {
-        let moved = crate::xtra_respace::pairs(map.keys(), &installed, moved);
+        let now = &moved[..fresh];
+        let mut moved = crate::xtra_respace::pairs(map.keys(), &installed, moved);
+        moved.retain(|(old, new)| !away.contains(old) || now.iter().any(|(o, n)| o == old && n == new));
         for (old, new) in &moved {
-            if let Some(s) = map.remove(old) {
+            let s = if away.contains(old) { map.get(old).cloned() } else { map.remove(old) };
+            if let Some(s) = s {
                 map.insert(new.clone(), s);
             }
         }

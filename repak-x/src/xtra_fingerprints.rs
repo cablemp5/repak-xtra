@@ -240,6 +240,34 @@ pub fn scan(root: &Path, paths: &[PathBuf], state: &Arc<Mutex<crate::AppState>>)
     relinks.into_iter().map(|(_, new, old)| (at(root, &old), at(root, &next[&new].path))).collect()
 }
 
+/// The keys of the mods other mods folders (another install of the game) had at their last scan. Tags, loadouts, and the
+/// rest are kept by key for all of them, so a mod gone from this folder but still in another one was not renamed here:
+/// its data never moves away. One that is gone or was left behind (the game moved or was uninstalled) holds none.
+pub fn elsewhere(s: &crate::AppState) -> std::collections::HashSet<String> {
+    let here = root_key(&s.game_path);
+    s.mod_fingerprints
+        .iter()
+        .filter(|(root, _)| **root != here && still_there(Path::new(root)))
+        .flat_map(|(_, prints)| prints.iter().filter(|(_, p)| p.missing_since.is_none()).map(|(k, _)| k.clone()))
+        .collect()
+}
+
+/// The folder is there, with the game's paks beside it when it sits in a Paks folder (an uninstall leaves ~mods behind),
+/// or its drive is not (unplugged): only a drive that answers can say a folder is gone.
+fn still_there(root: &Path) -> bool {
+    if !root.is_dir() {
+        return root.ancestors().last().is_some_and(|drive| !drive.exists());
+    }
+    let paks = root.parent().filter(|p| p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("Paks")));
+    paks.map_or(true, |p| std::fs::read_dir(p).into_iter().flatten().flatten().any(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("pak"))))
+}
+
+/// `elsewhere` for the loadouts (loadoutStore.ts syncLoadoutKeys).
+#[tauri::command]
+pub async fn xtra_other_install_keys(state: tauri::State<'_, Arc<Mutex<crate::AppState>>>) -> Result<Vec<String>, String> {
+    Ok(elsewhere(&state.lock().unwrap_or_else(|e| e.into_inner())).into_iter().collect())
+}
+
 /// The path each mod at `paths` had before a relink in the last 7 days, by index (for the scan's mod list).
 pub fn relinked_from(root: &Path, paths: &[PathBuf], state: &Mutex<crate::AppState>) -> Vec<Option<PathBuf>> {
     let s = state.lock().unwrap_or_else(|e| e.into_inner());
@@ -452,6 +480,29 @@ mod tests {
         assert_eq!(part(&pak, "utoc"), Some(dir.path().join("Skin_9999999_P.utoc.bak_repak")));
         assert!(!stamp(&pak).contains('-'), "every part stamped: {}", stamp(&pak));
         assert_eq!(stamp(&dir.path().join("Gone.pak")), "");
+    }
+
+    #[test]
+    fn another_install_counts_while_it_is_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let paks = dir.path().join("Game").join("Paks");
+        let mods = paks.join("~mods");
+        std::fs::create_dir_all(&mods).unwrap();
+        assert!(!still_there(&mods), "an uninstall left its mods folder behind");
+        std::fs::write(paks.join("pakchunk0.pak"), b"x").unwrap();
+        assert!(still_there(&mods));
+        assert!(still_there(dir.path()), "a custom mods folder has no game beside it");
+        assert!(!still_there(&dir.path().join("gone")));
+        let unplugged = ('A'..='Z').map(|d| PathBuf::from(format!(r"{d}:\"))).find(|d| !d.exists());
+        if let Some(drive) = unplugged {
+            assert!(still_there(&drive.join("Game").join("Paks").join("~mods")), "its drive is not there to ask");
+        }
+        let mut s = crate::AppState { game_path: dir.path().join("here"), ..Default::default() };
+        let mut gone = p("|gone", "g", None);
+        gone.1.missing_since = Some(1);
+        s.mod_fingerprints.insert(root_key(&mods), prints(&[p("|a", "s", None), gone]));
+        s.mod_fingerprints.insert(root_key(&s.game_path.clone()), prints(&[p("|here", "h", None)]));
+        assert_eq!(elsewhere(&s).into_iter().collect::<Vec<_>>(), ["|a"], "what another install has, not this one's nor what it lost");
     }
 
     #[test]

@@ -1,0 +1,20 @@
+/* InstallPicker.tsx: .su-part rows that are buttons (the whole row picks), in Setup's card and first run's step 1 */
+.ins-rows > li + li { border-top: 1px solid var(--panel-border); }
+.ins-row { width: 100%; height: 54px !important; min-height: 0 !important; border: none !important; border-radius: 0 !important; background: transparent !important;
+  padding: 8px 12px !important; text-align: left; justify-content: flex-start !important; font-weight: 400 !important; white-space: nowrap; cursor: pointer; transition: background 120ms ease; }
+.ins-rows > li:first-child .ins-row { border-radius: 9px 9px 0 0 !important; }
+.ins-rows > li:last-child .ins-row { border-radius: 0 0 9px 9px !important; }
+.ins-row:hover:not(:disabled) { background: var(--quiet-hover) !important; }
+.ins-row:disabled { opacity: 1 !important; cursor: default; }
+/* Setup's lists run to the card's edges, no box (.su-modal .su-parts) */
+.su-modal .ins-rows .ins-row { padding: 8px !important; border-radius: 0 !important; }
+.ins-icon { flex: none; display: grid; place-items: center; width: 16px; color: var(--text-secondary); }
+.ins-row .su-part-text b { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ins-row .su-part-text .ins-why { margin: 0; font-size: 12px; }
+.ins-row .su-part-text { overflow: hidden; }
+.ins-path { overflow: hidden; text-overflow: ellipsis; }
+.ins-use { color: color-mix(in srgb, var(--accent-primary), white 30%); }
+.ins-row:hover:not(:disabled) .ins-use { text-decoration: underline; }
+.ins-row:disabled:not([aria-current]) .ins-use { opacity: 0.45; }
+.ins-state { display: inline-flex !important; align-items: center; gap: 4px; }
+.fr-step .ins-rows { margin-top: 8px; }

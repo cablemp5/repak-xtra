@@ -40,6 +40,71 @@ pub fn pairs<'a>(stored: impl IntoIterator<Item = &'a String>, installed: &[Stri
     out
 }
 
+/// The tags' part of `relink`: (whether the state changed, the moves made as (old key, new key)). `found`: the mods found
+/// renamed or moved, the first `fresh` by this scan. A key in `away` (xtra_fingerprints::elsewhere) keeps its tags.
+fn follow_tags(s: &mut crate::AppState, root: &Path, paths: &[PathBuf], found: &[(PathBuf, PathBuf)], fresh: usize, away: &HashSet<String>) -> (bool, Vec<(String, String)>) {
+    let tag_key = |p: &Path| crate::xtra_dupes::key(root, p);
+    let tag_keys: Vec<String> = paths.iter().map(|p| tag_key(p)).collect();
+    let legacy_keys: Vec<String> = paths.iter().map(|p| crate::get_mod_key(p)).collect();
+    // a mod found renamed onto a gone mod's key by this scan (deleted, its tags kept) takes the key, those tags were
+    // not this file's (a replay keeps the guard: by then the key's tags are the moved mod's own); and an empty list only
+    // holds a key's place while its old tags wait: neither refuses a move there
+    let tag_moves: Vec<(String, String)> = found.iter().map(|(o, n)| (tag_key(o), tag_key(n))).collect();
+    let taken: HashSet<&String> = tag_moves[..fresh].iter().filter(|(o, _)| s.mod_tags_by_key.get(o).is_some_and(|t| !t.is_empty())).map(|(_, n)| n).filter(|n| !away.contains(*n)).collect();
+    let held: Vec<String> = s.mod_tags_by_key.iter().filter(|(k, t)| !t.is_empty() && !taken.contains(k)).map(|(k, _)| k.clone()).collect();
+    // and an untagged mod found renamed onto such a key (this scan) brings no tags: the gone mod's leave the key
+    let installed: HashSet<&String> = tag_keys.iter().collect();
+    let untagged: Vec<String> = tag_moves[..fresh]
+        .iter()
+        .filter(|(o, n)| !installed.contains(o) && s.mod_tags_by_key.get(o).map_or(true, |t| t.is_empty()) && s.mod_tags_by_key.get(n).is_some_and(|t| !t.is_empty()))
+        .map(|(_, n)| n.clone())
+        .filter(|n| !away.contains(n))
+        .collect();
+    let mut moved = pairs(&held, &tag_keys, &tag_moves);
+    moved.retain(|(old, new)| !away.contains(old) || tag_moves[..fresh].iter().any(|(o, n)| o == old && n == new));
+    for (old, new) in &moved {
+        let t = if away.contains(old) { s.mod_tags_by_key.get(old).cloned() } else { s.mod_tags_by_key.remove(old) };
+        if let Some(t) = t {
+            s.mod_tags_by_key.insert(new.clone(), t);
+        }
+    }
+    for n in untagged {
+        s.mod_tags_by_key.remove(&n);
+        moved.push((String::new(), n)); // mirrored below like a move
+    }
+    // the old map's names Repak X respaced, not migrated yet, follow too (their tags wait there for the migration). A
+    // migrated name's tags already followed above, by key: moving its old entry too would give them to a namesake.
+    // Never onto a mod found renamed or moved: that file is another mod, not the respaced one.
+    let arrived: HashSet<String> = found.iter().map(|(_, n)| crate::get_mod_key(n)).collect();
+    let mut legacy = pairs(s.mod_tags.keys(), &legacy_keys, &[]);
+    let name_away = |old: &str| away.iter().any(|k| k.rsplit('|').next() == Some(old.trim_start_matches('!').to_lowercase().as_str()));
+    legacy.retain(|(old, new)| !s.mod_tags_migrated.contains(old) && !arrived.contains(new) && !name_away(old));
+    for (old, new) in &legacy {
+        if let Some(t) = s.mod_tags.remove(old) {
+            s.mod_tags.insert(new.clone(), t);
+        }
+    }
+    // a mod found renamed or moved is not a new mod named like old tags still waiting: they are never its own
+    for (_, n) in found {
+        if crate::xtra_tags::unmigrated(s, &crate::get_mod_key(n)) {
+            s.mod_tags_by_key.entry(tag_key(n)).or_default();
+        }
+    }
+    let migrated = crate::xtra_tags::migrate(s, root, paths); // older saves' name-only tags, once
+    // and it mirrors both names of each mod whose tags moved
+    for (o, n) in found {
+        if moved.iter().any(|(_, new)| *new == tag_key(n)) {
+            crate::xtra_tags::mirror(s, o);
+        }
+    }
+    for (i, p) in paths.iter().enumerate() {
+        if moved.iter().any(|(_, new)| *new == tag_keys[i]) {
+            crate::xtra_tags::mirror(s, p);
+        }
+    }
+    (migrated || !moved.is_empty() || !legacy.is_empty(), moved)
+}
+
 /// After a full scan of `root` found `paths` (`era`: xtra_mutation::era before the walk): tags, previews, and install records follow mods renamed this way. The
 /// mods whose tags or previews followed go in the activity log (install records are not shown anywhere). False when it
 /// could not look (then loadouts wait too).
@@ -50,6 +115,9 @@ pub fn relink(root: &Path, paths: &[PathBuf], state: &Arc<Mutex<crate::AppState>
     let Some(_reading) = crate::xtra_mutation::reading() else { return false };
     if era.is_none() || crate::xtra_mutation::era() != era {
         return false;
+    }
+    if state.lock().unwrap_or_else(|e| e.into_inner()).game_path != root {
+        return false; // another mods folder was picked during the walk: its own scan relinks
     }
     let keys = |key: &dyn Fn(&Path) -> String| paths.iter().map(|p| key(p)).collect::<Vec<String>>();
     // mods renamed or moved outside the app (xtra_fingerprints.rs), (old path, new path): those found now and, again,
@@ -66,62 +134,13 @@ pub fn relink(root: &Path, paths: &[PathBuf], state: &Arc<Mutex<crate::AppState>
 
     let tag_key = |p: &Path| crate::xtra_dupes::key(root, p);
     let tag_keys = keys(&tag_key);
-    let legacy_keys = keys(&crate::get_mod_key);
+    // what another install of the game still has is not gone: its data stays, and a mod renamed here gets a copy, once
+    let away = crate::xtra_fingerprints::elsewhere(&state.lock().unwrap_or_else(|e| e.into_inner()));
+    let renamed_here = |old: &str, new: &str, moved: &[(String, String)]| moved[..fresh].iter().any(|(o, n)| o == old && n == new);
     let tags = {
         let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
-        // a mod found renamed onto a gone mod's key by this scan (deleted, its tags kept) takes the key, those tags were
-        // not this file's (a replay keeps the guard: by then the key's tags are the moved mod's own); and an empty list only
-        // holds a key's place while its old tags wait: neither refuses a move there
-        let tag_moves = moved(&tag_key);
-        let taken: HashSet<&String> = tag_moves[..fresh].iter().filter(|(o, _)| s.mod_tags_by_key.get(o).is_some_and(|t| !t.is_empty())).map(|(_, n)| n).collect();
-        let held: Vec<String> = s.mod_tags_by_key.iter().filter(|(k, t)| !t.is_empty() && !taken.contains(k)).map(|(k, _)| k.clone()).collect();
-        // and an untagged mod found renamed onto such a key (this scan) brings no tags: the gone mod's leave the key
-        let installed: HashSet<&String> = tag_keys.iter().collect();
-        let untagged: Vec<String> = tag_moves[..fresh]
-            .iter()
-            .filter(|(o, n)| !installed.contains(o) && s.mod_tags_by_key.get(o).map_or(true, |t| t.is_empty()) && s.mod_tags_by_key.get(n).is_some_and(|t| !t.is_empty()))
-            .map(|(_, n)| n.clone())
-            .collect();
-        let mut moved = pairs(&held, &tag_keys, &tag_moves);
-        for (old, new) in &moved {
-            if let Some(t) = s.mod_tags_by_key.remove(old) {
-                s.mod_tags_by_key.insert(new.clone(), t);
-            }
-        }
-        for n in untagged {
-            s.mod_tags_by_key.remove(&n);
-            moved.push((String::new(), n)); // mirrored below like a move
-        }
-        // the old map's names Repak X respaced, not migrated yet, follow too (their tags wait there for the migration). A
-        // migrated name's tags already followed above, by key: moving its old entry too would give them to a namesake.
-        // Never onto a mod found renamed or moved: that file is another mod, not the respaced one.
-        let arrived: HashSet<String> = found.iter().map(|(_, n)| crate::get_mod_key(n)).collect();
-        let mut legacy = pairs(s.mod_tags.keys(), &legacy_keys, &[]);
-        legacy.retain(|(old, new)| !s.mod_tags_migrated.contains(old) && !arrived.contains(new));
-        for (old, new) in &legacy {
-            if let Some(t) = s.mod_tags.remove(old) {
-                s.mod_tags.insert(new.clone(), t);
-            }
-        }
-        // a mod found renamed or moved is not a new mod named like old tags still waiting: they are never its own
-        for (_, n) in &found {
-            if crate::xtra_tags::unmigrated(&s, &crate::get_mod_key(n)) {
-                s.mod_tags_by_key.entry(tag_key(n)).or_default();
-            }
-        }
-        let migrated = crate::xtra_tags::migrate(&mut s, root, paths); // older saves' name-only tags, once
-        // and it mirrors both names of each mod whose tags moved
-        for (o, n) in &found {
-            if moved.iter().any(|(_, new)| *new == tag_key(n)) {
-                crate::xtra_tags::mirror(&mut s, o);
-            }
-        }
-        for (i, p) in paths.iter().enumerate() {
-            if moved.iter().any(|(_, new)| *new == tag_keys[i]) {
-                crate::xtra_tags::mirror(&mut s, p);
-            }
-        }
-        if migrated || !moved.is_empty() || !legacy.is_empty() {
+        let (changed, moved) = follow_tags(&mut s, root, paths, &found, fresh, &away);
+        if changed {
             let _ = crate::save_state(&s);
         }
         moved
@@ -129,12 +148,14 @@ pub fn relink(root: &Path, paths: &[PathBuf], state: &Arc<Mutex<crate::AppState>
 
     let preview_keys = keys(&crate::xtra_previews::mod_key);
     let preview_moved = moved(&crate::xtra_previews::mod_key);
+    let preview_away = |key: &str| away.iter().any(|k| k.rsplit('|').next() == Some(key.trim_start_matches('!').to_lowercase().as_str()));
     // a key's other forms ("<key>@2") move with it: never while a mod named like one of the old or new forms is installed
     let form = |k: &str| k.rsplit_once('@').is_some_and(|(_, n)| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()));
     let wanted = || -> Vec<(String, String)> {
         let stored: Vec<String> = crate::xtra_previews::list_mod_previews().into_iter().filter(|k| !form(k)).collect();
         pairs(&stored, &preview_keys, &preview_moved)
             .into_iter()
+            .filter(|(old, new)| !preview_away(old) || renamed_here(old, new, &preview_moved))
             .filter(|(old, new)| !preview_keys.iter().any(|k| [old, new].iter().any(|o| k.strip_prefix(o.as_str()).is_some_and(|r| r.starts_with('@') && form(r)))))
             .collect()
     };
@@ -144,7 +165,7 @@ pub fn relink(root: &Path, paths: &[PathBuf], state: &Arc<Mutex<crate::AppState>
     let hold = if wanted().is_empty() { None } else { crate::xtra_previews::reserve_rename().ok() };
     if let Some(hold) = hold {
         for (old, new) in wanted() {
-            match crate::xtra_previews::migrate_key_with_hold(&hold, &old, &new, false) {
+            match crate::xtra_previews::migrate_key_with_hold(&hold, &old, &new, preview_away(&old)) {
                 Ok(Some(_)) => previews.push((old, new)),
                 Ok(None) => {}
                 Err(e) => log::warn!("[relink] previews of {old} stayed: {e}"),
@@ -155,7 +176,7 @@ pub fn relink(root: &Path, paths: &[PathBuf], state: &Arc<Mutex<crate::AppState>
         crate::ui_log::send("repakxtra-previews-relinked", &previews); // previews.tsx reloads those keys
     }
 
-    let sources = crate::xtra_dupes::relink(root, paths, &moved(&tag_key)).len();
+    let sources = crate::xtra_dupes::relink(root, paths, &moved(&tag_key), fresh, &away).len();
     crate::details_after_scan(state, &found);
 
     let (tags_to, previews_to): (HashSet<&str>, HashSet<&str>) =
@@ -201,6 +222,80 @@ mod tests {
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
+    }
+
+    /// One full scan of `root` as `relink` does it, without previews and install records: the mods found renamed.
+    fn scan(root: &Path, state: &Arc<Mutex<crate::AppState>>) -> Vec<(PathBuf, PathBuf)> {
+        state.lock().unwrap().game_path = root.to_path_buf();
+        let mut paths: Vec<PathBuf> = walkdir::WalkDir::new(root).into_iter().flatten().filter(|e| e.file_type().is_file()).map(|e| e.into_path()).collect();
+        paths.sort();
+        let found = crate::xtra_fingerprints::scan(root, &paths, state);
+        let mut s = state.lock().unwrap();
+        let away = crate::xtra_fingerprints::elsewhere(&s);
+        follow_tags(&mut s, root, &paths, &found, found.len(), &away);
+        found
+    }
+
+    #[test]
+    fn switching_to_another_install_and_back_keeps_records_and_tags() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join(r"A\~mods"), dir.path().join(r"B\~mods"));
+        let put = |root: &Path, rel: &str, text: &str| {
+            let p = root.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        };
+        // only in A, in both, and one B has as Repak X renames it
+        for (rel, text) in [("Only_9999999_P.pak", "only"), ("Sub/Skin_9999999_P.pak", "skin"), ("My Mod_9999999_P.pak", "mine"), ("Both_9999999_P.pak", "both")] {
+            put(&a, rel, text);
+        }
+        for (rel, text) in [("Skin_9999999_P.pak", "skin"), ("My_Mod_9999999_P.pak", "mine"), ("Both_9999999_P.pak", "both")] {
+            put(&b, rel, text);
+        }
+        let state = Arc::new(Mutex::new(crate::AppState::default()));
+        let held = || {
+            let s = state.lock().unwrap();
+            (s.mod_tags_by_key.clone(), s.mod_tags.clone(), s.mod_fingerprints.iter().find(|(k, _)| k.contains("/a/")).map(|(_, v)| v.clone().into_iter().map(|(k, p)| (k, p.path, p.stamp, p.missing_since)).collect::<Vec<_>>()))
+        };
+        scan(&a, &state);
+        for rel in ["Only_9999999_P.pak", "Sub/Skin_9999999_P.pak", "My Mod_9999999_P.pak", "Both_9999999_P.pak"] {
+            crate::xtra_tags::set(&mut state.lock().unwrap(), &a.join(rel), vec![rel.into()]);
+        }
+        let was = held();
+        assert!(was.0.len() == 4 && was.2.as_ref().unwrap().len() == 4);
+        assert!(scan(&b, &state).is_empty(), "nothing was renamed, another folder is in use");
+        assert_eq!(held(), was, "in B");
+        assert!(scan(&b, &state).is_empty());
+        assert_eq!(held(), was, "in B again");
+        assert!(scan(&a, &state).is_empty());
+        assert_eq!(held(), was, "back in A");
+
+        // a real rename in B of a mod both have: its tags follow there, and A's copy keeps its own
+        scan(&b, &state);
+        std::fs::rename(b.join("Both_9999999_P.pak"), b.join("Renamed_9999999_P.pak")).unwrap();
+        assert_eq!(scan(&b, &state).len(), 1);
+        {
+            let s = state.lock().unwrap();
+            assert_eq!(crate::xtra_tags::of(&s, &b.join("Renamed_9999999_P.pak")), ["Both_9999999_P.pak"]);
+        }
+        scan(&a, &state);
+        {
+            let s = state.lock().unwrap();
+            assert_eq!(crate::xtra_tags::of(&s, &a.join("Both_9999999_P.pak")), ["Both_9999999_P.pak"]);
+            assert_eq!(crate::xtra_tags::of(&s, &a.join("My Mod_9999999_P.pak")), ["My Mod_9999999_P.pak"]);
+        }
+        // an in-app rename and a folder move in A do the same for what B still has
+        {
+            let mut s = state.lock().unwrap();
+            crate::xtra_tags::set(&mut s, &a.join("Skin_9999999_P.pak"), vec!["root".into()]);
+            assert!(crate::xtra_tags::renamed(&mut s, &a.join("Skin_9999999_P.pak"), &a.join("Hat_9999999_P.pak"), false));
+            assert!(s.mod_tags_by_key.contains_key("|skin") && s.mod_tags_by_key.contains_key("|hat"), "B still has Skin");
+            assert!(crate::xtra_tags::renamed(&mut s, &a.join("Only_9999999_P.pak"), &a.join("Solo_9999999_P.pak"), false));
+            assert!(!s.mod_tags_by_key.contains_key("|only"), "no other install has it: it moves");
+        }
+        // the game moved (B's folder is gone): nothing is held there any more
+        std::fs::remove_dir_all(dir.path().join("B")).unwrap();
+        assert!(crate::xtra_fingerprints::elsewhere(&state.lock().unwrap()).is_empty());
     }
 
     #[test]

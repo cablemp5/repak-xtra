@@ -75,6 +75,7 @@ pub fn moved(s: &mut crate::AppState, old: &Path, new: &Path, copy: bool) -> boo
 /// old map for that name's other mods: never under `new`'s name there, where the migration would give them to its
 /// namesakes. True when anything changed.
 pub fn renamed(s: &mut crate::AppState, old: &Path, new: &Path, copy: bool) -> bool {
+    let copy = copy || crate::xtra_fingerprints::elsewhere(s).contains(&key(s, old)); // another install still has it under its old name
     let mut changed = moved(s, old, new, copy);
     let (from, to) = (crate::get_mod_key(old), crate::get_mod_key(new));
     if unmigrated(s, &from) {
@@ -99,9 +100,11 @@ pub fn folder_moved(s: &mut crate::AppState, old: &str, new: &str) {
     let (old, new) = (old.trim_matches('/').to_lowercase(), new.trim_matches('/').to_lowercase());
     let under = |k: &str| k.strip_prefix(old.as_str()).filter(|r| r.starts_with('|') || r.starts_with('/')).map(str::to_string);
     let keys: Vec<(String, String)> = s.mod_tags_by_key.keys().filter_map(|k| under(k).map(|r| (k.clone(), format!("{new}{r}")))).collect();
+    let away = crate::xtra_fingerprints::elsewhere(s); // kept for a mod another install has there
     for (from, to) in keys {
         if !s.mod_tags_by_key.contains_key(&to) {
-            if let Some(t) = s.mod_tags_by_key.remove(&from) {
+            let t = if away.contains(&from) { s.mod_tags_by_key.get(&from).cloned() } else { s.mod_tags_by_key.remove(&from) };
+            if let Some(t) = t {
                 s.mod_tags_by_key.insert(to, t);
             }
         }

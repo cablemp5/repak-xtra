@@ -20,6 +20,7 @@ import { useDialogFocus } from './dialogFocus'
 import { offerUndoDelete } from './undoDelete'
 import { SnapshotCard, checkSnapshotLoss } from './SnapshotCard'
 import { SafetyCard, checkBannedPlugins } from './safetyScan'
+import InstallRows, { type Install, useInstalls } from './InstallPicker'
 
 type Alert = ReturnType<typeof useAlert>
 type FileCheck = { name: string; place: string; size: number; sha256: string; found: 'missing' | 'same' | 'old' | 'other' | 'blocked' }
@@ -217,7 +218,11 @@ const withLastCheck = (g: Galacta): Galacta => lastCheck && !g.latest && lastChe
   ? { ...g, latest: lastCheck.latest, published: lastCheck.published, notes: lastCheck.notes, url: lastCheck.url, up_to_date: lastCheck.up_to_date }
   : g
 
-export function SetupPanel({ alert, onClose, focus }: { alert: Alert; onClose: () => void; focus?: string | null }) {
+export function SetupPanel({ alert, onClose, focus, gamePath, onPickInstall }: {
+  alert: Alert; onClose: () => void; focus?: string | null; gamePath: string; onPickInstall: (i: Install) => Promise<void>
+}) {
+  const installs = useInstalls(gamePath)
+  const [picking, setPicking] = useState<string | null>(null) // the install being switched to
   const [bypass, setBypass] = useState<Bypass | null>(null)
   const [galacta, setGalacta] = useState<Galacta | null>(lastCheck)
   const [galactaError, setGalactaError] = useState<string | null>(null) // repakxtra: its state could not be read
@@ -237,8 +242,9 @@ export function SetupPanel({ alert, onClose, focus }: { alert: Alert; onClose: (
 
   // Opened from a grayed-out Generate button: straight to the Mod previews card (its top, so it can still grow as it loads)
   // repakxtra: and a startup toast's card (Snapshots, Ban risk)
-  useEffect(() => { const card = focus && ({ previews: '.su-previews', snapshots: '.su-snapshots', safety: '.su-safety-card' } as Record<string, string>)[focus]; if (card) document.querySelector(card)?.scrollIntoView({ block: 'start' }) }, [focus])
-  useEffect(() => {
+  useEffect(() => { const card = focus && ({ previews: '.su-previews', snapshots: '.su-snapshots', safety: '.su-safety-card', installs: '.su-installs' } as Record<string, string>)[focus]; if (card) document.querySelector(card)?.scrollIntoView({ block: 'start' }) }, [focus])
+  useEffect(() => { // again when another install was picked: the bypass, Galacta, and the folders are each install's own
+    setBypassError(false); setGalactaError(null)
     invoke<Bypass>('setup_bypass_status').then(setBypass).catch(e => { setBypassError(true); alert.warning('Signature bypass not checked', String(e)) }) // repakxtra: the card says so too
     // Its version, What's new and Up to date from the start: without a check this run, a quiet one now (offline: none)
     const at = acted.current // an action from here on makes the quiet check out of date
@@ -249,7 +255,12 @@ export function SetupPanel({ alert, onClose, focus }: { alert: Alert; onClose: (
     }).catch(e => setGalactaError(String(e))) // repakxtra: never Checking… for ever
     invoke<{ id: string; depth: number }[]>('get_folders')   // subfolders by their path below ~mods ("A/B")
       .then(fs => setFolders((fs ?? []).filter(f => f.depth > 0).map(f => f.id))).catch(() => {})
-  }, [])
+  }, [gamePath])
+  const pick = async (i: Install) => {
+    setPicking(i.paks)
+    acted.current++ // a check of the other install that is still out never lands here
+    try { await onPickInstall(i) } finally { setPicking(null) }
+  }
 
   const run = async <T,>(what: string, f: () => Promise<T>) => {
     setBusy(what)
@@ -324,6 +335,17 @@ export function SetupPanel({ alert, onClose, focus }: { alert: Alert; onClose: (
         </div>
 
         <div className="modal-body su-body">
+          {installs.length > 0 && (
+            <section className="su-card su-installs">
+              <div className="su-card-head">
+                <div>
+                  <h3>Game install</h3>
+                  <p>Marvel Rivals is installed more than once. Mods go in the one in use. Your tags and loadouts stay when you switch.</p>
+                </div>
+              </div>
+              <InstallRows installs={installs} busy={picking} disabled={Boolean(busy)} onPick={i => void pick(i)} />
+            </section>
+          )}
           <section className="su-card su-bypass-card">
             <div className="su-card-head">
               <div>
@@ -455,7 +477,7 @@ let startupChecked = false
 let bypassToastShown = false
 
 /** Header button. Shows a dot when the bypass is missing or Galacta has an update, and checks once at start. */
-export default function SetupButton({ alert }: { alert: Alert }) {
+export default function SetupButton({ alert, gamePath, onPickInstall }: { alert: Alert; gamePath: string; onPickInstall: (i: Install) => Promise<void> }) {
   const [open, setOpen] = useState(false)
   const [focus, setFocus] = useState<string | null>(null)
   const [attention, setAttention] = useState(false)
@@ -516,7 +538,7 @@ export default function SetupButton({ alert }: { alert: Alert }) {
       <button type="button" className="btn-settings su-btn" data-tour="setup-btn" data-hotkey="Ctrl+S" onClick={() => setOpen(true)} title="What the game needs to load mods" aria-label={attention || warn ? "Setup, needs attention" : "Setup"}>
         <Wrench size={16} /> <span className="hdr-label">Setup</span> {(attention || warn) && <i className={`su-dot${warn ? ' is-warn' : ''}`} aria-label="Needs attention" />}
       </button>
-      {open && <SetupPanel alert={alert} focus={focus} onClose={() => { setOpen(false); setFocus(null); recheck(); checkLoader() }} />}
+      {open && <SetupPanel alert={alert} focus={focus} gamePath={gamePath} onPickInstall={onPickInstall} onClose={() => { setOpen(false); setFocus(null); recheck(); checkLoader() }} />}
     </>
   )
 }

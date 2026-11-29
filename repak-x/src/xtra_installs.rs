@@ -1,0 +1,212 @@
+//! repakxtra: the installs of the game on this PC (utils.rs find_marvel_rivals) and which one is likely played, from
+//! Repak X v2.4.0's utils.rs (recommend_install, pick_recommended, and the Epic manifest scan). First run and Setup
+//! offer the pick when there are several (custom/InstallPicker.tsx).
+
+use serde::Serialize;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
+
+const PAKS: &str = r"MarvelGame\Marvel\Content\Paks";
+
+/// Adds a Paks folder that is there, once: Steam can list a library twice, and a junction can be a second way to it.
+pub fn add(found: &mut Vec<(PathBuf, &'static str)>, paks: PathBuf, launcher: &'static str) {
+    if paks.is_dir() && !found.iter().any(|(p, _)| same(p, &paks)) {
+        found.push((paks, launcher));
+    }
+}
+
+/// One folder, whatever its spelling (slashes, case, a junction).
+pub fn same(a: &Path, b: &Path) -> bool {
+    let text = |p: &Path| p.to_string_lossy().replace('/', "\\").trim_end_matches('\\').to_lowercase();
+    text(a) == text(b) || matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
+}
+
+/// Epic's installs: each installed game has a JSON .item manifest with its InstallLocation. One that cannot be read, is
+/// no manifest, or names a folder that is gone is skipped.
+pub fn epic(manifests: &Path, found: &mut Vec<(PathBuf, &'static str)>) {
+    for entry in fs::read_dir(manifests).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("item")) {
+            continue;
+        }
+        let Ok(text) = fs::read_to_string(&path) else { continue };
+        let Ok(json) = serde_json::from_str::<serde_json::Value>(text.trim_start_matches('\u{feff}')) else { continue };
+        let at = json["InstallLocation"].as_str().map(PathBuf::from).filter(|p| p.is_absolute());
+        if let Some(at) = at {
+            add(found, at.join(PAKS), "epic");
+        }
+    }
+}
+
+/// Loading Bay's installs: "Loading Bay Games" on each drive.
+/// shortcut: a library folder under another name is not found (Browse still is), read its config if people use them
+pub fn loading_bay(roots: impl Iterator<Item = PathBuf>, found: &mut Vec<(PathBuf, &'static str)>) {
+    for root in roots {
+        add(found, root.join(r"Loading Bay Games\Marvel Rivals").join(PAKS), "loadingbay");
+    }
+}
+
+/// Which of several installs the user most likely plays, with the reason, or None when the evidence doesn't single one
+/// out (better no hint than a wrong one).
+pub fn recommend_install(installs: &[PathBuf]) -> Option<(usize, &'static str)> {
+    let signals: Vec<(bool, Option<SystemTime>)> = installs
+        .iter()
+        .map(|paks| {
+            let entries: Vec<_> = fs::read_dir(paks).map(|rd| rd.flatten().collect()).unwrap_or_default();
+            // shortcut: assumes the game ships no subfolders in Paks, so any non-empty subfolder is a mods folder
+            let has_mods = entries.iter().any(|e| e.path().is_dir() && fs::read_dir(e.path()).is_ok_and(|mut rd| rd.next().is_some()));
+            let newest_pak = entries
+                .iter()
+                .filter(|e| e.path().extension().is_some_and(|x| x == "pak"))
+                .filter_map(|e| e.metadata().and_then(|m| m.modified()).ok())
+                .max();
+            (has_mods, newest_pak)
+        })
+        .collect();
+    pick_recommended(&signals)
+}
+
+/// 1. the only install with mods; 2. among the tied, the only one whose game paks are over a day newer than the rest
+/// (it got the latest patch, the others went stale).
+fn pick_recommended(signals: &[(bool, Option<SystemTime>)]) -> Option<(usize, &'static str)> {
+    let with_mods: Vec<usize> = (0..signals.len()).filter(|&i| signals[i].0).collect();
+    if with_mods.len() == 1 {
+        return Some((with_mods[0], "has your mods"));
+    }
+    let pool: Vec<usize> = if with_mods.is_empty() { (0..signals.len()).collect() } else { with_mods };
+    let best = *pool.iter().max_by_key(|&&i| signals[i].1)?;
+    let best_time = signals[best].1?;
+    let day = Duration::from_secs(86_400);
+    let clear_winner = pool.iter().filter(|&&i| i != best).all(|&i| match signals[i].1 {
+        Some(t) => best_time.duration_since(t).is_ok_and(|d| d > day),
+        None => true,
+    });
+    clear_winner.then_some((best, "most recently updated"))
+}
+
+#[derive(Serialize, Debug, PartialEq)]
+pub struct Install {
+    /// Its Paks folder: what auto_detect_game_path takes as the pick
+    paks: String,
+    launcher: &'static str,
+    /// Why it is the recommended one, on at most one of several
+    reason: Option<&'static str>,
+    /// The saved mods folder is in it
+    current: bool,
+}
+
+/// The installs for the picker, the recommended one first. `saved`: the mods folder in use ("" for none).
+fn listed(installs: Vec<(PathBuf, &'static str)>, saved: &Path) -> Vec<Install> {
+    let paths: Vec<PathBuf> = installs.iter().map(|(p, _)| p.clone()).collect();
+    let rec = if paths.len() > 1 { recommend_install(&paths) } else { None };
+    let mut out: Vec<Install> = installs
+        .into_iter()
+        .enumerate()
+        .map(|(i, (p, launcher))| Install {
+            current: saved.ancestors().any(|a| !a.as_os_str().is_empty() && same(a, &p)),
+            paks: p.to_string_lossy().into_owned(),
+            launcher,
+            reason: rec.filter(|(r, _)| *r == i).map(|(_, why)| why),
+        })
+        .collect();
+    out.sort_by_key(|i| i.reason.is_none());
+    out
+}
+
+/// Every install found, for First run and Setup.
+#[tauri::command]
+pub async fn xtra_game_installs(state: tauri::State<'_, Arc<Mutex<crate::AppState>>>) -> Result<Vec<Install>, String> {
+    let saved = state.lock().unwrap().game_path.clone();
+    tauri::async_runtime::spawn_blocking(move || listed(crate::utils::find_marvel_rivals(), &saved)).await.map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn picks_by_mods_then_clear_update_gap() {
+        let now = SystemTime::now();
+        let old = now - Duration::from_secs(3 * 86_400);
+        let recent = now - Duration::from_secs(3_600);
+        // only install with mods wins even if older
+        assert_eq!(pick_recommended(&[(false, Some(now)), (true, Some(old))]), Some((1, "has your mods")));
+        // no mods: clearly newer paks win; empty/fake install loses
+        assert_eq!(pick_recommended(&[(false, Some(old)), (false, Some(now))]), Some((1, "most recently updated")));
+        assert_eq!(pick_recommended(&[(false, None), (false, Some(old))]), Some((1, "most recently updated")));
+        // both patched the same day: no confident pick
+        assert_eq!(pick_recommended(&[(false, Some(recent)), (false, Some(now))]), None);
+        // both have mods and same patch: no pick
+        assert_eq!(pick_recommended(&[(true, Some(now)), (true, Some(recent))]), None);
+        // nothing to go on
+        assert_eq!(pick_recommended(&[(false, None), (false, None)]), None);
+    }
+
+    fn install(at: &Path) -> PathBuf {
+        let paks = at.join(PAKS);
+        fs::create_dir_all(&paks).unwrap();
+        paks
+    }
+
+    #[test]
+    fn epic_manifests_are_read_and_broken_ones_skipped() {
+        let dir = tempfile::tempdir().unwrap();
+        let manifests = dir.path().join("Manifests");
+        fs::create_dir_all(&manifests).unwrap();
+        let paks = install(&dir.path().join("Epic Games").join("MarvelRivals"));
+        install(&dir.path().join("other"));
+        let item = |name: &str, bytes: &[u8]| fs::write(manifests.join(name), bytes).unwrap();
+        let of = |p: &Path| serde_json::json!({ "DisplayName": "x", "InstallLocation": p.to_string_lossy() }).to_string();
+        item("cut.item", b"{ \"InstallLocation\": \"C:\\\\Gam");
+        item("empty.item", b"");
+        item("binary.item", &[0xff, 0xfe, 0x00, 0x7b]);
+        item("list.item", b"[1, 2]");
+        item("number.item", b"{ \"InstallLocation\": 5 }");
+        item("none.item", b"{ \"DisplayName\": \"x\" }");
+        item("blank.item", b"{ \"InstallLocation\": \"\" }");
+        item("relative.item", b"{ \"InstallLocation\": \"MarvelRivals\" }");
+        item("gone.item", of(&dir.path().join("uninstalled")).as_bytes());
+        item("game.json", of(&dir.path().join("other")).as_bytes());
+        fs::create_dir_all(manifests.join("folder.item")).unwrap();
+        let mut found = Vec::new();
+        epic(&manifests, &mut found);
+        assert!(found.is_empty(), "{found:?}");
+        // a real one, as Epic writes it (a BOM too), and a second manifest naming the same folder another way
+        item("rivals.item", format!("\u{feff}{}", of(&dir.path().join("Epic Games").join("MarvelRivals"))).as_bytes());
+        item("twin.item", of(Path::new(&dir.path().join("Epic Games").join("marvelrivals").to_string_lossy().replace('\\', "/"))).as_bytes());
+        epic(&manifests, &mut found);
+        assert_eq!(found.len(), 1);
+        assert!(same(&found[0].0, &paks) && found[0].1 == "epic");
+        epic(&dir.path().join("no launcher here"), &mut found);
+        assert_eq!(found.len(), 1);
+    }
+
+    #[test]
+    fn installs_are_listed_recommended_first_and_the_saved_one_marked() {
+        let dir = tempfile::tempdir().unwrap();
+        let steam = install(&dir.path().join("steam"));
+        let mut found = Vec::new();
+        add(&mut found, steam.clone(), "steam");
+        add(&mut found, PathBuf::from(steam.to_string_lossy().to_uppercase().replace('\\', "/")), "steam");
+        add(&mut found, dir.path().join("gone").join(PAKS), "steam");
+        loading_bay([dir.path().join("no drive"), dir.path().to_path_buf()].into_iter(), &mut found);
+        assert_eq!(found.len(), 1, "once, and only what is there");
+        assert_eq!(listed(found.clone(), Path::new(""))[0].reason, None, "one install: nothing to recommend");
+
+        let bay = install(&dir.path().join("Loading Bay Games").join("Marvel Rivals"));
+        loading_bay([dir.path().to_path_buf()].into_iter(), &mut found);
+        assert_eq!(found[1], (bay.clone(), "loadingbay"));
+        fs::create_dir_all(bay.join("~mods")).unwrap();
+        fs::create_dir_all(steam.join("~mods")).unwrap();
+        assert!(listed(found.clone(), Path::new("")).iter().all(|i| i.reason.is_none() && !i.current), "empty mods folders say nothing");
+        fs::write(bay.join("~mods").join("Skin_9999999_P.pak"), b"x").unwrap();
+        let l = listed(found.clone(), &steam.join("~mods"));
+        assert_eq!((l[0].launcher, l[0].reason, l[0].current), ("loadingbay", Some("has your mods"), false));
+        assert_eq!((l[1].launcher, l[1].reason, l[1].current), ("steam", None, true));
+        // a mods folder anywhere else is in none of them, one deeper in an install is
+        assert!(listed(found.clone(), &dir.path().join("My mods")).iter().all(|i| !i.current));
+        assert!(listed(found, &bay.join("~mods").join("sub"))[0].current);
+    }
+}

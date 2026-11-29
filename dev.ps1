@@ -9,7 +9,8 @@
 #                and preview kit live in %LOCALAPPDATA%\repakxtra-sandbox (emptied at each start, -Keep keeps it), the game
 #                it finds is an empty fake one there, and Blender counts as missing until a simulated install. The
 #                bypass, Project Galacta and the preview kit install for real, into the sandbox. Your library is never touched.
-param([switch]$Sandbox, [switch]$Keep)
+#   .\dev.ps1 -Sandbox -Installs   with a fake Epic and a fake Loading Bay install beside it, to try the install picker.
+param([switch]$Sandbox, [switch]$Keep, [switch]$Installs)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 $env:VITE_REPAKXTRA_TEST = ''
@@ -60,6 +61,18 @@ if ($Sandbox) {
     $env:APPDATA = "$box\AppData\Roaming"
     $env:LOCALAPPDATA = "$box\AppData\Local"
     $env:REPAKXTRA_SANDBOX_GAME = "$game\Content\Paks" # utils.rs find_marvel_rivals, debug builds only
+    Remove-Item Env:REPAKXTRA_SANDBOX_INSTALLS -ErrorAction SilentlyContinue
+    if ($Installs) {
+        $env:REPAKXTRA_SANDBOX_INSTALLS = $box
+        $epic = "$box\Epic Games\MarvelRivals"
+        foreach ($at in $epic, "$box\Loading Bay Games\Marvel Rivals") {
+            New-Item -ItemType Directory -Force "$at\MarvelGame\Marvel\Content\Paks", "$at\MarvelGame\Marvel\Binaries\Win64" | Out-Null
+        }
+        New-Item -ItemType Directory -Force "$box\EpicManifests" | Out-Null
+        # as Epic's launcher writes them: one for each game, here with one cut short beside it
+        @{ DisplayName = 'Marvel Rivals'; InstallLocation = $epic } | ConvertTo-Json | Set-Content -Encoding UTF8 "$box\EpicManifests\rivals.item"
+        '{ "InstallLocation": "C:\\cut' | Set-Content "$box\EpicManifests\broken.item"
+    }
     $env:REPAKXTRA_SANDBOX_BLENDER = '1'                # xtra_kit.rs, debug builds only
     Write-Host "Sandbox: $box"
 }

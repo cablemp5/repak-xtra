@@ -51,6 +51,7 @@ mod xtra_mutation;
 mod xtra_updater; // repakxtra: applies an update without string-built shell commands
 mod xtra_repair; // repakxtra: Settings > Check app files and Repair
 mod xtra_conflicts; // repakxtra: conflict comparison by normalized asset path, cached file lists
+mod xtra_installs; // repakxtra: the game installs found, and the recommended one
 mod xtra_heroes; // repakxtra: the hero and skin folder of an asset path
 mod xtra_game; // repakxtra: the game update notice
 mod xtra_role; // repakxtra: Claim role on cable's Discord card
@@ -604,23 +605,38 @@ async fn set_game_path(
     Ok(mods_path.to_string_lossy().to_string()) // repakxtra: the folder actually stored
 }
 
+/// repakxtra: `paks` picks one of xtra_game_installs, replacing the saved folder. Without it a single install is used
+/// (`launcher` says whose), and with several nothing changes: `several` tells the caller to let the user pick.
 #[tauri::command]
 async fn auto_detect_game_path(
     state: State<'_, Arc<Mutex<AppState>>>,
     window: Window,
     watcher_state: State<'_, WatcherState>,
     replace: Option<bool>,
+    paks: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    match find_marvel_rivals() {
-        Some(game_root) => {
+    let installs = find_marvel_rivals();
+    let replace = replace == Some(true) || paks.is_some();
+    let picked = match &paks {
+        Some(p) => match installs.into_iter().find(|(path, _)| xtra_installs::same(path, Path::new(p))) {
+            Some(found) => Some(found),
+            None => return Err("That install was not found any more. Look again.".to_string()),
+        },
+        None if installs.len() > 1 => {
+            let saved = state.lock().unwrap().game_path.clone();
+            return Ok(serde_json::json!({ "path": saved.to_string_lossy(), "several": true }));
+        }
+        None => installs.into_iter().next(),
+    };
+    match picked {
+        Some((game_root, launcher)) => {
             // game_path should be the ~mods directory (matching egui behavior)
             let mods_path = game_root.join("~mods");
 
             // repakxtra: a saved folder that still exists is never replaced without asking: it stays, and the found one
             // comes back as `found` for the caller to offer (replace: true is the yes)
             let saved = state.lock().unwrap().game_path.clone();
-            let same = |a: &Path, b: &Path| a.to_string_lossy().replace('/', "\\").to_lowercase() == b.to_string_lossy().replace('/', "\\").to_lowercase();
-            if replace != Some(true) && !saved.as_os_str().is_empty() && saved.is_dir() && !same(&saved, &mods_path) {
+            if !replace && !saved.as_os_str().is_empty() && saved.is_dir() && !xtra_installs::same(&saved, &mods_path) {
                 ui_log::info("GamePath", format!("Kept the saved mods folder {} (found {})", saved.display(), mods_path.display()));
                 return Ok(serde_json::json!({ "path": saved.to_string_lossy(), "found": mods_path.to_string_lossy() }));
             }
@@ -641,15 +657,19 @@ async fn auto_detect_game_path(
 
             {
                 let mut state = state.lock().unwrap();
-                state.game_path = mods_path.clone();
-                save_state(&state).map_err(|e| e.to_string())?;
+                // repakxtra: a folder that could not be saved is not used either, so this run and the next agree
+                let old = std::mem::replace(&mut state.game_path, mods_path.clone());
+                if let Err(e) = save_state(&state) {
+                    state.game_path = old;
+                    return Err(format!("The game folder could not be saved, so it was not changed: {e}"));
+                }
             }
             let _ = watch_mods_folder(&window, &mods_path, &watcher_state); // repakxtra: the watcher follows the new folder
             ui_log::success(
                 "GamePath",
                 format!("Detected Marvel Rivals mods folder: {}", mods_path.display()),
             );
-            Ok(serde_json::json!({ "path": mods_path.to_string_lossy() }))
+            Ok(serde_json::json!({ "path": mods_path.to_string_lossy(), "launcher": launcher }))
         }
         None => {
             let error_msg = "Could not auto-detect Marvel Rivals installation".to_string();
@@ -7573,6 +7593,9 @@ fn log_dir() -> PathBuf {
 }
 
 fn save_state(state: &AppState) -> std::io::Result<()> {
+    if cfg!(test) {
+        return Ok(()); // repakxtra: tests never touch the real settings
+    }
     let dir = app_dir();
     std::fs::create_dir_all(&dir)?;
     let path = dir.join("repakxtra-state.json"); // repakxtra: its own file, so an open Repak X never overwrites it
@@ -9122,6 +9145,8 @@ fn main() {
             get_game_path,
             set_game_path,
             auto_detect_game_path,
+            xtra_installs::xtra_game_installs, // repakxtra
+            xtra_fingerprints::xtra_other_install_keys, // repakxtra
             start_file_watcher,
             get_pak_files,
             get_pak_files_in_folder,

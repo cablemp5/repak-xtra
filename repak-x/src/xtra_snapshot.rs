@@ -14,6 +14,8 @@ use walkdir::WalkDir;
 
 /// The newest snapshots kept: making a fourth deletes the oldest.
 const KEEP: usize = 3;
+/// In a snapshot: the mods folder it is of (none in an imported or older one).
+const OF: &str = "of.txt";
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct Snapshot {
@@ -155,6 +157,7 @@ fn create_at(root: &Path, id: &str, mods: &Path, win64: &Path) -> Result<Snapsho
     let prev = list_at(root).first().map(|x| root.join(&x.id));
     let made = copy_all(&m, mods, &staging.join("mods"), prev.as_ref().map(|p| p.join("mods")).as_deref())
         .and_then(|_| copy_all(&s, win64, &staging.join("win64"), prev.as_ref().map(|p| p.join("win64")).as_deref()));
+    let _ = fs::write(staging.join(OF), mods.to_string_lossy().as_bytes());
     if let Err(e) = made {
         let _ = fs::remove_dir_all(&staging);
         return Err(format!("Could not make the backup: {e}"));
@@ -247,7 +250,8 @@ fn list_at(root: &Path) -> Vec<Snapshot> {
     let mut out: Vec<_> = fs::read_dir(root).into_iter().flatten().flatten().filter_map(|e| {
         let id = e.file_name().to_string_lossy().to_string();
         let created = id.parse().ok()?;
-        let all = files(&e.path());
+        let mut all = files(&e.path());
+        all.retain(|(p, _)| p.as_path() != Path::new(OF));
         Some(Snapshot { id, created, files: all.len(), bytes: all.iter().map(|f| f.1).sum() })
     }).collect();
     out.sort_by(|a, b| b.created.cmp(&a.created));
@@ -376,12 +380,20 @@ pub async fn snapshot_create(state: State<'_, Arc<Mutex<crate::AppState>>>) -> R
     blocking(move || create_at(&root(), &id, &mods, &win64)).await
 }
 
+/// The snapshot is of another mods folder that is still there (another install of the game).
+fn of_another(snap: &Path, mods: &Path) -> bool {
+    fs::read_to_string(snap.join(OF)).is_ok_and(|of| !crate::xtra_installs::same(Path::new(&of), mods) && Path::new(&of).is_dir())
+}
+
 /// How much of the newest snapshot is gone: (snapshot, mod files gone, Setup files gone). The startup check reads it.
 #[tauri::command]
 pub async fn snapshot_missing(state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<Option<(Snapshot, usize, usize)>, String> {
     let (mods, win64) = dirs_of(&state)?;
     blocking(move || {
         let Some(newest) = list_at(&root()).into_iter().next() else { return Ok(None) };
+        if of_another(&root().join(&newest.id), &mods) {
+            return Ok(None); // another install's backup: nothing of this one is gone
+        }
         let (m, s) = missing_at(&root().join(&newest.id), &mods, &win64);
         Ok(Some((newest, m.len(), s.len())))
     }).await
@@ -435,6 +447,13 @@ mod tests {
         put(&win64.join("plugins/Bypass.asi"), "asi");
         let s = create_at(&root, "100", &mods, &win64).unwrap();
         assert_eq!((s.files, s.bytes), (6, 4 + 4 + 3 + 3 + 6 + 3));
+
+        // another install of the game does not count as missing files, until this mods folder itself is gone
+        let snap = root.join("100");
+        assert!(of_another(&snap, &t.path().join("other")) && !of_another(&snap, &mods));
+        fs::rename(&mods, t.path().join("moved")).unwrap();
+        assert!(!of_another(&snap, &t.path().join("other")));
+        fs::rename(t.path().join("moved"), &mods).unwrap();
 
         // a game update: one mod and the bypass gone; others renamed, switched off, or changed by the user since
         fs::remove_file(mods.join("Gone_P.pak")).unwrap();

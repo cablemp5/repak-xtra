@@ -33,6 +33,7 @@ import { isBuiltin } from './builtinRows'
 import { freeMods, smartRules } from './SmartLoadouts'
 import { type Proposal, propose } from './smartGroups'
 import { silhouetteOf } from './silhouettes'
+import InstallRows, { type Install, recommended, useInstalls } from './InstallPicker'
 import { generatePreviews, hasPreview, refreshPreviewsAvailable, usePreviewUrl, usePreviewVersion } from './previews'
 import { nameKey } from './loadoutIdentity'
 import { plural } from './modName'
@@ -64,6 +65,7 @@ export type Flow = {
   checkStatus: () => void; run: (what: string, f: () => Promise<void>) => Promise<void>
   installBypass: () => void; installGalacta: () => void; setUpAll: () => Promise<void>; setUpMissing: () => Promise<string[] | null>
   onAutoDetect: () => Promise<void>; onBrowse: () => Promise<void>; addFiles: () => void
+  installs: Install[]; picking: string | null; pickInstall: (i: Install) => Promise<void> // the installs to pick from, when there are several
   kit: ReturnType<typeof usePreviewKit>; shortcut: ReturnType<typeof useShortcut>
   enableDrp: boolean; onSetDrp: (on: boolean) => void
   finish: (p?: Pending) => void
@@ -147,10 +149,11 @@ const findGame = (f: Flow) => {
   const where = '…\\' + f.gamePath.split(/[\\/]/).filter(Boolean).slice(-2).join('\\') // the last two folders, the whole path in its tooltip
   return (
     <Step n={1} done={Boolean(f.gamePath)} title="Find the game"
-      action={!f.gamePath && <>
+      action={!f.gamePath && !f.installs.length && <>
         <StepButton className="btn-primary" working={f.busy === 'find' && 'Looking'} label="Find it" disabled={Boolean(f.busy)} onClick={() => f.run('find', f.onAutoDetect)} />
         <button type="button" className="lo-text-btn" onClick={() => f.onBrowse()}>Browse…</button></>}>
-      <p>{!f.gamePath ? 'Not found yet. Find it searches your Steam libraries and Loading Bay games.' : <>Found. Mods go to <code title={f.gamePath}>{where}</code></>}</p>
+      <p>{!f.gamePath ? (f.installs.length ? <>Installed more than once. Pick the one you play, or <button type="button" className="su-link" onClick={() => f.onBrowse()}>browse for another folder</button>.</> : 'Not found yet. Find it searches your Steam, Epic Games, and Loading Bay installs.') : <>Found. Mods go to <code title={f.gamePath}>{where}</code></>}</p>
+      {f.installs.length > 0 && <InstallRows installs={f.installs} busy={f.picking} disabled={Boolean(f.busy)} onPick={i => void f.pickInstall(i)} />}
     </Step>
   )
 }
@@ -181,6 +184,7 @@ const setup: Page = {
     const bypassOn = f.bypass?.state === 'installed'
     const galactaOn = Boolean(f.galacta?.installed && !f.galacta.disabled)
     const all = Boolean(f.gamePath && bypassOn && galactaOn)
+    const mustPick = noGame && f.installs.length > 0 && !recommended(f.installs)
     const bypassText = bypassOn ? 'Installed. Mods load from the next game launch.'
       : f.bypass?.state === 'disabled' ? 'Installed but turned off. Mods that need it will not load.'
       : f.bypass?.state === 'outdated' ? 'An older version is installed. Update it so mods also load in the performance DLC launcher.'
@@ -208,9 +212,9 @@ const setup: Page = {
             </Step>
           </ol>
           {/* One click for the three steps, in order, each showing its own progress (cable, 2026-10-21: as frictionless as possible) */}
-          {!all && <StepButton className="btn-primary ob-all" disabled={Boolean(f.busy) || (f.bypass === null && !f.bypassError)} onClick={f.setUpAll} label="Set up all three"
+          {!all && <StepButton className="btn-primary ob-all" disabled={Boolean(f.busy || f.picking) || (f.bypass === null && !f.bypassError) || mustPick} onClick={f.setUpAll} label="Set up all three"
             working={f.busy === 'find' ? 'Finding the game' : f.busy === 'bypass' ? 'Installing the bypass' : f.busy === 'galacta' ? `Installing ${LOADER_NAME}` : null}
-            title={`Finds the game, installs the signature bypass and ${LOADER_NAME}, one after another`} />}
+            title={mustPick ? 'Pick the install first' : `Finds the game, installs the signature bypass and ${LOADER_NAME}, one after another`} />}
         </div>
         <Folder f={f} />
       </div>
@@ -460,7 +464,7 @@ export const PAGES: Page[] = [
  *  the flow getting longer). A step a path skips shows as done once passed. */
 const RAIL = [...new Set(PAGES.flatMap(p => p.step ? [p.step] : []))]
 
-export default function FirstRun({ alert, gamePath, mods: allMods, details, installing, enableDrp, onSetDrp, onAutoDetect, onBrowse, onAddFiles, onTour }: {
+export default function FirstRun({ alert, gamePath, mods: allMods, details, installing, enableDrp, onSetDrp, onAutoDetect, onPickInstall, onBrowse, onAddFiles, onTour }: {
   alert: Alert
   onTour: () => void // plays the tour (App's OnboardingTour)
   installing: boolean // App's install panel is open
@@ -470,6 +474,7 @@ export default function FirstRun({ alert, gamePath, mods: allMods, details, inst
   enableDrp: boolean
   onSetDrp: (on: boolean) => void
   onAutoDetect: () => Promise<void>
+  onPickInstall: (i: Install) => Promise<void>
   onBrowse: () => Promise<void>
   onAddFiles: (paths: string[], asMods?: boolean) => Promise<void>
 }) {
@@ -490,6 +495,8 @@ export default function FirstRun({ alert, gamePath, mods: allMods, details, inst
   const kit = usePreviewKit(alert)
   const shortcut = useShortcut()
   const detected = useRef(false)
+  const installs = useInstalls(gamePath, open)
+  const [picking, setPicking] = useState<string | null>(null)
   const startMods = useRef<Set<string> | null>(null) // the mods there when the flow opened: the rest are "just added"
   const resume = useRef<{ count: number; seen: boolean } | null>(null) // hidden for an install: the mod count then, and whether the install panel opened
   const focus = useDialogFocus(open, () => close()) // focus inside, Tab stays inside, Esc closes (a changelog above it first), back to the opener
@@ -627,8 +634,13 @@ export default function FirstRun({ alert, gamePath, mods: allMods, details, inst
     } catch (e) { alert.warning('Setup', String(e)); return null } finally { setBusy(null) }
     return did
   }
+  const pickInstall = async (i: Install) => {
+    setPicking(i.paks)
+    try { await onPickInstall(i) } finally { setPicking(null) }
+  }
   const setUpAll = async () => {
-    if (!gamePath) { setBusy('find'); await onAutoDetect().catch(() => undefined) }
+    const best = recommended(installs) // several installs: the recommended one (without one the button waits for a pick)
+    if (!gamePath) { setBusy('find'); await (best ? pickInstall(best) : onAutoDetect().catch(() => undefined)) }
     await setUpMissing()
   }
   const addFiles = async () => {
@@ -649,7 +661,7 @@ export default function FirstRun({ alert, gamePath, mods: allMods, details, inst
 
   const f: Flow = {
     alert, gamePath, hasMods, installedCount: installed.length, smart, shots, freeCount: free.length, newMods, made, auto, setAuto, busy, finished, bypass, bypassError, galacta, galactaStep, checkStatus, run, installBypass, installGalacta,
-    setUpAll, setUpMissing, onAutoDetect, onBrowse, addFiles, kit, shortcut, enableDrp, onSetDrp, finish: finishFlow, answer,
+    setUpAll, setUpMissing, onAutoDetect, onBrowse, installs, picking, pickInstall, addFiles, kit, shortcut, enableDrp, onSetDrp, finish: finishFlow, answer,
     next: () => move(1), back: () => move(-1), close,
   }
   const last = at === ids[ids.length - 1]

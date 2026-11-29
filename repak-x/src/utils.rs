@@ -465,27 +465,30 @@ pub fn get_current_pak_characteristics(mod_contents: Vec<String>) -> String {
     chars.mod_type
 }
 
-pub fn find_marvel_rivals() -> Option<PathBuf> {
+/// Finds every installed copy of the game's Paks folder, each with its launcher
+/// ("steam" / "epic" / "loadingbay").
+pub fn find_marvel_rivals() -> Vec<(PathBuf, &'static str)> {
+    let mut found: Vec<(PathBuf, &'static str)> = Vec::new();
     #[cfg(debug_assertions)]
     if let Some(paks) = std::env::var_os("REPAKXTRA_SANDBOX_GAME") {
-        return Some(PathBuf::from(paks)); // repakxtra: dev.ps1 -Sandbox, a fake game folder
+        // repakxtra: dev.ps1 -Sandbox, a fake game folder, and with -Installs fake Epic and Loading Bay ones beside it
+        found.push((PathBuf::from(paks), "steam"));
+        if let Some(root) = std::env::var_os("REPAKXTRA_SANDBOX_INSTALLS").map(PathBuf::from) {
+            crate::xtra_installs::epic(&root.join("EpicManifests"), &mut found);
+            crate::xtra_installs::loading_bay(std::iter::once(root), &mut found);
+        }
+        return found;
     }
     for lib in get_steam_library_paths() {
-        let path = lib.join("steamapps/common/MarvelRivals/MarvelGame/Marvel/Content/Paks");
-        if path.exists() {
-            return Some(path);
-        }
+        crate::xtra_installs::add(&mut found, lib.join(r"steamapps\common\MarvelRivals\MarvelGame\Marvel\Content\Paks"), "steam");
     }
-    // repakxtra: the Loading Bay launcher installs to "<drive>:\Loading Bay Games" on the drive the player picked
     #[cfg(target_os = "windows")]
-    for drive in 'C'..='Z' {
-        let path = PathBuf::from(format!(r"{drive}:\Loading Bay Games\Marvel Rivals\MarvelGame\Marvel\Content\Paks"));
-        if path.exists() {
-            return Some(path);
-        }
+    {
+        let data = std::env::var_os("ProgramData").map_or_else(|| PathBuf::from(r"C:\ProgramData"), PathBuf::from);
+        crate::xtra_installs::epic(&data.join(r"Epic\EpicGamesLauncher\Data\Manifests"), &mut found);
+        crate::xtra_installs::loading_bay(('C'..='Z').map(|d| PathBuf::from(format!(r"{d}:\"))), &mut found);
     }
-    println!("Marvel Rivals not found.");
-    None
+    found
 }
 
 /// Reads `libraryfolders.vdf` to find additional Steam libraries.
