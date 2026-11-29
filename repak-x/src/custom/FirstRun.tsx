@@ -474,7 +474,7 @@ export default function FirstRun({ alert, gamePath, mods: allMods, details, inst
   enableDrp: boolean
   onSetDrp: (on: boolean) => void
   onAutoDetect: () => Promise<void>
-  onPickInstall: (i: Install) => Promise<string[] | null>
+  onPickInstall: (i: Install) => Promise<string[] | null | undefined>
   onBrowse: () => Promise<void>
   onAddFiles: (paths: string[], asMods?: boolean) => Promise<void>
 }) {
@@ -638,7 +638,7 @@ export default function FirstRun({ alert, gamePath, mods: allMods, details, inst
     setPicking(i.paks); setBusy('find') // the installs' buttons wait: they act on the one in use
     try {
       const there = await onPickInstall(i)
-      startMods.current = there ? new Set(there) : null // what the install already holds is not "just added" (unread: nothing is)
+      if (there !== undefined) startMods.current = there && new Set(there) // what the install already holds is not "just added" (unread: nothing is)
     } finally { setPicking(null); setBusy(b => (b === 'find' ? null : b)) } // the background setup may have begun its own step
   }
   const setUpAll = async () => {

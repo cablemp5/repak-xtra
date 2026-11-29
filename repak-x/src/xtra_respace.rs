@@ -108,16 +108,18 @@ fn follow_tags(s: &mut crate::AppState, root: &Path, paths: &[PathBuf], found: &
 static TURN: Mutex<()> = Mutex::new(());
 
 /// The records and the tags after a scan, as one step no other scan is in the middle of: the mods found renamed or moved
-/// (this scan's first, then the replays) and the tags' moves. None when another install was picked meanwhile: what this
-/// scan found is found again by the next one, since tags copy only as a rename is found. `seen`: the records before the
-/// wait for another scan's turn. When that one changed them its answer stands, and this older walk relinks nothing.
-/// `between` runs between the records and the tags (a test's switch).
-fn follow(root: &Path, paths: &[PathBuf], state: &Arc<Mutex<crate::AppState>>, away: &HashSet<String>, seen: crate::xtra_fingerprints::Prints, between: &dyn Fn()) -> Option<(Vec<(PathBuf, PathBuf)>, Vec<(String, String)>)> {
+/// (this scan's first, then the replays) and the tags' moves. None, and nothing follows, when the walk is out of date once it
+/// is this scan's turn: another scan changed the records since before it (`seen`), or a mod change ran (`current` is
+/// false). None too when another install was picked meanwhile: what this scan found is found again by the next one, since
+/// tags copy only as a rename is found. `between` runs between the records and the tags (a test's switch).
+fn follow(root: &Path, paths: &[PathBuf], state: &Arc<Mutex<crate::AppState>>, away: &HashSet<String>, seen: crate::xtra_fingerprints::Prints, current: &dyn Fn() -> bool, between: &dyn Fn()) -> Option<(Vec<(PathBuf, PathBuf)>, Vec<(String, String)>)> {
     use crate::xtra_fingerprints as prints;
     let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     let before = prints::records(root, state);
-    let stale = prints::unhashed(&seen) != prints::unhashed(&before);
-    let mut found = if stale { Vec::new() } else { prints::scan(root, paths, state) };
+    if !current() || prints::unhashed(&seen) != prints::unhashed(&before) {
+        return None;
+    }
+    let mut found = prints::scan(root, paths, state);
     let fresh = found.len(); // found by this scan; the rest are replays
     for (p, from) in paths.iter().zip(prints::relinked_from(root, paths, state)) {
         if let Some(from) = from.filter(|_| !found.iter().any(|(_, n)| n == p)) {
@@ -142,13 +144,12 @@ fn follow(root: &Path, paths: &[PathBuf], state: &Arc<Mutex<crate::AppState>>, a
 
 /// After a full scan of `root` found `paths` (`era`: xtra_mutation::era before the walk): tags, previews, and install records follow mods renamed this way. The
 /// mods whose tags or previews followed go in the activity log (install records are not shown anywhere). False when it
-/// could not look (then loadouts wait too).
-pub fn relink(root: &Path, paths: &[PathBuf], state: &Arc<Mutex<crate::AppState>>, era: Option<u64>) -> bool {
+/// could not look (then loadouts wait too). `seen`: the records before the walk.
+pub fn relink(root: &Path, paths: &[PathBuf], state: &Arc<Mutex<crate::AppState>>, era: Option<u64>, seen: crate::xtra_fingerprints::Prints) -> bool {
     // a mod change (a restore, a VFX update moving a file aside, a toggle) that ran during the walk (`era` is from before
     // it) or runs now may have left the walk a half-done folder: the next scan relinks. Holding the gate
     // keeps restores and cleanups out until it is done, without counting as one (scans beside it stay quiet).
     let Some(_reading) = crate::xtra_mutation::reading() else { return false };
-    let seen = crate::xtra_fingerprints::records(root, state);
     // what another install of the game still has is not gone: its data stays, and a mod renamed here gets a copy (tags as
     // the rename is found, the rest also on a later scan)
     let away = crate::xtra_fingerprints::elsewhere(root, state);
@@ -164,7 +165,7 @@ pub fn relink(root: &Path, paths: &[PathBuf], state: &Arc<Mutex<crate::AppState>
     // mods renamed or moved outside the app (xtra_fingerprints.rs), (old path, new path): those found now and, again,
     // those found in the last 7 days, so a store that had to wait (a preview run holding the folder) follows on a later
     // scan. Each store keys them its own way, and `pairs` never moves anything twice (the old key must still hold data).
-    let Some((found, tags)) = follow(root, paths, state, &away, seen, &|| ()) else { return false };
+    let Some((found, tags)) = follow(root, paths, state, &away, seen, &|| crate::xtra_mutation::era() == era, &|| ()) else { return false };
     let moved = |key: &dyn Fn(&Path) -> String| found.iter().map(|(o, n)| (key(o), key(n))).collect::<Vec<_>>();
 
     let tag_key = |p: &Path| crate::xtra_dupes::key(root, p);
@@ -258,7 +259,7 @@ mod tests {
         paths.sort();
         let away = crate::xtra_fingerprints::elsewhere(root, state);
         let seen = crate::xtra_fingerprints::records(root, state);
-        follow(root, &paths, state, &away, seen, &|| ()).unwrap().0
+        follow(root, &paths, state, &away, seen, &|| true, &|| ()).unwrap().0
     }
 
     fn files(root: &Path) -> Vec<PathBuf> {
@@ -287,7 +288,7 @@ mod tests {
             assert!(TURN.try_lock().is_err(), "and no other scan is in the middle");
             state.lock().unwrap().game_path = b.clone();
         };
-        assert!(follow(&a, &files(&a), &state, &away, before.clone(), &switch).is_none());
+        assert!(follow(&a, &files(&a), &state, &away, before.clone(), &|| true, &switch).is_none());
         assert_eq!(crate::xtra_fingerprints::records(&a, &state), before);
         scan(&a, &state);
         let s = state.lock().unwrap();
@@ -307,8 +308,14 @@ mod tests {
         std::fs::rename(a.join("Alpha_9999999_P.pak"), a.join("Beta_9999999_P.pak")).unwrap();
         assert_eq!(scan(&a, &state).len(), 1);
         let newer = crate::xtra_fingerprints::records(&a, &state);
-        follow(&a, &walked, &state, &HashSet::new(), seen, &|| ()).unwrap();
+        assert!(follow(&a, &walked, &state, &HashSet::new(), seen, &|| true, &|| ()).is_none());
         assert_eq!(crate::xtra_fingerprints::records(&a, &state), newer);
+        // nor one a mod change (an in-app rename) ran beside: its walk names a file that is gone
+        crate::xtra_tags::set(&mut state.lock().unwrap(), &a.join("my mod_9999999_P.pak"), vec!["t".into()]);
+        let walked = vec![a.join("my_mod_9999999_P.pak")];
+        assert!(follow(&a, &walked, &state, &HashSet::new(), newer.clone(), &|| false, &|| ()).is_none());
+        assert_eq!(crate::xtra_fingerprints::records(&a, &state), newer);
+        assert!(state.lock().unwrap().mod_tags_by_key.contains_key("|my mod"));
     }
 
     #[test]

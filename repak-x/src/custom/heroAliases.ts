@@ -15,6 +15,8 @@ export const heroName = (name: string) => {
 }
 /** The names a hero had before, or none. Pure. */
 export const oldNames = (name: string): string[] => oldOf.get(key(name)) ?? []
+/** Every name a hero was shown by, the newest last (a placeholder too): what a build may have saved it under. Pure. */
+export const everyName = (name: string): string[] => [...(aliases.find(a => key(a.name) === key(name))?.old ?? []), name]
 /** The name saved data holds for a hero: the one builds from before the rename know, so they read it too. Pure. */
 export const savedName = (name: string) => oldNames(name)[0]?.replace(/\s*\([^)]*\)$/, '') ?? name
 /** Whether a hero (or "Hero - Skin") matches a lowercase search, by any name it had. Pure. */
@@ -33,5 +35,6 @@ if (import.meta.env?.DEV) {
   console.assert(savedName('Bruce Banner') === 'Hulk' && savedName('Iron Fist') === 'Iron Fist' && savedName('Black Panther') === 'Black Panther', 'saved as builds from before the rename write it')
   console.assert(heroName('Hulkbuster') === 'Hulkbuster' && heroName('') === '' && !heroMatches('Black Panther', 'hulk'), 'other names stay')
   console.assert(!heroMatches('Gorr The God Butcher', 'armor') && heroName('Armor**') === 'Gorr The God Butcher', 'a placeholder is the hero, but no name to search by')
+  console.assert(everyName('Iron Fist').join() === 'Iron Fist (lin Lie),Iron Fist' && everyName('Gorr The God Butcher').includes('Armor**') && everyName('Thor').join() === 'Thor', 'every name a fold may be saved under')
   console.assert(heroMatches('Jeff The Land Shark', 'landshark'), 'an old spelling finds it')
 }

@@ -228,7 +228,7 @@ export function SetupPanel({ alert, onClose, focus, gamePath, onPickInstall }: {
   const [galactaError, setGalactaError] = useState<string | null>(null) // repakxtra: its state could not be read
   const [bypassError, setBypassError] = useState(false) // repakxtra: the same for the bypass
   const [folders, setFolders] = useState<string[]>([])
-  const [folder, setFolder] = useState(savedItem(FOLDER_KEY) || HERE)
+  const [folder, setFolder] = useState(HERE) // the saved one, once this install's folders show it has it
   const [auto, setAuto] = useState(autoCheck())
   const [busy, setBusy] = useState<string | null>(null)
   const [confirmOff, setConfirmOff] = useState<'disable' | 'remove' | null>(null)
