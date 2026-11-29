@@ -29,6 +29,7 @@ type DropZoneOverlayProps = {
     onClose: () => void;
     onCreateFolder?: (name: string) => Promise<string | null>;
     onNewFolderDrop?: () => void;
+    currentFolderId?: string | null; // repakxtra: the folder open in the Library
 };
 
 // Simplified folder tree for the overlay
@@ -130,7 +131,8 @@ const DropZoneOverlay = ({
     onQuickOrganizeDrop,
     onClose,
     onCreateFolder,
-    onNewFolderDrop
+    onNewFolderDrop,
+    currentFolderId
 }: DropZoneOverlayProps) => {
     const [hoveredZone, setHoveredZone] = useState<'install' | 'organize' | 'new-folder' | null>(null); // 'install' | 'organize' | 'new-folder'
     const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
@@ -255,7 +257,8 @@ const DropZoneOverlay = ({
 
             const position = event.payload?.position;
             if (!position) return;
-            const { x, y } = position;
+            // repakxtra: wry reports window pixels, the page measures in its own (Windows scale and app zoom)
+            const x = position.x / window.devicePixelRatio, y = position.y / window.devicePixelRatio;
 
             // Always track cursor for hover-dodge fallback
             lastCursorRef.current = { x, y };
@@ -289,6 +292,8 @@ const DropZoneOverlay = ({
     }, [isVisible, isAprilFools]);
 
     const rootFolder = useMemo(() => folders.find((f: FolderRecord) => f.is_root), [folders]);
+    // repakxtra: 'all' and ids that no longer exist match no folder, so they fall through to root
+    const viewedFolder = useMemo(() => folders.find((f: FolderRecord) => f.id === currentFolderId), [folders, currentFolderId]);
     const subfolders = useMemo(() => folders.filter(f => !f.is_root), [folders]);
     const treeData = useMemo(() => {
         const root = buildTree(subfolders);
@@ -339,7 +344,8 @@ const DropZoneOverlay = ({
             const position = event.payload?.position;
             if (!position) return;
 
-            const { x, y } = position;
+            // repakxtra: wry reports window pixels, the page measures in its own (Windows scale and app zoom)
+            const x = position.x / window.devicePixelRatio, y = position.y / window.devicePixelRatio;
 
             // Check if over scroll zones and auto-scroll
             if (folderTreeRef.current) {
@@ -389,12 +395,14 @@ const DropZoneOverlay = ({
 
             // Check if over organize zone (but not specific folder) - this is
             // the card's own title/description/padding, not empty space
-            // outside it, so it should still quick-organize, just to the root
-            // folder rather than whichever one happened to be selected last.
+            // outside it, so it should still quick-organize. repakxtra: to the
+            // folder last pointed at in this drag (it stays highlighted and named
+            // below, and resets each time the overlay opens), else the folder
+            // open in the Library, else root.
             const organizeZone = element.closest('[data-dropzone="organize"]');
             if (organizeZone) {
                 setHoveredZone('organize');
-                const fallbackFolderId = selectedFolderId ?? rootFolder?.id ?? null;
+                const fallbackFolderId = selectedFolderId ?? viewedFolder?.id ?? rootFolder?.id ?? null;
                 setSelectedFolderId(fallbackFolderId);
                 if (fallbackFolderId) {
                     onQuickOrganizeDrop?.(fallbackFolderId);
@@ -405,7 +413,10 @@ const DropZoneOverlay = ({
             }
 
             // Not over any zone — clear hover state
+            // repakxtra: and the folder, so a drop here opens the install panel instead of installing into the one last crossed
             setHoveredZone(null);
+            setSelectedFolderId(null);
+            onInstallDrop?.();
         };
 
         const unlistenDragOver = listen('tauri://drag-over', handleDragOver);
@@ -414,7 +425,7 @@ const DropZoneOverlay = ({
             unlistenDragOver.then(f => f());
             stopScrolling();
         };
-    }, [isVisible, selectedFolderId, rootFolder, onInstallDrop, onQuickOrganizeDrop, onNewFolderDrop]);
+    }, [isVisible, selectedFolderId, viewedFolder, rootFolder, onInstallDrop, onQuickOrganizeDrop, onNewFolderDrop]);
 
     const handleNewFolder = async (e: React.MouseEvent) => {
         e.stopPropagation();

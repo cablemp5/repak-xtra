@@ -36,7 +36,7 @@ import { modalOpen, topModal } from './custom/dialogFocus' // repakxtra: one "a 
 import './custom/fpsMeter' // repakxtra: F3 frame rate counter
 import './custom/selectionScroll' // repakxtra: the clicked row stays put when the selection bar opens
 import { focusRow, relink, useLibraryFocus } from './custom/libraryFocus' // repakxtra: keyboard focus follows the viewed mod
-import FilterPanel, { filterScope } from './custom/FilterPanel'
+import FilterPanel, { filterScope, FORMATS, isFormat } from './custom/FilterPanel'
 import LoadoutHotkeys, { AddToLoadoutField, LoadoutMenuItems } from './custom/Loadouts'
 import LoadoutsScreen, { ViewTabs } from './custom/LoadoutsScreen'
 import KoEditor from './custom/ko/KoView' // repakxtra: the KO Editor view, its code loaded when it first opens
@@ -390,6 +390,9 @@ function App() {
   // repakxtra: the checked mods without the built-in rows (custom/builtinRows.ts): every file action (delete, move,
   // tags, loadouts, the menu) uses this, only Enable and Disable reach a built-in, through its own switch
   const selectedFiles = useMemo(() => new Set([...selectedMods].filter(p => !isBuiltin(p))), [selectedMods])
+  // repakxtra: the selection bar keeps its last count while it fades out, instead of rolling to 0
+  const lastSelectionCount = useRef(0)
+  if (selectedMods.size > 0) lastSelectionCount.current = selectedMods.size
   const [showBulkActions, setShowBulkActions] = useState(false)
   const [newTagInput, setNewTagInput] = useState('')
   const [allTags, setAllTags] = useState<string[]>([])
@@ -483,7 +486,6 @@ function App() {
   const [characterData, setCharacterData] = useState<CharacterDataEntry[]>(characterDataStatic as CharacterDataEntry[])
   const { list: builtinList, busy: builtinBusy } = useBuiltins() // repakxtra: built-in mods, listed in the Library
   const [isDragging, setIsDragging] = useState(false)
-  const [dropTargetFolder, setDropTargetFolder] = useState<string | null>(null)
   const [renamingModPath, setRenamingModPath] = useState<string | null>(null) // Track which mod should start inline renaming
   const [showOnboarding, setShowOnboarding] = useState(false)
   const [newFolderPrompt, setNewFolderPrompt] = useState<NewFolderPromptState | null>(null) // {paths: []} when prompting for new folder name
@@ -503,6 +505,9 @@ function App() {
   const [promiseLoaderMessage, setPromiseLoaderMessage] = useState('Working...')
 
   const dropTargetFolderRef = useRef<string | null>(null)
+  // repakxtra: kept in the ref alone, written at once: a drop in the same frame as the last drag-over reads it before any
+  // re-render
+  const pickDropTarget = (folder: string | null) => { dropTargetFolderRef.current = folder }
   const searchInputRef = useRef<HTMLInputElement | null>(null)
   const modsGridRef = useRef<HTMLDivElement | null>(null)
   const gameRunningRef = useRef(false)
@@ -680,6 +685,10 @@ function App() {
   const installOpen = useRef(false); installOpen.current = panels.install // repakxtra: read by the drop listener's old closure
   const handleFileDrop = async (paths: string[], asMods = false) => {
     if (!paths || paths.length === 0) return
+    // repakxtra: this drop's Quick Organize folder, taken before the first await, so nothing that comes while it is being
+    // prepared (Add files, a next drag) shares it
+    const targetFolder = dropTargetFolderRef.current
+    pickDropTarget(null)
     // repakxtra: a preview kit zip installs as the kit (after a confirm), not as a mod. Decided before the first await:
     // first run's drop listener can end its loadout page (which waits for mods) meanwhile
     if (!asMods && await installDroppedKit(paths, alert, installOpen.current)) return
@@ -689,14 +698,12 @@ function App() {
     // repakxtra: no Project Galacta update here. Setup installs and updates the loader, a dropped archive's copy is
     // skipped and the rest installs (install_mod.rs)
 
-    // Check if we should quick-organize to a folder (using ref for current value in closure)
-    const targetFolder = dropTargetFolderRef.current
+    // Check if we should quick-organize to a folder (read at the top, before the awaits)
     if (targetFolder) {
       // Special case: user dropped on "New Folder" target
       if (targetFolder === '__NEW_FOLDER__') {
         // Show the custom folder name prompt modal
         setNewFolderPrompt({ paths })
-        setDropTargetFolder(null)
         return
       }
 
@@ -710,7 +717,6 @@ function App() {
 
         if (hasFolderWithUassets) {
           // Cancel quick-organize and show alert
-          setDropTargetFolder(null)
           alert.warning(
             'Cannot Quick-Organize Folder Mods',
             'Folder mods with UAssets need to be processed. Drop them on the Install Mods area.',
@@ -729,8 +735,6 @@ function App() {
       const pathCount = paths.length
       const pathsCopy = [...paths]
       const folderName = targetFolder
-
-      setDropTargetFolder(null) // Reset for next drop
 
       // Start progress bar (indeterminate since quick_organize doesn't report progress)
       setIsModsLoading(true)
@@ -1704,6 +1708,7 @@ function App() {
     // Listen for Tauri drag-enter event (when files first enter the window)
     const unlistenDragEnter = listen('tauri://drag-enter', () => {
       console.log('Tauri drag-enter detected')
+      pickDropTarget(null) // repakxtra: a new drag starts with no folder, never the last (cancelled) drag's
       if (!panelsRef.current.install && (document.documentElement.dataset.view !== 'sounds' || modalOpen())) { // repakxtra: no install overlay over the Sounds tab
         setIsDragging(true)
       }
@@ -1712,6 +1717,7 @@ function App() {
     // Listen for Tauri drag-leave event (when files leave the window)
     const unlistenDragLeave = listen('tauri://drag-leave', () => {
       console.log('Tauri drag-leave detected')
+      pickDropTarget(null) // repakxtra: Add files after a drag that left the window must not use its folder
       setIsDragging(false)
     })
 
@@ -1727,11 +1733,6 @@ function App() {
       unlistenDragCancelled.then(f => f())
     }
   }, [])
-
-  // Keep the ref in sync with state for access in event listener closures
-  useEffect(() => {
-    dropTargetFolderRef.current = dropTargetFolder
-  }, [dropTargetFolder])
 
   // Keep gameRunning ref in sync for event listener closures
   useEffect(() => {
@@ -2105,7 +2106,7 @@ function App() {
     setSelectedCategories(prev => {
       const next = new Set<string>()
       for (const v of prev) {
-        if (validCats.has(v) || v === NEXUS_TYPE) next.add(v) // repakxtra: Nexus is a filter, not a detected type
+        if (validCats.has(v) || v === NEXUS_TYPE || isFormat(v)) next.add(v) // repakxtra: Nexus and the formats are filters, not detected types
       }
       return next
     })
@@ -2996,11 +2997,16 @@ function App() {
       if (!d) return false // wait for details when filters active
 
       if (hasCatFilter) {
-        const mainCatMatch = d.category && selectedCategories.has(d.category)
-        const adds = getAdditionalCategories(d)
-        const addCatMatch = adds.some((cat: string) => selectedCategories.has(cat))
-        const nexusMatch = selectedCategories.has(NEXUS_TYPE) && Boolean(sourceOf(mod.path)) // repakxtra: the Nexus type filter
-        if (!mainCatMatch && !addCatMatch && !nexusMatch) return false
+        // repakxtra: the Format filters narrow on their own, beside the types (custom/FilterPanel.tsx FORMATS)
+        const formats = [...selectedCategories].filter(isFormat)
+        if (formats.length && !formats.some(f => FORMATS[f](d))) return false
+        if (selectedCategories.size > formats.length) {
+          const mainCatMatch = d.category && selectedCategories.has(d.category)
+          const adds = getAdditionalCategories(d)
+          const addCatMatch = adds.some((cat: string) => selectedCategories.has(cat))
+          const nexusMatch = selectedCategories.has(NEXUS_TYPE) && Boolean(sourceOf(mod.path)) // repakxtra: the Nexus type filter
+          if (!mainCatMatch && !addCatMatch && !nexusMatch) return false
+        }
       }
 
       if (hasCharFilter) {
@@ -3812,18 +3818,19 @@ function App() {
         isAprilFools={isAprilFools}
         onInstallDrop={() => {
           // Just signals intent - actual files come from Tauri event
-          setDropTargetFolder(null)
+          pickDropTarget(null)
         }}
         onQuickOrganizeDrop={(folderId) => {
           // Store the target folder for when Tauri fires the drop event
-          setDropTargetFolder(folderId)
+          pickDropTarget(folderId)
         }}
         onNewFolderDrop={() => {
           // Special marker to indicate we should prompt for new folder on drop
-          setDropTargetFolder('__NEW_FOLDER__')
+          pickDropTarget('__NEW_FOLDER__')
         }}
         onClose={() => setIsDragging(false)}
         onCreateFolder={handleCreateFolderAndReturn}
+        currentFolderId={selectedFolderId} // repakxtra: a drop on the card itself goes to the folder being viewed
       />
 
       {/* New Folder Prompt Modal - for creating folders during drop */}
@@ -4296,7 +4303,7 @@ function App() {
               {/* Bulk Actions Toolbar */}
               <div className={`bulk-actions-toolbar ${selectedMods.size === 0 ? 'inactive' : ''}`}>
                 <div className="selection-info">
-                  <span className="bulk-count">Selected<span className="mod-state-count bulk-count-value"><Num id="bulk-count" value={selectedMods.size.toLocaleString()} /></span></span>{/* repakxtra: the filter tabs' count chip */}
+                  <span className="bulk-count">Selected<span className="mod-state-count bulk-count-value"><Num id="bulk-count" value={(selectedMods.size || lastSelectionCount.current).toLocaleString()} /></span></span>{/* repakxtra: the filter tabs' count chip */}
                   <button onClick={() => {
                     const allPaths = shownMods.map(m => m.path) // repakxtra: the rows shown, built-ins and close matches too
                     setSelectedMods(new Set(allPaths))
@@ -4439,6 +4446,8 @@ function App() {
                 gameRunning={gameRunning && !bypassGameRunningLock}
                 holdToDelete={holdToDelete}
                 enableAnimations={enableAnimations}
+                onDropToFolder={(path, folderId) => selectedFiles.has(path) ? handleAssignToFolder(folderId) : handleMoveSingleMod(path, folderId)} // repakxtra: a checked mod moves the selection, like the selection bar's Move
+                dragCount={path => (isBuiltin(path) ? 0 : selectedFiles.has(path) ? selectedFiles.size : 1)}
                 reflowKey={[searchQuery, exactSearch, closeMods.length > 0, modState, filterTag, selectedFolderId, [...selectedCharacters].join(), [...selectedCategories].join()].join('|')} // repakxtra
                 emptyState={/* repakxtra: name the reason the list is empty and offer the way back */
                   searchQuery ? (

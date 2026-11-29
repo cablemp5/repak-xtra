@@ -145,6 +145,8 @@ const FolderNode = ({ node, selectedFolderId, onSelect, onDelete, getCount, hasF
         <div className="folder-tree-node">
             <div
                 className={`node-content ${isSelected ? 'selected' : ''} ${node.isVirtual ? 'virtual' : ''}`}
+                data-folder-id={node.isVirtual ? undefined : node.id} // repakxtra: a drop target for mods dragged from the Library (custom/modDrag.ts)
+                data-can-open={hasChildren && !isOpen ? '' : undefined} // repakxtra: a drag resting on it opens it
                 onClick={handleSelect}
                 onContextMenu={handleContextMenu}
                 style={{ opacity: node.isVirtual ? 0.8 : 1 }}
@@ -243,6 +245,8 @@ const FolderTree = ({ folders, selectedFolderId, onSelect, onDelete, getCount, h
                 <div className="folder-tree-node">
                     <div
                         className={`node-content ${selectedFolderId === rootFolder.id ? 'selected' : ''}`}
+                        data-folder-id={rootFolder.id} // repakxtra: a drop target (custom/modDrag.ts)
+                        data-can-open={isRootOpen ? undefined : ''}
                         onClick={(e) => { if (!(e.target as Element).closest('.node-toggle-icon')) onSelect(rootFolder.id) /* repakxtra: the chevron only expands */ }}
                         onContextMenu={(e) => {
                             if (!onContextMenu) return;
