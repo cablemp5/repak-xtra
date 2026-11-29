@@ -506,9 +506,8 @@ function App() {
 
   const dropTargetFolderRef = useRef<string | null>(null)
   // repakxtra: kept in the ref alone, written at once: a drop in the same frame as the last drag-over reads it before any
-  // re-render. fileDrags counts file drags, so a finished drop clears only its own drag's folder, never a next one's
+  // re-render
   const pickDropTarget = (folder: string | null) => { dropTargetFolderRef.current = folder }
-  const fileDrags = useRef(0)
   const searchInputRef = useRef<HTMLInputElement | null>(null)
   const modsGridRef = useRef<HTMLDivElement | null>(null)
   const gameRunningRef = useRef(false)
@@ -686,13 +685,13 @@ function App() {
   const installOpen = useRef(false); installOpen.current = panels.install // repakxtra: read by the drop listener's old closure
   const handleFileDrop = async (paths: string[], asMods = false) => {
     if (!paths || paths.length === 0) return
-    // repakxtra: this drop's Quick Organize folder, read before the first await (a next drag resets or changes it)
+    // repakxtra: this drop's Quick Organize folder, taken before the first await, so nothing that comes while it is being
+    // prepared (Add files, a next drag) shares it
     const targetFolder = dropTargetFolderRef.current
-    const drag = fileDrags.current
-    const clearTarget = () => { if (fileDrags.current === drag) pickDropTarget(null) }
+    pickDropTarget(null)
     // repakxtra: a preview kit zip installs as the kit (after a confirm), not as a mod. Decided before the first await:
     // first run's drop listener can end its loadout page (which waits for mods) meanwhile
-    if (!asMods && await installDroppedKit(paths, alert, installOpen.current)) { clearTarget(); return } // repakxtra: a kit leaves no folder behind
+    if (!asMods && await installDroppedKit(paths, alert, installOpen.current)) return
     paths = await stageOffFiles(paths) // repakxtra: .pak.off sets install like .pak
     console.log('Dropped items:', paths)
 
@@ -705,7 +704,6 @@ function App() {
       if (targetFolder === '__NEW_FOLDER__') {
         // Show the custom folder name prompt modal
         setNewFolderPrompt({ paths })
-        clearTarget()
         return
       }
 
@@ -719,7 +717,6 @@ function App() {
 
         if (hasFolderWithUassets) {
           // Cancel quick-organize and show alert
-          clearTarget()
           alert.warning(
             'Cannot Quick-Organize Folder Mods',
             'Folder mods with UAssets need to be processed. Drop them on the Install Mods area.',
@@ -738,8 +735,6 @@ function App() {
       const pathCount = paths.length
       const pathsCopy = [...paths]
       const folderName = targetFolder
-
-      clearTarget() // Reset for next drop
 
       // Start progress bar (indeterminate since quick_organize doesn't report progress)
       setIsModsLoading(true)
@@ -1713,7 +1708,6 @@ function App() {
     // Listen for Tauri drag-enter event (when files first enter the window)
     const unlistenDragEnter = listen('tauri://drag-enter', () => {
       console.log('Tauri drag-enter detected')
-      fileDrags.current++
       pickDropTarget(null) // repakxtra: a new drag starts with no folder, never the last (cancelled) drag's
       if (!panelsRef.current.install && (document.documentElement.dataset.view !== 'sounds' || modalOpen())) { // repakxtra: no install overlay over the Sounds tab
         setIsDragging(true)
@@ -1730,7 +1724,6 @@ function App() {
     // Also reset on drag-cancelled
     const unlistenDragCancelled = listen('tauri://drag-cancelled', () => {
       console.log('Tauri drag-cancelled detected')
-      pickDropTarget(null) // repakxtra
       setIsDragging(false)
     })
 

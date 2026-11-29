@@ -11,6 +11,7 @@ import { cue } from './sounds'
 
 const START = 6        // px a card press moves before it becomes a drag (less stays a click)
 const SWIPE = 10       // SwipeDelete's own start: past this sideways first, the press is its swipe
+const RELEASED = ['pointerup', 'pointercancel', 'pointerdown'] // what ends the wait for a held button's release (a new press: it was missed)
 const OPEN_AFTER = 600 // ms resting on a closed folder before it opens
 // Controls on a row keep their own job (SwipeDelete's list, plus the Library's own fields and hold buttons)
 const NO_DRAG = 'input, textarea, select, a, [role="switch"], [role="checkbox"], button:not(.mod-name-button), [contenteditable="true"], .mod-checkbox-wrapper, .mod-switch-wrapper, .hold-delete, .number-input-container'
@@ -96,7 +97,7 @@ export function useModDrag(onDrop: (path: string, folderId: string) => void, cou
       window.removeEventListener('blur', lost)
       window.removeEventListener('keydown', esc, true)
     }
-    /** held: the button is still down (Esc), so the click its later release makes is swallowed too */
+    /** held: the button is still down (Esc, focus lost), so the click its later release makes is swallowed too */
     const end = (drop: boolean, held = false) => {
       detach()
       cancelAnimationFrame(frame)
@@ -120,13 +121,11 @@ export function useModDrag(onDrop: (path: string, folderId: string) => void, cou
       window.addEventListener('click', swallow, { capture: true })
       const unswallow = (ev?: Event) => {
         if (ev instanceof PointerEvent && ev.pointerId !== pointerId) return // a finger's cancel is not this button's release
-        window.removeEventListener('pointerup', unswallow)
-        window.removeEventListener('pointercancel', unswallow)
-        window.removeEventListener('blur', unswallow)
-        setTimeout(() => window.removeEventListener('click', swallow, { capture: true }), 0)
+        for (const type of RELEASED) window.removeEventListener(type, unswallow, true)
+        if (ev?.type === 'pointerdown') window.removeEventListener('click', swallow, { capture: true }) // the release never came: this press keeps its click
+        else setTimeout(() => window.removeEventListener('click', swallow, { capture: true }), 0)
       }
-      // the release normally arrives as a pointerup, leaving the window ends the swallow too in case it does not
-      if (held) for (const type of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(type, unswallow)
+      if (held) for (const type of RELEASED) window.addEventListener(type, unswallow, true)
       else unswallow()
       if (folderId) { cue('close', { emphasis: 'subtle' }); live.current.onDrop(path, folderId) }
       else cue('navigate', { direction: 'back', emphasis: 'subtle' })
@@ -136,6 +135,7 @@ export function useModDrag(onDrop: (path: string, folderId: string) => void, cou
       buttons = ev.buttons
       x = ev.clientX
       y = ev.clientY
+      if (!(buttons & 1)) { end(true); return } // left let go while another button is held: a move, no pointerup
       if (!ghost) {
         const go = dragStart(Math.abs(x - sx), Math.abs(y - sy), swipeRow)
         if (go === null) detach()
@@ -145,7 +145,7 @@ export function useModDrag(onDrop: (path: string, folderId: string) => void, cou
     }
     const up = (ev: PointerEvent) => { if (ev.pointerId === pointerId) { x = ev.clientX; y = ev.clientY; end(true) } }
     const cancel = (ev: PointerEvent) => { if (ev.pointerId === pointerId) end(false) }
-    const lost = () => end(false)
+    const lost = () => end(false, (buttons & 1) === 1)
     const esc = (ev: KeyboardEvent) => { if (ev.key === 'Escape' && ghost) { ev.stopPropagation(); ev.preventDefault(); end(false, (buttons & 1) === 1) } }
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', up)

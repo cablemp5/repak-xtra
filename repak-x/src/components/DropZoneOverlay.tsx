@@ -257,7 +257,8 @@ const DropZoneOverlay = ({
 
             const position = event.payload?.position;
             if (!position) return;
-            const { x, y } = position;
+            // repakxtra: wry reports window pixels, the page measures in its own (Windows scale and app zoom)
+            const x = position.x / window.devicePixelRatio, y = position.y / window.devicePixelRatio;
 
             // Always track cursor for hover-dodge fallback
             lastCursorRef.current = { x, y };
@@ -343,7 +344,8 @@ const DropZoneOverlay = ({
             const position = event.payload?.position;
             if (!position) return;
 
-            const { x, y } = position;
+            // repakxtra: wry reports window pixels, the page measures in its own (Windows scale and app zoom)
+            const x = position.x / window.devicePixelRatio, y = position.y / window.devicePixelRatio;
 
             // Check if over scroll zones and auto-scroll
             if (folderTreeRef.current) {
@@ -411,7 +413,10 @@ const DropZoneOverlay = ({
             }
 
             // Not over any zone — clear hover state
+            // repakxtra: and the folder, so a drop here opens the install panel instead of installing into the one last crossed
             setHoveredZone(null);
+            setSelectedFolderId(null);
+            onInstallDrop?.();
         };
 
         const unlistenDragOver = listen('tauri://drag-over', handleDragOver);
