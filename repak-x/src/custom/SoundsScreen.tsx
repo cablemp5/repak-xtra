@@ -6,7 +6,8 @@
 // game's own (that one needs the preview kit's decoder).
 // Make mod is a maker, not one mod's switch: each build is a new pak handed to the install card (as the KO Editor's)
 // Built-in on a slot offers the app's own sounds (soundPresets.ts): play one, or pick it for the slot.
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type React from 'react'
 import { createPortal } from 'react-dom'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
@@ -19,6 +20,7 @@ import { useView } from './loadoutStore'
 import { modalOpen } from './dialogFocus'
 import { cue } from './sounds'
 import { Num } from './motion'
+import { useMenuKeys } from './menuKeys'
 import { PRESETS, renderPreset, type Preset } from './soundPresets'
 import ConfirmRow from './ConfirmRow'
 
@@ -79,22 +81,63 @@ async function toWav(bytes: ArrayBuffer): Promise<{ wav: Uint8Array; cut: boolea
   return { wav: encodeWav(await off.startRendering()), cut }
 }
 
+/** Where a menu of height `h` goes beside a button (`top` and `bottom`), with its gap from the button and from the room's
+ *  ends taken off: below it, else above it, else in the larger of the two, cut to what is there (it scrolls). Pure. */
+export function menuPlace(b: { top: number; bottom: number }, room: { top: number; bottom: number }, h: number): { top: number; height: number } {
+  const below = room.bottom - 8 - (b.bottom + 6), above = b.top - 6 - (room.top + 8)
+  const height = Math.max(0, Math.min(h, h <= below ? below : Math.max(above, below)))
+  return { top: h <= below || (h > above && below >= above) ? b.bottom + 6 : b.top - 6 - height, height }
+}
+if (import.meta.env?.DEV) {
+  const room = { top: 32, bottom: 764 }, at = (top: number, h = 420) => menuPlace({ top, bottom: top + 32 }, room, h)
+  console.assert(at(100).top === 138 && at(100).height === 420, 'under its button while it fits')
+  console.assert(at(700).top === 274 && at(700).height === 420, 'else over it')
+  console.assert([60, 100, 340, 380, 420, 700, 730].every(t => { const p = at(t); return p.top >= 40 && p.top + p.height <= 756 && (p.top >= t + 38 || p.top + p.height <= t - 6) }), 'never under the title bar, the log bar, or its button')
+  console.assert(at(400).top === 40 && at(400).height === 354 && at(340).top === 378 && at(340).height === 378, 'fits neither way: the larger side, cut')
+}
+
 /** A slot's Built-in menu: each of the app's own sounds, with a play button to hear it and its name to pick it. In a
- *  portal under the button (fixed, flipped up near the window's foot), so the scrolling slot list never clips it. */
+ *  portal under the button (fixed, or over it near the window's foot), so the scrolling slot list never clips it, and kept
+ *  between the title bar and the log bar. Left and Right go between a row's play and its name. */
 function PresetMenu({ anchor, onPick, onClose }: { anchor: HTMLElement; onPick: (p: Preset) => void; onClose: () => void }) {
   const menu = useRef<HTMLDivElement>(null)
-  const [pos, setPos] = useState<{ top: number; right: number } | null>(null)
+  const [pos, setPos] = useState<{ top: number; right: number; height: number } | null>(null)
   useLayoutEffect(() => {
-    const r = anchor.getBoundingClientRect(), h = menu.current?.offsetHeight ?? 320
-    setPos({ top: r.bottom + 6 + h > innerHeight - 8 ? Math.max(8, r.top - 6 - h) : r.bottom + 6, right: innerWidth - r.right })
+    const place = () => {
+      const r = anchor.getBoundingClientRect(), room = { top: document.querySelector('.titlebar')?.getBoundingClientRect().bottom ?? 0, bottom: document.querySelector('.log-drawer')?.getBoundingClientRect().top ?? innerHeight }
+      const el = menu.current!
+      el.style.maxHeight = '' // its own height, before the cut
+      const to = menuPlace(r, room, el.offsetHeight)
+      el.style.maxHeight = `${to.height}px`
+      setPos({ ...to, right: innerWidth - r.right })
+    }
+    place()
+    window.addEventListener('resize', place)
+    return () => window.removeEventListener('resize', place)
   }, [anchor])
+  const close = useCallback(() => { onClose(); anchor.focus({ preventScroll: true }) }, [anchor, onClose])
   useEffect(() => {
     const away = (e: PointerEvent) => { if (!menu.current?.contains(e.target as Node) && !anchor.contains(e.target as Node)) onClose() }
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose() } }
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); close() } }
     window.addEventListener('pointerdown', away)
     window.addEventListener('keydown', esc, true)
     return () => { window.removeEventListener('pointerdown', away); window.removeEventListener('keydown', esc, true) }
-  }, [anchor, onClose])
+  }, [anchor, onClose, close])
+  const keys = useMenuKeys(menu, close, undefined, { item: '.xtra-item', row: '.snd-preset-row', clicked: true })
+  const onKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
+    const row = (e.target as HTMLElement).closest('.snd-preset-row'), play = row?.querySelector<HTMLElement>('.lo-icon')
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      e.preventDefault()
+      e.stopPropagation()
+      ;(e.key === 'ArrowLeft' ? play : row?.querySelector<HTMLElement>('.xtra-item'))?.focus({ preventScroll: true })
+    } else if (e.target === play && (e.key === 'Enter' || e.key === ' ')) e.stopPropagation() // the button's own click plays it
+    else keys(e)
+  }
+  /** The row the arrow keys reached scrolls into the cut menu. Never scrollIntoView: it scrolls the page behind too. */
+  const show = (e: React.FocusEvent<HTMLElement>) => {
+    const r = e.target.getBoundingClientRect(), m = e.currentTarget.getBoundingClientRect()
+    e.currentTarget.scrollTop += Math.min(0, r.top - m.top - 5) || Math.max(0, r.bottom - m.bottom + 5)
+  }
   const ctx = useRef<AudioContext | null>(null)
   useEffect(() => () => void ctx.current?.close(), [])
   const hear = async (p: Preset) => {
@@ -105,11 +148,12 @@ function PresetMenu({ anchor, onPick, onClose }: { anchor: HTMLElement; onPick: 
     src.start()
   }
   return createPortal(
-    <div ref={menu} className="xtra-menu snd-preset-menu" role="menu" aria-label="Built-in sounds"
-      style={{ position: 'fixed', top: pos?.top ?? -9999, right: pos?.right ?? 0, visibility: pos ? 'visible' : 'hidden' }}>
+    <div ref={menu} className="xtra-menu snd-preset-menu" role="menu" aria-label="Built-in sounds" onKeyDown={onKeyDown}
+      onFocus={show}
+      style={{ position: 'fixed', top: pos?.top ?? -9999, right: pos?.right ?? 0, maxHeight: pos?.height }}>
       {PRESETS.map(p => (
-        <div key={p.id} className="snd-preset-row">
-          <button type="button" className="lo-icon" title={`Play ${p.name}`} aria-label={`Play ${p.name}`} onClick={() => void hear(p)}><Play size={14} /></button>
+        <div key={p.id} className="snd-preset-row" role="none">
+          <button type="button" role="menuitem" tabIndex={-1} className="lo-icon" title={`Play ${p.name}`} aria-label={`Play ${p.name}`} onClick={() => void hear(p)}><Play size={14} /></button>
           <button type="button" role="menuitem" className="xtra-item" onClick={() => onPick(p)} title={`Use ${p.name} for this slot`}>
             <span className="snd-preset-name">{p.name}</span><small>{p.hint}</small>
           </button>
@@ -136,7 +180,10 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
   const dropSeq = useRef(0) // numbers each drop or pick when it happens (a folder's files share their drop's number)
   const [batches, setBatches] = useState(0) // folders or file sets being read: Make waits for all of them
   const [menuFor, setMenuFor] = useState<{ slot: Slot; anchor: HTMLElement } | null>(null) // the slot whose Built-in menu is open
+  const closeMenu = useCallback(() => setMenuFor(null), [])
   const playToken = useRef(0) // a play still loading when another starts (or Stop) never starts after it
+  const writes = useRef<Promise<unknown>>(Promise.resolve()) // the app's commands run side by side: what is saved here goes in the order it was made
+  const inOrder = <T,>(run: () => Promise<T>): Promise<T> => { const p = writes.current.then(run); writes.current = p.catch(() => undefined); return p }
 
   const asked = useRef(0) // only the newest state read lands: a slower, older one never overwrites it
   // repakxtra: a failed read says so once (slots would look empty, as if nothing was saved)
@@ -161,7 +208,19 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
     return toWav(bytes).catch(() => { throw new Error(`${fileName(path)} could not be read as audio. Use a .wav, .mp3, or .ogg.`) })
   }, seq)
   /** A built-in sound into a slot, under its name. */
-  const pickPreset = (slot: Slot, p: Preset) => { setMenuFor(null); if (clearingRef.current) return; void put(slot, p.name, async () => ({ wav: encodeWav(await renderPreset(p)), cut: false }), ++dropSeq.current) }
+  const pickPreset = (slot: Slot, anchor: HTMLElement, p: Preset) => {
+    setMenuFor(null)
+    if (clearingRef.current) return
+    focusBack.current = anchor as HTMLButtonElement
+    void put(slot, p.name, async () => ({ wav: encodeWav(await renderPreset(p)), cut: false }), ++dropSeq.current)
+  }
+  const focusBack = useRef<HTMLButtonElement | null>(null) // a pick's Built-in button: off until the sound is in, then the focus is back on it
+  useEffect(() => {
+    const b = focusBack.current
+    if (!b || b.disabled) return
+    focusBack.current = null
+    if (document.activeElement === document.body) b.focus({ preventScroll: true })
+  }, [reading])
   const put = async (slot: Slot, name: string, load: () => Promise<{ wav: Uint8Array; cut: boolean }>, seq: number): Promise<boolean> => {
     if (clearingRef.current || seq < (newest.current[slot.id] ?? 0)) return false // clearing, or a later drop already filled this slot
     if (playingNow.current?.startsWith(`${slot.id}:`)) stop()
@@ -169,8 +228,10 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
     setReading(r => ({ ...r, [slot.id]: { name, n: (r[slot.id]?.n ?? 0) + 1 } }))
     try {
       const { wav, cut } = await load()
-      if (newest.current[slot.id] !== seq) return false // a newer file was put on this slot while this one was read
-      await invoke('sounds_set', wav, { headers: { slot: slot.id, name: encodeURIComponent(name) } })
+      // a newer file was put on this slot while this one was read, or waited for another's save
+      const saved = await inOrder(async () => newest.current[slot.id] === seq
+        && (await invoke('sounds_set', wav, { headers: { slot: slot.id, name: encodeURIComponent(name) } }), true))
+      if (!saved) return false
       if (cut) alert.info(slot.name, `Only its first ${MAX_SECONDS} seconds are used.`)
       return true
     } catch (e) {
@@ -257,7 +318,7 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
     if (clearingRef.current) return
     newest.current[slot.id] = ++dropSeq.current // a folder import still running never fills it again
     if (playing?.startsWith(`${slot.id}:`)) stop()
-    await invoke('sounds_clear', { slot: slot.id }).catch(e => alert.warning(slot.name, String(e)))
+    await inOrder(() => invoke('sounds_clear', { slot: slot.id })).catch(e => alert.warning(slot.name, String(e)))
     await refresh()
   }
   const [askClear, setAskClear] = useState(false) // Clear all's in-place confirm
@@ -310,6 +371,7 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
   const make = async () => {
     setMaking('Encoding sounds')
     try {
+      await writes.current // a clear still under way is not in it
       await onInstall(await invoke<string>('sounds_make')) // the install card names it and puts it in the Library
     } catch (e) {
       cue('warning'); alert.warning('Could not make the sound mod', e instanceof Error ? e.message : String(e))
@@ -419,7 +481,7 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
             )
           })}
         </ul>
-        {menuFor && <PresetMenu anchor={menuFor.anchor} onPick={p => pickPreset(menuFor.slot, p)} onClose={() => setMenuFor(null)} />}
+        {shown && menuFor && <PresetMenu key={menuFor.slot.id} anchor={menuFor.anchor} onPick={p => pickPreset(menuFor.slot, menuFor.anchor, p)} onClose={closeMenu} />}
       </div>
       </div>
     </section>

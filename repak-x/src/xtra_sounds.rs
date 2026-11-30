@@ -14,8 +14,8 @@
 //! sound goes in one and the others (`silence` in the table) get 10 ms of silence, so it plays once instead of stacked.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
 use tauri::State;
 
 use crate::install_mod::AES_KEY_HEX;
@@ -37,12 +37,71 @@ fn dir() -> PathBuf { crate::app_dir().join("sounds") }
 
 /// The slot's saved WAV, only for an id from the table (never a path someone typed).
 fn wav_of(slot: &str) -> Result<PathBuf, String> {
-    slots().iter().any(|s| s.id == slot).then(|| dir().join(format!("{slot}.wav"))).ok_or_else(|| "Not a sound slot".to_string())
+    slots().iter().any(|s| s.id == slot).then(|| wav_in(&dir(), slot)).ok_or_else(|| "Not a sound slot".to_string())
 }
 
-fn names_path() -> PathBuf { dir().join("names.json") }
-fn names() -> BTreeMap<String, String> {
-    std::fs::read_to_string(names_path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+fn wav_in(dir: &Path, slot: &str) -> PathBuf { dir.join(format!("{slot}.wav")) }
+
+/// Held around every read and change of the saved sounds and their list: the commands run side by side.
+fn one() -> MutexGuard<'static, ()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    ONE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The saved list: slot id -> the name of the file it was made from. One that is there but cannot be read (another program
+/// holds it) is an error, never an empty list: the next save would write that over it.
+fn names(dir: &Path) -> Result<BTreeMap<String, String>, String> {
+    match std::fs::read(dir.join("names.json")) {
+        Ok(b) => Ok(serde_json::from_slice(&b).unwrap_or_default()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+        Err(e) => Err(format!("The list of your sounds could not be read: {e}")),
+    }
+}
+
+fn save_names(dir: &Path, names: &BTreeMap<String, String>) -> Result<(), String> {
+    // written beside it, then swapped in: cut short, the last list stays
+    let part = dir.join("names.json.part");
+    std::fs::write(&part, serde_json::to_vec(names).unwrap()).and_then(|_| std::fs::rename(&part, dir.join("names.json")))
+        .map_err(|e| { let _ = std::fs::remove_file(&part); format!("The list of your sounds could not be saved: {e}") })
+}
+
+/// The slots that have a sound, as the screen shows them and Make mod builds them: a name in the list and its WAV.
+fn filled(dir: &Path) -> Result<BTreeMap<String, String>, String> {
+    let (mut n, known) = (names(dir)?, slots());
+    n.retain(|slot, _| known.iter().any(|s| s.id == *slot) && wav_in(dir, slot).is_file());
+    Ok(n)
+}
+
+fn put(dir: &Path, slot: &str, name: String, wav: &[u8]) -> Result<(), String> {
+    let _one = one();
+    let path = wav_in(dir, slot);
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let mut n = names(dir)?;
+    // written beside it, then swapped in: a failed write keeps the slot's last sound
+    let part = path.with_extension("part");
+    std::fs::write(&part, wav).and_then(|_| std::fs::rename(&part, &path)).map_err(|e| { let _ = std::fs::remove_file(&part); e.to_string() })?;
+    n.insert(slot.to_string(), name);
+    save_names(dir, &n)
+}
+
+fn clear(dir: &Path, slot: &str) -> Result<(), String> {
+    let _one = one();
+    let path = wav_in(dir, slot);
+    let mut n = names(dir)?;
+    if let Err(e) = std::fs::remove_file(&path) {
+        if path.exists() { return Err(format!("Its sound could not be removed: {e}")) }
+    }
+    n.remove(slot);
+    save_names(dir, &n)
+}
+
+/// What Make mod builds, in the table's order.
+fn chosen(dir: &Path) -> Result<Vec<(Slot, Vec<u8>)>, String> {
+    let _one = one();
+    let filled = filled(dir)?;
+    slots().into_iter().filter_map(|s| Some((filled.get(&s.id)?, s))).map(|(name, s)| {
+        std::fs::read(wav_in(dir, &s.id)).map(|wav| (s, wav)).map_err(|e| format!("Your sound {name} could not be read: {e}"))
+    }).collect()
 }
 
 /// A Sound object in a bank's HIRC: where its body starts (plugin u32, stream type u8, source id u32, size u32).
@@ -120,50 +179,38 @@ fn media_dir(bank_key: &str) -> String {
 
 fn vgmstream() -> PathBuf { crate::xtra_kit::kit_dir().join("vgmstream").join("vgmstream-cli.exe") }
 
-#[tauri::command]
-pub fn sounds_state() -> SoundsState {
-    let mut n = names();
-    n.retain(|slot, _| dir().join(format!("{slot}.wav")).is_file());
-    SoundsState { names: n, can_play_original: vgmstream().is_file() }
+#[tauri::command(async)]
+pub fn sounds_state() -> Result<SoundsState, String> {
+    let _one = one();
+    Ok(SoundsState { names: filled(&dir())?, can_play_original: vgmstream().is_file() })
 }
 
 /// Saves a slot's sound: the raw body is a 48 kHz 16-bit WAV the page rendered, `slot` and `name` (the dropped file's
 /// name, URI-encoded) come as headers.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn sounds_set(request: tauri::ipc::Request<'_>) -> Result<(), String> {
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err("Not a sound".into()) };
     let header = |k: &str| request.headers().get(k).and_then(|v| v.to_str().ok()).and_then(|v| urlencoding::decode(v).ok()).map(|v| v.into_owned()).unwrap_or_default();
     let (slot, name) = (header("slot"), header("name"));
-    let path = wav_of(&slot)?;
+    wav_of(&slot)?;
     read_wav(bytes)?; // only a WAV the encoder can take is kept
-    std::fs::create_dir_all(dir()).map_err(|e| e.to_string())?;
-    // written beside it, then swapped in: a failed write keeps the slot's last sound
-    let part = path.with_extension("part");
-    std::fs::write(&part, bytes).and_then(|_| std::fs::rename(&part, &path)).map_err(|e| { let _ = std::fs::remove_file(&part); e.to_string() })?;
-    let mut n = names();
-    n.insert(slot, name.chars().take(200).collect());
-    std::fs::write(names_path(), serde_json::to_string(&n).unwrap()).map_err(|e| e.to_string())
+    put(&dir(), &slot, name.chars().take(200).collect(), bytes)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn sounds_clear(slot: String) -> Result<(), String> {
-    let path = wav_of(&slot)?;
-    if let Err(e) = std::fs::remove_file(&path) {
-        if path.exists() { return Err(format!("Its sound could not be removed: {e}")) }
-    }
-    let mut n = names();
-    n.remove(&slot);
-    std::fs::write(names_path(), serde_json::to_string(&n).unwrap()).map_err(|e| e.to_string())
+    wav_of(&slot)?;
+    clear(&dir(), &slot)
 }
 
 /// A slot's saved WAV, to play it.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn sounds_get(slot: String) -> Result<tauri::ipc::Response, String> {
     std::fs::read(wav_of(&slot)?).map(tauri::ipc::Response::new).map_err(|_| "This slot has no sound.".to_string())
 }
 
 /// A dropped or browsed audio file's bytes, for the page to decode. Only audio files, at most 64 MB.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn sounds_read(path: String) -> Result<tauri::ipc::Response, String> {
     let p = PathBuf::from(&path);
     let ok = p.extension().and_then(|x| x.to_str()).is_some_and(|x| ["wav", "mp3", "ogg", "flac", "m4a"].contains(&x.to_lowercase().as_str()));
@@ -173,7 +220,7 @@ pub fn sounds_read(path: String) -> Result<tauri::ipc::Response, String> {
 }
 
 /// The audio files directly inside a dropped folder, for matching to slots by name.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn sounds_folder(path: String) -> Vec<String> {
     let audio = ["wav", "mp3", "ogg", "flac", "m4a"];
     std::fs::read_dir(&path).into_iter().flatten().flatten().map(|e| e.path())
@@ -238,10 +285,7 @@ fn make(paks: PathBuf) -> Result<String, String> {
         struct Done;
         impl Drop for Done { fn drop(&mut self) { BUSY.store(false, std::sync::atomic::Ordering::SeqCst) } }
         let _done = Done;
-        let chosen: Vec<(Slot, Vec<u8>)> = slots().into_iter().filter_map(|s| {
-            let wav = std::fs::read(dir().join(format!("{}.wav", s.id))).ok()?;
-            Some((s, wav))
-        }).collect();
+        let chosen = chosen(&dir())?;
         if chosen.is_empty() { return Err("Add a sound to a slot first.".into()) }
         // encode each once, in parallel (a few seconds of audio each)
         use rayon::prelude::*;
@@ -383,6 +427,82 @@ mod tests {
     fn make_from_saved_sounds() {
         let paks = PathBuf::from(std::env::var("REPAKXTRA_PAKS").expect("REPAKXTRA_PAKS"));
         println!("{}", make(paks).unwrap());
+    }
+
+    fn ids(dir: &Path) -> (Vec<String>, Vec<String>) {
+        let mut made: Vec<String> = chosen(dir).unwrap().into_iter().map(|(s, _)| s.id).collect();
+        made.sort();
+        (filled(dir).unwrap().into_keys().collect(), made)
+    }
+
+    #[test]
+    fn make_mod_builds_the_slots_the_screen_shows() {
+        let d = tempfile::tempdir().unwrap();
+        let (dir, all) = (d.path(), slots());
+        put(dir, &all[0].id, "a.wav".into(), b"a").unwrap();
+        put(dir, &all[1].id, "b.wav".into(), b"b").unwrap();
+        // a save cut short between the WAV and its name, a WAV taken away, and a slot an update took out of the table
+        std::fs::write(wav_in(dir, &all[2].id), b"c").unwrap();
+        std::fs::remove_file(wav_in(dir, &all[1].id)).unwrap();
+        put(dir, "a-slot-of-before", "d.wav".into(), b"d").unwrap();
+        let (shown, made) = ids(dir);
+        assert_eq!(shown, vec![all[0].id.clone()]);
+        assert_eq!(made, shown);
+        // a list that does not parse: nothing shown, so nothing built
+        std::fs::write(dir.join("names.json"), b"{\"comb").unwrap();
+        assert_eq!(ids(dir), (vec![], vec![]));
+    }
+
+    #[test]
+    fn the_list_is_never_seen_half_written() {
+        let d = tempfile::tempdir().unwrap();
+        let (dir, file) = (d.path().to_path_buf(), d.path().join("names.json"));
+        let full: BTreeMap<String, String> = slots().into_iter().map(|s| (s.id, "x".repeat(200))).collect();
+        save_names(&dir, &full).unwrap();
+        let done = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|t| {
+            t.spawn(|| {
+                for _ in 0..300 { save_names(&dir, &full).unwrap() }
+                done.store(true, std::sync::atomic::Ordering::SeqCst);
+            });
+            while !done.load(std::sync::atomic::Ordering::SeqCst) {
+                let seen = std::fs::read(&file).unwrap();
+                assert_eq!(serde_json::from_slice::<BTreeMap<String, String>>(&seen).ok().map(|n| n.len()), Some(full.len()), "{} bytes", seen.len());
+            }
+        });
+    }
+
+    #[test]
+    fn sounds_saved_side_by_side_all_stay_in_the_list() {
+        let d = tempfile::tempdir().unwrap();
+        let (dir, all) = (d.path(), slots());
+        std::thread::scope(|t| {
+            for part in all[..64].chunks(8) {
+                t.spawn(move || part.iter().for_each(|s| { let _ = put(dir, &s.id, s.id.clone(), b"wav"); }));
+            }
+        });
+        assert_eq!(filled(dir).unwrap().len(), 64);
+        std::thread::scope(|t| {
+            for part in all[..60].chunks(6) {
+                t.spawn(move || part.iter().for_each(|s| clear(dir, &s.id).unwrap()));
+            }
+        });
+        assert_eq!(ids(dir), (all[60..64].iter().map(|s| s.id.clone()).collect::<BTreeSet<_>>().into_iter().collect(), all[60..64].iter().map(|s| s.id.clone()).collect::<BTreeSet<_>>().into_iter().collect()));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_list_that_cannot_be_read_is_never_taken_for_an_empty_one() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let (dir, all) = (d.path(), slots());
+        put(dir, &all[0].id, "a.wav".into(), b"a").unwrap();
+        let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(dir.join("names.json")).unwrap();
+        assert!(put(dir, &all[1].id, "b.wav".into(), b"b").is_err());
+        assert!(filled(dir).is_err() && chosen(dir).is_err() && clear(dir, &all[0].id).is_err());
+        drop(held);
+        assert_eq!(ids(dir).0, vec![all[0].id.clone()]);
+        assert_eq!(std::fs::read(wav_in(dir, &all[0].id)).unwrap(), b"a", "nothing is removed before the list is read");
     }
 
     #[test]
