@@ -83,11 +83,12 @@ fn is_material_instance(key: &str) -> bool {
 /// per file. Also whether that is all of them: false when the listing was needed but could not be read (no command line,
 /// a failed listing, classes it could not name), so only the MI_ names are in, and the caller must not call it clean.
 pub(crate) fn material_instances(paks: &Path, utoc: &Path, files: &[String]) -> (Vec<String>, bool) {
-    material_instances_with(asset_builds(paks).as_deref(), paks, utoc, files)
+    material_instances_until(paks, utoc, files, &|| false).unwrap_or_default()
 }
 
-/// material_instances with the game's builds read once by the caller (a check of every mod: two folder reads a mod less).
-fn material_instances_with(builds: Option<&AssetBuilds>, paks: &Path, utoc: &Path, files: &[String]) -> (Vec<String>, bool) {
+/// material_instances for a scan in the background: None when `stop` ended the listing it needed.
+pub(crate) fn material_instances_until(paks: &Path, utoc: &Path, files: &[String], stop: &dyn Fn() -> bool) -> Option<(Vec<String>, bool)> {
+    let builds = asset_builds(paks);
     let keys: Vec<String> = files.iter().filter(|f| is_package(f)).map(|f| match_key(f)).collect();
     let mut out: Vec<String> = keys.iter().filter(|k| is_material_instance(k)).cloned().collect();
     let rewritten = builds.is_some_and(|b| {
@@ -95,12 +96,12 @@ fn material_instances_with(builds: Option<&AssetBuilds>, paks: &Path, utoc: &Pat
         let other = |k: &str| ["t_", "sk_", "sm_", "ns_", "ne_"].iter().any(|p| k.rsplit('/').next().unwrap_or(k).starts_with(p));
         keys.iter().any(|k| !is_material_instance(k) && !other(k) && b.by_package.get(k).is_some_and(|cl| *cl >= MATERIAL_LAYOUT_BUILD))
     });
-    let listed = if rewritten { listed(paks, utoc).map(|l| l.into_iter().filter(|k| !k.starts_with('!')).collect()) } else { Some(Vec::new()) };
+    let listed = if rewritten { crate::xtra_uat_cli::listing_until(utoc, paks, stop)?.and_then(told).map(|l| l.into_iter().filter(|k| !k.starts_with('!')).collect()) } else { Some(Vec::new()) };
     let complete = listed.is_some();
     out.extend(listed.unwrap_or_default());
     out.sort();
     out.dedup();
-    (out, complete)
+    Some((out, complete))
 }
 
 /// The packages of `utoc` this game cannot load as they are, (damaged, moved) counts (xtra_uat_cli::class_marks): an
@@ -110,12 +111,7 @@ fn marks_in(l: Vec<String>) -> Option<(usize, usize)> {
     Some((l.iter().filter(|k| k.starts_with("!damaged:")).count(), l.iter().filter(|k| k.starts_with("!moved:")).count()))
 }
 
-/// The material instances in the container `utoc` by their class, and its marked packages as "!<mark>:<key>"
-/// from the shared container listing.
-fn listed(paks: &Path, utoc: &Path) -> Option<Vec<String>> {
-    told(crate::xtra_uat_cli::listing(utoc, paks)?)
-}
-
+/// The material instances of a container's listing by their class, and its marked packages as "!<mark>:<key>".
 fn told(listed: Vec<(String, String, String)>) -> Option<Vec<String>> {
     // a class it could not name (no script objects): not known, and asked again next time
     if !crate::xtra_uat_cli::named(&listed) {
@@ -129,7 +125,8 @@ fn told(listed: Vec<(String, String, String)>) -> Option<Vec<String>> {
 
 /// A mod's class marks as last found while the app ran: the file they are of, the game build, and the marks (None: it
 /// could not be listed). A listing that has to wait (Pause, the game) leaves these in place, so a badge stays.
-type Found = ((u64, u64), String, Option<(usize, usize)>);
+type Found = (Stamp, String, Option<(usize, usize)>);
+type Stamp = Option<crate::xtra_uat_cli::Files>;
 static MARKS: Mutex<Option<HashMap<PathBuf, Found>>> = Mutex::new(None);
 /// The mods whose class listing waits: the scan is not done until they are read (xtra_vfx.rs xtra_scan_stopped).
 static MARKS_LEFT: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
@@ -137,9 +134,6 @@ static MARKS_LEFT: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 pub(crate) fn marks_left() -> bool {
     MARKS_LEFT.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|u| u.exists())
 }
-
-/// How many listings run at once. Each is a process of its own that loads the game's class names.
-const LISTERS: usize = 3;
 
 /// `read` on each of `todo`, LISTERS at a time, asking `may_run` before each: None for one it did not get to, or that was
 /// stopped while it read (`read` answers None).
@@ -154,7 +148,7 @@ fn read_marks<M: Send>(todo: &[&PathBuf], may_run: impl Fn() -> bool + Sync, rea
         }
         read(at.fetch_add(1, Relaxed), u)
     };
-    match rayon::ThreadPoolBuilder::new().num_threads(LISTERS).build() {
+    match rayon::ThreadPoolBuilder::new().num_threads(crate::xtra_uat_cli::LISTERS).build() {
         Ok(pool) => pool.install(|| todo.par_iter().with_max_len(1).map(each).collect()),
         Err(_) => todo.iter().map(each).collect(),
     }
@@ -169,8 +163,7 @@ fn class_marks_of(app: &tauri::AppHandle, paks: &Path, mods_dir: &Path, game: &s
     // one pass at a time: the Library's and the Mod Updater's checks at once would list everything twice
     static READING: Mutex<()> = Mutex::new(());
     let _one = READING.lock().unwrap_or_else(|e| e.into_inner());
-    // before anything is read: marks are kept under the file they came from, never one that replaced it meanwhile
-    let stamps: HashMap<&PathBuf, (u64, u64)> = utocs.iter().map(|u| (u, mod_stamp(u).unwrap_or_default())).collect();
+    let before: Vec<Stamp> = utocs.iter().map(|u| crate::xtra_uat_cli::files_of(u)).collect();
     let saved: Vec<Option<Option<(usize, usize)>>> = utocs.par_iter().map(|u| crate::xtra_uat_cli::saved(u, paks).map(|l| told(l).and_then(marks_in))).collect();
     let todo: Vec<&PathBuf> = utocs.iter().zip(&saved).filter(|(_, s)| s.is_none()).map(|(u, _)| u).collect();
     let mut read = read_marks(&todo, crate::xtra_vfx::background_may_run, |at, u| {
@@ -179,14 +172,10 @@ fn class_marks_of(app: &tauri::AppHandle, paks: &Path, mods_dir: &Path, game: &s
         Some(read.and_then(told).and_then(marks_in))
     })
     .into_iter();
-    // and nothing is known of one that was replaced meanwhile, neither what was read nor what was found in the file before
-    // it: it is settled under its stamp of now, and the next check reads it
-    let after: HashMap<&PathBuf, (u64, u64)> = utocs.iter().map(|u| (u, mod_stamp(u).unwrap_or_default())).collect();
-    let same = |u: &PathBuf| after[u] == stamps[u];
-    let now: Vec<(&PathBuf, Option<Option<(usize, usize)>>)> = utocs.iter().zip(saved).map(|(u, s)| (u, s.or_else(|| read.next().flatten()).filter(|_| same(u)))).collect();
+    let now: Vec<Read> = utocs.iter().zip(saved).zip(before).map(|((u, s), before)| Read { utoc: u, marks: s.or_else(|| read.next().flatten()), before, after: crate::xtra_uat_cli::files_of(u) }).collect();
     let mut known = MARKS.lock().unwrap_or_else(|e| e.into_inner());
     let mut left = MARKS_LEFT.lock().unwrap_or_else(|e| e.into_inner());
-    let (out, unread, waits) = settle_marks(known.get_or_insert_default(), game, now, |u| after[u]);
+    let (out, unread, waits) = settle_marks(known.get_or_insert_default(), game, now);
     still_left(&mut left, mods_dir, asked, waits);
     (out, unread)
 }
@@ -200,13 +189,21 @@ fn still_left(left: &mut Vec<PathBuf>, mods_dir: &Path, asked: &[PathBuf], waits
     left.retain(|u| u.starts_with(mods_dir));
 }
 
-/// What class_marks_of answers from what was read `now` (None: not read) and what is `known` from before, which it
-/// updates: (the marks, the ones with no marks at all, the ones to read again).
-fn settle_marks(known: &mut HashMap<PathBuf, Found>, game: &str, now: Vec<(&PathBuf, Option<Option<(usize, usize)>>)>, stamp: impl Fn(&PathBuf) -> (u64, u64)) -> (HashMap<PathBuf, (usize, usize)>, HashSet<PathBuf>, Vec<PathBuf>) {
+/// One mod's listing: its marks (None: not read), and its files before and after.
+struct Read<'a> {
+    utoc: &'a PathBuf,
+    marks: Option<Option<(usize, usize)>>,
+    before: Stamp,
+    after: Stamp,
+}
+
+/// What class_marks_of answers from what was read `now` and what is `known` from before, which it updates: (the marks, the
+/// ones with no marks at all, the ones to read again). Nothing is said of one that was replaced meanwhile, neither what was
+/// read nor what was found in the file before it: the next check reads it.
+fn settle_marks(known: &mut HashMap<PathBuf, Found>, game: &str, now: Vec<Read>) -> (HashMap<PathBuf, (usize, usize)>, HashSet<PathBuf>, Vec<PathBuf>) {
     let (mut out, mut unread, mut waits) = (HashMap::new(), HashSet::new(), Vec::new());
-    for (u, read) in now {
-        let at = stamp(u);
-        match read {
+    for Read { utoc: u, marks, before, after: at } in now {
+        match marks.filter(|_| before == at) {
             Some(m) => {
                 // one that failed this time leaves what was found in the same file
                 let m = m.or_else(|| known.get(u).filter(|k| k.0 == at).and_then(|k| k.2));
@@ -1340,7 +1337,7 @@ mod tests {
         };
         let all = read_marks(&todo, || true, read);
         assert!(all.len() == 40 && all.iter().all(Option::is_some));
-        assert!(most.load(SeqCst) <= LISTERS, "{most:?} at once");
+        assert!(most.load(SeqCst) <= crate::xtra_uat_cli::LISTERS, "{most:?} at once");
         // Pause after the sixth ask
         let some = read_marks(&todo, || asked.fetch_add(1, SeqCst) < 6, read);
         assert_eq!(some.iter().flatten().count(), 6, "each one is asked for, and none starts after a no");
@@ -1364,22 +1361,27 @@ mod tests {
     #[test]
     fn marks_found_before_stay_while_a_listing_waits() {
         let (a, b, c) = (PathBuf::from("a"), PathBuf::from("b"), PathBuf::from("c"));
+        let at = |n: u64| Some(vec![(PathBuf::from("x"), n, UNIX_EPOCH)]);
+        let read = |utoc, marks| Read { utoc, marks, before: at(1), after: at(1) };
         let mut known = HashMap::new();
-        let (marks, unread, waits) = settle_marks(&mut known, "g1", vec![(&a, Some(Some((1, 0)))), (&b, Some(Some((0, 0)))), (&c, Some(None))], |_| (1, 1));
+        let (marks, unread, waits) = settle_marks(&mut known, "g1", vec![read(&a, Some(Some((1, 0)))), read(&b, Some(Some((0, 0)))), read(&c, Some(None))]);
         assert_eq!((marks.len(), unread.len(), waits.len()), (2, 0, 0), "c could not be listed: judged without, as ever");
         // the game updated while the app is open, and Pause is on: every mark stays
-        let (marks, unread, waits) = settle_marks(&mut known, "g2", vec![(&a, None), (&b, None), (&c, None)], |_| (1, 1));
+        let (marks, unread, waits) = settle_marks(&mut known, "g2", vec![read(&a, None), read(&b, None), read(&c, None)]);
         assert_eq!((marks.get(&a), marks.get(&b)), (Some(&(1, 0)), Some(&(0, 0))));
         assert_eq!((unread, waits), (HashSet::from([c.clone()]), vec![a.clone(), b.clone(), c.clone()]));
-        let (marks, ..) = settle_marks(&mut known, "g2", vec![(&a, Some(None))], |_| (1, 1));
+        let (marks, ..) = settle_marks(&mut known, "g2", vec![read(&a, Some(None))]);
         assert_eq!(marks.get(&a), Some(&(1, 0)), "its listing failed: the badge stays");
         // in the same game, one that cannot be listed is no work left
-        assert_eq!(settle_marks(&mut known, "g1", vec![(&c, None)], |_| (1, 1)).2, Vec::<PathBuf>::new());
+        assert_eq!(settle_marks(&mut known, "g1", vec![read(&c, None)]).2, Vec::<PathBuf>::new());
+        // replaced while it was read: neither what was read nor what the file before it had, whatever that was
+        for (u, marks) in [(&a, Some(Some((0, 0)))), (&a, None), (&b, Some(Some((3, 0)))), (&c, Some(None)), (&c, None)] {
+            let (marks, unread, waits) = settle_marks(&mut known, "g1", vec![Read { utoc: u, marks, before: at(1), after: at(2) }]);
+            assert!(marks.is_empty() && unread.contains(u) && waits == [u.clone()], "{u:?}");
+        }
         // an updated mod is another file: what was found in the old one is never said of it
-        let (marks, unread, _) = settle_marks(&mut known, "g1", vec![(&a, None)], |_| (2, 2));
+        let (marks, unread, _) = settle_marks(&mut known, "g1", vec![Read { utoc: &a, marks: None, before: at(2), after: at(2) }]);
         assert!(marks.is_empty() && unread.contains(&a));
-        let (marks, unread, waits) = settle_marks(&mut known, "g1", vec![(&c, None)], |_| (2, 2));
-        assert!(marks.is_empty() && unread.contains(&c) && waits == [c.clone()], "replaced, and the file before could not be listed: to be read, not judged without");
     }
 
     #[test]

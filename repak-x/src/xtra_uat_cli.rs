@@ -162,6 +162,15 @@ struct ListingKey {
 /// Never the tool's own file: each app update and each copy of the app has another one, and what the tool reads is the
 /// parser's to say (xtra_vfx.rs parser_id, by the tool's source).
 fn listing_key(utoc: &Path, paks: &Path, parser: &str) -> Option<ListingKey> {
+    let files = files_of(utoc)?;
+    let containers = crate::xtra_broken::game_containers(paks);
+    if containers.is_empty() { return None; }
+    Some(ListingKey { files, parser: parser.into(), game: crate::xtra_broken::build_key(&containers) })
+}
+
+/// The container's files, each with its size and time: the .utoc, the .ucas, and every further part.
+pub(crate) type Files = Vec<(PathBuf, u64, SystemTime)>;
+pub(crate) fn files_of(utoc: &Path) -> Option<Files> {
     let mut files = Vec::new();
     let mut stamp = |path: &Path| -> Option<()> {
         let m = path.metadata().ok()?;
@@ -176,9 +185,7 @@ fn listing_key(utoc: &Path, paks: &Path, parser: &str) -> Option<ListingKey> {
         if !part.try_exists().ok()? { break; }
         stamp(&part)?;
     }
-    let containers = crate::xtra_broken::game_containers(paks);
-    if containers.is_empty() { return None; }
-    Some(ListingKey { files, parser: parser.into(), game: crate::xtra_broken::build_key(&containers) })
+    Some(files)
 }
 
 fn listings() -> PathBuf {
@@ -247,6 +254,32 @@ pub(crate) fn listing(utoc: &Path, paks: &Path) -> Option<Listing> {
     listing_until(utoc, paks, &|| false).unwrap_or_default()
 }
 
+/// How many listings run at once, whoever asks. Each is a process of its own that loads the game's class names.
+pub(crate) const LISTERS: usize = 3;
+static RUNNING: (std::sync::Mutex<usize>, std::sync::Condvar) = (std::sync::Mutex::new(0), std::sync::Condvar::new());
+
+/// One of the LISTERS places, until dropped. None: `stop` said so while it waited for one.
+struct Place;
+impl Place {
+    fn take(stop: &dyn Fn() -> bool) -> Option<Place> {
+        let mut n = RUNNING.0.lock().unwrap_or_else(|e| e.into_inner());
+        while *n >= LISTERS {
+            if stop() {
+                return None;
+            }
+            n = RUNNING.1.wait_timeout(n, std::time::Duration::from_millis(50)).unwrap_or_else(|e| e.into_inner()).0;
+        }
+        *n += 1;
+        Some(Place)
+    }
+}
+impl Drop for Place {
+    fn drop(&mut self) {
+        *RUNNING.0.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
+        RUNNING.1.notify_one();
+    }
+}
+
 /// What `cmd` wrote, when it ended well (None inside: it did not). None: `stop` said so while it ran, and it was ended.
 fn output_until(mut cmd: std::process::Command, stop: &dyn Fn() -> bool) -> Option<Option<Vec<u8>>> {
     use std::process::Stdio;
@@ -287,7 +320,10 @@ pub(crate) fn listing_until(utoc: &Path, paks: &Path, stop: &dyn Fn() -> bool) -
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000 | 0x0000_4000); // CREATE_NO_WINDOW, BELOW_NORMAL_PRIORITY_CLASS
     }
-    let Some(out) = output_until(cmd, stop)? else { return Some(None) };
+    let place = Place::take(stop)?;
+    let out = output_until(cmd, stop);
+    drop(place);
+    let Some(out) = out? else { return Some(None) };
     let lines: Vec<_> = String::from_utf8_lossy(&out).lines().filter_map(class_line).collect();
     if named(&lines) {
         // a parser that could not be read has another id at each start: nothing would ever read such a file
@@ -483,6 +519,17 @@ mod tests {
         long.args(["-n", "30", "127.0.0.1"]);
         assert_eq!(output_until(long, &|| t.elapsed().as_millis() > 300), None);
         assert!(t.elapsed().as_secs() < 5, "{:?}", t.elapsed());
+    }
+
+    #[test]
+    fn three_listings_run_at_once_whoever_asks() {
+        let held: Vec<Place> = (0..LISTERS).map(|_| Place::take(&|| false).unwrap()).collect();
+        let t = std::time::Instant::now();
+        assert!(Place::take(&|| t.elapsed().as_millis() > 150).is_none(), "Pause while it waits for a place");
+        let waits = std::thread::spawn(|| Place::take(&|| false).is_some());
+        drop(held);
+        assert!(waits.join().unwrap());
+        assert_eq!(*RUNNING.0.lock().unwrap(), 0);
     }
 
     #[test]

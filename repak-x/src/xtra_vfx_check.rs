@@ -574,7 +574,8 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
             // finding its materials can list its classes (a process of its own): not while the scan may not run
             let materials = match kept {
                 Some(_) => Some((Vec::new(), true)),
-                None => crate::xtra_vfx::background_may_run().then(|| crate::xtra_broken::material_instances(&pk, &u, &d.files)),
+                None if !crate::xtra_vfx::background_may_run() => None,
+                None => crate::xtra_broken::material_instances_until(&pk, &u, &d.files, &|| !crate::xtra_vfx::background_may_run()),
             };
             Some((d.files, materials, kept))
         })
