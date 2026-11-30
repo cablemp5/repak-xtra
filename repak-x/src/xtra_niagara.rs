@@ -1276,6 +1276,31 @@ mod tests {
         assert_eq!(usmap_build("C:/u/5.3.2-3962284+++depot_marvel+S10.5_release-Marvel.usmap"), Some(3962284));
     }
 
+    /// A real mod's layout answer, and that a decode which fails is told from one that did not (nothing in the library is touched):
+    ///   NIAGARA_GAME_PAKS=<Paks> NIAGARA_USMAP=<.usmap> NIAGARA_MOD_UTOC=<mod.utoc> cargo test -p repak-x --bin REPAK-X layout_answer -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn layout_answer_real() {
+        let env = |k: &str| std::env::var(k).expect(k);
+        let (game, usmap, utoc) = (env("NIAGARA_GAME_PAKS"), env("NIAGARA_USMAP"), PathBuf::from(env("NIAGARA_MOD_UTOC")));
+        let work = std::env::temp_dir().join(format!("niagara-answer-{}", std::process::id()));
+        let vanilla = work.join("vanilla");
+        crate::xtra_vfx::tune_dotnet_gc();
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let files: Vec<String> = crate::utoc_utils::try_read_utoc(&utoc).unwrap().iter().map(|e| e.file_path.clone()).collect();
+            let probes: Vec<String> = probe_files(Path::new(&game), &files).iter().map(|f| crate::xtra_unjudged::written_rel(&package_rel(f))).take(3).collect();
+            println!("answer {:?} from {probes:?}", old_layout_of(&game, &usmap, &utoc, &probes, None, &work, &vanilla).await);
+            assert!(!crate::xtra_unjudged::repeats(&usmap, &work, &vanilla, &probes).await, "it decodes: nothing to keep");
+            let cut = work.join("layout_extract").join(format!("{}.uasset", probes[0]));
+            let whole = std::fs::read(&cut).unwrap();
+            std::fs::write(&cut, &whole[..whole.len() / 3]).unwrap();
+            assert!(crate::xtra_unjudged::repeats(&usmap, &work, &vanilla, &probes).await, "a package cut short never decodes: kept");
+            std::fs::write(&cut, &whole).unwrap();
+            assert!(!crate::xtra_unjudged::repeats("C:/none.usmap", &work, &vanilla, &probes).await, "no USMAP: not the mod's fault");
+        });
+        let _ = std::fs::remove_dir_all(&work);
+    }
+
     /// Read-only comparison against diagnostic extracts, plus the installed mod's production check.
     /// NIAGARA_LAYOUT_CHECK has game/ and shipped/ extracts. Outputs stay in the system temp folder.
     #[test]
