@@ -955,15 +955,15 @@ fn ready(rebuild: &[String], decrypt: &[String]) -> Result<(), String> {
     crate::xtra_mutation::free()?;
     crate::xtra_lock::change(rebuild)?;
     crate::xtra_lock::change_always(decrypt)?;
-    let game = crate::xtra_lock::game_open();
+    let game = crate::xtra_lock::game_open() || xtra_vfx_lock().is_some();
     // a rebuild reads the original an earlier update kept, and moves the mod itself
     let sources = rebuild.iter().map(|m| source_of(Path::new(m)));
     for m in rebuild.iter().chain(decrypt).map(PathBuf::from).chain(sources) {
         let parts = (1..).map(|i| m.with_file_name(format!("{}_s{i}.ucas", crate::xtra_bundle::stem(&m.file_name().unwrap_or_default().to_string_lossy())))).take_while(|p| p.exists());
         for f in ["pak", "bak_repak", "pak_disabled", "utoc", "ucas"].iter().map(|x| crate::xtra_bundle::companion(&m, x)).chain(parts) {
             // one that cannot even be read would end as a failed read, half way. With Allow mod changes on, what the game has
-            // mounted cannot move all the same: asked only while it runs, since a scan of this app reads mods too, and a run
-            // stops it first
+            // mounted cannot move all the same: asked only while it runs, or in a run (after a refusal), since a scan of this
+            // app reads mods too, and either of them stops it first
             let unread = std::fs::File::open(&f).is_err_and(|e| crate::xtra_ops::io(&e).is_some());
             if unread || game && crate::xtra_lock::is_open(&f) {
                 return Err(crate::xtra_ops::locked(format!("{} is open in the game or in another program. Close it, then try again. Nothing was changed.", crate::xtra_dupes::bare_name(&m.with_extension("pak")))));

@@ -14,16 +14,21 @@ use crate::xtra_bundle::companion;
 pub(crate) fn encrypted(utoc: &Path) -> bool {
     type Seen = std::collections::HashMap<PathBuf, (Option<(u64, u64)>, bool)>;
     static SEEN: std::sync::Mutex<Option<Seen>> = std::sync::Mutex::new(None);
-    let now = encrypted_or_held(utoc);
     let stamp = crate::xtra_broken::file_stamp(utoc);
+    let now = encrypted_or_held(utoc);
+    let same = crate::xtra_broken::file_stamp(utoc) == stamp; // the header and the stamp are one file's
     let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
     let seen = seen.get_or_insert_default();
     match now {
         Ok(is) => {
-            seen.insert(utoc.to_path_buf(), (stamp, is));
+            if same {
+                seen.insert(utoc.to_path_buf(), (stamp, is));
+            } else {
+                seen.remove(utoc);
+            }
             is
         }
-        Err(_) => seen.get(utoc).is_some_and(|s| s.0 == stamp && s.1),
+        Err(_) => same && seen.get(utoc).is_some_and(|s| s.0 == stamp && s.1),
     }
 }
 
@@ -114,6 +119,7 @@ fn decrypt(mod_path: &Path) -> Result<PathBuf, String> {
     crate::xtra_made::stamp(&[&out, &out_cas], crate::xtra_made::made_at(&toc));
     allowed()?; // the game may have started, or loaded it, while it was decrypted
     crate::xtra_lock::strictly(|| crate::xtra_bundle::replace_all(&[(out, toc.clone()), (out_cas, cas)])).map_err(crate::xtra_ops::refusal)?;
+    encrypted(&toc); // read again now: the decrypted one has the size and time of the one before it
     Ok(toc)
 }
 
