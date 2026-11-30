@@ -45,15 +45,16 @@ fn move_file_if(from: &Path, to: &Path, same_drive: bool, allowed: &dyn Fn() -> 
     }
     let part = part_of(to);
     let _ = fs::remove_file(&part); // never into a leftover of that name, which could be a second name of a mod
-    // on the disk before the original goes, or a power loss could take both (a read-only one is left to Windows)
-    let synced = |_| { let _ = fs::File::options().write(true).open(&part).and_then(|f| f.sync_all()); };
-    let copied = fs::copy(from, &part).map(synced).and_then(|()| allowed()).and_then(|()| name_copy(&part, to));
+    let copied = fs::copy(from, &part).and_then(|_| allowed()).and_then(|()| name_copy(&part, to));
     if let Err(e) = copied {
         let _ = fs::remove_file(&part); // a partial copy is not data: the original is still there
         return Err(e);
     }
+    // the copy and its name are on the disk before the original goes, or a power loss could take both (a read-only one cannot
+    // be opened for it: left to Windows)
+    let synced = fs::File::options().write(true).open(to).map_or(Ok(()), |f| f.sync_all());
     // the original is still in use: drop the copy, or it would sit in the trash forever with no record
-    fs::remove_file(from).map_err(|e| {
+    synced.and_then(|()| fs::remove_file(from)).map_err(|e| {
         let _ = fs::remove_file(to);
         e
     })
@@ -547,8 +548,15 @@ fn restore_from(root: &Path, ids: &[String], mode: Option<&str>) -> Result<usize
                 }
             }
         }
-        // a file there counts as this deletion's own only when none of the mod's other names is taken (else it is another mod's)
+        // a delete to another drive that was cut short after it copied a file: the same file is still in its place. Only when
+        // that can be so for all of its mod (every container has the same .pak)
+        let same = |r: &(PathBuf, PathBuf, PathBuf)| crate::xtra_datadir::same_content(&r.1, &r.2);
         let of = |o: &Path| crate::xtra_bundle::companion(o, "pak").to_string_lossy().to_lowercase();
+        let others: std::collections::HashSet<String> = records.iter().filter(|r| r.2.exists() && !same(r)).map(|r| of(&r.2)).collect();
+        let never_left: Vec<_> = records.iter().filter(|r| r.2.exists() && !others.contains(&of(&r.2))).cloned().collect();
+        records.retain(|r| !never_left.contains(r));
+        missing.extend(never_left.into_iter().map(|(sidecar, _, original)| (sidecar, original)));
+        // a file there counts as this deletion's own only when none of the mod's other names is taken (else it is another mod's)
         let another = |o: &Path| records.iter().any(|r| r.2.exists() && of(&r.2) == of(o));
         missing.retain(|(sidecar, o)| !o.as_os_str().is_empty() || { let _ = fs::remove_file(sidecar); false });
         let lost: Vec<String> = missing.iter().filter(|(_, o)| !o.exists() || another(o)).map(|(_, o)| file_name(o)).collect();
@@ -589,7 +597,12 @@ fn restore_from(root: &Path, ids: &[String], mode: Option<&str>) -> Result<usize
             continue;
         }
         restored += records.len();
-        missing.iter().for_each(|sidecar| { let _ = fs::remove_file(sidecar); });
+        for sidecar in missing {
+            let copy = sidecar.with_extension(""); // of one that never left
+            if !copy.exists() || fs::remove_file(copy).is_ok() {
+                let _ = fs::remove_file(sidecar);
+            }
+        }
         if !lost.is_empty() {
             errors.push(format!("Not in Recently deleted any more: {}.", crate::xtra_lock::names_of(&lost)));
         }
@@ -1299,6 +1312,22 @@ mod tests {
         fs::remove_file(dir.join("M_9999999_P.ucas")).unwrap();
         let e = restore_from(&trash, &["b".into()], None).unwrap_err();
         assert!(e.contains("M_9999999_P.ucas") && pak.exists() && !dir.exists(), "{e}");
+        // a delete to another drive, cut short after it copied the .ucas: the one in the library is it, nothing is asked
+        let dir = reserve_in(&trash, Some("b1".into())).unwrap();
+        put(&pak, b"p");
+        put(&ucas, b"u");
+        [&pak, &ucas].iter().for_each(|f| discard(&dir, f).unwrap());
+        fs::copy(dir.join("M_9999999_P.ucas"), &ucas).unwrap();
+        assert_eq!(restore_from(&trash, &["b1".into()], None).unwrap(), 1);
+        assert!(fs::read(&pak).unwrap() == b"p" && fs::read(&ucas).unwrap() == b"u" && !dir.exists());
+        // another version with the same .pak is no such thing
+        let dir = reserve_in(&trash, Some("b3".into())).unwrap();
+        [&pak, &ucas].iter().for_each(|f| discard(&dir, f).unwrap());
+        put(&pak, b"p");
+        put(&ucas, b"another version");
+        assert!(restore_from(&trash, &["b3".into()], None).unwrap_err().starts_with("[collision]"));
+        assert_eq!(restore_from(&trash, &["b3".into()], Some("keep_both")).unwrap(), 2);
+        assert!(fs::read(mods.join("M (1)_9999999_P.ucas")).unwrap() == b"u" && mods.join("M (1)_9999999_P.pak").exists());
         // never half of it over a whole mod that has the name by now, and nothing is asked about it
         for x in ["pak", "ucas"] {
             put(&mods.join(format!("M_9999999_P.{x}")), b"old");

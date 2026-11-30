@@ -259,19 +259,22 @@ fn recover_in(dir: &Path, mods_folder: &Path) -> (Vec<String>, bool) {
         let put_here = |at: &Path| plan.renames.iter().enumerate().any(|(i, (_, to))| crate::xtra_bundle::same_name(to, at) && moved(i));
         // its place has a file that this change did not put there: the original itself, or another one
         let taken = |home: &Path| !gone(home) && !put_here(home);
-        // a copy to another drive that was cut short before its original went
-        let copy = |p: &Path, t: &Path| crate::xtra_datadir::same_content(p, t);
-        // each original: its own place, where it went, and whether it is there
-        let originals: Vec<(&PathBuf, &Path, bool)> = trashed.iter().map(|(p, t)| (*p, t.as_path(), !gone(t) && !copy(p, t)))
-            .chain(plan.renames.iter().enumerate().filter(|(i, _)| !is_update(*i)).map(|(i, (from, to))| (from, to.as_path(), moved(i)))).collect();
+        // a copy to another drive that was cut short before its original went (or another mod's: every container has the same .pak)
+        let copy = |p: &Path, t: &Path| taken(p) && crate::xtra_datadir::same_content(p, t);
+        // each original: its own place, whether it is where it went, and whether its own place could be another file's
+        let originals: Vec<(&PathBuf, bool, bool)> = trashed.iter().map(|(p, t)| (*p, !gone(t), !gone(t) && taken(p) && !copy(p, t)))
+            .chain(plan.renames.iter().enumerate().filter(|(i, _)| !is_update(*i)).map(|(i, (from, to))| {
+                let there = if plan.ids.get(i).is_some_and(Option::is_some) { moved(i) } else { !gone(to) };
+                (from, there, there && taken(from))
+            })).collect();
         // not where it went, with nothing in its own place, or only a file this change put there
-        let lost: Vec<&PathBuf> = originals.iter().filter(|(home, went, _)| gone(went) && !taken(home)).map(|o| o.0).collect();
+        let lost: Vec<&PathBuf> = originals.iter().filter(|(home, there, _)| !there && !taken(home)).map(|o| o.0).collect();
         // an original is lost and a file of the update is in place: the update can be all there is of the mod (also under
         // another name). Everything before it was done by then, so the change is finished instead of undone, when nothing
         // else has one of the names (an undo that came half way, or another file)
         let finish = !lost.is_empty() && updates().any(moved) && !originals.iter().any(|o| taken(o.0)) && !updates().any(|i| taken(&plan.renames[i].1));
         // a mod goes back whole or not at all: one with another file under one of its names would be half of each
-        let mut stays: HashSet<String> = originals.iter().filter(|(home, _, went)| *went && taken(home)).map(|o| the_mod(o.0)).collect();
+        let mut stays: HashSet<String> = originals.iter().filter(|o| o.2).map(|o| the_mod(o.0)).collect();
         // the update's files first: an original never goes back beside one of them that could not
         for originals_turn in [false, true] {
             for (i, (from, to)) in plan.renames.iter().enumerate().rev().filter(|(i, _)| !finish && is_update(*i) != originals_turn && moved(*i)) {
@@ -300,14 +303,17 @@ fn recover_in(dir: &Path, mods_folder: &Path) -> (Vec<String>, bool) {
                 stuck.push(format!("{} is in Settings > Recently deleted ({e})", p.display()));
             }
         }
-        // a copy of one that never left: Restore would put this one file over the whole mod
-        for (_, t) in trashed.iter().filter(|(p, t)| copy(p, t)) {
-            if std::fs::remove_file(t).is_ok() {
+        // what Recently deleted has of one that never left (its record, or a copy): Restore would put it over the whole mod
+        for (p, t) in trashed.iter().filter(|(p, _)| taken(p) && !stays.contains(&the_mod(p))) {
+            if copy(p, t) {
+                let _ = std::fs::remove_file(t);
+            }
+            if gone(t) {
                 let _ = std::fs::remove_file(PathBuf::from(format!("{}.from", t.display())));
             }
         }
         // what stays in Recently deleted is as new there from now on: it is purged right after this
-        let left: Vec<&(&PathBuf, PathBuf)> = trashed.iter().filter(|(p, t)| !gone(t) && !copy(p, t)).collect();
+        let left: Vec<&(&PathBuf, PathBuf)> = trashed.iter().filter(|(_, t)| !gone(t)).collect();
         let placed = updates().all(moved);
         let mut kept_aside = false;
         if stuck.is_empty() {
@@ -486,6 +492,7 @@ mod tests {
         once("A_P.ucas");
         assert_eq!(files(), ["A_P.pak", "A_P.ucas", "A_P.utoc"]);
         assert!(["pak", "utoc", "ucas"].iter().all(|x| text(&format!("A_P.{x}")) == "new") && dir.join("A_P.pak").exists() && kept() == 2);
+        assert!(dir.join("A_P.ucas.from").exists(), "Restore still knows that one is missing");
         files().iter().for_each(|f| std::fs::remove_file(p(f)).unwrap());
         // an older B_P is the lost one: A_P, renamed to its name for the update, still goes back whole
         for x in ["pak", "utoc"] {
@@ -702,12 +709,68 @@ mod tests {
     }
 
     #[test]
+    fn the_pak_every_container_has_is_never_taken_for_a_copy() {
+        let same = |d: &Path, dir: &Path| [dir.join("A_P.pak"), d.join("mods").join(".repakxtra-installing-1").join("A_P.pak"), d.join("mods").join("A_P.pak")]
+            .iter().filter(|p| p.exists()).for_each(|p| std::fs::write(p, "stub").unwrap());
+        // another version of the mod, put there by hand: its .pak is the same
+        let d = tempfile::tempdir().unwrap();
+        let j = d.path().join("journal");
+        let (mods, _, dir) = cut(d.path(), &j, &[]);
+        same(d.path(), &dir);
+        ["utoc", "ucas", "pak"].iter().for_each(|x| std::fs::write(mods.join(format!("A_P.{x}")), if *x == "pak" { "stub" } else { "another version" }).unwrap());
+        let (said, _) = recover_in(&j, d.path());
+        assert!(said.len() == 1 && has(&dir, "A_P.pak") == "stub" && dir.join("A_P.pak.from").exists() && has(&dir, "A_P.utoc") == "old utoc", "{said:?}");
+        // the update's own, in place and in use: the old one stays until it can go back
+        #[cfg(windows)]
+        {
+            let d = tempfile::tempdir().unwrap();
+            let j = d.path().join("journal");
+            let (mods, staged, dir) = cut(d.path(), &j, &[]);
+            same(d.path(), &dir);
+            let path = std::fs::read_dir(&j).unwrap().flatten().next().unwrap().path();
+            let mut plan: Plan = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            plan.prints = plan.renames.iter().map(|(from, _)| print(from)).collect();
+            std::fs::write(&path, serde_json::to_vec(&plan).unwrap()).unwrap();
+            ["utoc", "ucas", "pak"].iter().for_each(|x| std::fs::rename(staged.join(format!("A_P.{x}")), mods.join(format!("A_P.{x}"))).unwrap());
+            let held = std::os::windows::fs::OpenOptionsExt::share_mode(std::fs::OpenOptions::new().read(true), 1).open(mods.join("A_P.pak")).unwrap();
+            assert_eq!(recover_in(&j, d.path()).0.len(), 1);
+            assert_eq!(has(&dir, "A_P.pak"), "stub");
+            drop(held);
+            assert_eq!(recover_in(&j, d.path()), (vec![], false));
+            assert_eq!((has(&mods, "A_P.pak"), has(&mods, "A_P.utoc"), has(&mods, "A_P.ucas")), ("stub".into(), "old utoc".into(), "old ucas".into()));
+        }
+    }
+
+    #[test]
+    fn an_original_overwritten_under_its_new_name_is_a_lost_one() {
+        let d = tempfile::tempdir().unwrap();
+        let (j, mods) = (d.path().join("journal"), d.path().join("mods"));
+        std::fs::create_dir_all(&mods).unwrap();
+        let p = |n: &str| mods.join(n);
+        let x = ["utoc", "ucas", "pak"];
+        for x in x {
+            std::fs::write(p(&format!("A_P.{x}")), format!("old {x}")).unwrap();
+            std::fs::write(p(&format!("A_P.{x}.repakxtra-tmp")), format!("new {x}")).unwrap();
+        }
+        let renames: Vec<_> = x.iter().map(|x| (p(&format!("A_P.{x}")), p(&format!("B_P.{x}")))).chain(x.iter().map(|x| (p(&format!("A_P.{x}.repakxtra-tmp")), p(&format!("A_P.{x}"))))).collect();
+        begin_in(&j, &Plan { renames: renames.clone(), ..Default::default() }).unwrap().keep();
+        renames.iter().take(4).for_each(|(from, to)| std::fs::rename(from, to).unwrap());
+        std::fs::write(p("B_P.ucas"), "copied over it by hand").unwrap();
+        let (said, _) = recover_in(&j, d.path());
+        assert!(said.len() == 1 && said[0].contains("A_P.ucas") && said[0].ends_with("The new version is in place."), "{said:?}");
+        assert!(x.iter().all(|x| has(&mods, &format!("A_P.{x}")) == format!("new {x}")));
+    }
+
+    #[test]
     fn a_copy_of_an_original_that_never_left_goes() {
         let d = tempfile::tempdir().unwrap();
         let j = d.path().join("journal");
         let (mods, _, dir) = cut(d.path(), &j, &[]);
         // a copy to another drive, cut short before the original went
         std::fs::copy(dir.join("A_P.utoc"), mods.join("A_P.utoc")).unwrap();
+        // and a record, written before its file moved
+        crate::xtra_trash::put_back(&dir, &mods.join("A_P.ucas")).unwrap();
+        std::fs::write(dir.join("A_P.ucas.from"), mods.join("A_P.ucas").to_string_lossy().as_bytes()).unwrap();
         let (said, _) = recover_in(&j, d.path());
         assert!(said.is_empty() && !dir.exists(), "{said:?}");
         assert!(["utoc", "ucas", "pak"].iter().all(|x| has(&mods, &format!("A_P.{x}")) == format!("old {x}")));
