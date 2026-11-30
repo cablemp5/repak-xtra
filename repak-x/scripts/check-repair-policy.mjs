@@ -121,7 +121,8 @@ async function repair(policy, sameParameters = false, scenario = {}) {
   }
   const { fixVfxMod } = load(path.join(root, 'src/custom/vfx/pipeline.ts'))
   const report = await fixVfxMod({ modPath: 'Fixture.utoc', usmapPath: 'fixture.usmap', gamePaksPath: 'fixture', policy, safeOff: Boolean(scenario.safeOff),
-    trashOriginal: true, turnOffOriginal: false, decryptOnly: Boolean(scenario.decrypt), keepEncrypted: Boolean(scenario.keep) })
+    trashOriginal: true, turnOffOriginal: false, decryptOnly: Boolean(scenario.decrypt), keepEncrypted: Boolean(scenario.keep),
+    cancelled: () => Boolean(scenario.cancel) && calls.includes('xtra_mod_encrypted') })
   return { report, calls, placement, outcome, activity }
 }
 
@@ -207,6 +208,11 @@ for (const why of ['Marvel Rivals is running. Close it, then try again. Nothing 
 }
 const held = await repair('bestEffort', false, { decrypt: true, held: true, refused: '[refused] Another program is using this mod file.' })
 assert.deepEqual([held.report.status, held.calls.includes('xtra_decrypt_mod'), held.calls.includes('xtra_vfx_outcome')], ['refused', false, false], 'a file that cannot be read is not "not encrypted"')
+// Cancel while it is asked whether the mod is encrypted: nothing was done, so it is cancelled, never "Nothing to update"
+for (const held of [false, true]) {
+  const r = await repair('bestEffort', false, { decrypt: true, cancel: true, held, refused: '[refused] Another program is using this mod file.' })
+  assert.deepEqual([r.report.status, r.calls.includes('xtra_decrypt_mod'), r.calls.includes('xtra_vfx_outcome')], ['cancelled', false, false], 'cancelled while it was asked')
+}
 // any other error at the same places is still a failure
 for (const decrypt of [false, true]) {
   const r = await repair('bestEffort', false, { decrypt, refused: 'Could not put the update in place: disk full. The mod is as it was.' })

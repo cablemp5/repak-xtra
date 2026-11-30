@@ -194,9 +194,15 @@ export async function fixVfxMod(o: FixOptions): Promise<VfxReport> {
   if (report.status !== 'nothing') return report
   if (report.turnedOff || o.keepEncrypted || o.outputDir) { await forget(); return report }
   const encrypted = await invoke<boolean>('xtra_mod_encrypted', { modPath: o.modPath }).catch(e => refusal(e) ?? false)
+  // cancelled meanwhile: one that is still encrypted has nothing done, it is not "Nothing to update"
+  if (encrypted !== false && o.cancelled?.()) {
+    if (encrypted === true) await forget()
+    report.status = 'cancelled'
+    report.error = 'Cancelled.'
+    return report
+  }
   if (typeof encrypted === 'string') { report.status = 'refused'; report.error = encrypted; o.log?.(encrypted, 'warning') }
   if (encrypted !== true) { await forget(); return report }
-  if (o.cancelled?.()) { await forget(); return report }
   const log = o.log ?? (() => {})
   try {
     report.output = await invoke<string>('xtra_decrypt_mod', { modPath: o.modPath })

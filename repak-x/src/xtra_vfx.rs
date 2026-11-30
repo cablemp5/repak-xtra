@@ -988,11 +988,12 @@ fn ready(rebuild: &[String], decrypt: &[String], run: Option<std::time::Duration
         exts.iter().map(|x| crate::xtra_bundle::companion(m, x)).chain(parts).collect()
     };
     let until = std::time::Instant::now() + wait;
+    let held = |m: &Path| crate::xtra_ops::locked(format!("{} is open in the game or in another program. Close it, then try again. Nothing was changed.", crate::xtra_dupes::bare_name(&m.with_extension("pak"))));
     let ask = |m: &Path, exts: &[&str]| -> Result<(), String> {
         for f in files(m, exts) {
             while !free(&f) {
                 if std::time::Instant::now() >= until {
-                    return Err(crate::xtra_ops::locked(format!("{} is open in the game or in another program. Close it, then try again. Nothing was changed.", crate::xtra_dupes::bare_name(&m.with_extension("pak")))));
+                    return Err(held(m));
                 }
                 std::thread::sleep(std::time::Duration::from_millis(100));
             }
@@ -1003,7 +1004,10 @@ fn ready(rebuild: &[String], decrypt: &[String], run: Option<std::time::Duration
         ask(m, &ALL)?;
         ask(&source_of(m), &ALL)?; // the original an earlier update kept: the rebuild reads it
     }
-    decrypt.iter().try_for_each(|m| ask(Path::new(m), &CONTAINER))
+    decrypt.iter().try_for_each(|m| {
+        // also a .pak the lock cannot read: it would call the mod a loader when Decrypt asks it
+        if aside(m, &CONTAINER, &|ms| crate::xtra_lock::change_always(ms)) { Err(held(Path::new(m))) } else { ask(Path::new(m), &CONTAINER) }
+    })
 }
 
 /// A refusal comes marked as one (xtra_ops refused): pipeline.ts then counts no failure.
@@ -1776,6 +1780,9 @@ mod tests {
             std::fs::write(f.p("Held_P.pak"), vec![0; 5000]).unwrap(); // a hybrid's
             let _pak = std::fs::OpenOptions::new().read(true).share_mode(0).open(f.p("Held_P.pak")).unwrap();
             f.run(|| assert_eq!(ready(&[], &[m("Held_P.utoc"), m("Free_P.utoc")], None), Ok(()), "a .pak the lock cannot read stops that mod alone"));
+            let e = f.run(|| ready(&[], &[m("Held_P.utoc")], Some(std::time::Duration::ZERO))).unwrap_err();
+            assert!(e.starts_with("[locked] Held") && e.contains("is open in the game or in another program"), "{e}: in the run it is said as what it is, before Decrypt asks");
+            f.run(|| assert_eq!(ready(&[], &[m("Free_P.utoc")], Some(std::time::Duration::ZERO)), Ok(())));
         }
         std::fs::write(f.p("Held_P.pak.bak_repak"), "unreadable").unwrap();
         let off = std::fs::OpenOptions::new().read(true).share_mode(0).open(f.p("Held_P.pak.bak_repak")).unwrap();
