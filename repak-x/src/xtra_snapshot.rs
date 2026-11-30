@@ -293,6 +293,8 @@ fn missing_at(snap: &Path, mods: &Path, win64: &Path) -> (Vec<(PathBuf, PathBuf)
             (Some(stay), Some(ext)) => stay.with_file_name(format!("{}.{}", stay.file_name().unwrap_or_default().to_string_lossy(), ext.to_string_lossy())),
             _ => p.clone(),
         };
+        // the other off copy of the mod has that name (X.bak_repak beside X.pak.bak_repak): this one goes back under its own
+        let to = if crate::xtra_bundle::is_main(&p) && mods.join(&to).exists() { p.clone() } else { to };
         (p, to)
     }).collect();
     let gone_setup = files(&snap.join("win64")).into_iter().map(|f| f.0).filter(|p| !have_setup.contains(&setup_key(p))).map(|p| (p.clone(), p)).collect();
@@ -514,6 +516,16 @@ mod tests {
         create_at(&root, "1", &mods, &win64).unwrap();
         fs::rename(mods.join("Skin.v2_P.pak"), mods.join("Skin.v2_9999999_P.pak")).unwrap();
         for f in ["Skin.v2_P.utoc", "Old_P.utoc", "Side_P.utoc", "readme.md"] {
+            fs::remove_file(mods.join(f)).unwrap();
+        }
+        for f in ["Two_P.bak_repak", "Two_P.pak.bak_repak"] {
+            put(&mods.join(f), f);
+        }
+        create_at(&root, "2", &mods, &win64).unwrap();
+        fs::remove_file(mods.join("Two_P.pak.bak_repak")).unwrap();
+        restore_at(&root.join("2"), &mods, &win64).unwrap();
+        for f in ["Two_P.bak_repak", "Two_P.pak.bak_repak"] {
+            assert_eq!(fs::read_to_string(mods.join(f)).unwrap(), f, "two off copies are two files");
             fs::remove_file(mods.join(f)).unwrap();
         }
         restore_at(&root.join("1"), &mods, &win64).unwrap();

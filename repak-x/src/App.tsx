@@ -2369,8 +2369,8 @@ function App() {
       // delayed safety refresh, and the watcher. The fallback reload runs only when no watcher event comes.
       let newPath = flippedPath(modPath)
       if (/\.pak\.bak_repak$/i.test(modPath)) { // a mod X.pak.pak that v1.0.2 turned off comes on under that name (xtra_bundle.rs flipped): the files tell
-        const own = `${modBase(modPath)}.pak.pak`, fresh = await loadMods()
-        if (!fresh.some(m => m.path === newPath) && fresh.some(m => m.path === own)) newPath = own
+        const had = new Set(mods.map(m => m.path)), fresh = await invoke<ModRecord[]>('get_pak_files').catch(() => [] as ModRecord[])
+        newPath = [newPath, `${modBase(modPath)}.pak.pak`].find(p => !had.has(p) && fresh.some(m => m.path === p)) ?? newPath
       }
       const moved = (m: ModRecord): ModRecord => (m.path === modPath ? { ...m, path: newPath, enabled: Boolean(newState) } : m)
       shownList.current = newestListing.current = null // repakxtra: a listing still out may have read this row before the change
@@ -2380,7 +2380,7 @@ function App() {
         commitModDetails({ ...rest, [newPath]: d })
         modDetailsSigRef.current[newPath] = modDetailsSigRef.current[modPath]
       }
-      if (selectedMod && selectedMod.path === modPath) setSelectedMod(moved(selectedMod))
+      setSelectedMod(now => now && now.path === modPath ? moved(now) : now)
       if (toggleReloadRef.current) clearTimeout(toggleReloadRef.current)
       toggleReloadRef.current = setTimeout(() => { toggleReloadRef.current = null; void loadMods() }, 3000)
     } catch (error) {

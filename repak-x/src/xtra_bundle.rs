@@ -54,7 +54,7 @@ pub fn flipped(main: &Path) -> PathBuf {
     // X.pak.pak as v1.0.2 turned it off, X.pak.bak_repak: its own container is still beside it, nothing has its name, and
     // the mod X has no container or is on itself
     let own = main.with_extension("pak");
-    let its = own != on && !own.exists() && companion(&own, "utoc").exists() && (!companion(main, "utoc").exists() || on.exists());
+    let its = own != on && !mains(&own).iter().any(|p| p.exists()) && companion(&own, "utoc").exists() && (!companion(main, "utoc").exists() || on.exists());
     if its { own } else { on }
 }
 
@@ -338,6 +338,8 @@ mod tests {
         assert_eq!(flipped(&d.path().join("X.pak.bak_repak")), d.path().join("X.pak"), "nor over X.pak.pak: this one is refused as a copy of X");
         fs::remove_file(d.path().join("X.pak")).unwrap();
         fs::remove_file(d.path().join("X.utoc")).unwrap();
+        fs::rename(d.path().join("X.pak.pak"), d.path().join("X.pak.pak.bak_repak")).unwrap();
+        assert_eq!(flipped(&d.path().join("X.pak.bak_repak")), d.path().join("X.pak"), "nor the container of one that is off");
         assert_eq!(flipped(&d.path().join("X.pak.bak_repak")), d.path().join("X.pak"), "a .pak alone, beside a mod X.pak.pak that is on");
         assert_eq!(mains(Path::new("Name.utoc")), ["Name.pak", "Name.bak_repak", "Name.pak.bak_repak", "Name.pak_disabled"].map(PathBuf::from));
         assert_eq!(companion(Path::new("C:/m/Name.PAK"), "utoc"), Path::new("C:/m/Name.utoc"));
