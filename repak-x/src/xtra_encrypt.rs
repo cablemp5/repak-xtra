@@ -23,10 +23,10 @@ pub(crate) fn encrypted(utoc: &Path) -> bool {
         Ok(is) => {
             if same {
                 seen.insert(utoc.to_path_buf(), (stamp, is));
-            } else {
-                seen.remove(utoc);
+                return is;
             }
-            is
+            seen.remove(utoc);
+            encrypted_or_held(utoc).unwrap_or(false) // another file now: what that one is
         }
         Err(_) => same && seen.get(utoc).is_some_and(|s| s.0 == stamp && s.1),
     }

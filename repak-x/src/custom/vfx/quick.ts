@@ -66,9 +66,13 @@ export async function updateVfxModInPlace(mod: { path: string; utoc_path?: strin
   const modPath = mod.utoc_path || utocOf(mod.path)
   const decryptOnly = verdictOf(mod.path)?.reason?.startsWith(ENCRYPTED)
   const again = { label: 'Try again', onClick: () => { void updateVfxModInPlace(mod, alert, reload) } }
+  let changed = false
   try {
+    const other = await runLock()
+    if (other) { busy(other.name); return } // it holds files of its own: not asked about them
     // asked before anything runs: the game open or the mod loaded asks and waits (opDialogs.tsx), anything else says why
-    const ready = await runOp('update this mod', () => invoke('xtra_vfx_ready', decryptOnly && !readKeepEncrypted() ? { rebuild: [], decrypt: [modPath] } : { rebuild: [modPath], decrypt: [] }), { modes: false })
+    const ask = () => invoke('xtra_vfx_ready', decryptOnly && !readKeepEncrypted() ? { rebuild: [], decrypt: [modPath] } : { rebuild: [modPath], decrypt: [] })
+    const ready = await runOp('update this mod', ask, { modes: false })
       .catch(e => { alert.warning(`${name} was not updated`, opText(e), { action: again }); return null })
     if (!ready) return
     const paks = await invoke<string | null>('get_game_path').then(d => (d ? d.replace(/[\\/][^\\/]*$/, '') : null)).catch(() => null)
@@ -78,6 +82,8 @@ export async function updateVfxModInPlace(mod: { path: string; utoc_path?: strin
       return
     }
     if (!(await claimRun(token, name))) { busy((await runLock())?.name); return }
+    const held = await ask().then(() => null, opText) // in the run no scan reads mods, so a file held in place shows too
+    if (held) { alert.warning(`${name} was not updated`, held, { action: again }); return }
     setUpdating(mod.path)
     id = alert.showAlert({ color: 'default', title: `Updating ${name}`, description: `${STEPS[0]}…`, isLoading: true, duration: 0, progressValue: 0 })
     const originals = readOriginals(), naming = readNaming()
@@ -97,7 +103,7 @@ export async function updateVfxModInPlace(mod: { path: string; utoc_path?: strin
     }
     if (r.decrypted) await emit('mods_dir_changed').catch(() => {})
     // its Needs update flag goes, or reads Waiting for mappings (xtra_broken.rs, its Outcome kept by the pipeline)
-    if (r.status !== 'cancelled') await verdictsChanged()
+    changed = r.status !== 'cancelled'
     if (id !== null) alert.dismissAlert(id)
     id = null
     if (r.status === 'refused') alert.showAlert({ color: 'warning', duration: 0, title: `${name} was not updated`, description: r.error, action: again })
@@ -107,6 +113,7 @@ export async function updateVfxModInPlace(mod: { path: string; utoc_path?: strin
     if (id !== null) alert.dismissAlert(id)
     await releaseRun(token)
     reserved = false
+    if (changed) await verdictsChanged() // after the lock: a mod whose classes are still to be read waits while it is held
   }
 }
 

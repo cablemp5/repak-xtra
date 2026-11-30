@@ -955,17 +955,31 @@ fn ready(rebuild: &[String], decrypt: &[String]) -> Result<(), String> {
     crate::xtra_mutation::free()?;
     crate::xtra_lock::change(rebuild)?;
     crate::xtra_lock::change_always(decrypt)?;
-    let game = crate::xtra_lock::game_open() || xtra_vfx_lock().is_some();
+    let (game, run) = (crate::xtra_lock::game_open(), xtra_vfx_lock().is_some());
+    // a program that keeps the file where it is. In a run this app's own scans are ending (each finishes the mod it reads):
+    // waited for a moment, so none of them is taken for one
+    let held = |f: &Path| {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(if game { 0 } else { 10 });
+        loop {
+            if !crate::xtra_lock::is_open(f) {
+                return false;
+            }
+            if std::time::Instant::now() >= until {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    };
     // a rebuild reads the original an earlier update kept, and moves the mod itself
     let sources = rebuild.iter().map(|m| source_of(Path::new(m)));
     for m in rebuild.iter().chain(decrypt).map(PathBuf::from).chain(sources) {
         let parts = (1..).map(|i| m.with_file_name(format!("{}_s{i}.ucas", crate::xtra_bundle::stem(&m.file_name().unwrap_or_default().to_string_lossy())))).take_while(|p| p.exists());
         for f in ["pak", "bak_repak", "pak_disabled", "utoc", "ucas"].iter().map(|x| crate::xtra_bundle::companion(&m, x)).chain(parts) {
             // one that cannot even be read would end as a failed read, half way. With Allow mod changes on, what the game has
-            // mounted cannot move all the same: asked only while it runs, or in a run (after a refusal), since a scan of this
+            // mounted cannot move all the same: asked only while it runs, or in a run (before each mod), since a scan of this
             // app reads mods too, and either of them stops it first
             let unread = std::fs::File::open(&f).is_err_and(|e| crate::xtra_ops::io(&e).is_some());
-            if unread || game && crate::xtra_lock::is_open(&f) {
+            if unread || (game || run) && held(&f) {
                 return Err(crate::xtra_ops::locked(format!("{} is open in the game or in another program. Close it, then try again. Nothing was changed.", crate::xtra_dupes::bare_name(&m.with_extension("pak")))));
             }
         }

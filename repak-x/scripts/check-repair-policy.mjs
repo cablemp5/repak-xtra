@@ -40,7 +40,7 @@ for (const kind of [undefined, 'unknown', 'broken', 'vfx', 'risky']) {
   const scope = {
     runOp: async (_what, op) => ({ value: await op() }), ENCRYPTED: 'Encrypted: ',
     reserved: false, nameOf: () => 'Fixture', newRunToken: () => 'fixture', findUsmap: async () => 'fixture.usmap',
-    claimRun: async () => true, setUpdating() {}, readOriginals: () => 'off', readNaming: () => 'broken', readSafeOff: () => true, readSafety: () => 'trash', readKeepEncrypted: () => false, readRepairPolicy: () => 'bestEffort',
+    runLock: async () => null, opText: String, claimRun: async () => true, setUpdating() {}, readOriginals: () => 'off', readNaming: () => 'broken', readSafeOff: () => true, readSafety: () => 'trash', readKeepEncrypted: () => false, readRepairPolicy: () => 'bestEffort',
     readFilter: () => ({}), verdictOf: () => kind ? { kind } : undefined, utocOf: p => p + '.utoc', STEPS: ['Read'],
     fixVfxMod: async o => { options = o; return { status: 'failed' } }, resultToast() {}, releaseRun: async () => {}, verdictsChanged: async () => {},
     invoke: async () => 'C:/Fixture/Paks/~mods',

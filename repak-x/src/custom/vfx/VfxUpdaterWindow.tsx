@@ -753,8 +753,8 @@ export function VfxUpdaterPanel() {
     }
     for (const key of todo) {
       const mod = byKey.get(key)!
-      // after a refusal: one that could not go in either is not rebuilt
-      const why = refused && !cancel.current && !(mod.risky && !safeOff) ? await ready([key]).then(() => null, opText) : null
+      // one that could not go in is not rebuilt (in the run no scan reads mods, so a file held in place shows too)
+      const why = !cancel.current && !(mod.risky && !safeOff) ? await ready([key]).then(() => null, opText) : null
       if (why) { patch(key, { status: 'refused', report: refusedReport(mod, why) }); refused++; retry.push(key); continue }
       if (!cancel.current) await claimRun(token, mod.name) // the lock says which mod, for the other window's message
       if (cancel.current) { patch(key, { status: 'cancelled' }); stopped.push(key); retry.push(key); continue }
@@ -818,9 +818,10 @@ export function VfxUpdaterPanel() {
       await finish(key, r)
     }
     if (fixed || turnedOff) await emit('mods_dir_changed').catch(() => {})
-    if (cleared || fixed || turnedOff || failed || waiting || refused) await verdictsChanged() // the Library reads the flags again (a failure clears Needs update)
     await releaseRun(token)
     myToken.current = null
+    // after the lock (a mod whose classes are still to be read waits while it is held): the Library reads the flags again (a failure clears Needs update)
+    if (cleared || fixed || turnedOff || failed || waiting || refused) await verdictsChanged()
     setLastTook(performance.now() - startedAt)
     const parts = [
       `${fixed === todo.length ? plural(fixed, 'mod') : `${fixed} of ${plural(todo.length, 'mod')}`} updated${partial ? ` (${partial === fixed ? (fixed === 1 ? 'partially' : 'all partially') : `${partial} partially`})` : ''}`,
