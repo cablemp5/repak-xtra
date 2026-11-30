@@ -374,10 +374,10 @@ export const renameKeyIn = (list: Loadout[], oldKey: string, newKey: string, kee
   return list.map(l => { const on = swap(l.on), scope = swap(l.scope); return on === l.on && scope === l.scope ? l : { ...l, on, scope } })
 }
 /** A renamed or moved mod stays in its loadouts. `keep`: its old key too while another install of the game has that mod.
- *  Safe after a scan that followed the mod already: nothing holds the old key then, so nothing is written. */
-export const renameModKey = (oldKey: string, newKey: string, keep = false) => {
+ *  `both`: its old key too, another mod here still has it. Safe after a scan that followed the mod already: nothing holds the old key then, so nothing is written. */
+export const renameModKey = (oldKey: string, newKey: string, keep = false, both = false) => {
   if (normKey(oldKey) === normKey(newKey)) return
-  const to = (list: Loadout[]) => renameKeyIn(list, oldKey, newKey, keep && isAway(normKey(oldKey)))
+  const to = (list: Loadout[]) => renameKeyIn(list, oldKey, newKey, both || (keep && isAway(normKey(oldKey))))
   const list = readLoadouts(), next = to(list)
   if (next.some((l, i) => l !== list[i])) writeLoadouts(next)
   try { // and in Recently deleted, so a restored loadout still finds it

@@ -2479,8 +2479,9 @@ function App() {
               setSelectedMod(null)
             }
 
+            const gone = new Set<string>()
             for (const modPath of moveModPaths) {
-              if (!(await moveMod(modPath, finalFolderName, 'move mods'))) break // repakxtra: game open, file in use, or name taken asks
+              if (!(await moveMod(modPath, finalFolderName, 'move mods', gone))) break // repakxtra: game open, file in use, or name taken asks
             }
 
             setSelectedMods(prev => {
@@ -2695,11 +2696,14 @@ function App() {
   }
 
   // repakxtra: one mod into a folder through the shared dialogs. Loadouts follow it here too, not only by the next scan: a
-  // Replace leaves that nothing new to see. Keep both gives it a new name there, which its Nexus source follows
-  const moveMod = async (modPath: string, folderId: string | null, what: string) => {
+  // Replace leaves that nothing new to see. Keep both gives it a new name there, which its Nexus source follows. `moved`:
+  // the mods moved before it in the same go
+  const moveMod = async (modPath: string, folderId: string | null, what: string, moved = new Set<string>()) => {
     const r = await runOp(what, mode => invoke<string>('assign_mod_to_folder', { modPath, folderId, mode }))
     if (r) {
-      renameModKey(modKey(modPath), modKey(r.value), true)
+      moved.add(modPath)
+      const from = modKey(modPath) // a second copy here can have it too (another priority, on and off): that one stays in its loadouts
+      renameModKey(from, modKey(r.value), true, mods.some(m => !moved.has(m.path) && modKey(m.path) === from))
       if (nameKey(r.value) !== nameKey(modPath)) renameSource(nameKey(modPath), nameKey(r.value))
     }
     return r
@@ -2722,9 +2726,10 @@ function App() {
     setSelectedMod(null)
 
     let moved = 0 // repakxtra: what really moved, after a Cancel or a failure too
+    const gone = new Set<string>()
     try {
       for (const modPath of selectedFiles) {
-        if (!(await moveMod(modPath, effectiveFolderId, 'move mods'))) break // repakxtra: game open, file in use, or name taken asks
+        if (!(await moveMod(modPath, effectiveFolderId, 'move mods', gone))) break // repakxtra: game open, file in use, or name taken asks
         moved++
       }
       setStatus(moved === selectedFiles.size ? `Moved ${plural(moved, 'mod')} to folder!` : `Moved ${moved} of ${plural(selectedFiles.size, 'mod')}. The rest stayed where they were.`)
