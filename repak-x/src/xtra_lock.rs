@@ -291,8 +291,9 @@ fn look_for_loader(last: &mut Option<Walked>, mods: &Path, game: Option<u64>, te
     }
     let began = SystemTime::now() - Duration::from_secs(2);
     let (on, folders, whole) = walk(mods);
+    let at = Instant::now();
     let folders = folders.into_iter().map(|f| { let t = changed(&f).filter(|t| whole && *t < began); (f, t) }).collect();
-    *last = Some(Walked { mods: mods.to_path_buf(), at: Instant::now(), game, text: text.to_string(), folders, on });
+    *last = Some(Walked { mods: mods.to_path_buf(), at, game, text: text.to_string(), folders, on });
     on
 }
 

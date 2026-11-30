@@ -314,8 +314,7 @@ fn collect() {
             std::thread::sleep(std::time::Duration::from_secs(5));
         }
         // a scan that took a mod meanwhile asks again when it ends
-        if READ.load(std::sync::atomic::Ordering::Relaxed) == read {
-            COLLECTED.store(read, std::sync::atomic::Ordering::Relaxed);
+        if READ.load(std::sync::atomic::Ordering::Relaxed) == read && COLLECTED.swap(read, std::sync::atomic::Ordering::Relaxed) != read {
             let _ = uasset_toolkit::invoke_json(r#"{"action":"collect"}"#);
             give_back_heap();
         }
