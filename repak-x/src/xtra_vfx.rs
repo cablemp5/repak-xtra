@@ -960,19 +960,21 @@ fn ready(rebuild: &[String], decrypt: &[String], run: Option<std::time::Duration
     // and the rest is asked as without it (Galacta Mode's lock finds held files too, names only the first, and cannot tell
     // one it cannot read from a loader)
     let unread = |f: &Path| std::fs::File::open(f).is_err_and(|e| crate::xtra_ops::io(&e).is_some());
-    let aside = |m: &String, change: &dyn Fn(&[&String]) -> Result<(), String>| {
+    let aside = |m: &String, exts: &[&str], change: &dyn Fn(&[&String]) -> Result<(), String>| {
         crate::xtra_lock::game_open()
-            && (["pak", "bak_repak", "pak_disabled", "pak.bak_repak", "utoc", "ucas"].iter().any(|x| unread(&crate::xtra_bundle::companion(Path::new(m), x))) || change(&[m]).is_err_and(|e| e.contains("[locked]")))
+            && (exts.iter().any(|x| unread(&crate::xtra_bundle::companion(Path::new(m), x))) || change(&[m]).is_err_and(|e| e.contains("[locked]")))
     };
-    let rest = |ms: &'_ [String], change: &dyn Fn(&[&String]) -> Result<(), String>| {
-        let free: Vec<&String> = ms.iter().filter(|m| !aside(m, change)).collect();
+    const ALL: [&str; 6] = ["pak", "bak_repak", "pak_disabled", "pak.bak_repak", "utoc", "ucas"];
+    const CONTAINER: [&str; 2] = ["utoc", "ucas"]; // what Decrypt reads and moves: its .pak stays as it is
+    let rest = |ms: &'_ [String], exts: &[&str], change: &dyn Fn(&[&String]) -> Result<(), String>| {
+        let free: Vec<&String> = ms.iter().filter(|m| !aside(m, exts, change)).collect();
         // all of them held: whether everything is locked is said all the same, asked with a name in the same folder nothing has
         let nobody: Vec<String> = ms.iter().map(|m| Path::new(m).with_file_name("repakxtra-lock-question_9999999_P.pak").to_string_lossy().to_string()).collect();
         let asked = if free.is_empty() { nobody.iter().collect() } else { free };
         change(&asked).or_else(|e| if e.contains("[locked]") { Ok(()) } else { Err(e) }) // held since
     };
-    rest(rebuild, &|ms| crate::xtra_lock::change(ms))?;
-    rest(decrypt, &|ms| crate::xtra_lock::change_always(ms))?;
+    rest(rebuild, &ALL, &|ms| crate::xtra_lock::change(ms))?;
+    rest(decrypt, &CONTAINER, &|ms| crate::xtra_lock::change_always(ms))?;
     let Some(wait) = run else { return Ok(()) };
     let wait = if crate::xtra_lock::game_open() { std::time::Duration::ZERO } else { wait }; // no scan runs beside the game
     // one that cannot be read would end as a failed read, half way, and one that cannot be moved as a rebuild for nothing
@@ -995,10 +997,10 @@ fn ready(rebuild: &[String], decrypt: &[String], run: Option<std::time::Duration
         Ok(())
     };
     for m in rebuild.iter().map(Path::new) {
-        ask(m, &["pak", "bak_repak", "pak_disabled", "pak.bak_repak", "utoc", "ucas"])?;
-        ask(&source_of(m), &["pak", "bak_repak", "pak_disabled", "pak.bak_repak", "utoc", "ucas"])?; // the original an earlier update kept: the rebuild reads it
+        ask(m, &ALL)?;
+        ask(&source_of(m), &ALL)?; // the original an earlier update kept: the rebuild reads it
     }
-    decrypt.iter().try_for_each(|m| ask(Path::new(m), &["utoc", "ucas"])) // its .pak stays as it is
+    decrypt.iter().try_for_each(|m| ask(Path::new(m), &CONTAINER))
 }
 
 /// A refusal comes marked as one (xtra_ops refused): pipeline.ts then counts no failure.
@@ -1744,7 +1746,8 @@ mod tests {
         let f = Fake::new(&["Held_P.pak", "Held_P.utoc", "Loaded_P.pak", "Loaded_P.utoc", "Free_P.pak", "Free_P.utoc"]);
         let m = |n: &str| f.p(n).to_string_lossy().to_string();
         f.loaded(&["Loaded_P"]);
-        for share in [1, 0] {
+        // unreadable first: once it was read, the lock remembers that it is no loader
+        for share in [0, 1] {
             let _held = std::fs::OpenOptions::new().read(true).share_mode(share).open(f.p("Held_P.utoc")).unwrap();
             f.run(|| {
                 for order in [["Held_P.utoc", "Loaded_P.utoc", "Free_P.utoc"], ["Loaded_P.utoc", "Free_P.utoc", "Held_P.utoc"]] {
@@ -1760,6 +1763,10 @@ mod tests {
                     assert!(e.starts_with("[locked] Held") && e.contains("is open in the game or in another program"), "{e}: {share}: in the run it is said as what it is, never as a loader");
                 }
             });
+        }
+        {
+            let _stub = std::fs::OpenOptions::new().read(true).share_mode(0).open(f.p("Loaded_P.pak")).unwrap();
+            f.run(|| assert!(ready(&[], &[m("Loaded_P.utoc")], None).unwrap_err().starts_with("[loaded]"), "Decrypt leaves the .pak alone: a held one hides nothing"));
         }
         f.state("mounted||end");
         std::fs::write(f.p("Held_P.pak.bak_repak"), "unreadable").unwrap();

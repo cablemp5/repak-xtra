@@ -762,7 +762,7 @@ export function VfxUpdaterPanel() {
       for (const part of [rest.filter(k => !quick(k)), rest.filter(quick)]) {
         if (!part.length || cancel.current || !(await refusesAll(part))) continue
         // one of them can be refused for itself (a file outside this library): each is asked
-        for (const k of part) { const e = await refusesAll([k]); if (e) { over.add(k); refuse(k, opText(e)) } }
+        for (const k of part) { if (cancel.current) break; const e = await refusesAll([k]); if (e && !cancel.current) { over.add(k); refuse(k, opText(e)) } }
       }
     }
     for (const key of todo) {
