@@ -290,7 +290,7 @@ mod tests {
         let moved = |from: &str, to: &str| {
             std::fs::create_dir_all(p(to).parent().unwrap()).unwrap();
             std::fs::rename(p(from), p(to)).unwrap();
-            crate::xtra_tags::relocated(&mut state.lock().unwrap(), &p(from), &p(to));
+            crate::xtra_tags::renamed(&mut state.lock().unwrap(), &p(from), &p(to), false);
         };
         let folder = |from: &str, to: &str| {
             std::fs::create_dir_all(p(to).parent().unwrap()).unwrap();
@@ -353,18 +353,52 @@ mod tests {
         scan(&a, &state);
         scan(&a, &state);
         assert_eq!(tags("Newer/Bared_9999999_P.pak"), ["fresh"]);
-        // with Replace: its own tags, not those of the mod it replaced, and they come along when it goes back outside the app
+        // moved into a folder that is renamed before a scan looks, and tagged there
+        put("Late2_9999999_P.pak", "late two");
+        scan(&a, &state);
+        moved("Late2_9999999_P.pak", "In/Late2_9999999_P.pak");
+        folder("In", "In2");
+        set("In2/Late2_9999999_P.pak", "in two");
+        scan(&a, &state);
+        assert_eq!(tags("In2/Late2_9999999_P.pak"), ["in two"]);
+        // with Replace onto one without tags: they come along, and back again when it goes back outside the app
+        put("Plain2_9999999_P.pak", "plain two");
+        scan(&a, &state);
+        std::fs::remove_file(p("Plain2_9999999_P.pak")).unwrap();
+        moved("Newer/Bared_9999999_P.pak", "Plain2_9999999_P.pak");
+        scan(&a, &state);
+        assert_eq!(tags("Plain2_9999999_P.pak"), ["fresh"]);
+        std::fs::rename(p("Plain2_9999999_P.pak"), p("Newer/Bared_9999999_P.pak")).unwrap();
+        scan(&a, &state);
+        assert_eq!(tags("Newer/Bared_9999999_P.pak"), ["fresh"]);
+        // onto one with tags: no tag is ever lost, both have theirs again once each is back
         put("Target_9999999_P.pak", "target..");
         scan(&a, &state);
         set("Target_9999999_P.pak", "blue");
-        std::fs::remove_file(p("Target_9999999_P.pak")).unwrap();
+        let replaced = dir.path().join("Target_9999999_P.pak");
+        std::fs::rename(p("Target_9999999_P.pak"), &replaced).unwrap();
         moved("Newer/Bared_9999999_P.pak", "Target_9999999_P.pak");
         scan(&a, &state);
+        moved("Target_9999999_P.pak", "Newer/Bared_9999999_P.pak");
         scan(&a, &state);
-        assert_eq!((tags("Target_9999999_P.pak"), tags("Newer/Bared_9999999_P.pak").len()), (vec!["fresh".to_string()], 0));
-        std::fs::rename(p("Target_9999999_P.pak"), p("Newer/Bared_9999999_P.pak")).unwrap();
+        std::fs::rename(&replaced, p("Target_9999999_P.pak")).unwrap();
         scan(&a, &state);
-        assert_eq!(tags("Newer/Bared_9999999_P.pak"), ["fresh"]);
+        assert_eq!((tags("Newer/Bared_9999999_P.pak"), tags("Target_9999999_P.pak")), (vec!["fresh".to_string()], vec!["blue".to_string()]));
+        // the same with a name that only differs by its priority, with and without a scan in between
+        put("Two_9999999_P.pak", "two");
+        put("Three_9999999_P.pak", "three");
+        scan(&a, &state);
+        set("Two_9999999_P.pak", "two");
+        set("Three_9999999_P.pak", "three");
+        for looks in [false, true] {
+            moved("Three_9999999_P.pak", "Two_99999999_P.pak");
+            if looks {
+                scan(&a, &state);
+            }
+            moved("Two_99999999_P.pak", "Three_9999999_P.pak");
+            scan(&a, &state);
+            assert_eq!((tags("Two_9999999_P.pak"), tags("Three_9999999_P.pak")), (vec!["two".to_string()], vec!["three".to_string()]), "{looks}");
+        }
         // a mod that was gone already is not the one the app moves through its old name
         put("B_9999999_P.pak", "was b....");
         scan(&a, &state);
@@ -380,15 +414,6 @@ mod tests {
         std::fs::rename(&outside, p("C_9999999_P.pak")).unwrap();
         scan(&a, &state);
         assert!(tags("C_9999999_P.pak").is_empty(), "deleted A's tags are not B's");
-        // a name that only differs by its priority from an installed mod's (off since the scan): that one keeps its tags
-        put("Two_9999999_P.pak", "two");
-        put("Three_9999999_P.pak", "three");
-        scan(&a, &state);
-        set("Two_9999999_P.pak", "two");
-        std::fs::rename(p("Two_9999999_P.pak"), p("Two_9999999_P.bak_repak")).unwrap();
-        moved("Three_9999999_P.pak", "Two_99999999_P.pak");
-        assert_eq!(tags("Two_9999999_P.bak_repak"), ["two"]);
-        std::fs::remove_file(p("Two_99999999_P.pak")).unwrap();
         // a folder's move to the name of one that was deleted
         put("Dir/One_9999999_P.pak", "one");
         put("Gone/One_9999999_P.pak", "gone one");
@@ -417,7 +442,7 @@ mod tests {
         crate::xtra_tags::set(&mut state.lock().unwrap(), &cap, vec!["t".into()]);
         // the walk and its check are done, then the app renames the mod, then the scan stores what it read
         let (walked, before) = (files(&a), crate::xtra_fingerprints::records(&a, &state));
-        crate::xtra_tags::relocated(&mut state.lock().unwrap(), &cap, &hat);
+        crate::xtra_tags::renamed(&mut state.lock().unwrap(), &cap, &hat, false);
         assert!(crate::xtra_fingerprints::scan(&a, &walked, &state, &before).is_empty());
         std::fs::rename(&cap, &hat).unwrap();
         scan(&a, &state);
@@ -439,7 +464,7 @@ mod tests {
         std::fs::write(p("X_UNSUPPORTED"), b"the update").unwrap();
         crate::xtra_tags::renamed(&mut state.lock().unwrap(), &p("X_UNSUPPORTED"), &p("X_UNSUPPORTED_BROKEN"), true);
         std::fs::rename(p("X_UNSUPPORTED"), p("X")).unwrap();
-        crate::xtra_tags::relocated(&mut state.lock().unwrap(), &p("X_UNSUPPORTED"), &p("X"));
+        crate::xtra_tags::renamed(&mut state.lock().unwrap(), &p("X_UNSUPPORTED"), &p("X"), false);
         scan(&a, &state);
         scan(&a, &state);
         let of = |n: &str| crate::xtra_tags::of(&state.lock().unwrap(), &p(n));

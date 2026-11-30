@@ -240,18 +240,10 @@ pub fn scan(root: &Path, paths: &[PathBuf], state: &Arc<Mutex<crate::AppState>>,
     relinks.into_iter().map(|(_, new, old)| (at(root, &old), at(root, &next[&new].path))).collect()
 }
 
-/// Another mod with the key is in the mods folder beside the one at `new` (two priorities or a ! of one name share a key).
-pub fn another_has(s: &crate::AppState, key: &str, new: &Path) -> bool {
-    let found = s.mod_fingerprints.get(&root_key(&s.game_path)).and_then(|m| m.get(key)).filter(|p| p.missing_since.is_none());
-    found.map(|p| at(&s.game_path, &p.path)).is_some_and(|other| {
-        let main = |p: &Path, x: &str| crate::xtra_bundle::companion(p, x); // on or off, whatever the scan saw
-        !crate::xtra_bundle::same_name(&main(&other, "pak"), &main(new, "pak")) && ["pak", "bak_repak", "pak_disabled", "pak.bak_repak"].iter().any(|x| main(&other, x).exists())
-    })
-}
-
-/// The keys of the mods in the mods folder, as the last scan found them.
+/// The keys of the mods in the mods folder, as the last scan found them and where the app moved them since.
 pub fn here(s: &crate::AppState) -> Vec<String> {
-    s.mod_fingerprints.get(&root_key(&s.game_path)).into_iter().flatten().filter(|(_, p)| p.missing_since.is_none()).map(|(k, _)| k.clone()).collect()
+    let found = s.mod_fingerprints.get(&root_key(&s.game_path)).into_iter().flatten().filter(|(_, p)| p.missing_since.is_none());
+    found.flat_map(|(k, p)| std::iter::once(k).chain(&p.tags_to)).cloned().collect()
 }
 
 /// The app moved a mod (or copied its tags) from `old` to `new` (keys): the tags there are its own. The scan that finds the

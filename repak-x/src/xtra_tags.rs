@@ -70,12 +70,18 @@ pub fn moved(s: &mut crate::AppState, old: &Path, new: &Path, copy: bool) -> boo
     t.map(|t| s.mod_tags_by_key.insert(to, t)).is_some()
 }
 
+fn has_tags(s: &crate::AppState, key: &str) -> bool {
+    s.mod_tags_by_key.get(key).is_some_and(|t| !t.is_empty())
+}
+
 /// An in-app rename, move, update, or priority change put the mod at `old` at `new` (`copy`: a copy, `old` stays): its
 /// tags follow (`moved`), and the old map mirrors both names. Old tags not migrated yet go to `new`'s key and stay in the
 /// old map for that name's other mods: never under `new`'s name there, where the migration would give them to its
 /// namesakes. True when anything changed.
 pub fn renamed(s: &mut crate::AppState, old: &Path, new: &Path, copy: bool) -> bool {
     let copy = copy || crate::xtra_fingerprints::is_away(s, &key(s, old)); // another install still has it under its old name
+    let (at, gone_to) = (key(s, old), key(s, new));
+    let free = !has_tags(s, &gone_to);
     let mut changed = moved(s, old, new, copy);
     let (from, to) = (crate::get_mod_key(old), crate::get_mod_key(new));
     if unmigrated(s, &from) {
@@ -88,9 +94,9 @@ pub fn renamed(s: &mut crate::AppState, old: &Path, new: &Path, copy: bool) -> b
     } else if changed || from != to {
         mirror(s, old);
     }
-    // also without any: a tag it gets there before the next scan is its own too
-    let (at, gone_to) = (key(s, old), key(s, new));
-    if at != gone_to {
+    // also without any: a tag it gets there before the next scan is its own too. Not under a name that had tags already:
+    // whose they are, the scan finds out (a mod it replaced or shares the name with, a deleted one, or its own from before)
+    if at != gone_to && free {
         crate::xtra_fingerprints::tags_moved(s, &at, &gone_to);
     }
     if changed || from != to {
@@ -98,20 +104,6 @@ pub fn renamed(s: &mut crate::AppState, old: &Path, new: &Path, copy: bool) -> b
         changed = true;
     }
     changed
-}
-
-/// `renamed` for a mod the app itself put at `new` (a rename, or a move to a folder): the name is its own now, so the tags of
-/// the mod it replaced there, or of one deleted long ago, go. Not those of a mod that has the key too, here or in another
-/// install.
-pub fn relocated(s: &mut crate::AppState, old: &Path, new: &Path) -> bool {
-    let to = key(s, new);
-    let shared = crate::xtra_fingerprints::is_away(s, &to) || crate::xtra_fingerprints::another_has(s, &to, new);
-    let dropped = key(s, old) != to && !shared && s.mod_tags_by_key.remove(&to).is_some();
-    let changed = renamed(s, old, new, false);
-    if dropped {
-        mirror(s, new);
-    }
-    changed || dropped
 }
 
 /// `change` (tags that follow files a command just moved, with the settings free meanwhile) and a save if it changed
@@ -123,8 +115,8 @@ pub fn after_move(state: &std::sync::Mutex<crate::AppState>, root: &Path, change
     }
 }
 
-/// The tags of every mod in folder `old` (relative to the mods folder, "/" between parts) and below follow it to `new`, a
-/// name no folder has: tags left there are a deleted mod's. True when anything changed.
+/// The tags of every mod in folder `old` (relative to the mods folder, "/" between parts) and below follow it to `new`.
+/// True when there were any mods or tags.
 pub fn folder_moved(s: &mut crate::AppState, old: &str, new: &str) -> bool {
     let (old, new) = (old.trim_matches('/').to_lowercase(), new.trim_matches('/').to_lowercase());
     if old == new {
@@ -135,9 +127,7 @@ pub fn folder_moved(s: &mut crate::AppState, old: &str, new: &str) -> bool {
     let keys: std::collections::BTreeSet<(String, String)> = s.mod_tags_by_key.keys().chain(&mods).filter_map(under).collect();
     let any = !keys.is_empty();
     for (from, to) in keys {
-        if !crate::xtra_fingerprints::is_away(s, &to) {
-            s.mod_tags_by_key.remove(&to);
-        }
+        let free = !has_tags(s, &to);
         if !s.mod_tags_by_key.contains_key(&to) {
             let kept = crate::xtra_fingerprints::is_away(s, &from); // for a mod another install has there
             let t = if kept { s.mod_tags_by_key.get(&from).cloned() } else { s.mod_tags_by_key.remove(&from) };
@@ -145,7 +135,9 @@ pub fn folder_moved(s: &mut crate::AppState, old: &str, new: &str) -> bool {
                 s.mod_tags_by_key.insert(to.clone(), t);
             }
         }
-        crate::xtra_fingerprints::tags_moved(s, &from, &to);
+        if free {
+            crate::xtra_fingerprints::tags_moved(s, &from, &to); // as `renamed`
+        }
     }
     any
 }

@@ -4821,7 +4821,7 @@ async fn rename_mod(
         let mut state_guard = state.lock().unwrap();
         move_details(&mut state_guard, &old_path_buf, &new_path);
 
-        if xtra_tags::relocated(&mut state_guard, &old_path_buf, &new_path) { // repakxtra: by folder + name, old map mirrored
+        if xtra_tags::renamed(&mut state_guard, &old_path_buf, &new_path, false) { // repakxtra: by folder + name, old map mirrored
             let _ = save_state(&state_guard);
         }
     }
@@ -5354,7 +5354,7 @@ async fn assign_mod_to_folder(
         toast_events::emit_move_failed(&window, &error_msg);
         return Err(error_msg);
     }
-    xtra_tags::after_move(&state, game_path, |s| xtra_tags::relocated(s, &source_path, &dest_path)); // repakxtra: its tags follow (keys hold the folder; Keep both renames)
+    xtra_tags::after_move(&state, game_path, |s| xtra_tags::renamed(s, &source_path, &dest_path, false)); // repakxtra: its tags follow (keys hold the folder; Keep both renames)
 
     Ok(dest_path.to_string_lossy().into_owned())
     }).await
