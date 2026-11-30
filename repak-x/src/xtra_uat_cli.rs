@@ -244,11 +244,41 @@ fn sweep_in(dir: &Path) {
 }
 
 pub(crate) fn listing(utoc: &Path, paks: &Path) -> Option<Listing> {
-    let exe = cli()?;
+    listing_until(utoc, paks, &|| false).unwrap_or_default()
+}
+
+/// What `cmd` wrote, when it ended well (None inside: it did not). None: `stop` said so while it ran, and it was ended.
+fn output_until(mut cmd: std::process::Command, stop: &dyn Fn() -> bool) -> Option<Option<Vec<u8>>> {
+    use std::process::Stdio;
+    let Ok(mut child) = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() else { return Some(None) };
+    let mut pipe = child.stdout.take();
+    // read meanwhile: a full pipe would hold the tool
+    let reader = std::thread::spawn(move || {
+        let mut out = Vec::new();
+        pipe.as_mut().and_then(|p| std::io::Read::read_to_end(p, &mut out).ok()).map(|_| out)
+    });
+    let ended = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status.success(),
+            Ok(None) if stop() => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(50)),
+            Err(_) => break false,
+        }
+    };
+    Some(reader.join().ok().flatten().filter(|_| ended))
+}
+
+/// `listing`, for a pass in the background: None when `stop` ended it (a few seconds a mod, so Pause never waits for one).
+pub(crate) fn listing_until(utoc: &Path, paks: &Path, stop: &dyn Fn() -> bool) -> Option<Option<Listing>> {
+    let Some(exe) = cli() else { return Some(None) };
     let parser = crate::xtra_vfx::parser_id();
     let key = listing_key(utoc, paks, parser);
     if let Some(lines) = key.as_ref().and_then(|k| saved_in(&listings(), utoc, k)) {
-        return Some(lines);
+        return Some(Some(lines));
     }
     let mut cmd = std::process::Command::new(&exe);
     cmd.arg("list_iostore").arg(utoc).arg("--types").arg("--class-marks").arg("--game-paks").arg(paks);
@@ -257,15 +287,15 @@ pub(crate) fn listing(utoc: &Path, paks: &Path) -> Option<Listing> {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000 | 0x0000_4000); // CREATE_NO_WINDOW, BELOW_NORMAL_PRIORITY_CLASS
     }
-    let out = cmd.output().ok().filter(|o| o.status.success())?;
-    let lines: Vec<_> = String::from_utf8_lossy(&out.stdout).lines().filter_map(class_line).collect();
+    let Some(out) = output_until(cmd, stop)? else { return Some(None) };
+    let lines: Vec<_> = String::from_utf8_lossy(&out).lines().filter_map(class_line).collect();
     if named(&lines) {
         // a parser that could not be read has another id at each start: nothing would ever read such a file
         if let Some(key) = key.filter(|k| !parser.starts_with(crate::xtra_vfx::NO_PARSER) && listing_key(utoc, paks, parser).as_ref() == Some(k)) {
             save_in(&listings(), utoc, &key, &lines);
         }
     }
-    Some(lines)
+    Some(Some(lines))
 }
 
 /// One listing line: `  ../../../Marvel/Content/X/MI_A.uasset [no bulk]  <MaterialInstanceConstant>  (export=1b)`, with
@@ -438,6 +468,21 @@ mod tests {
         for bad in [vec![], vec![line("unknown", "")], vec![line("", ""), line("AnimMontage", "")]] {
             assert!(!named(&bad), "{bad:?}");
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_tool_is_ended_at_once_when_it_may_not_run() {
+        let cmd = |args: &[&str]| { let mut c = std::process::Command::new("cmd"); c.arg("/c").args(args); c };
+        let say = output_until(cmd(&["for /L %i in (1,1,20000) do @echo a long line of output"]), &|| false);
+        assert!(say.flatten().is_some_and(|o| o.len() > 400_000), "more than a pipe holds");
+        assert_eq!(output_until(cmd(&["exit 1"]), &|| false), Some(None), "it failed");
+        let t = std::time::Instant::now();
+        // the process itself, not a shell around it: `ping` waits a second between its lines
+        let mut long = std::process::Command::new("ping");
+        long.args(["-n", "30", "127.0.0.1"]);
+        assert_eq!(output_until(long, &|| t.elapsed().as_millis() > 300), None);
+        assert!(t.elapsed().as_secs() < 5, "{:?}", t.elapsed());
     }
 
     #[test]

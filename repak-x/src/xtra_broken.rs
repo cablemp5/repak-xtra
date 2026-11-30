@@ -106,10 +106,6 @@ fn material_instances_with(builds: Option<&AssetBuilds>, paks: &Path, utoc: &Pat
 /// The packages of `utoc` this game cannot load as they are, (damaged, moved) counts (xtra_uat_cli::class_marks): an
 /// export an earlier update left without its class, and a game class a game update moved to another script package.
 /// None when the container could not be listed.
-pub(crate) fn class_marks(paks: &Path, utoc: &Path) -> Option<(usize, usize)> {
-    marks_in(listed(paks, utoc)?)
-}
-
 fn marks_in(l: Vec<String>) -> Option<(usize, usize)> {
     Some((l.iter().filter(|k| k.starts_with("!damaged:")).count(), l.iter().filter(|k| k.starts_with("!moved:")).count()))
 }
@@ -145,8 +141,9 @@ pub(crate) fn marks_left() -> bool {
 /// How many listings run at once. Each is a process of its own that loads the game's class names.
 const LISTERS: usize = 3;
 
-/// `read` on each of `todo`, LISTERS at a time, asking `may_run` before each: None for one it did not get to.
-fn read_marks<M: Send>(todo: &[&PathBuf], may_run: impl Fn() -> bool + Sync, read: impl Fn(usize, &Path) -> M + Sync) -> Vec<Option<M>> {
+/// `read` on each of `todo`, LISTERS at a time, asking `may_run` before each: None for one it did not get to, or that was
+/// stopped while it read (`read` answers None).
+fn read_marks<M: Send>(todo: &[&PathBuf], may_run: impl Fn() -> bool + Sync, read: impl Fn(usize, &Path) -> Option<M> + Sync) -> Vec<Option<M>> {
     use rayon::prelude::*;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
     let (stopped, at) = (AtomicBool::new(false), AtomicUsize::new(0));
@@ -155,7 +152,7 @@ fn read_marks<M: Send>(todo: &[&PathBuf], may_run: impl Fn() -> bool + Sync, rea
             stopped.store(true, Relaxed);
             return None;
         }
-        Some(read(at.fetch_add(1, Relaxed), u))
+        read(at.fetch_add(1, Relaxed), u)
     };
     match rayon::ThreadPoolBuilder::new().num_threads(LISTERS).build() {
         Ok(pool) => pool.install(|| todo.par_iter().with_max_len(1).map(each).collect()),
@@ -178,7 +175,8 @@ fn class_marks_of(app: &tauri::AppHandle, paks: &Path, mods_dir: &Path, game: &s
     let todo: Vec<&PathBuf> = utocs.iter().zip(&saved).filter(|(_, s)| s.is_none()).map(|(u, _)| u).collect();
     let mut read = read_marks(&todo, crate::xtra_vfx::background_may_run, |at, u| {
         scan_progress(app, "classes", at, todo.len(), u);
-        class_marks(paks, u)
+        let read = crate::xtra_uat_cli::listing_until(u, paks, &|| !crate::xtra_vfx::background_may_run())?;
+        Some(read.and_then(told).and_then(marks_in))
     })
     .into_iter();
     // and nothing is known of one that was replaced meanwhile, neither what was read nor what was found in the file before
@@ -1338,6 +1336,7 @@ mod tests {
             most.fetch_max(running.fetch_add(1, SeqCst) + 1, SeqCst);
             std::thread::sleep(std::time::Duration::from_millis(5));
             running.fetch_sub(1, SeqCst);
+            Some(())
         };
         let all = read_marks(&todo, || true, read);
         assert!(all.len() == 40 && all.iter().all(Option::is_some));
@@ -1346,6 +1345,7 @@ mod tests {
         let some = read_marks(&todo, || asked.fetch_add(1, SeqCst) < 6, read);
         assert_eq!(some.iter().flatten().count(), 6, "each one is asked for, and none starts after a no");
         assert!(read_marks(&todo, || false, read).iter().all(Option::is_none));
+        assert!(read_marks(&todo, || true, |_, _| None::<()>).iter().all(Option::is_none), "stopped while it read");
     }
 
     #[test]
