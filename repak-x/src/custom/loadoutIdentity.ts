@@ -33,6 +33,12 @@ export const modBase = (path: string) => path.replace(/\.(pak\.bak_repak|bak_rep
 export const modStem = (path: string) => path.replace(/\.(pak\.bak_repak|bak_repak|pak_disabled|pak|utoc|ucas)$/i, '')
 /** Where a switch puts a mod's main file (xtra_bundle.rs flipped). */
 export const flippedPath = (path: string) => `${modBase(path)}${!/\.pak$/.test(path) ? '.pak' : /\.pak$/i.test(modBase(path)) ? '.pak.bak_repak' : '.bak_repak'}`
+/** Where a switch put it: a mod X.pak.pak that v1.0.2 turned off (X.pak.bak_repak) came on under that name, when nothing
+ *  had it before (xtra_bundle.rs flipped). `now`: the file is there after the switch. */
+export const switchedPath = (path: string, before: { path: string }[], now: (path: string) => boolean) => {
+  const own = `${modBase(path)}.pak.pak`
+  return /\.pak\.bak_repak$/i.test(path) && now(own) && !before.some(m => modBase(m.path).toLowerCase() === modBase(own).toLowerCase()) ? own : flippedPath(path)
+}
 
 /** The name a Library row shows for a mod, without its on or off ending and its priority, and the priority suffix it adds
  *  unless Settings hides it ("Hide the file suffix in mod names"). The search reads the same. Pure. */
@@ -178,6 +184,9 @@ if (import.meta.env.DEV) {
   console.assert(['A.v2_P.pak', 'A.v2_P.bak_repak', 'A.v2_P.pak.bak_repak', 'A.v2_P.pak_disabled'].every(f => modBase(`C:/m/${f}`) === 'C:/m/A.v2_P') && modBase('C:/m/A.utoc') === 'C:/m/A.utoc', 'one base for every on and off name, dots kept')
   console.assert([['N.v2.pak', 'N.v2.bak_repak'], ['N.v2.bak_repak', 'N.v2.pak'], ['N.pak.bak_repak', 'N.pak'], ['N.pak_disabled', 'N.pak'], ['N.pak.pak', 'N.pak.pak.bak_repak'], ['N.pak.pak.bak_repak', 'N.pak.pak']]
     .every(([from, to]) => flippedPath(from) === to), 'a switch renames as xtra_bundle.rs flipped does')
+  const put = (path: string, before: string[], now: string[]) => switchedPath(path, before.map(p => ({ path: p })), p => now.includes(p))
+  console.assert(put('X.pak.bak_repak', ['X.pak', 'X.pak.bak_repak'], ['X.pak', 'X.pak.pak']) === 'X.pak.pak' && put('X.pak.bak_repak', ['X.pak', 'X.pak.bak_repak'], ['X.pak']) === 'X.pak'
+    && put('X.pak.bak_repak', ['X.pak.bak_repak', 'x.pak.pak.bak_repak'], ['X.pak', 'X.pak.pak']) === 'X.pak' && put('X.bak_repak', ['X.bak_repak'], ['X.pak', 'X.pak.pak']) === 'X.pak', 'a row follows where its switch put it')
   console.assert(modStem('N.utoc.pak') === 'N.utoc' && modStem('N.utoc') === 'N' && modStem('N.pak.bak_repak') === 'N' && modStem('N.zip') === 'N.zip', 'one ending goes, never two')
   setModsRoot('D:/Mods/Custom')
   console.assert(k('D:/Mods/Custom/X/Y_9999999_P.pak') === 'x|Y' && k('E:/Other/~mods/X/Y.pak') === 'x|Y', 'custom mods folder, and ~mods while it is unknown')

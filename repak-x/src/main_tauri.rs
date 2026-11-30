@@ -1181,7 +1181,10 @@ fn priority_target_path(path: &Path, priority: usize, special: Option<bool>) -> 
     let stem = crate::xtra_bundle::stem(file_name);
     let extension = &file_name[stem.len()..];
     let new_stem = crate::xtra_conflicts::priority_stem(stem, priority, special);
-    let new_path = path.with_file_name(format!("{new_stem}{extension}"));
+    let mut new_path = path.with_file_name(format!("{new_stem}{extension}"));
+    if extension == ".bak_repak" && crate::xtra_bundle::stem_of(&new_path) != new_stem { // X.pak off and unranked: X.pak.bak_repak is the mod X
+        new_path = crate::xtra_bundle::companion(&path.with_file_name(format!("{new_stem}.pak")), "bak_repak");
+    }
     if new_path == path {
         Ok(None)
     } else {
@@ -2067,7 +2070,8 @@ fn copy_iostore_with_compression_check(
 
     // Also check for .pak or .bak_repak file (part of IoStore bundle)
     let pak_src = utoc_src.with_extension("pak");
-    let bak_repak_src = utoc_src.with_extension("bak_repak");
+    // repakxtra: an older Repak's off name too, or the container went in without its .pak
+    let bak_repak_src = ["bak_repak", "pak.bak_repak"].map(|x| crate::xtra_bundle::companion(utoc_src, x)).into_iter().find(|p| p.exists()).unwrap_or_default();
 
     // Copy .pak if it exists
     if pak_src.exists() {
@@ -2365,7 +2369,7 @@ async fn quick_organize_locked(
     if let Some(ext) = disabled_ext {
         let new_pak = output_dir.join(format!("{}.pak", new_base_name));
         if new_pak.exists() {
-            let disabled_path = output_dir.join(format!("{}.{}", new_base_name, ext));
+            let disabled_path = crate::xtra_bundle::companion(&new_pak, ext); // repakxtra
             // repakxtra: the lock, right before this rename too
             if let Err(e) = crate::xtra_lock::change_io(&[&new_pak]).and_then(|()| std::fs::rename(&new_pak, &disabled_path)) {
                 return Err(format!("It was updated, but it could not be turned off again as it was before: {}", crate::xtra_lock::plain(e.to_string()))); // repakxtra
@@ -3569,7 +3573,7 @@ fn delete_set(path: &str) -> (PathBuf, Vec<PathBuf>) {
         (path_buf.clone(), path.ends_with(".bak_repak"))
     } else if path.ends_with(".pak") {
         // The .pak file doesn't exist, check if there's a disabled version (.bak_repak)
-        let disabled_path = PathBuf::from(format!("{}.bak_repak", path.trim_end_matches(".pak")));
+        let disabled_path = crate::xtra_bundle::companion(&path_buf, "bak_repak"); // repakxtra: X.pak.pak's, never X's
         if disabled_path.exists() {
             log::info!("Found disabled mod at: {:?}", disabled_path);
             (disabled_path, true)
@@ -3730,10 +3734,7 @@ async fn update_mod(
         )
     } else if old_mod_path.ends_with(".pak") {
         // Check for disabled versions
-        let bak_repak_path = PathBuf::from(format!(
-            "{}.bak_repak",
-            old_mod_path.trim_end_matches(".pak")
-        ));
+        let bak_repak_path = crate::xtra_bundle::companion(&old_path, "bak_repak"); // repakxtra: X.pak.pak's, never X's
         let pak_disabled_path = PathBuf::from(format!(
             "{}_disabled",
             old_mod_path.trim_end_matches(".pak")
@@ -4391,6 +4392,13 @@ mod toggle_and_delete_tests {
         assert_eq!(super::rename_priority(&p("!My Skin.pak"), 0, Some(false)), some("My Skin.pak"));
         assert_eq!(names(), ["My Skin.pak", "My Skin.ucas", "My Skin.utoc", "Off_9999999_P.bak_repak"], "Special off takes only the !");
         assert_eq!(super::rename_priority(&p("Off_9999999_P.bak_repak"), 2, None), some("Off_99999999_P.bak_repak"), "an off mod stays off");
+        // a mod whose own name ends in .pak: unranked and off it is X.pak.pak.bak_repak, X.pak.bak_repak is the mod X
+        std::fs::write(p("X.pak_9999999_P.bak_repak"), "x").unwrap();
+        assert_eq!(super::rename_priority(&p("X.pak_9999999_P.bak_repak"), 0, None), some("X.pak.pak.bak_repak"));
+        assert_eq!(crate::xtra_bundle::flipped(&p("X.pak.pak.bak_repak")), p("X.pak.pak"));
+        assert_eq!(super::rename_priority(&p("X.pak.pak.bak_repak"), 1, None), some("X.pak_9999999_P.pak.bak_repak"));
+        std::fs::write(p("X.bak_repak"), "the mod X").unwrap();
+        assert_eq!(delete_set(p("X.pak.pak").to_str().unwrap()).1, Vec::<std::path::PathBuf>::new(), "never the mod X's off copy");
     }
 
     #[test]

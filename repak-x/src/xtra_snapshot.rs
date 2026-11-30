@@ -265,8 +265,8 @@ fn missing_at(snap: &Path, mods: &Path, win64: &Path) -> (Vec<(PathBuf, PathBuf)
     let now = files(mods);
     let have_setup: HashSet<_> = setup_files(win64).iter().map(|f| setup_key(&f.0)).collect();
     // each file still there stands for one snapshot file of its name: the very same one first, then in the same folder one of
-    // the same priority (switched), of a bundle of the same size (a new priority), or any, then one of the same size in
-    // another folder (moved). Two mods that share a name are two mods.
+    // the same priority (switched), of a bundle of the same size (a new priority), or any, then in another folder (moved) one
+    // of a bundle of the same size, or of its own size. Two mods that share a name are two mods.
     let folder = |p: &Path| p.parent().map(Path::to_path_buf).unwrap_or_default();
     let mut left: std::collections::HashMap<String, Vec<(PathBuf, u64, PathBuf)>> = std::collections::HashMap::new();
     for (p, n) in &now {
@@ -275,8 +275,12 @@ fn missing_at(snap: &Path, mods: &Path, win64: &Path) -> (Vec<(PathBuf, PathBuf)
     // a file's bundle, by its own name (priority and all): two priorities of one mod are two bundles
     let stem = |p: &Path| if crate::xtra_bundle::is_main(p) { crate::xtra_bundle::stem_of(p) } else { p.file_stem().unwrap_or_default().to_string_lossy().into_owned() };
     let bundle = |p: &Path| (folder(p), stem(p).to_lowercase());
-    // a bundle's whole size: the .pak of every mod with a container is as small as the next one's
-    let sizes = |all: &[(PathBuf, u64)]| all.iter().fold(std::collections::HashMap::new(), |mut m, (p, n)| { *m.entry(bundle(p)).or_insert(0) += n; m });
+    // a bundle's whole size, its mod's files alone: the .pak of every mod with a container is as small as the next one's
+    let sizes = |all: &[(PathBuf, u64)]| all.iter().fold(std::collections::HashMap::new(), |mut m, (p, n)| {
+        let its = crate::xtra_bundle::is_main(p) || p.extension().is_some_and(|x| x.eq_ignore_ascii_case("utoc") || x.eq_ignore_ascii_case("ucas"));
+        *m.entry(bundle(p)).or_insert(0) += if its { *n } else { 0 };
+        m
+    });
     let mut gone: Vec<(PathBuf, u64)> = files(&snap.join("mods"));
     let (size_now, size_then) = (sizes(&now), sizes(&gone));
     // each snapshot bundle (its folder and name) found again: where it is now, without the extension ("Sub/Cool_99_P")
@@ -284,18 +288,19 @@ fn missing_at(snap: &Path, mods: &Path, win64: &Path) -> (Vec<(PathBuf, PathBuf)
     let mut take = |p: &Path, n: u64, step: usize| {
         let Some(v) = left.get_mut(&mod_key(p)) else { return false };
         let of = found.get(&bundle(p)).filter(|_| !crate::xtra_bundle::is_main(p)); // a companion stands with its .pak, never in another bundle
-        let Some(i) = v.iter().position(|(f, m, at)| of.is_none_or(|b| *b == at.with_file_name(stem(at))) && match step {
+        let Some(i) = v.iter().position(|(f, m, at)| of.is_none_or(|b| crate::xtra_bundle::same_name(b, &at.with_file_name(stem(at)))) && match step {
             0 => crate::xtra_bundle::same_name(at, p),
             1 => *f == folder(p) && stem(at).eq_ignore_ascii_case(&stem(p)),
             2 => *f == folder(p) && size_now[&bundle(at)] == size_then[&bundle(p)],
             3 => *f == folder(p),
+            4 => size_now[&bundle(at)] == size_then[&bundle(p)],
             _ => *m == n,
         }) else { return false };
         let (_, _, at) = v.remove(i);
         found.insert(bundle(p), at.with_file_name(stem(&at)));
         true
     };
-    for step in 0..5 {
+    for step in 0..6 {
         gone.retain(|(p, n)| !take(p, *n, step));
     }
     let gone = gone.into_iter().map(|g| g.0);
@@ -577,6 +582,51 @@ mod tests {
         let mut now: Vec<String> = fs::read_dir(&mods).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         now.sort();
         assert_eq!(now, ["Old_P.pak.bak_repak", "Old_P.utoc", "Side_P.pak", "Side_P.sig", "Side_P.utoc", "Skin.v2_9999999_P.pak", "Skin.v2_9999999_P.utoc", "readme.md", "readme.txt"]);
+    }
+
+    #[test]
+    fn two_mods_of_one_name_in_two_folders_are_told_apart_when_moved() {
+        let t = tempfile::tempdir().unwrap();
+        let (root, mods, win64) = (t.path().join("snaps"), t.path().join("mods"), t.path().join("win64"));
+        let all = |dir: &str| ["pak", "utoc", "ucas"].map(|x| mods.join(dir).join(format!("Skin_P.{x}")));
+        for (dir, what) in [("Hero A", "a"), ("Hero B", "bbbb")] {
+            all(dir).iter().for_each(|f| put(f, if f.extension().unwrap() == "pak" { "pak" } else { what })); // .paks of one size
+        }
+        put(&mods.join("Cool_P.pak"), "pak");
+        put(&mods.join("cool_p.utoc"), "toc");
+        create_at(&root, "1", &mods, &win64).unwrap();
+        for (kept, lost) in [("Hero B", "Hero A"), ("Hero A", "Hero B")] {
+            fs::rename(mods.join(kept), mods.join("Hero C")).unwrap();
+            fs::remove_dir_all(mods.join(lost)).unwrap();
+            assert_eq!(restore_at(&root.join("1"), &mods, &win64).unwrap().mods, 3, "{lost}");
+            assert!(all(lost).iter().all(|f| f.exists()) && !mods.join(kept).exists());
+            fs::rename(mods.join("Hero C"), mods.join(kept)).unwrap();
+        }
+        // two priorities of it in one folder, of one size in all but a note that stays behind
+        fs::create_dir_all(mods.join("P")).unwrap();
+        let of = |n: usize, x: &str| mods.join(format!("P/Q_{}_P.{x}", "9".repeat(n)));
+        for n in [7, 8] {
+            put(&of(n, "pak"), "pak");
+            put(&of(n, "utoc"), &"t".repeat(n));
+            put(&of(n, "ucas"), &"c".repeat(n));
+        }
+        put(&of(8, "txt"), "a note");
+        create_at(&root, "2", &mods, &win64).unwrap();
+        for x in ["pak", "utoc", "ucas"] {
+            fs::remove_file(of(7, x)).unwrap();
+            fs::rename(of(8, x), of(9, x)).unwrap();
+        }
+        assert_eq!(restore_at(&root.join("2"), &mods, &win64).unwrap().mods, 3);
+        assert!(of(7, "utoc").exists() && !of(8, "utoc").exists());
+        fs::remove_dir_all(mods.join("P")).unwrap();
+        // both folders renamed, their order swapped
+        fs::rename(mods.join("Hero A"), mods.join("X")).unwrap();
+        fs::rename(mods.join("Hero B"), mods.join("W")).unwrap();
+        assert!(missing_at(&root.join("1"), &mods, &win64).0.is_empty());
+        fs::remove_file(mods.join("W/Skin_P.utoc")).unwrap();
+        restore_at(&root.join("1"), &mods, &win64).unwrap();
+        assert_eq!(fs::read_to_string(mods.join("X/Skin_P.utoc")).unwrap(), "a");
+        assert_eq!(fs::read_to_string(mods.join("W/Skin_P.utoc")).unwrap(), "bbbb");
     }
 
     #[test]

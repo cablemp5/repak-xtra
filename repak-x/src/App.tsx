@@ -43,7 +43,7 @@ import KoEditor from './custom/ko/KoView' // repakxtra: the KO Editor view, its 
 import SoundsScreen from './custom/SoundsScreen' // repakxtra: the Sounds tab, a sound mod maker
 import ViewModeMenu from './custom/ViewModeMenu' // repakxtra: view buttons folded into one when narrow
 import { loadoutable, modKey, nameKey, renameModKey, setView, syncLoadoutKeys } from './custom/loadoutStore' // repakxtra
-import { flippedPath, modBase, modStem, modsRoot, rowName, setModsRoot } from './custom/loadoutIdentity' // repakxtra
+import { flippedPath, modBase, modStem, modsRoot, rowName, setModsRoot, switchedPath } from './custom/loadoutIdentity' // repakxtra
 import { GalactaNotice, lockNarrowed, refreshLock, useLock } from './custom/galactaLock' // repakxtra: Galacta Mode
 import { OpDialogs, gameClosed, opKind, opText, retryAfter, runOp, silentRefusal } from './custom/opDialogs' // repakxtra: game open, file in use, name taken
 
@@ -1340,9 +1340,8 @@ function App() {
       // Re-map selection to new paths (extension changes on toggle)
       // repakxtra: the row itself when it did not switch, where its switch put it, then any copy of it (two copies of one mod)
       const refreshedByPath = new Map(refreshedMods.map(m => [m.path, m] as const))
-      const had = new Set(mods.map(m => m.path)) // before: a new file is the switched one's, else the one it took the place of
       const refreshedNow = (path: string) => refreshedByPath.get(path)
-        ?? refreshedByPath.get([flippedPath(path), `${modBase(path)}.pak.pak`].find(p => !had.has(p) && refreshedByPath.has(p)) ?? flippedPath(path)) ?? refreshedByToggleKey.get(normalizeToggleKey(path))
+        ?? refreshedByPath.get(switchedPath(path, mods, p => refreshedByPath.has(p))) ?? refreshedByToggleKey.get(normalizeToggleKey(path))
       const refreshedByToggleKey = new Map<string, ModRecord>()
       for (const mod of refreshedMods) {
         refreshedByToggleKey.set(normalizeToggleKey(mod.path), mod)
@@ -2371,8 +2370,8 @@ function App() {
       // delayed safety refresh, and the watcher. The fallback reload runs only when no watcher event comes.
       let newPath = flippedPath(modPath)
       if (/\.pak\.bak_repak$/i.test(modPath)) { // a mod X.pak.pak that v1.0.2 turned off comes on under that name (xtra_bundle.rs flipped): the files tell
-        const had = new Set(mods.map(m => m.path)), fresh = await invoke<ModRecord[]>('get_pak_files').catch(() => [] as ModRecord[])
-        newPath = [newPath, `${modBase(modPath)}.pak.pak`].find(p => !had.has(p) && fresh.some(m => m.path === p)) ?? newPath
+        const fresh = await invoke<ModRecord[]>('get_pak_files').catch(() => [] as ModRecord[])
+        newPath = switchedPath(modPath, mods, p => fresh.some(m => m.path === p))
       }
       const moved = (m: ModRecord): ModRecord => (m.path === modPath ? { ...m, path: newPath, enabled: Boolean(newState) } : m)
       shownList.current = newestListing.current = null // repakxtra: a listing still out may have read this row before the change
