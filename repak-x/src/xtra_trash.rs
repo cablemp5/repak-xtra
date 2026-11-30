@@ -131,6 +131,34 @@ pub fn put_back(dir: &Path, path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Where a plan's entry can be: where it says, in the trash of now, and in the one the data move left (a file of it in use).
+pub(crate) fn places(entry: &Path) -> Vec<PathBuf> {
+    let name = entry.file_name().unwrap_or_default();
+    let mut all = vec![entry.to_path_buf(), trash_dir().join(name)];
+    if !cfg!(test) {
+        all.push(crate::xtra_datadir::old_dir().join("trash").join(name));
+    }
+    all
+}
+
+/// The entry of `file` counts as deleted now: it has its KEEP from here on.
+pub(crate) fn renew(file: &Path) -> io::Result<()> {
+    for e in fs::read_dir(file.parent().unwrap_or(file))? {
+        let p = e?.path();
+        if p.extension().is_some_and(|x| x == "from") {
+            fs::File::options().write(true).open(p)?.set_modified(SystemTime::now())?;
+        }
+    }
+    Ok(())
+}
+
+/// A work file that can be all there is of a mod goes to the deletion `dir`, recorded under `home`, the name it was meant
+/// for: Restore puts it there.
+pub(crate) fn set_aside(dir: &Path, file: &Path, home: &Path) -> io::Result<()> {
+    discard(dir, file)?;
+    fs::write(dir.join(format!("{}.from", file_name(file))), home.to_string_lossy().as_bytes())
+}
+
 /// Discards every one of `paths` into `dir`, or none: when one cannot move, the ones before it are put back, so a mod
 /// never ends half in Recently deleted. The error names the file that stopped it (and any that could not go back).
 pub fn discard_all(dir: &Path, paths: &[&Path]) -> Result<(), (PathBuf, io::Error)> {
@@ -308,7 +336,7 @@ fn purge_old(root: &Path) {
     purge_in(root, crate::xtra_journal::needed());
 }
 
-fn purge_in(root: &Path, needed: Needed) {
+pub(crate) fn purge_in(root: &Path, needed: Needed) {
     for path in purgeable(root, &needed) {
         if path.is_dir() {
             if deleted_at(&path).map_or(false, too_old) {
@@ -434,8 +462,11 @@ fn empty_in(root: &Path, ids: &[String], needed: Needed) -> Result<usize, String
     if !errors.is_empty() {
         return Err(format!("Could not delete {}", errors.join("; ")));
     }
-    if kept.is_empty() { Ok(gone) } else {
-        Err(format!("{} kept. A change to its mod was cut short, and the next start of the app puts it back.", if kept.len() == 1 { "1 deletion was".into() } else { format!("{} deletions were", kept.len()) }))
+    let (n, it) = if kept.len() == 1 { ("1 deletion was".to_string(), "it") } else { (format!("{} deletions were", kept.len()), "them") };
+    match needed {
+        _ if kept.is_empty() => Ok(gone),
+        None => Err(format!("{n} kept. A change to mods that was cut short could need {it}, and it cannot be read now. Try again in a moment.")),
+        Some(_) => Err(format!("{n} kept. A change to mods that was cut short needs {it}, and each start of the app tries to put {it} back.")),
     }
 }
 
