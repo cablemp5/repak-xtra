@@ -9264,7 +9264,7 @@ fn main() {
             let mods = app.state::<Arc<Mutex<AppState>>>().lock().unwrap().game_path.clone();
             std::thread::spawn(move || {
                 // first: a cut-short swap's files may still sit in a staging folder the sweep removes
-                let (said, waits) = crate::xtra_journal::recover();
+                let (said, waits) = crate::xtra_journal::recover(&mods);
                 for s in said {
                     ui_log::warn("Mods", s);
                 }

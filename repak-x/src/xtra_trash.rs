@@ -89,6 +89,11 @@ pub(crate) fn reserve_in(root: &Path, id: Option<String>) -> Result<PathBuf, Str
 
 /// Drop-in replacement for fs::remove_file on mod files: moves `path` into the reserved folder.
 pub fn discard(dir: &Path, path: &Path) -> io::Result<()> {
+    discard_as(dir, path, path)
+}
+
+/// `discard` of a file that Restore puts at `home` instead: a work file that can be all there is of a mod.
+pub(crate) fn discard_as(dir: &Path, path: &Path, home: &Path) -> io::Result<()> {
     let name = path
         .file_name()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path has no file name"))?
@@ -99,7 +104,7 @@ pub fn discard(dir: &Path, path: &Path) -> io::Result<()> {
     // The .from sidecar records where to restore to; written first, so trashed data always has one.
     // create_new: never overwrite a prior entry
     let mut record = fs::OpenOptions::new().write(true).create_new(true).open(&sidecar)?;
-    if let Err(e) = io::Write::write_all(&mut record, path.to_string_lossy().as_bytes()) {
+    if let Err(e) = io::Write::write_all(&mut record, home.to_string_lossy().as_bytes()) {
         drop(record);
         let _ = fs::remove_file(&sidecar);
         return Err(e);
@@ -150,13 +155,6 @@ pub(crate) fn renew(file: &Path) -> io::Result<()> {
         }
     }
     Ok(())
-}
-
-/// A work file that can be all there is of a mod goes to the deletion `dir`, recorded under `home`, the name it was meant
-/// for: Restore puts it there.
-pub(crate) fn set_aside(dir: &Path, file: &Path, home: &Path) -> io::Result<()> {
-    discard(dir, file)?;
-    fs::write(dir.join(format!("{}.from", file_name(file))), home.to_string_lossy().as_bytes())
 }
 
 /// Discards every one of `paths` into `dir`, or none: when one cannot move, the ones before it are put back, so a mod
@@ -511,6 +509,9 @@ fn restore_from(root: &Path, ids: &[String], mode: Option<&str>) -> Result<usize
         }
         let mut records: Vec<(PathBuf, PathBuf, PathBuf)> = Vec::new(); // (sidecar, trashed, original)
         let mut problem = None;
+        // records without their file: the delete was cut short before it moved (it is in the library), or it is lost. Neither
+        // keeps the rest from coming back
+        let mut missing: Vec<(PathBuf, PathBuf)> = Vec::new();
         match fs::read_dir(&dir) {
             Err(e) => problem = Some(format!("trash {id}: {e}")),
             Ok(entries) => {
@@ -522,7 +523,8 @@ fn restore_from(root: &Path, ids: &[String], mode: Option<&str>) -> Result<usize
                     let trashed = sidecar.with_extension("");
                     match fs::read_to_string(&sidecar) {
                         Ok(p) if trashed.is_file() => records.push((sidecar, trashed, PathBuf::from(p))),
-                        Ok(_) => problem = Some(format!("{} is missing from the trash", trashed.display())),
+                        Ok(p) if matches!(trashed.try_exists(), Ok(false)) => missing.push((sidecar, PathBuf::from(p))),
+                        Ok(_) => problem = Some(format!("{} cannot be read in the trash", trashed.display())),
                         Err(e) => problem = Some(format!("{}: {e}", sidecar.display())),
                     }
                     if problem.is_some() {
@@ -531,8 +533,12 @@ fn restore_from(root: &Path, ids: &[String], mode: Option<&str>) -> Result<usize
                 }
             }
         }
+        let lost: Vec<String> = missing.iter().filter(|(_, o)| !o.as_os_str().is_empty() && !o.exists()).map(|(_, o)| file_name(o)).collect();
+        if records.is_empty() && !lost.is_empty() {
+            problem = problem.or(Some(format!("Not in Recently deleted any more: {}.", crate::xtra_lock::names_of(&lost))));
+        }
         let taken = records.iter().find(|(_, _, o)| o.exists()).map(|(_, _, o)| crate::xtra_dupes::bare_name(o));
-        plans.push((dir, records, problem, taken));
+        plans.push((dir, records, problem, taken, missing.into_iter().map(|m| m.0).collect::<Vec<_>>(), lost));
     }
     // every mod that comes back, before any file moves (a retry then restores all of them)
     crate::xtra_lock::change(&plans.iter().flat_map(|p| mods_of(&p.1)).collect::<Vec<_>>())?;
@@ -543,7 +549,7 @@ fn restore_from(root: &Path, ids: &[String], mode: Option<&str>) -> Result<usize
     }
     let mut restored = 0;
     let mut errors = Vec::new();
-    for (dir, mut records, problem, taken) in plans {
+    for (dir, mut records, problem, taken, missing, lost) in plans {
         let mut aside = Vec::new();
         let problem = problem.or_else(|| match (&taken, mode) {
             (Some(_), Some(m)) => retarget(&mut records, m, &mut aside).err(),
@@ -565,6 +571,10 @@ fn restore_from(root: &Path, ids: &[String], mode: Option<&str>) -> Result<usize
             continue;
         }
         restored += records.len();
+        missing.iter().for_each(|sidecar| { let _ = fs::remove_file(sidecar); });
+        if !lost.is_empty() {
+            errors.push(format!("Not in Recently deleted any more: {}.", crate::xtra_lock::names_of(&lost)));
+        }
         release_if_empty(&dir);
         if !dir.exists() {
             RESTORED.lock().unwrap_or_else(|e| e.into_inner()).push(dir);
@@ -1245,6 +1255,36 @@ mod tests {
         assert_eq!(restore_from(&trash, &["a".into()], None).unwrap(), 2);
         assert!(pak.exists() && ucas.exists() && !other.exists());
         assert!(!a.exists(), "emptied id folder is removed");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_record_without_its_file_never_blocks_the_rest() {
+        let (mods, trash, base) = roots("orphan");
+        let (pak, ucas) = (mods.join("M_9999999_P.pak"), mods.join("M_9999999_P.ucas"));
+        put(&pak, b"p");
+        put(&ucas, b"u");
+        // a delete that was cut short after it wrote the second file's record: the file is still in the library
+        let dir = reserve_in(&trash, Some("a".into())).unwrap();
+        discard(&dir, &pak).unwrap();
+        fs::write(dir.join("M_9999999_P.ucas.from"), ucas.to_string_lossy().as_bytes()).unwrap();
+        assert_eq!(restore_from(&trash, &["a".into()], None).unwrap(), 1);
+        assert!(pak.exists() && ucas.exists() && !dir.exists());
+        let dir = reserve_in(&trash, Some("a2".into())).unwrap();
+        discard(&dir, &pak).unwrap();
+        fs::write(dir.join("M_9999999_P.ucas.from"), "").unwrap(); // or before it wrote it
+        assert_eq!(restore_from(&trash, &["a2".into()], None).unwrap(), 1);
+        assert!(pak.exists() && !dir.exists());
+        // a file that is gone from the trash: the rest comes back, and it is named
+        let dir = reserve_in(&trash, Some("b".into())).unwrap();
+        [&pak, &ucas].iter().for_each(|f| discard(&dir, f).unwrap());
+        fs::remove_file(dir.join("M_9999999_P.ucas")).unwrap();
+        let e = restore_from(&trash, &["b".into()], None).unwrap_err();
+        assert!(e.contains("M_9999999_P.ucas") && pak.exists() && !dir.exists(), "{e}");
+        // and one with nothing left says so
+        let dir = reserve_in(&trash, Some("c".into())).unwrap();
+        fs::write(dir.join("M_9999999_P.ucas.from"), ucas.to_string_lossy().as_bytes()).unwrap();
+        assert!(restore_from(&trash, &["c".into()], None).unwrap_err().contains("M_9999999_P.ucas"));
         let _ = fs::remove_dir_all(&base);
     }
 
