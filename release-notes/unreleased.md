@@ -77,3 +77,4 @@
 - Fixed an interrupted update losing its only copy of a mod when repakxtra was next opened more than 7 days later
 - Fixed a mod copied into a folder while that folder was being deleted being lost
 - Fixed a folder delete stopping half way when a file was in use: it now puts everything back and offers Retry
+- Fixed the whole app waiting while a large folder was deleted, moved, or renamed

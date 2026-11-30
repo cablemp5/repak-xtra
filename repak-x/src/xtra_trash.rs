@@ -11,7 +11,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-/// Held by delete_mod, delete_folder, and restore_trashed_mods while they move files.
+/// Held by delete_mod, delete_folder, restore_trashed_mods, and a folder's rename or move and a mod's move to a folder
+/// while they move files (none of them holds the settings meanwhile).
 pub(crate) static ONE_MOVE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 const KEEP: Duration = Duration::from_secs(7 * 24 * 3600);
@@ -443,7 +444,7 @@ fn empty_in(root: &Path, ids: &[String], needed: Needed) -> Result<usize, String
 #[tauri::command]
 pub async fn restore_trashed_mods(ids: Vec<String>, mode: Option<String>) -> Result<usize, String> {
     // one delete or restore at a time, waited for: a folder delete still copying to another drive would take what is put back
-    // into it along. Every other mod change goes on beside it, as before
+    // into it along, and a renamed folder would be missing under it. Every other mod change goes on beside it, as before
     let _one = ONE_MOVE.lock().await;
     let _mutation = crate::xtra_mutation::edit()?;
     crate::xtra_identity::upstream_guard()?; // Undo moves files back into the mods folder: not while Repak X is open

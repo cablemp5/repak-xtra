@@ -95,11 +95,22 @@ pub fn renamed(s: &mut crate::AppState, old: &Path, new: &Path, copy: bool) -> b
     changed
 }
 
+/// `change` (tags that follow files a command just moved, with the settings free meanwhile) and a save if it changed
+/// anything. Nothing when the mods folder is no longer `root`: the keys are relative to it.
+pub fn after_move(state: &std::sync::Mutex<crate::AppState>, root: &Path, change: impl FnOnce(&mut crate::AppState) -> bool) {
+    let mut s = state.lock().unwrap();
+    if s.game_path == root && change(&mut s) {
+        let _ = crate::save_state(&s);
+    }
+}
+
 /// The tags of every mod in folder `old` (relative to the mods folder, "/" between parts) and below follow it to `new`.
-pub fn folder_moved(s: &mut crate::AppState, old: &str, new: &str) {
+/// True when there were any.
+pub fn folder_moved(s: &mut crate::AppState, old: &str, new: &str) -> bool {
     let (old, new) = (old.trim_matches('/').to_lowercase(), new.trim_matches('/').to_lowercase());
     let under = |k: &str| k.strip_prefix(old.as_str()).filter(|r| r.starts_with('|') || r.starts_with('/')).map(str::to_string);
     let keys: Vec<(String, String)> = s.mod_tags_by_key.keys().filter_map(|k| under(k).map(|r| (k.clone(), format!("{new}{r}")))).collect();
+    let any = !keys.is_empty();
     for (from, to) in keys {
         if !s.mod_tags_by_key.contains_key(&to) {
             let kept = crate::xtra_fingerprints::is_away(s, &from); // for a mod another install has there
@@ -109,6 +120,7 @@ pub fn folder_moved(s: &mut crate::AppState, old: &str, new: &str) {
             }
         }
     }
+    any
 }
 
 /// Copies the old map's names into the new map for the installed mods at `paths` (a whole scan of `root`, never one
@@ -162,6 +174,20 @@ mod tests {
     }
     fn tags(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn a_mods_folder_picked_during_a_move_gets_none_of_its_tags() {
+        let state = std::sync::Mutex::new(st());
+        set(&mut state.lock().unwrap(), &p("A/Skin.pak"), tags(&["red"]));
+        let moved = |s: &mut crate::AppState| folder_moved(s, "A", "B");
+        state.lock().unwrap().game_path = PathBuf::from("D:/other/~mods");
+        after_move(&state, &root(), moved);
+        state.lock().unwrap().game_path = root();
+        assert_eq!(of(&state.lock().unwrap(), &p("A/Skin.pak")), tags(&["red"]));
+        after_move(&state, &root(), moved);
+        assert_eq!(of(&state.lock().unwrap(), &p("B/Skin.pak")), tags(&["red"]));
+        assert!(!moved(&mut state.lock().unwrap()), "nothing left to follow");
     }
 
     #[test]
