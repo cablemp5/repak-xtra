@@ -24,6 +24,31 @@ pub fn companion(pak: &Path, ext: &str) -> PathBuf {
     pak.with_file_name(format!("{}.{}", stem(name), ext))
 }
 
+/// A mod file's name without its whole ending, as its .utoc and .ucas carry it.
+pub fn stem_of(file: &Path) -> String {
+    stem(&file.file_name().unwrap_or_default().to_string_lossy()).to_string()
+}
+
+/// The mod a file belongs to: its path without its whole ending, the same on and off.
+pub fn base(file: &Path) -> PathBuf {
+    file.with_file_name(stem_of(file))
+}
+
+/// The names the mod's main file can have, the on one first, whether or not they exist.
+pub fn mains(file: &Path) -> Vec<PathBuf> {
+    SUFFIXES.iter().rev().map(|s| companion(file, &s[1..])).filter(|p| is_main(p)).collect()
+}
+
+/// The other name of a mod's main file, what a switch renames it to: .pak from any off name, .bak_repak from a .pak.
+pub fn flipped(main: &Path) -> PathBuf {
+    companion(main, if main.extension().is_some_and(|x| x == "pak") { "bak_repak" } else { "pak" })
+}
+
+/// The mod's main files beside `main` under its other on and off names: copies that share its .utoc and .ucas.
+pub fn other_mains(main: &Path) -> Vec<PathBuf> {
+    mains(main).into_iter().filter(|p| !same_name(p, main) && p.is_file()).collect()
+}
+
 /// The .utoc and .ucas next to `pak` that exist.
 pub fn existing_companions(pak: &Path) -> Vec<PathBuf> {
     ["utoc", "ucas"].iter().map(|e| companion(pak, e)).filter(|p| p.is_file()).collect()
@@ -279,6 +304,9 @@ mod tests {
         assert_eq!(companion(p, "ucas"), Path::new("C:/m/Skin.v2_9999999_P.ucas"));
         assert_eq!(companion(Path::new("C:/m/Name.v2.bak_repak"), "utoc"), Path::new("C:/m/Name.v2.utoc"));
         assert_eq!(companion(Path::new("C:/m/Name.pak.bak_repak"), "utoc"), Path::new("C:/m/Name.utoc"));
+        for (from, to) in [("Name.v2.pak", "Name.v2.bak_repak"), ("Name.v2.bak_repak", "Name.v2.pak"), ("Name.pak.bak_repak", "Name.pak"), ("Name.pak_disabled", "Name.pak")] {
+            assert_eq!(flipped(Path::new(from)), Path::new(to), "{from}");
+        }
         assert_eq!(companion(Path::new("C:/m/Name.PAK"), "utoc"), Path::new("C:/m/Name.utoc"));
         assert_eq!(companion(Path::new("C:/m/Plain.pak"), "ucas"), Path::new("C:/m/Plain.ucas"));
     }

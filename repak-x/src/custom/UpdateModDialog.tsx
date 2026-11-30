@@ -59,7 +59,7 @@ function Dialog({ onClose, onConfirm, oldMod, newSourcePath }: Props & { oldMod:
   const [keepName, setKeepName] = useState(true)
   const focus = useDialogFocus(true, onClose)
 
-  const oldFile = fileOf(oldMod.path).replace(/\.bak_repak$/i, '.pak') // a mod that is off ends in .bak_repak on disk: shown as its .pak
+  const oldFile = fileOf(oldMod.path).replace(/(\.pak)?\.bak_repak$/i, '.pak') // a mod that is off ends in .bak_repak on disk: shown as its .pak
   const newFile = newSourcePath ? fileOf(newSourcePath) : 'the new file'
   const title = oldMod.custom_name || nameKey(oldMod.path)
   const savedAs = `${oldFile.replace(/\.[^.]+$/, '')}.pak`

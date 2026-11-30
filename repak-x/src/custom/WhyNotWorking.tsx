@@ -13,6 +13,7 @@ import { blockedReason } from './safeOff'
 import { GAME_RUNNING, modsBlocked } from './keepOne'
 import { useDialogFocus } from './dialogFocus'
 import { useShownBusy } from './shownBusy'
+import { modBase } from './loadoutIdentity'
 
 type Action = 'turn_on' | 'turn_off' | 'setup' | 'load_on_top'
 type Finding = { level: 'problem' | 'info'; title: string; detail: string; action?: Action; priority?: number }
@@ -30,7 +31,7 @@ export const WhyButton = ({ path, name }: { path: string; name?: string }) => (
   </button>
 )
 
-const fileName = (path: string) => path.split(/[\\/]/).pop()!.replace(/\.(pak|bak_repak)$/i, '')
+const fileName = (path: string) => modBase(path.split(/[\\/]/).pop()!)
 const isOff = (path: string) => /\.bak_repak$/i.test(path)
 
 /** Mounted once in App: listens for openWhy. */

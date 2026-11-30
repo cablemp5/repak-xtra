@@ -5,12 +5,13 @@ import { invoke } from '@tauri-apps/api/core'
 import type { useAlert } from '../components/AlertHandler'
 import { flipMods, nameKey } from './loadoutStore'
 import { plural } from './modName'
+import { modBase } from './loadoutIdentity'
 
 type Mod = { path: string; enabled?: boolean }
 export type KeepDeps = { alert: ReturnType<typeof useAlert>; isBlocked: () => boolean; reload: () => Promise<unknown> }
 
 /** A mod's path without its on/off extension: the same mod before and after a switch. */
-export const stem = (p: string) => p.replace(/\.(pak|bak_repak|pak_disabled)$/i, '').toLowerCase()
+export const stem = (p: string) => modBase(p).toLowerCase()
 const name = nameKey
 export const GAME_RUNNING = ['Game Running', 'Cannot toggle mods while game is running.'] as const
 

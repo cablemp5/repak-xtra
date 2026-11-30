@@ -607,7 +607,7 @@ fn stems_in(dir: &Path) -> HashSet<String> {
         .filter_map(|e| {
             let p = e.path();
             let x = p.extension()?.to_string_lossy().to_lowercase();
-            MOD_EXTS.contains(&x.as_str()).then(|| p.file_stem().map(|s| s.to_string_lossy().to_lowercase()))?
+            MOD_EXTS.contains(&x.as_str()).then(|| crate::xtra_bundle::stem_of(&p).to_lowercase())
         })
         .collect()
 }
@@ -672,7 +672,7 @@ pub(crate) fn original_stem(stem: &str) -> String {
     format!("{b}_ORIGINAL{p}")
 }
 
-const MOD_EXTS: [&str; 5] =["pak", "bak_repak", "pak_disabled", "utoc", "ucas"];
+const MOD_EXTS: [&str; 6] = ["pak", "bak_repak", "pak_disabled", "pak.bak_repak", "utoc", "ucas"];
 
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -734,7 +734,8 @@ fn place(source: &Path, staged_base: &Path, turn_off_original: bool, keep_name: 
     // an update made again from itself (a _PARTIAL one): the new one replaces it
     let replace = eq(&target, &kept);
     let turn_off = (turn_off_original || trash_original || partial) && was_on && !replace;
-    if was_on && dir.join(format!("{stem}.bak_repak")).exists() {
+    let off = ["bak_repak", "pak.bak_repak"].iter().filter(|x| dir.join(format!("{stem}.{x}")).exists()).count();
+    if usize::from(was_on) + off > 1 { // two off copies too: both would take the original's one off name
         return Err(format!("Both an on and an off copy of {stem} are in the mods folder. Delete one of them, then update it again."));
     }
     let staged = |x: &str| PathBuf::from(format!("{}.{x}", staged_base.to_string_lossy()));
@@ -1039,7 +1040,7 @@ pub async fn xtra_vfx_place(source: String, staged_base: String, turn_off_origin
 #[tauri::command]
 pub async fn xtra_vfx_turn_off(window: Window, mod_path: String, reason: Option<String>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Option<String>, String> {
     repairable(Path::new(&mod_path))?;
-    let pak = Path::new(&mod_path).with_extension("pak");
+    let pak = crate::xtra_bundle::companion(Path::new(&mod_path), "pak");
     if pak.is_file() {
         crate::xtra_mutation::free().and_then(|()| crate::xtra_identity::upstream_guard()).map_err(crate::xtra_ops::refused)?;
         crate::xtra_lock::change(&[&pak]).map_err(crate::xtra_ops::refusal)?; // toggle_file asks again
@@ -1057,7 +1058,7 @@ pub async fn xtra_vfx_turn_off(window: Window, mod_path: String, reason: Option<
     if !on {
         return Ok(None);
     }
-    Ok(Some(pak.with_extension("bak_repak").to_string_lossy().to_string()))
+    Ok(Some(crate::xtra_bundle::flipped(&pak).to_string_lossy().to_string()))
 }
 
 #[derive(Serialize, Debug)]
@@ -1109,8 +1110,8 @@ pub async fn xtra_vfx_mods(window: Window, state: State<'_, Arc<Mutex<AppState>>
         // each folder's stems: an update counts only beside its own original
         let mut by_dir: HashMap<PathBuf, HashSet<String>> = HashMap::new();
         for m in &mods {
-            if let (Some(d), Some(s)) = (m.path.parent(), m.path.file_stem()) {
-                by_dir.entry(d.to_path_buf()).or_default().insert(s.to_string_lossy().to_lowercase());
+            if let Some(d) = m.path.parent() {
+                by_dir.entry(d.to_path_buf()).or_default().insert(crate::xtra_bundle::stem_of(&m.path).to_lowercase());
             }
         }
         let total = mods.len();
@@ -1123,7 +1124,7 @@ pub async fn xtra_vfx_mods(window: Window, state: State<'_, Arc<Mutex<AppState>>
                 }
                 let utoc = m.utoc_path.clone()?;
                 if crate::xtra_setup::is_managed_loader(&m.path) { return None; }
-                let stem = m.path.file_stem()?.to_string_lossy().to_string();
+                let stem = crate::xtra_bundle::stem_of(&m.path);
                 let siblings = by_dir.get(m.path.parent()?)?;
                 // an original whose update sits beside it: <name>_BROKEN, or <name> next to <name>_UPDATED from before
                 let fixed = fixed_stem_among(&stem, siblings);
@@ -1169,7 +1170,7 @@ pub async fn xtra_vfx_mods(window: Window, state: State<'_, Arc<Mutex<AppState>>
 /// packages by their .uasset or .umap, raw files as they are. Empty when the .pak holds only the IoStore chunk list.
 /// Without this an update read and packed only the .utoc half, and the rest of the mod was gone from it.
 pub(crate) fn pak_half(main: &Path, out: &Path) -> Result<Vec<String>, String> {
-    let pak = ["pak", "bak_repak"].iter().map(|x| main.with_extension(x)).find(|p| p.is_file()).ok_or("the mod's .pak is not there")?;
+    let pak = crate::xtra_bundle::mains(main).into_iter().find(|p| p.is_file()).ok_or("the mod's .pak is not there")?;
     let aes = Some(crate::install_mod::AES_KEY_HEX);
     let own = |f: &str| {
         let l = f.to_ascii_lowercase();
@@ -1221,7 +1222,7 @@ pub async fn xtra_vfx_pak_half(mod_path: String, mod_extract: String) -> Result<
 #[tauri::command]
 pub async fn xtra_vfx_classes(mod_path: String, game_paks: String) -> Option<HashMap<String, String>> {
     tauri::async_runtime::spawn_blocking(move || {
-        let listed = crate::xtra_uat_cli::classes(&Path::new(&mod_path).with_extension("utoc"), Path::new(&game_paks))?;
+        let listed = crate::xtra_uat_cli::classes(&crate::xtra_bundle::companion(Path::new(&mod_path), "utoc"), Path::new(&game_paks))?;
         Some(listed.into_iter().map(|(p, c)| (class_key(&p), c)).collect())
     })
     .await
@@ -1399,7 +1400,7 @@ pub fn xtra_vfx_source(mod_path: String) -> Result<String, String> {
 #[tauri::command]
 pub async fn xtra_vfx_class_marks(mod_path: String, game_paks: String) -> Option<HashMap<String, String>> {
     tauri::async_runtime::spawn_blocking(move || {
-        let listed = crate::xtra_uat_cli::class_marks(&Path::new(&mod_path).with_extension("utoc"), Path::new(&game_paks))?;
+        let listed = crate::xtra_uat_cli::class_marks(&crate::xtra_bundle::companion(Path::new(&mod_path), "utoc"), Path::new(&game_paks))?;
         Some(listed.into_iter().map(|(p, mark)| (class_key(&p), mark)).collect())
     })
     .await

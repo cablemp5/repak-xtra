@@ -576,7 +576,7 @@ pub async fn xtra_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>, sta
         if crate::xtra_builtins::in_folder(&path) {
             continue; // built-ins: xtra_builtins judges them by the game build they were made for, never these checks
         }
-        let utoc = path.with_extension("utoc");
+        let utoc = crate::xtra_bundle::companion(&path, "utoc");
         // the file as it is before it is read: a mod replaced meanwhile is not given this one's result
         let Some((size, modified)) = crate::xtra_broken::file_stamp(&utoc) else { continue };
         if current(&all, &utoc, game, &usmap_id).is_some() {

@@ -46,13 +46,13 @@ fn rank(path: &Path) -> crate::xtra_conflicts::Rank {
 }
 
 fn name(path: &Path) -> String {
-    path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()
+    crate::xtra_bundle::stem_of(path)
 }
 
 /// The checks that need only this mod's own files. `on`: not switched off (.bak_repak).
 fn own_checks(path: &Path, mods_dir: &Path) -> Vec<Finding> {
     let mut out = Vec::new();
-    let pak = path.with_extension("pak");
+    let pak = crate::xtra_bundle::companion(path, "pak");
     if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("bak_repak")) {
         out.push(f("problem", "It is switched off", "The game loads it from the next launch once it is on.").act("turn_on"));
     }
@@ -221,7 +221,7 @@ pub async fn xtra_why_overrides(mod_path: String, state: State<'_, Arc<Mutex<cra
         if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("bak_repak")) {
             return Vec::new();
         }
-        let me = path.with_extension("pak");
+        let me = crate::xtra_bundle::companion(&path, "pak");
         let Some(mine) = files_of(&me) else { return Vec::new() };
         let others: Vec<_> = enabled(&mods_dir).into_iter().filter(|(p, _)| *p != me).map(|(p, f)| (p, keys(&f))).collect();
         let mut out = overrides(&path, &keys(&mine), &others);

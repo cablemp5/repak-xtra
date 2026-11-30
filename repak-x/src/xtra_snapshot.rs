@@ -98,7 +98,7 @@ fn setup_files(win64: &Path) -> Vec<(PathBuf, u64)> {
 fn mod_key(rel: &Path) -> String {
     let name = rel.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
     let (stem, ext) = name.rsplit_once('.').unwrap_or((&name, ""));
-    let ext = if ext == "bak_repak" { "pak" } else { ext };
+    let (stem, ext) = if ext == "bak_repak" { (stem.strip_suffix(".pak").unwrap_or(stem), "pak") } else { (stem, ext) };
     static PRIORITY: OnceLock<regex_lite::Regex> = OnceLock::new();
     let re = PRIORITY.get_or_init(|| regex_lite::Regex::new(r"^!?(.*?)(_9+)?(_p)?$").unwrap());
     let base = re.captures(stem).and_then(|c| c.get(1)).map_or(stem, |m| m.as_str());
@@ -278,9 +278,7 @@ fn missing_at(snap: &Path, mods: &Path, win64: &Path) -> (Vec<(PathBuf, PathBuf)
         let Some(v) = left.get_mut(&mod_key(p)) else { return false };
         let Some(i) = v.iter().position(|(f, m, _)| if same_folder { *f == folder(p) } else { *m == n }) else { return false };
         let (_, _, at) = v.swap_remove(i);
-        if let Some(stem) = at.file_stem() {
-            found.insert((folder(p), base(&mod_key(p))), at.with_file_name(stem));
-        }
+        found.insert((folder(p), base(&mod_key(p))), crate::xtra_bundle::base(&at));
         true
     };
     let unmatched: Vec<_> = files(&snap.join("mods")).into_iter().filter(|(p, n)| !take(p, *n, true)).collect();
@@ -288,7 +286,7 @@ fn missing_at(snap: &Path, mods: &Path, win64: &Path) -> (Vec<(PathBuf, PathBuf)
     let gone_mods = gone.into_iter().map(|p| {
         // a companion of a bundle that is still there (renamed or moved) goes back beside it, under its name now
         let to = match (found.get(&(folder(&p), base(&mod_key(&p)))), p.extension()) {
-            (Some(stay), Some(ext)) => stay.with_extension(ext),
+            (Some(stay), Some(ext)) => crate::xtra_bundle::companion(stay, &ext.to_string_lossy()), // its name's own dots stay
             _ => p.clone(),
         };
         (p, to)
@@ -460,6 +458,7 @@ mod tests {
     fn keys_ignore_priority_folder_and_off_state() {
         assert_eq!(mod_key(Path::new("A/Cool_9999999_P.pak")), "cool.pak");
         assert_eq!(mod_key(Path::new("Cool_P.bak_repak")), "cool.pak");
+        assert_eq!(mod_key(Path::new("Cool_P.pak.bak_repak")), "cool.pak");
         assert_eq!(mod_key(Path::new("!Cool_99_P.utoc")), "cool.utoc");
         assert_eq!(setup_key(Path::new("dsound.dll.disabled")), "dsound.dll");
     }

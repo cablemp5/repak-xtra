@@ -26,6 +26,9 @@ export const nameKey = (path: string) => path.includes(SEP)
   ? path.slice(path.lastIndexOf(SEP) + 1)
   : (path.split(/[/\\]/).pop() || path).replace(/(\.pak)?(\.bak_repak|\.pak_disabled)?$/i, '').replace(/_disabled$/i, '').replace(PRIORITY, '')
 
+/** A mod file's path without its whole on or off ending (".pak.bak_repak" too): the same mod before and after a switch. */
+export const modBase = (path: string) => path.replace(/\.(pak\.bak_repak|bak_repak|pak_disabled|pak)$/i, '')
+
 const bare = (name: string) => name.replace(PRIORITY, '').replace(/^!+/, '')
 
 /** The folder inside the mods folder: from the known mods folder, else from the last "~mods" in the path; a mod outside
@@ -159,6 +162,7 @@ if (import.meta.env.DEV) {
   console.assert(k('C:/Game/Paks/~mods/A/Skin.pak') !== k('C:/Game/Paks/~mods/B/Skin.pak') && k('C:/Game/Paks/~mods/A/Sub/Skin.pak') === 'a/sub|Skin', 'same names in two folders differ')
   console.assert(k('c:/game/paks/~MODS/a/Skin.pak') === k('C:/Game/Paks/~mods/A/Skin.pak'), 'folder case and slashes do not matter')
   console.assert(k('a/sub|!Skin_9999999_P') === 'a/sub|Skin' && canonKey('!Skin_9999999_P') === '!Skin', 'member keys normalize, legacy names only lose the suffix')
+  console.assert(['A.v2_P.pak', 'A.v2_P.bak_repak', 'A.v2_P.pak.bak_repak', 'A.v2_P.pak_disabled'].every(f => modBase(`C:/m/${f}`) === 'C:/m/A.v2_P') && modBase('C:/m/A.utoc') === 'C:/m/A.utoc', 'one base for every on and off name, dots kept')
   setModsRoot('D:/Mods/Custom')
   console.assert(k('D:/Mods/Custom/X/Y_9999999_P.pak') === 'x|Y' && k('E:/Other/~mods/X/Y.pak') === 'x|Y', 'custom mods folder, and ~mods while it is unknown')
   console.assert(nameKey('C:/m/~mods/!Skin_9999999_P.pak') === '!Skin' && nameKey('a|Skin') === 'Skin', 'nameKey: the preview key keeps "!"')

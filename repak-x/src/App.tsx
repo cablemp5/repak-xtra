@@ -43,7 +43,7 @@ import KoEditor from './custom/ko/KoView' // repakxtra: the KO Editor view, its 
 import SoundsScreen from './custom/SoundsScreen' // repakxtra: the Sounds tab, a sound mod maker
 import ViewModeMenu from './custom/ViewModeMenu' // repakxtra: view buttons folded into one when narrow
 import { loadoutable, modKey, nameKey, renameModKey, setView, syncLoadoutKeys } from './custom/loadoutStore' // repakxtra
-import { modsRoot, setModsRoot } from './custom/loadoutIdentity' // repakxtra
+import { modBase, modsRoot, setModsRoot } from './custom/loadoutIdentity' // repakxtra
 import { GalactaNotice, lockNarrowed, refreshLock, useLock } from './custom/galactaLock' // repakxtra: Galacta Mode
 import { OpDialogs, gameClosed, opKind, opText, retryAfter, runOp, silentRefusal } from './custom/opDialogs' // repakxtra: game open, file in use, name taken
 
@@ -1206,8 +1206,7 @@ function App() {
     if (isModsLoading || !selectedMod) return
     if (mods.some(m => m.path === selectedMod.path)) return
     // A toggle renames the file; follow it instead of dropping the panel
-    const stemOf = (p: string) => p.replace(/\.(pak|bak_repak|pak_disabled)$/i, '')
-    const toggled = mods.find(m => stemOf(m.path) === stemOf(selectedMod.path))
+    const toggled = mods.find(m => modBase(m.path) === modBase(selectedMod.path)) // repakxtra
     setSelectedMod(toggled ?? null)
   }, [mods, selectedMod, isModsLoading])
 
@@ -1296,7 +1295,7 @@ function App() {
     try {
       setStatus(`${enable ? 'Enabling' : 'Disabling'} ${targetMods.length} mods...`)
       const oldPaths = new Set(selectedMods)
-      const normalizeToggleKey = (path: string) => path.replace(/\.(pak|bak_repak|pak_disabled)$/i, '')
+      const normalizeToggleKey = modBase // repakxtra
       let count = 0
       const keptOff: { path: string; reason: string }[] = [] // repakxtra
 
@@ -2004,7 +2003,7 @@ function App() {
 
       // A toggle renames .pak <-> .bak_repak; reuse the old path's details
       // instead of refetching so the hero doesn't flicker
-      const stemOf = (p: string) => p.replace(/\.(pak|bak_repak|pak_disabled)$/i, '')
+      const stemOf = modBase // repakxtra
       const currentPaths = new Set(modList.map(m => m.path))
       const orphanedByStem = new Map<string, any>()
       for (const [p, d] of Object.entries(existing)) {
@@ -2353,7 +2352,7 @@ function App() {
     }
     // A toggle renames the file, so a second click before the list has reloaded
     // would send the old path. Keyed by stem, which survives the rename.
-    const toggleKey = modPath.replace(/\.(pak|bak_repak|pak_disabled)$/i, '')
+    const toggleKey = modBase(modPath) // repakxtra
     if (togglingModsRef.current.has(toggleKey)) return
     togglingModsRef.current.add(toggleKey)
     try {
@@ -2365,7 +2364,7 @@ function App() {
       // repakxtra: the row changes in place (toggle_mod renamed .pak <-> .bak_repak and moved the cached details), and the
       // folder watcher's event for the rename does the one reload. Before, the toggle reloaded three times: itself, a
       // delayed safety refresh, and the watcher. The fallback reload runs only when no watcher event comes.
-      const newPath = modPath.replace(/\.[^.\\/]+$/, newState ? '.pak' : '.bak_repak')
+      const newPath = `${modBase(modPath)}${newState ? '.pak' : '.bak_repak'}` // as xtra_bundle.rs flipped names it
       const moved = (m: ModRecord): ModRecord => (m.path === modPath ? { ...m, path: newPath, enabled: Boolean(newState) } : m)
       shownList.current = newestListing.current = null // repakxtra: a listing still out may have read this row before the change
       setMods(prev => prev.map(moved))
@@ -3339,7 +3338,7 @@ function App() {
     const grid = modsGridRef.current
     if (!grid) return
 
-    const revealKey = selectedMod.path.replace(/\.(pak|bak_repak|pak_disabled)$/i, '')
+    const revealKey = modBase(selectedMod.path) // repakxtra
     if (lastRevealedModRef.current === revealKey) return
 
     const escaped = selectedMod.path.replace(/["\\]/g, '\\$&')

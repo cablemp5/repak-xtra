@@ -15,6 +15,7 @@ import { NexusSourceLine } from '../custom/nexusSource' // repakxtra
 import { heroLabel } from '../custom/silhouettes' // repakxtra
 import { TypeHint, useTypeHint } from '../custom/typeHints' // repakxtra
 import { WhyButton } from '../custom/WhyNotWorking' // repakxtra
+import { modBase } from '../custom/loadoutIdentity' // repakxtra
 
 type CharacterDataEntry = {
   name: string
@@ -63,7 +64,7 @@ export default function ModDetailsPanel({ mod, initialDetails, onClose, characte
   const [error, setError] = useState<string | null>(null)
   // repakxtra: the mod whose whole file list is showing (its name without the on/off extension, which a toggle changes)
   const fullFor = useRef<string | null>(null)
-  const sameMod = (path: string) => path.replace(/\.(pak|bak_repak|pak_disabled)$/i, '')
+  const sameMod = modBase
 
   useEffect(() => {
     let cancelled = false

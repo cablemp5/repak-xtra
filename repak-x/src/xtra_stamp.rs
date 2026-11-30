@@ -24,7 +24,7 @@ fn store() -> PathBuf {
 }
 
 fn key(mod_path: &Path) -> Option<String> {
-    let (size, at) = crate::xtra_broken::file_stamp(&mod_path.with_extension("utoc"))?;
+    let (size, at) = crate::xtra_broken::file_stamp(&crate::xtra_bundle::companion(mod_path, "utoc"))?;
     Some(format!("{size}:{at}"))
 }
 
@@ -98,7 +98,7 @@ pub fn xtra_made_mods(mod_paths: Vec<String>, state: tauri::State<'_, std::sync:
         .into_iter()
         .filter_map(|p| {
             let s = of_in(&all, Path::new(&p))?;
-            let stem = Path::new(&p).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+            let stem = crate::xtra_bundle::stem_of(Path::new(&p));
             Some(Made { partial: crate::xtra_vfx::partial_stem(&stem).eq_ignore_ascii_case(&stem), current: now > 0 && s.game_updated >= now, path: p })
         })
         .collect()

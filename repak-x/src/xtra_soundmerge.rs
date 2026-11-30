@@ -20,7 +20,7 @@ use crate::install_mod::AES_KEY_HEX;
 /// for a name ending _<n>_P with n of 1 or more, plus 100 for any other _P name. Higher wins.
 fn pak_order(name: &str) -> u64 {
     let lower = name.to_lowercase();
-    let stem = [".pak", ".bak_repak"].iter().find_map(|x| lower.strip_suffix(x)).unwrap_or(&lower);
+    let stem = crate::xtra_bundle::stem(&lower);
     let Some(rest) = stem.strip_suffix("_p") else { return 3 };
     let n = rest.rsplit_once('_').map(|(_, n)| n).filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
         .and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
@@ -216,7 +216,7 @@ struct Source {
 /// (ties: by name, the later name winning, as the game's tie order is not known [inference]).
 fn sources(paths: &[String]) -> Vec<Source> {
     let mut out: Vec<Source> = paths.iter().map(PathBuf::from)
-        .filter(|p| p.extension().and_then(|x| x.to_str()).is_some_and(|x| x.eq_ignore_ascii_case("pak") || x.eq_ignore_ascii_case("bak_repak")) && !p.with_extension("utoc").exists())
+        .filter(|p| p.extension().and_then(|x| x.to_str()).is_some_and(|x| x.eq_ignore_ascii_case("pak") || x.eq_ignore_ascii_case("bak_repak")) && !crate::xtra_bundle::companion(p, "utoc").exists())
         .filter_map(|p| {
             let files = crate::xtra_conflicts::files_cached(&p, None, || uasset_toolkit::list_pak_files(&p.to_string_lossy(), Some(AES_KEY_HEX)).map_err(|e| e.to_string())).ok()?;
             let sounds: BTreeMap<String, String> = files.iter().filter_map(|f| Some((sound_key(f)?, f.clone()))).collect();
@@ -441,7 +441,7 @@ fn read_store() -> serde_json::Map<String, serde_json::Value> {
 
 fn stem_of(p: &Path) -> String {
     // one spelling for a path however the app wrote it (the game folder setting can mix / and \)
-    p.with_extension("").to_string_lossy().to_lowercase().replace('/', "\\")
+    crate::xtra_bundle::base(p).to_string_lossy().to_lowercase().replace('/', "\\")
 }
 
 /// A merged pack's name as a file name: letters, digits, spaces, and - _ + . kept, the rest dropped.
@@ -538,7 +538,7 @@ pub async fn sound_merge_make(paths: Vec<String>, picks: BTreeMap<String, BTreeM
         });
         // 6: never over another mod of that name, unless it is the merged pack being changed (on or off)
         let changing = replace.as_deref().is_some_and(|r| stem_of(r) == stem_of(&dest));
-        if !changing && (dest.exists() || dest.with_extension("bak_repak").exists()) {
+        if !changing && (dest.exists() || !crate::xtra_bundle::other_mains(&dest).is_empty()) {
             return Err(format!("A mod named {} is already in the mods folder. Pick another name.", file_name(&name)));
         }
         // written beside it, then swapped in: a failed build never leaves half a pak where the game loads it
@@ -562,7 +562,7 @@ pub async fn sound_merge_make(paths: Vec<String>, picks: BTreeMap<String, BTreeM
             store.remove(&stem_of(&old)); // 5: renamed, so its old record goes with it
         }
         // what was picked, by source path, so its details can open the window again
-        let real = |p: &Path| p.with_extension("").to_string_lossy().to_string();
+        let real = |p: &Path| crate::xtra_bundle::base(p).to_string_lossy().to_string();
         let by_source: serde_json::Map<String, serde_json::Value> = picks.iter().map(|(k, m)| (k.clone(), serde_json::json!(
             m.iter().filter_map(|(id, p)| Some((id.clone(), real(&src[index(p)?].path)))).collect::<BTreeMap<_, _>>()))).collect();
         store.insert(stem_of(&dest), serde_json::json!({
@@ -596,7 +596,7 @@ pub fn sound_merge_done() {
 pub fn sound_merge_info(path: String) -> Option<MergeInfo> {
     let store = read_store();
     let entry = store.get(&stem_of(Path::new(&path)))?;
-    let now = |stem: &str| ["pak", "bak_repak"].iter().map(|x| PathBuf::from(format!("{stem}.{x}"))).find(|p| p.is_file()).map(|p| p.to_string_lossy().to_string());
+    let now = |stem: &str| crate::xtra_bundle::mains(Path::new(stem)).into_iter().find(|p| p.is_file()).map(|p| p.to_string_lossy().to_string());
     let sources: Vec<String> = entry["sources"].as_array()?.iter().filter_map(|s| now(s.as_str()?)).collect();
     let picks = entry["picks"].as_object()?.iter().map(|(k, m)| (k.clone(), m.as_object().into_iter().flatten()
         .filter_map(|(id, s)| Some((id.clone(), now(s.as_str()?)?))).collect())).collect();
@@ -687,6 +687,7 @@ mod tests {
         assert!(pak_order(&format!("Merged{SUFFIX}.pak")) > pak_order("X_9999999_P.pak") && 100 * 20_000_000u64 < i32::MAX as u64);
         assert_eq!(pak_order("mod.pak"), 3);
         assert_eq!(pak_order("Mod_9999999_P.bak_repak"), pak_order("Mod_9999999_P.pak"));
+        assert_eq!(pak_order("Mod_9999999_P.pak.bak_repak"), pak_order("Mod_9999999_P.pak"));
     }
 
     #[test]

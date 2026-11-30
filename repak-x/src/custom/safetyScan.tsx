@@ -9,7 +9,7 @@ import { ChevronRight, ExternalLink, ShieldAlert, ShieldCheck } from 'lucide-rea
 import type { useAlert } from '../components/AlertHandler'
 import { openWhy } from './WhyNotWorking'
 import { modsBlocked, turnOffWithUndo } from './keepOne'
-import { nameKey } from './loadoutIdentity'
+import { modBase, nameKey } from './loadoutIdentity'
 import { useUiPref } from './uiPrefs'
 import { APP_NAME } from './edition'
 
@@ -22,7 +22,7 @@ export const NOTICE = 'Marvel Rivals can ban accounts for mods that remove recoi
 const NOTICE_URL = 'https://www.marvelrivals.com/20261015/41525_1316797.html'
 const openUrl = (url: string) => import('@tauri-apps/plugin-shell').then(m => m.open(url)).catch(() => window.open(url, '_blank'))
 
-const norm = (path: string) => path.replace(/\//g, '\\').toLowerCase().replace(/\.(pak|bak_repak)$/, '')
+const norm = (path: string) => modBase(path.replace(/\//g, '\\').toLowerCase())
 /** `state`: null before the first check finishes, 'failed' when it could not run, else 'done'. `unread`: mods it could
  *  not read, never counted as clean. `tries`: Try again bumps it, so the check runs again on an unchanged library. */
 let store: { risks: Map<string, Risk>; unread: string[]; state: null | 'done' | 'failed'; tries: number } = { risks: new Map(), unread: [], state: null, tries: 0 }

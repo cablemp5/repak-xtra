@@ -6,16 +6,13 @@ use std::sync::{Arc, Mutex};
 
 use tauri::State;
 
+use crate::xtra_bundle::flipped;
+
 /// A mod that was not switched, and why (its own reason: missing, an on and an off copy, kept off for safety).
 #[derive(serde::Serialize, Debug)]
 pub struct Failed {
     path: String,
     error: String,
-}
-
-/// The other name of a mod's main file: what a switch renames it to.
-fn flipped(path: &Path) -> PathBuf {
-    path.with_extension(if path.extension().is_some_and(|x| x == "pak") { "bak_repak" } else { "pak" })
 }
 
 fn put_back(path: &Path) -> bool {
@@ -163,6 +160,29 @@ mod tests {
         f.state("unmounted|end");
         assert!(f.run(|| run_with(&f, &["A_P.pak", "B_P.pak"], true)).unwrap().is_empty());
         assert_eq!(f.tree().len(), 2, "the replaced copy is gone once the whole set is through");
+    }
+
+    #[test]
+    fn an_off_pak_bak_repak_turns_on_as_a_mod_the_game_loads() {
+        // an older Repak's off name, as a loadout switches it: on as X.pak beside its .utoc, then off as this app's own name
+        let f = Fake::new(&["C.v2_P.pak.bak_repak", "C.v2_P.utoc", "C.v2_P.ucas", "D_P.pak"]);
+        assert!(run(&f, &["C.v2_P.pak.bak_repak"]).unwrap().is_empty());
+        assert!(f.p("C.v2_P.pak").exists() && f.p("C.v2_P.utoc").exists() && !f.p("C.v2_P.pak.bak_repak").exists());
+        assert!(run(&f, &["C.v2_P.pak"]).unwrap().is_empty());
+        assert!(f.p("C.v2_P.bak_repak").exists() && !f.p("C.v2_P.pak").exists());
+        // the lock comes in between: it goes back to the very name it had
+        let f = Fake::new(&["C_P.pak.bak_repak", "C_P.utoc", "D_P.pak"]);
+        let before = f.tree();
+        pressed_after(&f, 2, &["D_P"], || assert!(run(&f, &["C_P.pak.bak_repak", "D_P.pak"]).unwrap_err().contains("Nothing was changed")));
+        assert_eq!(f.tree(), before);
+        // an on and an off copy: refused, or the on one set aside when Settings lets a switch replace
+        let f = Fake::new(&["C_P.pak.bak_repak", "C_P.pak"]);
+        let failed = run(&f, &["C_P.pak.bak_repak"]).unwrap();
+        assert!(failed.len() == 1 && failed[0].error.starts_with("Both an on and an off copy of C_P are"), "{failed:?}");
+        assert_eq!(f.tree().len(), 2);
+        std::fs::write(f.p("C_P.pak.bak_repak"), "the off copy").unwrap();
+        assert!(run_with(&f, &["C_P.pak.bak_repak"], true).unwrap().is_empty());
+        assert_eq!((f.tree().len(), std::fs::read_to_string(f.p("C_P.pak")).unwrap().as_str()), (1, "the off copy"));
     }
 
     #[cfg(windows)]

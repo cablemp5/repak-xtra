@@ -10,6 +10,7 @@ import {
 import { PriorityControl } from '../custom/PriorityControl' // repakxtra
 import Switch from './ui/Switch'
 import './ClashPanel.css'
+import { modBase } from '../custom/loadoutIdentity' // repakxtra
 
 type ClashRecord = {
     file_path: string
@@ -30,7 +31,7 @@ type ClashPanelProps = {
     onClose: () => void
 }
 
-const stemOf = (p: string) => p.replace(/\.(pak|bak_repak|pak_disabled)$/i, '')
+const stemOf = modBase
 
 const ClashPanel = ({ clashes, mods = [], onSetPriority, onToggleMod, onClose }: ClashPanelProps) => {
     // The list isn't recomputed on toggle, so entries can hold the pre-toggle

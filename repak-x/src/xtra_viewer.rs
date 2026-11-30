@@ -128,8 +128,7 @@ fn stamp_of(paths: &[String]) -> serde_json::Value {
     let mut rows: Vec<serde_json::Value> = paths.iter().map(|p| {
         let m = std::fs::metadata(p).ok();
         let t = m.as_ref().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos() as u64);
-        let k = p.to_lowercase().replace('/', "\\");
-        let k = [".pak_disabled", ".bak_repak", ".pak"].iter().find_map(|x| k.strip_suffix(x)).unwrap_or(&k).to_string();
+        let k = crate::xtra_bundle::base(Path::new(p)).to_string_lossy().to_lowercase().replace('/', "\\");
         serde_json::json!([k, m.map(|m| m.len()), t])
     }).collect();
     rows.sort_by_key(|r| r[0].as_str().unwrap_or_default().to_string());

@@ -258,8 +258,8 @@ fn mod_fingerprint(path: &std::path::Path) -> ModFingerprint {
     };
     [
         stat(path.to_path_buf()),
-        stat(path.with_extension("utoc")),
-        stat(path.with_extension("ucas")),
+        stat(crate::xtra_bundle::companion(path, "utoc")), // repakxtra: an off .pak.bak_repak's too, and everywhere below
+        stat(crate::xtra_bundle::companion(path, "ucas")),
     ]
 }
 
@@ -893,7 +893,7 @@ fn walk_mods(state: &Arc<Mutex<AppState>>, game_path: &PathBuf, since: Option<u6
                 folder_id
             );
 
-            let ucas_path = path.with_extension("ucas");
+            let ucas_path = crate::xtra_bundle::companion(path, "ucas"); // repakxtra
             let file_size = if ucas_path.exists() {
                 std::fs::metadata(&ucas_path).map(|m| m.len()).unwrap_or(0)
             } else {
@@ -1036,7 +1036,7 @@ async fn get_pak_files_in_folder(
                 Some(root_folder_name)
             };
 
-            let ucas_path = path.with_extension("ucas");
+            let ucas_path = crate::xtra_bundle::companion(path, "ucas"); // repakxtra
             let file_size = if ucas_path.exists() {
                 std::fs::metadata(&ucas_path).map(|m| m.len()).unwrap_or(0)
             } else {
@@ -3604,40 +3604,18 @@ fn delete_set(path: &str) -> (PathBuf, Vec<PathBuf>) {
         log::warn!("Main mod file does not exist: {:?}", actual_path);
     }
 
-    // Determine the base path for IoStore files (always based on .pak name, not .bak_repak)
-    let base_pak_path = if is_disabled || path.ends_with(".bak_repak") {
-        // For disabled mods, derive the .pak base path
-        let path_str = if actual_path.to_string_lossy().ends_with(".bak_repak") {
-            actual_path
-                .to_string_lossy()
-                .trim_end_matches(".bak_repak")
-                .to_string()
-        } else {
-            path.trim_end_matches(".pak.bak_repak").to_string()
-        };
-        PathBuf::from(format!("{}.pak", path_str))
-    } else {
-        actual_path.clone()
-    };
-
-    log::info!("Base path for IoStore files: {:?}", base_pak_path);
-
     // An enabled and a disabled copy of the same mod can sit side by side (e.g. a
     // new export dropped next to a disabled one). They share the IoStore files, so
     // those must outlive the copy being deleted.
-    let sibling_path = if actual_path.to_string_lossy().ends_with(".bak_repak") {
-        base_pak_path.clone()
-    } else {
-        actual_path.with_extension("bak_repak")
-    };
-    if sibling_path.exists() {
+    // repakxtra: by the whole ending, so a .pak.bak_repak takes its .utoc and .ucas along and keeps those it shares
+    if let Some(sibling_path) = crate::xtra_bundle::other_mains(&actual_path).first() {
         log::info!(
             "Keeping IoStore files, still used by: {:?}",
             sibling_path
         );
     } else {
         // Delete associated IoStore files (.ucas and .utoc)
-        doomed.extend(["ucas", "utoc"].iter().map(|x| base_pak_path.with_extension(x)).filter(|p| p.exists()));
+        doomed.extend(["ucas", "utoc"].iter().map(|x| crate::xtra_bundle::companion(&actual_path, x)).filter(|p| p.exists()));
     }
 
     (actual_path, doomed)
@@ -4314,6 +4292,12 @@ mod toggle_and_delete_tests {
         assert!(p("M_P.utoc").exists() && p("M_P.ucas").exists(), "the IoStore files stay where they are");
         assert_eq!(toggle_file(&p("M_P.bak_repak"), false).unwrap(), p("M_P.pak"));
         assert_eq!(std::fs::read_to_string(p("M_P.pak")).unwrap(), "M_P.pak", "the same file, renamed");
+        // an older Repak's off name turns on as the .pak its .utoc belongs to, never as .pak.pak
+        let dir = folder(&["M.v2_P.pak.bak_repak", "M.v2_P.utoc"]);
+        let p = |n: &str| dir.path().join(n);
+        assert_eq!(toggle_file(&p("M.v2_P.pak.bak_repak"), false).unwrap(), p("M.v2_P.pak"));
+        assert_eq!(crate::xtra_bundle::companion(&p("M.v2_P.pak"), "utoc"), p("M.v2_P.utoc"));
+        assert_eq!(toggle_file(&p("M.v2_P.pak"), false).unwrap(), p("M.v2_P.bak_repak"));
     }
 
     #[test]
@@ -4379,6 +4363,13 @@ mod toggle_and_delete_tests {
         let q = |n: &str| both.path().join(n);
         assert_eq!(delete_set(q("M_P.pak").to_str().unwrap()).1, vec![q("M_P.pak")]);
         assert_eq!(delete_set(q("M_P.bak_repak").to_str().unwrap()).1, vec![q("M_P.bak_repak")]);
+        // an older Repak's off name: its IoStore files go with it, unless an on copy shares them
+        let old = folder(&["M.v2_P.pak.bak_repak", "M.v2_P.utoc", "M.v2_P.ucas"]);
+        let o = |n: &str| old.path().join(n);
+        assert_eq!(delete_set(o("M.v2_P.pak.bak_repak").to_str().unwrap()).1, vec![o("M.v2_P.pak.bak_repak"), o("M.v2_P.ucas"), o("M.v2_P.utoc")]);
+        std::fs::write(o("M.v2_P.pak"), "on").unwrap();
+        assert_eq!(delete_set(o("M.v2_P.pak.bak_repak").to_str().unwrap()).1, vec![o("M.v2_P.pak.bak_repak")]);
+        assert_eq!(delete_set(o("M.v2_P.pak").to_str().unwrap()).1, vec![o("M.v2_P.pak")]);
     }
 
     #[test]
@@ -4823,7 +4814,7 @@ async fn rename_mod(
     // Get the old stem (filename without extension) BEFORE renaming
     // For .bak_repak files, we need to strip that suffix manually
     let old_stem = if filename.ends_with(".bak_repak") {
-        filename.trim_end_matches(".bak_repak").to_string()
+        crate::xtra_bundle::stem(&filename).to_string() // repakxtra: .pak.bak_repak whole, or its priority was not found
     } else {
         old_path_buf
             .file_stem()
@@ -5418,7 +5409,7 @@ async fn assign_mod_to_folder(
         Some(m) => { let (p, a) = xtra_ops::place(&dest_path, &source_path, Some(m))?; (p, Some(a)) }
         None => (dest_path, None),
     };
-    let taken = ["pak", "bak_repak", "pak_disabled", "utoc", "ucas"].iter().any(|x| dest_path.with_extension(x).exists());
+    let taken = !xtra_ops::taken(&dest_path, &source_path).is_empty();
     if mode.is_none() && !allow_overwrite && dest_path.parent() != source_path.parent() && taken {
         let error_msg = xtra_ops::collision("A mod with the same file name is already in that folder."); // repakxtra: the shared dialog
         toast_events::emit_move_failed(&window, &error_msg);
@@ -5525,11 +5516,9 @@ async fn get_all_tags(state: State<'_, Arc<Mutex<AppState>>>) -> Result<Vec<Stri
 /// repakxtra: switches one mod file on (.pak) or off (.bak_repak) by renaming it and returns its new path. Never over an
 /// on and an off copy side by side unless `allow_overwrite` (a rename on Windows would delete the other copy).
 fn toggle_file(path: &Path, allow_overwrite: bool) -> Result<PathBuf, String> {
-    let is_enabled = path.extension().and_then(|s| s.to_str()) == Some("pak");
-    let new_path = if is_enabled { path.with_extension("bak_repak") } else { path.with_extension("pak") };
+    let new_path = crate::xtra_bundle::flipped(path);
     if new_path.exists() && !allow_overwrite {
-        return Err(format!("Both an on and an off copy of {} are in the mods folder. Delete one of them, then switch it.",
-            path.file_stem().and_then(|s| s.to_str()).unwrap_or("this mod")));
+        return Err(format!("Both an on and an off copy of {} are in the mods folder. Delete one of them, then switch it.", crate::xtra_bundle::stem_of(path)));
     }
     crate::xtra_lock::change(&[path, &new_path])?; // the last thing before the rename
     std::fs::rename(path, &new_path).map_err(|e| xtra_ops::io(&e).unwrap_or_else(|| format!("Failed to toggle mod: {}", e)))?; // says when the game holds it
@@ -5643,7 +5632,7 @@ async fn find_project_galacta_in_paks(
             continue;
         }
 
-        let utoc_path = path.with_extension("utoc");
+        let utoc_path = crate::xtra_bundle::companion(&path, "utoc"); // repakxtra
         let files: Option<Vec<String>> = if utoc_path.exists() {
             use crate::utoc_utils::read_utoc;
             let files: Vec<String> = read_utoc(&utoc_path)
@@ -8319,8 +8308,7 @@ fn compute_mod_details(
     // Check if it's IoStore (has .utoc file) BEFORE trying to open the PAK
     // Obfuscated IoStore mods have encrypted PAK indexes with zeroed EncryptionKeyGuid,
     // which causes repak to fail. For IoStore mods we read the file list from .utoc instead.
-    let mut utoc_path = path.clone();
-    utoc_path.set_extension("utoc");
+    let utoc_path = crate::xtra_bundle::companion(&path, "utoc"); // repakxtra
     let is_iostore = utoc_path.exists();
 
     // Get file list (plus, for PAK, extra metadata via the new list_pak JSON API)
@@ -8423,7 +8411,7 @@ fn compute_mod_details(
     //   - PAK: prefer the summed uncompressed content size from list_pak (richer than the
     //          on-disk PAK file size, which includes compression + headers)
     //   - Fallback: on-disk file size
-    let ucas_path_for_size = path.with_extension("ucas");
+    let ucas_path_for_size = crate::xtra_bundle::companion(&path, "ucas"); // repakxtra
     let total_size = if is_iostore && ucas_path_for_size.exists() {
         std::fs::metadata(&ucas_path_for_size)
             .map(|m| m.len())

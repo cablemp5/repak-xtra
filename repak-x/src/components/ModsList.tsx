@@ -35,6 +35,7 @@ import { useListReflow } from '../custom/listReflow' // repakxtra: slide rows in
 import { APP_NAME } from '../custom/edition' // repakxtra
 import { useModDrag } from '../custom/modDrag' // repakxtra: drag mods onto a folder in the folder tree
 import './ModDetailsPanel.css'
+import { modBase } from '../custom/loadoutIdentity' // repakxtra
 
 type CharacterDataEntry = {
     name: string
@@ -620,7 +621,7 @@ export default function ModsList({
     // ghost cards behind that no refresh removes - the later copy keys on its path.
     const seenStems = new Set<string>()
     const keyOf = (path: string) => {
-        const stem = path.replace(/\.(pak|bak_repak|pak_disabled)$/i, '')
+        const stem = modBase(path) // repakxtra
         if (seenStems.has(stem)) return path
         seenStems.add(stem)
         return stem

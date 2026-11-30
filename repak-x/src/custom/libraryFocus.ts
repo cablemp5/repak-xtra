@@ -5,9 +5,10 @@
 // pointing at their files after an on/off switch or a change made from Home.
 import { useLayoutEffect, useRef } from 'react'
 import { quietFocus } from './keyboardClickables'
+import { modBase } from './loadoutIdentity'
 
 /** A mod's identity across an on/off switch: the file is renamed, its stem stays (ModsList keys its cards the same way). */
-export const rowKey = (path: string) => path.replace(/\.(pak|bak_repak|pak_disabled)$/i, '')
+export const rowKey = modBase
 
 /** Pure: the mod to focus once `lost` may be gone: itself when still listed, else the next one after it in the old order
  *  that is still listed, else the nearest one before it, else null (nothing left: the search takes focus). */

@@ -34,7 +34,7 @@ pub fn name_taken(parent: &Path, old_stem: &str, new_stem: &str) -> Option<Strin
     if old_stem.eq_ignore_ascii_case(new_stem) {
         return None;
     }
-    ["pak", "bak_repak", "pak_disabled", "utoc", "ucas"]
+    ["pak", "bak_repak", "pak_disabled", "pak.bak_repak", "utoc", "ucas"]
         .iter()
         .map(|ext| format!("{new_stem}.{ext}"))
         .find(|name| parent.join(name).exists())

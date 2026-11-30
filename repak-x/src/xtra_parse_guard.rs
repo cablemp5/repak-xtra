@@ -18,7 +18,7 @@ fn dir() -> PathBuf {
 }
 
 fn key(path: &Path) -> String {
-    path.with_extension("").to_string_lossy().to_lowercase()
+    crate::xtra_bundle::base(path).to_string_lossy().to_lowercase()
 }
 
 /// The skipped list, after taking in a marker the last run left behind.
@@ -87,8 +87,7 @@ pub fn unreadable_mods() -> Vec<String> {
     s.iter()
         .flat_map(|m| m.values())
         .filter_map(|(path, _)| {
-            let p = Path::new(path);
-            ["pak", "bak_repak"].iter().map(|x| p.with_extension(x)).find(|c| c.is_file())
+            crate::xtra_bundle::mains(Path::new(path)).into_iter().find(|c| c.is_file())
         })
         .map(|p| p.to_string_lossy().into_owned())
         .collect()
@@ -100,6 +99,7 @@ mod tests {
     fn on_and_off_copies_are_one_mod() {
         use std::path::Path;
         assert_eq!(super::key(Path::new(r"C:\m\A_P.pak")), super::key(Path::new(r"C:\m\a_p.bak_repak")));
+        assert_eq!(super::key(Path::new(r"C:\m\A_P.pak")), super::key(Path::new(r"C:\m\A_P.pak.bak_repak")));
         assert_ne!(super::key(Path::new(r"C:\m\A_P.pak")), super::key(Path::new(r"C:\m\B_P.pak")));
     }
 }

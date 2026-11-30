@@ -6,6 +6,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { emit, listen } from '@tauri-apps/api/event'
 import { isModLoader } from './loadoutStore'
 import { releaseScan, scanEnded, scanHeld, scanPlan, scanStage, scanStarted } from './scanProgress'
+import { modBase } from './loadoutIdentity'
 
 /** usmapWait (Needs VFX update only): files it rebuilds that a patch newer than the saved USMAP changed. While it is not
  *  0 the update waits for that patch's USMAP (xtra_broken.rs changed_since_usmap). */
@@ -25,7 +26,7 @@ export const skipsUpdater = (path: string) =>
 /** A mod an older Mod Updater could not update and renamed <name>_UNSUPPORTED (today a failure keeps the mod as it was,
  *  and xtra_broken.rs keeps the outcome): the Mod Updater lists it under Failed without renaming it, and nothing counts
  *  it as needing an update (Update can still retry it from there). Pure. */
-const stemOf = (path: string) => path.split(/[\\/]/).pop()!.replace(/\.(pak|bak_repak|utoc|ucas)$/i, '')
+const stemOf = (path: string) => modBase(path.split(/[\\/]/).pop()!).replace(/\.(utoc|ucas)$/i, '')
 export const isUnsupported = (path: string) => /_unsupported(?=_|$)/i.test(stemOf(path))
 /** The name rename_mod takes (no priority suffix) for this mod: marked _UNSUPPORTED, or with that mark taken off. Pure. */
 export const unsupportedName = (path: string, on: boolean) => {
@@ -41,7 +42,7 @@ export const needsUpdater = (path: string, v?: { kind: string }, on = !/\.bak_re
 
 /** One spelling per mod: slashes and case may differ between the mod list and the backend, and turning a mod on or off
  *  renames .bak_repak to .pak (or back), so the badge stays put through a switch instead of waiting for the next check. */
-const norm = (path: string) => path.replace(/\//g, '\\').toLowerCase().replace(/\.(pak|bak_repak)$/, '')
+const norm = (path: string) => modBase(path.replace(/\//g, '\\').toLowerCase())
 
 /** The update beside an original the Mod Updater renamed (norm keys): A_BROKEN_9999999_P beside A_9999999_P,
  *  A_ORIGINAL_9999999_P beside A_PARTIAL_9999999_P. The key itself for any other mod. Pure. */

@@ -38,7 +38,7 @@ fn save(store: &Path, all: &HashMap<String, Off>) {
 
 /// The mod's identity, whatever its name: its .utoc's size and time written.
 fn key(mod_path: &Path) -> Option<String> {
-    let (size, at) = crate::xtra_broken::file_stamp(&mod_path.with_extension("utoc"))?;
+    let (size, at) = crate::xtra_broken::file_stamp(&crate::xtra_bundle::companion(mod_path, "utoc"))?;
     Some(format!("{size}:{at}"))
 }
 

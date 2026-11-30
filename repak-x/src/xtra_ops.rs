@@ -62,7 +62,7 @@ pub fn all_free(paths: &[PathBuf]) -> Result<(), String> {
 }
 
 /// The mod files under `dest`'s name (on, off, and IoStore), other than `own`'s.
-fn taken(dest: &Path, own: &Path) -> Vec<PathBuf> {
+pub(crate) fn taken(dest: &Path, own: &Path) -> Vec<PathBuf> {
     const EXTS: [&str; 6] = ["pak", "bak_repak", "pak_disabled", "pak.bak_repak", "utoc", "ucas"];
     let low = |p: &Path| p.to_string_lossy().to_lowercase();
     let mine: Vec<String> = EXTS.iter().map(|x| low(&crate::xtra_bundle::companion(own, x))).collect();

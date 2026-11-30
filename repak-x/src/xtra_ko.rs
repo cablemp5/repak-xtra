@@ -252,7 +252,7 @@ fn is_ko_part(entry: &str) -> bool {
 
 /// The mod's assets, or None when its file list cannot be read (the preview kit gets it then).
 async fn mod_assets(mod_path: &str) -> Option<(PathBuf, Vec<String>)> {
-    let utoc = Path::new(mod_path).with_extension("utoc");
+    let utoc = crate::xtra_bundle::companion(Path::new(mod_path), "utoc"); // an off .pak.bak_repak's too
     if !utoc.exists() {
         return None;
     }
@@ -423,7 +423,7 @@ pub fn xtra_ko_preview_fresh(mod_path: String, key: String) -> bool {
     let made = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
     let Some(preview) = made(&crate::app_dir().join("previews").join(format!("{key}.webm"))) else { return false };
     let path = Path::new(&mod_path);
-    let files: Vec<_> = ["pak", "utoc", "ucas"].iter().filter_map(|x| made(&path.with_extension(x))).collect();
+    let files: Vec<_> = ["pak", "utoc", "ucas"].iter().filter_map(|x| made(&crate::xtra_bundle::companion(path, x))).collect();
     !files.is_empty() && files.iter().all(|t| *t <= preview) // no file found: no evidence, render it
 }
 
