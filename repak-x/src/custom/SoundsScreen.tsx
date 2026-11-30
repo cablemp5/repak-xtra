@@ -374,7 +374,8 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
   const make = async () => {
     setMaking('Encoding sounds')
     try {
-      await writes.current // a clear still under way is not in it
+      await writes.current // a clear still under way is not in it, and not on the screen either
+      await refresh()
       await onInstall(await invoke<string>('sounds_make')) // the install card names it and puts it in the Library
     } catch (e) {
       cue('warning'); alert.warning('Could not make the sound mod', e instanceof Error ? e.message : String(e))

@@ -1340,7 +1340,9 @@ function App() {
       // Re-map selection to new paths (extension changes on toggle)
       // repakxtra: the row itself when it did not switch, where its switch put it, then any copy of it (two copies of one mod)
       const refreshedByPath = new Map(refreshedMods.map(m => [m.path, m] as const))
-      const refreshedNow = (path: string) => refreshedByPath.get(path) ?? refreshedByPath.get(flippedPath(path)) ?? refreshedByToggleKey.get(normalizeToggleKey(path))
+      const had = new Set(mods.map(m => m.path)) // before: a file that was there already is another mod's, or another copy's
+      const refreshedNow = (path: string) => refreshedByPath.get(path)
+        ?? refreshedByPath.get([flippedPath(path), `${modBase(path)}.pak.pak`].find(p => !had.has(p) && refreshedByPath.has(p)) ?? '') ?? refreshedByToggleKey.get(normalizeToggleKey(path))
       const refreshedByToggleKey = new Map<string, ModRecord>()
       for (const mod of refreshedMods) {
         refreshedByToggleKey.set(normalizeToggleKey(mod.path), mod)

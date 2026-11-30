@@ -263,38 +263,41 @@ fn list_at(root: &Path) -> Vec<Snapshot> {
 /// restored .utoc or .ucas always matches the .pak that stayed.
 fn missing_at(snap: &Path, mods: &Path, win64: &Path) -> (Vec<(PathBuf, PathBuf)>, Vec<(PathBuf, PathBuf)>) {
     let now = files(mods);
-    let base = |key: &str| key.rsplit_once('.').map_or(key, |(b, _)| b).to_string();
     let have_setup: HashSet<_> = setup_files(win64).iter().map(|f| setup_key(&f.0)).collect();
-    // each file still there stands for one snapshot file of its name: one in the same folder first (a new priority, or
-    // switched off), then one of the same size in another folder (moved). Two mods that share a name are two mods.
+    // each file still there stands for one snapshot file of its name: the very same one first, then one in the same folder
+    // (a new priority, or switched off), then one of the same size in another folder (moved). Two mods that share a name are two mods.
     let folder = |p: &Path| p.parent().map(Path::to_path_buf).unwrap_or_default();
     let mut left: std::collections::HashMap<String, Vec<(PathBuf, u64, PathBuf)>> = std::collections::HashMap::new();
     for (p, n) in &now {
         left.entry(mod_key(p)).or_default().push((folder(p), *n, p.clone()));
     }
+    // a file's bundle, by its own name (priority and all): two priorities of one mod are two bundles
+    let stem = |p: &Path| if crate::xtra_bundle::is_main(p) { crate::xtra_bundle::stem_of(p) } else { p.file_stem().unwrap_or_default().to_string_lossy().into_owned() };
     // each snapshot bundle (its folder and name) found again: where it is now, without the extension ("Sub/Cool_99_P")
     let mut found: std::collections::HashMap<(PathBuf, String), PathBuf> = std::collections::HashMap::new();
-    let mut take = |p: &Path, n: u64, same_folder: bool| {
+    let mut take = |p: &Path, n: u64, step: usize| {
         let Some(v) = left.get_mut(&mod_key(p)) else { return false };
-        let Some(i) = v.iter().position(|(f, m, _)| if same_folder { *f == folder(p) } else { *m == n }) else { return false };
+        let Some(i) = v.iter().position(|(f, m, at)| match step { 0 => crate::xtra_bundle::same_name(at, p), 1 => *f == folder(p), _ => *m == n }) else { return false };
         let (_, _, at) = v.swap_remove(i);
-        let stem = if crate::xtra_bundle::is_main(&at) { crate::xtra_bundle::stem_of(&at) } else { at.file_stem().unwrap_or_default().to_string_lossy().into_owned() };
-        found.insert((folder(p), base(&mod_key(p))), at.with_file_name(stem));
+        found.insert((folder(p), stem(p).to_lowercase()), at.with_file_name(stem(&at)));
         true
     };
-    let unmatched: Vec<_> = files(&snap.join("mods")).into_iter().filter(|(p, n)| !take(p, *n, true)).collect();
-    let gone: Vec<_> = unmatched.into_iter().filter(|(p, n)| !take(p, *n, false)).map(|(p, _)| p).collect();
-    let gone_mods = gone.into_iter().map(|p| {
+    let mut gone: Vec<(PathBuf, u64)> = files(&snap.join("mods"));
+    for step in 0..3 {
+        gone.retain(|(p, n)| !take(p, *n, step));
+    }
+    let gone = gone.into_iter().map(|g| g.0);
+    let gone_mods = gone.map(|p| {
         // a companion of a bundle that is still there (renamed or moved) goes back beside it, under its name now
-        let to = match (found.get(&(folder(&p), base(&mod_key(&p)))), p.extension()) {
+        let to = match (found.get(&(folder(&p), stem(&p).to_lowercase())), p.extension()) {
+            // it is there under its own name: an on or off copy that is gone goes back as itself
+            (Some(stay), _) if crate::xtra_bundle::same_name(stay, &p.with_file_name(stem(&p))) => p.clone(),
             // put after the name, whose own dots stay ("Skin.v2_P" is no extension). A main file takes the name a switch gives it
             (Some(stay), Some(_)) if crate::xtra_bundle::is_main(&p) => crate::xtra_bundle::companion(&stay.with_file_name(format!("{}.pak", stay.file_name().unwrap_or_default().to_string_lossy())),
-                if p.extension().is_some_and(|x| x == "bak_repak") { "bak_repak" } else { p.extension().and_then(|x| x.to_str()).unwrap_or("pak") }),
+                p.file_name().and_then(|n| n.to_str()).map_or("pak", |n| &n[(stem(&p).len() + 1).min(n.len())..])), // the whole ending: two off copies stay two
             (Some(stay), Some(ext)) => stay.with_file_name(format!("{}.{}", stay.file_name().unwrap_or_default().to_string_lossy(), ext.to_string_lossy())),
             _ => p.clone(),
         };
-        // the other off copy of the mod has that name (X.bak_repak beside X.pak.bak_repak): this one goes back under its own
-        let to = if crate::xtra_bundle::is_main(&p) && mods.join(&to).exists() { p.clone() } else { to };
         (p, to)
     }).collect();
     let gone_setup = files(&snap.join("win64")).into_iter().map(|f| f.0).filter(|p| !have_setup.contains(&setup_key(p))).map(|p| (p.clone(), p)).collect();
@@ -518,15 +521,25 @@ mod tests {
         for f in ["Skin.v2_P.utoc", "Old_P.utoc", "Side_P.utoc", "readme.md"] {
             fs::remove_file(mods.join(f)).unwrap();
         }
-        for f in ["Two_P.bak_repak", "Two_P.pak.bak_repak"] {
-            put(&mods.join(f), f);
-        }
-        create_at(&root, "2", &mods, &win64).unwrap();
-        fs::remove_file(mods.join("Two_P.pak.bak_repak")).unwrap();
-        restore_at(&root.join("2"), &mods, &win64).unwrap();
-        for f in ["Two_P.bak_repak", "Two_P.pak.bak_repak"] {
-            assert_eq!(fs::read_to_string(mods.join(f)).unwrap(), f, "two off copies are two files");
-            fs::remove_file(mods.join(f)).unwrap();
+        // copies of one mod are files of their own: whichever is gone comes back, whole
+        for (i, set) in [vec!["Two_P.bak_repak", "Two_P.pak.bak_repak"], vec!["Two_P.pak", "Two_P.pak.bak_repak"],
+            vec!["A_9999999_P.pak", "A_9999999_P.utoc", "A_9999999_P.ucas", "A_99999999_P.pak", "A_99999999_P.utoc", "A_99999999_P.ucas"]].iter().enumerate() {
+            set.iter().for_each(|f| put(&mods.join(f), f));
+            let sets = t.path().join(format!("sets{i}"));
+            create_at(&sets, "1", &mods, &win64).unwrap();
+            for name in set.iter().map(|f| crate::xtra_bundle::stem(f)).collect::<std::collections::BTreeSet<_>>() {
+                for lost in [vec![set[0]], vec![set[1]], set.iter().copied().filter(|f| crate::xtra_bundle::stem(f) == name).collect()] {
+                    lost.iter().for_each(|f| fs::remove_file(mods.join(f)).unwrap());
+                    restore_at(&sets.join("1"), &mods, &win64).unwrap();
+                    set.iter().for_each(|f| assert_eq!(fs::read_to_string(mods.join(f)).unwrap(), *f, "{lost:?}"));
+                }
+            }
+            set.iter().for_each(|f| fs::remove_file(mods.join(f)).unwrap());
+            if i == 0 { // both copies gone, their container still there
+                put(&mods.join("Two_P.utoc"), "toc");
+                assert_eq!(restore_at(&sets.join("1"), &mods, &win64).unwrap().mods, 2);
+                set.iter().chain(&["Two_P.utoc"]).for_each(|f| fs::remove_file(mods.join(f)).unwrap());
+            }
         }
         restore_at(&root.join("1"), &mods, &win64).unwrap();
         let mut now: Vec<String> = fs::read_dir(&mods).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
