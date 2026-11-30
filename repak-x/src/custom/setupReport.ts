@@ -10,7 +10,7 @@ import { plural } from './modName'
 import { sourceOf } from './nexusSource'
 import { type Verdict, verdictLabel } from './brokenMods'
 import { type Tiered, tierLines } from './crashTiers'
-import { crashTimeline, timelineLines, timelineRows, whenText, type Timeline } from './crashTimeline'
+import { namesMore, crashTimeline, timelineLines, timelineRows, whenText, type Timeline } from './crashTimeline'
 import { scrub } from './scrub'
 import { modBase, modStem } from './loadoutIdentity'
 
@@ -305,8 +305,8 @@ export async function recentCrashes(modPaths: string[], onNow: string[], listed?
 }
 
 /** The mods that hold an asset: the first two by name, then how many more (a shared asset must not fill the report). */
-const holders = (names: string[]) => !names.length ? 'no mod that is on' : names.length <= 2 ? names.join(', ') : `${names.slice(0, 2).join(', ')} and ${names.length - 2} more`
-const holdersAll = (names: string[]) => names.length <= 3 ? names.join(', ') : `${names.slice(0, 3).join(', ')} and ${names.length - 3} more`
+const holders = (names: string[]) => !names.length ? 'no mod that is on' : namesMore(names)
+const holdersAll = (names: string[]) => namesMore(names, names.length, 3)
 
 /** Recent activity with no crash: the newest ten rows, or why there are none. Pure. */
 export function activityLines(t: Timeline | null | undefined): string[] {
@@ -405,5 +405,5 @@ if (import.meta.env.DEV) {
     on: [{ name: '~mods/A.pak', type: 'Mesh', hero: '', date: '2026-10-01' }] })
   console.assert(withDump.indexOf('Out of memory') < DISCORD_LIMIT, 'the summary fits Discord whatever the dump holds', withDump.indexOf('Out of memory'))
   console.assert(withDump.indexOf('Crash stack') < withDump.indexOf('Assets in the crash dump') && withDump.indexOf('Assets in the crash dump') < withDump.indexOf('~mods/A.pak |')
-    && withDump.includes('Some Mod Name 1_9999999_P.pak and 8 more'), 'dump lines below the stack, above the mods, holders cut to two and a count', withDump)
+    && withDump.includes('Some Mod Name 1_9999999_P.pak, and 8 more'), 'dump lines below the stack, above the mods, holders cut to two and a count', withDump)
 }

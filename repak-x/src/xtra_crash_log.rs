@@ -396,20 +396,26 @@ fn replace_ids(text: &str, ids: &[String]) -> Result<String, String> {
     Ok(out)
 }
 
-fn summary_of(id: &str) -> Result<Option<LogSummary>, String> {
-    let dir = crash_dir(id)?;
-    let Some(text) = read_log(&dir) else { return Ok(None) };
+/// A crash's log text. Err: log_status's code, or "log_gone".
+fn text_of(id: &str) -> Result<(PathBuf, String), String> {
+    let dir = crash_dir(id).map_err(|_| "log_gone".to_string())?;
+    let text = read_log(&dir).ok_or_else(|| log_status(&dir).to_string())?;
+    Ok((dir, text))
+}
+
+fn summary_of(id: &str) -> Result<LogSummary, String> {
+    let (dir, text) = text_of(id)?;
     let time = dir.metadata().and_then(|m| m.created()).ok()
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs());
     let on = time.and_then(crate::xtra_crash::xtra_mods_on_at);
     let (users, known) = (crate::xtra_crash::user_names(), learned_ids(&text));
     let clean = |line: &str| redact_log(line, &users, &known).unwrap_or_else(|_| "[hidden: it may name you]".into());
-    Ok(Some(summarize(&text, on, &crate::character_data::get_character_name_from_id, &clean)))
+    Ok(summarize(&text, on, &crate::character_data::get_character_name_from_id, &clean))
 }
 
-/// Settings > Crash reports: what a crash's engine log says (None when the folder holds none).
+/// Settings > Crash reports: what a crash's engine log says. Err: why there is none to read (text_of).
 #[tauri::command]
-pub async fn xtra_crash_log_summary(id: String) -> Result<Option<LogSummary>, String> {
+pub async fn xtra_crash_log_summary(id: String) -> Result<LogSummary, String> {
     tauri::async_runtime::spawn_blocking(move || summary_of(&id)).await.map_err(|e| e.to_string())?
 }
 
@@ -417,8 +423,7 @@ pub async fn xtra_crash_log_summary(id: String) -> Result<Option<LogSummary>, St
 #[tauri::command]
 pub async fn xtra_crash_log_text(id: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let dir = crash_dir(&id).map_err(|_| "log_gone".to_string())?;
-        let text = read_log(&dir).ok_or_else(|| log_status(&dir).to_string())?;
+        let (_, text) = text_of(&id)?;
         redact_log(&text, &crate::xtra_crash::user_names(), &learned_ids(&text))
     }).await.map_err(|e| e.to_string())?
 }
@@ -660,7 +665,7 @@ LogPakFile: Warning: Invalid Pak file ../../../Marvel/Content/Paks/~mods/Cool_99
         let users = crate::xtra_crash::user_names();
         for e in std::fs::read_dir(crate::crash_monitor::get_crash_log_path()).unwrap().flatten() {
             let id = e.file_name().to_string_lossy().into_owned();
-            let Ok(Some(s)) = summary_of(&id) else { println!("{id}: no log"); continue };
+            let Ok(s) = summary_of(&id) else { println!("{id}: no log"); continue };
             println!("{id}: {}", serde_json::to_string_pretty(&s).unwrap());
             let raw = read_log(&e.path()).unwrap();
             let known = learned_ids(&raw);

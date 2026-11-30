@@ -276,6 +276,7 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
       case 'xtra_lock_status': return !mock.__mockGameRunning ? { mode: 'open', keys: [], toggleKey: 'F7' }
         : !mock.__mockLoaded ? { mode: 'all', keys: [], toggleKey: 'F7' }
         : { mode: 'loaded', toggleKey: mock.__mockToggleKey ?? 'F7', keys: data.mods.map((m: any) => m.path).filter((p: string) => mock.__mockLoaded.some((x: string) => p.includes(x))).map(lockKey) }
+      case 'setup_needs_galacta': return Boolean(mock.__mockNeedsGalacta)
       case 'xtra_toggle_mods': { // whole or not at all, as xtra_toggle.rs
         const paths = args?.modPaths as string[]
         const held = paths.filter(p => mock.__mockGameRunning && mock.__mockLoaded?.some((x: string) => p.includes(x)))
@@ -337,7 +338,7 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
         ] }
       }
       case 'xtra_crash_log_summary': {
-        if (args?.id === 'UECC-Windows-NOLOG_0000') return null
+        if (args?.id === 'UECC-Windows-NOLOG_0000') throw localStorage.getItem('mock.crash') === 'worst' ? 'log_unreadable' : 'log_missing'
         const worst = localStorage.getItem('mock.crash') === 'worst'
         const mods = (data.mods as { path: string }[]).map(m => m.path)
         return {

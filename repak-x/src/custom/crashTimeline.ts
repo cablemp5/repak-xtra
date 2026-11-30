@@ -18,15 +18,16 @@ export const UNREADABLE = "This crash's history could not be read."
 export const recordActivity = (kind: 'loadout' | 'update' | 'update_failed' | 'relink', ok: string[], failed: string[] = [], detail = '', started?: number) =>
   invoke('xtra_activity_record', { kind, ok, failed, detail, started: started ?? null }).catch(() => {})
 
-const names = (list: string[], total = list.length, max = 2) => { const shown = list.slice(0, max); return total <= shown.length ? shown.join(', ') : `${shown.join(', ')} and ${total - shown.length} more` }
+/** "A and 2 more", "A, B, and 3 more": the first `max` names, then how many of `total` are left. Pure. */
+export const namesMore = (list: string[], total = list.length, max = 2) => { const shown = list.slice(0, max); return total <= shown.length ? shown.join(', ') : `${shown.join(', ')}${shown.length > 1 ? ',' : ''} and ${total - shown.length} more` }
 const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
 /** One event in words: "Installed Purple VFX", "Turned on 12 mods", "Installed 3 of 5 mods (2 failed: A, B)". Pure. */
 function words(e: ActivityEvent): string {
   const nOk = Math.max(e.n_ok ?? 0, e.ok.length), nFailed = Math.max(e.n_failed ?? 0, e.failed.length)
-  // a few are named ("Installed A, B and 1 more"), a big batch is counted
-  const subject = (list: string[], n: number) => (list.length && n <= 3 ? names(list, n) : count(n, 'mod'))
-  const failedPart = nFailed ? ` (${nFailed} failed: ${names(e.failed, nFailed)})` : ''
+  // a few are named ("Installed A, B, and 1 more"), a big batch is counted
+  const subject = (list: string[], n: number) => (list.length && n <= 3 ? namesMore(list, n) : count(n, 'mod'))
+  const failedPart = nFailed ? ` (${nFailed} failed: ${namesMore(e.failed, nFailed)})` : ''
   switch (e.kind) {
     case 'install': return nOk ? `Installed ${nFailed ? `${nOk} of ${count(nOk + nFailed, 'mod')}` : subject(e.ok, nOk)}${failedPart}` : `Install failed for ${subject(e.failed, nFailed)}`
     case 'replace': return e.detail === 'kept' ? `Installed a new copy of ${subject(e.ok, nOk)}, but the old copy could not be moved and is still there` : `Replaced ${subject(e.ok, nOk)} with a new copy`
@@ -37,7 +38,8 @@ function words(e: ActivityEvent): string {
     case 'update': return `${e.detail === 'partial' ? 'Partly updated' : e.detail === 'decrypted' ? 'Decrypted' : 'Updated'} ${subject(e.ok, nOk)} in the Mod Updater`
     case 'update_failed': return `Mod Updater could not update ${subject(e.failed, nFailed)}, which stayed as ${nFailed === 1 ? 'it was' : 'they were'}`
     case 'loadout': return nOk ? `Turned ${e.detail || 'a loadout'} (${count(nOk, 'mod')} switched)${failedPart}` : `Could not turn ${e.detail || 'a loadout'}${failedPart}`
-    case 'relink': return `Kept the tags, loadouts, or previews of ${subject(e.ok, nOk)} after the spaces in ${nOk === 1 ? 'its name' : 'their names'} were changed to "_"`
+    // one text for every relink: a record does not say whether the name's spaces, the whole name, or the folder changed
+    case 'relink': return `Kept the tags, loadouts, or previews of ${subject(e.ok, nOk)} after ${nOk === 1 ? 'it was' : 'they were'} renamed or moved outside the app`
     case 'app_update': return `${APP_NAME} updated to ${e.detail}`
     case 'game_update': return `The game updated${e.detail ? ` (build ${e.detail})` : ''}`
     default: return e.kind
@@ -113,6 +115,8 @@ if (import.meta.env.DEV) {
   console.assert(rows.includes('Installed 3 of 5 mods (2 failed: F, G)') && rows.includes('Turned Panther looks on (2 mods switched)') && !rows.includes('Turned off X'), 'partial batches stay distinct, a loadout holds its switches', rows)
   console.assert(coverageText({ ...tl, coverage: 'none' }, 0) === 'No history available for this crash.' && coverageText({ ...tl, events: [] }, 1) === 'No changes recorded.', 'empty states')
   console.assert(coverageText({ ...tl, from: null, coverage: 'partial' }, 2)!.startsWith('No earlier game launch') && coverageText(null, 0) === UNREADABLE, 'no earlier launch said, unreadable apart from no history')
+  const said = timelineRows({ ...tl, started: null, events: [e(10, 'install', ['A', 'B', 'C']), e(300, 'relink', ['M']), e(600, 'relink', ['M', 'N'])] }).map(r => r.text)
+  console.assert(said[2] === 'Installed A, B, and 1 more' && said[1] === 'Kept the tags, loadouts, or previews of M after it was renamed or moved outside the app' && said[0].endsWith('M, N after they were renamed or moved outside the app'), 'the Oxford comma, a relink says what is known', said)
   // a crash during a loadout switch (the loadout row came after it): only the toggles before it, as one row
   const mid = timelineRows({ ...tl, started: null, events: [e(600, 'enable', ['P']), e(601, 'disable', ['Q']), e(602, 'enable', ['R'])] }).map(r => r.text)
   console.assert(mid.length === 1 && mid[0] === 'Turned on 2 mods and off 1 mod', 'a cut-short switch is one row', mid)

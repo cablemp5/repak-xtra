@@ -39,6 +39,7 @@ const mountedName = (rel: string) => nameKey(`${rel}.pak`)
 
 export default function CrashLog({ id, time, alert, modPaths }: { id: string; time: number; alert: Alert; modPaths: string[] }) {
   const [s, setS] = useState<Summary | null>(null)
+  const [why, setWhy] = useState('') // no log, or one that could not be read
   const [open, setOpen] = useState(false)
   const [names, setNames] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -47,10 +48,10 @@ export default function CrashLog({ id, time, alert, modPaths }: { id: string; ti
   const spin = useShownBusy(busy === 'copy' || busy === 'save')
   useEffect(() => {
     let live = true
-    invoke<Summary | null>('xtra_crash_log_summary', { id }).then(r => { if (live) setS(r) }).catch(() => {})
+    invoke<Summary>('xtra_crash_log_summary', { id }).then(r => { if (live) setS(r) }).catch(e => { if (live) setWhy(logStatusText(e)) })
     return () => { live = false }
   }, [id])
-  if (!s) return null
+  if (!s) return why ? <span className="rd-meta">{why}</span> : null
 
   // repakxtra: the backend takes out names and ids, scrub also takes out folder paths, as in Copy setup report
   const logText = () => invoke<string>('xtra_crash_log_text', { id }).then(scrub)
