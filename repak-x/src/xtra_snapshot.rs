@@ -319,6 +319,7 @@ fn missing_at(snap: &Path, mods: &Path, win64: &Path) -> (Vec<(PathBuf, PathBuf)
         gone.retain(|(p, n)| !take(p, *n, step));
     }
     let gone = gone.into_iter().map(|g| g.0);
+    let mut used = HashSet::new();
     let gone_mods = gone.map(|p| {
         // a companion of a bundle that is still there (renamed or moved) goes back beside it, under its name now
         let to = match (found.get(&bundle(&p)), p.extension()) {
@@ -330,6 +331,7 @@ fn missing_at(snap: &Path, mods: &Path, win64: &Path) -> (Vec<(PathBuf, PathBuf)
             (Some(stay), Some(ext)) => stay.with_file_name(format!("{}.{}", stay.file_name().unwrap_or_default().to_string_lossy(), ext.to_string_lossy())),
             _ => p.clone(),
         };
+        let to = if used.insert(to.to_string_lossy().to_lowercase()) { to } else { p.clone() }; // two files never go to one place
         (p, to)
     }).collect();
     let gone_setup = files(&snap.join("win64")).into_iter().map(|f| f.0).filter(|p| !have_setup.contains(&setup_key(p))).map(|p| (p.clone(), p)).collect();
@@ -658,6 +660,18 @@ mod tests {
         fs::remove_dir_all(mods.join("T A")).unwrap();
         assert_eq!(restore_at(&t.path().join("snaps5/1"), &mods, &win64).unwrap().mods, 1);
         assert!(mods.join("T B/T_P.pak").exists() && !mods.join("T A").exists());
+        // two off copies of a mod whose name ends in .pak, its priority gone, both lost
+        let main = ["U/X.pak_9999999_P.bak_repak", "U/X.pak_9999999_P.pak.bak_repak"];
+        main.iter().for_each(|f| put(&mods.join(f), f));
+        for x in ["utoc", "ucas"] {
+            put(&mods.join(format!("U/X.pak_9999999_P.{x}")), x);
+        }
+        create_at(&t.path().join("snaps6"), "1", &mods, &win64).unwrap();
+        for x in ["utoc", "ucas"] {
+            fs::rename(mods.join(format!("U/X.pak_9999999_P.{x}")), mods.join(format!("U/X.pak.{x}"))).unwrap();
+        }
+        main.iter().for_each(|f| fs::remove_file(mods.join(f)).unwrap());
+        assert_eq!(restore_at(&t.path().join("snaps6/1"), &mods, &win64).unwrap().mods, 2);
         // notes beside two mods, of one name: the folder of one deleted, the other's renamed
         for (dir, note) in [("N A", "the note of A"), ("N B", "B's")] {
             put(&mods.join(dir).join(format!("{}_P.pak", &dir[2..])), dir);

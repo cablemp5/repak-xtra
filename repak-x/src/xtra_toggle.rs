@@ -204,7 +204,7 @@ mod tests {
     #[test]
     fn the_undo_goes_by_where_the_switch_put_it() {
         // X.pak.pak as v1.0.2 turned it off, beside a mod X.pak that is on: back to its own name, X untouched
-        let f = Fake::new(&["X.pak", "X.utoc", "X.pak.bak_repak", "X.pak.utoc", "D_P.pak"]);
+        let f = Fake::new(&["X.pak", "X.utoc", "X.pak.bak_repak", "X.pak.utoc", "X.pak.ucas", "D_P.pak"]);
         let before = f.tree();
         pressed_after(&f, 2, &["D_P"], || assert!(run(&f, &["X.pak.bak_repak", "D_P.pak"]).unwrap_err().contains("Nothing was changed")));
         assert_eq!(f.tree(), before);
