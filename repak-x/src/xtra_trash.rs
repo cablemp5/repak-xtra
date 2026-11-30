@@ -45,7 +45,9 @@ fn move_file_if(from: &Path, to: &Path, same_drive: bool, allowed: &dyn Fn() -> 
     }
     let part = part_of(to);
     let _ = fs::remove_file(&part); // never into a leftover of that name, which could be a second name of a mod
-    let copied = fs::copy(from, &part).and_then(|_| allowed()).and_then(|()| name_copy(&part, to));
+    // on the disk before the original goes, or a power loss could take both (a read-only one is left to Windows)
+    let synced = |_| { let _ = fs::File::options().write(true).open(&part).and_then(|f| f.sync_all()); };
+    let copied = fs::copy(from, &part).map(synced).and_then(|()| allowed()).and_then(|()| name_copy(&part, to));
     if let Err(e) = copied {
         let _ = fs::remove_file(&part); // a partial copy is not data: the original is still there
         return Err(e);
@@ -161,8 +163,10 @@ pub(crate) fn renew(dir: &Path) -> io::Result<()> {
 pub(crate) fn set_aside(dir: &Path, path: &Path, home: &Path) -> io::Result<()> {
     fs::create_dir_all(dir)?;
     let name = file_name(path);
-    if matches!(dir.join(&name).try_exists(), Ok(false)) {
-        let _ = fs::remove_file(dir.join(format!("{name}.from")));
+    match dir.join(&name).try_exists()? {
+        false => { let _ = fs::remove_file(dir.join(format!("{name}.from"))); }
+        true if crate::xtra_datadir::same_content(path, &dir.join(&name)) => return fs::remove_file(path), // copied there, then cut short
+        true => {}
     }
     discard_as(dir, path, home)
 }
