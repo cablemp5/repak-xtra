@@ -96,8 +96,8 @@ pub fn renamed(s: &mut crate::AppState, old: &Path, new: &Path, copy: bool) -> b
     }
     // also without any: a tag it gets there before the next scan is its own too. Not under a name that had tags already:
     // whose they are, the scan finds out (a mod it replaced or shares the name with, a deleted one, or its own from before)
-    if at != gone_to && free {
-        crate::xtra_fingerprints::tags_moved(s, &at, &gone_to);
+    if at != gone_to {
+        crate::xtra_fingerprints::tags_moved(s, &[(at, (gone_to, free))].into());
     }
     if changed || from != to {
         mirror(s, new);
@@ -126,8 +126,8 @@ pub fn folder_moved(s: &mut crate::AppState, old: &str, new: &str) -> bool {
     let mods = crate::xtra_fingerprints::here(s);
     let keys: std::collections::BTreeSet<(String, String)> = s.mod_tags_by_key.keys().chain(&mods).filter_map(under).collect();
     let any = !keys.is_empty();
+    let notes = keys.iter().map(|(from, to)| (from.clone(), (to.clone(), !has_tags(s, to)))).collect();
     for (from, to) in keys {
-        let free = !has_tags(s, &to);
         if !s.mod_tags_by_key.contains_key(&to) {
             let kept = crate::xtra_fingerprints::is_away(s, &from); // for a mod another install has there
             let t = if kept { s.mod_tags_by_key.get(&from).cloned() } else { s.mod_tags_by_key.remove(&from) };
@@ -135,10 +135,8 @@ pub fn folder_moved(s: &mut crate::AppState, old: &str, new: &str) -> bool {
                 s.mod_tags_by_key.insert(to.clone(), t);
             }
         }
-        if free {
-            crate::xtra_fingerprints::tags_moved(s, &from, &to); // as `renamed`
-        }
     }
+    crate::xtra_fingerprints::tags_moved(s, &notes); // as `renamed`
     any
 }
 

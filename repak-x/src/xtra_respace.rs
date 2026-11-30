@@ -361,16 +361,30 @@ mod tests {
         set("In2/Late2_9999999_P.pak", "in two");
         scan(&a, &state);
         assert_eq!(tags("In2/Late2_9999999_P.pak"), ["in two"]);
-        // with Replace onto one without tags: they come along, and back again when it goes back outside the app
+        // with Replace onto one without tags they come along, and back again
         put("Plain2_9999999_P.pak", "plain two");
         scan(&a, &state);
         std::fs::remove_file(p("Plain2_9999999_P.pak")).unwrap();
         moved("Newer/Bared_9999999_P.pak", "Plain2_9999999_P.pak");
         scan(&a, &state);
         assert_eq!(tags("Plain2_9999999_P.pak"), ["fresh"]);
-        std::fs::rename(p("Plain2_9999999_P.pak"), p("Newer/Bared_9999999_P.pak")).unwrap();
+        moved("Plain2_9999999_P.pak", "Newer/Bared_9999999_P.pak");
         scan(&a, &state);
         assert_eq!(tags("Newer/Bared_9999999_P.pak"), ["fresh"]);
+        // a way back is a restore for the records, as it was: nothing replays it for the name that was replaced
+        assert!(scan(&a, &state).iter().all(|(old, _)| *old != p("Plain2_9999999_P.pak")));
+        // a name the app took it to, and later met with another mod's tags, is no place of its own
+        put("Wander_9999999_P.pak", "wander");
+        put("Other2_9999999_P.pak", "other two");
+        scan(&a, &state);
+        set("Other2_9999999_P.pak", "theirs");
+        moved("Wander_9999999_P.pak", "N_9999999_P.pak");
+        moved("N_9999999_P.pak", "M_9999999_P.pak");
+        moved("Other2_9999999_P.pak", "N_9999999_P.pak");
+        std::fs::remove_file(p("N_9999999_P.pak")).unwrap();
+        moved("M_9999999_P.pak", "N_9999999_P.pak");
+        scan(&a, &state);
+        assert!(tags("N_9999999_P.pak").is_empty());
         // onto one with tags: no tag is ever lost, both have theirs again once each is back
         put("Target_9999999_P.pak", "target..");
         scan(&a, &state);

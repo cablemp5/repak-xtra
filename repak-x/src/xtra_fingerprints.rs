@@ -158,9 +158,6 @@ pub fn reconcile(prints: &Prints, found: &[Found], now: u64, hash: &mut dyn FnMu
         if taken.contains(k.as_str()) || next.contains_key(k) {
             continue; // relinked, or its key holds a file again
         }
-        if p.tags_to.iter().any(|to| next.contains_key(to)) {
-            continue; // the app moved it over another one: it is the mod there now, not one that is gone
-        }
         let since = p.missing_since.unwrap_or(now);
         if now.saturating_sub(since) <= ORPHAN_SECS {
             next.insert(k.clone(), Print { missing_since: Some(since), ..p.clone() });
@@ -248,11 +245,13 @@ pub fn here(s: &crate::AppState) -> Vec<String> {
 
 /// The app moved a mod (or copied its tags) from `old` to `new` (keys): the tags there are its own. The scan that finds the
 /// mod there would take them for a gone mod's otherwise (xtra_respace.rs follow_tags).
-pub fn tags_moved(s: &mut crate::AppState, old: &str, new: &str) {
+/// Not to a key that had tags before (`moves`: old key -> (new key, whether it had none)): those may be another mod's.
+pub fn tags_moved(s: &mut crate::AppState, moves: &HashMap<String, (String, bool)>) {
     for (k, p) in s.mod_fingerprints.get_mut(&root_key(&s.game_path)).into_iter().flatten() {
-        // the mod a scan found at `old` (never one that was gone already), or one the app moved there since
-        if (k == old && p.missing_since.is_none()) || p.tags_to.contains(old) {
-            p.tags_to.insert(new.to_string());
+        // the mod a scan found at the old key (never one that was gone already), or one the app moved there since
+        let was: Vec<&String> = p.tags_to.iter().chain(Some(k).filter(|_| p.missing_since.is_none())).collect();
+        for (new, free) in was.into_iter().filter_map(|old| moves.get(old)).cloned().collect::<Vec<_>>() {
+            if free { p.tags_to.insert(new); } else { p.tags_to.remove(&new); }
         }
     }
 }
