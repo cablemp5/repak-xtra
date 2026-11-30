@@ -248,7 +248,8 @@ fn recover_in(dir: &Path, mods_folder: &Path) -> (Vec<String>, bool) {
         let entries: Vec<PathBuf> = plan.trash.iter().flat_map(|t| crate::xtra_trash::places(t)).collect();
         let trashed: Vec<(&PathBuf, PathBuf)> = plan.trashed.iter().filter_map(|p| {
             let name = p.file_name()?;
-            Some((p, entries.iter().map(|e| e.join(name)).find(|f| !gone(f)).or_else(|| Some(entries.first()?.join(name)))?))
+            let there = entries.iter().map(|e| e.join(name)).find(|f| !gone(f) && crate::xtra_trash::was_at(f, p));
+            Some((p, there.or_else(|| Some(entries.first()?.join(format!("{}.not-there", name.to_string_lossy()))))?))
         }).collect();
         let is_update = |i: usize| !crate::xtra_lock::is_mod_file(&plan.renames[i].0); // a new file, else an original that got another name
         // only the file a rename moved (its file number): never one put back there since
@@ -308,8 +309,8 @@ fn recover_in(dir: &Path, mods_folder: &Path) -> (Vec<String>, bool) {
             if copy(p, t) {
                 let _ = std::fs::remove_file(t);
             }
-            if gone(t) {
-                let _ = std::fs::remove_file(PathBuf::from(format!("{}.from", t.display())));
+            for file in entries.iter().map(|e| e.join(p.file_name().unwrap_or_default())).filter(|f| gone(f) && crate::xtra_trash::was_at(f, p)) {
+                let _ = std::fs::remove_file(PathBuf::from(format!("{}.from", file.display())));
             }
         }
         // what stays in Recently deleted is as new there from now on: it is purged right after this
@@ -690,17 +691,22 @@ mod tests {
     fn two_mods_of_one_name_are_kept_aside_as_two_deletions() {
         let d = tempfile::tempdir().unwrap();
         let (j, mods) = (d.path().join("journal"), d.path().join("mods"));
-        let (staged, dir) = (mods.join(".repakxtra-installing-1"), d.path().join("trash").join("e"));
+        let (staged, dir) = (mods.join(".repakxtra-installing-1"), crate::xtra_trash::reserve_in(&d.path().join("trash"), None).unwrap());
         let renames: Vec<_> = ["A", "B"].iter().map(|f| (staged.join(f).join("Skin.pak"), mods.join(f).join("Skin.pak"))).collect();
         for (from, to) in &renames {
             std::fs::create_dir_all(from.parent().unwrap()).unwrap();
             std::fs::create_dir_all(to.parent().unwrap()).unwrap();
             std::fs::write(from, to.to_string_lossy().as_bytes()).unwrap();
         }
-        begin_in(&j, &Plan { trash: Some(dir), trashed: vec![mods.join("A").join("Skin.pak")], renames: renames.clone(), ..Default::default() }).unwrap().keep();
+        begin_in(&j, &Plan { trash: Some(dir.clone()), trashed: renames.iter().map(|r| r.1.clone()).collect(), renames: renames.clone(), ..Default::default() }).unwrap().keep();
+        // the first one's old file is in Recently deleted, the second one's is gone
+        std::fs::write(&renames[0].1, "old").unwrap();
+        crate::xtra_trash::discard(&dir, &renames[0].1).unwrap();
         let first = the_aside(&j);
         assert_eq!(needed_in(&j).unwrap().len(), 3);
-        assert_eq!(recover_in(&j, d.path()).0.len(), 1);
+        let (said, _) = recover_in(&j, d.path());
+        assert!(said.len() == 1 && said[0].contains(&*renames[1].1.to_string_lossy()) && !said[0].contains(&*renames[0].1.to_string_lossy()), "{said:?}");
+        assert_eq!(std::fs::read_to_string(&renames[0].1).unwrap(), "old");
         let second = PathBuf::from(first.to_string_lossy().strip_suffix('0').map(|f| format!("{f}1")).unwrap());
         for (entry, (_, to)) in [first, second].iter().zip(&renames) {
             assert_eq!((has(entry, "Skin.pak"), has(entry, "Skin.pak.from")), (to.display().to_string(), to.display().to_string()));

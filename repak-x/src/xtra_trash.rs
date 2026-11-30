@@ -45,19 +45,29 @@ fn move_file_if(from: &Path, to: &Path, same_drive: bool, allowed: &dyn Fn() -> 
     }
     let part = part_of(to);
     let _ = fs::remove_file(&part); // never into a leftover of that name, which could be a second name of a mod
-    let copied = fs::copy(from, &part).and_then(|_| allowed()).and_then(|()| name_copy(&part, to));
+    // whole on the disk before it has its name, and its name before the original goes, or a power loss could leave half a
+    // file there, or take both
+    let copied = fs::copy(from, &part).and_then(|_| sync(&part)).and_then(|()| allowed()).and_then(|()| name_copy(&part, to));
     if let Err(e) = copied {
         let _ = fs::remove_file(&part); // a partial copy is not data: the original is still there
         return Err(e);
     }
-    // the copy and its name are on the disk before the original goes, or a power loss could take both (a read-only one cannot
-    // be opened for it: left to Windows)
-    let synced = fs::File::options().write(true).open(to).map_or(Ok(()), |f| f.sync_all());
     // the original is still in use: drop the copy, or it would sit in the trash forever with no record
-    synced.and_then(|()| fs::remove_file(from)).map_err(|e| {
+    sync(to).and_then(|()| fs::remove_file(from)).map_err(|e| {
         let _ = fs::remove_file(to);
         e
     })
+}
+
+/// A read-only file cannot be opened for it: left to Windows.
+fn sync(p: &Path) -> io::Result<()> {
+    if fs::metadata(p)?.permissions().readonly() { Ok(()) } else { fs::File::options().write(true).open(p)?.sync_all() }
+}
+
+/// Whether the trash's `file` is what was at `home` (a change can replace a file of one name in two folders). A record that
+/// cannot be read, or that a power loss left unwritten, says nothing against it.
+pub(crate) fn was_at(file: &Path, home: &Path) -> bool {
+    fs::read_to_string(format!("{}.from", file.display())).map_or(true, |from| Path::new(&from).file_name() != home.file_name() || crate::xtra_bundle::same_name(Path::new(&from), home))
 }
 
 /// Reserves the folder for one deletion (one delete_mod call). A supplied id that already exists
@@ -552,7 +562,11 @@ fn restore_from(root: &Path, ids: &[String], mode: Option<&str>) -> Result<usize
         // that can be so for all of its mod (every container has the same .pak)
         let same = |r: &(PathBuf, PathBuf, PathBuf)| crate::xtra_datadir::same_content(&r.1, &r.2);
         let of = |o: &Path| crate::xtra_bundle::companion(o, "pak").to_string_lossy().to_lowercase();
-        let others: std::collections::HashSet<String> = records.iter().filter(|r| r.2.exists() && !same(r)).map(|r| of(&r.2)).collect();
+        // (a main file there under its other name, on or off, is another copy of it)
+        let mains = |o: &Path| ["pak", "bak_repak", "pak_disabled", "pak.bak_repak"].map(|x| crate::xtra_bundle::companion(o, x));
+        let others: std::collections::HashSet<String> = records.iter()
+            .filter(|r| (r.2.exists() && !same(r)) || (crate::xtra_bundle::is_main(&r.2) && mains(&r.2).iter().any(|m| m.exists() && !crate::xtra_bundle::same_name(m, &r.2))))
+            .map(|r| of(&r.2)).collect();
         let never_left: Vec<_> = records.iter().filter(|r| r.2.exists() && !others.contains(&of(&r.2))).cloned().collect();
         records.retain(|r| !never_left.contains(r));
         missing.extend(never_left.into_iter().map(|(sidecar, _, original)| (sidecar, original)));
@@ -1320,6 +1334,15 @@ mod tests {
         fs::copy(dir.join("M_9999999_P.ucas"), &ucas).unwrap();
         assert_eq!(restore_from(&trash, &["b1".into()], None).unwrap(), 1);
         assert!(fs::read(&pak).unwrap() == b"p" && fs::read(&ucas).unwrap() == b"u" && !dir.exists());
+        // deleted while it was on and put there again off: the same containers, and still a collision
+        let dir = reserve_in(&trash, Some("b4".into())).unwrap();
+        let off = mods.join("M_9999999_P.bak_repak");
+        [&pak, &ucas].iter().for_each(|f| discard(&dir, f).unwrap());
+        put(&off, b"p");
+        put(&ucas, b"u");
+        assert!(restore_from(&trash, &["b4".into()], None).unwrap_err().starts_with("[collision]"));
+        assert_eq!(restore_from(&trash, &["b4".into()], Some("replace")).unwrap(), 2);
+        assert!(pak.exists() && ucas.exists() && !off.exists());
         // another version with the same .pak is no such thing
         let dir = reserve_in(&trash, Some("b3".into())).unwrap();
         [&pak, &ucas].iter().for_each(|f| discard(&dir, f).unwrap());
