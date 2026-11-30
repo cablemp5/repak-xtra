@@ -609,17 +609,19 @@ pub struct Status {
     toggle_key: String,
 }
 
-/// Those of `keys` that are a loader for certain. Looked at again when the list or the game session changes and after a
-/// minute (a program can hold one for a moment): the interface asks every 5 s.
+/// Those of `keys` that are a loader for certain. The interface asks every 5 s: the answer is kept for this list and game
+/// session, unless one could not be read (a program can hold it for a moment).
 fn loaders_of(paks: &Path, keys: &[String], game: Option<u64>) -> Vec<String> {
-    type Last = (PathBuf, Vec<String>, Option<u64>, std::time::Instant, Vec<String>);
+    type Last = (PathBuf, Vec<String>, Option<u64>, Vec<String>);
     static LAST: Mutex<Option<Last>> = Mutex::new(None);
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
     match &*last {
-        Some((p, k, g, at, found)) if !cfg!(test) && p == paks && k == keys && *g == game && at.elapsed() < Duration::from_secs(60) => found.clone(),
+        Some((p, k, g, found)) if !cfg!(test) && p == paks && k == keys && *g == game => found.clone(),
         _ => {
-            let found: Vec<String> = keys.iter().filter(|k| holds_loader(&paks.join(format!("{k}.pak")))).cloned().collect();
-            *last = Some((paks.to_path_buf(), keys.to_vec(), game, std::time::Instant::now(), found.clone()));
+            let at = |k: &String| paks.join(format!("{k}.pak"));
+            let maybe: Vec<&String> = keys.iter().filter(|k| loader_at(&at(k))).collect();
+            let found: Vec<String> = maybe.iter().filter(|k| holds_loader(&at(k))).map(|k| k.to_string()).collect();
+            *last = (found.len() == maybe.len()).then(|| (paks.to_path_buf(), keys.to_vec(), game, found.clone()));
             found
         }
     }

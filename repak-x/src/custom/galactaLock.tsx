@@ -62,8 +62,10 @@ export function useNeedsGalacta(ask: boolean, mods?: string) {
     setNeeds(null)
     if (!ask) return
     let live = true
-    invoke<boolean>('setup_needs_galacta').catch(() => false).then(v => { if (live) setNeeds(v) })
-    return () => { live = false }
+    const read = () => void invoke<boolean>('setup_needs_galacta').catch(() => false).then(v => { if (live) setNeeds(v) })
+    read()
+    const un = listen('mods_dir_changed', read) // the loader put in, updated, or switched outside the app
+    return () => { live = false; void un.then(f => f()) }
   }, [ask, mods])
   return needs
 }
