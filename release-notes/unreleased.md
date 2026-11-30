@@ -82,3 +82,4 @@
 - Reduced how much the materials check writes to disk
 - Fixed a mod turned off as .pak.bak_repak turning on as .pak.pak, which the game never loads
 - Fixed edge scrolling stuttering while dragging files over Quick Organize
+- Reduced the memory kept after a scan

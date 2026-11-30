@@ -284,11 +284,42 @@ pub fn xtra_scan_stopped() -> bool {
 }
 
 /// brokenMods.ts, when a run of the checks ends: the long-lived command line (xtra_uat_cli.rs serve, the game's
-/// containers loaded, a few GB) goes now rather than after its 90 s idle, unless the Mod Updater is running.
+/// containers loaded, a few GB) goes now rather than after its 90 s idle, unless the Mod Updater is running. So does the
+/// heap the in-process tool grew to.
 #[tauri::command]
 pub fn xtra_scan_release() {
     if RUN.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
         crate::xtra_uat_cli::reset();
+        collect();
+    }
+}
+
+/// The in-process tool's heap goes back to Windows: its server collector (tune_dotnet_gc) keeps it until the next
+/// collection, and with no work left there is none (uassettool-patches 0025, an older tool answers that it does not know
+/// the action). It waits its turn behind the tool's calls, so it has a thread of its own.
+fn collect() {
+    std::thread::spawn(|| {
+        let _ = uasset_toolkit::invoke_json(r#"{"action":"collect"}"#);
+        give_back_heap();
+    });
+}
+
+/// Free room inside the app's own heap goes back to Windows too: the checks read gigabytes of decoded JSON, and the pages
+/// of what was freed stay with the app (540 MB after 40 mods).
+fn give_back_heap() {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetProcessHeap() -> isize;
+            fn HeapCompact(heap: isize, flags: u32) -> usize;
+            fn HeapSetInformation(heap: isize, class: i32, info: *const [u32; 2], len: usize) -> i32;
+        }
+        // HeapOptimizeResources: every heap's caches of freed blocks go first. Both calls only give back free memory
+        unsafe {
+            HeapSetInformation(0, 3, &[1, 0], 8);
+            HeapCompact(GetProcessHeap(), 0);
+        }
     }
 }
 
