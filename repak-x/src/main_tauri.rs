@@ -9070,7 +9070,7 @@ fn main() {
     xtra_identity::carry_over_webview_storage(); // repakxtra: before the window opens
     xtra_cleanup::on_start(); // repakxtra: Settings > Storage sections marked to clear at the next start
     xtra_vfx::retire_stale_vfx(); // repakxtra: stale VFX caches renamed out of use before any command can pick one
-    std::thread::spawn(|| { xtra_vfx::sweep_work_dirs(); xtra_previews::sweep_stale_work() }); // repakxtra: work folders an app closed mid-check left in %TEMP%, retired caches
+    std::thread::spawn(|| { xtra_vfx::sweep_work_dirs(); xtra_previews::sweep_stale_work(); xtra_uat_cli::sweep_listings() }); // repakxtra: work folders an app closed mid-check left in %TEMP%, retired caches
     if let Ok(exe_path) = std::env::current_exe() {
         if let Some(exe_dir) = exe_path.parent() {
             // Cleanup old uassettool folder from previous versions

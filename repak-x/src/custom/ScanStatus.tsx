@@ -7,7 +7,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { AlertTriangle, Eye } from 'lucide-react'
 import { resumeScan } from './brokenMods'
-import { holdScan, progressLine, scanLeft, stageEnd, useScanRun } from './scanProgress'
+import { holdScan, modLabel, progressLine, scanLeft, stageEnd, useScanRun } from './scanProgress'
 import { leftText } from './eta'
 import { GlideFill } from './GlideFill'
 import { APP_NAME } from './edition'
@@ -30,7 +30,8 @@ export default function ScanStatus() {
   const pct = r.pct
   const stopping = r.running && r.held !== null // Pause or Cancel pressed: the mod being read finishes first
   const status = stopping ? `${r.held === 'cancelled' ? 'Cancelling' : 'Pausing'} after the mod being scanned`
-    : r.running ? (r.last?.path && r.mods ? progressLine(r.last.path, pct, r.mods) : "Reading the game's files")
+    : r.running ? (r.last?.step === 'classes' ? `Reading game classes: ${modLabel(r.last.path)} (${r.last.at} of ${r.last.total})`
+      : r.last?.path && r.mods ? progressLine(r.last.path, pct, r.mods) : "Reading the game's files")
     : r.held === 'paused' ? 'Paused by you, with mods left to scan'
     : 'Stopped with mods left to scan (the game ran, or the Mod Updater needed the tools)'
   const left = r.running && !stopping ? scanLeft(r) : undefined

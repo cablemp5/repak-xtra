@@ -547,15 +547,20 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
             let d = crate::compute_mod_details(&pc, &st).ok()?;
             // looked at in an earlier game update that rewrote none of its packages: the same files give the same answer
             let kept = before.filter(|g| crate::xtra_broken::untouched_since(&pk, &d.files, *g));
-            let (mics, all) = if kept.is_some() { (Vec::new(), true) } else { crate::xtra_broken::material_instances(&pk, &u, &d.files) };
-            Some((d.files, mics, all, kept))
+            // finding its materials can list its classes (a process of its own): not while the scan may not run
+            let materials = match kept {
+                Some(_) => Some((Vec::new(), true)),
+                None => crate::xtra_vfx::background_may_run().then(|| crate::xtra_broken::material_instances(&pk, &u, &d.files)),
+            };
+            Some((d.files, materials, kept))
         })
         .await
         .ok()
         .flatten();
-        let Some((files, mics, all_known, kept)) = read else {
+        let Some((files, materials, kept)) = read else {
             continue; // its details could not be read this time: looked at again by the next scan
         };
+        let Some((mics, all_known)) = materials else { continue }; // waits: the ones that need no tool still carry over
         if let Some(from) = kept {
             crate::xtra_broken::carry_checked(&utoc, from, game); // its verdict too
             remember(&mut done, &utoc);

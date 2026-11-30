@@ -271,10 +271,11 @@ pub(crate) fn note_stopped() {
 }
 
 /// Whether a scan stopped early since the last call (and clears it). brokenMods.ts calls it at the start and the end of
-/// each run of the checks.
-#[tauri::command]
+/// each run of the checks. Class listings left unread count however long ago they were (xtra_broken.rs): the check that
+/// lists them starts before its run does, so the run's own start would clear a stop it noted.
+#[tauri::command(async)]
 pub fn xtra_scan_stopped() -> bool {
-    STOPPED.swap(false, std::sync::atomic::Ordering::Relaxed)
+    STOPPED.swap(false, std::sync::atomic::Ordering::Relaxed) | crate::xtra_broken::marks_left()
 }
 
 /// brokenMods.ts, when a run of the checks ends: the long-lived command line (xtra_uat_cli.rs serve, the game's
@@ -332,6 +333,9 @@ fn tools_id(tools: &[PathBuf]) -> Result<String, String> {
     Ok(format!("bytes {:x}", h.finalize()))
 }
 
+/// How parser_id starts when the tools could not be read: another id at each start.
+pub(crate) const NO_PARSER: &str = "unavailable-";
+
 /// The decoder tools (tools_id) and the comparison schema, pinned for this process like the loaded native library.
 pub(crate) fn parser_id() -> &'static str {
     static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -347,7 +351,7 @@ pub(crate) fn parser_id() -> &'static str {
         };
         fingerprint().unwrap_or_else(|_| {
             // An unreadable parser must never reuse another launch's decoded data or verdicts.
-            format!("unavailable-{}-{:?}", std::process::id(), std::time::SystemTime::now())
+            format!("{NO_PARSER}{}-{:?}", std::process::id(), std::time::SystemTime::now())
         })
     })
 }
