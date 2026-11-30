@@ -15,16 +15,23 @@ const STARTS: u32 = 2;
 /// A mod's key here: its layout key holds the .utoc alone, and a repair can replace only a .ucas.
 pub(crate) fn key(layout_key: &str, utoc: &Path) -> String {
     let parts = crate::xtra_uat_cli::files_of(utoc).unwrap_or_default();
-    let at = |t: std::time::SystemTime| t.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let at = |t: std::time::SystemTime| t.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     parts.iter().skip(1).fold(layout_key.to_string(), |k, (_, size, t)| format!("{k}|{size}|{}", at(*t)))
 }
 
 /// The ones this start has noted: each is counted once in a start, and not decoded again in it.
 static NOTED: std::sync::Mutex<Option<std::collections::HashSet<String>>> = std::sync::Mutex::new(None);
 
-/// Whether enough starts could not judge it, or this one could not. One the Mod Updater's Scan forgot is asked again.
+/// Whether enough starts could not judge it, or this one could not.
 pub(crate) fn given_up(all: &Unjudged, key: &str) -> bool {
-    all.get(key).is_some_and(|n| *n >= STARTS || NOTED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|s| s.contains(key)))
+    all.get(key).is_some_and(|n| *n >= STARTS) || NOTED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|s| s.contains(key))
+}
+
+/// The Mod Updater's Scan asks for these mods (checked_key) again: not given up on in this start any more.
+pub(crate) fn forget(utocs: &[String]) {
+    if let Some(noted) = NOTED.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        noted.retain(|k| !utocs.iter().any(|u| k.strip_prefix(u.as_str()).is_some_and(|rest| rest.starts_with('|'))));
+    }
 }
 
 /// This start could not judge it.
@@ -178,6 +185,10 @@ mod tests {
         note(&mut all, k.clone());
         assert!(all[&k] == 1 && given_up(&all, &k), "not decoded again in this start");
         all.remove(&k);
+        assert!(given_up(&all, &k), "also when the count could not be saved");
+        forget(&["c:/m/a.utoc".into(), "c:/m/a_p.uto".into()]);
+        assert!(given_up(&all, &k), "another mod's Scan");
+        forget(&["c:/m/a_p.utoc".into()]);
         assert!(!given_up(&all, &k), "the Mod Updater's Scan asked for it");
         note(&mut all, k.clone());
         assert_eq!(all[&k], 1);
