@@ -714,7 +714,7 @@ fn judge(path: &str, m: &Facts, game_updated: u64, game: &GameAssets) -> Option<
         return Some(Verdict {
             path: path.to_string(),
             kind: "vfx",
-            reason: "Its Niagara effects are in the layout of an older game build, although the file is newer than the last game update (an earlier update made with an old USMAP, or an old mod installed again). The game can crash on them. The Mod Updater rebuilds them on the new game files.".into(),
+            reason: "Its Niagara effects are in the layout of an older game build, although the file is newer than the last game update (an earlier update made with old game mappings, or an old mod installed again). The game can crash on them. The Mod Updater rebuilds them on the new game files.".into(),
             stale_niagara: niagara.max(1),
             usmap_wait: 0,
         off_only: false,
@@ -1202,7 +1202,7 @@ pub async fn xtra_broken_mods(app: tauri::AppHandle, mod_paths: Vec<String>, sta
                     return Some(Verdict {
                         path: p.clone(),
                         kind: "vfx",
-                        reason: "Updated without its Niagara effects while the USMAP was older than the game. The USMAP matches the game now, so the Mod Updater can try a full update from its kept original.".into(),
+                        reason: "Updated without its Niagara effects while the game mappings were older than the game. They match it now, so the Mod Updater can try a full update from its kept original.".into(),
                         stale_niagara: 0,
                         usmap_wait: 0,
                     off_only: false,
@@ -1292,9 +1292,9 @@ pub async fn xtra_broken_mods(app: tauri::AppHandle, mod_paths: Vec<String>, sta
             for v in verdicts.iter_mut().filter(|v| v.kind == "vfx" && v.reason != ENCRYPTED) {
                 v.usmap_wait = usmap_wait(&paks, usmap.as_deref().unwrap_or_default(), &companion(Path::new(&v.path), "utoc"));
                 v.reason += &if v.usmap_wait > 0 {
-                    format!(" It waits for the USMAP of game build {g}: the update changed {} of the files it rebuilds, which the saved USMAP (build {u}) would read wrong.", v.usmap_wait)
+                    format!(" It waits for the mappings of game build {g}: the update changed {} of the files it rebuilds, which the saved ones (build {u}) would read wrong.", v.usmap_wait)
                 } else {
-                    format!(" No patch newer than the saved USMAP (build {u}) changed the files the Mod Updater rebuilds, so it can be updated now, before the USMAP of game build {g} is out.")
+                    format!(" No patch newer than the saved game mappings (build {u}) changed the files the Mod Updater rebuilds, so it can be updated now, before the mappings of game build {g} are out.")
                 };
             }
         }
@@ -1315,11 +1315,11 @@ pub async fn xtra_broken_mods(app: tauri::AppHandle, mod_paths: Vec<String>, sta
                 if v.kind != "broken" && v.usmap_wait == 0 {
                     v.usmap_wait = 1;
                     // its "can be updated now" note no longer holds
-                    if let Some(at) = v.reason.find(" No patch newer than the saved USMAP") { v.reason.truncate(at); }
-                    v.reason += " An update found it needs the game's new mappings (USMAP) before it can be rebuilt whole.";
+                    if let Some(at) = v.reason.find(" No patch newer than the saved game mappings") { v.reason.truncate(at); }
+                    v.reason += " An update found it needs the game's new mappings before it can be rebuilt whole.";
                 }
             } else {
-                verdicts.push(Verdict { path: p.clone(), kind: "vfx", reason: "An update found it needs the game's new mappings (USMAP) before it can be rebuilt whole.".into(), stale_niagara: 0, usmap_wait: 1, off_only: false });
+                verdicts.push(Verdict { path: p.clone(), kind: "vfx", reason: "An update found it needs the game's new mappings before it can be rebuilt whole.".into(), stale_niagara: 0, usmap_wait: 1, off_only: false });
             }
         }
         // textures the game cannot read, from the preview kit's texture check (xtra_viewer.rs): Broken, over a weaker verdict

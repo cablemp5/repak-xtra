@@ -115,7 +115,7 @@ pub fn emit_installation_failed(window: &Window, error: &str) {
     emit_toast(
         window,
         ToastPayload::error(
-            "Installation Failed",
+            "Installation failed",
             format!("Could not install mod: {}", error),
         )
         .persistent(),
@@ -127,7 +127,7 @@ pub fn emit_toggle_failed(window: &Window, error: &str) {
     emit_toast(
         window,
         ToastPayload::error(
-            "Toggle Failed",
+            "Toggle failed",
             format!("Could not enable/disable mod: {}", error),
         ),
     );
@@ -137,7 +137,7 @@ pub fn emit_toggle_failed(window: &Window, error: &str) {
 pub fn emit_delete_failed(window: &Window, error: &str) {
     emit_toast(
         window,
-        ToastPayload::error("Delete Failed", format!("Could not remove mod: {}", error)),
+        ToastPayload::error("Delete failed", format!("Could not remove mod: {}", error)),
     );
 }
 
@@ -145,7 +145,7 @@ pub fn emit_delete_failed(window: &Window, error: &str) {
 pub fn emit_rename_failed(window: &Window, error: &str) {
     emit_toast(
         window,
-        ToastPayload::error("Rename Failed", format!("Could not rename mod: {}", error)),
+        ToastPayload::error("Rename failed", format!("Could not rename mod: {}", error)),
     );
 }
 
@@ -154,7 +154,7 @@ pub fn emit_folder_create_failed(window: &Window, error: &str) {
     emit_toast(
         window,
         ToastPayload::error(
-            "Folder Error",
+            "Folder error",
             format!("Could not create folder: {}", error),
         ),
     );
@@ -165,7 +165,7 @@ pub fn emit_folder_delete_failed(window: &Window, error: &str) {
     emit_toast(
         window,
         ToastPayload::error(
-            "Delete Failed",
+            "Delete failed",
             format!("Could not remove folder: {}", error),
         ),
     );
@@ -176,7 +176,7 @@ pub fn emit_folder_rename_failed(window: &Window, error: &str) {
     emit_toast(
         window,
         ToastPayload::error(
-            "Rename Failed",
+            "Rename failed",
             format!("Could not rename folder: {}", error),
         ),
     );
@@ -186,7 +186,7 @@ pub fn emit_folder_rename_failed(window: &Window, error: &str) {
 pub fn emit_move_failed(window: &Window, error: &str) {
     emit_toast(
         window,
-        ToastPayload::error("Move Failed", format!("Could not move mod: {}", error)),
+        ToastPayload::error("Move failed", format!("Could not move mod: {}", error)),
     );
 }
 
@@ -195,7 +195,7 @@ pub fn emit_game_path_failed(window: &Window, error: &str) {
     emit_toast(
         window,
         ToastPayload::error(
-            "Detection Failed",
+            "Detection failed",
             format!("Could not auto-detect game path: {}", error),
         ),
     );

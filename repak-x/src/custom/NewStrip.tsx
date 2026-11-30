@@ -65,7 +65,7 @@ export default function NewStrip(p: LoadoutProps) {
         // Undo can run after Home opened a loadout page (this strip unmounted): it reads the game lock and the files
         // fresh, and leaves the toast up when it cannot act yet
         label: 'Undo', onClick: async () => {
-          const wait = () => p.alert.warning('Game Running', 'Undo waits until the game is closed.')
+          const wait = () => p.alert.warning('Game running', 'Undo waits until the game is closed.')
           if (p.isBlocked()) return wait()
           let current: Mod[]
           try {

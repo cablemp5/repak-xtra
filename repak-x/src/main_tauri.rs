@@ -3941,7 +3941,7 @@ async fn update_mod(
     // Emit success event
     toast_events::emit_success(
         &window,
-        "Mod Updated",
+        "Mod updated",
         format!("Successfully replaced mod: {}", mod_name),
     );
     window.emit("install_complete", ()).ok();

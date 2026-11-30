@@ -119,7 +119,7 @@ function OpDialog({ a }: { a: Ask }) {
 }
 
 if (import.meta.env.DEV) {
-  console.assert(opKind('Restored 0 file(s); failed: [collision] M is back.') === 'collision' && opKind('plain') === null, 'opKind finds a tag anywhere')
+  console.assert(opKind('Restored 0 files. What went wrong: [collision] M is back.') === 'collision' && opKind('plain') === null, 'opKind finds a tag anywhere')
   console.assert(opText('Failed to rename file: [locked] Another program is using it.') === 'Another program is using it.', 'opText drops the tag and what came before')
   console.assert(silentRefusal('Repak X is open too. Close it.') && !silentRefusal('Mod file does not exist'), 'only the guards that send no toast')
 }

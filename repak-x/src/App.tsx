@@ -678,7 +678,7 @@ function App() {
       : null
 
     if (!utocPath) {
-      alert.warning('No UTOC Metadata', 'Selected mod does not include backend .utoc metadata for Mod Updater.')
+      alert.warning('No .utoc file', 'This mod has no .utoc file for the Mod Updater to read.')
       return
     }
 
@@ -725,7 +725,7 @@ function App() {
         if (hasFolderWithUassets) {
           // Cancel quick-organize and show alert
           alert.warning(
-            'Cannot Quick-Organize Folder Mods',
+            'Folder mods cannot be quick-organized',
             'Folder mods with UAssets need to be processed. Drop them on the Install Mods area.',
             { duration: 8000 }
           )
@@ -773,15 +773,15 @@ function App() {
         })(),
         {
           loading: {
-            title: 'Quick Installing',
+            title: 'Quick installing',
             description: `Copying ${plural(pathCount, 'file')} to "${folderName}"...`
           },
           success: (result) => ({
-            title: 'Installation Complete',
+            title: 'Installation complete',
             description: `Installed ${plural(result.count, 'mod')} to "${result.folder}"`
           }),
           error: (err) => ({
-            title: 'Installation Failed',
+            title: 'Installation failed',
             description: String(err)
           })
         }
@@ -875,7 +875,7 @@ function App() {
           try {
             const path = await invoke<string>('download_update', { assetUrl: result.asset_url, assetName: result.asset_name });
             setDownloadedUpdatePath(path);
-            alert.info(`${APP_NAME} v${result.latest} is ready`, 'Restart to finish the update.', { duration: 0, action: { label: 'Restart now', onClick: () => { void invoke('apply_update', { downloadedPath: path }).catch(e => alert.error('Update Failed', String(e))) } } });
+            alert.info(`${APP_NAME} v${result.latest} is ready`, 'Restart to finish the update.', { duration: 0, action: { label: 'Restart now', onClick: () => { void invoke('apply_update', { downloadedPath: path }).catch(e => alert.error('Update failed', String(e))) } } });
             return;
           } catch (error) {
             uiLog.warn('Update', `Automatic download failed: ${error}`); // the dialog then, where Download can be tried again
@@ -892,7 +892,7 @@ function App() {
       const retry = [8, 25, 60, 180][attempt]
       if (silent && retry) setTimeout(() => { void handleCheckForUpdates(true, attempt + 1) }, retry * 1000)
       if (!silent) {
-        alert.error('Update Check Failed', String(error));
+        alert.error('Update check failed', String(error));
       }
     } finally {
       checkingUpdate.current = false;
@@ -905,13 +905,13 @@ function App() {
       console.debug('[Changelog] Manual changelog open requested from settings');
       const release = await latestRelease(); // repakxtra: repakxtra's own newest release, not upstream's
       if (!release) {
-        alert.error('Changelog Unavailable', 'Could not fetch latest changelog right now.');
+        alert.error('Changelog unavailable', 'Could not fetch latest changelog right now.');
         return;
       }
       const releaseBody = String(release?.body || '').trim();
 
       if (!releaseBody) {
-        alert.info('No Changelog', 'No changelog content was found for the latest release.');
+        alert.info('No changelog', 'No changelog content was found for the latest release.');
         return;
       }
 
@@ -924,7 +924,7 @@ function App() {
       });
     } catch (error) {
       console.error('[Changelog] Failed to open latest changelog from settings:', error);
-      alert.error('Changelog Failed', String(error));
+      alert.error('Changelog failed', String(error));
     }
   };
 
@@ -946,7 +946,7 @@ function App() {
       setDownloadedUpdatePath(path);
     } catch (error) {
       console.error('Download failed:', error);
-      alert.error('Download Failed', String(error));
+      alert.error('Download failed', String(error));
     }
   };
 
@@ -958,7 +958,7 @@ function App() {
       await invoke('apply_update', { downloadedPath: downloadedUpdatePath });
     } catch (error) {
       console.error('Apply update failed:', error);
-      alert.error('Update Failed', String(error));
+      alert.error('Update failed', String(error));
     }
   };
 
@@ -1404,7 +1404,7 @@ function App() {
           modPath,
           destPath: destFolder
         })
-        alert.success('Extraction Complete', `Extracted ${fileCount} assets.`)
+        alert.success('Extraction complete', `Extracted ${fileCount} assets.`)
         setStatus(`Extracted ${fileCount} assets`)
 
         const modName = modStem(modPath.split(/[/\\]/).pop() || '')
@@ -1416,7 +1416,7 @@ function App() {
       }
     } catch (e) {
       console.error('Failed to extract assets:', e)
-      alert.error('Extraction Failed', String(e))
+      alert.error('Extraction failed', String(e))
       setStatus('Extraction failed')
       setIsModsLoading(false)
       setModLoadingProgress(0)
@@ -1450,7 +1450,7 @@ function App() {
       }
     } catch (e) {
       console.error('Failed to select update file:', e)
-      alert.error('Selection Failed', `Could not open file picker: ${e}`)
+      alert.error('Selection failed', `Could not open file picker: ${e}`)
     }
   }
 
@@ -1494,7 +1494,7 @@ function App() {
 
     } catch (e) {
       uiLog.error('Mods', `Could not update ${mod.custom_name || 'mod'}: ${e}`)
-      alert.error('Update Failed', String(e))
+      alert.error('Update failed', String(e))
     } finally {
       setIsModsLoading(false)
       setModLoadingProgress(0)
@@ -2257,7 +2257,7 @@ function App() {
       const selected = await open({
         directory: true,
         multiple: false,
-        title: 'Select Marvel Rivals Installation Directory'
+        title: 'Select the Marvel Rivals install folder'
       })
 
       if (selected && typeof selected === 'string') await applyGamePath(selected)
@@ -2275,7 +2275,7 @@ function App() {
           name: 'PAK Files',
           extensions: ['pak']
         }],
-        title: 'Select Mods to Install'
+        title: 'Select mods to install'
       })
 
       if (selected && selected.length > 0) {
@@ -2531,10 +2531,10 @@ function App() {
       {
         loading: {
           title: isQuickOrganize
-            ? 'Creating Folder & Installing'
+            ? 'Creating folder & installing'
             : isMoveModsAfterCreate
-              ? 'Creating Folder & Moving'
-              : 'Creating Folder',
+              ? 'Creating folder & moving'
+              : 'Creating folder',
           description: isQuickOrganize
             ? `Creating "${folderName}" and copying ${plural(pathCount, 'file')}...`
             : isMoveModsAfterCreate
@@ -2543,12 +2543,12 @@ function App() {
         },
         success: (result) => ({
           title: result.isInstall
-            ? 'Installation Complete'
+            ? 'Installation complete'
             : result.isMove
-              ? 'Folder Moved'
+              ? 'Folder moved'
               : result.isMoveMods
-                ? 'Mods Moved'
-                : 'Folder Created',
+                ? 'Mods moved'
+                : 'Folder created',
           description: result.isInstall
             ? `Created folder and installed ${plural(result.count, 'mod')}`
             : result.isMove
@@ -2558,7 +2558,7 @@ function App() {
                 : `Successfully created "${result.folder}"`
         }),
         error: (err) => ({
-          title: 'Operation Failed',
+          title: 'Operation failed',
           description: String(err)
         })
       }
@@ -3217,7 +3217,7 @@ function App() {
       else if (ctrl && shift && key === 'r') {
         e.preventDefault()
         cue('tap') // repakxtra
-        alert.info('Mods Refreshed', 'Refreshed mods list.')
+        alert.info('Mods refreshed', 'Refreshed mods list.')
         void loadMods().then(rescanVerdicts) // repakxtra: and every update check
       }
       // Ctrl+, - Settings
@@ -3455,7 +3455,7 @@ function App() {
 
           // repakxtra: a failure the shared dialog explains (game open, file in use) comes without a toast
           listen('xtra_op_refused', (event: any) => {
-            if (event.payload?.title === 'Installation Failed') {
+            if (event.payload?.title === 'Installation failed') {
               if (timeoutId) clearTimeout(timeoutId)
               if (unlistenComplete) unlistenComplete()
               if (unlistenError) unlistenError()
@@ -3467,7 +3467,7 @@ function App() {
           // Listen for failure (from toast_events via toast_notification)
           listen('toast_notification', (event: any) => {
             // Check if this is an installation failure toast
-            if (event.payload?.title === 'Installation Failed') {
+            if (event.payload?.title === 'Installation failed') {
               if (timeoutId) clearTimeout(timeoutId)
               if (unlistenComplete) unlistenComplete()
               if (unlistenError) unlistenError()
@@ -3512,12 +3512,12 @@ function App() {
           description: `Not installed: ${result.failedNames.slice(0, 3).join(', ')}${result.failedNames.length > 3 ? ` and ${result.failedNames.length - 3} more` : ''}. Details are in Logs.`,
           progressValue: undefined,
         } : {
-          title: 'Installation Complete',
+          title: 'Installation complete',
           description: result.count ? `Successfully installed ${plural(result.count, 'mod')}` : 'Nothing new. Every mod was already installed.', // repakxtra
           progressValue: undefined, // repakxtra: back to the auto-dismiss bar
         },
         error: (err) => ({
-          title: 'Installation Failed',
+          title: 'Installation failed',
           description: opText(err instanceof Error ? err.message : err), // repakxtra: without the shared dialog's tag, as the backend's toast words it (one notice)
           progressValue: undefined,
         })

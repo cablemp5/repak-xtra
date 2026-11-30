@@ -14,7 +14,7 @@ import { modKey, nameKey, renameModKey } from '../loadoutStore'
 import { renameSource } from '../nexusSource'
 import { readFilter } from './filter'
 import { fixInVfxWindow, openVfxWindow, sendReport, utocOf } from './handoff'
-import { STEPS, fixVfxMod, repairOutcome, type VfxReport } from './pipeline'
+import { plainToastError, STEPS, fixVfxMod, repairOutcome, type VfxReport } from './pipeline'
 import { claimRun, newRunToken, readKeepEncrypted, readNaming, readOriginals, readRepairPolicy, readSafety, releaseRun, runLock } from './prefs'
 import { modStem } from '../loadoutIdentity'
 
@@ -79,7 +79,7 @@ export async function updateVfxModInPlace(mod: { path: string; utoc_path?: strin
     const paks = await invoke<string | null>('get_game_path').then(d => (d ? d.replace(/[\\/][^\\/]*$/, '') : null)).catch(() => null)
     const usmap = await findUsmap()
     if (!paks || !usmap) {
-      alert.warning(`${name} was not updated`, !paks ? 'Set the game folder in Setup first.' : 'There is no USMAP yet. Open the Mod Updater to get one.', { action: open })
+      alert.warning(`${name} was not updated`, !paks ? 'Set the game folder in Setup first.' : 'There are no game mappings yet. Open the Mod Updater to get them.', { action: open })
       return
     }
     if (!(await claimRun(token, name))) { busy((await runLock())?.name); return }
@@ -139,13 +139,13 @@ function resultToast(r: VfxReport, name: string, alert: Alert, path: string) {
     alert.showAlert({ color: 'default', duration: 0, title: `${name} is waiting for game mappings`, description: 'Mappings usually arrive within 24 hours of a game update. The mod was not changed.',
       action: { label: 'Open Mod Updater', onClick: () => { void fixInVfxWindow([path], false) } } })
   } else if (r.status === 'nothing' && r.offError) {
-    alert.showAlert({ color: 'warning', duration: 0, title: `${name} could not be turned off`, description: `${r.error ?? ''} Safety could not turn it off (${r.offError.replace(/[.!]?\s*$/, '')}), so it is still on.` })
+    alert.showAlert({ color: 'warning', duration: 0, title: `${name} could not be turned off`, description: `${plainToastError(r.error ?? '')} Safety could not turn it off (${r.offError.replace(/[.!]?\s*$/, '')}), so it is still on.` })
   } else if (r.status === 'nothing') {
     alert.showAlert({ color: r.turnedOff ? 'warning' : 'default', duration: r.turnedOff ? 0 : 6000, title: r.turnedOff ? `${name} was turned off` : `${name} needs no update`,
-      description: `${r.error ?? ''}${r.turnedOff ? ' It is off now, so it cannot crash the game.' : ''}` })
+      description: `${plainToastError(r.error ?? '')}${r.turnedOff ? ' It is off now, so it cannot crash the game.' : ''}` })
   } else {
     // a problem is yellow, never red
-    alert.showAlert({ color: 'warning', duration: 0, title: `${name} was not updated`, description: `${r.error ?? 'Something went wrong.'} It stays as it was.`, action: show })
+    alert.showAlert({ color: 'warning', duration: 0, title: `${name} was not updated`, description: `${plainToastError(r.error ?? 'Something went wrong.')} It stays as it was.`, action: show })
   }
 }
 
@@ -157,14 +157,14 @@ const WHY = {
   empty: ['carries no shader data of its own to compare', 'carry no shader data of their own to compare'],
   unreadable: ["could not be compared, since the game's older files could not be read", "could not be compared, since the game's older files could not be read"],
   elsewhere: ['matches no game version (the modder built it)', 'match no game version (the modder built them)'],
-  layout: ["could not have its layout read (no older USMAP read it)", "could not have their layout read (no older USMAP read them)"],
+  layout: ["could not have its layout read (no older game mappings read it)", "could not have their layout read (no older game mappings read them)"],
   classes: ['could not be listed by type, so materials not named MI_ may be missing', 'could not be listed by type, so materials not named MI_ may be missing'],
 } as const
 
 /** Checks one mod's materials against this game version and the earlier ones still in the game (its flag follows). */
 export async function checkVfxMod(path: string): Promise<VfxCheck> {
   const usmap = await findUsmap()
-  if (!usmap) throw new Error('There is no USMAP yet. Open the Mod Updater to get one.')
+  if (!usmap) throw new Error('There are no game mappings yet. Open the Mod Updater to get them.')
   return invoke<VfxCheck>('xtra_vfx_check', { modPath: path, usmapPath: usmap })
 }
 

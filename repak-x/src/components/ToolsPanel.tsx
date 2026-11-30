@@ -312,7 +312,7 @@ export default function ToolsPanel({ onClose, onOpenAssetExplorer, projectGalact
         {
             id: 'skip-launcher',
             icon: IoIosSkipForward,
-            title: 'Skip Launcher Patch',
+            title: 'Skip launcher patch',
             description: 'Sets the launch_record value to 0.',
             onClick: handleSkipLauncherPatch,
             busy: isSkippingLauncher,
@@ -325,7 +325,7 @@ export default function ToolsPanel({ onClose, onOpenAssetExplorer, projectGalact
         {
             id: 'hero-database',
             icon: FaUsers,
-            title: 'Heroes Database',
+            title: 'Heroes database',
             description: 'Update from GitHub to support new heroes and skins.',
             onClick: handleUpdateCharacterData,
             busy: isUpdatingChars,

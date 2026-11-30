@@ -309,7 +309,7 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
           else { data.mods.push(mod); trash.delete(id); restored++ }
         }
         if (restored) setTimeout(() => emit('mods_dir_changed', null), 200) // the real app's folder watcher sees them come back
-        if (failed.length) throw `Restored ${restored} file(s); failed: ${failed.join('; ')}`
+        if (failed.length) throw `Restored ${restored} file${restored === 1 ? '' : 's'}. What went wrong: ${failed.join('. ')}.`
         return restored
       }
       // localStorage 'mock.crash' = '1': two crashes in Settings > Crash reports, 'worst': long names, many errors, and mods
