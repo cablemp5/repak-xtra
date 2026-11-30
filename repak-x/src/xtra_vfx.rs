@@ -956,18 +956,20 @@ pub async fn xtra_vfx_ready(rebuild: Vec<String>, decrypt: Vec<String>, run: boo
 fn ready(rebuild: &[String], decrypt: &[String], run: Option<std::time::Duration>) -> Result<(), String> {
     crate::xtra_identity::upstream_guard()?;
     crate::xtra_mutation::free()?;
-    // a file another program holds is one mod's matter: before the run it stops none of the others, and the rest is asked as
-    // without it (Galacta Mode's lock finds held files too, names only the first, and cannot tell one it cannot read from a loader)
+    // a file another program holds is one mod's matter: before the run it stops none of the others, in the run it is said below,
+    // and the rest is asked as without it (Galacta Mode's lock finds held files too, names only the first, and cannot tell
+    // one it cannot read from a loader)
     let unread = |f: &Path| std::fs::File::open(f).is_err_and(|e| crate::xtra_ops::io(&e).is_some());
     let aside = |m: &String, change: &dyn Fn(&[&String]) -> Result<(), String>| {
-        run.is_none() && crate::xtra_lock::game_open()
+        crate::xtra_lock::game_open()
             && (["pak", "bak_repak", "pak_disabled", "pak.bak_repak", "utoc", "ucas"].iter().any(|x| unread(&crate::xtra_bundle::companion(Path::new(m), x))) || change(&[m]).is_err_and(|e| e.contains("[locked]")))
     };
     let rest = |ms: &'_ [String], change: &dyn Fn(&[&String]) -> Result<(), String>| {
         let free: Vec<&String> = ms.iter().filter(|m| !aside(m, change)).collect();
-        // all of them held: an open game is said all the same
-        let asked = if free.is_empty() { ms.iter().collect() } else { free };
-        change(&asked).or_else(|e| if run.is_none() && e.contains("[locked]") { Ok(()) } else { Err(e) })
+        // all of them held: whether everything is locked is said all the same, asked with a name in the same folder nothing has
+        let nobody: Vec<String> = ms.iter().map(|m| Path::new(m).with_file_name("repakxtra-lock-question_9999999_P.pak").to_string_lossy().to_string()).collect();
+        let asked = if free.is_empty() { nobody.iter().collect() } else { free };
+        change(&asked).or_else(|e| if e.contains("[locked]") { Ok(()) } else { Err(e) }) // held since
     };
     rest(rebuild, &|ms| crate::xtra_lock::change(ms))?;
     rest(decrypt, &|ms| crate::xtra_lock::change_always(ms))?;
@@ -1751,6 +1753,12 @@ mod tests {
                     assert!(ready(&[], &all, None).unwrap_err().starts_with("[loaded]"), "{share}");
                 }
                 assert_eq!(ready(&[m("Held_P.utoc"), m("Free_P.utoc")], &[], None), Ok(()), "{share}: the other one can go in");
+                let (held, now) = (vec![m("Held_P.utoc")], Some(std::time::Duration::ZERO));
+                assert_eq!((ready(&held, &[], None), ready(&[], &held, None)), (Ok(()), Ok(())), "{share}: alone, no reason to close the game");
+                for e in [ready(&held, &[], now), ready(&[], &held, now)] {
+                    let e = e.unwrap_err();
+                    assert!(e.starts_with("[locked] Held") && e.contains("is open in the game or in another program"), "{e}: {share}: in the run it is said as what it is, never as a loader");
+                }
             });
         }
         f.state("mounted||end");

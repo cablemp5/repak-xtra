@@ -756,19 +756,21 @@ export function VfxUpdaterPanel() {
     // after a refusal, for the mods still to come: what refuses all of them (the game, Repak X, a backup) ends the run for them
     // at once. A loaded or held mod is refused alone. Rebuilds and decrypts are asked apart: Allow mod changes opens only the first
     const over = new Set<string>()
+    const refusesAll = (ks: string[]) => ready(ks, false).then(() => null, e => (opKind(e) === 'loaded' ? null : e))
     const stopRest = async (key: string) => {
       const rest = todo.slice(todo.indexOf(key) + 1).filter(k => !over.has(k) && !(byKey.get(k)!.risky && !safeOff))
       for (const part of [rest.filter(k => !quick(k)), rest.filter(quick)]) {
-        const e = part.length && !cancel.current ? await ready(part, false).then(() => null, e => e) : null
-        if (e && opKind(e) !== 'loaded') part.forEach(k => { over.add(k); refuse(k, opText(e)) })
+        if (!part.length || cancel.current || !(await refusesAll(part))) continue
+        // one of them can be refused for itself (a file outside this library): each is asked
+        for (const k of part) { const e = await refusesAll([k]); if (e) { over.add(k); refuse(k, opText(e)) } }
       }
     }
     for (const key of todo) {
       if (over.has(key)) continue
       const mod = byKey.get(key)!
       // one that could not go in is not rebuilt. A May crash mod is only turned off, or left on: turning it off asks itself
-      const why = !cancel.current && !mod.risky ? await ready([key], true).then(() => null, opText) : null
-      if (why) { refuse(key, why); await stopRest(key); continue }
+      const why = !cancel.current && !mod.risky ? await ready([key], true).then(() => null, e => e) : null
+      if (why) { refuse(key, opText(why)); if (!['loaded', 'locked'].includes(opKind(why) ?? '')) await stopRest(key); continue }
       if (!cancel.current) await claimRun(token, mod.name) // the lock says which mod, for the other window's message
       if (cancel.current) { patch(key, { status: 'cancelled' }); stopped.push(key); retry.push(key); continue }
       if (mod.risky && !safeOff) {
