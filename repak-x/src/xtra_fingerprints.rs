@@ -89,7 +89,12 @@ pub fn stamp(path: &Path) -> String {
 /// A hash of the mod's file list (IoStore: the .utoc's paths and the .ucas size, else the .pak's paths and sizes), as
 /// Repak X's content_id. A relink check, not an integrity check. None when it cannot be read.
 pub fn hash(path: &Path) -> Option<String> {
-    let _reading = crate::xtra_parse_guard::reading(path, &format!("{:?}", crate::mod_fingerprint(path))).ok()?;
+    hash_if(path, &|| true)
+}
+
+/// `hash`, unless `free` says no once it is this file's turn to be read (another reader can hold it up).
+fn hash_if(path: &Path, free: &dyn Fn() -> bool) -> Option<String> {
+    let _reading = crate::xtra_parse_guard::reading(path, &format!("{:?}", crate::mod_fingerprint(path))).ok().filter(|_| free())?;
     let mut lines: Vec<String> = if let Some((utoc, _)) = part(path, "utoc") {
         let ucas = part(path, "ucas").map_or(0, |(_, m)| m.len());
         let mut l: Vec<String> = crate::utoc_utils::try_read_utoc(&utoc).ok()?.into_iter().map(|f| f.file_path.to_lowercase()).collect();
@@ -459,7 +464,10 @@ fn fill_while(state: &Mutex<crate::AppState>, free: &dyn Fn() -> bool) -> bool {
             break;
         }
         let file = at(&root, &p.path);
-        let Some(h) = hash(&file).filter(|_| stamp(&file) == p.stamp) else {
+        let Some(h) = hash_if(&file, free).filter(|_| stamp(&file) == p.stamp) else {
+            if !free() {
+                break; // it may be only that: looked at again
+            }
             UNREADABLE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert((p.path.clone(), p.stamp.clone()));
             continue;
         };
@@ -659,8 +667,10 @@ mod tests {
         state.lock().unwrap().mod_fingerprints.insert(root_key(&root), all.clone());
         assert!(!fill_while(&state, &|| false) && read() == 0, "the game runs: nothing is read");
         let asked = std::cell::Cell::new(0);
-        let starts = || { asked.set(asked.get() + 1); asked.get() < 2 };
-        assert!(!fill_while(&state, &starts) && read() == 1, "it starts while the second mod is next");
+        let starts = |n: usize| move |asked: &std::cell::Cell<usize>| { asked.set(asked.get() + 1); asked.get() < n };
+        assert!(!fill_while(&state, &|| starts(2)(&asked)) && read() == 0, "it starts while another reader holds the first one up");
+        asked.set(0);
+        assert!(!fill_while(&state, &|| starts(4)(&asked)) && read() == 1, "it starts while the second mod is next");
         assert!(!fill_while(&state, &|| true) && read() == 3, "and it closes");
         assert!(fill_while(&state, &|| panic!("nothing is left to ask for")));
         // another mods folder was picked while it waited: that one's are left

@@ -858,7 +858,7 @@ fn walk_mods(state: &Arc<Mutex<AppState>>, game_path: &PathBuf, since: Option<u6
         if entry.file_type().is_dir() || crate::xtra_builtins::is_own(path) {
             continue; // repakxtra: and this app's own built-ins, which are its built-in rows
         }
-        walked.extend(entry.metadata().ok().filter(|m| m.is_file()).map(|m| (name(path), m))); // repakxtra: a link says nothing of its file
+        walked.extend(entry.metadata().ok().filter(|m| m.is_file()).map(|m| (name(path), (path.to_path_buf(), m)))); // repakxtra: a link says nothing of its file
 
         let ext = path.extension().and_then(|s| s.to_str());
 
@@ -934,8 +934,9 @@ fn walk_mods(state: &Arc<Mutex<AppState>>, game_path: &PathBuf, since: Option<u6
     let relinked = !walk_failed && crate::xtra_respace::relink(game_path, &paths, &stamps, state, era, seen.clone());
     for (m, f) in mods.iter_mut().zip(facts()) {
         // of one switched, renamed, or moved since the walk, or right now (its container goes first): what the walk saw
-        let side = |ext: &str| { let p = crate::xtra_bundle::companion(&m.path, ext); walked.get(&name(&p)).map(|w| (p, w.len())) };
-        let pak = f.pak.as_ref().or_else(|| walked.get(&name(&m.path)));
+        let gone = |p: &Path| walked.get(&name(p)).filter(|(p, _)| !p.exists()).map(|(_, w)| w);
+        let side = |ext: &str| { let p = crate::xtra_bundle::companion(&m.path, ext); gone(&p).map(|w| w.len()).map(|n| (p, n)) };
+        let pak = f.pak.as_ref().or_else(|| gone(&m.path));
         let (utoc, ucas) = (f.utoc().or_else(|| Some(side("utoc")?.0)), f.ucas_len().or_else(|| Some(side("ucas")?.1)));
         m.utoc_path = utoc; // keeps dots in the name
         m.file_size = ucas.unwrap_or(pak.map_or(0, |m| m.len()));
