@@ -277,14 +277,14 @@ const OLD_GALACTA: &[&str] = &[
 /// Not said with another loader on (that one locks every mod too), nor while a folder cannot be read.
 fn needs_galacta(mods: &Path) -> bool {
     let old = |p: &Path| fs::read(p.with_extension("utoc")).is_ok_and(|b| OLD_GALACTA.contains(&sha256(&b).as_str()) || (cfg!(test) && b == b"old galacta"));
-    // a renamed one is told by what is in it. One right in Paks loads too, told by its name alone (the game's own are there)
-    let fine = |e: &walkdir::DirEntry, inside: bool| {
-        let n = e.file_name().to_string_lossy().to_lowercase();
-        e.file_type().is_dir() || !n.ends_with(".pak")
-            || !n.contains("projectsigeon") && (old(e.path()) || !n.contains("projectgalacta") && !(inside && crate::xtra_lock::holds_loader(e.path())))
-    };
-    mods.parent().is_none_or(|p| walkdir::WalkDir::new(p).max_depth(1).into_iter().all(|e| e.is_ok_and(|e| fine(&e, false))))
-        && walkdir::WalkDir::new(mods).into_iter().all(|e| e.is_ok_and(|e| fine(&e, true)))
+    // one right in Paks loads too. A renamed one is told by what is in it: its .utoc is far under 1 MB, the game's own are not read
+    let small = |p: &Path| fs::metadata(p.with_extension("utoc")).is_ok_and(|m| m.len() < 1 << 20);
+    let beside = mods.parent().into_iter().flat_map(|p| walkdir::WalkDir::new(p).max_depth(1));
+    walkdir::WalkDir::new(mods).into_iter().chain(beside).all(|e| e.is_ok_and(|e| {
+        let (n, p) = (e.file_name().to_string_lossy().to_lowercase(), e.path());
+        let loader = || n.contains("projectgalacta") || small(p) && crate::xtra_lock::holds_loader(p);
+        e.file_type().is_dir() || !n.ends_with(".pak") || !n.contains("projectsigeon") && (!loader() || old(p))
+    }))
 }
 
 #[tauri::command]
@@ -702,7 +702,7 @@ mod tests {
         fs::write(root.path().join("ProjectGalacta (1).utoc"), b"a newer release").unwrap();
         assert!(!needs_galacta(&mods), "a newer one right in Paks is on too");
         fs::remove_file(root.path().join("ProjectGalacta (1).pak")).unwrap();
-        for (utoc, needs) in [(&b"Marvel/ProjectGalacta/UI/WBP_Galacta.uasset"[..], false), (b"Mesh.uasset", true), (b"unreadable", false), (b"old galacta", true)] {
+        for (utoc, needs) in [(&b"Marvel/ProjectGalacta/UI/WBP_Galacta.uasset"[..], false), (b"Mesh.uasset", true), (b"unreadable", true), (b"old galacta", true)] {
             let at = mods.join(format!("zzMine{}_9999999_P.pak", utoc.len()));
             fs::write(&at, b"").unwrap();
             fs::write(at.with_extension("utoc"), utoc).unwrap();

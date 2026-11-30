@@ -329,11 +329,16 @@ fn is_loader(dir: &Path, stem: &str, names: &HashMap<String, bool>) -> bool {
 }
 
 /// is_loader of one mod, by its main file.
-pub(crate) fn holds_loader(pak: &Path) -> bool {
+fn loader_at(pak: &Path) -> bool {
     let (Some(dir), Some(name)) = (pak.parent(), pak.file_name().and_then(|n| n.to_str())) else { return true };
     let stem = crate::xtra_bundle::stem(name);
     let names = PAKS.iter().chain(&[".utoc", ".ucas"]).map(|x| format!("{stem}{x}")).filter(|n| dir.join(n).exists()).map(|n| (low(&n), false)).collect();
     is_loader(dir, stem, &names)
+}
+
+/// A mod loader for certain, whatever its name is: one that cannot be listed is not said to be there.
+pub(crate) fn holds_loader(pak: &Path) -> bool {
+    loader_at(pak) && [pak.with_extension("utoc"), pak.to_path_buf()].iter().filter_map(|p| listing(p)).flatten().any(|f| low(&f).contains("wbp_galacta"))
 }
 
 /// Whether any program has the file open now.
@@ -599,18 +604,21 @@ fn toggle_key(saved: &Path) -> String {
 pub struct Status {
     mode: &'static str,
     keys: Vec<String>,
+    /// those of `keys` that are a mod loader (a renamed one too): the toggle key never unloads them
+    loaders: Vec<String>,
     toggle_key: String,
 }
 
 fn status(w: &World, mods: &Path) -> Status {
     let toggle_key = toggle_key(&w.saved);
     if w.bypass || w.game.is_none() {
-        return Status { mode: "open", keys: Vec::new(), toggle_key };
+        return Status { mode: "open", keys: Vec::new(), loaders: Vec::new(), toggle_key };
     }
     let state = under_paks(mods).filter(|(_, r)| r.len() == 1).and_then(|(paks, r)| loaded(w, &paks, &r[0], &mut Disk::default()));
     let mut keys: Vec<String> = state.iter().flat_map(|s| s.keys.iter().cloned()).collect();
     keys.sort();
-    Status { mode: if state.is_some() { "loaded" } else { "all" }, keys, toggle_key }
+    let loaders = keys.iter().filter(|k| state.as_ref().is_some_and(|s| loader_at(&s.paks.join(format!("{k}.pak"))))).cloned().collect();
+    Status { mode: if state.is_some() { "loaded" } else { "all" }, keys, loaders, toggle_key }
 }
 
 #[tauri::command]
@@ -901,6 +909,8 @@ mod tests {
         f.loaded(&["!ProjectGalacta_9999999_P", "Renamed_P"]);
         no("!ProjectGalacta_9999999_P.pak"); // listed as loaded too: the key does not unload it
         no("Renamed_P.pak");
+        let s = f.run(|| status(&world(), &f.mods));
+        assert_eq!(s.loaders, ["~mods/!projectgalacta_9999999_p", "~mods/renamed_p"], "the interface says what unloads them");
         f.state("unmounted|end");
         no("Odd_P.pak");
         no("!ProjectSigeon_9999999_P.pak"); // not there yet: a backup would bring it back

@@ -10,7 +10,7 @@ import { LOADER_NAME } from './edition'
 import { plural } from './modName'
 
 /** open: nothing is locked. all: every mod is. loaded: only `keys` are. (xtra_lock.rs Status) */
-export type LockStatus = { mode: 'open' | 'all' | 'loaded'; keys: string[]; toggleKey: string }
+export type LockStatus = { mode: 'open' | 'all' | 'loaded'; keys: string[]; loaders?: string[]; toggleKey: string }
 const OPEN: LockStatus = { mode: 'open', keys: [], toggleKey: 'F7' }
 let now = OPEN
 const subs = new Set<() => void>()
@@ -40,9 +40,9 @@ export const useLock = () => useSyncExternalStore(f => { subs.add(f); return () 
 
 /** Only what the game has loaded is locked, so the app's own "close the game first" stays out of the way. */
 export const lockNarrowed = () => now.mode === 'loaded'
-const isLoader = (path: string) => /project(galacta|sigeon)/i.test(path.split(/[\\/]/).pop() ?? '')
-export const isLoaded = (path: string, s: LockStatus = now) => s.mode === 'loaded' && (s.keys.includes(lockKey(path)) || isLoader(path))
-export const loadedTitle = (path: string, s: LockStatus = now) => isLoader(path) // whatever the list says: the key never unloads it
+const isLoader = (path: string, s: LockStatus) => /project(galacta|sigeon)/i.test(path.split(/[\\/]/).pop() ?? '') || Boolean(s.loaders?.includes(lockKey(path)))
+export const isLoaded = (path: string, s: LockStatus = now) => s.mode === 'loaded' && (s.keys.includes(lockKey(path)) || isLoader(path, s))
+export const loadedTitle = (path: string, s: LockStatus = now) => isLoader(path, s) // whatever the list says: the key never unloads it
   ? 'A mod loader stays loaded while the game runs. Close the game to change it.'
   : `The game has this mod loaded. Press ${s.toggleKey} in the game to unload it, or close the game.`
 
@@ -83,10 +83,11 @@ export function GalactaNotice({ on, running, mods }: { on: boolean; running: boo
   const shown = on && running && s.mode !== 'open'
   const needs = useNeedsGalacta(shown && s.mode === 'all', mods)
   if (!shown || (s.mode === 'all' && needs === null)) return null
-  const n = s.keys.filter(k => !isLoader(k)).length // the key never unloads a loader
+  const n = s.keys.filter(k => !isLoader(k, s) && !s.loaders?.includes(k)).length // the key never unloads a loader
   const text = s.mode === 'all'
     ? needs ? <NeedsGalacta /> : 'Galacta Mode cannot tell which mods the game has loaded, so every mod is locked until it can or the game closes.'
     : n ? `The game has ${plural(n, 'mod')} loaded. Press ${s.toggleKey} in the game to unload ${n === 1 ? 'it' : 'them'}, then change ${n === 1 ? 'it' : 'them'} here. Every other mod can change now.`
+    : s.keys.length ? 'The game has no mods loaded, so they can all change now.'
     : `Project Galacta has unloaded its mods, so they can change now. Press ${s.toggleKey} in the game to load them again.`
   return <p className="beta-note gl-notice t-rise-in" role="status"><LockKeyhole size={16} aria-hidden="true" /><span>{text}</span></p>
 }
