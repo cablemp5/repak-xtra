@@ -319,7 +319,8 @@ fn missing_at(snap: &Path, mods: &Path, win64: &Path) -> (Vec<(PathBuf, PathBuf)
         gone.retain(|(p, n)| !take(p, *n, step));
     }
     let gone = gone.into_iter().map(|g| g.0);
-    let mut used = HashSet::new();
+    let key = |p: &Path| p.to_string_lossy().to_lowercase();
+    let mut used: HashSet<String> = gone.clone().map(|p| key(&p)).collect(); // each one's own place is its own
     let gone_mods = gone.map(|p| {
         // a companion of a bundle that is still there (renamed or moved) goes back beside it, under its name now
         let to = match (found.get(&bundle(&p)), p.extension()) {
@@ -331,7 +332,7 @@ fn missing_at(snap: &Path, mods: &Path, win64: &Path) -> (Vec<(PathBuf, PathBuf)
             (Some(stay), Some(ext)) => stay.with_file_name(format!("{}.{}", stay.file_name().unwrap_or_default().to_string_lossy(), ext.to_string_lossy())),
             _ => p.clone(),
         };
-        let to = if used.insert(to.to_string_lossy().to_lowercase()) { to } else { p.clone() }; // two files never go to one place
+        let to = if key(&to) == key(&p) || used.insert(key(&to)) { to } else { p.clone() }; // two files never go to one place
         (p, to)
     }).collect();
     let gone_setup = files(&snap.join("win64")).into_iter().map(|f| f.0).filter(|p| !have_setup.contains(&setup_key(p))).map(|p| (p.clone(), p)).collect();
@@ -672,6 +673,19 @@ mod tests {
         }
         main.iter().for_each(|f| fs::remove_file(mods.join(f)).unwrap());
         assert_eq!(restore_at(&t.path().join("snaps6/1"), &mods, &win64).unwrap().mods, 2);
+        // the place a lost .pak would take beside its container is another lost mod's own
+        for f in ["V A/X_P.pak", "V A/X_P.utoc", "V A/X_P.ucas", "V Z/X.pak"] {
+            put(&mods.join(f), f);
+        }
+        create_at(&t.path().join("snaps7"), "1", &mods, &win64).unwrap();
+        for x in ["utoc", "ucas"] {
+            fs::rename(mods.join(format!("V A/X_P.{x}")), mods.join(format!("V Z/X.{x}"))).unwrap();
+        }
+        fs::remove_dir_all(mods.join("V A")).unwrap();
+        fs::remove_file(mods.join("V Z/X.pak")).unwrap();
+        assert_eq!(restore_at(&t.path().join("snaps7/1"), &mods, &win64).unwrap().mods, 2);
+        assert_eq!(fs::read_to_string(mods.join("V Z/X.pak")).unwrap(), "V Z/X.pak");
+        assert_eq!(fs::read_to_string(mods.join("V A/X_P.pak")).unwrap(), "V A/X_P.pak");
         // notes beside two mods, of one name: the folder of one deleted, the other's renamed
         for (dir, note) in [("N A", "the note of A"), ("N B", "B's")] {
             put(&mods.join(dir).join(format!("{}_P.pak", &dir[2..])), dir);

@@ -591,10 +591,10 @@ pub fn sound_merge_done() {
     cache().lock().unwrap().clear();
 }
 
-/// A saved source's file now, on or off. v1.0.2 saved X.pak for a source that was off as X.pak.bak_repak.
+/// A saved source's file now, on or off. v1.0.2 saved X.pak for a source that was off as X.pak.bak_repak: that very file.
 fn source_now(stem: &str) -> Option<String> {
-    let of = |p: &str| crate::xtra_bundle::mains(Path::new(p)).into_iter().find(|p| p.is_file()).map(|p| p.to_string_lossy().to_string());
-    of(&format!("{stem}.pak")).or_else(|| stem.to_lowercase().ends_with(".pak").then(|| of(stem)).flatten())
+    crate::xtra_bundle::mains(Path::new(&format!("{stem}.pak"))).into_iter().chain([format!("{stem}.bak_repak").into()])
+        .find(|p| p.is_file()).map(|p| p.to_string_lossy().to_string())
 }
 
 /// For a merged pack (its details): what it was made from, to open the window again. None for any other mod.
@@ -694,13 +694,13 @@ mod tests {
         assert_eq!(pak_order("mod.pak"), 3);
         assert_eq!(pak_order("Mod_9999999_P.bak_repak"), pak_order("Mod_9999999_P.pak"));
         assert_eq!(pak_order("Mod_9999999_P.pak.bak_repak"), pak_order("Mod_9999999_P.pak"));
-        // a source by its saved stem: as this version saves it, and as v1.0.2 saved one that was off as .pak.bak_repak, also once it is on
+        // a source by its saved stem: as this version saves it, and as v1.0.2 saved one that was off as .pak.bak_repak, never another mod
         let d = tempfile::tempdir().unwrap();
         let p = |n: &str| d.path().join(n).to_string_lossy().to_string();
         std::fs::write(p("X.pak.bak_repak"), "x").unwrap();
         assert_eq!([source_now(&p("X")), source_now(&p("X.pak")), source_now(&p("Y"))], [Some(p("X.pak.bak_repak")), Some(p("X.pak.bak_repak")), None]);
         std::fs::rename(p("X.pak.bak_repak"), p("X.pak")).unwrap();
-        assert_eq!([source_now(&p("X")), source_now(&p("X.pak"))], [Some(p("X.pak")), Some(p("X.pak"))]);
+        assert_eq!([source_now(&p("X")), source_now(&p("X.pak"))], [Some(p("X.pak")), None]);
     }
 
     #[test]

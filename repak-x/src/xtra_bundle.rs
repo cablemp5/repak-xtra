@@ -52,9 +52,10 @@ pub fn flipped(main: &Path) -> PathBuf {
         return companion(main, "bak_repak");
     }
     // X.pak.pak as v1.0.2 turned it off, X.pak.bak_repak: its own container is still beside it, nothing has its name, and
-    // the mod X has no container or its own main file
+    // the mod X has no container, is on, or is off itself (then half a container is a leftover)
     let own = main.with_extension("pak");
-    let its = own != on && !mains(&own).iter().any(|p| p.exists()) && existing_companions(&own).len() == 2 && (!companion(main, "utoc").exists() || !other_mains(main).is_empty());
+    let its = own != on && !mains(&own).iter().any(|p| p.exists()) && companion(&own, "utoc").exists()
+        && (!companion(main, "utoc").exists() || on.exists() || (!other_mains(main).is_empty() && existing_companions(&own).len() == 2));
     if its { own } else { on }
 }
 
@@ -329,14 +330,14 @@ mod tests {
         // X.pak.pak that v1.0.2 turned off (X.pak.bak_repak, with X.pak.utoc) comes on as itself, X with its own container as X
         let d = tempfile::tempdir().unwrap();
         fs::write(d.path().join("X.pak.utoc"), "toc").unwrap();
-        assert_eq!(flipped(&d.path().join("X.pak.bak_repak")), d.path().join("X.pak"), "half a container is a leftover");
-        fs::write(d.path().join("X.pak.ucas"), "cas").unwrap();
         assert_eq!(flipped(&d.path().join("X.pak.bak_repak")), d.path().join("X.pak.pak"));
         fs::write(d.path().join("X.utoc"), "toc").unwrap();
         assert_eq!(flipped(&d.path().join("X.pak.bak_repak")), d.path().join("X.pak"));
         fs::write(d.path().join("X.pak"), "another mod, on").unwrap();
         assert_eq!(flipped(&d.path().join("X.pak.bak_repak")), d.path().join("X.pak.pak"), "never over the mod X");
         fs::rename(d.path().join("X.pak"), d.path().join("X.bak_repak")).unwrap();
+        assert_eq!(flipped(&d.path().join("X.pak.bak_repak")), d.path().join("X.pak"), "half a container beside two off copies of X is a leftover");
+        fs::write(d.path().join("X.pak.ucas"), "cas").unwrap();
         assert_eq!(flipped(&d.path().join("X.pak.bak_repak")), d.path().join("X.pak.pak"), "nor when X was turned off first");
         fs::rename(d.path().join("X.bak_repak"), d.path().join("X.pak")).unwrap();
         fs::write(d.path().join("X.pak.pak"), "another mod, on").unwrap();
