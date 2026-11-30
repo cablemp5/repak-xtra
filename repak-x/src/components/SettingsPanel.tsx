@@ -519,7 +519,7 @@ export default function SettingsPanel({ settings, onSave, onClose, theme, setThe
                           : galactaMode && needsGalacta
                             ? <NeedsGalacta before={onClose} />
                           : galactaMode
-                            ? 'While the game runs, only the loader and the mods Project Galacta says it has loaded are locked, and every mod until it says so. Its toggle key in the game unloads them.'
+                            ? 'While the game runs, only the loader and the mods Project Galacta says it has loaded are locked (every mod until it says so, or with another loader on). Its toggle key in the game unloads those mods.'
                             : 'Off: every mod is locked while the game runs. On needs Project Galacta 1.6.0 or newer.'}
                       </p>
                     </div>

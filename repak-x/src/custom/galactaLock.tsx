@@ -86,7 +86,7 @@ export function GalactaNotice({ on, running, mods }: { on: boolean; running: boo
   const n = s.keys.filter(k => !isLoader(k, s) && !s.loaders?.includes(k)).length // the key never unloads a loader
   const text = s.mode === 'all'
     ? needs ? <NeedsGalacta /> : 'Galacta Mode cannot tell which mods the game has loaded, so every mod is locked until it can or the game closes.'
-    : n ? `The game has ${plural(n, 'mod')} loaded. Press ${s.toggleKey} in the game to unload ${n === 1 ? 'it' : 'them'}, then change ${n === 1 ? 'it' : 'them'} here. Every other mod${s.keys.length > n ? ' but the loader' : ''} can change now.`
+    : n ? `The game has ${plural(n, 'mod')} loaded. Press ${s.toggleKey} in the game to unload ${n === 1 ? 'it' : 'them'}, then change ${n === 1 ? 'it' : 'them'} here. Every other mod but the loader can change now.`
     : s.keys.length ? 'The game has only the loader loaded. Every other mod can change now.'
     : `Project Galacta has unloaded its mods, so they can change now. Press ${s.toggleKey} in the game to load them again.`
   return <p className="beta-note gl-notice t-rise-in" role="status"><LockKeyhole size={16} aria-hidden="true" /><span>{text}</span></p>

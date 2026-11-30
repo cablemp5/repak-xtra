@@ -271,12 +271,14 @@ const OLD_GALACTA: &[&str] = &[
     "abd1cddfb31eb2e95d98fe1b3f9b0031ec00e884af9ab7246b2a85e5bc8dac68",
     "25877aaed88def10f5d20c44278c587bd223f1e2dfaf6a495fcee72e61582294",
     "0d1943d38bc265dee8b6b1603a2c49b4ae106f7967e14c20bd081f8d0cd2ba42",
+    #[cfg(test)]
+    "fe94357763025afcfd3c2bc18e13f64801dc0ae7841d81cd2d9d5d6d064ddc5f", // the tests' old release
 ];
 
 /// Galacta Mode cannot work with what is in this mods folder: no Project Galacta is on, or only one of the old releases.
 /// Not said with another loader on (that one locks every mod too), nor while a folder cannot be read.
 fn needs_galacta(mods: &Path) -> bool {
-    let old = |p: &Path| fs::read(p.with_extension("utoc")).is_ok_and(|b| OLD_GALACTA.contains(&sha256(&b).as_str()) || (cfg!(test) && b.starts_with(b"old galacta")));
+    let old = |p: &Path| fs::read(p.with_extension("utoc")).is_ok_and(|b| OLD_GALACTA.contains(&sha256(&b).as_str()));
     // one right in Paks loads too. A renamed one is told by what is in it: its .utoc is far under 1 MB, the game's own are not read
     let small = |p: &Path| fs::metadata(p.with_extension("utoc")).is_ok_and(|m| m.len() < 1 << 20);
     let beside = mods.parent().into_iter().flat_map(|p| walkdir::WalkDir::new(p).max_depth(1));
@@ -696,7 +698,7 @@ mod tests {
         assert!(needs_galacta(&mods), "it is off");
         fs::rename(mods.join("sub/!ProjectGalacta_9999999_P.bak_repak"), mods.join("sub/!ProjectGalacta_9999999_P.pak")).unwrap();
         assert!(!needs_galacta(&mods), "a release this does not know may only not have written its file yet");
-        put("utoc", b"old galacta");
+        put("utoc", b"old galacta\nWBP_Galacta");
         assert!(needs_galacta(&mods), "only an old release is on");
         fs::write(root.path().join("ProjectGalacta (1).pak"), b"pak").unwrap();
         fs::write(root.path().join("ProjectGalacta (1).utoc"), b"a newer release").unwrap();

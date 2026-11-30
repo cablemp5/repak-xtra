@@ -609,16 +609,17 @@ pub struct Status {
     toggle_key: String,
 }
 
-/// Those of `keys` that are a loader for certain. Looked at again only when the list changes: the interface asks every 5 s.
-fn loaders_of(paks: &Path, keys: &[String]) -> Vec<String> {
-    type Last = (PathBuf, Vec<String>, Vec<String>);
+/// Those of `keys` that are a loader for certain. Looked at again when the list or the game session changes and after a
+/// minute (a program can hold one for a moment): the interface asks every 5 s.
+fn loaders_of(paks: &Path, keys: &[String], game: Option<u64>) -> Vec<String> {
+    type Last = (PathBuf, Vec<String>, Option<u64>, std::time::Instant, Vec<String>);
     static LAST: Mutex<Option<Last>> = Mutex::new(None);
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
     match &*last {
-        Some((p, k, found)) if !cfg!(test) && p == paks && k == keys => found.clone(),
+        Some((p, k, g, at, found)) if !cfg!(test) && p == paks && k == keys && *g == game && at.elapsed() < Duration::from_secs(60) => found.clone(),
         _ => {
             let found: Vec<String> = keys.iter().filter(|k| holds_loader(&paks.join(format!("{k}.pak")))).cloned().collect();
-            *last = Some((paks.to_path_buf(), keys.to_vec(), found.clone()));
+            *last = Some((paks.to_path_buf(), keys.to_vec(), game, std::time::Instant::now(), found.clone()));
             found
         }
     }
@@ -633,7 +634,7 @@ fn status(w: &World, mods: &Path) -> Status {
     let mode = if state.is_some() { "loaded" } else { "all" };
     let mut keys: Vec<String> = state.iter().flat_map(|s| s.keys.iter().cloned()).collect();
     keys.sort();
-    let loaders = state.map(|s| loaders_of(&s.paks, &keys)).unwrap_or_default();
+    let loaders = state.map(|s| loaders_of(&s.paks, &keys, w.game)).unwrap_or_default();
     Status { mode, keys, loaders, toggle_key }
 }
 
