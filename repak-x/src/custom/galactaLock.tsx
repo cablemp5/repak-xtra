@@ -2,10 +2,11 @@
 // the hint: which rows show a lock, what the toggle key is, and the quiet strip that says it. The state is read with the
 // app's own game check (every 5 s) and the moment Project Galacta rewrites its mod state.
 // Group instead of repeating badges (Von Restorff): one strip for what to do, a small grey lock on the rows it is about.
-import { useEffect, useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { LockKeyhole } from 'lucide-react'
+import { LOADER_NAME } from './edition'
 import { plural } from './modName'
 
 /** open: nothing is locked. all: every mod is. loaded: only `keys` are. (xtra_lock.rs Status) */
@@ -41,7 +42,7 @@ export const useLock = () => useSyncExternalStore(f => { subs.add(f); return () 
 export const lockNarrowed = () => now.mode === 'loaded'
 const isLoader = (path: string) => /project(galacta|sigeon)/i.test(path.split(/[\\/]/).pop() ?? '')
 export const isLoaded = (path: string, s: LockStatus = now) => s.mode === 'loaded' && (s.keys.includes(lockKey(path)) || isLoader(path))
-export const loadedTitle = (path: string, s: LockStatus = now) => isLoader(path) && !s.keys.includes(lockKey(path))
+export const loadedTitle = (path: string, s: LockStatus = now) => isLoader(path) // whatever the list says: the key never unloads it
   ? 'A mod loader stays loaded while the game runs. Close the game to change it.'
   : `The game has this mod loaded. Press ${s.toggleKey} in the game to unload it, or close the game.`
 
@@ -53,6 +54,24 @@ export function LoadedLock({ path }: { path: string }) {
   return <span className="gl-lock" title={title} role="img" aria-label={title}><LockKeyhole size={14} aria-hidden="true" /></span>
 }
 
+const GALACTA = 'Project Galacta'
+/** No Project Galacta that is on says what the game has loaded (xtra_setup.rs needs_galacta). Null until it is known. */
+export function useNeedsGalacta(ask: boolean) {
+  const [needs, setNeeds] = useState<boolean | null>(null)
+  useEffect(() => {
+    if (!ask) return setNeeds(null)
+    let live = true
+    invoke<boolean>('setup_needs_galacta').catch(() => false).then(v => { if (live) setNeeds(v) })
+    return () => { live = false }
+  }, [ask])
+  return needs
+}
+/** What Galacta Mode needs, and where to get it: the strip and the line under its switch. `before` closes what is open. */
+export function NeedsGalacta({ before }: { before?: () => void }) {
+  return <>Galacta Mode needs {GALACTA} 1.6.0 or newer. Until then, every mod is locked while the game runs.
+    {LOADER_NAME === GALACTA && <> <button type="button" className="su-link" onClick={() => { before?.(); window.dispatchEvent(new CustomEvent('repakxtra-open-setup', { detail: 'galacta' })) }}>Open Setup</button></>}</>
+}
+
 /** The strip under the header while the game runs with Galacta Mode on. */
 export function GalactaNotice({ on, running }: { on: boolean; running: boolean }) {
   const s = useLock()
@@ -60,10 +79,12 @@ export function GalactaNotice({ on, running }: { on: boolean; running: boolean }
     const un = listen('galacta_mod_state_changed', () => void refreshLock())
     return () => { void un.then(f => f()) }
   }, [])
-  if (!on || !running || s.mode === 'open') return null
-  const n = s.keys.length
+  const shown = on && running && s.mode !== 'open'
+  const needs = useNeedsGalacta(shown && s.mode === 'all')
+  if (!shown || (s.mode === 'all' && needs === null)) return null
+  const n = s.keys.filter(k => !isLoader(k)).length // the key never unloads a loader
   const text = s.mode === 'all'
-    ? 'Galacta Mode cannot tell which mods the game has loaded, so every mod is locked until it can or the game closes.'
+    ? needs ? <NeedsGalacta /> : 'Galacta Mode cannot tell which mods the game has loaded, so every mod is locked until it can or the game closes.'
     : n ? `The game has ${plural(n, 'mod')} loaded. Press ${s.toggleKey} in the game to unload ${n === 1 ? 'it' : 'them'}, then change ${n === 1 ? 'it' : 'them'} here. Every other mod can change now.`
     : `Project Galacta has unloaded its mods, so they can change now. Press ${s.toggleKey} in the game to load them again.`
   return <p className="beta-note gl-notice t-rise-in" role="status"><LockKeyhole size={16} aria-hidden="true" /><span>{text}</span></p>

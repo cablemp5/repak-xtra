@@ -242,8 +242,8 @@ export function SetupPanel({ alert, onClose, focus, gamePath, onPickInstall }: {
   const acted = useRef(0) // bumped by every action: a quiet check that started before one is out of date
 
   // Opened from a grayed-out Generate button: straight to the Mod previews card (its top, so it can still grow as it loads)
-  // repakxtra: and a startup toast's card (Snapshots, Ban risk)
-  useEffect(() => { const card = focus && ({ previews: '.su-previews', snapshots: '.su-snapshots', safety: '.su-safety-card', installs: '.su-installs' } as Record<string, string>)[focus]; if (card) document.querySelector(card)?.scrollIntoView({ block: 'start' }) }, [focus])
+  // repakxtra: and a startup toast's card (Snapshots, Ban risk), or what Galacta Mode needs
+  useEffect(() => { const card = focus && ({ previews: '.su-previews', snapshots: '.su-snapshots', safety: '.su-safety-card', installs: '.su-installs', galacta: '.su-galacta' } as Record<string, string>)[focus]; if (card) document.querySelector(card)?.scrollIntoView({ block: 'start' }) }, [focus])
   useEffect(() => { // again when another install was picked: the bypass, Galacta, and the folders are each install's own
     let live = true // an answer about the install before never lands here
     invoke<Bypass>('setup_bypass_status').then(b => { if (live) setBypass(b) }).catch(e => { if (!live) return; setBypassError(true); alert.warning('Signature bypass not checked', String(e)) }) // repakxtra: the card says so too
@@ -401,7 +401,7 @@ export function SetupPanel({ alert, onClose, focus, gamePath, onPickInstall }: {
             </div>}
           </section>
 
-          <section className="su-card">
+          <section className="su-card su-galacta">
             <div className="su-card-head">
               <div>
                 <h3>{LOADER_NAME}</h3>

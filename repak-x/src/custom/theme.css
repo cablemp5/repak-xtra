@@ -3306,6 +3306,7 @@ html[data-motion="off"] .ct-pop, html[data-motion="off"] .ct-btn svg { animation
 /* Galacta Mode (galactaLock.tsx): the strip is the Info strip, the row's lock a grey mark in the switch's line */
 .gl-notice { flex: none; margin: 0 0 10px; }
 .gl-notice > svg { color: var(--text-secondary); }
+.gl-notice .su-link { color: var(--text-primary) !important; text-decoration: underline; text-underline-offset: 2px; }   /* the Info strip's link */
 .gl-lock { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; color: var(--text-secondary); cursor: help; }
 .beta-note a { color: var(--text-primary); text-decoration: underline; text-underline-offset: 2px; }
 .wi-beta { margin: 0 28px 20px; }
