@@ -2,7 +2,9 @@
 // name (any case, any order, accents and punctuation ignored, "blackpanther" finds "Black Panther"). Exact match
 // (Settings > Interface > Search) wants the typed phrase in order instead. Only when nothing matches directly do close
 // matches count: one word of five letters or more may be one letter off (or two letters swapped), every other word must
-// match as typed. Short words never guess.
+// match as typed. Short words never guess. A name written together counts by its CamelCase parts there too ("panthr" is
+// close to CatboyPantherTrail). The Library searches the name a row shows (loadoutIdentity.ts rowName).
+import { rowName } from './loadoutIdentity'
 
 /** Lowercase, no accents, punctuation as spaces, one space between words. Pure. */
 export const normText = (s: string) => s.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
@@ -36,6 +38,12 @@ function withinOne(a: string, b: string): boolean {
   return a.length > b.length ? a.slice(i + 1) === b.slice(i) : a.slice(i) === b.slice(i + 1)
 }
 
+/** The words of `name`, then the CamelCase parts of those written together ("VFXPanther" is vfx and panther too). Pure. */
+const wordsAndParts = (name: string) => {
+  const parts = normText(name.normalize('NFKD').replace(/\p{M}/gu, '').replace(/([\p{Ll}\p{N}])(\p{Lu})/gu, '$1 $2').replace(/(\p{Lu})(\p{Lu}\p{Ll})/gu, '$1 $2'))
+  return new Set([...normText(name).split(' '), ...parts.split(' ')])
+}
+
 /** The shortest word that may be one letter off. */
 const MIN_FUZZY = 5
 
@@ -49,11 +57,11 @@ export function closeMatch(name: string, query: string): number | null {
 function closeNorm(name: string, q: string): number | null {
   if (!q) return null
   const h = normText(name), words = h.split(' ')
-  let fixes = 0
+  let fixes = 0, near: Set<string> | undefined
   for (const t of q.split(' ')) {
     if (h.includes(t) || joinedFrom(words, t)) continue
     // letters, not code units (Korean decomposes), and never a number alone (every mod ends in _9999999_P)
-    if ([...t.normalize('NFC')].length < MIN_FUZZY || !/\p{L}/u.test(t) || !words.some(w => withinOne(t, w))) return null
+    if ([...t.normalize('NFC')].length < MIN_FUZZY || !/\p{L}/u.test(t) || ![...(near ??= wordsAndParts(name))].some(w => withinOne(t, w))) return null
     if (++fixes > 1) return null // one guess at most: the other words must match as typed
   }
   return fixes || null
@@ -83,6 +91,15 @@ if (import.meta.env.DEV) {
   console.assert(directMatch('Black_Panther_Purple_VFX_9999999_P', 'purple vfx', true), "exact: each _ in a file name is a space")
   console.assert(directMatch('A - B', '-') && !directMatch('AB', '-'), 'a query of punctuation alone matches as typed')
   console.assert(!directMatch('Hulk Hat', '_', true) && directMatch('A_B', '_', true), 'exact: an _ alone matches as typed')
+  console.assert(['panthr', 'pantehr', 'panthr trail'].every(q => !directMatch('CatboyPantherTrail', q) && closeMatch('CatboyPantherTrail', q) === 1) && closeMatch('VFXPantherSkin_v2', 'pantherr') === 1
+    && closeMatch('catboypanthertrail', 'panthr') === null, 'a name written together is close by its CamelCase parts')
+  console.assert(!directMatch('Midnight Horror', 'thor') && closeMatch('MidnightHorror', 'nighh') === null && closeMatch('Midnight Horror', 'thorr') === null, 'but never across two of them, nor part of one')
+  {
+    const off = [{ path: 'C:/m/Cool Skin_9999999_P.bak_repak' }, { path: 'C:/m/Cool Skin_9999999_P.pak.bak_repak' }, { path: 'C:/m/Cool Skin_9999999_P_9999999_P.pak' }]
+    console.assert(off.every(m => rowName(m).name === 'Cool Skin' && rowName(m).suffix === '_9999999_P'), 'a row shows neither its ending nor its priority')
+    console.assert(off.every(m => ['repack', 'bak', 'repak', 'pak', '9999999'].every(q => !directMatch(rowName(m).name, q) && closeMatch(rowName(m).name, q) === null)), 'so neither is searched, also when off')
+    console.assert(rowName({ path: 'x', custom_name: 'Some Thing' }).name === 'Some Thing' && rowName({ path: 'C:/m/!Skin.v2.pak' }).name === '!Skin.v2', 'a built-in by its name, dots and the ! kept')
+  }
   console.assert(directMatch(bp, '   ') && closeMatch(bp, ' ') === null, 'a blank query matches everything and guesses nothing')
   console.assert(closeMatches([spidey, bp, 'Purple Pnather Mod'], n => [n], 'purpel panther').join() === bp, 'only close matches, ranked')
   console.assert(withinOne('purpel', 'purple') && withinOne('purple', 'purples') && withinOne('purpe', 'purple') && withinOne('purxle', 'purple') && !withinOne('pruple', 'purpel') && !withinOne('abc', 'abcde'), 'one edit: a swap, an extra, a missing, or a changed letter')

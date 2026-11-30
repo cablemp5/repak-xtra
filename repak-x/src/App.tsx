@@ -43,7 +43,7 @@ import KoEditor from './custom/ko/KoView' // repakxtra: the KO Editor view, its 
 import SoundsScreen from './custom/SoundsScreen' // repakxtra: the Sounds tab, a sound mod maker
 import ViewModeMenu from './custom/ViewModeMenu' // repakxtra: view buttons folded into one when narrow
 import { loadoutable, modKey, nameKey, renameModKey, setView, syncLoadoutKeys } from './custom/loadoutStore' // repakxtra
-import { modBase, modsRoot, setModsRoot } from './custom/loadoutIdentity' // repakxtra
+import { modBase, modsRoot, rowName, setModsRoot } from './custom/loadoutIdentity' // repakxtra
 import { GalactaNotice, lockNarrowed, refreshLock, useLock } from './custom/galactaLock' // repakxtra: Galacta Mode
 import { OpDialogs, gameClosed, opKind, opText, retryAfter, runOp, silentRefusal } from './custom/opDialogs' // repakxtra: game open, file in use, name taken
 
@@ -3042,7 +3042,7 @@ function App() {
   // repakxtra: the search (custom/smartSearch.ts): every typed word in any order, or the phrase with Exact match
   // (Settings > Interface > Search), and close matches only when nothing matches directly (closeMods below)
   const exactSearch = useUiPref('search-exact')
-  const libraryName = (m: ModRecord) => m.custom_name || m.path.split(/[/\\]/).pop() || '' // the name a row shows
+  const libraryName = (m: ModRecord) => { const { name, suffix } = rowName(m); return hideSuffix ? name : name + suffix } // the name a row shows
   // Compute base filtered mods (excluding folder filter). withSearch false: every other filter, for close matches
   const keepMod = useCallback((mod: ModRecord, withSearch: boolean) => {
     // Project Galacta is managed from its own Tools panel toggle, not the mods list
@@ -3100,7 +3100,7 @@ function App() {
     }
 
     return true
-  }, [projectGalactaMod, searchQuery, exactSearch, filterTag, selectedCharacters, selectedCategories, modDetails, nexusSources]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [projectGalactaMod, searchQuery, exactSearch, hideSuffix, filterTag, selectedCharacters, selectedCategories, modDetails, nexusSources]) // eslint-disable-line react-hooks/exhaustive-deps
   const baseFilteredMods = useMemo(() => mods.filter(mod => keepMod(mod, true)), [mods, keepMod])
 
   // Apply folder filter to get final list for display

@@ -29,6 +29,14 @@ export const nameKey = (path: string) => path.includes(SEP)
 /** A mod file's path without its whole on or off ending (".pak.bak_repak" too): the same mod before and after a switch. */
 export const modBase = (path: string) => path.replace(/\.(pak\.bak_repak|bak_repak|pak_disabled|pak)$/i, '')
 
+/** The name a Library row shows for a mod, without its on or off ending and its priority, and the priority suffix it adds
+ *  unless Settings hides it ("Hide the file suffix in mod names"). The search reads the same. Pure. */
+export const rowName = (mod: { path: string; custom_name?: string | null }) => {
+  const whole = modBase(mod.custom_name || mod.path.split(/[/\\]/).pop() || mod.path)
+  const suffixes = whole.match(PRIORITY)?.[0] ?? ''
+  return { name: whole.slice(0, whole.length - suffixes.length), suffix: suffixes.match(/_\d+_P$/i)?.[0] ?? '' }
+}
+
 const bare = (name: string) => name.replace(PRIORITY, '').replace(/^!+/, '')
 
 /** The folder inside the mods folder: from the known mods folder, else from the last "~mods" in the path; a mod outside
