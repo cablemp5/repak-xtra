@@ -88,6 +88,10 @@ pub fn renamed(s: &mut crate::AppState, old: &Path, new: &Path, copy: bool) -> b
     } else if changed || from != to {
         mirror(s, old);
     }
+    if changed && !copy {
+        let (old, new) = (key(s, old), key(s, new));
+        crate::xtra_fingerprints::tags_moved(s, &old, &new);
+    }
     if changed || from != to {
         mirror(s, new);
         changed = true;
@@ -116,7 +120,10 @@ pub fn folder_moved(s: &mut crate::AppState, old: &str, new: &str) -> bool {
             let kept = crate::xtra_fingerprints::is_away(s, &from); // for a mod another install has there
             let t = if kept { s.mod_tags_by_key.get(&from).cloned() } else { s.mod_tags_by_key.remove(&from) };
             if let Some(t) = t {
-                s.mod_tags_by_key.insert(to, t);
+                s.mod_tags_by_key.insert(to.clone(), t);
+                if !kept {
+                    crate::xtra_fingerprints::tags_moved(s, &from, &to);
+                }
             }
         }
     }
