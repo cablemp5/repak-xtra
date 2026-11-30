@@ -51,9 +51,11 @@ pub fn flipped(main: &Path) -> PathBuf {
     if main.extension().is_some_and(|x| x == "pak") {
         return companion(main, "bak_repak");
     }
-    // X.pak.pak as v1.0.2 turned it off, X.pak.bak_repak: its own container is still beside it, and the mod X has none
+    // X.pak.pak as v1.0.2 turned it off, X.pak.bak_repak: its own container is still beside it, nothing has its name, and
+    // the mod X has no container or is on itself
     let own = main.with_extension("pak");
-    if own != on && !companion(main, "utoc").exists() && companion(&own, "utoc").exists() { own } else { on }
+    let its = own != on && !own.exists() && companion(&own, "utoc").exists() && (!companion(main, "utoc").exists() || on.exists());
+    if its { own } else { on }
 }
 
 /// The mod's main files beside `main` under its other on and off names: copies that share its .utoc and .ucas.
@@ -330,6 +332,13 @@ mod tests {
         assert_eq!(flipped(&d.path().join("X.pak.bak_repak")), d.path().join("X.pak.pak"));
         fs::write(d.path().join("X.utoc"), "toc").unwrap();
         assert_eq!(flipped(&d.path().join("X.pak.bak_repak")), d.path().join("X.pak"));
+        fs::write(d.path().join("X.pak"), "another mod, on").unwrap();
+        assert_eq!(flipped(&d.path().join("X.pak.bak_repak")), d.path().join("X.pak.pak"), "never over the mod X");
+        fs::write(d.path().join("X.pak.pak"), "another mod, on").unwrap();
+        assert_eq!(flipped(&d.path().join("X.pak.bak_repak")), d.path().join("X.pak"), "nor over X.pak.pak: this one is refused as a copy of X");
+        fs::remove_file(d.path().join("X.pak")).unwrap();
+        fs::remove_file(d.path().join("X.utoc")).unwrap();
+        assert_eq!(flipped(&d.path().join("X.pak.bak_repak")), d.path().join("X.pak"), "a .pak alone, beside a mod X.pak.pak that is on");
         assert_eq!(mains(Path::new("Name.utoc")), ["Name.pak", "Name.bak_repak", "Name.pak.bak_repak", "Name.pak_disabled"].map(PathBuf::from));
         assert_eq!(companion(Path::new("C:/m/Name.PAK"), "utoc"), Path::new("C:/m/Name.utoc"));
         assert_eq!(companion(Path::new("C:/m/Plain.pak"), "ucas"), Path::new("C:/m/Plain.ucas"));

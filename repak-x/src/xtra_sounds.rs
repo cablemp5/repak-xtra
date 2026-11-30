@@ -91,12 +91,14 @@ fn put(dir: &Path, slot: &str, name: String, wav: &[u8]) -> Result<(), String> {
 fn clear(dir: &Path, slot: &str) -> Result<(), String> {
     let _one = one();
     let path = wav_in(dir, slot);
-    let mut n = names(dir)?;
-    if let Err(e) = std::fs::remove_file(&path) {
-        if path.exists() { return Err(format!("Its sound could not be removed: {e}")) }
-    }
+    let was = names(dir)?;
+    let mut n = was.clone();
     n.remove(slot);
-    save_names(dir, &n)
+    save_names(dir, &n)?; // before the WAV goes, and back when it cannot: "not cleared" leaves the slot as it was
+    if let Err(e) = std::fs::remove_file(&path) {
+        if path.exists() { let _ = save_names(dir, &was); return Err(format!("Its sound could not be removed: {e}")) }
+    }
+    Ok(())
 }
 
 /// What Make mod builds, in the table's order.
@@ -473,6 +475,7 @@ mod tests {
         for held in ["names.json".to_string(), format!("{}.wav", all[0].id)] {
             let _held = std::fs::OpenOptions::new().read(true).share_mode(1).open(dir.join(&held)).unwrap();
             assert!(put(dir, &all[0].id, "new.wav".into(), b"new").is_err(), "{held}");
+            assert!(clear(dir, &all[0].id).is_err(), "{held}");
             assert!(put(dir, &all[1].id, "other.wav".into(), b"other").is_err() || held != "names.json");
             assert_eq!((names(dir).unwrap()[&all[0].id].as_str(), std::fs::read(wav_in(dir, &all[0].id)).unwrap().as_slice()), ("old.wav", &b"old"[..]), "{held}");
             assert!(!wav_in(dir, &all[0].id).with_extension("part").exists() && !dir.join("names.json.part").exists(), "{held}: nothing is left beside them");

@@ -20,6 +20,7 @@ import { DEFAULT_FILTER, type ColorFilter } from './filter'
 import { retireUnsafe } from './prefs'
 import { recordActivity } from '../crashTimeline'
 import { type ColorProp, type ModParam, applyColor, isMaterialInstance, packageImports, portParam, readColors, readModParams, uncarriedPackages } from './assets'
+import { flippedPath } from '../loadoutIdentity'
 
 export const STEPS = ['Reading the mod', 'Opening its materials', 'Finding its edits', "Reading the game's files", "Opening the game's files", 'Carrying the edits over', 'Rebuilding Niagara effects', 'Rebuilding the assets', 'Packing the update'] as const
 
@@ -535,7 +536,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
         const retainOriginal = missing > 0
         report.placed = await invoke<Placed>('xtra_vfx_place', { source: src, stagedBase: base, turnOffOriginal: retainOriginal || (o.turnOffOriginal ?? true), keepName: o.keepName ?? true, trashOriginal: !retainOriginal && (from !== src || (o.trashOriginal ?? false)), partial: report.counts.left > 0 })
         if (kept && /\.bak_repak$/i.test(report.placed.fixed) && await invoke('toggle_mod', { modPath: report.placed.fixed }).then(() => true, () => false)) {
-          report.placed.fixed = report.placed.fixed.replace(/\.bak_repak$/i, '.pak')
+          report.placed.fixed = flippedPath(report.placed.fixed)
           log('It was off because it could crash the game: the update is on.')
         }
         report.output = report.placed.fixed

@@ -5523,7 +5523,7 @@ fn toggle_file(path: &Path, allow_overwrite: bool) -> Result<PathBuf, String> {
     let new_path = crate::xtra_bundle::flipped(path);
     // turning it off: the off copy an older tool left counts too, or both would be off
     let off = crate::xtra_bundle::companion(path, "pak.bak_repak");
-    if (new_path.exists() || (path.extension().is_some_and(|x| x == "pak") && off.exists())) && !allow_overwrite {
+    if (new_path.exists() || (path.extension().is_some_and(|x| x == "pak") && off.exists() && crate::xtra_bundle::flipped(&off) == path)) && !allow_overwrite {
         return Err(format!("Both an on and an off copy of {} are in the mods folder. Delete one of them, then switch it.", crate::xtra_bundle::stem_of(path)));
     }
     crate::xtra_lock::change(&[path, &new_path])?; // the last thing before the rename

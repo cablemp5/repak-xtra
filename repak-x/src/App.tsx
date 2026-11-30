@@ -2367,7 +2367,11 @@ function App() {
       // repakxtra: the row changes in place (toggle_mod renamed .pak <-> .bak_repak and moved the cached details), and the
       // folder watcher's event for the rename does the one reload. Before, the toggle reloaded three times: itself, a
       // delayed safety refresh, and the watcher. The fallback reload runs only when no watcher event comes.
-      const newPath = flippedPath(modPath)
+      let newPath = flippedPath(modPath)
+      if (/\.pak\.bak_repak$/i.test(modPath)) { // a mod X.pak.pak that v1.0.2 turned off comes on under that name (xtra_bundle.rs flipped): the files tell
+        const own = `${modBase(modPath)}.pak.pak`, fresh = await loadMods()
+        if (!fresh.some(m => m.path === newPath) && fresh.some(m => m.path === own)) newPath = own
+      }
       const moved = (m: ModRecord): ModRecord => (m.path === modPath ? { ...m, path: newPath, enabled: Boolean(newState) } : m)
       shownList.current = newestListing.current = null // repakxtra: a listing still out may have read this row before the change
       setMods(prev => prev.map(moved))

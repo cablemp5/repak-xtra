@@ -17,8 +17,9 @@ pub struct Failed {
 
 const TWICE: &str = "More than one copy of ";
 
-fn put_back(path: &Path) -> bool {
-    !path.exists() && std::fs::rename(flipped(path), path).is_ok()
+/// `to`: where the switch put the mod, as it was then (the files there decide it, and have changed since).
+fn put_back(path: &Path, to: &Path) -> bool {
+    !path.exists() && std::fs::rename(to, path).is_ok()
 }
 
 /// The other copy of a mod that a switch would replace (an on and an off copy side by side, with overwriting allowed): set
@@ -35,15 +36,16 @@ fn set_aside(path: &Path) -> Result<Option<(PathBuf, PathBuf)>, String> {
 
 /// Switches each of `paths` with `one` (which asks the lock right before its rename), whole or not at all as far as the
 /// lock goes. A mod's own failure stays its own: the rest go on, as before. `overwrite`: Settings lets a switch replace.
-fn toggle_all(paths: &[String], mut one: impl FnMut(&Path) -> Result<(), String>, overwrite: bool, mut back: impl FnMut(&Path) -> bool) -> Result<Vec<Failed>, String> {
+fn toggle_all(paths: &[String], mut one: impl FnMut(&Path) -> Result<(), String>, overwrite: bool, mut back: impl FnMut(&Path, &Path) -> bool) -> Result<Vec<Failed>, String> {
     crate::xtra_lock::change(paths)?;
-    let (mut done, mut failed): (Vec<PathBuf>, Vec<Failed>) = (Vec::new(), Vec::new());
+    let (mut done, mut failed): (Vec<(PathBuf, PathBuf)>, Vec<Failed>) = (Vec::new(), Vec::new());
     let mut aside: Vec<(PathBuf, PathBuf)> = Vec::new();
     let mut refusal = None;
     for p in paths {
         let path = Path::new(p);
+        let to = flipped(path);
         // two copies of one mod (X.bak_repak and X.pak.bak_repak) would be one file: the second never takes the first one's place
-        if done.iter().any(|d| crate::xtra_bundle::same_name(&flipped(d), &flipped(path))) {
+        if done.iter().any(|(_, t)| crate::xtra_bundle::same_name(t, &to)) {
             failed.push(Failed { path: p.clone(), error: format!("{TWICE}{} is in the mods folder. Delete one of them, then switch it.", crate::xtra_bundle::stem_of(path)) });
             continue;
         }
@@ -54,7 +56,7 @@ fn toggle_all(paths: &[String], mut one: impl FnMut(&Path) -> Result<(), String>
         };
         match r {
             Ok(kept) => {
-                done.push(path.to_path_buf());
+                done.push((path.to_path_buf(), to));
                 aside.extend(kept);
             }
             Err(e) if crate::xtra_lock::refused(&e) => {
@@ -73,10 +75,10 @@ fn toggle_all(paths: &[String], mut one: impl FnMut(&Path) -> Result<(), String>
     // back under their old names, but never one the game could have by now: the key that stopped this can have loaded
     // what this had just turned on
     let mut stuck = Vec::new();
-    for d in done.iter().rev() {
-        if crate::xtra_lock::change(&[d]).is_err() || !back(d) {
+    for (d, to) in done.iter().rev() {
+        if crate::xtra_lock::change(&[d]).is_err() || !back(d, to) {
             stuck.push(crate::xtra_dupes::bare_name(d));
-        } else if let Some((o, a)) = aside.iter().find(|(o, _)| *o == flipped(d)) {
+        } else if let Some((o, a)) = aside.iter().find(|(o, _)| o == to) {
             let _ = std::fs::rename(a, o);
         }
     }
@@ -93,10 +95,10 @@ pub async fn xtra_toggle_mods(mod_paths: Vec<String>, also: Option<Vec<String>>,
     let overwrite = state.lock().unwrap().allow_mod_overwrite;
     // many mods: off the async workers every other command shares
     crate::blocking(move || {
-        let r = toggle_all(&mod_paths, |p| crate::toggle_one(p.to_string_lossy().into_owned(), &window, &state).map(|_| ()), overwrite, |p| {
-        let back = put_back(p);
+        let r = toggle_all(&mod_paths, |p| crate::toggle_one(p.to_string_lossy().into_owned(), &window, &state).map(|_| ()), overwrite, |p, to| {
+        let back = put_back(p, to);
         if back {
-            crate::move_details(&mut state.lock().unwrap(), &flipped(p), p);
+            crate::move_details(&mut state.lock().unwrap(), to, p);
             crate::xtra_activity::record(if p.extension().is_some_and(|x| x == "pak") { "enable" } else { "disable" }, &[p.to_string_lossy().into_owned()], &[], "");
         }
         back
@@ -197,6 +199,18 @@ mod tests {
         std::fs::write(f.p("C_P.pak.bak_repak"), "the off copy").unwrap();
         assert!(run_with(&f, &["C_P.pak.bak_repak"], true).unwrap().is_empty());
         assert_eq!((f.tree().len(), std::fs::read_to_string(f.p("C_P.pak")).unwrap().as_str()), (1, "the off copy"));
+    }
+
+    #[test]
+    fn the_undo_goes_by_where_the_switch_put_it() {
+        // X.pak.pak as v1.0.2 turned it off, beside a mod X.pak that is on: back to its own name, X untouched
+        let f = Fake::new(&["X.pak", "X.utoc", "X.pak.bak_repak", "X.pak.utoc", "D_P.pak"]);
+        let before = f.tree();
+        pressed_after(&f, 2, &["D_P"], || assert!(run(&f, &["X.pak.bak_repak", "D_P.pak"]).unwrap_err().contains("Nothing was changed")));
+        assert_eq!(f.tree(), before);
+        assert!(run(&f, &["X.pak.bak_repak"]).unwrap().is_empty());
+        assert_eq!(std::fs::read_to_string(f.p("X.pak.pak")).unwrap(), "X.pak.bak_repak");
+        assert_eq!(std::fs::read_to_string(f.p("X.pak")).unwrap(), "X.pak");
     }
 
     #[test]
