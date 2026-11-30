@@ -222,16 +222,19 @@ pub fn xtra_vfx_release(window: Window, token: String) {
 /// its progress per mod).
 /// Each scan asks only for a mod it has work for, so a no means work is left: noted for xtra_scan_stopped.
 pub(crate) fn background_may_run() -> bool {
-    let ok = background_free();
-    if !ok {
+    let ok = !HELD.load(std::sync::atomic::Ordering::Relaxed) && background_free();
+    if ok {
+        READ.store(true, std::sync::atomic::Ordering::Relaxed);
+    } else {
         note_stopped();
     }
     ok
 }
 
-/// `background_may_run` for background work that is no part of the checks (xtra_fingerprints.rs): a no stops none of them.
+/// The same for background work that is no part of the checks (xtra_fingerprints.rs): the header's Pause is not about it,
+/// and a no stops none of them.
 pub(crate) fn background_free() -> bool {
-    !HELD.load(std::sync::atomic::Ordering::Relaxed) && xtra_vfx_lock().is_none() && !crate::xtra_vfx_check::user_checking() && !game_running()
+    xtra_vfx_lock().is_none() && !crate::xtra_vfx_check::user_checking() && !game_running()
 }
 
 /// is_game_process_running lists every process, so a scan of 200 mods asking once a mod listed them 200 times. The
@@ -290,9 +293,15 @@ pub fn xtra_scan_stopped() -> bool {
 pub fn xtra_scan_release() {
     if RUN.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
         crate::xtra_uat_cli::reset();
-        collect();
+        // not while a manual check reads with the tool, and not again after a run that read nothing
+        if !crate::xtra_vfx_check::user_checking() && READ.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            collect();
+        }
     }
 }
+
+/// A background scan took a mod since the last `collect`.
+static READ: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The in-process tool's heap goes back to Windows: its server collector (tune_dotnet_gc) keeps it until the next
 /// collection, and with no work left there is none (uassettool-patches 0025, an older tool answers that it does not know

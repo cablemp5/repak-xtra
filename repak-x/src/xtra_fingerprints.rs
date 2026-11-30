@@ -234,6 +234,10 @@ pub fn scan(root: &Path, paths: &[PathBuf], stamps: &[String], state: &Arc<Mutex
     // file lists read without the state locked (only for a possible relink, which is rare)
     let (next, relinks) = reconcile(before, &found, now(), &mut |rel| hash(&at(root, rel)));
     let mut next = next;
+    // the walk's look at a file that another program replaced since says nothing of the new one: the next scan looks again
+    if relinks.iter().any(|(_, new, _)| stamp(&at(root, &next[new].path)) != next[new].stamp) {
+        return Vec::new();
+    }
     {
         let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
         // a scan beside this one got there first: its answer stands, this one relinks nothing. Hashes `fill` added
@@ -427,8 +431,9 @@ fn fill(state: Arc<Mutex<crate::AppState>>) {
     }
     std::thread::spawn(move || {
         let _filling = Filling;
-        while !fill_while(&state, &crate::xtra_vfx::background_free) {
-            std::thread::sleep(std::time::Duration::from_secs(5));
+        let free = crate::xtra_vfx::background_free;
+        while !free() || !fill_while(&state, &free) {
+            std::thread::sleep(std::time::Duration::from_secs(30));
         }
     });
 }
@@ -742,6 +747,21 @@ mod tests {
         let away = elsewhere(&here, &state);
         acl(&["/remove:d", &me]);
         assert!(away.contains("shut|cap"));
+    }
+
+    #[test]
+    fn a_file_replaced_since_the_walk_takes_no_other_mods_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("A_9999999_P.pak"), dir.path().join("B_9999999_P.pak"));
+        std::fs::write(&a, b"mod").unwrap();
+        let state = Arc::new(Mutex::new(crate::AppState { game_path: dir.path().to_path_buf(), ..Default::default() }));
+        let go = |p: &Path, walked: &str| scan(dir.path(), &[p.to_path_buf()], &[walked.to_string()], &state, &records(dir.path(), &state));
+        assert!(go(&a, &stamp(&a)).is_empty());
+        std::fs::rename(&a, &b).unwrap();
+        let (walked, before) = (stamp(&b), records(dir.path(), &state));
+        std::fs::write(&b, b"another mod").unwrap();
+        assert!(go(&b, &walked).is_empty() && records(dir.path(), &state) == before, "nothing is recorded of it");
+        assert!(go(&b, &stamp(&b)).is_empty(), "nor by the next scan: it is another mod");
     }
 
     #[test]
