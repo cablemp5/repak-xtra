@@ -883,7 +883,7 @@ pub async fn xtra_vfx_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>,
             }
             Err(e) => {
                 log::warn!("[vfx layout] {}: {e}", utoc.display());
-                if crate::xtra_unjudged::repeats(&work, &vanilla, &probes) {
+                if crate::xtra_unjudged::repeats(&usmap, &work, &vanilla, &probes).await {
                     unjudged.insert(key, e);
                     crate::xtra_unjudged::save(&crate::xtra_unjudged::store(), &unjudged);
                 }

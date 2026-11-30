@@ -283,6 +283,9 @@ impl Kept {
 }
 
 fn save_found() {
+    // one at a time, from the text to the rename: the older of two must not land last
+    static SAVING: Mutex<()> = Mutex::new(());
+    let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
     let Some(text) = with_found(Kept::to_save) else { return };
     let store = found_store();
     let tmp = store.with_extension("json.tmp");
