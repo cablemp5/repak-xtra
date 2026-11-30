@@ -132,7 +132,8 @@ static MARKS: Mutex<Option<HashMap<PathBuf, Found>>> = Mutex::new(None);
 static MARKS_LEFT: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
 pub(crate) fn marks_left() -> bool {
-    MARKS_LEFT.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|u| u.exists())
+    // whole, so it can be read: one whose .ucas is gone for good is no work left
+    MARKS_LEFT.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|u| crate::xtra_uat_cli::files_of(u).is_some())
 }
 
 /// `read` on each of `todo`, LISTERS at a time, asking `may_run` before each: None for one it did not get to, or that was
@@ -205,10 +206,10 @@ fn settle_marks(known: &mut HashMap<PathBuf, Found>, game: &str, now: Vec<Read>)
     for Read { utoc: u, marks, before, after: at } in now {
         if before.is_none() && at.is_none() {
             // its .ucas is not there now (a swap has it aside, a copy is under way): what was found stays, and with nothing
-            // found nothing is said. No work is left: the list changes, and is checked again, once the file is there
+            // found nothing is said until it is there again (marks_left)
             match known.get(u).and_then(|k| k.2) {
                 Some(m) => { out.insert(u.clone(), m); }
-                None => { unread.insert(u.clone()); }
+                None => { unread.insert(u.clone()); waits.push(u.clone()); }
             }
             continue;
         }
@@ -799,8 +800,8 @@ pub(crate) fn legacy_uncertain() -> HashSet<String> {
 }
 
 /// Only a note for the flag: a store that cannot be written never fails the check that found it.
-pub(crate) fn record_uncertain(mods_dir: &Path, utoc: &Path, reason: String) {
-    if let Err(e) = remember_checked(&checked_store(), utoc, game_updated(mods_dir), false, false, Some(reason)) {
+pub(crate) fn record_uncertain(mods_dir: &Path, utoc: &Path, of: (u64, u64), reason: String) {
+    if let Err(e) = remember_checked(&checked_store(), utoc, Some(of), game_updated(mods_dir), false, false, Some(reason)) {
         log::warn!("[vfx check] {}: {e}", utoc.display());
     }
 }
@@ -919,9 +920,13 @@ pub(crate) fn carry_checked(utoc: &Path, from: u64, to: u64) {
     }
 }
 
-fn remember_checked(store: &Path, utoc: &Path, game_updated: u64, outdated: bool, old_layout: bool, unknown: Option<String>) -> Result<(), String> {
+/// `of`: the file the check read (its size and time), where that was a while ago: nothing is said of one replaced since.
+fn remember_checked(store: &Path, utoc: &Path, of: Option<(u64, u64)>, game_updated: u64, outdated: bool, old_layout: bool, unknown: Option<String>) -> Result<(), String> {
     let _one = CHECKED_WRITING.lock().unwrap_or_else(|e| e.into_inner());
     let (size, modified) = file_stamp(utoc).ok_or_else(|| format!("{} is not there", utoc.display()))?;
+    if of.is_some_and(|of| of != (size, modified)) {
+        return Ok(());
+    }
     let mut all = load_checked(store);
     // An inconclusive scan cannot replace a verified repair or a confirmed fault in the same file and game.
     if unknown.is_some() && checked_record(&all, utoc, game_updated).is_some_and(|c| c.unknown.is_none()) { return Ok(()); }
@@ -952,8 +957,9 @@ pub(crate) fn game_updated(mods_dir: &Path) -> u64 {
 
 /// What a check found about the mod at `utoc` (xtra_vfx_check.rs), kept until the mod or the game changes. `old_layout`:
 /// it is outdated for material instances in an older property layout.
-pub(crate) fn record_check(mods_dir: &Path, utoc: &Path, outdated: bool, old_layout: bool) -> Result<(), String> {
-    remember_checked(&checked_store(), utoc, game_updated(mods_dir), outdated, old_layout, None)
+/// `of`: the file it read (remember_checked).
+pub(crate) fn record_check(mods_dir: &Path, utoc: &Path, of: (u64, u64), outdated: bool, old_layout: bool) -> Result<(), String> {
+    remember_checked(&checked_store(), utoc, Some(of), game_updated(mods_dir), outdated, old_layout, None)
 }
 
 /// An update of `mod_path` said Nothing to update: Needs VFX update stops flagging it until the mod or the game changes.
@@ -963,7 +969,7 @@ pub(crate) fn record_check(mods_dir: &Path, utoc: &Path, outdated: bool, old_lay
 pub fn xtra_vfx_no_update(mod_path: String, anims_told: Option<bool>, game: Option<u64>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<(), String> {
     let mods_dir = state.lock().unwrap().game_path.clone();
     let utoc = Path::new(&mod_path).with_extension("utoc");
-    remember_checked(&checked_store(), &utoc, game.unwrap_or_else(|| game_updated(&mods_dir)), false, false, None)?;
+    remember_checked(&checked_store(), &utoc, None, game.unwrap_or_else(|| game_updated(&mods_dir)), false, false, None)?;
     if anims_told == Some(true) {
         let _one = CHECKED_WRITING.lock().unwrap_or_else(|e| e.into_inner());
         let (store, mut all) = (checked_store(), load_checked(&checked_store()));
@@ -1394,7 +1400,7 @@ mod tests {
         assert!(marks.get(&b) == Some(&(3, 0)) && unread.is_empty() && waits.is_empty() && known[&b].2 == Some((3, 0)), "a swap has its .ucas aside: its badge stays");
         let new = PathBuf::from("new");
         let (marks, unread, waits) = settle_marks(&mut known, "g1", vec![Read { utoc: &new, marks: Some(None), before: None, after: None }]);
-        assert!(marks.is_empty() && unread.contains(&new) && waits.is_empty(), "nothing is known of it yet: no verdict without its marks");
+        assert!(marks.is_empty() && unread.contains(&new) && waits == [new.clone()], "nothing is known of it yet: no verdict without its marks");
         // an updated mod is another file: what was found in the old one is never said of it
         let (marks, unread, _) = settle_marks(&mut known, "g1", vec![Read { utoc: &a, marks: None, before: at(2), after: at(2) }]);
         assert!(marks.is_empty() && unread.contains(&a));
@@ -1590,7 +1596,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (utoc, store) = (dir.path().join("mod.utoc"), dir.path().join("checked.json"));
         std::fs::write(&utoc, b"toc").unwrap();
-        remember_checked(&store, &utoc, 200, true, true, None).unwrap();
+        remember_checked(&store, &utoc, Some((1, 1)), 200, true, true, None).unwrap();
+        assert!(!store.exists(), "nothing is kept for a mod replaced while it was read");
+        remember_checked(&store, &utoc, None, 200, true, true, None).unwrap();
         let theirs: HashMap<String, Checked> = load_checked(&store).into_iter().map(|(k, mut c)| { c.parser = "other".into(); (format!("{k}|other"), c) }).collect();
         assert_eq!(checked_now(&theirs, &utoc, 200), Some(true), "found outdated by another decoder: still flagged");
         assert_eq!(checked_now(&theirs, &utoc, 300), None, "not after the game updated again");
@@ -1609,7 +1617,7 @@ mod tests {
         let utoc = dir.path().join("mod.utoc");
         let store = dir.path().join("checked.json");
         std::fs::write(&utoc, b"toc").unwrap();
-        remember_checked(&store, &utoc, 200, false, false, Some("Unknown".into())).unwrap();
+        remember_checked(&store, &utoc, None, 200, false, false, Some("Unknown".into())).unwrap();
         let saved = load_checked(&store);
         assert_eq!(checked_record(&saved, &utoc, 200).unwrap().unknown.as_deref(), Some("Unknown"));
         assert!(!layout_cleared(&saved, &utoc, 200));
@@ -1621,8 +1629,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (store, utoc) = (dir.path().join("checked.json"), dir.path().join("Swap_9999999_P.utoc"));
         std::fs::write(&utoc, b"toc").unwrap();
-        remember_checked(&store, &utoc, 200, false, false, None).unwrap();
-        remember_checked(&store, &utoc, 200, false, false, Some("Custom shader data".into())).unwrap();
+        remember_checked(&store, &utoc, None, 200, false, false, None).unwrap();
+        remember_checked(&store, &utoc, None, 200, false, false, Some("Custom shader data".into())).unwrap();
         let all = load_checked(&store);
         assert!(layout_cleared(&all, &utoc, 200), "an inconclusive scan must retain a successful repair's clearance");
         assert_eq!(checked_now(&all, &utoc, 200), Some(false), "the same file, the same game");
@@ -1633,11 +1641,11 @@ mod tests {
         assert!(layout_cleared(&other, &utoc, 200), "a clearance outlives a parser change, a legacy one too");
         other.values_mut().for_each(|c| c.outdated = true);
         assert_eq!(checked_now(&other, &utoc, 200), Some(true), "a finding outlives a parser change too, until this decoder looks");
-        remember_checked(&store, &utoc, 200, true, true, None).unwrap();
-        remember_checked(&store, &utoc, 200, false, false, Some("Unknown".into())).unwrap();
+        remember_checked(&store, &utoc, None, 200, true, true, None).unwrap();
+        remember_checked(&store, &utoc, None, 200, false, false, Some("Unknown".into())).unwrap();
         assert_eq!(checked_now(&load_checked(&store), &utoc, 200), Some(true), "a check found it outdated");
         assert!(checked_record(&load_checked(&store), &utoc, 200).unwrap().unknown.is_none(), "uncertainty cannot replace a confirmed fault");
-        remember_checked(&store, &utoc, 300, false, false, Some("New game".into())).unwrap();
+        remember_checked(&store, &utoc, None, 300, false, false, Some("New game".into())).unwrap();
         assert_eq!(checked_record(&load_checked(&store), &utoc, 300).unwrap().unknown.as_deref(), Some("New game"), "a new game invalidates the previous evidence");
         std::fs::write(&utoc, b"toc v2").unwrap();
         assert_eq!(checked_now(&all, &utoc, 200), None, "the mod changed");

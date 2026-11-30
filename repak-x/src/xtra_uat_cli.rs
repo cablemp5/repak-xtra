@@ -170,6 +170,11 @@ fn listing_key(utoc: &Path, paks: &Path, parser: &str) -> Option<ListingKey> {
 
 /// The container's files, each with its size and time: the .utoc, the .ucas, and every further part.
 pub(crate) type Files = Vec<(PathBuf, u64, SystemTime)>;
+/// The .utoc's size and time of `files`, as the checks' stores keep them (xtra_broken.rs file_stamp).
+pub(crate) fn stamp_of(files: &Files) -> (u64, u64) {
+    files.first().map_or((0, 0), |f| (f.1, f.2.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())))
+}
+
 pub(crate) fn files_of(utoc: &Path) -> Option<Files> {
     let mut files = Vec::new();
     let mut stamp = |path: &Path| -> Option<()> {
@@ -460,6 +465,7 @@ mod tests {
             std::fs::write(path, b"original").unwrap();
         }
         let original = listing_key(&utoc, root, "p").unwrap();
+        assert_eq!(files_of(&utoc).map(|f| stamp_of(&f)), crate::xtra_broken::file_stamp(&utoc), "the checks' own stamp");
         std::fs::write(&data, b"replacement").unwrap();
         let replaced = listing_key(&utoc, root, "p").unwrap();
         assert!(original != replaced);

@@ -206,26 +206,28 @@ fn none() -> VfxCheck {
 }
 
 /// A mod with no material instance found: none, or not known when its file list with classes could not be read.
-fn no_materials(mods_dir: &Path, utoc: &Path, all_known: bool) -> VfxCheck {
+fn no_materials(mods_dir: &Path, utoc: &Path, of: (u64, u64), all_known: bool) -> VfxCheck {
     if all_known {
         return none();
     }
-    crate::xtra_broken::record_uncertain(mods_dir, utoc, "The asset list could not be fully read. Compatibility could not be verified. This is a precaution, not a confirmed fault.".into());
+    crate::xtra_broken::record_uncertain(mods_dir, utoc, of, "The asset list could not be fully read. Compatibility could not be verified. This is a precaution, not a confirmed fault.".into());
     VfxCheck { verdict: "unknown", why: Some("classes"), ..none() }
 }
 
 async fn check_in(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, work: &Path, bases: &[PathBuf], state: &Arc<Mutex<AppState>>, deep: bool) -> Result<VfxCheck, String> {
-    let details = crate::compute_mod_details(&mod_path.to_path_buf(), state)?;
     let utoc = mod_path.with_extension("utoc");
+    let was = crate::xtra_uat_cli::files_of(&utoc).ok_or("This mod has no .utoc and .ucas to check.")?;
+    let details = crate::compute_mod_details(&mod_path.to_path_buf(), state)?;
     // by class where the name does not tell (a UI material named M_..._Inst), the extract's filter from them (filters_of). The
     // listing runs a process and may read the game's asset list first: off the async workers
     let (p, u, f) = (paks.to_path_buf(), utoc.clone(), details.files.clone());
     let (mics, all_known) = tauri::async_runtime::spawn_blocking(move || crate::xtra_broken::material_instances(&p, &u, &f)).await.map_err(|e| e.to_string())?;
     if mics.is_empty() {
-        return Ok(no_materials(mods_dir, &utoc, all_known));
+        return Ok(no_materials(mods_dir, &utoc, crate::xtra_uat_cli::stamp_of(&was), all_known));
     }
     let rels = extract(paks, Some(&utoc), &filters_of(&mics, &details.files), &work.join("mod")).await?;
-    Ok(finish(mod_path, usmap, mods_dir, paks, work, bases, &details.files, all_known, &rels, deep, false, None).await?.expect("never deferred, and no files to compare"))
+    // never deferred: none is a mod that was replaced meanwhile
+    finish(mod_path, usmap, mods_dir, paks, work, bases, &details.files, all_known, &rels, deep, false, &was).await?.ok_or_else(|| "The mod changed while it was checked. Check it again.".to_string())
 }
 
 // ---- what the deep search found, kept: an older container's copy of a game material never changes ----
@@ -299,7 +301,7 @@ fn save_found() {
 /// every other mod gets its badges first. `was`: the container's files when the scan took the mod (files_of): nothing is
 /// kept for one replaced since (None, so the next scan reads it), the decode and the search can take a minute.
 #[allow(clippy::too_many_arguments)]
-async fn finish(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, work: &Path, bases: &[PathBuf], files: &[String], all_known: bool, rels: &[String], deep: bool, defer: bool, was: Option<&crate::xtra_uat_cli::Files>) -> Result<Option<VfxCheck>, String> {
+async fn finish(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, work: &Path, bases: &[PathBuf], files: &[String], all_known: bool, rels: &[String], deep: bool, defer: bool, was: &crate::xtra_uat_cli::Files) -> Result<Option<VfxCheck>, String> {
     let utoc = mod_path.with_extension("utoc");
     // each step's seconds, logged once per mod: what a slow check spent its time on
     let t = std::time::Instant::now();
@@ -433,14 +435,15 @@ async fn finish(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, work
         let n = f.replace('\\', "/").rsplit('/').next().unwrap_or_default().to_ascii_lowercase();
         (n.starts_with("ns_") || n.starts_with("ne_")) && n.ends_with(".uasset")
     });
-    if was.is_some_and(|w| crate::xtra_uat_cli::files_of(&utoc).as_ref() != Some(w)) {
+    if crate::xtra_uat_cli::files_of(&utoc).as_ref() != Some(was) {
         return Ok(None);
     }
+    let of = crate::xtra_uat_cli::stamp_of(was); // and what is kept is kept of that file, whatever comes in now
     // current only when the layout was read too: a "nothing" also stops the date's layout flag (xtra_broken.rs)
     // custom too: its layout read whole and nothing was built for an older game, so the date rule must not flag its
     // materials again (a clearance covers materials only, never meshes or animations: xtra_broken Facts.cleared)
     if out.verdict == "outdated" || (matches!(out.verdict, "current" | "custom") && !niagara) {
-        crate::xtra_broken::record_check(mods_dir, &utoc, out.verdict == "outdated", !out.old_layout.is_empty())?;
+        crate::xtra_broken::record_check(mods_dir, &utoc, of, out.verdict == "outdated", !out.old_layout.is_empty())?;
     }
     if out.verdict == "unknown" {
         let reason = if !complete {
@@ -448,7 +451,7 @@ async fn finish(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, work
         } else {
             "The game's older files could not be read to compare its materials with. Compatibility could not be verified. This is a precaution, not a confirmed fault or a required repair."
         };
-        crate::xtra_broken::record_uncertain(mods_dir, &utoc, reason.into());
+        crate::xtra_broken::record_uncertain(mods_dir, &utoc, of, reason.into());
     } else if out.verdict != "outdated" && !(matches!(out.verdict, "current" | "custom") && !niagara) {
         // custom, none, or current with Niagara files (which this check never clears): an earlier "not known" goes, so
         // the date check and the Niagara checks judge it again, as for a mod never checked
@@ -550,11 +553,11 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
     let mut found = 0;
     // "layout" or "classes" (not told) is kept like any answer: the same file, game and parser give the same one, so
     // asking again each launch only burned a minute of CPU per mod. A change to any of them asks again
-    let remember = |done: &mut Scanned, utoc: &Path| {
-        if let Some((size, at)) = crate::xtra_broken::file_stamp(utoc) {
-            done.insert(crate::xtra_broken::decoder_key(utoc, parser), (size, at, game, parser.to_string()));
-            let _ = std::fs::write(&store, serde_json::to_string(&*done).unwrap_or_default()); // each mod: a closed app keeps its progress
-        }
+    // `of`: the file the answer is of, never the one that is there by now
+    let remember = |done: &mut Scanned, utoc: &Path, of: &crate::xtra_uat_cli::Files| {
+        let (size, at) = crate::xtra_uat_cli::stamp_of(of);
+        done.insert(crate::xtra_broken::decoder_key(utoc, parser), (size, at, game, parser.to_string()));
+        let _ = std::fs::write(&store, serde_json::to_string(&*done).unwrap_or_default()); // each mod: a closed app keeps its progress
     };
     // First the mods with work left (cheap: file dates, cached details, the game's asset list), so the progress counts
     // those and not the list
@@ -597,14 +600,14 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
         }
         if let Some(from) = kept {
             crate::xtra_broken::carry_checked(&utoc, from, game); // its verdict too
-            remember(&mut done, &utoc);
+            remember(&mut done, &utoc, &parts);
             found += 1; // the Library reads the verdicts again
             continue;
         }
         let names = filters_of(&mics, &files);
         if names.is_empty() {
-            no_materials(&mods_dir, &utoc, all_known); // no tool to run
-            remember(&mut done, &utoc);
+            no_materials(&mods_dir, &utoc, crate::xtra_uat_cli::stamp_of(&parts), all_known); // no tool to run
+            remember(&mut done, &utoc, &parts);
             found += 1;
             continue;
         }
@@ -649,14 +652,14 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
                     continue; // replaced since its extract (also while waiting for the lock): its own scan follows
                 }
                 // deep: older builds are read only for materials that match no current copy, so most mods cost nothing more
-                finish(&j.path, &usmap, &mods_dir, &paks, &lane(i), &bases, &j.files, j.all_known, &rels, true, defer, Some(&j.parts)).await
+                finish(&j.path, &usmap, &mods_dir, &paks, &lane(i), &bases, &j.files, j.all_known, &rels, true, defer, &j.parts).await
             }
             Err(e) => Err(e),
         };
         match r {
             Ok(None) => {} // left for the deep pass: not remembered, so it is still to do
             Ok(Some(_)) => {
-                remember(&mut done, &j.utoc);
+                remember(&mut done, &j.utoc, &j.parts);
                 found += 1;
             }
             Err(e) => log::warn!("[vfx check] {}: {e}", j.p), // tried again by the next scan
