@@ -9,9 +9,22 @@ use std::path::{Path, PathBuf};
 
 use crate::xtra_bundle::companion;
 
-/// Whether the container at `utoc` is encrypted: its header's Encrypted flag (the game's check fails on these).
+/// Whether the container at `utoc` is encrypted: its header's Encrypted flag (the game's check fails on these). One that
+/// another program keeps from being read now is what it was, as the same file.
 pub(crate) fn encrypted(utoc: &Path) -> bool {
-    encrypted_or_held(utoc).unwrap_or(false)
+    type Seen = std::collections::HashMap<PathBuf, (Option<(u64, u64)>, bool)>;
+    static SEEN: std::sync::Mutex<Option<Seen>> = std::sync::Mutex::new(None);
+    let now = encrypted_or_held(utoc);
+    let stamp = crate::xtra_broken::file_stamp(utoc);
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    let seen = seen.get_or_insert_default();
+    match now {
+        Ok(is) => {
+            seen.insert(utoc.to_path_buf(), (stamp, is));
+            is
+        }
+        Err(_) => seen.get(utoc).is_some_and(|s| s.0 == stamp && s.1),
+    }
 }
 
 /// `encrypted`, or the refusal when another program keeps the file from being read: not known then, never "no".
@@ -268,6 +281,16 @@ mod tests {
         };
         assert!(encrypted(&toc(11)) && encrypted(&toc(10)), "Compressed, Encrypted, Indexed and the obfuscated kind without Indexed");
         assert!(!encrypted(&toc(9)), "Compressed and Indexed");
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let (known, other) = (d.path().join("11.utoc"), d.path().join("10b.utoc"));
+            std::fs::copy(d.path().join("10.utoc"), &other).unwrap();
+            let hold = |p: &Path| std::fs::OpenOptions::new().read(true).share_mode(0).open(p).unwrap();
+            let _held = (hold(&known), hold(&other), hold(&d.path().join("9.utoc")));
+            assert!(encrypted(&known), "held now, read before: what it was");
+            assert!(!encrypted(&other) && !encrypted(&d.path().join("9.utoc")), "never read, and read as plain");
+        }
         std::fs::write(d.path().join("short.utoc"), b"-==-").unwrap();
         assert!(!encrypted(&d.path().join("short.utoc")) && !encrypted(&d.path().join("missing.utoc")));
     }

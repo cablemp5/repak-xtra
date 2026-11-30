@@ -956,16 +956,17 @@ fn ready(rebuild: &[String], decrypt: &[String]) -> Result<(), String> {
     crate::xtra_lock::change(rebuild)?;
     crate::xtra_lock::change_always(decrypt)?;
     let game = crate::xtra_lock::game_open();
-    for m in rebuild.iter().chain(decrypt) {
-        for f in ["pak", "bak_repak", "utoc", "ucas"].iter().map(|x| crate::xtra_bundle::companion(Path::new(m), x)) {
-            // one that cannot even be read would end as a failed read, half way
-            if let Some(e) = std::fs::File::open(&f).err().and_then(|e| crate::xtra_ops::io(&e)) {
-                return Err(e);
-            }
-            // with Allow mod changes on, what the game has mounted cannot move all the same. Only while it runs: a scan of
-            // this app reads mods too, and a run stops it first
-            if game && crate::xtra_lock::is_open(&f) {
-                return Err(crate::xtra_ops::locked(format!("{} is open in the game or in another program. Close it, then try again. Nothing was changed.", crate::xtra_dupes::bare_name(&f.with_extension("pak")))));
+    // a rebuild reads the original an earlier update kept, and moves the mod itself
+    let sources = rebuild.iter().map(|m| source_of(Path::new(m)));
+    for m in rebuild.iter().chain(decrypt).map(PathBuf::from).chain(sources) {
+        let parts = (1..).map(|i| m.with_file_name(format!("{}_s{i}.ucas", crate::xtra_bundle::stem(&m.file_name().unwrap_or_default().to_string_lossy())))).take_while(|p| p.exists());
+        for f in ["pak", "bak_repak", "pak_disabled", "utoc", "ucas"].iter().map(|x| crate::xtra_bundle::companion(&m, x)).chain(parts) {
+            // one that cannot even be read would end as a failed read, half way. With Allow mod changes on, what the game has
+            // mounted cannot move all the same: asked only while it runs, since a scan of this app reads mods too, and a run
+            // stops it first
+            let unread = std::fs::File::open(&f).is_err_and(|e| crate::xtra_ops::io(&e).is_some());
+            if unread || game && crate::xtra_lock::is_open(&f) {
+                return Err(crate::xtra_ops::locked(format!("{} is open in the game or in another program. Close it, then try again. Nothing was changed.", crate::xtra_dupes::bare_name(&m.with_extension("pak")))));
             }
         }
     }
@@ -1677,7 +1678,7 @@ mod tests {
         use crate::xtra_lock::test::*;
         use std::os::windows::fs::OpenOptionsExt;
         for held in ["A_9999999_P.utoc", "A_9999999_P.ucas", "A_9999999_P.pak", "A_BROKEN_9999999_P.ucas"] {
-            let f = Fake::new(&["A_9999999_P.pak", "A_9999999_P.utoc", "A_9999999_P.ucas", "A_BROKEN_9999999_P.ucas"]);
+            let f = Fake::new(&["A_9999999_P.pak", "A_9999999_P.utoc", "A_9999999_P.ucas", "A_BROKEN_9999999_P.bak_repak", "A_BROKEN_9999999_P.utoc", "A_BROKEN_9999999_P.ucas"]);
             let (before, out) = (f.tree(), f.dir.path().join("stage"));
             std::fs::create_dir_all(&out).unwrap();
             for x in ["pak", "utoc", "ucas"] {
@@ -1688,11 +1689,11 @@ mod tests {
             let e = place(&f.p("A_9999999_P.utoc"), &out.join("out"), true, true, false, false, &f.dir.path().join("trash")).unwrap_err();
             assert!(crate::xtra_ops::refusal(e.clone()).starts_with("[refused] ") && e.contains("The mod is as it was"), "{held}: {e}");
             // Allow mod changes on, the game open: asked before anything is rebuilt, too
-            with(vec![Game { bypass: true, ..f.game.clone() }], || assert_eq!(ready(&[f.p("A_9999999_P.utoc").to_string_lossy().into()], &[]).is_err(), !held.contains("BROKEN"), "{held}"));
+            with(vec![Game { bypass: true, ..f.game.clone() }], || assert_eq!(ready(&[f.p("A_9999999_P.utoc").to_string_lossy().into()], &[]).is_err(), true, "{held}, the kept original included"));
             drop(hold);
             assert_eq!(f.tree(), before, "{held}");
             let _all = std::fs::OpenOptions::new().read(true).share_mode(0).open(f.p(held)).unwrap();
-            assert_eq!(ready(&[f.p("A_9999999_P.utoc").to_string_lossy().into()], &[]).is_err_and(|e| crate::xtra_ops::tagged(&e)), !held.contains("BROKEN"), "{held} cannot be read at all, and no game runs");
+            assert_eq!(ready(&[f.p("A_9999999_P.utoc").to_string_lossy().into()], &[]).is_err_and(|e| crate::xtra_ops::tagged(&e)), true, "{held} cannot be read at all, and no game runs");
         }
     }
 

@@ -580,7 +580,7 @@ pub async fn xtra_galacta_make(window: tauri::Window, path: String, name: String
                     Ok(done) => done,
                     Err(e) => {
                         manifest.map(Manifest::discard);
-                        return Err(e);
+                        return Err(crate::xtra_lock::plain(e)); // the window shows it as it is
                     }
                 };
                 if let Some(m) = manifest {
