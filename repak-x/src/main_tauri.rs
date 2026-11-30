@@ -846,7 +846,7 @@ fn walk_mods(state: &Arc<Mutex<AppState>>, game_path: &PathBuf, since: Option<u6
     at(ListStep::Begins); // repakxtra
     let era = since.or_else(crate::xtra_mutation::era); // repakxtra: and any mod change during the walk (none before it counts)
     let seen = crate::xtra_fingerprints::records(game_path, state); // repakxtra: and any other scan's
-    let mut walked = Vec::new(); // repakxtra: each mod's size and dates as the walk passed it (no disk call, the folder listing has them)
+    let mut walked = std::collections::HashMap::new(); // repakxtra: each file's size and dates as the walk passed it (no disk call, the folder listing has them)
     for entry in WalkDir::new(&game_path).into_iter().filter_entry(crate::xtra_bundle::library_walk) /* repakxtra */.filter_map(|e| e.map_err(|_| walk_failed = true).ok()) {
         // repakxtra: a .pak.off set (RivalsFPS's off state) becomes this app's off state here, so every feature knows it
         let adopted = entry.file_type().is_file().then(|| crate::xtra_offfiles::adopt(entry.path())).flatten();
@@ -856,6 +856,7 @@ fn walk_mods(state: &Arc<Mutex<AppState>>, game_path: &PathBuf, since: Option<u6
         if entry.file_type().is_dir() || crate::xtra_builtins::is_own(path) {
             continue; // repakxtra: and this app's own built-ins, which are its built-in rows
         }
+        walked.extend(entry.metadata().ok().map(|m| (path.to_path_buf(), m))); // repakxtra
 
         let ext = path.extension().and_then(|s| s.to_str());
 
@@ -899,7 +900,6 @@ fn walk_mods(state: &Arc<Mutex<AppState>>, game_path: &PathBuf, since: Option<u6
 
             let custom_tags = Vec::new(); // repakxtra: filled after the walk, once tags have followed renamed mods
 
-            walked.push(entry.metadata().ok()); // repakxtra
             mods.push(ModEntry {
                 path: path.to_path_buf(),
                 utoc_path: None, // repakxtra: this, the size, and the date are filled after the walk
@@ -930,10 +930,13 @@ fn walk_mods(state: &Arc<Mutex<AppState>>, game_path: &PathBuf, since: Option<u6
     let facts = || facts.get_or_init(|| paths.iter().map(|p| crate::xtra_fingerprints::Facts::of(p)).collect::<Vec<_>>());
     let stamps = || facts().iter().map(|f| f.stamp()).collect();
     let relinked = !walk_failed && crate::xtra_respace::relink(game_path, &paths, &stamps, state, era, seen.clone());
-    for ((m, f), walked) in mods.iter_mut().zip(facts()).zip(&walked) {
-        let pak = f.pak.as_ref().or(walked.as_ref()); // one switched on or off since the walk is at its other name by now
-        m.utoc_path = f.utoc(); // keeps dots in the name
-        m.file_size = f.ucas_len().unwrap_or(pak.map_or(0, |m| m.len()));
+    for (m, f) in mods.iter_mut().zip(facts()) {
+        // one switched, renamed, or moved since the walk: its row says what the walk saw
+        let side = |ext: &str| Some(crate::xtra_bundle::companion(&m.path, ext)).filter(|p| f.pak.is_none() && walked.contains_key(p));
+        let pak = f.pak.as_ref().or_else(|| walked.get(&m.path));
+        let (utoc, ucas) = (f.utoc().or_else(|| side("utoc")), f.ucas_len().or_else(|| side("ucas").map(|p| walked[&p].len())));
+        m.utoc_path = utoc; // keeps dots in the name
+        m.file_size = ucas.unwrap_or(pak.map_or(0, |m| m.len()));
         // the later of created and modified: a copy into ~mods keeps the archive's old modified date, but its created
         // date is the install, so Newest First puts a fresh install on top
         let at = pak.and_then(|m| m.modified().ok().map(|t| m.created().map_or(t, |c| c.max(t))));
@@ -4513,11 +4516,14 @@ mod list_mods_tests {
         assert!(before.0 == 9 && before.1 > 0 && before.2 == Some(r.mods.join("zzListHat_9999999_P.utoc")));
         let off = r.mods.join("zzListHat_9999999_P.bak_repak");
         let list = r.list(|step, _| if step == ListStep::Walked { std::fs::rename(r.mods.join(HAT), &off).unwrap() }).0.unwrap();
-        assert_eq!((names(&list), row(&list)), (vec![HAT.to_string()], before));
+        assert_eq!((names(&list), row(&list)), (vec![HAT.to_string()], before.clone()));
+        std::fs::rename(&off, r.mods.join(HAT)).unwrap();
+        // moved away with its container
+        let set = ["pak", "utoc", "ucas"].map(|x| r.mods.join(format!("zzListHat_9999999_P.{x}")));
+        let list = r.list(|step, _| if step == ListStep::Walked { set.iter().for_each(|p| std::fs::rename(p, p.with_extension("away")).unwrap()) }).0.unwrap();
+        assert_eq!(row(&list), before);
+        std::fs::write(&off, b"mod").unwrap();
         // a pak without a container too
-        for x in ["utoc", "ucas"] {
-            std::fs::remove_file(r.mods.join(format!("zzListHat_9999999_P.{x}"))).unwrap();
-        }
         std::fs::rename(&off, r.mods.join(HAT)).unwrap();
         let list = r.list(|step, _| if step == ListStep::Walked { std::fs::rename(r.mods.join(HAT), &off).unwrap() }).0.unwrap();
         assert!(list[0].file_size == 3 && list[0].modified_date > 0);

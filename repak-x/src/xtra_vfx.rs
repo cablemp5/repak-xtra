@@ -299,7 +299,7 @@ pub fn xtra_scan_release() {
     }
 }
 
-/// How many mods the background scans took, and at which count the tool's heap was last collected.
+/// How often the background scans were let read on, and at which count the tool's heap was last collected.
 static READ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static COLLECTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -314,7 +314,7 @@ fn collect() {
             std::thread::sleep(std::time::Duration::from_secs(5));
         }
         // a scan that took a mod meanwhile asks again when it ends
-        if READ.load(std::sync::atomic::Ordering::Relaxed) == read && COLLECTED.swap(read, std::sync::atomic::Ordering::Relaxed) != read {
+        if READ.load(std::sync::atomic::Ordering::Relaxed) == read && COLLECTED.fetch_max(read, std::sync::atomic::Ordering::Relaxed) < read {
             let _ = uasset_toolkit::invoke_json(r#"{"action":"collect"}"#);
             give_back_heap();
         }

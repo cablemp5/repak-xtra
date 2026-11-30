@@ -428,13 +428,18 @@ fn fill(state: Arc<Mutex<crate::AppState>>) {
     std::thread::spawn(move || {
         let _filling = Filling;
         let free = crate::xtra_vfx::background_free;
-        while !free() || !fill_while(&state, &free) {
-            std::thread::sleep(std::time::Duration::from_secs(30));
+        loop {
+            if !free() {
+                std::thread::sleep(std::time::Duration::from_secs(30));
+            } else if fill_while(&state, &free) {
+                break;
+            }
         }
     });
 }
 
-/// `fill`'s work while `free` says so, asked before each mod. False when it stopped with mods left.
+/// `fill`'s work while `free` says so, asked before each mod. True when there was none: what came meanwhile (another mods
+/// folder picked) is looked for once more.
 fn fill_while(state: &Mutex<crate::AppState>, free: &dyn Fn() -> bool) -> bool {
     let tried = |p: &Print| UNREADABLE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).contains(&(p.path.clone(), p.stamp.clone()));
     let (root, rk, todo): (PathBuf, String, Vec<(String, Print)>) = {
@@ -443,10 +448,9 @@ fn fill_while(state: &Mutex<crate::AppState>, free: &dyn Fn() -> bool) -> bool {
         let left = s.mod_fingerprints.get(&rk).map(|m| m.iter().filter(|(_, p)| p.hash.is_none() && p.missing_since.is_none() && !tried(p)).map(|(k, p)| (k.clone(), p.clone())).collect());
         (root, rk, left.unwrap_or_default())
     };
-    let (mut done, mut all) = (0, true);
+    let (mut done, none) = (0, todo.is_empty());
     for (k, p) in todo {
         if !free() {
-            all = false;
             break;
         }
         let file = at(&root, &p.path);
@@ -468,7 +472,7 @@ fn fill_while(state: &Mutex<crate::AppState>, free: &dyn Fn() -> bool) -> bool {
         let s = state.lock().unwrap_or_else(|e| e.into_inner());
         let _ = crate::save_state(&s);
     }
-    all
+    none
 }
 
 #[cfg(test)]
@@ -652,7 +656,7 @@ mod tests {
         let asked = std::cell::Cell::new(0);
         let starts = || { asked.set(asked.get() + 1); asked.get() < 2 };
         assert!(!fill_while(&state, &starts) && read() == 1, "it starts while the second mod is next");
-        assert!(fill_while(&state, &|| true) && read() == 3, "and it closes");
+        assert!(!fill_while(&state, &|| true) && read() == 3, "and it closes");
         assert!(fill_while(&state, &|| panic!("nothing is left to ask for")));
         // another mods folder was picked while it waited: that one's are left
         state.lock().unwrap().mod_fingerprints.get_mut(&root_key(&root)).unwrap().values_mut().for_each(|p| p.stamp.push('x'));
