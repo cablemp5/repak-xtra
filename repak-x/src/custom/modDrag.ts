@@ -6,7 +6,7 @@
 // folder row under the pointer takes the drop look, and resting on a closed folder opens it. Esc cancels. Motion and
 // sounds are the loadout card drag's (theme.css, cardDrag.ts cues).
 import type React from 'react'
-import { useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import { cue } from './sounds'
 
 const START = 6        // px a card press moves before it becomes a drag (less stays a click)
@@ -32,6 +32,8 @@ if (import.meta.env.DEV) {
 export function useModDrag(onDrop: (path: string, folderId: string) => void, countFor: (path: string) => number) {
   const live = useRef({ onDrop, countFor })
   live.current = { onDrop, countFor }
+  const presses = useRef(new Set<() => void>()) // ends each press or drag still going
+  useEffect(() => () => presses.current.forEach(stop => stop()), []) // the list is gone: no copy stays on screen
 
   const onPointerDown = (e: React.PointerEvent<HTMLElement>) => {
     if (e.button !== 0 || !e.isPrimary || e.pointerType === 'touch') return // touch scrolls the list
@@ -40,6 +42,7 @@ export function useModDrag(onDrop: (path: string, folderId: string) => void, cou
     const card = t.closest<HTMLElement>('.mod-card[data-mod-path]')
     const path = card?.dataset.modPath
     if (!card || !path || !live.current.countFor(path) || card.querySelector('.mod-rename-input')) return // a rename in progress keeps the row
+    const list = e.currentTarget
     const swipeRow = Boolean(card.closest('.view-list, .view-list-compact'))
     const sx = e.clientX, sy = e.clientY, pointerId = e.pointerId
     let x = sx, y = sy, frame = 0, openTimer = 0, buttons = 1
@@ -71,6 +74,7 @@ export function useModDrag(onDrop: (path: string, folderId: string) => void, cou
     // leave one folder highlighted while a release would drop on another
     const tick = () => {
       if (!ghost) return
+      if (!list.getClientRects().length) { lost(); return } // another view took the list's place mid-drag (L, Ctrl+1)
       frame = requestAnimationFrame(tick)
       ghost.style.transform = `translate(${x + 14}px, ${y + 10}px)`
       label()
@@ -91,6 +95,7 @@ export function useModDrag(onDrop: (path: string, folderId: string) => void, cou
       cue('open', { emphasis: 'subtle' })
     }
     const detach = () => {
+      presses.current.delete(lost)
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', up)
       window.removeEventListener('pointercancel', cancel)
@@ -147,6 +152,7 @@ export function useModDrag(onDrop: (path: string, folderId: string) => void, cou
     const cancel = (ev: PointerEvent) => { if (ev.pointerId === pointerId) end(false) }
     const lost = () => end(false, (buttons & 1) === 1)
     const esc = (ev: KeyboardEvent) => { if (ev.key === 'Escape' && ghost) { ev.stopPropagation(); ev.preventDefault(); end(false, (buttons & 1) === 1) } }
+    presses.current.add(lost)
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', up)
     window.addEventListener('pointercancel', cancel)

@@ -362,28 +362,28 @@ export const withMods = (l: Pick<Loadout, 'on' | 'scope'>, keys: string[]) => {
 /** Adds a mod to the loadout's on list (and its scope, so the loadout manages it from now on). */
 export const addModToLoadout = (l: Loadout, key: string) => patchLoadout(l.id, withMods(l, [key]))
 
-/** Every loadout with oldKey (on and scope) now holding newKey instead, once. Pure. */
-export const renameKeyIn = (list: Loadout[], oldKey: string, newKey: string): Loadout[] => {
+/** Every loadout with oldKey (on and scope) now holding newKey instead, once. `keep`: newKey beside oldKey. A loadout
+ *  without oldKey (or already done) comes back as the same object. Pure. */
+export const renameKeyIn = (list: Loadout[], oldKey: string, newKey: string, keep = false): Loadout[] => {
   const from = normKey(oldKey), to = normKey(newKey)
-  const swap = (keys: string[]) => (keys.some(k => normKey(k) === from)
-    ? [...new Map(keys.map(k => (normKey(k) === from ? to : k)).map(k => [normKey(k), k])).values()]
-    : keys)
-  return list.map(l => ({ ...l, on: swap(l.on), scope: swap(l.scope) }))
+  const swap = (keys: string[]) => {
+    if (!keys.some(k => normKey(k) === from)) return keys
+    if (keep) return keys.some(k => normKey(k) === to) ? keys : [...keys, to]
+    return [...new Map(keys.map(k => (normKey(k) === from ? to : k)).map(k => [normKey(k), k])).values()]
+  }
+  return list.map(l => { const on = swap(l.on), scope = swap(l.scope); return on === l.on && scope === l.scope ? l : { ...l, on, scope } })
 }
-/** A renamed mod stays in its loadouts. `keep`: its old key too while another install of the game has that mod. */
+/** A renamed or moved mod stays in its loadouts. `keep`: its old key too while another install of the game has that mod.
+ *  Safe after a scan that followed the mod already: nothing holds the old key then, so nothing is written. */
 export const renameModKey = (oldKey: string, newKey: string, keep = false) => {
   if (normKey(oldKey) === normKey(newKey)) return
-  if (keep && isAway(normKey(oldKey))) {
-    const add = (keys: string[]) => keys.some(k => normKey(k) === normKey(oldKey)) ? [...new Set([...keys, normKey(newKey)])] : keys
-    rename(list => list.map(l => ({ ...l, on: add(l.on), scope: add(l.scope) })))
-  } else rename(list => renameKeyIn(list, oldKey, newKey))
-}
-const rename = (to: (list: Loadout[]) => Loadout[]) => {
-  writeLoadouts(to(readLoadouts()))
+  const to = (list: Loadout[]) => renameKeyIn(list, oldKey, newKey, keep && isAway(normKey(oldKey)))
+  const list = readLoadouts(), next = to(list)
+  if (next.some((l, i) => l !== list[i])) writeLoadouts(next)
   try { // and in Recently deleted, so a restored loadout still finds it
     const items = parseDeleted(LIVE.getItem(DELETED))
     const moved = to(items.map(r => r.loadout))
-    putDeleted(LIVE, items.map((r, i) => ({ ...r, loadout: moved[i] })))
+    if (moved.some((l, i) => l !== items[i].loadout)) putDeleted(LIVE, items.map((r, i) => ({ ...r, loadout: moved[i] })))
   } catch (e) { console.warn('Deleted loadouts not renamed:', e) }
 }
 /** The user's pick for a member that is ambiguous or no longer found: that installed mod from now on (on and scope). */
@@ -725,6 +725,14 @@ if (import.meta.env.DEV) {
   console.assert(r.on.join() === 'New,B' && r.scope.join() === 'New,B', `renameKeyIn rename: ${r.on}`)
   const [d] = renameKeyIn([L(['Old', 'New_9999999_P'])], 'Old', 'New')
   console.assert(d.on.length === 1 && normKey(d.on[0]) === 'New', `renameKeyIn dedupe: ${d.on}`)
+  { // a move with Replace: the mod's key and the one it replaced become one, and a second run (the scan came first) changes nothing
+    const both = [L(['a|Skin', 'b|Skin_9999999_P']), L(['a|Skin']), L(['b|Skin'])]
+    const once = renameKeyIn(both, 'a|Skin', 'b|Skin')
+    console.assert(once.every(l => l.on.map(normKey).join() === 'b|Skin') && once[2] === both[2], `a move onto a mod leaves one entry: ${once.map(l => l.on)}`)
+    console.assert(renameKeyIn(once, 'a|Skin', 'b|Skin').every((l, i) => l === once[i]), 'and again changes nothing')
+    const kept = renameKeyIn(both, 'a|Skin', 'b|Skin', true)
+    console.assert(kept[0] === both[0] && kept[1].on.join() === 'a|Skin,b|Skin' && renameKeyIn(kept, 'a|Skin', 'b|Skin', true)[1] === kept[1], `another install has it: both, once (${kept.map(l => l.on)})`)
+  }
   console.assert(nextLoadoutName(['Loadout 1', 'loadout 3']) === 'Loadout 2', 'nextLoadoutName')
   console.assert(nextLoadoutName([]) === 'Loadout 1', 'nextLoadoutName empty')
   const w = withMods(L(['A'], ['A', 'B']), ['B_9999999_P', 'C', 'C', 'A'])

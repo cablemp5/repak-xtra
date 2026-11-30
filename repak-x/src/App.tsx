@@ -2695,13 +2695,13 @@ function App() {
     setSelectedMods(new Set())
   }
 
-  // repakxtra: one mod into a folder through the shared dialogs. Keep both gives it a new name there, which loadouts and
-  // its Nexus source follow, as after a rename
+  // repakxtra: one mod into a folder through the shared dialogs. Loadouts follow it here too, not only by the next scan: a
+  // Replace leaves that nothing new to see. Keep both gives it a new name there, which its Nexus source follows
   const moveMod = async (modPath: string, folderId: string | null, what: string) => {
     const r = await runOp(what, mode => invoke<string>('assign_mod_to_folder', { modPath, folderId, mode }))
-    if (r && nameKey(r.value) !== nameKey(modPath)) {
+    if (r) {
       renameModKey(modKey(modPath), modKey(r.value), true)
-      renameSource(nameKey(modPath), nameKey(r.value))
+      if (nameKey(r.value) !== nameKey(modPath)) renameSource(nameKey(modPath), nameKey(r.value))
     }
     return r
   }
