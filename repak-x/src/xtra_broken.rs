@@ -181,7 +181,9 @@ fn class_marks_of(app: &tauri::AppHandle, paks: &Path, mods_dir: &Path, game: &s
         class_marks(paks, u)
     })
     .into_iter();
-    let now: Vec<(&PathBuf, Option<Option<(usize, usize)>>)> = utocs.iter().zip(saved).map(|(u, s)| (u, s.or_else(|| read.next().flatten()))).collect();
+    // and nothing is known of one that was replaced meanwhile: the next check reads it
+    let same = |u: &PathBuf| mod_stamp(u).unwrap_or_default() == stamps[u];
+    let now: Vec<(&PathBuf, Option<Option<(usize, usize)>>)> = utocs.iter().zip(saved).map(|(u, s)| (u, s.or_else(|| read.next().flatten()).filter(|_| same(u)))).collect();
     let mut known = MARKS.lock().unwrap_or_else(|e| e.into_inner());
     let mut left = MARKS_LEFT.lock().unwrap_or_else(|e| e.into_inner());
     let (out, unread, waits) = settle_marks(known.get_or_insert_default(), game, now, |u| stamps[u]);
