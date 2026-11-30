@@ -195,6 +195,11 @@ pub fn discard_tree(folder: &Path) -> Result<DeletedFolder, String> {
 }
 
 fn discard_tree_in(root: &Path, folder: &Path) -> Result<DeletedFolder, String> {
+    if folder.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()) {
+        crate::xtra_lock::folder(folder)?;
+        return remove_empty(folder).map(|()| DeletedFolder { ids: Vec::new(), stayed: None }) // the link, what it points at stays
+            .map_err(|e| crate::xtra_ops::io(&e).unwrap_or_else(|| format!("{} could not be removed ({e}). Nothing was changed.", file_name(folder))));
+    }
     let (mut dirs, mut links) = (Vec::new(), Vec::new());
     list_tree(folder, &mut dirs, &mut links)?;
     crate::xtra_lock::folder(folder)?; // every mod in it, before the first file moves
@@ -210,17 +215,17 @@ fn discard_tree_in(root: &Path, folder: &Path) -> Result<DeletedFolder, String> 
             let _ = remove_empty(l).or_else(|_| fs::remove_file(l));
         }
     }
-    let mut last = Ok(());
+    let mut held = false;
     for (d, _) in dirs.iter().rev() {
-        last = remove_empty(d); // never one with something in it
+        held |= remove_empty(d).is_err_and(|e| matches!(e.raw_os_error(), Some(32 | 33))); // never one with something in it
     }
-    let stayed = last.err().filter(|_| folder.symlink_metadata().is_ok()).map(|e| {
+    let stayed = folder.symlink_metadata().is_ok().then(|| {
         let left: Vec<_> = walkdir::WalkDir::new(folder).min_depth(1).into_iter().flatten().filter(|e| !links.iter().any(|l| l == e.path())).collect();
         let why = match left.iter().filter(|e| !e.file_type().is_dir()).count() {
             1 => "1 new file is in it".to_string(),
             n if n > 1 => format!("{n} new files are in it"),
             _ if left.iter().any(|e| !dirs.iter().any(|d| d.0 == e.path())) => "a new folder is in it".to_string(),
-            _ if matches!(e.raw_os_error(), Some(32 | 33)) => "another program is using it".to_string(),
+            _ if held => "another program is using it".to_string(),
             _ => "it could not be removed".to_string(),
         };
         format!("{} stayed: {why}", file_name(folder))
@@ -286,8 +291,11 @@ fn remove_empty(d: &Path) -> io::Result<()> {
             return Err(e);
         }
         p.set_readonly(false);
-        fs::set_permissions(d, p)?;
-        fs::remove_dir(d)
+        fs::set_permissions(d, p.clone())?;
+        fs::remove_dir(d).inspect_err(|_| {
+            p.set_readonly(true);
+            let _ = fs::set_permissions(d, p); // it stays as it was
+        })
     })
 }
 
@@ -1070,6 +1078,13 @@ mod tests {
         assert!(!mods.join("Hulk").exists(), "the link itself goes");
         assert!(base.join("outside/Keep.pak").exists(), "the junction's target is outside the folder and stays");
         assert_eq!(list_in(&root).len(), 1);
+        // the folder itself a link to another mods folder: only the link goes
+        put(&mods.join("Thor/B.pak"), b"b");
+        let made = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(mods.join("Alias")).arg(mods.join("Thor")).output().unwrap();
+        assert!(made.status.success(), "mklink /J failed");
+        let d = discard_tree_in(&root, &mods.join("Alias")).unwrap();
+        assert!(d.ids.is_empty() && d.stayed.is_none() && mods.join("Alias").symlink_metadata().is_err());
+        assert!(mods.join("Thor/B.pak").exists() && list_in(&root).len() == 1);
         let _ = fs::remove_dir_all(base);
     }
 
@@ -1107,11 +1122,14 @@ mod tests {
         let (mods, root, base) = roots("openfolder");
         let hulk = mods.join("Hulk");
         put(&hulk.join("A_P.pak"), b"a");
-        let held = fs::OpenOptions::new().read(true).share_mode(3).custom_flags(0x0200_0000).open(&hulk).unwrap();
-        let d = discard_tree_in(&root, &hulk).unwrap();
-        drop(held);
-        assert_eq!((d.stayed.as_deref(), d.ids.len()), (Some("Hulk stayed: another program is using it"), 1));
-        assert_eq!(restore_from(&root, &d.ids, None).unwrap(), 1);
+        for open in [hulk.clone(), hulk.join("Sub")] {
+            fs::create_dir_all(hulk.join("Sub")).unwrap();
+            let held = fs::OpenOptions::new().read(true).share_mode(3).custom_flags(0x0200_0000).open(&open).unwrap();
+            let d = discard_tree_in(&root, &hulk).unwrap();
+            drop(held);
+            assert_eq!((d.stayed.as_deref(), d.ids.len()), (Some("Hulk stayed: another program is using it"), 1));
+            assert_eq!(restore_from(&root, &d.ids, None).unwrap(), 1);
+        }
         let _ = fs::remove_dir_all(base);
     }
 
