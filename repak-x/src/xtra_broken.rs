@@ -121,9 +121,8 @@ fn listed(paks: &Path, utoc: &Path) -> Option<Vec<String>> {
 }
 
 fn told(listed: Vec<(String, String, String)>) -> Option<Vec<String>> {
-    // a class it could not name (no script objects): not known, and asked again next time. A marked package says its
-    // own: a class the game moved reads as unknown when it is the package's own
-    if listed.is_empty() || listed.iter().any(|(_, c, mark)| mark.is_empty() && (c.is_empty() || c.to_ascii_lowercase().contains("unknown"))) {
+    // a class it could not name (no script objects): not known, and asked again next time
+    if !crate::xtra_uat_cli::named(&listed) {
         return None;
     }
     let found: Vec<String> = listed.iter().filter(|(_, c, _)| c.starts_with("MaterialInstance")).map(|(p, _, _)| match_key(p))
@@ -166,8 +165,9 @@ fn read_marks<M: Send>(todo: &[&PathBuf], may_run: impl Fn() -> bool + Sync, rea
 
 /// The class marks of the mods at `utocs` (their .utoc), read once per file (about half a second each) and saved
 /// (xtra_uat_cli.rs). One that has to wait keeps the marks found before for the same file. `unread`: no marks are known
-/// at all, so no verdict can be given for it yet.
-fn class_marks_of(app: &tauri::AppHandle, paks: &Path, game: &str, utocs: &[PathBuf]) -> (HashMap<PathBuf, (usize, usize)>, HashSet<PathBuf>) {
+/// at all, so no verdict can be given for it yet. `asked`: every mod of this check, `mods_dir`: the library, whose waiting
+/// mods keep the scan open.
+fn class_marks_of(app: &tauri::AppHandle, paks: &Path, mods_dir: &Path, game: &str, asked: &[PathBuf], utocs: &[PathBuf]) -> (HashMap<PathBuf, (usize, usize)>, HashSet<PathBuf>) {
     use rayon::prelude::*;
     // one pass at a time: the Library's and the Mod Updater's checks at once would list everything twice
     static READING: Mutex<()> = Mutex::new(());
@@ -183,9 +183,17 @@ fn class_marks_of(app: &tauri::AppHandle, paks: &Path, game: &str, utocs: &[Path
     let mut known = MARKS.lock().unwrap_or_else(|e| e.into_inner());
     let mut left = MARKS_LEFT.lock().unwrap_or_else(|e| e.into_inner());
     let (out, unread, waits) = settle_marks(known.get_or_insert_default(), game, now, |u| mod_stamp(u).unwrap_or_default());
-    left.retain(|u| !utocs.contains(u));
-    left.extend(waits);
+    still_left(&mut left, mods_dir, asked, waits);
     (out, unread)
+}
+
+/// What keeps the scan open after a check of `asked`: what waits now, and what waited before that it did not ask about.
+/// Only in this library (another install's come up when it is picked again), never a file chosen from elsewhere.
+fn still_left(left: &mut Vec<PathBuf>, mods_dir: &Path, asked: &[PathBuf], waits: Vec<PathBuf>) {
+    let asked: HashSet<&PathBuf> = asked.iter().collect();
+    left.retain(|u| !asked.contains(u));
+    left.extend(waits);
+    left.retain(|u| u.starts_with(mods_dir));
 }
 
 /// What class_marks_of answers from what was read `now` (None: not read) and what is `known` from before, which it
@@ -1154,10 +1162,12 @@ pub async fn xtra_broken_mods(app: tauri::AppHandle, mod_paths: Vec<String>, sta
                 let path = PathBuf::from(p);
                 if crate::xtra_setup::is_managed_loader(&path) || crate::xtra_builtins::in_folder(&path) { return None; }
                 let details = crate::compute_mod_details(&path, &state).ok()?;
-                details.files.iter().any(|f| is_package(f) && is_animation(&match_key(f))).then(|| path.with_extension("utoc"))
+                // one without a container has no listing
+                details.files.iter().any(|f| is_package(f) && is_animation(&match_key(f))).then(|| path.with_extension("utoc")).filter(|u| u.is_file())
             })
             .collect();
-        let (marked, unread) = class_marks_of(&app, &paks, &build_key(&containers), &animated);
+        let asked: Vec<PathBuf> = mod_paths.iter().map(|p| Path::new(p).with_extension("utoc")).collect();
+        let (marked, unread) = class_marks_of(&app, &paks, &mods_dir, &build_key(&containers), &asked, &animated);
         let mut verdicts = mod_paths
             .iter()
             .filter_map(|p| {
@@ -1328,6 +1338,19 @@ mod tests {
         let some = read_marks(&todo, || asked.fetch_add(1, SeqCst) < 6, read);
         assert_eq!(some.iter().flatten().count(), 6, "each one is asked for, and none starts after a no");
         assert!(read_marks(&todo, || false, read).iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn what_waits_is_dropped_once_it_is_no_animation_mod_or_another_librarys() {
+        let mods = Path::new("C:/Paks/~mods");
+        let (a, b) = (mods.join("A_P.utoc"), mods.join("Sub").join("B_P.utoc"));
+        let mut left = Vec::new();
+        still_left(&mut left, mods, &[a.clone(), b.clone()], vec![a.clone(), b.clone(), PathBuf::from("C:/Downloads/C_P.utoc")]);
+        assert_eq!(left, [a.clone(), b.clone()]);
+        still_left(&mut left, mods, &[a.clone()], Vec::new());
+        assert_eq!(left, [b.clone()], "A was replaced by a mod without animations, B was not asked about");
+        still_left(&mut left, Path::new("D:/Paks/~mods"), &[PathBuf::from("D:/Paks/~mods/Z_P.utoc")], Vec::new());
+        assert!(left.is_empty(), "another install was picked");
     }
 
     #[test]

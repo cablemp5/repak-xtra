@@ -105,8 +105,9 @@ export const scanHeld = () => run.held !== null
 export function useScanProgress() {
   useEffect(() => {
     const off = listen<ScanStep>('mod-scan-progress', e => {
-      // a check outside a run lists a new mod's classes too, and nothing would end what this starts
-      if (e.payload.step === 'classes' && !run.running) return
+      // a check outside a run lists a new mod's classes too, and nothing would end what this starts. Nor is it a count of
+      // the step a run is on
+      if (e.payload.step === 'classes' && (!run.running || run.counting)) return
       // a mod being read means a run is on, whatever the start and end calls said
       set({ last: e.payload, read: run.read + 1, running: true, paused: false })
       showSoon()

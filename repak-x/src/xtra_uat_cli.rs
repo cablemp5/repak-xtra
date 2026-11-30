@@ -195,6 +195,12 @@ fn listing_file(dir: &Path, utoc: &Path, parser: &str) -> PathBuf {
     dir.join(format!("{:016x}.json", hash.finish()))
 }
 
+/// Whether a listing names every class (one it could not name is asked again). A marked package says its own: a class the
+/// game moved, or an export left without one, reads as unknown.
+pub(crate) fn named(lines: &Listing) -> bool {
+    !lines.is_empty() && lines.iter().all(|(_, class, mark)| !mark.is_empty() || !class.is_empty() && !class.to_ascii_lowercase().contains("unknown"))
+}
+
 fn saved_in(dir: &Path, utoc: &Path, key: &ListingKey) -> Option<Listing> {
     let data = std::fs::read(listing_file(dir, utoc, &key.parser)).ok()?;
     let (saved, lines) = serde_json::from_slice::<(ListingKey, Listing)>(&data).ok()?;
@@ -253,7 +259,7 @@ pub(crate) fn listing(utoc: &Path, paks: &Path) -> Option<Listing> {
     }
     let out = cmd.output().ok().filter(|o| o.status.success())?;
     let lines: Vec<_> = String::from_utf8_lossy(&out.stdout).lines().filter_map(class_line).collect();
-    if !lines.is_empty() && lines.iter().all(|(_, class, _)| !class.is_empty() && !class.to_ascii_lowercase().contains("unknown")) {
+    if named(&lines) {
         // a parser that could not be read has another id at each start: nothing would ever read such a file
         if let Some(key) = key.filter(|k| !parser.starts_with(crate::xtra_vfx::NO_PARSER) && listing_key(utoc, paks, parser).as_ref() == Some(k)) {
             save_in(&listings(), utoc, &key, &lines);
@@ -423,6 +429,15 @@ mod tests {
         assert_eq!(saved_in(&saved, &utoc, &of("three")), None);
         std::fs::write(utoc.with_extension("ucas"), b"another version").unwrap();
         assert_eq!(saved_in(&saved, &utoc, &of("one")), None, "the mod changed");
+    }
+
+    #[test]
+    fn a_marked_package_without_a_class_does_not_keep_a_listing_from_being_saved() {
+        let line = |c: &str, m: &str| ("A".to_string(), c.to_string(), m.to_string());
+        assert!(named(&vec![line("AnimMontage", ""), line("unknown", "damaged"), line("unknown", "moved"), line("", "damaged")]));
+        for bad in [vec![], vec![line("unknown", "")], vec![line("", ""), line("AnimMontage", "")]] {
+            assert!(!named(&bad), "{bad:?}");
+        }
     }
 
     #[test]
