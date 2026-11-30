@@ -5,6 +5,7 @@ import { LOADER_NAME, LOADER_PAK, APP_NAME } from './edition'
 import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
+import { createPortal } from 'react-dom'
 import { motion } from 'framer-motion'
 import { Check, ChevronRight, ExternalLink, ListChecks, ShieldCheck, TriangleAlert, Wrench } from 'lucide-react'
 import { open as pickFile } from '@tauri-apps/plugin-dialog'
@@ -328,8 +329,10 @@ export function SetupPanel({ alert, onClose, focus, gamePath, onPickInstall }: {
   const bypassNext = !bypassOn || b?.state === 'disabled' || b?.state === 'outdated'
   const galactaNext = !bypassNext && Boolean(g) && (!g!.installed || g!.disabled || g!.up_to_date === false)
 
-  return (
-    <div className="modal-overlay" onClick={onClose}>
+  // out of the header, whose own layer is under the log bar and the waiting toasts. In .app, as Settings is: the focus
+  // ring, the scrollbars, and the fields are styled there
+  return createPortal(
+    <div className="modal-overlay su-overlay" onClick={onClose}>
       <motion.div ref={trap.ref} onKeyDown={trap.onKeyDown} tabIndex={-1} className="modal-content su-modal" role="dialog" aria-modal="true" aria-label="Mod setup" onClick={e => e.stopPropagation()}
         initial={{ opacity: 0, scale: 0.97 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.15 }}>
         <div className="modal-header">
@@ -477,7 +480,7 @@ export function SetupPanel({ alert, onClose, focus, gamePath, onPickInstall }: {
         </div>
         {notes && g && <Changelog g={g} title={notes} onClose={() => setNotes(null)} />}
       </motion.div>
-    </div>
+    </div>, document.querySelector('.app') ?? document.body,
   )
 }
 

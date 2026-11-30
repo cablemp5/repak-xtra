@@ -4275,7 +4275,7 @@ function App() {
               <div
                 className={`sidebar-filters${filtersHeight === null ? ' auto' : ''}`} /* repakxtra: until dragged, Filters and Folders share the column by content (theme.css) */
                 data-tour="filters" /* repakxtra: the tour outlines the visible box, not the whole scrolled list */
-                style={filtersHeight !== null ? { height: `${filtersHeight}px` } : { flex: '0 1 auto', minHeight: 120 }}
+                style={filtersHeight !== null ? { height: `${filtersHeight}px` } : { flex: '0 1 auto', minHeight: 156 /* repakxtra: the third section's heading in full */ }}
               >
                 {/* repakxtra: redesigned filters (custom/FilterPanel.tsx) */}
                 <FilterPanel

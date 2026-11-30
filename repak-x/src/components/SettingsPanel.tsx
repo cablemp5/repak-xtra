@@ -243,6 +243,7 @@ export default function SettingsPanel({ settings, onSave, onClose, theme, setThe
                       <TailInput
                         value={gamePath || ''}
                         placeholder="No game path set"
+                        aria-label="Mods folder" // repakxtra: without it the path itself (its title) is the name
                         className="integrated-input"
                         onCommit={onSetGamePath}
                       />

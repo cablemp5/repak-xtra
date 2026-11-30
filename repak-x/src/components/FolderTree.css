@@ -55,6 +55,8 @@
     overflow: hidden;
     text-overflow: ellipsis;
     flex: 1;
+    display: block; /* repakxtra: App.css's .node-label is flex, where an ellipsis has no effect */
+    min-width: 0;
 }
 
 .folder-tree .node-children {
