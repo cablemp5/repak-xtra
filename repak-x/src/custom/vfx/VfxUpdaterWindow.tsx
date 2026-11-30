@@ -770,7 +770,7 @@ export function VfxUpdaterPanel() {
       const mod = byKey.get(key)!
       // one that could not go in is not rebuilt. A May crash mod is only turned off, or left on: turning it off asks itself
       const why = !cancel.current && !mod.risky ? await ready([key], true).then(() => null, e => e) : null
-      if (why) { refuse(key, opText(why)); if (!['loaded', 'locked'].includes(opKind(why) ?? '')) await stopRest(key); continue }
+      if (why && !cancel.current) { refuse(key, opText(why)); if (!['loaded', 'locked'].includes(opKind(why) ?? '')) await stopRest(key); continue }
       if (!cancel.current) await claimRun(token, mod.name) // the lock says which mod, for the other window's message
       if (cancel.current) { patch(key, { status: 'cancelled' }); stopped.push(key); retry.push(key); continue }
       if (mod.risky && !safeOff) {

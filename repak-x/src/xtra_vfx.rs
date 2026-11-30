@@ -961,8 +961,10 @@ fn ready(rebuild: &[String], decrypt: &[String], run: Option<std::time::Duration
     // one it cannot read from a loader)
     let unread = |f: &Path| std::fs::File::open(f).is_err_and(|e| crate::xtra_ops::io(&e).is_some());
     let aside = |m: &String, exts: &[&str], change: &dyn Fn(&[&String]) -> Result<(), String>| {
+        let held = |exts: &[&str]| exts.iter().any(|x| unread(&crate::xtra_bundle::companion(Path::new(m), x)));
+        // the lock reads a hybrid's .pak too: one it cannot read is a loader to it, also where Decrypt leaves that file alone
         crate::xtra_lock::game_open()
-            && (exts.iter().any(|x| unread(&crate::xtra_bundle::companion(Path::new(m), x))) || change(&[m]).is_err_and(|e| e.contains("[locked]")))
+            && (held(exts) || change(&[m]).is_err_and(|e| e.contains("[locked]") || (!e.contains("[loaded]") && held(&ALL))))
     };
     const ALL: [&str; 6] = ["pak", "bak_repak", "pak_disabled", "pak.bak_repak", "utoc", "ucas"];
     const CONTAINER: [&str; 2] = ["utoc", "ucas"]; // what Decrypt reads and moves: its .pak stays as it is
@@ -1769,6 +1771,11 @@ mod tests {
             f.run(|| assert!(ready(&[], &[m("Loaded_P.utoc")], None).unwrap_err().starts_with("[loaded]"), "Decrypt leaves the .pak alone: a held one hides nothing"));
         }
         f.state("mounted||end");
+        {
+            std::fs::write(f.p("Held_P.pak"), vec![0; 5000]).unwrap(); // a hybrid's
+            let _pak = std::fs::OpenOptions::new().read(true).share_mode(0).open(f.p("Held_P.pak")).unwrap();
+            f.run(|| assert_eq!(ready(&[], &[m("Held_P.utoc"), m("Free_P.utoc")], None), Ok(()), "a .pak the lock cannot read stops that mod alone"));
+        }
         std::fs::write(f.p("Held_P.pak.bak_repak"), "unreadable").unwrap();
         let off = std::fs::OpenOptions::new().read(true).share_mode(0).open(f.p("Held_P.pak.bak_repak")).unwrap();
         f.run(|| assert_eq!(ready(&[m("Held_P.utoc"), m("Free_P.utoc")], &[], None), Ok(()), "its off file is the held one"));
