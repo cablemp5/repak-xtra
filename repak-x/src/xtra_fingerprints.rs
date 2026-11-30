@@ -222,7 +222,7 @@ pub fn scan(root: &Path, paths: &[PathBuf], stamps: &[String], state: &Arc<Mutex
         return Vec::new();
     }
     let rk = root_key(root);
-    let found: Vec<Found> = paths
+    let mut found: Vec<Found> = paths
         .iter()
         .zip(stamps)
         .map(|(p, stamp)| Found {
@@ -231,13 +231,14 @@ pub fn scan(root: &Path, paths: &[PathBuf], stamps: &[String], state: &Arc<Mutex
             stamp: stamp.clone(),
         })
         .collect();
+    // anything but the mods the records have, as they have them: what is decided about a rename goes by the files as they
+    // are now, the walk was a moment ago
+    if !quiet(before, &found) {
+        found.iter_mut().for_each(|f| f.stamp = stamp(&at(root, &f.path)));
+    }
     // file lists read without the state locked (only for a possible relink, which is rare)
     let (next, relinks) = reconcile(before, &found, now(), &mut |rel| hash(&at(root, rel)));
     let mut next = next;
-    // the walk's look at a file that another program replaced since says nothing of the new one: the next scan looks again
-    if relinks.iter().any(|(_, new, _)| stamp(&at(root, &next[new].path)) != next[new].stamp) {
-        return Vec::new();
-    }
     {
         let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
         // a scan beside this one got there first: its answer stands, this one relinks nothing. Hashes `fill` added
@@ -261,6 +262,16 @@ pub fn scan(root: &Path, paths: &[PathBuf], stamps: &[String], state: &Arc<Mutex
         fill(state.clone());
     }
     relinks.into_iter().map(|(_, new, old)| (at(root, &old), at(root, &next[&new].path))).collect()
+}
+
+/// Nothing came, went, or changed since the records, and none of them tells a rename to follow.
+fn quiet(prints: &Prints, found: &[Found]) -> bool {
+    let mut here = HashMap::new();
+    for f in found {
+        here.entry(f.key.as_str()).or_insert(f.stamp.as_str()); // one key twice: the first is the record
+    }
+    let known = |k: &str| prints.get(k).filter(|p| p.missing_since.is_none());
+    here.iter().all(|(k, s)| known(k).is_some_and(|p| p.stamp == *s && p.from.is_none())) && prints.iter().all(|(k, p)| p.missing_since.is_some() || here.contains_key(k.as_str()))
 }
 
 /// The keys of the mods in the mods folder, as the last scan found them and where the app moved them since.
@@ -758,10 +769,38 @@ mod tests {
         let go = |p: &Path, walked: &str| scan(dir.path(), &[p.to_path_buf()], &[walked.to_string()], &state, &records(dir.path(), &state));
         assert!(go(&a, &stamp(&a)).is_empty());
         std::fs::rename(&a, &b).unwrap();
-        let (walked, before) = (stamp(&b), records(dir.path(), &state));
+        let walked = stamp(&b);
         std::fs::write(&b, b"another mod").unwrap();
-        assert!(go(&b, &walked).is_empty() && records(dir.path(), &state) == before, "nothing is recorded of it");
-        assert!(go(&b, &stamp(&b)).is_empty(), "nor by the next scan: it is another mod");
+        assert!(go(&b, &walked).is_empty() && records(dir.path(), &state)["|a"].missing_since.is_some(), "it is another mod");
+        // renamed once more, into a folder the walk had still to come to: one file, seen twice
+        let (dir, state) = (tempfile::tempdir().unwrap(), Arc::new(Mutex::new(crate::AppState::default())));
+        state.lock().unwrap().game_path = dir.path().to_path_buf();
+        let p = |n: &str| dir.path().join(format!("{n}_9999999_P.pak"));
+        let go = |names: &[&str], walked: &str| scan(dir.path(), &names.iter().map(|n| p(n)).collect::<Vec<_>>(), &vec![walked.to_string(); names.len()], &state, &records(dir.path(), &state));
+        std::fs::write(p("A"), b"mod").unwrap();
+        let walked = stamp(&p("A"));
+        go(&["A"], &walked);
+        std::fs::rename(p("A"), p("C")).unwrap();
+        assert_eq!(go(&["B", "C"], &walked), [(p("A"), p("C"))]);
+        // a rename already told (its replay moves what had to wait), and the file under it replaced
+        std::fs::write(p("C"), b"another mod").unwrap();
+        go(&["C"], &walked);
+        assert!(relinked_from(dir.path(), &[p("C")], &state)[0].is_none());
+    }
+
+    #[test]
+    fn a_quiet_scan_is_one_in_which_nothing_came_went_or_changed() {
+        let before = prints(&[p("|a", "1", Some("h")), p("|b", "2", None)]);
+        assert!(quiet(&before, &[f("|a", "1"), f("|b", "2"), f("|a", "other copy")]));
+        for found in [vec![f("|a", "1")], vec![f("|a", "1"), f("|b", "3")], vec![f("|a", "1"), f("|b", "2"), f("|c", "4")]] {
+            assert!(!quiet(&before, &found));
+        }
+        let mut gone = before.clone();
+        gone.get_mut("|b").unwrap().missing_since = Some(1);
+        assert!(quiet(&gone, &[f("|a", "1")]) && !quiet(&gone, &[f("|a", "1"), f("|b", "2")]), "a gone one that came back");
+        let mut moved = before.clone();
+        moved.get_mut("|a").unwrap().from = Some(("|old.pak".into(), 1));
+        assert!(!quiet(&moved, &[f("|a", "1"), f("|b", "2")]), "a rename to follow");
     }
 
     #[test]

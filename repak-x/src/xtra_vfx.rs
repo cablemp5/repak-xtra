@@ -293,10 +293,9 @@ pub fn xtra_scan_stopped() -> bool {
 pub fn xtra_scan_release() {
     if RUN.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
         crate::xtra_uat_cli::reset();
-        // not while a manual check reads with the tool, and not again after a run that read nothing
-        if !crate::xtra_vfx_check::user_checking() && READ.swap(false, std::sync::atomic::Ordering::Relaxed) {
-            collect();
-        }
+    }
+    if READ.load(std::sync::atomic::Ordering::Relaxed) {
+        collect();
     }
 }
 
@@ -308,8 +307,14 @@ static READ: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(
 /// the action). It waits its turn behind the tool's calls, so it has a thread of its own.
 fn collect() {
     std::thread::spawn(|| {
-        let _ = uasset_toolkit::invoke_json(r#"{"action":"collect"}"#);
-        give_back_heap();
+        // an update run or a manual check reads with the same tool: once they end
+        while xtra_vfx_lock().is_some() || crate::xtra_vfx_check::user_checking() {
+            std::thread::sleep(std::time::Duration::from_secs(5));
+        }
+        if READ.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            let _ = uasset_toolkit::invoke_json(r#"{"action":"collect"}"#);
+            give_back_heap();
+        }
     });
 }
 
