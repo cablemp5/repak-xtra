@@ -278,7 +278,7 @@ fn recover_in(dir: &Path, mods_folder: &Path) -> (Vec<String>, bool) {
         let mut stays: HashSet<String> = originals.iter().filter(|o| o.2).map(|o| the_mod(o.0)).collect();
         // the update's files first: an original never goes back beside one of them that could not
         for originals_turn in [false, true] {
-            for (i, (from, to)) in plan.renames.iter().enumerate().rev().filter(|(i, _)| !finish && is_update(*i) != originals_turn && moved(*i)) {
+            for (_, (from, to)) in plan.renames.iter().enumerate().rev().filter(|(i, _)| !finish && is_update(*i) != originals_turn && moved(*i)) {
                 if originals_turn && stays.contains(&the_mod(from)) {
                     continue;
                 }

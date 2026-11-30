@@ -351,7 +351,8 @@ fn too_old(t: SystemTime) -> bool {
 /// When a deletion happened: its oldest .from record (written as the files moved, and kept by a rename into a folder),
 /// else the folder's own time.
 fn deleted_at(dir: &Path) -> Option<SystemTime> {
-    let records = fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).filter(|p| is_record(p));
+    // (of a file that is there: anything else is no record of this deletion's time)
+    let records = fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).filter(|p| is_record(p) && !gone(&p.with_extension("")));
     records.filter_map(|p| fs::metadata(p).and_then(|m| m.modified()).ok()).min()
         .or_else(|| fs::metadata(dir).and_then(|m| m.modified()).ok())
 }
@@ -1464,6 +1465,8 @@ mod tests {
         let dir = reserve_in(&root, Some("y".into())).unwrap();
         [&hulk.join("A_P.pak"), &hulk.join("empty.from")].iter().for_each(|f| discard(&dir, f).unwrap());
         fs::remove_file(dir.join("empty.from.from")).unwrap();
+        fs::File::options().write(true).open(dir.join("empty.from")).unwrap().set_modified(past).unwrap();
+        purge_in(&root, Some(Default::default()));
         assert_eq!(restore_from(&root, &["y".into()], None).unwrap(), 1);
         assert!(hulk.join("A_P.pak").exists() && dir.join("empty.from").exists() && list_in(&root).is_empty());
         fs::remove_dir_all(dir).unwrap();
