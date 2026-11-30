@@ -36,7 +36,7 @@ pub(crate) fn is_main(p: &Path) -> bool {
 }
 
 /// Two paths name the same file on Windows (case and trailing dots or spaces do not count).
-fn same_name(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_name(a: &Path, b: &Path) -> bool {
     // both slashes: a subfolder id ("Sub/Deep") joined to a path names the same file
     let norm = |p: &Path| p.to_string_lossy().replace('/', "\\").trim_end_matches(['.', ' ']).to_lowercase();
     norm(a) == norm(b)

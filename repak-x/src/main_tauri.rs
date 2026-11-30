@@ -9064,7 +9064,7 @@ fn main() {
     xtra_identity::carry_over_webview_storage(); // repakxtra: before the window opens
     xtra_cleanup::on_start(); // repakxtra: Settings > Storage sections marked to clear at the next start
     xtra_vfx::retire_stale_vfx(); // repakxtra: stale VFX caches renamed out of use before any command can pick one
-    std::thread::spawn(|| { xtra_vfx::sweep_work_dirs(); xtra_trash::purge_expired(); xtra_previews::sweep_stale_work() }); // repakxtra: work folders an app closed mid-check left in %TEMP%, retired caches, expired trash
+    std::thread::spawn(|| { xtra_vfx::sweep_work_dirs(); xtra_previews::sweep_stale_work() }); // repakxtra: work folders an app closed mid-check left in %TEMP%, retired caches
     if let Ok(exe_path) = std::env::current_exe() {
         if let Some(exe_dir) = exe_path.parent() {
             // Cleanup old uassettool folder from previous versions
@@ -9262,6 +9262,7 @@ fn main() {
                 for s in said {
                     ui_log::warn("Mods", s);
                 }
+                crate::xtra_trash::purge_expired(); // after it: what it puts back can be older than that
                 // one that waits for the game to close needs its staging folder at the next start
                 if !waits { crate::xtra_bundle::sweep_staging(&mods, started); }
                 crate::xtra_snapshot::sweep_staging(started);

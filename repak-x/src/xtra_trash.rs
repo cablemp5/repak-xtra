@@ -1,8 +1,9 @@
 //! repakxtra: deleting a mod moves its files to a trash folder so the delete can be undone.
 //! The trash lives in the app data dir, not under ~mods, because the game loads paks in
 //! subfolders too. Each deletion gets its own folder trash\<id> (the frontend's id, or a fresh
-//! one), so Undo restores exactly that deletion's files. Entries older than KEEP are purged on the
-//! next delete; flat `<name>` + `<name>.from` pairs from older builds only expire.
+//! one), so Undo restores exactly that deletion's files. Entries older than KEEP are purged at start (after the changes a
+//! crash cut short are put back), on the next delete, and when Recently deleted opens, but never one that such a change's
+//! plan still names (xtra_journal.rs); flat `<name>` + `<name>.from` pairs from older builds only expire.
 
 use std::fs;
 use std::io;
@@ -223,15 +224,32 @@ fn deleted_at(dir: &Path) -> Option<SystemTime> {
         .or_else(|| fs::metadata(dir).and_then(|m| m.modified()).ok())
 }
 
-/// At start: deletions past KEEP go even when nothing is deleted or Recently deleted is not opened for a while.
+/// At start, after xtra_journal::recover: deletions past KEEP go even when nothing is deleted or Recently deleted is not
+/// opened for a while.
 pub(crate) fn purge_expired() {
     purge_old(&trash_dir());
 }
 
+/// The trash entries a change that was cut short still needs (xtra_journal::needed): None when that cannot be told.
+type Needed = Option<std::collections::HashSet<String>>;
+
+/// What can be deleted for good: every entry no plan names, and nothing when a plan could not be read.
+fn purgeable(root: &Path, needed: &Needed) -> Vec<PathBuf> {
+    let Some(needed) = needed else { return Vec::new() };
+    fs::read_dir(root).into_iter().flatten().flatten().filter(|e| !needed.contains(&e.file_name().to_string_lossy().to_lowercase())).map(|e| e.path()).collect()
+}
+
+/// `purgeable` for Settings > Storage, which empties the whole trash.
+pub(crate) fn clearable(root: &Path) -> Vec<PathBuf> {
+    purgeable(root, &crate::xtra_journal::needed())
+}
+
 fn purge_old(root: &Path) {
-    let Ok(entries) = fs::read_dir(root) else { return };
-    for entry in entries.flatten() {
-        let path = entry.path();
+    purge_in(root, crate::xtra_journal::needed());
+}
+
+fn purge_in(root: &Path, needed: Needed) {
+    for path in purgeable(root, &needed) {
         if path.is_dir() {
             if deleted_at(&path).map_or(false, too_old) {
                 let _ = fs::remove_dir_all(&path);
@@ -336,15 +354,16 @@ fn list_in(root: &Path) -> Vec<TrashedMod> {
 /// Deletes the given deletions from the trash for good (they cannot be restored after this).
 #[tauri::command]
 pub async fn empty_trashed_mods(ids: Vec<String>) -> Result<usize, String> {
-    crate::blocking(move || empty_in(&trash_dir(), &ids)).await // repakxtra: off the async workers
+    crate::blocking(move || empty_in(&trash_dir(), &ids, crate::xtra_journal::needed())).await // repakxtra: off the async workers
 }
 
-fn empty_in(root: &Path, ids: &[String]) -> Result<usize, String> {
+fn empty_in(root: &Path, ids: &[String], needed: Needed) -> Result<usize, String> {
     if let Some(bad) = ids.iter().find(|id| !valid_id(id)) {
         return Err(format!("Invalid trash id: {bad}"));
     }
     let mut gone = 0;
     let mut errors = Vec::new();
+    let (ids, kept): (Vec<&String>, Vec<&String>) = ids.iter().partition(|id| needed.as_ref().is_some_and(|n| !n.contains(&id.to_lowercase())));
     for id in ids {
         match fs::remove_dir_all(root.join(id)) {
             Ok(()) => gone += 1,
@@ -352,7 +371,12 @@ fn empty_in(root: &Path, ids: &[String]) -> Result<usize, String> {
             Err(e) => errors.push(format!("{id}: {e}")),
         }
     }
-    if errors.is_empty() { Ok(gone) } else { Err(format!("Could not delete {}", errors.join("; "))) }
+    if !errors.is_empty() {
+        return Err(format!("Could not delete {}", errors.join("; ")));
+    }
+    if kept.is_empty() { Ok(gone) } else {
+        Err(format!("{} kept. A change to its mod was cut short, and the next start of the app puts it back.", if kept.len() == 1 { "1 deletion was".into() } else { format!("{} deletions were", kept.len()) }))
+    }
 }
 
 /// Puts back every file of the given deletions (ids from delete_mod), each where it was deleted from. Not while Repak X
@@ -978,8 +1002,8 @@ mod tests {
         assert!(list[0].paths[0].ends_with("Skin_9999999_P.pak"), "the .pak first: {:?}", list[0].paths);
         assert_eq!((list[0].paths.len(), list[0].size), (2, 7));
         assert_eq!(list[0].expires - list[0].deleted, KEEP.as_secs());
-        assert!(empty_in(&root, &["../x".into()]).is_err(), "ids never leave the trash");
-        assert_eq!(empty_in(&root, &["a".into(), "gone".into()]).unwrap(), 1);
+        assert!(empty_in(&root, &["../x".into()], Some(Default::default())).is_err(), "ids never leave the trash");
+        assert_eq!(empty_in(&root, &["a".into(), "gone".into()], Some(Default::default())).unwrap(), 1);
         assert!(!a.exists() && list_in(&root).is_empty());
         let _ = fs::remove_dir(empty);
         let _ = fs::remove_dir_all(base);
@@ -1121,7 +1145,14 @@ mod tests {
             std::os::windows::fs::OpenOptionsExt::custom_flags(&mut o, 0x0200_0000); // FILE_FLAG_BACKUP_SEMANTICS opens folders
             o.open(p).unwrap().set_modified(past).unwrap();
         }
-        purge_old(&trash);
+        // a swap that was cut short needs one of them, or its plan cannot be read: that one stays, or all do
+        let needs = |n: &[&str]| Some(n.iter().map(|s| s.to_string()).collect());
+        purge_in(&trash, None);
+        assert!(old.exists() && trash.join("Flat.pak").exists());
+        assert!(empty_in(&trash, &["old".into()], None).is_err() && empty_in(&trash, &["old".into()], needs(&["old"])).is_err() && old.exists());
+        purge_in(&trash, needs(&["old"]));
+        assert!(old.exists() && !trash.join("Flat.pak").exists());
+        purge_in(&trash, needs(&["other"]));
         assert!(!old.exists() && !trash.join("Flat.pak").exists() && !trash.join("Flat.pak.from").exists());
         assert!(trash.join("Fresh.pak").exists() && trash.join("Fresh.pak.from").exists());
         let _ = fs::remove_dir_all(&base);
