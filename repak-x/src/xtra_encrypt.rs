@@ -77,7 +77,12 @@ fn decrypt(mod_path: &Path) -> Result<PathBuf, String> {
         return Ok(toc);
     }
     let _mutation = crate::xtra_mutation::alone("updating it").map_err(crate::xtra_ops::refused)?;
-    let allowed = || crate::xtra_lock::change_always(&[&toc]).map_err(crate::xtra_ops::refusal);
+    let allowed = || {
+        crate::xtra_lock::change_always(&[&toc]).map_err(crate::xtra_ops::refusal)?;
+        // a file another program holds cannot be swapped: a refusal too, said before and not half way
+        let held = [&toc, &cas].into_iter().any(|f| crate::xtra_lock::is_open(f)).then(|| crate::xtra_ops::io(&std::io::Error::from_raw_os_error(32))).flatten();
+        held.map_or(Ok(()), |e| Err(crate::xtra_ops::refusal(e)))
+    };
     allowed()?;
     let parent = toc.parent().ok_or("The mod has no folder")?;
     // a staging folder the start-up sweep removes if this is cut short (xtra_bundle::sweep_staging)
@@ -232,6 +237,12 @@ mod tests {
         let change = crate::xtra_mutation::edit().unwrap();
         assert!(marked(decrypt(&toc)), "another mod change runs");
         drop(change);
+        #[cfg(windows)]
+        for p in ["A_P.utoc", "A_P.ucas"] {
+            use std::os::windows::fs::OpenOptionsExt;
+            let _held = std::fs::OpenOptions::new().read(true).share_mode(3).open(f.p(p)).unwrap();
+            assert!(marked(decrypt(&toc)), "another program has {p} open, and no game runs");
+        }
         assert!(!marked(decrypt(&toc)), "what is not a container is a failure");
         assert_eq!(f.tree(), before, "nothing changed");
     }

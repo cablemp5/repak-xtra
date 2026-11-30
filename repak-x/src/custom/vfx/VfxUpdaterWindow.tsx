@@ -751,14 +751,11 @@ export function VfxUpdaterPanel() {
       }
       if (r.placed) moveTo(fixedFile!)
     }
-    // after a refusal: the rest is not rebuilt when it could not go in either
-    const blocked = async (rest: string[]) => {
-      const why = rest.length && !cancel.current ? await ready(rest).then(() => null, opText) : null
-      if (why) rest.forEach(k => { patch(k, { status: 'refused', report: refusedReport(byKey.get(k)!, why) }); refused++; retry.push(k) })
-      return Boolean(why)
-    }
-    for (const [i, key] of todo.entries()) {
+    for (const key of todo) {
       const mod = byKey.get(key)!
+      // after a refusal: one that could not go in either is not rebuilt
+      const why = refused && !cancel.current ? await ready([key]).then(() => null, opText) : null
+      if (why) { patch(key, { status: 'refused', report: refusedReport(mod, why) }); refused++; retry.push(key); continue }
       if (!cancel.current) await claimRun(token, mod.name) // the lock says which mod, for the other window's message
       if (cancel.current) { patch(key, { status: 'cancelled' }); stopped.push(key); retry.push(key); continue }
       if (mod.risky && !safeOff) {
@@ -774,7 +771,6 @@ export function VfxUpdaterPanel() {
           patch(key, { status: 'refused', report: refusedReport(mod, off.why) })
           addLog(`${mod.name}: ${off.why}`, 'warning')
           refused++; retry.push(key)
-          if (await blocked(todo.slice(i + 1))) break
           continue
         }
         const report: VfxReport = { mod: mod.utoc, name: mod.name, status: off.ok ? 'nothing' : 'failed', turnedOff: off.ok && !off.already,
@@ -820,10 +816,9 @@ export function VfxUpdaterPanel() {
       flushProgress()
       progress.current = null
       await finish(key, r)
-      if (r.status === 'refused' && await blocked(todo.slice(i + 1))) break
     }
     if (fixed || turnedOff) await emit('mods_dir_changed').catch(() => {})
-    if (cleared || fixed || turnedOff || failed || waiting) await verdictsChanged() // the Library reads the flags again (a failure clears Needs update)
+    if (cleared || fixed || turnedOff || failed || waiting || refused) await verdictsChanged() // the Library reads the flags again (a failure clears Needs update)
     await releaseRun(token)
     myToken.current = null
     setLastTook(performance.now() - startedAt)

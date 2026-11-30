@@ -840,6 +840,8 @@ fn place(source: &Path, staged_base: &Path, turn_off_original: bool, keep_name: 
         }
         stuck
     };
+    // a file in use is a refusal, tagged by who holds it (xtra_ops.rs)
+    let held = |e: &std::io::Error, msg: String| crate::xtra_ops::io(e).unwrap_or(msg);
     let fail = |msg: String, stuck: Vec<String>| {
         if stuck.is_empty() {
             format!("{msg} The mod is as it was.")
@@ -857,7 +859,7 @@ fn place(source: &Path, staged_base: &Path, turn_off_original: bool, keep_name: 
     for p in &existing {
         if let Err(e) = crate::xtra_trash::discard(trash.as_ref().unwrap(), p) {
             drop_temps();
-            return Err(fail(format!("Could not move {} to Recently deleted: {e}.", p.display()), undo(&trashed, &renamed)));
+            return Err(fail(held(&e, format!("Could not move {} to Recently deleted: {e}.", p.display())), undo(&trashed, &renamed)));
         }
         trashed.push(p.clone());
     }
@@ -874,7 +876,7 @@ fn place(source: &Path, staged_base: &Path, turn_off_original: bool, keep_name: 
     for (from, to) in originals {
         if let Err(e) = std::fs::rename(&from, &to) {
             drop_temps();
-            return Err(fail(format!("Could not rename the original {}: {e}.", from.display()), undo(&trashed, &renamed)));
+            return Err(fail(held(&e, format!("Could not rename the original {}: {e}.", from.display())), undo(&trashed, &renamed)));
         }
         renamed.push((from, to));
     }
@@ -889,7 +891,7 @@ fn place(source: &Path, staged_base: &Path, turn_off_original: bool, keep_name: 
                 .collect();
             drop_temps();
             stuck.extend(undo(&trashed, &renamed));
-            return Err(fail(format!("Could not put the update in place: {e}."), stuck));
+            return Err(fail(held(&e, format!("Could not put the update in place: {e}.")), stuck));
         }
     }
 
@@ -952,7 +954,19 @@ fn ready(rebuild: &[String], decrypt: &[String]) -> Result<(), String> {
     crate::xtra_identity::upstream_guard()?;
     crate::xtra_mutation::free()?;
     crate::xtra_lock::change(rebuild)?;
-    crate::xtra_lock::change_always(decrypt)
+    crate::xtra_lock::change_always(decrypt)?;
+    // with Allow mod changes on, what the game has mounted cannot move all the same. Only while it runs: a scan of this app
+    // reads mods too, and a run stops it first
+    if crate::xtra_lock::game_open() {
+        for m in rebuild.iter().chain(decrypt) {
+            let u = Path::new(m);
+            if ["pak", "utoc", "ucas"].iter().map(|x| crate::xtra_bundle::companion(u, x)).any(|f| crate::xtra_lock::is_open(&f)) {
+                let name = crate::xtra_dupes::bare_name(&crate::xtra_bundle::companion(u, "pak"));
+                return Err(crate::xtra_ops::game_running(format!("{name} is open in the game or in another program. Close it, then try again. Nothing was changed.")));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// A refusal comes marked as one (xtra_ops refused): pipeline.ts then counts no failure.
@@ -994,14 +1008,19 @@ pub async fn xtra_vfx_turn_off(window: Window, mod_path: String, reason: Option<
         crate::xtra_mutation::free().and_then(|()| crate::xtra_identity::upstream_guard()).map_err(crate::xtra_ops::refused)?;
         crate::xtra_lock::change(&[&pak]).map_err(crate::xtra_ops::refusal)?; // toggle_file asks again
     }
-    if let Some(why) = reason.as_deref() {
-        let mods_dir = state.lock().unwrap().game_path.clone();
-        crate::xtra_safe_off::remember(&mods_dir, &pak, why); // off already too: it stays off
+    let on = pak.is_file();
+    let mods_dir = state.lock().unwrap().game_path.clone();
+    if on {
+        crate::toggle_mod(pak.to_string_lossy().to_string(), window, state).await
+            // a backup or Repak X that started since the first ask has no tag of its own
+            .map_err(|e| if crate::xtra_mutation::free().and_then(|()| crate::xtra_identity::upstream_guard()).is_err() { crate::xtra_ops::refused(e) } else { crate::xtra_ops::refusal(e) })?;
     }
-    if !pak.is_file() {
+    if let Some(why) = reason.as_deref() {
+        crate::xtra_safe_off::remember(&mods_dir, &pak, why); // off already too: it stays off (known by its .utoc, so by either name)
+    }
+    if !on {
         return Ok(None);
     }
-    crate::toggle_mod(pak.to_string_lossy().to_string(), window, state).await.map_err(crate::xtra_ops::refusal)?;
     Ok(Some(pak.with_extension("bak_repak").to_string_lossy().to_string()))
 }
 
@@ -1646,6 +1665,29 @@ mod tests {
             }
             f.loaded(&["Other_P"]);
             f.run(|| assert!(update().is_ok(), "another mod loaded is no reason"));
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_in_use_is_a_refusal_wherever_the_update_meets_it() {
+        use crate::xtra_lock::test::*;
+        use std::os::windows::fs::OpenOptionsExt;
+        for held in ["A_9999999_P.utoc", "A_9999999_P.ucas", "A_9999999_P.pak", "A_BROKEN_9999999_P.ucas"] {
+            let f = Fake::new(&["A_9999999_P.pak", "A_9999999_P.utoc", "A_9999999_P.ucas", "A_BROKEN_9999999_P.ucas"]);
+            let (before, out) = (f.tree(), f.dir.path().join("stage"));
+            std::fs::create_dir_all(&out).unwrap();
+            for x in ["pak", "utoc", "ucas"] {
+                std::fs::write(out.join(format!("out.{x}")), "new").unwrap();
+            }
+            // read by everyone, moved by no one: what the game does with a mod it mounted, and many programs do
+            let hold = std::fs::OpenOptions::new().read(true).share_mode(1).open(f.p(held)).unwrap();
+            let e = place(&f.p("A_9999999_P.utoc"), &out.join("out"), true, true, false, false, &f.dir.path().join("trash")).unwrap_err();
+            assert!(crate::xtra_ops::refusal(e.clone()).starts_with("[refused] ") && e.contains("The mod is as it was"), "{held}: {e}");
+            // Allow mod changes on, the game open: asked before anything is rebuilt, too
+            with(vec![Game { bypass: true, ..f.game.clone() }], || assert_eq!(ready(&[f.p("A_9999999_P.utoc").to_string_lossy().into()], &[]).is_err(), !held.contains("BROKEN"), "{held}"));
+            drop(hold);
+            assert_eq!(f.tree(), before, "{held}");
         }
     }
 

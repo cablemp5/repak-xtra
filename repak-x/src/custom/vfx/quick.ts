@@ -97,7 +97,7 @@ export async function updateVfxModInPlace(mod: { path: string; utoc_path?: strin
     }
     if (r.decrypted) await emit('mods_dir_changed').catch(() => {})
     // its Needs update flag goes, or reads Waiting for mappings (xtra_broken.rs, its Outcome kept by the pipeline)
-    if (r.status !== 'cancelled' && r.status !== 'refused') await verdictsChanged()
+    if (r.status !== 'cancelled') await verdictsChanged()
     if (id !== null) alert.dismissAlert(id)
     id = null
     if (r.status === 'refused') alert.showAlert({ color: 'warning', duration: 0, title: `${name} was not updated`, description: r.error, action: again })

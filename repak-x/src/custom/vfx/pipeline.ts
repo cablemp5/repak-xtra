@@ -787,7 +787,12 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     // it out, as Safety says: off, never deleted, and its Needs update flag stays so the Library still says why
     if (report.status === 'nothing' && report.counts.relaid > 0 && o.safeOff !== false && !o.outputDir) {
       const out = await retireUnsafe(o.modPath, report.error ?? 'It was made for an older game build and can crash it.')
-        .catch(e => { report.offError = refusal(e) ?? String(e); log(`Could not turn it off: ${report.offError}`, 'warning'); return false as const })
+        .catch(e => {
+          const why = refusal(e)
+          if (why) { report.status = 'refused'; report.error = why } else report.offError = String(e)
+          log(`Could not turn it off: ${why ?? e}`, 'warning')
+          return false as const
+        })
       report.turnedOff = Boolean(out)
       if (out) log(`Turned ${stem(o.modPath)} off, so it cannot crash the game. Turn it back on in the Library to use it anyway.`, 'warning')
     }
