@@ -160,12 +160,20 @@ fn merge_sources(from: &Path, to: &Path) -> Option<bool> {
     let list = |b: &[u8]| serde_json::from_slice::<std::collections::BTreeMap<String, serde_json::Value>>(b).ok();
     let (mut merged, mut newer) = (list(&a)?, list(&b)?);
     let changed = |p: &Path| fs::metadata(p).and_then(|m| m.modified()).ok();
-    if changed(from) > changed(to) {
+    let (a, b) = (changed(from), changed(to));
+    if a > b {
         std::mem::swap(&mut merged, &mut newer);
     }
     merged.extend(newer);
     let text = serde_json::to_string(&merged).ok()?;
-    Some(write_atomic(to, &text).is_ok() && fs::remove_file(from).is_ok())
+    if write_atomic(to, &text).is_err() {
+        return Some(false);
+    }
+    // dated as the newer of the two, for another list that merges in
+    if let Some(t) = a.max(b) {
+        let _ = fs::File::options().write(true).open(to).and_then(|f| f.set_modified(t));
+    }
+    Some(fs::remove_file(from).is_ok())
 }
 
 /// Where an old top-level file goes whose place is taken.
@@ -637,10 +645,20 @@ mod tests {
         hour_old(&new.join("installed_sources.json"));
         assert_eq!(move_between(&old, &new).unwrap(), None);
         assert_eq!(hashes(), ["a=newer", "b=new", "c=new", "d=aside"]);
+        // two lists to merge at one start: each counts by its own date, not by when the first merge wrote
+        let dated = |p: &Path, secs: u64| fs::File::options().write(true).open(p).unwrap().set_modified(SystemTime::now() - Duration::from_secs(secs)).unwrap();
+        put(&aside, &map(&[("e", "oldest")]));
+        put(&old.join("installed_sources.json"), &map(&[("e", "newest")]));
+        dated(&aside, 9000);
+        dated(&new.join("installed_sources.json"), 6000);
+        dated(&old.join("installed_sources.json"), 3000);
+        marker(&new, &["installed_sources.json"]);
+        assert_eq!(move_between(&old, &new).unwrap(), Some(vec![]));
+        assert_eq!(hashes(), ["a=newer", "b=new", "c=new", "d=aside", "e=newest"]);
         // one that is not a list stays where it is, and so does the list in use
         put(&aside, "cut sh");
         assert_eq!(move_between(&old, &new).unwrap(), None);
-        assert_eq!((read(&aside).as_str(), hashes().len()), ("cut sh", 4));
+        assert_eq!((read(&aside).as_str(), hashes().len()), ("cut sh", 5));
         // and alone it is the list
         put(&aside, &map(&[("z", "aside")]));
         fs::remove_file(new.join("installed_sources.json")).unwrap();
