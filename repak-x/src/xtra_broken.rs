@@ -204,8 +204,12 @@ fn settle_marks(known: &mut HashMap<PathBuf, Found>, game: &str, now: Vec<Read>)
     let (mut out, mut unread, mut waits) = (HashMap::new(), HashSet::new(), Vec::new());
     for Read { utoc: u, marks, before, after: at } in now {
         if before.is_none() && at.is_none() {
-            // its .ucas is not there now (a swap has it aside): what was found stays, and nothing new is said
-            out.extend(known.get(u).and_then(|k| k.2).map(|m| (u.clone(), m)));
+            // its .ucas is not there now (a swap has it aside, a copy is under way): what was found stays, and with nothing
+            // found nothing is said. No work is left: the list changes, and is checked again, once the file is there
+            match known.get(u).and_then(|k| k.2) {
+                Some(m) => { out.insert(u.clone(), m); }
+                None => { unread.insert(u.clone()); }
+            }
             continue;
         }
         match marks.filter(|_| before == at) {
@@ -1388,6 +1392,9 @@ mod tests {
         known.insert(b.clone(), (at(1), "g1".into(), Some((3, 0))));
         let (marks, unread, waits) = settle_marks(&mut known, "g1", vec![Read { utoc: &b, marks: Some(None), before: None, after: None }]);
         assert!(marks.get(&b) == Some(&(3, 0)) && unread.is_empty() && waits.is_empty() && known[&b].2 == Some((3, 0)), "a swap has its .ucas aside: its badge stays");
+        let new = PathBuf::from("new");
+        let (marks, unread, waits) = settle_marks(&mut known, "g1", vec![Read { utoc: &new, marks: Some(None), before: None, after: None }]);
+        assert!(marks.is_empty() && unread.contains(&new) && waits.is_empty(), "nothing is known of it yet: no verdict without its marks");
         // an updated mod is another file: what was found in the old one is never said of it
         let (marks, unread, _) = settle_marks(&mut known, "g1", vec![Read { utoc: &a, marks: None, before: at(2), after: at(2) }]);
         assert!(marks.is_empty() && unread.contains(&a));
