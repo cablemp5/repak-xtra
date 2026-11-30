@@ -49,10 +49,11 @@ fn one() -> MutexGuard<'static, ()> {
 }
 
 /// The saved list: slot id -> the name of the file it was made from. One that is there but cannot be read (another program
-/// holds it) is an error, never an empty list: the next save would write that over it.
+/// holds it) is an error, never an empty list: the next save would write that over it. Nor is one that does not parse (cut
+/// short by an earlier version): every slot with a WAV stays, only the names are gone.
 fn names(dir: &Path) -> Result<BTreeMap<String, String>, String> {
     match std::fs::read(dir.join("names.json")) {
-        Ok(b) => Ok(serde_json::from_slice(&b).unwrap_or_default()),
+        Ok(b) => Ok(serde_json::from_slice(&b).unwrap_or_else(|_| slots().into_iter().filter(|s| wav_in(dir, &s.id).is_file()).map(|s| (s.id, "Your sound".into())).collect())),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
         Err(e) => Err(format!("The list of your sounds could not be read: {e}")),
     }
@@ -76,12 +77,15 @@ fn put(dir: &Path, slot: &str, name: String, wav: &[u8]) -> Result<(), String> {
     let _one = one();
     let path = wav_in(dir, slot);
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let mut n = names(dir)?;
-    // written beside it, then swapped in: a failed write keeps the slot's last sound
+    let was = names(dir)?;
+    // written beside it, then swapped in, the name before the WAV: whatever fails, the slot keeps its last sound and name
     let part = path.with_extension("part");
-    std::fs::write(&part, wav).and_then(|_| std::fs::rename(&part, &path)).map_err(|e| { let _ = std::fs::remove_file(&part); e.to_string() })?;
+    let drop_part = |e: String| { let _ = std::fs::remove_file(&part); e };
+    std::fs::write(&part, wav).map_err(|e| drop_part(e.to_string()))?;
+    let mut n = was.clone();
     n.insert(slot.to_string(), name);
-    save_names(dir, &n)
+    save_names(dir, &n).map_err(drop_part)?;
+    std::fs::rename(&part, &path).map_err(|e| { let _ = save_names(dir, &was); drop_part(e.to_string()) })
 }
 
 fn clear(dir: &Path, slot: &str) -> Result<(), String> {
@@ -206,6 +210,7 @@ pub fn sounds_clear(slot: String) -> Result<(), String> {
 /// A slot's saved WAV, to play it.
 #[tauri::command(async)]
 pub fn sounds_get(slot: String) -> Result<tauri::ipc::Response, String> {
+    let _one = one();
     std::fs::read(wav_of(&slot)?).map(tauri::ipc::Response::new).map_err(|_| "This slot has no sound.".to_string())
 }
 
@@ -448,9 +453,30 @@ mod tests {
         let (shown, made) = ids(dir);
         assert_eq!(shown, vec![all[0].id.clone()]);
         assert_eq!(made, shown);
-        // a list that does not parse: nothing shown, so nothing built
+        // a list cut short by an earlier version: each slot with a WAV is shown and built, and the next save loses none
         std::fs::write(dir.join("names.json"), b"{\"comb").unwrap();
-        assert_eq!(ids(dir), (vec![], vec![]));
+        let both: Vec<String> = [&all[0].id, &all[2].id].into_iter().cloned().collect::<BTreeSet<_>>().into_iter().collect();
+        assert_eq!(ids(dir), (both.clone(), both));
+        put(dir, &all[1].id, "b.wav".into(), b"b").unwrap();
+        assert_eq!(filled(dir).unwrap().len(), 3);
+        assert_eq!(names(dir).unwrap()[&all[0].id], "Your sound");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_save_that_fails_keeps_the_last_sound_and_its_name() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let (dir, all) = (d.path(), slots());
+        put(dir, &all[0].id, "old.wav".into(), b"old").unwrap();
+        // the list can be read but not replaced, then the WAV cannot
+        for held in ["names.json".to_string(), format!("{}.wav", all[0].id)] {
+            let _held = std::fs::OpenOptions::new().read(true).share_mode(1).open(dir.join(&held)).unwrap();
+            assert!(put(dir, &all[0].id, "new.wav".into(), b"new").is_err(), "{held}");
+            assert!(put(dir, &all[1].id, "other.wav".into(), b"other").is_err() || held != "names.json");
+            assert_eq!((names(dir).unwrap()[&all[0].id].as_str(), std::fs::read(wav_in(dir, &all[0].id)).unwrap().as_slice()), ("old.wav", &b"old"[..]), "{held}");
+            assert!(!wav_in(dir, &all[0].id).with_extension("part").exists() && !dir.join("names.json.part").exists(), "{held}: nothing is left beside them");
+        }
     }
 
     #[test]

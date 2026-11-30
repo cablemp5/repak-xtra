@@ -84,9 +84,11 @@ async function toWav(bytes: ArrayBuffer): Promise<{ wav: Uint8Array; cut: boolea
 /** Where a menu of height `h` goes beside a button (`top` and `bottom`), with its gap from the button and from the room's
  *  ends taken off: below it, else above it, else in the larger of the two, cut to what is there (it scrolls). Pure. */
 export function menuPlace(b: { top: number; bottom: number }, room: { top: number; bottom: number }, h: number): { top: number; height: number } {
-  const below = room.bottom - 8 - (b.bottom + 6), above = b.top - 6 - (room.top + 8)
+  const lo = room.top + 8, hi = room.bottom - 8
+  const under = Math.max(b.bottom + 6, lo), over = Math.min(b.top - 6, hi) // the button itself can be outside: a window made smaller
+  const below = hi - under, above = over - lo
   const height = Math.max(0, Math.min(h, h <= below ? below : Math.max(above, below)))
-  return { top: h <= below || (h > above && below >= above) ? b.bottom + 6 : b.top - 6 - height, height }
+  return { top: h <= below || (h > above && below >= above) ? under : over - height, height }
 }
 if (import.meta.env?.DEV) {
   const room = { top: 32, bottom: 764 }, at = (top: number, h = 420) => menuPlace({ top, bottom: top + 32 }, room, h)
@@ -94,6 +96,7 @@ if (import.meta.env?.DEV) {
   console.assert(at(700).top === 274 && at(700).height === 420, 'else over it')
   console.assert([60, 100, 340, 380, 420, 700, 730].every(t => { const p = at(t); return p.top >= 40 && p.top + p.height <= 756 && (p.top >= t + 38 || p.top + p.height <= t - 6) }), 'never under the title bar, the log bar, or its button')
   console.assert(at(400).top === 40 && at(400).height === 354 && at(340).top === 378 && at(340).height === 378, 'fits neither way: the larger side, cut')
+  console.assert([-60, 10, 780, 2000].every(t => { const p = at(t); return p.height > 0 && p.top >= 40 && p.top + p.height <= 756 }), 'a button scrolled or resized out of the room leaves it in the room')
 }
 
 /** A slot's Built-in menu: each of the app's own sounds, with a play button to hear it and its name to pick it. In a
@@ -200,7 +203,7 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
     audio.current = null
     setPlaying(null)
   }
-  useEffect(() => { if (!shown) stop() }, [shown])
+  useEffect(() => { if (!shown) { stop(); setMenuFor(null) } }, [shown]) // a menu left open never comes back with the tab
 
   /** A dropped or browsed file into a slot. True when the slot got its sound. */
   const assign = (slot: Slot, path: string, seq = ++dropSeq.current) => put(slot, fileName(path), async () => {
@@ -481,7 +484,7 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
             )
           })}
         </ul>
-        {shown && menuFor && <PresetMenu key={menuFor.slot.id} anchor={menuFor.anchor} onPick={p => pickPreset(menuFor.slot, menuFor.anchor, p)} onClose={closeMenu} />}
+        {menuFor && <PresetMenu key={menuFor.slot.id} anchor={menuFor.anchor} onPick={p => pickPreset(menuFor.slot, menuFor.anchor, p)} onClose={closeMenu} />}
       </div>
       </div>
     </section>
