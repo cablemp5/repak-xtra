@@ -139,7 +139,8 @@ fn clear_at(root: &Path, ids: &[String]) -> Result<u64, String> {
     let picked: Vec<_> = ids.iter().map(|id| SECTIONS.iter().find(|s| s.0 == id).ok_or(format!("Unknown section {id}"))).collect::<Result<_, _>>()?;
     let mut freed = 0;
     for (_, parts) in picked {
-        for p in parts.iter().flat_map(|part| part_paths(root, part)) {
+        // of Recently deleted, not what a change that was cut short still needs
+        for p in parts.iter().flat_map(|part| if *part == "trash" { crate::xtra_trash::clearable(&root.join(part)) } else { part_paths(root, part) }) {
             let before = size(&p);
             let _ = if p.is_dir() { fs::remove_dir_all(&p) } else { fs::remove_file(&p) };
             freed += before.saturating_sub(size(&p));

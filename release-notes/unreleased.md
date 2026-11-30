@@ -74,3 +74,7 @@
 - Changed loadouts and the Library's selection to switch whole or not at all when the game has one of their mods locked
 - Fixed an update, a restore from Recently deleted or a backup, and Recompress leaving half a mod when a file could not move
 - Changed Decrypt to decrypt each block in place and check every chunk before anything is replaced: about 3 to 9 times faster on large mods
+- Fixed an interrupted update losing its only copy of a mod when repakxtra was next opened more than 7 days later
+- Fixed a mod copied into a folder while that folder was being deleted being lost
+- Fixed a folder delete stopping half way when a file was in use: it now puts everything back and offers Retry
+- Fixed the whole app waiting while a large folder was deleted, moved, or renamed

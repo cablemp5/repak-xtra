@@ -4865,10 +4865,14 @@ async fn create_folder(
     Ok(name)
 }
 
+/// repakxtra: a file, or a link to one, without asking the disk again for each (a folder of thousands is counted at every change).
+fn is_file_entry(e: &std::fs::DirEntry) -> bool {
+    e.file_type().is_ok_and(|t| t.is_file() || (t.is_symlink() && e.path().is_file()))
+}
+
 #[tauri::command]
 async fn get_folders(state: State<'_, Arc<Mutex<AppState>>>) -> Result<Vec<ModFolder>, String> {
-    let state = state.lock().unwrap();
-    let game_path = &state.game_path;
+    let game_path = &state.lock().unwrap().game_path.clone(); // repakxtra: copied, so the walk never holds up other commands
 
     if !game_path.exists() {
         return Ok(Vec::new());
@@ -4890,7 +4894,7 @@ async fn get_folders(state: State<'_, Arc<Mutex<AppState>>>) -> Result<Vec<ModFo
                 .filter_map(|e| e.ok())
                 .filter(|e| {
                     let path = e.path();
-                    if path.is_file() {
+                    if is_file_entry(e) { // repakxtra
                         let ext = path.extension().and_then(|s| s.to_str());
                         ext == Some("pak")
                             || ext == Some("bak_repak")
@@ -4925,7 +4929,7 @@ async fn get_folders(state: State<'_, Arc<Mutex<AppState>>>) -> Result<Vec<ModFo
     {
         let path = entry.path();
 
-        if path.is_dir() {
+        if entry.file_type().is_dir() || (entry.file_type().is_symlink() && path.is_dir()) { // repakxtra: the walk knows, no extra disk stat per file
             // Calculate relative path from game_path to get ID
             let relative_path = path
                 .strip_prefix(game_path)
@@ -4961,7 +4965,7 @@ async fn get_folders(state: State<'_, Arc<Mutex<AppState>>>) -> Result<Vec<ModFo
                         .filter_map(|e| e.ok())
                         .filter(|e| {
                             let p = e.path();
-                            if p.is_file() {
+                            if is_file_entry(e) { // repakxtra
                                 let ext = p.extension().and_then(|s| s.to_str());
                                 ext == Some("pak")
                                     || ext == Some("bak_repak")
@@ -4996,8 +5000,7 @@ async fn get_folders(state: State<'_, Arc<Mutex<AppState>>>) -> Result<Vec<ModFo
 async fn get_root_folder_info(
     state: State<'_, Arc<Mutex<AppState>>>,
 ) -> Result<RootFolderInfo, String> {
-    let state = state.lock().unwrap();
-    let game_path = &state.game_path;
+    let game_path = &state.lock().unwrap().game_path.clone(); // repakxtra: copied, so the walk never holds up other commands
 
     if !game_path.exists() {
         return Err("Game path does not exist".to_string());
@@ -5047,12 +5050,14 @@ async fn delete_folder(
     id: String,
     state: State<'_, Arc<Mutex<AppState>>>,
     window: Window,
-) -> Result<Vec<String>, String> { // repakxtra: the trash ids of its files, for Undo
+) -> Result<xtra_trash::DeletedFolder, String> { // repakxtra: the trash ids of its files, for Undo
+    let game_path = state.lock().unwrap().game_path.clone(); // repakxtra: the one picked as it was asked for, also after a wait
     let _one = xtra_trash::ONE_MOVE.lock().await; // repakxtra: never beside a restore
     let _mutation = crate::xtra_mutation::edit()?;
     crate::xtra_identity::upstream_guard()?; // repakxtra: not while Repak X is open (both change the same files)
-    let state = state.lock().unwrap();
-    let game_path = &state.game_path;
+    // repakxtra: the files move on a blocking worker without the settings, so a big folder never holds up the rest of the app
+    crate::blocking(move || {
+    let game_path = &game_path;
 
     let root_name = game_path.file_name().and_then(|n| n.to_str()).unwrap_or("");
     if id == root_name {
@@ -5102,14 +5107,13 @@ async fn delete_folder(
     }
 
     match xtra_trash::discard_tree(&folder_path) { // repakxtra: its mods go to Recently deleted (plain path: shown there)
-        Ok(ids) => Ok(ids),
+        Ok(done) => Ok(done),
         Err(e) => {
-            if xtra_ops::tagged(&e) { return Err(e) } // repakxtra: the shared dialog
-            let error_msg = format!("Failed to delete folder: {}", e);
-            toast_events::emit_folder_delete_failed(&window, &error_msg);
-            Err(error_msg)
+            toast_events::emit_folder_delete_failed(&window, &e); // repakxtra: not for one the shared dialog says
+            Err(e)
         }
     }
+    }).await
 }
 
 #[tauri::command]
@@ -5119,10 +5123,11 @@ async fn rename_folder(
     state: State<'_, Arc<Mutex<AppState>>>,
     window: Window,
 ) -> Result<String, String> {
+    let (state, game_path) = (state.inner().clone(), state.lock().unwrap().game_path.clone()); // repakxtra: as delete_folder
+    let _one = xtra_trash::ONE_MOVE.lock().await; // repakxtra: never beside a folder delete or a restore
     let _mutation = crate::xtra_mutation::edit()?;
     crate::xtra_identity::upstream_guard()?; // repakxtra: not while Repak X is open (both change the same files)
-    let mut state = state.lock().unwrap();
-    let game_path = state.game_path.clone();
+    crate::blocking(move || {
 
     // Prevent renaming root folder
     if id == game_path.file_name().and_then(|n| n.to_str()).unwrap_or("") {
@@ -5172,10 +5177,10 @@ async fn rename_folder(
         toast_events::emit_folder_rename_failed(&window, &error_msg);
         return Err(error_msg);
     }
-    xtra_tags::folder_moved(&mut state, &id, &new_id); // repakxtra: its mods' tags follow
-    let _ = save_state(&state);
+    xtra_tags::after_move(&state, &game_path, |s| xtra_tags::folder_moved(s, &id, &new_id)); // repakxtra: its mods' tags follow
 
     Ok(new_id)
+    }).await
 }
 
 /// Move a folder under a different parent (or to root).
@@ -5192,10 +5197,11 @@ async fn move_folder(
     state: State<'_, Arc<Mutex<AppState>>>,
     window: Window,
 ) -> Result<String, String> {
+    let (state, game_path) = (state.inner().clone(), state.lock().unwrap().game_path.clone()); // repakxtra: as delete_folder
+    let _one = xtra_trash::ONE_MOVE.lock().await; // repakxtra: never beside a folder delete or a restore
     let _mutation = crate::xtra_mutation::edit()?;
     crate::xtra_identity::upstream_guard()?; // repakxtra: not while Repak X is open (both change the same files)
-    let mut state = state.lock().unwrap();
-    let game_path = state.game_path.clone();
+    crate::blocking(move || {
 
     let root_name = game_path
         .file_name()
@@ -5273,10 +5279,10 @@ async fn move_folder(
         toast_events::emit_folder_rename_failed(&window, &error_msg);
         return Err(error_msg);
     }
-    xtra_tags::folder_moved(&mut state, &id, &new_id); // repakxtra: its mods' tags follow
-    let _ = save_state(&state);
+    xtra_tags::after_move(&state, &game_path, |s| xtra_tags::folder_moved(s, &id, &new_id)); // repakxtra: its mods' tags follow
 
     Ok(new_id)
+    }).await
 }
 
 #[tauri::command]
@@ -5289,9 +5295,10 @@ async fn assign_mod_to_folder(
 ) -> Result<String, String> { // repakxtra: where it ended up (Keep both gives it a new name)
     crate::xtra_builtins::fixed_place(Path::new(&mod_path))?; // repakxtra
     let _mutation = crate::xtra_mutation::edit()?;
+    let (state, game_path, allow_overwrite) = { let s = state.lock().unwrap(); (state.inner().clone(), s.game_path.clone(), s.allow_mod_overwrite) }; // repakxtra: as delete_folder
+    let _one = xtra_trash::ONE_MOVE.lock().await; // repakxtra: never beside a folder delete or a restore
     crate::xtra_identity::upstream_guard()?; // repakxtra: not while Repak X is open (both change the same files)
-    let mut state = state.lock().unwrap(); // repakxtra: mut, its tags follow
-    let game_path = state.game_path.clone();
+    crate::blocking(move || {
     let game_path = &game_path;
     let source_path = PathBuf::from(&mod_path);
 
@@ -5329,14 +5336,14 @@ async fn assign_mod_to_folder(
         None => (dest_path, None),
     };
     let taken = ["pak", "bak_repak", "pak_disabled", "utoc", "ucas"].iter().any(|x| dest_path.with_extension(x).exists());
-    if mode.is_none() && !state.allow_mod_overwrite && dest_path.parent() != source_path.parent() && taken {
+    if mode.is_none() && !allow_overwrite && dest_path.parent() != source_path.parent() && taken {
         let error_msg = xtra_ops::collision("A mod with the same file name is already in that folder."); // repakxtra: the shared dialog
         toast_events::emit_move_failed(&window, &error_msg);
         return Err(error_msg);
     }
 
     // Move the mod together with its .utoc and .ucas files (IoStore files)
-    let moved = if state.allow_mod_overwrite && mode.is_none() { // repakxtra: mode
+    let moved = if allow_overwrite && mode.is_none() { // repakxtra: mode
         replace_mod_files(&source_path, &dest_path)
     } else {
         rename_mod_files(&source_path, &dest_path)
@@ -5347,11 +5354,10 @@ async fn assign_mod_to_folder(
         toast_events::emit_move_failed(&window, &error_msg);
         return Err(error_msg);
     }
-    if xtra_tags::renamed(&mut state, &source_path, &dest_path, false) { // repakxtra: its tags follow (keys hold the folder; Keep both renames)
-        let _ = save_state(&state);
-    }
+    xtra_tags::after_move(&state, game_path, |s| xtra_tags::renamed(s, &source_path, &dest_path, false)); // repakxtra: its tags follow (keys hold the folder; Keep both renames)
 
     Ok(dest_path.to_string_lossy().into_owned())
+    }).await
 }
 
 #[tauri::command]
@@ -9064,7 +9070,7 @@ fn main() {
     xtra_identity::carry_over_webview_storage(); // repakxtra: before the window opens
     xtra_cleanup::on_start(); // repakxtra: Settings > Storage sections marked to clear at the next start
     xtra_vfx::retire_stale_vfx(); // repakxtra: stale VFX caches renamed out of use before any command can pick one
-    std::thread::spawn(|| { xtra_vfx::sweep_work_dirs(); xtra_trash::purge_expired(); xtra_previews::sweep_stale_work() }); // repakxtra: work folders an app closed mid-check left in %TEMP%, retired caches, expired trash
+    std::thread::spawn(|| { xtra_vfx::sweep_work_dirs(); xtra_previews::sweep_stale_work() }); // repakxtra: work folders an app closed mid-check left in %TEMP%, retired caches
     if let Ok(exe_path) = std::env::current_exe() {
         if let Some(exe_dir) = exe_path.parent() {
             // Cleanup old uassettool folder from previous versions
@@ -9258,10 +9264,11 @@ fn main() {
             let mods = app.state::<Arc<Mutex<AppState>>>().lock().unwrap().game_path.clone();
             std::thread::spawn(move || {
                 // first: a cut-short swap's files may still sit in a staging folder the sweep removes
-                let (said, waits) = crate::xtra_journal::recover();
+                let (said, waits) = crate::xtra_journal::recover(&mods);
                 for s in said {
                     ui_log::warn("Mods", s);
                 }
+                crate::xtra_trash::purge_expired(); // after it: what it puts back can be older than that
                 // one that waits for the game to close needs its staging folder at the next start
                 if !waits { crate::xtra_bundle::sweep_staging(&mods, started); }
                 crate::xtra_snapshot::sweep_staging(started);

@@ -2561,10 +2561,10 @@ function App() {
     // No confirmation prompt needed here, the hold-to-delete button handles the intent
 
     try {
-      const deleted = await runOp('delete this folder', () => invoke<string[] | null>('delete_folder', { id: folderId }), { modes: false }) // repakxtra: game open or a mod loaded asks
+      const deleted = await runOp('delete this folder', () => invoke<{ ids: string[]; stayed: string | null } | null>('delete_folder', { id: folderId }), { modes: false }) // repakxtra: game open, a mod loaded, or a file in use asks
       if (!deleted) return
-      const trashIds = deleted.value
-      if (selectedFolderId === folderId) {
+      const { ids: trashIds = [], stayed } = deleted.value ?? {} // repakxtra: stayed says what keeps the folder (a file that arrived meanwhile)
+      if (selectedFolderId === folderId && !stayed) {
         setSelectedFolderId('all')
       }
 
@@ -2593,10 +2593,11 @@ function App() {
 
       await loadFolders()
       await loadMods()
-      setStatus('Folder deleted')
+      setStatus(stayed ?? 'Folder deleted')
       // repakxtra: Undo puts its mods (and so the folder) back, as for mods
       const name = folders.find(f => f.id === folderId)?.name ?? folderId.split('/').pop()
-      offerUndoDelete(alert, (trashIds ?? []).map(id => ({ id, path: '' })), async () => { await loadFolders(); await loadMods() }, undoBlocked, `folder ${name}`)
+      if (stayed && !trashIds.length) alert.warning('Folder not deleted', `${stayed}.`)
+      offerUndoDelete(alert, trashIds.map(id => ({ id, path: '' })), async () => { await loadFolders(); await loadMods() }, undoBlocked, stayed ? `what was in ${name}` : `folder ${name}`, stayed)
     } catch (error) {
       setStatus('Error deleting folder: ' + error)
     }

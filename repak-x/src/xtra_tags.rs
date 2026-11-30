@@ -70,12 +70,18 @@ pub fn moved(s: &mut crate::AppState, old: &Path, new: &Path, copy: bool) -> boo
     t.map(|t| s.mod_tags_by_key.insert(to, t)).is_some()
 }
 
+fn has_tags(s: &crate::AppState, key: &str) -> bool {
+    s.mod_tags_by_key.get(key).is_some_and(|t| !t.is_empty())
+}
+
 /// An in-app rename, move, update, or priority change put the mod at `old` at `new` (`copy`: a copy, `old` stays): its
 /// tags follow (`moved`), and the old map mirrors both names. Old tags not migrated yet go to `new`'s key and stay in the
 /// old map for that name's other mods: never under `new`'s name there, where the migration would give them to its
 /// namesakes. True when anything changed.
 pub fn renamed(s: &mut crate::AppState, old: &Path, new: &Path, copy: bool) -> bool {
     let copy = copy || crate::xtra_fingerprints::is_away(s, &key(s, old)); // another install still has it under its old name
+    let (at, gone_to) = (key(s, old), key(s, new));
+    let free = !has_tags(s, &gone_to);
     let mut changed = moved(s, old, new, copy);
     let (from, to) = (crate::get_mod_key(old), crate::get_mod_key(new));
     if unmigrated(s, &from) {
@@ -88,6 +94,11 @@ pub fn renamed(s: &mut crate::AppState, old: &Path, new: &Path, copy: bool) -> b
     } else if changed || from != to {
         mirror(s, old);
     }
+    // also without any: a tag it gets there before the next scan is its own too. Not under a name that had tags already:
+    // whose they are, the scan finds out (a mod it replaced or shares the name with, a deleted one, or its own from before)
+    if at != gone_to {
+        crate::xtra_fingerprints::tags_moved(s, &[(at, (gone_to, free))].into());
+    }
     if changed || from != to {
         mirror(s, new);
         changed = true;
@@ -95,20 +106,38 @@ pub fn renamed(s: &mut crate::AppState, old: &Path, new: &Path, copy: bool) -> b
     changed
 }
 
+/// `change` (tags that follow files a command just moved, with the settings free meanwhile) and a save if it changed
+/// anything. Nothing when the mods folder is no longer `root`: the keys are relative to it.
+pub fn after_move(state: &std::sync::Mutex<crate::AppState>, root: &Path, change: impl FnOnce(&mut crate::AppState) -> bool) {
+    let mut s = state.lock().unwrap();
+    if s.game_path == root && change(&mut s) {
+        let _ = crate::save_state(&s);
+    }
+}
+
 /// The tags of every mod in folder `old` (relative to the mods folder, "/" between parts) and below follow it to `new`.
-pub fn folder_moved(s: &mut crate::AppState, old: &str, new: &str) {
+/// True when there were any mods or tags.
+pub fn folder_moved(s: &mut crate::AppState, old: &str, new: &str) -> bool {
     let (old, new) = (old.trim_matches('/').to_lowercase(), new.trim_matches('/').to_lowercase());
-    let under = |k: &str| k.strip_prefix(old.as_str()).filter(|r| r.starts_with('|') || r.starts_with('/')).map(str::to_string);
-    let keys: Vec<(String, String)> = s.mod_tags_by_key.keys().filter_map(|k| under(k).map(|r| (k.clone(), format!("{new}{r}")))).collect();
+    if old == new {
+        return false; // only its case changed
+    }
+    let under = |k: &String| k.strip_prefix(old.as_str()).filter(|r| r.starts_with('|') || r.starts_with('/')).map(|r| (k.clone(), format!("{new}{r}")));
+    let mods = crate::xtra_fingerprints::here(s);
+    let keys: std::collections::BTreeSet<(String, String)> = s.mod_tags_by_key.keys().chain(&mods).filter_map(under).collect();
+    let any = !keys.is_empty();
+    let notes = keys.iter().map(|(from, to)| (from.clone(), (to.clone(), !has_tags(s, to)))).collect();
     for (from, to) in keys {
         if !s.mod_tags_by_key.contains_key(&to) {
             let kept = crate::xtra_fingerprints::is_away(s, &from); // for a mod another install has there
             let t = if kept { s.mod_tags_by_key.get(&from).cloned() } else { s.mod_tags_by_key.remove(&from) };
             if let Some(t) = t {
-                s.mod_tags_by_key.insert(to, t);
+                s.mod_tags_by_key.insert(to.clone(), t);
             }
         }
     }
+    crate::xtra_fingerprints::tags_moved(s, &notes); // as `renamed`
+    any
 }
 
 /// Copies the old map's names into the new map for the installed mods at `paths` (a whole scan of `root`, never one
@@ -162,6 +191,20 @@ mod tests {
     }
     fn tags(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn a_mods_folder_picked_during_a_move_gets_none_of_its_tags() {
+        let state = std::sync::Mutex::new(st());
+        set(&mut state.lock().unwrap(), &p("A/Skin.pak"), tags(&["red"]));
+        let moved = |s: &mut crate::AppState| folder_moved(s, "A", "B");
+        state.lock().unwrap().game_path = PathBuf::from("D:/other/~mods");
+        after_move(&state, &root(), moved);
+        state.lock().unwrap().game_path = root();
+        assert_eq!(of(&state.lock().unwrap(), &p("A/Skin.pak")), tags(&["red"]));
+        after_move(&state, &root(), moved);
+        assert_eq!(of(&state.lock().unwrap(), &p("B/Skin.pak")), tags(&["red"]));
+        assert!(!moved(&mut state.lock().unwrap()), "nothing left to follow");
     }
 
     #[test]
