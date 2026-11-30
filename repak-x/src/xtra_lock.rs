@@ -221,8 +221,8 @@ struct Loaded {
     keys: HashSet<String>,
 }
 
-/// None whenever it is not certain: everything is locked then.
-fn loaded(w: &World, paks: &Path, mods: &str, disk: &mut Disk) -> Option<Loaded> {
+/// None whenever it is not certain: everything is locked then. `hint`: only for what the interface shows.
+fn loaded(w: &World, paks: &Path, mods: &str, disk: &mut Disk, hint: bool) -> Option<Loaded> {
     if !w.galacta_mode {
         return None;
     }
@@ -252,7 +252,7 @@ fn loaded(w: &World, paks: &Path, mods: &str, disk: &mut Disk) -> Option<Loaded>
         keys.insert(key_of(&rest));
     }
     // another loader mounts mods this file knows nothing of
-    if other_loader(&paks.join(mods), w.game, &text) {
+    if other_loader(&paks.join(mods), w.game, &text, hint) {
         return None;
     }
     Some(Loaded { paks: paks.to_path_buf(), mods: mods.to_string(), keys })
@@ -261,43 +261,37 @@ fn loaded(w: &World, paks: &Path, mods: &str, disk: &mut Disk) -> Option<Loaded>
 /// A walk for another loader: what it found, and what it looked at.
 struct Walked {
     mods: PathBuf,
-    /// When the answer was last sure
     at: Instant,
     /// The game session and Galacta's state file then
     game: Option<u64>,
     text: String,
-    /// Each folder with its modified time, which a file that comes, goes, or is renamed in it changes (a drive that keeps no
-    /// such times still has the two above). None: it changed so shortly before the walk that the walk can have missed it
+    /// Each folder with its modified time, which a file that comes, goes, or is renamed in it changes. None: it changed so
+    /// shortly before the walk that the walk can have missed it, or it could not be read whole
     folders: Vec<(PathBuf, Option<SystemTime>)>,
     on: bool,
 }
 
 /// Another loader is on, as of a second ago: the walk over the whole library is too much for each file of a batch, and a
-/// loader put in while the game runs is only mounted at its next start. The interface asks every 5 s while the game runs:
-/// a library in which nothing changed is not walked again.
-fn other_loader(mods: &Path, game: Option<u64>, text: &str) -> bool {
+/// loader put in while the game runs is only mounted at its next start. What the interface shows (`hint`, asked every 5 s
+/// while the game runs) is also as of the last walk while no folder changed since. A change to a mod never goes by that.
+fn other_loader(mods: &Path, game: Option<u64>, text: &str, hint: bool) -> bool {
     static LAST: Mutex<Option<Walked>> = Mutex::new(None);
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
     if cfg!(test) {
         *last = None;
     }
-    look_for_loader(&mut last, mods, game, text, Duration::from_secs(1), &mut crate::xtra_setup::other_loader_on)
+    look_for_loader(&mut last, mods, game, text, hint, Duration::from_secs(1), &mut crate::xtra_setup::other_loader_on)
 }
 
-fn look_for_loader(last: &mut Option<Walked>, mods: &Path, game: Option<u64>, text: &str, soon: Duration, walk: &mut dyn FnMut(&Path) -> (bool, Vec<PathBuf>)) -> bool {
+fn look_for_loader(last: &mut Option<Walked>, mods: &Path, game: Option<u64>, text: &str, hint: bool, soon: Duration, walk: &mut dyn FnMut(&Path) -> (bool, Vec<PathBuf>, bool)) -> bool {
     let changed = |f: &Path| std::fs::metadata(f).and_then(|m| m.modified()).ok();
-    if let Some(w) = last.as_mut().filter(|w| w.mods == mods) {
-        if w.at.elapsed() < soon {
-            return w.on;
-        }
-        if w.game == game && w.text == text && w.folders.iter().all(|(f, t)| t.is_some() && changed(f) == *t) {
-            w.at = Instant::now();
-            return w.on;
-        }
+    let same = |w: &Walked| w.game == game && w.text == text && w.folders.iter().all(|(f, t)| t.is_some() && changed(f) == *t);
+    if let Some(w) = last.as_ref().filter(|w| w.mods == mods && (w.at.elapsed() < soon || hint && same(w))) {
+        return w.on;
     }
     let began = SystemTime::now() - Duration::from_secs(2);
-    let (on, folders) = walk(mods);
-    let folders = folders.into_iter().map(|f| { let t = changed(&f).filter(|t| *t < began); (f, t) }).collect();
+    let (on, folders, whole) = walk(mods);
+    let folders = folders.into_iter().map(|f| { let t = changed(&f).filter(|t| whole && *t < began); (f, t) }).collect();
     *last = Some(Walked { mods: mods.to_path_buf(), at: Instant::now(), game, text: text.to_string(), folders, on });
     on
 }
@@ -423,7 +417,7 @@ fn decide(w: &World, paths: &[PathBuf]) -> Result<(), String> {
             return Err(all());
         }
         if state.is_none() {
-            state = Some(loaded(w, &paks, &rest[0], &mut disk).ok_or_else(all)?);
+            state = Some(loaded(w, &paks, &rest[0], &mut disk, false).ok_or_else(all)?);
         }
         let s = state.as_ref().ok_or_else(all)?;
         let key = key_of(&rest);
@@ -661,7 +655,7 @@ fn status(w: &World, mods: &Path) -> Status {
     if w.bypass || w.game.is_none() {
         return Status { mode: "open", keys: Vec::new(), loaders: Vec::new(), toggle_key };
     }
-    let state = under_paks(mods).filter(|(_, r)| r.len() == 1).and_then(|(paks, r)| loaded(w, &paks, &r[0], &mut Disk::default()));
+    let state = under_paks(mods).filter(|(_, r)| r.len() == 1).and_then(|(paks, r)| loaded(w, &paks, &r[0], &mut Disk::default(), true));
     let mode = if state.is_some() { "loaded" } else { "all" };
     let mut keys: Vec<String> = state.iter().flat_map(|s| s.keys.iter().cloned()).collect();
     keys.sort();
@@ -918,10 +912,11 @@ mod tests {
             std::fs::OpenOptions::new().write(true).custom_flags(0x0200_0000).open(d).unwrap().set_modified(t).unwrap();
         };
         let mut last = None;
+        let (hint, whole) = (std::cell::Cell::new(true), std::cell::Cell::new(true));
         let mut walks = |game: u64, text: &str, soon: u64| {
             let mut walked = false;
-            let mut walk = |m: &Path| { walked = true; crate::xtra_setup::other_loader_on(m) };
-            let on = look_for_loader(&mut last, &f.mods, Some(game), text, Duration::from_secs(soon), &mut walk);
+            let mut walk = |m: &Path| { walked = true; let (on, folders, all) = crate::xtra_setup::other_loader_on(m); (on, folders, all && whole.get()) };
+            let on = look_for_loader(&mut last, &f.mods, Some(game), text, hint.get(), Duration::from_secs(soon), &mut walk);
             (on, walked)
         };
         assert_eq!(walks(1, "a", 0), (false, true));
@@ -929,6 +924,14 @@ mod tests {
         settle(old);
         assert!(walks(1, "a", 0).1, "the times changed");
         assert_eq!(walks(1, "a", 0), (false, false), "nothing changed");
+        hint.set(false);
+        assert_eq!((walks(1, "a", 60).1, walks(1, "a", 0).1), (false, true), "a change to a mod goes by the last second's walk only");
+        hint.set(true);
+        whole.set(false);
+        assert!(walks(2, "a", 0).1 && walks(2, "a", 0).1, "a folder could not be read: walked again each time");
+        whole.set(true);
+        walks(1, "a", 0);
+        assert_eq!(walks(1, "a", 0), (false, false));
         assert!(walks(1, "b", 0).1, "the state file did");
         assert!(walks(2, "b", 0).1, "another game session");
         for loader in ["Sub/Deep/!ProjectSigeon_9999999_P.pak", "../!ProjectSigeon_9999999_P.pak"] {

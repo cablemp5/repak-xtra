@@ -301,9 +301,11 @@ fn find_galacta(mods: &Path) -> Option<PathBuf> {
 }
 
 /// Another mod loader is on: it mounts mods Galacta's state file knows nothing of (xtra_lock.rs). And the folders looked at,
-/// up to the one it was found in.
-pub(crate) fn other_loader_on(mods: &Path) -> (bool, Vec<PathBuf>) {
+/// up to the one it was found in, and whether each could be read.
+pub(crate) fn other_loader_on(mods: &Path) -> (bool, Vec<PathBuf>, bool) {
     let mut folders = vec![mods.to_path_buf()]; // also when it is a link
+    let whole = std::cell::Cell::new(true);
+    let read = |e: walkdir::Result<walkdir::DirEntry>| e.map_err(|_| whole.set(false)).ok();
     let like = |e: &walkdir::DirEntry| {
         let n = e.file_name().to_string_lossy().to_lowercase();
         !e.file_type().is_dir() && n.ends_with(".pak") /* a link to one too */ && n.contains("projectsigeon")
@@ -311,14 +313,14 @@ pub(crate) fn other_loader_on(mods: &Path) -> (bool, Vec<PathBuf>) {
     // a renamed copy too, as long as its name still says what it is, and one right in Paks
     let on = mods.parent().is_some_and(|p| {
         folders.push(p.to_path_buf());
-        walkdir::WalkDir::new(p).max_depth(1).into_iter().flatten().any(|e| like(&e))
-    }) || walkdir::WalkDir::new(mods).into_iter().flatten().any(|e| {
-        if e.file_type().is_dir() {
+        walkdir::WalkDir::new(p).max_depth(1).into_iter().filter_map(&read).any(|e| like(&e))
+    }) || walkdir::WalkDir::new(mods).into_iter().filter_map(&read).any(|e| {
+        if e.depth() > 0 && e.file_type().is_dir() {
             folders.push(e.path().to_path_buf());
         }
         like(&e)
     });
-    (on, folders)
+    (on, folders, whole.get())
 }
 
 fn find_loader(mods: &Path, stem: &str) -> Option<PathBuf> {
