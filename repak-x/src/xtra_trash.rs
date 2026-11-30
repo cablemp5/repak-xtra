@@ -117,7 +117,9 @@ pub(crate) fn discard_as(dir: &Path, path: &Path, home: &Path) -> io::Result<()>
     // The .from sidecar records where to restore to; written first, so trashed data always has one.
     // create_new: never overwrite a prior entry
     let mut record = fs::OpenOptions::new().write(true).create_new(true).open(&sidecar)?;
-    if let Err(e) = io::Write::write_all(&mut record, home.to_string_lossy().as_bytes()) {
+    // a mod's is on the disk before its file moves: without it a power loss would leave a file that Restore cannot place
+    let synced = |record: &fs::File| if crate::xtra_lock::is_mod_file(home) { record.sync_all() } else { Ok(()) };
+    if let Err(e) = io::Write::write_all(&mut record, home.to_string_lossy().as_bytes()).and_then(|()| synced(&record)) {
         drop(record);
         let _ = fs::remove_file(&sidecar);
         return Err(e);
@@ -562,10 +564,11 @@ fn restore_from(root: &Path, ids: &[String], mode: Option<&str>) -> Result<usize
         // that can be so for all of its mod (every container has the same .pak)
         let same = |r: &(PathBuf, PathBuf, PathBuf)| crate::xtra_datadir::same_content(&r.1, &r.2);
         let of = |o: &Path| crate::xtra_bundle::companion(o, "pak").to_string_lossy().to_lowercase();
-        // (a main file there under its other name, on or off, is another copy of it)
+        // (a main file there under its other name, on or off, with containers of this deletion is another copy of it. Without
+        // them it is the other one of a pair that shares its containers, which a delete leaves alone)
         let mains = |o: &Path| ["pak", "bak_repak", "pak_disabled", "pak.bak_repak"].map(|x| crate::xtra_bundle::companion(o, x));
         let others: std::collections::HashSet<String> = records.iter()
-            .filter(|r| (r.2.exists() && !same(r)) || (crate::xtra_bundle::is_main(&r.2) && mains(&r.2).iter().any(|m| m.exists() && !crate::xtra_bundle::same_name(m, &r.2))))
+            .filter(|r| (r.2.exists() && !same(r)) || (crate::xtra_bundle::is_main(&r.2) && records.iter().any(|o| o.2.exists() && o.2 != r.2 && of(&o.2) == of(&r.2)) && mains(&r.2).iter().any(|m| m.exists() && !crate::xtra_bundle::same_name(m, &r.2))))
             .map(|r| of(&r.2)).collect();
         let never_left: Vec<_> = records.iter().filter(|r| r.2.exists() && !others.contains(&of(&r.2))).cloned().collect();
         records.retain(|r| !never_left.contains(r));
@@ -1343,6 +1346,14 @@ mod tests {
         assert!(restore_from(&trash, &["b4".into()], None).unwrap_err().starts_with("[collision]"));
         assert_eq!(restore_from(&trash, &["b4".into()], Some("replace")).unwrap(), 2);
         assert!(pak.exists() && ucas.exists() && !off.exists());
+        // one of an on and an off copy that share their containers, its delete to another drive cut short: it never left
+        let dir = reserve_in(&trash, Some("b5".into())).unwrap();
+        put(&off, b"p");
+        discard(&dir, &pak).unwrap();
+        fs::copy(dir.join("M_9999999_P.pak"), &pak).unwrap();
+        assert_eq!(restore_from(&trash, &["b5".into()], None).unwrap(), 0);
+        assert!(pak.exists() && off.exists() && ucas.exists() && !dir.exists());
+        fs::remove_file(&off).unwrap();
         // another version with the same .pak is no such thing
         let dir = reserve_in(&trash, Some("b3".into())).unwrap();
         [&pak, &ucas].iter().for_each(|f| discard(&dir, f).unwrap());

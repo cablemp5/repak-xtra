@@ -249,7 +249,7 @@ fn recover_in(dir: &Path, mods_folder: &Path) -> (Vec<String>, bool) {
         let trashed: Vec<(&PathBuf, PathBuf)> = plan.trashed.iter().filter_map(|p| {
             let name = p.file_name()?;
             let there = entries.iter().map(|e| e.join(name)).find(|f| !gone(f) && crate::xtra_trash::was_at(f, p));
-            Some((p, there.or_else(|| Some(entries.first()?.join(format!("{}.not-there", name.to_string_lossy()))))?))
+            Some((p, there.or_else(|| Some(entries.first()?.join(".none")))?)) // (a place that is never there)
         }).collect();
         let is_update = |i: usize| !crate::xtra_lock::is_mod_file(&plan.renames[i].0); // a new file, else an original that got another name
         // only the file a rename moved (its file number): never one put back there since
