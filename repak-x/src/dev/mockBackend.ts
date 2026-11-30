@@ -630,8 +630,14 @@ function mockVfx(cmd: string, args: any): unknown {
     })
     case 'vfx_convert_json_to_uassets': return vfxStep().then(() => vfxAssets(args.outputDir))
     case 'vfx_pack_to_iostore': return vfxStep().then(() => `${args.outputBase}.utoc`)
-    case 'xtra_vfx_ready': return null
-    case 'xtra_vfx_place': {
+    // localStorage 'mock.refused': game, loaded, or backup refuses a Mod Updater run before it starts, mid the place step
+    case 'xtra_vfx_ready': case 'xtra_vfx_place': {
+      const how = localStorage.getItem('mock.refused')
+      const why = { game: ['game_running', 'Marvel Rivals is running. Close it, then try again. Nothing was changed.'], loaded: ['loaded', 'The game has Lime loaded: press F7 in the game to unload its mods, or close the game. Nothing was changed.'],
+        backup: ['', 'A backup or a storage cleanup is running. Wait for it to finish before changing mods.'] }[how === 'mid' ? 'game' : how ?? '']
+      if (why && cmd === 'xtra_vfx_place') throw `[refused] ${why[1]}`
+      if (why && how !== 'mid') throw why[0] ? `[${why[0]}] ${why[1]}` : why[1]
+      if (cmd === 'xtra_vfx_ready') return null
       const dir = String(args.source).replace(/[\\/][^\\/]*$/, ''), stem = String(args.source).split(/[\\/]/).pop()!.replace(/\.utoc$/i, '')
       const [, base, prio = ''] = stem.match(/^(.*?)((?:_\d+)?_P)?$/i) ?? [stem, stem]
       const keep = args.keepName !== false, partial = Boolean(args.partial)
