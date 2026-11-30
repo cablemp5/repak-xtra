@@ -700,11 +700,14 @@ html:not([data-show-quick-organize]) .dropzone-container { max-width: 720px; }
 [data-theme="light"] .mod-type-badge.nexus-badge { --tag: #b85a0c; }
 /* In <loadout> (custom/LoadoutTag.tsx): the VFX Updater's quiet hairline tag, a name that ellipsizes, and a hover that
    only brightens the name */
-.mod-type-badge.loadout-badge { display: inline-flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 56px; max-width: 180px; /* the one badge that gives way: the type after it stays on the row */ height: 24px !important; min-height: 0 !important;
+.mod-type-badge.loadout-badge { display: inline-flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 56px; max-width: 180px; overflow: hidden; /* the one badge that gives way: the type after it stays on the row */ height: 24px !important; min-height: 0 !important;
   padding: 0 8px !important; background: none !important; border: 1px solid var(--panel-border) !important; color: var(--text-secondary) !important;
   font-size: 11px !important; font-weight: 500 !important; cursor: pointer; transition: none; }
 /* the list beside an open details panel in the smallest window: the tag would read "In z…" and cut the type off */
-@container bulkbar (max-width: 460px) { .mod-list-grid.view-list .loadout-badge { display: none !important; } }
+@container bulkbar (max-width: 460px) {
+  .mod-list-grid.view-list .loadout-badge { display: none !important; }
+  .mod-list-grid.view-list .mod-main-row { min-width: 40% !important; }
+}
 .mod-type-badge.loadout-badge i { flex: none; font-style: normal; font-weight: 400; }
 .mod-type-badge.loadout-badge span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: color 0.15s ease; }
 .mod-type-badge.loadout-badge b { flex: none; font-weight: 500; }
