@@ -67,7 +67,9 @@ pub fn move_all(moves: &[(PathBuf, PathBuf)]) -> Result<(), String> {
                     stuck.push(format!("{} (should be {})", to.display(), from.display()));
                 }
             }
-            let mut msg = format!("Could not rename {}: {}", pair.0.display(), e);
+            // all back, and the file was in use: a refusal, tagged by who holds it, as the lock's own
+            let held = crate::xtra_ops::io(&e).filter(|_| stuck.is_empty());
+            let mut msg = held.unwrap_or_else(|| format!("Could not rename {}: {}", pair.0.display(), e));
             if !stuck.is_empty() {
                 msg.push_str(&format!(". These files could not be put back: {}", stuck.join(", ")));
             }
@@ -115,7 +117,8 @@ fn replace_with(moves: &[(PathBuf, PathBuf)], old: &[&PathBuf], dir: &Path) -> R
         if e.to_string().contains("Still in Recently deleted") {
             plan.keep();
         }
-        return Err(if crate::xtra_ops::tagged(&e.to_string()) { e.to_string() } else { format!("Could not move the old {} aside: {}", d.display(), e) });
+        let said = if crate::xtra_ops::tagged(&e.to_string()) { Some(e.to_string()) } else { crate::xtra_ops::io(&e) };
+        return Err(said.unwrap_or_else(|| format!("Could not move the old {} aside: {}", d.display(), e)));
     }
     // the replaced names are free now, so move_all sees new mods: asked for them as the mods they were
     let was: Vec<&Path> = moves.iter().map(|m| m.1.as_path()).chain(old.iter().map(|p| p.as_path())).collect();
@@ -368,6 +371,37 @@ mod tests {
         with(vec![Game::default(), started], || assert!(replace_with(&swap, &[&all[0], &all[1]], &trash).is_err_and(|e| crate::xtra_ops::tagged(&e))));
         assert_eq!(f.tree(), before);
         assert!(std::fs::read_dir(f.dir.path().join("trash")).map_or(true, |d| d.count() == 0));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_in_use_is_tagged_when_nothing_stays_moved() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let d = tmp("held");
+        for n in ["A.pak", "A.utoc", "new.pak", "new.utoc"] {
+            fs::write(d.join(n), n).unwrap();
+        }
+        let hold = |n: &str| fs::OpenOptions::new().read(true).share_mode(1).open(d.join(n)).unwrap();
+        // a rename: the .pak goes last, so the .utoc is back where it was
+        let held = hold("A.pak");
+        let e = move_all(&[(d.join("A.pak"), d.join("B.pak")), (d.join("A.utoc"), d.join("B.utoc"))]).unwrap_err();
+        assert!(crate::xtra_ops::tagged(&e) && d.join("A.utoc").exists(), "{e}");
+        // a swap: the files it replaces, then the ones that come in
+        let trash = d.join("trash");
+        fs::create_dir_all(&trash).unwrap();
+        let moves = [(d.join("new.pak"), d.join("A.pak")), (d.join("new.utoc"), d.join("A.utoc"))];
+        let (pak, utoc) = (d.join("A.pak"), d.join("A.utoc"));
+        let old: Vec<&PathBuf> = vec![&utoc, &pak];
+        let e = replace_with(&moves, &old, &trash).unwrap_err();
+        assert!(crate::xtra_ops::tagged(&e), "{e}");
+        drop(held);
+        fs::create_dir_all(&trash).unwrap();
+        let held = hold("new.pak");
+        let e = replace_with(&moves, &old, &trash).unwrap_err();
+        assert!(crate::xtra_ops::tagged(&e), "{e}");
+        drop(held);
+        assert_eq!((fs::read_to_string(&pak).unwrap(), fs::read_to_string(&utoc).unwrap()), ("A.pak".into(), "A.utoc".into()));
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]

@@ -29,6 +29,18 @@ pub fn collision(msg: impl std::fmt::Display) -> String {
     format!("[collision] {msg}")
 }
 
+/// The Mod Updater's one mark for a change refused for the moment, over whatever refused it (the game, a Galacta Mode
+/// lock, Repak X, a backup or cleanup, a file in use), in plain words: pipeline.ts (refusal) reads the mark, never the
+/// sentence, and such a run is no failure.
+pub fn refused(msg: impl std::fmt::Display) -> String {
+    format!("[refused] {}", crate::xtra_lock::plain(msg.to_string()))
+}
+
+/// `refused` for an error that may be one: the lock's and a file in use carry a tag, anything else is a failure.
+pub fn refusal(e: String) -> String {
+    if tagged(&e) && !e.contains("[collision]") { refused(e) } else { e }
+}
+
 /// A file Windows reports in use (os error 32 or 33), tagged by who holds it: the game, or another program.
 pub fn io(e: &std::io::Error) -> Option<String> {
     let lock = std::io::Error::from_raw_os_error(32);
@@ -124,6 +136,17 @@ mod tests {
         assert!(err.starts_with("[collision]") && tagged(&err), "{err}");
         assert_eq!(place(&dest, &p("A_9999999_P.pak"), Some("keep_both")).unwrap().0, p("Sub/A (1)_9999999_P.pak"));
         assert_eq!(place(&p("Sub/Free_9999999_P.pak"), &p("A_9999999_P.pak"), None).unwrap().0, p("Sub/Free_9999999_P.pak"));
+    }
+
+    #[test]
+    fn a_refusal_gets_its_mark_once_and_a_failure_none() {
+        for e in [game_running("Close it."), loaded("Close it."), locked("Close it."), format!("Could not move it: {}", loaded("Close it."))] {
+            let m = refusal(e);
+            assert!(m.starts_with("[refused] ") && m.ends_with("Close it.") && !tagged(&m), "{m}");
+        }
+        for e in ["Could not put the update in place: disk full.".to_string(), collision("A mod named A is already there.")] {
+            assert_eq!(refusal(e.clone()), e);
+        }
     }
 
     #[test]

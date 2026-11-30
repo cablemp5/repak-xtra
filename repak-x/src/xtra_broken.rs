@@ -83,11 +83,12 @@ fn is_material_instance(key: &str) -> bool {
 /// per file. Also whether that is all of them: false when the listing was needed but could not be read (no command line,
 /// a failed listing, classes it could not name), so only the MI_ names are in, and the caller must not call it clean.
 pub(crate) fn material_instances(paks: &Path, utoc: &Path, files: &[String]) -> (Vec<String>, bool) {
-    material_instances_with(asset_builds(paks).as_deref(), paks, utoc, files)
+    material_instances_until(paks, utoc, files, &|| false).unwrap_or_default()
 }
 
-/// material_instances with the game's builds read once by the caller (a check of every mod: two folder reads a mod less).
-fn material_instances_with(builds: Option<&AssetBuilds>, paks: &Path, utoc: &Path, files: &[String]) -> (Vec<String>, bool) {
+/// material_instances for a scan in the background: None when `stop` ended the listing it needed.
+pub(crate) fn material_instances_until(paks: &Path, utoc: &Path, files: &[String], stop: &dyn Fn() -> bool) -> Option<(Vec<String>, bool)> {
+    let builds = asset_builds(paks);
     let keys: Vec<String> = files.iter().filter(|f| is_package(f)).map(|f| match_key(f)).collect();
     let mut out: Vec<String> = keys.iter().filter(|k| is_material_instance(k)).cloned().collect();
     let rewritten = builds.is_some_and(|b| {
@@ -95,35 +96,144 @@ fn material_instances_with(builds: Option<&AssetBuilds>, paks: &Path, utoc: &Pat
         let other = |k: &str| ["t_", "sk_", "sm_", "ns_", "ne_"].iter().any(|p| k.rsplit('/').next().unwrap_or(k).starts_with(p));
         keys.iter().any(|k| !is_material_instance(k) && !other(k) && b.by_package.get(k).is_some_and(|cl| *cl >= MATERIAL_LAYOUT_BUILD))
     });
-    let listed = if rewritten { listed(paks, utoc).map(|l| l.into_iter().filter(|k| !k.starts_with('!')).collect()) } else { Some(Vec::new()) };
+    let listed = if rewritten { crate::xtra_uat_cli::listing_until(utoc, paks, stop)?.and_then(told).map(|l| l.into_iter().filter(|k| !k.starts_with('!')).collect()) } else { Some(Vec::new()) };
     let complete = listed.is_some();
     out.extend(listed.unwrap_or_default());
     out.sort();
     out.dedup();
-    (out, complete)
+    Some((out, complete))
 }
 
 /// The packages of `utoc` this game cannot load as they are, (damaged, moved) counts (xtra_uat_cli::class_marks): an
 /// export an earlier update left without its class, and a game class a game update moved to another script package.
 /// None when the container could not be listed.
-pub(crate) fn class_marks(paks: &Path, utoc: &Path) -> Option<(usize, usize)> {
-    let l = listed(paks, utoc)?;
+fn marks_in(l: Vec<String>) -> Option<(usize, usize)> {
     Some((l.iter().filter(|k| k.starts_with("!damaged:")).count(), l.iter().filter(|k| k.starts_with("!moved:")).count()))
 }
 
-/// The material instances in the container `utoc` by their class, and its marked packages as "!<mark>:<key>"
-/// from the shared container listing.
-fn listed(paks: &Path, utoc: &Path) -> Option<Vec<String>> {
-    let listed = crate::xtra_uat_cli::listing(utoc, paks)?;
-    // a class it could not name (no script objects): not known, and asked again next time. A marked package says its
-    // own: a class the game moved reads as unknown when it is the package's own
-    if listed.is_empty() || listed.iter().any(|(_, c, mark)| mark.is_empty() && (c.is_empty() || c.to_ascii_lowercase().contains("unknown"))) {
+/// The material instances of a container's listing by their class, and its marked packages as "!<mark>:<key>".
+fn told(listed: Vec<(String, String, String)>) -> Option<Vec<String>> {
+    // a class it could not name (no script objects): not known, and asked again next time
+    if !crate::xtra_uat_cli::named(&listed) {
         return None;
     }
     let found: Vec<String> = listed.iter().filter(|(_, c, _)| c.starts_with("MaterialInstance")).map(|(p, _, _)| match_key(p))
         .chain(listed.iter().filter(|(_, _, mark)| !mark.is_empty()).map(|(p, _, mark)| format!("!{mark}:{}", match_key(p))))
         .collect();
     Some(found)
+}
+
+/// A mod's class marks as last found while the app ran: the file they are of, the game build, and the marks (None: it
+/// could not be listed). A listing that has to wait (Pause, the game) leaves these in place, so a badge stays.
+type Found = (Stamp, String, Option<(usize, usize)>);
+type Stamp = Option<crate::xtra_uat_cli::Files>;
+static MARKS: Mutex<Option<HashMap<PathBuf, Found>>> = Mutex::new(None);
+/// The mods whose class listing waits: the scan is not done until they are read (xtra_vfx.rs xtra_scan_stopped).
+static MARKS_LEFT: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+pub(crate) fn marks_left() -> bool {
+    // whole, so it can be read: one whose .ucas is gone for good is no work left
+    MARKS_LEFT.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|u| crate::xtra_uat_cli::files_of(u).is_some())
+}
+
+/// `read` on each of `todo`, LISTERS at a time, asking `may_run` before each: None for one it did not get to, or that was
+/// stopped while it read (`read` answers None).
+fn read_marks<M: Send>(todo: &[&PathBuf], may_run: impl Fn() -> bool + Sync, read: impl Fn(usize, &Path) -> Option<M> + Sync) -> Vec<Option<M>> {
+    use rayon::prelude::*;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
+    let (stopped, at) = (AtomicBool::new(false), AtomicUsize::new(0));
+    let each = |u: &&PathBuf| {
+        if stopped.load(Relaxed) || !may_run() {
+            stopped.store(true, Relaxed);
+            return None;
+        }
+        read(at.fetch_add(1, Relaxed), u)
+    };
+    match rayon::ThreadPoolBuilder::new().num_threads(crate::xtra_uat_cli::LISTERS).build() {
+        Ok(pool) => pool.install(|| todo.par_iter().with_max_len(1).map(each).collect()),
+        Err(_) => todo.iter().map(each).collect(),
+    }
+}
+
+/// The class marks of the mods at `utocs` (their .utoc), read once per file (about half a second each) and saved
+/// (xtra_uat_cli.rs). One that has to wait keeps the marks found before for the same file. `unread`: no marks are known
+/// at all, so no verdict can be given for it yet. `asked`: every mod of this check, `mods_dir`: the library, whose waiting
+/// mods keep the scan open.
+fn class_marks_of(app: &tauri::AppHandle, paks: &Path, mods_dir: &Path, game: &str, asked: &[PathBuf], utocs: &[PathBuf]) -> (HashMap<PathBuf, (usize, usize)>, HashSet<PathBuf>) {
+    use rayon::prelude::*;
+    // one pass at a time: the Library's and the Mod Updater's checks at once would list everything twice
+    static READING: Mutex<()> = Mutex::new(());
+    let _one = READING.lock().unwrap_or_else(|e| e.into_inner());
+    let before: Vec<Stamp> = utocs.iter().map(|u| crate::xtra_uat_cli::files_of(u)).collect();
+    let saved: Vec<Option<Option<(usize, usize)>>> = utocs.par_iter().map(|u| crate::xtra_uat_cli::saved(u, paks).map(|l| told(l).and_then(marks_in))).collect();
+    let todo: Vec<&PathBuf> = utocs.iter().zip(&saved).filter(|(_, s)| s.is_none()).map(|(u, _)| u).collect();
+    let mut read = read_marks(&todo, crate::xtra_vfx::background_may_run, |at, u| {
+        scan_progress(app, "classes", at, todo.len(), u);
+        let read = crate::xtra_uat_cli::listing_until(u, paks, &|| !crate::xtra_vfx::background_may_run())?;
+        Some(read.and_then(told).and_then(marks_in))
+    })
+    .into_iter();
+    let now: Vec<Read> = utocs.iter().zip(saved).zip(before).map(|((u, s), before)| Read { utoc: u, marks: s.or_else(|| read.next().flatten()), before, after: crate::xtra_uat_cli::files_of(u) }).collect();
+    let mut known = MARKS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut left = MARKS_LEFT.lock().unwrap_or_else(|e| e.into_inner());
+    let (out, unread, waits) = settle_marks(known.get_or_insert_default(), game, now);
+    still_left(&mut left, mods_dir, asked, waits);
+    (out, unread)
+}
+
+/// What keeps the scan open after a check of `asked`: what waits now, and what waited before that it did not ask about.
+/// Only in this library (another install's come up when it is picked again), never a file chosen from elsewhere.
+fn still_left(left: &mut Vec<PathBuf>, mods_dir: &Path, asked: &[PathBuf], waits: Vec<PathBuf>) {
+    let asked: HashSet<&PathBuf> = asked.iter().collect();
+    left.retain(|u| !asked.contains(u));
+    left.extend(waits);
+    left.retain(|u| u.starts_with(mods_dir));
+}
+
+/// One mod's listing: its marks (None: not read), and its files before and after.
+struct Read<'a> {
+    utoc: &'a PathBuf,
+    marks: Option<Option<(usize, usize)>>,
+    before: Stamp,
+    after: Stamp,
+}
+
+/// What class_marks_of answers from what was read `now` and what is `known` from before, which it updates: (the marks, the
+/// ones with no marks at all, the ones to read again). Nothing is said of one that was replaced meanwhile, neither what was
+/// read nor what was found in the file before it: the next check reads it.
+fn settle_marks(known: &mut HashMap<PathBuf, Found>, game: &str, now: Vec<Read>) -> (HashMap<PathBuf, (usize, usize)>, HashSet<PathBuf>, Vec<PathBuf>) {
+    let (mut out, mut unread, mut waits) = (HashMap::new(), HashSet::new(), Vec::new());
+    for Read { utoc: u, marks, before, after: at } in now {
+        if before.is_none() && at.is_none() {
+            // its .ucas is not there now (a swap has it aside, a copy is under way): what was found stays, and with nothing
+            // found nothing is said until it is there again (marks_left)
+            match known.get(u).and_then(|k| k.2) {
+                Some(m) => { out.insert(u.clone(), m); }
+                None => { unread.insert(u.clone()); waits.push(u.clone()); }
+            }
+            continue;
+        }
+        match marks.filter(|_| before == at) {
+            Some(m) => {
+                // one that failed this time leaves what was found in the same file
+                let m = m.or_else(|| known.get(u).filter(|k| k.0 == at).and_then(|k| k.2));
+                known.insert(u.clone(), (at, game.to_string(), m));
+                out.extend(m.map(|m| (u.clone(), m)));
+            }
+            None => match known.get(u).filter(|k| k.0 == at) {
+                // could not be listed in this same game: tried again by the next check, but no work left to wait for
+                Some((_, g, None)) if g == game => {}
+                before => {
+                    waits.push(u.clone());
+                    match before.and_then(|k| k.2) {
+                        Some(m) => { out.insert(u.clone(), m); }
+                        None => { unread.insert(u.clone()); }
+                    }
+                }
+            },
+        }
+    }
+    (out, unread, waits)
 }
 
 /// The game's Paks folder above a mods folder (~mods, or a subfolder of it).
@@ -501,7 +611,7 @@ pub(crate) fn usmap_wait(paks: &Path, usmap: &str, utoc: &Path) -> usize {
 
 /// The VFX Updater's gate for one mod (pipeline.ts): Some while the USMAP is older than the game, with the builds and
 /// how many files the update would decode that the newer patch rewrote (it waits when that is not 0).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn xtra_vfx_usmap_wait(mod_path: String, game_paks: String, usmap_path: String) -> Option<UsmapWait> {
     let paks = Path::new(&game_paks);
     let (usmap, game) = crate::xtra_niagara::usmap_behind(&usmap_path, paks)?;
@@ -690,8 +800,8 @@ pub(crate) fn legacy_uncertain() -> HashSet<String> {
 }
 
 /// Only a note for the flag: a store that cannot be written never fails the check that found it.
-pub(crate) fn record_uncertain(mods_dir: &Path, utoc: &Path, reason: String) {
-    if let Err(e) = remember_checked(&checked_store(), utoc, game_updated(mods_dir), false, false, Some(reason)) {
+pub(crate) fn record_uncertain(mods_dir: &Path, utoc: &Path, of: (u64, u64), reason: String) {
+    if let Err(e) = remember_checked(&checked_store(), utoc, Some(of), game_updated(mods_dir), false, false, Some(reason)) {
         log::warn!("[vfx check] {}: {e}", utoc.display());
     }
 }
@@ -810,9 +920,13 @@ pub(crate) fn carry_checked(utoc: &Path, from: u64, to: u64) {
     }
 }
 
-fn remember_checked(store: &Path, utoc: &Path, game_updated: u64, outdated: bool, old_layout: bool, unknown: Option<String>) -> Result<(), String> {
+/// `of`: the file the check read (its size and time), where that was a while ago: nothing is said of one replaced since.
+fn remember_checked(store: &Path, utoc: &Path, of: Option<(u64, u64)>, game_updated: u64, outdated: bool, old_layout: bool, unknown: Option<String>) -> Result<(), String> {
     let _one = CHECKED_WRITING.lock().unwrap_or_else(|e| e.into_inner());
     let (size, modified) = file_stamp(utoc).ok_or_else(|| format!("{} is not there", utoc.display()))?;
+    if of.is_some_and(|of| of != (size, modified)) {
+        return Ok(());
+    }
     let mut all = load_checked(store);
     // An inconclusive scan cannot replace a verified repair or a confirmed fault in the same file and game.
     if unknown.is_some() && checked_record(&all, utoc, game_updated).is_some_and(|c| c.unknown.is_none()) { return Ok(()); }
@@ -843,8 +957,9 @@ pub(crate) fn game_updated(mods_dir: &Path) -> u64 {
 
 /// What a check found about the mod at `utoc` (xtra_vfx_check.rs), kept until the mod or the game changes. `old_layout`:
 /// it is outdated for material instances in an older property layout.
-pub(crate) fn record_check(mods_dir: &Path, utoc: &Path, outdated: bool, old_layout: bool) -> Result<(), String> {
-    remember_checked(&checked_store(), utoc, game_updated(mods_dir), outdated, old_layout, None)
+/// `of`: the file it read (remember_checked).
+pub(crate) fn record_check(mods_dir: &Path, utoc: &Path, of: (u64, u64), outdated: bool, old_layout: bool) -> Result<(), String> {
+    remember_checked(&checked_store(), utoc, Some(of), game_updated(mods_dir), outdated, old_layout, None)
 }
 
 /// An update of `mod_path` said Nothing to update: Needs VFX update stops flagging it until the mod or the game changes.
@@ -854,7 +969,7 @@ pub(crate) fn record_check(mods_dir: &Path, utoc: &Path, outdated: bool, old_lay
 pub fn xtra_vfx_no_update(mod_path: String, anims_told: Option<bool>, game: Option<u64>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<(), String> {
     let mods_dir = state.lock().unwrap().game_path.clone();
     let utoc = Path::new(&mod_path).with_extension("utoc");
-    remember_checked(&checked_store(), &utoc, game.unwrap_or_else(|| game_updated(&mods_dir)), false, false, None)?;
+    remember_checked(&checked_store(), &utoc, None, game.unwrap_or_else(|| game_updated(&mods_dir)), false, false, None)?;
     if anims_told == Some(true) {
         let _one = CHECKED_WRITING.lock().unwrap_or_else(|e| e.into_inner());
         let (store, mut all) = (checked_store(), load_checked(&checked_store()));
@@ -988,7 +1103,8 @@ pub fn xtra_scan_forget(mod_paths: Vec<String>) -> usize {
     for p in &mod_paths {
         forget_uncertain(&Path::new(p).with_extension("utoc"));
     }
-    [crate::xtra_vfx_check::scan_store(), crate::xtra_layout::store(), crate::xtra_mesh::store(), crate::xtra_niagara::layout_store()]
+    crate::xtra_unjudged::forget(&utocs);
+    [crate::xtra_vfx_check::scan_store(), crate::xtra_layout::store(), crate::xtra_mesh::store(), crate::xtra_niagara::layout_store(), crate::xtra_unjudged::store()]
         .iter()
         .map(|s| forget_in(s, &utocs))
         .sum()
@@ -997,7 +1113,7 @@ pub fn xtra_scan_forget(mod_paths: Vec<String>) -> usize {
 /// The mods (of `mod_paths`) that will not work, or may crash, in the installed game. Empty when the game's assets
 /// cannot be read (no game folder, a custom mods folder outside the game).
 #[tauri::command]
-pub async fn xtra_broken_mods(mod_paths: Vec<String>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Vec<Verdict>, String> {
+pub async fn xtra_broken_mods(app: tauri::AppHandle, mod_paths: Vec<String>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Vec<Verdict>, String> {
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mods_dir = state.lock().unwrap().game_path.clone();
@@ -1056,20 +1172,21 @@ pub async fn xtra_broken_mods(mod_paths: Vec<String>, state: State<'_, Arc<Mutex
                 && crate::xtra_vfx::partial_stem(&stem).eq_ignore_ascii_case(&stem)
                 && installed_mods.contains(&base(&path.with_file_name(format!("{}.pak", crate::xtra_vfx::original_stem(&stem)))))
         };
-        // mods with animations have their container listed for class marks, several at a time (about half a second
-        // each, once per file: listed keeps them). shortcut: animations only, where Season 11 moved a class; list
-        // every mod if a later update moves a class other kinds use
+        // mods with animations have their container listed for class marks (class_marks_of). shortcut: animations only,
+        // where Season 11 moved a class; list every mod if a later update moves a class other kinds use
         use rayon::prelude::*;
-        let marked: HashMap<&String, (usize, usize)> = mod_paths
+        let animated: Vec<PathBuf> = mod_paths
             .par_iter()
             .filter_map(|p| {
                 let path = PathBuf::from(p);
                 if crate::xtra_setup::is_managed_loader(&path) || crate::xtra_builtins::in_folder(&path) { return None; }
                 let details = crate::compute_mod_details(&path, &state).ok()?;
-                if !details.files.iter().any(|f| is_package(f) && is_animation(&match_key(f))) { return None; }
-                Some((p, class_marks(&paks, &path.with_extension("utoc"))?))
+                // one without a container has no listing
+                details.files.iter().any(|f| is_package(f) && is_animation(&match_key(f))).then(|| path.with_extension("utoc")).filter(|u| u.is_file())
             })
             .collect();
+        let asked: Vec<PathBuf> = mod_paths.iter().map(|p| Path::new(p).with_extension("utoc")).collect();
+        let (marked, unread) = class_marks_of(&app, &paks, &mods_dir, &build_key(&containers), &asked, &animated);
         let mut verdicts = mod_paths
             .iter()
             .filter_map(|p| {
@@ -1107,6 +1224,8 @@ pub async fn xtra_broken_mods(mod_paths: Vec<String>, state: State<'_, Arc<Mutex
                     off_only: false,
                     });
                 }
+                // its classes are still to be read: no badge yet, never one that lacks what they say
+                if unread.contains(&path.with_extension("utoc")) { return None; }
                 let details = crate::compute_mod_details(&path, &state).ok()?;
                 let installed = std::fs::metadata(&path).and_then(|m| m.modified()).ok()?.duration_since(UNIX_EPOCH).ok()?.as_secs();
                 // an update repakxtra made: the game it was made for. One an earlier version made has no stamp: it counts as
@@ -1125,7 +1244,7 @@ pub async fn xtra_broken_mods(mod_paths: Vec<String>, state: State<'_, Arc<Mutex
                     vfx,
                     materials: !vfx && crate::xtra_vfx::updatable(&details.category, &details.files),
                     mesh: crate::xtra_mesh::found_now(&meshes, &path.with_extension("utoc"), game_updated),
-                    class_marks: marked.get(p).copied().unwrap_or_default(),
+                    class_marks: marked.get(&path.with_extension("utoc")).copied().unwrap_or_default(),
                     // an update found nothing to rebuild in it (this file, this game): judged like one with its fix beside it
                     fixed: has_fix(&path),
                     cleared: found == Some(false),
@@ -1162,7 +1281,7 @@ pub async fn xtra_broken_mods(mod_paths: Vec<String>, state: State<'_, Arc<Mutex
                 || crate::xtra_niagara::known_old_layout(p, &niagara_layouts)
                 || checked_record(&checked, &utoc, game_updated).is_some_and(|c| c.outdated && c.old_layout)
                 // or an earlier update left its files without a class (or naming a moved one): the game crashes on it
-                || marked.get(&&v.path).is_some_and(|(damaged, moved)| damaged + moved > 0)
+                || marked.get(&utoc).is_some_and(|(damaged, moved)| damaged + moved > 0)
                 || !made.is_some_and(|s| s.game_updated >= game_updated)
         });
         // A mod that needs an update can be updated with the saved USMAP when no patch newer than it rewrote the files
@@ -1219,6 +1338,73 @@ pub async fn xtra_broken_mods(mod_paths: Vec<String>, state: State<'_, Arc<Mutex
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn listings_run_three_at_a_time_and_stop_when_they_may_not_run() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        let mods: Vec<PathBuf> = (0..40).map(|i| PathBuf::from(format!("{i}.utoc"))).collect();
+        let todo: Vec<&PathBuf> = mods.iter().collect();
+        let (running, most, asked) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0));
+        let read = |_: usize, _: &Path| {
+            most.fetch_max(running.fetch_add(1, SeqCst) + 1, SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            running.fetch_sub(1, SeqCst);
+            Some(())
+        };
+        let all = read_marks(&todo, || true, read);
+        assert!(all.len() == 40 && all.iter().all(Option::is_some));
+        assert!(most.load(SeqCst) <= crate::xtra_uat_cli::LISTERS, "{most:?} at once");
+        // Pause after the sixth ask
+        let some = read_marks(&todo, || asked.fetch_add(1, SeqCst) < 6, read);
+        assert_eq!(some.iter().flatten().count(), 6, "each one is asked for, and none starts after a no");
+        assert!(read_marks(&todo, || false, read).iter().all(Option::is_none));
+        assert!(read_marks(&todo, || true, |_, _| None::<()>).iter().all(Option::is_none), "stopped while it read");
+    }
+
+    #[test]
+    fn what_waits_is_dropped_once_it_is_no_animation_mod_or_another_librarys() {
+        let mods = Path::new("C:/Paks/~mods");
+        let (a, b) = (mods.join("A_P.utoc"), mods.join("Sub").join("B_P.utoc"));
+        let mut left = Vec::new();
+        still_left(&mut left, mods, &[a.clone(), b.clone()], vec![a.clone(), b.clone(), PathBuf::from("C:/Downloads/C_P.utoc")]);
+        assert_eq!(left, [a.clone(), b.clone()]);
+        still_left(&mut left, mods, &[a.clone()], Vec::new());
+        assert_eq!(left, [b.clone()], "A was replaced by a mod without animations, B was not asked about");
+        still_left(&mut left, Path::new("D:/Paks/~mods"), &[PathBuf::from("D:/Paks/~mods/Z_P.utoc")], Vec::new());
+        assert!(left.is_empty(), "another install was picked");
+    }
+
+    #[test]
+    fn marks_found_before_stay_while_a_listing_waits() {
+        let (a, b, c) = (PathBuf::from("a"), PathBuf::from("b"), PathBuf::from("c"));
+        let at = |n: u64| Some(vec![(PathBuf::from("x"), n, UNIX_EPOCH)]);
+        let read = |utoc, marks| Read { utoc, marks, before: at(1), after: at(1) };
+        let mut known = HashMap::new();
+        let (marks, unread, waits) = settle_marks(&mut known, "g1", vec![read(&a, Some(Some((1, 0)))), read(&b, Some(Some((0, 0)))), read(&c, Some(None))]);
+        assert_eq!((marks.len(), unread.len(), waits.len()), (2, 0, 0), "c could not be listed: judged without, as ever");
+        // the game updated while the app is open, and Pause is on: every mark stays
+        let (marks, unread, waits) = settle_marks(&mut known, "g2", vec![read(&a, None), read(&b, None), read(&c, None)]);
+        assert_eq!((marks.get(&a), marks.get(&b)), (Some(&(1, 0)), Some(&(0, 0))));
+        assert_eq!((unread, waits), (HashSet::from([c.clone()]), vec![a.clone(), b.clone(), c.clone()]));
+        let (marks, ..) = settle_marks(&mut known, "g2", vec![read(&a, Some(None))]);
+        assert_eq!(marks.get(&a), Some(&(1, 0)), "its listing failed: the badge stays");
+        // in the same game, one that cannot be listed is no work left
+        assert_eq!(settle_marks(&mut known, "g1", vec![read(&c, None)]).2, Vec::<PathBuf>::new());
+        // replaced while it was read: neither what was read nor what the file before it had, whatever that was
+        for (u, marks) in [(&a, Some(Some((0, 0)))), (&a, None), (&b, Some(Some((3, 0)))), (&c, Some(None)), (&c, None)] {
+            let (marks, unread, waits) = settle_marks(&mut known, "g1", vec![Read { utoc: u, marks, before: at(1), after: at(2) }]);
+            assert!(marks.is_empty() && unread.contains(u) && waits == [u.clone()], "{u:?}");
+        }
+        known.insert(b.clone(), (at(1), "g1".into(), Some((3, 0))));
+        let (marks, unread, waits) = settle_marks(&mut known, "g1", vec![Read { utoc: &b, marks: Some(None), before: None, after: None }]);
+        assert!(marks.get(&b) == Some(&(3, 0)) && unread.is_empty() && waits.is_empty() && known[&b].2 == Some((3, 0)), "a swap has its .ucas aside: its badge stays");
+        let new = PathBuf::from("new");
+        let (marks, unread, waits) = settle_marks(&mut known, "g1", vec![Read { utoc: &new, marks: Some(None), before: None, after: None }]);
+        assert!(marks.is_empty() && unread.contains(&new) && waits == [new.clone()], "nothing is known of it yet: no verdict without its marks");
+        // an updated mod is another file: what was found in the old one is never said of it
+        let (marks, unread, _) = settle_marks(&mut known, "g1", vec![Read { utoc: &a, marks: None, before: at(2), after: at(2) }]);
+        assert!(marks.is_empty() && unread.contains(&a));
+    }
 
     #[test]
     fn an_outcome_holds_until_the_mod_the_game_or_the_mappings_change() {
@@ -1410,7 +1596,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (utoc, store) = (dir.path().join("mod.utoc"), dir.path().join("checked.json"));
         std::fs::write(&utoc, b"toc").unwrap();
-        remember_checked(&store, &utoc, 200, true, true, None).unwrap();
+        remember_checked(&store, &utoc, Some((1, 1)), 200, true, true, None).unwrap();
+        assert!(!store.exists(), "nothing is kept for a mod replaced while it was read");
+        remember_checked(&store, &utoc, None, 200, true, true, None).unwrap();
         let theirs: HashMap<String, Checked> = load_checked(&store).into_iter().map(|(k, mut c)| { c.parser = "other".into(); (format!("{k}|other"), c) }).collect();
         assert_eq!(checked_now(&theirs, &utoc, 200), Some(true), "found outdated by another decoder: still flagged");
         assert_eq!(checked_now(&theirs, &utoc, 300), None, "not after the game updated again");
@@ -1429,7 +1617,7 @@ mod tests {
         let utoc = dir.path().join("mod.utoc");
         let store = dir.path().join("checked.json");
         std::fs::write(&utoc, b"toc").unwrap();
-        remember_checked(&store, &utoc, 200, false, false, Some("Unknown".into())).unwrap();
+        remember_checked(&store, &utoc, None, 200, false, false, Some("Unknown".into())).unwrap();
         let saved = load_checked(&store);
         assert_eq!(checked_record(&saved, &utoc, 200).unwrap().unknown.as_deref(), Some("Unknown"));
         assert!(!layout_cleared(&saved, &utoc, 200));
@@ -1441,8 +1629,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (store, utoc) = (dir.path().join("checked.json"), dir.path().join("Swap_9999999_P.utoc"));
         std::fs::write(&utoc, b"toc").unwrap();
-        remember_checked(&store, &utoc, 200, false, false, None).unwrap();
-        remember_checked(&store, &utoc, 200, false, false, Some("Custom shader data".into())).unwrap();
+        remember_checked(&store, &utoc, None, 200, false, false, None).unwrap();
+        remember_checked(&store, &utoc, None, 200, false, false, Some("Custom shader data".into())).unwrap();
         let all = load_checked(&store);
         assert!(layout_cleared(&all, &utoc, 200), "an inconclusive scan must retain a successful repair's clearance");
         assert_eq!(checked_now(&all, &utoc, 200), Some(false), "the same file, the same game");
@@ -1453,11 +1641,11 @@ mod tests {
         assert!(layout_cleared(&other, &utoc, 200), "a clearance outlives a parser change, a legacy one too");
         other.values_mut().for_each(|c| c.outdated = true);
         assert_eq!(checked_now(&other, &utoc, 200), Some(true), "a finding outlives a parser change too, until this decoder looks");
-        remember_checked(&store, &utoc, 200, true, true, None).unwrap();
-        remember_checked(&store, &utoc, 200, false, false, Some("Unknown".into())).unwrap();
+        remember_checked(&store, &utoc, None, 200, true, true, None).unwrap();
+        remember_checked(&store, &utoc, None, 200, false, false, Some("Unknown".into())).unwrap();
         assert_eq!(checked_now(&load_checked(&store), &utoc, 200), Some(true), "a check found it outdated");
         assert!(checked_record(&load_checked(&store), &utoc, 200).unwrap().unknown.is_none(), "uncertainty cannot replace a confirmed fault");
-        remember_checked(&store, &utoc, 300, false, false, Some("New game".into())).unwrap();
+        remember_checked(&store, &utoc, None, 300, false, false, Some("New game".into())).unwrap();
         assert_eq!(checked_record(&load_checked(&store), &utoc, 300).unwrap().unknown.as_deref(), Some("New game"), "a new game invalidates the previous evidence");
         std::fs::write(&utoc, b"toc v2").unwrap();
         assert_eq!(checked_now(&all, &utoc, 200), None, "the mod changed");

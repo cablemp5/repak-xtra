@@ -9,10 +9,36 @@ use std::path::{Path, PathBuf};
 
 use crate::xtra_bundle::companion;
 
-/// Whether the container at `utoc` is encrypted: its header's Encrypted flag (the game's check fails on these).
+/// Whether the container at `utoc` is encrypted: its header's Encrypted flag (the game's check fails on these). One that
+/// another program keeps from being read now is what it was, as the same file.
 pub(crate) fn encrypted(utoc: &Path) -> bool {
+    type Seen = std::collections::HashMap<PathBuf, (Option<(u64, u64)>, bool)>;
+    static SEEN: std::sync::Mutex<Option<Seen>> = std::sync::Mutex::new(None);
+    let stamp = crate::xtra_broken::file_stamp(utoc);
+    let now = encrypted_or_held(utoc);
+    let same = crate::xtra_broken::file_stamp(utoc) == stamp; // the header and the stamp are one file's
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    let seen = seen.get_or_insert_default();
+    match now {
+        Ok(is) => {
+            if same {
+                seen.insert(utoc.to_path_buf(), (stamp, is));
+                return is;
+            }
+            seen.remove(utoc);
+            encrypted_or_held(utoc).unwrap_or(false) // another file now: what that one is
+        }
+        Err(_) => same && seen.get(utoc).is_some_and(|s| s.0 == stamp && s.1),
+    }
+}
+
+/// `encrypted`, or the refusal when another program keeps the file from being read: not known then, never "no".
+fn encrypted_or_held(utoc: &Path) -> Result<bool, String> {
     let mut head = [0u8; 81];
-    std::fs::File::open(utoc).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head)).is_ok() && head.starts_with(b"-==--==--==--==-") && head[80] & 2 != 0
+    match std::fs::File::open(utoc).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head)) {
+        Ok(()) => Ok(head.starts_with(b"-==--==--==--==-") && head[80] & 2 != 0),
+        Err(e) => crate::xtra_ops::io(&e).map_or(Ok(false), |e| Err(crate::xtra_ops::refusal(e))),
+    }
 }
 
 /// One UAssetTool request that writes `from` into `to`. `encrypt_iostore` and `decrypt_iostore` then read it back and
@@ -66,18 +92,23 @@ fn decrypt_to(toc: &Path, out: &Path, work: &Path) -> Result<(), String> {
 }
 
 /// Decrypts the mod at `mod_path` (its .pak, .bak_repak or .utoc) in place. Its file time stays (an install's, so the
-/// date checks still know when it was made). Returns its .utoc.
+/// date checks still know when it was made). Returns its .utoc. One refused for the moment says so (xtra_ops refused).
 fn decrypt(mod_path: &Path) -> Result<PathBuf, String> {
-    crate::xtra_identity::upstream_guard()?;
+    crate::xtra_identity::upstream_guard().map_err(crate::xtra_ops::refused)?;
     let (toc, cas) = (companion(mod_path, "utoc"), companion(mod_path, "ucas"));
     if !toc.is_file() || !cas.is_file() {
         return Err("This mod has no .utoc and .ucas to decrypt.".into());
     }
-    if !encrypted(&toc) {
+    if !encrypted_or_held(&toc)? {
         return Ok(toc);
     }
-    let _mutation = crate::xtra_mutation::alone("updating it")?;
-    let allowed = || crate::xtra_lock::change_always(&[&toc]).map_err(crate::xtra_lock::plain);
+    let _mutation = crate::xtra_mutation::alone("updating it").map_err(crate::xtra_ops::refused)?;
+    let allowed = || {
+        crate::xtra_lock::change_always(&[&toc]).map_err(crate::xtra_ops::refusal)?;
+        // a file another program holds cannot be swapped: a refusal too, said before and not half way
+        let held = [&toc, &cas].into_iter().any(|f| crate::xtra_lock::is_open(f)).then(|| crate::xtra_ops::io(&std::io::Error::from_raw_os_error(32))).flatten();
+        held.map_or(Ok(()), |e| Err(crate::xtra_ops::refusal(e)))
+    };
     allowed()?;
     let parent = toc.parent().ok_or("The mod has no folder")?;
     // a staging folder the start-up sweep removes if this is cut short (xtra_bundle::sweep_staging)
@@ -87,14 +118,15 @@ fn decrypt(mod_path: &Path) -> Result<PathBuf, String> {
     let out_cas = companion(&out, "ucas");
     crate::xtra_made::stamp(&[&out, &out_cas], crate::xtra_made::made_at(&toc));
     allowed()?; // the game may have started, or loaded it, while it was decrypted
-    crate::xtra_lock::strictly(|| crate::xtra_bundle::replace_all(&[(out, toc.clone()), (out_cas, cas)])).map_err(crate::xtra_lock::plain)?;
+    crate::xtra_lock::strictly(|| crate::xtra_bundle::replace_all(&[(out, toc.clone()), (out_cas, cas)])).map_err(crate::xtra_ops::refusal)?;
+    encrypted(&toc); // read again now: the decrypted one has the size and time of the one before it
     Ok(toc)
 }
 
 /// pipeline.ts: whether the mod at `mod_path` is an encrypted container.
 #[tauri::command]
-pub fn xtra_mod_encrypted(mod_path: String) -> bool {
-    encrypted(&companion(Path::new(&mod_path), "utoc"))
+pub fn xtra_mod_encrypted(mod_path: String) -> Result<bool, String> {
+    encrypted_or_held(&companion(Path::new(&mod_path), "utoc"))
 }
 
 /// pipeline.ts: decrypts the mod at `mod_path` in place (a decrypt-only update). Returns its .utoc.
@@ -109,11 +141,11 @@ pub async fn xtra_decrypt_mod(mod_path: String) -> Result<String, String> {
 pub async fn xtra_encrypt_staged(utoc: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let toc = PathBuf::from(utoc);
-        crate::xtra_lock::output(&toc).map_err(crate::xtra_lock::plain)?;
+        crate::xtra_lock::output(&toc).map_err(crate::xtra_ops::refusal)?;
         let dir = tempfile::Builder::new().prefix("encrypt-").tempdir_in(toc.parent().ok_or("No folder")?).map_err(|e| e.to_string())?;
         let out = dir.path().join(toc.file_name().ok_or("No file name")?);
         tool("encrypt_iostore", &toc, &out)?;
-        crate::xtra_lock::output(&toc).map_err(crate::xtra_lock::plain)?; // the tool took a while
+        crate::xtra_lock::output(&toc).map_err(crate::xtra_ops::refusal)?; // the tool took a while
         for x in ["utoc", "ucas"] {
             std::fs::rename(companion(&out, x), companion(&toc, x)).map_err(|e| e.to_string())?;
         }
@@ -211,6 +243,38 @@ mod tests {
     }
 
     #[test]
+    fn a_decrypt_refused_for_the_moment_says_so() {
+        use crate::xtra_lock::test::*;
+        let f = Fake::new(&["A_P.pak", "A_P.ucas"]);
+        let toc = f.p("A_P.utoc");
+        let mut head = b"-==--==--==--==-".to_vec();
+        head.resize(144, 0);
+        head[80] = 11;
+        std::fs::write(&toc, head).unwrap();
+        let before = f.tree();
+        let marked = |r: Result<PathBuf, String>| r.unwrap_err().starts_with("[refused] ");
+        f.state("");
+        f.run(|| assert!(marked(decrypt(&toc)), "the game runs"));
+        f.loaded(&["A_P"]);
+        f.run(|| assert!(marked(decrypt(&toc)), "the game has it loaded"));
+        with(vec![Game { bypass: true, ..f.game.clone() }], || assert!(marked(decrypt(&toc)), "Allow mod changes never opens it for Decrypt"));
+        let backup = crate::xtra_mutation::alone("a backup").unwrap();
+        assert!(marked(decrypt(&toc)), "a backup runs");
+        drop(backup);
+        let change = crate::xtra_mutation::edit().unwrap();
+        assert!(marked(decrypt(&toc)), "another mod change runs");
+        drop(change);
+        #[cfg(windows)]
+        for (p, share) in [("A_P.utoc", 3), ("A_P.ucas", 3), ("A_P.utoc", 0), ("A_P.ucas", 0)] {
+            use std::os::windows::fs::OpenOptionsExt;
+            let _held = std::fs::OpenOptions::new().read(true).share_mode(share).open(f.p(p)).unwrap();
+            assert!(marked(decrypt(&toc)), "another program has {p} open, and no game runs");
+        }
+        assert!(!marked(decrypt(&toc)), "what is not a container is a failure");
+        assert_eq!(f.tree(), before, "nothing changed");
+    }
+
+    #[test]
     fn the_header_flag_says_encrypted() {
         let d = tempfile::tempdir().unwrap();
         let toc = |flags: u8| {
@@ -223,6 +287,16 @@ mod tests {
         };
         assert!(encrypted(&toc(11)) && encrypted(&toc(10)), "Compressed, Encrypted, Indexed and the obfuscated kind without Indexed");
         assert!(!encrypted(&toc(9)), "Compressed and Indexed");
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let (known, other) = (d.path().join("11.utoc"), d.path().join("10b.utoc"));
+            std::fs::copy(d.path().join("10.utoc"), &other).unwrap();
+            let hold = |p: &Path| std::fs::OpenOptions::new().read(true).share_mode(0).open(p).unwrap();
+            let _held = (hold(&known), hold(&other), hold(&d.path().join("9.utoc")));
+            assert!(encrypted(&known), "held now, read before: what it was");
+            assert!(!encrypted(&other) && !encrypted(&d.path().join("9.utoc")), "never read, and read as plain");
+        }
         std::fs::write(d.path().join("short.utoc"), b"-==-").unwrap();
         assert!(!encrypted(&d.path().join("short.utoc")) && !encrypted(&d.path().join("missing.utoc")));
     }

@@ -159,14 +159,29 @@ struct ListingKey {
     game: String,
 }
 
-fn listing_key(utoc: &Path, paks: &Path, exe: &Path) -> Option<ListingKey> {
+/// Never the tool's own file: each app update and each copy of the app has another one, and what the tool reads is the
+/// parser's to say (xtra_vfx.rs parser_id, by the tool's source).
+fn listing_key(utoc: &Path, paks: &Path, parser: &str) -> Option<ListingKey> {
+    let files = files_of(utoc)?;
+    let containers = crate::xtra_broken::game_containers(paks);
+    if containers.is_empty() { return None; }
+    Some(ListingKey { files, parser: parser.into(), game: crate::xtra_broken::build_key(&containers) })
+}
+
+/// The container's files, each with its size and time: the .utoc, the .ucas, and every further part.
+pub(crate) type Files = Vec<(PathBuf, u64, SystemTime)>;
+/// The .utoc's size and time of `files`, as the checks' stores keep them (xtra_broken.rs file_stamp).
+pub(crate) fn stamp_of(files: &Files) -> (u64, u64) {
+    files.first().map_or((0, 0), |f| (f.1, f.2.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())))
+}
+
+pub(crate) fn files_of(utoc: &Path) -> Option<Files> {
     let mut files = Vec::new();
     let mut stamp = |path: &Path| -> Option<()> {
         let m = path.metadata().ok()?;
         files.push((path.to_owned(), m.len(), m.modified().ok()?));
         Some(())
     };
-    stamp(exe)?;
     stamp(utoc)?;
     stamp(&utoc.with_extension("ucas"))?;
     let stem = utoc.file_stem()?.to_str()?;
@@ -175,24 +190,133 @@ fn listing_key(utoc: &Path, paks: &Path, exe: &Path) -> Option<ListingKey> {
         if !part.try_exists().ok()? { break; }
         stamp(&part)?;
     }
-    let containers = crate::xtra_broken::game_containers(paks);
-    if containers.is_empty() { return None; }
-    Some(ListingKey { files, parser: crate::xtra_vfx::parser_id().into(), game: crate::xtra_broken::build_key(&containers) })
+    Some(files)
+}
+
+fn listings() -> PathBuf {
+    crate::app_dir().join("mod-class-listings")
+}
+
+/// A mod's saved listing as `parser` reads it: one file per mod and parser, so two copies of the app with different tools
+/// keep each other's.
+fn listing_file(dir: &Path, utoc: &Path, parser: &str) -> PathBuf {
+    use std::hash::{Hash, Hasher};
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    utoc.hash(&mut hash);
+    parser.hash(&mut hash);
+    dir.join(format!("{:016x}.json", hash.finish()))
+}
+
+/// Whether a listing names every class (one it could not name is asked again). A marked package says its own: a class the
+/// game moved, or an export left without one, reads as unknown.
+pub(crate) fn named(lines: &Listing) -> bool {
+    !lines.is_empty() && lines.iter().all(|(_, class, mark)| !mark.is_empty() || !class.is_empty() && !class.to_ascii_lowercase().contains("unknown"))
+}
+
+fn saved_in(dir: &Path, utoc: &Path, key: &ListingKey) -> Option<Listing> {
+    let data = std::fs::read(listing_file(dir, utoc, &key.parser)).ok()?;
+    let (saved, lines) = serde_json::from_slice::<(ListingKey, Listing)>(&data).ok()?;
+    (saved == *key).then_some(lines)
+}
+
+fn save_in(dir: &Path, utoc: &Path, key: &ListingKey, lines: &Listing) {
+    if std::fs::create_dir_all(dir).is_ok() {
+        if let Ok(mut tmp) = tempfile::NamedTempFile::new_in(dir) {
+            if serde_json::to_writer(tmp.as_file_mut(), &(key, lines)).is_ok() {
+                let _ = tmp.persist(listing_file(dir, utoc, &key.parser));
+            }
+        }
+    }
+}
+
+/// The listing of `utoc` when it is already saved: no process runs.
+pub(crate) fn saved(utoc: &Path, paks: &Path) -> Option<Listing> {
+    saved_in(&listings(), utoc, &listing_key(utoc, paks, crate::xtra_vfx::parser_id())?)
+}
+
+/// Once at start: the file v1.0.2 kept them all in (25 MB, nothing reads it any more, and v1.0.2 makes it again), the saved listings of mods that are gone, and the ones named before a file was per parser (nothing
+/// reads those again).
+pub(crate) fn sweep_listings() {
+    let _ = std::fs::remove_file(crate::app_dir().join("repakxtra-mod-classes.json"));
+    sweep_in(&listings());
+}
+
+fn sweep_in(dir: &Path) {
+    for file in std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json")) {
+        let key = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice::<(ListingKey, serde::de::IgnoredAny)>(&b).ok()).map(|r| r.0);
+        let Some(key) = key else { continue }; // not one this version can read: left alone
+        let Some((utoc, ..)) = key.files.first() else { continue };
+        // the library it is in, whole: a drive that is out takes every mod with it, and they all come back
+        let library = utoc.ancestors().find(|p| p.parent().and_then(Path::file_name).is_some_and(|n| n.eq_ignore_ascii_case("Paks"))).or_else(|| utoc.ancestors().last());
+        let gone = matches!(utoc.try_exists(), Ok(false)) && library.is_some_and(Path::is_dir);
+        if gone || listing_file(dir, utoc, &key.parser) != file {
+            let _ = std::fs::remove_file(&file);
+        }
+    }
 }
 
 pub(crate) fn listing(utoc: &Path, paks: &Path) -> Option<Listing> {
-    use std::hash::{Hash, Hasher};
-    let exe = cli()?;
-    let key = listing_key(utoc, paks, &exe);
-    let mut hash = std::collections::hash_map::DefaultHasher::new();
-    utoc.hash(&mut hash);
-    let dir = crate::app_dir().join("mod-class-listings");
-    let file = dir.join(format!("{:016x}.json", hash.finish()));
-    if let Some(key) = &key {
-        if let Some((saved, lines)) = std::fs::read(&file).ok()
-            .and_then(|data| serde_json::from_slice::<(ListingKey, Listing)>(&data).ok()) {
-            if saved == *key { return Some(lines); }
+    listing_until(utoc, paks, &|| false).unwrap_or_default()
+}
+
+/// How many listings run at once, whoever asks. Each is a process of its own that loads the game's class names.
+pub(crate) const LISTERS: usize = 3;
+static RUNNING: (std::sync::Mutex<usize>, std::sync::Condvar) = (std::sync::Mutex::new(0), std::sync::Condvar::new());
+
+/// One of the LISTERS places, until dropped. None: `stop` said so while it waited for one.
+struct Place;
+impl Place {
+    fn take(stop: &dyn Fn() -> bool) -> Option<Place> {
+        let mut n = RUNNING.0.lock().unwrap_or_else(|e| e.into_inner());
+        while *n >= LISTERS {
+            if stop() {
+                return None;
+            }
+            n = RUNNING.1.wait_timeout(n, std::time::Duration::from_millis(50)).unwrap_or_else(|e| e.into_inner()).0;
         }
+        *n += 1;
+        Some(Place)
+    }
+}
+impl Drop for Place {
+    fn drop(&mut self) {
+        *RUNNING.0.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
+        RUNNING.1.notify_one();
+    }
+}
+
+/// What `cmd` wrote, when it ended well (None inside: it did not). None: `stop` said so while it ran, and it was ended.
+fn output_until(mut cmd: std::process::Command, stop: &dyn Fn() -> bool) -> Option<Option<Vec<u8>>> {
+    use std::process::Stdio;
+    let Ok(mut child) = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() else { return Some(None) };
+    let mut pipe = child.stdout.take();
+    // read meanwhile: a full pipe would hold the tool
+    let reader = std::thread::spawn(move || {
+        let mut out = Vec::new();
+        pipe.as_mut().and_then(|p| std::io::Read::read_to_end(p, &mut out).ok()).map(|_| out)
+    });
+    let ended = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status.success(),
+            Ok(None) if stop() => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(50)),
+            Err(_) => break false,
+        }
+    };
+    Some(reader.join().ok().flatten().filter(|_| ended))
+}
+
+/// `listing`, for a pass in the background: None when `stop` ended it (a few seconds a mod, so Pause never waits for one).
+pub(crate) fn listing_until(utoc: &Path, paks: &Path, stop: &dyn Fn() -> bool) -> Option<Option<Listing>> {
+    let Some(exe) = cli() else { return Some(None) };
+    let parser = crate::xtra_vfx::parser_id();
+    let key = listing_key(utoc, paks, parser);
+    if let Some(lines) = key.as_ref().and_then(|k| saved_in(&listings(), utoc, k)) {
+        return Some(Some(lines));
     }
     let mut cmd = std::process::Command::new(&exe);
     cmd.arg("list_iostore").arg(utoc).arg("--types").arg("--class-marks").arg("--game-paks").arg(paks);
@@ -201,20 +325,18 @@ pub(crate) fn listing(utoc: &Path, paks: &Path) -> Option<Listing> {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000 | 0x0000_4000); // CREATE_NO_WINDOW, BELOW_NORMAL_PRIORITY_CLASS
     }
-    let out = cmd.output().ok().filter(|o| o.status.success())?;
-    let lines: Vec<_> = String::from_utf8_lossy(&out.stdout).lines().filter_map(class_line).collect();
-    if !lines.is_empty() && lines.iter().all(|(_, class, _)| !class.is_empty() && !class.to_ascii_lowercase().contains("unknown")) {
-        if let Some(key) = key.filter(|k| listing_key(utoc, paks, &exe).as_ref() == Some(k)) {
-            if std::fs::create_dir_all(&dir).is_ok() {
-                if let Ok(mut tmp) = tempfile::NamedTempFile::new_in(dir) {
-                    if serde_json::to_writer(tmp.as_file_mut(), &(&key, &lines)).is_ok() {
-                        let _ = tmp.persist(file);
-                    }
-                }
-            }
+    let place = Place::take(stop)?;
+    let out = output_until(cmd, stop);
+    drop(place);
+    let Some(out) = out? else { return Some(None) };
+    let lines: Vec<_> = String::from_utf8_lossy(&out).lines().filter_map(class_line).collect();
+    if named(&lines) {
+        // a parser that could not be read has another id at each start: nothing would ever read such a file
+        if let Some(key) = key.filter(|k| !parser.starts_with(crate::xtra_vfx::NO_PARSER) && listing_key(utoc, paks, parser).as_ref() == Some(k)) {
+            save_in(&listings(), utoc, &key, &lines);
         }
     }
-    Some(lines)
+    Some(Some(lines))
 }
 
 /// One listing line: `  ../../../Marvel/Content/X/MI_A.uasset [no bulk]  <MaterialInstanceConstant>  (export=1b)`, with
@@ -339,16 +461,108 @@ mod tests {
         let root = dir.path();
         let utoc = root.join("mod.utoc");
         let data = utoc.with_extension("ucas");
-        let cli = root.join(EXE);
-        for path in [&utoc, &data, &cli, &root.join("global.utoc")] {
+        for path in [&utoc, &data, &root.join("global.utoc")] {
             std::fs::write(path, b"original").unwrap();
         }
-        let original = listing_key(&utoc, root, &cli).unwrap();
+        let original = listing_key(&utoc, root, "p").unwrap();
+        assert_eq!(files_of(&utoc).map(|f| stamp_of(&f)), crate::xtra_broken::file_stamp(&utoc), "the checks' own stamp");
         std::fs::write(&data, b"replacement").unwrap();
-        let replaced = listing_key(&utoc, root, &cli).unwrap();
+        let replaced = listing_key(&utoc, root, "p").unwrap();
         assert!(original != replaced);
         std::fs::write(root.join("mod_s1.ucas"), b"partition").unwrap();
-        assert!(Some(replaced) != listing_key(&utoc, root, &cli));
+        assert!(Some(replaced) != listing_key(&utoc, root, "p"));
+    }
+
+    /// A mod, the game's container, and a folder for the saved listings.
+    fn library() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let mods = dir.path().join("Paks").join("~mods");
+        std::fs::create_dir_all(&mods).unwrap();
+        let utoc = mods.join("A_P.utoc");
+        for path in [&utoc, &utoc.with_extension("ucas"), &dir.path().join("Paks").join("global.utoc")] {
+            std::fs::write(path, b"x").unwrap();
+        }
+        let saved = dir.path().join("listings");
+        (dir, utoc, saved)
+    }
+
+    #[test]
+    fn a_saved_listing_is_kept_by_parser_and_never_by_the_tools_own_file() {
+        let (dir, utoc, saved) = library();
+        let paks = dir.path().join("Paks");
+        let of = |parser: &str| listing_key(&utoc, &paks, parser).unwrap();
+        let lines = |c: &str| vec![("A".to_string(), c.to_string(), String::new())];
+        // the app updated, or another copy of it, with the same tool inside: nothing of either exe is in the key
+        assert!(of("one").files.iter().all(|f| f.0.extension().is_none_or(|x| x != "exe")));
+        save_in(&saved, &utoc, &of("one"), &lines("One"));
+        save_in(&saved, &utoc, &of("two"), &lines("Two"));
+        assert_eq!(saved_in(&saved, &utoc, &of("one")), Some(lines("One")), "a copy with another tool kept this one's");
+        assert_eq!(saved_in(&saved, &utoc, &of("two")), Some(lines("Two")));
+        assert_eq!(saved_in(&saved, &utoc, &of("three")), None);
+        std::fs::write(utoc.with_extension("ucas"), b"another version").unwrap();
+        assert_eq!(saved_in(&saved, &utoc, &of("one")), None, "the mod changed");
+    }
+
+    #[test]
+    fn a_marked_package_without_a_class_does_not_keep_a_listing_from_being_saved() {
+        let line = |c: &str, m: &str| ("A".to_string(), c.to_string(), m.to_string());
+        assert!(named(&vec![line("AnimMontage", ""), line("unknown", "damaged"), line("unknown", "moved"), line("", "damaged")]));
+        for bad in [vec![], vec![line("unknown", "")], vec![line("", ""), line("AnimMontage", "")]] {
+            assert!(!named(&bad), "{bad:?}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_tool_is_ended_at_once_when_it_may_not_run() {
+        let cmd = |args: &[&str]| { let mut c = std::process::Command::new("cmd"); c.arg("/c").args(args); c };
+        let say = output_until(cmd(&["for /L %i in (1,1,20000) do @echo a long line of output"]), &|| false);
+        assert!(say.flatten().is_some_and(|o| o.len() > 400_000), "more than a pipe holds");
+        assert_eq!(output_until(cmd(&["exit 1"]), &|| false), Some(None), "it failed");
+        let t = std::time::Instant::now();
+        // the process itself, not a shell around it: `ping` waits a second between its lines
+        let mut long = std::process::Command::new("ping");
+        long.args(["-n", "30", "127.0.0.1"]);
+        assert_eq!(output_until(long, &|| t.elapsed().as_millis() > 300), None);
+        assert!(t.elapsed().as_secs() < 5, "{:?}", t.elapsed());
+    }
+
+    #[test]
+    fn three_listings_run_at_once_whoever_asks() {
+        let held: Vec<Place> = (0..LISTERS).map(|_| Place::take(&|| false).unwrap()).collect();
+        let t = std::time::Instant::now();
+        assert!(Place::take(&|| t.elapsed().as_millis() > 150).is_none(), "Pause while it waits for a place");
+        let waits = std::thread::spawn(|| Place::take(&|| false).is_some());
+        drop(held);
+        assert!(waits.join().unwrap());
+        assert_eq!(*RUNNING.0.lock().unwrap(), 0);
+    }
+
+    #[test]
+    fn the_start_sweep_drops_the_old_naming_and_mods_that_are_gone() {
+        let (dir, utoc, saved) = library();
+        let paks = dir.path().join("Paks");
+        let key = |u: &Path, parser: &str| listing_key(u, &paks, parser).unwrap();
+        save_in(&saved, &utoc, &key(&utoc, "one"), &Vec::new());
+        save_in(&saved, &utoc, &key(&utoc, "two"), &Vec::new());
+        // the old naming: the exe first in the key, one file per mod
+        let exe = (dir.path().join(EXE), 1, SystemTime::UNIX_EPOCH);
+        let old = ListingKey { files: [exe].into_iter().chain(key(&utoc, "one").files).collect(), ..key(&utoc, "one") };
+        std::fs::write(saved.join("0205bd70acd2ca1a.json"), serde_json::to_vec(&(&old, Listing::new())).unwrap()).unwrap();
+        // a mod since deleted, and one in a library that is out of reach (its drive)
+        let gone = utoc.with_file_name("Gone_P.utoc");
+        let out = dir.path().join("Out").join("Paks").join("~mods").join("B_P.utoc");
+        for u in [&gone, &out] {
+            let k = ListingKey { files: vec![(u.clone(), 1, SystemTime::UNIX_EPOCH)], parser: "one".into(), game: String::new() };
+            save_in(&saved, u, &k, &Vec::new());
+        }
+        std::fs::write(saved.join("not-one-of-these.json"), b"{}").unwrap();
+        sweep_in(&saved);
+        let mut left: Vec<_> = std::fs::read_dir(&saved).unwrap().flatten().map(|e| e.path()).collect();
+        left.sort();
+        let mut want = vec![listing_file(&saved, &utoc, "one"), listing_file(&saved, &utoc, "two"), listing_file(&saved, &out, "one"), saved.join("not-one-of-these.json")];
+        want.sort();
+        assert_eq!(left, want);
     }
 
     #[test]

@@ -11,7 +11,8 @@ import { emit, listen } from '@tauri-apps/api/event'
 import { invoke } from '@tauri-apps/api/core'
 import { blend, learn, typical } from './eta'
 
-export type ScanStep = { step: 'effects' | 'materials' | 'blueprints' | 'meshes'; at: number; total: number; path: string }
+/** classes: the game classes of the mods with animations (xtra_broken.rs class_marks_of), read before the run's own steps */
+export type ScanStep = { step: 'classes' | 'effects' | 'materials' | 'blueprints' | 'meshes'; at: number; total: number; path: string }
 /** Sent when a full run of the checks ends (finished, stopped for the game, or failed) */
 export const SCAN_DONE = 'repakxtra-scan-done'
 
@@ -104,6 +105,9 @@ export const scanHeld = () => run.held !== null
 export function useScanProgress() {
   useEffect(() => {
     const off = listen<ScanStep>('mod-scan-progress', e => {
+      // a check outside a run lists a new mod's classes too, and nothing would end what this starts. Nor is it a count of
+      // the step a run is on
+      if (e.payload.step === 'classes' && (!run.running || run.counting)) return
       // a mod being read means a run is on, whatever the start and end calls said
       set({ last: e.payload, read: run.read + 1, running: true, paused: false })
       showSoon()

@@ -8,6 +8,7 @@ import { useSyncExternalStore } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { emit } from '@tauri-apps/api/event'
 import type { useAlert } from '../../components/AlertHandler'
+import { opText, runOp } from '../opDialogs'
 import { ENCRYPTED, verdictLabel, verdictOf, verdictsChanged } from '../brokenMods'
 import { modKey, nameKey, renameModKey } from '../loadoutStore'
 import { renameSource } from '../nexusSource'
@@ -62,7 +63,18 @@ export async function updateVfxModInPlace(mod: { path: string; utoc_path?: strin
   reserved = true // before the first await: a second click finds it taken
   const token = newRunToken()
   let id: number | null = null
+  const modPath = mod.utoc_path || utocOf(mod.path)
+  const decryptOnly = verdictOf(mod.path)?.reason?.startsWith(ENCRYPTED)
+  const again = { label: 'Try again', onClick: () => { void updateVfxModInPlace(mod, alert, reload) } }
+  let changed = false
   try {
+    const other = await runLock()
+    if (other) { busy(other.name); return } // it holds files of its own: not asked about them
+    // asked before anything runs: the game open or the mod loaded asks and waits (opDialogs.tsx), anything else says why
+    const ask = (run: boolean) => invoke('xtra_vfx_ready', { ...(decryptOnly && !readKeepEncrypted() ? { rebuild: [], decrypt: [modPath] } : { rebuild: [modPath], decrypt: [] }), run })
+    const ready = await runOp('update this mod', () => ask(false), { modes: false })
+      .catch(e => { alert.warning(`${name} was not updated`, opText(e), { action: again }); return null })
+    if (!ready) return
     const paks = await invoke<string | null>('get_game_path').then(d => (d ? d.replace(/[\\/][^\\/]*$/, '') : null)).catch(() => null)
     const usmap = await findUsmap()
     if (!paks || !usmap) {
@@ -70,14 +82,16 @@ export async function updateVfxModInPlace(mod: { path: string; utoc_path?: strin
       return
     }
     if (!(await claimRun(token, name))) { busy((await runLock())?.name); return }
+    const held = await ask(true).then(() => null, opText) // its files too, now that no scan reads mods
+    if (held) { alert.warning(`${name} was not updated`, held, { action: again }); return }
     setUpdating(mod.path)
     id = alert.showAlert({ color: 'default', title: `Updating ${name}`, description: `${STEPS[0]}…`, isLoading: true, duration: 0, progressValue: 0 })
     const originals = readOriginals(), naming = readNaming()
     const r = await fixVfxMod({
-      modPath: mod.utoc_path || utocOf(mod.path), usmapPath: usmap, gamePaksPath: paks, filter: readFilter(), policy: readRepairPolicy(),
+      modPath, usmapPath: usmap, gamePaksPath: paks, filter: readFilter(), policy: readRepairPolicy(),
       keepName: naming === 'broken', turnOffOriginal: originals !== 'keep', trashOriginal: originals === 'trash',
       safeOff: readSafety() !== 'on' && ['broken', 'vfx', 'risky'].includes(verdictOf(mod.path)?.kind ?? ''), keepEncrypted: readKeepEncrypted(),
-      decryptOnly: verdictOf(mod.path)?.reason?.startsWith(ENCRYPTED),
+      decryptOnly,
       onStep: s => { if (id !== null) alert.updateToast(id, { description: `Step ${s.step} of ${STEPS.length}: ${s.title}`, progressValue: ((s.step - 0.5) / STEPS.length) * 100 }) },
     })
     if (r.status === 'fixed' && r.placed) {
@@ -89,15 +103,17 @@ export async function updateVfxModInPlace(mod: { path: string; utoc_path?: strin
     }
     if (r.decrypted) await emit('mods_dir_changed').catch(() => {})
     // its Needs update flag goes, or reads Waiting for mappings (xtra_broken.rs, its Outcome kept by the pipeline)
-    if (r.status !== 'cancelled') await verdictsChanged()
+    changed = r.status !== 'cancelled'
     if (id !== null) alert.dismissAlert(id)
     id = null
-    resultToast(r, name, alert, mod.path)
+    if (r.status === 'refused') alert.showAlert({ color: 'warning', duration: 0, title: `${name} was not updated`, description: r.error, action: again })
+    else resultToast(r, name, alert, mod.path)
   } finally {
     setUpdating(null)
     if (id !== null) alert.dismissAlert(id)
     await releaseRun(token)
     reserved = false
+    if (changed) await verdictsChanged() // after the lock: a mod whose classes are still to be read waits while it is held
   }
 }
 

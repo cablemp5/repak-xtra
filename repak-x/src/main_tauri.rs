@@ -50,6 +50,7 @@ mod xtra_journal; // repakxtra: a swap a crash cut short is put back at the next
 mod xtra_encrypt;
 mod xtra_lock; // repakxtra: the game lock every mod change asks, Galacta Mode
 mod xtra_mutation;
+mod xtra_unjudged;
 mod xtra_updater; // repakxtra: applies an update without string-built shell commands
 mod xtra_repair; // repakxtra: Settings > Check app files and Repair
 mod xtra_conflicts; // repakxtra: conflict comparison by normalized asset path, cached file lists
@@ -4601,6 +4602,88 @@ mod list_mods_tests {
 }
 
 #[cfg(test)]
+mod state_file_tests {
+    use super::*;
+
+    /// A state of about 343 KB, as 1,000 mods with tags and a record each make.
+    fn large() -> AppState {
+        let mut s = AppState { game_path: PathBuf::from(r"C:\Games\Paks\~mods"), ..Default::default() };
+        let prints = s.mod_fingerprints.entry("c:/games/paks/~mods".into()).or_default();
+        for i in 0..1000 {
+            let (key, tags) = (format!("~mods/Skins \u{e9}\u{4e2d} {i}/Some Mod Name {i}_9999999_P"), vec!["Skins".to_string(), format!("Tag {}", i % 40), "\u{1f3ae} \"quoted\"".into()]);
+            s.mod_tags.insert(key.clone(), tags.clone());
+            s.mod_tags_by_key.insert(key.clone(), tags);
+            prints.insert(key.clone(), xtra_fingerprints::Print { path: format!("{key}.pak"), stamp: format!("{i}|1794174760"), from: (i % 9 == 0).then(|| (key.clone(), 1)), ..Default::default() });
+            s.mod_tags_migrated.insert(key);
+        }
+        s
+    }
+
+    struct Counted<T>(T, usize);
+    impl<T: std::io::Read> std::io::Read for Counted<T> {
+        fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
+            self.1 += 1;
+            self.0.read(b)
+        }
+    }
+    impl<T: std::io::Write> std::io::Write for Counted<T> {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.1 += 1;
+            self.0.write(b)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.0.flush()
+        }
+    }
+
+    #[test]
+    fn the_state_goes_out_in_one_write_and_comes_in_whole() {
+        let s = large();
+        let mut before = Vec::new();
+        serde_json::to_writer_pretty(&mut before, &s).unwrap(); // how it was written until now
+        assert!(before.len() > 300_000, "{}", before.len());
+        let mut out = Counted(Vec::new(), 0);
+        write_state(&mut out, &s).unwrap();
+        assert_eq!(out.1, 1);
+        assert!(out.0 == before, "the same bytes in the same order");
+        let mut from = Counted(&before[..], 0);
+        let back = read_state(&mut from).unwrap();
+        assert!(from.1 < 64, "{} reads", from.1);
+        assert_eq!(serde_json::to_value(&back).unwrap(), serde_json::from_slice::<serde_json::Value>(&before).unwrap());
+    }
+
+    #[test]
+    fn a_save_and_a_load_give_the_same_json() {
+        let d = tempfile::tempdir().unwrap();
+        let (s, path) = (large(), d.path().join("repakxtra-state.json"));
+        std::fs::write(&path, "the state before").unwrap();
+        save_state_in(d.path(), &s).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), serde_json::to_vec_pretty(&s).unwrap());
+        assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 1, "swapped in, nothing left beside it, and no .bad copy");
+        assert_eq!(serde_json::to_value(load_state_from(&path, d.path())).unwrap(), serde_json::to_value(&s).unwrap());
+    }
+
+    #[test]
+    fn a_state_that_cannot_be_read_is_kept_as_bad() {
+        let d = tempfile::tempdir().unwrap();
+        let own = tempfile::tempdir().unwrap();
+        let path = d.path().join("repakxtra-state.json");
+        let default = serde_json::to_value(AppState::default()).unwrap();
+        let is_default = |s: AppState| serde_json::to_value(s).unwrap() == default;
+        assert!(is_default(load_state_from(&path, own.path())), "none yet");
+        assert_eq!(std::fs::read_dir(own.path()).unwrap().count(), 0);
+        let whole = serde_json::to_vec_pretty(&large()).unwrap();
+        let cut = &whole[..whole.len() / 2];
+        for bad in [cut, b"", b"{}", &[&whole[..], b"x"].concat()[..], b"\xff\xfe{"] {
+            std::fs::write(&path, bad).unwrap();
+            assert!(is_default(load_state_from(&path, own.path())));
+            assert_eq!(std::fs::read(own.path().join("repakxtra-state.json.bad")).unwrap(), bad, "kept, in the app's own folder");
+        }
+        assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 1);
+    }
+}
+
+#[cfg(test)]
 mod rename_mod_files_tests {
     use super::{rename_mod_files, replace_mod_files};
 
@@ -7905,19 +7988,34 @@ fn save_state(state: &AppState) -> std::io::Result<()> {
     if cfg!(test) {
         return Ok(()); // repakxtra: tests never touch the real settings
     }
-    let dir = app_dir();
-    std::fs::create_dir_all(&dir)?;
-    let path = dir.join("repakxtra-state.json"); // repakxtra: its own file, so an open Repak X never overwrites it
     let mods = state.game_path.clone();
-    // repakxtra: written beside it, then swapped in, so a crash mid-save never leaves half a file (load would reset it)
-    let tmp = dir.join("repakxtra-state.json.tmp");
-    let file = File::create(&tmp)?;
-    serde_json::to_writer_pretty(&file, state)?;
-    file.sync_all()?;
-    drop(file);
-    std::fs::rename(&tmp, &path)?;
+    save_state_in(&app_dir(), state)?;
     crate::xtra_lock::mods(mods); // repakxtra: the folder the lock resolves a caller's path against
     Ok(())
+}
+
+fn save_state_in(dir: &Path, state: &AppState) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let path = dir.join("repakxtra-state.json"); // repakxtra: its own file, so an open Repak X never overwrites it
+    // repakxtra: written beside it, then swapped in, so a crash mid-save never leaves half a file (load would reset it)
+    let tmp = dir.join("repakxtra-state.json.tmp");
+    let mut file = File::create(&tmp)?;
+    write_state(&mut file, state)?;
+    file.sync_all()?;
+    drop(file);
+    std::fs::rename(&tmp, &path)
+}
+
+/// repakxtra: in one write. Token by token, each one was a write of its own while the app state is locked (61 ms at 355 mods).
+fn write_state(to: &mut impl std::io::Write, state: &AppState) -> std::io::Result<()> {
+    to.write_all(&serde_json::to_vec_pretty(state)?)
+}
+
+/// repakxtra: read whole, then parsed. Parsed straight from the file, each byte was a read of its own (150 ms at 355 mods).
+fn read_state(from: &mut impl std::io::Read) -> Result<AppState, Box<dyn std::error::Error>> {
+    let mut bytes = Vec::new();
+    from.read_to_end(&mut bytes)?;
+    Ok(serde_json::from_slice(&bytes)?)
 }
 
 fn load_state() -> AppState {
@@ -7926,19 +8024,18 @@ fn load_state() -> AppState {
     let old = xtra_datadir::old_dir();
     let path = [app_dir().join("repakxtra-state.json"), old.join("repakxtra-state.json"), old.join("state.json")]
         .into_iter().find(|p| p.exists()).unwrap_or_else(|| app_dir().join("repakxtra-state.json"));
-    let mut state = if let Ok(file) = File::open(&path) {
-        serde_json::from_reader(file).unwrap_or_else(|e| {
-            // Keep the unreadable file: the next save would otherwise overwrite it
-            error!("{} is unreadable ({}), starting with defaults", path.display(), e);
-            // repakxtra: beside its own state, never into Repak X's folder
-            let _ = std::fs::copy(&path, app_dir().join(format!("{}.bad", path.file_name().unwrap_or_default().to_string_lossy())));
-            AppState::default()
-        })
-    } else {
-        AppState::default()
-    };
+    load_state_from(&path, &app_dir())
+}
 
-    state
+fn load_state_from(path: &Path, dir: &Path) -> AppState {
+    let Ok(mut file) = File::open(path) else { return AppState::default() };
+    read_state(&mut file).unwrap_or_else(|e| {
+        // Keep the unreadable file: the next save would otherwise overwrite it
+        error!("{} is unreadable ({}), starting with defaults", path.display(), e);
+        // repakxtra: beside its own state, never into Repak X's folder
+        let _ = std::fs::copy(path, dir.join(format!("{}.bad", path.file_name().unwrap_or_default().to_string_lossy())));
+        AppState::default()
+    })
 }
 
 /// Opening block of the log drawer: the facts every support conversation opens
@@ -9070,7 +9167,7 @@ fn main() {
     xtra_identity::carry_over_webview_storage(); // repakxtra: before the window opens
     xtra_cleanup::on_start(); // repakxtra: Settings > Storage sections marked to clear at the next start
     xtra_vfx::retire_stale_vfx(); // repakxtra: stale VFX caches renamed out of use before any command can pick one
-    std::thread::spawn(|| { xtra_vfx::sweep_work_dirs(); xtra_previews::sweep_stale_work() }); // repakxtra: work folders an app closed mid-check left in %TEMP%, retired caches
+    std::thread::spawn(|| { xtra_vfx::sweep_work_dirs(); xtra_previews::sweep_stale_work(); xtra_uat_cli::sweep_listings() }); // repakxtra: work folders an app closed mid-check left in %TEMP%, retired caches
     if let Ok(exe_path) = std::env::current_exe() {
         if let Some(exe_dir) = exe_path.parent() {
             // Cleanup old uassettool folder from previous versions
@@ -9396,6 +9493,7 @@ fn main() {
             xtra_vfx::xtra_tool_warm, // repakxtra: the same for the Galacta converter
             xtra_vfx::xtra_vfx_detect,
             xtra_vfx::xtra_vfx_place,
+            xtra_vfx::xtra_vfx_ready,
             xtra_vfx::xtra_vfx_turn_off, // repakxtra
             xtra_safe_off::xtra_safe_off_allow, // repakxtra
             xtra_safe_off::xtra_safe_off_kept, // repakxtra

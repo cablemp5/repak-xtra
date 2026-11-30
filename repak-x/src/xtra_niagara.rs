@@ -839,8 +839,10 @@ pub async fn xtra_vfx_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>,
     let Some(usmap) = crate::vfx_updater::commands::saved_usmap_path().filter(|u| Path::new(u).is_file() && usmap_matches(u, &paks)) else { return Ok(0) };
     let game_paks = paks.to_string_lossy().to_string();
     let vanilla = crate::xtra_vfx::vanilla_dir(&game_paks, &usmap);
-    let work = std::env::temp_dir().join("repak-x").join("xlayout");
+    // each copy of the app its own: what is left in it after a check says whether that check failed for good
+    let work = std::env::temp_dir().join("repak-x").join("xlayout").join(std::process::id().to_string());
     let mut cache = load_layouts();
+    let mut unjudged = crate::xtra_unjudged::load(&crate::xtra_unjudged::store());
     let build = layout_build(&usmap, &paks);
     let mut found = 0;
     // First the mods with work left (cheap: file dates and cached details), so the progress counts those and not the list
@@ -852,33 +854,43 @@ pub async fn xtra_vfx_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>,
         }
         let utoc = path.with_extension("utoc");
         let Some(key) = layout_key_in(&utoc, &build) else { continue };
-        if cache.contains_key(&key) {
+        let asked = crate::xtra_unjudged::key(&key, &utoc);
+        if cache.contains_key(&key) || crate::xtra_unjudged::given_up(&unjudged, &asked) {
             continue;
         }
         let (st, pc) = (state.clone(), path.clone());
         let details = tauri::async_runtime::spawn_blocking(move || crate::compute_mod_details(&pc, &st).ok()).await.ok().flatten();
         let Some(d) = details.filter(|d| d.category == "VFX") else { continue };
-        let probes: Vec<String> = probe_files(&paks, &d.files).iter().map(|f| package_rel(f)).collect();
+        let probes: Vec<String> = probe_files(&paks, &d.files).iter().map(|f| crate::xtra_unjudged::written_rel(&package_rel(f))).collect();
         if probes.is_empty() {
             cache.insert(key, false);
             continue;
         }
-        todo.push((path, utoc, key, probes));
+        todo.push((path, utoc, key, asked, probes));
     }
     save_layouts(&cache);
     let total = todo.len();
-    for (i, (path, utoc, key, probes)) in todo.into_iter().enumerate() {
+    for (i, (path, utoc, key, asked, probes)) in todo.into_iter().enumerate() {
         // asked only before the tool runs: a mod with nothing to read never counts as work left
         if !crate::xtra_vfx::background_may_run() {
             break; // an update uses the same tool: the rest waits for the next scan
         }
         crate::xtra_broken::scan_progress(&app, "effects", i, total, &path);
+        let _ = std::fs::remove_dir_all(&work); // nothing of the mod before it
         match old_layout_of(&game_paks, &usmap, &utoc, &probes, None, &work, &vanilla).await {
             Ok(old) => {
                 found += usize::from(old);
                 cache.insert(key, old);
             }
-            Err(e) => log::warn!("[vfx layout] {}: {e}", utoc.display()),
+            Err(e) => {
+                log::warn!("[vfx layout] {}: {e}", utoc.display());
+                // it decodes once more: asked again, the game may have started meanwhile. Counted only for the files it was
+                // decoded from
+                if crate::xtra_vfx::background_may_run() && crate::xtra_unjudged::repeats(&usmap, &work, &vanilla, &probes).await && crate::xtra_unjudged::key(&key, &utoc) == asked {
+                    crate::xtra_unjudged::note(&mut unjudged, asked);
+                    crate::xtra_unjudged::save(&crate::xtra_unjudged::store(), &unjudged);
+                }
+            }
         }
         save_layouts(&cache);
     }
@@ -1265,6 +1277,31 @@ mod tests {
             { "ObjectName": "Emitter2", "OuterIndex": 1 }, { "ObjectName": "Curve_0", "OuterIndex": 4 } ] });
         assert_eq!(export_paths(&j), ["NS_A", "NS_A/Emitter1", "NS_A/Emitter1/Curve_0", "NS_A/Emitter2", "NS_A/Emitter2/Curve_0"]);
         assert_eq!(usmap_build("C:/u/5.3.2-3962284+++depot_marvel+S10.5_release-Marvel.usmap"), Some(3962284));
+    }
+
+    /// A real mod's layout answer, and that a decode which fails is told from one that did not (nothing in the library is touched):
+    ///   NIAGARA_GAME_PAKS=<Paks> NIAGARA_USMAP=<.usmap> NIAGARA_MOD_UTOC=<mod.utoc> cargo test -p repak-x --bin REPAK-X layout_answer -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn layout_answer_real() {
+        let env = |k: &str| std::env::var(k).expect(k);
+        let (game, usmap, utoc) = (env("NIAGARA_GAME_PAKS"), env("NIAGARA_USMAP"), PathBuf::from(env("NIAGARA_MOD_UTOC")));
+        let work = std::env::temp_dir().join(format!("niagara-answer-{}", std::process::id()));
+        let vanilla = work.join("vanilla");
+        crate::xtra_vfx::tune_dotnet_gc();
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let files: Vec<String> = crate::utoc_utils::try_read_utoc(&utoc).unwrap().iter().map(|e| e.file_path.clone()).collect();
+            let probes: Vec<String> = probe_files(Path::new(&game), &files).iter().map(|f| crate::xtra_unjudged::written_rel(&package_rel(f))).take(3).collect();
+            println!("answer {:?} from {probes:?}", old_layout_of(&game, &usmap, &utoc, &probes, None, &work, &vanilla).await);
+            assert!(!crate::xtra_unjudged::repeats(&usmap, &work, &vanilla, &probes).await, "it decodes: nothing to keep");
+            let cut = work.join("layout_extract").join(format!("{}.uasset", probes[0]));
+            let whole = std::fs::read(&cut).unwrap();
+            std::fs::write(&cut, &whole[..whole.len() / 3]).unwrap();
+            assert!(crate::xtra_unjudged::repeats(&usmap, &work, &vanilla, &probes).await, "a package cut short never decodes: kept");
+            std::fs::write(&cut, &whole).unwrap();
+            assert!(!crate::xtra_unjudged::repeats("C:/none.usmap", &work, &vanilla, &probes).await, "no USMAP: not the mod's fault");
+        });
+        let _ = std::fs::remove_dir_all(&work);
     }
 
     /// Read-only comparison against diagnostic extracts, plus the installed mod's production check.

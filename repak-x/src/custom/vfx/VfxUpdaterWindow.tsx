@@ -23,17 +23,18 @@ import { canonKey } from '../loadoutIdentity'
 import { modKey, useLoadouts } from '../loadoutStore'
 import { FIXED_EVENT, onHandoff, openLoadoutInMain, onReport, takeHandoff, takeReport, utocOf, type Fixed } from './handoff'
 import { KEEP_ENCRYPTED, KEEP_NAME, ORIGINALS, REPAIR_POLICY, SAFE_OFF, claimRun, readKeepEncrypted, newRunToken, onRunChange, readNaming, readOriginals, readRepairPolicy, readSafety, releaseRun, retireUnsafe, runLock, type Naming, type Originals, type RepairPolicy, type RunLock, type Safety } from './prefs'
-import { STEPS, failedNext, fixVfxMod, repairOutcome, type AssetKind, type VfxReport } from './pipeline'
+import { STEPS, failedNext, fixVfxMod, refusal, repairOutcome, type AssetKind, type VfxReport } from './pipeline'
 import { ENCRYPTED, VERDICTS_CHANGED, VERDICTS_RESCAN, isUnsupported, keptVerdict, needsUpdater, rescanForced, skipsUpdater, unsupportedName, verdictsChanged } from '../brokenMods'
 import { sourceOf } from '../nexusSource'
 import { openNexusPage } from '../nexus'
+import { OpDialogs, opKind, opText, runOp } from '../opDialogs'
 import { SCAN_DONE, modLabel, type ScanStep } from '../scanProgress'
 import { HeroFilter, heroOfName } from '../heroFilter'
 import { heroMatches } from '../heroAliases'
 import './vfx.css'
 import ModRowsSkeleton from '../ModRowsSkeleton'
 
-type Status = 'waiting' | 'running' | 'fixed' | 'nothing' | 'failed' | 'cancelled' | 'mappings'
+type Status = 'waiting' | 'running' | 'fixed' | 'nothing' | 'failed' | 'cancelled' | 'mappings' | 'refused'
 type Run = { status: Status; step?: number; sub?: string; report?: VfxReport }
 type Mod = { path: string; utoc: string; enabled: boolean; name: string; hero?: string | null; modified?: number; niagara?: boolean; materials?: boolean; ui?: boolean
   /** A May crash mod the updater cannot rebuild (not a VFX or material mod), with why: Update turns it off */
@@ -113,7 +114,7 @@ function paksOf(modsDir: string) {
   return cut > 0 ? modsDir.slice(0, cut) : modsDir
 }
 
-const STATUS: Record<Status, string> = { waiting: 'Queued', running: 'Updating', fixed: 'Updated', nothing: 'Nothing to update', failed: 'Failed', cancelled: 'Cancelled', mappings: 'Waiting for mappings' }
+const STATUS: Record<Status, string> = { waiting: 'Queued', running: 'Updating', fixed: 'Updated', nothing: 'Nothing to update', failed: 'Failed', cancelled: 'Cancelled', mappings: 'Waiting for mappings', refused: 'Not updated' }
 /** The copy under Waiting for game mappings: a typical time, not a promise */
 export const MAPPINGS_NOTE = 'Mappings usually arrive within 24 hours of a game update.'
 const KIND_ORDER: AssetKind[] = ['failed', 'left', 'unreadable', 'added', 'updated', 'same', 'passed']
@@ -121,7 +122,7 @@ const KIND_LABEL: Record<AssetKind, string> = { updated: 'Rebuilt', same: 'Match
 /** An update that left out Niagara files made for an older game build: it works, without those effects' colors */
 const isPartial = (r?: VfxReport) => r?.status === 'fixed' && (r.counts.left + r.counts.ownGame + r.counts.unreadable > 0 || r.assets.some(a => a.kind === 'failed') || Boolean(r.lost))
 const statusText = (r: VfxReport) => (isPartial(r) ? 'Partially updated'
-  : r.turnedOff && r.status !== 'fixed' ? `${r.counts.relaid ? 'Not updated' : 'May crash'}, turned off` : r.status === 'fixed' || r.status === 'failed' || r.status === 'mappings' ? repairOutcome(r) : STATUS[r.status])
+  : r.turnedOff && r.status !== 'fixed' ? `${r.counts.relaid ? 'Not updated' : 'May crash'}, turned off` : r.status === 'fixed' || r.status === 'failed' || r.status === 'mappings' || r.status === 'refused' ? repairOutcome(r) : STATUS[r.status])
 const leftText = (r: VfxReport) => `Left out ${plural(r.counts.left, 'effect file')} made for an older game build, so the game uses its own and ${r.counts.left === 1 ? 'that effect shows' : 'those effects show'} their usual colors.`
 /** Niagara files the update could not carry with today's USMAP: the game's own effect, for good (a partial repair). */
 const ownText = (r: VfxReport) => (r.counts.ownGame ? `${plural(r.counts.ownGame, 'asset')} could not be carried, so ${r.counts.ownGame === 1 ? 'that effect shows' : 'those effects show'} the game's own colors.` : '')
@@ -133,6 +134,8 @@ const took = (ms: number) => {
 }
 const bare = (path: string) => fileName(path).replace(/\.[^.]+$/, '').replace(/(_\d+)?_P$/i, '') // a mod's name, no priority suffix
 const emptyCounts = () => ({ updated: 0, same: 0, added: 0, passed: 0, left: 0, ownGame: 0, unreadable: 0, changes: 0, relaid: 0 })
+/** A row whose change was refused for the moment: why, with Try again. Its Needs update stays. */
+const refusedReport = (mod: { utoc: string; name: string }, why: string): VfxReport => ({ mod: mod.utoc, name: mod.name, status: 'refused', error: why, assets: [], warnings: [], counts: emptyCounts(), ms: 0, steps: [] })
 /** A Failed row with no report this session: its kept outcome, or the _UNSUPPORTED mark an older Mod Updater gave it. */
 export const savedFailure = (mod: { utoc: string; name: string; path: string }, o?: Outcome): VfxReport => ({ mod: mod.utoc, name: mod.name, status: 'failed', assets: [], warnings: [], counts: emptyCounts(), ms: 0, steps: [],
   error: o?.error || 'An older version of the Mod Updater could not update it and renamed it _UNSUPPORTED. Its name stays as it is.', strictOnly: o?.next === 'best', next: o?.next as VfxReport['next'] })
@@ -174,7 +177,7 @@ function Report({ r, path, on, onRetry, onRetryBest, onUsmap, busy }: { r: VfxRe
     {warnings.map((w, i) => <li key={i}>{w}</li>)}
     {r.warnings.length > 4 && <li className="vf-more"><button type="button" className="su-link" onClick={() => setAllWarnings(v => !v)}>{allWarnings ? 'Show fewer' : `Show all ${r.warnings.length}`}</button></li>}
   </ul>
-  const next = r.status === 'failed' ? failedNext(r) : r.status === 'cancelled' ? 'again' : null
+  const next = r.status === 'failed' ? failedNext(r) : r.status === 'cancelled' || r.status === 'refused' ? 'again' : null
   const page = next === 'page' ? sourceOf(path) : undefined // by the mod's own file: Nexus sources are kept by its name
   const err = r.error && r.status !== 'cancelled' ? plainReportError(r.error) : null
   return (
@@ -184,7 +187,7 @@ function Report({ r, path, on, onRetry, onRetryBest, onUsmap, busy }: { r: VfxRe
         // a cancelled run's pill already says so: no "Cancelled." under it. An error that sends the user to the mappings
         // links to it (Advanced opens on it)
         : err && <p className="vf-note" title={err.tip}>{err.text}{/USMAP in Advanced/.test(r.error!) && <>{' '}<button type="button" className="su-link" onClick={onUsmap}>Open the mappings setting</button></>}</p>}
-      {(r.status === 'failed' || r.status === 'mappings') && !r.turnedOff && <p className="vf-note">No replacement was installed. The original keeps its name and loadouts, and is {on ? 'on' : 'off'} as before.</p>}
+      {(r.status === 'failed' || r.status === 'mappings' || r.status === 'refused') && !r.turnedOff && <p className="vf-note">No replacement was installed. The original keeps its name and loadouts, and is {on ? 'on' : 'off'} as before.</p>}
       {r.offError && <p className="vf-note">Safety could not turn it off ({r.offError.replace(/[.!]?\s*$/, '')}), so it is still on.</p>}
       {next === 'best' && <button type="button" className="row-action" disabled={busy} onClick={onRetryBest} title="Update this mod again with Best effort, which installs what could be rebuilt"><RotateCcw size={13} aria-hidden="true" /> Retry in Best effort</button>}
       {next === 'again' && <button type="button" className="row-action" disabled={busy} onClick={onRetry}><RotateCcw size={13} aria-hidden="true" /> Try again</button>}
@@ -658,18 +661,42 @@ export function VfxUpdaterPanel() {
   const elsewhere = busy || !held || held.token === myToken.current ? null : held
   const lock = busy ? null : elsewhere ? `Updating ${elsewhere.name ?? 'a mod'} elsewhere. Update waits for it.` : checking ? 'Checking for newer game mappings…' : !usmap ? 'Choose a game mappings file in Advanced first' : usmapOk === false ? 'The game mappings file is missing' : !paks ? 'Set the game folder in Setup first' : null
 
+  const asking = useRef(false) // the game open dialog is up for a run
   const run = useCallback(async (keys?: string[], policy?: RepairPolicy) => {
+    if (asking.current) return
     const byKey = new Map((modsRef.current ?? []).map(m => [norm(m.utoc), m]))
     const rank = new Map(orderRef.current.map((k, i) => [k, i]))
     const asked = (keys ?? [...picked].filter(k => !isDone(runsRef.current[k]?.status))).filter(k => byKey.has(k))
     // top of the list first, but the ones that only need decrypting before any rebuild: a second each, so most of an
     // encrypted library is done in the first minutes
     const quick = (k: string) => !keepEncrypted && Boolean(needs.get(norm(byKey.get(k)!.path))?.startsWith(ENCRYPTED))
-    const todo = asked.filter(k => !waitsRef.current.has(k))
+    let todo = asked.filter(k => !waitsRef.current.has(k))
       .sort((a, b) => Number(quick(b)) - Number(quick(a)) || (rank.get(a) ?? Infinity) - (rank.get(b) ?? Infinity))
     const skipped = asked.length - todo.length // their update waits for the USMAP of this game build
     if (skipped) addLog(`${plural(skipped, 'mod')} ${skipped === 1 ? 'is' : 'are'} waiting for game mappings and ${skipped === 1 ? 'was' : 'were'} skipped.`, 'warning')
     if (!todo.length || !usmap || !paks) return
+    // whether these can change now: the game open or a mod loaded asks and waits (opDialogs.tsx), anything else says why.
+    // Not a mod Safety leaves on: nothing of it changes
+    // `inRun`: before each mod, with its files
+    const ready = (ks: string[], inRun: boolean) => {
+      const ms = ks.filter(k => !(byKey.get(k)!.risky && !safeOff))
+      const utoc = (k: string) => byKey.get(k)!.utoc
+      return invoke('xtra_vfx_ready', { rebuild: ms.filter(k => !quick(k)).map(utoc), decrypt: ms.filter(quick).map(utoc), run: inRun })
+    }
+    asking.current = true
+    let left: unknown
+    try {
+      if (!(await runOp(`update ${todo.length === 1 ? 'this mod' : plural(todo.length, 'mod')}`, () => ready(todo, false), { modes: false }))) return
+    } catch (e) { left = e } finally { asking.current = false }
+    if (left !== undefined) {
+      addLog(opText(left), 'warning')
+      cue('warning')
+      setEnded({ text: opText(left), retry: todo, edits: pickEditsRef.current })
+      return
+    }
+    const now = new Set((modsRef.current ?? []).map(m => norm(m.utoc)))
+    todo = todo.filter(k => now.has(k) && !waitsRef.current.has(k)) // the list can change while the dialog waits
+    if (!todo.length) return
     const token = newRunToken()
     if (!(await claimRun(token, byKey.get(todo[0])?.name))) { addLog('Another update is running. Try again when it is done.', 'warning'); return }
     myToken.current = token
@@ -683,6 +710,7 @@ export function VfxUpdaterPanel() {
     todo.forEach(k => patch(k, { status: 'waiting', step: undefined, sub: undefined, report: undefined }))
     setOpen(o => { const n = new Set(o); todo.forEach(k => n.delete(k)); return n }) // a retried mod's new result starts folded too
     const filter = readFilter()
+    let refused = 0 // refused for the moment: each keeps its tick and its Needs update
     let fixed = 0, failed = 0, partial = 0, cleared = 0, turnedOff = 0, waiting = 0 // cleared: Nothing to update, so no longer flagged
     const retry: string[] = [], stopped: string[] = [], broke: string[] = []
     // what a finished update changes: its row, the counts and the main window
@@ -699,6 +727,7 @@ export function VfxUpdaterPanel() {
       // the ones another try may pass
       if (r.status === 'failed') { failed++; broke.push(key); pick([key], false); if (failedNext(r) === 'again') retry.push(key) }
       if (r.status === 'cancelled') { stopped.push(key); retry.push(key) }
+      if (r.status === 'refused') { refused++; retry.push(key) }
       // it needs the game's new mappings first: waits under Waiting for game mappings, never a failure
       if (r.status === 'mappings') { waiting++; pick([key], false); setWaits(w => (w.has(key) ? w : new Map(w).set(key, 1))) }
       // the main window reloads and moves loadouts from the original to the update (a no-op when the update kept the name)
@@ -723,8 +752,25 @@ export function VfxUpdaterPanel() {
       }
       if (r.placed) moveTo(fixedFile!)
     }
+    const refuse = (key: string, why: string) => { patch(key, { status: 'refused', report: refusedReport(byKey.get(key)!, why) }); refused++; retry.push(key) }
+    // after a refusal, for the mods still to come: what refuses all of them (the game, Repak X, a backup) ends the run for them
+    // at once. A loaded or held mod is refused alone. Rebuilds and decrypts are asked apart: Allow mod changes opens only the first
+    const over = new Set<string>()
+    const refusesAll = (ks: string[]) => ready(ks, false).then(() => null, e => (opKind(e) === 'loaded' ? null : e))
+    const stopRest = async (key: string) => {
+      const rest = todo.slice(todo.indexOf(key) + 1).filter(k => !over.has(k) && !(byKey.get(k)!.risky && !safeOff))
+      for (const part of [rest.filter(k => !quick(k)), rest.filter(quick)]) {
+        if (!part.length || cancel.current || !(await refusesAll(part))) continue
+        // one of them can be refused for itself (a file outside this library): each is asked
+        for (const k of part) { if (cancel.current) break; const e = await refusesAll([k]); if (e && !cancel.current) { over.add(k); refuse(k, opText(e)) } }
+      }
+    }
     for (const key of todo) {
+      if (over.has(key)) continue
       const mod = byKey.get(key)!
+      // one that could not go in is not rebuilt. A May crash mod is only turned off, or left on: turning it off asks itself
+      const why = !cancel.current && !mod.risky ? await ready([key], true).then(() => null, e => e) : null
+      if (why && !cancel.current) { refuse(key, opText(why)); if (!['loaded', 'locked'].includes(opKind(why) ?? '')) await stopRest(key); continue }
       if (!cancel.current) await claimRun(token, mod.name) // the lock says which mod, for the other window's message
       if (cancel.current) { patch(key, { status: 'cancelled' }); stopped.push(key); retry.push(key); continue }
       if (mod.risky && !safeOff) {
@@ -735,7 +781,13 @@ export function VfxUpdaterPanel() {
       }
       if (mod.risky) {
         // nothing here rebuilds it: off, as Safety says, so it cannot crash the game, and its May crash flag says why
-        const off = await retireUnsafe(mod.path, `May crash: ${mod.risky}`).then(r => ({ ok: true, already: r === false, why: '' }), e => ({ ok: false, already: false, why: String(e) }))
+        const off = await retireUnsafe(mod.path, `May crash: ${mod.risky}`).then(r => ({ ok: true, already: r === false, why: '', refused: false }), e => ({ ok: false, already: false, why: refusal(e) ?? String(e), refused: Boolean(refusal(e)) }))
+        if (off.refused) {
+          refuse(key, off.why)
+          addLog(`${mod.name}: ${off.why}`, 'warning')
+          await stopRest(key)
+          continue
+        }
         const report: VfxReport = { mod: mod.utoc, name: mod.name, status: off.ok ? 'nothing' : 'failed', turnedOff: off.ok && !off.already,
           error: off.ok ? `May crash: ${mod.risky} ${off.already ? 'It was already off, so nothing changed.' : 'Turned off, so it cannot crash the game.'}` : `Could not turn it off: ${off.why}`,
           assets: [], warnings: [], counts: { updated: 0, same: 0, added: 0, passed: 0, left: 0, ownGame: 0, unreadable: 0, changes: 0, relaid: 0 }, ms: 0, steps: [] }
@@ -779,18 +831,20 @@ export function VfxUpdaterPanel() {
       flushProgress()
       progress.current = null
       await finish(key, r)
+      if (r.status === 'refused') await stopRest(key)
     }
     if (fixed || turnedOff) await emit('mods_dir_changed').catch(() => {})
-    if (cleared || fixed || turnedOff || failed || waiting) await verdictsChanged() // the Library reads the flags again (a failure clears Needs update)
     await releaseRun(token)
     myToken.current = null
+    // after the lock (a mod whose classes are still to be read waits while it is held): the Library reads the flags again (a failure clears Needs update)
+    if (cleared || fixed || turnedOff || failed || waiting || refused) await verdictsChanged()
     setLastTook(performance.now() - startedAt)
     const parts = [
       `${fixed === todo.length ? plural(fixed, 'mod') : `${fixed} of ${plural(todo.length, 'mod')}`} updated${partial ? ` (${partial === fixed ? (fixed === 1 ? 'partially' : 'all partially') : `${partial} partially`})` : ''}`,
-      broke.length ? `${broke.length} failed` : '', waiting ? `${waiting} waiting for game mappings` : '', turnedOff ? `${turnedOff} taken out of the game so ${turnedOff === 1 ? 'it' : 'they'} cannot crash it` : '', stopped.length ? `${stopped.length} cancelled` : '',
+      broke.length ? `${broke.length} failed` : '', refused ? `${refused} not updated` : '', waiting ? `${waiting} waiting for game mappings` : '', turnedOff ? `${turnedOff} taken out of the game so ${turnedOff === 1 ? 'it' : 'they'} cannot crash it` : '', stopped.length ? `${stopped.length} cancelled` : '',
     ].filter(Boolean)
     setEnded({ text: `${parts.join(', ')}${parts.length > 1 ? ',' : ''} in ${took(performance.now() - startedAt)}.`, retry, edits: pickEditsRef.current })
-    cue(failed ? 'warning' : 'success', { emphasis: fixed > 1 ? undefined : 'subtle' }) // a problem is a warning, never an error sound
+    cue(failed || refused ? 'warning' : 'success', { emphasis: fixed > 1 ? undefined : 'subtle' }) // a problem is a warning, never an error sound
     setBusy(false); setCancelling(false)
   }, [picked, usmap, paks, originals, keepName, safety, needs, repairPolicy, keepEncrypted, addLog])
 
@@ -864,7 +918,7 @@ export function VfxUpdaterPanel() {
   const updatingNow = (m: Mod) => { const s = runs[norm(m.utoc)]?.status; return (busy && s === 'waiting') || s === 'running' }
   const addedKeys = new Set(added.map(m => norm(m.utoc)))
   // failed this session, or before (its kept outcome), or marked _UNSUPPORTED by an older Mod Updater: never renamed here
-  const failedNow = (m: Mod) => { const s = runs[norm(m.utoc)]?.status; return s === 'failed' || ((!s || s === 'cancelled') && (saved.has(norm(m.path)) || isUnsupported(m.path))) }
+  const failedNow = (m: Mod) => { const s = runs[norm(m.utoc)]?.status; return s === 'failed' || ((!s || s === 'cancelled' || s === 'refused') && (saved.has(norm(m.path)) || isUnsupported(m.path))) }
   // the run for a row: this session's, else the kept failure
   const runOf = (m: Mod): Run | undefined => (runs[norm(m.utoc)]?.status === 'cancelled' && failedNow(m) ? undefined : runs[norm(m.utoc)]) ?? (failedNow(m) ? { status: 'failed', report: savedFailure(m, saved.get(norm(m.path))) } : undefined)
   // every mod that needs an update, whatever its kind (VFX, UI, material, or May crash to turn off), and one cancelled
@@ -874,7 +928,7 @@ export function VfxUpdaterPanel() {
     return { id, title, mods: ms, count, keys, all: keys.length > 0 && keys.every(k => picked.has(k)), none: !keys.some(k => picked.has(k)) }
   }
   const groupId = (m: Mod) => (updatingNow(m) ? 'updating' : waits.has(norm(m.utoc)) ? 'waiting' : updatedNow(m) ? 'updated' : failedNow(m) ? 'failed'
-    : addedKeys.has(norm(m.utoc)) ? 'added' : needsOf(m) || runs[norm(m.utoc)]?.status === 'cancelled' ? 'needs' : 'all')
+    : addedKeys.has(norm(m.utoc)) ? 'added' : needsOf(m) || ['cancelled', 'refused'].includes(runs[norm(m.utoc)]?.status ?? '') ? 'needs' : 'all')
   groupOf.current = new Map(shown.map(m => [norm(m.utoc), groupId(m)]))
   const inGroup = (id: string) => shown.filter(m => groupOf.current.get(norm(m.utoc)) === id)
   const needing = inGroup('needs')
@@ -1149,6 +1203,7 @@ export default function VfxUpdaterWindow() {
     <div className="vfx-window-container vf-window">
       <TitleBar title="Mod Updater" hideMaximize={true} />
       <VfxUpdaterPanel />
+      <OpDialogs />{/* its own window: the shared game open and file in use dialogs */}
     </div>
   )
 }

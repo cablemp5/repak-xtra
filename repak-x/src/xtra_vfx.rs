@@ -111,7 +111,7 @@ fn sweep_in(root: &Path) {
     use sysinfo::{Pid, ProcessRefreshKind, RefreshKind, System};
     let mut left: Vec<(PathBuf, u32)> = Vec::new();
     // every kind named <pid> or <pid>-<n>: a kind missing here leaks when the app closes mid-run
-    for kind in ["xcheck", "xclass", "xmesh", "xscan", "pakhalf", "archives", "hybrid", "ko-out", "galacta"] {
+    for kind in ["xcheck", "xclass", "xlayout", "xmesh", "xscan", "pakhalf", "archives", "hybrid", "ko-out", "galacta"] {
         for e in std::fs::read_dir(root.join(kind)).into_iter().flatten().flatten() {
             // "<pid>" or "<pid>-<n>"
             let n = e.file_name().to_string_lossy().to_string();
@@ -271,10 +271,11 @@ pub(crate) fn note_stopped() {
 }
 
 /// Whether a scan stopped early since the last call (and clears it). brokenMods.ts calls it at the start and the end of
-/// each run of the checks.
-#[tauri::command]
+/// each run of the checks. Class listings left unread count however long ago they were (xtra_broken.rs): the check that
+/// lists them starts before its run does, so the run's own start would clear a stop it noted.
+#[tauri::command(async)]
 pub fn xtra_scan_stopped() -> bool {
-    STOPPED.swap(false, std::sync::atomic::Ordering::Relaxed)
+    STOPPED.swap(false, std::sync::atomic::Ordering::Relaxed) | crate::xtra_broken::marks_left()
 }
 
 /// brokenMods.ts, when a run of the checks ends: the long-lived command line (xtra_uat_cli.rs serve, the game's
@@ -332,6 +333,9 @@ fn tools_id(tools: &[PathBuf]) -> Result<String, String> {
     Ok(format!("bytes {:x}", h.finalize()))
 }
 
+/// How parser_id starts when the tools could not be read: another id at each start.
+pub(crate) const NO_PARSER: &str = "unavailable-";
+
 /// The decoder tools (tools_id) and the comparison schema, pinned for this process like the loaded native library.
 pub(crate) fn parser_id() -> &'static str {
     static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -347,7 +351,7 @@ pub(crate) fn parser_id() -> &'static str {
         };
         fingerprint().unwrap_or_else(|_| {
             // An unreadable parser must never reuse another launch's decoded data or verdicts.
-            format!("unavailable-{}-{:?}", std::process::id(), std::time::SystemTime::now())
+            format!("{NO_PARSER}{}-{:?}", std::process::id(), std::time::SystemTime::now())
         })
     })
 }
@@ -836,12 +840,15 @@ fn place(source: &Path, staged_base: &Path, turn_off_original: bool, keep_name: 
         }
         stuck
     };
+    // a file in use is a refusal, tagged by who holds it (xtra_ops.rs)
+    let held = |e: &std::io::Error, msg: String| crate::xtra_ops::io(e).unwrap_or(msg);
     let fail = |msg: String, stuck: Vec<String>| {
         if stuck.is_empty() {
             format!("{msg} The mod is as it was.")
         } else {
             plan.keep(); // the next start tries again
-            format!("{msg} Some files could not be put back: {}.", stuck.join(". "))
+            // something did change, so whatever stopped it, this is no refusal to wait out
+            crate::xtra_lock::plain(format!("{msg} Some files could not be put back: {}.", stuck.join(". ")))
         }
     };
     if let Err(e) = crate::xtra_lock::change(&touched) {
@@ -852,7 +859,7 @@ fn place(source: &Path, staged_base: &Path, turn_off_original: bool, keep_name: 
     for p in &existing {
         if let Err(e) = crate::xtra_trash::discard(trash.as_ref().unwrap(), p) {
             drop_temps();
-            return Err(fail(format!("Could not move {} to Recently deleted: {e}.", p.display()), undo(&trashed, &renamed)));
+            return Err(fail(held(&e, format!("Could not move {} to Recently deleted: {e}.", p.display())), undo(&trashed, &renamed)));
         }
         trashed.push(p.clone());
     }
@@ -869,7 +876,7 @@ fn place(source: &Path, staged_base: &Path, turn_off_original: bool, keep_name: 
     for (from, to) in originals {
         if let Err(e) = std::fs::rename(&from, &to) {
             drop_temps();
-            return Err(fail(format!("Could not rename the original {}: {e}.", from.display()), undo(&trashed, &renamed)));
+            return Err(fail(held(&e, format!("Could not rename the original {}: {e}.", from.display())), undo(&trashed, &renamed)));
         }
         renamed.push((from, to));
     }
@@ -884,7 +891,7 @@ fn place(source: &Path, staged_base: &Path, turn_off_original: bool, keep_name: 
                 .collect();
             drop_temps();
             stuck.extend(undo(&trashed, &renamed));
-            return Err(fail(format!("Could not put the update in place: {e}."), stuck));
+            return Err(fail(held(&e, format!("Could not put the update in place: {e}.")), stuck));
         }
     }
 
@@ -935,6 +942,70 @@ fn place(source: &Path, staged_base: &Path, turn_off_original: bool, keep_name: 
     Ok((placed, from, vec![target, kept]))
 }
 
+/// Whether the Mod Updater's run could change these mods now: `rebuild` as any mod change, `decrypt` the way Decrypt asks,
+/// which no setting opens. Asked for all of them before a run starts, where the error keeps its tag (xtra_ops.rs), so the
+/// game open dialog shows and waits (custom/opDialogs.tsx). In the `run`, before each mod is worked on, also whether its files can be
+/// read and moved: one held by another program is left out then, and the others go on.
+#[tauri::command]
+pub async fn xtra_vfx_ready(rebuild: Vec<String>, decrypt: Vec<String>, run: bool) -> Result<(), String> {
+    crate::blocking(move || ready(&rebuild, &decrypt, run.then_some(std::time::Duration::from_secs(10)))).await
+}
+
+/// `run`: how long a held file is waited for in the run. This app's own scans end then, each after the mod it reads, and none
+/// of them may be taken for another program. None: the files are not asked about.
+fn ready(rebuild: &[String], decrypt: &[String], run: Option<std::time::Duration>) -> Result<(), String> {
+    crate::xtra_identity::upstream_guard()?;
+    crate::xtra_mutation::free()?;
+    // a file another program holds is one mod's matter: before the run it stops none of the others, in the run it is said below,
+    // and the rest is asked as without it (Galacta Mode's lock finds held files too, names only the first, and cannot tell
+    // one it cannot read from a loader)
+    let unread = |f: &Path| std::fs::File::open(f).is_err_and(|e| crate::xtra_ops::io(&e).is_some());
+    let aside = |m: &String, exts: &[&str], change: &dyn Fn(&[&String]) -> Result<(), String>| {
+        let held = |exts: &[&str]| exts.iter().any(|x| unread(&crate::xtra_bundle::companion(Path::new(m), x)));
+        // the lock reads a hybrid's .pak too: one it cannot read is a loader to it, also where Decrypt leaves that file alone
+        crate::xtra_lock::game_open()
+            && (held(exts) || change(&[m]).is_err_and(|e| e.contains("[locked]") || (!e.contains("[loaded]") && held(&ALL))))
+    };
+    const ALL: [&str; 6] = ["pak", "bak_repak", "pak_disabled", "pak.bak_repak", "utoc", "ucas"];
+    const CONTAINER: [&str; 2] = ["utoc", "ucas"]; // what Decrypt reads and moves: its .pak stays as it is
+    let rest = |ms: &'_ [String], exts: &[&str], change: &dyn Fn(&[&String]) -> Result<(), String>| {
+        let free: Vec<&String> = ms.iter().filter(|m| !aside(m, exts, change)).collect();
+        // all of them held: whether everything is locked is said all the same, asked with a name in the same folder nothing has
+        let nobody: Vec<String> = ms.iter().map(|m| Path::new(m).with_file_name("repakxtra-lock-question_9999999_P.pak").to_string_lossy().to_string()).collect();
+        let asked = if free.is_empty() { nobody.iter().collect() } else { free };
+        change(&asked).or_else(|e| if e.contains("[locked]") { Ok(()) } else { Err(e) }) // held since
+    };
+    rest(rebuild, &ALL, &|ms| crate::xtra_lock::change(ms))?;
+    rest(decrypt, &CONTAINER, &|ms| crate::xtra_lock::change_always(ms))?;
+    let Some(wait) = run else { return Ok(()) };
+    let wait = if crate::xtra_lock::game_open() { std::time::Duration::ZERO } else { wait }; // no scan runs beside the game
+    // one that cannot be read would end as a failed read, half way, and one that cannot be moved as a rebuild for nothing
+    let free = |f: &Path| !unread(f) && !crate::xtra_lock::is_open(f);
+    let files = |m: &Path, exts: &[&str]| -> Vec<PathBuf> {
+        let stem = crate::xtra_bundle::stem(&m.file_name().unwrap_or_default().to_string_lossy()).to_string();
+        let parts = (1..).map(|i| m.with_file_name(format!("{stem}_s{i}.ucas"))).take_while(|p| p.exists());
+        exts.iter().map(|x| crate::xtra_bundle::companion(m, x)).chain(parts).collect()
+    };
+    let until = std::time::Instant::now() + wait;
+    let ask = |m: &Path, exts: &[&str]| -> Result<(), String> {
+        for f in files(m, exts) {
+            while !free(&f) {
+                if std::time::Instant::now() >= until {
+                    return Err(crate::xtra_ops::locked(format!("{} is open in the game or in another program. Close it, then try again. Nothing was changed.", crate::xtra_dupes::bare_name(&m.with_extension("pak")))));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        }
+        Ok(())
+    };
+    for m in rebuild.iter().map(Path::new) {
+        ask(m, &ALL)?;
+        ask(&source_of(m), &ALL)?; // the original an earlier update kept: the rebuild reads it
+    }
+    decrypt.iter().try_for_each(|m| ask(Path::new(m), &CONTAINER))
+}
+
+/// A refusal comes marked as one (xtra_ops refused): pipeline.ts then counts no failure.
 #[tauri::command]
 pub async fn xtra_vfx_place(source: String, staged_base: String, turn_off_original: bool, keep_name: Option<bool>, trash_original: Option<bool>, partial: Option<bool>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Placed, String> {
     repairable(Path::new(&source))?;
@@ -942,11 +1013,11 @@ pub async fn xtra_vfx_place(source: String, staged_base: String, turn_off_origin
     let state = state.inner().clone();
     crate::xtra_builtins::fixed_place(Path::new(&source))?; // its own app rebuilds it for the new game build
     crate::blocking(move || {
-    let _mutation = crate::xtra_mutation::edit()?;
-    crate::xtra_identity::upstream_guard()?;
+    let _mutation = crate::xtra_mutation::edit().map_err(crate::xtra_ops::refused)?;
+    crate::xtra_identity::upstream_guard().map_err(crate::xtra_ops::refused)?;
     // renaming or replacing containers the game has loaded: never, as every other mod change (place asks the lock)
     let trash_original = trash_original.unwrap_or(false);
-    let (placed, from, to) = place(Path::new(&source), Path::new(&staged_base), turn_off_original, keep_name.unwrap_or(true), trash_original, partial.unwrap_or(false), &crate::xtra_trash::trash_dir()).map_err(crate::xtra_lock::plain)?;
+    let (placed, from, to) = place(Path::new(&source), Path::new(&staged_base), turn_off_original, keep_name.unwrap_or(true), trash_original, partial.unwrap_or(false), &crate::xtra_trash::trash_dir()).map_err(crate::xtra_ops::refusal)?;
     let mut s = state.lock().unwrap();
     // the tags by folder + name, the old map mirrored (xtra_tags.rs)
     let dir = Path::new(&source).parent().unwrap_or(Path::new("")).to_path_buf();
@@ -964,20 +1035,28 @@ pub async fn xtra_vfx_place(source: String, staged_base: String, turn_off_origin
 /// Turns the mod at `mod_path` (its .utoc, .pak or .bak_repak) off when it is on: what an update could not make safe,
 /// and a May crash mod the updater cannot rebuild, stay off rather than crash the game. Its off copy, or None when it
 /// was off already. Not while the game runs, as every other mod change. `reason` keeps it off (xtra_safe_off.rs) until
-/// the mod or the game changes, or the user turns it on anyway.
+/// the mod or the game changes, or the user turns it on anyway. A refusal comes marked (xtra_ops refused) and notes nothing.
 #[tauri::command]
 pub async fn xtra_vfx_turn_off(window: Window, mod_path: String, reason: Option<String>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Option<String>, String> {
     repairable(Path::new(&mod_path))?;
     let pak = Path::new(&mod_path).with_extension("pak");
-    if let Some(why) = reason.as_deref() {
-        let mods_dir = state.lock().unwrap().game_path.clone();
-        crate::xtra_safe_off::remember(&mods_dir, &pak, why); // off already too: it stays off
+    if pak.is_file() {
+        crate::xtra_mutation::free().and_then(|()| crate::xtra_identity::upstream_guard()).map_err(crate::xtra_ops::refused)?;
+        crate::xtra_lock::change(&[&pak]).map_err(crate::xtra_ops::refusal)?; // toggle_file asks again
     }
-    if !pak.is_file() {
+    let on = pak.is_file();
+    let mods_dir = state.lock().unwrap().game_path.clone();
+    if on {
+        crate::toggle_mod(pak.to_string_lossy().to_string(), window, state).await
+            // a backup or Repak X that started since the first ask has no tag of its own
+            .map_err(|e| if crate::xtra_mutation::free().and_then(|()| crate::xtra_identity::upstream_guard()).is_err() { crate::xtra_ops::refused(e) } else { crate::xtra_ops::refusal(e) })?;
+    }
+    if let Some(why) = reason.as_deref() {
+        crate::xtra_safe_off::remember(&mods_dir, &pak, why); // off already too: it stays off (known by its .utoc, so by either name)
+    }
+    if !on {
         return Ok(None);
     }
-    crate::xtra_lock::change(&[&pak]).map_err(crate::xtra_lock::plain)?; // toggle_file asks again
-    crate::toggle_mod(pak.to_string_lossy().to_string(), window, state).await?;
     Ok(Some(pak.with_extension("bak_repak").to_string_lossy().to_string()))
 }
 
@@ -1623,6 +1702,112 @@ mod tests {
             f.loaded(&["Other_P"]);
             f.run(|| assert!(update().is_ok(), "another mod loaded is no reason"));
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_in_use_is_a_refusal_wherever_the_update_meets_it() {
+        use crate::xtra_lock::test::*;
+        use std::os::windows::fs::OpenOptionsExt;
+        for held in ["A_9999999_P.utoc", "A_9999999_P.ucas", "A_9999999_P.pak", "A_BROKEN_9999999_P.ucas"] {
+            let f = Fake::new(&["A_9999999_P.pak", "A_9999999_P.utoc", "A_9999999_P.ucas", "A_BROKEN_9999999_P.bak_repak", "A_BROKEN_9999999_P.utoc", "A_BROKEN_9999999_P.ucas"]);
+            let (before, out) = (f.tree(), f.dir.path().join("stage"));
+            std::fs::create_dir_all(&out).unwrap();
+            for x in ["pak", "utoc", "ucas"] {
+                std::fs::write(out.join(format!("out.{x}")), "new").unwrap();
+            }
+            // read by everyone, moved by no one: what the game does with a mod it mounted, and many programs do
+            let hold = std::fs::OpenOptions::new().read(true).share_mode(1).open(f.p(held)).unwrap();
+            let e = place(&f.p("A_9999999_P.utoc"), &out.join("out"), true, true, false, false, &f.dir.path().join("trash")).unwrap_err();
+            assert!(crate::xtra_ops::refusal(e.clone()).starts_with("[refused] ") && e.contains("The mod is as it was"), "{held}: {e}");
+            let (m, now) = (vec![f.p("A_9999999_P.utoc").to_string_lossy().to_string()], Some(std::time::Duration::ZERO));
+            // in the run, before the mod is rebuilt: no game, and the game open with Allow mod changes on
+            assert!(ready(&m, &[], now).is_err_and(|e| crate::xtra_ops::tagged(&e)), "{held}, the kept original included");
+            with(vec![Game { bypass: true, ..f.game.clone() }], || assert!(ready(&m, &[], now).is_err(), "{held}"));
+            assert_eq!(ready(&m, &[], None), Ok(()), "before the run one held file never stops the others");
+            f.state("mounted||end");
+            f.run(|| assert!(ready(&m, &[], None).is_ok() && ready(&m, &[], now).is_err(), "{held}: in Galacta Mode, with nothing loaded, neither"));
+            assert_eq!(ready(&[], &m, now).is_ok(), held.ends_with(".pak") || held.contains("BROKEN"), "{held}: Decrypt moves the container alone");
+            // one of the app's own scans lets go in a moment
+            let t = std::time::Instant::now();
+            let lets_go = std::thread::spawn(move || { std::thread::sleep(std::time::Duration::from_millis(400)); drop(hold) });
+            assert_eq!(ready(&m, &[], Some(std::time::Duration::from_secs(10))), Ok(()), "{held}");
+            assert!(t.elapsed().as_millis() >= 300 && t.elapsed().as_secs() < 9, "{:?}", t.elapsed());
+            lets_go.join().unwrap();
+            assert_eq!(f.tree(), before, "{held}");
+            let _all = std::fs::OpenOptions::new().read(true).share_mode(0).open(f.p(held)).unwrap();
+            assert!(ready(&m, &[], now).is_err_and(|e| crate::xtra_ops::tagged(&e)), "{held} cannot be read at all, and no game runs");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_held_file_hides_nothing_of_the_other_mods_of_a_run() {
+        use crate::xtra_lock::test::*;
+        use std::os::windows::fs::OpenOptionsExt;
+        let f = Fake::new(&["Held_P.pak", "Held_P.utoc", "Loaded_P.pak", "Loaded_P.utoc", "Free_P.pak", "Free_P.utoc"]);
+        let m = |n: &str| f.p(n).to_string_lossy().to_string();
+        f.loaded(&["Loaded_P"]);
+        // unreadable first: once it was read, the lock remembers that it is no loader
+        for share in [0, 1] {
+            let _held = std::fs::OpenOptions::new().read(true).share_mode(share).open(f.p("Held_P.utoc")).unwrap();
+            f.run(|| {
+                for order in [["Held_P.utoc", "Loaded_P.utoc", "Free_P.utoc"], ["Loaded_P.utoc", "Free_P.utoc", "Held_P.utoc"]] {
+                    let all: Vec<String> = order.iter().map(|n| m(n)).collect();
+                    assert!(ready(&all, &[], None).unwrap_err().starts_with("[loaded]"), "{share}: the loaded one is still asked about");
+                    assert!(ready(&[], &all, None).unwrap_err().starts_with("[loaded]"), "{share}");
+                }
+                assert_eq!(ready(&[m("Held_P.utoc"), m("Free_P.utoc")], &[], None), Ok(()), "{share}: the other one can go in");
+                let (held, now) = (vec![m("Held_P.utoc")], Some(std::time::Duration::ZERO));
+                assert_eq!((ready(&held, &[], None), ready(&[], &held, None)), (Ok(()), Ok(())), "{share}: alone, no reason to close the game");
+                for e in [ready(&held, &[], now), ready(&[], &held, now)] {
+                    let e = e.unwrap_err();
+                    assert!(e.starts_with("[locked] Held") && e.contains("is open in the game or in another program"), "{e}: {share}: in the run it is said as what it is, never as a loader");
+                }
+            });
+        }
+        {
+            let _stub = std::fs::OpenOptions::new().read(true).share_mode(0).open(f.p("Loaded_P.pak")).unwrap();
+            f.run(|| assert!(ready(&[], &[m("Loaded_P.utoc")], None).unwrap_err().starts_with("[loaded]"), "Decrypt leaves the .pak alone: a held one hides nothing"));
+        }
+        f.state("mounted||end");
+        {
+            std::fs::write(f.p("Held_P.pak"), vec![0; 5000]).unwrap(); // a hybrid's
+            let _pak = std::fs::OpenOptions::new().read(true).share_mode(0).open(f.p("Held_P.pak")).unwrap();
+            f.run(|| assert_eq!(ready(&[], &[m("Held_P.utoc"), m("Free_P.utoc")], None), Ok(()), "a .pak the lock cannot read stops that mod alone"));
+        }
+        std::fs::write(f.p("Held_P.pak.bak_repak"), "unreadable").unwrap();
+        let off = std::fs::OpenOptions::new().read(true).share_mode(0).open(f.p("Held_P.pak.bak_repak")).unwrap();
+        f.run(|| assert_eq!(ready(&[m("Held_P.utoc"), m("Free_P.utoc")], &[], None), Ok(()), "its off file is the held one"));
+        drop(off);
+        f.state(""); // nothing is known: everything is locked, and that is said, whatever is held
+        for share in [1, 0] {
+            let _held = std::fs::OpenOptions::new().read(true).share_mode(share).open(f.p("Held_P.utoc")).unwrap();
+            for ms in [vec![m("Held_P.utoc"), m("Free_P.utoc")], vec![m("Held_P.utoc")]] {
+                f.run(|| assert!(ready(&ms, &[], None).unwrap_err().starts_with("[game_running]") && ready(&[], &ms, None).unwrap_err().starts_with("[game_running]"), "{share} {ms:?}"));
+            }
+        }
+    }
+
+    #[test]
+    fn a_run_asks_before_it_starts_and_decrypt_asks_past_the_setting() {
+        use crate::xtra_lock::test::*;
+        let f = Fake::new(&["A_P.pak", "B_P.pak"]);
+        let (a, b) = (vec![f.p("A_P.utoc").to_string_lossy().to_string()], vec![f.p("B_P.utoc").to_string_lossy().to_string()]);
+        assert_eq!(ready(&a, &b, None), Ok(()), "no game");
+        f.state("");
+        f.run(|| assert!(ready(&a, &[], None).unwrap_err().starts_with("[game_running]")));
+        f.loaded(&["A_P"]);
+        f.run(|| {
+            assert!(ready(&a, &[], None).unwrap_err().starts_with("[loaded]"));
+            assert_eq!(ready(&b, &[], None), Ok(()), "only the other one is loaded");
+        });
+        with(vec![Game { bypass: true, ..f.game.clone() }], || {
+            assert_eq!(ready(&a, &[], None), Ok(()), "Allow mod changes");
+            assert!(ready(&b, &a, None).unwrap_err().starts_with("[loaded]"), "Decrypt never followed it");
+        });
+        let _backup = crate::xtra_mutation::alone("a backup").unwrap();
+        assert!(ready(&a, &[], None).is_err_and(|e| !crate::xtra_ops::tagged(&e)), "a backup: said, no dialog waits for it");
     }
 
     #[test]

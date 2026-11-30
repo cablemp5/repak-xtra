@@ -48,8 +48,15 @@ fn held<G>(g: G) -> Held<G> {
     Held(g)
 }
 
+const BUSY: &str = "A backup or a storage cleanup is running. Wait for it to finish before changing mods.";
+
 pub fn edit() -> Result<Held<OwnedRwLockReadGuard<()>>, String> {
-    gate().try_read_owned().map(held).map_err(|_| "A backup or a storage cleanup is running. Wait for it to finish before changing mods.".into())
+    gate().try_read_owned().map(held).map_err(|_| BUSY.into())
+}
+
+/// Whether a mod change could start now, without starting one.
+pub fn free() -> Result<(), String> {
+    reading().map(drop).ok_or_else(|| BUSY.into())
 }
 
 /// Every other mod change waits while `what` (a snapshot, a restore, a storage cleanup) runs, and it waits for them.
@@ -104,5 +111,10 @@ mod tests {
         assert_eq!(era(), Some(quiet), "a relink beside a scan does not hold that scan back");
         assert!(alone("a restore").is_err(), "but no restore starts under it");
         drop(relinking);
+        assert_eq!(free(), Ok(()));
+        let backup = alone("a backup").unwrap();
+        assert!(free().is_err() && edit().is_err());
+        drop(backup);
+        assert_eq!((free(), era().is_some()), (Ok(()), true), "asking is no change");
     }
 }
