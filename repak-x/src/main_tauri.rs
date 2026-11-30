@@ -5047,7 +5047,7 @@ async fn delete_folder(
     id: String,
     state: State<'_, Arc<Mutex<AppState>>>,
     window: Window,
-) -> Result<Vec<String>, String> { // repakxtra: the trash ids of its files, for Undo
+) -> Result<xtra_trash::DeletedFolder, String> { // repakxtra: the trash ids of its files, for Undo
     let _one = xtra_trash::ONE_MOVE.lock().await; // repakxtra: never beside a restore
     let _mutation = crate::xtra_mutation::edit()?;
     crate::xtra_identity::upstream_guard()?; // repakxtra: not while Repak X is open (both change the same files)
@@ -5102,12 +5102,10 @@ async fn delete_folder(
     }
 
     match xtra_trash::discard_tree(&folder_path) { // repakxtra: its mods go to Recently deleted (plain path: shown there)
-        Ok(ids) => Ok(ids),
+        Ok(done) => Ok(done),
         Err(e) => {
-            if xtra_ops::tagged(&e) { return Err(e) } // repakxtra: the shared dialog
-            let error_msg = format!("Failed to delete folder: {}", e);
-            toast_events::emit_folder_delete_failed(&window, &error_msg);
-            Err(error_msg)
+            toast_events::emit_folder_delete_failed(&window, &e); // repakxtra: not for one the shared dialog says
+            Err(e)
         }
     }
 }

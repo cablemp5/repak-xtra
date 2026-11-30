@@ -112,8 +112,8 @@ pub fn discard(dir: &Path, path: &Path) -> io::Result<()> {
         move_file_if(path, &to, true, &|| if crate::xtra_lock::is_mod_file(path) { crate::xtra_lock::change_io(&[path]) } else { Ok(()) })
     };
     if let Err(e) = moved {
-        // An unused sidecar would block restoring the rest of this deletion
-        if path.exists() && !to.exists() {
+        // An unused sidecar would block restoring the rest of this deletion (also of a file that is gone meanwhile)
+        if !to.exists() {
             let _ = fs::remove_file(&sidecar);
         }
         return Err(e);
@@ -148,59 +148,118 @@ pub fn discard_all(dir: &Path, paths: &[&Path]) -> Result<(), (PathBuf, io::Erro
     Ok(())
 }
 
-/// Deleting a mods subfolder: every file in it (and in its subfolders) goes to the trash first, one deletion per folder
-/// so files with the same name in two folders never collide, then the empty folders go. A file that cannot move stops it
-/// before any folder is removed; what already moved can be restored from Recently deleted. Returns the deletions' ids, so
-/// the frontend's Undo can put the whole folder back (restore recreates the folders the files came from).
-pub fn discard_tree(folder: &Path) -> Result<Vec<String>, String> {
-    let mut ids = Vec::new();
-    crate::xtra_lock::folder(folder)?; // every mod in it, before the first file moves
-    if let Err(e) = discard_tree_in(&trash_dir(), folder, &mut ids) {
-        // locked part way (the toggle key was pressed): the folders already moved come back, so the folder is as it was
-        if crate::xtra_ops::tagged(&e) {
-            ids.iter().for_each(|id| put_all_back(&trash_dir().join(id)));
-        }
-        return Err(e);
-    }
-    fs::remove_dir_all(folder).map_err(|e| e.to_string())?;
-    Ok(ids)
+/// What a folder delete did.
+#[derive(serde::Serialize, Debug)]
+pub struct DeletedFolder {
+    /// its deletions, so the frontend's Undo can put the whole folder back (restore recreates the folders the files came from)
+    pub ids: Vec<String>,
+    /// why the folder itself is still there ("Skins stayed: 1 new file is in it")
+    pub stayed: Option<String>,
 }
 
-/// Undoes a whole deletion: every file back where its record says.
-fn put_all_back(dir: &Path) {
+/// Deleting a mods subfolder: every file in it (and in its subfolders) goes to the trash first, one deletion per folder
+/// so files with the same name in two folders never collide, then the empty folders go, the deepest first. Only what was
+/// listed before the first move is ever touched: a file that arrives meanwhile keeps its folder. Anything that stops it
+/// puts back what already moved, so the folder is as it was.
+pub fn discard_tree(folder: &Path) -> Result<DeletedFolder, String> {
+    discard_tree_in(&trash_dir(), folder)
+}
+
+fn discard_tree_in(root: &Path, folder: &Path) -> Result<DeletedFolder, String> {
+    let (mut dirs, mut links) = (Vec::new(), Vec::new());
+    list_tree(folder, &mut dirs, &mut links)?;
+    crate::xtra_lock::folder(folder)?; // every mod in it, before the first file moves
+    crate::xtra_ops::all_free(&dirs.iter().flat_map(|d| d.1.clone()).collect::<Vec<_>>())?;
+    let mut ids = Vec::new();
+    if let Err(e) = discard_listed(root, &dirs, &mut ids) {
+        let stuck: Vec<String> = ids.iter().flat_map(|id| put_all_back(&root.join(id))).collect();
+        return Err(if stuck.is_empty() { e } else { crate::xtra_lock::stayed(e, "Still in Recently deleted", &[crate::xtra_lock::names_of(&stuck)]) });
+    }
+    // a link goes itself, what it points at stays
+    for l in &links {
+        if l.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()) {
+            let _ = remove_empty(l).or_else(|_| fs::remove_file(l));
+        }
+    }
+    let mut last = Ok(());
+    for (d, _) in dirs.iter().rev() {
+        last = remove_empty(d); // never one with something in it
+    }
+    let stayed = last.err().filter(|_| folder.symlink_metadata().is_ok()).map(|e| {
+        let left: Vec<_> = walkdir::WalkDir::new(folder).min_depth(1).into_iter().flatten().filter(|e| !links.iter().any(|l| l == e.path())).collect();
+        let why = match left.iter().filter(|e| !e.file_type().is_dir()).count() {
+            1 => "1 new file is in it".to_string(),
+            n if n > 1 => format!("{n} new files are in it"),
+            _ if left.iter().any(|e| !dirs.iter().any(|d| d.0 == e.path())) => "a new folder is in it".to_string(),
+            _ if matches!(e.raw_os_error(), Some(32 | 33)) => "another program is using it".to_string(),
+            _ => "it could not be removed".to_string(),
+        };
+        format!("{} stayed: {why}", file_name(folder))
+    });
+    Ok(DeletedFolder { ids, stayed })
+}
+
+fn file_name(p: &Path) -> String {
+    p.file_name().unwrap_or_default().to_string_lossy().into_owned()
+}
+
+/// The folders of a tree with their files, each before the ones in it, and its links. file_type() does not follow them: a
+/// junction or symlink inside is never walked into (its target may be outside ~mods).
+fn list_tree(folder: &Path, dirs: &mut Vec<(PathBuf, Vec<PathBuf>)>, links: &mut Vec<PathBuf>) -> Result<(), String> {
+    let unread = |e: io::Error| format!("{} could not be read ({e}). Nothing was changed.", file_name(folder));
+    let (mut files, mut subs) = (Vec::new(), Vec::new());
+    for e in fs::read_dir(folder).map_err(unread)? {
+        let e = e.map_err(unread)?;
+        let t = e.file_type().map_err(unread)?;
+        if t.is_file() { files.push(e.path()) } else if t.is_dir() { subs.push(e.path()) } else { links.push(e.path()) }
+    }
+    dirs.push((folder.to_path_buf(), files));
+    subs.iter().try_for_each(|sub| list_tree(sub, dirs, links))
+}
+
+fn discard_listed(root: &Path, dirs: &[(PathBuf, Vec<PathBuf>)], ids: &mut Vec<String>) -> Result<(), String> {
+    for (folder, files) in dirs.iter().filter(|d| !d.1.is_empty()) {
+        crate::xtra_lock::folder(folder)?; // and again before each folder's files
+        let dir = reserve_in(root, None)?;
+        ids.push(file_name(&dir));
+        for f in files {
+            discard(&dir, f).map_err(|e| {
+                let refused = e.to_string(); // the lock's own words
+                // a toast shows it: the file's name, never its whole path
+                crate::xtra_ops::io(&e).unwrap_or_else(|| if crate::xtra_ops::tagged(&refused) { refused } else {
+                    format!("{} could not move to Recently deleted{}. Nothing was changed.", file_name(f), e.raw_os_error().map_or(String::new(), |_| format!(" ({e})")))
+                })
+            })?;
+        }
+    }
+    Ok(())
+}
+
+/// Undoes a whole deletion: every file back where its record says. Returns the ones that could not go.
+fn put_all_back(dir: &Path) -> Vec<String> {
+    let mut stuck = Vec::new();
     for sidecar in fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "from")) {
-        match fs::read_to_string(&sidecar) {
-            Ok(p) => if let Err(e) = put_back(dir, Path::new(&p)) { log::warn!("{p} stays in Recently deleted: {e}") },
-            Err(e) => log::warn!("{}: {e}", sidecar.display()),
+        if let Err(e) = fs::read_to_string(&sidecar).and_then(|p| put_back(dir, Path::new(&p))) {
+            log::warn!("{} stays in Recently deleted: {e}", sidecar.display());
+            stuck.push(file_name(&sidecar.with_extension("")));
         }
     }
     release_if_empty(dir);
+    stuck
 }
 
-fn discard_tree_in(root: &Path, folder: &Path, ids: &mut Vec<String>) -> Result<(), String> {
-    // file_type() does not follow links: a junction or symlink inside is never walked into (its target may be outside
-    // ~mods); remove_dir_all later removes only the link itself
-    let mut files = Vec::new();
-    let mut subs = Vec::new();
-    for e in fs::read_dir(folder).map_err(|e| e.to_string())?.flatten() {
-        match e.file_type() {
-            Ok(t) if t.is_file() => files.push(e.path()),
-            Ok(t) if t.is_dir() => subs.push(e.path()),
-            _ => {}
+/// Removes a folder (or a link to one) only when nothing is in it, also a read-only one (Windows marks a folder with its
+/// own icon so).
+fn remove_empty(d: &Path) -> io::Result<()> {
+    fs::remove_dir(d).or_else(|e| {
+        let mut p = fs::symlink_metadata(d)?.permissions();
+        if !p.readonly() {
+            return Err(e);
         }
-    }
-    if !files.is_empty() {
-        crate::xtra_lock::folder(folder)?; // and again before each folder's files
-        let dir = reserve_in(root, None)?;
-        ids.push(dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
-        for f in &files {
-            discard(&dir, f).map_err(|e| format!("{}: {e}", f.display()))?;
-        }
-    }
-    for sub in &subs {
-        discard_tree_in(root, sub, ids)?;
-    }
-    Ok(())
+        p.set_readonly(false);
+        fs::set_permissions(d, p)?;
+        fs::remove_dir(d)
+    })
 }
 
 /// Removes a reserved folder that ended up holding nothing (the delete failed or found no files).
@@ -877,12 +936,8 @@ mod tests {
         f.loaded(&["Sub/Deep/C_P"]);
         f.run(|| assert!(discard_tree(&f.p("Sub")).unwrap_err().contains("[loaded]")));
         assert_eq!(f.tree(), before);
-        // pressed after the first folder's files went: they come back (as discard_tree undoes them)
-        pressed_after(&f, 1, &["Sub/Deep/C_P"], || {
-            let mut ids = Vec::new();
-            assert!(discard_tree_in(&root, &f.p("Sub"), &mut ids).is_err());
-            ids.iter().for_each(|id| put_all_back(&root.join(id)));
-        });
+        // pressed after the first folder's files went: they come back
+        pressed_after(&f, 2, &["Sub/Deep/C_P"], || assert!(discard_tree_in(&root, &f.p("Sub")).unwrap_err().starts_with("[loaded]")));
         assert_eq!(f.tree(), before);
 
         // restoring: two deletions, the second one's mod is loaded
@@ -960,9 +1015,8 @@ mod tests {
         let (mods, root, base) = roots("tree");
         put(&mods.join("Hulk/A_9999999_P.pak"), b"1");
         put(&mods.join("Hulk/Old/A_9999999_P.pak"), b"22"); // same name in a subfolder
-        let mut ids = Vec::new();
-        discard_tree_in(&root, &mods.join("Hulk"), &mut ids).unwrap();
-        fs::remove_dir_all(mods.join("Hulk")).unwrap();
+        let DeletedFolder { ids, stayed } = discard_tree_in(&root, &mods.join("Hulk")).unwrap();
+        assert!(stayed.is_none() && !mods.join("Hulk").exists());
         let list = list_in(&root);
         assert_eq!(list.len(), 2, "one deletion per folder: {list:?}");
         assert_eq!(ids.len(), 2, "every deletion's id comes back for Undo");
@@ -980,10 +1034,123 @@ mod tests {
         put(&mods.join("Hulk/A.pak"), b"a");
         let made = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(mods.join("Hulk").join("link")).arg(base.join("outside")).output().unwrap();
         assert!(made.status.success(), "mklink /J failed");
-        discard_tree_in(&root, &mods.join("Hulk"), &mut Vec::new()).unwrap();
-        fs::remove_dir_all(mods.join("Hulk")).unwrap();
+        assert_eq!(discard_tree_in(&root, &mods.join("Hulk")).unwrap().stayed, None);
+        assert!(!mods.join("Hulk").exists(), "the link itself goes");
         assert!(base.join("outside/Keep.pak").exists(), "the junction's target is outside the folder and stays");
         assert_eq!(list_in(&root).len(), 1);
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_folder_delete_never_takes_a_file_it_did_not_list() {
+        use crate::xtra_lock::test::before_check;
+        let (mods, root, base) = roots("arrived");
+        let hulk = mods.join("Hulk");
+        for (arrive, says) in [(vec!["Old/Deep/New_P.pak"], "Hulk stayed: 1 new file is in it"), (vec!["New_P.pak", "Other/New_P.ucas"], "Hulk stayed: 2 new files are in it")] {
+            for f in ["A_P.pak", "Old/B_P.pak", "Old/Deep/C_P.pak", "Empty/x"] {
+                put(&hulk.join(f), f.as_bytes());
+            }
+            fs::remove_file(hulk.join("Empty/x")).unwrap();
+            // copied in by another program once everything is listed, right before the first folder's files move
+            let (at, files) = (hulk.clone(), arrive.clone());
+            let d = before_check(2, move || files.iter().for_each(|f| put(&at.join(f), b"arrived")), || discard_tree_in(&root, &hulk)).unwrap();
+            assert_eq!((d.stayed.as_deref(), d.ids.len()), (Some(says), 3));
+            arrive.iter().for_each(|f| assert_eq!(fs::read(hulk.join(f)).unwrap(), b"arrived"));
+            assert!(!hulk.join("Empty").exists() && !hulk.join("A_P.pak").exists(), "the rest of it went");
+            assert_eq!(restore_from(&root, &d.ids, None).unwrap(), 3, "and Undo has it");
+            assert_eq!(fs::read(hulk.join("Old/Deep/C_P.pak")).unwrap(), b"Old/Deep/C_P.pak");
+            fs::remove_dir_all(&hulk).unwrap();
+        }
+        put(&hulk.join("A_P.pak"), b"a");
+        let at = hulk.join("New");
+        let d = before_check(2, move || fs::create_dir(&at).unwrap(), || discard_tree_in(&root, &hulk)).unwrap();
+        assert_eq!(d.stayed.as_deref(), Some("Hulk stayed: a new folder is in it"));
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_another_program_has_open_stays_and_undo_still_works() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (mods, root, base) = roots("openfolder");
+        let hulk = mods.join("Hulk");
+        put(&hulk.join("A_P.pak"), b"a");
+        let held = fs::OpenOptions::new().read(true).share_mode(3).custom_flags(0x0200_0000).open(&hulk).unwrap();
+        let d = discard_tree_in(&root, &hulk).unwrap();
+        drop(held);
+        assert_eq!((d.stayed.as_deref(), d.ids.len()), (Some("Hulk stayed: another program is using it"), 1));
+        assert_eq!(restore_from(&root, &d.ids, None).unwrap(), 1);
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_delete_that_fails_puts_everything_back() {
+        use crate::xtra_lock::test::before_check;
+        use std::os::windows::fs::OpenOptionsExt;
+        let (mods, root, base) = roots("heldtree");
+        let hulk = mods.join("Hulk");
+        let files = ["A_P.pak", "B_P.pak", "Sub/Held_P.pak", "Sub/readme.txt"];
+        let as_before = || files.iter().all(|f| fs::read(hulk.join(f)).is_ok_and(|b| b == f.as_bytes()));
+        let nothing_in_trash = || fs::read_dir(&root).map_or(true, |mut l| l.next().is_none());
+        files.iter().for_each(|f| put(&hulk.join(f), f.as_bytes()));
+        // shared for writing too, so it looks free and only its rename fails, and not shared at all (no file moves then)
+        for share in [3, 0] {
+            let held = fs::OpenOptions::new().read(true).share_mode(share).open(hulk.join("Sub/Held_P.pak")).unwrap();
+            let e = discard_tree_in(&root, &hulk).unwrap_err();
+            drop(held);
+            assert!(crate::xtra_ops::tagged(&e) && !e.contains("heldtree"), "{e}"); // in use by a program, or by a game that runs
+            assert!(as_before() && nothing_in_trash(), "no half deletion stays in the trash");
+        }
+        // any other failure too: a file that is gone by the time it is its turn
+        let held = hulk.join("Sub/Held_P.pak");
+        let e = before_check(3, move || fs::rename(&held, held.with_extension("away")).unwrap(), || discard_tree_in(&root, &hulk)).unwrap_err();
+        assert!(e.contains("Held_P.pak could not move") && e.contains("Nothing was changed") && !e.contains("heldtree") && !crate::xtra_ops::tagged(&e), "{e}");
+        fs::rename(hulk.join("Sub/Held_P.away"), hulk.join("Sub/Held_P.pak")).unwrap();
+        assert!(as_before() && nothing_in_trash());
+        // one that cannot go back, a new file has its name: said, and it stays in Recently deleted
+        let at = hulk.clone();
+        let e = before_check(3, move || { put(&at.join("A_P.pak"), b"newer"); fs::remove_file(at.join("Sub/Held_P.pak")).unwrap() }, || discard_tree_in(&root, &hulk)).unwrap_err();
+        assert!(e.contains("Still in Recently deleted: A_P.pak.") && !e.contains("Nothing was changed") && !e.contains("heldtree"), "{e}");
+        assert_eq!((fs::read(hulk.join("A_P.pak")).unwrap(), list_in(&root).len()), (b"newer".to_vec(), 1));
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_delete_with_a_folder_it_cannot_read_moves_nothing() {
+        let (mods, root, base) = roots("unread");
+        let hulk = mods.join("Hulk");
+        put(&hulk.join("A_P.pak"), b"a");
+        put(&hulk.join("Sub/B_P.pak"), b"b");
+        let icacls = |args: &[&str]| assert!(std::process::Command::new("icacls").arg(hulk.join("Sub")).args(args).output().unwrap().status.success());
+        icacls(&["/deny", "*S-1-1-0:(RD)"]);
+        let e = discard_tree_in(&root, &hulk);
+        icacls(&["/remove:d", "*S-1-1-0"]);
+        let e = e.unwrap_err();
+        assert!(e.starts_with("Sub could not be read") && !e.contains("unread-"), "{e}");
+        assert!(hulk.join("A_P.pak").exists() && hulk.join("Sub/B_P.pak").exists() && !root.exists());
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_delete_takes_read_only_files_and_folders() {
+        let (mods, root, base) = roots("readonly");
+        let hulk = mods.join("Hulk");
+        put(&hulk.join("Sub/A_P.pak"), b"a");
+        for p in [hulk.join("Sub/A_P.pak"), hulk.join("Sub"), hulk.clone()] {
+            let mut perm = fs::metadata(&p).unwrap().permissions();
+            perm.set_readonly(true);
+            fs::set_permissions(&p, perm).unwrap();
+        }
+        let d = discard_tree_in(&root, &hulk).unwrap();
+        assert!(d.stayed.is_none() && !hulk.exists(), "{d:?}");
+        assert_eq!(restore_from(&root, &d.ids, None).unwrap(), 1);
+        let mut perm = fs::metadata(hulk.join("Sub/A_P.pak")).unwrap().permissions();
+        assert!(perm.readonly());
+        perm.set_readonly(false);
+        fs::set_permissions(hulk.join("Sub/A_P.pak"), perm).unwrap();
         let _ = fs::remove_dir_all(base);
     }
 

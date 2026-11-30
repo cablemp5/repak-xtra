@@ -353,7 +353,7 @@ fn closed(why: &str) -> String {
     crate::xtra_ops::game_running(why)
 }
 
-fn names_of(names: &[String]) -> String {
+pub(crate) fn names_of(names: &[String]) -> String {
     match names {
         [a] => a.clone(),
         [a, b] => format!("{a} and {b}"),
@@ -714,6 +714,17 @@ pub(crate) mod test {
             v.sort();
             v
         }
+    }
+
+    /// No game runs, and `act` happens right before the `n`th check of `run`: what another program does in between.
+    pub fn before_check<T>(n: usize, act: impl Fn() + 'static, run: impl FnOnce() -> T) -> T {
+        let mut steps: Vec<Step> = (1..n).map(|_| (Game::default(), None)).collect();
+        steps.push((Game::default(), Some(Box::new(act))));
+        steps.push((Game::default(), None));
+        SCRIPT.with(|s| *s.borrow_mut() = steps);
+        let out = run();
+        assert_eq!(SCRIPT.with(|s| std::mem::take(&mut *s.borrow_mut())).len(), 1, "it must happen within this run");
+        out
     }
 
     /// Two answers: unloaded for the first `n` checks, then loaded (the toggle key pressed in between).
