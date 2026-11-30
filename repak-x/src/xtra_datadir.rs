@@ -156,7 +156,7 @@ fn move_name(old: &Path, new: &Path, name: &str, since: Option<SystemTime>) -> b
 
 /// The install histories at `lists` into the one in use, entry by entry: the newest file's win. Then they go. True when
 /// they are gone. False when one could not be read or written now: then none is merged, so each still counts by its own
-/// date at a later start. None when the last one or the one in use is not a list. A start cut off in between merges the same
+/// date at a later start. None when the last one is not a list, and is left to its caller. A start cut off in between merges the same
 /// entries again, which changes nothing.
 fn merge_sources(lists: &[PathBuf], to: &Path) -> Option<bool> {
     // one start at a time: two at the same moment would each publish without the other's
@@ -173,14 +173,21 @@ fn merge_sources(lists: &[PathBuf], to: &Path) -> Option<bool> {
 }
 
 fn merge_sources_alone(lists: &[PathBuf], to: &Path) -> Option<bool> {
-    let mut found = Vec::new(); // (modified, where, its entries)
+    let (mut found, mut bad) = (Vec::new(), Vec::new()); // (modified, where, its entries), and what is not a list
     for p in lists.iter().map(PathBuf::as_path).chain([to]).filter(|p| !gone(p)) {
         let (Ok(bytes), Ok(changed)) = (fs::read(p), fs::metadata(p).and_then(|m| m.modified())) else { return Some(false) };
         match serde_json::from_slice::<std::collections::BTreeMap<String, serde_json::Value>>(&bytes) {
             Ok(list) => found.push((changed, p, list)),
-            Err(_) if p == to || lists.last().is_some_and(|l| l == p) => return None,
-            Err(_) => {} // a set aside one that is not a list stays where it is
+            Err(_) => bad.push(p),
         }
+    }
+    let left = lists.last().is_some_and(|l| bad.contains(&l.as_path()));
+    if !found.iter().any(|f| f.1 != to) {
+        return if left || bad.contains(&to) { None } else { Some(true) };
+    }
+    // the app reads one it cannot parse as empty and writes over it at the next install: kept beside it
+    if bad.contains(&to) && fs::rename(to, to.with_extension("json.bad")).is_err() {
+        return Some(false);
     }
     found.sort_by_key(|f| f.0);
     let newest = found.last()?.0;
@@ -189,7 +196,8 @@ fn merge_sources_alone(lists: &[PathBuf], to: &Path) -> Option<bool> {
     let part = to.with_extension("json.merging");
     let published = serde_json::to_string(&merged).map_err(io::Error::other).and_then(|text| write_atomic(&part, &text))
         .and_then(|()| fs::File::options().write(true).open(&part)?.set_modified(newest)).and_then(|()| fs::rename(&part, to));
-    Some(published.is_ok() && found.iter().filter(|f| f.1 != to).all(|f| fs::remove_file(f.1).is_ok()))
+    let done = published.is_ok() && found.iter().filter(|f| f.1 != to).all(|f| fs::remove_file(f.1).is_ok());
+    if done && left { None } else { Some(done) }
 }
 
 /// Where an old top-level file goes whose place is taken.
@@ -676,6 +684,20 @@ mod tests {
         put(&aside, "cut sh");
         assert_eq!(move_between(&old, &new).unwrap(), None);
         assert_eq!((read(&aside).as_str(), hashes().len()), ("cut sh", 6));
+        // one in use that is not a list is kept beside the ones that are, and an old one that is not never takes their place
+        put(&aside, &map(&[("y", "aside")]));
+        put(&new.join("installed_sources.json"), "torn");
+        put(&old.join("installed_sources.json"), &map(&[("x", "old")]));
+        marker(&new, &["installed_sources.json"]);
+        assert_eq!(move_between(&old, &new).unwrap(), Some(vec![]));
+        assert_eq!((hashes(), read(&new.join("installed_sources.json.bad"))), (vec!["x=old".into(), "y=aside".into()], "torn".into()));
+        assert!(!aside.exists() && !old.join("installed_sources.json").exists());
+        put(&aside, &map(&[("w", "aside")]));
+        fs::remove_file(new.join("installed_sources.json")).unwrap();
+        put(&old.join("installed_sources.json"), "torn");
+        marker(&new, &["installed_sources.json"]);
+        assert_eq!(move_between(&old, &new).unwrap(), Some(vec![]));
+        assert_eq!((hashes(), read(&aside)), (vec!["w=aside".into()], "torn".into()));
         // and alone it is the list
         put(&aside, &map(&[("z", "aside")]));
         fs::remove_file(new.join("installed_sources.json")).unwrap();
