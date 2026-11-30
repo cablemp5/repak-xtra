@@ -467,6 +467,9 @@ fn list_in(root: &Path) -> Vec<TrashedMod> {
                 continue;
             }
             let Ok(original) = fs::read_to_string(&sidecar) else { continue };
+            if original.trim_matches('\0').is_empty() && gone(&sidecar.with_extension("")) {
+                continue; // it says nothing (restore_from)
+            }
             size += fs::metadata(sidecar.with_extension("")).map_or(0, |m| m.len());
             paths.push(original);
         }
@@ -551,7 +554,6 @@ fn restore_from(root: &Path, ids: &[String], mode: Option<&str>) -> Result<usize
         // keeps the rest from coming back
         let mut missing: Vec<(PathBuf, PathBuf)> = Vec::new();
         let mut unwritten: Vec<(PathBuf, PathBuf)> = Vec::new(); // (sidecar, trashed)
-        let mut empty: Vec<PathBuf> = Vec::new(); // records without a word, of a file that never moved
         match fs::read_dir(&dir) {
             Err(e) => problem = Some(format!("trash {id}: {e}")),
             Ok(entries) => {
@@ -565,7 +567,9 @@ fn restore_from(root: &Path, ids: &[String], mode: Option<&str>) -> Result<usize
                         Ok(p) if trashed.is_file() && Path::new(&p).is_absolute() => records.push((sidecar, trashed, PathBuf::from(p))),
                         Ok(_) if trashed.is_file() => unwritten.push((sidecar, trashed)),
                         Ok(p) if matches!(trashed.try_exists(), Ok(false)) && Path::new(&p).is_absolute() => missing.push((sidecar, PathBuf::from(p))),
-                        Ok(p) if matches!(trashed.try_exists(), Ok(false)) && p.trim_matches('\0').is_empty() => empty.push(sidecar),
+                        // a record without a word, of a file that never moved: it says nothing, and goes with its deletion (an
+                        // empty deleted file can look like one)
+                        Ok(p) if matches!(trashed.try_exists(), Ok(false)) && p.trim_matches('\0').is_empty() => {}
                         Ok(_) => problem = Some(format!("{} cannot be read in the trash", trashed.display())),
                         Err(e) => problem = Some(format!("{}: {e}", sidecar.display())),
                     }
@@ -603,7 +607,7 @@ fn restore_from(root: &Path, ids: &[String], mode: Option<&str>) -> Result<usize
             problem = problem.or(Some(format!("Not in Recently deleted any more: {}. Nothing was changed.", crate::xtra_lock::names_of(&lost))));
         }
         let taken = records.iter().find(|(_, _, o)| problem.is_none() && o.exists()).map(|(_, _, o)| crate::xtra_dupes::bare_name(o));
-        plans.push((dir, records, problem, taken, (missing, empty), lost));
+        plans.push((dir, records, problem, taken, missing, lost));
     }
     // every mod that comes back, before any file moves (a retry then restores all of them)
     crate::xtra_lock::change(&plans.iter().flat_map(|p| mods_of(&p.1)).collect::<Vec<_>>())?;
@@ -614,7 +618,7 @@ fn restore_from(root: &Path, ids: &[String], mode: Option<&str>) -> Result<usize
     }
     let mut restored = 0;
     let mut errors = Vec::new();
-    for (dir, mut records, problem, taken, (missing, empty), lost) in plans {
+    for (dir, mut records, problem, taken, missing, lost) in plans {
         let mut aside = Vec::new();
         let problem = problem.or_else(|| match (&taken, mode) {
             (Some(_), Some(m)) => retarget(&mut records, m, &mut aside).err(),
@@ -642,7 +646,6 @@ fn restore_from(root: &Path, ids: &[String], mode: Option<&str>) -> Result<usize
                 let _ = fs::remove_file(sidecar);
             }
         }
-        empty.iter().filter(|sidecar| gone(&sidecar.with_extension(""))).for_each(|sidecar| { let _ = fs::remove_file(sidecar); });
         if !lost.is_empty() {
             errors.push(format!("Not in Recently deleted any more: {}.", crate::xtra_lock::names_of(&lost)));
         }
@@ -1346,7 +1349,8 @@ mod tests {
         discard(&dir, &pak).unwrap();
         fs::write(dir.join("M_9999999_P.ucas.from"), "").unwrap(); // or before it wrote it
         assert_eq!(restore_from(&trash, &["a2".into()], None).unwrap(), 1);
-        assert!(pak.exists() && !dir.exists());
+        assert!(pak.exists() && list_in(&trash).is_empty());
+        fs::remove_dir_all(dir).unwrap();
         // a file that is gone from the trash: the rest comes back, and it is named
         let dir = reserve_in(&trash, Some("b".into())).unwrap();
         [&pak, &ucas].iter().for_each(|f| discard(&dir, f).unwrap());
@@ -1455,6 +1459,14 @@ mod tests {
         let e = discard_tree_in(&root, &hulk).unwrap_err();
         assert!(e.contains("Nothing was changed") && as_before() && hulk.join("notes").exists() && fs::read_dir(&root).unwrap().count() == 0, "{e}");
         fs::remove_file(hulk.join("notes")).unwrap();
+        // an empty one without its record is never deleted, and is no deletion of its own in the list
+        put(&hulk.join("empty.from"), b"");
+        let dir = reserve_in(&root, Some("y".into())).unwrap();
+        [&hulk.join("A_P.pak"), &hulk.join("empty.from")].iter().for_each(|f| discard(&dir, f).unwrap());
+        fs::remove_file(dir.join("empty.from.from")).unwrap();
+        assert_eq!(restore_from(&root, &["y".into()], None).unwrap(), 1);
+        assert!(hulk.join("A_P.pak").exists() && dir.join("empty.from").exists() && list_in(&root).is_empty());
+        fs::remove_dir_all(dir).unwrap();
         // one without its record is never deleted
         let dir = reserve_in(&root, Some("z".into())).unwrap();
         files[..2].iter().for_each(|(f, _)| discard(&dir, &hulk.join(f)).unwrap());
