@@ -373,6 +373,24 @@ mod tests {
         assert_eq!(tags("Newer/Bared_9999999_P.pak"), ["fresh"]);
         // a way back is a restore for the records, as it was: nothing replays it for the name that was replaced
         assert!(scan(&a, &state).iter().all(|(old, _)| *old != p("Plain2_9999999_P.pak")));
+        // a note ends with the scan after the move: what comes back under that name later is judged as ever
+        put("RepA_9999999_P.pak", "rep a");
+        put("RepB_9999999_P.pak", "rep b..");
+        scan(&a, &state);
+        let (kept_a, kept_b) = (dir.path().join("kept a"), dir.path().join("kept b"));
+        std::fs::rename(p("RepB_9999999_P.pak"), &kept_b).unwrap(); // Replace
+        moved("RepA_9999999_P.pak", "RepB_9999999_P.pak");
+        scan(&a, &state);
+        std::fs::rename(p("RepB_9999999_P.pak"), &kept_a).unwrap(); // B restored, with Replace
+        std::fs::rename(&kept_b, p("RepB_9999999_P.pak")).unwrap();
+        scan(&a, &state);
+        set("RepB_9999999_P.pak", "b's");
+        std::fs::remove_file(p("RepB_9999999_P.pak")).unwrap();
+        scan(&a, &state);
+        std::fs::rename(&kept_a, p("RepB_9999999_P.pak")).unwrap(); // and A
+        scan(&a, &state);
+        assert!(tags("RepB_9999999_P.pak").is_empty());
+        std::fs::remove_file(p("RepB_9999999_P.pak")).unwrap();
         // a name the app took it to, and later met with another mod's tags, is no place of its own
         put("Wander_9999999_P.pak", "wander");
         put("Other2_9999999_P.pak", "other two");

@@ -160,7 +160,7 @@ pub fn reconcile(prints: &Prints, found: &[Found], now: u64, hash: &mut dyn FnMu
         }
         let since = p.missing_since.unwrap_or(now);
         if now.saturating_sub(since) <= ORPHAN_SECS {
-            next.insert(k.clone(), Print { missing_since: Some(since), ..p.clone() });
+            next.insert(k.clone(), Print { missing_since: Some(since), tags_to: Default::default(), ..p.clone() });
         }
     }
     for p in next.values_mut() {
