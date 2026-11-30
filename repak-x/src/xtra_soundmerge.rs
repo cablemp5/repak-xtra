@@ -276,7 +276,7 @@ fn bank_name(key: &str) -> String {
 
 /// A mod's name for the window's notes: its file name without the priority suffix.
 fn file_label(path: &str) -> String {
-    let n = Path::new(path).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let n = crate::xtra_bundle::stem_of(Path::new(path));
     match n.strip_suffix("_P").and_then(|r| r.rsplit_once('_')) {
         Some((head, num)) if !num.is_empty() && num.bytes().all(|b| b.is_ascii_digit()) => head.to_string(),
         _ => n,

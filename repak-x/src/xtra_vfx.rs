@@ -672,7 +672,7 @@ pub(crate) fn original_stem(stem: &str) -> String {
     format!("{b}_ORIGINAL{p}")
 }
 
-const MOD_EXTS: [&str; 6] = ["pak", "bak_repak", "pak_disabled", "pak.bak_repak", "utoc", "ucas"];
+const MOD_EXTS: [&str; 6] = ["pak", "bak_repak", "pak.bak_repak", "pak_disabled", "utoc", "ucas"];
 
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -707,7 +707,8 @@ pub struct Placed {
 fn place(source: &Path, staged_base: &Path, turn_off_original: bool, keep_name: bool, trash_original: bool, partial: bool, trash_root: &Path) -> Result<(Placed, String, Vec<String>), String> {
     let dir = source.parent().ok_or("The mod has no folder")?;
     let stem = source.file_stem().ok_or("The mod has no name")?.to_string_lossy().to_string();
-    let files = |s: &str| MOD_EXTS.iter().map(|x| dir.join(format!("{s}.{x}"))).filter(|p| p.exists()).collect::<Vec<_>>();
+    let at = |s: &str, x: &str| crate::xtra_bundle::companion(&dir.join(format!("{s}.pak")), x); // the one place that names a mod's files
+    let files = |s: &str| { let mut all: Vec<PathBuf> = MOD_EXTS.iter().map(|x| at(s, x)).collect(); all.dedup(); all.retain(|p| p.exists()); all };
     let was_on = dir.join(format!("{stem}.pak")).exists();
     // a full update made from the original a partial update kept: named as if made from the mod itself, and it takes
     // the partial update's place (on or off like it, the copy loadouts hold)
@@ -734,7 +735,7 @@ fn place(source: &Path, staged_base: &Path, turn_off_original: bool, keep_name: 
     // an update made again from itself (a _PARTIAL one): the new one replaces it
     let replace = eq(&target, &kept);
     let turn_off = (turn_off_original || trash_original || partial) && was_on && !replace;
-    let off = ["bak_repak", "pak.bak_repak"].iter().filter(|x| dir.join(format!("{stem}.{x}")).exists()).count();
+    let off = files(&stem).iter().filter(|p| p.extension().is_some_and(|x| x == "bak_repak")).count();
     if usize::from(was_on) + off > 1 { // two off copies too: both would take the original's one off name
         return Err(format!("Both an on and an off copy of {stem} are in the mods folder. Delete one of them, then update it again."));
     }
@@ -796,14 +797,14 @@ fn place(source: &Path, staged_base: &Path, turn_off_original: bool, keep_name: 
     // every change below, noted before the first one: a crash part way puts it all back at the next start, and the
     // note goes once the update is in or undone (xtra_journal.rs). Step 5 (the original to Recently deleted) is after
     // it: the update is in by then
-    let main = dir.join(format!("{target}.{}", if update_on { "pak" } else { "bak_repak" }));
+    let main = at(&target, if update_on { "pak" } else { "bak_repak" });
     let finals = [(tmp("utoc"), dir.join(format!("{target}.utoc"))), (tmp("ucas"), dir.join(format!("{target}.ucas"))), (tmp("pak"), main.clone())];
     let originals: Vec<(PathBuf, PathBuf)> = if replace { Vec::new() } else { files(&stem) }
         .into_iter()
         .map(|from| {
             let x = from.extension().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
             let x = if turn_off && x.eq_ignore_ascii_case("pak") { "bak_repak".to_string() } else { x };
-            let to = dir.join(format!("{kept}.{x}"));
+            let to = at(&kept, &x);
             (from, to)
         })
         .filter(|(from, to)| from != to)
@@ -897,7 +898,7 @@ fn place(source: &Path, staged_base: &Path, turn_off_original: bool, keep_name: 
     }
 
     drop(plan); // the update is in
-    let original = if replace { main.clone() } else { dir.join(format!("{kept}.{}", if was_on && !turn_off { "pak" } else { "bak_repak" })) };
+    let original = if replace { main.clone() } else { at(&kept, if was_on && !turn_off { "pak" } else { "bak_repak" }) };
     // 5. the original to Recently deleted, as one deletion of its own. The update is in either way: a failure puts back
     //    what moved and says so, naming any file left in Recently deleted
     let mut warning = None;
@@ -938,7 +939,7 @@ fn place(source: &Path, staged_base: &Path, turn_off_original: bool, keep_name: 
     let p = |p: &Path| p.to_string_lossy().to_string();
     // loadouts and tags move from the copy they held: the partial update a full one replaced, else the original
     let (from, from_on) = superseded.map_or((stem, was_on), |s| (s, update_on));
-    let source = dir.join(format!("{from}.{}", if from_on { "pak" } else { "bak_repak" }));
+    let source = at(&from, if from_on { "pak" } else { "bak_repak" });
     let placed = Placed { fixed: p(&main), source: p(&source), original: p(&original), turned_off: turn_off, replaced: !existing.is_empty(), trashed, warning };
     Ok((placed, from, vec![target, kept]))
 }

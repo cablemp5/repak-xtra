@@ -287,7 +287,9 @@ fn missing_at(snap: &Path, mods: &Path, win64: &Path) -> (Vec<(PathBuf, PathBuf)
     let gone_mods = gone.into_iter().map(|p| {
         // a companion of a bundle that is still there (renamed or moved) goes back beside it, under its name now
         let to = match (found.get(&(folder(&p), base(&mod_key(&p)))), p.extension()) {
-            // put after the name, whose own dots stay ("Skin.v2_P" is no extension)
+            // put after the name, whose own dots stay ("Skin.v2_P" is no extension). A main file takes the name a switch gives it
+            (Some(stay), Some(_)) if crate::xtra_bundle::is_main(&p) => crate::xtra_bundle::companion(&stay.with_file_name(format!("{}.pak", stay.file_name().unwrap_or_default().to_string_lossy())),
+                if p.extension().is_some_and(|x| x == "bak_repak") { "bak_repak" } else { p.extension().and_then(|x| x.to_str()).unwrap_or("pak") }),
             (Some(stay), Some(ext)) => stay.with_file_name(format!("{}.{}", stay.file_name().unwrap_or_default().to_string_lossy(), ext.to_string_lossy())),
             _ => p.clone(),
         };

@@ -1206,7 +1206,7 @@ function App() {
     if (isModsLoading || !selectedMod) return
     if (mods.some(m => m.path === selectedMod.path)) return
     // A toggle renames the file; follow it instead of dropping the panel
-    const toggled = mods.find(m => modBase(m.path) === modBase(selectedMod.path)) // repakxtra
+    const toggled = mods.find(m => m.path === flippedPath(selectedMod.path)) ?? mods.find(m => modBase(m.path) === modBase(selectedMod.path)) // repakxtra
     setSelectedMod(toggled ?? null)
   }, [mods, selectedMod, isModsLoading])
 
@@ -1338,6 +1338,9 @@ function App() {
       const refreshedMods = await loadMods()
 
       // Re-map selection to new paths (extension changes on toggle)
+      // repakxtra: the row itself when it did not switch, where its switch put it, then any copy of it (two copies of one mod)
+      const refreshedByPath = new Map(refreshedMods.map(m => [m.path, m] as const))
+      const refreshedNow = (path: string) => refreshedByPath.get(path) ?? refreshedByPath.get(flippedPath(path)) ?? refreshedByToggleKey.get(normalizeToggleKey(path))
       const refreshedByToggleKey = new Map<string, ModRecord>()
       for (const mod of refreshedMods) {
         refreshedByToggleKey.set(normalizeToggleKey(mod.path), mod)
@@ -1345,7 +1348,7 @@ function App() {
 
       const newSelected = new Set<string>()
       for (const oldPath of oldPaths) {
-        const match = refreshedByToggleKey.get(normalizeToggleKey(oldPath))
+        const match = refreshedNow(oldPath)
         if (match) newSelected.add(match.path)
       }
       setSelectedMods(newSelected)
@@ -1357,7 +1360,7 @@ function App() {
       })
 
       if (selectedMod) {
-        const updatedSelected = refreshedByToggleKey.get(normalizeToggleKey(selectedMod.path))
+        const updatedSelected = refreshedNow(selectedMod.path)
         if (updatedSelected) {
           setSelectedMod(updatedSelected)
         }

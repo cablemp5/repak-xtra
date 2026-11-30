@@ -19,10 +19,12 @@ pub fn stem(file_name: &str) -> &str {
         .map_or(file_name, |s| &file_name[..file_name.len() - s.len()])
 }
 
-/// The `ext` ("utoc" or "ucas") file that belongs with `pak` (an on, off or container path), whether or not it exists.
+/// The `ext` ("utoc" or "ucas", or a main file's) file that belongs with `pak` (an on, off or container path), whether or
+/// not it exists. A mod whose own name ends in .pak (X.pak.pak) is off as X.pak.pak.bak_repak: X.pak.bak_repak is the mod X.
 pub fn companion(pak: &Path, ext: &str) -> PathBuf {
-    let name = pak.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-    pak.with_file_name(format!("{}.{}", stem(name), ext))
+    let stem = stem(pak.file_name().and_then(|n| n.to_str()).unwrap_or_default());
+    let ext = if ext == "bak_repak" && stem.to_ascii_lowercase().ends_with(".pak") { "pak.bak_repak" } else { ext };
+    pak.with_file_name(format!("{stem}.{ext}"))
 }
 
 /// A mod file's name without its whole ending, as its .utoc and .ucas carry it.
@@ -37,16 +39,21 @@ pub fn base(file: &Path) -> PathBuf {
 
 /// The names the mod's main file can have, the on one first, then this app's off one, whether or not they exist.
 pub fn mains(file: &Path) -> Vec<PathBuf> {
-    SUFFIXES.iter().rev().map(|s| companion(file, &s[1..])).filter(|p| is_main(p)).collect()
+    let mut all: Vec<PathBuf> = SUFFIXES.iter().rev().map(|s| companion(file, &s[1..])).filter(|p| is_main(p)).collect();
+    all.dedup(); // both off names of X.pak.pak are one
+    all
 }
 
 /// The other name of a mod's main file, what a switch renames it to: .pak from any off name, .bak_repak from a .pak
 /// (loadoutIdentity.ts flippedPath).
 pub fn flipped(main: &Path) -> PathBuf {
-    let on = main.extension().is_some_and(|x| x == "pak");
-    // a mod whose own name ends in .pak (X.pak.pak): off as X.pak.bak_repak it would be the mod X from then on
-    let own = on && stem_of(main).to_ascii_lowercase().ends_with(".pak");
-    companion(main, if own { "pak.bak_repak" } else if on { "bak_repak" } else { "pak" })
+    let on = companion(main, "pak");
+    if main.extension().is_some_and(|x| x == "pak") {
+        return companion(main, "bak_repak");
+    }
+    // X.pak.pak as v1.0.2 turned it off, X.pak.bak_repak: its own container is still beside it, and the mod X has none
+    let own = main.with_extension("pak");
+    if own != on && !companion(main, "utoc").exists() && companion(&own, "utoc").exists() { own } else { on }
 }
 
 /// The mod's main files beside `main` under its other on and off names: copies that share its .utoc and .ucas.
@@ -315,6 +322,14 @@ mod tests {
         }
         // a name that ends in .pak keeps its own container, on and off
         assert_eq!([companion(Path::new("Name.pak.pak"), "utoc"), companion(Path::new("Name.pak.pak.bak_repak"), "utoc")], [PathBuf::from("Name.pak.utoc"), PathBuf::from("Name.pak.utoc")]);
+        assert_eq!(companion(Path::new("Name.pak.pak"), "bak_repak"), Path::new("Name.pak.pak.bak_repak"));
+        assert_eq!(mains(Path::new("Name.pak.utoc")), ["Name.pak.pak", "Name.pak.pak.bak_repak", "Name.pak.pak_disabled"].map(PathBuf::from));
+        // X.pak.pak that v1.0.2 turned off (X.pak.bak_repak, with X.pak.utoc) comes on as itself, X with its own container as X
+        let d = tempfile::tempdir().unwrap();
+        fs::write(d.path().join("X.pak.utoc"), "toc").unwrap();
+        assert_eq!(flipped(&d.path().join("X.pak.bak_repak")), d.path().join("X.pak.pak"));
+        fs::write(d.path().join("X.utoc"), "toc").unwrap();
+        assert_eq!(flipped(&d.path().join("X.pak.bak_repak")), d.path().join("X.pak"));
         assert_eq!(mains(Path::new("Name.utoc")), ["Name.pak", "Name.bak_repak", "Name.pak.bak_repak", "Name.pak_disabled"].map(PathBuf::from));
         assert_eq!(companion(Path::new("C:/m/Name.PAK"), "utoc"), Path::new("C:/m/Name.utoc"));
         assert_eq!(companion(Path::new("C:/m/Plain.pak"), "ucas"), Path::new("C:/m/Plain.ucas"));

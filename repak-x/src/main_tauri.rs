@@ -3678,7 +3678,7 @@ struct UpdateModResult {
 
 /// repakxtra: where an update's main file is: install_staged_as brings it in off when the old version was off.
 fn xtra_update_path(pak: &Path, off: bool) -> PathBuf {
-    if off { pak.with_extension("bak_repak") } else { pak.to_path_buf() }
+    if off { crate::xtra_bundle::companion(pak, "bak_repak") } else { pak.to_path_buf() }
 }
 
 /// Update (replace) an existing mod with new mod files.

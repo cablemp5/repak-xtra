@@ -469,11 +469,10 @@ impl Undo {
 /// (.bak_repak), never both. Returns the copy's .pak or .bak_repak and the undo for a later step that fails.
 fn install(base: &Path, dir: &Path, stem: &str, on: bool) -> Result<(PathBuf, Undo), String> {
     let on = on || dir.join(format!("{stem}.pak")).is_file();
-    let (ext, other) = if on { ("pak", "bak_repak") } else { ("bak_repak", "pak") };
-    let pak = dir.join(format!("{stem}.{ext}"));
+    let pak = dir.join(format!("{stem}.{}", if on { "pak" } else { "bak_repak" }));
     let dests = [dir.join(format!("{stem}.utoc")), dir.join(format!("{stem}.ucas")), pak.clone()];
-    let retire = dir.join(format!("{stem}.{other}"));
-    let old: Vec<PathBuf> = dests.iter().chain([&retire]).filter(|p| p.exists()).cloned().collect();
+    let retire = crate::xtra_bundle::other_mains(&pak);
+    let old: Vec<PathBuf> = dests.iter().chain(&retire).filter(|p| p.exists()).cloned().collect();
     let stage = crate::xtra_bundle::staging_dir(dir, "installing")?; // swept at the next start if the app closes midway
     let mut moves = Vec::new();
     for (x, to) in ["utoc", "ucas", "pak"].iter().zip(&dests) {
@@ -484,7 +483,7 @@ fn install(base: &Path, dir: &Path, stem: &str, on: bool) -> Result<(PathBuf, Un
         }
         moves.push((staged, to.clone()));
     }
-    let placed = crate::xtra_lock::change(&[&pak]).and_then(|()| crate::xtra_bundle::replace_all_retiring(&moves, &[retire])); // right before the swap
+    let placed = crate::xtra_lock::change(&[&pak]).and_then(|()| crate::xtra_bundle::replace_all_retiring(&moves, &retire)); // right before the swap
     let _ = std::fs::remove_dir_all(&stage);
     let trash = placed?.map(|id| crate::xtra_trash::trash_dir().join(id));
     Ok((pak, Undo { new: dests.to_vec(), old, trash }))
@@ -635,7 +634,7 @@ pub async fn xtra_galacta_list(state: State<'_, Arc<Mutex<AppState>>>) -> Result
             let file = m.path.file_name()?.to_string_lossy().to_string();
             let name = m.custom_name.clone().filter(|c| !c.is_empty()).unwrap_or_else(|| bare(crate::xtra_bundle::stem(&file)).to_string());
             let stem = copy_stem(&m.path);
-            let made = ["pak", "bak_repak"].iter().any(|x| m.path.with_file_name(format!("{stem}.{x}")).is_file());
+            let made = crate::xtra_bundle::mains(&m.path.with_file_name(format!("{stem}.pak"))).iter().any(|p| p.is_file());
             // the mod list leaves the hero empty for most mods: it comes from their details, as in the Encrypt window
             let hero = m.character_name.clone().filter(|c| !c.is_empty())
                 .or_else(|| crate::compute_mod_details(&m.path, &state).ok().map(|d| d.character_name).filter(|c| !c.is_empty()));

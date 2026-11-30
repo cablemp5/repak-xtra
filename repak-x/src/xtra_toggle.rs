@@ -15,6 +15,8 @@ pub struct Failed {
     error: String,
 }
 
+const TWICE: &str = "More than one copy of ";
+
 fn put_back(path: &Path) -> bool {
     !path.exists() && std::fs::rename(flipped(path), path).is_ok()
 }
@@ -41,8 +43,8 @@ fn toggle_all(paths: &[String], mut one: impl FnMut(&Path) -> Result<(), String>
     for p in paths {
         let path = Path::new(p);
         // two copies of one mod (X.bak_repak and X.pak.bak_repak) would be one file: the second never takes the first one's place
-        if done.iter().any(|d| flipped(d) == flipped(path)) {
-            failed.push(Failed { path: p.clone(), error: format!("More than one copy of {} is in the mods folder. Delete one of them, then switch it.", crate::xtra_bundle::stem_of(path)) });
+        if done.iter().any(|d| crate::xtra_bundle::same_name(&flipped(d), &flipped(path))) {
+            failed.push(Failed { path: p.clone(), error: format!("{TWICE}{} is in the mods folder. Delete one of them, then switch it.", crate::xtra_bundle::stem_of(path)) });
             continue;
         }
         let kept = if overwrite && path.exists() { crate::xtra_lock::change(&[path]).and_then(|()| set_aside(path)) } else { Ok(None) };
@@ -90,14 +92,21 @@ pub async fn xtra_toggle_mods(mod_paths: Vec<String>, also: Option<Vec<String>>,
     let state = state.inner().clone();
     let overwrite = state.lock().unwrap().allow_mod_overwrite;
     // many mods: off the async workers every other command shares
-    crate::blocking(move || toggle_all(&mod_paths, |p| crate::toggle_one(p.to_string_lossy().into_owned(), &window, &state).map(|_| ()), overwrite, |p| {
+    crate::blocking(move || {
+        let r = toggle_all(&mod_paths, |p| crate::toggle_one(p.to_string_lossy().into_owned(), &window, &state).map(|_| ()), overwrite, |p| {
         let back = put_back(p);
         if back {
             crate::move_details(&mut state.lock().unwrap(), &flipped(p), p);
             crate::xtra_activity::record(if p.extension().is_some_and(|x| x == "pak") { "enable" } else { "disable" }, &[p.to_string_lossy().into_owned()], &[], "");
         }
         back
-    })).await
+        });
+        // toggle_one says its own failures, this one never reached it
+        for f in r.iter().flatten().filter(|f| f.error.starts_with(TWICE)) {
+            crate::toast_events::emit_toggle_failed(&window, &f.error);
+        }
+        r
+    }).await
 }
 
 #[cfg(test)]
@@ -192,6 +201,9 @@ mod tests {
 
     #[test]
     fn one_set_never_replaces_a_copy_it_just_switched() {
+        let f = Fake::new(&["C_P.bak_repak", "c_p.pak.bak_repak"]); // the same file to Windows
+        assert_eq!(run_with(&f, &["C_P.bak_repak", "c_p.pak.bak_repak"], true).unwrap().len(), 1);
+        assert_eq!(f.tree().len(), 2);
         // both off copies of one mod in one loadout, with and without an on one, also when Settings lets a switch replace
         for on in [false, true] {
             let f = Fake::new(&["C_P.bak_repak", "C_P.pak.bak_repak", "D_P.pak"]);
