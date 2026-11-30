@@ -172,6 +172,8 @@ fn class_marks_of(app: &tauri::AppHandle, paks: &Path, mods_dir: &Path, game: &s
     // one pass at a time: the Library's and the Mod Updater's checks at once would list everything twice
     static READING: Mutex<()> = Mutex::new(());
     let _one = READING.lock().unwrap_or_else(|e| e.into_inner());
+    // before anything is read: marks are kept under the file they came from, never one that replaced it meanwhile
+    let stamps: HashMap<&PathBuf, (u64, u64)> = utocs.iter().map(|u| (u, mod_stamp(u).unwrap_or_default())).collect();
     let saved: Vec<Option<Option<(usize, usize)>>> = utocs.par_iter().map(|u| crate::xtra_uat_cli::saved(u, paks).map(|l| told(l).and_then(marks_in))).collect();
     let todo: Vec<&PathBuf> = utocs.iter().zip(&saved).filter(|(_, s)| s.is_none()).map(|(u, _)| u).collect();
     let mut read = read_marks(&todo, crate::xtra_vfx::background_may_run, |at, u| {
@@ -182,7 +184,7 @@ fn class_marks_of(app: &tauri::AppHandle, paks: &Path, mods_dir: &Path, game: &s
     let now: Vec<(&PathBuf, Option<Option<(usize, usize)>>)> = utocs.iter().zip(saved).map(|(u, s)| (u, s.or_else(|| read.next().flatten()))).collect();
     let mut known = MARKS.lock().unwrap_or_else(|e| e.into_inner());
     let mut left = MARKS_LEFT.lock().unwrap_or_else(|e| e.into_inner());
-    let (out, unread, waits) = settle_marks(known.get_or_insert_default(), game, now, |u| mod_stamp(u).unwrap_or_default());
+    let (out, unread, waits) = settle_marks(known.get_or_insert_default(), game, now, |u| stamps[u]);
     still_left(&mut left, mods_dir, asked, waits);
     (out, unread)
 }
@@ -198,12 +200,14 @@ fn still_left(left: &mut Vec<PathBuf>, mods_dir: &Path, asked: &[PathBuf], waits
 
 /// What class_marks_of answers from what was read `now` (None: not read) and what is `known` from before, which it
 /// updates: (the marks, the ones with no marks at all, the ones to read again).
-fn settle_marks(known: &mut HashMap<PathBuf, Found>, game: &str, now: Vec<(&PathBuf, Option<Option<(usize, usize)>>)>, stamp: impl Fn(&Path) -> (u64, u64)) -> (HashMap<PathBuf, (usize, usize)>, HashSet<PathBuf>, Vec<PathBuf>) {
+fn settle_marks(known: &mut HashMap<PathBuf, Found>, game: &str, now: Vec<(&PathBuf, Option<Option<(usize, usize)>>)>, stamp: impl Fn(&PathBuf) -> (u64, u64)) -> (HashMap<PathBuf, (usize, usize)>, HashSet<PathBuf>, Vec<PathBuf>) {
     let (mut out, mut unread, mut waits) = (HashMap::new(), HashSet::new(), Vec::new());
     for (u, read) in now {
         let at = stamp(u);
         match read {
             Some(m) => {
+                // one that failed this time leaves what was found in the same file
+                let m = m.or_else(|| known.get(u).filter(|k| k.0 == at).and_then(|k| k.2));
                 known.insert(u.clone(), (at, game.to_string(), m));
                 out.extend(m.map(|m| (u.clone(), m)));
             }
@@ -1363,6 +1367,8 @@ mod tests {
         let (marks, unread, waits) = settle_marks(&mut known, "g2", vec![(&a, None), (&b, None), (&c, None)], |_| (1, 1));
         assert_eq!((marks.get(&a), marks.get(&b)), (Some(&(1, 0)), Some(&(0, 0))));
         assert_eq!((unread, waits), (HashSet::from([c.clone()]), vec![a.clone(), b.clone(), c.clone()]));
+        let (marks, ..) = settle_marks(&mut known, "g2", vec![(&a, Some(None))], |_| (1, 1));
+        assert_eq!(marks.get(&a), Some(&(1, 0)), "its listing failed: the badge stays");
         // in the same game, one that cannot be listed is no work left
         assert_eq!(settle_marks(&mut known, "g1", vec![(&c, None)], |_| (1, 1)).2, Vec::<PathBuf>::new());
         // an updated mod is another file: what was found in the old one is never said of it
