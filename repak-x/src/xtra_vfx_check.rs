@@ -566,6 +566,8 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
         if !needs_scan(&done, &utoc, game) && !again {
             continue;
         }
+        // the file the answer is for: one replaced while it is listed or read is left to the next scan
+        let (stamp, parts) = (crate::xtra_broken::file_stamp(&utoc), crate::xtra_uat_cli::files_of(&utoc));
         let (st, pc, pk, u, before) = (state.clone(), path.clone(), paks.clone(), utoc.clone(), earlier(&done, &utoc).filter(|_| !again));
         let read = tauri::async_runtime::spawn_blocking(move || {
             let d = crate::compute_mod_details(&pc, &st).ok()?;
@@ -586,6 +588,9 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
             continue; // its details could not be read this time: looked at again by the next scan
         };
         let Some((mics, all_known)) = materials else { continue }; // waits: the ones that need no tool still carry over
+        if crate::xtra_uat_cli::files_of(&utoc) != parts {
+            continue;
+        }
         if let Some(from) = kept {
             crate::xtra_broken::carry_checked(&utoc, from, game); // its verdict too
             remember(&mut done, &utoc);
@@ -599,7 +604,6 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
             found += 1;
             continue;
         }
-        let stamp = crate::xtra_broken::file_stamp(&utoc);
         todo.push(Job { p, path, utoc, stamp, files, names, all_known });
     }
     let Some(usmap) = usmap else { return Ok(found) }; // the rest is read once the USMAP matches the game

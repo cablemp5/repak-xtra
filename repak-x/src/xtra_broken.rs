@@ -203,6 +203,11 @@ struct Read<'a> {
 fn settle_marks(known: &mut HashMap<PathBuf, Found>, game: &str, now: Vec<Read>) -> (HashMap<PathBuf, (usize, usize)>, HashSet<PathBuf>, Vec<PathBuf>) {
     let (mut out, mut unread, mut waits) = (HashMap::new(), HashSet::new(), Vec::new());
     for Read { utoc: u, marks, before, after: at } in now {
+        if before.is_none() && at.is_none() {
+            // its .ucas is not there now (a swap has it aside): what was found stays, and nothing new is said
+            out.extend(known.get(u).and_then(|k| k.2).map(|m| (u.clone(), m)));
+            continue;
+        }
         match marks.filter(|_| before == at) {
             Some(m) => {
                 // one that failed this time leaves what was found in the same file
@@ -1088,6 +1093,7 @@ pub fn xtra_scan_forget(mod_paths: Vec<String>) -> usize {
     for p in &mod_paths {
         forget_uncertain(&Path::new(p).with_extension("utoc"));
     }
+    crate::xtra_unjudged::forget(&utocs);
     [crate::xtra_vfx_check::scan_store(), crate::xtra_layout::store(), crate::xtra_mesh::store(), crate::xtra_niagara::layout_store(), crate::xtra_unjudged::store()]
         .iter()
         .map(|s| forget_in(s, &utocs))
@@ -1379,6 +1385,9 @@ mod tests {
             let (marks, unread, waits) = settle_marks(&mut known, "g1", vec![Read { utoc: u, marks, before: at(1), after: at(2) }]);
             assert!(marks.is_empty() && unread.contains(u) && waits == [u.clone()], "{u:?}");
         }
+        known.insert(b.clone(), (at(1), "g1".into(), Some((3, 0))));
+        let (marks, unread, waits) = settle_marks(&mut known, "g1", vec![Read { utoc: &b, marks: Some(None), before: None, after: None }]);
+        assert!(marks.get(&b) == Some(&(3, 0)) && unread.is_empty() && waits.is_empty() && known[&b].2 == Some((3, 0)), "a swap has its .ucas aside: its badge stays");
         // an updated mod is another file: what was found in the old one is never said of it
         let (marks, unread, _) = settle_marks(&mut known, "g1", vec![Read { utoc: &a, marks: None, before: at(2), after: at(2) }]);
         assert!(marks.is_empty() && unread.contains(&a));
