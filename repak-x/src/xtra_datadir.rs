@@ -8,8 +8,8 @@
 //!   ones stay
 //! The marker repakxtra-moved.json holds when the move started and the names still to move, written before the first
 //! one moves. A name that cannot move now (previews, while its generator idles after a close) stays listed and moves at
-//! a later start, merged into what this run made without replacing anything. Files written to the old folder after the
-//! move started (an older build still in use) are never brought over.
+//! a later start, merged into what this run made without replacing anything (the install history entry by entry). Files
+//! written to the old folder after the move started (an older build still in use) are never brought over.
 
 use std::fs;
 use std::io;
@@ -25,6 +25,8 @@ const COPY: [&str; 6] = ["hero", "hero_cache.json", "usmap", "character_data.jso
 const NEEDED: [&str; 4] = ["repakxtra-state.json", "webview-storage.json", "installed_sources.json", "trash"];
 /// Programs, not data: moved whole or not at all, so a half-moved kit never counts as installed.
 const WHOLE: [&str; 1] = ["preview-kit"];
+/// The install history (xtra_dupes.rs), a map the two folders' lists merge into.
+const SOURCES: &str = "installed_sources.json";
 const ERROR_NOT_SAME_DEVICE: i32 = 17;
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -105,6 +107,11 @@ fn move_between(old: &Path, new: &Path) -> io::Result<Option<Vec<String>>> {
         }
         Err(e) => return Err(e),
     };
+    // a list an earlier build set aside, which nothing reads: before the move, so its place is free for another
+    let aside = beside(&new.join(SOURCES));
+    if !gone(&aside) {
+        merge_sources(&aside, &new.join(SOURCES));
+    }
     if m.pending.is_empty() {
         return Ok(None);
     }
@@ -129,12 +136,41 @@ fn move_name(old: &Path, new: &Path, name: &str, since: Option<SystemTime>) -> b
         copy_over(&from, &to).is_ok()
     } else if WHOLE.contains(&lower.as_str()) {
         fs::symlink_metadata(&to).is_ok() || rename_whole(&from, &to) // one set up meanwhile wins, the old one is left
+    } else if lower == SOURCES && !gone(&to) && !fs::symlink_metadata(&from).is_ok_and(|m| late(&m, since)) {
+        match merge_sources(&from, &to) {
+            Some(merged) => merged,
+            None => move_over(&from, &to, since, true), // one of them is not a list: the old one is set aside
+        }
     } else {
         move_over(&from, &to, since, true)
     };
     // also after a part moved: the files that did are rewritten now (a journal that moved must name the new trash)
     let rewritten = rewrite_paths(old, new, &lower);
     moved && rewritten
+}
+
+/// The install history at `from` into the one in use, entry by entry: the newer file's win. Then `from` goes. True when
+/// it is gone, false when it could not be read or written now (a later start tries again), None when one of them is not a
+/// list. A start cut off in between merges the same entries again, which changes nothing.
+fn merge_sources(from: &Path, to: &Path) -> Option<bool> {
+    if gone(to) {
+        return Some(rename_whole(from, to));
+    }
+    let (Ok(a), Ok(b)) = (fs::read(from), fs::read(to)) else { return Some(false) };
+    let list = |b: &[u8]| serde_json::from_slice::<std::collections::BTreeMap<String, serde_json::Value>>(b).ok();
+    let (mut merged, mut newer) = (list(&a)?, list(&b)?);
+    let changed = |p: &Path| fs::metadata(p).and_then(|m| m.modified()).ok();
+    if changed(from) > changed(to) {
+        std::mem::swap(&mut merged, &mut newer);
+    }
+    merged.extend(newer);
+    let text = serde_json::to_string(&merged).ok()?;
+    Some(write_atomic(to, &text).is_ok() && fs::remove_file(from).is_ok())
+}
+
+/// Where an old top-level file goes whose place is taken.
+fn beside(to: &Path) -> PathBuf {
+    to.with_file_name(format!("{}.from-Repak-X", to.file_name().unwrap_or_default().to_string_lossy()))
 }
 
 /// Not there at all: any other error (denied, in use) is not "moved".
@@ -178,33 +214,32 @@ fn move_trash(from: &Path, to: &Path, since: Option<SystemTime>) -> bool {
                     continue;
                 }
             };
-            if !theirs && (has_record || dest.exists()) {
-                done &= move_entry(&path, &dest, since);
+            // one an older build made after the move started stays. Else all of it moves, whatever its files' dates are: a
+            // deletion is never left split between the two folders
+            if !theirs && (has_record || dest.exists()) && !late(&meta, since) {
+                done &= move_entry(&path, &dest);
             }
         } else if let Some(payload) = name.strip_suffix(".from") {
             if late(&meta, since) {
                 continue; // an older build's deletion: its record is new, its file keeps the mod's old date, both stay
             }
             let file = from.join(payload);
-            let file_moved = gone(&file) || move_entry(&file, &to.join(payload), since);
+            let file_moved = gone(&file) || move_entry(&file, &to.join(payload));
             // the record follows once the file is in the new folder, also when its old copy could not be deleted yet
-            let record_moved = (file_moved || to.join(payload).exists()) && move_entry(&path, &dest, since);
+            let record_moved = (file_moved || to.join(payload).exists()) && move_entry(&path, &dest);
             done &= file_moved && record_moved;
         } else if to.join(format!("{name}.from")).exists() && gone(&from.join(format!("{name}.from"))) {
             // a file whose record moved before (its own record still here means it is that record's, handled above)
-            done &= move_entry(&path, &dest, since);
+            done &= move_entry(&path, &dest);
         }
     }
     done
 }
 
-/// A trash entry: renamed whole, or merged into the part a run before moved. One an older build made after the move
-/// started stays in the old folder.
-fn move_entry(from: &Path, to: &Path, since: Option<SystemTime>) -> bool {
-    if fs::symlink_metadata(from).is_ok_and(|m| late(&m, since)) {
-        return true;
-    }
-    if fs::symlink_metadata(to).is_ok() { move_over(from, to, since, false) } else { rename_whole(from, to) }
+/// A trash entry that is not an older build's (its caller looked): renamed whole, or merged into the part a run before
+/// moved.
+fn move_entry(from: &Path, to: &Path) -> bool {
+    if fs::symlink_metadata(to).is_ok() { move_over(from, to, None, false) } else { rename_whole(from, to) }
 }
 
 /// Written (a file) or made (a folder) after the move started: an older build's, so it stays in the old folder.
@@ -300,7 +335,7 @@ fn move_over(from: &Path, to: &Path, since: Option<SystemTime>, top: bool) -> bo
         if !meta.file_type().is_symlink() && same_content(from, to) {
             return fs::remove_file(from).is_ok(); // a copy across drives that could not delete its original
         }
-        let beside = to.with_file_name(format!("{}.from-Repak-X", to.file_name().unwrap_or_default().to_string_lossy()));
+        let beside = beside(to);
         return !top || meta.file_type().is_symlink() || fs::symlink_metadata(&beside).is_ok() || rename_whole(from, &beside);
     } else if !to.is_dir() {
         return true; // a file took the name: it wins
@@ -572,6 +607,70 @@ mod tests {
         assert_eq!(read(&new.join(r"trash\split\a.pak")), "mod");
         assert_eq!(read(&new.join(r"trash\flat.pak")), "mod");
         assert!(!old.join(r"trash\split").exists() && !old.join(r"trash\flat.pak").exists());
+    }
+
+    #[test]
+    fn the_install_history_of_both_folders_is_merged() {
+        let (_t, old, new) = dirs();
+        let map = |e: &[(&str, &str)]| serde_json::to_string(&e.iter().map(|(k, h)| (*k, serde_json::json!({ "size": 1, "hash": h }))).collect::<std::collections::BTreeMap<_, _>>()).unwrap();
+        let hashes = || -> Vec<String> {
+            let m: std::collections::BTreeMap<String, serde_json::Value> = serde_json::from_str(&read(&new.join("installed_sources.json"))).unwrap();
+            m.iter().map(|(k, v)| format!("{k}={}", v["hash"].as_str().unwrap())).collect()
+        };
+        let aside = new.join("installed_sources.json.from-Repak-X");
+        let hour_old = |p: &Path| fs::File::options().write(true).open(p).unwrap().set_modified(SystemTime::now() - Duration::from_secs(3600)).unwrap();
+        // in use at the first start, so a session made its own list: the old one is older, so its entry of "b" loses
+        put(&old.join("installed_sources.json"), &map(&[("a", "old"), ("b", "old")]));
+        marker(&new, &["installed_sources.json"]);
+        put(&new.join("installed_sources.json"), &map(&[("b", "new"), ("c", "new")]));
+        assert_eq!(move_between(&old, &new).unwrap(), Some(vec![]));
+        assert_eq!(hashes(), ["a=old", "b=new", "c=new"]);
+        assert!(!old.join("installed_sources.json").exists() && !aside.exists(), "nothing is left to be stranded");
+        // set aside by a build before this one, whose move is done: it comes back at the next start, once
+        put(&aside, &map(&[("c", "aside"), ("d", "aside")]));
+        hour_old(&aside);
+        assert_eq!(move_between(&old, &new).unwrap(), None);
+        assert_eq!(hashes(), ["a=old", "b=new", "c=new", "d=aside"]);
+        assert!(!aside.exists());
+        // the newer file wins, whichever it is
+        put(&aside, &map(&[("a", "newer")]));
+        hour_old(&new.join("installed_sources.json"));
+        assert_eq!(move_between(&old, &new).unwrap(), None);
+        assert_eq!(hashes(), ["a=newer", "b=new", "c=new", "d=aside"]);
+        // one that is not a list stays where it is, and so does the list in use
+        put(&aside, "cut sh");
+        assert_eq!(move_between(&old, &new).unwrap(), None);
+        assert_eq!((read(&aside).as_str(), hashes().len()), ("cut sh", 4));
+        // and alone it is the list
+        put(&aside, &map(&[("z", "aside")]));
+        fs::remove_file(new.join("installed_sources.json")).unwrap();
+        assert_eq!(move_between(&old, &new).unwrap(), None);
+        assert_eq!(hashes(), ["z=aside"]);
+    }
+
+    #[test]
+    fn a_trash_entry_moves_whole_whatever_its_files_dates_are() {
+        let (_t, old, new) = dirs();
+        // an earlier run moved part of each deletion. The files left are dated after the move started (a mod keeps its own
+        // date, and a clock can be ahead)
+        put(&old.join(r"trash\split\a.pak"), "mod");
+        put(&old.join(r"trash\split\a.pak.from"), r"C:\mods\a.pak");
+        put(&new.join(r"trash\split\a.ucas"), "mod");
+        put(&new.join(r"trash\split\a.ucas.from"), r"C:\mods\a.ucas");
+        put(&old.join(r"trash\flat.pak"), "mod");
+        put(&old.join(r"trash\flat.pak.from"), r"C:\mods\flat.pak");
+        put(&old.join(r"trash\lone.pak"), "mod");
+        put(&new.join(r"trash\lone.pak.from"), r"C:\mods\lone.pak");
+        for f in [r"trash\split\a.pak", r"trash\flat.pak", r"trash\lone.pak"] {
+            fs::File::options().write(true).open(old.join(f)).unwrap().set_modified(SystemTime::now() + Duration::from_secs(86_400)).unwrap();
+        }
+        marker(&new, &["trash"]);
+        assert_eq!(move_between(&old, &new).unwrap(), Some(vec![]));
+        let left = |f: &str| old.join("trash").join(f).exists();
+        for f in [r"split\a.pak", r"split\a.pak.from", r"split\a.ucas", r"split\a.ucas.from", "flat.pak", "flat.pak.from", "lone.pak", "lone.pak.from"] {
+            assert!(new.join("trash").join(f).exists() && !left(f), "{f}");
+        }
+        assert!(!left("split"));
     }
 
     #[cfg(windows)]
