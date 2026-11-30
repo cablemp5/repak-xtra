@@ -188,7 +188,10 @@ export async function fixVfxMod(o: FixOptions): Promise<VfxReport> {
         counts: { updated: 0, same: 0, added: 0, passed: 0, left: 0, ownGame: 0, unreadable: 0, changes: 0, relaid: 0 }, ms: 0, steps: [] }
     : await rebuild(o)
   // not one Safety just turned off as made for an older game build: that one stays as it is now
-  if (report.status !== 'nothing' || report.turnedOff || o.keepEncrypted || o.outputDir || !await invoke<boolean>('xtra_mod_encrypted', { modPath: o.modPath }).catch(() => false)) return report
+  if (report.status !== 'nothing' || report.turnedOff || o.keepEncrypted || o.outputDir) return report
+  const encrypted = await invoke<boolean>('xtra_mod_encrypted', { modPath: o.modPath }).catch(e => refusal(e) ?? false)
+  if (typeof encrypted === 'string') { report.status = 'refused'; report.error = encrypted; o.log?.(encrypted, 'warning') }
+  if (encrypted !== true) return report
   if (o.cancelled?.()) return report
   const log = o.log ?? (() => {})
   try {
@@ -770,20 +773,8 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
         report.warnings.push(message); log(message, 'warning')
       })
     }
-    // a finished attempt that left the mod as it was, kept until the mod, the game or the mappings change (xtra_broken.rs
-    // Outcome): Failed stops Needs update, Waiting reads Waiting for mappings. Any other result forgets the last one
-    // (a refused run says nothing about the mod: whatever was kept before it stays as it was)
-    if (!o.outputDir && report.status !== 'cancelled' && report.status !== 'refused' && sameBuild && !/game updated (while|during)/.test(report.error ?? '')) {
-      const failed = report.status === 'failed'
-      await invoke('xtra_vfx_outcome', failed || report.status === 'mappings'
-        ? { modPath: o.modPath, status: failed ? 'failed' : 'waiting', error: report.error ?? null, next: failed ? failedNext(report) : null, usmap: o.usmapPath, game: buildAt || null }
-        : { modPath: o.modPath, status: null, error: null, next: null, usmap: null, game: null }).then(() => { report.kept = failed || report.status === 'mappings' }, e => log(`Could not save how the update ended: ${e}`, 'warning'))
-    }
-    // What changed? before a crash (crashTimeline.ts): an installed update, or an attempt that left the mod as it was
-    if (!o.outputDir && report.status === 'fixed' && report.placed) void recordActivity('update', [report.placed.fixed], [], repairOutcome(report) === 'Partially updated' ? 'partial' : '')
-    else if (!o.outputDir && report.status === 'failed') void recordActivity('update_failed', [], [o.modPath])
     // A failed or cancelled run leaves the mod's files exactly as they were (a failure only clears Needs update, through
-    // its kept outcome above). Only a run that proved the original crashes the game (every file matches the game, but in the old layout) takes
+    // its kept outcome below). Only a run that proved the original crashes the game (every file matches the game, but in the old layout) takes
     // it out, as Safety says: off, never deleted, and its Needs update flag stays so the Library still says why
     if (report.status === 'nothing' && report.counts.relaid > 0 && o.safeOff !== false && !o.outputDir) {
       const out = await retireUnsafe(o.modPath, report.error ?? 'It was made for an older game build and can crash it.')
@@ -796,6 +787,18 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
       report.turnedOff = Boolean(out)
       if (out) log(`Turned ${stem(o.modPath)} off, so it cannot crash the game. Turn it back on in the Library to use it anyway.`, 'warning')
     }
+    // a finished attempt that left the mod as it was, kept until the mod, the game or the mappings change (xtra_broken.rs
+    // Outcome): Failed stops Needs update, Waiting reads Waiting for mappings. Any other result forgets the last one
+    // (a refused run says nothing about the mod: whatever was kept before it stays as it was)
+    if (!o.outputDir && report.status !== 'cancelled' && report.status !== 'refused' && sameBuild && !/game updated (while|during)/.test(report.error ?? '')) {
+      const failed = report.status === 'failed'
+      await invoke('xtra_vfx_outcome', failed || report.status === 'mappings'
+        ? { modPath: o.modPath, status: failed ? 'failed' : 'waiting', error: report.error ?? null, next: failed ? failedNext(report) : null, usmap: o.usmapPath, game: buildAt || null }
+        : { modPath: o.modPath, status: null, error: null, next: null, usmap: null, game: null }).then(() => { report.kept = failed || report.status === 'mappings' }, e => log(`Could not save how the update ended: ${e}`, 'warning'))
+    }
+    // What changed? before a crash (crashTimeline.ts): an installed update, or an attempt that left the mod as it was
+    if (!o.outputDir && report.status === 'fixed' && report.placed) void recordActivity('update', [report.placed.fixed], [], repairOutcome(report) === 'Partially updated' ? 'partial' : '')
+    else if (!o.outputDir && report.status === 'failed') void recordActivity('update_failed', [], [o.modPath])
   }
   return report
 }

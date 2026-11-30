@@ -955,14 +955,17 @@ fn ready(rebuild: &[String], decrypt: &[String]) -> Result<(), String> {
     crate::xtra_mutation::free()?;
     crate::xtra_lock::change(rebuild)?;
     crate::xtra_lock::change_always(decrypt)?;
-    // with Allow mod changes on, what the game has mounted cannot move all the same. Only while it runs: a scan of this app
-    // reads mods too, and a run stops it first
-    if crate::xtra_lock::game_open() {
-        for m in rebuild.iter().chain(decrypt) {
-            let u = Path::new(m);
-            if ["pak", "utoc", "ucas"].iter().map(|x| crate::xtra_bundle::companion(u, x)).any(|f| crate::xtra_lock::is_open(&f)) {
-                let name = crate::xtra_dupes::bare_name(&crate::xtra_bundle::companion(u, "pak"));
-                return Err(crate::xtra_ops::game_running(format!("{name} is open in the game or in another program. Close it, then try again. Nothing was changed.")));
+    let game = crate::xtra_lock::game_open();
+    for m in rebuild.iter().chain(decrypt) {
+        for f in ["pak", "bak_repak", "utoc", "ucas"].iter().map(|x| crate::xtra_bundle::companion(Path::new(m), x)) {
+            // one that cannot even be read would end as a failed read, half way
+            if let Some(e) = std::fs::File::open(&f).err().and_then(|e| crate::xtra_ops::io(&e)) {
+                return Err(e);
+            }
+            // with Allow mod changes on, what the game has mounted cannot move all the same. Only while it runs: a scan of
+            // this app reads mods too, and a run stops it first
+            if game && crate::xtra_lock::is_open(&f) {
+                return Err(crate::xtra_ops::locked(format!("{} is open in the game or in another program. Close it, then try again. Nothing was changed.", crate::xtra_dupes::bare_name(&f.with_extension("pak")))));
             }
         }
     }
@@ -1688,6 +1691,8 @@ mod tests {
             with(vec![Game { bypass: true, ..f.game.clone() }], || assert_eq!(ready(&[f.p("A_9999999_P.utoc").to_string_lossy().into()], &[]).is_err(), !held.contains("BROKEN"), "{held}"));
             drop(hold);
             assert_eq!(f.tree(), before, "{held}");
+            let _all = std::fs::OpenOptions::new().read(true).share_mode(0).open(f.p(held)).unwrap();
+            assert_eq!(ready(&[f.p("A_9999999_P.utoc").to_string_lossy().into()], &[]).is_err_and(|e| crate::xtra_ops::tagged(&e)), !held.contains("BROKEN"), "{held} cannot be read at all, and no game runs");
         }
     }
 

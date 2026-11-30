@@ -754,7 +754,7 @@ export function VfxUpdaterPanel() {
     for (const key of todo) {
       const mod = byKey.get(key)!
       // after a refusal: one that could not go in either is not rebuilt
-      const why = refused && !cancel.current ? await ready([key]).then(() => null, opText) : null
+      const why = refused && !cancel.current && !(mod.risky && !safeOff) ? await ready([key]).then(() => null, opText) : null
       if (why) { patch(key, { status: 'refused', report: refusedReport(mod, why) }); refused++; retry.push(key); continue }
       if (!cancel.current) await claimRun(token, mod.name) // the lock says which mod, for the other window's message
       if (cancel.current) { patch(key, { status: 'cancelled' }); stopped.push(key); retry.push(key); continue }

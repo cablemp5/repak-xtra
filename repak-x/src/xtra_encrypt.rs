@@ -11,8 +11,16 @@ use crate::xtra_bundle::companion;
 
 /// Whether the container at `utoc` is encrypted: its header's Encrypted flag (the game's check fails on these).
 pub(crate) fn encrypted(utoc: &Path) -> bool {
+    encrypted_or_held(utoc).unwrap_or(false)
+}
+
+/// `encrypted`, or the refusal when another program keeps the file from being read: not known then, never "no".
+fn encrypted_or_held(utoc: &Path) -> Result<bool, String> {
     let mut head = [0u8; 81];
-    std::fs::File::open(utoc).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head)).is_ok() && head.starts_with(b"-==--==--==--==-") && head[80] & 2 != 0
+    match std::fs::File::open(utoc).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head)) {
+        Ok(()) => Ok(head.starts_with(b"-==--==--==--==-") && head[80] & 2 != 0),
+        Err(e) => crate::xtra_ops::io(&e).map_or(Ok(false), |e| Err(crate::xtra_ops::refusal(e))),
+    }
 }
 
 /// One UAssetTool request that writes `from` into `to`. `encrypt_iostore` and `decrypt_iostore` then read it back and
@@ -73,7 +81,7 @@ fn decrypt(mod_path: &Path) -> Result<PathBuf, String> {
     if !toc.is_file() || !cas.is_file() {
         return Err("This mod has no .utoc and .ucas to decrypt.".into());
     }
-    if !encrypted(&toc) {
+    if !encrypted_or_held(&toc)? {
         return Ok(toc);
     }
     let _mutation = crate::xtra_mutation::alone("updating it").map_err(crate::xtra_ops::refused)?;
@@ -98,8 +106,8 @@ fn decrypt(mod_path: &Path) -> Result<PathBuf, String> {
 
 /// pipeline.ts: whether the mod at `mod_path` is an encrypted container.
 #[tauri::command]
-pub fn xtra_mod_encrypted(mod_path: String) -> bool {
-    encrypted(&companion(Path::new(&mod_path), "utoc"))
+pub fn xtra_mod_encrypted(mod_path: String) -> Result<bool, String> {
+    encrypted_or_held(&companion(Path::new(&mod_path), "utoc"))
 }
 
 /// pipeline.ts: decrypts the mod at `mod_path` in place (a decrypt-only update). Returns its .utoc.
@@ -238,9 +246,9 @@ mod tests {
         assert!(marked(decrypt(&toc)), "another mod change runs");
         drop(change);
         #[cfg(windows)]
-        for p in ["A_P.utoc", "A_P.ucas"] {
+        for (p, share) in [("A_P.utoc", 3), ("A_P.ucas", 3), ("A_P.utoc", 0), ("A_P.ucas", 0)] {
             use std::os::windows::fs::OpenOptionsExt;
-            let _held = std::fs::OpenOptions::new().read(true).share_mode(3).open(f.p(p)).unwrap();
+            let _held = std::fs::OpenOptions::new().read(true).share_mode(share).open(f.p(p)).unwrap();
             assert!(marked(decrypt(&toc)), "another program has {p} open, and no game runs");
         }
         assert!(!marked(decrypt(&toc)), "what is not a container is a failure");

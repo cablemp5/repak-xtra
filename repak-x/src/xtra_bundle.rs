@@ -67,7 +67,9 @@ pub fn move_all(moves: &[(PathBuf, PathBuf)]) -> Result<(), String> {
                     stuck.push(format!("{} (should be {})", to.display(), from.display()));
                 }
             }
-            let mut msg = format!("Could not rename {}: {}", pair.0.display(), e);
+            // all back, and the file was in use: a refusal, tagged by who holds it, as the lock's own
+            let held = crate::xtra_ops::io(&e).filter(|_| stuck.is_empty());
+            let mut msg = held.unwrap_or_else(|| format!("Could not rename {}: {}", pair.0.display(), e));
             if !stuck.is_empty() {
                 msg.push_str(&format!(". These files could not be put back: {}", stuck.join(", ")));
             }
@@ -115,7 +117,8 @@ fn replace_with(moves: &[(PathBuf, PathBuf)], old: &[&PathBuf], dir: &Path) -> R
         if e.to_string().contains("Still in Recently deleted") {
             plan.keep();
         }
-        return Err(if crate::xtra_ops::tagged(&e.to_string()) { e.to_string() } else { format!("Could not move the old {} aside: {}", d.display(), e) });
+        let said = if crate::xtra_ops::tagged(&e.to_string()) { Some(e.to_string()) } else { crate::xtra_ops::io(&e) };
+        return Err(said.unwrap_or_else(|| format!("Could not move the old {} aside: {}", d.display(), e)));
     }
     // the replaced names are free now, so move_all sees new mods: asked for them as the mods they were
     let was: Vec<&Path> = moves.iter().map(|m| m.1.as_path()).chain(old.iter().map(|p| p.as_path())).collect();

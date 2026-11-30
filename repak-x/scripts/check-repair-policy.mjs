@@ -97,7 +97,8 @@ async function repair(policy, sameParameters = false, scenario = {}) {
       case 'xtra_vfx_stamp': return
       case 'xtra_vfx_no_update': assert.ok(['Fixture.pak', 'Fixture.bak_repak'].includes(a.modPath), 'clear the placed output and its original'); return
       case 'xtra_vfx_run_done': return
-      case 'xtra_mod_encrypted': return Boolean(scenario.decrypt || scenario.keep)
+      case 'xtra_mod_encrypted': if (scenario.held) throw scenario.refused
+        return Boolean(scenario.decrypt || scenario.keep)
       case 'xtra_decrypt_mod': throw scenario.refused
       case 'xtra_encrypt_staged': throw scenario.refused
       case 'xtra_activity_record': activity.push(a.kind); return
@@ -204,6 +205,8 @@ for (const why of ['Marvel Rivals is running. Close it, then try again. Nothing 
     assert.ok(!r.calls.includes('xtra_vfx_no_update'), at + ': no clearance either')
   }
 }
+const held = await repair('bestEffort', false, { decrypt: true, held: true, refused: '[refused] Another program is using this mod file.' })
+assert.deepEqual([held.report.status, held.calls.includes('xtra_decrypt_mod'), held.calls.includes('xtra_vfx_outcome')], ['refused', false, false], 'a file that cannot be read is not "not encrypted"')
 // any other error at the same places is still a failure
 for (const decrypt of [false, true]) {
   const r = await repair('bestEffort', false, { decrypt, refused: 'Could not put the update in place: disk full. The mod is as it was.' })
