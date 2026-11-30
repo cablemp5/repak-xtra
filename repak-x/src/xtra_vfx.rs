@@ -956,14 +956,20 @@ pub async fn xtra_vfx_ready(rebuild: Vec<String>, decrypt: Vec<String>, run: boo
 fn ready(rebuild: &[String], decrypt: &[String], run: Option<std::time::Duration>) -> Result<(), String> {
     crate::xtra_identity::upstream_guard()?;
     crate::xtra_mutation::free()?;
-    // a file held in place (Galacta Mode's lock finds those too) is one mod's matter: before the run it stops none of them
-    let all = |r: Result<(), String>| r.or_else(|e| if run.is_none() && e.contains("[locked]") { Ok(()) } else { Err(e) });
-    all(crate::xtra_lock::change(rebuild))?;
-    all(crate::xtra_lock::change_always(decrypt))?;
+    // a file another program holds is one mod's matter: before the run it stops none of the others, and the rest is asked as
+    // without it (Galacta Mode's lock finds held files too, names only the first, and cannot tell one it cannot read from a loader)
+    let unread = |f: &Path| std::fs::File::open(f).is_err_and(|e| crate::xtra_ops::io(&e).is_some());
+    let aside = |m: &String, change: &dyn Fn(&[&String]) -> Result<(), String>| {
+        run.is_none() && crate::xtra_lock::game_open()
+            && (["pak", "bak_repak", "utoc", "ucas"].iter().any(|x| unread(&crate::xtra_bundle::companion(Path::new(m), x))) || change(&[m]).is_err_and(|e| e.contains("[locked]")))
+    };
+    let rest = |ms: &'_ [String], change: &dyn Fn(&[&String]) -> Result<(), String>| change(&ms.iter().filter(|m| !aside(m, change)).collect::<Vec<_>>());
+    rest(rebuild, &|ms| crate::xtra_lock::change(ms))?;
+    rest(decrypt, &|ms| crate::xtra_lock::change_always(ms))?;
     let Some(wait) = run else { return Ok(()) };
     let wait = if crate::xtra_lock::game_open() { std::time::Duration::ZERO } else { wait }; // no scan runs beside the game
     // one that cannot be read would end as a failed read, half way, and one that cannot be moved as a rebuild for nothing
-    let free = |f: &Path| !std::fs::File::open(f).is_err_and(|e| crate::xtra_ops::io(&e).is_some()) && !crate::xtra_lock::is_open(f);
+    let free = |f: &Path| !unread(f) && !crate::xtra_lock::is_open(f);
     let files = |m: &Path, exts: &[&str]| -> Vec<PathBuf> {
         let stem = crate::xtra_bundle::stem(&m.file_name().unwrap_or_default().to_string_lossy()).to_string();
         let parts = (1..).map(|i| m.with_file_name(format!("{stem}_s{i}.ucas"))).take_while(|p| p.exists());
@@ -1721,6 +1727,30 @@ mod tests {
             let _all = std::fs::OpenOptions::new().read(true).share_mode(0).open(f.p(held)).unwrap();
             assert!(ready(&m, &[], now).is_err_and(|e| crate::xtra_ops::tagged(&e)), "{held} cannot be read at all, and no game runs");
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_held_file_hides_nothing_of_the_other_mods_of_a_run() {
+        use crate::xtra_lock::test::*;
+        use std::os::windows::fs::OpenOptionsExt;
+        let f = Fake::new(&["Held_P.pak", "Held_P.utoc", "Loaded_P.pak", "Loaded_P.utoc", "Free_P.pak", "Free_P.utoc"]);
+        let m = |n: &str| f.p(n).to_string_lossy().to_string();
+        f.loaded(&["Loaded_P"]);
+        for share in [1, 0] {
+            let _held = std::fs::OpenOptions::new().read(true).share_mode(share).open(f.p("Held_P.utoc")).unwrap();
+            f.run(|| {
+                for order in [["Held_P.utoc", "Loaded_P.utoc", "Free_P.utoc"], ["Loaded_P.utoc", "Free_P.utoc", "Held_P.utoc"]] {
+                    let all: Vec<String> = order.iter().map(|n| m(n)).collect();
+                    assert!(ready(&all, &[], None).unwrap_err().starts_with("[loaded]"), "{share}: the loaded one is still asked about");
+                    assert!(ready(&[], &all, None).unwrap_err().starts_with("[loaded]"), "{share}");
+                }
+                assert_eq!(ready(&[m("Held_P.utoc"), m("Free_P.utoc")], &[], None), Ok(()), "{share}: the other one can go in");
+            });
+        }
+        f.state(""); // nothing is known: everything is locked, and that is said
+        let _held = std::fs::OpenOptions::new().read(true).share_mode(1).open(f.p("Held_P.utoc")).unwrap();
+        f.run(|| assert!(ready(&[m("Held_P.utoc"), m("Free_P.utoc")], &[], None).unwrap_err().starts_with("[game_running]")));
     }
 
     #[test]
