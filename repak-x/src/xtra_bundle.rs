@@ -52,9 +52,9 @@ pub fn flipped(main: &Path) -> PathBuf {
         return companion(main, "bak_repak");
     }
     // X.pak.pak as v1.0.2 turned it off, X.pak.bak_repak: its own container is still beside it, nothing has its name, and
-    // the mod X has no container or is on itself
+    // the mod X has no container or its own main file
     let own = main.with_extension("pak");
-    let its = own != on && !mains(&own).iter().any(|p| p.exists()) && companion(&own, "utoc").exists() && (!companion(main, "utoc").exists() || on.exists());
+    let its = own != on && !mains(&own).iter().any(|p| p.exists()) && companion(&own, "utoc").exists() && (!companion(main, "utoc").exists() || !other_mains(main).is_empty());
     if its { own } else { on }
 }
 
@@ -334,6 +334,9 @@ mod tests {
         assert_eq!(flipped(&d.path().join("X.pak.bak_repak")), d.path().join("X.pak"));
         fs::write(d.path().join("X.pak"), "another mod, on").unwrap();
         assert_eq!(flipped(&d.path().join("X.pak.bak_repak")), d.path().join("X.pak.pak"), "never over the mod X");
+        fs::rename(d.path().join("X.pak"), d.path().join("X.bak_repak")).unwrap();
+        assert_eq!(flipped(&d.path().join("X.pak.bak_repak")), d.path().join("X.pak.pak"), "nor when X was turned off first");
+        fs::rename(d.path().join("X.bak_repak"), d.path().join("X.pak")).unwrap();
         fs::write(d.path().join("X.pak.pak"), "another mod, on").unwrap();
         assert_eq!(flipped(&d.path().join("X.pak.bak_repak")), d.path().join("X.pak"), "nor over X.pak.pak: this one is refused as a copy of X");
         fs::remove_file(d.path().join("X.pak")).unwrap();
