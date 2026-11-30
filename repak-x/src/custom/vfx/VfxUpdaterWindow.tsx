@@ -27,7 +27,7 @@ import { STEPS, failedNext, fixVfxMod, refusal, repairOutcome, type AssetKind, t
 import { ENCRYPTED, VERDICTS_CHANGED, VERDICTS_RESCAN, isUnsupported, keptVerdict, needsUpdater, rescanForced, skipsUpdater, unsupportedName, verdictsChanged } from '../brokenMods'
 import { sourceOf } from '../nexusSource'
 import { openNexusPage } from '../nexus'
-import { OpDialogs, opText, runOp } from '../opDialogs'
+import { OpDialogs, opKind, opText, runOp } from '../opDialogs'
 import { SCAN_DONE, modLabel, type ScanStep } from '../scanProgress'
 import { HeroFilter, heroOfName } from '../heroFilter'
 import { heroMatches } from '../heroAliases'
@@ -752,11 +752,23 @@ export function VfxUpdaterPanel() {
       }
       if (r.placed) moveTo(fixedFile!)
     }
+    const refuse = (key: string, why: string) => { patch(key, { status: 'refused', report: refusedReport(byKey.get(key)!, why) }); refused++; retry.push(key) }
+    // after a refusal, for the mods still to come: what refuses all of them (the game, Repak X, a backup) ends the run for them
+    // at once. A loaded or held mod is refused alone. Rebuilds and decrypts are asked apart: Allow mod changes opens only the first
+    const over = new Set<string>()
+    const stopRest = async (key: string) => {
+      const rest = todo.slice(todo.indexOf(key) + 1).filter(k => !over.has(k) && !(byKey.get(k)!.risky && !safeOff))
+      for (const part of [rest.filter(k => !quick(k)), rest.filter(quick)]) {
+        const e = part.length && !cancel.current ? await ready(part, false).then(() => null, e => e) : null
+        if (e && opKind(e) !== 'loaded') part.forEach(k => { over.add(k); refuse(k, opText(e)) })
+      }
+    }
     for (const key of todo) {
+      if (over.has(key)) continue
       const mod = byKey.get(key)!
       // one that could not go in is not rebuilt. A May crash mod is only turned off, or left on: turning it off asks itself
       const why = !cancel.current && !mod.risky ? await ready([key], true).then(() => null, opText) : null
-      if (why) { patch(key, { status: 'refused', report: refusedReport(mod, why) }); refused++; retry.push(key); continue }
+      if (why) { refuse(key, why); await stopRest(key); continue }
       if (!cancel.current) await claimRun(token, mod.name) // the lock says which mod, for the other window's message
       if (cancel.current) { patch(key, { status: 'cancelled' }); stopped.push(key); retry.push(key); continue }
       if (mod.risky && !safeOff) {
@@ -769,9 +781,9 @@ export function VfxUpdaterPanel() {
         // nothing here rebuilds it: off, as Safety says, so it cannot crash the game, and its May crash flag says why
         const off = await retireUnsafe(mod.path, `May crash: ${mod.risky}`).then(r => ({ ok: true, already: r === false, why: '', refused: false }), e => ({ ok: false, already: false, why: refusal(e) ?? String(e), refused: Boolean(refusal(e)) }))
         if (off.refused) {
-          patch(key, { status: 'refused', report: refusedReport(mod, off.why) })
+          refuse(key, off.why)
           addLog(`${mod.name}: ${off.why}`, 'warning')
-          refused++; retry.push(key)
+          await stopRest(key)
           continue
         }
         const report: VfxReport = { mod: mod.utoc, name: mod.name, status: off.ok ? 'nothing' : 'failed', turnedOff: off.ok && !off.already,
@@ -817,6 +829,7 @@ export function VfxUpdaterPanel() {
       flushProgress()
       progress.current = null
       await finish(key, r)
+      if (r.status === 'refused') await stopRest(key)
     }
     if (fixed || turnedOff) await emit('mods_dir_changed').catch(() => {})
     await releaseRun(token)

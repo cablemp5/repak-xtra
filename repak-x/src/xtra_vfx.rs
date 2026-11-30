@@ -961,9 +961,14 @@ fn ready(rebuild: &[String], decrypt: &[String], run: Option<std::time::Duration
     let unread = |f: &Path| std::fs::File::open(f).is_err_and(|e| crate::xtra_ops::io(&e).is_some());
     let aside = |m: &String, change: &dyn Fn(&[&String]) -> Result<(), String>| {
         run.is_none() && crate::xtra_lock::game_open()
-            && (["pak", "bak_repak", "utoc", "ucas"].iter().any(|x| unread(&crate::xtra_bundle::companion(Path::new(m), x))) || change(&[m]).is_err_and(|e| e.contains("[locked]")))
+            && (["pak", "bak_repak", "pak_disabled", "pak.bak_repak", "utoc", "ucas"].iter().any(|x| unread(&crate::xtra_bundle::companion(Path::new(m), x))) || change(&[m]).is_err_and(|e| e.contains("[locked]")))
     };
-    let rest = |ms: &'_ [String], change: &dyn Fn(&[&String]) -> Result<(), String>| change(&ms.iter().filter(|m| !aside(m, change)).collect::<Vec<_>>());
+    let rest = |ms: &'_ [String], change: &dyn Fn(&[&String]) -> Result<(), String>| {
+        let free: Vec<&String> = ms.iter().filter(|m| !aside(m, change)).collect();
+        // all of them held: an open game is said all the same
+        let asked = if free.is_empty() { ms.iter().collect() } else { free };
+        change(&asked).or_else(|e| if run.is_none() && e.contains("[locked]") { Ok(()) } else { Err(e) })
+    };
     rest(rebuild, &|ms| crate::xtra_lock::change(ms))?;
     rest(decrypt, &|ms| crate::xtra_lock::change_always(ms))?;
     let Some(wait) = run else { return Ok(()) };
@@ -988,8 +993,8 @@ fn ready(rebuild: &[String], decrypt: &[String], run: Option<std::time::Duration
         Ok(())
     };
     for m in rebuild.iter().map(Path::new) {
-        ask(m, &["pak", "bak_repak", "pak_disabled", "utoc", "ucas"])?;
-        ask(&source_of(m), &["pak", "bak_repak", "pak_disabled", "utoc", "ucas"])?; // the original an earlier update kept: the rebuild reads it
+        ask(m, &["pak", "bak_repak", "pak_disabled", "pak.bak_repak", "utoc", "ucas"])?;
+        ask(&source_of(m), &["pak", "bak_repak", "pak_disabled", "pak.bak_repak", "utoc", "ucas"])?; // the original an earlier update kept: the rebuild reads it
     }
     decrypt.iter().try_for_each(|m| ask(Path::new(m), &["utoc", "ucas"])) // its .pak stays as it is
 }
@@ -1748,9 +1753,18 @@ mod tests {
                 assert_eq!(ready(&[m("Held_P.utoc"), m("Free_P.utoc")], &[], None), Ok(()), "{share}: the other one can go in");
             });
         }
-        f.state(""); // nothing is known: everything is locked, and that is said
-        let _held = std::fs::OpenOptions::new().read(true).share_mode(1).open(f.p("Held_P.utoc")).unwrap();
-        f.run(|| assert!(ready(&[m("Held_P.utoc"), m("Free_P.utoc")], &[], None).unwrap_err().starts_with("[game_running]")));
+        f.state("mounted||end");
+        std::fs::write(f.p("Held_P.pak.bak_repak"), "unreadable").unwrap();
+        let off = std::fs::OpenOptions::new().read(true).share_mode(0).open(f.p("Held_P.pak.bak_repak")).unwrap();
+        f.run(|| assert_eq!(ready(&[m("Held_P.utoc"), m("Free_P.utoc")], &[], None), Ok(()), "its off file is the held one"));
+        drop(off);
+        f.state(""); // nothing is known: everything is locked, and that is said, whatever is held
+        for share in [1, 0] {
+            let _held = std::fs::OpenOptions::new().read(true).share_mode(share).open(f.p("Held_P.utoc")).unwrap();
+            for ms in [vec![m("Held_P.utoc"), m("Free_P.utoc")], vec![m("Held_P.utoc")]] {
+                f.run(|| assert!(ready(&ms, &[], None).unwrap_err().starts_with("[game_running]") && ready(&[], &ms, None).unwrap_err().starts_with("[game_running]"), "{share} {ms:?}"));
+            }
+        }
     }
 
     #[test]
