@@ -151,9 +151,10 @@ html[data-show-header-icons] .header-actions-right .btn-vfx svg { margin-right: 
   color: #0a0a0a !important;
 }
 .header-actions-right .btn-settings[data-launch="idle"] svg { color: #0a0a0a; }
-/* Game running: the warning amber, as Incomplete and Failed are (it was grey with a red glow) */
+/* Game running: the warning amber (it was grey with a red glow) */
 .header-actions-right .btn-settings[data-launch="running"] .blink-icon { filter: none; }
 .header-actions-right .btn-settings[data-launch="running"] .blink-icon svg { color: #f5a524; }
+[data-theme="light"] .header-actions-right .btn-settings[data-launch="running"] .blink-icon svg { color: #9a5b00; }
 .header-actions-right .btn-settings[data-launch="idle"]:hover { background: #fff !important; }
 
 /* ---------- search, sort, tags, install ---------- */

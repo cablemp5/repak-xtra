@@ -122,7 +122,7 @@ export default function SettingsPanel({ settings, onSave, onClose, theme, setThe
   const [showSubfolderMods, setShowSubfolderMods] = useState(settings.showSubfolderMods !== false);
   const [bypassGameRunningLock, setBypassGameRunningLock] = useState(settings.bypassGameRunningLock || false);
   const [galactaMode, setGalactaMode] = useState(settings.galactaMode || false); // repakxtra
-  const needsGalacta = useNeedsGalacta(galactaMode) // repakxtra
+  const needsGalacta = useNeedsGalacta(galactaMode, gamePath) // repakxtra
   const [allowModOverwrite, setAllowModOverwrite] = useState(settings.allowModOverwrite || false);
   const [enableDrp, setEnableDrp] = useState(settings.enableDrp !== false);
   const [launcherType, setLauncherType] = useState<'steam' | 'epic' | 'loadingbay'>(settings.launcherType || 'steam');
@@ -515,6 +515,7 @@ export default function SettingsPanel({ settings, onSave, onClose, theme, setThe
                       <p className="setting-subtext">
                         {galactaMode && bypassGameRunningLock
                           ? 'On, but Allow mod changes while the game runs already opens every mod.'
+                          : galactaMode && needsGalacta === null ? '\u00a0' /* not known yet: no claim that could turn over */
                           : galactaMode && needsGalacta
                             ? <NeedsGalacta before={onClose} />
                           : galactaMode

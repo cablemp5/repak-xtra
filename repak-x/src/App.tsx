@@ -144,6 +144,7 @@ import ToolsPanel from './components/ToolsPanel'
 import Wordmark from './custom/Wordmark' // repakxtra: the logo
 import { plural } from './custom/modName' // repakxtra: "1 mod", "3 mods"
 import ConflictsPanel from './custom/ConflictsPanel' // repakxtra: in place of Repak X's ClashPanel (grouped, in words)
+import { namesMore } from './custom/crashTimeline' // repakxtra
 import { keepThisOne, setModsBlocked } from './custom/keepOne' // repakxtra: Keep this one
 import { NEXUS_TYPE, followRelinks, recordSourceAs, recordSources, renameSource, sourceOf, useNexusScan, useNexusSources } from './custom/nexusSource' // repakxtra: Nexus source
 import { stageOffFiles } from './custom/offFiles' // repakxtra: .pak.off files
@@ -885,7 +886,7 @@ function App() {
         setShowUpdateModal(true);
         console.debug('[Updates] Update available, opening UpdateAppModal', { latest: result.latest });
       } else if (!silent) {
-        alert.success('Up to Date', 'You are running the latest version.');
+        alert.success('Up to date', 'You are running the latest version.');
       }
     } catch (error) {
       uiLog.warn('Update', `Update check failed: ${error}`);
@@ -1244,8 +1245,8 @@ function App() {
 
       if (errors.length > 0) {
         alert.warning(
-          'Bulk Delete Incomplete',
-          `Deleted ${deletedCount} mods. Failed to delete ${errors.length} mods.`
+          'Not every mod was deleted',
+          `Deleted ${plural(deletedCount, 'mod')}. ${plural(errors.length, 'mod')} could not be deleted.`
         )
       }
       offerUndoDelete(alert, deletedPaths, loadMods, undoBlocked) // repakxtra
@@ -1432,7 +1433,7 @@ function App() {
       const selected = await open({
         multiple: false,
         filters: [{
-          name: 'Mod Files',
+          name: 'Mod files',
           extensions: ['pak', 'zip', 'rar', '7z']
         }]
       })
@@ -2272,7 +2273,7 @@ function App() {
       const selected = await open({
         multiple: true,
         filters: [{
-          name: 'PAK Files',
+          name: 'PAK files',
           extensions: ['pak']
         }],
         title: 'Select mods to install'
@@ -3509,7 +3510,7 @@ function App() {
           color: 'warning',
           // a count only when every name is a row of the card, so the title and the names never disagree
           title: result.failed.length && result.failedNames.length === result.failed.length ? `Installed ${result.count} of ${plural(result.count + result.failed.length, 'mod')}` : 'Some mods not installed',
-          description: `Not installed: ${result.failedNames.slice(0, 3).join(', ')}${result.failedNames.length > 3 ? ` and ${result.failedNames.length - 3} more` : ''}. Details are in Logs.`,
+          description: `Not installed: ${namesMore(result.failedNames, result.failedNames.length, 3)}. Details are in Logs.`,
           progressValue: undefined,
         } : {
           title: 'Installation complete',
@@ -4152,7 +4153,7 @@ function App() {
       </header>
 
       <div className="container">
-        <GalactaNotice on={galactaMode} running={gameRunning && !bypassGameRunningLock} />{/* repakxtra: what the game has loaded, and the key that unloads it */}
+        <GalactaNotice on={galactaMode} running={gameRunning && !bypassGameRunningLock} mods={gamePath} />{/* repakxtra: what the game has loaded, and the key that unloads it */}
         <VfxNotice mods={mods} reload={loadMods} />{/* repakxtra: the game updated, VFX mods to fix */}
         {/* repakxtra: Home view (custom/LoadoutsScreen.tsx); the action bar and panels below are the Library */}
         <LoadoutsScreen

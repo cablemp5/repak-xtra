@@ -56,14 +56,15 @@ export function LoadedLock({ path }: { path: string }) {
 
 const GALACTA = 'Project Galacta'
 /** No Project Galacta that is on says what the game has loaded (xtra_setup.rs needs_galacta). Null until it is known. */
-export function useNeedsGalacta(ask: boolean) {
+export function useNeedsGalacta(ask: boolean, mods?: string) {
   const [needs, setNeeds] = useState<boolean | null>(null)
   useEffect(() => {
-    if (!ask) return setNeeds(null)
+    setNeeds(null)
+    if (!ask) return
     let live = true
     invoke<boolean>('setup_needs_galacta').catch(() => false).then(v => { if (live) setNeeds(v) })
     return () => { live = false }
-  }, [ask])
+  }, [ask, mods])
   return needs
 }
 /** What Galacta Mode needs, and where to get it: the strip and the line under its switch. `before` closes what is open. */
@@ -73,14 +74,14 @@ export function NeedsGalacta({ before }: { before?: () => void }) {
 }
 
 /** The strip under the header while the game runs with Galacta Mode on. */
-export function GalactaNotice({ on, running }: { on: boolean; running: boolean }) {
+export function GalactaNotice({ on, running, mods }: { on: boolean; running: boolean; mods: string }) {
   const s = useLock()
   useEffect(() => {
     const un = listen('galacta_mod_state_changed', () => void refreshLock())
     return () => { void un.then(f => f()) }
   }, [])
   const shown = on && running && s.mode !== 'open'
-  const needs = useNeedsGalacta(shown && s.mode === 'all')
+  const needs = useNeedsGalacta(shown && s.mode === 'all', mods)
   if (!shown || (s.mode === 'all' && needs === null)) return null
   const n = s.keys.filter(k => !isLoader(k)).length // the key never unloads a loader
   const text = s.mode === 'all'

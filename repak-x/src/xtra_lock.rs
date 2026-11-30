@@ -328,6 +328,14 @@ fn is_loader(dir: &Path, stem: &str, names: &HashMap<String, bool>) -> bool {
     }
 }
 
+/// is_loader of one mod, by its main file.
+pub(crate) fn holds_loader(pak: &Path) -> bool {
+    let (Some(dir), Some(name)) = (pak.parent(), pak.file_name().and_then(|n| n.to_str())) else { return true };
+    let stem = crate::xtra_bundle::stem(name);
+    let names = PAKS.iter().chain(&[".utoc", ".ucas"]).map(|x| format!("{stem}{x}")).filter(|n| dir.join(n).exists()).map(|n| (low(&n), false)).collect();
+    is_loader(dir, stem, &names)
+}
+
 /// Whether any program has the file open now.
 #[cfg(windows)]
 pub(crate) fn is_open(f: &Path) -> bool {

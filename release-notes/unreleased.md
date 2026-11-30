@@ -51,7 +51,7 @@
 - Made the Mods folder path editable directly in Settings with a leading fade, and added sidebar-label shortcuts to Settings search
 - Updated Settings > Done to a blue primary button, replaced remaining non-Lucide icons, and standardized sentence case across panels and dialogs
 - Removed redundant full-on dots from Loadout pages and widened the spacing before row remove buttons
-- Moved repakxtra's data into its own folder, %APPDATA%\repakxtra, so Repak X can no longer empty its Recently deleted or overwrite its files (to go back to an older version: with the game closed, start this version once so that no interrupted update is left waiting, since its plan names the new folder, close it, then move everything in it except hero, hero_cache.json, Usmap, character_data.json, character_data_last_check.txt, and vfx_settings.json back into %APPDATA%\Repak-X)
+- Moved repakxtra's data into its own folder, %APPDATA%\repakxtra, so Repak X can no longer empty its Recently deleted or overwrite its files (to go back to an older version: with the game closed, start this version and let it finish any interrupted update, whose plan names the new folder, close it, then move everything in it except hero, hero_cache.json, Usmap, character_data.json, character_data_last_check.txt, and vfx_settings.json back into %APPDATA%\Repak-X)
 - Fixed tags, loadouts, previews, and install records losing their mod when Repak X 2.4.0 replaced the spaces in its file name with "_": they now follow the renamed mod when exactly one mod matches
 - Changed to Repak X v2.4.0's asset tools, so the first launch after this update reads every mod again once, in the background, which takes a while with a large library
 - Fixed a password-protected archive showing a vague unpack error: it now says to unpack it yourself and install the files inside
@@ -69,7 +69,7 @@
 - Added Epic Games installs to what Find it and Auto-detect look for
 - Changed five heroes to the names the game uses now: Bruce Banner, The Punisher, Jeff The Land Shark, Iron Fist, and Gorr The God Butcher, and searches that look at heroes still find them by their old names
 - Fixed a backup of one game install being reported as files missing from another
-- Added Galacta Mode in Settings > Library (off by default, needs Project Galacta 1.6.0 or newer): while the game runs, only the mods Project Galacta has loaded are locked, and the app says which key unloads them
+- Added Galacta Mode in Settings > Library (off by default, needs Project Galacta 1.6.0 or newer): while the game runs, only the mods Project Galacta says it has loaded are locked (every mod until it says so), and the app says which key unloads them
 - Fixed mod files that could still change while the game runs, through Quick Organize, folder renames and deletes, installs over a mod, and Recompress: each now checks right before it moves a file
 - Changed loadouts and the Library's selection to switch whole or not at all when the game has one of their mods locked
 - Fixed an update, a restore from Recently deleted or a backup, and Recompress leaving half a mod when a file could not move

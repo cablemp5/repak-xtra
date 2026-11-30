@@ -18,6 +18,7 @@ import { savedItem } from './storageCarryOver'
 import CopySetupReport from './CopySetupReport'
 import { noteGalactaCheck } from './setupReport'
 import { useDialogFocus } from './dialogFocus'
+import { SHOW_LOG } from './toastLog'
 import { offerUndoDelete } from './undoDelete'
 import { SnapshotCard, checkSnapshotLoss } from './SnapshotCard'
 import { SafetyCard, checkBannedPlugins } from './safetyScan'
@@ -235,6 +236,10 @@ export function SetupPanel({ alert, onClose, focus, gamePath, onPickInstall }: {
   const [confirmOff, setConfirmOff] = useState<'disable' | 'remove' | null>(null)
   const [advanced, setAdvanced] = useState(focus === 'snapshots' || focus === 'safety') // a startup toast opens it at its card
   const trap = useDialogFocus(true, onClose) // focus inside, Tab stays inside, Esc closes (an open changelog first), back to the opener
+  useEffect(() => { // a toast's Details: Logs is under this dialog
+    window.addEventListener(SHOW_LOG, onClose)
+    return () => window.removeEventListener(SHOW_LOG, onClose)
+  }, [onClose])
   const [notes, setNotes] = useState<string | null>(null)
   const [askGalacta, setAskGalacta] = useState(false) // Galacta's Remove asks first
   const [previewNext, setPreviewNext] = useState(false) // Mod previews has an install or update action
