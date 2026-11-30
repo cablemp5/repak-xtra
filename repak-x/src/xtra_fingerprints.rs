@@ -464,10 +464,12 @@ fn fill_while(state: &Mutex<crate::AppState>, free: &dyn Fn() -> bool) -> bool {
             break;
         }
         let file = at(&root, &p.path);
-        let Some(h) = hash_if(&file, free).filter(|_| stamp(&file) == p.stamp) else {
-            if !free() {
-                break; // it may be only that: looked at again
-            }
+        let held = std::cell::Cell::new(false);
+        let h = hash_if(&file, &|| { held.set(!free()); !held.get() });
+        if held.get() {
+            break; // not read, so not unreadable: looked at again
+        }
+        let Some(h) = h.filter(|_| stamp(&file) == p.stamp) else {
             UNREADABLE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert((p.path.clone(), p.stamp.clone()));
             continue;
         };
@@ -670,7 +672,11 @@ mod tests {
         let starts = |n: usize| move |asked: &std::cell::Cell<usize>| { asked.set(asked.get() + 1); asked.get() < n };
         assert!(!fill_while(&state, &|| starts(2)(&asked)) && read() == 0, "it starts while another reader holds the first one up");
         asked.set(0);
-        assert!(!fill_while(&state, &|| starts(4)(&asked)) && read() == 1, "it starts while the second mod is next");
+        assert!(!fill_while(&state, &|| starts(3)(&asked)) && read() == 1, "it starts while the second mod is next");
+        // it opens and closes while another reader holds one up
+        asked.set(0);
+        let blink = || { asked.set(asked.get() + 1); asked.get() != 2 };
+        assert!(!fill_while(&state, &blink) && read() == 1, "not read is not unreadable");
         assert!(!fill_while(&state, &|| true) && read() == 3, "and it closes");
         assert!(fill_while(&state, &|| panic!("nothing is left to ask for")));
         // another mods folder was picked while it waited: that one's are left
