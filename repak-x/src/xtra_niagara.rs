@@ -839,8 +839,10 @@ pub async fn xtra_vfx_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>,
     let Some(usmap) = crate::vfx_updater::commands::saved_usmap_path().filter(|u| Path::new(u).is_file() && usmap_matches(u, &paks)) else { return Ok(0) };
     let game_paks = paks.to_string_lossy().to_string();
     let vanilla = crate::xtra_vfx::vanilla_dir(&game_paks, &usmap);
-    let work = std::env::temp_dir().join("repak-x").join("xlayout");
+    // each copy of the app its own: what is left in it after a check says whether that check failed for good
+    let work = std::env::temp_dir().join("repak-x").join("xlayout").join(std::process::id().to_string());
     let mut cache = load_layouts();
+    let mut unjudged = crate::xtra_unjudged::load(&crate::xtra_unjudged::store());
     let build = layout_build(&usmap, &paks);
     let mut found = 0;
     // First the mods with work left (cheap: file dates and cached details), so the progress counts those and not the list
@@ -852,13 +854,13 @@ pub async fn xtra_vfx_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>,
         }
         let utoc = path.with_extension("utoc");
         let Some(key) = layout_key_in(&utoc, &build) else { continue };
-        if cache.contains_key(&key) {
+        if cache.contains_key(&key) || unjudged.contains_key(&key) {
             continue;
         }
         let (st, pc) = (state.clone(), path.clone());
         let details = tauri::async_runtime::spawn_blocking(move || crate::compute_mod_details(&pc, &st).ok()).await.ok().flatten();
         let Some(d) = details.filter(|d| d.category == "VFX") else { continue };
-        let probes: Vec<String> = probe_files(&paks, &d.files).iter().map(|f| package_rel(f)).collect();
+        let probes: Vec<String> = probe_files(&paks, &d.files).iter().map(|f| crate::xtra_unjudged::written_rel(&package_rel(f))).collect();
         if probes.is_empty() {
             cache.insert(key, false);
             continue;
@@ -873,12 +875,19 @@ pub async fn xtra_vfx_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>,
             break; // an update uses the same tool: the rest waits for the next scan
         }
         crate::xtra_broken::scan_progress(&app, "effects", i, total, &path);
+        let _ = std::fs::remove_dir_all(&work); // nothing of the mod before it
         match old_layout_of(&game_paks, &usmap, &utoc, &probes, None, &work, &vanilla).await {
             Ok(old) => {
                 found += usize::from(old);
                 cache.insert(key, old);
             }
-            Err(e) => log::warn!("[vfx layout] {}: {e}", utoc.display()),
+            Err(e) => {
+                log::warn!("[vfx layout] {}: {e}", utoc.display());
+                if crate::xtra_unjudged::repeats(&work, &vanilla, &probes) {
+                    unjudged.insert(key, e);
+                    crate::xtra_unjudged::save(&crate::xtra_unjudged::store(), &unjudged);
+                }
+            }
         }
         save_layouts(&cache);
     }

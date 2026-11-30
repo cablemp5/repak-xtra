@@ -216,9 +216,10 @@ pub(crate) fn saved(utoc: &Path, paks: &Path) -> Option<Listing> {
     saved_in(&listings(), utoc, &listing_key(utoc, paks, crate::xtra_vfx::parser_id())?)
 }
 
-/// Once at start: the saved listings of mods that are gone, and the ones named before a file was per parser (nothing
+/// Once at start: the file v1.0.2 kept them all in (25 MB, nothing reads it any more, and v1.0.2 makes it again), the saved listings of mods that are gone, and the ones named before a file was per parser (nothing
 /// reads those again).
 pub(crate) fn sweep_listings() {
+    let _ = std::fs::remove_file(crate::app_dir().join("repakxtra-mod-classes.json"));
     sweep_in(&listings());
 }
 

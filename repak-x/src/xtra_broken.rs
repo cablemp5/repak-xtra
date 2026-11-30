@@ -1077,7 +1077,7 @@ pub fn xtra_scan_forget(mod_paths: Vec<String>) -> usize {
     for p in &mod_paths {
         forget_uncertain(&Path::new(p).with_extension("utoc"));
     }
-    [crate::xtra_vfx_check::scan_store(), crate::xtra_layout::store(), crate::xtra_mesh::store(), crate::xtra_niagara::layout_store()]
+    [crate::xtra_vfx_check::scan_store(), crate::xtra_layout::store(), crate::xtra_mesh::store(), crate::xtra_niagara::layout_store(), crate::xtra_unjudged::store()]
         .iter()
         .map(|s| forget_in(s, &utocs))
         .sum()

@@ -78,3 +78,5 @@
 - Fixed a mod copied into a folder while that folder was being deleted being lost
 - Fixed a folder delete stopping half way when a file was in use: it now puts everything back and offers Retry
 - Fixed the whole app waiting while a large folder was deleted, moved, or renamed
+- Fixed a VFX mod that could not be checked being decoded again at every launch
+- Reduced how much the materials check writes to disk

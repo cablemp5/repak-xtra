@@ -234,7 +234,13 @@ async fn check_in(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, wo
 // material, not once per mod. Entries for containers that changed (a game update) are dropped when it loads.
 
 type Found = HashMap<String, HashMap<String, Option<u64>>>;
-static FOUND: Mutex<Option<Found>> = Mutex::new(None);
+/// `added`: it holds answers the saved file does not.
+#[derive(Default)]
+struct Kept {
+    all: Found,
+    added: bool,
+}
+static FOUND: Mutex<Option<Kept>> = Mutex::new(None);
 
 fn found_store() -> PathBuf {
     crate::app_dir().join("repakxtra-deep-found.json")
@@ -247,7 +253,7 @@ fn found_key(container: &Path, usmap: &str) -> Option<String> {
 }
 
 /// Runs `f` on the kept answers, loaded once (only the ones whose container is still that file).
-fn with_found<T>(f: impl FnOnce(&mut Found) -> T) -> T {
+fn with_found<T>(f: impl FnOnce(&mut Kept) -> T) -> T {
     let mut slot = FOUND.lock().unwrap_or_else(|e| e.into_inner());
     let all = slot.get_or_insert_with(|| {
         let mut all: Found = std::fs::read_to_string(found_store()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
@@ -256,17 +262,32 @@ fn with_found<T>(f: impl FnOnce(&mut Found) -> T) -> T {
             let (Some(path), Some(size), Some(at)) = (p.next(), p.next(), p.next()) else { return false };
             crate::xtra_broken::file_stamp(Path::new(path)).is_some_and(|(s, t)| s.to_string() == size && t.to_string() == at)
         });
-        all
+        Kept { all, added: false }
     });
     f(all)
 }
 
+impl Kept {
+    fn add(&mut self, container: &str, got: HashMap<String, Option<u64>>) {
+        let here = self.all.entry(container.to_string()).or_default();
+        for (k, fp) in got {
+            self.added |= here.get(&k) != Some(&fp);
+            here.insert(k, fp);
+        }
+    }
+
+    /// The file's text, when it holds answers the saved one does not (10 MB, and most mods add none).
+    fn to_save(&mut self) -> Option<String> {
+        std::mem::take(&mut self.added).then(|| serde_json::to_string(&self.all).unwrap_or_default())
+    }
+}
+
 fn save_found() {
-    let text = with_found(|all| serde_json::to_string(&*all).unwrap_or_default());
+    let Some(text) = with_found(Kept::to_save) else { return };
     let store = found_store();
     let tmp = store.with_extension("json.tmp");
-    if std::fs::write(&tmp, text).is_ok() {
-        let _ = std::fs::rename(&tmp, store);
+    if std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, store)).is_err() {
+        with_found(|kept| kept.added = true); // the next save tries again
     }
 }
 
@@ -303,8 +324,8 @@ async fn finish(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, work
         let key = found_key(container, usmap);
         let mut here: HashMap<String, u64> = HashMap::new();
         let mut ask = Vec::new();
-        with_found(|all| {
-            let known = key.as_ref().and_then(|k| all.get(k));
+        with_found(|kept| {
+            let known = key.as_ref().and_then(|k| kept.all.get(k));
             for k in &open {
                 match known.and_then(|m| m.get(k)) {
                     Some(Some(fp)) => {
@@ -334,7 +355,7 @@ async fn finish(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, work
                         }
                     }
                     if let Some(key) = &key {
-                        with_found(|all| all.entry(key.clone()).or_default().extend(got));
+                        with_found(|kept| kept.add(key, got));
                     }
                 }
                 Err(_) => unreadable = true, // not kept: the next check tries again
@@ -632,6 +653,7 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
     if let Some(h) = next {
         let _ = h.await;
     }
+    save_found(); // what a save that failed left
     let _ = std::fs::remove_dir_all(&work);
     if let Some(b) = beside {
         let _ = std::fs::remove_dir_all(b);
@@ -645,6 +667,21 @@ mod tests {
 
     fn map(xs: &[(&str, &str)]) -> HashMap<String, String> {
         xs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    }
+
+    #[test]
+    fn the_deep_searchs_answers_are_saved_only_when_some_were_added() {
+        let mut kept = Kept::default();
+        assert_eq!(kept.to_save(), None, "a mod whose materials all match the game adds nothing");
+        let got = || HashMap::from([("a/mi_x".to_string(), Some(7)), ("a/mi_y".to_string(), None)]);
+        kept.add("pakchunk0", got());
+        let text = kept.to_save().expect("new answers");
+        assert_eq!(serde_json::from_str::<Found>(&text).unwrap()["pakchunk0"], got());
+        assert_eq!(kept.to_save(), None, "saved already");
+        kept.add("pakchunk0", got());
+        assert_eq!(kept.to_save(), None, "the same answers again");
+        kept.add("pakchunk1", got());
+        assert!(kept.to_save().is_some(), "the next container's");
     }
 
     #[test]

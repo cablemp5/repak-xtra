@@ -50,6 +50,7 @@ mod xtra_journal; // repakxtra: a swap a crash cut short is put back at the next
 mod xtra_encrypt;
 mod xtra_lock; // repakxtra: the game lock every mod change asks, Galacta Mode
 mod xtra_mutation;
+mod xtra_unjudged;
 mod xtra_updater; // repakxtra: applies an update without string-built shell commands
 mod xtra_repair; // repakxtra: Settings > Check app files and Repair
 mod xtra_conflicts; // repakxtra: conflict comparison by normalized asset path, cached file lists
