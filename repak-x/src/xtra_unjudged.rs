@@ -1,13 +1,35 @@
 //! repakxtra: the VFX mods the layout scan (xtra_niagara.rs) cannot judge, so a start does not decode the same one again
 //! to the same error (one took 9 s and up to 6.3 GB at every start). In a file of its own: repakxtra-vfx-layout.json holds
 //! only true and false, and an older build drops the whole file at anything else. A mod here is not known to be old or
-//! current (known_old_layout never reads this), it is only not asked again until its file, the game, the USMAP, or the
-//! parser changes (all in the layout key), or the Mod Updater's Scan asks for it.
+//! current (known_old_layout never reads this), it is only not asked again until its files, the game, the USMAP, or the
+//! parser changes (all in the key), or the Mod Updater's Scan asks for it. Two starts have to find it: what one start's full
+//! disk or short memory can do looks the same from here.
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-/// Layout key (xtra_niagara.rs layout_key_in) -> the error.
-pub(crate) type Unjudged = HashMap<String, String>;
+/// Layout key (xtra_niagara.rs layout_key_in) with the .ucas -> how many starts could not judge it.
+pub(crate) type Unjudged = HashMap<String, u32>;
+
+const STARTS: u32 = 2;
+
+/// A mod's key here: its layout key holds the .utoc alone, and a repair can replace only the .ucas.
+pub(crate) fn key(layout_key: &str, utoc: &Path) -> String {
+    let (size, at) = crate::xtra_broken::file_stamp(&utoc.with_extension("ucas")).unwrap_or_default();
+    format!("{layout_key}|{size}|{at}")
+}
+
+/// Whether enough starts could not judge it.
+pub(crate) fn given_up(all: &Unjudged, key: &str) -> bool {
+    all.get(key).is_some_and(|n| *n >= STARTS)
+}
+
+/// This start could not judge it. Counted once in a start, however often it scans.
+pub(crate) fn note(all: &mut Unjudged, key: String) {
+    static NOTED: std::sync::Mutex<Option<std::collections::HashSet<String>>> = std::sync::Mutex::new(None);
+    if NOTED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().insert(key.clone()) {
+        *all.entry(key).or_default() += 1;
+    }
+}
 
 pub(crate) fn store() -> PathBuf {
     crate::app_dir().join("repakxtra-vfx-unjudged.json")
@@ -146,7 +168,18 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let file = d.path().join("u.json");
         assert!(load(&file).is_empty());
-        let all = Unjudged::from([("c:/m/a_p.utoc|1|2|usmap|build".to_string(), "the mod's copy could not be read".to_string())]);
+        let utoc = d.path().join("A_P.utoc");
+        std::fs::write(utoc.with_extension("ucas"), b"one").unwrap();
+        let k = key("c:/m/a_p.utoc|1|2|usmap|build", &utoc);
+        let mut all = Unjudged::new();
+        note(&mut all, k.clone());
+        note(&mut all, k.clone());
+        assert!(all[&k] == 1 && !given_up(&all, &k), "one start is not enough, however often it scans");
+        *all.get_mut(&k).unwrap() += 1; // the next start
+        assert!(given_up(&all, &k));
+        std::fs::write(utoc.with_extension("ucas"), b"another").unwrap();
+        assert!(!given_up(&all, &key("c:/m/a_p.utoc|1|2|usmap|build", &utoc)), "its .ucas was replaced");
+        std::fs::remove_file(utoc.with_extension("ucas")).unwrap();
         save(&file, &all);
         assert_eq!(load(&file), all);
         assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 1);
