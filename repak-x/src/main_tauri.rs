@@ -846,7 +846,6 @@ fn walk_mods(state: &Arc<Mutex<AppState>>, game_path: &PathBuf, since: Option<u6
     at(ListStep::Begins); // repakxtra
     let era = since.or_else(crate::xtra_mutation::era); // repakxtra: and any mod change during the walk (none before it counts)
     let seen = crate::xtra_fingerprints::records(game_path, state); // repakxtra: and any other scan's
-    let mut stamps = Vec::new(); // repakxtra: the mods', for relink
     for entry in WalkDir::new(&game_path).into_iter().filter_entry(crate::xtra_bundle::library_walk) /* repakxtra */.filter_map(|e| e.map_err(|_| walk_failed = true).ok()) {
         // repakxtra: a .pak.off set (RivalsFPS's off state) becomes this app's off state here, so every feature knows it
         let adopted = entry.file_type().is_file().then(|| crate::xtra_offfiles::adopt(entry.path())).flatten();
@@ -862,8 +861,6 @@ fn walk_mods(state: &Arc<Mutex<AppState>>, game_path: &PathBuf, since: Option<u6
         // Check for .pak, .bak_repak, and .pak_disabled files
         if ext == Some("pak") || ext == Some("bak_repak") || ext == Some("pak_disabled") {
             let is_enabled = ext == Some("pak");
-            let facts = crate::xtra_fingerprints::Facts::of(path); // repakxtra: each of its files asked once
-            let utoc_path = facts.utoc(); // repakxtra: keeps dots in the name
 
             // Determine which folder this mod is in
             let root_folder_name = game_path
@@ -895,17 +892,6 @@ fn walk_mods(state: &Arc<Mutex<AppState>>, game_path: &PathBuf, since: Option<u6
                 folder_id
             );
 
-            let file_size = facts.ucas_len().unwrap_or(facts.pak.as_ref().map_or(0, |m| m.len())); // repakxtra
-
-            let modified_date = facts.pak.as_ref()
-                // repakxtra: the later of created and modified: a copy into ~mods keeps the archive's old modified date,
-                // but its created date is the install, so Newest First puts a fresh install on top
-                .and_then(|m| m.modified().ok().map(|t| m.created().map_or(t, |c| c.max(t))))
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|d| d.as_secs())
-                .unwrap_or(0);
-            stamps.push(facts.stamp()); // repakxtra
-
             // repakxtra: 7 nines is 1, 8 is 2, none is 0 (unranked), on or off (.pak.bak_repak too). The UI reads a leading !
             // (Special) from the path.
             let priority = crate::xtra_conflicts::rank_of(path).1;
@@ -914,13 +900,13 @@ fn walk_mods(state: &Arc<Mutex<AppState>>, game_path: &PathBuf, since: Option<u6
 
             mods.push(ModEntry {
                 path: path.to_path_buf(),
-                utoc_path,
+                utoc_path: None, // repakxtra: this, the size, and the date are filled after the walk
                 enabled: is_enabled,
                 custom_name: crate::xtra_builtins::in_folder(path).then(|| crate::xtra_builtins::shown_name(path)).flatten(), // repakxtra
                 folder_id,
                 custom_tags,
-                file_size,
-                modified_date,
+                file_size: 0,
+                modified_date: 0,
                 priority,
                 character_name: None,
                 skin_name: None,
@@ -937,7 +923,19 @@ fn walk_mods(state: &Arc<Mutex<AppState>>, game_path: &PathBuf, since: Option<u6
     }
     let paths: Vec<PathBuf> = mods.iter().map(|m| m.path.clone()).collect();
     at(ListStep::Walked);
+    // repakxtra: each file asked once, for the stamps and the list
+    let facts = std::cell::OnceCell::new();
+    let facts = || facts.get_or_init(|| paths.iter().map(|p| crate::xtra_fingerprints::Facts::of(p)).collect::<Vec<_>>());
+    let stamps = || facts().iter().map(|f| f.stamp()).collect();
     let relinked = !walk_failed && crate::xtra_respace::relink(game_path, &paths, &stamps, state, era, seen.clone());
+    for (m, f) in mods.iter_mut().zip(facts()) {
+        m.utoc_path = f.utoc(); // keeps dots in the name
+        m.file_size = f.ucas_len().unwrap_or(f.pak.as_ref().map_or(0, |m| m.len()));
+        // the later of created and modified: a copy into ~mods keeps the archive's old modified date, but its created
+        // date is the install, so Newest First puts a fresh install on top
+        let at = f.pak.as_ref().and_then(|m| m.modified().ok().map(|t| m.created().map_or(t, |c| c.max(t))));
+        m.modified_date = at.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+    }
     let unhashed = crate::xtra_fingerprints::unhashed;
     // a change running when the walk began (no era) never relinks, so nothing would come of another walk
     let outdated = era.filter(|_| {

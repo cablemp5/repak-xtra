@@ -311,15 +311,13 @@ pub(crate) fn other_loader_on(mods: &Path) -> (bool, Vec<PathBuf>, bool) {
         !e.file_type().is_dir() && n.ends_with(".pak") /* a link to one too */ && n.contains("projectsigeon")
     };
     // a renamed copy too, as long as its name still says what it is, and one right in Paks
-    let on = mods.parent().is_some_and(|p| {
-        folders.push(p.to_path_buf());
-        walkdir::WalkDir::new(p).max_depth(1).into_iter().filter_map(&read).any(|e| like(&e))
-    }) || walkdir::WalkDir::new(mods).into_iter().filter_map(&read).any(|e| {
+    folders.extend(mods.parent().map(Path::to_path_buf));
+    let on = walkdir::WalkDir::new(mods).into_iter().filter_map(&read).any(|e| {
         if e.depth() > 0 && e.file_type().is_dir() {
             folders.push(e.path().to_path_buf());
         }
         like(&e)
-    });
+    }) || mods.parent().is_some_and(|p| walkdir::WalkDir::new(p).max_depth(1).into_iter().filter_map(&read).any(|e| like(&e)));
     (on, folders, whole.get())
 }
 

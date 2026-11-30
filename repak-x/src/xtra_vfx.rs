@@ -224,7 +224,7 @@ pub fn xtra_vfx_release(window: Window, token: String) {
 pub(crate) fn background_may_run() -> bool {
     let ok = !HELD.load(std::sync::atomic::Ordering::Relaxed) && background_free();
     if ok {
-        READ.store(true, std::sync::atomic::Ordering::Relaxed);
+        READ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     } else {
         note_stopped();
     }
@@ -294,24 +294,28 @@ pub fn xtra_scan_release() {
     if RUN.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
         crate::xtra_uat_cli::reset();
     }
-    if READ.load(std::sync::atomic::Ordering::Relaxed) {
+    if READ.load(std::sync::atomic::Ordering::Relaxed) != COLLECTED.load(std::sync::atomic::Ordering::Relaxed) {
         collect();
     }
 }
 
-/// A background scan took a mod since the last `collect`.
-static READ: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// How many mods the background scans took, and at which count the tool's heap was last collected.
+static READ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static COLLECTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// The in-process tool's heap goes back to Windows: its server collector (tune_dotnet_gc) keeps it until the next
 /// collection, and with no work left there is none (uassettool-patches 0025, an older tool answers that it does not know
 /// the action). It waits its turn behind the tool's calls, so it has a thread of its own.
 fn collect() {
-    std::thread::spawn(|| {
+    let read = READ.load(std::sync::atomic::Ordering::Relaxed);
+    std::thread::spawn(move || {
         // an update run or a manual check reads with the same tool: once they end
         while xtra_vfx_lock().is_some() || crate::xtra_vfx_check::user_checking() {
             std::thread::sleep(std::time::Duration::from_secs(5));
         }
-        if READ.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        // a scan that took a mod meanwhile asks again when it ends
+        if READ.load(std::sync::atomic::Ordering::Relaxed) == read {
+            COLLECTED.store(read, std::sync::atomic::Ordering::Relaxed);
             let _ = uasset_toolkit::invoke_json(r#"{"action":"collect"}"#);
             give_back_heap();
         }
