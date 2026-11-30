@@ -29,6 +29,11 @@ export const nameKey = (path: string) => path.includes(SEP)
 /** A mod file's path without its whole on or off ending (".pak.bak_repak" too): the same mod before and after a switch. */
 export const modBase = (path: string) => path.replace(/\.(pak\.bak_repak|bak_repak|pak_disabled|pak)$/i, '')
 
+/** modBase, of a mod's .utoc or .ucas too. */
+export const modStem = (path: string) => path.replace(/\.(pak\.bak_repak|bak_repak|pak_disabled|pak|utoc|ucas)$/i, '')
+/** Where a switch puts a mod's main file (xtra_bundle.rs flipped). */
+export const flippedPath = (path: string) => `${modBase(path)}${!/\.pak$/.test(path) ? '.pak' : /\.pak$/i.test(modBase(path)) ? '.pak.bak_repak' : '.bak_repak'}`
+
 /** The name a Library row shows for a mod, without its on or off ending and its priority, and the priority suffix it adds
  *  unless Settings hides it ("Hide the file suffix in mod names"). The search reads the same. Pure. */
 export const rowName = (mod: { path: string; custom_name?: string | null }) => {
@@ -171,6 +176,9 @@ if (import.meta.env.DEV) {
   console.assert(k('c:/game/paks/~MODS/a/Skin.pak') === k('C:/Game/Paks/~mods/A/Skin.pak'), 'folder case and slashes do not matter')
   console.assert(k('a/sub|!Skin_9999999_P') === 'a/sub|Skin' && canonKey('!Skin_9999999_P') === '!Skin', 'member keys normalize, legacy names only lose the suffix')
   console.assert(['A.v2_P.pak', 'A.v2_P.bak_repak', 'A.v2_P.pak.bak_repak', 'A.v2_P.pak_disabled'].every(f => modBase(`C:/m/${f}`) === 'C:/m/A.v2_P') && modBase('C:/m/A.utoc') === 'C:/m/A.utoc', 'one base for every on and off name, dots kept')
+  console.assert([['N.v2.pak', 'N.v2.bak_repak'], ['N.v2.bak_repak', 'N.v2.pak'], ['N.pak.bak_repak', 'N.pak'], ['N.pak_disabled', 'N.pak'], ['N.pak.pak', 'N.pak.pak.bak_repak'], ['N.pak.pak.bak_repak', 'N.pak.pak']]
+    .every(([from, to]) => flippedPath(from) === to), 'a switch renames as xtra_bundle.rs flipped does')
+  console.assert(modStem('N.utoc.pak') === 'N.utoc' && modStem('N.utoc') === 'N' && modStem('N.pak.bak_repak') === 'N' && modStem('N.zip') === 'N.zip', 'one ending goes, never two')
   setModsRoot('D:/Mods/Custom')
   console.assert(k('D:/Mods/Custom/X/Y_9999999_P.pak') === 'x|Y' && k('E:/Other/~mods/X/Y.pak') === 'x|Y', 'custom mods folder, and ~mods while it is unknown')
   console.assert(nameKey('C:/m/~mods/!Skin_9999999_P.pak') === '!Skin' && nameKey('a|Skin') === 'Skin', 'nameKey: the preview key keeps "!"')

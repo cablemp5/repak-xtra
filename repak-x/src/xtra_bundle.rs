@@ -6,8 +6,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Final suffixes a mod file can carry, longest first so ".pak.bak_repak" wins over ".bak_repak".
-const SUFFIXES: [&str; 6] = [".pak.bak_repak", ".bak_repak", ".pak_disabled", ".pak", ".utoc", ".ucas"];
+/// Final suffixes a mod file can carry, ".pak.bak_repak" before ".bak_repak" so the longer one wins. From the end, the
+/// order a mod's main file is looked for in (`mains`).
+const SUFFIXES: [&str; 6] = [".pak_disabled", ".pak.bak_repak", ".bak_repak", ".pak", ".utoc", ".ucas"];
 
 /// "Skin.v2_9999999_P.pak" -> "Skin.v2_9999999_P" (also the off and container names, any case). Earlier dots stay.
 pub fn stem(file_name: &str) -> &str {
@@ -34,14 +35,18 @@ pub fn base(file: &Path) -> PathBuf {
     file.with_file_name(stem_of(file))
 }
 
-/// The names the mod's main file can have, the on one first, whether or not they exist.
+/// The names the mod's main file can have, the on one first, then this app's off one, whether or not they exist.
 pub fn mains(file: &Path) -> Vec<PathBuf> {
     SUFFIXES.iter().rev().map(|s| companion(file, &s[1..])).filter(|p| is_main(p)).collect()
 }
 
-/// The other name of a mod's main file, what a switch renames it to: .pak from any off name, .bak_repak from a .pak.
+/// The other name of a mod's main file, what a switch renames it to: .pak from any off name, .bak_repak from a .pak
+/// (loadoutIdentity.ts flippedPath).
 pub fn flipped(main: &Path) -> PathBuf {
-    companion(main, if main.extension().is_some_and(|x| x == "pak") { "bak_repak" } else { "pak" })
+    let on = main.extension().is_some_and(|x| x == "pak");
+    // a mod whose own name ends in .pak (X.pak.pak): off as X.pak.bak_repak it would be the mod X from then on
+    let own = on && stem_of(main).to_ascii_lowercase().ends_with(".pak");
+    companion(main, if own { "pak.bak_repak" } else if on { "bak_repak" } else { "pak" })
 }
 
 /// The mod's main files beside `main` under its other on and off names: copies that share its .utoc and .ucas.
@@ -304,9 +309,13 @@ mod tests {
         assert_eq!(companion(p, "ucas"), Path::new("C:/m/Skin.v2_9999999_P.ucas"));
         assert_eq!(companion(Path::new("C:/m/Name.v2.bak_repak"), "utoc"), Path::new("C:/m/Name.v2.utoc"));
         assert_eq!(companion(Path::new("C:/m/Name.pak.bak_repak"), "utoc"), Path::new("C:/m/Name.utoc"));
-        for (from, to) in [("Name.v2.pak", "Name.v2.bak_repak"), ("Name.v2.bak_repak", "Name.v2.pak"), ("Name.pak.bak_repak", "Name.pak"), ("Name.pak_disabled", "Name.pak")] {
+        for (from, to) in [("Name.v2.pak", "Name.v2.bak_repak"), ("Name.v2.bak_repak", "Name.v2.pak"), ("Name.pak.bak_repak", "Name.pak"), ("Name.pak_disabled", "Name.pak"),
+            ("Name.pak.pak", "Name.pak.pak.bak_repak"), ("Name.pak.pak.bak_repak", "Name.pak.pak")] {
             assert_eq!(flipped(Path::new(from)), Path::new(to), "{from}");
         }
+        // a name that ends in .pak keeps its own container, on and off
+        assert_eq!([companion(Path::new("Name.pak.pak"), "utoc"), companion(Path::new("Name.pak.pak.bak_repak"), "utoc")], [PathBuf::from("Name.pak.utoc"), PathBuf::from("Name.pak.utoc")]);
+        assert_eq!(mains(Path::new("Name.utoc")), ["Name.pak", "Name.bak_repak", "Name.pak.bak_repak", "Name.pak_disabled"].map(PathBuf::from));
         assert_eq!(companion(Path::new("C:/m/Name.PAK"), "utoc"), Path::new("C:/m/Name.utoc"));
         assert_eq!(companion(Path::new("C:/m/Plain.pak"), "ucas"), Path::new("C:/m/Plain.ucas"));
     }

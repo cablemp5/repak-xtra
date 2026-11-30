@@ -278,7 +278,8 @@ fn missing_at(snap: &Path, mods: &Path, win64: &Path) -> (Vec<(PathBuf, PathBuf)
         let Some(v) = left.get_mut(&mod_key(p)) else { return false };
         let Some(i) = v.iter().position(|(f, m, _)| if same_folder { *f == folder(p) } else { *m == n }) else { return false };
         let (_, _, at) = v.swap_remove(i);
-        found.insert((folder(p), base(&mod_key(p))), crate::xtra_bundle::base(&at));
+        let stem = if crate::xtra_bundle::is_main(&at) { crate::xtra_bundle::stem_of(&at) } else { at.file_stem().unwrap_or_default().to_string_lossy().into_owned() };
+        found.insert((folder(p), base(&mod_key(p))), at.with_file_name(stem));
         true
     };
     let unmatched: Vec<_> = files(&snap.join("mods")).into_iter().filter(|(p, n)| !take(p, *n, true)).collect();
@@ -286,7 +287,8 @@ fn missing_at(snap: &Path, mods: &Path, win64: &Path) -> (Vec<(PathBuf, PathBuf)
     let gone_mods = gone.into_iter().map(|p| {
         // a companion of a bundle that is still there (renamed or moved) goes back beside it, under its name now
         let to = match (found.get(&(folder(&p), base(&mod_key(&p)))), p.extension()) {
-            (Some(stay), Some(ext)) => crate::xtra_bundle::companion(stay, &ext.to_string_lossy()), // its name's own dots stay
+            // put after the name, whose own dots stay ("Skin.v2_P" is no extension)
+            (Some(stay), Some(ext)) => stay.with_file_name(format!("{}.{}", stay.file_name().unwrap_or_default().to_string_lossy(), ext.to_string_lossy())),
             _ => p.clone(),
         };
         (p, to)
@@ -498,6 +500,24 @@ mod tests {
         assert!(!win64.join("dsound.dll").exists(), "the loader stays off");
         assert_eq!(fs::read_to_string(mods.join("Edited_P.pak")).unwrap(), "new", "a changed file is never overwritten");
         assert_eq!(restore_at(&root.join("100"), &mods, &win64).unwrap(), Restored { mods: 0, setup: 0 }, "a second restore changes nothing");
+    }
+
+    #[test]
+    fn a_companion_goes_back_beside_its_mod_whatever_its_name() {
+        let t = tempfile::tempdir().unwrap();
+        let (root, mods, win64) = (t.path().join("snaps"), t.path().join("mods"), t.path().join("win64"));
+        for f in ["Skin.v2_P.pak", "Skin.v2_P.utoc", "Old_P.pak.bak_repak", "Old_P.utoc", "Side_P.pak", "Side_P.sig", "Side_P.utoc", "readme.txt", "readme.md"] {
+            put(&mods.join(f), f);
+        }
+        create_at(&root, "1", &mods, &win64).unwrap();
+        fs::rename(mods.join("Skin.v2_P.pak"), mods.join("Skin.v2_9999999_P.pak")).unwrap();
+        for f in ["Skin.v2_P.utoc", "Old_P.utoc", "Side_P.utoc", "readme.md"] {
+            fs::remove_file(mods.join(f)).unwrap();
+        }
+        restore_at(&root.join("1"), &mods, &win64).unwrap();
+        let mut now: Vec<String> = fs::read_dir(&mods).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        now.sort();
+        assert_eq!(now, ["Old_P.pak.bak_repak", "Old_P.utoc", "Side_P.pak", "Side_P.sig", "Side_P.utoc", "Skin.v2_9999999_P.pak", "Skin.v2_9999999_P.utoc", "readme.md", "readme.txt"]);
     }
 
     #[test]

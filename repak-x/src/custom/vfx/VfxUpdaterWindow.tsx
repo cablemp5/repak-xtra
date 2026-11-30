@@ -33,6 +33,7 @@ import { HeroFilter, heroOfName } from '../heroFilter'
 import { heroMatches } from '../heroAliases'
 import './vfx.css'
 import ModRowsSkeleton from '../ModRowsSkeleton'
+import { modStem } from '../loadoutIdentity'
 
 type Status = 'waiting' | 'running' | 'fixed' | 'nothing' | 'failed' | 'cancelled' | 'mappings' | 'refused'
 type Run = { status: Status; step?: number; sub?: string; report?: VfxReport }
@@ -132,7 +133,7 @@ const took = (ms: number) => {
   const unit = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
   return min ? `${unit(min, 'minute')}${rest ? ` ${unit(rest, 'second')}` : ''}` : unit(sec, 'second')
 }
-const bare = (path: string) => fileName(path).replace(/\.[^.]+$/, '').replace(/(_\d+)?_P$/i, '') // a mod's name, no priority suffix
+const bare = (path: string) => modStem(fileName(path)).replace(/(_\d+)?_P$/i, '') // a mod's name, no priority suffix
 const emptyCounts = () => ({ updated: 0, same: 0, added: 0, passed: 0, left: 0, ownGame: 0, unreadable: 0, changes: 0, relaid: 0 })
 /** A row whose change was refused for the moment: why, with Try again. Its Needs update stays. */
 const refusedReport = (mod: { utoc: string; name: string }, why: string): VfxReport => ({ mod: mod.utoc, name: mod.name, status: 'refused', error: why, assets: [], warnings: [], counts: emptyCounts(), ms: 0, steps: [] })
@@ -516,7 +517,7 @@ export function VfxUpdaterPanel() {
         const files = new Map(all.map(m => [norm(m.path), m]))
         const risky: Mod[] = verdicts.filter(v => v.kind === 'risky' && !inList.has(norm(v.path)) && /\.pak$/i.test(v.path) && !skipsUpdater(v.path)).map(v => {
           const m = files.get(norm(v.path))
-          return { path: v.path, utoc: m?.utoc_path || utocOf(v.path), enabled: true, name: m?.custom_name?.trim() || fileName(v.path).replace(/\.[^.]+$/, '').replace(/(_\d+)?_P$/i, ''),
+          return { path: v.path, utoc: m?.utoc_path || utocOf(v.path), enabled: true, name: m?.custom_name?.trim() || modStem(fileName(v.path)).replace(/(_\d+)?_P$/i, ''),
             hero: m?.character_name ?? null, modified: m?.modified_date, risky: v.reason }
         })
         // a listed mod with a May crash nothing here fixes (a mesh with bones its skeleton lacks): turned off, not rebuilt

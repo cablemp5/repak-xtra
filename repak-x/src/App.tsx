@@ -43,7 +43,7 @@ import KoEditor from './custom/ko/KoView' // repakxtra: the KO Editor view, its 
 import SoundsScreen from './custom/SoundsScreen' // repakxtra: the Sounds tab, a sound mod maker
 import ViewModeMenu from './custom/ViewModeMenu' // repakxtra: view buttons folded into one when narrow
 import { loadoutable, modKey, nameKey, renameModKey, setView, syncLoadoutKeys } from './custom/loadoutStore' // repakxtra
-import { modBase, modsRoot, rowName, setModsRoot } from './custom/loadoutIdentity' // repakxtra
+import { flippedPath, modBase, modStem, modsRoot, rowName, setModsRoot } from './custom/loadoutIdentity' // repakxtra
 import { GalactaNotice, lockNarrowed, refreshLock, useLock } from './custom/galactaLock' // repakxtra: Galacta Mode
 import { OpDialogs, gameClosed, opKind, opText, retryAfter, runOp, silentRefusal } from './custom/opDialogs' // repakxtra: game open, file in use, name taken
 
@@ -1053,7 +1053,7 @@ function App() {
           // Single-mod conflict scope: find the mod after priority rename by matching clean base name
           // Strip priority suffixes to get stable base: remove leading "!", trailing "_P", trailing "_999..."
           const getCleanBase = (filePath: string) => {
-            let stem = (filePath.split(/[/\\]/).pop() || '').replace(/\.[^.]+$/, '')
+            let stem = modBase(filePath.split(/[/\\]/).pop() || '')
             stem = stem.replace(/^!/, '')
             stem = stem.replace(/_P$/, '')
             stem = stem.replace(/_9+$/, '')
@@ -1403,7 +1403,7 @@ function App() {
         alert.success('Extraction Complete', `Extracted ${fileCount} assets.`)
         setStatus(`Extracted ${fileCount} assets`)
 
-        const modName = (modPath.split(/[/\\]/).pop() || '').replace(/\.[^.]+$/, '')
+        const modName = modStem(modPath.split(/[/\\]/).pop() || '')
         await invoke('open_in_explorer', { path: `${destFolder}\\${modName}` })
       } finally {
         unlistenProgress()
@@ -2364,7 +2364,7 @@ function App() {
       // repakxtra: the row changes in place (toggle_mod renamed .pak <-> .bak_repak and moved the cached details), and the
       // folder watcher's event for the rename does the one reload. Before, the toggle reloaded three times: itself, a
       // delayed safety refresh, and the watcher. The fallback reload runs only when no watcher event comes.
-      const newPath = `${modBase(modPath)}${newState ? '.pak' : '.bak_repak'}` // as xtra_bundle.rs flipped names it
+      const newPath = flippedPath(modPath)
       const moved = (m: ModRecord): ModRecord => (m.path === modPath ? { ...m, path: newPath, enabled: Boolean(newState) } : m)
       shownList.current = newestListing.current = null // repakxtra: a listing still out may have read this row before the change
       setMods(prev => prev.map(moved))

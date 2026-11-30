@@ -40,6 +40,11 @@ fn toggle_all(paths: &[String], mut one: impl FnMut(&Path) -> Result<(), String>
     let mut refusal = None;
     for p in paths {
         let path = Path::new(p);
+        // two copies of one mod (X.bak_repak and X.pak.bak_repak) would be one file: the second never takes the first one's place
+        if done.iter().any(|d| flipped(d) == flipped(path)) {
+            failed.push(Failed { path: p.clone(), error: format!("More than one copy of {} is in the mods folder. Delete one of them, then switch it.", crate::xtra_bundle::stem_of(path)) });
+            continue;
+        }
         let kept = if overwrite && path.exists() { crate::xtra_lock::change(&[path]).and_then(|()| set_aside(path)) } else { Ok(None) };
         let r = match kept {
             Ok(kept) => one(path).map(|()| kept.clone()).inspect_err(|_| kept.iter().for_each(|(o, a)| { let _ = std::fs::rename(a, o); })),
@@ -183,6 +188,31 @@ mod tests {
         std::fs::write(f.p("C_P.pak.bak_repak"), "the off copy").unwrap();
         assert!(run_with(&f, &["C_P.pak.bak_repak"], true).unwrap().is_empty());
         assert_eq!((f.tree().len(), std::fs::read_to_string(f.p("C_P.pak")).unwrap().as_str()), (1, "the off copy"));
+    }
+
+    #[test]
+    fn one_set_never_replaces_a_copy_it_just_switched() {
+        // both off copies of one mod in one loadout, with and without an on one, also when Settings lets a switch replace
+        for on in [false, true] {
+            let f = Fake::new(&["C_P.bak_repak", "C_P.pak.bak_repak", "D_P.pak"]);
+            if on {
+                std::fs::write(f.p("C_P.pak"), "the on copy").unwrap();
+            }
+            let before = f.tree();
+            let failed = run_with(&f, &["C_P.bak_repak", "C_P.pak.bak_repak"], true).unwrap();
+            assert!(failed.len() == 1 && failed[0].path.ends_with("C_P.pak.bak_repak") && failed[0].error.starts_with("More than one copy of C_P"), "{failed:?}");
+            assert_eq!(std::fs::read_to_string(f.p("C_P.pak")).unwrap(), "C_P.bak_repak");
+            assert!(f.p("C_P.pak.bak_repak").exists());
+            // and a refusal after them puts back each one, the replaced copy too
+            std::fs::rename(f.p("C_P.pak"), f.p("C_P.bak_repak")).unwrap();
+            if on {
+                std::fs::write(f.p("C_P.pak"), "the on copy").unwrap();
+            }
+            assert_eq!(f.tree(), before);
+            // set, C's own copy, C's rename, then D: pressed before D
+            pressed_after(&f, 3, &["D_P"], || assert!(run_with(&f, &["C_P.bak_repak", "C_P.pak.bak_repak", "D_P.pak"], true).unwrap_err().contains("Nothing was changed")));
+            assert_eq!(f.tree(), before, "on {on}");
+        }
     }
 
     #[cfg(windows)]

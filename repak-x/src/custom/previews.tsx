@@ -23,7 +23,7 @@ import { APP_NAME } from './edition'
 import { fixInVfxWindow } from './vfx/handoff'
 import { KO_BEAT } from './ko/render'
 import { Rotate3DButton, Viewer3D, shows3d, use3dPossible, usePrepare3d } from './viewer3d/Rotate3D'
-import { modBase } from './loadoutIdentity'
+import { modStem } from './loadoutIdentity'
 
 const NOTHING = 'Nothing to show for this mod: previews cover skins, meshes, textures, animations, UI icons, VFX colors, and sounds.'
 const FAILED = 'The last render failed. The full error is in Logs.'
@@ -887,7 +887,7 @@ export function ModPreview({ path, categories = [] }: { path: string; categories
   usePrepare3d(can3d, key, [path], null)
   return (
     <div className="detail-section mod-preview">
-      {threeD && <div className="mod-preview-frame is-3d"><Viewer3D viewKey={key} paths={[path]} name={modBase(path.split(/[\\/]/).pop()!).replace(/\.(utoc|ucas)$/i, '').replace(/_\d+_P$/i, '')} /></div>}
+      {threeD && <div className="mod-preview-frame is-3d"><Viewer3D viewKey={key} paths={[path]} name={modStem(path.split(/[\\/]/).pop()!).replace(/_\d+_P$/i, '')} /></div>}
       {!threeD && url && (
         <div className={`mod-preview-frame${forms.length ? ' has-forms' : ''}`}>
           {isVideoPreview(url) ? <BeatVideo src={url} beat={KO_BEAT} /> : <img className={isKoPreview(key) ? undefined : 'pv-kit'} src={url} alt="Generated preview" onLoad={revealOnLoad} crossOrigin="anonymous" />}

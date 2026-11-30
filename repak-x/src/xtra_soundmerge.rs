@@ -596,7 +596,7 @@ pub fn sound_merge_done() {
 pub fn sound_merge_info(path: String) -> Option<MergeInfo> {
     let store = read_store();
     let entry = store.get(&stem_of(Path::new(&path)))?;
-    let now = |stem: &str| crate::xtra_bundle::mains(Path::new(stem)).into_iter().find(|p| p.is_file()).map(|p| p.to_string_lossy().to_string());
+    let now = |stem: &str| crate::xtra_bundle::mains(Path::new(&format!("{stem}.pak"))).into_iter().find(|p| p.is_file()).map(|p| p.to_string_lossy().to_string());
     let sources: Vec<String> = entry["sources"].as_array()?.iter().filter_map(|s| now(s.as_str()?)).collect();
     let picks = entry["picks"].as_object()?.iter().map(|(k, m)| (k.clone(), m.as_object().into_iter().flatten()
         .filter_map(|(id, s)| Some((id.clone(), now(s.as_str()?)?))).collect())).collect();

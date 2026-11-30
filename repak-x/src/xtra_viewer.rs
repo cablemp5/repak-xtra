@@ -464,7 +464,7 @@ fn texcheck_entry<'a>(store: &'a serde_json::Value, path: &Path) -> Option<&'a s
 
 /// The kit's mod key for a mod file (mod_previews.py mod_key): the stem without _disabled and the _<n>_P priority.
 fn kit_key(path: &Path) -> String {
-    let mut s = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let mut s = crate::xtra_bundle::stem_of(path);
     if s.to_lowercase().ends_with("_disabled") {
         s.truncate(s.len() - "_disabled".len());
     }
@@ -556,6 +556,7 @@ mod tests {
         assert_eq!(kit_key(Path::new(r"C:\m\Foo_disabled.pak")), "Foo");
         assert_eq!(kit_key(Path::new(r"C:\m\B_P.pak")), "B_P");
         assert_eq!(kit_key(Path::new(r"C:\m\A_1_P_2_P.bak_repak")), "A");
+        assert_eq!(kit_key(Path::new(r"C:\m\A_1_P.pak.bak_repak")), "A");
         assert_eq!(utoc_of(Path::new(r"C:\m\X_P.pak.bak_repak")), Path::new(r"C:\m\X_P.utoc"));
         assert_eq!(utoc_of(Path::new(r"C:\m\X_9_P.bak_repak")), Path::new(r"C:\m\X_9_P.utoc"));
         assert_eq!(utoc_of(Path::new(r"C:\m\X.pak")), Path::new(r"C:\m\X.utoc"));

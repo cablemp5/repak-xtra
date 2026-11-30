@@ -4307,6 +4307,10 @@ mod toggle_and_delete_tests {
         assert!(toggle_file(&p("M_P.pak"), false).unwrap_err().contains("Both an on and an off copy"));
         assert_eq!(std::fs::read_to_string(p("M_P.bak_repak")).unwrap(), "M_P.bak_repak", "the off copy is untouched");
         assert!(toggle_file(&p("Gone_P.pak"), false).is_err(), "a missing file fails without touching anything");
+        let old = folder(&["M_P.pak", "M_P.pak.bak_repak"]);
+        for n in ["M_P.pak", "M_P.pak.bak_repak"] {
+            assert!(toggle_file(&old.path().join(n), false).unwrap_err().contains("Both an on and an off copy of M_P are"), "{n}");
+        }
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 
@@ -5517,7 +5521,9 @@ async fn get_all_tags(state: State<'_, Arc<Mutex<AppState>>>) -> Result<Vec<Stri
 /// on and an off copy side by side unless `allow_overwrite` (a rename on Windows would delete the other copy).
 fn toggle_file(path: &Path, allow_overwrite: bool) -> Result<PathBuf, String> {
     let new_path = crate::xtra_bundle::flipped(path);
-    if new_path.exists() && !allow_overwrite {
+    // turning it off: the off copy an older tool left counts too, or both would be off
+    let off = crate::xtra_bundle::companion(path, "pak.bak_repak");
+    if (new_path.exists() || (path.extension().is_some_and(|x| x == "pak") && off.exists())) && !allow_overwrite {
         return Err(format!("Both an on and an off copy of {} are in the mods folder. Delete one of them, then switch it.", crate::xtra_bundle::stem_of(path)));
     }
     crate::xtra_lock::change(&[path, &new_path])?; // the last thing before the rename
@@ -8872,8 +8878,7 @@ fn single_mod_conflicts(target_path: PathBuf, game_path: PathBuf) -> Result<Vec<
     // repakxtra: keyed by xtra_conflicts::asset_key (a PAK's "Marvel/Content/X" and a .utoc's "/Game/X" are one asset),
     // read through the conflict check's cache
     fn get_pak_files(path: &Path) -> Result<HashMap<String, String>, String> {
-        let mut utoc_path = path.to_path_buf();
-        utoc_path.set_extension("utoc");
+        let utoc_path = crate::xtra_bundle::companion(path, "utoc"); // repakxtra
         let utoc = utoc_path.exists().then_some(utoc_path.as_path());
         let files = crate::xtra_conflicts::files_cached(path, utoc, || read_pak_files(path, &utoc_path))?;
         Ok(files.iter().map(|f| (crate::xtra_conflicts::asset_key(f), f.clone())).collect())

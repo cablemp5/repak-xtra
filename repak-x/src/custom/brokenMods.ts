@@ -6,7 +6,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { emit, listen } from '@tauri-apps/api/event'
 import { isModLoader } from './loadoutStore'
 import { releaseScan, scanEnded, scanHeld, scanPlan, scanStage, scanStarted } from './scanProgress'
-import { modBase } from './loadoutIdentity'
+import { modBase, modStem } from './loadoutIdentity'
 
 /** usmapWait (Needs VFX update only): files it rebuilds that a patch newer than the saved USMAP changed. While it is not
  *  0 the update waits for that patch's USMAP (xtra_broken.rs changed_since_usmap). */
@@ -22,11 +22,11 @@ export const verdictLabel = (kind: Verdict['kind']) => (kind === 'broken' ? 'Bro
  *  (!Project<Name>_9999999_P, or a bare Project<Name>), which the app that made them keeps current.
  *  shortcut: by file name, a mod named exactly like Projectiles.pak is skipped too (Add .utoc still takes it). */
 export const skipsUpdater = (path: string) =>
-  /[\\/]\.repakxtra-builtin[\\/]/i.test(path) || /^(!project[a-z]+(-repacked)?(_\d+)?(_p)?|project[a-z]+(-repacked)?)$/i.test(path.split(/[\\/]/).pop()!.replace(/\.[^.]+$/, ''))
+  /[\\/]\.repakxtra-builtin[\\/]/i.test(path) || /^(!project[a-z]+(-repacked)?(_\d+)?(_p)?|project[a-z]+(-repacked)?)$/i.test(modStem(path.split(/[\\/]/).pop()!))
 /** A mod an older Mod Updater could not update and renamed <name>_UNSUPPORTED (today a failure keeps the mod as it was,
  *  and xtra_broken.rs keeps the outcome): the Mod Updater lists it under Failed without renaming it, and nothing counts
  *  it as needing an update (Update can still retry it from there). Pure. */
-const stemOf = (path: string) => modBase(path.split(/[\\/]/).pop()!).replace(/\.(utoc|ucas)$/i, '')
+const stemOf = (path: string) => modStem(path.split(/[\\/]/).pop()!)
 export const isUnsupported = (path: string) => /_unsupported(?=_|$)/i.test(stemOf(path))
 /** The name rename_mod takes (no priority suffix) for this mod: marked _UNSUPPORTED, or with that mark taken off. Pure. */
 export const unsupportedName = (path: string, on: boolean) => {
@@ -260,7 +260,7 @@ if (import.meta.env.DEV) {
   console.assert(verdictLabel('risky') === 'May crash', 'confirmed risks keep their warning')
   console.assert(norm('C:/Games/~mods/A_9999999_P.pak') === norm('c:\\games\\~MODS\\a_9999999_p.pak'), 'broken paths match across slashes and case')
   console.assert(norm('C:/Games/~mods/A_9999999_P.pak') === norm('C:/Games/~mods/A_9999999_P.bak_repak'), 'a mod keeps its verdict on and off')
-  console.assert(skipsUpdater('C:/G/~mods/!ProjectFoo_9999999_P.pak') && skipsUpdater('C:/G/~mods/ProjectFoo.bak_repak') && skipsUpdater('C:/G/~mods/.repakxtra-builtin/repakxtra-a_9999999_P.pak')
+  console.assert(skipsUpdater('C:/G/~mods/!ProjectFoo_9999999_P.pak') && skipsUpdater('C:/G/~mods/ProjectFoo.bak_repak') && skipsUpdater('C:/G/~mods/!ProjectFoo_9999999_P.pak.bak_repak') && skipsUpdater('C:/G/~mods/.repakxtra-builtin/repakxtra-a_9999999_P.pak')
     && !skipsUpdater('C:/G/~mods/Project Hail Mary Skin_9999999_P.pak') && !skipsUpdater('C:/G/~mods/A_9999999_P.pak'), 'loaders and built-ins only')
   console.assert(updateBeside('a_broken_9999999_p') === 'a_9999999_p' && updateBeside('a_original_9999999_p') === 'a_partial_9999999_p'
     && updateBeside('broken_glass_9999999_p') === 'broken_glass_9999999_p', 'the update beside a renamed original')

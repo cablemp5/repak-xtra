@@ -12,7 +12,7 @@ import { type Verdict, verdictLabel } from './brokenMods'
 import { type Tiered, tierLines } from './crashTiers'
 import { crashTimeline, timelineLines, timelineRows, whenText, type Timeline } from './crashTimeline'
 import { scrub } from './scrub'
-import { modBase } from './loadoutIdentity'
+import { modBase, modStem } from './loadoutIdentity'
 
 export { scrub }
 
@@ -287,7 +287,7 @@ export async function gatherReport(onStage?: (stage: ReportStage) => void): Prom
  *  not saved and `held` lists the mods on now instead */
 export type RecentCrash = { id?: string; time: number; type: string; asset?: string; held?: string[]; onAt?: 'crash' | 'now' }
 /** A mod's key on or off (xtra_crash.rs on_key). Pure. */
-export const onKey = (path: string) => modBase(path.replace(/\\/g, '/').toLowerCase()).replace(/\.(utoc|ucas)$/, '')
+export const onKey = (path: string) => modStem(path.replace(/\\/g, '/').toLowerCase())
 /** The newest five crashes (xtra_recent_crashes): when, what kind, the asset each crashed loading (its name), and the
  *  installed mods (`modPaths`, on or off) that replace that asset and were on when it crashed (`onNow` when that is not
  *  known), undefined when the check failed. For the setup report and Settings > Crash reports. `listed` skips the backend
