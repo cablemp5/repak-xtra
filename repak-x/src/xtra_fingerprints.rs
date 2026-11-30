@@ -9,6 +9,7 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs::Metadata;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -47,30 +48,55 @@ pub struct Found {
 }
 
 /// The mod's .utoc or .ucas, also in its off forms (".utoc.bak_repak", install_mod_logic.rs).
-fn part(pak: &Path, ext: &str) -> Option<PathBuf> {
+fn part(pak: &Path, ext: &str) -> Option<(PathBuf, Metadata)> {
     let on = crate::xtra_bundle::companion(pak, ext);
     let named = |tail: &str| on.with_file_name(format!("{}{tail}", on.file_name().unwrap_or_default().to_string_lossy()));
-    [on.clone(), named(".bak_repak"), named(".pak_disabled")].into_iter().find(|p| p.is_file())
+    [on.clone(), named(".bak_repak"), named(".pak_disabled")].into_iter().find_map(|p| std::fs::metadata(&p).ok().filter(Metadata::is_file).map(|m| (p, m)))
 }
 
-/// `len:nanos` of the .pak, .utoc and .ucas, path-free (a rename or move keeps it). Empty when the .pak cannot be read.
-pub fn stamp(path: &Path) -> String {
-    let stat = |p: Option<PathBuf>| {
-        p.and_then(|p| std::fs::metadata(p).ok())
-            .and_then(|m| Some(format!("{}:{}", m.len(), m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos())))
-    };
-    match stat(Some(path.to_path_buf())) {
-        Some(pak) => [pak, stat(part(path, "utoc")).unwrap_or("-".into()), stat(part(path, "ucas")).unwrap_or("-".into())].join("|"),
-        None => String::new(),
+/// What the disk says of a mod's files, each asked once: the mod list and the stamp need the same answers.
+pub struct Facts {
+    pub pak: Option<Metadata>,
+    utoc: Option<(PathBuf, Metadata)>,
+    ucas: Option<(PathBuf, Metadata)>,
+}
+
+impl Facts {
+    pub fn of(pak: &Path) -> Facts {
+        Facts { pak: std::fs::metadata(pak).ok(), utoc: part(pak, "utoc"), ucas: part(pak, "ucas") }
     }
+
+    /// The .utoc and the .ucas's size, only under the names the game loads (not an off form).
+    pub fn utoc(&self) -> Option<PathBuf> {
+        self.utoc.as_ref().filter(|(p, _)| p.extension().is_some_and(|x| x == "utoc")).map(|(p, _)| p.clone())
+    }
+    pub fn ucas_len(&self) -> Option<u64> {
+        self.ucas.as_ref().filter(|(p, _)| p.extension().is_some_and(|x| x == "ucas")).map(|(_, m)| m.len())
+    }
+
+    /// `len:nanos` of the .pak, .utoc and .ucas, path-free (a rename or move keeps it). Empty when the .pak cannot be read.
+    pub fn stamp(&self) -> String {
+        let of = |m: &Metadata| Some(format!("{}:{}", m.len(), m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos()));
+        let other = |f: &Option<(PathBuf, Metadata)>| f.as_ref().and_then(|(_, m)| of(m)).unwrap_or("-".into());
+        self.pak.as_ref().and_then(of).map_or(String::new(), |pak| [pak, other(&self.utoc), other(&self.ucas)].join("|"))
+    }
+}
+
+pub fn stamp(path: &Path) -> String {
+    Facts::of(path).stamp()
 }
 
 /// A hash of the mod's file list (IoStore: the .utoc's paths and the .ucas size, else the .pak's paths and sizes), as
 /// Repak X's content_id. A relink check, not an integrity check. None when it cannot be read.
 pub fn hash(path: &Path) -> Option<String> {
-    let _reading = crate::xtra_parse_guard::reading(path, &format!("{:?}", crate::mod_fingerprint(path))).ok()?;
-    let mut lines: Vec<String> = if let Some(utoc) = part(path, "utoc") {
-        let ucas = part(path, "ucas").and_then(|u| std::fs::metadata(u).ok()).map_or(0, |m| m.len());
+    hash_if(path, &|| true)
+}
+
+/// `hash`, unless `free` says no once it is this file's turn to be read (another reader can hold it up).
+fn hash_if(path: &Path, free: &dyn Fn() -> bool) -> Option<String> {
+    let _reading = crate::xtra_parse_guard::reading(path, &format!("{:?}", crate::mod_fingerprint(path))).ok().filter(|_| free())?;
+    let mut lines: Vec<String> = if let Some((utoc, _)) = part(path, "utoc") {
+        let ucas = part(path, "ucas").map_or(0, |(_, m)| m.len());
         let mut l: Vec<String> = crate::utoc_utils::try_read_utoc(&utoc).ok()?.into_iter().map(|f| f.file_path.to_lowercase()).collect();
         l.push(format!("\0ucas\0{ucas}"));
         l
@@ -195,18 +221,19 @@ fn now() -> u64 {
 /// later rename) and returns the mods renamed or moved since, (old path, new path). Nothing when the scan found nothing,
 /// the mods folder is gone, or the game path changed since the scan started (no record is orphaned then). The caller
 /// holds the mutation gate (xtra_respace::relink). `before`: the records as the walk saw them, so a move the app makes while
-/// the files are looked at here is not lost.
-pub fn scan(root: &Path, paths: &[PathBuf], state: &Arc<Mutex<crate::AppState>>, before: &Prints) -> Vec<(PathBuf, PathBuf)> {
+/// the files are looked at here is not lost. `stamps` reads theirs, in the same order.
+pub fn scan(root: &Path, paths: &[PathBuf], stamps: &dyn Fn() -> Vec<String>, state: &Arc<Mutex<crate::AppState>>, before: &Prints) -> Vec<(PathBuf, PathBuf)> {
     if paths.is_empty() || !root.is_dir() {
         return Vec::new();
     }
     let rk = root_key(root);
     let found: Vec<Found> = paths
         .iter()
-        .map(|p| Found {
+        .zip(stamps())
+        .map(|(p, stamp)| Found {
             key: crate::xtra_dupes::key(root, p),
             path: p.strip_prefix(root).unwrap_or(p).to_string_lossy().replace('\\', "/"),
-            stamp: stamp(p),
+            stamp,
         })
         .collect();
     // file lists read without the state locked (only for a possible relink, which is rare)
@@ -232,7 +259,7 @@ pub fn scan(root: &Path, paths: &[PathBuf], state: &Arc<Mutex<crate::AppState>>,
     }
     // (a test renames its files right after, which the reading thread could hold open)
     if !cfg!(test) && next.values().any(|p| p.hash.is_none() && p.missing_since.is_none()) {
-        fill(root.to_path_buf(), state.clone());
+        fill(state.clone());
     }
     relinks.into_iter().map(|(_, new, old)| (at(root, &old), at(root, &next[&new].path))).collect()
 }
@@ -396,41 +423,71 @@ impl Drop for Filling {
     }
 }
 
-/// Hashes the file lists of the records that have none, one mod at a time, off the scan. One at once.
-fn fill(root: PathBuf, state: Arc<Mutex<crate::AppState>>) {
+/// Hashes the file lists of the records that have none, one mod at a time, off the scan. One at once. Never while the game
+/// runs or another reader of mods is at work (xtra_vfx::background_free): it waits for them, then looks again at what the
+/// mods folder in use has left.
+fn fill(state: Arc<Mutex<crate::AppState>>) {
     if FILLING.swap(true, Ordering::SeqCst) {
         return;
     }
     std::thread::spawn(move || {
-        let _filling = Filling;
-        let tried = |p: &Print| UNREADABLE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).contains(&(p.path.clone(), p.stamp.clone()));
-        let rk = root_key(&root);
-        let todo: Vec<(String, Print)> = {
-            let s = state.lock().unwrap_or_else(|e| e.into_inner());
-            s.mod_fingerprints.get(&rk).map(|m| m.iter().filter(|(_, p)| p.hash.is_none() && p.missing_since.is_none() && !tried(p)).map(|(k, p)| (k.clone(), p.clone())).collect()).unwrap_or_default()
-        };
-        let mut done = 0;
-        for (k, p) in todo {
-            let file = at(&root, &p.path);
-            let Some(h) = hash(&file).filter(|_| stamp(&file) == p.stamp) else {
-                UNREADABLE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert((p.path.clone(), p.stamp.clone()));
-                continue;
-            };
-            let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
-            // only while the record still describes that file
-            if let Some(r) = s.mod_fingerprints.get_mut(&rk).and_then(|m| m.get_mut(&k)).filter(|r| r.stamp == p.stamp && r.path == p.path) {
-                r.hash = Some(h);
-                done += 1;
-                if done % 50 == 0 {
-                    let _ = crate::save_state(&s);
-                }
+        let filling = Filling;
+        let free = crate::xtra_vfx::background_free;
+        loop {
+            if !free() {
+                std::thread::sleep(std::time::Duration::from_secs(30));
+            } else if fill_while(&state, &free, &hash_if) {
+                break std::mem::forget(filling); // the next one can start already
             }
         }
-        if done > 0 {
-            let s = state.lock().unwrap_or_else(|e| e.into_inner());
-            let _ = crate::save_state(&s);
-        }
     });
+}
+
+/// `fill`'s work while `free` says so, asked before each mod. True when there was none, and then the next `fill` may start:
+/// said with the state locked, so records that come after it start one and those before it are found here.
+fn fill_while(state: &Mutex<crate::AppState>, free: &dyn Fn() -> bool, hash: &dyn Fn(&Path, &dyn Fn() -> bool) -> Option<String>) -> bool {
+    let tried = |p: &Print| UNREADABLE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).contains(&(p.path.clone(), p.stamp.clone()));
+    let (root, rk, todo): (PathBuf, String, Vec<(String, Print)>) = {
+        let s = state.lock().unwrap_or_else(|e| e.into_inner());
+        let (root, rk) = (s.game_path.clone(), root_key(&s.game_path));
+        let left: Option<Vec<_>> = s.mod_fingerprints.get(&rk).map(|m| m.iter().filter(|(_, p)| p.hash.is_none() && p.missing_since.is_none() && !tried(p)).map(|(k, p)| (k.clone(), p.clone())).collect());
+        let left = left.unwrap_or_default();
+        if left.is_empty() {
+            FILLING.store(false, Ordering::SeqCst);
+            return true;
+        }
+        (root, rk, left)
+    };
+    let mut done = 0;
+    for (k, p) in todo {
+        if !free() {
+            break;
+        }
+        let file = at(&root, &p.path);
+        let held = std::cell::Cell::new(false);
+        let h = hash(&file, &|| { held.set(!free()); !held.get() });
+        if held.get() {
+            break; // not read, so not unreadable: looked at again
+        }
+        let Some(h) = h.filter(|_| stamp(&file) == p.stamp) else {
+            UNREADABLE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert((p.path.clone(), p.stamp.clone()));
+            continue;
+        };
+        let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
+        // only while the record still describes that file
+        if let Some(r) = s.mod_fingerprints.get_mut(&rk).and_then(|m| m.get_mut(&k)).filter(|r| r.stamp == p.stamp && r.path == p.path) {
+            r.hash = Some(h);
+            done += 1;
+            if done % 50 == 0 {
+                let _ = crate::save_state(&s);
+            }
+        }
+    }
+    if done > 0 {
+        let s = state.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = crate::save_state(&s);
+    }
+    false
 }
 
 #[cfg(test)]
@@ -583,9 +640,50 @@ mod tests {
         for f in ["Skin_9999999_P.bak_repak", "Skin_9999999_P.utoc.bak_repak", "Skin_9999999_P.ucas.bak_repak"] {
             std::fs::write(dir.path().join(f), b"x").unwrap();
         }
-        assert_eq!(part(&pak, "utoc"), Some(dir.path().join("Skin_9999999_P.utoc.bak_repak")));
+        assert_eq!(part(&pak, "utoc").unwrap().0, dir.path().join("Skin_9999999_P.utoc.bak_repak"));
+        let facts = Facts::of(&pak);
+        assert!(facts.utoc().is_none() && facts.ucas_len().is_none(), "the mod list never shows an off form");
         assert!(!stamp(&pak).contains('-'), "every part stamped: {}", stamp(&pak));
         assert_eq!(stamp(&dir.path().join("Gone.pak")), "");
+        std::fs::write(dir.path().join("Skin_9999999_P.utoc"), b"x").unwrap();
+        std::fs::write(dir.path().join("Skin_9999999_P.ucas"), b"four").unwrap();
+        let facts = Facts::of(&pak);
+        assert_eq!((facts.utoc(), facts.ucas_len()), (Some(dir.path().join("Skin_9999999_P.utoc")), Some(4)));
+    }
+
+    #[test]
+    fn the_file_lists_wait_for_the_game_and_go_on_after_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("Paks").join("~mods");
+        std::fs::create_dir_all(&root).unwrap();
+        // a reader that asks and reads nothing (CI has no native tool): each mod is noted as unreadable, which says it was tried
+        let hash = |_: &Path, go: &dyn Fn() -> bool| go().then(|| ()).and(None);
+        let state = Mutex::new(crate::AppState { game_path: root.clone(), ..Default::default() });
+        let mut all = Prints::new();
+        for n in ["A", "B", "C"] {
+            let f = root.join(format!("{n}-{}.pak", dir.path().file_name().unwrap().to_string_lossy()));
+            std::fs::write(&f, n).unwrap();
+            let (key, path) = (crate::xtra_dupes::key(&root, &f), f.file_name().unwrap().to_string_lossy().to_string());
+            all.insert(key, Print { path, stamp: stamp(&f), ..Default::default() });
+        }
+        let read = || all.values().filter(|p| UNREADABLE.lock().unwrap().get_or_insert_with(Default::default).contains(&(p.path.clone(), p.stamp.clone()))).count();
+        state.lock().unwrap().mod_fingerprints.insert(root_key(&root), all.clone());
+        assert!(!fill_while(&state, &|| false, &hash) && read() == 0, "the game runs: nothing is read");
+        let asked = std::cell::Cell::new(0);
+        let starts = |n: usize| move |asked: &std::cell::Cell<usize>| { asked.set(asked.get() + 1); asked.get() < n };
+        assert!(!fill_while(&state, &|| starts(2)(&asked), &hash) && read() == 0, "it starts while another reader holds the first one up");
+        asked.set(0);
+        assert!(!fill_while(&state, &|| starts(3)(&asked), &hash) && read() == 1, "it starts while the second mod is next");
+        // it opens and closes while another reader holds one up
+        asked.set(0);
+        let blink = || { asked.set(asked.get() + 1); asked.get() != 2 };
+        assert!(!fill_while(&state, &blink, &hash) && read() == 1, "not read is not unreadable");
+        assert!(!fill_while(&state, &|| true, &hash) && read() == 3, "and it closes");
+        assert!(fill_while(&state, &|| panic!("nothing is left to ask for"), &hash));
+        // another mods folder was picked while it waited: that one's are left
+        state.lock().unwrap().mod_fingerprints.get_mut(&root_key(&root)).unwrap().values_mut().for_each(|p| p.stamp.push('x'));
+        state.lock().unwrap().game_path = dir.path().to_path_buf();
+        assert!(fill_while(&state, &|| panic!("this folder is not the one in use"), &hash));
     }
 
     #[test]
@@ -680,12 +778,12 @@ mod tests {
         let rk = root_key(dir.path());
         state.lock().unwrap().mod_fingerprints.insert(rk.clone(), prints(&[p("|a", "s", Some("h"))]));
         let kept = |s: &Arc<Mutex<crate::AppState>>| s.lock().unwrap().mod_fingerprints[&rk]["|a"].missing_since.is_none();
-        assert!(scan(dir.path(), &[], &state, &records(dir.path(), &state)).is_empty() && kept(&state));
+        assert!(scan(dir.path(), &[], &Vec::new, &state, &records(dir.path(), &state)).is_empty() && kept(&state));
         let gone = dir.path().join("missing");
-        assert!(scan(&gone, &[gone.join("b.pak")], &state, &records(&gone, &state)).is_empty());
+        assert!(scan(&gone, &[gone.join("b.pak")], &|| vec!["s".to_string()], &state, &records(&gone, &state)).is_empty());
         state.lock().unwrap().game_path = dir.path().join("elsewhere");
         let other = dir.path().join("b.pak");
         std::fs::write(&other, b"x").unwrap();
-        assert!(scan(dir.path(), &[other], &state, &records(dir.path(), &state)).is_empty() && kept(&state));
+        assert!(scan(dir.path(), &[other.clone()], &|| vec![stamp(&other)], &state, &records(dir.path(), &state)).is_empty() && kept(&state));
     }
 }

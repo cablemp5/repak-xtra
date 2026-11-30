@@ -1,0 +1,46 @@
+diff --git a/src/UAssetAPI/Unversioned/Usmap.cs b/src/UAssetAPI/Unversioned/Usmap.cs
+index a26afe4..7259688 100644
+--- a/src/UAssetAPI/Unversioned/Usmap.cs
++++ b/src/UAssetAPI/Unversioned/Usmap.cs
+@@ -789,6 +789,12 @@ namespace UAssetAPI.Unversioned
+         private static readonly Dictionary<string, (Usmap Parse, long Used)> SharedParses = new Dictionary<string, (Usmap Parse, long Used)>();
+         private static System.Threading.Timer SharedDrop;
+ 
++        /// <summary>Lets the parses go now, not 60 s after their last use. A call that has one keeps its own copy.</summary>
++        public static void DropShared()
++        {
++            lock (SharedLock) { SharedParses.Clear(); }
++        }
++
+         public static Usmap Shared(string path)
+         {
+             var info = new FileInfo(path);
+diff --git a/src/UAssetTool/NativeExports.cs b/src/UAssetTool/NativeExports.cs
+index e04e71c..840e00a 100644
+--- a/src/UAssetTool/NativeExports.cs
++++ b/src/UAssetTool/NativeExports.cs
+@@ -39,6 +39,7 @@ public static class NativeExports
+                 var request = JsonSerializer.Deserialize(requestJson, FfiJsonContext.Default.UAssetRequest);
+                 response = request == null
+                     ? new UAssetResponse { Success = false, Message = "Invalid JSON request" }
++                    : request.Action == "collect" ? Collect()
+                     : Program.ProcessRequest(request);
+             }
+             catch (JsonException ex)
+@@ -62,6 +63,16 @@ public static class NativeExports
+         }
+     }
+ 
++    // repakxtra: the app asks for this when its checks end. The server collector keeps the heap it grew to until its next
++    // collection, and with no work left there is none: 2 GB stayed with the app for as long as it was open.
++    private static UAssetResponse Collect()
++    {
++        UAssetAPI.Unversioned.Usmap.DropShared();
++        System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
++        GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
++        return new UAssetResponse { Success = true, Message = "Collected" };
++    }
++
+     [UnmanagedCallersOnly(EntryPoint = "uat_free")]
+     public static void Free(IntPtr ptr)
+     {

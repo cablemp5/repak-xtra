@@ -76,13 +76,14 @@ fn without(text: &str, start: &str) -> String {
 
 /// The native reader's inputs. The submodule's commit is read from git's own record of it, so a checkout without the
 /// submodule (CI's Rust tests) still builds, with "none" in its place. Only the patches that change how files are read:
-/// not the folder's notes, nor a `-packaging.patch` (it changes how a mod is written, which no cache holds).
+/// not the folder's notes, nor a `-packaging.patch` or `-memory.patch` (how a mod is written, or what memory the tool
+/// keeps, is in no cache).
 fn native_reader_text() -> String {
     let mut text = whole("../uasset_toolkit/uasset_app/src/lib.rs");
     let patches = Path::new("../uassettool-patches");
     println!("cargo:rerun-if-changed={}", patches.display());
     let mut names: Vec<_> = std::fs::read_dir(patches).into_iter().flatten().flatten().map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "patch") && !p.to_string_lossy().ends_with("-packaging.patch")).collect();
+        .filter(|p| p.extension().is_some_and(|x| x == "patch") && !["-packaging.patch", "-memory.patch"].iter().any(|x| p.to_string_lossy().ends_with(x))).collect();
     names.sort();
     for p in names {
         text.push_str(&std::fs::read_to_string(&p).unwrap_or_default());

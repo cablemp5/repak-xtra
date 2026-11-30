@@ -85,6 +85,13 @@ build's mappings and writes it with today's, in turn, so each switch parsed a fi
 three stay parsed now, the least recently used one going first, all let go 60 s after the last use as before. Each call
 still gets its own copy.
 
+`0025-collect-when-done-memory.patch`: a `collect` action (library only) that lets 0022's parsed mappings go, compacts the
+heap, and gives it back to Windows. The app asks for it when its checks end: the server collector keeps the heap it grew to
+until its next collection, and with no work left there is none. Nothing about a read or a write changes, so a
+`-memory.patch` is in no cache's key (`apply.ps1` Get-UatReadId, `build_xtra.rs`). After a full scan of 357 mods the app
+kept 2,363 MB. With the collection alone 1,531 MB, with the mappings let go and the app's own heap given back too 332 MB.
+The same results, in 830 s instead of 869 s.
+
 ## Refreshing a patch
 
 When `build.ps1` says a patch no longer applies (the submodule moved to a newer upstream commit). `git apply --3way`
