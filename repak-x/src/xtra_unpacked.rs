@@ -87,7 +87,8 @@ pub fn forget() {
     }
 }
 
-#[tauri::command]
+/// Off the window's thread: an unpacked archive can be thousands of files.
+#[tauri::command(async)]
 pub fn forget_unpacked_archives() {
     forget();
 }

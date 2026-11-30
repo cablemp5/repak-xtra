@@ -12,6 +12,7 @@ import { type Verdict, verdictLabel } from './brokenMods'
 import { type Tiered, tierLines } from './crashTiers'
 import { crashTimeline, timelineLines, timelineRows, whenText, type Timeline } from './crashTimeline'
 import { scrub } from './scrub'
+import { modBase, modStem } from './loadoutIdentity'
 
 export { scrub }
 
@@ -131,7 +132,7 @@ const BYPASS: Record<string, string> = { installed: 'installed', disabled: 'off'
 
 /** The loader pak (!ProjectGalacta_9999999_P), on or off. Another loader stays listed: on, it means two loaders. */
 const isOwnLoader = (path: string) =>
-  new RegExp(String.raw`^!?projectgalacta(_\d+)?(_p)?\.(pak|bak_repak)$`, 'i').test(path.split(/[\\/]/).pop() ?? '')
+  new RegExp(String.raw`^!?projectgalacta(_\d+)?(_p)?(\.pak)?\.(pak|bak_repak)$`, 'i').test(path.split(/[\\/]/).pop() ?? '')
 
 export type ReportStage = 'setup' | 'mods'
 /** Reads everything the report needs; whatever cannot be read says "unknown". Two passes: the setup (versions, loaders,
@@ -171,7 +172,7 @@ export async function gatherReport(onStage?: (stage: ReportStage) => void): Prom
     return { asset, held: t && t.filter(x => x.tier === 'asset').map(x => x.path) }
   }))
   const inDump = dumpHeld.map(({ asset, held }) => `${asset}: ${!held ? 'not checked' : holders(held.map(p => relativeToMods(p, src.gamePath)))}`)
-  const key = (p: string) => p.replace(/\//g, '\\').toLowerCase().replace(/\.(pak|bak_repak)$/, '')
+  const key = (p: string) => modBase(p.replace(/\//g, '\\').toLowerCase())
   const dumpSuspect = new Set(dumpHeld.flatMap(d => d.held ?? []).map(key)) // hold an asset the crash dump has
   const verdictOf = new Map((verdicts ?? []).map(v => [key(v.path), v]))
   const hasNiagara = new Set((niagara ?? []).map(key))
@@ -286,7 +287,7 @@ export async function gatherReport(onStage?: (stage: ReportStage) => void): Prom
  *  not saved and `held` lists the mods on now instead */
 export type RecentCrash = { id?: string; time: number; type: string; asset?: string; held?: string[]; onAt?: 'crash' | 'now' }
 /** A mod's key on or off (xtra_crash.rs on_key). Pure. */
-export const onKey = (path: string) => path.replace(/\\/g, '/').toLowerCase().replace(/\.(pak|bak_repak|utoc|ucas)$/, '')
+export const onKey = (path: string) => modStem(path.replace(/\\/g, '/').toLowerCase())
 /** The newest five crashes (xtra_recent_crashes): when, what kind, the asset each crashed loading (its name), and the
  *  installed mods (`modPaths`, on or off) that replace that asset and were on when it crashed (`onNow` when that is not
  *  known), undefined when the check failed. For the setup report and Settings > Crash reports. `listed` skips the backend

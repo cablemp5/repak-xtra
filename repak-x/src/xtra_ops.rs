@@ -62,11 +62,13 @@ pub fn all_free(paths: &[PathBuf]) -> Result<(), String> {
 }
 
 /// The mod files under `dest`'s name (on, off, and IoStore), other than `own`'s.
-fn taken(dest: &Path, own: &Path) -> Vec<PathBuf> {
-    const EXTS: [&str; 6] = ["pak", "bak_repak", "pak_disabled", "pak.bak_repak", "utoc", "ucas"];
+pub(crate) fn taken(dest: &Path, own: &Path) -> Vec<PathBuf> {
+    const EXTS: [&str; 6] = ["pak", "bak_repak", "pak.bak_repak", "pak_disabled", "utoc", "ucas"];
     let low = |p: &Path| p.to_string_lossy().to_lowercase();
     let mine: Vec<String> = EXTS.iter().map(|x| low(&crate::xtra_bundle::companion(own, x))).collect();
-    EXTS.iter().map(|x| crate::xtra_bundle::companion(dest, x)).filter(|p| p.is_file() && !mine.contains(&low(p))).collect()
+    let mut all: Vec<PathBuf> = EXTS.iter().map(|x| crate::xtra_bundle::companion(dest, x)).collect();
+    all.dedup(); // both off names of X.pak.pak are one file, discarded once
+    all.into_iter().filter(|p| p.is_file() && !mine.contains(&low(p))).collect()
 }
 
 /// Where a mod moving to `dest` lands. A free name is used as is. A taken one: "replace" first moves the mod there to
@@ -181,5 +183,7 @@ mod tests {
             std::fs::write(p(n), n).unwrap();
         }
         assert!(place(&p("A_9999999_P.pak"), &p("A_9999999_P.bak_repak"), None).is_ok());
+        std::fs::write(p("B_P.pak.pak.bak_repak"), "x").unwrap();
+        assert_eq!(taken(&p("B_P.pak.pak"), &p("Sub/B_P.pak.pak")), [p("B_P.pak.pak.bak_repak")], "one file, once");
     }
 }

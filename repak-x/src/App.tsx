@@ -43,7 +43,7 @@ import KoEditor from './custom/ko/KoView' // repakxtra: the KO Editor view, its 
 import SoundsScreen from './custom/SoundsScreen' // repakxtra: the Sounds tab, a sound mod maker
 import ViewModeMenu from './custom/ViewModeMenu' // repakxtra: view buttons folded into one when narrow
 import { loadoutable, modKey, nameKey, renameModKey, setView, syncLoadoutKeys } from './custom/loadoutStore' // repakxtra
-import { modsRoot, setModsRoot } from './custom/loadoutIdentity' // repakxtra
+import { flippedPath, modBase, modStem, modsRoot, rowName, setModsRoot, switchedPath } from './custom/loadoutIdentity' // repakxtra
 import { GalactaNotice, lockNarrowed, refreshLock, useLock } from './custom/galactaLock' // repakxtra: Galacta Mode
 import { OpDialogs, gameClosed, opKind, opText, retryAfter, runOp, silentRefusal } from './custom/opDialogs' // repakxtra: game open, file in use, name taken
 
@@ -1053,7 +1053,7 @@ function App() {
           // Single-mod conflict scope: find the mod after priority rename by matching clean base name
           // Strip priority suffixes to get stable base: remove leading "!", trailing "_P", trailing "_999..."
           const getCleanBase = (filePath: string) => {
-            let stem = (filePath.split(/[/\\]/).pop() || '').replace(/\.[^.]+$/, '')
+            let stem = modBase(filePath.split(/[/\\]/).pop() || '')
             stem = stem.replace(/^!/, '')
             stem = stem.replace(/_P$/, '')
             stem = stem.replace(/_9+$/, '')
@@ -1206,8 +1206,7 @@ function App() {
     if (isModsLoading || !selectedMod) return
     if (mods.some(m => m.path === selectedMod.path)) return
     // A toggle renames the file; follow it instead of dropping the panel
-    const stemOf = (p: string) => p.replace(/\.(pak|bak_repak|pak_disabled)$/i, '')
-    const toggled = mods.find(m => stemOf(m.path) === stemOf(selectedMod.path))
+    const toggled = mods.find(m => m.path === flippedPath(selectedMod.path)) ?? mods.find(m => modBase(m.path) === modBase(selectedMod.path)) // repakxtra
     setSelectedMod(toggled ?? null)
   }, [mods, selectedMod, isModsLoading])
 
@@ -1296,7 +1295,7 @@ function App() {
     try {
       setStatus(`${enable ? 'Enabling' : 'Disabling'} ${targetMods.length} mods...`)
       const oldPaths = new Set(selectedMods)
-      const normalizeToggleKey = (path: string) => path.replace(/\.(pak|bak_repak|pak_disabled)$/i, '')
+      const normalizeToggleKey = modBase // repakxtra
       let count = 0
       const keptOff: { path: string; reason: string }[] = [] // repakxtra
 
@@ -1339,6 +1338,10 @@ function App() {
       const refreshedMods = await loadMods()
 
       // Re-map selection to new paths (extension changes on toggle)
+      // repakxtra: the row itself when it did not switch, where its switch put it, then any copy of it (two copies of one mod)
+      const refreshedByPath = new Map(refreshedMods.map(m => [m.path, m] as const))
+      const refreshedNow = (path: string) => refreshedByPath.get(path)
+        ?? refreshedByPath.get(switchedPath(path, mods, p => refreshedByPath.has(p))) ?? refreshedByToggleKey.get(normalizeToggleKey(path))
       const refreshedByToggleKey = new Map<string, ModRecord>()
       for (const mod of refreshedMods) {
         refreshedByToggleKey.set(normalizeToggleKey(mod.path), mod)
@@ -1346,7 +1349,7 @@ function App() {
 
       const newSelected = new Set<string>()
       for (const oldPath of oldPaths) {
-        const match = refreshedByToggleKey.get(normalizeToggleKey(oldPath))
+        const match = refreshedNow(oldPath)
         if (match) newSelected.add(match.path)
       }
       setSelectedMods(newSelected)
@@ -1358,7 +1361,7 @@ function App() {
       })
 
       if (selectedMod) {
-        const updatedSelected = refreshedByToggleKey.get(normalizeToggleKey(selectedMod.path))
+        const updatedSelected = refreshedNow(selectedMod.path)
         if (updatedSelected) {
           setSelectedMod(updatedSelected)
         }
@@ -1404,7 +1407,7 @@ function App() {
         alert.success('Extraction Complete', `Extracted ${fileCount} assets.`)
         setStatus(`Extracted ${fileCount} assets`)
 
-        const modName = (modPath.split(/[/\\]/).pop() || '').replace(/\.[^.]+$/, '')
+        const modName = modStem(modPath.split(/[/\\]/).pop() || '')
         await invoke('open_in_explorer', { path: `${destFolder}\\${modName}` })
       } finally {
         unlistenProgress()
@@ -2004,7 +2007,7 @@ function App() {
 
       // A toggle renames .pak <-> .bak_repak; reuse the old path's details
       // instead of refetching so the hero doesn't flicker
-      const stemOf = (p: string) => p.replace(/\.(pak|bak_repak|pak_disabled)$/i, '')
+      const stemOf = modBase // repakxtra
       const currentPaths = new Set(modList.map(m => m.path))
       const orphanedByStem = new Map<string, any>()
       for (const [p, d] of Object.entries(existing)) {
@@ -2353,7 +2356,7 @@ function App() {
     }
     // A toggle renames the file, so a second click before the list has reloaded
     // would send the old path. Keyed by stem, which survives the rename.
-    const toggleKey = modPath.replace(/\.(pak|bak_repak|pak_disabled)$/i, '')
+    const toggleKey = modBase(modPath) // repakxtra
     if (togglingModsRef.current.has(toggleKey)) return
     togglingModsRef.current.add(toggleKey)
     try {
@@ -2365,7 +2368,11 @@ function App() {
       // repakxtra: the row changes in place (toggle_mod renamed .pak <-> .bak_repak and moved the cached details), and the
       // folder watcher's event for the rename does the one reload. Before, the toggle reloaded three times: itself, a
       // delayed safety refresh, and the watcher. The fallback reload runs only when no watcher event comes.
-      const newPath = modPath.replace(/\.[^.\\/]+$/, newState ? '.pak' : '.bak_repak')
+      let newPath = flippedPath(modPath)
+      if (/\.pak\.bak_repak$/i.test(modPath)) { // a mod X.pak.pak that v1.0.2 turned off comes on under that name (xtra_bundle.rs flipped): the files tell
+        const fresh = await invoke<ModRecord[]>('get_pak_files').catch(() => [] as ModRecord[])
+        newPath = switchedPath(modPath, mods, p => fresh.some(m => m.path === p))
+      }
       const moved = (m: ModRecord): ModRecord => (m.path === modPath ? { ...m, path: newPath, enabled: Boolean(newState) } : m)
       shownList.current = newestListing.current = null // repakxtra: a listing still out may have read this row before the change
       setMods(prev => prev.map(moved))
@@ -2374,7 +2381,7 @@ function App() {
         commitModDetails({ ...rest, [newPath]: d })
         modDetailsSigRef.current[newPath] = modDetailsSigRef.current[modPath]
       }
-      if (selectedMod && selectedMod.path === modPath) setSelectedMod(moved(selectedMod))
+      setSelectedMod(now => now && now.path === modPath ? moved(now) : now)
       if (toggleReloadRef.current) clearTimeout(toggleReloadRef.current)
       toggleReloadRef.current = setTimeout(() => { toggleReloadRef.current = null; void loadMods() }, 3000)
     } catch (error) {
@@ -2480,8 +2487,9 @@ function App() {
               setSelectedMod(null)
             }
 
+            const gone = new Set<string>()
             for (const modPath of moveModPaths) {
-              if (!(await moveMod(modPath, finalFolderName, 'move mods'))) break // repakxtra: game open, file in use, or name taken asks
+              if (!(await moveMod(modPath, finalFolderName, 'move mods', gone))) break // repakxtra: game open, file in use, or name taken asks
             }
 
             setSelectedMods(prev => {
@@ -2695,13 +2703,16 @@ function App() {
     setSelectedMods(new Set())
   }
 
-  // repakxtra: one mod into a folder through the shared dialogs. Keep both gives it a new name there, which loadouts and
-  // its Nexus source follow, as after a rename
-  const moveMod = async (modPath: string, folderId: string | null, what: string) => {
+  // repakxtra: one mod into a folder through the shared dialogs. Loadouts follow it here too, not only by the next scan: a
+  // Replace leaves that nothing new to see. Keep both gives it a new name there, which its Nexus source follows. `moved`:
+  // the mods moved before it in the same go
+  const moveMod = async (modPath: string, folderId: string | null, what: string, moved = new Set<string>()) => {
     const r = await runOp(what, mode => invoke<string>('assign_mod_to_folder', { modPath, folderId, mode }))
-    if (r && nameKey(r.value) !== nameKey(modPath)) {
-      renameModKey(modKey(modPath), modKey(r.value), true)
-      renameSource(nameKey(modPath), nameKey(r.value))
+    if (r) {
+      moved.add(modPath)
+      const from = modKey(modPath) // a second copy here can have it too (another priority, on and off): that one stays in its loadouts
+      renameModKey(from, modKey(r.value), true, mods.some(m => !moved.has(m.path) && modKey(m.path) === from))
+      if (nameKey(r.value) !== nameKey(modPath)) renameSource(nameKey(modPath), nameKey(r.value))
     }
     return r
   }
@@ -2723,9 +2734,10 @@ function App() {
     setSelectedMod(null)
 
     let moved = 0 // repakxtra: what really moved, after a Cancel or a failure too
+    const gone = new Set<string>()
     try {
       for (const modPath of selectedFiles) {
-        if (!(await moveMod(modPath, effectiveFolderId, 'move mods'))) break // repakxtra: game open, file in use, or name taken asks
+        if (!(await moveMod(modPath, effectiveFolderId, 'move mods', gone))) break // repakxtra: game open, file in use, or name taken asks
         moved++
       }
       setStatus(moved === selectedFiles.size ? `Moved ${plural(moved, 'mod')} to folder!` : `Moved ${moved} of ${plural(selectedFiles.size, 'mod')}. The rest stayed where they were.`)
@@ -3043,7 +3055,7 @@ function App() {
   // repakxtra: the search (custom/smartSearch.ts): every typed word in any order, or the phrase with Exact match
   // (Settings > Interface > Search), and close matches only when nothing matches directly (closeMods below)
   const exactSearch = useUiPref('search-exact')
-  const libraryName = (m: ModRecord) => m.custom_name || m.path.split(/[/\\]/).pop() || '' // the name a row shows
+  const libraryName = (m: ModRecord) => { const { name, suffix } = rowName(m); return hideSuffix ? name : name + suffix } // the name a row shows
   // Compute base filtered mods (excluding folder filter). withSearch false: every other filter, for close matches
   const keepMod = useCallback((mod: ModRecord, withSearch: boolean) => {
     // Project Galacta is managed from its own Tools panel toggle, not the mods list
@@ -3101,7 +3113,7 @@ function App() {
     }
 
     return true
-  }, [projectGalactaMod, searchQuery, exactSearch, filterTag, selectedCharacters, selectedCategories, modDetails, nexusSources]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [projectGalactaMod, searchQuery, exactSearch, hideSuffix, filterTag, selectedCharacters, selectedCategories, modDetails, nexusSources]) // eslint-disable-line react-hooks/exhaustive-deps
   const baseFilteredMods = useMemo(() => mods.filter(mod => keepMod(mod, true)), [mods, keepMod])
 
   // Apply folder filter to get final list for display
@@ -3339,7 +3351,7 @@ function App() {
     const grid = modsGridRef.current
     if (!grid) return
 
-    const revealKey = selectedMod.path.replace(/\.(pak|bak_repak|pak_disabled)$/i, '')
+    const revealKey = modBase(selectedMod.path) // repakxtra
     if (lastRevealedModRef.current === revealKey) return
 
     const escaped = selectedMod.path.replace(/["\\]/g, '\\$&')

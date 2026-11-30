@@ -215,7 +215,7 @@ fn no_materials(mods_dir: &Path, utoc: &Path, of: (u64, u64), all_known: bool) -
 }
 
 async fn check_in(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, work: &Path, bases: &[PathBuf], state: &Arc<Mutex<AppState>>, deep: bool) -> Result<VfxCheck, String> {
-    let utoc = mod_path.with_extension("utoc");
+    let utoc = crate::xtra_bundle::companion(mod_path, "utoc");
     let was = crate::xtra_uat_cli::files_of(&utoc).ok_or("This mod has no .utoc and .ucas to check.")?;
     let details = crate::compute_mod_details(&mod_path.to_path_buf(), state)?;
     // by class where the name does not tell (a UI material named M_..._Inst), the extract's filter from them (filters_of). The
@@ -307,7 +307,7 @@ fn save_found() {
 /// kept for one replaced since (None, so the next scan reads it), the decode and the search can take a minute.
 #[allow(clippy::too_many_arguments)]
 async fn finish(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, work: &Path, bases: &[PathBuf], files: &[String], all_known: bool, rels: &[String], deep: bool, defer: bool, was: &crate::xtra_uat_cli::Files) -> Result<Option<VfxCheck>, String> {
-    let utoc = mod_path.with_extension("utoc");
+    let utoc = crate::xtra_bundle::companion(mod_path, "utoc");
     // each step's seconds, logged once per mod: what a slow check spent its time on
     let t = std::time::Instant::now();
     let mine = decode(&work.join("mod"), rels, usmap, &work.join("mod_json")).await?;
@@ -572,7 +572,7 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
         if crate::xtra_builtins::in_folder(&path) {
             continue; // built-ins: xtra_builtins judges them by the game build they were made for, never these checks
         }
-        let utoc = path.with_extension("utoc");
+        let utoc = crate::xtra_bundle::companion(&path, "utoc");
         // an answer the 0.59 check reads differently (shader-less materials, the modder's own): looked at once more
         let again = legacy.contains(&crate::xtra_broken::checked_key(&utoc));
         if !needs_scan(&done, &utoc, game) && !again {

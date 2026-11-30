@@ -726,7 +726,7 @@ pub(crate) fn known_old_layout(mod_path: &Path, known: &Option<(String, HashMap<
     // game layouts only move forward: this file found in an older layout under any earlier build or USMAP still is one
     // (its key's build part changes with every game update, and no scan runs while the USMAP is behind the game)
     known.as_ref().is_some_and(|(build, all)| {
-        layout_key_in(&mod_path.with_extension("utoc"), build).is_some_and(|k| {
+        layout_key_in(&crate::xtra_bundle::companion(mod_path, "utoc"), build).is_some_and(|k| {
             let file = &k[..k.len() - build.len()]; // "path|size|time|"
             all.get(&k) == Some(&true) || all.iter().any(|(key, old)| *old && key.starts_with(file))
         })
@@ -852,7 +852,7 @@ pub async fn xtra_vfx_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>,
         if crate::xtra_builtins::in_folder(&path) {
             continue; // built-ins: xtra_builtins judges them by the game build they were made for, never these checks
         }
-        let utoc = path.with_extension("utoc");
+        let utoc = crate::xtra_bundle::companion(&path, "utoc");
         let Some(key) = layout_key_in(&utoc, &build) else { continue };
         let asked = crate::xtra_unjudged::key(&key, &utoc);
         if cache.contains_key(&key) || crate::xtra_unjudged::given_up(&unjudged, &asked) {

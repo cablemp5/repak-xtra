@@ -161,7 +161,7 @@ pub(crate) fn mod_name(path: &str) -> String {
     let file = path.rsplit(['\\', '/']).next().unwrap_or(path);
     let lower = file.to_ascii_lowercase();
     // the extensions are ASCII, so where one starts is a character boundary
-    let stem = [".pak", ".bak_repak", ".utoc", ".ucas", ".zip", ".rar", ".7z"].iter().find(|x| lower.ends_with(*x)).map_or(file, |x| &file[..file.len() - x.len()]);
+    let stem = [".pak.bak_repak", ".pak", ".bak_repak", ".utoc", ".ucas", ".zip", ".rar", ".7z"].iter().find(|x| lower.ends_with(*x)).map_or(file, |x| &file[..file.len() - x.len()]);
     static PRIORITY: std::sync::OnceLock<Option<regex_lite::Regex>> = std::sync::OnceLock::new();
     let stem = PRIORITY.get_or_init(|| regex_lite::Regex::new(r"(?i)(_\d+)?_P$").ok()).as_ref().map_or_else(|| stem.to_string(), |re| re.replace(stem, "").into_owned());
     crate::xtra_crash::redact(&stem, &crate::xtra_crash::user_names())
@@ -335,6 +335,7 @@ mod tests {
         assert_eq!(plain("Tank/Support/DPS on"), "Tank/Support/DPS on", "slashes in a name stay");
         assert_eq!(mod_name(r"C:\Games\Paks\~mods\Purple VFX_9999999_P.pak"), "Purple VFX");
         assert_eq!(mod_name("D:/x/Cool_P.bak_repak"), "Cool");
+        assert_eq!(mod_name("D:/x/Cool_P.pak.bak_repak"), "Cool");
         assert_eq!(mod_name("Plain"), "Plain");
         assert_eq!(mod_name("猫猫猫.utoc"), "猫猫猫", "never slices through a character");
         assert_eq!(mod_name("猫"), "猫");

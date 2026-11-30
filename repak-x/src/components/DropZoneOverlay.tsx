@@ -140,6 +140,7 @@ const DropZoneOverlay = ({
     const overlayRef = useRef<HTMLDivElement | null>(null);
     const folderTreeRef = useRef<HTMLDivElement | null>(null);
     const scrollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+    const scrollDirectionRef = useRef<'up' | 'down'>('down'); // repakxtra
 
     // April Fools: independent dodging per card
     const [installDodge, setInstallDodge] = useState({ x: 0, y: 0, rotate: 0 });
@@ -319,7 +320,9 @@ const DropZoneOverlay = ({
 
     // Edge scroll handlers
     const startScrolling = (direction: 'up' | 'down') => {
-        if (scrollIntervalRef.current) return;
+        if (scrollIntervalRef.current && scrollDirectionRef.current === direction) return;
+        stopScrolling(); // repakxtra: from one edge straight to the other it turns around
+        scrollDirectionRef.current = direction;
 
         const scrollAmount = direction === 'up' ? -8 : 8;
         scrollIntervalRef.current = setInterval(() => {
@@ -336,6 +339,11 @@ const DropZoneOverlay = ({
         }
     };
 
+    // repakxtra: the listener below is added once per drag and reads these as they are now. Added again for each folder
+    // crossed, it stopped the edge scroll every time
+    const now = useRef({ selectedFolderId, viewedFolder, rootFolder, onInstallDrop, onQuickOrganizeDrop, onNewFolderDrop });
+    now.current = { selectedFolderId, viewedFolder, rootFolder, onInstallDrop, onQuickOrganizeDrop, onNewFolderDrop };
+
     // Listen to Tauri drag-over event for position-based detection
     useEffect(() => {
         if (!isVisible) return;
@@ -343,6 +351,7 @@ const DropZoneOverlay = ({
         const handleDragOver = (event: any) => {
             const position = event.payload?.position;
             if (!position) return;
+            const { selectedFolderId, viewedFolder, rootFolder, onInstallDrop, onQuickOrganizeDrop, onNewFolderDrop } = now.current; // repakxtra
 
             // repakxtra: wry reports window pixels, the page measures in its own (Windows scale and app zoom)
             const x = position.x / window.devicePixelRatio, y = position.y / window.devicePixelRatio;
@@ -425,7 +434,7 @@ const DropZoneOverlay = ({
             unlistenDragOver.then(f => f());
             stopScrolling();
         };
-    }, [isVisible, selectedFolderId, viewedFolder, rootFolder, onInstallDrop, onQuickOrganizeDrop, onNewFolderDrop]);
+    }, [isVisible]);
 
     const handleNewFolder = async (e: React.MouseEvent) => {
         e.stopPropagation();

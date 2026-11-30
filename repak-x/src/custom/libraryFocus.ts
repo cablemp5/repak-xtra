@@ -5,9 +5,10 @@
 // pointing at their files after an on/off switch or a change made from Home.
 import { useLayoutEffect, useRef } from 'react'
 import { quietFocus } from './keyboardClickables'
+import { flippedPath, modBase } from './loadoutIdentity'
 
 /** A mod's identity across an on/off switch: the file is renamed, its stem stays (ModsList keys its cards the same way). */
-export const rowKey = (path: string) => path.replace(/\.(pak|bak_repak|pak_disabled)$/i, '')
+export const rowKey = modBase
 
 /** Pure: the mod to focus once `lost` may be gone: itself when still listed, else the next one after it in the old order
  *  that is still listed, else the nearest one before it, else null (nothing left: the search takes focus). */
@@ -23,9 +24,11 @@ export function survivor(prev: string[], next: string[], lost: string): string |
 
 /** Pure: `paths` moved to the files they are now (same stem), the ones no longer installed dropped. Null when unchanged. */
 export function relink(paths: Iterable<string>, current: string[]): string[] | null {
-  const byKey = new Map(current.map(p => [rowKey(p), p]))
+  const byKey = new Map(current.map(p => [rowKey(p), p])), here = new Set(current)
   const was = [...paths]
-  const now = was.flatMap(p => (byKey.has(rowKey(p)) ? [byKey.get(rowKey(p))!] : []))
+  // the file itself, where its switch puts it, then any copy of it (two copies of one mod share a stem)
+  const at = (p: string) => (here.has(p) ? p : here.has(flippedPath(p)) ? flippedPath(p) : byKey.get(rowKey(p)))
+  const now = was.flatMap(p => at(p) ?? [])
   return now.length === was.length && now.every((p, i) => p === was[i]) ? null : now
 }
 
@@ -106,5 +109,6 @@ if (import.meta.env.DEV) {
   console.assert(survivor(prev, [], 'b') === null, 'survivor: nothing left, the search takes focus')
   console.assert(rowKey('C:/m/Foo_9999999_P.pak_disabled') === rowKey('C:/m/Foo_9999999_P.pak'), 'rowKey: an on/off switch keeps the identity')
   console.assert(relink(['x/A.pak', 'x/B.pak'], ['x/A.pak', 'x/B.pak']) === null, 'relink: nothing changed')
+  console.assert(relink(['x/A.bak_repak', 'x/A.pak.bak_repak'], ['x/A.pak', 'x/A.pak.bak_repak'])?.join() === 'x/A.pak,x/A.pak.bak_repak' && relink(['x/A.bak_repak', 'x/A.pak.bak_repak'], ['x/A.bak_repak', 'x/A.pak.bak_repak']) === null, 'relink: two copies of one mod stay two')
   console.assert(relink(['x/A.pak', 'x/B.pak'], ['x/A.pak_disabled'])?.join() === 'x/A.pak_disabled', 'relink: renamed kept, removed dropped')
 }

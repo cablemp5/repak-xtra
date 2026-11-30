@@ -31,10 +31,9 @@ fn sessions_store() -> std::path::PathBuf {
     crate::app_dir().join("repakxtra-game-sessions.json")
 }
 
-/** A mod's key on or off: its path without .pak, .bak_repak, .utoc or .ucas, forward slashes, lowercase (setupReport.ts onKey). */
+/** A mod's key on or off: its path without its ending (xtra_bundle.rs), forward slashes, lowercase (setupReport.ts onKey). */
 pub(crate) fn on_key(path: &std::path::Path) -> String {
-    let p = path.to_string_lossy().replace('\\', "/").to_lowercase();
-    [".pak", ".bak_repak", ".utoc", ".ucas"].iter().find_map(|x| p.strip_suffix(x)).unwrap_or(&p).to_string()
+    crate::xtra_bundle::base(path).to_string_lossy().replace('\\', "/").to_lowercase()
 }
 
 /// main_tauri.rs: the game started (`start`, Unix seconds): which mods are on now. False when that launch was already
@@ -496,7 +495,7 @@ fn holds_asset(files: &[String], asset: &str) -> bool {
 
 /// A mod's file list, on or off: the .utoc next to it (IoStore) or the .pak itself.
 pub(crate) fn mod_files(path: &std::path::Path) -> Vec<String> {
-    let utoc = path.with_extension("utoc");
+    let utoc = crate::xtra_bundle::companion(path, "utoc");
     if utoc.exists() {
         return crate::utoc_utils::read_utoc(&utoc).into_iter().map(|e| e.file_path).collect();
     }
@@ -648,6 +647,7 @@ mod tests {
         assert_eq!(on, "c:/mods/~mods/cool mod_9999999_p");
         assert_eq!(on_key(std::path::Path::new("C:/Mods/~mods/Cool Mod_9999999_P.bak_repak")), on);
         assert_eq!(on_key(std::path::Path::new("C:/Mods/~mods/Cool Mod_9999999_P.utoc")), on);
+        assert_eq!(on_key(std::path::Path::new("C:/Mods/~mods/Cool Mod_9999999_P.pak.bak_repak")), on);
     }
     use super::*;
 

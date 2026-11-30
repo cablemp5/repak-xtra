@@ -204,7 +204,7 @@ pub fn clean_mod_display_name(file_name: &str) -> String {
 
     // Drop the extension (.pak / .pak_disabled / .bak_repak).
     let mut name = match stem.rfind('.') {
-        Some(idx) => stem[..idx].to_string(),
+        Some(idx) => stem[..idx].trim_end_matches(".pak").to_string(), // repakxtra: .pak.bak_repak too
         None => stem.to_string(),
     };
 

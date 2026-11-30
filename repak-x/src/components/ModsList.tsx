@@ -35,6 +35,7 @@ import { useListReflow } from '../custom/listReflow' // repakxtra: slide rows in
 import { APP_NAME } from '../custom/edition' // repakxtra
 import { useModDrag } from '../custom/modDrag' // repakxtra: drag mods onto a folder in the folder tree
 import './ModDetailsPanel.css'
+import { modBase, rowName } from '../custom/loadoutIdentity' // repakxtra
 
 type CharacterDataEntry = {
     name: string
@@ -186,22 +187,7 @@ const ModItem = memo(function ModItem({
     const holdTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
     const renameInputRef = useRef<HTMLInputElement | null>(null)
     const rawName = mod.custom_name || mod.path.split(/[/\\]/).pop() || mod.path
-    const nameWithoutExt = rawName.replace(/\.[^/.]+$/, '')
-
-    // Identify all trailing priority suffixes (e.g. _9999999_P_9999999_P)
-    const suffixGroupMatch = nameWithoutExt.match(/((?:_\d+_P)+)$/i)
-    const fullSuffixGroup = suffixGroupMatch ? suffixGroupMatch[1] : ''
-
-    // Extract the last single suffix for display
-    const lastSuffixMatch = fullSuffixGroup.match(/(_\d+_P)$/i)
-    const suffix = lastSuffixMatch ? lastSuffixMatch[1] : ''
-
-    // Clean name is the base name without ANY priority suffixes
-    const cleanBaseName = fullSuffixGroup
-        ? nameWithoutExt.substring(0, nameWithoutExt.length - fullSuffixGroup.length)
-        : nameWithoutExt
-
-    const cleanName = cleanBaseName
+    const { name: cleanName, suffix } = rowName(mod) // repakxtra: what the search reads too
     const shouldShowSuffix = !hideSuffix && suffix
     const tags = toTagArray(mod.custom_tags)
     const MAX_VISIBLE_TAGS = 3
@@ -620,7 +606,7 @@ export default function ModsList({
     // ghost cards behind that no refresh removes - the later copy keys on its path.
     const seenStems = new Set<string>()
     const keyOf = (path: string) => {
-        const stem = path.replace(/\.(pak|bak_repak|pak_disabled)$/i, '')
+        const stem = modBase(path) // repakxtra
         if (seenStems.has(stem)) return path
         seenStems.add(stem)
         return stem

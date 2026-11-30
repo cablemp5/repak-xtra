@@ -138,7 +138,7 @@ pub async fn xtra_mesh_scan(app: tauri::AppHandle, mod_paths: Vec<String>, state
         if crate::xtra_builtins::in_folder(&path) {
             continue; // built-ins: xtra_builtins judges them by the game build they were made for, never these checks
         }
-        let utoc = path.with_extension("utoc");
+        let utoc = crate::xtra_bundle::companion(&path, "utoc");
         if checked(&all, &utoc, game) {
             continue;
         }

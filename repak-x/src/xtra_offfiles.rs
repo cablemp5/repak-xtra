@@ -35,7 +35,8 @@ pub fn adopt(path: &Path) -> Option<PathBuf> {
     // not while a backup or a restore reads the folder, and not into the name of a mod the game has (or could have). A
     // free name touches no mod, so a set turned off elsewhere still lists while the game runs
     let Some(_reading) = crate::xtra_mutation::reading() else { return None };
-    if crate::xtra_lock::moves(&[(path.to_path_buf(), path.with_file_name(format!("{stem}.bak_repak")))], &[]).is_err() {
+    let off = crate::xtra_bundle::companion(&path.with_file_name(format!("{stem}.pak")), "bak_repak");
+    if crate::xtra_lock::moves(&[(path.to_path_buf(), off.clone())], &[]).is_err() {
         return None;
     }
     let side = |ext: &str| {
@@ -52,7 +53,6 @@ pub fn adopt(path: &Path) -> Option<PathBuf> {
         }
         return None;
     }
-    let off = path.with_file_name(format!("{stem}.bak_repak"));
     // a side file whose real name is taken (a stray X.utoc): the set stays whole and off, never the new main file and
     // payload beside someone else's index
     let taken = |ext: &str| path.with_file_name(format!("{stem}.{ext}.off")).is_file() && path.with_file_name(format!("{stem}.{ext}")).exists();

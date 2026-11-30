@@ -16,6 +16,7 @@ import { cue } from './sounds'
 import { LoadoutTag } from './LoadoutTag'
 import { useShownBusy } from './shownBusy'
 import Duplicates, { type DupMod } from './Duplicates'
+import { modBase } from './loadoutIdentity'
 
 type Clash = { file_path: string; mod_paths: string[]; files?: string[] }
 type Mod = { path: string; priority?: number; enabled?: boolean }
@@ -31,7 +32,7 @@ const fileOf = (path: string) => path.split(/[\\/]/).pop() ?? ''
 const renamable = (path: string) => !fixedName(path)
 
 /** A mod's path without its on/off extension: the same mod before and after a switch. */
-const stemOf = (p: string) => p.replace(/\.(pak|bak_repak|pak_disabled)$/i, '')
+const stemOf = modBase
 /** The same mod after a switch or a priority change too (its 9s and a leading !): its name alone. */
 const sameMod = (p: string) => nameKey(p).replace(/^!/, '').toLowerCase()
 /** The same mod in its folder: two folders can each hold a "Skin", and those are two mods. */

@@ -14,6 +14,7 @@ import { cue } from './sounds'
 import { runOp } from './opDialogs'
 import { useDialogFocus } from './dialogFocus'
 import { ProgressLoader } from './ProgressLoader'
+import { modBase } from './loadoutIdentity'
 
 type Plan = { mods: string[]; banks: { key: string; sounds: { id: number; has: number[]; pick: number; stream?: string | null }[] }[]; only_one: number; skipped: [string, string][]; notes: string[]; shared_files: number }
 type Picks = Record<string, Record<string, string>> // sound key -> sound id -> the picked mod's path
@@ -24,8 +25,8 @@ const EVENT = 'repakxtra-merge-sounds'
 /** Opens the window for these mods (from the selection bar, or a merged pack's Change picks). */
 export const openMergeSounds = (o: Open) => window.dispatchEvent(new CustomEvent<Open>(EVENT, { detail: o }))
 
-const name = (p: string) => p.split(/[\\/]/).pop()!.replace(/(_\d+_P)?\.(pak|bak_repak)$/i, '')
-const same = (a: string, b: string) => a.replace(/\.(pak|bak_repak)$/i, '').replace(/\//g, '\\').toLowerCase() === b.replace(/\.(pak|bak_repak)$/i, '').replace(/\//g, '\\').toLowerCase()
+const name = (p: string) => modBase(p.split(/[\\/]/).pop()!).replace(/_\d+_P$/i, '')
+const same = (a: string, b: string) => modBase(a).replace(/\//g, '\\').toLowerCase() === modBase(b).replace(/\//g, '\\').toLowerCase()
 const list = (xs: string[]) => xs.length < 3 ? xs.join(' and ') : `${xs.slice(0, -1).join(', ')}, and ${xs[xs.length - 1]}`
 const heroOf = new Map((heroes as { name: string; id: string }[]).map(h => [h.id, h.name.replace(/\s*\([^)]*\)\s*$/, '')]))
 /** A bank's heading: its hero (from the skin number in its name) and the file itself. */

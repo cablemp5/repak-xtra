@@ -39,7 +39,8 @@ pub(crate) const LOADER_STEMS: &[&str] = &["projectgalacta"];
 pub(crate) fn is_managed_loader(path: &Path) -> bool {
     let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else { return false };
     let stem = stem.trim_start_matches('!').to_ascii_lowercase();
-    let stem = stem.strip_suffix("_p").unwrap_or(&stem);
+    let stem = stem.strip_suffix(".pak").unwrap_or(&stem); // off as .pak.bak_repak
+    let stem = stem.strip_suffix("_p").unwrap_or(stem);
     let stem = stem.rsplit_once('_').filter(|(_, n)| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit())).map_or(stem, |(base, _)| base);
     LOADER_STEMS.contains(&stem)
 }

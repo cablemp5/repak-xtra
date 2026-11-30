@@ -10,6 +10,7 @@ import { useEffect, useSyncExternalStore } from 'react'
 import { emit, listen } from '@tauri-apps/api/event'
 import { invoke } from '@tauri-apps/api/core'
 import { blend, learn, typical } from './eta'
+import { modStem } from './loadoutIdentity'
 
 /** classes: the game classes of the mods with animations (xtra_broken.rs class_marks_of), read before the run's own steps */
 export type ScanStep = { step: 'classes' | 'effects' | 'materials' | 'blueprints' | 'meshes'; at: number; total: number; path: string }
@@ -17,7 +18,7 @@ export type ScanStep = { step: 'classes' | 'effects' | 'materials' | 'blueprints
 export const SCAN_DONE = 'repakxtra-scan-done'
 
 /** "C:/x/Cool Mod_9999999_P.bak_repak" is "Cool Mod". Pure. */
-export const modLabel = (path: string) => (path.split(/[\\/]/).pop() ?? path).replace(/\.(pak|bak_repak|utoc)$/i, '').replace(/_\d+_P$/i, '')
+export const modLabel = (path: string) => modStem(path.split(/[\\/]/).pop() ?? path).replace(/_\d+_P$/i, '')
 /** The mods scanned so far, out of every mod the run scans, as the whole run's share of its work: "57 of 200". Pure. */
 export const modsDone = (pct: number, mods: number) => Math.min(mods, Math.max(1, Math.round((pct / 100) * mods)))
 /** "Cool Mod (57 of 200)". Pure. */

@@ -16,6 +16,7 @@ import { readFilter } from './filter'
 import { fixInVfxWindow, openVfxWindow, sendReport, utocOf } from './handoff'
 import { STEPS, fixVfxMod, repairOutcome, type VfxReport } from './pipeline'
 import { claimRun, newRunToken, readKeepEncrypted, readNaming, readOriginals, readRepairPolicy, readSafety, releaseRun, runLock } from './prefs'
+import { modStem } from '../loadoutIdentity'
 
 type Alert = ReturnType<typeof useAlert>
 let reserved = false // one right-click update at a time in this window, taken before anything is awaited
@@ -24,13 +25,13 @@ let reserved = false // one right-click update at a time in this window, taken b
 // in the Library and on loadout pages while the toast follows the steps
 let updating: string | null = null
 const watchers = new Set<() => void>()
-const fileKey = (p: string) => p.replace(/\\/g, '/').replace(/\.[^./]+$/, '').toLowerCase()
+const fileKey = (p: string) => modStem(p.replace(/\\/g, '/')).toLowerCase()
 const setUpdating = (path: string | null) => { updating = path && fileKey(path); watchers.forEach(f => f()) }
 const watch = (f: () => void) => { watchers.add(f); return () => { watchers.delete(f) } }
 /** Whether a right-click update is working on the mod at `path` (any of its files). */
 export const useVfxUpdating = (path?: string | null) => useSyncExternalStore(watch, () => Boolean(path && updating === fileKey(path)))
 const fileName = (p: string) => p.replace(/\\/g, '/').split('/').pop() ?? p
-const nameOf = (p: string) => fileName(p).replace(/\.[^.]+$/, '').replace(/(_\d+)?_P$/i, '')
+const nameOf = (p: string) => modStem(fileName(p)).replace(/(_\d+)?_P$/i, '')
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
 /** Whether the VFX Updater can update a mod: VFX, or any mod with a material instance (MI_*.uasset) or a KO prompt

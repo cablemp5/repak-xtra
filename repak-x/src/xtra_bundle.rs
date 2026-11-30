@@ -6,8 +6,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Final suffixes a mod file can carry, longest first so ".pak.bak_repak" wins over ".bak_repak".
-const SUFFIXES: [&str; 6] = [".pak.bak_repak", ".bak_repak", ".pak_disabled", ".pak", ".utoc", ".ucas"];
+/// Final suffixes a mod file can carry, ".pak.bak_repak" before ".bak_repak" so the longer one wins. From the end, the
+/// order a mod's main file is looked for in (`mains`).
+const SUFFIXES: [&str; 6] = [".pak_disabled", ".pak.bak_repak", ".bak_repak", ".pak", ".utoc", ".ucas"];
 
 /// "Skin.v2_9999999_P.pak" -> "Skin.v2_9999999_P" (also the off and container names, any case). Earlier dots stay.
 pub fn stem(file_name: &str) -> &str {
@@ -18,10 +19,49 @@ pub fn stem(file_name: &str) -> &str {
         .map_or(file_name, |s| &file_name[..file_name.len() - s.len()])
 }
 
-/// The `ext` ("utoc" or "ucas") file that belongs with `pak` (an on, off or container path), whether or not it exists.
+/// The `ext` ("utoc" or "ucas", or a main file's) file that belongs with `pak` (an on, off or container path), whether or
+/// not it exists. A mod whose own name ends in .pak (X.pak.pak) is off as X.pak.pak.bak_repak: X.pak.bak_repak is the mod X.
 pub fn companion(pak: &Path, ext: &str) -> PathBuf {
-    let name = pak.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-    pak.with_file_name(format!("{}.{}", stem(name), ext))
+    let stem = stem(pak.file_name().and_then(|n| n.to_str()).unwrap_or_default());
+    let ext = if ext == "bak_repak" && stem.to_ascii_lowercase().ends_with(".pak") { "pak.bak_repak" } else { ext };
+    pak.with_file_name(format!("{stem}.{ext}"))
+}
+
+/// A mod file's name without its whole ending, as its .utoc and .ucas carry it.
+pub fn stem_of(file: &Path) -> String {
+    stem(&file.file_name().unwrap_or_default().to_string_lossy()).to_string()
+}
+
+/// The mod a file belongs to: its path without its whole ending, the same on and off.
+pub fn base(file: &Path) -> PathBuf {
+    file.with_file_name(stem_of(file))
+}
+
+/// The names the mod's main file can have, the on one first, then this app's off one, whether or not they exist.
+pub fn mains(file: &Path) -> Vec<PathBuf> {
+    let mut all: Vec<PathBuf> = SUFFIXES.iter().rev().map(|s| companion(file, &s[1..])).filter(|p| is_main(p)).collect();
+    all.dedup(); // both off names of X.pak.pak are one
+    all
+}
+
+/// The other name of a mod's main file, what a switch renames it to: .pak from any off name, .bak_repak from a .pak
+/// (loadoutIdentity.ts flippedPath).
+pub fn flipped(main: &Path) -> PathBuf {
+    let on = companion(main, "pak");
+    if main.extension().is_some_and(|x| x == "pak") {
+        return companion(main, "bak_repak");
+    }
+    // X.pak.pak as v1.0.2 turned it off, X.pak.bak_repak: its own container is still beside it, nothing has its name, and
+    // the mod X has no container, is on, or is off itself (then half a container is a leftover)
+    let own = main.with_extension("pak");
+    let its = own != on && !mains(&own).iter().any(|p| p.exists()) && companion(&own, "utoc").exists()
+        && (!companion(main, "utoc").exists() || on.exists() || (!other_mains(main).is_empty() && existing_companions(&own).len() == 2));
+    if its { own } else { on }
+}
+
+/// The mod's main files beside `main` under its other on and off names: copies that share its .utoc and .ucas.
+pub fn other_mains(main: &Path) -> Vec<PathBuf> {
+    mains(main).into_iter().filter(|p| !same_name(p, main) && p.is_file()).collect()
 }
 
 /// The .utoc and .ucas next to `pak` that exist.
@@ -279,6 +319,35 @@ mod tests {
         assert_eq!(companion(p, "ucas"), Path::new("C:/m/Skin.v2_9999999_P.ucas"));
         assert_eq!(companion(Path::new("C:/m/Name.v2.bak_repak"), "utoc"), Path::new("C:/m/Name.v2.utoc"));
         assert_eq!(companion(Path::new("C:/m/Name.pak.bak_repak"), "utoc"), Path::new("C:/m/Name.utoc"));
+        for (from, to) in [("Name.v2.pak", "Name.v2.bak_repak"), ("Name.v2.bak_repak", "Name.v2.pak"), ("Name.pak.bak_repak", "Name.pak"), ("Name.pak_disabled", "Name.pak"),
+            ("Name.pak.pak", "Name.pak.pak.bak_repak"), ("Name.pak.pak.bak_repak", "Name.pak.pak")] {
+            assert_eq!(flipped(Path::new(from)), Path::new(to), "{from}");
+        }
+        // a name that ends in .pak keeps its own container, on and off
+        assert_eq!([companion(Path::new("Name.pak.pak"), "utoc"), companion(Path::new("Name.pak.pak.bak_repak"), "utoc")], [PathBuf::from("Name.pak.utoc"), PathBuf::from("Name.pak.utoc")]);
+        assert_eq!(companion(Path::new("Name.pak.pak"), "bak_repak"), Path::new("Name.pak.pak.bak_repak"));
+        assert_eq!(mains(Path::new("Name.pak.utoc")), ["Name.pak.pak", "Name.pak.pak.bak_repak", "Name.pak.pak_disabled"].map(PathBuf::from));
+        // X.pak.pak that v1.0.2 turned off (X.pak.bak_repak, with X.pak.utoc) comes on as itself, X with its own container as X
+        let d = tempfile::tempdir().unwrap();
+        fs::write(d.path().join("X.pak.utoc"), "toc").unwrap();
+        assert_eq!(flipped(&d.path().join("X.pak.bak_repak")), d.path().join("X.pak.pak"));
+        fs::write(d.path().join("X.utoc"), "toc").unwrap();
+        assert_eq!(flipped(&d.path().join("X.pak.bak_repak")), d.path().join("X.pak"));
+        fs::write(d.path().join("X.pak"), "another mod, on").unwrap();
+        assert_eq!(flipped(&d.path().join("X.pak.bak_repak")), d.path().join("X.pak.pak"), "never over the mod X");
+        fs::rename(d.path().join("X.pak"), d.path().join("X.bak_repak")).unwrap();
+        assert_eq!(flipped(&d.path().join("X.pak.bak_repak")), d.path().join("X.pak"), "half a container beside two off copies of X is a leftover");
+        fs::write(d.path().join("X.pak.ucas"), "cas").unwrap();
+        assert_eq!(flipped(&d.path().join("X.pak.bak_repak")), d.path().join("X.pak.pak"), "nor when X was turned off first");
+        fs::rename(d.path().join("X.bak_repak"), d.path().join("X.pak")).unwrap();
+        fs::write(d.path().join("X.pak.pak"), "another mod, on").unwrap();
+        assert_eq!(flipped(&d.path().join("X.pak.bak_repak")), d.path().join("X.pak"), "nor over X.pak.pak: this one is refused as a copy of X");
+        fs::remove_file(d.path().join("X.pak")).unwrap();
+        fs::remove_file(d.path().join("X.utoc")).unwrap();
+        fs::rename(d.path().join("X.pak.pak"), d.path().join("X.pak.pak.bak_repak")).unwrap();
+        assert_eq!(flipped(&d.path().join("X.pak.bak_repak")), d.path().join("X.pak"), "nor the container of one that is off");
+        assert_eq!(flipped(&d.path().join("X.pak.bak_repak")), d.path().join("X.pak"), "a .pak alone, beside a mod X.pak.pak that is on");
+        assert_eq!(mains(Path::new("Name.utoc")), ["Name.pak", "Name.bak_repak", "Name.pak.bak_repak", "Name.pak_disabled"].map(PathBuf::from));
         assert_eq!(companion(Path::new("C:/m/Name.PAK"), "utoc"), Path::new("C:/m/Name.utoc"));
         assert_eq!(companion(Path::new("C:/m/Plain.pak"), "ucas"), Path::new("C:/m/Plain.ucas"));
     }

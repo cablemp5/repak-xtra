@@ -264,7 +264,7 @@ fn install_staged_as(output_dir: &Path, base: &str, source: &Path, replaces: &[P
             .map(|e| {
                 let to = output_dir.join(e.file_name());
                 let on = to.extension().is_some_and(|x| x.eq_ignore_ascii_case("pak"));
-                (e.path(), if off && on { to.with_extension("bak_repak") } else { to })
+                (e.path(), if off && on { crate::xtra_bundle::companion(&to, "bak_repak") } else { to })
             })
             .collect();
         if moves.is_empty() {

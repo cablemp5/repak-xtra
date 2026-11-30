@@ -2,6 +2,7 @@
 // refuses to turn it on and says why. The Library, its bulk switch and loadouts show that with Turn on anyway.
 import { invoke } from '@tauri-apps/api/core'
 import type { useAlert } from '../components/AlertHandler'
+import { modStem } from './loadoutIdentity'
 
 const MARK = 'SAFE_OFF|'
 
@@ -20,7 +21,7 @@ export async function turnOnAnyway(paths: string[]) {
   }
 }
 
-const nameOf = (p: string) => (p.replace(/\\/g, '/').split('/').pop() ?? p).replace(/\.[^.]+$/, '').replace(/(_\d+)?_P$/i, '')
+const nameOf = (p: string) => modStem(p.replace(/\\/g, '/').split('/').pop() ?? p).replace(/(_\d+)?_P$/i, '')
 
 /** The toast for mods kept off: why, and Turn on anyway. */
 export function showKeptOff(alert: ReturnType<typeof useAlert>, kept: { path: string; reason: string }[], reload: () => unknown) {
