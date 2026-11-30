@@ -338,7 +338,7 @@ fn loader_at(pak: &Path) -> bool {
 
 /// A mod loader for certain, whatever its name is: one that cannot be listed is not said to be there.
 pub(crate) fn holds_loader(pak: &Path) -> bool {
-    loader_at(pak) && [pak.with_extension("utoc"), pak.to_path_buf()].iter().filter_map(|p| listing(p)).flatten().any(|f| low(&f).contains("wbp_galacta"))
+    loader_at(pak) && (pak.file_name().is_some_and(|n| loader_name(&n.to_string_lossy())) || [pak.with_extension("utoc"), pak.to_path_buf()].iter().filter_map(|p| listing(p)).flatten().any(|f| low(&f).contains("wbp_galacta")))
 }
 
 /// Whether any program has the file open now.
@@ -609,16 +609,32 @@ pub struct Status {
     toggle_key: String,
 }
 
+/// Those of `keys` that are a loader for certain. Looked at again only when the list changes: the interface asks every 5 s.
+fn loaders_of(paks: &Path, keys: &[String]) -> Vec<String> {
+    type Last = (PathBuf, Vec<String>, Vec<String>);
+    static LAST: Mutex<Option<Last>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    match &*last {
+        Some((p, k, found)) if !cfg!(test) && p == paks && k == keys => found.clone(),
+        _ => {
+            let found: Vec<String> = keys.iter().filter(|k| holds_loader(&paks.join(format!("{k}.pak")))).cloned().collect();
+            *last = Some((paks.to_path_buf(), keys.to_vec(), found.clone()));
+            found
+        }
+    }
+}
+
 fn status(w: &World, mods: &Path) -> Status {
     let toggle_key = toggle_key(&w.saved);
     if w.bypass || w.game.is_none() {
         return Status { mode: "open", keys: Vec::new(), loaders: Vec::new(), toggle_key };
     }
     let state = under_paks(mods).filter(|(_, r)| r.len() == 1).and_then(|(paks, r)| loaded(w, &paks, &r[0], &mut Disk::default()));
+    let mode = if state.is_some() { "loaded" } else { "all" };
     let mut keys: Vec<String> = state.iter().flat_map(|s| s.keys.iter().cloned()).collect();
     keys.sort();
-    let loaders = keys.iter().filter(|k| state.as_ref().is_some_and(|s| loader_at(&s.paks.join(format!("{k}.pak"))))).cloned().collect();
-    Status { mode: if state.is_some() { "loaded" } else { "all" }, keys, loaders, toggle_key }
+    let loaders = state.map(|s| loaders_of(&s.paks, &keys)).unwrap_or_default();
+    Status { mode, keys, loaders, toggle_key }
 }
 
 #[tauri::command]
@@ -906,11 +922,11 @@ mod tests {
         let no = |n: &str| assert!(f.run(|| change(&[f.p(n)])).is_err_and(|e| e.contains("[game_running] A mod loader stays loaded")), "{n}");
         no("!ProjectGalacta_9999999_P.pak");
         no("Renamed_P.pak");
-        f.loaded(&["!ProjectGalacta_9999999_P", "Renamed_P"]);
+        f.loaded(&["!ProjectGalacta_9999999_P", "Renamed_P", "Odd_P"]);
         no("!ProjectGalacta_9999999_P.pak"); // listed as loaded too: the key does not unload it
         no("Renamed_P.pak");
         let s = f.run(|| status(&world(), &f.mods));
-        assert_eq!(s.loaders, ["~mods/!projectgalacta_9999999_p", "~mods/renamed_p"], "the interface says what unloads them");
+        assert_eq!(s.loaders, ["~mods/!projectgalacta_9999999_p", "~mods/renamed_p"], "the interface says what unloads them, and calls no mod a loader that only could be one");
         f.state("unmounted|end");
         no("Odd_P.pak");
         no("!ProjectSigeon_9999999_P.pak"); // not there yet: a backup would bring it back

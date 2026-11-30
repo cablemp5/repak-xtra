@@ -276,7 +276,7 @@ const OLD_GALACTA: &[&str] = &[
 /// Galacta Mode cannot work with what is in this mods folder: no Project Galacta is on, or only one of the old releases.
 /// Not said with another loader on (that one locks every mod too), nor while a folder cannot be read.
 fn needs_galacta(mods: &Path) -> bool {
-    let old = |p: &Path| fs::read(p.with_extension("utoc")).is_ok_and(|b| OLD_GALACTA.contains(&sha256(&b).as_str()) || (cfg!(test) && b == b"old galacta"));
+    let old = |p: &Path| fs::read(p.with_extension("utoc")).is_ok_and(|b| OLD_GALACTA.contains(&sha256(&b).as_str()) || (cfg!(test) && b.starts_with(b"old galacta")));
     // one right in Paks loads too. A renamed one is told by what is in it: its .utoc is far under 1 MB, the game's own are not read
     let small = |p: &Path| fs::metadata(p.with_extension("utoc")).is_ok_and(|m| m.len() < 1 << 20);
     let beside = mods.parent().into_iter().flat_map(|p| walkdir::WalkDir::new(p).max_depth(1));
@@ -702,7 +702,7 @@ mod tests {
         fs::write(root.path().join("ProjectGalacta (1).utoc"), b"a newer release").unwrap();
         assert!(!needs_galacta(&mods), "a newer one right in Paks is on too");
         fs::remove_file(root.path().join("ProjectGalacta (1).pak")).unwrap();
-        for (utoc, needs) in [(&b"Marvel/ProjectGalacta/UI/WBP_Galacta.uasset"[..], false), (b"Mesh.uasset", true), (b"unreadable", true), (b"old galacta", true)] {
+        for (utoc, needs) in [(&b"Marvel/ProjectGalacta/UI/WBP_Galacta.uasset"[..], false), (b"Mesh.uasset", true), (b"unreadable", true), (b"old galacta\nWBP_Galacta", true)] {
             let at = mods.join(format!("zzMine{}_9999999_P.pak", utoc.len()));
             fs::write(&at, b"").unwrap();
             fs::write(at.with_extension("utoc"), utoc).unwrap();
