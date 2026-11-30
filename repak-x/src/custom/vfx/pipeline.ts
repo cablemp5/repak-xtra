@@ -70,6 +70,7 @@ export function plainReportError(error: string): { text: string; tip?: string } 
     .replace(/the USMAP for game build \d+/g, 'the mappings for this game update')
     .replace(/If the USMAP in Advanced is current/g, 'If the game mappings in Advanced are current')
     .replace(/the USMAP in Advanced/g, 'the game mappings in Advanced')
+    .replace(/(game build's) USMAP\b/g, '$1 mappings')
     .replace(/\bUSMAP\b/g, 'game mappings')
   return { text, tip }
 }
