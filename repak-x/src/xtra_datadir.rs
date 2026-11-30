@@ -176,7 +176,7 @@ fn merge_sources_alone(lists: &[PathBuf], to: &Path) -> Option<bool> {
     let (mut found, mut bad) = (Vec::new(), Vec::new()); // (modified, where, its entries), and what is not a list
     for p in lists.iter().map(PathBuf::as_path).chain([to]).filter(|p| !gone(p)) {
         let (Ok(bytes), Ok(changed)) = (fs::read(p), fs::metadata(p).and_then(|m| m.modified())) else { return Some(false) };
-        match serde_json::from_slice::<std::collections::BTreeMap<String, serde_json::Value>>(&bytes) {
+        match serde_json::from_slice::<std::collections::BTreeMap<String, crate::xtra_dupes::Source>>(&bytes) { // as the app reads it
             Ok(list) => found.push((changed, p, list)),
             Err(_) => bad.push(p),
         }
@@ -191,7 +191,7 @@ fn merge_sources_alone(lists: &[PathBuf], to: &Path) -> Option<bool> {
     }
     found.sort_by_key(|f| f.0);
     let newest = found.last()?.0;
-    let merged: std::collections::BTreeMap<String, serde_json::Value> = found.iter().flat_map(|f| f.2.clone()).collect();
+    let merged: std::collections::BTreeMap<String, crate::xtra_dupes::Source> = found.iter().flat_map(|f| f.2.clone()).collect();
     // dated as the newest of them before it takes its place, for another one that merges in later
     let part = to.with_extension("json.merging");
     let published = serde_json::to_string(&merged).map_err(io::Error::other).and_then(|text| write_atomic(&part, &text))
@@ -681,9 +681,9 @@ mod tests {
         assert_eq!(hashes(), ["a=newest", "b=new", "c=new", "d=aside", "e=old", "f=aside"]);
         assert!(!aside.exists() && !old.join("installed_sources.json").exists() && fs::read_dir(&new).unwrap().count() == 2, "the list and the marker");
         // one that is not a list stays where it is, and so does the list in use
-        put(&aside, "cut sh");
+        put(&aside, r#"{"a": {}}"#);
         assert_eq!(move_between(&old, &new).unwrap(), None);
-        assert_eq!((read(&aside).as_str(), hashes().len()), ("cut sh", 6));
+        assert_eq!((read(&aside).as_str(), hashes().len()), (r#"{"a": {}}"#, 6));
         // one in use that is not a list is kept beside the ones that are, and an old one that is not never takes their place
         put(&aside, &map(&[("y", "aside")]));
         put(&new.join("installed_sources.json"), "torn");
