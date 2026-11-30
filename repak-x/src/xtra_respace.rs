@@ -57,7 +57,7 @@ fn follow_tags(s: &mut crate::AppState, root: &Path, paths: &[PathBuf], found: &
     let installed: HashSet<&String> = tag_keys.iter().collect();
     let untagged: Vec<String> = tag_moves[..fresh]
         .iter()
-        .filter(|(o, n)| before.get(o).and_then(|p| p.tags_to.as_ref()) != Some(n))
+        .filter(|(o, n)| !before.get(o).is_some_and(|p| p.tags_to.contains(n)))
         .filter(|(o, n)| !installed.contains(o) && s.mod_tags_by_key.get(o).map_or(true, |t| t.is_empty()) && s.mod_tags_by_key.get(n).is_some_and(|t| !t.is_empty()))
         .map(|(_, n)| n.clone())
         .filter(|n| !away.contains(n))
@@ -121,7 +121,7 @@ fn follow(root: &Path, paths: &[PathBuf], state: &Arc<Mutex<crate::AppState>>, a
     if !current() || prints::unhashed(&seen) != prints::unhashed(&before) {
         return None;
     }
-    let mut found = prints::scan(root, paths, state);
+    let mut found = prints::scan(root, paths, state, &before);
     let fresh = found.len(); // found by this scan; the rest are replays
     for (p, from) in paths.iter().zip(prints::relinked_from(root, paths, state)) {
         if let Some(from) = from.filter(|_| !found.iter().any(|(_, n)| n == p)) {
@@ -290,7 +290,7 @@ mod tests {
         let moved = |from: &str, to: &str| {
             std::fs::create_dir_all(p(to).parent().unwrap()).unwrap();
             std::fs::rename(p(from), p(to)).unwrap();
-            crate::xtra_tags::renamed(&mut state.lock().unwrap(), &p(from), &p(to), false);
+            crate::xtra_tags::relocated(&mut state.lock().unwrap(), &p(from), &p(to));
         };
         let folder = |from: &str, to: &str| {
             std::fs::create_dir_all(p(to).parent().unwrap()).unwrap();
@@ -327,7 +327,8 @@ mod tests {
         // tags of a name that waits for the migration go along too
         state.lock().unwrap().mod_tags.insert("Late".into(), vec!["late".into()]);
         put("Late_9999999_P.pak", "late one");
-        crate::xtra_fingerprints::scan(&a, &files(&a), &state);
+        let before = crate::xtra_fingerprints::records(&a, &state);
+        crate::xtra_fingerprints::scan(&a, &files(&a), &state, &before);
         moved("Late_9999999_P.pak", "Skins/Later_9999999_P.pak");
         scan(&a, &state);
         assert_eq!(tags("Skins/Later_9999999_P.pak"), ["late"]);
@@ -342,6 +343,107 @@ mod tests {
         std::fs::rename(p("Top_9999999_P.pak"), p("Skins/Old_9999999_P.pak")).unwrap();
         scan(&a, &state);
         assert!(tags("Skins/Old_9999999_P.pak").is_empty());
+        // a tag added right after the move of a mod that had none, before a scan followed it (an install holds them)
+        put("Bare_9999999_P.pak", "bare.");
+        scan(&a, &state);
+        moved("Bare_9999999_P.pak", "New/Bare_9999999_P.pak");
+        set("New/Bare_9999999_P.pak", "fresh");
+        moved("New/Bare_9999999_P.pak", "New/Bared_9999999_P.pak");
+        folder("New", "Newer");
+        scan(&a, &state);
+        scan(&a, &state);
+        assert_eq!(tags("Newer/Bared_9999999_P.pak"), ["fresh"]);
+        // with Replace: its own tags, not those of the mod it replaced, and they come along when it goes back outside the app
+        put("Target_9999999_P.pak", "target..");
+        scan(&a, &state);
+        set("Target_9999999_P.pak", "blue");
+        std::fs::remove_file(p("Target_9999999_P.pak")).unwrap();
+        moved("Newer/Bared_9999999_P.pak", "Target_9999999_P.pak");
+        scan(&a, &state);
+        scan(&a, &state);
+        assert_eq!((tags("Target_9999999_P.pak"), tags("Newer/Bared_9999999_P.pak").len()), (vec!["fresh".to_string()], 0));
+        std::fs::rename(p("Target_9999999_P.pak"), p("Newer/Bared_9999999_P.pak")).unwrap();
+        scan(&a, &state);
+        assert_eq!(tags("Newer/Bared_9999999_P.pak"), ["fresh"]);
+        // a mod that was gone already is not the one the app moves through its old name
+        put("B_9999999_P.pak", "was b....");
+        scan(&a, &state);
+        let outside = dir.path().join("B_9999999_P.pak");
+        std::fs::rename(p("B_9999999_P.pak"), &outside).unwrap();
+        scan(&a, &state);
+        moved("Newer/Bared_9999999_P.pak", "B_9999999_P.pak");
+        moved("B_9999999_P.pak", "C_9999999_P.pak");
+        scan(&a, &state);
+        assert_eq!(tags("C_9999999_P.pak"), ["fresh"]);
+        std::fs::remove_file(p("C_9999999_P.pak")).unwrap();
+        scan(&a, &state);
+        std::fs::rename(&outside, p("C_9999999_P.pak")).unwrap();
+        scan(&a, &state);
+        assert!(tags("C_9999999_P.pak").is_empty(), "deleted A's tags are not B's");
+        // a name that only differs by its priority from an installed mod's (off since the scan): that one keeps its tags
+        put("Two_9999999_P.pak", "two");
+        put("Three_9999999_P.pak", "three");
+        scan(&a, &state);
+        set("Two_9999999_P.pak", "two");
+        std::fs::rename(p("Two_9999999_P.pak"), p("Two_9999999_P.bak_repak")).unwrap();
+        moved("Three_9999999_P.pak", "Two_99999999_P.pak");
+        assert_eq!(tags("Two_9999999_P.bak_repak"), ["two"]);
+        std::fs::remove_file(p("Two_99999999_P.pak")).unwrap();
+        // a folder's move to the name of one that was deleted
+        put("Dir/One_9999999_P.pak", "one");
+        put("Gone/One_9999999_P.pak", "gone one");
+        scan(&a, &state);
+        set("Gone/One_9999999_P.pak", "gone");
+        std::fs::remove_dir_all(p("Gone")).unwrap();
+        scan(&a, &state);
+        folder("Dir", "Gone");
+        scan(&a, &state);
+        assert!(tags("Gone/One_9999999_P.pak").is_empty());
+        folder("Gone", "gone");
+        set("gone/One_9999999_P.pak", "kept");
+        scan(&a, &state);
+        assert_eq!(tags("gone/One_9999999_P.pak"), ["kept"], "only its case changed");
+    }
+
+    #[test]
+    fn a_move_while_the_scan_looks_at_the_files_is_not_lost() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join(r"A\Paks\~mods");
+        std::fs::create_dir_all(&a).unwrap();
+        let (cap, hat) = (a.join("Cap_9999999_P.pak"), a.join("Hat_9999999_P.pak"));
+        std::fs::write(&cap, b"mod").unwrap();
+        let state = Arc::new(Mutex::new(crate::AppState::default()));
+        scan(&a, &state);
+        crate::xtra_tags::set(&mut state.lock().unwrap(), &cap, vec!["t".into()]);
+        // the walk and its check are done, then the app renames the mod, then the scan stores what it read
+        let (walked, before) = (files(&a), crate::xtra_fingerprints::records(&a, &state));
+        crate::xtra_tags::relocated(&mut state.lock().unwrap(), &cap, &hat);
+        assert!(crate::xtra_fingerprints::scan(&a, &walked, &state, &before).is_empty());
+        std::fs::rename(&cap, &hat).unwrap();
+        scan(&a, &state);
+        assert_eq!(crate::xtra_tags::of(&state.lock().unwrap(), &hat), ["t"]);
+    }
+
+    #[test]
+    fn a_copy_of_the_tags_stays_with_the_original_under_its_new_name() {
+        // the Mod Updater: the original gets a name of its own with a copy of the tags, and the update takes the old one
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join(r"A\Paks\~mods");
+        std::fs::create_dir_all(&a).unwrap();
+        let p = |n: &str| a.join(format!("{n}_9999999_P.pak"));
+        std::fs::write(p("X_UNSUPPORTED"), b"original").unwrap();
+        let state = Arc::new(Mutex::new(crate::AppState::default()));
+        scan(&a, &state);
+        crate::xtra_tags::set(&mut state.lock().unwrap(), &p("X_UNSUPPORTED"), vec!["t".into()]);
+        std::fs::rename(p("X_UNSUPPORTED"), p("X_UNSUPPORTED_BROKEN")).unwrap();
+        std::fs::write(p("X_UNSUPPORTED"), b"the update").unwrap();
+        crate::xtra_tags::renamed(&mut state.lock().unwrap(), &p("X_UNSUPPORTED"), &p("X_UNSUPPORTED_BROKEN"), true);
+        std::fs::rename(p("X_UNSUPPORTED"), p("X")).unwrap();
+        crate::xtra_tags::relocated(&mut state.lock().unwrap(), &p("X_UNSUPPORTED"), &p("X"));
+        scan(&a, &state);
+        scan(&a, &state);
+        let of = |n: &str| crate::xtra_tags::of(&state.lock().unwrap(), &p(n));
+        assert_eq!((of("X"), of("X_UNSUPPORTED_BROKEN")), (vec!["t".to_string()], vec!["t".to_string()]));
     }
 
     #[test]
@@ -449,7 +551,7 @@ mod tests {
         let paths: Vec<PathBuf> = std::fs::read_dir(&b).unwrap().flatten().map(|e| e.path()).collect();
         state.lock().unwrap().game_path = b.clone();
         let (before, was) = (crate::xtra_fingerprints::records(&b, &state), held());
-        let found = crate::xtra_fingerprints::scan(&b, &paths, &state);
+        let found = crate::xtra_fingerprints::scan(&b, &paths, &state, &before);
         assert_eq!(found.len(), 1);
         crate::xtra_fingerprints::unscan(&b, before.clone(), &state);
         assert!(held() == was && crate::xtra_fingerprints::records(&b, &state) == before);

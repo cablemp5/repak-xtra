@@ -31,9 +31,9 @@ pub struct Print {
     /// the frontend skipped (a newer one came) cannot lose a loadout's move
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<(String, u64)>,
-    /// The key the app itself took this mod's tags to, moving the mod there, until a scan finds it (`tags_moved`)
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tags_to: Option<String>,
+    /// The keys the app itself took this mod (or its tags) to, until a scan finds it (`tags_moved`)
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub tags_to: std::collections::BTreeSet<String>,
 }
 
 /// The records of one mods folder, by key.
@@ -147,7 +147,7 @@ pub fn reconcile(prints: &Prints, found: &[Found], now: u64, hash: &mut dyn FnMu
                 next.insert(f.key.clone(), Print { path: f.path.clone(), stamp: f.stamp.clone(), hash: p.hash.clone(), from: Some((p.path.clone(), now)), ..Default::default() });
             }
             (None, Some(p)) => {
-                next.insert(f.key.clone(), Print { path: f.path.clone(), missing_since: None, tags_to: None, ..p.clone() });
+                next.insert(f.key.clone(), Print { path: f.path.clone(), missing_since: None, tags_to: Default::default(), ..p.clone() });
             }
             (None, None) => {
                 next.insert(f.key.clone(), Print { path: f.path.clone(), stamp: f.stamp.clone(), ..Default::default() });
@@ -157,6 +157,9 @@ pub fn reconcile(prints: &Prints, found: &[Found], now: u64, hash: &mut dyn FnMu
     for (k, p) in gone.into_iter().chain(orphans) {
         if taken.contains(k.as_str()) || next.contains_key(k) {
             continue; // relinked, or its key holds a file again
+        }
+        if p.tags_to.iter().any(|to| next.contains_key(to)) {
+            continue; // the app moved it over another one: it is the mod there now, not one that is gone
         }
         let since = p.missing_since.unwrap_or(now);
         if now.saturating_sub(since) <= ORPHAN_SECS {
@@ -194,8 +197,9 @@ fn now() -> u64 {
 /// After a full scan of `root` found `paths`: records every mod (the first scan of a build records them all, before any
 /// later rename) and returns the mods renamed or moved since, (old path, new path). Nothing when the scan found nothing,
 /// the mods folder is gone, or the game path changed since the scan started (no record is orphaned then). The caller
-/// holds the mutation gate (xtra_respace::relink).
-pub fn scan(root: &Path, paths: &[PathBuf], state: &Arc<Mutex<crate::AppState>>) -> Vec<(PathBuf, PathBuf)> {
+/// holds the mutation gate (xtra_respace::relink). `before`: the records as the walk saw them, so a move the app makes while
+/// the files are looked at here is not lost.
+pub fn scan(root: &Path, paths: &[PathBuf], state: &Arc<Mutex<crate::AppState>>, before: &Prints) -> Vec<(PathBuf, PathBuf)> {
     if paths.is_empty() || !root.is_dir() {
         return Vec::new();
     }
@@ -208,22 +212,15 @@ pub fn scan(root: &Path, paths: &[PathBuf], state: &Arc<Mutex<crate::AppState>>)
             stamp: stamp(p),
         })
         .collect();
-    let before = {
-        let s = state.lock().unwrap_or_else(|e| e.into_inner());
-        if s.game_path != root {
-            return Vec::new();
-        }
-        s.mod_fingerprints.get(&rk).cloned().unwrap_or_default()
-    };
     // file lists read without the state locked (only for a possible relink, which is rare)
-    let (next, relinks) = reconcile(&before, &found, now(), &mut |rel| hash(&at(root, rel)));
+    let (next, relinks) = reconcile(before, &found, now(), &mut |rel| hash(&at(root, rel)));
     let mut next = next;
     {
         let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
         // a scan beside this one got there first: its answer stands, this one relinks nothing. Hashes `fill` added
         // meanwhile are no such change: they are kept.
         let now_held = s.mod_fingerprints.get(&rk).cloned().unwrap_or_default();
-        if s.game_path != root || unhashed(&now_held) != unhashed(&before) {
+        if s.game_path != root || unhashed(&now_held) != unhashed(before) {
             return Vec::new();
         }
         for (k, p) in next.iter_mut() {
@@ -243,13 +240,27 @@ pub fn scan(root: &Path, paths: &[PathBuf], state: &Arc<Mutex<crate::AppState>>)
     relinks.into_iter().map(|(_, new, old)| (at(root, &old), at(root, &next[&new].path))).collect()
 }
 
-/// The app moved a mod's tags from `old` to `new` (keys) with the mod. The scan that finds the mod there would take them for
-/// a gone mod's otherwise (xtra_respace.rs follow_tags).
+/// Another mod with the key is in the mods folder beside the one at `new` (two priorities or a ! of one name share a key).
+pub fn another_has(s: &crate::AppState, key: &str, new: &Path) -> bool {
+    let found = s.mod_fingerprints.get(&root_key(&s.game_path)).and_then(|m| m.get(key)).filter(|p| p.missing_since.is_none());
+    found.map(|p| at(&s.game_path, &p.path)).is_some_and(|other| {
+        let main = |p: &Path, x: &str| crate::xtra_bundle::companion(p, x); // on or off, whatever the scan saw
+        !crate::xtra_bundle::same_name(&main(&other, "pak"), &main(new, "pak")) && ["pak", "bak_repak", "pak_disabled", "pak.bak_repak"].iter().any(|x| main(&other, x).exists())
+    })
+}
+
+/// The keys of the mods in the mods folder, as the last scan found them.
+pub fn here(s: &crate::AppState) -> Vec<String> {
+    s.mod_fingerprints.get(&root_key(&s.game_path)).into_iter().flatten().filter(|(_, p)| p.missing_since.is_none()).map(|(k, _)| k.clone()).collect()
+}
+
+/// The app moved a mod (or copied its tags) from `old` to `new` (keys): the tags there are its own. The scan that finds the
+/// mod there would take them for a gone mod's otherwise (xtra_respace.rs follow_tags).
 pub fn tags_moved(s: &mut crate::AppState, old: &str, new: &str) {
     for (k, p) in s.mod_fingerprints.get_mut(&root_key(&s.game_path)).into_iter().flatten() {
-        // the mod a scan found at `old`, or one the app already moved there since
-        if p.tags_to.as_deref().unwrap_or(k) == old {
-            p.tags_to = Some(new.to_string());
+        // the mod a scan found at `old` (never one that was gone already), or one the app moved there since
+        if (k == old && p.missing_since.is_none()) || p.tags_to.contains(old) {
+            p.tags_to.insert(new.to_string());
         }
     }
 }
@@ -678,12 +689,12 @@ mod tests {
         let rk = root_key(dir.path());
         state.lock().unwrap().mod_fingerprints.insert(rk.clone(), prints(&[p("|a", "s", Some("h"))]));
         let kept = |s: &Arc<Mutex<crate::AppState>>| s.lock().unwrap().mod_fingerprints[&rk]["|a"].missing_since.is_none();
-        assert!(scan(dir.path(), &[], &state).is_empty() && kept(&state));
+        assert!(scan(dir.path(), &[], &state, &records(dir.path(), &state)).is_empty() && kept(&state));
         let gone = dir.path().join("missing");
-        assert!(scan(&gone, &[gone.join("b.pak")], &state).is_empty());
+        assert!(scan(&gone, &[gone.join("b.pak")], &state, &records(&gone, &state)).is_empty());
         state.lock().unwrap().game_path = dir.path().join("elsewhere");
         let other = dir.path().join("b.pak");
         std::fs::write(&other, b"x").unwrap();
-        assert!(scan(dir.path(), &[other], &state).is_empty() && kept(&state));
+        assert!(scan(dir.path(), &[other], &state, &records(dir.path(), &state)).is_empty() && kept(&state));
     }
 }
