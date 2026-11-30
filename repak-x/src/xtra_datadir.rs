@@ -112,10 +112,10 @@ fn move_between(old: &Path, new: &Path) -> io::Result<Option<Vec<String>>> {
         }
         Err(e) => return Err(e),
     };
-    // a list an earlier build set aside, which nothing reads: before the move, so its place is free for another
-    let aside = beside(&new.join(SOURCES));
-    if !gone(&aside) {
-        merge_sources(&aside, &new.join(SOURCES));
+    // a list an earlier build set aside, which nothing reads (with one that still has to move, in move_name)
+    let sources = new.join(SOURCES);
+    if !gone(&beside(&sources)) && !m.pending.iter().any(|n| n.eq_ignore_ascii_case(SOURCES)) {
+        merge_sources(&[beside(&sources)], &sources);
     }
     if m.pending.is_empty() {
         return Ok(None);
@@ -141,10 +141,10 @@ fn move_name(old: &Path, new: &Path, name: &str, since: Option<SystemTime>) -> b
         copy_over(&from, &to).is_ok()
     } else if WHOLE.contains(&lower.as_str()) {
         fs::symlink_metadata(&to).is_ok() || rename_whole(&from, &to) // one set up meanwhile wins, the old one is left
-    } else if lower == SOURCES && !gone(&to) && !fs::symlink_metadata(&from).is_ok_and(|m| late(&m, since)) {
-        match merge_sources(&from, &to) {
+    } else if lower == SOURCES && (!gone(&to) || !gone(&beside(&to))) && !fs::symlink_metadata(&from).is_ok_and(|m| late(&m, since)) {
+        match merge_sources(&[beside(&to), from.clone()], &to) {
             Some(merged) => merged,
-            None => move_over(&from, &to, since, true), // one of them is not a list: the old one is set aside
+            None => move_over(&from, &to, since, true), // not a list, or the one in use is not: the old one is set aside
         }
     } else {
         move_over(&from, &to, since, true)
@@ -154,28 +154,42 @@ fn move_name(old: &Path, new: &Path, name: &str, since: Option<SystemTime>) -> b
     moved && rewritten
 }
 
-/// The install history at `from` into the one in use, entry by entry: the newer file's win. Then `from` goes. True when
-/// it is gone, false when it could not be read or written now (a later start tries again), None when one of them is not a
-/// list. A start cut off in between merges the same entries again, which changes nothing.
-fn merge_sources(from: &Path, to: &Path) -> Option<bool> {
-    if gone(to) {
-        return Some(rename_whole(from, to));
+/// The install histories at `lists` into the one in use, entry by entry: the newest file's win. Then they go. True when
+/// they are gone. False when one could not be read or written now: then none is merged, so each still counts by its own
+/// date at a later start. None when the last one or the one in use is not a list. A start cut off in between merges the same
+/// entries again, which changes nothing.
+fn merge_sources(lists: &[PathBuf], to: &Path) -> Option<bool> {
+    // one start at a time: two at the same moment would each publish without the other's
+    let lock = to.with_extension("json.lock");
+    let mut one = fs::OpenOptions::new();
+    one.write(true).create(true).truncate(false);
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::share_mode(&mut one, 0);
+    let Ok(held) = one.open(&lock) else { return Some(false) };
+    let done = merge_sources_alone(lists, to);
+    drop(held);
+    let _ = fs::remove_file(&lock);
+    done
+}
+
+fn merge_sources_alone(lists: &[PathBuf], to: &Path) -> Option<bool> {
+    let mut found = Vec::new(); // (modified, where, its entries)
+    for p in lists.iter().map(PathBuf::as_path).chain([to]).filter(|p| !gone(p)) {
+        let (Ok(bytes), Ok(changed)) = (fs::read(p), fs::metadata(p).and_then(|m| m.modified())) else { return Some(false) };
+        match serde_json::from_slice::<std::collections::BTreeMap<String, serde_json::Value>>(&bytes) {
+            Ok(list) => found.push((changed, p, list)),
+            Err(_) if p == to || lists.last().is_some_and(|l| l == p) => return None,
+            Err(_) => {} // a set aside one that is not a list stays where it is
+        }
     }
-    let (Ok(a), Ok(b)) = (fs::read(from), fs::read(to)) else { return Some(false) };
-    let list = |b: &[u8]| serde_json::from_slice::<std::collections::BTreeMap<String, serde_json::Value>>(b).ok();
-    let (mut merged, mut newer) = (list(&a)?, list(&b)?);
-    let changed = |p: &Path| fs::metadata(p).and_then(|m| m.modified()).ok();
-    let (a, b) = (changed(from), changed(to));
-    if a > b {
-        std::mem::swap(&mut merged, &mut newer);
-    }
-    merged.extend(newer);
-    let text = serde_json::to_string(&merged).ok()?;
-    // dated as the newer of the two before it takes its place, for another list that merges in
+    found.sort_by_key(|f| f.0);
+    let newest = found.last()?.0;
+    let merged: std::collections::BTreeMap<String, serde_json::Value> = found.iter().flat_map(|f| f.2.clone()).collect();
+    // dated as the newest of them before it takes its place, for another one that merges in later
     let part = to.with_extension("json.merging");
-    let dated = |t| fs::File::options().write(true).open(&part).and_then(|f| f.set_modified(t));
-    let merged = write_atomic(&part, &text).and_then(|()| a.max(b).map_or(Ok(()), dated)).and_then(|()| fs::rename(&part, to));
-    Some(merged.is_ok() && fs::remove_file(from).is_ok())
+    let published = serde_json::to_string(&merged).map_err(io::Error::other).and_then(|text| write_atomic(&part, &text))
+        .and_then(|()| fs::File::options().write(true).open(&part)?.set_modified(newest)).and_then(|()| fs::rename(&part, to));
+    Some(published.is_ok() && found.iter().filter(|f| f.1 != to).all(|f| fs::remove_file(f.1).is_ok()))
 }
 
 /// Where an old top-level file goes whose place is taken.
@@ -647,20 +661,21 @@ mod tests {
         hour_old(&new.join("installed_sources.json"));
         assert_eq!(move_between(&old, &new).unwrap(), None);
         assert_eq!(hashes(), ["a=newer", "b=new", "c=new", "d=aside"]);
-        // two lists to merge at one start: each counts by its own date, not by when the first merge wrote
+        // two lists to merge at one start: each counts by its own date, whichever of them has the entry
         let dated = |p: &Path, secs: u64| fs::File::options().write(true).open(p).unwrap().set_modified(SystemTime::now() - Duration::from_secs(secs)).unwrap();
-        put(&aside, &map(&[("e", "oldest")]));
-        put(&old.join("installed_sources.json"), &map(&[("e", "newest")]));
-        dated(&aside, 9000);
-        dated(&new.join("installed_sources.json"), 6000);
-        dated(&old.join("installed_sources.json"), 3000);
+        put(&aside, &map(&[("f", "aside")]));
+        put(&old.join("installed_sources.json"), &map(&[("a", "newest"), ("e", "old")]));
+        dated(&new.join("installed_sources.json"), 9000);
+        dated(&old.join("installed_sources.json"), 6000);
+        dated(&aside, 3000);
         marker(&new, &["installed_sources.json"]);
         assert_eq!(move_between(&old, &new).unwrap(), Some(vec![]));
-        assert_eq!(hashes(), ["a=newer", "b=new", "c=new", "d=aside", "e=newest"]);
+        assert_eq!(hashes(), ["a=newest", "b=new", "c=new", "d=aside", "e=old", "f=aside"]);
+        assert!(!aside.exists() && !old.join("installed_sources.json").exists() && fs::read_dir(&new).unwrap().count() == 2, "the list and the marker");
         // one that is not a list stays where it is, and so does the list in use
         put(&aside, "cut sh");
         assert_eq!(move_between(&old, &new).unwrap(), None);
-        assert_eq!((read(&aside).as_str(), hashes().len()), ("cut sh", 5));
+        assert_eq!((read(&aside).as_str(), hashes().len()), ("cut sh", 6));
         // and alone it is the list
         put(&aside, &map(&[("z", "aside")]));
         fs::remove_file(new.join("installed_sources.json")).unwrap();
