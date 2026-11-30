@@ -67,7 +67,8 @@ fn sync(p: &Path) -> io::Result<()> {
 /// Whether the trash's `file` is what was at `home` (a change can replace a file of one name in two folders). A record that
 /// cannot be read, or that a power loss left unwritten, says nothing against it.
 pub(crate) fn was_at(file: &Path, home: &Path) -> bool {
-    fs::read_to_string(format!("{}.from", file.display())).map_or(true, |from| Path::new(&from).file_name() != home.file_name() || crate::xtra_bundle::same_name(Path::new(&from), home))
+    let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_lowercase());
+    fs::read_to_string(format!("{}.from", file.display())).map_or(true, |from| name(Path::new(&from)) != name(home) || crate::xtra_bundle::same_name(Path::new(&from), home))
 }
 
 /// Reserves the folder for one deletion (one delete_mod call). A supplied id that already exists
@@ -539,6 +540,7 @@ fn restore_from(root: &Path, ids: &[String], mode: Option<&str>) -> Result<usize
         // records without their file: the delete was cut short before it moved (it is in the library), or it is lost. Neither
         // keeps the rest from coming back
         let mut missing: Vec<(PathBuf, PathBuf)> = Vec::new();
+        let mut unwritten: Vec<(PathBuf, PathBuf)> = Vec::new(); // (sidecar, trashed)
         match fs::read_dir(&dir) {
             Err(e) => problem = Some(format!("trash {id}: {e}")),
             Ok(entries) => {
@@ -549,7 +551,8 @@ fn restore_from(root: &Path, ids: &[String], mode: Option<&str>) -> Result<usize
                     }
                     let trashed = sidecar.with_extension("");
                     match fs::read_to_string(&sidecar) {
-                        Ok(p) if trashed.is_file() => records.push((sidecar, trashed, PathBuf::from(p))),
+                        Ok(p) if trashed.is_file() && Path::new(&p).is_absolute() => records.push((sidecar, trashed, PathBuf::from(p))),
+                        Ok(_) if trashed.is_file() => unwritten.push((sidecar, trashed)),
                         Ok(p) if matches!(trashed.try_exists(), Ok(false)) => missing.push((sidecar, PathBuf::from(p))),
                         Ok(_) => problem = Some(format!("{} cannot be read in the trash", trashed.display())),
                         Err(e) => problem = Some(format!("{}: {e}", sidecar.display())),
@@ -558,6 +561,14 @@ fn restore_from(root: &Path, ids: &[String], mode: Option<&str>) -> Result<usize
                         break;
                     }
                 }
+            }
+        }
+        // a record a power loss left unwritten (a readme's is not synced): a deletion is one folder's files, the others say where
+        let folders: std::collections::HashSet<PathBuf> = records.iter().map(|r| &r.2).chain(missing.iter().map(|m| &m.1)).filter(|o| o.is_absolute()).filter_map(|o| Some(o.parent()?.to_path_buf())).collect();
+        for (sidecar, trashed) in unwritten {
+            match folders.iter().next().filter(|_| folders.len() == 1) {
+                Some(folder) => { let home = folder.join(file_name(&trashed)); records.push((sidecar, trashed, home)) }
+                None => problem = Some(format!("Where {} was is not known. It stays in {}.", file_name(&trashed), dir.display())),
             }
         }
         // a delete to another drive that was cut short after it copied a file: the same file is still in its place. Only when
@@ -575,7 +586,7 @@ fn restore_from(root: &Path, ids: &[String], mode: Option<&str>) -> Result<usize
         missing.extend(never_left.into_iter().map(|(sidecar, _, original)| (sidecar, original)));
         // a file there counts as this deletion's own only when none of the mod's other names is taken (else it is another mod's)
         let another = |o: &Path| records.iter().any(|r| r.2.exists() && of(&r.2) == of(o));
-        missing.retain(|(sidecar, o)| !o.as_os_str().is_empty() || { let _ = fs::remove_file(sidecar); false });
+        missing.retain(|(sidecar, o)| o.is_absolute() || { let _ = fs::remove_file(sidecar); false });
         let lost: Vec<String> = missing.iter().filter(|(_, o)| !o.exists() || another(o)).map(|(_, o)| file_name(o)).collect();
         if !lost.is_empty() && (records.is_empty() || missing.iter().any(|(_, o)| another(o))) {
             problem = problem.or(Some(format!("Not in Recently deleted any more: {}. Nothing was changed.", crate::xtra_lock::names_of(&lost))));
@@ -1362,6 +1373,23 @@ mod tests {
         assert!(restore_from(&trash, &["b3".into()], None).unwrap_err().starts_with("[collision]"));
         assert_eq!(restore_from(&trash, &["b3".into()], Some("keep_both")).unwrap(), 2);
         assert!(fs::read(mods.join("M (1)_9999999_P.ucas")).unwrap() == b"u" && mods.join("M (1)_9999999_P.pak").exists());
+        // a power loss left a readme's record unwritten: it goes where the mod goes
+        let dir = reserve_in(&trash, Some("r".into())).unwrap();
+        let (a, readme) = (mods.join("Skins").join("A_P.pak"), mods.join("Skins").join("readme.txt"));
+        for unwritten in ["", "\0\0\0"] {
+            put(&a, b"a");
+            put(&readme, b"read me");
+            fs::create_dir_all(&dir).unwrap();
+            [&a, &readme].iter().for_each(|f| discard(&dir, f).unwrap());
+            fs::write(dir.join("readme.txt.from"), unwritten).unwrap();
+            assert_eq!(restore_from(&trash, &["r".into()], None).unwrap(), 2);
+            assert!(a.exists() && fs::read(&readme).unwrap() == b"read me" && !dir.exists());
+        }
+        // and one that nothing tells the place of stays, and says where
+        fs::create_dir_all(&dir).unwrap();
+        discard(&dir, &readme).unwrap();
+        fs::write(dir.join("readme.txt.from"), "").unwrap();
+        assert!(restore_from(&trash, &["r".into()], None).unwrap_err().contains("Where readme.txt was is not known") && dir.join("readme.txt").exists());
         // never half of it over a whole mod that has the name by now, and nothing is asked about it
         for x in ["pak", "ucas"] {
             put(&mods.join(format!("M_9999999_P.{x}")), b"old");
