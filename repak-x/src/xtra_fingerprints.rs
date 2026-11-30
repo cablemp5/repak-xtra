@@ -9,6 +9,7 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs::Metadata;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -47,30 +48,50 @@ pub struct Found {
 }
 
 /// The mod's .utoc or .ucas, also in its off forms (".utoc.bak_repak", install_mod_logic.rs).
-fn part(pak: &Path, ext: &str) -> Option<PathBuf> {
+fn part(pak: &Path, ext: &str) -> Option<(PathBuf, Metadata)> {
     let on = crate::xtra_bundle::companion(pak, ext);
     let named = |tail: &str| on.with_file_name(format!("{}{tail}", on.file_name().unwrap_or_default().to_string_lossy()));
-    [on.clone(), named(".bak_repak"), named(".pak_disabled")].into_iter().find(|p| p.is_file())
+    [on.clone(), named(".bak_repak"), named(".pak_disabled")].into_iter().find_map(|p| std::fs::metadata(&p).ok().filter(Metadata::is_file).map(|m| (p, m)))
 }
 
-/// `len:nanos` of the .pak, .utoc and .ucas, path-free (a rename or move keeps it). Empty when the .pak cannot be read.
-pub fn stamp(path: &Path) -> String {
-    let stat = |p: Option<PathBuf>| {
-        p.and_then(|p| std::fs::metadata(p).ok())
-            .and_then(|m| Some(format!("{}:{}", m.len(), m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos())))
-    };
-    match stat(Some(path.to_path_buf())) {
-        Some(pak) => [pak, stat(part(path, "utoc")).unwrap_or("-".into()), stat(part(path, "ucas")).unwrap_or("-".into())].join("|"),
-        None => String::new(),
+/// What the disk says of a mod's files, each asked once: the mod list and the stamp need the same answers.
+pub struct Facts {
+    pub pak: Option<Metadata>,
+    utoc: Option<(PathBuf, Metadata)>,
+    ucas: Option<(PathBuf, Metadata)>,
+}
+
+impl Facts {
+    pub fn of(pak: &Path) -> Facts {
+        Facts { pak: std::fs::metadata(pak).ok(), utoc: part(pak, "utoc"), ucas: part(pak, "ucas") }
     }
+
+    /// The .utoc and the .ucas's size, only under the names the game loads (not an off form).
+    pub fn utoc(&self) -> Option<PathBuf> {
+        self.utoc.as_ref().filter(|(p, _)| p.extension().is_some_and(|x| x == "utoc")).map(|(p, _)| p.clone())
+    }
+    pub fn ucas_len(&self) -> Option<u64> {
+        self.ucas.as_ref().filter(|(p, _)| p.extension().is_some_and(|x| x == "ucas")).map(|(_, m)| m.len())
+    }
+
+    /// `len:nanos` of the .pak, .utoc and .ucas, path-free (a rename or move keeps it). Empty when the .pak cannot be read.
+    pub fn stamp(&self) -> String {
+        let of = |m: &Metadata| Some(format!("{}:{}", m.len(), m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos()));
+        let other = |f: &Option<(PathBuf, Metadata)>| f.as_ref().and_then(|(_, m)| of(m)).unwrap_or("-".into());
+        self.pak.as_ref().and_then(of).map_or(String::new(), |pak| [pak, other(&self.utoc), other(&self.ucas)].join("|"))
+    }
+}
+
+pub fn stamp(path: &Path) -> String {
+    Facts::of(path).stamp()
 }
 
 /// A hash of the mod's file list (IoStore: the .utoc's paths and the .ucas size, else the .pak's paths and sizes), as
 /// Repak X's content_id. A relink check, not an integrity check. None when it cannot be read.
 pub fn hash(path: &Path) -> Option<String> {
     let _reading = crate::xtra_parse_guard::reading(path, &format!("{:?}", crate::mod_fingerprint(path))).ok()?;
-    let mut lines: Vec<String> = if let Some(utoc) = part(path, "utoc") {
-        let ucas = part(path, "ucas").and_then(|u| std::fs::metadata(u).ok()).map_or(0, |m| m.len());
+    let mut lines: Vec<String> = if let Some((utoc, _)) = part(path, "utoc") {
+        let ucas = part(path, "ucas").map_or(0, |(_, m)| m.len());
         let mut l: Vec<String> = crate::utoc_utils::try_read_utoc(&utoc).ok()?.into_iter().map(|f| f.file_path.to_lowercase()).collect();
         l.push(format!("\0ucas\0{ucas}"));
         l
@@ -195,18 +216,19 @@ fn now() -> u64 {
 /// later rename) and returns the mods renamed or moved since, (old path, new path). Nothing when the scan found nothing,
 /// the mods folder is gone, or the game path changed since the scan started (no record is orphaned then). The caller
 /// holds the mutation gate (xtra_respace::relink). `before`: the records as the walk saw them, so a move the app makes while
-/// the files are looked at here is not lost.
-pub fn scan(root: &Path, paths: &[PathBuf], state: &Arc<Mutex<crate::AppState>>, before: &Prints) -> Vec<(PathBuf, PathBuf)> {
+/// the files are looked at here is not lost. `stamps`: theirs, in the same order.
+pub fn scan(root: &Path, paths: &[PathBuf], stamps: &[String], state: &Arc<Mutex<crate::AppState>>, before: &Prints) -> Vec<(PathBuf, PathBuf)> {
     if paths.is_empty() || !root.is_dir() {
         return Vec::new();
     }
     let rk = root_key(root);
     let found: Vec<Found> = paths
         .iter()
-        .map(|p| Found {
+        .zip(stamps)
+        .map(|(p, stamp)| Found {
             key: crate::xtra_dupes::key(root, p),
             path: p.strip_prefix(root).unwrap_or(p).to_string_lossy().replace('\\', "/"),
-            stamp: stamp(p),
+            stamp: stamp.clone(),
         })
         .collect();
     // file lists read without the state locked (only for a possible relink, which is rare)
@@ -583,9 +605,15 @@ mod tests {
         for f in ["Skin_9999999_P.bak_repak", "Skin_9999999_P.utoc.bak_repak", "Skin_9999999_P.ucas.bak_repak"] {
             std::fs::write(dir.path().join(f), b"x").unwrap();
         }
-        assert_eq!(part(&pak, "utoc"), Some(dir.path().join("Skin_9999999_P.utoc.bak_repak")));
+        assert_eq!(part(&pak, "utoc").unwrap().0, dir.path().join("Skin_9999999_P.utoc.bak_repak"));
+        let facts = Facts::of(&pak);
+        assert!(facts.utoc().is_none() && facts.ucas_len().is_none(), "the mod list never shows an off form");
         assert!(!stamp(&pak).contains('-'), "every part stamped: {}", stamp(&pak));
         assert_eq!(stamp(&dir.path().join("Gone.pak")), "");
+        std::fs::write(dir.path().join("Skin_9999999_P.utoc"), b"x").unwrap();
+        std::fs::write(dir.path().join("Skin_9999999_P.ucas"), b"four").unwrap();
+        let facts = Facts::of(&pak);
+        assert_eq!((facts.utoc(), facts.ucas_len()), (Some(dir.path().join("Skin_9999999_P.utoc")), Some(4)));
     }
 
     #[test]
@@ -680,12 +708,12 @@ mod tests {
         let rk = root_key(dir.path());
         state.lock().unwrap().mod_fingerprints.insert(rk.clone(), prints(&[p("|a", "s", Some("h"))]));
         let kept = |s: &Arc<Mutex<crate::AppState>>| s.lock().unwrap().mod_fingerprints[&rk]["|a"].missing_since.is_none();
-        assert!(scan(dir.path(), &[], &state, &records(dir.path(), &state)).is_empty() && kept(&state));
+        assert!(scan(dir.path(), &[], &[], &state, &records(dir.path(), &state)).is_empty() && kept(&state));
         let gone = dir.path().join("missing");
-        assert!(scan(&gone, &[gone.join("b.pak")], &state, &records(&gone, &state)).is_empty());
+        assert!(scan(&gone, &[gone.join("b.pak")], &["s".to_string()], &state, &records(&gone, &state)).is_empty());
         state.lock().unwrap().game_path = dir.path().join("elsewhere");
         let other = dir.path().join("b.pak");
         std::fs::write(&other, b"x").unwrap();
-        assert!(scan(dir.path(), &[other], &state, &records(dir.path(), &state)).is_empty() && kept(&state));
+        assert!(scan(dir.path(), &[other.clone()], &[stamp(&other)], &state, &records(dir.path(), &state)).is_empty() && kept(&state));
     }
 }
