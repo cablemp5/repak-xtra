@@ -426,29 +426,34 @@ fn fill(state: Arc<Mutex<crate::AppState>>) {
         return;
     }
     std::thread::spawn(move || {
-        let _filling = Filling;
+        let filling = Filling;
         let free = crate::xtra_vfx::background_free;
         loop {
             if !free() {
                 std::thread::sleep(std::time::Duration::from_secs(30));
             } else if fill_while(&state, &free) {
-                break;
+                break std::mem::forget(filling); // the next one can start already
             }
         }
     });
 }
 
-/// `fill`'s work while `free` says so, asked before each mod. True when there was none: what came meanwhile (another mods
-/// folder picked) is looked for once more.
+/// `fill`'s work while `free` says so, asked before each mod. True when there was none, and then the next `fill` may start:
+/// said with the state locked, so records that come after it start one and those before it are found here.
 fn fill_while(state: &Mutex<crate::AppState>, free: &dyn Fn() -> bool) -> bool {
     let tried = |p: &Print| UNREADABLE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).contains(&(p.path.clone(), p.stamp.clone()));
     let (root, rk, todo): (PathBuf, String, Vec<(String, Print)>) = {
         let s = state.lock().unwrap_or_else(|e| e.into_inner());
         let (root, rk) = (s.game_path.clone(), root_key(&s.game_path));
-        let left = s.mod_fingerprints.get(&rk).map(|m| m.iter().filter(|(_, p)| p.hash.is_none() && p.missing_since.is_none() && !tried(p)).map(|(k, p)| (k.clone(), p.clone())).collect());
-        (root, rk, left.unwrap_or_default())
+        let left: Option<Vec<_>> = s.mod_fingerprints.get(&rk).map(|m| m.iter().filter(|(_, p)| p.hash.is_none() && p.missing_since.is_none() && !tried(p)).map(|(k, p)| (k.clone(), p.clone())).collect());
+        let left = left.unwrap_or_default();
+        if left.is_empty() {
+            FILLING.store(false, Ordering::SeqCst);
+            return true;
+        }
+        (root, rk, left)
     };
-    let (mut done, none) = (0, todo.is_empty());
+    let mut done = 0;
     for (k, p) in todo {
         if !free() {
             break;
@@ -472,7 +477,7 @@ fn fill_while(state: &Mutex<crate::AppState>, free: &dyn Fn() -> bool) -> bool {
         let s = state.lock().unwrap_or_else(|e| e.into_inner());
         let _ = crate::save_state(&s);
     }
-    none
+    false
 }
 
 #[cfg(test)]

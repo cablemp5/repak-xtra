@@ -931,8 +931,8 @@ fn walk_mods(state: &Arc<Mutex<AppState>>, game_path: &PathBuf, since: Option<u6
     let stamps = || facts().iter().map(|f| f.stamp()).collect();
     let relinked = !walk_failed && crate::xtra_respace::relink(game_path, &paths, &stamps, state, era, seen.clone());
     for (m, f) in mods.iter_mut().zip(facts()) {
-        // one switched, renamed, or moved since the walk: its row says what the walk saw
-        let side = |ext: &str| Some(crate::xtra_bundle::companion(&m.path, ext)).filter(|p| f.pak.is_none() && walked.contains_key(p));
+        // of one switched, renamed, or moved since the walk, or right now (its container goes first): what the walk saw
+        let side = |ext: &str| Some(crate::xtra_bundle::companion(&m.path, ext)).filter(|p| walked.contains_key(p));
         let pak = f.pak.as_ref().or_else(|| walked.get(&m.path));
         let (utoc, ucas) = (f.utoc().or_else(|| side("utoc")), f.ucas_len().or_else(|| side("ucas").map(|p| walked[&p].len())));
         m.utoc_path = utoc; // keeps dots in the name
@@ -4518,8 +4518,14 @@ mod list_mods_tests {
         let list = r.list(|step, _| if step == ListStep::Walked { std::fs::rename(r.mods.join(HAT), &off).unwrap() }).0.unwrap();
         assert_eq!((names(&list), row(&list)), (vec![HAT.to_string()], before.clone()));
         std::fs::rename(&off, r.mods.join(HAT)).unwrap();
-        // moved away with its container
-        let set = ["pak", "utoc", "ucas"].map(|x| r.mods.join(format!("zzListHat_9999999_P.{x}")));
+        // moved away with its container, or that part way
+        let set = ["utoc", "ucas", "pak"].map(|x| r.mods.join(format!("zzListHat_9999999_P.{x}")));
+        for n in 1..=2 {
+            let away = |p: &PathBuf| p.with_extension(format!("{}-away", p.extension().unwrap().to_string_lossy()));
+            let list = r.list(|step, _| if step == ListStep::Walked { set[..n].iter().for_each(|p| std::fs::rename(p, away(p)).unwrap()) }).0.unwrap();
+            assert_eq!(row(&list), before, "{n} of its files");
+            set[..n].iter().for_each(|p| std::fs::rename(away(p), p).unwrap());
+        }
         let list = r.list(|step, _| if step == ListStep::Walked { set.iter().for_each(|p| std::fs::rename(p, p.with_extension("away")).unwrap()) }).0.unwrap();
         assert_eq!(row(&list), before);
         std::fs::write(&off, b"mod").unwrap();
