@@ -166,14 +166,11 @@ fn merge_sources(from: &Path, to: &Path) -> Option<bool> {
     }
     merged.extend(newer);
     let text = serde_json::to_string(&merged).ok()?;
-    if write_atomic(to, &text).is_err() {
-        return Some(false);
-    }
-    // dated as the newer of the two, for another list that merges in
-    if let Some(t) = a.max(b) {
-        let _ = fs::File::options().write(true).open(to).and_then(|f| f.set_modified(t));
-    }
-    Some(fs::remove_file(from).is_ok())
+    // dated as the newer of the two before it takes its place, for another list that merges in
+    let part = to.with_extension("json.merging");
+    let dated = |t| fs::File::options().write(true).open(&part).and_then(|f| f.set_modified(t));
+    let merged = write_atomic(&part, &text).and_then(|()| a.max(b).map_or(Ok(()), dated)).and_then(|()| fs::rename(&part, to));
+    Some(merged.is_ok() && fs::remove_file(from).is_ok())
 }
 
 /// Where an old top-level file goes whose place is taken.
