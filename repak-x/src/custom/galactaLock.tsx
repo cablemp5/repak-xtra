@@ -61,11 +61,13 @@ export function useNeedsGalacta(ask: boolean, mods?: string) {
   useEffect(() => {
     setNeeds(null)
     if (!ask) return
-    let live = true
-    const read = () => void invoke<boolean>('setup_needs_galacta').catch(() => false).then(v => { if (live) setNeeds(v) })
+    let newest = 0 // a slower, older answer never lands over a newer one
+    const read = () => { const mine = ++newest; void invoke<boolean>('setup_needs_galacta').catch(() => false).then(v => { if (mine === newest) setNeeds(v) }) }
     read()
-    const un = listen('mods_dir_changed', read) // the loader put in, updated, or switched outside the app
-    return () => { live = false; void un.then(f => f()) }
+    // the loader put in, updated, or switched outside the app: in the mods folder, or right in Paks (not watched, so on the way back here)
+    const un = listen('mods_dir_changed', read)
+    window.addEventListener('focus', read)
+    return () => { newest = -1; void un.then(f => f()); window.removeEventListener('focus', read) }
   }, [ask, mods])
   return needs
 }
