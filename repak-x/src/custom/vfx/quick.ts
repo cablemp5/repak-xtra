@@ -71,8 +71,8 @@ export async function updateVfxModInPlace(mod: { path: string; utoc_path?: strin
     const other = await runLock()
     if (other) { busy(other.name); return } // it holds files of its own: not asked about them
     // asked before anything runs: the game open or the mod loaded asks and waits (opDialogs.tsx), anything else says why
-    const ask = () => invoke('xtra_vfx_ready', decryptOnly && !readKeepEncrypted() ? { rebuild: [], decrypt: [modPath] } : { rebuild: [modPath], decrypt: [] })
-    const ready = await runOp('update this mod', ask, { modes: false })
+    const ask = (run: boolean) => invoke('xtra_vfx_ready', { ...(decryptOnly && !readKeepEncrypted() ? { rebuild: [], decrypt: [modPath] } : { rebuild: [modPath], decrypt: [] }), run })
+    const ready = await runOp('update this mod', () => ask(false), { modes: false })
       .catch(e => { alert.warning(`${name} was not updated`, opText(e), { action: again }); return null })
     if (!ready) return
     const paks = await invoke<string | null>('get_game_path').then(d => (d ? d.replace(/[\\/][^\\/]*$/, '') : null)).catch(() => null)
@@ -82,7 +82,7 @@ export async function updateVfxModInPlace(mod: { path: string; utoc_path?: strin
       return
     }
     if (!(await claimRun(token, name))) { busy((await runLock())?.name); return }
-    const held = await ask().then(() => null, opText) // in the run no scan reads mods, so a file held in place shows too
+    const held = await ask(true).then(() => null, opText) // its files too, now that no scan reads mods
     if (held) { alert.warning(`${name} was not updated`, held, { action: again }); return }
     setUpdating(mod.path)
     id = alert.showAlert({ color: 'default', title: `Updating ${name}`, description: `${STEPS[0]}…`, isLoading: true, duration: 0, progressValue: 0 })

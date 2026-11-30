@@ -187,11 +187,15 @@ export async function fixVfxMod(o: FixOptions): Promise<VfxReport> {
     ? { mod: o.modPath, name: stem(o.modPath).replace(/(_\d+)?_P$/i, ''), status: 'nothing', assets: [], warnings: [],
         counts: { updated: 0, same: 0, added: 0, passed: 0, left: 0, ownGame: 0, unreadable: 0, changes: 0, relaid: 0 }, ms: 0, steps: [] }
     : await rebuild(o)
+  // a rebuild that found nothing forgets the last outcome once it is known that a decrypt does not follow, or that it worked
+  const forget = () => direct || o.outputDir || report.status === 'failed' || report.status === 'refused' ? undefined
+    : invoke('xtra_vfx_outcome', { modPath: o.modPath, status: null, error: null, next: null, usmap: null, game: null }).catch(() => {})
   // not one Safety just turned off as made for an older game build: that one stays as it is now
-  if (report.status !== 'nothing' || report.turnedOff || o.keepEncrypted || o.outputDir) return report
+  if (report.status !== 'nothing') return report
+  if (report.turnedOff || o.keepEncrypted || o.outputDir) { await forget(); return report }
   const encrypted = await invoke<boolean>('xtra_mod_encrypted', { modPath: o.modPath }).catch(e => refusal(e) ?? false)
   if (typeof encrypted === 'string') { report.status = 'refused'; report.error = encrypted; o.log?.(encrypted, 'warning') }
-  if (encrypted !== true) return report
+  if (encrypted !== true) { await forget(); return report }
   if (o.cancelled?.()) return report
   const log = o.log ?? (() => {})
   try {
@@ -201,6 +205,7 @@ export async function fixVfxMod(o: FixOptions): Promise<VfxReport> {
     report.error = undefined
     log(`Decrypted ${stem(o.modPath)}: the game's Season 11 check can read it now. The encrypted copy is in Recently deleted.`, 'success')
     void recordActivity('update', [report.output], [], 'decrypted')
+    await forget()
   } catch (e) {
     const why = refusal(e)
     if (why) { report.status = 'refused'; report.error = why; log(why, 'warning'); return report }
@@ -789,8 +794,8 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     }
     // a finished attempt that left the mod as it was, kept until the mod, the game or the mappings change (xtra_broken.rs
     // Outcome): Failed stops Needs update, Waiting reads Waiting for mappings. Any other result forgets the last one
-    // (a refused run says nothing about the mod: whatever was kept before it stays as it was)
-    if (!o.outputDir && report.status !== 'cancelled' && report.status !== 'refused' && sameBuild && !/game updated (while|during)/.test(report.error ?? '')) {
+    // (a refused run says nothing about the mod: whatever was kept before it stays as it was. Nothing to update: fixVfxMod)
+    if (!o.outputDir && !['cancelled', 'refused', 'nothing'].includes(report.status) && sameBuild && !/game updated (while|during)/.test(report.error ?? '')) {
       const failed = report.status === 'failed'
       await invoke('xtra_vfx_outcome', failed || report.status === 'mappings'
         ? { modPath: o.modPath, status: failed ? 'failed' : 'waiting', error: report.error ?? null, next: failed ? failedNext(report) : null, usmap: o.usmapPath, game: buildAt || null }

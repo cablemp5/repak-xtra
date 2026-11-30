@@ -677,15 +677,16 @@ export function VfxUpdaterPanel() {
     if (!todo.length || !usmap || !paks) return
     // whether these can change now: the game open or a mod loaded asks and waits (opDialogs.tsx), anything else says why.
     // Not a mod Safety leaves on: nothing of it changes
-    const ready = (ks: string[]) => {
+    // `inRun`: before each mod, with its files
+    const ready = (ks: string[], inRun: boolean) => {
       const ms = ks.filter(k => !(byKey.get(k)!.risky && !safeOff))
       const utoc = (k: string) => byKey.get(k)!.utoc
-      return invoke('xtra_vfx_ready', { rebuild: ms.filter(k => !quick(k)).map(utoc), decrypt: ms.filter(quick).map(utoc) })
+      return invoke('xtra_vfx_ready', { rebuild: ms.filter(k => !quick(k)).map(utoc), decrypt: ms.filter(quick).map(utoc), run: inRun })
     }
     asking.current = true
     let left: unknown
     try {
-      if (!(await runOp(`update ${todo.length === 1 ? 'this mod' : plural(todo.length, 'mod')}`, () => ready(todo), { modes: false }))) return
+      if (!(await runOp(`update ${todo.length === 1 ? 'this mod' : plural(todo.length, 'mod')}`, () => ready(todo, false), { modes: false }))) return
     } catch (e) { left = e } finally { asking.current = false }
     if (left !== undefined) {
       addLog(opText(left), 'warning')
@@ -753,8 +754,8 @@ export function VfxUpdaterPanel() {
     }
     for (const key of todo) {
       const mod = byKey.get(key)!
-      // one that could not go in is not rebuilt (in the run no scan reads mods, so a file held in place shows too)
-      const why = !cancel.current && !(mod.risky && !safeOff) ? await ready([key]).then(() => null, opText) : null
+      // one that could not go in is not rebuilt. A May crash mod is only turned off, or left on: turning it off asks itself
+      const why = !cancel.current && !mod.risky ? await ready([key], true).then(() => null, opText) : null
       if (why) { patch(key, { status: 'refused', report: refusedReport(mod, why) }); refused++; retry.push(key); continue }
       if (!cancel.current) await claimRun(token, mod.name) // the lock says which mod, for the other window's message
       if (cancel.current) { patch(key, { status: 'cancelled' }); stopped.push(key); retry.push(key); continue }

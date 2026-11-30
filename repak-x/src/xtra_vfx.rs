@@ -942,49 +942,48 @@ fn place(source: &Path, staged_base: &Path, turn_off_original: bool, keep_name: 
     Ok((placed, from, vec![target, kept]))
 }
 
-/// Whether the Mod Updater's run could change these mods now, asked once before it starts (and for the rest after a
-/// refusal): `rebuild` as any mod change, `decrypt` the way Decrypt asks, which no setting opens. The error keeps its tag
-/// (xtra_ops.rs), so the game open dialog shows and waits (custom/opDialogs.tsx).
+/// Whether the Mod Updater's run could change these mods now: `rebuild` as any mod change, `decrypt` the way Decrypt asks,
+/// which no setting opens. Asked for all of them before a run starts, where the error keeps its tag (xtra_ops.rs), so the
+/// game open dialog shows and waits (custom/opDialogs.tsx). In the `run`, before each mod is worked on, also whether its files can be
+/// read and moved: one held by another program is left out then, and the others go on.
 #[tauri::command]
-pub async fn xtra_vfx_ready(rebuild: Vec<String>, decrypt: Vec<String>) -> Result<(), String> {
-    crate::blocking(move || ready(&rebuild, &decrypt)).await
+pub async fn xtra_vfx_ready(rebuild: Vec<String>, decrypt: Vec<String>, run: bool) -> Result<(), String> {
+    crate::blocking(move || ready(&rebuild, &decrypt, run.then_some(std::time::Duration::from_secs(10)))).await
 }
 
-fn ready(rebuild: &[String], decrypt: &[String]) -> Result<(), String> {
+/// `run`: how long a held file is waited for in the run. This app's own scans end then, each after the mod it reads, and none
+/// of them may be taken for another program. None: the files are not asked about.
+fn ready(rebuild: &[String], decrypt: &[String], run: Option<std::time::Duration>) -> Result<(), String> {
     crate::xtra_identity::upstream_guard()?;
     crate::xtra_mutation::free()?;
     crate::xtra_lock::change(rebuild)?;
     crate::xtra_lock::change_always(decrypt)?;
-    let (game, run) = (crate::xtra_lock::game_open(), xtra_vfx_lock().is_some());
-    // a program that keeps the file where it is. In a run this app's own scans are ending (each finishes the mod it reads):
-    // waited for a moment, so none of them is taken for one
-    let held = |f: &Path| {
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(if game { 0 } else { 10 });
-        loop {
-            if !crate::xtra_lock::is_open(f) {
-                return false;
-            }
-            if std::time::Instant::now() >= until {
-                return true;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
+    let Some(wait) = run else { return Ok(()) };
+    let wait = if crate::xtra_lock::game_open() { std::time::Duration::ZERO } else { wait }; // no scan runs beside the game
+    // one that cannot be read would end as a failed read, half way, and one that cannot be moved as a rebuild for nothing
+    let free = |f: &Path| !std::fs::File::open(f).is_err_and(|e| crate::xtra_ops::io(&e).is_some()) && !crate::xtra_lock::is_open(f);
+    let files = |m: &Path, exts: &[&str]| -> Vec<PathBuf> {
+        let stem = crate::xtra_bundle::stem(&m.file_name().unwrap_or_default().to_string_lossy()).to_string();
+        let parts = (1..).map(|i| m.with_file_name(format!("{stem}_s{i}.ucas"))).take_while(|p| p.exists());
+        exts.iter().map(|x| crate::xtra_bundle::companion(m, x)).chain(parts).collect()
     };
-    // a rebuild reads the original an earlier update kept, and moves the mod itself
-    let sources = rebuild.iter().map(|m| source_of(Path::new(m)));
-    for m in rebuild.iter().chain(decrypt).map(PathBuf::from).chain(sources) {
-        let parts = (1..).map(|i| m.with_file_name(format!("{}_s{i}.ucas", crate::xtra_bundle::stem(&m.file_name().unwrap_or_default().to_string_lossy())))).take_while(|p| p.exists());
-        for f in ["pak", "bak_repak", "pak_disabled", "utoc", "ucas"].iter().map(|x| crate::xtra_bundle::companion(&m, x)).chain(parts) {
-            // one that cannot even be read would end as a failed read, half way. With Allow mod changes on, what the game has
-            // mounted cannot move all the same: asked only while it runs, or in a run (before each mod), since a scan of this
-            // app reads mods too, and either of them stops it first
-            let unread = std::fs::File::open(&f).is_err_and(|e| crate::xtra_ops::io(&e).is_some());
-            if unread || (game || run) && held(&f) {
-                return Err(crate::xtra_ops::locked(format!("{} is open in the game or in another program. Close it, then try again. Nothing was changed.", crate::xtra_dupes::bare_name(&m.with_extension("pak")))));
+    let until = std::time::Instant::now() + wait;
+    let ask = |m: &Path, exts: &[&str]| -> Result<(), String> {
+        for f in files(m, exts) {
+            while !free(&f) {
+                if std::time::Instant::now() >= until {
+                    return Err(crate::xtra_ops::locked(format!("{} is open in the game or in another program. Close it, then try again. Nothing was changed.", crate::xtra_dupes::bare_name(&m.with_extension("pak")))));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
             }
         }
+        Ok(())
+    };
+    for m in rebuild.iter().map(Path::new) {
+        ask(m, &["pak", "bak_repak", "pak_disabled", "utoc", "ucas"])?;
+        ask(&source_of(m), &["pak", "bak_repak", "pak_disabled", "utoc", "ucas"])?; // the original an earlier update kept: the rebuild reads it
     }
-    Ok(())
+    decrypt.iter().try_for_each(|m| ask(Path::new(m), &["utoc", "ucas"])) // its .pak stays as it is
 }
 
 /// A refusal comes marked as one (xtra_ops refused): pipeline.ts then counts no failure.
@@ -1702,12 +1701,21 @@ mod tests {
             let hold = std::fs::OpenOptions::new().read(true).share_mode(1).open(f.p(held)).unwrap();
             let e = place(&f.p("A_9999999_P.utoc"), &out.join("out"), true, true, false, false, &f.dir.path().join("trash")).unwrap_err();
             assert!(crate::xtra_ops::refusal(e.clone()).starts_with("[refused] ") && e.contains("The mod is as it was"), "{held}: {e}");
-            // Allow mod changes on, the game open: asked before anything is rebuilt, too
-            with(vec![Game { bypass: true, ..f.game.clone() }], || assert_eq!(ready(&[f.p("A_9999999_P.utoc").to_string_lossy().into()], &[]).is_err(), true, "{held}, the kept original included"));
-            drop(hold);
+            let (m, now) = (vec![f.p("A_9999999_P.utoc").to_string_lossy().to_string()], Some(std::time::Duration::ZERO));
+            // in the run, before the mod is rebuilt: no game, and the game open with Allow mod changes on
+            assert!(ready(&m, &[], now).is_err_and(|e| crate::xtra_ops::tagged(&e)), "{held}, the kept original included");
+            with(vec![Game { bypass: true, ..f.game.clone() }], || assert!(ready(&m, &[], now).is_err(), "{held}"));
+            assert_eq!(ready(&m, &[], None), Ok(()), "before the run one held file never stops the others");
+            assert_eq!(ready(&[], &m, now).is_ok(), held.ends_with(".pak") || held.contains("BROKEN"), "{held}: Decrypt moves the container alone");
+            // one of the app's own scans lets go in a moment
+            let t = std::time::Instant::now();
+            let lets_go = std::thread::spawn(move || { std::thread::sleep(std::time::Duration::from_millis(400)); drop(hold) });
+            assert_eq!(ready(&m, &[], Some(std::time::Duration::from_secs(10))), Ok(()), "{held}");
+            assert!(t.elapsed().as_millis() >= 300 && t.elapsed().as_secs() < 9, "{:?}", t.elapsed());
+            lets_go.join().unwrap();
             assert_eq!(f.tree(), before, "{held}");
             let _all = std::fs::OpenOptions::new().read(true).share_mode(0).open(f.p(held)).unwrap();
-            assert_eq!(ready(&[f.p("A_9999999_P.utoc").to_string_lossy().into()], &[]).is_err_and(|e| crate::xtra_ops::tagged(&e)), true, "{held} cannot be read at all, and no game runs");
+            assert!(ready(&m, &[], now).is_err_and(|e| crate::xtra_ops::tagged(&e)), "{held} cannot be read at all, and no game runs");
         }
     }
 
@@ -1716,20 +1724,20 @@ mod tests {
         use crate::xtra_lock::test::*;
         let f = Fake::new(&["A_P.pak", "B_P.pak"]);
         let (a, b) = (vec![f.p("A_P.utoc").to_string_lossy().to_string()], vec![f.p("B_P.utoc").to_string_lossy().to_string()]);
-        assert_eq!(ready(&a, &b), Ok(()), "no game");
+        assert_eq!(ready(&a, &b, None), Ok(()), "no game");
         f.state("");
-        f.run(|| assert!(ready(&a, &[]).unwrap_err().starts_with("[game_running]")));
+        f.run(|| assert!(ready(&a, &[], None).unwrap_err().starts_with("[game_running]")));
         f.loaded(&["A_P"]);
         f.run(|| {
-            assert!(ready(&a, &[]).unwrap_err().starts_with("[loaded]"));
-            assert_eq!(ready(&b, &[]), Ok(()), "only the other one is loaded");
+            assert!(ready(&a, &[], None).unwrap_err().starts_with("[loaded]"));
+            assert_eq!(ready(&b, &[], None), Ok(()), "only the other one is loaded");
         });
         with(vec![Game { bypass: true, ..f.game.clone() }], || {
-            assert_eq!(ready(&a, &[]), Ok(()), "Allow mod changes");
-            assert!(ready(&b, &a).unwrap_err().starts_with("[loaded]"), "Decrypt never followed it");
+            assert_eq!(ready(&a, &[], None), Ok(()), "Allow mod changes");
+            assert!(ready(&b, &a, None).unwrap_err().starts_with("[loaded]"), "Decrypt never followed it");
         });
         let _backup = crate::xtra_mutation::alone("a backup").unwrap();
-        assert!(ready(&a, &[]).is_err_and(|e| !crate::xtra_ops::tagged(&e)), "a backup: said, no dialog waits for it");
+        assert!(ready(&a, &[], None).is_err_and(|e| !crate::xtra_ops::tagged(&e)), "a backup: said, no dialog waits for it");
     }
 
     #[test]
