@@ -196,7 +196,7 @@ export async function fixVfxMod(o: FixOptions): Promise<VfxReport> {
   const encrypted = await invoke<boolean>('xtra_mod_encrypted', { modPath: o.modPath }).catch(e => refusal(e) ?? false)
   if (typeof encrypted === 'string') { report.status = 'refused'; report.error = encrypted; o.log?.(encrypted, 'warning') }
   if (encrypted !== true) { await forget(); return report }
-  if (o.cancelled?.()) return report
+  if (o.cancelled?.()) { await forget(); return report }
   const log = o.log ?? (() => {})
   try {
     report.output = await invoke<string>('xtra_decrypt_mod', { modPath: o.modPath })

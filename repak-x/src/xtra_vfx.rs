@@ -956,8 +956,10 @@ pub async fn xtra_vfx_ready(rebuild: Vec<String>, decrypt: Vec<String>, run: boo
 fn ready(rebuild: &[String], decrypt: &[String], run: Option<std::time::Duration>) -> Result<(), String> {
     crate::xtra_identity::upstream_guard()?;
     crate::xtra_mutation::free()?;
-    crate::xtra_lock::change(rebuild)?;
-    crate::xtra_lock::change_always(decrypt)?;
+    // a file held in place (Galacta Mode's lock finds those too) is one mod's matter: before the run it stops none of them
+    let all = |r: Result<(), String>| r.or_else(|e| if run.is_none() && e.contains("[locked]") { Ok(()) } else { Err(e) });
+    all(crate::xtra_lock::change(rebuild))?;
+    all(crate::xtra_lock::change_always(decrypt))?;
     let Some(wait) = run else { return Ok(()) };
     let wait = if crate::xtra_lock::game_open() { std::time::Duration::ZERO } else { wait }; // no scan runs beside the game
     // one that cannot be read would end as a failed read, half way, and one that cannot be moved as a rebuild for nothing
@@ -1706,6 +1708,8 @@ mod tests {
             assert!(ready(&m, &[], now).is_err_and(|e| crate::xtra_ops::tagged(&e)), "{held}, the kept original included");
             with(vec![Game { bypass: true, ..f.game.clone() }], || assert!(ready(&m, &[], now).is_err(), "{held}"));
             assert_eq!(ready(&m, &[], None), Ok(()), "before the run one held file never stops the others");
+            f.state("mounted||end");
+            f.run(|| assert!(ready(&m, &[], None).is_ok() && ready(&m, &[], now).is_err(), "{held}: in Galacta Mode, with nothing loaded, neither"));
             assert_eq!(ready(&[], &m, now).is_ok(), held.ends_with(".pak") || held.contains("BROKEN"), "{held}: Decrypt moves the container alone");
             // one of the app's own scans lets go in a moment
             let t = std::time::Instant::now();
