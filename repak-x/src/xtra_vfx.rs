@@ -222,11 +222,16 @@ pub fn xtra_vfx_release(window: Window, token: String) {
 /// its progress per mod).
 /// Each scan asks only for a mod it has work for, so a no means work is left: noted for xtra_scan_stopped.
 pub(crate) fn background_may_run() -> bool {
-    let ok = !HELD.load(std::sync::atomic::Ordering::Relaxed) && xtra_vfx_lock().is_none() && !crate::xtra_vfx_check::user_checking() && !game_running();
+    let ok = background_free();
     if !ok {
         note_stopped();
     }
     ok
+}
+
+/// `background_may_run` for background work that is no part of the checks (xtra_fingerprints.rs): a no stops none of them.
+pub(crate) fn background_free() -> bool {
+    !HELD.load(std::sync::atomic::Ordering::Relaxed) && xtra_vfx_lock().is_none() && !crate::xtra_vfx_check::user_checking() && !game_running()
 }
 
 /// is_game_process_running lists every process, so a scan of 200 mods asking once a mod listed them 200 times. The

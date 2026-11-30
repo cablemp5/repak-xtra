@@ -254,7 +254,7 @@ pub fn scan(root: &Path, paths: &[PathBuf], stamps: &[String], state: &Arc<Mutex
     }
     // (a test renames its files right after, which the reading thread could hold open)
     if !cfg!(test) && next.values().any(|p| p.hash.is_none() && p.missing_since.is_none()) {
-        fill(root.to_path_buf(), state.clone());
+        fill(state.clone());
     }
     relinks.into_iter().map(|(_, new, old)| (at(root, &old), at(root, &next[&new].path))).collect()
 }
@@ -418,41 +418,56 @@ impl Drop for Filling {
     }
 }
 
-/// Hashes the file lists of the records that have none, one mod at a time, off the scan. One at once.
-fn fill(root: PathBuf, state: Arc<Mutex<crate::AppState>>) {
+/// Hashes the file lists of the records that have none, one mod at a time, off the scan. One at once. Never while the game
+/// runs or another reader of mods is at work (xtra_vfx::background_free): it waits for them, then looks again at what the
+/// mods folder in use has left.
+fn fill(state: Arc<Mutex<crate::AppState>>) {
     if FILLING.swap(true, Ordering::SeqCst) {
         return;
     }
     std::thread::spawn(move || {
         let _filling = Filling;
-        let tried = |p: &Print| UNREADABLE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).contains(&(p.path.clone(), p.stamp.clone()));
-        let rk = root_key(&root);
-        let todo: Vec<(String, Print)> = {
-            let s = state.lock().unwrap_or_else(|e| e.into_inner());
-            s.mod_fingerprints.get(&rk).map(|m| m.iter().filter(|(_, p)| p.hash.is_none() && p.missing_since.is_none() && !tried(p)).map(|(k, p)| (k.clone(), p.clone())).collect()).unwrap_or_default()
-        };
-        let mut done = 0;
-        for (k, p) in todo {
-            let file = at(&root, &p.path);
-            let Some(h) = hash(&file).filter(|_| stamp(&file) == p.stamp) else {
-                UNREADABLE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert((p.path.clone(), p.stamp.clone()));
-                continue;
-            };
-            let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
-            // only while the record still describes that file
-            if let Some(r) = s.mod_fingerprints.get_mut(&rk).and_then(|m| m.get_mut(&k)).filter(|r| r.stamp == p.stamp && r.path == p.path) {
-                r.hash = Some(h);
-                done += 1;
-                if done % 50 == 0 {
-                    let _ = crate::save_state(&s);
-                }
-            }
-        }
-        if done > 0 {
-            let s = state.lock().unwrap_or_else(|e| e.into_inner());
-            let _ = crate::save_state(&s);
+        while !fill_while(&state, &crate::xtra_vfx::background_free) {
+            std::thread::sleep(std::time::Duration::from_secs(5));
         }
     });
+}
+
+/// `fill`'s work while `free` says so, asked before each mod. False when it stopped with mods left.
+fn fill_while(state: &Mutex<crate::AppState>, free: &dyn Fn() -> bool) -> bool {
+    let tried = |p: &Print| UNREADABLE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).contains(&(p.path.clone(), p.stamp.clone()));
+    let (root, rk, todo): (PathBuf, String, Vec<(String, Print)>) = {
+        let s = state.lock().unwrap_or_else(|e| e.into_inner());
+        let (root, rk) = (s.game_path.clone(), root_key(&s.game_path));
+        let left = s.mod_fingerprints.get(&rk).map(|m| m.iter().filter(|(_, p)| p.hash.is_none() && p.missing_since.is_none() && !tried(p)).map(|(k, p)| (k.clone(), p.clone())).collect());
+        (root, rk, left.unwrap_or_default())
+    };
+    let (mut done, mut all) = (0, true);
+    for (k, p) in todo {
+        if !free() {
+            all = false;
+            break;
+        }
+        let file = at(&root, &p.path);
+        let Some(h) = hash(&file).filter(|_| stamp(&file) == p.stamp) else {
+            UNREADABLE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert((p.path.clone(), p.stamp.clone()));
+            continue;
+        };
+        let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
+        // only while the record still describes that file
+        if let Some(r) = s.mod_fingerprints.get_mut(&rk).and_then(|m| m.get_mut(&k)).filter(|r| r.stamp == p.stamp && r.path == p.path) {
+            r.hash = Some(h);
+            done += 1;
+            if done % 50 == 0 {
+                let _ = crate::save_state(&s);
+            }
+        }
+    }
+    if done > 0 {
+        let s = state.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = crate::save_state(&s);
+    }
+    all
 }
 
 #[cfg(test)]
@@ -614,6 +629,34 @@ mod tests {
         std::fs::write(dir.path().join("Skin_9999999_P.ucas"), b"four").unwrap();
         let facts = Facts::of(&pak);
         assert_eq!((facts.utoc(), facts.ucas_len()), (Some(dir.path().join("Skin_9999999_P.utoc")), Some(4)));
+    }
+
+    #[test]
+    fn the_file_lists_wait_for_the_game_and_go_on_after_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("Paks").join("~mods");
+        std::fs::create_dir_all(&root).unwrap();
+        // not real mods: each is tried once and noted as unreadable, which says it was read
+        let state = Mutex::new(crate::AppState { game_path: root.clone(), ..Default::default() });
+        let mut all = Prints::new();
+        for n in ["A", "B", "C"] {
+            let f = root.join(format!("{n}-{}.pak", dir.path().file_name().unwrap().to_string_lossy()));
+            std::fs::write(&f, n).unwrap();
+            let (key, path) = (crate::xtra_dupes::key(&root, &f), f.file_name().unwrap().to_string_lossy().to_string());
+            all.insert(key, Print { path, stamp: stamp(&f), ..Default::default() });
+        }
+        let read = || all.values().filter(|p| UNREADABLE.lock().unwrap().get_or_insert_with(Default::default).contains(&(p.path.clone(), p.stamp.clone()))).count();
+        state.lock().unwrap().mod_fingerprints.insert(root_key(&root), all.clone());
+        assert!(!fill_while(&state, &|| false) && read() == 0, "the game runs: nothing is read");
+        let asked = std::cell::Cell::new(0);
+        let starts = || { asked.set(asked.get() + 1); asked.get() < 2 };
+        assert!(!fill_while(&state, &starts) && read() == 1, "it starts while the second mod is next");
+        assert!(fill_while(&state, &|| true) && read() == 3, "and it closes");
+        assert!(fill_while(&state, &|| panic!("nothing is left to ask for")));
+        // another mods folder was picked while it waited: that one's are left
+        state.lock().unwrap().mod_fingerprints.get_mut(&root_key(&root)).unwrap().values_mut().for_each(|p| p.stamp.push('x'));
+        state.lock().unwrap().game_path = dir.path().to_path_buf();
+        assert!(fill_while(&state, &|| panic!("this folder is not the one in use")));
     }
 
     #[test]
