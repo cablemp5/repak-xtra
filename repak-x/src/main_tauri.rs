@@ -5756,11 +5756,7 @@ async fn extract_mod_assets_inner(
 
     // Strip .bak_repak or other extensions to get clean mod name
     let mod_name = if file_name.ends_with(".bak_repak") {
-        // Remove .bak_repak and then .pak to get the base name
-        file_name
-            .trim_end_matches(".bak_repak")
-            .trim_end_matches(".pak")
-            .to_string()
+        crate::xtra_bundle::stem(&file_name).to_string() // repakxtra: the folder the app opens after (loadoutIdentity.ts modStem)
     } else {
         path.file_stem()
             .map(|s| s.to_string_lossy().to_string())

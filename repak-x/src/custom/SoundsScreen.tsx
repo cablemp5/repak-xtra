@@ -331,7 +331,7 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
   useEffect(() => { if (!Object.keys(st.names).length) setAskClear(false) }, [st]) // nothing left to clear: the ask goes, never comes back on its own
   /** Every filled slot back to the game's sound, waiting for imports first and blocking new ones until done. */
   const clearAll = async () => {
-    if (clearingRef.current || importing) return
+    if (clearingRef.current || importing || making) return
     clearingRef.current = true
     setMenuFor(null)
     const cut = ++dropSeq.current
@@ -340,7 +340,7 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
     setClearing(true)
     try {
       const failed: string[] = []
-      for (const s of SLOTS) await invoke('sounds_clear', { slot: s.id }).catch(e => { failed.push(`${s.name}: ${String(e)}`) })
+      await inOrder(async () => { for (const s of SLOTS) await invoke('sounds_clear', { slot: s.id }).catch(e => { failed.push(`${s.name}: ${String(e)}`) }) })
       if (failed.length) { cue('warning'); alert.warning(failed.length === 1 ? 'One sound was not cleared' : `${failed.length} sounds were not cleared`, failed.join(', ')) }
       await refresh()
     } finally {
@@ -374,9 +374,9 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
   const make = async () => {
     setMaking('Encoding sounds')
     try {
-      await writes.current // a clear still under way is not in it, and not on the screen either
-      await refresh()
-      await onInstall(await invoke<string>('sounds_make')) // the install card names it and puts it in the Library
+      // after what was saved or cleared so far, before anything since: what it builds is what the screen shows
+      const made = await inOrder(async () => { await refresh(); return invoke<string>('sounds_make') })
+      await onInstall(made) // the install card names it and puts it in the Library
     } catch (e) {
       cue('warning'); alert.warning('Could not make the sound mod', e instanceof Error ? e.message : String(e))
     } finally {
@@ -405,12 +405,12 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
           </label>
         </div></div>
         <div className="lo-head-tools">
-          {askClear && count ? <ConfirmRow busy={clearing || importing} yes={clearing ? 'Clearing…' : 'Clear all'} onYes={() => void clearAll()} onNo={() => setAskClear(false)}
+          {askClear && count ? <ConfirmRow busy={clearing || importing || Boolean(making)} yes={clearing ? 'Clearing…' : 'Clear all'} onYes={() => void clearAll()} onNo={() => setAskClear(false)}
             text={count === 1 ? "Clear your sound? Its slot plays the game's own again." : `Clear all ${count} sounds? Their slots play the game's own again.`} />
             : <>
               <span className="snd-total">{count ? `${count} of ${SLOTS.length} sounds replaced` : 'Nothing replaced yet'}</span>
-              {count > 0 && <button type="button" className="lo-text-btn snd-clear-all" disabled={clearing || importing} onClick={() => setAskClear(true)}
-                title={importing ? 'Wait for the sounds being read' : "Put every slot back to the game's sound"}>Clear all</button>}
+              {count > 0 && <button type="button" className="lo-text-btn snd-clear-all" disabled={clearing || importing || Boolean(making)} onClick={() => setAskClear(true)}
+                title={making ? 'Wait for the mod being made' : importing ? 'Wait for the sounds being read' : "Put every slot back to the game's sound"}>Clear all</button>}
             </>}
           <button type="button" className={`lo-text-btn snd-make${making ? ' is-working' : why ? ' is-locked' : ' is-primary'}`}
             onClick={() => { if (!making && !why) void make() }} disabled={Boolean(making) || Boolean(why)} aria-busy={Boolean(making)}
@@ -473,7 +473,7 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
                       {playing === `${s.id}:yours` ? <Square size={12} aria-hidden /> : <Play size={12} aria-hidden />}Yours
                     </button>
                     <span className="snd-sep" aria-hidden />{/* apart from Yours, so a play click never lands on clear */}
-                    <button type="button" className="lo-icon" disabled={Boolean(busy) || clearing} onClick={() => void clear(s)} title="Back to the game's sound" aria-label={`Remove your ${s.name}`}><X size={14} /></button>
+                    <button type="button" className="lo-icon" disabled={Boolean(busy) || clearing || Boolean(making)} onClick={() => void clear(s)} title="Back to the game's sound" aria-label={`Remove your ${s.name}`}><X size={14} /></button>
                   </>}
                   <button type="button" className="lo-text-btn snd-browse" aria-haspopup="menu" aria-expanded={menuFor?.slot.id === s.id} disabled={Boolean(busy) || clearing}
                     onClick={e => { const anchor = e.currentTarget; setMenuFor(m => m?.slot.id === s.id ? null : { slot: s, anchor }) }} title="Pick one of the app's own sounds">

@@ -264,8 +264,9 @@ fn list_at(root: &Path) -> Vec<Snapshot> {
 fn missing_at(snap: &Path, mods: &Path, win64: &Path) -> (Vec<(PathBuf, PathBuf)>, Vec<(PathBuf, PathBuf)>) {
     let now = files(mods);
     let have_setup: HashSet<_> = setup_files(win64).iter().map(|f| setup_key(&f.0)).collect();
-    // each file still there stands for one snapshot file of its name: the very same one first, then one in the same folder
-    // (a new priority, or switched off), then one of the same size in another folder (moved). Two mods that share a name are two mods.
+    // each file still there stands for one snapshot file of its name: the very same one first, then in the same folder one of
+    // the same priority (switched), of a bundle of the same size (a new priority), or any, then one of the same size in
+    // another folder (moved). Two mods that share a name are two mods.
     let folder = |p: &Path| p.parent().map(Path::to_path_buf).unwrap_or_default();
     let mut left: std::collections::HashMap<String, Vec<(PathBuf, u64, PathBuf)>> = std::collections::HashMap::new();
     for (p, n) in &now {
@@ -273,23 +274,34 @@ fn missing_at(snap: &Path, mods: &Path, win64: &Path) -> (Vec<(PathBuf, PathBuf)
     }
     // a file's bundle, by its own name (priority and all): two priorities of one mod are two bundles
     let stem = |p: &Path| if crate::xtra_bundle::is_main(p) { crate::xtra_bundle::stem_of(p) } else { p.file_stem().unwrap_or_default().to_string_lossy().into_owned() };
+    let bundle = |p: &Path| (folder(p), stem(p).to_lowercase());
+    // a bundle's whole size: the .pak of every mod with a container is as small as the next one's
+    let sizes = |all: &[(PathBuf, u64)]| all.iter().fold(std::collections::HashMap::new(), |mut m, (p, n)| { *m.entry(bundle(p)).or_insert(0) += n; m });
+    let mut gone: Vec<(PathBuf, u64)> = files(&snap.join("mods"));
+    let (size_now, size_then) = (sizes(&now), sizes(&gone));
     // each snapshot bundle (its folder and name) found again: where it is now, without the extension ("Sub/Cool_99_P")
     let mut found: std::collections::HashMap<(PathBuf, String), PathBuf> = std::collections::HashMap::new();
     let mut take = |p: &Path, n: u64, step: usize| {
         let Some(v) = left.get_mut(&mod_key(p)) else { return false };
-        let Some(i) = v.iter().position(|(f, m, at)| match step { 0 => crate::xtra_bundle::same_name(at, p), 1 => *f == folder(p), _ => *m == n }) else { return false };
-        let (_, _, at) = v.swap_remove(i);
-        found.insert((folder(p), stem(p).to_lowercase()), at.with_file_name(stem(&at)));
+        let of = found.get(&bundle(p)).filter(|_| !crate::xtra_bundle::is_main(p)); // a companion stands with its .pak, never in another bundle
+        let Some(i) = v.iter().position(|(f, m, at)| of.is_none_or(|b| *b == at.with_file_name(stem(at))) && match step {
+            0 => crate::xtra_bundle::same_name(at, p),
+            1 => *f == folder(p) && stem(at).eq_ignore_ascii_case(&stem(p)),
+            2 => *f == folder(p) && size_now[&bundle(at)] == size_then[&bundle(p)],
+            3 => *f == folder(p),
+            _ => *m == n,
+        }) else { return false };
+        let (_, _, at) = v.remove(i);
+        found.insert(bundle(p), at.with_file_name(stem(&at)));
         true
     };
-    let mut gone: Vec<(PathBuf, u64)> = files(&snap.join("mods"));
-    for step in 0..3 {
+    for step in 0..5 {
         gone.retain(|(p, n)| !take(p, *n, step));
     }
     let gone = gone.into_iter().map(|g| g.0);
     let gone_mods = gone.map(|p| {
         // a companion of a bundle that is still there (renamed or moved) goes back beside it, under its name now
-        let to = match (found.get(&(folder(&p), stem(&p).to_lowercase())), p.extension()) {
+        let to = match (found.get(&bundle(&p)), p.extension()) {
             // it is there under its own name: an on or off copy that is gone goes back as itself
             (Some(stay), _) if crate::xtra_bundle::same_name(stay, &p.with_file_name(stem(&p))) => p.clone(),
             // put after the name, whose own dots stay ("Skin.v2_P" is no extension). A main file takes the name a switch gives it
@@ -535,6 +547,26 @@ mod tests {
                 }
             }
             set.iter().for_each(|f| fs::remove_file(mods.join(f)).unwrap());
+            if i == 2 { // one switched off or given a new priority, the other lost: the one stays as it is, the lost one comes back
+                // the .paks are of one size, as of every mod with a container
+                let sets = t.path().join("small");
+                let what = |f: &str| if f.ends_with(".pak") { "pak".to_string() } else { f.to_string() };
+                set.iter().for_each(|f| put(&mods.join(f), &what(f)));
+                create_at(&sets, "1", &mods, &win64).unwrap();
+                for (kept, lost) in [(&set[..3], &set[3..]), (&set[3..], &set[..3])] {
+                    for raised in [false, true] {
+                        let names = if raised { ["A_999999999_P.pak".into(), "A_999999999_P.utoc".into(), "A_999999999_P.ucas".into()] }
+                            else { [kept[0].replace(".pak", ".bak_repak"), kept[1].to_string(), kept[2].to_string()] };
+                        kept.iter().zip(&names).for_each(|(f, n)| fs::rename(mods.join(f), mods.join(n)).unwrap());
+                        lost.iter().for_each(|f| fs::remove_file(mods.join(f)).unwrap());
+                        assert_eq!(restore_at(&sets.join("1"), &mods, &win64).unwrap().mods, 3, "{lost:?} {raised}");
+                        kept.iter().zip(&names).for_each(|(f, n)| assert_eq!(fs::read_to_string(mods.join(n)).unwrap(), what(f)));
+                        assert!(!mods.join(kept[0]).exists() && lost.iter().all(|f| fs::read_to_string(mods.join(f)).unwrap() == what(f)));
+                        kept.iter().zip(&names).for_each(|(f, n)| fs::rename(mods.join(n), mods.join(f)).unwrap());
+                    }
+                }
+                set.iter().for_each(|f| fs::remove_file(mods.join(f)).unwrap());
+            }
             if i == 0 { // both copies gone, their container still there
                 put(&mods.join("Two_P.utoc"), "toc");
                 assert_eq!(restore_at(&sets.join("1"), &mods, &win64).unwrap().mods, 2);
