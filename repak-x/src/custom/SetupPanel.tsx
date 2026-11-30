@@ -5,6 +5,7 @@ import { LOADER_NAME, LOADER_PAK, APP_NAME } from './edition'
 import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
+import { createPortal } from 'react-dom'
 import { motion } from 'framer-motion'
 import { Check, ChevronRight, ExternalLink, ListChecks, ShieldCheck, TriangleAlert, Wrench } from 'lucide-react'
 import { open as pickFile } from '@tauri-apps/plugin-dialog'
@@ -17,6 +18,7 @@ import { savedItem } from './storageCarryOver'
 import CopySetupReport from './CopySetupReport'
 import { noteGalactaCheck } from './setupReport'
 import { useDialogFocus } from './dialogFocus'
+import { SHOW_LOG } from './toastLog'
 import { offerUndoDelete } from './undoDelete'
 import { SnapshotCard, checkSnapshotLoss } from './SnapshotCard'
 import { SafetyCard, checkBannedPlugins } from './safetyScan'
@@ -234,6 +236,10 @@ export function SetupPanel({ alert, onClose, focus, gamePath, onPickInstall }: {
   const [confirmOff, setConfirmOff] = useState<'disable' | 'remove' | null>(null)
   const [advanced, setAdvanced] = useState(focus === 'snapshots' || focus === 'safety') // a startup toast opens it at its card
   const trap = useDialogFocus(true, onClose) // focus inside, Tab stays inside, Esc closes (an open changelog first), back to the opener
+  useEffect(() => { // a toast's Details: Logs is under this dialog
+    window.addEventListener(SHOW_LOG, onClose)
+    return () => window.removeEventListener(SHOW_LOG, onClose)
+  }, [onClose])
   const [notes, setNotes] = useState<string | null>(null)
   const [askGalacta, setAskGalacta] = useState(false) // Galacta's Remove asks first
   const [previewNext, setPreviewNext] = useState(false) // Mod previews has an install or update action
@@ -241,8 +247,8 @@ export function SetupPanel({ alert, onClose, focus, gamePath, onPickInstall }: {
   const acted = useRef(0) // bumped by every action: a quiet check that started before one is out of date
 
   // Opened from a grayed-out Generate button: straight to the Mod previews card (its top, so it can still grow as it loads)
-  // repakxtra: and a startup toast's card (Snapshots, Ban risk)
-  useEffect(() => { const card = focus && ({ previews: '.su-previews', snapshots: '.su-snapshots', safety: '.su-safety-card', installs: '.su-installs' } as Record<string, string>)[focus]; if (card) document.querySelector(card)?.scrollIntoView({ block: 'start' }) }, [focus])
+  // repakxtra: and a startup toast's card (Snapshots, Ban risk), or what Galacta Mode needs
+  useEffect(() => { const card = focus && ({ previews: '.su-previews', snapshots: '.su-snapshots', safety: '.su-safety-card', installs: '.su-installs', galacta: '.su-galacta' } as Record<string, string>)[focus]; if (card) document.querySelector(card)?.scrollIntoView({ block: 'start' }) }, [focus])
   useEffect(() => { // again when another install was picked: the bypass, Galacta, and the folders are each install's own
     let live = true // an answer about the install before never lands here
     invoke<Bypass>('setup_bypass_status').then(b => { if (live) setBypass(b) }).catch(e => { if (!live) return; setBypassError(true); alert.warning('Signature bypass not checked', String(e)) }) // repakxtra: the card says so too
@@ -328,8 +334,10 @@ export function SetupPanel({ alert, onClose, focus, gamePath, onPickInstall }: {
   const bypassNext = !bypassOn || b?.state === 'disabled' || b?.state === 'outdated'
   const galactaNext = !bypassNext && Boolean(g) && (!g!.installed || g!.disabled || g!.up_to_date === false)
 
-  return (
-    <div className="modal-overlay" onClick={onClose}>
+  // out of the header, whose own layer is under the log bar and the waiting toasts. In .app, as Settings is: the focus
+  // ring, the scrollbars, and the fields are styled there
+  return createPortal(
+    <div className="modal-overlay su-overlay" onClick={onClose}>
       <motion.div ref={trap.ref} onKeyDown={trap.onKeyDown} tabIndex={-1} className="modal-content su-modal" role="dialog" aria-modal="true" aria-label="Mod setup" onClick={e => e.stopPropagation()}
         initial={{ opacity: 0, scale: 0.97 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.15 }}>
         <div className="modal-header">
@@ -398,7 +406,7 @@ export function SetupPanel({ alert, onClose, focus, gamePath, onPickInstall }: {
             </div>}
           </section>
 
-          <section className="su-card">
+          <section className="su-card su-galacta">
             <div className="su-card-head">
               <div>
                 <h3>{LOADER_NAME}</h3>
@@ -477,7 +485,7 @@ export function SetupPanel({ alert, onClose, focus, gamePath, onPickInstall }: {
         </div>
         {notes && g && <Changelog g={g} title={notes} onClose={() => setNotes(null)} />}
       </motion.div>
-    </div>
+    </div>, document.querySelector('.app') ?? document.body,
   )
 }
 

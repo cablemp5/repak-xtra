@@ -1027,7 +1027,7 @@ pub(crate) async fn run(game_paks: &str, usmap: &str, mod_extract: &Path, files:
     }
     let read_any = read_any || (probe.is_none() && !candidates.is_empty()); // nothing to probe: as before
     let Some(old) = chosen else {
-        let why = if read_any { "No older USMAP reads the mod's Niagara files" } else { "No USMAP for an older game build could be downloaded" };
+        let why = if read_any { "No older game mappings read the mod's Niagara files" } else { "No mappings for an older game build could be downloaded" };
         // no USMAP to read them with can pass (a connection, a newer depot): tried again
         let retry = !read_any;
         return Ok(NiagaraRun { ready: true, why: Some(why.into()), files: files.iter().map(|f| NiagaraFile { file: f.clone(), edits: 0, error: Some(why.into()), retry }).collect(), ..Default::default() });

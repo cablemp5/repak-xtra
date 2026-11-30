@@ -7,6 +7,7 @@ type TailInputProps = {
   className?: string
   title?: string
   style?: CSSProperties
+  'aria-label'?: string // repakxtra
   onCommit?: (next: string) => void | Promise<void> // repakxtra: when set, the path is editable and commits on Enter or blur
 }
 
@@ -14,7 +15,7 @@ type TailInputProps = {
 // when not being edited, so long paths show their tail (file/folder name)
 // instead of getting truncated at the start.
 // repakxtra: data-clipped marks a cut-off start, which fades in (theme.css), the whole path stays in the field
-export default function TailInput({ value, id, placeholder, className, title, style, onCommit }: TailInputProps) {
+export default function TailInput({ value, id, placeholder, className, title, style, onCommit, 'aria-label': ariaLabel }: TailInputProps) {
   const inputRef = useRef<HTMLInputElement | null>(null)
   const canceled = useRef(false)
   const [draft, setDraft] = useState(value)
@@ -63,6 +64,7 @@ export default function TailInput({ value, id, placeholder, className, title, st
       placeholder={placeholder}
       className={className}
       style={style}
+      aria-label={ariaLabel}
       title={title ?? shown ?? undefined}
     />
   )

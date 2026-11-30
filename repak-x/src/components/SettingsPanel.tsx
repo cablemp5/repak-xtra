@@ -7,6 +7,7 @@ import CrashReports from '../custom/CrashReports' // repakxtra: Settings > Crash
 import { ArchiveRestore, Bug, CircleHelp, ExternalLink, FileText, FolderOpen, FolderSearch, Gauge, GraduationCap, HardDrive, Keyboard, Library, LifeBuoy, List, Palette, RefreshCw, Rocket, RotateCcw, Settings, Settings2, SlidersHorizontal, Tags, TriangleAlert, Users, WandSparkles } from 'lucide-react' // repakxtra: one icon set, brand logos below stay
 import { useDialogFocus } from '../custom/dialogFocus' // repakxtra
 import { SettingsSearch, matches, useSettingsFilter } from '../custom/settingsSearch' // repakxtra: Settings search
+import { NeedsGalacta, useNeedsGalacta } from '../custom/galactaLock' // repakxtra
 import TailInput from './ui/TailInput'
 import ConfirmRow from '../custom/ConfirmRow' // repakxtra: Auto-detect asks before it replaces a saved folder
 import { FaDiscord, FaSteam } from "react-icons/fa"
@@ -121,6 +122,7 @@ export default function SettingsPanel({ settings, onSave, onClose, theme, setThe
   const [showSubfolderMods, setShowSubfolderMods] = useState(settings.showSubfolderMods !== false);
   const [bypassGameRunningLock, setBypassGameRunningLock] = useState(settings.bypassGameRunningLock || false);
   const [galactaMode, setGalactaMode] = useState(settings.galactaMode || false); // repakxtra
+  const needsGalacta = useNeedsGalacta(galactaMode, gamePath) // repakxtra
   const [allowModOverwrite, setAllowModOverwrite] = useState(settings.allowModOverwrite || false);
   const [enableDrp, setEnableDrp] = useState(settings.enableDrp !== false);
   const [launcherType, setLauncherType] = useState<'steam' | 'epic' | 'loadingbay'>(settings.launcherType || 'steam');
@@ -243,6 +245,7 @@ export default function SettingsPanel({ settings, onSave, onClose, theme, setThe
                       <TailInput
                         value={gamePath || ''}
                         placeholder="No game path set"
+                        aria-label="Mods folder" // repakxtra: without it the path itself (its title) is the name
                         className="integrated-input"
                         onCommit={onSetGamePath}
                       />
@@ -512,8 +515,11 @@ export default function SettingsPanel({ settings, onSave, onClose, theme, setThe
                       <p className="setting-subtext">
                         {galactaMode && bypassGameRunningLock
                           ? 'On, but Allow mod changes while the game runs already opens every mod.'
+                          : galactaMode && needsGalacta === null ? '\u00a0' /* not known yet: no claim that could turn over */
+                          : galactaMode && needsGalacta
+                            ? <NeedsGalacta before={onClose} />
                           : galactaMode
-                            ? 'While the game runs, only the mods Project Galacta has loaded are locked. Its toggle key in the game unloads them.'
+                            ? 'While the game runs, only the loader and the mods Project Galacta says it has loaded are locked (every mod until it says so, or with another loader on). Its toggle key in the game unloads those mods.'
                             : 'Off: every mod is locked while the game runs. On needs Project Galacta 1.6.0 or newer.'}
                       </p>
                     </div>

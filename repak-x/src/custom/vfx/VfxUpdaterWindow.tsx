@@ -23,7 +23,7 @@ import { canonKey } from '../loadoutIdentity'
 import { modKey, useLoadouts } from '../loadoutStore'
 import { FIXED_EVENT, onHandoff, openLoadoutInMain, onReport, takeHandoff, takeReport, utocOf, type Fixed } from './handoff'
 import { KEEP_ENCRYPTED, KEEP_NAME, ORIGINALS, REPAIR_POLICY, SAFE_OFF, claimRun, readKeepEncrypted, newRunToken, onRunChange, readNaming, readOriginals, readRepairPolicy, readSafety, releaseRun, retireUnsafe, runLock, type Naming, type Originals, type RepairPolicy, type RunLock, type Safety } from './prefs'
-import { STEPS, failedNext, fixVfxMod, refusal, repairOutcome, type AssetKind, type VfxReport } from './pipeline'
+import { plainReportError, STEPS, failedNext, fixVfxMod, refusal, repairOutcome, type AssetKind, type VfxReport } from './pipeline'
 import { ENCRYPTED, VERDICTS_CHANGED, VERDICTS_RESCAN, isUnsupported, keptVerdict, needsUpdater, rescanForced, skipsUpdater, unsupportedName, verdictsChanged } from '../brokenMods'
 import { sourceOf } from '../nexusSource'
 import { openNexusPage } from '../nexus'
@@ -153,20 +153,6 @@ function placedText(r: VfxReport) {
     + (p.replaced ? ' An earlier copy is in Recently deleted.' : '')
 }
 
-/** Rewrites technical USMAP/build error strings into plain English, keeping the build numbers for the tooltip. */
-function plainReportError(error: string): { text: string; tip?: string } {
-  const builds = [...error.matchAll(/game build (\d+)/g)].map(m => m[1])
-  const tip = builds.length >= 2 ? `Mappings for build ${builds[0]}, the game is on build ${builds[1]}` : builds.length === 1 ? `Game build ${builds[0]}` : undefined
-  const text = error
-    .replace(/the saved USMAP \(game build \d+\)/g, 'the current game mappings')
-    .replace(/once the USMAP for game build \d+ is out/g, 'once the mappings for this game update are out')
-    .replace(/the USMAP for game build \d+/g, 'the mappings for this game update')
-    .replace(/If the USMAP in Advanced is current/g, 'If the game mappings in Advanced are current')
-    .replace(/the USMAP in Advanced/g, 'the game mappings in Advanced')
-    .replace(/\bUSMAP\b/g, 'game mappings')
-  return { text, tip }
-}
-
 /** A run's report under its pill. A failed one says what happened to the original and offers the one next step that
  *  fits: Retry in Best effort (a rejection only Strict makes), Try again, or the mod's page for a newer copy. */
 function Report({ r, path, on, onRetry, onRetryBest, onUsmap, busy }: { r: VfxReport; path: string; on: boolean; onRetry: () => void; onRetryBest: () => void; onUsmap: () => void; busy: boolean }) {
@@ -187,7 +173,7 @@ function Report({ r, path, on, onRetry, onRetryBest, onUsmap, busy }: { r: VfxRe
         ? <p className="vf-note">{r.counts.updated ? `Rebuilt ${r.counts.updated.toLocaleString()} of ${plural(r.assets.length, 'asset')} with ${plural(r.counts.changes, 'edit')}. ` : ''}{r.counts.left ? `${leftText(r)} ` : ''}{ownText(r) ? `${ownText(r)} ` : ''}{placedText(r)}</p>
         // a cancelled run's pill already says so: no "Cancelled." under it. An error that sends the user to the mappings
         // links to it (Advanced opens on it)
-        : err && <p className="vf-note" title={err.tip}>{err.text}{/USMAP in Advanced/.test(r.error!) && <>{' '}<button type="button" className="su-link" onClick={onUsmap}>Open the mappings setting</button></>}</p>}
+        : err && <p className="vf-note" title={err.tip}>{err.text}{/mappings in Advanced/.test(err.text) && <>{' '}<button type="button" className="su-link" onClick={onUsmap}>Open the mappings setting</button></>}</p>}
       {(r.status === 'failed' || r.status === 'mappings' || r.status === 'refused') && !r.turnedOff && <p className="vf-note">No replacement was installed. The original keeps its name and loadouts, and is {on ? 'on' : 'off'} as before.</p>}
       {r.offError && <p className="vf-note">Safety could not turn it off ({r.offError.replace(/[.!]?\s*$/, '')}), so it is still on.</p>}
       {next === 'best' && <button type="button" className="row-action" disabled={busy} onClick={onRetryBest} title="Update this mod again with Best effort, which installs what could be rebuilt"><RotateCcw size={13} aria-hidden="true" /> Retry in Best effort</button>}
@@ -634,12 +620,12 @@ export function VfxUpdaterPanel() {
 
   const browseUsmap = async () => {
     const { open: choose } = await import('@tauri-apps/plugin-dialog')
-    const p = await choose({ multiple: false, filters: [{ name: 'USMAP', extensions: ['usmap'] }] })
+    const p = await choose({ multiple: false, filters: [{ name: 'Game mappings', extensions: ['usmap'] }] })
     if (typeof p !== 'string') return
     const current = await invoke<Record<string, unknown>>('vfx_get_settings').catch(() => ({}))
     // keeps the auto-update bookkeeping. repakxtra: a failed save leaves the old USMAP in place and says so
     try { await invoke('vfx_save_settings', { settings: { ...current, usmapPath: p } }) } catch (e) {
-      addLog(`The USMAP choice was not saved. Choose it again: ${e}`, 'error'); return
+      addLog(`The game mappings choice was not saved. Choose it again: ${e}`, 'error'); return
     }
     setUsmapInfo(null) // its version, date and Up to date described the downloaded file, not this one
     setUsmap(p) // after the save: the checks it starts read the saved USMAP
@@ -1111,7 +1097,7 @@ export function VfxUpdaterPanel() {
                     onChange={v => { setKeepEncrypted(v === 'keep'); localStorage.setItem(KEEP_ENCRYPTED, v === 'keep' ? '1' : '0'); void verdictsChanged(); setReload(n => n + 1) }} />
                 </Section>
 
-                <Section icon={<MapIcon size={15} aria-hidden="true" />} title="USMAP"
+                <Section icon={<MapIcon size={15} aria-hidden="true" />} title="Game mappings"
                   about="The game's property layout. Updates read the game's files with it.">
                   <div className="vf-usmap">
                     {/* older than the game: a warning mark, never the green check */}
@@ -1119,11 +1105,11 @@ export function VfxUpdaterPanel() {
                       {usmapOk && (behind ? <AlertTriangle size={13} strokeWidth={2.25} /> : <Check size={14} strokeWidth={2.5} />)}
                     </span>
                     <div className="su-part-text">
-                      <b title={usmap ?? undefined}>{usmap ? usmapRelease(fileName(usmap)) ?? fileName(usmap) : 'No USMAP chosen'}</b>
+                      <b title={usmap ?? undefined}>{usmap ? usmapRelease(fileName(usmap)) ?? fileName(usmap) : 'No game mappings chosen'}</b>
                       <span>{usmap ? [cl && `Build ${cl}`, behind ? `the game is on ${build!.cl}` : usmapInfo?.commitDate].filter(Boolean).join(' · ') || fileName(usmap) : 'Check for updates downloads the newest from rivals-depot'}</span>
                     </div>
                     <span className="su-part-links">
-                      <button type="button" className="su-link" disabled={checking || busy} onClick={() => usmapCheck(true)} title="Download the newest USMAP from rivals-depot and use it">
+                      <button type="button" className="su-link" disabled={checking || busy} onClick={() => usmapCheck(true)} title="Download the newest game mappings from rivals-depot and use them">
                         {checking ? 'Checking…' : 'Check for updates'}
                       </button>
                       <button type="button" className="su-link" disabled={busy} onClick={browseUsmap} title="Use a .usmap file from this PC">Browse…</button>
@@ -1131,15 +1117,15 @@ export function VfxUpdaterPanel() {
                   </div>
                   {behind ? (
                     <div className="vf-behind" role="note">
-                      <p className="vf-behind-head"><AlertTriangle size={14} aria-hidden="true" /><span><b>This USMAP does not match the game.</b> It is for build {cl}, and the game updated to build {build!.cl}.</span></p>
-                      <p>Until a USMAP for build {build!.cl} is out, VFX mods with Niagara effects can only partially update. Their materials are rebuilt, and Niagara files made for the old build are left out (marked Partial in the list). Those mods need the new USMAP for a full update.</p>
-                      <p>rivals-depot usually publishes one soon after a game update. Check for updates gets it.</p>
+                      <p className="vf-behind-head"><AlertTriangle size={14} aria-hidden="true" /><span><b>These game mappings do not match the game.</b> They are for build {cl}, and the game updated to build {build!.cl}.</span></p>
+                      <p>Until the mappings for build {build!.cl} are out, VFX mods with Niagara effects can only partially update. Their materials are rebuilt, and Niagara files made for the old build are left out (marked Partial in the list). Those mods need the new mappings for a full update.</p>
+                      <p>rivals-depot usually publishes them soon after a game update. Check for updates gets them.</p>
                     </div>
                   ) : null}
                   {moved?.newest?.structs.length ? (
                     <details className="vf-moved" role="note">
                       <summary><Info size={14} aria-hidden="true" />Build {moved.newest.build} moved {plural(moved.newest.structs.length, 'class layout')}{moved.notHandled.length ? `, ${moved.notHandled.length} not rewritten here` : ''}<span className="vf-moved-more">Details</span></summary>
-                      <p>Game build {moved.newest.build} moved the property layout of {plural(moved.newest.structs.length, 'class or struct', 'classes and structs')} since build {moved.newest.from}, read from the USMAPs.</p>
+                      <p>Game build {moved.newest.build} moved the property layout of {plural(moved.newest.structs.length, 'class or struct', 'classes and structs')} since build {moved.newest.from}, read from the game mappings.</p>
                       {moved.notHandled.length ? <p>The Mod Updater does not rewrite {moved.notHandled.length === 1 ? 'this one' : `${moved.notHandled.length} of them`} itself: {moved.notHandled.slice(0, 4).join(', ')}{moved.notHandled.length > 4 ? `, and ${moved.notHandled.length - 4} more` : ''}. Blueprint mods holding the game's classes get May crash from their class check.</p> : null}
                     </details>
                   ) : null}

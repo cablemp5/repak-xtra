@@ -13,7 +13,7 @@ export type KeepDeps = { alert: ReturnType<typeof useAlert>; isBlocked: () => bo
 /** A mod's path without its on/off extension: the same mod before and after a switch. */
 export const stem = (p: string) => modBase(p).toLowerCase()
 const name = nameKey
-export const GAME_RUNNING = ['Game Running', 'Cannot toggle mods while game is running.'] as const
+export const GAME_RUNNING = ['Game running', 'Mods cannot be switched while the game is running.'] as const
 
 /** The Library's live game guard (the game runs and the bypass setting is off), for switches outside the Library: Setup's
  *  Ban risk card and Why isn't it working?. App sets it once. */
@@ -51,7 +51,7 @@ export async function turnOffWithUndo(d: KeepDeps, mods: Mod[], title: string, t
     duration: 10000,
     action: {
       label: 'Undo', onClick: async () => {
-        if (d.isBlocked()) { d.alert.warning('Game Running', 'Undo waits until the game is closed.'); return }
+        if (d.isBlocked()) { d.alert.warning('Game running', 'Undo waits until the game is closed.'); return }
         let now: Mod[]
         try { now = await invoke<Mod[]>('get_pak_files') } catch (e) { d.alert.warning('Undo not possible yet', `The mod list could not be read: ${String(e)}`); return }
         d.alert.dismissAlert(id)

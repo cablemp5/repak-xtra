@@ -596,7 +596,7 @@ async fn usmap() -> Result<String, String> {
         return Ok(p);
     }
     crate::vfx_updater::commands::vfx_check_usmap_update(true).await?;
-    path(settings()).ok_or_else(|| "No USMAP mappings file yet: open the Mod Updater once to fetch it".to_string())
+    path(settings()).ok_or_else(|| "No game mappings yet: open the Mod Updater once to fetch them".to_string())
 }
 
 /// repakxtra: Err while a patch newer than `usmap` rewrote one of `inputs` (the game packages a built-in reads, as
@@ -610,8 +610,8 @@ pub(crate) fn usmap_ready(paks: &Path, usmap: &str, inputs: &[String]) -> Result
     }
     let game = crate::xtra_vfx::game_cl(paks).unwrap_or(0);
     Err(match changed {
-        Some(c) => format!("{WAITING} The game update changed {} of the {} game files it is built from, and the USMAP for game build {game} is not out yet. It builds as soon as it is", c.len(), files.len()),
-        None => format!("{WAITING} The USMAP for game build {game} is not out yet. It builds as soon as it is"),
+        Some(c) => format!("{WAITING} The game update changed {} of the {} game files it is built from, and the mappings for game build {game} are not out yet. It builds as soon as they are", c.len(), files.len()),
+        None => format!("{WAITING} The mappings for game build {game} are not out yet. It builds as soon as they are"),
     })
 }
 

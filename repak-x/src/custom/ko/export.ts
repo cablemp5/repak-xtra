@@ -25,12 +25,12 @@ export async function buildKo(o: KoBuild): Promise<string> {
 
   o.step('Rebuilding the widget')
   const built = await invoke<string[]>('vfx_convert_json_to_uassets', { usmapPath: o.usmapPath, inputDir: `${stage}/json`, outputDir: `${stage}/out` })
-  if (!built.length) throw new Error('The widget could not be rebuilt. Check the USMAP in Setup, then try again.')
+  if (!built.length) throw new Error('The widget could not be rebuilt. Check the game mappings in the Mod Updater, then try again.')
 
   // a widget that does not read back whole with today's USMAP would crash the game: it never goes in
   o.step('Checking it')
   const unread = await invoke<string[]>('xtra_vfx_verify', { usmapPath: o.usmapPath, dir: `${stage}/out`, rels: [o.widgetRel], jsonDir: `${stage}/json`, stageDir: stage })
-  if (unread.length) throw new Error('The rebuilt widget does not read back with the game\'s USMAP, so it was not installed.')
+  if (unread.length) throw new Error('The rebuilt widget does not read back with the game mappings, so it was not installed.')
 
   o.step('Packing the mod')
   const stem = koStem(o.name)

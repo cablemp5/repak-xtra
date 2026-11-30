@@ -19,11 +19,11 @@
 - Added What changed? to each crash in Settings > Crash reports: the installs, updates, mods turned on or off, loadout switches, and app or game updates since the game launch before the crash, also in Copy setup report
 - Added smarter search to the Library and Loadouts: words match in any order, close matches show when a typo finds nothing, and a loadout shows when its name or one of its mods matches (no longer its collection's name), with Exact match and Search inside loadouts in Settings > Interface > Search
 - Changed Copy setup report to start with What to check next, then why mods might not load, what the newest crash shows, recent activity, and that crash's game log with names and ids taken out
-- Added Details to error toasts: it opens Logs on that line, and copies from Logs leave out folder paths, user names, account ids, and tokens
+- Added Details to error toasts with no button of their own: it opens Logs on that line, and copies from Logs leave out folder paths, user names, account ids, and tokens
 - Added Copy error details to the screen shown when a window breaks
 - Fixed a partial install showing Installation Complete and giving the mods that did install no tags or loadout
 - Fixed the progress bar spinning after an install was refused
-- Fixed failures with no message: a backup or cleanup running, Repak X open, Why isn't it working's second check, the Mod Updater's USMAP save, Setup's loader check, Sounds, and opening the Mod Updater or Asset Explorer
+- Fixed failures with no message: a backup or cleanup running, Repak X open, Why isn't it working's second check, the Mod Updater's game mappings save, Setup's loader check, Sounds, and opening the Mod Updater or Asset Explorer
 - Fixed Moved N mods and Backup saved claiming more than was done, and the game-close wait waiting for ever when the game could not be checked
 - Fixed a game folder that could not be saved still being used until restart
 - Changed the Mod Updater's Failed badge to orange, matching the Failed heading
@@ -41,9 +41,9 @@
 - Changed the header toolbar buttons to drop to icons with tooltips when the window gets narrow, keeping Launch labeled
 - Fixed dialogs and modals overlapping the top title bar
 - Added Clear all with an in-place confirmation to the Sounds tab, moved Built-in and Replace next to Clear with a divider, and shortened the drop hint
-- Changed toast notifications to pause their auto-dismiss timers while a modal is open and stay underneath dialogs
+- Changed toasts to wait underneath a dialog that opens over them, with their timers paused
 - Changed the Mod Updater to expand Needs an update and Failed by default, use plain-English game mapping labels, and give Add .utoc a quiet look
-- Changed Setup to highlight one blue primary next step, show Incomplete chips in amber, and use a subtle red hover on Remove
+- Changed Setup to highlight one blue primary next step, show Incomplete chips in yellow, and use a subtle red hover on Remove
 - Unified crash-finding wording across Settings, Crash reports, and Tools under Find the crashing mod
 - Added a reload error message to Project Galacta in Setup when checking its status fails
 - Changed mod priority to a 1 to 7 stepper with Unranked and a separate Special (!) switch, keeping priority and Special across reinstalls, tags, and previews
@@ -51,14 +51,14 @@
 - Made the Mods folder path editable directly in Settings with a leading fade, and added sidebar-label shortcuts to Settings search
 - Updated Settings > Done to a blue primary button, replaced remaining non-Lucide icons, and standardized sentence case across panels and dialogs
 - Removed redundant full-on dots from Loadout pages and widened the spacing before row remove buttons
-- Moved repakxtra's data into its own folder, %APPDATA%\repakxtra, so Repak X can no longer empty its Recently deleted or overwrite its files (to go back to an older version, move everything in it except hero, hero_cache.json, Usmap, character_data.json, character_data_last_check.txt, and vfx_settings.json back into %APPDATA%\Repak-X first)
+- Moved repakxtra's data into its own folder, %APPDATA%\repakxtra, so Repak X can no longer empty its Recently deleted or overwrite its files (to go back to an older version: with the game closed, start this version and let it finish any interrupted update, whose plan names the new folder, close it, then move everything in it except hero, hero_cache.json, Usmap, character_data.json, character_data_last_check.txt, and vfx_settings.json back into %APPDATA%\Repak-X)
 - Fixed tags, loadouts, previews, and install records losing their mod when Repak X 2.4.0 replaced the spaces in its file name with "_": they now follow the renamed mod when exactly one mod matches
 - Changed to Repak X v2.4.0's asset tools, so the first launch after this update reads every mod again once, in the background, which takes a while with a large library
 - Fixed a password-protected archive showing a vague unpack error: it now says to unpack it yourself and install the files inside
 - Fixed a turned-off hybrid mod not being marked Hybrid
 - Changed small wording from Repak X v2.4.0 (no exclamation marks on Copied and install messages), and the Sig Bypasser and Project Galacta tools now say why when they are off
 - Fixed same-named mods in two folders sharing their tags: each keeps its own, and tags saved before are copied to every mod with that name
-- Added tags, loadout membership, previews, install records, and Nexus sources following a mod renamed or moved outside the app (Explorer or another mod manager), matched by its size, modified time, and file list, never between two identical copies
+- Added tags, loadout membership, previews, install records, and Nexus sources following a mod renamed or moved outside the app (Explorer or another mod manager), matched by its size, modified time, and, once repakxtra has read it, its file list, never between two identical copies
 - Fixed a mod renamed or moved outside the app reading its files again for its details
 - Added dragging mods, or all checked mods, onto a folder in the Library's folder tree to move them, and a closed folder opens when you rest on it
 - Added IoStore, Legacy, and Hybrid filters under Format in the Library's Filters
@@ -69,7 +69,7 @@
 - Added Epic Games installs to what Find it and Auto-detect look for
 - Changed five heroes to the names the game uses now: Bruce Banner, The Punisher, Jeff The Land Shark, Iron Fist, and Gorr The God Butcher, and searches that look at heroes still find them by their old names
 - Fixed a backup of one game install being reported as files missing from another
-- Added Galacta Mode in Settings > Library (off by default): while the game runs, only the mods Project Galacta has loaded are locked, and the app says which key unloads them
+- Added Galacta Mode in Settings > Library (off by default, needs Project Galacta 1.6.0 or newer): while the game runs, only the loader and the mods Project Galacta says it has loaded are locked (every mod until it says so, or with another loader on), and the app says which key unloads those mods
 - Fixed mod files that could still change while the game runs, through Quick Organize, folder renames and deletes, installs over a mod, and Recompress: each now checks right before it moves a file
 - Changed loadouts and the Library's selection to switch whole or not at all when the game has one of their mods locked
 - Fixed an update, a restore from Recently deleted or a backup, and Recompress leaving half a mod when a file could not move

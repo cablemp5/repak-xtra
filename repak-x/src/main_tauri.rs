@@ -3941,7 +3941,7 @@ async fn update_mod(
     // Emit success event
     toast_events::emit_success(
         &window,
-        "Mod Updated",
+        "Mod updated",
         format!("Successfully replaced mod: {}", mod_name),
     );
     window.emit("install_complete", ()).ok();
@@ -9557,6 +9557,7 @@ fn main() {
             xtra_setup::setup_bypass,
             xtra_setup::setup_galacta_status,
             xtra_setup::setup_galacta_install,
+            xtra_setup::setup_needs_galacta, // repakxtra: Galacta Mode's next step
             get_game_path,
             set_game_path,
             auto_detect_game_path,

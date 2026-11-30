@@ -655,12 +655,15 @@ fn restore_from(root: &Path, ids: &[String], mode: Option<&str>) -> Result<usize
             RESTORED.lock().unwrap_or_else(|e| e.into_inner()).push(dir);
         }
     }
-    if errors.is_empty() {
-        Ok(restored)
-    } else {
-        let e = errors.join("; ");
+    match errors.as_slice() {
+        [] => Ok(restored),
         // refused with nothing back yet: the shared dialog asks and tries all again. Else plainly what happened
-        Err(if restored == 0 && errors.len() == 1 { e } else { format!("Restored {restored} file(s); failed: {}", crate::xtra_lock::plain(e).replace(" Nothing was changed.", "")) })
+        [e] if restored == 0 => Err(e.clone()),
+        _ => {
+            let e = errors.iter().map(|e| format!("{}.", e.trim_end_matches('.'))).collect::<Vec<_>>().join(" ");
+            let files = if restored == 1 { "1 file".to_string() } else { format!("{restored} files") };
+            Err(format!("Restored {files}. What went wrong: {}", crate::xtra_lock::plain(e).replace(" Nothing was changed.", "")))
+        }
     }
 }
 
@@ -1476,6 +1479,20 @@ mod tests {
         fs::remove_file(dir.join("notes.from.from")).unwrap();
         let _ = restore_from(&root, &["z".into()], None);
         assert_eq!(fs::read_to_string(dir.join("notes.from")).unwrap(), "notes");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_restore_that_half_works_says_so_in_sentences() {
+        let (mods, trash, base) = roots("sentences");
+        for n in ["A", "B"] {
+            let f = mods.join(format!("{n}_9999999_P.pak"));
+            put(&f, b"x");
+            discard(&reserve_in(&trash, Some(n.into())).unwrap(), &f).unwrap();
+        }
+        let e = restore_from(&trash, &["A".into(), "gone".into(), "gone2".into()], None).unwrap_err();
+        assert!(e.starts_with("Restored 1 file. What went wrong: trash gone: ") && e.contains(". trash gone2: ") && e.ends_with('.') && !e.contains(';'), "{e}");
+        assert_eq!(restore_from(&trash, &["B".into()], None), Ok(1), "one alone is not touched by it");
         let _ = fs::remove_dir_all(&base);
     }
 

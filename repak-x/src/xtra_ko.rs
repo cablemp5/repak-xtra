@@ -202,7 +202,7 @@ pub async fn xtra_ko_load(window: Window, usmap_path: String, widget: String, st
     let widget_json = json.join(format!("{widget}.json"));
     if !widget_json.exists() {
         let _ = std::fs::remove_file(&done);
-        return Err("The KO prompt could not be read. Check the USMAP in Setup, then try again.".into());
+        return Err("The KO prompt could not be read. Check the game mappings in the Mod Updater, then try again.".into());
     }
     let s = |p: &Path| p.to_string_lossy().replace('\\', "/");
     Ok(KoLoaded {
@@ -315,7 +315,7 @@ fn hero_logo_asset(hero: &str) -> Result<String, String> {
 
 async fn hero_portrait(hero: String, state: &State<'_, Arc<Mutex<AppState>>>) -> Result<KoPortrait, String> {
     let rel = hero_logo_asset(&hero)?;
-    let usmap = crate::vfx_updater::commands::saved_usmap_path().ok_or("No USMAP is available to read the hero logo.")?;
+    let usmap = crate::vfx_updater::commands::saved_usmap_path().ok_or("No game mappings are available to read the hero logo.")?;
     let _one = ONE.lock().await;
     let paks = paks(state)?;
     let base = build_dir(&paks, &usmap, "logos-").join(&hero);

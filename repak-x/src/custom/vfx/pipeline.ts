@@ -18,7 +18,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { DEFAULT_FILTER, type ColorFilter } from './filter'
 import { retireUnsafe } from './prefs'
-import { recordActivity } from '../crashTimeline'
+import { namesMore, recordActivity } from '../crashTimeline'
 import { type ColorProp, type ModParam, applyColor, isMaterialInstance, packageImports, portParam, readColors, readModParams, uncarriedPackages } from './assets'
 import { flippedPath } from '../loadoutIdentity'
 
@@ -58,6 +58,24 @@ export const repairOutcome = (r: VfxReport) => (r.status === 'mappings' ? 'Waiti
  *  may pass, else a newer copy of the mod (its page, when one is known). */
 export const failedNext = (r: Pick<VfxReport, 'status' | 'error' | 'strictOnly' | 'next'>): 'best' | 'again' | 'page' =>
   r.next ? r.next : r.strictOnly ? 'best' : unsupportedFailure(r) && !/game's files are read again/.test(r.error ?? '') ? 'page' : 'again'
+
+/** Rewrites technical USMAP/build error strings (also ones older versions saved) into plain English, keeping the build
+ *  numbers for the tooltip. Logs keep the string as it is. */
+export function plainReportError(error: string): { text: string; tip?: string } {
+  const builds = [...error.matchAll(/game build (\d+)/g)].map(m => m[1])
+  const tip = builds.length >= 2 ? `Mappings for build ${builds[0]}, the game is on build ${builds[1]}` : builds.length === 1 ? `Game build ${builds[0]}` : undefined
+  const text = error
+    .replace(/the saved USMAP \(game build \d+\)/g, 'the current game mappings')
+    .replace(/once the USMAP for game build \d+ is out/g, 'once the mappings for this game update are out')
+    .replace(/the USMAP for game build \d+/g, 'the mappings for this game update')
+    .replace(/If the USMAP in Advanced is current/g, 'If the game mappings in Advanced are current')
+    .replace(/the USMAP in Advanced/g, 'the game mappings in Advanced')
+    .replace(/(game build's) USMAP\b/g, '$1 mappings')
+    .replace(/\bUSMAP\b/g, 'game mappings')
+  return { text, tip }
+}
+/** The same for the main window, which has no Advanced section to point at. */
+export const plainToastError = (error: string) => plainReportError(error).text.replace(/ in Advanced\b/g, '')
 
 export type Placed = { fixed: string; source: string; original: string; turnedOff: boolean; replaced: boolean; trashed?: boolean; warning?: string | null }
 export type VfxReport = {
@@ -662,7 +680,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
         // one cooked for an older game build keeps that build's shader data, which the game may draw gray: said, so the
         // report and a review show it
         if (relaid.has(key) || [...relaid].some(k => key.endsWith('/' + k))) warn(`${stem(p)}: kept with its own parent material and the shader data of an older game build. It may show gray in the game.`)
-        swapped++; own.push(p); asset(p, 'passed', `Kept as it was: it uses ${extra.slice(0, 2).join(', ')}${extra.length > 2 ? ` and ${extra.length - 2} more` : ''} where the game's file does not, which an update cannot carry.`)
+        swapped++; own.push(p); asset(p, 'passed', `Kept as it was: it uses ${namesMore(extra.map(String))} where the game's file does not, which an update cannot carry.`)
       }
       else {
         const changed: string[] = [], notes: string[] = []
@@ -824,6 +842,8 @@ if (import.meta.env.DEV) {
   console.assert(repairedPaths({ ...sample, placed: { ...placed, original: 'old.pak' } }).join() === 'updated.pak', 'an original left on keeps its flag')
   console.assert(uncheckedAssets({ ...sample, counts: { ...sample.counts, left: 2, ownGame: 1 } }) === 0 && uncheckedAssets({ ...sample, counts: { ...sample.counts, unreadable: 1 }, assets: [{ name: 'a', path: 'a', kind: 'failed', detail: '' }] }) === 2, 'left-out Niagara files are safe, unread and unfixed assets are not')
   console.assert(refusal('[refused] Close it.') === 'Close it.' && refusal(new Error('[refused] A. B.')) === 'A. B.' && refusal('Not a container') === null, 'only a marked refusal is one')
+  console.assert(plainToastError('Not updated: x. If the USMAP in Advanced is current, a newer copy of the mod may be needed.') === 'Not updated: x. If the game mappings are current, a newer copy of the mod may be needed.'
+    && !/USMAP/.test(plainReportError("2 rebuilt files do not read back with the new game build's USMAP").text) && plainReportError('Check the USMAP in Advanced, then try again.').text === 'Check the game mappings in Advanced, then try again.', 'errors say game mappings, and the main window has no Advanced')
   console.assert(repairOutcome(sample) === 'Updated', 'preserved structural repair')
   console.assert(repairOutcome({ ...sample, counts: { ...sample.counts, ownGame: 1 } }) === 'Partially updated', 'permanent omission is partial')
   console.assert(repairOutcome({ ...sample, warnings: ['lost parameter'] }) === 'Updated', 'warnings alone are still Updated')

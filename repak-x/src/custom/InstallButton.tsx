@@ -22,7 +22,7 @@ export default function InstallButton({ onAddFiles, onAddFolder }: { onAddFiles:
     setOpen(false)
     const got = await pick(directory
       ? { directory: true, multiple: true, title: 'Select folders to install' }
-      : { multiple: true, title: 'Select Mods to Install', filters: [{ name: 'Mod Files', extensions: ['pak', 'zip', 'rar', '7z', OFF_EXT] }] }
+      : { multiple: true, title: 'Select mods to install', filters: [{ name: 'Mod files', extensions: ['pak', 'zip', 'rar', '7z', OFF_EXT] }] }
     ).catch(() => null)
     const paths = Array.isArray(got) ? got : got ? [got] : []
     if (paths.length) (directory ? onAddFolder : onAddFiles)(paths)

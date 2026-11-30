@@ -256,6 +256,45 @@ pub struct GalactaStatus {
     other_loader: Option<String>,
 }
 
+/// The .utoc of every Project Galacta release before 1.6.0 (1.0.0 to 1.5.2, by SHA-256, as OLD_BYPASS), the first that tells
+/// which mods the game has loaded (xtra_lock.rs). A release made later, or a build this does not know, is never one of these.
+const OLD_GALACTA: &[&str] = &[
+    "ff4ac4b4e0f6cb4ae81b8ed9d6f328da33bfdac895f40a15a745b3242eb75786",
+    "090f7985bad48e94abed4a60b9357d0e371606606439e1b314002a326b4b87ac",
+    "267a4258f2b00a8a6fd021934e1f864a52b60ab6a47da759e87f98eba273b255",
+    "cd1875dccdbab4199c2133a394c5a0605575957b05d43dcee0c7ab718358b307",
+    "a2e4035a618d206751a5c511322f122ee0463fb0881e8f5c73ce34946beb6881",
+    "9fc67486034eb6095cd91b87a06a934fef0a2f91a2b249293284e10cd52807f5",
+    "bfdac5bff52fde8067be221c8a05fe63dedd50b24983226cb5fa1a985d7841e7",
+    "8f3bc818fbf8846eab1cc210e5735e5400dbaa75b984689668168ad9e402b915",
+    "9d43a5962740cee7fb8b91ceeeb3d73bc234d88e73ca6fa834392e78ad2e8bb5",
+    "abd1cddfb31eb2e95d98fe1b3f9b0031ec00e884af9ab7246b2a85e5bc8dac68",
+    "25877aaed88def10f5d20c44278c587bd223f1e2dfaf6a495fcee72e61582294",
+    "0d1943d38bc265dee8b6b1603a2c49b4ae106f7967e14c20bd081f8d0cd2ba42",
+    #[cfg(test)]
+    "fe94357763025afcfd3c2bc18e13f64801dc0ae7841d81cd2d9d5d6d064ddc5f", // the tests' old release
+];
+
+/// Galacta Mode cannot work with what is in this mods folder: no Project Galacta is on, or only one of the old releases.
+/// Not said with another loader on (that one locks every mod too), nor while a folder cannot be read.
+fn needs_galacta(mods: &Path) -> bool {
+    let old = |p: &Path| fs::read(p.with_extension("utoc")).is_ok_and(|b| OLD_GALACTA.contains(&sha256(&b).as_str()));
+    // one right in Paks loads too. A renamed one is told by what is in it: its .utoc is far under 1 MB, the game's own are not read
+    let small = |p: &Path| fs::metadata(p.with_extension("utoc")).is_ok_and(|m| m.len() < 1 << 20);
+    let beside = mods.parent().into_iter().flat_map(|p| walkdir::WalkDir::new(p).max_depth(1));
+    walkdir::WalkDir::new(mods).into_iter().chain(beside).all(|e| e.is_ok_and(|e| {
+        let (n, p) = (e.file_name().to_string_lossy().to_lowercase(), e.path());
+        let loader = || n.contains("projectgalacta") || small(p) && crate::xtra_lock::holds_loader(p);
+        e.file_type().is_dir() || !n.ends_with(".pak") || !n.contains("projectsigeon") && (!loader() || old(p))
+    }))
+}
+
+#[tauri::command]
+pub async fn setup_needs_galacta(state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<bool, String> {
+    let mods = state.lock().unwrap().game_path.clone();
+    crate::blocking(move || Ok(needs_galacta(&mods))).await
+}
+
 /// Where Galacta's three files are now: the folder holding !ProjectGalacta_9999999_P.utoc (any ~mods subfolder).
 fn find_galacta(mods: &Path) -> Option<PathBuf> {
     find_loader(mods, GALACTA_STEM)
@@ -644,6 +683,36 @@ mod tests {
         let result = install_galacta(root.path(), root.path(), &files, &root.path().join("backups"));
         assert!(result.unwrap_err().contains("Turn off the other"));
         assert!(!root.path().join(format!("{GALACTA_STEM}.pak")).exists());
+    }
+
+    #[test]
+    fn galacta_mode_needs_a_project_galacta_that_is_on_and_new_enough() {
+        let root = tempfile::tempdir().unwrap();
+        let mods = root.path().join("~mods");
+        assert!(!needs_galacta(&mods), "a folder that cannot be read says nothing");
+        fs::create_dir_all(mods.join("sub")).unwrap();
+        assert!(needs_galacta(&mods), "none installed");
+        let put = |ext: &str, bytes: &[u8]| fs::write(mods.join("sub").join(format!("!ProjectGalacta_9999999_P.{ext}")), bytes).unwrap();
+        put("utoc", b"a newer release");
+        put("bak_repak", b"pak");
+        assert!(needs_galacta(&mods), "it is off");
+        fs::rename(mods.join("sub/!ProjectGalacta_9999999_P.bak_repak"), mods.join("sub/!ProjectGalacta_9999999_P.pak")).unwrap();
+        assert!(!needs_galacta(&mods), "a release this does not know may only not have written its file yet");
+        put("utoc", b"old galacta\nWBP_Galacta");
+        assert!(needs_galacta(&mods), "only an old release is on");
+        fs::write(root.path().join("ProjectGalacta (1).pak"), b"pak").unwrap();
+        fs::write(root.path().join("ProjectGalacta (1).utoc"), b"a newer release").unwrap();
+        assert!(!needs_galacta(&mods), "a newer one right in Paks is on too");
+        fs::remove_file(root.path().join("ProjectGalacta (1).pak")).unwrap();
+        for (utoc, needs) in [(&b"Marvel/ProjectGalacta/UI/WBP_Galacta.uasset"[..], false), (b"Mesh.uasset", true), (b"unreadable", true), (b"old galacta\nWBP_Galacta", true)] {
+            let at = mods.join(format!("zzMine{}_9999999_P.pak", utoc.len()));
+            fs::write(&at, b"").unwrap();
+            fs::write(at.with_extension("utoc"), utoc).unwrap();
+            assert_eq!(needs_galacta(&mods), needs, "a renamed one, told by its files: {}", String::from_utf8_lossy(utoc));
+            fs::remove_file(at).unwrap();
+        }
+        fs::write(mods.join("!ProjectSigeon_9999999_P.pak"), b"pak").unwrap();
+        assert!(!needs_galacta(&mods), "another loader is on: that is what locks every mod");
     }
 
     #[test]

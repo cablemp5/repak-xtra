@@ -15,7 +15,7 @@ export async function usmapPath(): Promise<string> {
   if (s.usmapPath && await invoke<boolean>('vfx_usmap_exists', { path: s.usmapPath })) return s.usmapPath
   const r = await invoke<{ localPath?: string | null }>('vfx_check_usmap_update', { force: false }).catch(() => ({ localPath: null }))
   if (r.localPath) return r.localPath
-  throw new Error(`No USMAP yet. Connect to the internet once so ${APP_NAME} can fetch it, then try again.`)
+  throw new Error(`No game mappings yet. Connect to the internet once so ${APP_NAME} can fetch them, then try again.`)
 }
 
 const cache = new Map<string, Promise<Loaded>>() // heroes opened this session, by hero and USMAP, shared while they load

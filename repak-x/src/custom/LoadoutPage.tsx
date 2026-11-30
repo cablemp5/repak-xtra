@@ -221,7 +221,7 @@ export default function LoadoutPage({ p, l, busy, onToggle, onBack, onPickMedia,
       renameSource(nameKey(mod.path), nameKey(path)) // its Nexus source too, as the Library's rename does
       await p.reload()
     } catch (e) {
-      const why = repakXOpen(e)   // other errors show the backend's own Rename Failed toast
+      const why = repakXOpen(e)   // other errors show the backend's own Rename failed toast
       if (why) p.alert.warning('Not renamed', why); else console.warn('Rename failed:', e)
     }
   }
