@@ -50,6 +50,11 @@ pub fn old_dir() -> PathBuf {
     base().join("Repak-X")
 }
 
+/// Whether `name` still has to move out of the old folder.
+pub(crate) fn pending(name: &str) -> bool {
+    fs::read_to_string(dir().join(MARKER)).ok().and_then(|t| serde_json::from_str::<Marker>(&t).ok()).is_some_and(|m| m.pending.iter().any(|n| n.eq_ignore_ascii_case(name)))
+}
+
 fn kept(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
     KEEP.contains(&n.as_str()) || n.starts_with("mods.db") || n.ends_with(".log") || n.ends_with(".log.old") || n.starts_with("character_data_backup")
@@ -288,7 +293,7 @@ fn remove_copied(from: &Path, to: &Path) -> bool {
 }
 
 /// Compared a block at a time, so a large mod never sits in memory twice.
-fn same_content(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_content(a: &Path, b: &Path) -> bool {
     use std::io::Read;
     let len = |p: &Path| fs::metadata(p).map(|m| m.len()).ok();
     if len(a).is_none() || len(a) != len(b) {

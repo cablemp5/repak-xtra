@@ -146,15 +146,25 @@ pub(crate) fn places(entry: &Path) -> Vec<PathBuf> {
     all
 }
 
-/// The entry of `file` counts as deleted now: it has its KEEP from here on.
-pub(crate) fn renew(file: &Path) -> io::Result<()> {
-    for e in fs::read_dir(file.parent().unwrap_or(file))? {
+/// The deletion counts as made now: it has its KEEP from here on.
+pub(crate) fn renew(dir: &Path) -> io::Result<()> {
+    for e in fs::read_dir(dir)? {
         let p = e?.path();
         if p.extension().is_some_and(|x| x == "from") {
             fs::File::options().write(true).open(p)?.set_modified(SystemTime::now())?;
         }
     }
     Ok(())
+}
+
+/// `discard_as` into a deletion that an earlier try may have begun: a record it left without its file is written again.
+pub(crate) fn set_aside(dir: &Path, path: &Path, home: &Path) -> io::Result<()> {
+    fs::create_dir_all(dir)?;
+    let name = file_name(path);
+    if matches!(dir.join(&name).try_exists(), Ok(false)) {
+        let _ = fs::remove_file(dir.join(format!("{name}.from")));
+    }
+    discard_as(dir, path, home)
 }
 
 /// Discards every one of `paths` into `dir`, or none: when one cannot move, the ones before it are put back, so a mod
@@ -533,11 +543,15 @@ fn restore_from(root: &Path, ids: &[String], mode: Option<&str>) -> Result<usize
                 }
             }
         }
-        let lost: Vec<String> = missing.iter().filter(|(_, o)| !o.as_os_str().is_empty() && !o.exists()).map(|(_, o)| file_name(o)).collect();
-        if records.is_empty() && !lost.is_empty() {
-            problem = problem.or(Some(format!("Not in Recently deleted any more: {}.", crate::xtra_lock::names_of(&lost))));
+        // a file there counts as this deletion's own only when none of the mod's other names is taken (else it is another mod's)
+        let of = |o: &Path| crate::xtra_bundle::companion(o, "pak").to_string_lossy().to_lowercase();
+        let another = |o: &Path| records.iter().any(|r| r.2.exists() && of(&r.2) == of(o));
+        missing.retain(|(sidecar, o)| !o.as_os_str().is_empty() || { let _ = fs::remove_file(sidecar); false });
+        let lost: Vec<String> = missing.iter().filter(|(_, o)| !o.exists() || another(o)).map(|(_, o)| file_name(o)).collect();
+        if !lost.is_empty() && (records.is_empty() || missing.iter().any(|(_, o)| another(o))) {
+            problem = problem.or(Some(format!("Not in Recently deleted any more: {}. Nothing was changed.", crate::xtra_lock::names_of(&lost))));
         }
-        let taken = records.iter().find(|(_, _, o)| o.exists()).map(|(_, _, o)| crate::xtra_dupes::bare_name(o));
+        let taken = records.iter().find(|(_, _, o)| problem.is_none() && o.exists()).map(|(_, _, o)| crate::xtra_dupes::bare_name(o));
         plans.push((dir, records, problem, taken, missing.into_iter().map(|m| m.0).collect::<Vec<_>>(), lost));
     }
     // every mod that comes back, before any file moves (a retry then restores all of them)
@@ -1281,6 +1295,22 @@ mod tests {
         fs::remove_file(dir.join("M_9999999_P.ucas")).unwrap();
         let e = restore_from(&trash, &["b".into()], None).unwrap_err();
         assert!(e.contains("M_9999999_P.ucas") && pak.exists() && !dir.exists(), "{e}");
+        // never half of it over a whole mod that has the name by now, and nothing is asked about it
+        for x in ["pak", "ucas"] {
+            put(&mods.join(format!("M_9999999_P.{x}")), b"old");
+        }
+        let dir = reserve_in(&trash, Some("b2".into())).unwrap();
+        [&pak, &ucas].iter().for_each(|f| discard(&dir, f).unwrap());
+        fs::remove_file(dir.join("M_9999999_P.ucas")).unwrap();
+        for x in ["pak", "ucas"] {
+            put(&mods.join(format!("M_9999999_P.{x}")), b"newer");
+        }
+        for mode in [None, Some("replace"), Some("keep_both")] {
+            let e = restore_from(&trash, &["b2".into()], mode).unwrap_err();
+            assert!(e.contains("M_9999999_P.ucas") && !crate::xtra_ops::tagged(&e), "{e}");
+        }
+        assert_eq!((fs::read(&pak).unwrap(), fs::read(&ucas).unwrap(), fs::read(dir.join("M_9999999_P.pak")).unwrap()), (b"newer".to_vec(), b"newer".to_vec(), b"old".to_vec()));
+        fs::remove_file(&ucas).unwrap();
         // and one with nothing left says so
         let dir = reserve_in(&trash, Some("c".into())).unwrap();
         fs::write(dir.join("M_9999999_P.ucas.from"), ucas.to_string_lossy().as_bytes()).unwrap();
