@@ -4309,6 +4309,7 @@ mod toggle_and_delete_tests {
         assert_eq!(std::fs::read_to_string(p("M_P.bak_repak")).unwrap(), "M_P.bak_repak", "the off copy is untouched");
         assert!(toggle_file(&p("Gone_P.pak"), false).is_err(), "a missing file fails without touching anything");
         let old = folder(&["M_P.pak", "M_P.pak.bak_repak"]);
+        assert!(toggle_file(&old.path().join("M_P.pak"), true).is_err(), "two off copies are never made, nothing would be replaced");
         for n in ["M_P.pak", "M_P.pak.bak_repak"] {
             assert!(toggle_file(&old.path().join(n), false).unwrap_err().contains("Both an on and an off copy of M_P are"), "{n}");
         }
@@ -5531,7 +5532,8 @@ fn toggle_file(path: &Path, allow_overwrite: bool) -> Result<PathBuf, String> {
     let new_path = crate::xtra_bundle::flipped(path);
     // turning it off: the off copy an older tool left counts too, or both would be off
     let off = crate::xtra_bundle::companion(path, "pak.bak_repak");
-    if (new_path.exists() || (path.extension().is_some_and(|x| x == "pak") && off.exists() && crate::xtra_bundle::flipped(&off) == path)) && !allow_overwrite {
+    let older = path.extension().is_some_and(|x| x == "pak") && off != new_path && off.exists() && crate::xtra_bundle::flipped(&off) == path; // nothing would replace it
+    if older || (new_path.exists() && !allow_overwrite) {
         return Err(format!("Both an on and an off copy of {} are in the mods folder. Delete one of them, then switch it.", crate::xtra_bundle::stem_of(path)));
     }
     crate::xtra_lock::change(&[path, &new_path])?; // the last thing before the rename

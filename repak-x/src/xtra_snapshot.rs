@@ -265,8 +265,8 @@ fn missing_at(snap: &Path, mods: &Path, win64: &Path) -> (Vec<(PathBuf, PathBuf)
     let now = files(mods);
     let have_setup: HashSet<_> = setup_files(win64).iter().map(|f| setup_key(&f.0)).collect();
     // each file still there stands for one snapshot file of its name: the very same one first, then in the same folder one of
-    // the same priority (switched), of a bundle of the same size (a new priority), or any, then in another folder (moved) one
-    // of a bundle of the same size, or of its own size. Two mods that share a name are two mods.
+    // the same priority (switched), of a mod with the same files (a new priority), with some of them, or any, then in another
+    // folder (moved) one of a mod with the same files, with some of them, or of its own size. Two mods that share a name are two mods.
     let folder = |p: &Path| p.parent().map(Path::to_path_buf).unwrap_or_default();
     let mut left: std::collections::HashMap<String, Vec<(PathBuf, u64, PathBuf)>> = std::collections::HashMap::new();
     for (p, n) in &now {
@@ -275,32 +275,42 @@ fn missing_at(snap: &Path, mods: &Path, win64: &Path) -> (Vec<(PathBuf, PathBuf)
     // a file's bundle, by its own name (priority and all): two priorities of one mod are two bundles
     let stem = |p: &Path| if crate::xtra_bundle::is_main(p) { crate::xtra_bundle::stem_of(p) } else { p.file_stem().unwrap_or_default().to_string_lossy().into_owned() };
     let bundle = |p: &Path| (folder(p), stem(p).to_lowercase());
-    // a bundle's whole size, its mod's files alone: the .pak of every mod with a container is as small as the next one's
-    let sizes = |all: &[(PathBuf, u64)]| all.iter().fold(std::collections::HashMap::new(), |mut m, (p, n)| {
-        let its = crate::xtra_bundle::is_main(p) || p.extension().is_some_and(|x| x.eq_ignore_ascii_case("utoc") || x.eq_ignore_ascii_case("ucas"));
-        *m.entry(bundle(p)).or_insert(0) += if its { *n } else { 0 };
+    // a bundle's mod files with their sizes (a readme has none): the .pak of every mod with a container is as small as the next one's
+    let parts = |all: &[(PathBuf, u64)]| all.iter().fold(std::collections::HashMap::new(), |mut m: std::collections::HashMap<_, Vec<(String, u64)>>, (p, n)| {
+        let its = m.entry(bundle(p)).or_default();
+        let kind = if crate::xtra_bundle::is_main(p) { "pak".into() } else { p.extension().unwrap_or_default().to_string_lossy().to_lowercase() };
+        if ["pak", "utoc", "ucas"].contains(&kind.as_str()) { its.push((kind, *n)) }
         m
     });
     let mut gone: Vec<(PathBuf, u64)> = files(&snap.join("mods"));
-    let (size_now, size_then) = (sizes(&now), sizes(&gone));
+    let (parts_now, parts_then) = (parts(&now), parts(&gone));
+    let fits = |at: &Path, p: &Path, whole: bool| {
+        let (a, b) = (&parts_now[&bundle(at)], &parts_then[&bundle(p)]);
+        !a.is_empty() && a.iter().all(|x| b.contains(x)) && (!whole || a.len() == b.len())
+    };
     // each snapshot bundle (its folder and name) found again: where it is now, without the extension ("Sub/Cool_99_P")
     let mut found: std::collections::HashMap<(PathBuf, String), PathBuf> = std::collections::HashMap::new();
+    let mut whose = std::collections::HashMap::new(); // and the other way round
     let mut take = |p: &Path, n: u64, step: usize| {
         let Some(v) = left.get_mut(&mod_key(p)) else { return false };
-        let of = found.get(&bundle(p)).filter(|_| !crate::xtra_bundle::is_main(p)); // a companion stands with its .pak, never in another bundle
-        let Some(i) = v.iter().position(|(f, m, at)| of.is_none_or(|b| crate::xtra_bundle::same_name(b, &at.with_file_name(stem(at)))) && match step {
+        // a companion stands with its .pak, never in another bundle
+        let of = found.get(&bundle(p)).filter(|_| !crate::xtra_bundle::is_main(p));
+        let its = |at: &Path| of.is_none_or(|b| crate::xtra_bundle::same_name(b, &at.with_file_name(stem(at))))
+            && (crate::xtra_bundle::is_main(p) || whose.get(&bundle(at)).is_none_or(|b| *b == bundle(p)));
+        let Some(i) = v.iter().position(|(f, m, at)| its(at) && match step {
             0 => crate::xtra_bundle::same_name(at, p),
             1 => *f == folder(p) && stem(at).eq_ignore_ascii_case(&stem(p)),
-            2 => *f == folder(p) && size_now[&bundle(at)] == size_then[&bundle(p)],
-            3 => *f == folder(p),
-            4 => size_now[&bundle(at)] == size_then[&bundle(p)],
+            2 | 3 => *f == folder(p) && fits(at, p, step == 2),
+            4 => *f == folder(p),
+            5 | 6 => fits(at, p, step == 5),
             _ => *m == n,
         }) else { return false };
         let (_, _, at) = v.remove(i);
+        whose.insert(bundle(&at), bundle(p));
         found.insert(bundle(p), at.with_file_name(stem(&at)));
         true
     };
-    for step in 0..6 {
+    for step in 0..8 {
         gone.retain(|(p, n)| !take(p, *n, step));
     }
     let gone = gone.into_iter().map(|g| g.0);
@@ -611,14 +621,37 @@ mod tests {
             put(&of(n, "ucas"), &"c".repeat(n));
         }
         put(&of(8, "txt"), "a note");
-        create_at(&root, "2", &mods, &win64).unwrap();
+        create_at(&t.path().join("snaps2"), "1", &mods, &win64).unwrap();
         for x in ["pak", "utoc", "ucas"] {
             fs::remove_file(of(7, x)).unwrap();
             fs::rename(of(8, x), of(9, x)).unwrap();
         }
-        assert_eq!(restore_at(&root.join("2"), &mods, &win64).unwrap().mods, 3);
+        assert_eq!(restore_at(&t.path().join("snaps2/1"), &mods, &win64).unwrap().mods, 3);
         assert!(of(7, "utoc").exists() && !of(8, "utoc").exists());
         fs::remove_dir_all(mods.join("P")).unwrap();
+        // the one moved lost its .utoc, and is as big as the deleted one without it
+        for (dir, toc, cas) in [("S A", 4, 8), ("S B", 7, 12)] {
+            for (x, n) in [("pak", 3), ("utoc", toc), ("ucas", cas)] {
+                put(&mods.join(dir).join(format!("S_P.{x}")), &"x".repeat(n));
+            }
+        }
+        create_at(&t.path().join("snaps4"), "1", &mods, &win64).unwrap();
+        fs::remove_dir_all(mods.join("S A")).unwrap();
+        fs::rename(mods.join("S B"), mods.join("S C")).unwrap();
+        fs::remove_file(mods.join("S C/S_P.utoc")).unwrap();
+        assert_eq!(restore_at(&t.path().join("snaps4/1"), &mods, &win64).unwrap().mods, 4);
+        assert!(fs::metadata(mods.join("S C/S_P.utoc")).unwrap().len() == 7 && mods.join("S A/S_P.ucas").exists() && !mods.join("S B").exists());
+        // notes beside two mods, of one name: the folder of one deleted, the other's renamed
+        for (dir, note) in [("N A", "the note of A"), ("N B", "B's")] {
+            put(&mods.join(dir).join(format!("{}_P.pak", &dir[2..])), dir);
+            put(&mods.join(dir).join("readme.txt"), note);
+        }
+        create_at(&t.path().join("snaps3"), "1", &mods, &win64).unwrap();
+        fs::remove_dir_all(mods.join("N A")).unwrap();
+        fs::rename(mods.join("N B"), mods.join("N C")).unwrap();
+        assert_eq!(restore_at(&t.path().join("snaps3/1"), &mods, &win64).unwrap().mods, 2);
+        assert_eq!(fs::read_to_string(mods.join("N A/readme.txt")).unwrap(), "the note of A");
+        assert!(!mods.join("N B").exists());
         // both folders renamed, their order swapped
         fs::rename(mods.join("Hero A"), mods.join("X")).unwrap();
         fs::rename(mods.join("Hero B"), mods.join("W")).unwrap();
