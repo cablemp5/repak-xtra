@@ -846,7 +846,9 @@ fn walk_mods(state: &Arc<Mutex<AppState>>, game_path: &PathBuf, since: Option<u6
     at(ListStep::Begins); // repakxtra
     let era = since.or_else(crate::xtra_mutation::era); // repakxtra: and any mod change during the walk (none before it counts)
     let seen = crate::xtra_fingerprints::records(game_path, state); // repakxtra: and any other scan's
-    let mut walked = std::collections::HashMap::new(); // repakxtra: each file's size and dates as the walk passed it (no disk call, the folder listing has them)
+    // repakxtra: each file's size and dates as the walk passed it (no disk call, the folder listing has them), by its name in any case
+    let name = |p: &Path| p.to_string_lossy().to_lowercase();
+    let mut walked = std::collections::HashMap::new();
     for entry in WalkDir::new(&game_path).into_iter().filter_entry(crate::xtra_bundle::library_walk) /* repakxtra */.filter_map(|e| e.map_err(|_| walk_failed = true).ok()) {
         // repakxtra: a .pak.off set (RivalsFPS's off state) becomes this app's off state here, so every feature knows it
         let adopted = entry.file_type().is_file().then(|| crate::xtra_offfiles::adopt(entry.path())).flatten();
@@ -856,7 +858,7 @@ fn walk_mods(state: &Arc<Mutex<AppState>>, game_path: &PathBuf, since: Option<u6
         if entry.file_type().is_dir() || crate::xtra_builtins::is_own(path) {
             continue; // repakxtra: and this app's own built-ins, which are its built-in rows
         }
-        walked.extend(entry.metadata().ok().map(|m| (path.to_path_buf(), m))); // repakxtra
+        walked.extend(entry.metadata().ok().filter(|m| m.is_file()).map(|m| (name(path), m))); // repakxtra: a link says nothing of its file
 
         let ext = path.extension().and_then(|s| s.to_str());
 
@@ -932,9 +934,9 @@ fn walk_mods(state: &Arc<Mutex<AppState>>, game_path: &PathBuf, since: Option<u6
     let relinked = !walk_failed && crate::xtra_respace::relink(game_path, &paths, &stamps, state, era, seen.clone());
     for (m, f) in mods.iter_mut().zip(facts()) {
         // of one switched, renamed, or moved since the walk, or right now (its container goes first): what the walk saw
-        let side = |ext: &str| Some(crate::xtra_bundle::companion(&m.path, ext)).filter(|p| walked.contains_key(p));
-        let pak = f.pak.as_ref().or_else(|| walked.get(&m.path));
-        let (utoc, ucas) = (f.utoc().or_else(|| side("utoc")), f.ucas_len().or_else(|| side("ucas").map(|p| walked[&p].len())));
+        let side = |ext: &str| { let p = crate::xtra_bundle::companion(&m.path, ext); walked.get(&name(&p)).map(|w| (p, w.len())) };
+        let pak = f.pak.as_ref().or_else(|| walked.get(&name(&m.path)));
+        let (utoc, ucas) = (f.utoc().or_else(|| Some(side("utoc")?.0)), f.ucas_len().or_else(|| Some(side("ucas")?.1)));
         m.utoc_path = utoc; // keeps dots in the name
         m.file_size = ucas.unwrap_or(pak.map_or(0, |m| m.len()));
         // the later of created and modified: a copy into ~mods keeps the archive's old modified date, but its created
@@ -4508,7 +4510,7 @@ mod list_mods_tests {
     #[test]
     fn a_mod_switched_while_the_list_is_read_keeps_its_size_date_and_container() {
         let r = Renamed::new();
-        for (x, bytes) in [("utoc", "toc"), ("ucas", "container")] {
+        for (x, bytes) in [("utoc", "toc"), ("UCAS", "container")] {
             std::fs::write(r.mods.join(format!("zzListHat_9999999_P.{x}")), bytes).unwrap();
         }
         let row = |l: &[ModEntry]| (l[0].file_size, l[0].modified_date, l[0].utoc_path.clone());
@@ -4519,7 +4521,7 @@ mod list_mods_tests {
         assert_eq!((names(&list), row(&list)), (vec![HAT.to_string()], before.clone()));
         std::fs::rename(&off, r.mods.join(HAT)).unwrap();
         // moved away with its container, or that part way
-        let set = ["utoc", "ucas", "pak"].map(|x| r.mods.join(format!("zzListHat_9999999_P.{x}")));
+        let set = ["utoc", "UCAS", "pak"].map(|x| r.mods.join(format!("zzListHat_9999999_P.{x}")));
         for n in 1..=2 {
             let away = |p: &PathBuf| p.with_extension(format!("{}-away", p.extension().unwrap().to_string_lossy()));
             let list = r.list(|step, _| if step == ListStep::Walked { set[..n].iter().for_each(|p| std::fs::rename(p, away(p)).unwrap()) }).0.unwrap();
