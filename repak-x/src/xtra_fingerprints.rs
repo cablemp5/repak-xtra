@@ -436,7 +436,7 @@ fn fill(state: Arc<Mutex<crate::AppState>>) {
         loop {
             if !free() {
                 std::thread::sleep(std::time::Duration::from_secs(30));
-            } else if fill_while(&state, &free) {
+            } else if fill_while(&state, &free, &hash_if) {
                 break std::mem::forget(filling); // the next one can start already
             }
         }
@@ -445,7 +445,7 @@ fn fill(state: Arc<Mutex<crate::AppState>>) {
 
 /// `fill`'s work while `free` says so, asked before each mod. True when there was none, and then the next `fill` may start:
 /// said with the state locked, so records that come after it start one and those before it are found here.
-fn fill_while(state: &Mutex<crate::AppState>, free: &dyn Fn() -> bool) -> bool {
+fn fill_while(state: &Mutex<crate::AppState>, free: &dyn Fn() -> bool, hash: &dyn Fn(&Path, &dyn Fn() -> bool) -> Option<String>) -> bool {
     let tried = |p: &Print| UNREADABLE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).contains(&(p.path.clone(), p.stamp.clone()));
     let (root, rk, todo): (PathBuf, String, Vec<(String, Print)>) = {
         let s = state.lock().unwrap_or_else(|e| e.into_inner());
@@ -465,7 +465,7 @@ fn fill_while(state: &Mutex<crate::AppState>, free: &dyn Fn() -> bool) -> bool {
         }
         let file = at(&root, &p.path);
         let held = std::cell::Cell::new(false);
-        let h = hash_if(&file, &|| { held.set(!free()); !held.get() });
+        let h = hash(&file, &|| { held.set(!free()); !held.get() });
         if held.get() {
             break; // not read, so not unreadable: looked at again
         }
@@ -656,7 +656,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("Paks").join("~mods");
         std::fs::create_dir_all(&root).unwrap();
-        // not real mods: each is tried once and noted as unreadable, which says it was read
+        // a reader that asks and reads nothing (CI has no native tool): each mod is noted as unreadable, which says it was tried
+        let hash = |_: &Path, go: &dyn Fn() -> bool| go().then(|| ()).and(None);
         let state = Mutex::new(crate::AppState { game_path: root.clone(), ..Default::default() });
         let mut all = Prints::new();
         for n in ["A", "B", "C"] {
@@ -667,22 +668,22 @@ mod tests {
         }
         let read = || all.values().filter(|p| UNREADABLE.lock().unwrap().get_or_insert_with(Default::default).contains(&(p.path.clone(), p.stamp.clone()))).count();
         state.lock().unwrap().mod_fingerprints.insert(root_key(&root), all.clone());
-        assert!(!fill_while(&state, &|| false) && read() == 0, "the game runs: nothing is read");
+        assert!(!fill_while(&state, &|| false, &hash) && read() == 0, "the game runs: nothing is read");
         let asked = std::cell::Cell::new(0);
         let starts = |n: usize| move |asked: &std::cell::Cell<usize>| { asked.set(asked.get() + 1); asked.get() < n };
-        assert!(!fill_while(&state, &|| starts(2)(&asked)) && read() == 0, "it starts while another reader holds the first one up");
+        assert!(!fill_while(&state, &|| starts(2)(&asked), &hash) && read() == 0, "it starts while another reader holds the first one up");
         asked.set(0);
-        assert!(!fill_while(&state, &|| starts(3)(&asked)) && read() == 1, "it starts while the second mod is next");
+        assert!(!fill_while(&state, &|| starts(3)(&asked), &hash) && read() == 1, "it starts while the second mod is next");
         // it opens and closes while another reader holds one up
         asked.set(0);
         let blink = || { asked.set(asked.get() + 1); asked.get() != 2 };
-        assert!(!fill_while(&state, &blink) && read() == 1, "not read is not unreadable");
-        assert!(!fill_while(&state, &|| true) && read() == 3, "and it closes");
-        assert!(fill_while(&state, &|| panic!("nothing is left to ask for")));
+        assert!(!fill_while(&state, &blink, &hash) && read() == 1, "not read is not unreadable");
+        assert!(!fill_while(&state, &|| true, &hash) && read() == 3, "and it closes");
+        assert!(fill_while(&state, &|| panic!("nothing is left to ask for"), &hash));
         // another mods folder was picked while it waited: that one's are left
         state.lock().unwrap().mod_fingerprints.get_mut(&root_key(&root)).unwrap().values_mut().for_each(|p| p.stamp.push('x'));
         state.lock().unwrap().game_path = dir.path().to_path_buf();
-        assert!(fill_while(&state, &|| panic!("this folder is not the one in use")));
+        assert!(fill_while(&state, &|| panic!("this folder is not the one in use"), &hash));
     }
 
     #[test]
