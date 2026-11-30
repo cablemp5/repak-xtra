@@ -223,12 +223,17 @@ async fn check_in(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, wo
     let (p, u, f) = (paks.to_path_buf(), utoc.clone(), details.files.clone());
     let (mics, all_known) = tauri::async_runtime::spawn_blocking(move || crate::xtra_broken::material_instances(&p, &u, &f)).await.map_err(|e| e.to_string())?;
     if mics.is_empty() {
+        if crate::xtra_uat_cli::files_of(&utoc).as_ref() != Some(&was) {
+            return Err(CHANGED.into());
+        }
         return Ok(no_materials(mods_dir, &utoc, crate::xtra_uat_cli::stamp_of(&was), all_known));
     }
     let rels = extract(paks, Some(&utoc), &filters_of(&mics, &details.files), &work.join("mod")).await?;
     // never deferred: none is a mod that was replaced meanwhile
-    finish(mod_path, usmap, mods_dir, paks, work, bases, &details.files, all_known, &rels, deep, false, &was).await?.ok_or_else(|| "The mod changed while it was checked. Check it again.".to_string())
+    finish(mod_path, usmap, mods_dir, paks, work, bases, &details.files, all_known, &rels, deep, false, &was).await?.ok_or_else(|| CHANGED.to_string())
 }
+
+const CHANGED: &str = "The mod changed while it was checked. Check it again.";
 
 // ---- what the deep search found, kept: an older container's copy of a game material never changes ----
 // Per container file (its size and time), decoder and USMAP: each material's shader data as a fingerprint, or None
