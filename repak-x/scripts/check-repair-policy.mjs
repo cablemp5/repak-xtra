@@ -38,6 +38,7 @@ const quick = declaration('src/custom/vfx/quick.ts', 'updateVfxModInPlace')
 for (const kind of [undefined, 'unknown', 'broken', 'vfx', 'risky']) {
   let options
   const scope = {
+    runOp: async (_what, op) => ({ value: await op() }), ENCRYPTED: 'Encrypted: ',
     reserved: false, nameOf: () => 'Fixture', newRunToken: () => 'fixture', findUsmap: async () => 'fixture.usmap',
     claimRun: async () => true, setUpdating() {}, readOriginals: () => 'off', readNaming: () => 'broken', readSafeOff: () => true, readSafety: () => 'trash', readKeepEncrypted: () => false, readRepairPolicy: () => 'bestEffort',
     readFilter: () => ({}), verdictOf: () => kind ? { kind } : undefined, utocOf: p => p + '.utoc', STEPS: ['Read'],
@@ -67,6 +68,7 @@ async function repair(policy, sameParameters = false, scenario = {}) {
     [dirs.vanillaJson + '/' + rel + '.json', JSON.stringify(material(1, false))],
   ])
   let placement, outcome
+  const activity = []
   async function invoke(cmd, a = {}) {
     calls.push(cmd)
     switch (cmd) {
@@ -90,10 +92,15 @@ async function repair(policy, sameParameters = false, scenario = {}) {
       case 'xtra_vfx_verify': return scenario.unverified ? [rel] : []
       case 'vfx_pack_to_iostore': return '/fixture/fixed.utoc'
       case 'xtra_safe_off_kept': return null
-      case 'xtra_vfx_place': placement = a; return { fixed: 'Fixture.pak', source: 'Fixture.pak', original: 'Fixture.bak_repak' }
+      case 'xtra_vfx_place': if (scenario.refused) throw scenario.refused
+        placement = a; return { fixed: 'Fixture.pak', source: 'Fixture.pak', original: 'Fixture.bak_repak' }
       case 'xtra_vfx_stamp': return
       case 'xtra_vfx_no_update': assert.ok(['Fixture.pak', 'Fixture.bak_repak'].includes(a.modPath), 'clear the placed output and its original'); return
       case 'xtra_vfx_run_done': return
+      case 'xtra_mod_encrypted': return Boolean(scenario.decrypt || scenario.keep)
+      case 'xtra_decrypt_mod': throw scenario.refused
+      case 'xtra_encrypt_staged': throw scenario.refused
+      case 'xtra_activity_record': activity.push(a.kind); return
       case 'xtra_vfx_outcome': outcome = a; return
       case 'xtra_vfx_turn_off': calls.push('turn_off:' + a.modPath); return null
       default: throw Error('Unexpected fixture command ' + cmd)
@@ -113,8 +120,8 @@ async function repair(policy, sameParameters = false, scenario = {}) {
   }
   const { fixVfxMod } = load(path.join(root, 'src/custom/vfx/pipeline.ts'))
   const report = await fixVfxMod({ modPath: 'Fixture.utoc', usmapPath: 'fixture.usmap', gamePaksPath: 'fixture', policy, safeOff: Boolean(scenario.safeOff),
-    trashOriginal: true, turnOffOriginal: false })
-  return { report, calls, placement, outcome }
+    trashOriginal: true, turnOffOriginal: false, decryptOnly: Boolean(scenario.decrypt), keepEncrypted: Boolean(scenario.keep) })
+  return { report, calls, placement, outcome, activity }
 }
 
 for (const same of [false, true]) {
@@ -182,4 +189,24 @@ const waits = await repair('bestEffort', false, { wait: true })
 assert.equal(waits.report.status, 'mappings')
 assert.equal(waits.outcome.status, 'waiting', 'kept as Waiting for mappings')
 assert.ok(!waits.calls.includes('vfx_extract_mod_assets') && !waits.calls.includes('xtra_vfx_place'), 'a waiting mod is left alone')
+// refused for the moment (xtra_ops.rs refused): never Failed, whatever refuses it, at either place. Nothing is saved, so
+// Needs update stays, and it can be tried again
+for (const why of ['Marvel Rivals is running. Close it, then try again. Nothing was changed.', 'The game has Fixture loaded: press F7 in the game to unload its mods, or close the game. Nothing was changed.',
+  'Fixture is open in the game or in another program. Try again in a moment, or close the game. Nothing was changed.',
+  'Repak X is open too. Close it to change mods in repakxtra: both apps change the same files.', 'A backup or a storage cleanup is running. Wait for it to finish before changing mods.']) {
+  for (const scenario of [{}, { decrypt: true }, { keep: true }]) {
+    const r = await repair('bestEffort', false, { ...scenario, refused: '[refused] ' + why })
+    const at = JSON.stringify(scenario) + ' ' + why
+    assert.equal(r.report.status, 'refused', at)
+    assert.equal(r.report.error, why, at)
+    assert.ok(!r.calls.includes('xtra_vfx_outcome'), at + ': no outcome is saved')
+    assert.ok(!r.activity.includes('update_failed'), at + ': no failed update is recorded')
+    assert.ok(!r.calls.includes('xtra_vfx_no_update'), at + ': no clearance either')
+  }
+}
+// any other error at the same places is still a failure
+for (const decrypt of [false, true]) {
+  const r = await repair('bestEffort', false, { decrypt, refused: 'Could not put the update in place: disk full. The mod is as it was.' })
+  assert.deepEqual([r.report.status, r.outcome.status, r.activity], ['failed', 'failed', ['update_failed']])
+}
 console.log('PASS repair policy: fresh selection, right-click safety, strict and best effort gates, verification, waiting for mappings, and kept outcomes')

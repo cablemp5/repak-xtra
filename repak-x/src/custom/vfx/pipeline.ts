@@ -25,8 +25,13 @@ export const STEPS = ['Reading the mod', 'Opening its materials', 'Finding its e
 
 export type AssetKind = 'updated' | 'same' | 'added' | 'passed' | 'left' | 'unreadable' | 'failed'
 export type AssetResult = { name: string; path: string; kind: AssetKind; detail: string }
-/** mappings: it needs the game's new mappings (USMAP) before it can be rebuilt whole, so it waits, never a failure */
-export type VfxStatus = 'fixed' | 'nothing' | 'failed' | 'cancelled' | 'mappings'
+/** mappings: it needs the game's new mappings (USMAP) before it can be rebuilt whole, so it waits, never a failure.
+ *  refused: the change was refused for the moment (refusal), so nothing is saved about it and Needs update stays */
+export type VfxStatus = 'fixed' | 'nothing' | 'failed' | 'cancelled' | 'mappings' | 'refused'
+
+/** Why a change was refused for the moment, in plain words: the game, Galacta Mode's lock, Repak X, a backup or cleanup,
+ *  or a file in use (xtra_ops.rs refused marks it). Null for any other error. */
+export const refusal = (e: unknown) => String(e).match(/\[refused\] ([\s\S]*)/)?.[1] ?? null
 export const incompleteAssets = (r: Pick<VfxReport, 'counts' | 'assets'>) =>
   r.counts.left + r.counts.ownGame + r.counts.unreadable + r.assets.filter(a => a.kind === 'failed').length
 
@@ -46,7 +51,7 @@ export const unsupportedFailure = (r: Pick<VfxReport, 'status' | 'error'>) =>
   r.status === 'failed' && (/without the game's class names/.test(r.error ?? '') // that extract was already read again one-shot (xtra_uat_cli.rs)
     || !/^(Not updated yet|Stopped on an unexpected problem|Not decrypted|Could not turn it off)|internet|game updated|could not be encrypted|layout could not be checked|could not be listed/i.test(r.error ?? ''))
 
-export const repairOutcome = (r: VfxReport) => (r.status === 'mappings' ? 'Waiting for mappings' : r.status !== 'fixed' ? 'Failed' : incompleteAssets(r) || r.lost ? 'Partially updated' : 'Updated')
+export const repairOutcome = (r: VfxReport) => (r.status === 'mappings' ? 'Waiting for mappings' : r.status === 'refused' ? 'Not updated' : r.status !== 'fixed' ? 'Failed' : incompleteAssets(r) || r.lost ? 'Partially updated' : 'Updated')
 
 /** What a Failed row offers: Retry in Best effort for a rejection only Strict makes, Try again for a problem another try
  *  may pass, else a newer copy of the mod (its page, when one is known). */
@@ -194,6 +199,8 @@ export async function fixVfxMod(o: FixOptions): Promise<VfxReport> {
     log(`Decrypted ${stem(o.modPath)}: the game's Season 11 check can read it now. The encrypted copy is in Recently deleted.`, 'success')
     void recordActivity('update', [report.output], [], 'decrypted')
   } catch (e) {
+    const why = refusal(e)
+    if (why) { report.status = 'refused'; report.error = why; log(why, 'warning'); return report }
     report.status = 'failed'
     report.error = `Not decrypted: ${String(e).replace(/[.!]?\s*$/, '')}. The mod was not changed. Try again later.`
     log(report.error, 'warning')
@@ -491,7 +498,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
       }
       // Keep mods encrypted: an encrypted mod's update is encrypted too, in the run's folder before anything is placed
       if (o.keepEncrypted && !o.outputDir && await invoke<boolean>('xtra_mod_encrypted', { modPath: src })) {
-        const failed = await invoke('xtra_encrypt_staged', { utoc }).then(() => null, e => String(e))
+        const failed = await invoke('xtra_encrypt_staged', { utoc }).then(() => null, e => { if (refusal(e)) throw e; return String(e) })
         if (failed) { report.error = `Not updated: the update could not be encrypted like the mod (${failed}). The mod was not changed.`; log(report.error, 'warning'); return }
       }
       const unchecked = uncheckedAssets(report)
@@ -730,7 +737,9 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
 
     await packAndPlace()
   } catch (e) {
+    const refused = refusal(e)
     if (e instanceof Cancelled) { report.status = 'cancelled'; report.error = 'Cancelled.' }
+    else if (refused) { report.status = 'refused'; report.error = refused; log(refused, 'warning') }
     else {
       // a tool's own message, said as what it is: the run stopped on it (the log keeps it word for word)
       const why = String(e instanceof Error ? e.message : e).replace(/^\[VFX\]\s*/, '').replace(/[.!]?\s*$/, '')
@@ -763,7 +772,8 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     }
     // a finished attempt that left the mod as it was, kept until the mod, the game or the mappings change (xtra_broken.rs
     // Outcome): Failed stops Needs update, Waiting reads Waiting for mappings. Any other result forgets the last one
-    if (!o.outputDir && report.status !== 'cancelled' && sameBuild && !/game updated (while|during)/.test(report.error ?? '')) {
+    // (a refused run says nothing about the mod: whatever was kept before it stays as it was)
+    if (!o.outputDir && report.status !== 'cancelled' && report.status !== 'refused' && sameBuild && !/game updated (while|during)/.test(report.error ?? '')) {
       const failed = report.status === 'failed'
       await invoke('xtra_vfx_outcome', failed || report.status === 'mappings'
         ? { modPath: o.modPath, status: failed ? 'failed' : 'waiting', error: report.error ?? null, next: failed ? failedNext(report) : null, usmap: o.usmapPath, game: buildAt || null }
@@ -777,7 +787,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     // it out, as Safety says: off, never deleted, and its Needs update flag stays so the Library still says why
     if (report.status === 'nothing' && report.counts.relaid > 0 && o.safeOff !== false && !o.outputDir) {
       const out = await retireUnsafe(o.modPath, report.error ?? 'It was made for an older game build and can crash it.')
-        .catch(e => { report.offError = String(e); log(`Could not turn it off: ${e}`, 'warning'); return false as const })
+        .catch(e => { report.offError = refusal(e) ?? String(e); log(`Could not turn it off: ${report.offError}`, 'warning'); return false as const })
       report.turnedOff = Boolean(out)
       if (out) log(`Turned ${stem(o.modPath)} off, so it cannot crash the game. Turn it back on in the Library to use it anyway.`, 'warning')
     }
@@ -793,6 +803,7 @@ if (import.meta.env.DEV) {
   console.assert(repairedPaths({ ...sample, placed, warnings: ['unverified'] }).length === 2 && repairedPaths({ ...sample, placed: { ...placed, trashed: true } }).join() === 'updated.pak', 'reviewed repairs clear too, a trashed original is gone')
   console.assert(repairedPaths({ ...sample, placed: { ...placed, original: 'old.pak' } }).join() === 'updated.pak', 'an original left on keeps its flag')
   console.assert(uncheckedAssets({ ...sample, counts: { ...sample.counts, left: 2, ownGame: 1 } }) === 0 && uncheckedAssets({ ...sample, counts: { ...sample.counts, unreadable: 1 }, assets: [{ name: 'a', path: 'a', kind: 'failed', detail: '' }] }) === 2, 'left-out Niagara files are safe, unread and unfixed assets are not')
+  console.assert(refusal('[refused] Close it.') === 'Close it.' && refusal(new Error('[refused] A. B.')) === 'A. B.' && refusal('Not a container') === null, 'only a marked refusal is one')
   console.assert(repairOutcome(sample) === 'Updated', 'preserved structural repair')
   console.assert(repairOutcome({ ...sample, counts: { ...sample.counts, ownGame: 1 } }) === 'Partially updated', 'permanent omission is partial')
   console.assert(repairOutcome({ ...sample, warnings: ['lost parameter'] }) === 'Updated', 'warnings alone are still Updated')

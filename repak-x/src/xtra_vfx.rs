@@ -841,7 +841,8 @@ fn place(source: &Path, staged_base: &Path, turn_off_original: bool, keep_name: 
             format!("{msg} The mod is as it was.")
         } else {
             plan.keep(); // the next start tries again
-            format!("{msg} Some files could not be put back: {}.", stuck.join(". "))
+            // something did change, so whatever stopped it, this is no refusal to wait out
+            crate::xtra_lock::plain(format!("{msg} Some files could not be put back: {}.", stuck.join(". ")))
         }
     };
     if let Err(e) = crate::xtra_lock::change(&touched) {
@@ -935,6 +936,22 @@ fn place(source: &Path, staged_base: &Path, turn_off_original: bool, keep_name: 
     Ok((placed, from, vec![target, kept]))
 }
 
+/// Whether the Mod Updater's run could change these mods now, asked once before it starts (and for the rest after a
+/// refusal): `rebuild` as any mod change, `decrypt` the way Decrypt asks, which no setting opens. The error keeps its tag
+/// (xtra_ops.rs), so the game open dialog shows and waits (custom/opDialogs.tsx).
+#[tauri::command]
+pub async fn xtra_vfx_ready(rebuild: Vec<String>, decrypt: Vec<String>) -> Result<(), String> {
+    crate::blocking(move || ready(&rebuild, &decrypt)).await
+}
+
+fn ready(rebuild: &[String], decrypt: &[String]) -> Result<(), String> {
+    crate::xtra_identity::upstream_guard()?;
+    crate::xtra_mutation::free()?;
+    crate::xtra_lock::change(rebuild)?;
+    crate::xtra_lock::change_always(decrypt)
+}
+
+/// A refusal comes marked as one (xtra_ops refused): pipeline.ts then counts no failure.
 #[tauri::command]
 pub async fn xtra_vfx_place(source: String, staged_base: String, turn_off_original: bool, keep_name: Option<bool>, trash_original: Option<bool>, partial: Option<bool>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Placed, String> {
     repairable(Path::new(&source))?;
@@ -942,11 +959,11 @@ pub async fn xtra_vfx_place(source: String, staged_base: String, turn_off_origin
     let state = state.inner().clone();
     crate::xtra_builtins::fixed_place(Path::new(&source))?; // its own app rebuilds it for the new game build
     crate::blocking(move || {
-    let _mutation = crate::xtra_mutation::edit()?;
-    crate::xtra_identity::upstream_guard()?;
+    let _mutation = crate::xtra_mutation::edit().map_err(crate::xtra_ops::refused)?;
+    crate::xtra_identity::upstream_guard().map_err(crate::xtra_ops::refused)?;
     // renaming or replacing containers the game has loaded: never, as every other mod change (place asks the lock)
     let trash_original = trash_original.unwrap_or(false);
-    let (placed, from, to) = place(Path::new(&source), Path::new(&staged_base), turn_off_original, keep_name.unwrap_or(true), trash_original, partial.unwrap_or(false), &crate::xtra_trash::trash_dir()).map_err(crate::xtra_lock::plain)?;
+    let (placed, from, to) = place(Path::new(&source), Path::new(&staged_base), turn_off_original, keep_name.unwrap_or(true), trash_original, partial.unwrap_or(false), &crate::xtra_trash::trash_dir()).map_err(crate::xtra_ops::refusal)?;
     let mut s = state.lock().unwrap();
     // the tags by folder + name, the old map mirrored (xtra_tags.rs)
     let dir = Path::new(&source).parent().unwrap_or(Path::new("")).to_path_buf();
@@ -964,11 +981,15 @@ pub async fn xtra_vfx_place(source: String, staged_base: String, turn_off_origin
 /// Turns the mod at `mod_path` (its .utoc, .pak or .bak_repak) off when it is on: what an update could not make safe,
 /// and a May crash mod the updater cannot rebuild, stay off rather than crash the game. Its off copy, or None when it
 /// was off already. Not while the game runs, as every other mod change. `reason` keeps it off (xtra_safe_off.rs) until
-/// the mod or the game changes, or the user turns it on anyway.
+/// the mod or the game changes, or the user turns it on anyway. A refusal comes marked (xtra_ops refused) and notes nothing.
 #[tauri::command]
 pub async fn xtra_vfx_turn_off(window: Window, mod_path: String, reason: Option<String>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Option<String>, String> {
     repairable(Path::new(&mod_path))?;
     let pak = Path::new(&mod_path).with_extension("pak");
+    if pak.is_file() {
+        crate::xtra_mutation::free().and_then(|()| crate::xtra_identity::upstream_guard()).map_err(crate::xtra_ops::refused)?;
+        crate::xtra_lock::change(&[&pak]).map_err(crate::xtra_ops::refusal)?; // toggle_file asks again
+    }
     if let Some(why) = reason.as_deref() {
         let mods_dir = state.lock().unwrap().game_path.clone();
         crate::xtra_safe_off::remember(&mods_dir, &pak, why); // off already too: it stays off
@@ -976,8 +997,7 @@ pub async fn xtra_vfx_turn_off(window: Window, mod_path: String, reason: Option<
     if !pak.is_file() {
         return Ok(None);
     }
-    crate::xtra_lock::change(&[&pak]).map_err(crate::xtra_lock::plain)?; // toggle_file asks again
-    crate::toggle_mod(pak.to_string_lossy().to_string(), window, state).await?;
+    crate::toggle_mod(pak.to_string_lossy().to_string(), window, state).await.map_err(crate::xtra_ops::refusal)?;
     Ok(Some(pak.with_extension("bak_repak").to_string_lossy().to_string()))
 }
 
@@ -1623,6 +1643,27 @@ mod tests {
             f.loaded(&["Other_P"]);
             f.run(|| assert!(update().is_ok(), "another mod loaded is no reason"));
         }
+    }
+
+    #[test]
+    fn a_run_asks_before_it_starts_and_decrypt_asks_past_the_setting() {
+        use crate::xtra_lock::test::*;
+        let f = Fake::new(&["A_P.pak", "B_P.pak"]);
+        let (a, b) = (vec![f.p("A_P.utoc").to_string_lossy().to_string()], vec![f.p("B_P.utoc").to_string_lossy().to_string()]);
+        assert_eq!(ready(&a, &b), Ok(()), "no game");
+        f.state("");
+        f.run(|| assert!(ready(&a, &[]).unwrap_err().starts_with("[game_running]")));
+        f.loaded(&["A_P"]);
+        f.run(|| {
+            assert!(ready(&a, &[]).unwrap_err().starts_with("[loaded]"));
+            assert_eq!(ready(&b, &[]), Ok(()), "only the other one is loaded");
+        });
+        with(vec![Game { bypass: true, ..f.game.clone() }], || {
+            assert_eq!(ready(&a, &[]), Ok(()), "Allow mod changes");
+            assert!(ready(&b, &a).unwrap_err().starts_with("[loaded]"), "Decrypt never followed it");
+        });
+        let _backup = crate::xtra_mutation::alone("a backup").unwrap();
+        assert!(ready(&a, &[]).is_err_and(|e| !crate::xtra_ops::tagged(&e)), "a backup: said, no dialog waits for it");
     }
 
     #[test]

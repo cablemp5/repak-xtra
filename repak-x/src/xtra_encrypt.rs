@@ -66,9 +66,9 @@ fn decrypt_to(toc: &Path, out: &Path, work: &Path) -> Result<(), String> {
 }
 
 /// Decrypts the mod at `mod_path` (its .pak, .bak_repak or .utoc) in place. Its file time stays (an install's, so the
-/// date checks still know when it was made). Returns its .utoc.
+/// date checks still know when it was made). Returns its .utoc. One refused for the moment says so (xtra_ops refused).
 fn decrypt(mod_path: &Path) -> Result<PathBuf, String> {
-    crate::xtra_identity::upstream_guard()?;
+    crate::xtra_identity::upstream_guard().map_err(crate::xtra_ops::refused)?;
     let (toc, cas) = (companion(mod_path, "utoc"), companion(mod_path, "ucas"));
     if !toc.is_file() || !cas.is_file() {
         return Err("This mod has no .utoc and .ucas to decrypt.".into());
@@ -76,8 +76,8 @@ fn decrypt(mod_path: &Path) -> Result<PathBuf, String> {
     if !encrypted(&toc) {
         return Ok(toc);
     }
-    let _mutation = crate::xtra_mutation::alone("updating it")?;
-    let allowed = || crate::xtra_lock::change_always(&[&toc]).map_err(crate::xtra_lock::plain);
+    let _mutation = crate::xtra_mutation::alone("updating it").map_err(crate::xtra_ops::refused)?;
+    let allowed = || crate::xtra_lock::change_always(&[&toc]).map_err(crate::xtra_ops::refusal);
     allowed()?;
     let parent = toc.parent().ok_or("The mod has no folder")?;
     // a staging folder the start-up sweep removes if this is cut short (xtra_bundle::sweep_staging)
@@ -87,7 +87,7 @@ fn decrypt(mod_path: &Path) -> Result<PathBuf, String> {
     let out_cas = companion(&out, "ucas");
     crate::xtra_made::stamp(&[&out, &out_cas], crate::xtra_made::made_at(&toc));
     allowed()?; // the game may have started, or loaded it, while it was decrypted
-    crate::xtra_lock::strictly(|| crate::xtra_bundle::replace_all(&[(out, toc.clone()), (out_cas, cas)])).map_err(crate::xtra_lock::plain)?;
+    crate::xtra_lock::strictly(|| crate::xtra_bundle::replace_all(&[(out, toc.clone()), (out_cas, cas)])).map_err(crate::xtra_ops::refusal)?;
     Ok(toc)
 }
 
@@ -109,11 +109,11 @@ pub async fn xtra_decrypt_mod(mod_path: String) -> Result<String, String> {
 pub async fn xtra_encrypt_staged(utoc: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let toc = PathBuf::from(utoc);
-        crate::xtra_lock::output(&toc).map_err(crate::xtra_lock::plain)?;
+        crate::xtra_lock::output(&toc).map_err(crate::xtra_ops::refusal)?;
         let dir = tempfile::Builder::new().prefix("encrypt-").tempdir_in(toc.parent().ok_or("No folder")?).map_err(|e| e.to_string())?;
         let out = dir.path().join(toc.file_name().ok_or("No file name")?);
         tool("encrypt_iostore", &toc, &out)?;
-        crate::xtra_lock::output(&toc).map_err(crate::xtra_lock::plain)?; // the tool took a while
+        crate::xtra_lock::output(&toc).map_err(crate::xtra_ops::refusal)?; // the tool took a while
         for x in ["utoc", "ucas"] {
             std::fs::rename(companion(&out, x), companion(&toc, x)).map_err(|e| e.to_string())?;
         }
@@ -208,6 +208,32 @@ mod tests {
             let shown = no_key(&format!("bad request {k} and {k}"));
             assert_eq!(shown, "bad request (key) and (key)");
         }
+    }
+
+    #[test]
+    fn a_decrypt_refused_for_the_moment_says_so() {
+        use crate::xtra_lock::test::*;
+        let f = Fake::new(&["A_P.pak", "A_P.ucas"]);
+        let toc = f.p("A_P.utoc");
+        let mut head = b"-==--==--==--==-".to_vec();
+        head.resize(144, 0);
+        head[80] = 11;
+        std::fs::write(&toc, head).unwrap();
+        let before = f.tree();
+        let marked = |r: Result<PathBuf, String>| r.unwrap_err().starts_with("[refused] ");
+        f.state("");
+        f.run(|| assert!(marked(decrypt(&toc)), "the game runs"));
+        f.loaded(&["A_P"]);
+        f.run(|| assert!(marked(decrypt(&toc)), "the game has it loaded"));
+        with(vec![Game { bypass: true, ..f.game.clone() }], || assert!(marked(decrypt(&toc)), "Allow mod changes never opens it for Decrypt"));
+        let backup = crate::xtra_mutation::alone("a backup").unwrap();
+        assert!(marked(decrypt(&toc)), "a backup runs");
+        drop(backup);
+        let change = crate::xtra_mutation::edit().unwrap();
+        assert!(marked(decrypt(&toc)), "another mod change runs");
+        drop(change);
+        assert!(!marked(decrypt(&toc)), "what is not a container is a failure");
+        assert_eq!(f.tree(), before, "nothing changed");
     }
 
     #[test]

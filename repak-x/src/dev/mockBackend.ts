@@ -630,6 +630,7 @@ function mockVfx(cmd: string, args: any): unknown {
     })
     case 'vfx_convert_json_to_uassets': return vfxStep().then(() => vfxAssets(args.outputDir))
     case 'vfx_pack_to_iostore': return vfxStep().then(() => `${args.outputBase}.utoc`)
+    case 'xtra_vfx_ready': return null
     case 'xtra_vfx_place': {
       const dir = String(args.source).replace(/[\\/][^\\/]*$/, ''), stem = String(args.source).split(/[\\/]/).pop()!.replace(/\.utoc$/i, '')
       const [, base, prio = ''] = stem.match(/^(.*?)((?:_\d+)?_P)?$/i) ?? [stem, stem]

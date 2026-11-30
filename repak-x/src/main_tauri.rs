@@ -9396,6 +9396,7 @@ fn main() {
             xtra_vfx::xtra_tool_warm, // repakxtra: the same for the Galacta converter
             xtra_vfx::xtra_vfx_detect,
             xtra_vfx::xtra_vfx_place,
+            xtra_vfx::xtra_vfx_ready,
             xtra_vfx::xtra_vfx_turn_off, // repakxtra
             xtra_safe_off::xtra_safe_off_allow, // repakxtra
             xtra_safe_off::xtra_safe_off_kept, // repakxtra
