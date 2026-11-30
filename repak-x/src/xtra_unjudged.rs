@@ -12,23 +12,25 @@ pub(crate) type Unjudged = HashMap<String, u32>;
 
 const STARTS: u32 = 2;
 
-/// A mod's key here: its layout key holds the .utoc alone, and a repair can replace only the .ucas.
+/// A mod's key here: its layout key holds the .utoc alone, and a repair can replace only a .ucas.
 pub(crate) fn key(layout_key: &str, utoc: &Path) -> String {
-    let (size, at) = crate::xtra_broken::file_stamp(&utoc.with_extension("ucas")).unwrap_or_default();
-    format!("{layout_key}|{size}|{at}")
+    let parts = crate::xtra_uat_cli::files_of(utoc).unwrap_or_default();
+    let at = |t: std::time::SystemTime| t.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    parts.iter().skip(1).fold(layout_key.to_string(), |k, (_, size, t)| format!("{k}|{size}|{}", at(*t)))
 }
 
-/// Whether enough starts could not judge it.
+/// The ones this start has noted: each is counted once in a start, and not decoded again in it.
+static NOTED: std::sync::Mutex<Option<std::collections::HashSet<String>>> = std::sync::Mutex::new(None);
+
+/// Whether enough starts could not judge it, or this one could not. One the Mod Updater's Scan forgot is asked again.
 pub(crate) fn given_up(all: &Unjudged, key: &str) -> bool {
-    all.get(key).is_some_and(|n| *n >= STARTS)
+    all.get(key).is_some_and(|n| *n >= STARTS || NOTED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|s| s.contains(key)))
 }
 
-/// This start could not judge it. Counted once in a start, however often it scans.
+/// This start could not judge it.
 pub(crate) fn note(all: &mut Unjudged, key: String) {
-    static NOTED: std::sync::Mutex<Option<std::collections::HashSet<String>>> = std::sync::Mutex::new(None);
-    if NOTED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().insert(key.clone()) {
-        *all.entry(key).or_default() += 1;
-    }
+    NOTED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().insert(key.clone());
+    *all.entry(key).or_default() += 1;
 }
 
 pub(crate) fn store() -> PathBuf {
@@ -169,17 +171,29 @@ mod tests {
         let file = d.path().join("u.json");
         assert!(load(&file).is_empty());
         let utoc = d.path().join("A_P.utoc");
+        std::fs::write(&utoc, b"toc").unwrap();
         std::fs::write(utoc.with_extension("ucas"), b"one").unwrap();
         let k = key("c:/m/a_p.utoc|1|2|usmap|build", &utoc);
         let mut all = Unjudged::new();
         note(&mut all, k.clone());
+        assert!(all[&k] == 1 && given_up(&all, &k), "not decoded again in this start");
+        all.remove(&k);
+        assert!(!given_up(&all, &k), "the Mod Updater's Scan asked for it");
         note(&mut all, k.clone());
-        assert!(all[&k] == 1 && !given_up(&all, &k), "one start is not enough, however often it scans");
-        *all.get_mut(&k).unwrap() += 1; // the next start
-        assert!(given_up(&all, &k));
-        std::fs::write(utoc.with_extension("ucas"), b"another").unwrap();
-        assert!(!given_up(&all, &key("c:/m/a_p.utoc|1|2|usmap|build", &utoc)), "its .ucas was replaced");
-        std::fs::remove_file(utoc.with_extension("ucas")).unwrap();
+        assert_eq!(all[&k], 1);
+        let other_start = k.replace("a_p", "b_p");
+        all.insert(other_start.clone(), 1);
+        assert!(!given_up(&all, &other_start), "one start is not enough for the next one");
+        all.insert(other_start.clone(), STARTS);
+        assert!(given_up(&all, &other_start));
+        for (file, text) in [(utoc.with_extension("ucas"), "another"), (d.path().join("A_P_s1.ucas"), "part")] {
+            let was = key("k", &utoc);
+            std::fs::write(file, text).unwrap();
+            assert_ne!(key("k", &utoc), was, "a repair of that part alone asks again");
+        }
+        for f in ["A_P.utoc", "A_P.ucas", "A_P_s1.ucas"] {
+            std::fs::remove_file(d.path().join(f)).unwrap();
+        }
         save(&file, &all);
         assert_eq!(load(&file), all);
         assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 1);

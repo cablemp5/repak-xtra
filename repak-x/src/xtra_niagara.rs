@@ -854,7 +854,8 @@ pub async fn xtra_vfx_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>,
         }
         let utoc = path.with_extension("utoc");
         let Some(key) = layout_key_in(&utoc, &build) else { continue };
-        if cache.contains_key(&key) || crate::xtra_unjudged::given_up(&unjudged, &crate::xtra_unjudged::key(&key, &utoc)) {
+        let asked = crate::xtra_unjudged::key(&key, &utoc);
+        if cache.contains_key(&key) || crate::xtra_unjudged::given_up(&unjudged, &asked) {
             continue;
         }
         let (st, pc) = (state.clone(), path.clone());
@@ -865,11 +866,11 @@ pub async fn xtra_vfx_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>,
             cache.insert(key, false);
             continue;
         }
-        todo.push((path, utoc, key, probes));
+        todo.push((path, utoc, key, asked, probes));
     }
     save_layouts(&cache);
     let total = todo.len();
-    for (i, (path, utoc, key, probes)) in todo.into_iter().enumerate() {
+    for (i, (path, utoc, key, asked, probes)) in todo.into_iter().enumerate() {
         // asked only before the tool runs: a mod with nothing to read never counts as work left
         if !crate::xtra_vfx::background_may_run() {
             break; // an update uses the same tool: the rest waits for the next scan
@@ -883,9 +884,10 @@ pub async fn xtra_vfx_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>,
             }
             Err(e) => {
                 log::warn!("[vfx layout] {}: {e}", utoc.display());
-                // it decodes once more: asked again, the game may have started meanwhile
-                if crate::xtra_vfx::background_may_run() && crate::xtra_unjudged::repeats(&usmap, &work, &vanilla, &probes).await {
-                    crate::xtra_unjudged::note(&mut unjudged, crate::xtra_unjudged::key(&key, &utoc));
+                // it decodes once more: asked again, the game may have started meanwhile. Counted only for the files it was
+                // decoded from
+                if crate::xtra_vfx::background_may_run() && crate::xtra_unjudged::repeats(&usmap, &work, &vanilla, &probes).await && crate::xtra_unjudged::key(&key, &utoc) == asked {
+                    crate::xtra_unjudged::note(&mut unjudged, asked);
                     crate::xtra_unjudged::save(&crate::xtra_unjudged::store(), &unjudged);
                 }
             }
