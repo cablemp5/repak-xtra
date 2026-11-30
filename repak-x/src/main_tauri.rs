@@ -5051,11 +5051,11 @@ async fn delete_folder(
     state: State<'_, Arc<Mutex<AppState>>>,
     window: Window,
 ) -> Result<xtra_trash::DeletedFolder, String> { // repakxtra: the trash ids of its files, for Undo
+    let game_path = state.lock().unwrap().game_path.clone(); // repakxtra: the one picked as it was asked for, also after a wait
     let _one = xtra_trash::ONE_MOVE.lock().await; // repakxtra: never beside a restore
     let _mutation = crate::xtra_mutation::edit()?;
     crate::xtra_identity::upstream_guard()?; // repakxtra: not while Repak X is open (both change the same files)
     // repakxtra: the files move on a blocking worker without the settings, so a big folder never holds up the rest of the app
-    let game_path = state.lock().unwrap().game_path.clone();
     crate::blocking(move || {
     let game_path = &game_path;
 
@@ -5123,10 +5123,10 @@ async fn rename_folder(
     state: State<'_, Arc<Mutex<AppState>>>,
     window: Window,
 ) -> Result<String, String> {
+    let (state, game_path) = (state.inner().clone(), state.lock().unwrap().game_path.clone()); // repakxtra: as delete_folder
     let _one = xtra_trash::ONE_MOVE.lock().await; // repakxtra: never beside a folder delete or a restore
     let _mutation = crate::xtra_mutation::edit()?;
     crate::xtra_identity::upstream_guard()?; // repakxtra: not while Repak X is open (both change the same files)
-    let (state, game_path) = (state.inner().clone(), state.lock().unwrap().game_path.clone()); // repakxtra: as delete_folder
     crate::blocking(move || {
 
     // Prevent renaming root folder
@@ -5197,10 +5197,10 @@ async fn move_folder(
     state: State<'_, Arc<Mutex<AppState>>>,
     window: Window,
 ) -> Result<String, String> {
+    let (state, game_path) = (state.inner().clone(), state.lock().unwrap().game_path.clone()); // repakxtra: as delete_folder
     let _one = xtra_trash::ONE_MOVE.lock().await; // repakxtra: never beside a folder delete or a restore
     let _mutation = crate::xtra_mutation::edit()?;
     crate::xtra_identity::upstream_guard()?; // repakxtra: not while Repak X is open (both change the same files)
-    let (state, game_path) = (state.inner().clone(), state.lock().unwrap().game_path.clone()); // repakxtra: as delete_folder
     crate::blocking(move || {
 
     let root_name = game_path
@@ -5295,9 +5295,9 @@ async fn assign_mod_to_folder(
 ) -> Result<String, String> { // repakxtra: where it ended up (Keep both gives it a new name)
     crate::xtra_builtins::fixed_place(Path::new(&mod_path))?; // repakxtra
     let _mutation = crate::xtra_mutation::edit()?;
+    let (state, game_path, allow_overwrite) = { let s = state.lock().unwrap(); (state.inner().clone(), s.game_path.clone(), s.allow_mod_overwrite) }; // repakxtra: as delete_folder
     let _one = xtra_trash::ONE_MOVE.lock().await; // repakxtra: never beside a folder delete or a restore
     crate::xtra_identity::upstream_guard()?; // repakxtra: not while Repak X is open (both change the same files)
-    let (state, game_path, allow_overwrite) = { let s = state.lock().unwrap(); (state.inner().clone(), s.game_path.clone(), s.allow_mod_overwrite) }; // repakxtra: as delete_folder
     crate::blocking(move || {
     let game_path = &game_path;
     let source_path = PathBuf::from(&mod_path);
