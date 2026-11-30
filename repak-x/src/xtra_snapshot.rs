@@ -319,9 +319,7 @@ fn missing_at(snap: &Path, mods: &Path, win64: &Path) -> (Vec<(PathBuf, PathBuf)
         gone.retain(|(p, n)| !take(p, *n, step));
     }
     let gone = gone.into_iter().map(|g| g.0);
-    let key = |p: &Path| p.to_string_lossy().to_lowercase();
-    let mut used: HashSet<String> = gone.clone().map(|p| key(&p)).collect(); // each one's own place is its own
-    let gone_mods = gone.map(|p| {
+    let mut gone_mods: Vec<(PathBuf, PathBuf)> = gone.map(|p| {
         // a companion of a bundle that is still there (renamed or moved) goes back beside it, under its name now
         let to = match (found.get(&bundle(&p)), p.extension()) {
             // it is there under its own name: an on or off copy that is gone goes back as itself
@@ -332,9 +330,15 @@ fn missing_at(snap: &Path, mods: &Path, win64: &Path) -> (Vec<(PathBuf, PathBuf)
             (Some(stay), Some(ext)) => stay.with_file_name(format!("{}.{}", stay.file_name().unwrap_or_default().to_string_lossy(), ext.to_string_lossy())),
             _ => p.clone(),
         };
-        let to = if key(&to) == key(&p) || used.insert(key(&to)) { to } else { p.clone() }; // two files never go to one place
         (p, to)
     }).collect();
+    // two files never go to one place: the one whose own place it is, or else the first, gets it, and the other goes back as itself
+    let key = |p: &Path| p.to_string_lossy().to_lowercase();
+    loop {
+        let mut used: HashSet<String> = gone_mods.iter().filter(|(p, to)| p == to).map(|(p, _)| key(p)).collect();
+        let Some(clash) = gone_mods.iter_mut().find(|(p, to)| p != to && !used.insert(key(to))) else { break };
+        clash.1 = clash.0.clone();
+    }
     let gone_setup = files(&snap.join("win64")).into_iter().map(|f| f.0).filter(|p| !have_setup.contains(&setup_key(p))).map(|p| (p.clone(), p)).collect();
     (gone_mods, gone_setup)
 }
@@ -686,6 +690,20 @@ mod tests {
         assert_eq!(restore_at(&t.path().join("snaps7/1"), &mods, &win64).unwrap().mods, 2);
         assert_eq!(fs::read_to_string(mods.join("V Z/X.pak")).unwrap(), "V Z/X.pak");
         assert_eq!(fs::read_to_string(mods.join("V A/X_P.pak")).unwrap(), "V A/X_P.pak");
+        // two mods that swapped places and lost their containers: each pair beside its own mod
+        for (dir, main, size) in [("W A", "X_P.pak_disabled", 5), ("W B", "X_P.pak", 9)] {
+            put(&mods.join(dir).join(main), &"m".repeat(size));
+            ["utoc", "ucas"].iter().for_each(|x| put(&mods.join(dir).join(format!("X_P.{x}")), dir));
+        }
+        create_at(&t.path().join("snaps8"), "1", &mods, &win64).unwrap();
+        fs::rename(mods.join("W A/X_P.pak_disabled"), mods.join("W B/X_P.pak_disabled")).unwrap();
+        fs::rename(mods.join("W B/X_P.pak"), mods.join("W A/X_P.pak")).unwrap();
+        for f in ["W A/X_P.utoc", "W A/X_P.ucas", "W B/X_P.utoc", "W B/X_P.ucas"] {
+            fs::remove_file(mods.join(f)).unwrap();
+        }
+        assert_eq!(restore_at(&t.path().join("snaps8/1"), &mods, &win64).unwrap().mods, 4);
+        assert_eq!(fs::read_to_string(mods.join("W B/X_P.utoc")).unwrap(), "W A");
+        assert_eq!(fs::read_to_string(mods.join("W A/X_P.utoc")).unwrap(), "W B");
         // notes beside two mods, of one name: the folder of one deleted, the other's renamed
         for (dir, note) in [("N A", "the note of A"), ("N B", "B's")] {
             put(&mods.join(dir).join(format!("{}_P.pak", &dir[2..])), dir);
