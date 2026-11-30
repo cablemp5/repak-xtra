@@ -3338,6 +3338,8 @@ html[data-motion="off"] .ct-pop, html[data-motion="off"] .ct-btn svg { animation
   animation: t-rise-in var(--stagger-dur) var(--stagger-ease) backwards; }
 .scan-status:hover { background: var(--quiet-hover); color: var(--text-primary); }
 .scan-status-in { display: inline-flex; align-items: center; gap: 8px; }   /* the glyph slot's gap, as in its menu */
+/* Up for a whole scan: the sweep in 30 steps a second, half the CPU of a mask redrawn at the screen's own rate */
+.scan-status .t-shimmer-all { animation-timing-function: steps(60); }
 /* the checks' menu (ScanStatus.tsx): the previews menu's look, with what stopping risks under the buttons */
 .scan-menu { left: auto; right: 0; width: 320px; }
 .scan-menu-warn { display: flex; gap: 8px; margin: 4px 0 0; padding: 10px 12px 6px; border-top: 1px solid var(--panel-border); font-size: 12px; line-height: 1.5; color: var(--text-secondary); text-wrap: pretty; }
