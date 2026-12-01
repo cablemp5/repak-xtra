@@ -626,18 +626,6 @@ fn restore_with_tags(root: &Path, ids: &[String], mode: Option<&str>, state: Opt
             problem = problem.or(Some(format!("Not in Recently deleted any more: {}. Nothing was changed.", crate::xtra_lock::names_of(&lost))));
         }
         let taken = records.iter().find(|(_, _, o)| problem.is_none() && o.exists()).map(|(_, _, o)| crate::xtra_dupes::bare_name(o));
-        plans.push((dir, records, problem, taken, missing, lost));
-    }
-    // every mod that comes back, before any file moves (a retry then restores all of them)
-    crate::xtra_lock::change(&plans.iter().flat_map(|p| mods_of(&p.1)).collect::<Vec<_>>())?;
-    if mode.is_none() {
-        if let Some(name) = plans.iter().find_map(|p| p.3.clone()) {
-            return Err(crate::xtra_ops::collision(format!("A mod named {name} is in the mods folder again.")));
-        }
-    }
-    let mut restored = 0;
-    let mut errors = Vec::new();
-    for (dir, mut records, problem, taken, missing, lost) in plans {
         let saved = if state.is_some() && !dir.join(format!("{TAG_RECORD}.from")).exists() {
             match fs::read(dir.join(TAG_RECORD)) {
                 Ok(bytes) => Some(serde_json::from_slice::<(PathBuf, Vec<String>)>(&bytes)
@@ -648,6 +636,18 @@ fn restore_with_tags(root: &Path, ids: &[String], mode: Option<&str>, state: Opt
         } else { None };
         let saved = saved.and_then(|(path, tags)| records.iter().position(|r| crate::xtra_bundle::same_name(&r.2, &path))
             .map(|i| (i, tags)));
+        plans.push((dir, records, problem, taken, missing, lost, saved));
+    }
+    // every mod that comes back, before any file moves (a retry then restores all of them)
+    crate::xtra_lock::change(&plans.iter().flat_map(|p| mods_of(&p.1)).collect::<Vec<_>>())?;
+    if mode.is_none() {
+        if let Some(name) = plans.iter().find_map(|p| p.3.clone()) {
+            return Err(crate::xtra_ops::collision(format!("A mod named {name} is in the mods folder again.")));
+        }
+    }
+    let mut restored = 0;
+    let mut errors = Vec::new();
+    for (dir, mut records, problem, taken, missing, lost, saved) in plans {
         let mut aside = Vec::new();
         let problem = problem.or_else(|| match (&taken, mode) {
             (Some(_), Some(m)) => retarget(&mut records, m, &mut aside).err(),
