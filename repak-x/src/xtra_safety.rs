@@ -93,9 +93,11 @@ fn words(name: &str) -> Vec<String> {
 }
 
 /// Whether `words` hold the phrase, its words one after another, joined or apart ("no recoil", "norecoil", "noscreen shake"), the last
-/// one plural or not. Whole words only: "No Trace Recolor" is not "no tracer", and "Techno Impact" removes nothing.
+/// one plural or not, or run together with what it means ("bulletholes", "muzzleflash"). Whole words only: "No Trace Recolor" is
+/// not "no tracer", "No Bulletin" is no bullet, and "Techno Impact" removes nothing.
 fn says(words: &[String], phrase: &[&str]) -> bool {
-    let (whole, plural) = (phrase.concat(), phrase.concat() + "s");
+    const MORE: &[&str] = &["", "s", "hole", "holes", "mark", "marks", "flash", "flashes", "sound", "sounds", "fire", "frame", "frames", "effect", "effects", "fx", "vfx", "sfx", "mod"];
+    let whole = phrase.concat();
     let ends: Vec<usize> = phrase.iter().scan(0, |at, w| { *at += w.len(); Some(*at) }).collect();
     (0..words.len()).any(|i| {
         let mut said = String::new();
@@ -103,7 +105,7 @@ fn says(words: &[String], phrase: &[&str]) -> bool {
             // a word of the name ends where one of the phrase does, or it is another word
             let fits = said.is_empty() || ends.contains(&said.len());
             said += w;
-            fits && (said == whole || said == plural)
+            fits && said.strip_prefix(whole.as_str()).is_some_and(|rest| MORE.contains(&rest))
         })
     })
 }
@@ -124,7 +126,7 @@ fn by_name(path: &Path) -> Option<(String, String)> {
 /// the other four are CS_ files in a CameraShake folder). Not a folder's name, nor a picture, material, model, or effect.
 fn is_shake(k: &str) -> bool {
     let (folder, name) = k.rsplit_once('/').unwrap_or(("", k));
-    if ["t_", "m_", "mi_", "mf_", "sk_", "sm_", "ns_", "ne_"].iter().any(|p| name.starts_with(p)) {
+    if !name.ends_with(".uasset") || ["t_", "m_", "mi_", "mf_", "sk_", "sm_", "ns_", "ne_"].iter().any(|p| name.starts_with(p)) {
         return false;
     }
     ["camerashake", "camera_shake", "recoil"].iter().any(|w| name.contains(w))
@@ -138,7 +140,7 @@ fn is_played_map(k: &str) -> bool {
         "marvel/environment/lobby/", "marvel/environment/multilobby/", "marvel/environment/mvp/", "marvel/environment/showitem/",
         "marvel/maps/lobby/", "marvel/maps/multilobby/", "marvel/maps/teamlobby/", "marvel/maps/mvp/", "marvel/maps/battlepass/",
     ];
-    !SCENES.iter().any(|s| k.starts_with(s)) && ["marvel/environment/", "marvel/maps/", "marvel/levels/"].iter().any(|d| k.starts_with(d))
+    crate::xtra_broken::is_package(k) && !SCENES.iter().any(|s| k.starts_with(s)) && ["marvel/environment/", "marvel/maps/", "marvel/levels/"].iter().any(|d| k.starts_with(d))
 }
 
 /// What a mod's files say about it, the first rule that matches. `files` as the mod lists them, any mount root.
@@ -270,7 +272,7 @@ mod tests {
         for n in ["Techno Impact VFX", "Casino Bullet Skin", "Volcano Shake Emote", "Domino Tracer", "PianoTracer", "Kimono Muzzle", "No Trace Recolor", "No Bulletin Board", "No Shakespeare", "No Impactful Colors", "techno_impact", "TechnoImpact"] {
             assert!(by_name(Path::new(&format!("{n}_9999999_P.pak"))).is_none(), "{n}");
         }
-        for n in ["NoRecoil", "No Recoil", "no-recoil", "no_recoil", "norecoil", "NORECOIL", "NoBulletHoles", "No Tracers", "NoFootsteps", "no footstep sounds", "!NoScreenShake", "no camera shake v2", "Luna NoMuzzle Flash", "NoShake2", "noscreenshake", "nofootsteps", "NOrecoil", "NORecoil", "noscreen_shake", "nocamera-shake"] {
+        for n in ["NoRecoil", "No Recoil", "no-recoil", "no_recoil", "norecoil", "NORECOIL", "NoBulletHoles", "No Tracers", "NoFootsteps", "no footstep sounds", "!NoScreenShake", "no camera shake v2", "Luna NoMuzzle Flash", "NoShake2", "noscreenshake", "nofootsteps", "NOrecoil", "NORecoil", "noscreen_shake", "nocamera-shake", "No Bulletholes", "NoMuzzleflash", "No Footstepsounds", "noimpactframes", "norecoilmod"] {
             assert!(by_name(Path::new(&format!("{n}_9999999_P.pak"))).is_some(), "{n}");
         }
     }
@@ -284,6 +286,7 @@ mod tests {
         for f in ["T_Recoil_Emote_D", "MI_CameraShake_Glow", "SK_Recoil", "NS_Recoil_Flash", "M_Recoil", "SM_Recoil"] {
             assert!(!j(&[&format!("Marvel/Content/Marvel/UI/{f}.uasset")]), "{f}: a picture, a material, a model, or an effect");
         }
+        assert!(!j(&["Extras/CameraShakeReference.png", "Marvel/Content/Marvel/Environment/Tokyo/notes.txt"]), "no packages");
         assert!(!j(&["Marvel/Content/Recoil/T_Wall.uasset", "Marvel/Content/MyRecoilPack/WBP_Menu.uasset"]), "a folder's name");
     }
 

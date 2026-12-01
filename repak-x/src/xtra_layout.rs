@@ -414,8 +414,11 @@ pub(crate) async fn check_mod(paks: &Path, usmap: &str, utoc: &Path, files: &[St
     let all: BTreeSet<String> = have.iter().filter(|f| is_layout_package(f)).map(|f| crate::xtra_niagara::package_rel(f)).collect();
     // a part of the game's list: what is not on it may be the game's all the same, so nothing found is not a match
     let listed = crate::xtra_broken::asset_list_complete(paks);
+    if !listed {
+        return Err(PARTLY_LISTED.into()); // nor is a finding one: the game's copy it would be compared with may be an older one
+    }
     if all.is_empty() {
-        return if listed { Ok(Outcome { reason: None, complete: true, limit: false }) } else { Err(PARTLY_LISTED.into()) };
+        return Ok(Outcome { reason: None, complete: true, limit: false });
     }
     // with no container to read, the extract hands back the game's own copies, which always match
     if !utoc.is_file() {
@@ -484,9 +487,6 @@ pub(crate) async fn check_mod(paks: &Path, usmap: &str, utoc: &Path, files: &[St
     let game_updated = crate::xtra_broken::game_containers(paks).iter().map(|c| c.2).max().unwrap_or(0);
     let before_update = crate::xtra_broken::file_stamp(utoc).is_some_and(|(_, modified)| modified < game_updated);
     let reason = reason(&found, before_update);
-    if reason.is_none() && !listed {
-        return Err(PARTLY_LISTED.into());
-    }
     // unreadable and nothing found: kept as not complete, so the date rule stays and it is not read again for nothing
     let read = half_read && unreadable == 0;
     Ok(Outcome { complete: complete && half_read && (reason.is_some() || unreadable == 0), limit: !complete && read, reason })

@@ -1393,6 +1393,22 @@ pub async fn xtra_vfx_mods(window: Window, state: State<'_, Arc<Mutex<AppState>>
 /// files (audio banks, configs) extracted into `out` beside what is there, never over it. Their paths under `out`:
 /// packages by their .uasset or .umap, raw files as they are. Empty when the .pak holds only the IoStore chunk list.
 /// Without this an update read and packed only the .utoc half, and the rest of the mod was gone from it.
+/// A mod's files as one text: the .utoc, each .ucas, and the .pak (on or off), size and time of each by itself, so any of them replaced
+/// is another mod. None while a part of it is not there.
+pub(crate) fn files_id(utoc: &Path) -> Option<String> {
+    let at = |t: std::time::SystemTime| t.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let mut id: Vec<String> = crate::xtra_uat_cli::files_of(utoc)?.iter().map(|(_, size, t)| format!("{size}:{}", at(*t))).collect();
+    if let Some(m) = crate::xtra_bundle::mains(utoc).into_iter().find_map(|p| std::fs::metadata(p).ok()) {
+        id.push(format!("pak {}:{}", m.len(), m.modified().map_or(0, at)));
+    }
+    Some(id.join("|"))
+}
+
+/// Whether the mod's .pak can be listed: its packages are in no mod's file list otherwise, and "it has none" is not known.
+pub(crate) fn pak_listed(utoc: &Path) -> bool {
+    crate::xtra_bundle::mains(utoc).into_iter().find(|p| p.is_file()).is_none_or(|p| uasset_toolkit::list_pak_files(&p.to_string_lossy(), Some(crate::install_mod::AES_KEY_HEX)).is_ok())
+}
+
 pub(crate) fn pak_half(main: &Path, out: &Path) -> Result<Vec<String>, String> {
     let pak = crate::xtra_bundle::mains(main).into_iter().find(|p| p.is_file()).ok_or("the mod's .pak is not there")?;
     let aes = Some(crate::install_mod::AES_KEY_HEX);
@@ -1527,12 +1543,12 @@ fn stale(mod_path: &str, game_paks: &str, files: &[String]) -> Result<Vec<String
     let written = written.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let written = crate::xtra_stamp::made(path, written);
     // the game set in Setup, never one guessed from the mod's folder: a mod chosen from Downloads is checked too
-    let stale = crate::xtra_broken::rewritten_since(Path::new(game_paks), files, written).unwrap_or_default();
-    // one that is not on the list may be the game's all the same: "not stale" holds only for a whole list
-    if stale.len() < files.len() && crate::xtra_broken::paks_dir(Path::new(game_paks)).is_some() && !crate::xtra_broken::asset_list_complete(Path::new(game_paks)) {
-        return Err("Not updated: one of the game's files could not be read, so which of its effects are old is not known. Close what uses the game's files, or verify them in Steam.".into());
+    // with a container that cannot be read, "not stale" is not known, nor is a rebuild on the game's current copy
+    let paks = Path::new(game_paks);
+    if !files.is_empty() && crate::xtra_broken::game_assets(paks).is_some() && !crate::xtra_broken::asset_list_complete(paks) {
+        return Err("Not updated: one of the game's files could not be read, so which of its files are old is not known. Close what uses the game's files, or verify them in Steam.".into());
     }
-    Ok(stale)
+    Ok(crate::xtra_broken::rewritten_since(paks, files, written).unwrap_or_default())
 }
 
 /// The original an update at `mod_path` (a .utoc) was made from, when it is still beside it: `<name>_ORIGINAL` for a
@@ -1685,6 +1701,28 @@ pub async fn xtra_vfx_stale(mod_path: String, game_paks: String, files: Vec<Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn any_file_of_a_mod_replaced_is_another_mod() {
+        let dir = tempfile::tempdir().unwrap();
+        let utoc = dir.path().join("M_9999999_P.utoc");
+        let at = std::time::SystemTime::now() - std::time::Duration::from_secs(9_000);
+        for (x, age) in [("utoc", 0), ("ucas", 0), ("pak", 2_000)] {
+            let p = utoc.with_extension(x);
+            std::fs::write(&p, b"toc").unwrap();
+            std::fs::File::options().write(true).open(&p).unwrap().set_modified(at - std::time::Duration::from_secs(age)).unwrap();
+        }
+        let before = files_id(&utoc).unwrap();
+        // the same size, and still older than the .utoc
+        std::fs::File::options().write(true).open(utoc.with_extension("pak")).unwrap().set_modified(at - std::time::Duration::from_secs(500)).unwrap();
+        assert_ne!(files_id(&utoc).unwrap(), before);
+        std::fs::rename(utoc.with_extension("pak"), utoc.with_extension("bak_repak")).unwrap();
+        let off = files_id(&utoc).unwrap();
+        std::fs::rename(utoc.with_extension("bak_repak"), utoc.with_extension("pak")).unwrap();
+        assert_eq!(files_id(&utoc).unwrap(), off, "on or off is the same mod");
+        std::fs::remove_file(utoc.with_extension("ucas")).unwrap();
+        assert_eq!(files_id(&utoc), None, "half of it is there");
+    }
 
     #[tokio::test]
     async fn stopping_drops_the_mod_in_the_middle_and_waits_for_nothing() {

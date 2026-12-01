@@ -638,6 +638,9 @@ pub(crate) async fn game_copies(game_paks: &str, usmap: &str, rels: &[String], w
         .cloned()
         .collect();
     if !missing.is_empty() {
+        // the copies are kept for every mod: none from an extract that went on without a container it could not open
+        let whole = || crate::xtra_broken::game_readable(Path::new(game_paks)).then_some(()).ok_or("one of the game's containers cannot be opened now");
+        whole()?;
         let fresh = work.join("game_extract");
         let _ = std::fs::remove_dir_all(&fresh);
         // without dependencies: the decode below runs on a folder holding only these, so the dependency packages a
@@ -654,6 +657,7 @@ pub(crate) async fn game_copies(game_paks: &str, usmap: &str, rels: &[String], w
         if !r.success {
             return Err(format!("The game's files could not be read: {}", r.message));
         }
+        whole()?;
         // only these, not the dependencies the extract adds: a run folder for the JSON step, then into the cache
         let only = work.join("game_only");
         stage(&fresh, &only, &missing, true)?;
@@ -862,7 +866,7 @@ pub async fn xtra_vfx_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>,
         let Some(d) = details.and_then(|r| r.ok().flatten()).filter(|d| d.category == "VFX") else { continue };
         let probes: Vec<String> = probe_files(&paks, &d.files).iter().map(|f| crate::xtra_unjudged::written_rel(&package_rel(f))).collect();
         if probes.is_empty() {
-            if keep(false, &paks) {
+            if keep(false, &paks) && crate::xtra_vfx::pak_listed(&utoc) {
                 cache.insert(key, false);
             }
             continue;
@@ -884,7 +888,7 @@ pub async fn xtra_vfx_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>,
         match outcome {
             Ok(old) => {
                 found += usize::from(old);
-                if keep(old, &paks) {
+                if old || (keep(old, &paks) && crate::xtra_vfx::pak_listed(&utoc)) {
                     settle(&mut cache, key, old);
                 }
             }

@@ -635,6 +635,27 @@ pub(crate) fn package_build(paks: &Path, key: &str) -> Option<u64> {
     asset_builds(paks).filter(|b| b.complete)?.by_package.get(key).copied()
 }
 
+/// Where the game has the package `key`: when the newest container that holds it was written, and that patch's build. None when the
+/// game has none, or the list has a gap.
+pub(crate) fn package_state(paks: &Path, key: &str) -> Option<(u64, u64)> {
+    let build = package_build(paks, key)?;
+    Some((*game_assets(paks)?.get(key)?, build))
+}
+
+/// Whether every one of the game's containers can be opened as the tool opens them (reading, with nobody writing): an extract skips one
+/// that cannot, without an error, and hands back an older copy of what it holds.
+pub(crate) fn game_readable(paks: &Path) -> bool {
+    let open = |p: &Path| {
+        let mut o = std::fs::OpenOptions::new();
+        o.read(true);
+        #[cfg(windows)]
+        std::os::windows::fs::OpenOptionsExt::share_mode(&mut o, 1); // FILE_SHARE_READ
+        o.open(p).is_ok()
+    };
+    let all = game_containers(paks);
+    container_count(paks) == Some(all.len()) && all.iter().all(|(utoc, ..)| open(utoc) && open(&utoc.with_extension("ucas")))
+}
+
 fn changed_in(by_package: &GameAssets, files: &[String], usmap_build: u64) -> Vec<String> {
     files.iter().filter(|f| is_package(f) && by_package.get(&match_key(f)).is_some_and(|cl| *cl > usmap_build)).cloned().collect()
 }
@@ -708,7 +729,7 @@ struct Facts<'a> {
 /// a package's own parts, the lists a packer leaves, nor a note or picture at the top.
 fn is_raw(file: &str) -> bool {
     let file = file.replace('\\', "/").to_ascii_lowercase();
-    if !["marvel/", "engine/", "/game/"].iter().any(|r| file.trim_start_matches("../").starts_with(r)) && !file.contains("/content/") {
+    if !["marvel/", "engine/", "/game/"].iter().any(|r| file.trim_start_matches("../").starts_with(r)) {
         return false;
     }
     let name = file.rsplit('/').next().unwrap_or(&file);
@@ -1069,7 +1090,7 @@ fn usmap_name() -> String {
 
 /// The mod's files as one stamp: its .utoc, .ucas and .pak (on or off) together, sizes summed and the newest time, so a
 /// new copy of any of them (a hybrid mod's .pak half too) is a new mod.
-pub(crate) fn mod_stamp(utoc: &Path) -> Option<(u64, u64)> {
+fn mod_stamp(utoc: &Path) -> Option<(u64, u64)> {
     let (size, modified) = file_stamp(utoc)?;
     let more = std::iter::once(companion(utoc, "ucas")).chain(crate::xtra_bundle::mains(utoc)).filter_map(|p| file_stamp(&p));
     Some(more.fold((size, modified), |(s, m), (s2, m2)| (s + s2, m.max(m2))))
@@ -1191,7 +1212,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, app: tauri::AppHandle,
         let installed_mods: HashSet<String> = mod_paths.iter().map(|p| base(Path::new(p))).collect();
         let checked = load_checked(&checked_store());
         let (layouts, usmap_id) = (crate::xtra_layout::load_done(), crate::xtra_layout::usmap_id());
-        let meshes = crate::xtra_mesh::load_done();
+        let (meshes, build) = (crate::xtra_mesh::load_done(), crate::xtra_vfx::build_hash(&paks));
         let (anims, anims_id) = (crate::xtra_anims::load_done(), crate::xtra_anims::scan_id(&paks));
         let listed = asset_list_complete(&paks);
         let niagara_layouts = crate::xtra_niagara::known_layouts(&paks);
@@ -1294,7 +1315,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, app: tauri::AppHandle,
                     vfx,
                     materials: !vfx && crate::xtra_vfx::updatable(&details.category, &details.files),
                     // with a container that cannot be read the game's skeleton may be another one by now
-                    mesh: crate::xtra_mesh::found_now(&meshes, &companion(&path, "utoc"), game_updated).filter(|_| listed),
+                    mesh: crate::xtra_mesh::found_now(&meshes, &companion(&path, "utoc"), &build).filter(|_| listed),
                     class_marks: marked.get(&companion(&path, "utoc")).copied().unwrap_or_default(),
                     // an update found nothing to rebuild in it (this file, this game): judged like one with its fix beside it
                     fixed: has_fix(&path),
@@ -1303,7 +1324,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, app: tauri::AppHandle,
                     old_anims: crate::xtra_anims::found(&anims, &companion(&path, "utoc"), &anims_id),
                     listed,
                     old_layout: details.category == "VFX" && crate::xtra_niagara::known_old_layout(&path, &niagara_layouts),
-                    layout: crate::xtra_layout::found_now(&layouts, &companion(&path, "utoc"), game_updated, &usmap_id),
+                    layout: crate::xtra_layout::found_now(&layouts, &companion(&path, "utoc"), game_updated, &usmap_id).filter(|_| listed),
                 };
                 judge_checked(p, facts, &game, record.and_then(|c| c.unknown.as_deref()))
                     // last: any other finding says more, and its update comes out unencrypted anyway
@@ -1604,7 +1625,7 @@ mod tests {
         for raw in ["Marvel/Content/WwiseAudio/bnk_vo_1026001.bnk", "Marvel/Config/DefaultGame.ini", "Marvel/Content/Localization/Game/en/Game.locres", "Marvel/Content/Movies/Intro.bk2"] {
             assert_eq!(judge("m", &facts(&v(&[gone, raw])), &game()), None, "{raw} works whatever the package does");
         }
-        for part in ["Marvel/Content/X.uexp", "Marvel/Content/X.m.ubulk", "Marvel/Content/X.uptnl", "/chunknames", "/patched_files", "readme.txt", "README.png", "Preview/shot.jpg"] {
+        for part in ["Marvel/Content/X.uexp", "Marvel/Content/X.m.ubulk", "Marvel/Content/X.uptnl", "/chunknames", "/patched_files", "readme.txt", "README.png", "Preview/shot.jpg", "Preview/Content/shot.jpg"] {
             assert_eq!(judge("m", &facts(&v(&[gone, part])), &game()).map(|j| j.kind), Some("broken"), "{part} is no file of the game's");
         }
         assert_eq!(judge("m", &facts(&v(&["Marvel/Content/CableHud/WBP_Core.uasset", "Marvel/Content/Marvel/UI/CableMarks/WBP_Item.uasset"])), &game()), None, "its own folders: an add-on replaces nothing");
@@ -1651,6 +1672,22 @@ mod tests {
         std::fs::write(&p, vec![0u8; whole]).unwrap();
         assert!(whole_toc(&p).is_err(), "not a container");
         assert!(whole_toc(&d.path().join("gone.utoc")).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_container_another_program_writes_is_not_readable() {
+        let d = tempfile::tempdir().unwrap();
+        for n in ["pakchunk0-Windows.utoc", "pakchunk0-Windows.ucas", "global.utoc", "global.ucas"] {
+            std::fs::write(d.path().join(n), b"x").unwrap();
+        }
+        assert!(game_readable(d.path()));
+        let held = std::fs::File::options().write(true).open(d.path().join("pakchunk0-Windows.ucas")).unwrap();
+        assert!(!game_readable(d.path()), "the tool cannot open it, and an extract would go on without it");
+        drop(held);
+        assert!(game_readable(d.path()));
+        std::fs::remove_file(d.path().join("global.ucas")).unwrap();
+        assert!(!game_readable(d.path()), "half of one is gone");
     }
 
     #[test]

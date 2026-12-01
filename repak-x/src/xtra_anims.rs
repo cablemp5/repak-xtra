@@ -12,11 +12,12 @@ use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 
 use crate::xtra_old_layout::ANIMATIONS;
+use crate::xtra_vfx::files_id;
 use crate::AppState;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub(crate) struct Done {
-    /// the container's files as they were read: name, size, and time of each
+    /// the mod's files as they were read (xtra_vfx.rs files_id)
     files: String,
     parser: String,
     usmap: String,
@@ -43,12 +44,6 @@ fn save(all: &HashMap<String, Done>) {
     if let Err(e) = std::fs::write(&tmp, serde_json::to_string(all).unwrap_or_default()).and_then(|_| std::fs::rename(&tmp, &store)) {
         log::warn!("[anims] could not save what was read: {e}");
     }
-}
-
-/// A container's files as one text, None while a part of it is not there.
-fn files_id(utoc: &Path) -> Option<String> {
-    let at = |t: std::time::SystemTime| t.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    Some(crate::xtra_uat_cli::files_of(utoc)?.iter().map(|(p, size, t)| format!("{}:{size}:{}", p.file_name().unwrap_or_default().to_string_lossy(), at(*t))).collect::<Vec<_>>().join("|"))
 }
 
 /// How many animations of the mod at `utoc`, as the files it is now, were found in an older layout. This decoder's answer for this
@@ -152,7 +147,7 @@ pub(crate) async fn scan(app: &tauri::AppHandle, mod_paths: &[String], paks: &Pa
             let key = crate::xtra_broken::match_key(f);
             crate::xtra_broken::is_package(f) && crate::xtra_broken::is_animation(&key) && !listed.contains(&key)
         });
-        let apart = apart.then(|| "some of its animations are in its .pak".to_string());
+        let apart = (apart || !crate::xtra_vfx::pak_listed(&utoc)).then(|| "some of its animations are in its .pak, or it could not be listed".to_string());
         let old = if anims.is_empty() {
             Ok((0, None))
         } else {

@@ -37,7 +37,7 @@ pub struct VfxCheck {
     /// not be read, so materials not named MI_ may be missing), else "elsewhere" (they match no game version: built by
     /// the modder). "layout" and "classes" are looked at again by the next scan
     why: Option<&'static str>,
-    /// "layout" for want of a date or mappings that may come: the next scan looks again
+    /// not known for want of a date, mappings, or a container that may be had later: the next scan looks again
     #[serde(skip)]
     again: bool,
 }
@@ -447,7 +447,7 @@ async fn finish(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, work
         out.unknown.append(&mut out.current);
         out.why = Some(if all_known { "layout" } else { "classes" });
     }
-    out.again = out.verdict == "unknown" && !layout_ok && (!settled || layout.as_ref().map_or(true, |r| r.no_usmap));
+    out.again = out.verdict == "unknown" && (unreadable || !layout_ok && (!settled || layout.as_ref().map_or(true, |r| r.no_usmap)));
     // the Needs VFX update flag follows it: outdated flags it whatever its date, current clears it (only for a mod without
     // Niagara files, which this does not look at)
     let niagara = files.iter().any(|f| {
