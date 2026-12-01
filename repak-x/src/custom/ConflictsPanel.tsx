@@ -274,15 +274,13 @@ export default function ConflictsPanel({ clashes, mods = [], characterData = [],
   // group it fixed is no longer in the new list, so it would vanish instead of saying Resolved (as Use only this one does)
   const seen = useRef<ConflictGroup[]>([])
   const seenHidden = useRef<Hidden[]>([])
-  // A priority change renames its file: the cards shown follow it by path at once. `moving` is the mod list as it was then,
-  // which does not hold the new name yet: until another one comes nothing is judged
-  const [moving, setMoving] = useState<Mod[] | null>(null)
-  const modsNow = useRef(mods)
-  modsNow.current = mods
+  // A priority change renames its file: the cards shown follow it by path at once. `moving` is each new path the mod list
+  // has not shown yet (another change can bring a new list before it): until it has, nothing is judged
+  const [moving, setMoving] = useState<string[]>([])
   const setPriority: SetPriority | undefined = onSetPriority && ((path, n, special) => onSetPriority(path, n, special, to => {
     seen.current = seen.current.map(g => ({ ...g, mods: renamed(g.mods, path, to) }))
     seenHidden.current = seenHidden.current.map(h => ({ ...h, hidden: renamed([h.hidden], path, to)[0], winner: renamed([h.winner], path, to)[0] }))
-    setMoving(modsNow.current)
+    setMoving(ps => [...ps.filter(p => p !== modId(path)), modId(to)])
   }))
   const merged = useRef<Clash[] | null>(null)
   const groups = useMemo(() => {
@@ -290,6 +288,8 @@ export default function ConflictsPanel({ clashes, mods = [], characterData = [],
     return seen.current
   }, [clashes, moving])
   const find = useMemo(() => { const byId = new Map(mods.map(m => [modId(m.path), m])); return (path: string) => byId.get(modId(path)) }, [mods])
+  const renaming = moving.some(p => !find(p))
+  useEffect(() => { setMoving(ps => (ps.some(p => find(p)) ? ps.filter(p => !find(p)) : ps)) }, [find]) // seen once: a delete later is no rename
   // The load order, read again whenever the mod list is (a switch, a rename, a file replaced in its folder). An answer
   // counts only for the list it was read for. A pair fixed here keeps its card to say Resolved, as the groups above do.
   const [read, setRead] = useState<{ mods: Mod[]; order: Order | null } | null>(null) // order null: it could not be read
@@ -299,7 +299,7 @@ export default function ConflictsPanel({ clashes, mods = [], characterData = [],
     const done = (order: Order | null) => { if (id === req.current) setRead({ mods, order }) }
     invoke<Order>('xtra_load_order').then(done, () => done(null))
   }, [clashes, mods])
-  const ready = read?.mods === mods && moving !== mods
+  const ready = read?.mods === mods && !renaming
   const order = ready ? read.order : null
   const hiddenFailed = ready && !order
   const mergedOrder = useRef<Order | null>(null)
@@ -323,7 +323,7 @@ export default function ConflictsPanel({ clashes, mods = [], characterData = [],
     return () => clearTimeout(t)
   }, [target])
   // nothing is resolved while a rename is on its way (its mod is missing from the list), nor by priority until it is read again
-  const settled = (g: ConflictGroup) => moving !== mods && resolved(g, order, find)
+  const settled = (g: ConflictGroup) => !renaming && resolved(g, order, find)
   const open = groups.filter(g => !settled(g)).length // still conflicting, as mods are switched here
   const allDone = groups.length > 0 && open === 0
   return (
