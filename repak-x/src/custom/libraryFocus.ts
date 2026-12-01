@@ -85,7 +85,8 @@ export function focusPending() {
 
 /** Runs after every Library render. `view` makes the row that takes focus the viewed one when the viewed mod left.
  *  `sections`: the list is in sections, so it goes by rows: a mod that is still listed keeps the focus, on its own row, on
- *  another of its rows, or on the heading it is folded under, and only a mod that left hands it to the row after its own. */
+ *  another of its rows, or on the heading it is folded under, and only a mod that left hands it on: to the row after its own
+ *  in that section, and when none is left there to a heading, never to a mod of another loadout (Delete pressed again). */
 export function useLibraryFocus<M extends { path: string }>(mods: M[], viewMode: string, viewed: string | null, view: (mod: M) => void,
   sections?: { spots: Spot<M>[]; headOf: (path: string) => string; bring: (section: string, path?: string) => void; setSection: (section: string) => void } | null) {
   const last = useRef<{ keys: string[]; mode: string }>({ keys: [], mode: viewMode })
@@ -110,14 +111,17 @@ export function useLibraryFocus<M extends { path: string }>(mods: M[], viewMode:
     if (was.mode === viewMode && was.keys.length === keys.length && was.keys.every((k, i) => k === keys[i])) return
     const own = spots ? `${focusedIn}\n${focused}` : focused
     const here = spots ? mods.find(m => rowKey(m.path) === focused) : undefined
-    const to = !here ? survivor(was.keys, keys, own) : keys.includes(own) ? own : spots!.find(s => rowKey(s.mod.path) === focused)?.key
+    const ofOwn = (k: string) => k.startsWith(`${focusedIn}\n`)
+    const to = !here ? (spots ? survivor(was.keys.filter(ofOwn), keys.filter(ofOwn), own) : survivor(was.keys, keys, own)) : keys.includes(own) ? own : spots!.find(s => rowKey(s.mod.path) === focused)?.key
     if (here && !to) { const head = sections!.headOf(here.path); sections!.bring(head); focusHead(head); return }
     if (!to) {
+      const next = spots?.[keys.indexOf(survivor(was.keys, keys, own) ?? '')]?.section
+      if (next !== undefined) { sections!.bring(next); focusHead(next); return }
       const head = spots && [...grid.querySelectorAll('.lib-head')].sort((a, b) => Number(b.getAttribute('data-section') === focusedIn) - Number(a.getAttribute('data-section') === focusedIn))[0]?.querySelector('button')
       if (shown(head)) { quietFocus(head); return } // no row left, every other section is folded: a heading
       // never the search box: typing there turns off the one-key shortcuts (1 to show every mod again, say)
-      const next = [...document.querySelectorAll('.center-panel .empty-state button')].find(shown)
-      if (next) quietFocus(next)
+      const button = [...document.querySelectorAll('.center-panel .empty-state button')].find(shown)
+      if (button) quietFocus(button)
       return
     }
     const spot = spots?.[keys.indexOf(to)]
