@@ -229,6 +229,7 @@ pub fn scan(root: &Path, paths: &[PathBuf], stamps: &dyn Fn() -> Vec<String>, st
     if paths.is_empty() || !root.is_dir() {
         return Some(Vec::new());
     }
+    let stop = crate::xtra_vfx::list_stop();
     let rk = root_key(root);
     let found: Vec<Found> = paths
         .iter()
@@ -248,8 +249,7 @@ pub fn scan(root: &Path, paths: &[PathBuf], stamps: &dyn Fn() -> Vec<String>, st
         return None;
     }
     // file lists read without the state locked (only for a possible relink, which is rare)
-    let stop = crate::xtra_vfx::list_stop();
-    if stop() { return None; }
+    if found.len() != paths.len() || stop() { return None; }
     let (next, relinks) = reconcile(before, &found, now(), &mut |rel| hash_if(&at(root, rel), &|| !stop()));
     if stop() { return None; }
     let mut next = next;

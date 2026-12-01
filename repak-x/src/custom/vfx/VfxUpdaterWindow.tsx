@@ -494,10 +494,10 @@ export function VfxUpdaterPanel() {
         if (problems.length) addLog(`Part of the mods folder could not be read: ${problems.slice(0, 3).join('. ')}${problems.length > 3 ? ` and ${problems.length - 3} more` : ''}`, 'warning')
         if (!live) return
         // every other mod too: one that may crash and is on is listed, and Update turns it off (nothing here rebuilds it)
-        const all = await invoke<PakFile[]>('get_pak_files', { updaterList: true }).catch(() => [] as PakFile[])
+        const all = await invoke<PakFile[]>('get_pak_files', { updaterList: true })
         if (!live) return
         let verdicts: Verdict[] = [], failed = false
-        try { verdicts = (await invoke<Verdict[]>('xtra_broken_mods', { updaterList: true, modPaths: [...new Set([...listed, ...all].map(m => m.path))] })).filter(keptVerdict) } catch (e) { failed = true; addLog(`Could not check which mods need an update: ${e}`, 'warning') }
+        try { verdicts = (await invoke<Verdict[]>('xtra_broken_mods', { updaterList: true, modPaths: [...new Set([...listed, ...all].map(m => m.path))] })).filter(keptVerdict) } catch (e) { if (String(e).startsWith('List paused.')) throw e; failed = true; addLog(`Could not check which mods need an update: ${e}`, 'warning') }
         const ours = await invoke<{ path: string; partial: boolean; current: boolean }[]>('xtra_made_mods', { modPaths: listed.map(m => m.path) }).catch(() => [])
         const outcomes = await invoke<Record<string, Outcome>>('xtra_vfx_outcomes', { modPaths: listed.map(m => m.path) }).catch(() => ({} as Record<string, Outcome>))
         if (!live) return

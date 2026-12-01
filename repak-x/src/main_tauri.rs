@@ -932,10 +932,11 @@ fn walk_mods(state: &Arc<Mutex<AppState>>, game_path: &PathBuf, since: Option<u6
     at(ListStep::Walked);
     // repakxtra: each file asked once, for the stamps and the list
     let facts = std::cell::OnceCell::new();
-    let facts = || facts.get_or_init(|| paths.iter().map(|p| crate::xtra_fingerprints::Facts::of(p)).collect::<Vec<_>>());
+    let facts = || facts.get_or_init(|| paths.iter().take_while(|_| !stop()).map(|p| crate::xtra_fingerprints::Facts::of(p)).collect::<Vec<_>>());
     let stamps = || facts().iter().map(|f| f.stamp()).collect();
-    let relinked = !walk_failed && crate::xtra_respace::relink(game_path, &paths, &stamps, state, era, seen.clone());
+    let relinked = !walk_failed && crate::xtra_respace::relink(game_path, &paths, &stamps, state, era, seen.clone(), stop);
     for (m, f) in mods.iter_mut().zip(facts()) {
+        if stop() { return Err(xtra_vfx::LIST_PAUSED.into()); }
         // of one switched, renamed, or moved since the walk, or right now (its container goes first): what the walk saw
         let gone = |p: &Path| walked.get(&name(p)).filter(|(p, _)| !p.exists()).map(|(_, w)| w);
         let side = |ext: &str| { let p = crate::xtra_bundle::companion(&m.path, ext); gone(&p).map(|w| w.len()).map(|n| (p, n)) };
