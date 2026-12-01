@@ -30,11 +30,11 @@
   },
   {
    "id": "ult-team",
-   "name": "Ult lines: your team"
+   "name": "Ally ult voice lines"
   },
   {
    "id": "ult-enemy",
-   "name": "Ult lines: enemies"
+   "name": "Enemy ult voice lines"
   }
  ],
  "slots": [

@@ -121,7 +121,7 @@ fn follow(root: &Path, paths: &[PathBuf], stamps: &dyn Fn() -> Vec<String>, stat
     if !current() || prints::unhashed(&seen) != prints::unhashed(&before) {
         return None;
     }
-    let mut found = prints::scan(root, paths, stamps, state, &before);
+    let mut found = prints::scan(root, paths, stamps, state, &before)?;
     let fresh = found.len(); // found by this scan; the rest are replays
     for (p, from) in paths.iter().zip(prints::relinked_from(root, paths, state)) {
         if let Some(from) = from.filter(|_| !found.iter().any(|(_, n)| n == p)) {
@@ -479,10 +479,59 @@ mod tests {
         // the walk and its check are done, then the app renames the mod, then the scan stores what it read
         let (walked, before) = (files(&a), crate::xtra_fingerprints::records(&a, &state));
         crate::xtra_tags::renamed(&mut state.lock().unwrap(), &cap, &hat, false);
-        assert!(crate::xtra_fingerprints::scan(&a, &walked, &|| stamps(&walked), &state, &before).is_empty());
+        assert_eq!(crate::xtra_fingerprints::scan(&a, &walked, &|| stamps(&walked), &state, &before), Some(Vec::new()));
         std::fs::rename(&cap, &hat).unwrap();
         scan(&a, &state);
         assert_eq!(crate::xtra_tags::of(&state.lock().unwrap(), &hat), ["t"]);
+    }
+
+    #[test]
+    fn a_rename_between_the_walk_and_its_stamps_is_found_by_the_next_listing() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join(r"A\Paks\~mods");
+        std::fs::create_dir_all(&a).unwrap();
+        let (cap, hat, kept) = (a.join("Cap_9999999_P.pak"), a.join("Hat_9999999_P.pak"), a.join("Kept_9999999_P.pak"));
+        std::fs::write(&cap, b"mod").unwrap();
+        std::fs::write(&kept, b"another mod").unwrap();
+        let state = Arc::new(Mutex::new(crate::AppState::default()));
+        scan(&a, &state);
+        crate::xtra_tags::set(&mut state.lock().unwrap(), &cap, vec!["t".into()]);
+        let before = crate::xtra_fingerprints::records(&a, &state);
+        // renamed in Explorer once the walk has listed it, before its stamp is read
+        for (from, to) in [(&cap, &hat), (&hat, &cap)] {
+            let walked = files(&a);
+            std::fs::rename(from, to).unwrap();
+            let seen = crate::xtra_fingerprints::records(&a, &state);
+            assert!(follow(&a, &walked, &|| stamps(&walked), &state, &Default::default(), seen.clone(), &|| true, &|| ()).is_none(), "nor does anything follow this walk");
+            assert_eq!(crate::xtra_fingerprints::records(&a, &state), seen, "nothing is recorded");
+            assert_eq!(scan(&a, &state).len(), 1, "the next listing finds the rename");
+            assert_eq!(crate::xtra_tags::of(&state.lock().unwrap(), to), ["t"]);
+        }
+        assert_eq!(crate::xtra_fingerprints::records(&a, &state).len(), before.len());
+        // and one whose .pak was read and whose companions went before they were
+        let (seen, walked) = (crate::xtra_fingerprints::records(&a, &state), files(&a));
+        std::fs::rename(&cap, &hat).unwrap();
+        let half = || walked.iter().map(|p| if *p == cap { "3:1|-|-".into() } else { crate::xtra_fingerprints::stamp(p) }).collect();
+        follow(&a, &walked, &half, &state, &Default::default(), seen.clone(), &|| true, &|| ());
+        assert_eq!(crate::xtra_fingerprints::records(&a, &state), seen);
+        scan(&a, &state);
+        assert_eq!(crate::xtra_tags::of(&state.lock().unwrap(), &hat), ["t"]);
+        std::fs::rename(&hat, &cap).unwrap();
+        scan(&a, &state);
+        // a file that is there but says nothing (a link to nothing) is no reason to look away for good
+        let broken = a.join("Broken_9999999_P.pak");
+        std::fs::write(&broken, b"x").unwrap();
+        let walked = files(&a);
+        let silent = || walked.iter().map(|p| if *p == broken { String::new() } else { crate::xtra_fingerprints::stamp(p) }).collect();
+        assert!(follow(&a, &walked, &silent, &state, &Default::default(), crate::xtra_fingerprints::records(&a, &state), &|| true, &|| ()).is_some());
+        std::fs::remove_file(&broken).unwrap();
+        scan(&a, &state);
+        // one deleted meanwhile: the next listing records the rest
+        let walked = files(&a);
+        std::fs::remove_file(&cap).unwrap();
+        follow(&a, &walked, &|| stamps(&walked), &state, &Default::default(), crate::xtra_fingerprints::records(&a, &state), &|| true, &|| ());
+        scan(&a, &state);
+        assert_eq!(crate::xtra_fingerprints::records(&a, &state).values().filter(|p| p.missing_since.is_none()).count(), 1);
     }
 
     #[test]
@@ -612,7 +661,7 @@ mod tests {
         let paths: Vec<PathBuf> = std::fs::read_dir(&b).unwrap().flatten().map(|e| e.path()).collect();
         state.lock().unwrap().game_path = b.clone();
         let (before, was) = (crate::xtra_fingerprints::records(&b, &state), held());
-        let found = crate::xtra_fingerprints::scan(&b, &paths, &|| stamps(&paths), &state, &before);
+        let found = crate::xtra_fingerprints::scan(&b, &paths, &|| stamps(&paths), &state, &before).unwrap();
         assert_eq!(found.len(), 1);
         crate::xtra_fingerprints::unscan(&b, before.clone(), &state);
         assert!(held() == was && crate::xtra_fingerprints::records(&b, &state) == before);

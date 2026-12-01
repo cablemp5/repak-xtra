@@ -65,6 +65,7 @@ import { useScanProgress } from './custom/scanProgress' // repakxtra
 import ScanStatus from './custom/ScanStatus' // repakxtra
 import { useGameUpdateWatch } from './custom/gameUpdate' // repakxtra
 import { useUsmapWatch } from './custom/usmapWatch' // repakxtra
+import { raiseWindow } from './custom/raiseWindow' // repakxtra: a minimized window comes back too
 import { VFX_WINDOW_FAILED, fixInVfxWindow, openVfxWindow } from './custom/vfx/handoff' // repakxtra: the Mod Updater window
 import VfxNotice, { VfxDot } from './custom/vfx/VfxNotice' // repakxtra: the game updated, VFX mods to fix
 import { blockedReason, showKeptOff } from './custom/safeOff' // repakxtra: mods turned off because they can crash stay off
@@ -623,7 +624,7 @@ function App() {
       const { WebviewWindow } = await import('@tauri-apps/api/webviewWindow')
       const existing = await WebviewWindow.getByLabel('asset-explorer')
       if (existing) {
-        await existing.setFocus()
+        await raiseWindow(existing) // repakxtra
         return
       }
 
@@ -660,7 +661,7 @@ function App() {
       if (existing) {
         const { emitTo } = await import('@tauri-apps/api/event')
         await emitTo('asset-explorer', 'main:show-mod-assets', { modPaths })
-        await existing.setFocus()
+        await raiseWindow(existing) // repakxtra
         return
       }
     } catch (e) {

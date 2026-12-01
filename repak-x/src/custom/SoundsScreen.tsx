@@ -28,6 +28,8 @@ type Slot = { id: string; group: string; name: string }
 type State = { names: Record<string, string>; can_play_original: boolean }
 const GROUPS = data.groups as { id: string; name: string }[]
 const SLOTS = data.slots as Slot[]
+/** Names two groups had before: files named after those still find their slots. */
+const OLD_GROUPS: Record<string, string> = { 'ult-team': 'Ult lines: your team', 'ult-enemy': 'Ult lines: enemies' }
 const MAX_SECONDS = 30
 const AUDIO = ['wav', 'mp3', 'ogg', 'flac', 'm4a']
 
@@ -38,7 +40,7 @@ const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p
 const slotFor = (path: string) => {
   const n = norm(fileName(path))
   const called = (names: (s: Slot) => string[]) => {
-    const full = SLOTS.find(s => names(s).some(x => norm(`${GROUPS.find(g => g.id === s.group)?.name} ${x}`) === n))
+    const full = SLOTS.find(s => names(s).some(x => [GROUPS.find(g => g.id === s.group)?.name, OLD_GROUPS[s.group]].some(g => g && norm(`${g} ${x}`) === n)))
     const plain = SLOTS.filter(s => names(s).some(x => norm(x) === n))
     return full ?? (plain.length === 1 ? plain[0] : undefined)
   }
@@ -49,6 +51,7 @@ if (import.meta.env?.DEV) {
   const friendly = GROUPS.find(g => g.id === 'ult-team')?.name
   const id = (name: string) => slotFor(`C:\\x\\${friendly} ${name}.wav`)?.id
   console.assert(id('Hulk') === 'ult-1011-hero-hulk-team' && id('Bruce Banner') === 'ult-1011-banner-team', "a hero's form keeps its own slot")
+  console.assert(slotFor('Ult lines enemies Hulk.wav')?.id === slotFor(`${GROUPS.find(g => g.id === 'ult-enemy')?.name} Hulk.wav`)?.id, "a file named after the group's old name")
   console.assert(Boolean(id('Jeff the Landshark')) && id('Jeff the Landshark') === id('Jeff The Land Shark') && id('Punisher') === id('The Punisher'), 'and an old name finds its hero')
 }
 

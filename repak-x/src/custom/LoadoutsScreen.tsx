@@ -594,7 +594,7 @@ function LoadoutsHome(p: LoadoutProps) {
               </div>
             )}
           </div>
-          {!canGenerate && <PreviewsUnavailable className="lo-text-btn" label="Generate all previews" />}
+          {!canGenerate && <PreviewsUnavailable className="lo-text-btn" />}
           {canGenerate && <div className="lo-gen" ref={genRef}>
             {/* While a run goes: how far it is (shimmering), and its menu has the step it is on and Stop */}
             <button type="button" className="lo-text-btn" disabled={loadouts.length === 0 && !batch} aria-haspopup={batch || withPreview > 0 ? 'menu' : undefined}

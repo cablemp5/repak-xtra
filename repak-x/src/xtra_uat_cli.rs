@@ -15,6 +15,26 @@ use crate::vfx_updater::uasset_tool::{VfxUatRequest, VfxUatResponse};
 const EXE: &str = "uassettool-cli.exe";
 static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// Whoever waits for a tool's answer holds this: dropped (a scan stopped by Pause, the game, or an update drops the mod it
+/// is on), the work it asked for ends.
+pub(crate) struct Asked(std::sync::Arc<std::sync::atomic::AtomicBool>, Option<std::sync::mpsc::Receiver<()>>);
+impl Drop for Asked {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+        // until the process it was for has ended: its files are free again, and the next one never starts beside it
+        if let Some(ended) = &self.1 {
+            let _ = ended.recv_timeout(std::time::Duration::from_secs(2));
+        }
+    }
+}
+
+/// An `Asked`, and what tells its work that nobody waits any more.
+pub(crate) fn asked() -> (Asked, impl Fn() -> bool + Send + Sync + Clone + 'static) {
+    let gone = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let told = gone.clone();
+    (Asked(gone, None), move || told.load(std::sync::atomic::Ordering::Relaxed))
+}
+
 /// The command line: beside the app, else the workspace's build (dev copy, tests). None when switched off or missing.
 pub(crate) fn cli() -> Option<PathBuf> {
     if std::env::var("REPAKXTRA_UAT_CLI").is_ok_and(|v| v.eq_ignore_ascii_case("off")) {
@@ -43,12 +63,20 @@ pub(crate) async fn extract(request: &VfxUatRequest<'_>) -> Option<Result<VfxUat
     }
     let exe = cli()?;
     // one at a time, as the library's calls are: two starting together can trip over the tool's Oodle file
-    let _one = ONE.lock().await;
+    let one = ONE.lock().await;
     let (Some(paks), Some(out)) = (request.game_paks.clone(), request.output_path.clone()) else { return None };
     let filters = request.filter_patterns.clone().unwrap_or_default();
     let (mod_path, with_deps, no_bulk) = (request.mod_path.clone(), request.with_deps.unwrap_or(false), request.no_bulk);
-    Some(
+    let (mut asked, gone) = asked();
+    let (ending, ended) = std::sync::mpsc::channel::<()>();
+    asked.1 = Some(ended);
+    let answer = Some(
         tokio::task::spawn_blocking(move || -> Result<VfxUatResponse, String> {
+            // held until the process has ended, also when nobody waits for it any more
+            let (_ending, _one) = (ending, one);
+            if gone() {
+                return Err(GONE.into()); // before it costs anyone the serving command line
+            }
             let out_dir = PathBuf::from(&out);
             std::fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
             let before: std::collections::HashMap<PathBuf, Option<SystemTime>> = files(&out_dir).into_iter().collect();
@@ -76,11 +104,16 @@ pub(crate) async fn extract(request: &VfxUatRequest<'_>) -> Option<Result<VfxUat
             }
             // the long-lived command line first (the game's containers stay loaded between calls), else a one-shot run
             let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().to_string()).collect();
-            let mut one_shot = || cmd.output().map(|o| (o.status.success(), String::from_utf8_lossy(&o.stderr).to_string()));
+            let mut one_shot = || run_until(&mut cmd, &gone);
             // only for the game's own Paks folder: the server keeps one folder's containers loaded, and the material
             // check's one-container folders (xtra_vfx_check.rs alone) made the next mod's extract load the whole game again
+            // asked again right before it: a request nobody waits for would cost the serving command line
+            if gone() {
+                list.iter().for_each(|l| { let _ = std::fs::remove_file(l); });
+                return Err(GONE.into());
+            }
             let game = Path::new(&paks).file_name().is_some_and(|n| n.eq_ignore_ascii_case("Paks"));
-            let served = if game { serve(&exe, &args) } else { None };
+            let served = if game { serve(&exe, &args, &gone) } else { None };
             let changed = || files(&out_dir).into_iter().filter(|(p, at)| before.get(p).is_none_or(|old| old != at)).map(|(p, _)| p).collect::<Vec<_>>();
             let ran = match served {
                 // a running server that lost the game's class names (seen once, cause not found) writes them as
@@ -95,6 +128,9 @@ pub(crate) async fn extract(request: &VfxUatRequest<'_>) -> Option<Result<VfxUat
             };
             if let Some(l) = &list {
                 let _ = std::fs::remove_file(l);
+            }
+            if gone() {
+                return Err(GONE.into()); // nobody reads it
             }
             let (ok, log) = ran.map_err(|e| format!("[VFX] Could not start {}: {e}", exe.display()))?;
             // its own log, without the key, for a failure's message (never logged whole: it names every package)
@@ -122,7 +158,57 @@ pub(crate) async fn extract(request: &VfxUatRequest<'_>) -> Option<Result<VfxUat
         .await
         .map_err(|e| e.to_string())
         .and_then(|r| r),
-    )
+    );
+    drop(asked);
+    answer
+}
+
+/// What a short run of the tool wrote, however it ended (Err: it could not be run). Dropped, it ends.
+pub(crate) async fn output(cmd: std::process::Command) -> Result<Vec<u8>, String> {
+    let (mut asked, gone) = asked();
+    let (ending, ended) = std::sync::mpsc::channel::<()>();
+    asked.1 = Some(ended);
+    let out = tokio::task::spawn_blocking(move || {
+        let _ending = ending;
+        run_output(cmd, &gone)
+    })
+    .await;
+    drop(asked);
+    Ok(out.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?.ok_or(GONE)?.1)
+}
+
+/// Waits until no tool works on anything: the command line, then the library's calls. Not on an async thread.
+pub(crate) fn wait_idle() {
+    drop(ONE.blocking_lock());
+    let _ = uasset_toolkit::invoke_json(r#"{"action":"idle"}"#); // it waits for its turn, and knows no such action
+}
+
+/// What an extract nobody waits for any more ends with.
+const GONE: &str = "not needed any more";
+
+/// `cmd` run to its end: whether it succeeded, and its log. It is ended when `stop` says so.
+fn run_until(cmd: &mut std::process::Command, stop: &dyn Fn() -> bool) -> std::io::Result<(bool, String)> {
+    use std::process::Stdio;
+    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn()?;
+    let mut pipe = child.stderr.take();
+    // read meanwhile: a full pipe would hold the tool
+    let reader = std::thread::spawn(move || {
+        let mut out = Vec::new();
+        let _ = pipe.as_mut().map(|p| std::io::Read::read_to_end(p, &mut out));
+        out
+    });
+    let ok = loop {
+        match child.try_wait()? {
+            Some(status) => break status.success(),
+            None if stop() => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break false;
+            }
+            None => std::thread::sleep(std::time::Duration::from_millis(20)),
+        }
+    };
+    Ok((ok, String::from_utf8_lossy(&reader.join().unwrap_or_default()).to_string()))
 }
 
 /// `uassettool-cli.exe serve`: one request per stdin line, the arguments joined by \x1f (no Windows path holds it),
@@ -131,7 +217,8 @@ pub(crate) async fn extract(request: &VfxUatRequest<'_>) -> Option<Result<VfxUat
 struct Server {
     child: std::process::Child,
     stdin: std::process::ChildStdin,
-    out: std::io::BufReader<std::process::ChildStdout>,
+    /// what it writes, line by line (a reader of its own, so waiting for an answer can end)
+    out: std::sync::mpsc::Receiver<Vec<u8>>,
 }
 
 static SERVER: std::sync::Mutex<Option<Server>> = std::sync::Mutex::new(None);
@@ -286,28 +373,39 @@ impl Drop for Place {
 }
 
 /// What `cmd` wrote, when it ended well (None inside: it did not). None: `stop` said so while it ran, and it was ended.
-fn output_until(mut cmd: std::process::Command, stop: &dyn Fn() -> bool) -> Option<Option<Vec<u8>>> {
+fn output_until(cmd: std::process::Command, stop: &dyn Fn() -> bool) -> Option<Option<Vec<u8>>> {
+    match run_output(cmd, stop) {
+        Ok(ran) => ran.map(|(ok, out)| Some(out).filter(|_| ok)),
+        Err(_) => Some(None),
+    }
+}
+
+/// Whether `cmd` ended well, and what it wrote. None: `stop` said so while it ran, and it was ended.
+fn run_output(mut cmd: std::process::Command, stop: &dyn Fn() -> bool) -> std::io::Result<Option<(bool, Vec<u8>)>> {
     use std::process::Stdio;
-    let Ok(mut child) = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() else { return Some(None) };
+    if stop() {
+        return Ok(None);
+    }
+    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
     let mut pipe = child.stdout.take();
     // read meanwhile: a full pipe would hold the tool
     let reader = std::thread::spawn(move || {
         let mut out = Vec::new();
-        pipe.as_mut().and_then(|p| std::io::Read::read_to_end(p, &mut out).ok()).map(|_| out)
+        pipe.as_mut().map_or(Ok(0), |p| std::io::Read::read_to_end(p, &mut out)).map(|_| out)
     });
     let ended = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status.success(),
-            Ok(None) if stop() => {
+        match child.try_wait()? {
+            Some(status) => break status.success(),
+            None if stop() => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return None;
+                return Ok(None);
             }
-            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(50)),
-            Err(_) => break false,
+            None => std::thread::sleep(std::time::Duration::from_millis(50)),
         }
     };
-    Some(reader.join().ok().flatten().filter(|_| ended))
+    let out = reader.join().unwrap_or_else(|_| Err(std::io::Error::other("its output could not be read")))?;
+    Ok(Some((ended, out)))
 }
 
 /// `listing`, for a pass in the background: None when `stop` ended it (a few seconds a mod, so Pause never waits for one).
@@ -349,9 +447,14 @@ fn class_line(line: &str) -> Option<(String, String, String)> {
 }
 
 fn start(exe: &Path) -> std::io::Result<Server> {
-    use std::process::Stdio;
     let mut cmd = std::process::Command::new(exe);
-    cmd.arg("serve").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    cmd.arg("serve");
+    server_of(cmd)
+}
+
+fn server_of(mut cmd: std::process::Command) -> std::io::Result<Server> {
+    use std::process::Stdio;
+    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -360,7 +463,16 @@ fn start(exe: &Path) -> std::io::Result<Server> {
     let mut child = cmd.spawn()?;
     let (stdin, out) = (child.stdin.take(), child.stdout.take());
     match (stdin, out) {
-        (Some(stdin), Some(out)) => Ok(Server { child, stdin, out: std::io::BufReader::new(out) }),
+        (Some(stdin), Some(out)) => {
+            let (tx, lines) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let mut out = std::io::BufReader::new(out);
+                let mut line = Vec::new();
+                // bytes, not a String: its log tail is in the console's code page (a user name like Jürgen is not UTF-8)
+                while std::io::BufRead::read_until(&mut out, b'\n', &mut line).is_ok_and(|n| n > 0) && tx.send(std::mem::take(&mut line)).is_ok() {}
+            });
+            Ok(Server { child, stdin, out: lines })
+        }
         _ => {
             let _ = child.kill();
             Err(std::io::Error::other("no pipes"))
@@ -368,17 +480,21 @@ fn start(exe: &Path) -> std::io::Result<Server> {
     }
 }
 
-fn ask(s: &mut Server, line: &str) -> std::io::Result<(bool, String)> {
-    use std::io::{BufRead, Write};
+fn ask(s: &mut Server, line: &str, stop: &dyn Fn() -> bool) -> std::io::Result<(bool, String)> {
+    use std::io::Write;
+    use std::sync::mpsc::RecvTimeoutError;
     s.stdin.write_all(line.as_bytes())?;
     s.stdin.write_all(b"\n")?;
     s.stdin.flush()?;
-    let mut line = Vec::new();
     loop {
-        line.clear();
-        // bytes, not a String: its log tail is in the console's code page (a user name like Jürgen is not UTF-8)
-        if s.out.read_until(b'\n', &mut line)? == 0 {
-            return Err(std::io::Error::other("the command line closed"));
+        let line = match s.out.recv_timeout(std::time::Duration::from_millis(50)) {
+            Ok(line) => line,
+            Err(RecvTimeoutError::Timeout) if stop() => return Err(std::io::Error::other(GONE)),
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => return Err(std::io::Error::other("the command line closed")),
+        };
+        if stop() {
+            return Err(std::io::Error::other(GONE));
         }
         if let Some(answer) = done(&String::from_utf8_lossy(&line)) {
             return Ok(answer);
@@ -397,7 +513,8 @@ fn done(line: &str) -> Option<(bool, String)> {
 /// The request through the long-lived command line, started when there is none (or it exited after idling), tried
 /// on a fresh one once more if it fails. None when it cannot serve (an older command line without `serve`): the
 /// caller runs it one-shot as before.
-fn serve(exe: &Path, args: &[String]) -> Option<(bool, String)> {
+/// `stop`: nobody waits for the answer any more. It is ended in the middle, and starts again for the next request.
+fn serve(exe: &Path, args: &[String], stop: &dyn Fn() -> bool) -> Option<(bool, String)> {
     use std::sync::atomic::{AtomicBool, Ordering};
     static CANNOT: AtomicBool = AtomicBool::new(false);
     if CANNOT.load(Ordering::Relaxed) || std::env::var("REPAKXTRA_UAT_SERVE").is_ok_and(|v| v.eq_ignore_ascii_case("off")) || args.iter().any(|a| a.contains('\x1f') || a.contains('\n')) {
@@ -410,12 +527,15 @@ fn serve(exe: &Path, args: &[String]) -> Option<(bool, String)> {
             *slot = start(exe).ok();
         }
         let s = slot.as_mut()?;
-        match ask(s, &line) {
+        match ask(s, &line, stop) {
             Ok(r) => return Some(r),
             Err(_) => {
                 let _ = s.child.kill();
                 let _ = s.child.wait();
                 *slot = None;
+                if stop() {
+                    return Some((false, GONE.into())); // ended here: not a command line that cannot serve
+                }
             }
         }
     }
@@ -440,6 +560,15 @@ fn unnamed(written: &[PathBuf]) -> bool {
 /// replaying the layout scan's requests); find it if the "[uat serve]" warning shows in a log.
 pub(crate) fn reset() {
     if let Some(mut s) = SERVER.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        let _ = s.child.kill();
+        let _ = s.child.wait();
+    }
+}
+
+/// `reset`, unless it is working on a request right now (a built-in's build, say): that one ends by itself once it idles.
+/// Never waits for it.
+pub(crate) fn reset_idle() {
+    if let Some(mut s) = SERVER.try_lock().ok().and_then(|mut slot| slot.take()) {
         let _ = s.child.kill();
         let _ = s.child.wait();
     }
@@ -525,6 +654,28 @@ mod tests {
         long.args(["-n", "30", "127.0.0.1"]);
         assert_eq!(output_until(long, &|| t.elapsed().as_millis() > 300), None);
         assert!(t.elapsed().as_secs() < 5, "{:?}", t.elapsed());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_request_nobody_waits_for_any_more_ends() {
+        let ping = || { let mut c = std::process::Command::new("ping"); c.args(["-n", "30", "127.0.0.1"]); c };
+        let t = std::time::Instant::now();
+        let late = |ms: u128| move || t.elapsed().as_millis() > ms;
+        assert!(!run_until(&mut ping(), &late(200)).unwrap().0, "a one-shot run");
+        assert!(run_output(std::process::Command::new("no such program"), &|| true).unwrap().is_none(), "never started for nobody");
+        assert!(run_until(std::process::Command::new("cmd").args(["/c", "echo said 1>&2"]), &|| false).is_ok_and(|(ok, log)| ok && log.contains("said")));
+        // a serving one, which writes lines and never answers
+        let mut s = server_of(ping()).unwrap();
+        assert_eq!(ask(&mut s, "x", &late(600)).unwrap_err().to_string(), GONE);
+        let _ = s.child.kill();
+        assert!(s.child.wait().is_ok() && ask(&mut s, "x", &|| false).is_err(), "and one that closed is told apart");
+        assert!(t.elapsed().as_secs() < 5, "{:?}", t.elapsed());
+        // whoever waits goes: the work hears it
+        let (here, gone) = asked();
+        assert!(!gone());
+        drop(here);
+        assert!(gone());
     }
 
     #[test]

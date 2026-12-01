@@ -28,8 +28,8 @@ export default function ScanStatus() {
   useEffect(() => { if (!shown) setOpen(false) }, [shown])
   if (!shown) return null
   const pct = r.pct
-  const stopping = r.running && r.held !== null // Pause or Cancel pressed: the mod being read finishes first
-  const status = stopping ? `${r.held === 'cancelled' ? 'Cancelling' : 'Pausing'} after the mod being scanned`
+  const stopping = r.running && r.held !== null // Pause or Cancel pressed: what runs ends within a second or two
+  const status = stopping ? `${r.held === 'cancelled' ? 'Cancelling' : 'Pausing'} the mod being scanned`
     : r.running ? (r.last?.step === 'classes' ? `Reading game classes: ${modLabel(r.last.path)} (${r.last.at} of ${r.last.total})`
       : r.last?.path && r.mods ? progressLine(r.last.path, pct, r.mods) : "Reading the game's files")
     : r.held === 'paused' ? 'Paused by you, with mods left to scan'
@@ -57,10 +57,10 @@ export default function ScanStatus() {
           {r.running
             ? <>
                 <button type="button" role="menuitem" className="xtra-item" disabled={stopping} onClick={() => { setOpen(false); void holdScan('paused') }}
-                  title="Stop after the mod being scanned. Resume picks up where it stopped">
+                  title="Stop now. Resume starts with the mod being scanned">
                   <span className="lo-gen-stop"><span className="pause-glyph" aria-hidden="true" />Pause</span></button>
                 <button type="button" role="menuitem" className="xtra-item run-stop-btn" disabled={stopping && r.held === 'cancelled'} onClick={() => { setOpen(false); void holdScan('cancelled') }}
-                  title="Stop after the mod being scanned, and hide this until the scan runs again">
+                  title="Stop now, and hide this until the scan runs again">
                   <span className="lo-gen-stop"><span className="stop-glyph" aria-hidden="true" />Cancel</span></button>
               </>
             : <>

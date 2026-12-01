@@ -4,6 +4,7 @@
 // devStorage would copy it to the shared file. The VFX window answers with repakxtra:vfx-fixed events for each fix
 // (VfxNotice.tsx swaps the original for the fix in loadouts).
 import type { VfxReport } from './pipeline'
+import { raiseWindow } from '../raiseWindow'
 
 const KEY = 'repakxtra-vfx:queue'
 
@@ -24,7 +25,7 @@ export async function openLoadoutInMain(id: string) {
 export async function openVfxWindow() {
   const { WebviewWindow } = await import('@tauri-apps/api/webviewWindow')
   const existing = await WebviewWindow.getByLabel('vfx-updater')
-  if (existing) { await existing.unminimize().catch(() => {}); await existing.setFocus(); return }
+  if (existing) return raiseWindow(existing)
   const w = new WebviewWindow('vfx-updater', { url: '/vfx-updater', title: 'Mod Updater', width: 760, height: 820, minWidth: 600, minHeight: 560, center: true, resizable: true, decorations: false })
   // repakxtra: the window fails after this returns, so App hears it as an event and says it (every opener, one toast)
   w.once('tauri://error', e => { console.error('[VFX] Failed to create window:', e); window.dispatchEvent(new CustomEvent(VFX_WINDOW_FAILED, { detail: String((e as { payload?: unknown }).payload ?? e) })) })

@@ -355,7 +355,7 @@ export default function InstallPanel({ mods, folders = [], currentFolderId, onCr
                   ? <Checkbox checked={preview} onChange={(v: boolean) => setPreviewPick(v)} size="sm" color="primary" className="ip-check">
                       <span>{into === NEW ? 'Generate preview' : 'Render preview again'}</span>
                     </Checkbox>
-                  : <PreviewsUnavailable className="lo-text-btn ip-setup" label="Preview" />}
+                  : <PreviewsUnavailable className="lo-text-btn ip-setup" />}
               </div>
             </div>
           </header>

@@ -61,7 +61,7 @@ export function InstallAsLoadout({ count, suggested = 'New loadout', startOn = t
         ? <Checkbox checked={preview} onChange={(v: boolean) => setPreview(v)} size="sm" color="primary" isDisabled={!on} disabled={!on} className="ip-loadout-check">
             <span>Generate its preview</span>
           </Checkbox>
-        : <PreviewsUnavailable className="lo-text-btn ip-loadout-setup" label="Preview" />}
+        : <PreviewsUnavailable className="lo-text-btn ip-loadout-setup" />}
     </section>
   )
 }

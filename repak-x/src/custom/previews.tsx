@@ -848,13 +848,13 @@ export function usePreviewFailureToast(alert: ReturnType<typeof useAlert>) {
   }, [alert])
 }
 
-/** A Generate button on a PC without the preview kit: grayed out, says what is missing, and opens Setup at Mod previews. */
-export function PreviewsUnavailable({ className, label }: { className: string; label: string }) {
+/** In a Generate button's place on a PC without the preview kit: the same quiet button, saying the one thing it does here
+ *  (Setup at Mod previews, which shows the download too). A label and a Set up tag did not fit its smallest homes. */
+export function PreviewsUnavailable({ className }: { className: string }) {
   return (
     <button type="button" className={`${className} is-unavailable`} onClick={openPreviewSetup}
-      aria-label={`${label}: needs the preview kit. Set it up in Setup`}
       title="Previews need the preview kit and Blender (both free). Click to set them up in Setup > Mod previews.">
-      <WandSparkles size={16} /><span className="bulk-btn-label">{label}</span><span className="setup-chip">Set up</span>
+      <WandSparkles size={16} /><span className="bulk-btn-label">Set up previews</span>
     </button>
   )
 }
@@ -894,7 +894,7 @@ export function ModPreview({ path, categories = [] }: { path: string; categories
           {forms.map(k => <FormImage key={k} k={k} />)}
         </div>
       )}
-      {!canGenerate && <div className="mod-preview-bar"><PreviewsUnavailable className="mod-preview-btn" label="Generate preview" /></div>}
+      {!canGenerate && <div className="mod-preview-bar"><PreviewsUnavailable className="mod-preview-btn" /></div>}
       {canGenerate && <div className="mod-preview-bar">
         {(can3d || threeD) && <Rotate3DButton on={threeD} hasImage={Boolean(url)} onClick={() => setThreeD(v => !v)} className="mod-preview-btn" />}
         <button type="button" className="mod-preview-btn" disabled={busy}
@@ -931,7 +931,7 @@ export function GeneratePreviewsButton({ paths, set, name, className = 'btn-ghos
   const again = Boolean(set && (hasPreview(set) || paths.some(p => hasPreview(nameKey(p)))))
   const job: Job = { paths, set, name: name ?? `${n} selected mod${n === 1 ? '' : 's'}`, force: again, show: Boolean(set) }
   const text = again ? label.replace(/^Generate/, 'Regenerate') : label
-  if (!canGenerate) return <PreviewsUnavailable className={className} label={label} />
+  if (!canGenerate) return <PreviewsUnavailable className={className} />
   const id = jobId(job)
   if (running() && run.id === id) {
     // What it is doing (the dot loader and "2 of 9"), and Stop as its own button beside it

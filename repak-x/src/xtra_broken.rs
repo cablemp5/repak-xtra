@@ -1097,8 +1097,17 @@ fn forget_in(store: &Path, utocs: &[String]) -> usize {
 
 /// The Mod Updater's Scan: the background checks forget these mods, so the run it starts reads each one fresh. A
 /// clearance (Nothing to update) stays: the fresh check overwrites it only with what it finds.
-#[tauri::command(async)]
-pub fn xtra_scan_forget(mod_paths: Vec<String>) -> usize {
+#[tauri::command]
+pub async fn xtra_scan_forget(mod_paths: Vec<String>) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || match crate::xtra_vfx::wait_for_ending() {
+        true => Ok(scan_forget(mod_paths)),
+        false => Err("A scan that was stopped is still ending.".into()),
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn scan_forget(mod_paths: Vec<String>) -> usize {
     let utocs: Vec<String> = mod_paths.iter().map(|p| checked_key(&companion(Path::new(p), "utoc"))).collect();
     // and an earlier "not known": the fresh check decides again (an outdated finding is rewritten by what it finds)
     for p in &mod_paths {

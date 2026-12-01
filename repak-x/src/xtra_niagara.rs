@@ -829,18 +829,17 @@ static SCANNING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// how many were found in an older layout. Skipped while the VFX Updater runs or another scan does.
 #[tauri::command]
 pub async fn xtra_vfx_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>, state: tauri::State<'_, std::sync::Arc<std::sync::Mutex<crate::AppState>>>) -> Result<usize, String> {
-    let Ok(_one) = SCANNING.try_lock() else {
+    let (state, to) = (state.inner().clone(), app.clone());
+    crate::xtra_vfx::answered(to, async move {
+    let Some(_one) = crate::xtra_vfx::turn(&SCANNING).await else {
         crate::xtra_vfx::note_stopped();
         return Ok(0);
     };
-    let state = state.inner().clone();
     let mods_dir = state.lock().unwrap().game_path.clone();
     let Some(paks) = mods_dir.ancestors().find(|p| p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("Paks"))).map(Path::to_path_buf) else { return Ok(0) };
     let Some(usmap) = crate::vfx_updater::commands::saved_usmap_path().filter(|u| Path::new(u).is_file() && usmap_matches(u, &paks)) else { return Ok(0) };
     let game_paks = paks.to_string_lossy().to_string();
     let vanilla = crate::xtra_vfx::vanilla_dir(&game_paks, &usmap);
-    // each copy of the app its own: what is left in it after a check says whether that check failed for good
-    let work = std::env::temp_dir().join("repak-x").join("xlayout").join(std::process::id().to_string());
     let mut cache = load_layouts();
     let mut unjudged = crate::xtra_unjudged::load(&crate::xtra_unjudged::store());
     let build = layout_build(&usmap, &paks);
@@ -848,6 +847,10 @@ pub async fn xtra_vfx_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>,
     // First the mods with work left (cheap: file dates and cached details), so the progress counts those and not the list
     let mut todo = Vec::new();
     for p in mod_paths {
+        if crate::xtra_vfx::held() {
+            crate::xtra_vfx::note_stopped();
+            break;
+        }
         let path = PathBuf::from(&p);
         if crate::xtra_builtins::in_folder(&path) {
             continue; // built-ins: xtra_builtins judges them by the game build they were made for, never these checks
@@ -859,8 +862,8 @@ pub async fn xtra_vfx_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>,
             continue;
         }
         let (st, pc) = (state.clone(), path.clone());
-        let details = tauri::async_runtime::spawn_blocking(move || crate::compute_mod_details(&pc, &st).ok()).await.ok().flatten();
-        let Some(d) = details.filter(|d| d.category == "VFX") else { continue };
+        let details = crate::xtra_vfx::unless_held(tauri::async_runtime::spawn_blocking(move || crate::compute_mod_details(&pc, &st).ok())).await;
+        let Some(d) = details.and_then(|r| r.ok().flatten()).filter(|d| d.category == "VFX") else { continue };
         let probes: Vec<String> = probe_files(&paks, &d.files).iter().map(|f| crate::xtra_unjudged::written_rel(&package_rel(f))).collect();
         if probes.is_empty() {
             cache.insert(key, false);
@@ -870,6 +873,8 @@ pub async fn xtra_vfx_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>,
     }
     save_layouts(&cache);
     let total = todo.len();
+    // each run its own: what is left in it after a check says whether that check failed for good
+    let work = crate::xtra_vfx::run_work_dir("xlayout")?;
     for (i, (path, utoc, key, asked, probes)) in todo.into_iter().enumerate() {
         // asked only before the tool runs: a mod with nothing to read never counts as work left
         if !crate::xtra_vfx::background_may_run() {
@@ -877,7 +882,8 @@ pub async fn xtra_vfx_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>,
         }
         crate::xtra_broken::scan_progress(&app, "effects", i, total, &path);
         let _ = std::fs::remove_dir_all(&work); // nothing of the mod before it
-        match old_layout_of(&game_paks, &usmap, &utoc, &probes, None, &work, &vanilla).await {
+        let Some(outcome) = crate::xtra_vfx::unless_stopped(old_layout_of(&game_paks, &usmap, &utoc, &probes, None, &work, &vanilla)).await else { break };
+        match outcome {
             Ok(old) => {
                 found += usize::from(old);
                 cache.insert(key, old);
@@ -886,7 +892,12 @@ pub async fn xtra_vfx_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>,
                 log::warn!("[vfx layout] {}: {e}", utoc.display());
                 // it decodes once more: asked again, the game may have started meanwhile. Counted only for the files it was
                 // decoded from
-                if crate::xtra_vfx::background_may_run() && crate::xtra_unjudged::repeats(&usmap, &work, &vanilla, &probes).await && crate::xtra_unjudged::key(&key, &utoc) == asked {
+                let again = match crate::xtra_vfx::background_may_run() {
+                    true => crate::xtra_vfx::unless_stopped(crate::xtra_unjudged::repeats(&usmap, &work, &vanilla, &probes)).await,
+                    false => None,
+                };
+                let Some(again) = again else { break };
+                if again && crate::xtra_unjudged::key(&key, &utoc) == asked {
                     crate::xtra_unjudged::note(&mut unjudged, asked);
                     crate::xtra_unjudged::save(&crate::xtra_unjudged::store(), &unjudged);
                 }
@@ -894,8 +905,10 @@ pub async fn xtra_vfx_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>,
         }
         save_layouts(&cache);
     }
-    let _ = std::fs::remove_dir_all(&work);
+    crate::xtra_vfx::drop_work(work);
     Ok(found)
+    })
+    .await
 }
 
 /// For a run: the mod's Niagara files (paths inside the mod, as `files` gives them) to rebuild although its date says

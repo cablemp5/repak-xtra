@@ -89,7 +89,8 @@ export const scanEnded = (finished: boolean, whole = finished) => {
   void emit(SCAN_DONE).catch(() => {}) // and the Mod Updater window, which follows the run (its Scan starts one)
 }
 
-/** The header's Pause or Cancel: the checks stop at the next mod. Cancel also hides the header's status once they do. */
+/** The header's Pause or Cancel: the checks stop, in the middle of a mod too (that one is read again by the next run).
+ *  Cancel also hides the header's status once they do. */
 export const holdScan = (kind: 'paused' | 'cancelled') => {
   set({ held: kind, ...(kind === 'cancelled' && !run.running ? { paused: false } : {}) })
   return invoke('xtra_scan_hold', { on: true }).catch(() => undefined)
@@ -101,6 +102,14 @@ export const releaseScan = () => {
 }
 /** The person stopped the checks: a focus does not start them again. */
 export const scanHeld = () => run.held !== null
+/** `work`, unless Pause or Cancel comes first: then this ends with an error, and `work` goes on alone (what it finds still
+ *  shows). For the parts of a run that cannot end in the middle: reading the game's files, a download. */
+export const unlessHeld = <T>(work: Promise<T>, held = scanHeld, listen = subscribe) => new Promise<T>((ok, no) => {
+  const look = () => { if (held()) { off(); no(new Error('paused')) } }
+  const off = listen(look)
+  work.then(v => { off(); ok(v) }, e => { off(); no(e) })
+  look()
+})
 
 /** The header button (ScanStatus.tsx) is the only sign of the checks: no toast. `shown` once a run has read mods for a moment. */
 export function useScanProgress() {
@@ -134,4 +143,21 @@ if (import.meta.env.DEV) {
   scanStage(1, w, 205)
   console.assert(before === 0 && run.pct < 5, 'priority mods move nothing', before, run.pct)
   run = keep
+  // Pause ends a wait that cannot end by itself, and what it waited for still lands
+  void (async () => {
+    let held = false, landed = false
+    const told = new Set<() => void>()
+    const on = (l: () => void) => { told.add(l); return () => { told.delete(l) } }
+    const ask = <T>(work: Promise<T>) => unlessHeld(work, () => held, on)
+    const work = new Promise<void>(ok => setTimeout(() => { landed = true; ok() }, 0))
+    const waited = ask(work).then(() => 'done', () => 'paused')
+    held = true
+    told.forEach(l => l())
+    console.assert(await waited === 'paused' && !landed && told.size === 0, 'unlessHeld: Pause ends the wait')
+    await work
+    console.assert(landed, 'unlessHeld: the work goes on')
+    console.assert(await ask(Promise.resolve(1)).catch(() => 'paused') === 'paused', 'unlessHeld: paused already')
+    held = false
+    console.assert(await ask(Promise.resolve(1)) === 1 && told.size === 0, 'unlessHeld: not paused')
+  })()
 }

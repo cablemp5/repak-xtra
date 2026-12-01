@@ -254,8 +254,9 @@ html[data-show-header-icons] .header-actions-right .btn-vfx svg { margin-right: 
 .fp-section-label { padding: 12px 8px 4px; font-size: 11px; font-weight: 500; color: var(--text-secondary); }
 /* Heroes and Types fold shut from their label: the whole line is the button, its chevron at the right edge in line with
    the hero rows' skin chevrons, turned down while open */
-/* a little room between the Heroes heading and its first hero, only there */
-.filter-panel > .fp-section-btn:first-of-type + .t-acc-panel > .t-acc-panel-inner { padding-top: 4px; }
+/* a little room between the Heroes heading and its first hero, only there. A margin inside the panel: a padding on it kept
+   its 4px while the section was shut, so the headings were not evenly spaced */
+.filter-panel > .fp-section-btn:first-of-type + .t-acc-panel > .t-acc-panel-inner > :first-child { margin-top: 4px; }
 .fp-section-btn { display: flex !important; align-items: center; gap: 8px; width: 100%; height: auto !important; min-height: 0 !important;
   margin: 0 !important; border: none !important; border-radius: 6px !important; background: transparent !important; cursor: pointer;
   color: var(--text-primary) !important; font-size: 14px !important; font-weight: 600 !important; text-align: left; justify-content: flex-start !important; }   /* a step above the 13px filters under it */
@@ -1212,7 +1213,7 @@ html:not([data-view="library"]) .container > :is(.vfx-notice, .gl-notice) { marg
   font: inherit; font-size: 13px !important; font-weight: 500 !important; text-align: left; cursor: pointer; transition: background-color 150ms ease, color 150ms ease; }
 .snd-group:hover:not(.is-active) { background: var(--quiet-hover) !important; color: var(--text-primary) !important; }
 .snd-group.is-active { background: var(--quiet-active) !important; color: var(--text-primary) !important; }
-.snd-group-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.snd-group-name { min-width: 0; line-height: 1.15; text-align: left; white-space: normal; }   /* two lines in its 36px row where the column is narrow, never cut */
 .snd-group .lo-group-count { flex: none; font-variant-numeric: tabular-nums; }
 .snd-group .lo-group-count.is-some { color: var(--text-primary); }
 .snd-folder { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 14px 16px !important; min-height: 0 !important; height: auto !important;
@@ -1393,7 +1394,7 @@ html:not([data-view="library"]) .container > :is(.vfx-notice, .gl-notice) { marg
 .lo-screen-head .lo-head-tools > :not(.lo-new) { min-width: 0; }
 .lo-screen-head .lo-head-tools .lo-gen button, .lo-screen-head .lo-head-tools > .is-unavailable { max-width: 100%; overflow: hidden; }
 .lo-screen-head .lo-head-tools :is(.lo-gen-text, .lo-gen-label, .bulk-btn-label) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.lo-screen-head .lo-head-tools :is(svg, .setup-chip) { flex: none; }
+.lo-screen-head .lo-head-tools svg { flex: none; }
 /* the one row needs about 1090px with the search at its narrowest (1140px in Geist Mono): under that, or whenever
    custom/fit.ts finds the Loadouts row would not fit (a wider font, longer counts), the actions take their own row */
 @media (max-width: 1100px) {
@@ -1815,12 +1816,6 @@ html[data-motion="off"] .t-acc-panel, html[data-motion="off"] .t-acc-panel-inner
    so it moves 0.75px toward its point (optical center), the slot staying 12px */
 .play-glyph { height: 8.5px; margin: 0 1.5px 0 3px; background: currentColor;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 15 17'%3E%3Cpath d='M1.5 1.5L13.5 8.5L1.5 15.5Z' stroke='%23000' stroke-width='3' stroke-linejoin='round'/%3E%3C/svg%3E") center / 100% 100% no-repeat; }
-/* A Generate button on a PC without the preview kit: grayed out, with a small blue "Set up" that says where to go */
-.is-unavailable { color: var(--text-secondary) !important; opacity: 0.85; }
-.is-unavailable svg.lucide { opacity: 0.6; }
-.is-unavailable:hover { color: var(--text-primary) !important; opacity: 1; }
-.setup-chip { margin-left: 2px; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 16px;
-  color: color-mix(in srgb, var(--accent-primary), white 35%); background: color-mix(in srgb, var(--accent-primary), transparent 82%); }
 
 /* Loadout page actions: On/Off, Generate previews, image, and a More menu, on one line */
 .lp-actions { row-gap: 8px; }
@@ -2095,7 +2090,7 @@ html[data-motion="off"] .lo-skel, html[data-motion="off"] .lo-media.is-running .
 
 /* cable's Discord server (custom/CableDiscord.tsx) */
 .cd-card { display: flex; align-items: center; gap: 12px; padding: 12px 16px; margin-top: 12px; border-radius: 10px;
-  background: var(--field-bg); border: 1px solid var(--panel-border); }
+  background: var(--panel-bg); border: 1px solid var(--panel-border); }   /* the panels' own surface, its hairline the edge */
 .cd-icon { width: 40px; height: 40px; border-radius: 12px; flex: none; background: var(--bg-lighter); object-fit: cover; }
 .cd-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
 .cd-name { font-weight: 600; font-size: 14px; color: var(--text-primary); }
@@ -2855,11 +2850,13 @@ html.is-dragging-mods .folder-tree .node-content { transition: background-color 
 .lo-media-cta small { font-size: 12px; }
 .lo-media:hover .lo-media-cta svg.lucide { color: var(--text-primary); }
 .lo-media-cta .lo-text-btn { pointer-events: auto; margin: 8px 0 0; background: var(--bg-darker) !important; }
-.lo-media-cta .lo-text-btn .bulk-num { color: var(--text-secondary); }
 .lo-media-cta small { max-width: 26ch; line-height: 1.45; text-wrap: balance; }
-/* Generate previews stays one line in the card: its words cut with an ellipsis, the icon and mod count keep their size */
-.lo-media-cta .lo-text-btn { max-width: 100%; min-width: 0; white-space: nowrap; }
-.lo-media-cta .lo-text-btn > :is(svg, .bulk-num, .setup-chip) { flex: none; }
+/* Its button's words always fit the card, whole and on one line (Regenerate previews, the longest of them, too): no count
+   beside them (the tooltip says how many mods) and narrower sides, the card's and its own. An ellipsis is the last resort */
+.lo-media-cta { padding: 0 8px; }
+.lo-media-cta .lo-text-btn { max-width: 100%; min-width: 0; padding: 0 10px !important; white-space: nowrap; }
+.lo-media-cta .lo-text-btn > svg { flex: none; }
+.lo-media-cta .lo-text-btn .bulk-num { display: none; }
 .lo-media-cta .lo-text-btn .bulk-btn-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* The empty Capture card: whether the game is open (amber dot closed, green open), and while it is closed the button
    reads as unavailable (dimmed, dashed, a lock in place of the camera) */
@@ -2896,7 +2893,7 @@ html.is-dragging-mods .folder-tree .node-content { transition: background-color 
   background: rgba(10, 11, 14, 0.72) !important; border: 1px solid rgba(255, 255, 255, 0.12) !important; color: var(--text-primary) !important; }
 .lo-media-chip:hover { background: rgba(10, 11, 14, 0.9) !important; }
 .lo-media-chip svg.lucide { width: 12px !important; height: 12px !important; }
-.lo-media-chip .bulk-num, .lo-media-chip .setup-chip { display: none; }
+.lo-media-chip .bulk-num { display: none; }
 .lo-media-gen { gap: 6px; flex-direction: column; align-items: flex-start; }   /* Rotate in 3D above Regenerate: side by side they overlapped on narrow cards */
 
 /* Typed words in place of a picture: big, bold, centered, sized to the card (container query units), with the picked
@@ -3149,6 +3146,7 @@ html[data-motion="off"] .setting-sub, html[data-motion="off"] .bulk-actions-tool
 .bi-status { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; color: var(--text-secondary);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bi-status > span { overflow: hidden; text-overflow: ellipsis; }
+.bi-status .t-shimmer { animation-timing-function: steps(60); }   /* up for a whole build: 30 steps a second, as the scan's label */
 /* a warning reads as one sentence: what is happening in gray, then the icon and "Not in the game yet" in amber */
 .bi-status.is-warn { display: block; white-space: normal; }
 .bi-status.is-warn > span { overflow: visible; }
@@ -3305,8 +3303,9 @@ html[data-motion="off"] .ct-pop, html[data-motion="off"] .ct-btn svg { animation
 /* a quiet hairline info strip: no tint and no red, grey words and mark (cable, 2026-11-24, was red since 2026-11-02) */
 .beta-note { display: grid; grid-template-columns: 20px 1fr; column-gap: 12px; align-items: center; margin: 0; padding: 10px 14px; box-sizing: border-box;
   font-size: 13px; line-height: 1.5; color: var(--text-secondary); border: 1px solid var(--panel-border); border-radius: 10px; background: transparent; }
+.beta-note:has(> .beta-mark) { grid-template-columns: 32px 1fr; }   /* as tall as its words' two lines allow (cable, 2026-11-30) */
 /* the mark beside the note: its picture as a mask, in the note's grey */
-.beta-mark { display: block; width: 20px; height: 20px; background: currentColor; mask: center / contain no-repeat; -webkit-mask: center / contain no-repeat; }
+.beta-mark { display: block; width: 32px; height: 32px; background: currentColor; mask: center / contain no-repeat; -webkit-mask: center / contain no-repeat; }
 /* Galacta Mode (galactaLock.tsx): the strip is the Info strip, the row's lock a grey mark in the switch's line */
 .gl-notice { flex: none; margin: 0 0 10px; }
 .gl-notice > svg { color: var(--text-secondary); }
