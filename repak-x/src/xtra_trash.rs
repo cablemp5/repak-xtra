@@ -670,13 +670,25 @@ fn restore_with_tags(root: &Path, ids: &[String], mode: Option<&str>, state: Opt
             errors.push(if kept { format!("{} The mod it replaces is in Settings > Recently deleted.", e.error) } else { e.error });
             continue;
         }
-        if let (Some(state), Some((i, tags))) = (state, saved) {
+        if let Some(state) = state {
             let mut s = state.lock().unwrap();
-            if records[i].2.starts_with(&s.game_path) {
-                crate::xtra_tags::set(&mut s, &records[i].2, tags);
-                crate::save_state(&s).map_err(|e| e.to_string())?;
+            let mut changed = false;
+            for p in aside.iter().filter_map(crate::xtra_ops::Aside::displaced_path) {
+                if p.starts_with(&s.game_path) {
+                    crate::xtra_tags::set(&mut s, p, vec![]);
+                    changed = true;
+                }
             }
-            drop_saved_tags(&dir);
+            if let Some((i, tags)) = saved {
+                if records[i].2.starts_with(&s.game_path) {
+                    crate::xtra_tags::set(&mut s, &records[i].2, tags);
+                    changed = true;
+                }
+            }
+            if changed { crate::save_state(&s).map_err(|e| e.to_string())?; }
+            if !dir.join(format!("{TAG_RECORD}.from")).exists() && !records.iter().any(|r| r.1 == dir.join(TAG_RECORD)) {
+                drop_saved_tags(&dir);
+            }
         }
         restored += records.len();
         for (sidecar, original) in missing {

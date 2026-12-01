@@ -410,9 +410,20 @@ static STOPPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 /// (unless_stopped), and stay stopped until a Resume or a Refresh list clears it (or the app restarts).
 static HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+pub(crate) const LIST_PAUSED: &str = "List paused. Resume the scan in the Library.";
+static PAUSES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub(crate) fn list_stop() -> impl Fn() -> bool + Copy {
+    use std::sync::atomic::Ordering::SeqCst;
+    let epoch = PAUSES.load(SeqCst);
+    let started_held = HELD.load(SeqCst);
+    move || started_held || HELD.load(SeqCst) || epoch != PAUSES.load(SeqCst)
+}
+
 #[tauri::command]
 pub fn xtra_scan_hold(app: tauri::AppHandle, on: bool) {
     if HELD.swap(on, std::sync::atomic::Ordering::SeqCst) != on {
+        if on { PAUSES.fetch_add(1, std::sync::atomic::Ordering::SeqCst); }
         let _ = app.emit("scan-hold-changed", on);
     }
     if on {
@@ -1302,17 +1313,18 @@ pub struct VfxMod {
 /// beside them (<name>_BROKEN, or <name> next to <name>_UPDATED). Details come from the Library's cache, so after the first look this is quick.
 #[tauri::command]
 pub async fn xtra_vfx_mods(window: Window, state: State<'_, Arc<Mutex<AppState>>>) -> Result<VfxMods, String> {
-    let paused = "List paused. Resume the scan in the Library.";
-    if held() { return Err(paused.into()); }
-    let mods = crate::get_pak_files(state.clone()).await?;
+    let stop = list_stop();
+    if stop() { return Err(LIST_PAUSED.into()); }
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let mods = crate::list_mods(&state, &|_| (), &stop)?;
         // the Library's scan skips what it cannot open: walk again and keep those, so a partial list says so
         let root = state.lock().unwrap().game_path.clone();
         let paks = crate::xtra_broken::paks_dir(&root);
         let mut problems: Vec<String> = walkdir::WalkDir::new(&root)
             .into_iter()
             .filter_entry(crate::xtra_bundle::not_staging)
+            .take_while(|_| !stop())
             .filter_map(|e| e.err())
             .map(|e| e.path().map_or_else(|| e.to_string(), |p| format!("{}: {e}", p.display())))
             .collect();
@@ -1325,14 +1337,10 @@ pub async fn xtra_vfx_mods(window: Window, state: State<'_, Arc<Mutex<AppState>>
             }
         }
         let total = mods.len();
-        let mut interrupted = false;
         let list = mods
             .into_iter()
             .enumerate()
-            .map_while(|(i, m)| {
-                interrupted = held();
-                (!interrupted).then_some((i, m))
-            })
+            .take_while(|_| !stop())
             .filter_map(|(i, m)| {
                 if i % 8 == 0 || i + 1 == total {
                     let _ = window.emit("vfx_mods_progress", serde_json::json!({ "done": i + 1, "total": total }));
@@ -1358,7 +1366,7 @@ pub async fn xtra_vfx_mods(window: Window, state: State<'_, Arc<Mutex<AppState>>
                     // Season 11: emote animations it rewrites in the new layout, and encrypted mods it decrypts
                     || details.files.iter().any(|f| crate::xtra_broken::is_animation(&crate::xtra_broken::match_key(f)))
                     || crate::xtra_encrypt::encrypted(&utoc)
-                    || paks.as_ref().is_some_and(|p| !crate::xtra_broken::material_instances_until(p, &utoc, &details.files, &held).unwrap_or_default().0.is_empty());
+                    || paks.as_ref().is_some_and(|p| !crate::xtra_broken::material_instances_until(p, &utoc, &details.files, &stop).unwrap_or_default().0.is_empty());
                 listed.then(|| VfxMod {
                     name: m.custom_name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| split_priority(&stem).0.to_string()),
                     // the mod list leaves it empty for most mods: the details name it (the window's hero filter)
@@ -1374,7 +1382,7 @@ pub async fn xtra_vfx_mods(window: Window, state: State<'_, Arc<Mutex<AppState>>
             })
             .collect::<Vec<_>>();
         problems.extend(unread.into_inner().unwrap());
-        if interrupted || held() { return Err(paused.into()); }
+        if stop() { return Err(LIST_PAUSED.into()); }
         Ok(VfxMods { mods: list, problems })
     })
     .await

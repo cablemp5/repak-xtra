@@ -112,11 +112,13 @@ pub struct Aside(Option<(PathBuf, Vec<PathBuf>)>);
 impl Aside {
     pub fn replaced(&self) -> bool { self.0.is_some() }
 
+    pub fn displaced_path(&self) -> Option<&PathBuf> {
+        self.0.as_ref()?.1.iter().find(|p| !matches!(p.extension().and_then(|e| e.to_str()), Some("utoc" | "ucas")))
+    }
+
     pub fn save_tags(&self, state: &crate::AppState) -> Result<(), String> {
-        if let Some((dir, files)) = &self.0 {
-            if let Some(main) = files.iter().find(|p| !matches!(p.extension().and_then(|e| e.to_str()), Some("utoc" | "ucas"))) {
-                return crate::xtra_trash::save_tags(dir, main, state);
-            }
+        if let (Some((dir, _)), Some(main)) = (&self.0, self.displaced_path()) {
+            return crate::xtra_trash::save_tags(dir, main, state);
         }
         Ok(())
     }

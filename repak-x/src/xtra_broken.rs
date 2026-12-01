@@ -160,7 +160,7 @@ fn read_marks<M: Send>(todo: &[&PathBuf], may_run: impl Fn() -> bool + Sync, rea
 /// (xtra_uat_cli.rs). One that has to wait keeps the marks found before for the same file. `unread`: no marks are known
 /// at all, so no verdict can be given for it yet. `asked`: every mod of this check, `mods_dir`: the library, whose waiting
 /// mods keep the scan open.
-fn class_marks_of(app: &tauri::AppHandle, paks: &Path, mods_dir: &Path, game: &str, asked: &[PathBuf], utocs: &[PathBuf]) -> (HashMap<PathBuf, (usize, usize)>, HashSet<PathBuf>) {
+fn class_marks_of(app: &tauri::AppHandle, paks: &Path, mods_dir: &Path, game: &str, asked: &[PathBuf], utocs: &[PathBuf], stop: &(dyn Fn() -> bool + Sync)) -> (HashMap<PathBuf, (usize, usize)>, HashSet<PathBuf>) {
     use rayon::prelude::*;
     // one pass at a time: the Library's and the Mod Updater's checks at once would list everything twice
     static READING: Mutex<()> = Mutex::new(());
@@ -168,9 +168,9 @@ fn class_marks_of(app: &tauri::AppHandle, paks: &Path, mods_dir: &Path, game: &s
     let before: Vec<Stamp> = utocs.iter().map(|u| crate::xtra_uat_cli::files_of(u)).collect();
     let saved: Vec<Option<Option<(usize, usize)>>> = utocs.par_iter().map(|u| crate::xtra_uat_cli::saved(u, paks).map(|l| told(l).and_then(marks_in))).collect();
     let todo: Vec<&PathBuf> = utocs.iter().zip(&saved).filter(|(_, s)| s.is_none()).map(|(u, _)| u).collect();
-    let mut read = read_marks(&todo, crate::xtra_vfx::background_may_run, |at, u| {
+    let mut read = read_marks(&todo, || !stop() && crate::xtra_vfx::background_may_run(), |at, u| {
         scan_progress(app, "classes", at, todo.len(), u);
-        let read = crate::xtra_uat_cli::listing_until(u, paks, &|| !crate::xtra_vfx::background_may_run())?;
+        let read = crate::xtra_uat_cli::listing_until(u, paks, &|| stop() || !crate::xtra_vfx::background_may_run())?;
         Some(read.and_then(told).and_then(marks_in))
     })
     .into_iter();
@@ -1123,12 +1123,15 @@ fn scan_forget(mod_paths: Vec<String>) -> usize {
 /// The mods (of `mod_paths`) that will not work, or may crash, in the installed game. Empty when the game's assets
 /// cannot be read (no game folder, a custom mods folder outside the game).
 #[tauri::command]
-pub async fn xtra_broken_mods(app: tauri::AppHandle, mod_paths: Vec<String>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Vec<Verdict>, String> {
+pub async fn xtra_broken_mods(updater_list: Option<bool>, app: tauri::AppHandle, mod_paths: Vec<String>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Vec<Verdict>, String> {
+    let paused = crate::xtra_vfx::list_stop();
+    let stop = move || updater_list == Some(true) && paused();
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
+        if stop() { return Err(crate::xtra_vfx::LIST_PAUSED.into()); }
         let mods_dir = state.lock().unwrap().game_path.clone();
         let Some(paks) = paks_dir(&mods_dir) else { return Ok(Vec::new()) };
-        let Some(game) = game_assets_if(&paks, || !crate::xtra_vfx::game_running()) else {
+        let Some(game) = game_assets_if(&paks, || !stop() && !crate::xtra_vfx::game_running()) else {
             // not read while the game runs: the badges so far stay (brokenMods.ts keeps them on an error), and the next
             // focus without the game reads it
             if crate::xtra_vfx::game_running() {
@@ -1188,6 +1191,7 @@ pub async fn xtra_broken_mods(app: tauri::AppHandle, mod_paths: Vec<String>, sta
         let animated: Vec<PathBuf> = mod_paths
             .par_iter()
             .filter_map(|p| {
+                if stop() { return None; }
                 let path = PathBuf::from(p);
                 if crate::xtra_setup::is_managed_loader(&path) || crate::xtra_builtins::in_folder(&path) { return None; }
                 let details = crate::compute_mod_details(&path, &state).ok()?;
@@ -1196,10 +1200,11 @@ pub async fn xtra_broken_mods(app: tauri::AppHandle, mod_paths: Vec<String>, sta
             })
             .collect();
         let asked: Vec<PathBuf> = mod_paths.iter().map(|p| companion(Path::new(p), "utoc")).collect();
-        let (marked, unread) = class_marks_of(&app, &paks, &mods_dir, &build_key(&containers), &asked, &animated);
+        let (marked, unread) = class_marks_of(&app, &paks, &mods_dir, &build_key(&containers), &asked, &animated, &stop);
         let mut verdicts = mod_paths
             .iter()
             .filter_map(|p| {
+                if stop() { return None; }
                 let path = PathBuf::from(p);
                 if crate::xtra_setup::is_managed_loader(&path) { return None; }
                 // repakxtra: another app's built-in is judged by the game build its app last built it for
@@ -1339,6 +1344,7 @@ pub async fn xtra_broken_mods(app: tauri::AppHandle, mod_paths: Vec<String>, sta
                 None => verdicts.push(Verdict { path, kind: "broken", reason, stale_niagara: 0, usmap_wait: 0, off_only: false }),
             }
         }
+        if stop() { return Err(crate::xtra_vfx::LIST_PAUSED.into()); }
         Ok(verdicts)
     })
     .await

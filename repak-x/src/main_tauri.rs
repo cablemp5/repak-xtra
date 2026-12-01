@@ -784,8 +784,9 @@ fn watch_mods_folder(window: &Window, game_path: &Path, watcher_state: &WatcherS
 }
 
 #[tauri::command]
-async fn get_pak_files(state: State<'_, Arc<Mutex<AppState>>>) -> Result<Vec<ModEntry>, String> {
-    list_mods(state.inner(), &|_| ()) // repakxtra
+async fn get_pak_files(updater_list: Option<bool>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Vec<ModEntry>, String> {
+    let stop = xtra_vfx::list_stop();
+    list_mods(state.inner(), &|_| (), &|| updater_list == Some(true) && stop()) // repakxtra
 }
 
 /// repakxtra: the mod list. When another window's scan changed the records during the walk, nothing follows from it and
@@ -793,15 +794,16 @@ async fn get_pak_files(state: State<'_, Arc<Mutex<AppState>>>) -> Result<Vec<Mod
 /// relink refuses it when a mod change ran since the first walk began or another folder was picked. Else the first one
 /// stands, held, as before (it is what its caller asked for: an install's "before" list). `at` is told each step (a test's
 /// other window).
-fn list_mods(state: &Arc<Mutex<AppState>>, at: &dyn Fn(ListStep)) -> Result<Vec<ModEntry>, String> {
+fn list_mods(state: &Arc<Mutex<AppState>>, at: &dyn Fn(ListStep), stop: &dyn Fn() -> bool) -> Result<Vec<ModEntry>, String> {
     let game_path = state.lock().unwrap().game_path.clone(); // copied, so the walk never holds up other commands
-    let (mods, walk) = walk_mods(state, &game_path, None, at)?;
+    let (mods, walk) = walk_mods(state, &game_path, None, at, stop)?;
     if let Walk::Outdated(era) = walk {
         at(ListStep::Again);
-        if let Ok((again, Walk::Followed)) = walk_mods(state, &game_path, Some(era), at) {
+        if let Ok((again, Walk::Followed)) = walk_mods(state, &game_path, Some(era), at, stop) {
             return Ok(again);
         }
     }
+    if stop() { return Err(xtra_vfx::LIST_PAUSED.into()); }
     Ok(mods)
 }
 
@@ -822,7 +824,7 @@ enum Walk {
 }
 
 /// repakxtra: the mods in `game_path`. `since`: the era the walk this one repeats began in.
-fn walk_mods(state: &Arc<Mutex<AppState>>, game_path: &PathBuf, since: Option<u64>, at: &dyn Fn(ListStep)) -> Result<(Vec<ModEntry>, Walk), String> {
+fn walk_mods(state: &Arc<Mutex<AppState>>, game_path: &PathBuf, since: Option<u64>, at: &dyn Fn(ListStep), stop: &dyn Fn() -> bool) -> Result<(Vec<ModEntry>, Walk), String> {
     let scan_started = std::time::Instant::now();
 
     info!("Loading mods from: {}", game_path.display());
@@ -850,6 +852,7 @@ fn walk_mods(state: &Arc<Mutex<AppState>>, game_path: &PathBuf, since: Option<u6
     let name = |p: &Path| p.to_string_lossy().to_lowercase();
     let mut walked = std::collections::HashMap::new();
     for entry in WalkDir::new(&game_path).into_iter().filter_entry(crate::xtra_bundle::library_walk) /* repakxtra */.filter_map(|e| e.map_err(|_| walk_failed = true).ok()) {
+        if stop() { return Err(xtra_vfx::LIST_PAUSED.into()); }
         // repakxtra: a .pak.off set (RivalsFPS's off state) becomes this app's off state here, so every feature knows it
         let adopted = entry.file_type().is_file().then(|| crate::xtra_offfiles::adopt(entry.path())).flatten();
         let path = adopted.as_deref().unwrap_or(entry.path());
@@ -3659,6 +3662,9 @@ async fn delete_mod(
     }
 
     // repakxtra: all of the mod goes to Recently deleted, or none of it (a file that cannot move puts the rest back)
+    if doomed.contains(&actual_path) {
+        xtra_trash::save_tags(&trash, &actual_path, &state.lock().unwrap())?;
+    }
     if let Err((p, e)) = xtra_trash::discard_all(&trash, &doomed.iter().map(|p| p.as_path()).collect::<Vec<_>>()) {
         let error_msg = xtra_ops::io(&e).unwrap_or_else(|| format!("Failed to delete {}: {}", p.display(), e));
         toast_events::emit_delete_failed(&window, &error_msg);
@@ -4478,13 +4484,13 @@ mod list_mods_tests {
             std::fs::create_dir_all(&mods).unwrap();
             std::fs::write(mods.join("zzListCap_9999999_P.pak"), b"mod").unwrap();
             let state = Arc::new(Mutex::new(AppState { game_path: mods.clone(), ..Default::default() }));
-            assert!(!list_mods(&state, &|_| ()).unwrap()[0].relink_held);
+            assert!(!list_mods(&state, &|_| (), &|| false).unwrap()[0].relink_held);
             std::fs::rename(mods.join("zzListCap_9999999_P.pak"), mods.join("zzListHat_9999999_P.pak")).unwrap();
             Self { _dir: dir, mods, state }
         }
         /// The Mod Updater's window lists the folder at the same time and is first to the records.
         fn other_window(&self) {
-            walk_mods(&self.state, &self.mods, None, &|_| ()).unwrap();
+            walk_mods(&self.state, &self.mods, None, &|_| (), &|| false).unwrap();
         }
         fn add(&self, name: &str) {
             std::fs::write(self.mods.join(name), b"new").unwrap();
@@ -4497,7 +4503,7 @@ mod list_mods_tests {
                     walks.set(walks.get() + 1);
                 }
                 during(step, walks.get());
-            });
+            }, &|| false);
             (list, walks.get())
         }
     }
