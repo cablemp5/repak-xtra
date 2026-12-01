@@ -429,7 +429,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     if (staleTables.length) {
       const merged = await invoke<{ file: string; carried: number; added: number; kept: number; error?: string | null }[]>('xtra_vfx_merge_tables', {
         gamePaks: o.gamePaksPath, usmapPath: o.usmapPath, modExtract: dirs.modExtract, files: staleTables.map(f => f.replace(/\.uasset$/i, '')), out: dirs.finalUassets, stageDir: dirs.stage,
-      }).catch(e => { warn(`Could not merge its tables (${e}). They are kept as they were.`); return [] })
+      }).catch(e => { if (GAME_UNREAD.test(String(e))) throw e; warn(`Could not merge its tables (${e}). They are kept as they were.`); return [] })
       const done = new Map(merged.filter(m => !m.error).map(m => [assetKey(m.file), m]))
       for (const m of merged.filter(m => m.error)) warn(`${m.file.split('/').pop()}: could not be merged onto the game's table (${m.error}). Kept as it was.`)
       for (const a of report.assets) {

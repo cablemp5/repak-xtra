@@ -196,6 +196,8 @@ pub(crate) async fn relayout(usmap: &str, mod_extract: &Path, rels: &[String], a
     // (several files at a time: reading 400 of them one after the other took over a second)
     use rayon::prelude::*;
     let mut whole: std::collections::HashMap<&String, Value> = rels.par_iter().filter_map(|r| Some((r, decode(&now_json, r).filter(|j| decoded(j, &moved).is_some())?))).collect();
+    let mut asked: Vec<String> = Vec::new();
+    let of = match game { Game::Fetch(paks) => paks, _ => "" };
     let fetched = match game {
         Game::Fetch(paks) => {
             // only what the copies could settle: material instances today's USMAP reads whole
@@ -203,16 +205,8 @@ pub(crate) async fn relayout(usmap: &str, mod_extract: &Path, rels: &[String], a
             if ask.is_empty() {
                 None
             } else {
-                // not read is not "the game has none", for all of them or for one the game's whole list has
                 let dir = game_copies(paks, usmap, &ask, work, true).await.ok_or(UNREAD_COPIES)?;
-                // (a path spelled another way than the game's own comes under no such name: there its date tells, as ever)
-                let missing: Vec<&String> = ask.iter().filter(|r| (r.starts_with("Marvel/") || r.starts_with("Engine/")) && !dir.join(format!("{r}.json")).is_file()).collect();
-                if !missing.is_empty() {
-                    let list = crate::xtra_broken::game_assets(Path::new(paks)).filter(crate::xtra_broken::whole_list).ok_or(UNREAD_COPIES)?;
-                    if missing.iter().any(|r| list.contains_key(&crate::xtra_broken::match_key(&format!("{r}.uasset")))) {
-                        return Err(UNREAD_COPIES.into());
-                    }
-                }
+                asked = ask;
                 Some(dir)
             }
         }
@@ -223,6 +217,15 @@ pub(crate) async fn relayout(usmap: &str, mod_extract: &Path, rels: &[String], a
         _ => fetched.as_deref(),
     };
     let game: std::collections::HashMap<&String, Value> = game_dir.map_or_else(Default::default, |g| rels.par_iter().filter_map(|r| Some((r, decode(g, r)?))).collect());
+    // not read is not "the game has none", for all of them or for one the game's whole list has (a path spelled another way than the
+    // game's own comes under no such name: there its date tells, as ever)
+    let missing: Vec<&String> = asked.iter().filter(|r| (r.starts_with("Marvel/") || r.starts_with("Engine/")) && !game.contains_key(r)).collect();
+    if !missing.is_empty() {
+        let list = crate::xtra_broken::game_assets(Path::new(of)).filter(crate::xtra_broken::whole_list).ok_or(UNREAD_COPIES)?;
+        if missing.iter().any(|r| list.contains_key(&crate::xtra_broken::match_key(&format!("{r}.uasset")))) {
+            return Err(UNREAD_COPIES.into());
+        }
+    }
     // (package, today's decode when it read whole)
     let mut pending: Vec<(String, Option<Value>)> = rels
         .iter()
