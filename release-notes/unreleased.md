@@ -113,3 +113,4 @@
 - Changed messages that said what was wrong to also offer or say the next step: the game folder, the game mappings, tags, renames, switches while the game runs, and the Mod Updater
 - Changed a loadout made from selected mods to take its name from the words they share or their one hero
 - Fixed the details panel's Check conflicts link wrapping onto two lines in a narrow panel
+- Fixed the Library header's buttons lying over each other in a narrow list, such as with the details panel open
