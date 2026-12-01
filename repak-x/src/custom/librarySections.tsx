@@ -3,15 +3,15 @@
 // remembered per loadout id. A mod in several loadouts has a row under each of them and is still one mod: everything
 // that acts goes by its path. What needs one row of them (focus, a rename, a range, the scroll to it) goes to the one
 // the user touched last (`at`), else to the first one shown. A search opens every heading for as long as it lasts.
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { OTHER, OTHER_LABEL, groupKey, modKey, readLoadouts, screenOrder, useScreenOrder, type Loadout } from './loadoutStore'
 import { canonKey } from './loadoutIdentity'
-import { focusHead, focusRow } from './libraryFocus'
+import { focusHead, focusRow, rowKey, type Spot } from './libraryFocus'
 import { isBuiltin } from './builtinRows'
 import { savedItem } from './storageCarryOver'
 import { cue } from './sounds'
-import { useUiPref } from './uiPrefs'
+import { prefOn, useUiPref } from './uiPrefs'
 
 type HasPath = { path: string }
 export type Head = { id: string; name: string; label: string; count: number; open: boolean }
@@ -87,6 +87,7 @@ const toggled = (set: Set<string>, id: string) => { const next = new Set(set); i
 
 /** Opens the first section of this mod when all of its sections are folded, so showing it from elsewhere shows it. */
 export function revealSection(path: string) {
+  if (!prefOn('library-sections')) return
   const key = modKey(path)
   const held = screenOrder(readLoadouts()).filter(l => l.on.some(k => canonKey(k) === key)).map(l => l.id)
   if (!held.length) held.push(NONE)
@@ -94,6 +95,7 @@ export function revealSection(path: string) {
 }
 
 let at = '' // the section of the row the user touched last
+export const setSection = (section: string) => { at = section }
 /** The list calls it for each press and focus in a row. */
 export const touchSection = (el: EventTarget | null) => {
   const section = el instanceof Element ? el.closest<HTMLElement>('.mod-card[data-section]')?.dataset.section : undefined
@@ -106,8 +108,14 @@ export type Sections<M> = {
   heads: boolean[]
   /** The mods of the rows shown, in order: a mod once per row of it. */
   rows: M[]
-  /** Each mod shown once, never a built-in (the rows the keyboard walks). */
-  nav: M[]
+  /** The same rows without the built-ins, as the focus goes by them (libraryFocus.ts). */
+  spots: Spot<M>[]
+  /** The heading this listed mod is under when it has no row (folded). */
+  headOf: (path: string) => string
+  /** Scrolls to a section's heading, or to a mod's row in it. */
+  bring: (section: string, path?: string) => void
+  /** The mod's row is wanted: a fold made in this search opens again, else its first section does (remembered). */
+  reveal: (path: string) => void
   fold: (id: string) => void
   /** The section of this mod's one row that takes focus, a rename, and the scroll. */
   sectionOf: (path: string) => string | undefined
@@ -117,6 +125,7 @@ export type Sections<M> = {
   itemAt: (path: string | null | undefined) => number
   step: (key: string, cols: number, viewed: string | null, view: (mod: M) => void) => void
 }
+const NO_FOLDS: Set<string> = new Set()
 const asKey = (section: string, path: string) => `${section}\n${path}`
 
 /** The list in sections, or null while the option is off (nothing is worked out then). */
@@ -125,12 +134,15 @@ export function useLibrarySections<M extends HasPath>(mods: M[], query: string):
   const order = useScreenOrder(on)
   const saved = useSyncExternalStore(subscribe, () => closed)
   const q = query.trim()
-  const [inSearch, setInSearch] = useState<{ q: string; closed: Set<string> }>({ q: '', closed: new Set() }) // folded while this search lasts
-  const shut = q ? (inSearch.q === q ? inSearch.closed : null) : saved
+  const [inSearch, setInSearch] = useState({ q, closed: NO_FOLDS }) // folded while this search lasts
+  if (inSearch.q !== q) setInSearch({ q, closed: NO_FOLDS })
+  const shut = !q ? saved : inSearch.q === q ? inSearch.closed : NO_FOLDS
+  // a deleted loadout's fold is forgotten with it
+  useEffect(() => { if (on && [...closed].some(id => id !== NONE && !order.some(l => l.id === id))) setClosed(closed) }, [on, order])
   return useMemo(() => {
     if (!on) return null
-    const items = sectionItems(mods, order, id => !shut?.has(id))
-    const rows: M[] = [], nav: M[] = [], seen = new Set<string>()
+    const items = sectionItems(mods, order, id => !shut.has(id))
+    const rows: M[] = [], spots: Spot<M>[] = []
     const rowIndex = new Map<string, number>(), itemIndex = new Map<string, number>(), first = new Map<string, string>()
     items.forEach((it, i) => {
       if (!it.mod) return
@@ -139,10 +151,10 @@ export function useLibrarySections<M extends HasPath>(mods: M[], query: string):
       itemIndex.set(asKey(it.section, p), i)
       if (!first.has(p)) first.set(p, it.section)
       rows.push(it.mod)
-      if (!seen.has(p) && !isBuiltin(p)) { seen.add(p); nav.push(it.mod) }
+      if (!isBuiltin(p)) spots.push({ key: asKey(it.section, rowKey(p)), section: it.section, mod: it.mod })
     })
     const heads = items.map(it => Boolean(it.head))
-    const fold = (id: string) => { if (q) setInSearch(s => ({ q, closed: toggled(s.q === q ? s.closed : new Set(), id) })); else setClosed(toggled(closed, id)) }
+    const fold = (id: string) => { if (q) setInSearch(s => ({ q, closed: toggled(s.q === q ? s.closed : NO_FOLDS, id) })); else setClosed(toggled(closed, id)) }
     const sectionOf = (path: string) => (rowIndex.has(asKey(at, path)) ? at : first.get(path))
     const itemAt = (path: string | null | undefined) => (path ? itemIndex.get(asKey(sectionOf(path) ?? '', path)) ?? -1 : -1)
     const step: Sections<M>['step'] = (key, cols, viewed, view) => {
@@ -155,9 +167,11 @@ export function useLibrarySections<M extends HasPath>(mods: M[], query: string):
       }
       const from = head >= 0 ? head : itemAt(viewed)
       let to = stepItem(heads, from, key, cols)
-      for (let was = -2; to !== was && items[to].mod && isBuiltin(items[to].mod!.path);) { was = to; to = stepItem(heads, to, key, cols) } // never a built-in
+      // never a built-in: on to the line beside it, the same way (sideways never to a heading)
+      const way = key === 'arrowdown' || key === 'arrowright' ? 1 : -1
+      while (items[to]?.mod && isBuiltin(items[to].mod!.path)) to += way
       const it = items[to]
-      if (to === from || (it.mod && isBuiltin(it.mod.path))) return
+      if (!it || to === from || (it.head && (key === 'arrowleft' || key === 'arrowright') && from >= 0)) return
       cue('select')
       showItem(to)
       if (it.head) { focusHead(it.section); return }
@@ -165,13 +179,16 @@ export function useLibrarySections<M extends HasPath>(mods: M[], query: string):
       if (it.mod.path !== viewed) view(it.mod)
       focusRow(it.mod.path, it.section)
     }
-    return { items, heads, rows, nav, fold, sectionOf, itemAt, rowAt: (path: string, section: string | undefined) => rowIndex.get(asKey(section ?? '', path)) ?? -1, step }
+    const headOf = (path: string) => { const k = modKey(path); return order.find(l => l.on.some(x => canonKey(x) === k))?.id ?? NONE }
+    const reveal = (path: string) => { if (first.has(path)) return; if (q) setInSearch({ q, closed: NO_FOLDS }); else revealSection(path) }
+    const bring = (section: string, path?: string) => showItem(path === undefined ? items.findIndex(it => it.head && it.section === section) : itemIndex.get(asKey(section, path)) ?? -1)
+    return { items, heads, rows, spots, headOf, bring, reveal, fold, sectionOf, itemAt, rowAt: (path: string, section: string | undefined) => rowIndex.get(asKey(section ?? '', path)) ?? -1, step }
   }, [on, mods, order, shut, q])
 }
 
 let showItem: (i: number) => void = () => undefined
 /** ModsList gives this: brings a line of the list into view (a long list mounts it then). */
-export const useShowItem = (show: (i: number) => void) => useEffect(() => { showItem = show })
+export const useShowItem = (show: (i: number) => void) => useLayoutEffect(() => { showItem = show }) // before App's own layout effects use it
 
 /** A section's heading: the Mod Updater's group heading (vfx.css .vf-grp-fold), as a line of the list. */
 export function SectionHead({ head, onFold }: { head: Head; onFold: (id: string) => void }) {

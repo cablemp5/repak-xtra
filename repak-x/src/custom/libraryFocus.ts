@@ -32,6 +32,9 @@ export function relink(paths: Iterable<string>, current: string[]): string[] | n
   return now.length === was.length && now.every((p, i) => p === was[i]) ? null : now
 }
 
+/** A row of the sectioned list (librarySections.tsx): `key` is its section and its mod's rowKey. */
+export type Spot<M> = { key: string; section: string; mod: M }
+let focusedIn: string | undefined // the section of the focused row
 let focused: string | null = null // the row focus is in, or was in when it fell to the page (cleared once anything else takes it)
 let wanted: string | null = null // a row to focus as soon as it is in the page (a long list mounts it once scrolled to)
 let wantedIn: string | undefined // the section of the wanted row, where a mod has several (librarySections.tsx)
@@ -40,6 +43,7 @@ let quiet = false // the wanted row is focus coming back after a list change (no
 if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
   document.addEventListener('focusin', e => {
     const card = e.target instanceof Element ? e.target.closest('.center-panel .mod-card') : null
+    focusedIn = card?.getAttribute('data-section') ?? undefined
     focused = card ? rowKey(card.getAttribute('data-mod-path') ?? '') : null
     wantedHead = null
     wanted = null // focus went somewhere: a row still waiting to mount no longer takes it
@@ -79,35 +83,46 @@ export function focusPending() {
   if (shown(button)) { wanted = null; if (quiet) quietFocus(button); else button.focus({ preventScroll: true }) }
 }
 
-/** Runs after every Library render. `view` makes the row that takes focus the viewed one when the viewed mod left. */
-export function useLibraryFocus<M extends { path: string }>(mods: M[], viewMode: string, viewed: string | null, view: (mod: M) => void, sectionOf?: (path: string) => string | undefined) {
+/** Runs after every Library render. `view` makes the row that takes focus the viewed one when the viewed mod left.
+ *  `sections`: the list is in sections, so it goes by rows: a mod that is still listed keeps the focus, on its own row, on
+ *  another of its rows, or on the heading it is folded under, and only a mod that left hands it to the row after its own. */
+export function useLibraryFocus<M extends { path: string }>(mods: M[], viewMode: string, viewed: string | null, view: (mod: M) => void,
+  sections?: { spots: Spot<M>[]; headOf: (path: string) => string; bring: (section: string, path?: string) => void; setSection: (section: string) => void } | null) {
   const last = useRef<{ keys: string[]; mode: string }>({ keys: [], mode: viewMode })
   useLayoutEffect(() => {
-    const keys = mods.map(m => rowKey(m.path))
+    const spots = sections?.spots
+    const keys = spots ? spots.map(s => s.key) : mods.map(m => rowKey(m.path))
     const was = last.current
     last.current = { keys, mode: viewMode }
     const grid = document.querySelector('.center-panel .mod-list-grid')
     if (!shown(grid)) return // Home is showing
     const nameButton = (key: string) => {
-      const mod = mods[keys.indexOf(key)]
-      return mod ? rowElement(grid, mod.path, sectionOf?.(mod.path))?.querySelector<HTMLElement>('.mod-name-button') : null
+      const i = keys.indexOf(key), mod = spots ? spots[i]?.mod : mods[i]
+      return mod ? rowElement(grid, mod.path, spots?.[i].section)?.querySelector<HTMLElement>('.mod-name-button') : null
     }
     if (wanted) {
-      if (!keys.includes(wanted)) wanted = null
+      if (!(spots ? spots.some(s => rowKey(s.mod.path) === wanted) : keys.includes(wanted))) wanted = null
       focusPending()
       return
     }
     const lost = document.activeElement === null || document.activeElement === document.body
     if (!focused || !lost) return
     if (was.mode === viewMode && was.keys.length === keys.length && was.keys.every((k, i) => k === keys[i])) return
-    const to = survivor(was.keys, keys, focused)
+    const own = spots ? `${focusedIn}\n${focused}` : focused
+    const here = spots ? mods.find(m => rowKey(m.path) === focused) : undefined
+    const to = !here ? survivor(was.keys, keys, own) : keys.includes(own) ? own : spots!.find(s => rowKey(s.mod.path) === focused)?.key
+    if (here && !to) { const head = sections!.headOf(here.path); sections!.bring(head); focusHead(head); return }
     if (!to) {
+      const head = spots && [...grid.querySelectorAll('.lib-head')].sort((a, b) => Number(b.getAttribute('data-section') === focusedIn) - Number(a.getAttribute('data-section') === focusedIn))[0]?.querySelector('button')
+      if (shown(head)) { quietFocus(head); return } // no row left, every other section is folded: a heading
       // never the search box: typing there turns off the one-key shortcuts (1 to show every mod again, say)
       const next = [...document.querySelectorAll('.center-panel .empty-state button')].find(shown)
       if (next) quietFocus(next)
       return
     }
-    if (to !== focused && (!viewed || rowKey(viewed) === focused)) view(mods[keys.indexOf(to)])
+    const spot = spots?.[keys.indexOf(to)]
+    if (spot) sections!.setSection(spot.section)
+    if (!here && to !== focused && (!viewed || rowKey(viewed) === focused)) view(spot?.mod ?? mods[keys.indexOf(to)])
     const button = nameButton(to)
     // after a view switch a long list's first render still holds the last view's slice: its rows move away next render
     const stale = was.mode !== viewMode && grid.querySelector(':scope > .mod-list-spacer')
@@ -115,7 +130,7 @@ export function useLibraryFocus<M extends { path: string }>(mods: M[], viewMode:
     if (shown(button) && !stale) {
       quietFocus(button)
       button.scrollIntoView({ block: 'nearest' })
-    } else { wanted = to; wantedIn = undefined; quiet = true } // not mounted (a long list, or a view switch started it at the top): focused once it is
+    } else { wanted = spot ? rowKey(spot.mod.path) : to; wantedIn = spot?.section; quiet = true; if (spot) sections!.bring(spot.section, spot.mod.path) } // not mounted (a long list, or a view switch started it at the top): focused once it is
   })
 }
 

@@ -174,8 +174,9 @@ export function useRowWindow(wrap: RefObject<HTMLElement | null>, count: number,
   const show = (i: number) => {
     const el = scroller()
     const m = el && heads ? measureSections(el, sections) : null
-    const to = m ? sectionScrollToShow(heads!, i, m, el!.scrollTop) : null
+    const to = m && i >= 0 ? sectionScrollToShow(heads!, i, m, el!.scrollTop) : null
     if (to !== null) el!.scrollTop = to
+    if (el) setScrollTop(el.scrollTop) // also when nothing scrolled: a list that just got other lines has another scrollTop than the last event's
   }
   const win = !on ? { start: 0, end: count, top: 0, bottom: 0 }
     : heads && sections ? sectionWindow(heads, sections, scrollTop, pins)

@@ -40,6 +40,7 @@ export function useListReflow(wrap: RefObject<HTMLElement | null>, paths: string
       }
       return
     }
+    if (viewMode !== 'list' && viewMode !== 'list-compact') return // in the grid views only a fold moves cards
     if (before.mode !== mode || !before.tops.size || !smallChange(before.paths, paths)) return
     const had = new Set(before.paths)
     for (const { row, key, top } of rows) {
@@ -59,7 +60,7 @@ export function useListReflow(wrap: RefObject<HTMLElement | null>, paths: string
 /** A line of the sectioned list: a heading by its section, a row by its section and mod (ModsList.tsx names them the same). */
 const lineKey = (el: HTMLElement) => {
   const card = el.matches('.lib-head') ? null : el.matches('.mod-card') ? el : el.querySelector<HTMLElement>('.mod-card')
-  return card ? `${card.dataset.section}\n${card.dataset.modPath}` : `${el.dataset.section}`
+  return card ? `${card.dataset.section}\n${card.dataset.modPath}` : `${el.dataset.section}\n`
 }
 
 /** A few rows deleted or restored, not a folder switch, search, or filter that swaps the list. */

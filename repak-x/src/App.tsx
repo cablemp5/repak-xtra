@@ -71,7 +71,7 @@ import VfxNotice, { VfxDot } from './custom/vfx/VfxNotice' // repakxtra: the gam
 import { blockedReason, showKeptOff } from './custom/safeOff' // repakxtra: mods turned off because they can crash stay off
 import { canUpdateVfx, checkVfxModInPlace, updateVfxModInPlace } from './custom/vfx/quick' // repakxtra: Update VFX in the right-click menu
 import { checkKoMod, forgetKoMods, knownKoMod, openInKoEditor } from './custom/ko/openMod' // repakxtra: Open in KO Editor in the right-click menu
-import { revealSection, useLibrarySections } from './custom/librarySections' // repakxtra: the Library's mods under their loadouts
+import { revealSection, setSection, useLibrarySections } from './custom/librarySections' // repakxtra: the Library's mods under their loadouts
 import { PREF_TOGGLED, type PrefToggled, fewerPopups, liteOn, newDefaultsOnce, prefOn, setPref } from './custom/uiPrefs' // repakxtra
 import { reportSource } from './custom/setupReport' // repakxtra: Copy setup report reads the live list
 import { oneAtATime } from './custom/oneAtATime' // repakxtra
@@ -3192,7 +3192,7 @@ function App() {
   const sectioned = Boolean(sections)
   useEffect(() => { lastSelectedModIndex.current = null }, [sectioned]) // repakxtra: rows of another list are no range
   filteredModsRef.current = sections ? sections.rows : shownMods
-  useLibraryFocus(sections ? sections.nav : navMods, viewMode, selectedMod?.path ?? null, setSelectedMod, sections?.sectionOf) // repakxtra: focus survives filters, sorts, deletes and view switches
+  useLibraryFocus(navMods, sectioned ? `${viewMode} sections` : viewMode, selectedMod?.path ?? null, setSelectedMod, sections && { ...sections, setSection }) // repakxtra: focus survives filters, sorts, deletes and view switches
   useEffect(() => { // repakxtra: checked and viewed mods follow their files after a change made elsewhere (Home), removed ones drop
     const paths = [...mods.map(m => m.path), ...builtinList.map(b => b.path)] // repakxtra: and the built-in rows
     setSelectedMods(prev => { const now = relink(prev, paths); return now ? new Set(now) : prev })
@@ -3276,7 +3276,7 @@ function App() {
           return
         }
         cue('tap', { emphasis: 'subtle' }) // repakxtra
-        if (sections) revealSection(selectedMod.path) // repakxtra: a row folded away cannot be renamed
+        sections?.reveal(selectedMod.path) // repakxtra: a row folded away cannot be renamed
         setRenamingModPath(selectedMod.path)
       }
       // Enter - Open mod details
