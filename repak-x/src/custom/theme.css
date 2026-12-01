@@ -1202,8 +1202,7 @@ html:not([data-view="library"]) .container > :is(.vfx-notice, .gl-notice) { marg
 .snd-screen { display: flex; flex-direction: column; min-height: 0; animation: t-page-from-right var(--page-slide-dur) var(--page-slide-ease) backwards !important; }
 .snd-screen[hidden] { display: none !important; }
 .snd-screen .lo-screen-head .snd-make { height: 36px !important; }   /* the Loadouts head's New: one height for the head's action */
-.snd { flex: 1; min-height: 0; display: grid; grid-template-columns: 250px minmax(0, 1fr); }
-@media (max-width: 1000px) { .snd { grid-template-columns: 200px minmax(0, 1fr); } }
+.snd { flex: 1; min-height: 0; display: grid; grid-template-columns: 264px minmax(0, 1fr); }   /* the longest group's name is whole, also beside a scrollbar */
 .snd-side { display: flex; flex-direction: column; gap: 16px; padding: 0 16px 16px 0; border-right: 1px solid var(--panel-border); min-height: 0; overflow-y: auto;   /* one scroll for the groups and Drop a folder, or a short window shows one group */
   scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.12) transparent; }
 .snd-groups { display: flex; flex-direction: column; gap: 2px; flex: 1 0 auto; }
