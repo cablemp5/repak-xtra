@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
 import { invoke } from '@tauri-apps/api/core'
 import { Check, ChevronRight, LoaderCircle } from 'lucide-react'
-import { PriorityControl, isSpecial, outranks } from './PriorityControl'
+import { PriorityControl } from './PriorityControl'
 import Switch from '../components/ui/Switch'
 import { resolveHeroImage, useHeroImages } from '../utils/heroImages'
 import { nameKey } from './loadoutStore'
@@ -22,14 +22,15 @@ import { modId } from './showInLibrary'
 
 type SetPriority = (path: string, priority: number, special?: boolean, onMoved?: (to: string) => void) => void
 type Clash = { file_path: string; mod_paths: string[]; files?: string[] }
-type Mod = { path: string; priority?: number; enabled?: boolean; modified_date?: number; file_size?: number }
+type Mod = { path: string; priority?: number; enabled?: boolean }
 /** The app's hero list: a hero's id and name, and per skin its id and name */
 type Hero = { name: string; id: string; skinid?: string; skin_name?: string }
-export type ConflictGroup = { mods: string[]; files: string[] }
+export type ConflictGroup = { mods: string[]; files: string[]; key?: string } // key: the card's own, kept through renames
 /** xtra_why.rs Hidden: `winner` replaces `files` of `hidden` at a higher priority */
 type Hidden = { hidden: string; winner: string; files: string[] }
-/** xtra_why.rs LoadOrder: `loose` is every other two enabled mods that share a file, `unread` the ones it could not list */
-export type Order = { hidden: Hidden[]; loose: [string, string][]; unread: string[] }
+/** xtra_why.rs LoadOrder: enabled mods that share files. `tied`: the same priority, `unsure`: an order the app does not know,
+ *  `unread`: what could not be listed */
+export type Order = { hidden: Hidden[]; tied: [string, string][]; unsure: [string, string][]; unread: string[] }
 /** Any app's built-in keeps its name (xtra_builtins.rs fixed_place), so its priority cannot change. */
 const fixedName = (path: string) => /[\\/]\.repakxtra-builtin[\\/]/i.test(path)
 const fileOf = (path: string) => path.split(/[\\/]/).pop() ?? ''
@@ -38,34 +39,23 @@ const renamable = (path: string) => !fixedName(path)
 
 /** A mod's path without its on/off extension: the same mod before and after a switch. */
 const stemOf = modBase
-/** Where a priority change put each file (modId to modId), so a group knows its mods by path and never by name. */
-export type Moved = Map<string, string>
-export const followed = (moved: Moved, path: string) => moved.get(modId(path)) ?? modId(path)
-/** Pure: `moved` after `from` became `to`. Every older name of it leads there too. */
-export function withMove(moved: Moved, from: string, to: string): Moved {
-  const a = modId(from), b = modId(to), next: Moved = new Map()
-  for (const [k, v] of moved) if (k !== b) next.set(k, v === a ? b : v)
-  if (a !== b) next.set(a, b)
-  return next
-}
+/** Pure: these paths after a priority change renamed `from` to `to`, so a group knows its mods by path and never by name. */
+export const renamed = (paths: string[], from: string, to: string) => paths.map(p => (modId(p) === modId(from) ? to : p))
 
 const onIn = (g: ConflictGroup, find: Find) => g.mods.map(find).filter((m): m is Mod => Boolean(m && m.enabled !== false))
 type Find = (path: string) => Mod | undefined
 
-/** Every other enabled mod that shares a file with this one, as the list knows it (undefined: one the list does not hold). */
-const contenders = (mod: Mod, o: Order, find: Find) => [
-  ...o.hidden.filter(h => find(h.hidden) === mod || find(h.winner) === mod).map(h => find(h.hidden) === mod ? find(h.winner) : find(h.hidden)),
-  ...o.loose.filter(p => p.some(x => find(x) === mod)).map(([x, y]) => find(x) === mod ? find(y) : find(x)),
-]
+const between = (list: [string, string][], a: Mod, b: Mod, find: Find) => list.some(([x, y]) => (find(x) === a && find(y) === b) || (find(x) === b && find(y) === a))
+const beats = (o: Order, top: Mod, under: Mod, find: Find) => o.hidden.some(h => find(h.winner) === top && find(h.hidden) === under)
+const has = (list: [string, string][], m: Mod, find: Find) => list.some(p => p.some(x => find(x) === m))
 
-/** The mod that surely loads above the others in its group: the backend confirms each pair, every mod could be read, and no
- *  other mod sharing a file with it ties with it, beats it, or loads in an order the app does not know. */
+/** The mod that surely loads above the others in its group: the backend confirms each pair, everything could be read, and
+ *  no other mod that shares a file with it beats it, ties with it, or loads in an order the app does not know. */
 export function sureTop(g: ConflictGroup, o: Order | null, find: Find): Mod | undefined {
   if (!o || o.unread.length) return undefined
   const on = onIn(g, find)
-  return on.length < 2 ? undefined : on.find(m =>
-    on.every(x => x === m || (outranks(m, x) && o.hidden.some(h => find(h.hidden) === x && find(h.winner) === m)))
-    && contenders(m, o, find).every(c => c && outranks(m, c)))
+  return on.length < 2 ? undefined : on.find(m => on.every(x => x === m || beats(o, m, x, find))
+    && !has(o.tied, m, find) && !has(o.unsure, m, find) && !o.hidden.some(h => find(h.hidden) === m))
 }
 
 /** A group is resolved once at most one mod is left on, or one of them surely loads above the others. */
@@ -78,36 +68,32 @@ export function loadsNow(g: ConflictGroup, o: Order | null, find: Find): string 
   const top = sureTop(g, o, find)
   if (top) return `${nameKey(top.path)} loads above ${on.length === 2 ? nameKey(on.find(m => m !== top)!.path) : 'the others here'}.`
   // a known order between two of them that is not sure as a whole: no word on it
-  if (on.some(m => on.some(x => outranks(m, x)))) return null
-  // "either one" only when they share files with nothing else, the game takes each name (_P), and all could be read
-  const either = !o.unread.length && on.every(m => /_P$/i.test(stemOf(m.path)) && contenders(m, o, find).every(c => c && on.includes(c))
-    && on.every(x => x === m || o.loose.some(p => p.map(find).includes(m) && p.map(find).includes(x))))
+  if (on.some(m => on.some(x => beats(o, m, x, find)))) return null
+  // "either one" only when they all tie, share files with nothing else, the game takes each name (_P), and all could be read
+  const others = (m: Mod) => [...o.tied, ...o.hidden.map(h => [h.hidden, h.winner] as [string, string])].filter(p => p.some(x => find(x) === m)).flat().map(find)
+  const either = !o.unread.length && on.every(m => /_P$/i.test(stemOf(m.path)) && !has(o.unsure, m, find)
+    && others(m).every(c => c && on.includes(c)) && on.every(x => x === m || between(o.tied, m, x, find)))
   return either ? `Load order not set. The game may use ${on.length === 2 ? 'either one' : 'any of them'}.` : 'Load order not set between these.'
 }
 
 /** The priority that surely puts `mod` above every mod it shares a file with. Null when none does or none can be sure: a
- *  built-in's fixed name, a ! mod against one without it, an unranked one, or a mod that could not be read or is not
- *  confirmed against the others here (the game skips it). */
+ *  built-in's fixed name, an order the app does not know, something unread, or a mod here that is not confirmed against it
+ *  (the game skips one of them). */
 export function winAt(mod: Mod, others: Mod[], o: Order | null, find: Find): number | null {
-  if (!o || o.unread.length || !renamable(mod.path)) return null
-  const all = contenders(mod, o, find)
-  if (!others.every(x => all.includes(x))) return null
-  let top = 0
-  for (const c of all) {
-    if (!c || isSpecial(c.path) !== isSpecial(mod.path) || !((c.priority ?? 0) > 0)) return null
-    top = Math.max(top, c.priority!)
-  }
-  return top + 1
+  if (!o || o.unread.length || !renamable(mod.path) || has(o.unsure, mod, find)) return null
+  const shares = [...o.tied, ...o.hidden.map(h => [h.hidden, h.winner] as [string, string])].filter(p => p.some(x => find(x) === mod))
+    .map(([x, y]) => (find(x) === mod ? find(y) : find(x)))
+  if (!others.every(x => shares.includes(x)) || shares.some(c => !c)) return null
+  return Math.max(0, ...shares.map(c => c!.priority ?? 0)) + 1
 }
 
-/** The groups to show after a check: the ones shown before keep their place (the fresh copy when the check still has
- *  them, else as they were, to show as resolved), then the new ones. A group is the same group whatever its mods'
- *  priorities and switches (`moved`). Pure. */
-export const groupId = (g: ConflictGroup, moved: Moved) => g.mods.map(m => followed(moved, m)).sort().join('|')
-export function keepSeen(before: ConflictGroup[], now: ConflictGroup[], moved: Moved) {
-  const fresh = new Map(now.map(g => [groupId(g, moved), g]))
-  const old = new Set(before.map(g => groupId(g, moved)))
-  return [...before.map(g => fresh.get(groupId(g, moved)) ?? g), ...now.filter(g => !old.has(groupId(g, moved)))]
+/** The groups to show after a check: the ones shown before keep their place and key (the fresh copy when the check still
+ *  has them, else as they were, to show as resolved), then the new ones. Pure. */
+export const groupId = (g: ConflictGroup) => g.mods.map(modId).sort().join('|')
+export function keepSeen(before: ConflictGroup[], now: ConflictGroup[]): ConflictGroup[] {
+  const fresh = new Map(now.map(g => [groupId(g), g]))
+  const old = new Set(before.map(groupId))
+  return [...before.map(g => ({ ...(fresh.get(groupId(g)) ?? g), key: g.key })), ...now.filter(g => !old.has(groupId(g))).map(g => ({ ...g, key: groupId(g) }))]
 }
 
 /** Mods grouped by exactly the files they share: three mods that all change the same seven materials are one group, not
@@ -193,7 +179,7 @@ function Group({ g, heroes, find, done: doneNow, hidden, order, ready, target, o
   const [prio, setPrio] = useState(false) // the priority steppers, folded: the action sets them (Tesler)
   // until the order of the mods as they are now is read, the group keeps its last state
   const settled = useRef(doneNow)
-  if (ready || doneNow) settled.current = doneNow
+  if (ready) settled.current = doneNow
   const done = settled.current
   const now = loadsNow(g, order, find)
   const top = sureTop(g, order, find)
@@ -202,7 +188,8 @@ function Group({ g, heroes, find, done: doneNow, hidden, order, ready, target, o
   const kept = useRef(false) // Use only this one: its Kept toast plays the success sound, so this one stays quiet
   useEffect(() => { if (done && !was.current && !kept.current) cue('success', { emphasis: 'subtle' }); if (done !== was.current) kept.current = false; was.current = done }, [done])
   const d = describe(g, heroes)
-  const hides = hidden && order?.hidden.some(h => find(h.hidden) && find(h.hidden) === find(g.mods[0]) && find(h.winner) === find(g.mods[1])) // only while the check says so
+  const [under, over] = g.mods.map(find)
+  const hides = Boolean(hidden && order && !order.unread.length && under && over && beats(order, over, under, find) && !between(order.unsure, under, over, find)) // only while the check says so
   const title = hides ? `${nameKey(find(g.mods[1])?.path ?? g.mods[1])} hides ${nameKey(find(g.mods[0])?.path ?? g.mods[0])}` : d.title
   const portrait = d.hero ? resolveHeroImage(d.hero, heroes) : undefined
   return (
@@ -237,7 +224,8 @@ function Group({ g, heroes, find, done: doneNow, hidden, order, ready, target, o
           return (
             <li key={stemOf(path)} className={`cf-mod${on ? '' : ' is-off'}`}>
               <span className="cf-mod-name" title={now}><ModName name={name} /></span>
-              {hides && <span className={`cf-role ${i === 0 ? 'is-hidden' : 'is-wins'}`}>{i === 0 ? 'Hidden' : 'Wins'}</span>}
+              {hides && i === 0 && <span className="cf-role is-hidden">Hidden</span>}
+              {hides && i === 1 && wins && <span className="cf-role is-wins">Wins</span>}
               <LoadoutTag path={now} onOpen={onClose} />
               {ready && mod && on && othersOn.length > 0 && !wins && at !== null && onSetPriority && (
                 <button type="button" className="lo-text-btn cf-keep" onClick={() => onSetPriority(now, at)}
@@ -286,36 +274,47 @@ export default function ConflictsPanel({ clashes, mods = [], characterData = [],
   // Every group seen since the screen opened stays, in its place: a priority change makes the app check again, and a
   // group it fixed is no longer in the new list, so it would vanish instead of saying Resolved (as Use only this one does)
   const seen = useRef<ConflictGroup[]>([])
-  const [moved, setMoved] = useState<Moved>(() => new Map())
-  const groups = useMemo(() => (seen.current = keepSeen(seen.current, groupConflicts(clashes), moved)), [clashes, moved])
-  const setPriority: SetPriority | undefined = onSetPriority && ((path, n, special) => onSetPriority(path, n, special, to => setMoved(m => withMove(m, path, to))))
-  // a mod may have another extension (a switch) or name (a priority change here) since the check: found by where it went
-  const find = useMemo(() => {
-    const byId = new Map(mods.map(m => [modId(m.path), m]))
-    return (path: string) => byId.get(followed(moved, path))
-  }, [mods, moved])
-  // The load order, read again whenever the enabled mods change. An answer counts only for the mods it was read for. A
-  // pair fixed here keeps its card to say Resolved, as the groups above do.
-  const key = useMemo(() => mods.filter(m => m.enabled !== false).map(m => `${m.path}|${m.modified_date ?? ''}|${m.file_size ?? ''}`).sort().join('\n'), [mods])
-  const [read, setRead] = useState<{ key: string; order: Order | null } | null>(null) // order null: it could not be read
+  const seenHidden = useRef<Hidden[]>([])
+  // A priority change renames its file: the cards shown follow it by path at once. `moving` is the mod list as it was then,
+  // which does not hold the new name yet: until another one comes nothing is judged
+  const [moving, setMoving] = useState<Mod[] | null>(null)
+  const modsNow = useRef(mods)
+  modsNow.current = mods
+  const setPriority: SetPriority | undefined = onSetPriority && ((path, n, special) => onSetPriority(path, n, special, to => {
+    seen.current = seen.current.map(g => ({ ...g, mods: renamed(g.mods, path, to) }))
+    seenHidden.current = seenHidden.current.map(h => ({ ...h, hidden: renamed([h.hidden], path, to)[0], winner: renamed([h.winner], path, to)[0] }))
+    setMoving(modsNow.current)
+  }))
+  const merged = useRef<Clash[] | null>(null)
+  const groups = useMemo(() => {
+    if (merged.current !== clashes) { merged.current = clashes; seen.current = keepSeen(seen.current, groupConflicts(clashes)) }
+    return seen.current
+  }, [clashes, moving])
+  const find = useMemo(() => { const byId = new Map(mods.map(m => [modId(m.path), m])); return (path: string) => byId.get(modId(path)) }, [mods])
+  // The load order, read again whenever the mod list is (a switch, a rename, a file replaced in its folder). An answer
+  // counts only for the list it was read for. A pair fixed here keeps its card to say Resolved, as the groups above do.
+  const [read, setRead] = useState<{ mods: Mod[]; order: Order | null } | null>(null) // order null: it could not be read
   const req = useRef(0)
   useEffect(() => {
     const id = ++req.current
-    const done = (order: Order | null) => { if (id === req.current) setRead({ key, order }) }
+    const done = (order: Order | null) => { if (id === req.current) setRead({ mods, order }) }
     invoke<Order>('xtra_load_order').then(done, () => done(null))
-  }, [clashes, key])
-  const ready = read?.key === key
+  }, [clashes, mods])
+  const ready = read?.mods === mods && moving !== mods
   const order = ready ? read.order : null
   const hiddenFailed = ready && !order
-  const seenHidden = useRef<Hidden[]>([])
+  const mergedOrder = useRef<Order | null>(null)
   const hidden = useMemo(() => {
-    if (!read?.order) return seenHidden.current
-    const id = (h: Hidden) => `${followed(moved, h.hidden)}>${followed(moved, h.winner)}`
-    const fresh = new Map(read.order.hidden.map(h => [id(h), h]))
-    const old = new Set(seenHidden.current.map(id))
-    const mine = (h: Hidden) => !scope || [h.hidden, h.winner].some(p => followed(moved, p) === followed(moved, scope))
-    return (seenHidden.current = [...seenHidden.current.map(h => fresh.get(id(h)) ?? h), ...read.order.hidden.filter(h => !old.has(id(h)) && mine(h))])
-  }, [read, moved, scope])
+    if (order && mergedOrder.current !== order) {
+      mergedOrder.current = order
+      const id = (h: Hidden) => `${modId(h.hidden)}>${modId(h.winner)}`
+      const fresh = new Map(order.hidden.map(h => [id(h), h]))
+      const old = new Set(seenHidden.current.map(id))
+      const mine = (h: Hidden) => !scope || [h.hidden, h.winner].some(p => modId(p) === modId(scope))
+      seenHidden.current = [...seenHidden.current.map(h => fresh.get(id(h)) ?? h), ...order.hidden.filter(h => !old.has(id(h)) && mine(h))]
+    }
+    return seenHidden.current
+  }, [order, moving, scope])
   const spinHidden = useShownBusy(read === null)
   const [showHidden, setShowHidden] = useState(false) // folded: a load order question, rarer than a clash (Tesler, Occam)
   useEffect(() => {
@@ -324,10 +323,10 @@ export default function ConflictsPanel({ clashes, mods = [], characterData = [],
     const t = setTimeout(() => setTarget(null), 2400)
     return () => clearTimeout(t)
   }, [target])
-  const lastOpen = useRef<number | null>(null)
+  const lastOpen = useRef<number | null>(null) // while the order is read again, the count stays
   const openNow = groups.filter(g => !resolved(g, order, find)).length // still conflicting, as mods are switched here
   if (ready || lastOpen.current === null) lastOpen.current = openNow
-  const open = Math.min(lastOpen.current, openNow) // while the order is read again, the count does not jump up and back
+  const open = lastOpen.current
   const allDone = groups.length > 0 && open === 0
   return (
     <div className="modal-overlay" onClick={onClose}>
@@ -354,7 +353,7 @@ export default function ConflictsPanel({ clashes, mods = [], characterData = [],
         <div className="modal-body cf-body">
           {groups.length === 0
             ? <p className="cf-empty">No conflicts: no two mods that are on share files at the same priority.</p>
-            : groups.map(g => <Group key={groupId(g, moved)} g={g} heroes={characterData} find={find} done={resolved(g, order, find)} target={Boolean(target && g.mods.some(m => modId(m) === target))}
+            : groups.map(g => <Group key={g.key} g={g} heroes={characterData} find={find} done={resolved(g, order, find)} target={Boolean(target && g.mods.some(m => modId(m) === target))}
                 onSetPriority={setPriority} onToggleMod={onToggleMod} onKeep={onKeep} onClose={onClose} order={order} ready={ready} />)}
           {spinHidden && <p className="su-note why-checking"><LoaderCircle size={14} className="scan-status-spin" aria-hidden="true" /> Checking for hidden mods…</p>}
           {hiddenFailed && <p className="su-note">Could not check for mods hidden by a higher priority mod.</p>}
@@ -367,9 +366,9 @@ export default function ConflictsPanel({ clashes, mods = [], characterData = [],
               </h3>
               <div id="cf-hidden-list" className="t-acc-panel" data-open={showHidden} ref={el => el?.toggleAttribute('inert', !showHidden)}>
                 <div className="t-acc-panel-inner">
-                  <p className="cf-sub">These mods are on, but a mod with a higher priority replaces the same files, so the game shows that mod's versions. Use this one gives the hidden one the higher priority.</p>
+                  <p className="cf-sub">These mods are on, but a mod with a higher priority loads above them for the same files. Use this one gives the hidden one the higher priority.</p>
                   {hidden.map(h => { const g = { mods: [h.hidden, h.winner], files: h.files }
-                    return <Group key={`${followed(moved, h.hidden)}>${followed(moved, h.winner)}`} g={g} heroes={characterData} find={find} hidden order={order} ready={ready}
+                    return <Group key={`${modId(h.hidden)}>${modId(h.winner)}`} g={g} heroes={characterData} find={find} hidden order={order} ready={ready}
                       done={onIn(g, find).length <= 1 || (sureTop(g, order, find) !== undefined && sureTop(g, order, find) === find(h.hidden))} onSetPriority={setPriority} onToggleMod={onToggleMod} onKeep={onKeep} onClose={onClose} /> })}
                 </div>
               </div>
@@ -405,32 +404,33 @@ if (import.meta.env.DEV) {
   const live = (ms: Mod[]): Find => { const by = new Map(ms.map(m => [modId(m.path), m])); return p => by.get(modId(p)) }
   const P = (n: string, priority: number, enabled = true): Mod => ({ path: `m/${n}_P.pak`, priority, enabled })
   const G = (...ns: string[]): ConflictGroup => ({ mods: ns.map(n => `m/${n}_P.pak`), files: [] })
-  const O = (hidden: [string, string][], loose: [string, string][] = [], unread: string[] = []): Order => ({ hidden: hidden.map(([h, w]) => ({ hidden: `m/${h}_P.pak`, winner: `m/${w}_P.pak`, files: [] })), loose: loose.map(([a, b]) => [`m/${a}_P.pak`, `m/${b}_P.pak`]), unread })
+  const pathOf = (n: string) => `m/${n}_P.pak`
+  const pair = ([a, b]: [string, string]): [string, string] => [pathOf(a), pathOf(b)]
+  const O = (over: [string, string][], tie: [string, string][] = [], not: [string, string][] = [], unread: string[] = []): Order => ({ hidden: over.map(([h, w]) => ({ hidden: pathOf(h), winner: pathOf(w), files: [] })), tied: tie.map(pair), unsure: not.map(pair), unread })
   const ab = G('A', 'B'), tied = live([P('A', 1), P('B', 1)]), up = live([P('A', 2), P('B', 1)])
   console.assert(!resolved(ab, O([], [['A', 'B']]), tied) && resolved(ab, null, live([P('A', 1), P('B', 1, false)])) && resolved(ab, null, live([P('A', 1)])), 'a tie is open, one left on is resolved')
   console.assert(resolved(ab, O([['B', 'A']]), up) && !resolved(ab, null, up) && !resolved(ab, O([]), up), 'a higher number counts only once the backend confirms it')
-  console.assert(!resolved(ab, O([['B', 'A']], [], ['m/X_P.pak']), up), 'a mod that could not be read: nothing is sure')
+  console.assert(!resolved(ab, O([['B', 'A']], [], [], ['m/X_P.pak']), up), 'something could not be read: nothing is sure')
   console.assert(resolved(G('A', 'B', 'C'), O([['B', 'A'], ['C', 'A']], [['B', 'C']]), live([P('A', 2), P('B', 1), P('C', 1)])), 'one above two tied ones: resolved')
   console.assert(loadsNow(ab, O([['B', 'A']]), up) === `${nameKey('m/A_P.pak')} loads above ${nameKey('m/B_P.pak')}.`, 'a sure winner is named')
-  for (const [why, o, f] of [['an outside mod beats it', O([['B', 'A'], ['A', 'T']]), live([P('A', 2), P('B', 1), P('T', 3)])], ['an outside mod ties with it', O([['B', 'A']], [['A', 'T']]), live([P('A', 2), P('B', 1), P('T', 2)])],
-    ['an outside ! mod', O([['B', 'A']], [['A', '!T']]), live([P('A', 2), P('B', 1), P('!T', 1)])], ['an outside unranked mod', O([['B', 'A']], [['A', 'T']]), live([P('A', 2), P('B', 1), P('T', 0)])], ['one the list does not hold', O([['B', 'A']], [['A', 'Own']]), up]] as [string, Order, Find][])
-    console.assert(loadsNow(ab, o, f) === null && !resolved(ab, o, f), `no winner named: ${why}`)
+  for (const [why, o] of [['an outside mod beats it', O([['B', 'A'], ['A', 'T']])], ['an outside mod ties with it', O([['B', 'A']], [['A', 'T']])],
+    ['an order the app does not know with an outside mod, a higher number or not', O([['B', 'A']], [], [['A', 'T']])], ['a raw file shared inside the group too', O([['B', 'A']], [], [['A', 'B']])]] as [string, Order][])
+    console.assert(loadsNow(ab, o, up) === null && !resolved(ab, o, up), `no winner named: ${why}`)
   console.assert(loadsNow(ab, O([], [['A', 'B']]), tied) === 'Load order not set. The game may use either one.' && loadsNow(ab, null, tied) === null, 'a tie names no winner')
-  console.assert(loadsNow(ab, O([]), tied) === 'Load order not set between these.' && loadsNow(ab, O([], [['A', 'B'], ['A', 'T']]), live([P('A', 1), P('B', 1), P('T', 0)])) === 'Load order not set between these.', 'a mod the game skips, or a third contender: not "either one"')
-  const win = (a: Mod, b: Mod, o: Order | null, more: Mod[] = []) => winAt(a, [b], o, live([a, b, ...more]))
-  console.assert(winAt(tied('m/A_P.pak')!, [tied('m/B_P.pak')!], O([], [['A', 'B']]), tied) === 2, 'one above the other')
-  console.assert(win(P('A', 1), P('B', 1), O([])) === null && win(P('A', 1), P('B', 1), null) === null && win(P('A', 1), P('B', 1), O([], [['A', 'B']], ['x'])) === null, 'unconfirmed, unread, or not known: no number')
-  console.assert(win(P('!A', 1), P('B', 1), O([], [['!A', 'B']])) === null && win(P('A', 1), P('B', 0), O([], [['A', 'B']])) === null, 'a ! mix or an unranked mod: no number')
-  const far = live([P('A', 1), P('B', 1), P('T', 5)]), bang = live([P('A', 1), P('B', 1), P('!T', 1)])
-  console.assert(winAt(far('m/A_P.pak')!, [far('m/B_P.pak')!], O([['A', 'T']], [['A', 'B']]), far) === 6 && winAt(bang('m/A_P.pak')!, [bang('m/B_P.pak')!], O([], [['A', 'B'], ['A', '!T']]), bang) === null, 'above an outside mod too, none past an outside ! mod')
-  // a priority change renames the mod (A_9999999_P -> A_99999999_P, A_P -> A_9999999_P) and the new check no longer has the group
+  for (const o of [O([]), O([], [['A', 'B'], ['A', 'T']]), O([], [['A', 'B']], [['A', 'T']]), O([], [['A', 'B']], [], ['x'])])
+    console.assert(loadsNow(ab, o, tied) === 'Load order not set between these.', 'a mod the game skips, a third mod, or one unread: not "either one"')
+  const at = (o: Order | null, f: Find = tied) => winAt(f('m/A_P.pak')!, [f('m/B_P.pak')!], o, f)
+  console.assert(at(O([], [['A', 'B']])) === 2 && at(O([['A', 'B']]), live([P('A', 1), P('B', 3)])) === 4, 'one above the other')
+  console.assert([O([]), null, O([], [['A', 'B']], [], ['x']), O([], [['A', 'B']], [['A', 'T']]), O([], [['A', 'B'], ['A', 'Gone']])].every(o => at(o) === null), 'unconfirmed, not read, unsure, or not in the list: no number')
+  console.assert(at(O([['A', 'T']], [['A', 'B']]), live([P('A', 1), P('B', 1), P('T', 5)])) === 6, 'above an outside mod too')
+  // a priority change renames the mod and the new check no longer has the group
   const g1 = { mods: ['m/A_9999999_P.pak', 'm/B_9999999_P.pak'], files: [] }, g2 = { mods: ['m/C_P.pak', 'm/D_9999999_P.pak'], files: [] }
-  const mv = withMove(new Map(), 'm/C_P.pak', 'm/C_99999999_P.pak')
-  const after = keepSeen([g1, g2], [{ mods: ['m/C_99999999_P.pak', 'm/D_9999999_P.pak'], files: ['x'] }, { mods: ['m/E.pak', 'm/F.pak'], files: [] }], mv)
-  console.assert(after.length === 3 && after[0] === g1 && after[1].files[0] === 'x' && after[2].mods[0] === 'm/E.pak', 'a fixed group stays, a renamed one is refreshed, a new one goes last', after)
-  const twice = withMove(withMove(new Map(), 'm/A_P.pak', 'm/A_9999999_P.pak'), 'm/A_9999999_P.pak', 'm/A_99999999_P.pak')
-  console.assert(followed(twice, 'm/A_P.pak') === modId('m/A_99999999_P.pak') && followed(withMove(twice, 'm/A_99999999_P.pak', 'm/A_P.pak'), 'm/A_P.pak') === modId('m/A_P.pak'), 'a mod renamed twice, and back')
+  const before = keepSeen([], [g1, g2]).map(g => ({ ...g, mods: renamed(g.mods, 'm/C_P.pak', 'm/C_99999999_P.pak') }))
+  const after = keepSeen(before, [{ mods: ['m/C_99999999_P.pak', 'm/D_9999999_P.pak'], files: ['x'] }, { mods: ['m/E.pak', 'm/F.pak'], files: [] }])
+  console.assert(after.length === 3 && after[0].mods === before[0].mods && after[1].files[0] === 'x' && after[1].key === before[1].key && after[2].mods[0] === 'm/E.pak', 'a fixed group stays, a renamed one is refreshed and keeps its card, a new one goes last', after)
+  const two = renamed(renamed(['m/S_1.pak', 'm/S_2.pak'], 'm/S_1.pak', 'm/S_3.pak'), 'm/S_2.pak', 'm/S_1.pak')
+  console.assert(two.join() === 'm/S_3.pak,m/S_1.pak', 'a reused name never takes over an older row')
   const inA = { mods: ['m/A/Skin.pak', 'm/A/Icons.pak'], files: [] }, inB = { mods: ['m/B/Skin.pak', 'm/B/Icons.pak'], files: [] }
-  console.assert(keepSeen([inA, inB], [inA, inB], new Map())[0] === inA, 'the same names in two folders are two groups')
+  console.assert(keepSeen(keepSeen([], [inA, inB]), [inA, inB]).length === 2, 'the same names in two folders are two groups')
   console.assert(renamable('m/Plain.pak') && !renamable('m/.repakxtra-builtin/X.pak'), 'an Unranked mod takes a priority, a built-in does not')
 }

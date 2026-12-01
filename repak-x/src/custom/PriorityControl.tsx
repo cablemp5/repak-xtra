@@ -3,12 +3,8 @@
 // switch: it adds or removes only the ! before the name.
 import NumberInput from '../components/ui/NumberInput'
 
-type Ranked = { path: string; priority?: number }
 /** A leading ! in the file name: Special. */
 export const isSpecial = (path: string) => (path.split(/[\\/]/).pop() ?? '').startsWith('!')
-/** `a` loads above `b` in an order the app sets: the same ! state, both numbered, more nines (xtra_conflicts.rs ordered). */
-export const outranks = (a: Ranked, b: Ranked) =>
-  isSpecial(a.path) === isSpecial(b.path) && (b.priority ?? 0) > 0 && (a.priority ?? 0) > (b.priority ?? 0)
 
 const BANG = "Adds a ! to the start of the file name. Turn it on only when the mod's author says the name must start with !. Two mods have a known order only when both have it or neither does."
 const TIP = 'Higher numbers load on top, among mods that all have Special (!) or all do not.'
