@@ -10,12 +10,13 @@ type Clash = { file_path: string; mod_paths: string[] }
 /** One spelling per file: the clash check walks the folder itself, so slashes and case may differ from the mod list. */
 const norm = (path: string) => path.replace(/\//g, '\\').toLowerCase()
 
-let clashing = new Set<string>()
+/** Each clashing mod, and the mods it shares a file with. */
+let clashing = new Map<string, Set<string>>()
 let groups = 0
 let version = 0
 const listeners = new Set<() => void>()
 const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l) } }
-const set = (next: Set<string>, n = 0) => { clashing = next; groups = n; version++; listeners.forEach(l => l()) }
+const set = (next: Map<string, Set<string>>, n = 0) => { clashing = next; groups = n; version++; listeners.forEach(l => l()) }
 
 /** How many groups of mods clash: mods joined by any shared clash are one group (A with B and B with C is one). */
 export function countGroups(clashes: Clash[]) {
@@ -30,17 +31,32 @@ export function countGroups(clashes: Clash[]) {
   return new Set([...parent.keys()].map(root)).size
 }
 
+/** Who clashes with whom: the mods that share a file, both ways. Not the whole group: A with B and B with C leaves A and
+ *  C apart. Pure. */
+export function clashPairs(clashes: Clash[]) {
+  const pairs = new Map<string, Set<string>>()
+  for (const c of clashes) {
+    const mods = [...new Set(c.mod_paths.map(norm))]
+    for (const a of mods) {
+      let of = pairs.get(a)
+      if (!of) pairs.set(a, (of = new Set()))
+      for (const b of mods) if (b !== a) of.add(b)
+    }
+  }
+  return pairs
+}
+
 /** Re-checks a moment after the enabled mods change, or one of them is replaced in place (its date or size changes); a
  *  loadout switch flips several at once: one check. */
 export function useConflictWatch(mods: { path: string; enabled?: boolean; modified_date?: number; file_size?: number }[]) {
   const key = mods.filter(m => m.enabled).map(m => `${norm(m.path)}|${m.modified_date ?? ''}|${m.file_size ?? ''}`).sort().join('\n')
   useEffect(() => {
-    if (!key) { if (clashing.size) set(new Set()); return }
+    if (!key) { if (clashing.size) set(new Map()); return }
     let live = true
     const t = setTimeout(() => {
       invoke<Clash[]>('check_mod_clashes', { quiet: true })
-        .then(r => { if (live) set(new Set(r.flatMap(c => c.mod_paths.map(norm))), countGroups(r)) })
-        .catch(() => { if (live && clashing.size) set(new Set()) }) // no game folder (or the check failed): no stale red marks
+        .then(r => { if (live) set(clashPairs(r), countGroups(r)) })
+        .catch(() => { if (live && clashing.size) set(new Map()) }) // no game folder (or the check failed): no stale red marks
     }, 600)
     return () => { live = false; clearTimeout(t) }
   }, [key])
@@ -51,9 +67,25 @@ export const useConflictCount = () => { useSyncExternalStore(subscribe, () => ve
 /** Whether this mod clashes with another enabled one. */
 export const useIsConflicting = (path: string) => useSyncExternalStore(subscribe, () => clashing.has(norm(path)))
 
+/** The badges pointed at or focused now (ConflictBadge.tsx), the newest last: its mod's clashes are the rows tinted. */
+let pointed: { path: string }[] = []
+/** Tints the rows of the mods this one clashes with, until the returned function runs. */
+export const pointClash = (path: string) => {
+  const mine = { path: norm(path) }
+  pointed = [...pointed, mine]
+  listeners.forEach(l => l())
+  return () => { pointed = pointed.filter(p => p !== mine); listeners.forEach(l => l()) }
+}
+/** Whether this mod clashes with the one whose Conflict badge is pointed at. */
+export const useClashPointed = (path: string) =>
+  useSyncExternalStore(subscribe, () => Boolean(pointed.length && clashing.get(pointed[pointed.length - 1].path)?.has(norm(path))))
+
 if (import.meta.env.DEV) {
   console.assert(norm('C:/Games/~mods/A_9999999_P.pak') === norm('c:\\games\\~MODS\\a_9999999_p.pak'), 'conflict paths match across slashes and case')
   const c = (...mod_paths: string[]) => ({ file_path: '', mod_paths })
   console.assert(countGroups([c('a', 'b'), c('b', 'c'), c('d', 'e')]) === 2, 'chained clashes are one group')
   console.assert(countGroups([]) === 0, 'no clashes, no groups')
+  const pairs = clashPairs([c('A', 'b'), c('b', 'c'), c('a', 'B', 'b')])
+  console.assert([...pairs].map(([k, v]) => `${k}:${[...v].join()}`).join(' ') === 'a:b b:a,c c:b', 'clash pairs: both ways, once, never itself, and not through a third mod')
+  console.assert(clashPairs([c('a', 'a')]).get('a')?.size === 0, 'clash pairs: one mod named twice clashes with none')
 }

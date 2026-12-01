@@ -39,6 +39,11 @@ try {
   console.warn('Settings were not carried over:', e)
 }
 
+/** Nothing of this app's was saved before this start, under any key: a new user's first run. Read here, before any module
+ *  writes a key (devStorage.ts reloads the window when the settings come from another copy, and finds them saved then). */
+export const isFirstRun = (keys: string[], carriedOver: boolean) => !carriedOver && !keys.some(k => k.startsWith('repakxtra.'))
+export const firstRun = (() => { try { return isFirstRun(Object.keys(localStorage), fallback.size > 0) } catch { return false } })()
+
 /** localStorage.getItem for a repakxtra.* key; an entry that could not be carried over is read from its old name. */
 export const savedItem = (key: string) => localStorage.getItem(key) ?? (fallback.has(key) ? localStorage.getItem(fallback.get(key)!) : null)
 
@@ -47,6 +52,8 @@ if (import.meta.env.DEV) {
     'mock.kit': '1', hasSeenOnboarding: 'true' })
   console.assert(JSON.stringify(out) === JSON.stringify([['repakxtra.loadouts', 'old.loadouts', '[1]'], ['repakxtra.show.tags', 'old.show.tags', '0']]),
     `carryOver copies only unsaved old keys: ${JSON.stringify(out)}`)
+  console.assert(isFirstRun([], false) && isFirstRun(['hasSeenOnboarding', 'lastSeenVersion'], false), 'isFirstRun: nothing of ours saved (Repak X keys are not ours)')
+  console.assert(!isFirstRun(['repakxtra.hotkeysPinned'], false) && !isFirstRun([], true), 'isFirstRun: any saved setting, or one that could not be carried over, is an existing user')
   // A store with room for 2 entries: the first copy fits, the second moves, the third fails and keeps its old entry
   const fake = (room: number) => {
     const m = new Map<string, string>()

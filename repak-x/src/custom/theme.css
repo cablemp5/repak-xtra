@@ -413,6 +413,11 @@ html[data-show-header-icons] .header-actions-right .btn-vfx svg { margin-right: 
 /* ---------- mod rows ---------- */
 .mod-card .hold-delete { display: none; }
 .mod-list-grid.view-list { gap: 0 !important; }
+/* A loadout section's heading in the list (librarySections.tsx): the Mod Updater's group heading on a line of its own, its
+   caret in the checkbox column, more room above than under it */
+.lib-head { grid-column: 1 / -1; flex: none !important; box-sizing: border-box; height: 40px; padding: 6px 12px 2px 14px; }
+.lib-head .vf-grp-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lib-head .vf-grp-count { flex: none; }
 /* Stands in for the rows a long list does not mount (custom/virtualRows.ts): a whole row of a grid */
 .mod-list-spacer { grid-column: 1 / -1; flex: none; pointer-events: none; }
 /* the browser's scroll anchoring would move the list each time a spacer above the rows changes height */
@@ -430,8 +435,12 @@ html[data-show-header-icons] .header-actions-right .btn-vfx svg { margin-right: 
 .mod-card {
   background: transparent !important;
   box-shadow: none !important;
-  transition: background 0.12s ease !important;
+  transition: background 0.12s ease, box-shadow 0.2s ease !important;
 }
+/* A row whose mod clashes with the one whose Conflict badge is pointed at (ConflictBadge.tsx): that badge's red, as a low
+   tint and a hairline over whatever the row shows. Inset shadows, so a checked or viewed row keeps its own fill under it.
+   The one-class transition above stays under Settings > Animations' off rule */
+.mod-card.is-clash { box-shadow: inset 0 0 0 1px color-mix(in srgb, #f2555a, transparent 55%), inset 0 0 0 100vmax color-mix(in srgb, #f2555a, transparent 88%) !important; }
 .mod-card:hover { background: var(--quiet-hover) !important; transform: none !important; border-color: var(--panel-border); }
 .mod-card.viewing, .mod-card.viewing:hover {
   background: var(--quiet-active) !important;

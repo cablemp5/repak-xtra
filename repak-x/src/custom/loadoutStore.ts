@@ -2,7 +2,7 @@
 // (LoadoutsScreen.tsx). A loadout is a set of mods: On switches them on, Off switches them off, nothing else is touched.
 // It also remembers the mods shown when it was saved (its scope), unused for now. Stored in localStorage.
 import { blockedReason } from './safeOff'
-import { useSyncExternalStore } from 'react'
+import { useMemo, useSyncExternalStore } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { deleteMedia, sweepOrphanMedia } from './loadoutMedia'
 import { cue } from './sounds'
@@ -173,8 +173,11 @@ export const useDeletedLoadouts = (): DeletedLoadout[] | null => {
 /** The list decoded once per save, and each loadout the same object while its own data stays the same: every card is a
  *  memo keyed on its loadout, so decoding on each render redrew all of them on every step of a card drag (20 fps). */
 let shared: { json: string; list: Loadout[]; each: Map<string, [string, Loadout]> } | null = null
-export const useLoadouts = (): Loadout[] => {
-  const json = useSyncExternalStore(subscribe, () => savedItem(STORAGE) || '[]')
+const NO_LOADOUTS: Loadout[] = []
+/** `on` false: none, and nothing is read. */
+export const useLoadouts = (on = true): Loadout[] => {
+  const json = useSyncExternalStore(subscribe, () => (on ? savedItem(STORAGE) || '[]' : ''))
+  if (!on) return NO_LOADOUTS
   if (shared?.json !== json) {
     const each = new Map<string, [string, Loadout]>()
     const list = decode(json).map(l => {
@@ -494,6 +497,17 @@ export const useGroups = () => {
 }
 export const inGroup = (l: Loadout, group: string) => groupKey(l.label) === groupKey(group)
 
+/** The loadouts as the Loadouts screen shows them: collection by collection, the ones in none last. Pure. */
+export const screenOrder = (list: Loadout[], groups = listGroups(list)) => {
+  const place = new Map(groups.map((g, i) => [groupKey(g), i]))
+  return list.map((l, i) => [l, place.get(groupKey(l.label)) ?? groups.length, i] as const).sort((a, b) => a[1] - b[1] || a[2] - b[2]).map(([l]) => l)
+}
+export const useScreenOrder = (on: boolean): Loadout[] => {
+  const groups = useSyncExternalStore(subscribe, () => (on ? savedItem(GROUPS) || '' : ''))
+  const list = useLoadouts(on)
+  return useMemo(() => (on ? screenOrder(list) : list), [on, list, groups])
+}
+
 /** A new empty group at the end ("New collection", "New collection 2", ...); returns its name. Groups are called
  *  collections in the interface. */
 export const addGroup = (name = 'New collection') => {
@@ -662,6 +676,11 @@ if (import.meta.env.DEV) {
     console.assert(order(placed(base, 'a', 'H', { id: 'c', after: true })) === 'b:G,c:H,a:H,d:G', 'into another collection after a card')
     console.assert(order(placed(base, 'c', 'G')) === 'a:G,b:G,d:G,c:G', 'dropped on a collection: after its last loadout')
     console.assert(placed(base, 'a', 'G', { id: 'a', after: true }) === base, 'dropped on itself: unchanged')
+  }
+  { // the Loadouts screen's order
+    const L = (id: string, label: string) => ({ id, name: id, label, scope: [], on: [] }) as Loadout
+    const list = [L('a', 'Other'), L('b', 'H'), L('c', ' g '), L('d', 'H'), L('e', 'G')]
+    console.assert(screenOrder(list, ['G', 'H']).map(l => l.id).join() === 'c,e,b,d,a', 'screen order: by collection, then the saved order, Unsorted last')
   }
   { // hotkey pins
     const L = (id: string, hotkey?: number) => ({ id, name: id, label: OTHER, scope: [], on: [], hotkey }) as Loadout
