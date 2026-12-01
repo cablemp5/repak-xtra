@@ -239,7 +239,7 @@ pub fn scan(root: &Path, paths: &[PathBuf], stamps: &dyn Fn() -> Vec<String>, st
     // one that went after the walk (renamed or deleted in Explorer meanwhile): recorded without its stamp, or with the half of it
     // that was read before, its rename would never match. Nothing is recorded and nothing follows this walk: the next listing
     // sees it as it is (a link to nothing is still there, it says what it always said)
-    let changed = |f: &Found| before.get(&f.key).is_none_or(|b| b.stamp != f.stamp);
+    let changed = |f: &Found| f.stamp.is_empty() || before.get(&f.key).is_none_or(|b| b.stamp != f.stamp);
     let went = |p: &Path| p.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
     if found.iter().zip(paths).any(|(f, p)| changed(f) && went(p)) {
         return None;

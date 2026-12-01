@@ -197,7 +197,10 @@ fn run_kit(who: &'static str, extra: &str, jobs: &[(String, String)], set: Optio
         return Err("Mod update in progress".into());
     }
     if who == "texcheck" && !wanted() {
-        crate::xtra_vfx::note_stopped();
+        // (one left over from a Pause that a Resume ended since says nothing about the resumed run)
+        if crate::xtra_vfx::held() {
+            crate::xtra_vfx::note_stopped();
+        }
         return Err("The mod scan is paused".into());
     }
     let mut cmd = generator_command(paks, false)?;
