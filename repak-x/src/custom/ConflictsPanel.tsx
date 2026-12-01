@@ -88,7 +88,7 @@ export function winAt(mod: Mod, others: Mod[], o: Order | null, find: Find): num
 }
 
 /** The groups to show after a check: the ones shown before keep their place and key (the fresh copy when the check still
- *  has them, else as they were, to show as resolved), then the new ones. Pure. */
+ *  has them, else as they were, to show as resolved), then the new ones, each with a new key. */
 /** A card's own key, given once: a file name can be used again, so no path may name a card. */
 let cards = 0
 const cardKey = () => `card-${++cards}`
@@ -171,7 +171,7 @@ export function describe(g: ConflictGroup, heroes: Hero[]) {
 }
 
 /** `hidden`: a hidden pair's card (the hidden mod first), `order`: null while it is read or when it could not be. `ready`: it was read for these mods, or failed. */
-function Group({ g, heroes, find, done: doneNow, hidden, order, ready, target, onSetPriority, onToggleMod, onKeep, onClose }: {
+function Group({ g, heroes, find, done, hidden, order, ready, target, onSetPriority, onToggleMod, onKeep, onClose }: {
   g: ConflictGroup; heroes: Hero[]; find: (path: string) => Mod | undefined; done: boolean
   hidden?: boolean; order: Order | null; ready: boolean
   target?: boolean // the screen opened for one of its mods (a Conflict badge): marked for a moment
@@ -180,16 +180,12 @@ function Group({ g, heroes, find, done: doneNow, hidden, order, ready, target, o
 }) {
   const [open, setOpen] = useState(false)
   const [prio, setPrio] = useState(false) // the priority steppers, folded: the action sets them (Tesler)
-  // until the order of the mods as they are now is read, the group keeps its last state
-  const settled = useRef(doneNow)
-  if (ready) settled.current = doneNow
-  const done = settled.current
   const now = loadsNow(g, order, find)
   const top = sureTop(g, order, find)
   // the moment a group is fixed (Use only this one, a priority, a switch): a quiet success, as the badge turns green
   const was = useRef(done)
   const kept = useRef(false) // Use only this one: its Kept toast plays the success sound, so this one stays quiet
-  useEffect(() => { if (done && !was.current && !kept.current) cue('success', { emphasis: 'subtle' }); if (done !== was.current) kept.current = false; was.current = done }, [done])
+  useEffect(() => { if (!done && !ready) return; if (done && !was.current && !kept.current) cue('success', { emphasis: 'subtle' }); if (done !== was.current) kept.current = false; was.current = done }, [done, ready]) // a group read again after another change is no new success
   const d = describe(g, heroes)
   const [under, over] = g.mods.map(find)
   const hides = Boolean(hidden && order && !order.unread.length && under && over && beats(order, over, under, find) && !between(order.unsure, under, over, find)) // only while the check says so
@@ -310,11 +306,11 @@ export default function ConflictsPanel({ clashes, mods = [], characterData = [],
   const hidden = useMemo(() => {
     if (order && mergedOrder.current !== order) {
       mergedOrder.current = order
-      const id = (h: Hidden) => `${modId(h.hidden)}>${modId(h.winner)}`
+      const id = (h: Hidden) => [h.hidden, h.winner].map(modId).sort().join('|') // either way round: a pair that changed sides is the same card
       const fresh = new Map(order.hidden.map(h => [id(h), h]))
       const old = new Set(seenHidden.current.map(id))
       const mine = (h: Hidden) => !scope || [h.hidden, h.winner].some(p => modId(p) === modId(scope))
-      seenHidden.current = [...seenHidden.current.map(h => ({ ...(fresh.get(id(h)) ?? h), key: h.key })), ...order.hidden.filter(h => !old.has(id(h)) && mine(h)).map(h => ({ ...h, key: cardKey() }))]
+      seenHidden.current = [...seenHidden.current.map(h => ({ ...h, files: fresh.get(id(h))?.files ?? h.files })), ...order.hidden.filter(h => !old.has(id(h)) && mine(h)).map(h => ({ ...h, key: cardKey() }))]
     }
     return seenHidden.current
   }, [order, moving, scope])
@@ -326,10 +322,9 @@ export default function ConflictsPanel({ clashes, mods = [], characterData = [],
     const t = setTimeout(() => setTarget(null), 2400)
     return () => clearTimeout(t)
   }, [target])
-  const lastOpen = useRef<number | null>(null) // while the order is read again, the count stays
-  const openNow = groups.filter(g => !resolved(g, order, find)).length // still conflicting, as mods are switched here
-  if (ready || lastOpen.current === null) lastOpen.current = openNow
-  const open = lastOpen.current
+  // nothing is resolved while a rename is on its way (its mod is missing from the list), nor by priority until it is read again
+  const settled = (g: ConflictGroup) => moving !== mods && resolved(g, order, find)
+  const open = groups.filter(g => !settled(g)).length // still conflicting, as mods are switched here
   const allDone = groups.length > 0 && open === 0
   return (
     <div className="modal-overlay" onClick={onClose}>
@@ -356,7 +351,7 @@ export default function ConflictsPanel({ clashes, mods = [], characterData = [],
         <div className="modal-body cf-body">
           {groups.length === 0
             ? <p className="cf-empty">No conflicts: no two mods that are on share files at the same priority.</p>
-            : groups.map(g => <Group key={g.key} g={g} heroes={characterData} find={find} done={resolved(g, order, find)} target={Boolean(target && g.mods.some(m => modId(m) === target))}
+            : groups.map(g => <Group key={g.key} g={g} heroes={characterData} find={find} done={settled(g)} target={Boolean(target && g.mods.some(m => modId(m) === target))}
                 onSetPriority={setPriority} onToggleMod={onToggleMod} onKeep={onKeep} onClose={onClose} order={order} ready={ready} />)}
           {spinHidden && <p className="su-note why-checking"><LoaderCircle size={14} className="scan-status-spin" aria-hidden="true" /> Checking for hidden mods…</p>}
           {hiddenFailed && <p className="su-note">Could not check for mods hidden by a higher priority mod.</p>}
@@ -364,15 +359,15 @@ export default function ConflictsPanel({ clashes, mods = [], characterData = [],
             <section className="cf-hidden" aria-labelledby="cf-hidden-title">
               <h3 id="cf-hidden-title" className="cf-section">
                 <button type="button" aria-expanded={showHidden} aria-controls="cf-hidden-list" onClick={() => setShowHidden(v => !v)}>
-                  <ChevronRight size={14} className="cf-caret" aria-hidden="true" />Same files at different priorities
+                  <ChevronRight size={14} className="cf-caret" aria-hidden="true" />Priority order
                 </button>
               </h3>
               <div id="cf-hidden-list" className="t-acc-panel" data-open={showHidden} ref={el => el?.toggleAttribute('inert', !showHidden)}>
                 <div className="t-acc-panel-inner">
-                  <p className="cf-sub">Mods that share files and have different priorities. One marked Hidden loads below the other. Use this one gives a mod the higher priority.</p>
+                  <p className="cf-sub">Mods that shared files at different priorities when this was checked. One marked Hidden loads below the other. Use this one gives a mod the higher priority.</p>
                   {hidden.map(h => { const g = { mods: [h.hidden, h.winner], files: h.files }
                     return <Group key={h.key} g={g} heroes={characterData} find={find} hidden order={order} ready={ready}
-                      done={onIn(g, find).length <= 1 || (sureTop(g, order, find) !== undefined && sureTop(g, order, find) === find(h.hidden))} onSetPriority={setPriority} onToggleMod={onToggleMod} onKeep={onKeep} onClose={onClose} /> })}
+                      done={settled(g) && (onIn(g, find).length <= 1 || sureTop(g, order, find) === find(h.hidden))} onSetPriority={setPriority} onToggleMod={onToggleMod} onKeep={onKeep} onClose={onClose} /> })}
                 </div>
               </div>
             </section>
