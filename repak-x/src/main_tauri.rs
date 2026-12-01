@@ -796,11 +796,11 @@ async fn get_pak_files(updater_list: Option<bool>, state: State<'_, Arc<Mutex<Ap
 /// other window).
 fn list_mods(state: &Arc<Mutex<AppState>>, at: &dyn Fn(ListStep), stop: &dyn Fn() -> bool) -> Result<Vec<ModEntry>, String> {
     let game_path = state.lock().unwrap().game_path.clone(); // copied, so the walk never holds up other commands
-    let (mods, walk) = walk_mods(state, &game_path, None, at, stop)?;
+    let (mut mods, walk) = walk_mods(state, &game_path, None, at, stop)?;
     if let Walk::Outdated(era) = walk {
         at(ListStep::Again);
         if let Ok((again, Walk::Followed)) = walk_mods(state, &game_path, Some(era), at, stop) {
-            return Ok(again);
+            mods = again;
         }
     }
     if stop() { return Err(xtra_vfx::LIST_PAUSED.into()); }

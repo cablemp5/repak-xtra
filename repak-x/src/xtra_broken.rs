@@ -1132,6 +1132,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, app: tauri::AppHandle,
         let mods_dir = state.lock().unwrap().game_path.clone();
         let Some(paks) = paks_dir(&mods_dir) else { return Ok(Vec::new()) };
         let Some(game) = game_assets_if(&paks, || !stop() && !crate::xtra_vfx::game_running()) else {
+            if stop() { return Err(crate::xtra_vfx::LIST_PAUSED.into()); }
             // not read while the game runs: the badges so far stay (brokenMods.ts keeps them on an error), and the next
             // focus without the game reads it
             if crate::xtra_vfx::game_running() {
