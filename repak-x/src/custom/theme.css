@@ -352,11 +352,12 @@ html[data-show-header-icons] .header-actions-right .btn-vfx svg { margin-right: 
   .center-header .header-title .mod-state { order: 2; flex: 0 0 auto; margin: 0; }
 }
 /* The state filter folded into its menu (custom/ModStateFilter.tsx folds it when the tabs would not fit): the title,
-   the menu and the buttons keep to one row at any width, the title giving way with an ellipsis */
-.center-header:has(.mod-state.is-folded) { flex-wrap: nowrap !important; }
-.center-header:has(.mod-state.is-folded) > .header-title { display: flex !important; flex: 1 1 auto; min-width: 0; }
+   the menu and the buttons keep to one row while they fit, the title giving way. Past that the buttons take the row under
+   them, and only wrap among themselves when that row is too narrow too: nothing ever lies over anything */
+.center-header:has(.mod-state.is-folded) { column-gap: 4px !important; }   /* the buttons' own gap: with the details panel open it is what keeps one row */
+.center-header:has(.mod-state.is-folded) > .header-title { display: flex !important; flex: 1 0 auto; min-width: 0; }
 .center-header:has(.mod-state.is-folded) .header-title h2 { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.center-header:has(.mod-state.is-folded) > .header-actions { flex: none; }
+.center-header:has(.mod-state.is-folded) > .header-actions { flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; }
 .center-header:has(.mod-state.is-folded) .header-title-name { flex-shrink: 0; }   /* the folder name stays whole, the filter part shortens */
 /* too tight for both: the All/On/Off button leads, the sidebar shows the open folder. Out of the flow but still laid out,
    so ModStateFilter's fold check keeps measuring the title's full width (display: none measured 0 and flipped it every frame) */
