@@ -205,7 +205,7 @@ pub(crate) async fn relayout(usmap: &str, mod_extract: &Path, rels: &[String], a
             if ask.is_empty() {
                 None
             } else {
-                let dir = game_copies(paks, usmap, &ask, work, true).await.ok_or(UNREAD_COPIES)?;
+                let dir = game_copies(paks, usmap, &ask, work, true).await.map_err(|_| UNREAD_COPIES)?;
                 asked = ask;
                 Some(dir)
             }
@@ -221,6 +221,8 @@ pub(crate) async fn relayout(usmap: &str, mod_extract: &Path, rels: &[String], a
     // game's own comes under no such name: there its date tells, as ever)
     let missing: Vec<&String> = asked.iter().filter(|r| (r.starts_with("Marvel/") || r.starts_with("Engine/")) && !game.contains_key(r)).collect();
     if !missing.is_empty() {
+        // one that was kept and does not parse (the power went as it was written) is fetched again by the next try
+        missing.iter().filter(|r| !r.contains("..")).for_each(|r| { let _ = std::fs::remove_file(fetched.as_deref().unwrap_or(Path::new("")).join(format!("{r}.json"))); });
         let list = crate::xtra_broken::game_assets(Path::new(of)).filter(crate::xtra_broken::whole_list).ok_or(UNREAD_COPIES)?;
         if missing.iter().any(|r| list.contains_key(&crate::xtra_broken::match_key(&format!("{r}.uasset")))) {
             return Err(UNREAD_COPIES.into());
@@ -407,6 +409,9 @@ pub async fn xtra_vfx_relayout(window: Window, mod_path: String, game_paks: Stri
 /// pipeline.ts GAME_UNREAD looks for it: an update that ends with it is not kept as a failed one.
 const UNREAD_COPIES: &str = "one of the game's files could not be read";
 
+/// The game's copies cannot be read by the tool, which another try does not change.
+const UNDECODED: &str = "the game's copies could not be read";
+
 /// xtra_vfx_relayout without a window (xtra_vfx.rs vfx_rpc runs the pipeline headless).
 pub(crate) async fn run(mod_path: &str, game_paks: &str, usmap_path: &str, mod_extract: &str, files: &[String], stage_dir: &str, progress: &dyn VfxProgressSink) -> Result<Relaid, String> {
     let written = std::fs::metadata(mod_path).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
@@ -499,11 +504,11 @@ pub(crate) async fn verify(usmap_path: &str, dir: &str, rels: &[String], json_di
 /// document of a table, whose structs can be read from the files beside it, so it fetches its copies fresh (`keep`
 /// false), each run in its own folder as before. A file the extract did not give is never remembered: it is asked for
 /// again on the next run, since an extract can miss a file once.
-pub(crate) async fn game_copies(game_paks: &str, usmap: &str, rels: &[String], work: &Path, keep: bool) -> Option<std::path::PathBuf> {
+pub(crate) async fn game_copies(game_paks: &str, usmap: &str, rels: &[String], work: &Path, keep: bool) -> Result<std::path::PathBuf, &'static str> {
     let cache = crate::xtra_vfx::vanilla_dir(game_paks, usmap).join("layout_json");
     let ask: Vec<String> = rels.iter().filter(|r| !keep || !cache.join(format!("{r}.json")).is_file()).cloned().collect();
     if ask.is_empty() {
-        return Some(cache);
+        return Ok(cache);
     }
     let (out, json) = (work.join("game"), work.join("game_json"));
     let _ = std::fs::remove_dir_all(&out);
@@ -515,14 +520,14 @@ pub(crate) async fn game_copies(game_paks: &str, usmap: &str, rels: &[String], w
         with_deps: Some(false),
         ..Default::default()
     };
-    let held = crate::xtra_broken::hold_game(Path::new(game_paks))?; // nor an older copy, from an extract that skipped a container
-    crate::vfx_updater::uasset_tool::run_vfx_uat_request(Path::new(""), &req).await.ok().filter(|r| r.success)?;
+    let held = crate::xtra_broken::hold_game(Path::new(game_paks)).ok_or(UNREAD_COPIES)?; // nor an older copy, from an extract that skipped a container
+    crate::vfx_updater::uasset_tool::run_vfx_uat_request(Path::new(""), &req).await.ok().filter(|r| r.success).ok_or(UNDECODED)?;
     drop(held);
     let have: Vec<String> = ask.iter().filter(|r| out.join(format!("{r}.uasset")).is_file()).cloned().collect();
-    stage(&out, &work.join("game_in"), &have, true).ok()?;
-    to_json(usmap, &work.join("game_in"), &json, &NoOpProgressSink).await.ok()?;
+    stage(&out, &work.join("game_in"), &have, true).map_err(|_| UNDECODED)?;
+    to_json(usmap, &work.join("game_in"), &json, &NoOpProgressSink).await.map_err(|_| UNDECODED)?;
     if !keep {
-        return Some(json);
+        return Ok(json);
     }
     // into the cache whole or not at all: written beside its place, then renamed (two runs may fill it at once)
     for (n, r) in have.iter().enumerate() {
@@ -531,13 +536,13 @@ pub(crate) async fn game_copies(game_paks: &str, usmap: &str, rels: &[String], w
             continue; // the tool wrote none for it: not known, asked again next run
         }
         let tmp = to.with_extension(format!("tmp{}-{n}", std::process::id()));
-        std::fs::create_dir_all(to.parent()?).ok()?;
+        std::fs::create_dir_all(to.parent().unwrap_or(&cache)).map_err(|_| UNDECODED)?;
         if std::fs::copy(&from, &tmp).and_then(|_| std::fs::rename(&tmp, &to)).is_err() {
             let _ = std::fs::remove_file(&tmp);
-            return None; // no game copies this run, as when the decode fails
+            return Err(UNDECODED); // no game copies this run, as when the decode fails
         }
     }
-    Some(cache)
+    Ok(cache)
 }
 
 #[cfg(test)]

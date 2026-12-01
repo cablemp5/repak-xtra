@@ -123,9 +123,7 @@ pub(crate) async fn merge_tables(game_paks: &str, usmap_path: &str, mod_extract:
         let (input, mine) = (work.join("mod"), work.join("mod_json"));
         stage(Path::new(&mod_extract), &input, files, true)?;
         to_json(&usmap_path, &input, &mine, progress).await?;
-        let game = crate::xtra_mi_layout::game_copies(&game_paks, &usmap_path, files, &work, false).await
-            // a container that cannot be opened now is another thing than tables the tool cannot read
-            .ok_or_else(|| if crate::xtra_broken::hold_game(Path::new(&game_paks)).is_none() { "one of the game's files could not be read" } else { "the game's tables could not be read" })?;
+        let game = crate::xtra_mi_layout::game_copies(&game_paks, &usmap_path, files, &work, false).await?;
         let merged_json = work.join("merged_json");
         let mut results: Vec<Merged> = files
             .iter()
