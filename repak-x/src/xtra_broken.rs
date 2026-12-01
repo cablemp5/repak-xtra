@@ -681,11 +681,12 @@ pub(crate) fn hold_game(paks: &Path) -> Option<Vec<std::fs::File>> {
         o.open(p).ok()
     };
     let all = game_containers(paks);
-    // (one that is cut short opens too, and the tool skips it as well)
-    if container_count(paks) != Some(all.len()) || all.iter().any(|(utoc, ..)| whole_toc(utoc).is_err()) {
+    if container_count(paks) != Some(all.len()) {
         return None;
     }
-    all.iter().flat_map(|(utoc, ..)| [open(utoc), open(&utoc.with_extension("ucas"))]).collect()
+    let held: Option<Vec<_>> = all.iter().flat_map(|(utoc, ..)| [open(utoc), open(&utoc.with_extension("ucas"))]).collect();
+    // one that is cut short opens too, and the tool skips it as well: asked now that nobody can change them
+    held.filter(|_| all.iter().all(|(utoc, ..)| whole_toc(utoc).is_ok()))
 }
 
 fn changed_in(by_package: &GameAssets, files: &[String], usmap_build: u64) -> Vec<String> {
@@ -765,8 +766,13 @@ fn is_raw(file: &str) -> bool {
     let file = file.replace('\\', "/").to_ascii_lowercase();
     let name = file.rsplit('/').next().unwrap_or(&file);
     let Some((_, ext)) = name.rsplit_once('.') else { return false };
+    // a picture is read loose only as interface or loading screen art
+    let art = ["png", "jpg", "jpeg", "bmp", "tga", "dds"].contains(&ext);
+    if art && !file.contains("/slate/") && !file.contains("/splash/") {
+        return false;
+    }
     let placed = ["marvel/", "engine/", "/game/"].iter().any(|r| file.trim_start_matches("../").starts_with(r));
-    ["bnk", "wem", "locres", "usm", "uplugin", "ushaderbytecode"].contains(&ext) || placed && !["uasset", "umap", "uexp", "ubulk", "uptnl", "txt", "md", "url", "nfo", "png", "jpg", "jpeg", "gif", "webp", "bmp", "tga", "dds", "psd", "blend", "fbx", "pdf", "rtf", "log", "html", "zip", "rar", "7z", "bak", "db"].contains(&ext)
+    ["bnk", "wem", "locres", "usm", "uplugin", "ushaderbytecode"].contains(&ext) || placed && !["uasset", "umap", "uexp", "ubulk", "uptnl", "txt", "md", "url", "nfo", "gif", "webp", "avif", "heic", "tif", "tiff", "svg", "ico", "psd", "blend", "fbx", "pdf", "rtf", "log", "html", "zip", "rar", "7z", "bak", "db"].contains(&ext)
 }
 
 /// The verdict for one mod, or None when it looks fine. Pure: the facts come in, the words go out.
@@ -1228,6 +1234,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, app: tauri::AppHandle,
         if stop() { return Err(crate::xtra_vfx::LIST_PAUSED.into()); }
         let mods_dir = state.lock().unwrap().game_path.clone();
         let Some(paks) = paks_dir(&mods_dir) else { return Ok(Vec::new()) };
+        let containers = game_containers(&paks);
         let Some(game) = game_assets_if(&paks, || !stop() && !crate::xtra_vfx::game_running()) else {
             if stop() { return Err(crate::xtra_vfx::LIST_PAUSED.into()); }
             // not read while the game runs: the badges so far stay (brokenMods.ts keeps them on an error), and the next
@@ -1238,7 +1245,6 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, app: tauri::AppHandle,
             }
             return Ok(Vec::new());
         };
-        let containers = game_containers(&paks);
         let game_updated = containers.iter().map(|c| c.2).max().unwrap_or(0);
         let stamps = crate::xtra_stamp::load_all();
         let base = |p: &Path| crate::xtra_bundle::base(p).to_string_lossy().to_lowercase();
@@ -1438,6 +1444,11 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, app: tauri::AppHandle,
             }
         }
         if stop() { return Err(crate::xtra_vfx::LIST_PAUSED.into()); }
+        // by a list the game has been updated from meanwhile a new file looks gone: the badges so far stay, and the next check asks again
+        if build_key(&game_containers(&paks)) != build_key(&containers) {
+            crate::xtra_vfx::note_stopped();
+            return Err("The game was updated while its mods were looked at.".to_string());
+        }
         Ok(verdicts)
     })
     .await

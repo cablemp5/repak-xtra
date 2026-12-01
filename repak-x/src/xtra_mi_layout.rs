@@ -200,7 +200,7 @@ pub(crate) async fn relayout(usmap: &str, mod_extract: &Path, rels: &[String], a
         Game::Fetch(paks) => {
             // only what the copies could settle: material instances today's USMAP reads whole
             let ask: Vec<String> = rels.iter().filter(|r| whole.get(r).is_some_and(|j| overrides(j).is_some())).cloned().collect();
-            if ask.is_empty() { None } else { game_copies(paks, usmap, &ask, work, true).await }
+            if ask.is_empty() { None } else { Some(game_copies(paks, usmap, &ask, work, true).await.ok_or("the game's copies could not be read")?) } // not read is not "the game has none"
         }
         _ => None,
     };
