@@ -55,6 +55,7 @@ export const SHORTCUT_GROUPS: { title: string; items: Shortcut[] }[] = [
       { keys: ['2'], action: 'Show mods that are on' },
       { keys: ['3'], action: 'Show mods that are off' },
       { keys: ['V'], action: 'Cycle list / grid / compact grid' },
+      { keys: ['G'], action: 'Show / hide loadout sections in the Library' },
       { keys: ['X'], action: 'Clear hero and type filters' },
       { keys: ['T'], action: 'Show / hide tags on mods' },
       { keys: ['P'], action: 'Show / hide the load priority counter' },
@@ -134,7 +135,8 @@ window.addEventListener('keydown', e => {
   // Shift+F10 or the Menu key opens the right-click menu for the selected mod: the browser fires it on the focused
   // element, and arrow keys leave focus on the page, so focus the selected row's name first
   if (key === 'contextmenu' || (key === 'f10' && e.shiftKey)) {
-    const row = document.querySelector('.mod-card.viewing')
+    const rows = [...document.querySelectorAll('.mod-card.viewing')] // a mod in several loadout sections has several
+    const row = rows.find(r => r.contains(document.activeElement)) ?? rows[0]
     if (row) {
       if (!row.contains(document.activeElement)) row.querySelector<HTMLElement>('.mod-name-button')?.focus()
       cue('open')
@@ -163,6 +165,10 @@ window.addEventListener('keydown', e => {
     case 'c':
       if (e.shiftKey) { e.preventDefault(); togglePref('conflicts', 'Conflict warnings') }
       else click('.btn-check-conflicts')
+      break
+    case 'g':
+      e.preventDefault()
+      togglePref('library-sections', 'Loadout sections')
       break
     case 'p':
       e.preventDefault()

@@ -413,6 +413,11 @@ html[data-show-header-icons] .header-actions-right .btn-vfx svg { margin-right: 
 /* ---------- mod rows ---------- */
 .mod-card .hold-delete { display: none; }
 .mod-list-grid.view-list { gap: 0 !important; }
+/* A loadout section's heading in the list (librarySections.tsx): the Mod Updater's group heading on a line of its own, its
+   caret in the checkbox column, more room above than under it */
+.lib-head { grid-column: 1 / -1; flex: none !important; box-sizing: border-box; height: 40px; padding: 6px 12px 2px 14px; }
+.lib-head .vf-grp-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lib-head .vf-grp-count { flex: none; }
 /* Stands in for the rows a long list does not mount (custom/virtualRows.ts): a whole row of a grid */
 .mod-list-spacer { grid-column: 1 / -1; flex: none; pointer-events: none; }
 /* the browser's scroll anchoring would move the list each time a spacer above the rows changes height */

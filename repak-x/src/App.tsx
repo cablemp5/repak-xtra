@@ -35,7 +35,7 @@ import { dialogOpen } from './custom/hotkeys' // repakxtra: extra shortcuts
 import { modalOpen, topModal } from './custom/dialogFocus' // repakxtra: one "a dialog is open" contract for every shortcut
 import './custom/fpsMeter' // repakxtra: F3 frame rate counter
 import './custom/selectionScroll' // repakxtra: the clicked row stays put when the selection bar opens
-import { focusRow, relink, useLibraryFocus } from './custom/libraryFocus' // repakxtra: keyboard focus follows the viewed mod
+import { focusRow, relink, rowElement, useLibraryFocus } from './custom/libraryFocus' // repakxtra: keyboard focus follows the viewed mod
 import FilterPanel, { filterScope, FORMATS, isFormat } from './custom/FilterPanel'
 import LoadoutHotkeys, { AddToLoadoutField, LoadoutMenuItems } from './custom/Loadouts'
 import LoadoutsScreen, { ViewTabs } from './custom/LoadoutsScreen'
@@ -71,6 +71,7 @@ import VfxNotice, { VfxDot } from './custom/vfx/VfxNotice' // repakxtra: the gam
 import { blockedReason, showKeptOff } from './custom/safeOff' // repakxtra: mods turned off because they can crash stay off
 import { canUpdateVfx, checkVfxModInPlace, updateVfxModInPlace } from './custom/vfx/quick' // repakxtra: Update VFX in the right-click menu
 import { checkKoMod, forgetKoMods, knownKoMod, openInKoEditor } from './custom/ko/openMod' // repakxtra: Open in KO Editor in the right-click menu
+import { revealSection, useLibrarySections } from './custom/librarySections' // repakxtra: the Library's mods under their loadouts
 import { PREF_TOGGLED, type PrefToggled, fewerPopups, liteOn, newDefaultsOnce, prefOn, setPref } from './custom/uiPrefs' // repakxtra
 import { reportSource } from './custom/setupReport' // repakxtra: Copy setup report reads the live list
 import { oneAtATime } from './custom/oneAtATime' // repakxtra
@@ -524,6 +525,7 @@ function App() {
   const gameLocked = gameRunning && !bypassGameRunningLock && lockMode !== 'loaded'
   setModsBlocked(undoBlocked) // repakxtra: the same guard for Setup's Ban risk and Why isn't it working? (refs keep it live)
   const lastSelectedModIndex = useRef<number | null>(null) // For Shift+click range selection
+  const lastSelectedRow = useRef<{ path: string; section?: string } | null>(null) // repakxtra: that row in the loadout sections
   const filteredModsRef = useRef<ModRecord[]>([]) // Keep in sync with filteredMods for selection handler
   const sameMods = useRef<SameMod[]>([]) // repakxtra: this install's mods left out as already installed (xtra_install_same)
   const loadModsSeq = useRef(0) // repakxtra: the newest loadMods call, so a slow older one cannot overwrite it
@@ -1140,6 +1142,7 @@ function App() {
       setFilterTag('')
       // Scroll even if this mod is already selected
       lastRevealedModRef.current = null
+      revealSection(target.path) // repakxtra
       setSelectedMod(target)
       if (!isRightPanelOpen) {
         setLeftPanelWidth(lastPanelWidth > 60 ? lastPanelWidth : 70)
@@ -2656,7 +2659,15 @@ function App() {
 
   const handleToggleModSelection = (mod: ModRecord, e?: MouseEvent | React.MouseEvent) => {
     const currentList = filteredModsRef.current
-    const clickedIndex = currentList.findIndex(m => m.path === mod.path)
+    // repakxtra: in the loadout sections a range goes by the rows shown: the row clicked, and the one last clicked found
+    // again by its mod and section (a fold since then moved every row under it)
+    const section = sections ? (e?.target as Element | null)?.closest?.<HTMLElement>('[data-section]')?.dataset.section ?? sections.sectionOf(mod.path) : undefined
+    const clickedIndex = sections ? sections.rowAt(mod.path, section) : currentList.findIndex(m => m.path === mod.path)
+    if (sections && lastSelectedModIndex.current !== null) {
+      const from = lastSelectedRow.current
+      const now = from ? sections.rows.findIndex(m => modBase(m.path) === modBase(from.path)) : -1
+      lastSelectedModIndex.current = now < 0 ? null : sections.rowAt(sections.rows[now].path, from!.section)
+    }
 
     // Shift+Ctrl+click: deselect range from last selected index to clicked index
     if (e?.shiftKey && e?.ctrlKey && lastSelectedModIndex.current !== null && clickedIndex !== -1) {
@@ -2694,6 +2705,7 @@ function App() {
     // Track last selected index for future Shift+click
     if (clickedIndex !== -1) {
       lastSelectedModIndex.current = clickedIndex
+      lastSelectedRow.current = { path: mod.path, section } // repakxtra
     }
   }
 
@@ -2947,6 +2959,7 @@ function App() {
       const found = fresh.filter(m => items.some(i => i.path.toLowerCase() === m.path.toLowerCase()))
       if (!found.length) return
       setSearchQuery('')
+      revealSection(found[0].path) // repakxtra
       setSelectedMod(found[0])
       if (!one) setSelectedMods(new Set(found.map(m => m.path)))
       requestAnimationFrame(() => focusRow(found[0].path))
@@ -3174,8 +3187,11 @@ function App() {
   const navMods = useMemo(() => (closeMods.length ? closeMods.filter(m => !builtinPaths.has(m.path)) : filteredMods), [closeMods, builtinPaths, filteredMods]) // the arrow keys walk the mods shown, never a built-in
 
   // Keep filteredModsRef in sync for Shift+click range selection (repakxtra: the rows shown, built-ins too)
-  filteredModsRef.current = shownMods
-  useLibraryFocus(navMods, viewMode, selectedMod?.path ?? null, setSelectedMod) // repakxtra: focus survives filters, sorts, deletes and view switches
+  const sections = useLibrarySections(shownMods, searchQuery) // repakxtra: null while off
+  const sectioned = Boolean(sections)
+  useEffect(() => { lastSelectedModIndex.current = null }, [sectioned]) // repakxtra: rows of another list are no range
+  filteredModsRef.current = sections ? sections.rows : shownMods
+  useLibraryFocus(sections ? sections.nav : navMods, viewMode, selectedMod?.path ?? null, setSelectedMod, sections?.sectionOf) // repakxtra: focus survives filters, sorts, deletes and view switches
   useEffect(() => { // repakxtra: checked and viewed mods follow their files after a change made elsewhere (Home), removed ones drop
     const paths = [...mods.map(m => m.path), ...builtinList.map(b => b.path)] // repakxtra: and the built-in rows
     setSelectedMods(prev => { const now = relink(prev, paths); return now ? new Set(now) : prev })
@@ -3259,6 +3275,7 @@ function App() {
           return
         }
         cue('tap', { emphasis: 'subtle' }) // repakxtra
+        if (sections) revealSection(selectedMod.path) // repakxtra: a row folded away cannot be renamed
         setRenamingModPath(selectedMod.path)
       }
       // Enter - Open mod details
@@ -3272,6 +3289,12 @@ function App() {
       else if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(key)) {
         if (navMods.length === 0) return
         e.preventDefault()
+        if (sections) { // repakxtra: line by line, headings too (custom/librarySections.tsx)
+          const grid = modsGridRef.current && getComputedStyle(modsGridRef.current)
+          const cols = grid?.display === 'grid' ? grid.gridTemplateColumns.split(' ').filter(Boolean).length : 1
+          sections.step(key, cols, selectedMod?.path ?? null, setSelectedMod)
+          return
+        }
 
         const currentIndex = selectedMod
           ? navMods.findIndex(m => m.path === selectedMod.path)
@@ -3333,7 +3356,7 @@ function App() {
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [
     selectedMod, selectedMods, panels, viewMode,
-    navMods, isRightPanelOpen, lastPanelWidth
+    navMods, sections, isRightPanelOpen, lastPanelWidth
   ])
 
   // Keep the selected mod on screen. `block: 'nearest'` makes this a no-op when
@@ -3356,22 +3379,20 @@ function App() {
     const revealKey = modBase(selectedMod.path) // repakxtra
     if (lastRevealedModRef.current === revealKey) return
 
-    const escaped = selectedMod.path.replace(/["\\]/g, '\\$&')
-    const card = grid.querySelector<HTMLElement>(`[data-mod-path="${escaped}"]`)
+    const card = rowElement(grid, selectedMod.path, sections?.sectionOf(selectedMod.path)) // repakxtra
     // Not rendered yet (reveal cleared the filters): retry next render
     if (!card) return
 
     lastRevealedModRef.current = revealKey
     card.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-  }, [selectedMod, navMods])
+  }, [selectedMod, navMods, sections])
 
   // The list reflows when the details panel settles, which can push the
   // selected card out of view
   useEffect(() => {
     if (!isPanelSettled || !selectedMod) return
-    const escaped = selectedMod.path.replace(/["\\]/g, '\\$&')
-    modsGridRef.current
-      ?.querySelector<HTMLElement>(`[data-mod-path="${escaped}"]`)
+    if (!modsGridRef.current) return
+    rowElement(modsGridRef.current, selectedMod.path, sections?.sectionOf(selectedMod.path)) // repakxtra
       ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [isPanelSettled])
 
@@ -4513,6 +4534,7 @@ function App() {
               <span className="xtra-sr-only" aria-live="polite">{closeMods.length ? `No exact matches, ${closeMods.length} close ${closeMods.length === 1 ? 'match' : 'matches'}` : ''}</span>
               <ModsList
                 mods={shownMods}
+                sections={sections} // repakxtra
                 viewMode={viewMode}
                 selectedMod={selectedMod}
                 selectedMods={selectedMods}
@@ -4539,7 +4561,7 @@ function App() {
                 enableAnimations={enableAnimations}
                 onDropToFolder={(path, folderId) => selectedFiles.has(path) ? handleAssignToFolder(folderId) : handleMoveSingleMod(path, folderId)} // repakxtra: a checked mod moves the selection, like the selection bar's Move
                 dragCount={path => (isBuiltin(path) ? 0 : selectedFiles.has(path) ? selectedFiles.size : 1)}
-                reflowKey={[searchQuery, exactSearch, closeMods.length > 0, modState, filterTag, selectedFolderId, [...selectedCharacters].join(), [...selectedCategories].join()].join('|')} // repakxtra
+                reflowKey={[searchQuery, exactSearch, closeMods.length > 0, modState, filterTag, selectedFolderId, [...selectedCharacters].join(), [...selectedCategories].join(), sectioned].join('|')} // repakxtra
                 emptyState={/* repakxtra: name the reason the list is empty and offer the way back */
                   searchQuery ? (
                     <div className="empty-state">

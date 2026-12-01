@@ -91,3 +91,4 @@
 - Fixed the Library's Filters headings being unevenly spaced while Heroes is folded shut
 - Changed the Library's Filters sections to start closed for new users, anyone who already uses the app keeps theirs as they are
 - Added a red highlight to the Library: hovering a mod's Conflict badge, or reaching it with Tab, marks the mods it conflicts with
+- Added Group mods by loadout (Settings > Library, or G): the Library can list mods under their loadouts, and each loadout folds and opens

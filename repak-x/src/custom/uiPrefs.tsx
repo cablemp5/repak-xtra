@@ -31,6 +31,7 @@ const PREFS: { key: string; label: string; on?: boolean; group?: 'header' | 'mod
   { key: 'conflicts', label: 'Conflict warnings, the badge, and the count on Check conflicts (Shift+C)', on: true, group: 'warn' },
   { key: 'quick-organize', label: 'Show Quick Organize when dropping files on the window' }, // shown under Installing mods
   { key: 'new-strip', label: 'New this week on the Loadouts screen' }, // off by default (NewStripPref)
+  { key: 'library-sections', label: 'Group mods by loadout (G)' }, // off by default (SectionsPref, librarySections.tsx)
   { key: 'builtins', label: 'Built-in mods on the Loadouts screen and in the Library', on: true }, // shown by default (BuiltinsPref)
   { key: 'auto-update', label: 'Install updates automatically', on: true }, // AutoUpdatePref, read by App's start-up check
   // Settings > Interface > Search (SearchSection), read by the Library's and the Loadouts screen's search (smartSearch.ts)
@@ -429,6 +430,19 @@ export function NewStripPref() {
         <span>Show New this week on the Loadouts screen</span>
       </Checkbox>
       <p className="setting-subtext">The strip of mods added in the last 7 days that no loadout turns on.</p>
+    </div>
+  )
+}
+
+/** Settings > Library: the Library's loadout sections, off until switched on (librarySections.tsx). */
+export function SectionsPref() {
+  const on = useUiPref('library-sections')
+  return (
+    <div className="setting-item">
+      <Checkbox checked={on} onChange={(checked: boolean) => update(storageKey('library-sections'), checked ? '1' : '0')}>
+        <span>Group mods by loadout (G)</span>
+      </Checkbox>
+      <p className="setting-subtext">The Library lists mods under their loadouts, and each loadout folds shut. A mod in several loadouts shows under each of them.</p>
     </div>
   )
 }

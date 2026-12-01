@@ -37,6 +37,7 @@ import { APP_NAME } from '../custom/edition' // repakxtra
 import { useModDrag } from '../custom/modDrag' // repakxtra: drag mods onto a folder in the folder tree
 import './ModDetailsPanel.css'
 import { modBase, rowName } from '../custom/loadoutIdentity' // repakxtra
+import { SectionHead, touchSection, useShowItem, type Sections } from '../custom/librarySections' // repakxtra
 
 type CharacterDataEntry = {
     name: string
@@ -95,6 +96,7 @@ type ModItemProps = {
     modDetails?: ModDetailsRecord
     holdToDelete?: boolean
     animationsEnabled?: boolean
+    section?: string // repakxtra: the loadout section this row is in (custom/librarySections.tsx)
 }
 
 type ModsListProps = {
@@ -103,6 +105,7 @@ type ModsListProps = {
     onDropToFolder?: (modPath: string, folderId: string) => void // repakxtra: a mod dropped on a folder (custom/modDrag.ts)
     dragCount?: (modPath: string) => number // repakxtra: how many mods a drag from this one moves, 0 for none
     mods: ModRecord[]
+    sections?: Sections<ModRecord> | null // repakxtra: `mods` under their loadouts (custom/librarySections.tsx)
     viewMode: ViewMode
     selectedMod: ModRecord | null
     selectedMods: Set<string>
@@ -167,7 +170,8 @@ const ModItem = memo(function ModItem({
     onDeleteBlocked,
     modDetails,
     holdToDelete = true,
-    animationsEnabled = true
+    animationsEnabled = true,
+    section
 }: ModItemProps) {
     // Portraits load asynchronously from the synced cache; subscribing here
     // repaints the row when they arrive, which `memo` would otherwise skip.
@@ -323,6 +327,7 @@ const ModItem = memo(function ModItem({
             // Lets the app scroll a specific mod into view without threading a
             // ref per card (see the reveal effect in App.tsx).
             data-mod-path={mod.path}
+            data-section={section} // repakxtra
             data-builtin={builtin ? '' : undefined} // repakxtra: never moved by a drag (custom/modDrag.ts)
             onContextMenu={(e) => onContextMenu(e, mod)}
         >
@@ -510,7 +515,7 @@ const ModItem = memo(function ModItem({
                     )}
                     <NexusTag path={mod.path} />{/* repakxtra: installed from Nexus Mods (custom/nexusSource.tsx), right of the file size */}
                     {modDetails?.is_encrypted && <span className="mod-type-badge mod-lock" title="Encrypted. The game's Season 11 check reports it, and Project Galacta skips it. The Mod Updater decrypts it."><Lock size={9} aria-hidden="true" />Encrypted</span>}{/* repakxtra: Settings > On each mod hides it */}
-                    {!builtin && <LoadoutTag path={mod.path} />}{/* repakxtra: the loadouts it is in (custom/LoadoutTag.tsx) */}
+                    {!builtin && <LoadoutTag path={mod.path} except={section} />}{/* repakxtra: the loadouts it is in (custom/LoadoutTag.tsx) */}
                     {/* repakxtra: Project Galacta compatible mods (xtra_classify.rs) */}
                     {typeof modDetails?.mod_type === 'string' && /\[[^\]]*Project Galacta[^\]]*\]$/.test(modDetails.mod_type) && (
                         <span className="mod-type-badge pg-badge" title="Project Galacta compatible: pick it per skin in the Galacta Companion App"><i className="tag-logo pg-logo" aria-hidden="true" />Galacta</span>
@@ -599,7 +604,8 @@ export default function ModsList({
     enableAnimations = true,
     emptyState,
     onDropToFolder,
-    dragCount
+    dragCount,
+    sections = null
 }: ModsListProps) {
     const lock = useLock() // repakxtra
     const drag = useModDrag((path, folderId) => onDropToFolder?.(path, folderId), path => (onDropToFolder ? dragCount?.(path) ?? 1 : 0)) // repakxtra
@@ -607,24 +613,64 @@ export default function ModsList({
     // and a disabled copy of one mod share a stem though, and duplicate keys leave
     // ghost cards behind that no refresh removes - the later copy keys on its path.
     const seenStems = new Set<string>()
-    const keyOf = (path: string) => {
-        const stem = modBase(path) // repakxtra
-        if (seenStems.has(stem)) return path
+    const keyOf = (path: string, section = '') => {
+        const stem = section + modBase(path) // repakxtra
+        if (seenStems.has(stem)) return section + path
         seenStems.add(stem)
         return stem
     }
     // repakxtra: keys over the whole list (a slice must not change them), and the mounted slice (custom/virtualRows.ts).
     // A row being renamed or with a field in use (rename, priority) stays mounted while scrolled away.
-    const keys = mods.map(m => keyOf(m.path))
+    const items = sections?.items
+    const keys = items ? items.map(it => (it.head ? `head:${it.section}` : keyOf(it.mod.path, `${it.section}:`))) : mods.map(m => keyOf(m.path))
     const wrapRef = useRef<HTMLDivElement>(null)
     const [editing, setEditing] = useState<string | null>(null)
-    const indexOf = (path?: string | null) => (path ? mods.findIndex(m => m.path === path) : -1)
-    const win = useRowWindow(wrapRef, mods.length, viewMode, indexOf(selectedMod?.path), selectedMod?.path ?? '', [indexOf(renamingModPath), indexOf(document.activeElement?.tagName === 'INPUT' ? editing : null)])
-    useListReflow(wrapRef, mods.map(mod => mod.path), viewMode, enableAnimations, reflowKey) // repakxtra
+    const indexOf = (path?: string | null) => (sections ? sections.itemAt(path) : path ? mods.findIndex(m => m.path === path) : -1)
+    const win = useRowWindow(wrapRef, items ? items.length : mods.length, viewMode, indexOf(selectedMod?.path), selectedMod?.path ?? '', [indexOf(renamingModPath), indexOf(document.activeElement?.tagName === 'INPUT' ? editing : null)], sections?.heads)
+    useListReflow(wrapRef, items ? items.map(it => `${it.section}\n${it.mod?.path ?? ''}`) : mods.map(mod => mod.path), viewMode, enableAnimations, reflowKey,
+        items ? items.filter(it => it.head?.open).map(it => it.section).join() : null) // repakxtra
+    useShowItem(win.show) // repakxtra
+    const row = (mod: ModRecord, key: string, section?: string) => {
+        const details = modDetails?.[mod.path]
+        return (
+            <ModItem
+                key={key}
+                section={section}
+                mod={mod}
+                isViewing={selectedMod?.path === mod.path}
+                isChecked={selectedMods.has(mod.path)}
+                onSelect={onSelect}
+                handleToggleModSelection={onToggleSelection}
+                handleToggleMod={onToggleMod}
+                handleDeleteMod={onDeleteMod}
+                handleRemoveTag={onRemoveTag}
+                handleSetPriority={onSetPriority}
+                onContextMenu={onContextMenu}
+                hideSuffix={hideSuffix}
+                showHeroIcons={showHeroIcons}
+                showHeroBg={showHeroBg}
+                showModType={showModType}
+                characterName={details?.character_name}
+                category={details?.category}
+                viewMode={viewMode}
+                characterData={characterData}
+                onRename={onRename}
+                shouldStartRenaming={renamingModPath === mod.path && (!sections || sections.sectionOf(mod.path) === section)}
+                onClearRenaming={onClearRenaming}
+                gameRunning={gameRunning || isLoaded(mod.path, lock) /* repakxtra: Galacta Mode */}
+                onRenameBlocked={onRenameBlocked}
+                onDeleteBlocked={onDeleteBlocked}
+                holdToDelete={holdToDelete}
+                animationsEnabled={enableAnimations}
+                modDetails={details}
+            />
+        )
+    }
 
     return (
         <div className="mods-list-wrapper" ref={wrapRef} {...drag}
-            onFocusCapture={e => { const t = e.target as HTMLElement; const next = t.tagName === 'INPUT' ? t.closest('.mod-card')?.getAttribute('data-mod-path') ?? null : null; if (next !== editing) setEditing(next) }}>
+            onPointerDownCapture={sections ? e => touchSection(e.target) : undefined} // repakxtra: which row of a mod the user means
+            onFocusCapture={e => { if (sections) touchSection(e.target); const t = e.target as HTMLElement; const next = t.tagName === 'INPUT' ? t.closest('.mod-card')?.getAttribute('data-mod-path') ?? null : null; if (next !== editing) setEditing(next) }}>
             <div
                 key={viewMode}
                 ref={gridRef}
@@ -642,41 +688,10 @@ export default function ModsList({
                     )
                 ) : (<>
                     {win.top > 0 && <div className="mod-list-spacer" aria-hidden="true" style={{ height: win.top }} />}
-                    {mods.slice(win.start, win.end).map((mod: ModRecord, i) => {
-                        const details = modDetails?.[mod.path]
-                        return (
-                            <ModItem
-                                key={keys[win.start + i]}
-                                mod={mod}
-                                isViewing={selectedMod?.path === mod.path}
-                                isChecked={selectedMods.has(mod.path)}
-                                onSelect={onSelect}
-                                handleToggleModSelection={onToggleSelection}
-                                handleToggleMod={onToggleMod}
-                                handleDeleteMod={onDeleteMod}
-                                handleRemoveTag={onRemoveTag}
-                                handleSetPriority={onSetPriority}
-                                onContextMenu={onContextMenu}
-                                hideSuffix={hideSuffix}
-                                showHeroIcons={showHeroIcons}
-                                showHeroBg={showHeroBg}
-                                showModType={showModType}
-                                characterName={details?.character_name}
-                                category={details?.category}
-                                viewMode={viewMode}
-                                characterData={characterData}
-                                onRename={onRename}
-                                shouldStartRenaming={renamingModPath === mod.path}
-                                onClearRenaming={onClearRenaming}
-                                gameRunning={gameRunning || isLoaded(mod.path, lock) /* repakxtra: Galacta Mode */}
-                                onRenameBlocked={onRenameBlocked}
-                                onDeleteBlocked={onDeleteBlocked}
-                                holdToDelete={holdToDelete}
-                                animationsEnabled={enableAnimations}
-                                modDetails={details}
-                            />
-                        )
-                    })}
+                    {items ? items.slice(win.start, win.end).map((it, i) => (it.head
+                        ? <SectionHead key={keys[win.start + i]} head={it.head} onFold={sections!.fold} />
+                        : row(it.mod, keys[win.start + i], it.section)))
+                        : mods.slice(win.start, win.end).map((mod, i) => row(mod, keys[win.start + i]))}
                     {win.bottom > 0 && <div className="mod-list-spacer" aria-hidden="true" style={{ height: win.bottom }} />}
                     {/* repakxtra: only built-in rows and no filter: the library itself is empty */}
                     {!emptyState && mods.every(m => isBuiltin(m.path)) && (

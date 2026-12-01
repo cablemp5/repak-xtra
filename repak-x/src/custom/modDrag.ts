@@ -47,6 +47,8 @@ export function useModDrag(onDrop: (path: string, folderId: string) => void, cou
     const sx = e.clientX, sy = e.clientY, pointerId = e.pointerId
     let x = sx, y = sy, frame = 0, openTimer = 0, buttons = 1
     let ghost: HTMLDivElement | null = null, target: HTMLElement | null = null, moving = -1
+    // every row of the mod: in the loadout sections it can have several (librarySections.tsx)
+    const same = () => [...list.querySelectorAll<HTMLElement>(`.mod-card[data-mod-path="${CSS.escape(path)}"]`)]
     const name = card.querySelector('.mod-name-inner')?.textContent?.trim() || 'Mod'
     const under = () => document.elementFromPoint(x, y)?.closest<HTMLElement>('.folder-tree :is([data-folder-id], [data-can-open])') ?? null
 
@@ -67,8 +69,8 @@ export function useModDrag(onDrop: (path: string, folderId: string) => void, cou
       if (!ghost || n === moving) return
       moving = n
       ghost.firstElementChild!.textContent = n > 1 ? `${n.toLocaleString()} mods` : name
-      if (n > 1) { document.documentElement.dataset.dragSet = 'selection'; card.removeAttribute('data-drag-source') }
-      else { delete document.documentElement.dataset.dragSet; card.setAttribute('data-drag-source', '') }
+      if (n > 1) { document.documentElement.dataset.dragSet = 'selection'; same().forEach(c => c.removeAttribute('data-drag-source')) }
+      else { delete document.documentElement.dataset.dragSet; same().forEach(c => c.setAttribute('data-drag-source', '')) }
     }
     // every frame, not only on a move: rows that shift under a still pointer (a list that scrolls or reloads) must never
     // leave one folder highlighted while a release would drop on another
@@ -117,6 +119,7 @@ export function useModDrag(onDrop: (path: string, folderId: string) => void, cou
       document.documentElement.classList.remove('is-dragging-mods')
       delete document.documentElement.dataset.dragSet
       card.removeAttribute('data-drag-source')
+      same().forEach(c => c.removeAttribute('data-drag-source'))
       // The release would land as a click: on the row (select it) or on the folder (open it)
       const swallow = (c: MouseEvent) => {
         if (c instanceof PointerEvent && c.pointerId !== pointerId) return // only the drag's own release: a touch tap or a key's click (-1) keeps its click
