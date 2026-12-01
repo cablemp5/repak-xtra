@@ -75,9 +75,13 @@ fn words(name: &str) -> Vec<String> {
     let mut out = vec![String::new()];
     for (i, &ch) in c.iter().enumerate() {
         let before = i.checked_sub(1).map(|p| c[p]);
+        let next = c.get(i + 1);
+        // "NO" at the start of a word is one, whatever follows ("NOrecoil")
+        let no = |at: usize| c.get(at) == Some(&'N') && c.get(at + 1) == Some(&'O') && !at.checked_sub(1).is_some_and(|p| c[p].is_alphabetic()) && c.get(at + 2).is_some_and(|n| n.is_lowercase());
+        let inside = i > 0 && no(i - 1);
         // a capital starts a word after a small letter ("NoRecoil"), and before one after another capital ("NORecoil")
-        let starts = ch.is_uppercase() && before.is_some_and(|b| b.is_lowercase() || (b.is_uppercase() && c.get(i + 1).is_some_and(|n| n.is_lowercase())));
-        if !ch.is_alphanumeric() || starts || before.is_some_and(|b| b.is_numeric() != ch.is_numeric()) {
+        let starts = !inside && ch.is_uppercase() && before.is_some_and(|b| b.is_lowercase() || (b.is_uppercase() && next.is_some_and(|n| n.is_lowercase())));
+        if !ch.is_alphanumeric() || starts || (i > 1 && no(i - 2)) || before.is_some_and(|b| b.is_numeric() != ch.is_numeric()) {
             out.push(String::new());
         }
         if ch.is_alphanumeric() {
@@ -88,18 +92,32 @@ fn words(name: &str) -> Vec<String> {
     out
 }
 
+/// Whether `words` hold the phrase, its words one after another, joined or apart ("no recoil", "norecoil", "noscreen shake"), the last
+/// one plural or not. Whole words only: "No Trace Recolor" is not "no tracer", and "Techno Impact" removes nothing.
+fn says(words: &[String], phrase: &[&str]) -> bool {
+    let (whole, plural) = (phrase.concat(), phrase.concat() + "s");
+    let ends: Vec<usize> = phrase.iter().scan(0, |at, w| { *at += w.len(); Some(*at) }).collect();
+    (0..words.len()).any(|i| {
+        let mut said = String::new();
+        words[i..].iter().any(|w| {
+            // a word of the name ends where one of the phrase does, or it is another word
+            let fits = said.is_empty() || ends.contains(&said.len());
+            said += w;
+            fits && (said == whole || said == plural)
+        })
+    })
+}
+
 /// A mod named for what the notice bans ("NoRecoil", "no-screen-shake", "No Impact"): its name says what it removes,
-/// whatever its files are called. "no" is a word of its own or starts one ("norecoil"): "Techno Impact" removes nothing.
+/// whatever its files are called.
 fn by_name(path: &Path) -> Option<(String, String)> {
     let words = words(&path.file_stem()?.to_string_lossy());
-    // from a word on: the first is "no", the whole of it ("norecoil"), or its start ("noscreen_shake", and "NOrecoil" is n, orecoil)
-    let says = |what: &str| (0..words.len()).any(|i| (what.starts_with(words[i].as_str()) || words[i].starts_with(what)) && words[i..].concat().starts_with(what));
-    const REMOVES: &[(&str, &str)] = &[
-        ("noscreenshake", "screen shake"), ("nocamerashake", "screen shake"), ("noshake", "screen shake"), ("norecoil", "weapon recoil"),
-        ("noimpact", "impact effects"), ("nobullet", "bullet effects"), ("notracer", "bullet tracers"),
-        ("nomuzzle", "muzzle flashes"), ("nofootstep", "footstep sounds"),
+    const REMOVES: &[(&[&str], &str)] = &[
+        (&["no", "screen", "shake"], "screen shake"), (&["no", "camera", "shake"], "screen shake"), (&["no", "shake"], "screen shake"), (&["no", "recoil"], "weapon recoil"),
+        (&["no", "impact"], "impact effects"), (&["no", "bullet"], "bullet effects"), (&["no", "tracer"], "bullet tracers"),
+        (&["no", "muzzle"], "muzzle flashes"), (&["no", "footstep"], "footstep sounds"),
     ];
-    REMOVES.iter().find(|(word, _)| says(word)).map(|(_, what)| (format!("Removes {what}"), format!("Its name says it removes {what}.")))
+    REMOVES.iter().find(|(phrase, _)| says(&words, phrase)).map(|(_, what)| (format!("Removes {what}"), format!("Its name says it removes {what}.")))
 }
 
 /// A camera shake or recoil file of the game (946 of the 950 whose path holds one of the words have it in their own name,
@@ -249,7 +267,7 @@ mod tests {
 
     #[test]
     fn a_word_that_only_ends_in_no_removes_nothing() {
-        for n in ["Techno Impact VFX", "Casino Bullet Skin", "Volcano Shake Emote", "Domino Tracer", "PianoTracer", "Kimono Muzzle", "techno_impact", "TechnoImpact"] {
+        for n in ["Techno Impact VFX", "Casino Bullet Skin", "Volcano Shake Emote", "Domino Tracer", "PianoTracer", "Kimono Muzzle", "No Trace Recolor", "No Bulletin Board", "No Shakespeare", "No Impactful Colors", "techno_impact", "TechnoImpact"] {
             assert!(by_name(Path::new(&format!("{n}_9999999_P.pak"))).is_none(), "{n}");
         }
         for n in ["NoRecoil", "No Recoil", "no-recoil", "no_recoil", "norecoil", "NORECOIL", "NoBulletHoles", "No Tracers", "NoFootsteps", "no footstep sounds", "!NoScreenShake", "no camera shake v2", "Luna NoMuzzle Flash", "NoShake2", "noscreenshake", "nofootsteps", "NOrecoil", "NORecoil", "noscreen_shake", "nocamera-shake"] {

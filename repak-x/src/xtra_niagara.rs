@@ -751,18 +751,29 @@ async fn old_layout_of(game_paks: &str, usmap: &str, mod_utoc: &Path, rels: &[St
             }
             let x = work.join("layout_extract");
             let _ = std::fs::remove_dir_all(&x);
+            // only what the container lists: for a hybrid mod's .pak half the extract hands back the game's own copy
+            let u = mod_utoc.to_path_buf();
+            let listed: std::collections::HashSet<String> = tokio::task::spawn_blocking(move || crate::utoc_utils::try_read_utoc(&u)).await.map_err(|e| e.to_string())??.iter().map(|e| crate::xtra_broken::match_key(&e.file_path)).collect();
+            let here: Vec<&String> = rels.iter().filter(|r| listed.contains(&crate::xtra_broken::match_key(&format!("{r}.uasset")))).collect();
             let req = crate::vfx_updater::uasset_tool::VfxUatRequest {
                 action: "extract_iostore_legacy",
                 game_paks: Some(game_paks.to_string()),
                 mod_path: Some(mod_utoc.to_string_lossy().to_string()),
                 output_path: Some(x.to_string_lossy().to_string()),
-                filter_patterns: Some(rels.iter().map(|r| filter_of(r)).collect()),
+                filter_patterns: Some(here.iter().map(|r| filter_of(r)).collect()),
                 with_deps: Some(false),
                 ..Default::default()
             };
-            let r = crate::vfx_updater::uasset_tool::run_vfx_uat_request(&PathBuf::new(), &req).await?;
-            if !r.success {
-                return Err(format!("the mod's copy could not be read: {}", r.message));
+            if !here.is_empty() {
+                let r = crate::vfx_updater::uasset_tool::run_vfx_uat_request(&PathBuf::new(), &req).await?;
+                if !r.success {
+                    return Err(format!("the mod's copy could not be read: {}", r.message));
+                }
+            }
+            if here.len() < rels.len() {
+                std::fs::create_dir_all(&x).map_err(|e| e.to_string())?;
+                let (u, to) = (mod_utoc.to_path_buf(), x.clone());
+                tokio::task::spawn_blocking(move || crate::xtra_vfx::pak_half(&u, &to)).await.map_err(|e| e.to_string())??;
             }
             x
         }
@@ -791,6 +802,16 @@ fn probe_files(paks: &Path, files: &[String]) -> Vec<String> {
         .cloned()
         .collect();
     crate::xtra_broken::rewritten_since(paks, &ns, 0).unwrap_or_default()
+}
+
+/// Keeps an answer. "Current" takes back what earlier readings of the same file said, or it would show again with the next game
+/// build until that one is read.
+fn settle(cache: &mut HashMap<String, bool>, key: String, old: bool) {
+    if !old {
+        let file: String = key.splitn(4, '|').take(3).map(|p| format!("{p}|")).collect(); // "path|size|time|"
+        cache.retain(|k, v| !*v || !k.starts_with(&file));
+    }
+    cache.insert(key, old);
 }
 
 /// Whether an answer may be kept: "current" only by the game's whole list, with a part of it not every system was looked at.
@@ -864,7 +885,7 @@ pub async fn xtra_vfx_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>,
             Ok(old) => {
                 found += usize::from(old);
                 if keep(old, &paks) {
-                    cache.insert(key, old);
+                    settle(&mut cache, key, old);
                 }
             }
             Err(e) => {
@@ -923,7 +944,7 @@ pub async fn xtra_vfx_old_layout(mod_path: String, game_paks: String, usmap_path
             match v {
                 Ok(v) => {
                     if let Some(k) = key.filter(|_| keep(v, paks)) {
-                        cache.insert(k, v);
+                        settle(&mut cache, k, v);
                         save_layouts(&cache);
                     }
                     v
@@ -1110,6 +1131,15 @@ mod tests {
         stage_links(&from, &to, &["MI_A".to_string(), "MI_A".to_string()]).unwrap();
         assert_eq!(std::fs::read(to.join("MI_A.uasset")).unwrap(), b"asset");
         assert_eq!(std::fs::read(from.join("MI_A.uasset")).unwrap(), b"asset", "the source is untouched");
+    }
+
+    #[test]
+    fn a_current_answer_takes_the_same_files_earlier_ones_back() {
+        let mut cache = HashMap::from([("c:/a.utoc|10|20|u1|b1".to_string(), true), ("c:/a.utoc|11|20|u1|b1".to_string(), true), ("c:/a2.utoc|10|20|u1|b1".to_string(), true)]);
+        settle(&mut cache, "c:/a.utoc|10|20|u2|b2".into(), false);
+        assert!(!cache.contains_key("c:/a.utoc|10|20|u1|b1") && cache.len() == 3, "{cache:?}");
+        settle(&mut cache, "c:/a2.utoc|10|20|u2|b2".into(), true);
+        assert_eq!(cache.len(), 4, "old stays old");
     }
 
     #[test]

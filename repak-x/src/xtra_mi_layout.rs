@@ -34,7 +34,7 @@ pub struct Relaid {
     untold: Vec<String>,
     /// No older USMAP could be had to read them with (offline, or GitHub out of lookups): unread and untold ones may
     /// be told on a later try
-    no_usmap: bool,
+    pub(crate) no_usmap: bool,
 }
 
 /// Whether a mod was made before the game update that moved the layouts, after it, or neither for certain.

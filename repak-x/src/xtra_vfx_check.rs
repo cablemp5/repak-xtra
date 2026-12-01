@@ -447,7 +447,7 @@ async fn finish(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, work
         out.unknown.append(&mut out.current);
         out.why = Some(if all_known { "layout" } else { "classes" });
     }
-    out.again = out.verdict == "unknown" && !layout_ok && !settled;
+    out.again = out.verdict == "unknown" && !layout_ok && (!settled || layout.as_ref().map_or(true, |r| r.no_usmap));
     // the Needs VFX update flag follows it: outdated flags it whatever its date, current clears it (only for a mod without
     // Niagara files, which this does not look at)
     let niagara = files.iter().any(|f| {

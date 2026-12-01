@@ -704,10 +704,14 @@ struct Facts<'a> {
     class_marks: (usize, usize),
 }
 
-/// Files a mod carries beside its packages that the game reads by themselves (sound banks, settings, texts): not a
-/// package's own parts, nor the lists and notes a packer leaves.
+/// Files a mod carries beside its packages that the game reads by themselves (sound banks, settings, texts), where it reads them: not
+/// a package's own parts, the lists a packer leaves, nor a note or picture at the top.
 fn is_raw(file: &str) -> bool {
-    let name = file.rsplit(['/', '\\']).next().unwrap_or(file).to_ascii_lowercase();
+    let file = file.replace('\\', "/").to_ascii_lowercase();
+    if !["marvel/", "engine/", "/game/"].iter().any(|r| file.trim_start_matches("../").starts_with(r)) && !file.contains("/content/") {
+        return false;
+    }
+    let name = file.rsplit('/').next().unwrap_or(&file);
     name.rsplit_once('.').is_some_and(|(_, ext)| !["uasset", "umap", "uexp", "ubulk", "uptnl", "txt", "md", "url", "nfo"].contains(&ext))
 }
 
@@ -1065,7 +1069,7 @@ fn usmap_name() -> String {
 
 /// The mod's files as one stamp: its .utoc, .ucas and .pak (on or off) together, sizes summed and the newest time, so a
 /// new copy of any of them (a hybrid mod's .pak half too) is a new mod.
-fn mod_stamp(utoc: &Path) -> Option<(u64, u64)> {
+pub(crate) fn mod_stamp(utoc: &Path) -> Option<(u64, u64)> {
     let (size, modified) = file_stamp(utoc)?;
     let more = std::iter::once(companion(utoc, "ucas")).chain(crate::xtra_bundle::mains(utoc)).filter_map(|p| file_stamp(&p));
     Some(more.fold((size, modified), |(s, m), (s2, m2)| (s + s2, m.max(m2))))
@@ -1152,10 +1156,11 @@ fn scan_forget(mod_paths: Vec<String>) -> usize {
         forget_uncertain(&companion(Path::new(p), "utoc"));
     }
     crate::xtra_unjudged::forget(&utocs);
-    [crate::xtra_vfx_check::scan_store(), crate::xtra_layout::store(), crate::xtra_mesh::store(), crate::xtra_niagara::layout_store(), crate::xtra_unjudged::store(), crate::xtra_anims::store()]
+    [crate::xtra_vfx_check::scan_store(), crate::xtra_layout::store(), crate::xtra_niagara::layout_store(), crate::xtra_unjudged::store(), crate::xtra_anims::store()]
         .iter()
         .map(|s| forget_in(s, &utocs))
-        .sum()
+        .sum::<usize>()
+        + crate::xtra_mesh::forget(&utocs)
 }
 
 /// The mods (of `mod_paths`) that will not work, or may crash, in the installed game. Empty when the game's assets
@@ -1288,7 +1293,8 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, app: tauri::AppHandle,
                     galacta: details.mod_type.contains("Project Galacta"),
                     vfx,
                     materials: !vfx && crate::xtra_vfx::updatable(&details.category, &details.files),
-                    mesh: crate::xtra_mesh::found_now(&meshes, &companion(&path, "utoc"), game_updated),
+                    // with a container that cannot be read the game's skeleton may be another one by now
+                    mesh: crate::xtra_mesh::found_now(&meshes, &companion(&path, "utoc"), game_updated).filter(|_| listed),
                     class_marks: marked.get(&companion(&path, "utoc")).copied().unwrap_or_default(),
                     // an update found nothing to rebuild in it (this file, this game): judged like one with its fix beside it
                     fixed: has_fix(&path),
@@ -1598,7 +1604,7 @@ mod tests {
         for raw in ["Marvel/Content/WwiseAudio/bnk_vo_1026001.bnk", "Marvel/Config/DefaultGame.ini", "Marvel/Content/Localization/Game/en/Game.locres", "Marvel/Content/Movies/Intro.bk2"] {
             assert_eq!(judge("m", &facts(&v(&[gone, raw])), &game()), None, "{raw} works whatever the package does");
         }
-        for part in ["Marvel/Content/X.uexp", "Marvel/Content/X.m.ubulk", "Marvel/Content/X.uptnl", "/chunknames", "/patched_files", "readme.txt"] {
+        for part in ["Marvel/Content/X.uexp", "Marvel/Content/X.m.ubulk", "Marvel/Content/X.uptnl", "/chunknames", "/patched_files", "readme.txt", "README.png", "Preview/shot.jpg"] {
             assert_eq!(judge("m", &facts(&v(&[gone, part])), &game()).map(|j| j.kind), Some("broken"), "{part} is no file of the game's");
         }
         assert_eq!(judge("m", &facts(&v(&["Marvel/Content/CableHud/WBP_Core.uasset", "Marvel/Content/Marvel/UI/CableMarks/WBP_Item.uasset"])), &game()), None, "its own folders: an add-on replaces nothing");

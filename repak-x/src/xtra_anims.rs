@@ -25,6 +25,9 @@ pub(crate) struct Done {
     /// some of the others could not be told: `old` holds, and the next scan reads the mod again
     #[serde(default)]
     partial: bool,
+    /// when it was read (Unix seconds)
+    #[serde(default)]
+    read: u64,
 }
 
 pub(crate) fn store() -> PathBuf {
@@ -49,8 +52,8 @@ fn files_id(utoc: &Path) -> Option<String> {
 }
 
 /// How many animations of the mod at `utoc`, as the files it is now, were found in an older layout. This decoder's answer for this
-/// game and these mappings (`id`: scan_id), else any it found before, until the mod is read again: layouts only move forward.
-/// Another decoder's only until this one has read the mod itself. 0 when none was, or it was not read yet.
+/// game and these mappings (`id`: scan_id), else its newest one before, until the mod is read again: layouts only move forward.
+/// Another decoder's newest only until this one has read the mod itself. 0 when none was, or it was not read yet.
 pub(crate) fn found(all: &HashMap<String, Done>, utoc: &Path, id: &str) -> usize {
     let Some(files) = files_id(utoc) else { return 0 };
     let parser = crate::xtra_vfx::parser_id();
@@ -67,8 +70,8 @@ pub(crate) fn scan_id(paks: &Path) -> String {
 
 fn found_in(all: &HashMap<String, Done>, key: &str, files: &str, parser: &str) -> usize {
     let of_mod = || all.iter().filter(|(k, d)| k.strip_prefix(key).is_some_and(|rest| rest.starts_with('|')) && d.files == files).map(|(_, d)| d);
-    let mine = of_mod().filter(|d| d.parser == parser).map(|d| d.old).max();
-    mine.or_else(|| of_mod().map(|d| d.old).max()).unwrap_or(0)
+    // the newest reading: one that found none takes an older finding back, whatever it was read with
+    of_mod().max_by_key(|d| (d.parser == parser, d.read)).map_or(0, |d| d.old)
 }
 
 /// The animations among a mod's `files`, by its container's classes. None when those could not be read (not known).
@@ -142,7 +145,14 @@ pub(crate) async fn scan(app: &tauri::AppHandle, mod_paths: &[String], paks: &Pa
         let listing = crate::xtra_vfx::unless_stopped(tauri::async_runtime::spawn_blocking(move || crate::xtra_uat_cli::listing_until(&u, &pk, &|| gone() || !crate::xtra_vfx::background_may_run()))).await;
         drop(asked);
         let Some(listing) = listing.and_then(|r| r.ok().flatten()) else { break };
+        let listed: HashSet<String> = listing.iter().flatten().map(|(p, ..)| crate::xtra_broken::match_key(p)).collect();
         let Some(anims) = animations(&inside, listing) else { continue }; // its classes could not be read: tried again by the next scan
+        // one by its name and place that the container does not list is in a hybrid mod's .pak half: not read here, so not told
+        let apart = inside.iter().any(|f| {
+            let key = crate::xtra_broken::match_key(f);
+            crate::xtra_broken::is_package(f) && crate::xtra_broken::is_animation(&key) && !listed.contains(&key)
+        });
+        let apart = apart.then(|| "some of its animations are in its .pak".to_string());
         let old = if anims.is_empty() {
             Ok((0, None))
         } else {
@@ -151,9 +161,10 @@ pub(crate) async fn scan(app: &tauri::AppHandle, mod_paths: &[String], paks: &Pa
         };
         match old {
             // of the files it read, never of what came in meanwhile
-            Ok((old, untold)) if files_id(&utoc).as_ref() == Some(&files) => {
+            Ok((old, mut untold)) if files_id(&utoc).as_ref() == Some(&files) => {
+                untold = untold.or(apart);
                 log::info!("[anims] {}: {old} of {} in an older layout", path.display(), anims.len());
-                all.insert(key, Done { files, parser: parser.to_string(), usmap: id.clone(), old, partial: untold.is_some() });
+                all.insert(key, Done { files, parser: parser.to_string(), usmap: id.clone(), old, partial: untold.is_some(), read: crate::xtra_mesh::now() });
                 if let Some(e) = untold { log::warn!("[anims] {}: {e}", path.display()); }
                 save(&all);
                 n += 1;
@@ -183,13 +194,15 @@ mod tests {
 
     #[test]
     fn a_finding_is_of_these_files_and_this_decoder() {
-        let done = |files: &str, parser: &str, old| Done { files: files.into(), parser: parser.into(), usmap: "u".into(), old, partial: false };
+        let done = |files: &str, parser: &str, old| Done { files: files.into(), parser: parser.into(), usmap: "u".into(), old, partial: false, read: old as u64 };
         let all: HashMap<String, Done> = [("m/a_p.utoc|u1".to_string(), done("f1", "p", 2)), ("m/a_p.utoc|u2".to_string(), done("f1", "p", 0)), ("m/a_p2.utoc|u1".to_string(), done("f1", "p", 9))].into();
-        assert_eq!(found_in(&all, "m/a_p.utoc", "f1", "p"), 2, "found old with any mappings: layouts only move forward");
+        assert_eq!(found_in(&all, "m/a_p.utoc", "f1", "p"), 2, "the newest reading's");
         assert_eq!(found_in(&all, "m/a_p.utoc", "f2", "p"), 0, "replaced since");
         assert_eq!(found_in(&all, "m/a_p.utoc", "f1", "q"), 2, "another decoder's finding holds until this one has read the mod (an app update)");
         let mut own = all.clone();
-        own.insert("m/a_p.utoc|u3".into(), done("f1", "q", 0));
+        own.insert("m/a_p.utoc|u3".into(), Done { read: 9, ..done("f1", "q", 0) });
         assert_eq!(found_in(&own, "m/a_p.utoc", "f1", "q"), 0, "then its own answer counts");
+        own.insert("m/a_p.utoc|u4".into(), Done { read: 5, ..done("f1", "q", 3) });
+        assert_eq!(found_in(&own, "m/a_p.utoc", "f1", "q"), 0, "a newer reading took an older finding back");
     }
 }

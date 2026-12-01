@@ -1527,7 +1527,12 @@ fn stale(mod_path: &str, game_paks: &str, files: &[String]) -> Result<Vec<String
     let written = written.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let written = crate::xtra_stamp::made(path, written);
     // the game set in Setup, never one guessed from the mod's folder: a mod chosen from Downloads is checked too
-    Ok(crate::xtra_broken::rewritten_since(Path::new(game_paks), files, written).unwrap_or_default())
+    let stale = crate::xtra_broken::rewritten_since(Path::new(game_paks), files, written).unwrap_or_default();
+    // one that is not on the list may be the game's all the same: "not stale" holds only for a whole list
+    if stale.len() < files.len() && crate::xtra_broken::paks_dir(Path::new(game_paks)).is_some() && !crate::xtra_broken::asset_list_complete(Path::new(game_paks)) {
+        return Err("Not updated: one of the game's files could not be read, so which of its effects are old is not known. Close what uses the game's files, or verify them in Steam.".into());
+    }
+    Ok(stale)
 }
 
 /// The original an update at `mod_path` (a .utoc) was made from, when it is still beside it: `<name>_ORIGINAL` for a
