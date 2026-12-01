@@ -5,7 +5,7 @@
 //! The frontend adds what it already knows: Broken, May crash, and Ban risk badges.
 //! Two passes: xtra_why_mod reads only this mod and the game folder (instant), xtra_why_overrides reads every enabled
 //! mod's file list (slow on a big library), so the dialog shows the first answers while the second pass runs.
-//! xtra_hidden_mods gives Check Conflicts every enabled mod a higher priority one covers.
+//! xtra_load_order gives Check Conflicts every enabled mod a higher priority one covers, and all it cannot order.
 
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -233,10 +233,69 @@ pub async fn xtra_why_overrides(mod_path: String, state: State<'_, Arc<Mutex<cra
     }).await.map_err(|e| e.to_string())
 }
 
+/// What Check Conflicts may claim about load order, and what it must not.
+#[derive(Serialize)]
+pub struct LoadOrder {
+    hidden: Vec<Hidden>,
+    /// every other two enabled mods that share a file: tied, a ! mod against one without it, an unranked one, one of the
+    /// app's own files, or a hybrid whose .pak shares it
+    loose: Vec<(String, String)>,
+    /// enabled mods whose file list could not be read whole: they may share anything
+    unread: Vec<String>,
+}
+
+/// Everything a mod replaces: its container's files and, for an IoStore mod, its .pak's own too (a hybrid). None when
+/// either list could not be read. An unreadable container lists as empty (mod_files), so empty counts as unread.
+fn all_keys(pak: &Path, container: impl Fn(&Path) -> Option<Arc<Vec<String>>>, pak_list: impl Fn(&Path) -> Option<Arc<Vec<String>>>) -> Option<HashSet<String>> {
+    let mut all = keys(&container(pak)?);
+    if all.is_empty() {
+        return None;
+    }
+    if pak.with_extension("utoc").is_file() {
+        // every IoStore .pak holds a "chunknames" of its own, which is no game file
+        all.extend(keys(&pak_list(pak)?).into_iter().filter(|k| !k.ends_with("chunknames")));
+    }
+    Some(all)
+}
+
+/// The pairs of `mods` that share a file and are not in `hidden`.
+fn loose_pairs(mods: &[(PathBuf, HashSet<String>)], hidden: &[Hidden]) -> Vec<(String, String)> {
+    let known: HashSet<(&str, &str)> = hidden.iter().flat_map(|h| [(h.hidden.as_str(), h.winner.as_str()), (h.winner.as_str(), h.hidden.as_str())]).collect();
+    let mut owners: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (i, (_, ks)) in mods.iter().enumerate() {
+        for k in ks {
+            owners.entry(k).or_default().push(i);
+        }
+    }
+    let mut pairs: std::collections::BTreeSet<(usize, usize)> = Default::default();
+    for list in owners.values() {
+        for (n, &a) in list.iter().enumerate() {
+            pairs.extend(list[n + 1..].iter().map(|&b| (a, b)));
+        }
+    }
+    pairs.into_iter().map(|(a, b)| (mods[a].0.to_string_lossy().into_owned(), mods[b].0.to_string_lossy().into_owned()))
+        .filter(|(a, b)| !known.contains(&(a.as_str(), b.as_str()))).collect()
+}
+
 #[tauri::command]
-pub async fn xtra_hidden_mods(state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<Vec<Hidden>, String> {
+pub async fn xtra_load_order(state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<LoadOrder, String> {
     let mods_dir = state.lock().unwrap().game_path.clone();
-    tauri::async_runtime::spawn_blocking(move || hidden_pairs(&enabled(&mods_dir))).await.map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        let hidden = hidden_pairs(&enabled(&mods_dir));
+        let pak_list = |p: &Path| crate::xtra_conflicts::files_cached(p, None, || {
+            uasset_toolkit::list_pak_files(p.to_str().unwrap_or_default(), Some(crate::install_mod::AES_KEY_HEX)).map_err(|e| e.to_string())
+        }).ok();
+        let (mut mods, mut unread) = (Vec::new(), Vec::new());
+        // the app's own files and the loader too, which `enabled` leaves out: they can share a file as any mod can
+        for p in WalkDir::new(&mods_dir).into_iter().filter_entry(crate::xtra_bundle::library_walk).filter_map(Result::ok).map(|e| e.into_path())
+            .filter(|p| p.extension().is_some_and(|e| e == "pak") && p.with_extension("utoc").is_file() == p.with_extension("ucas").is_file()) {
+            match all_keys(&p, files_of, pak_list) {
+                Some(k) => mods.push((p, k)),
+                None => unread.push(p.to_string_lossy().into_owned()),
+            }
+        }
+        LoadOrder { loose: loose_pairs(&mods, &hidden), hidden, unread }
+    }).await.map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -301,5 +360,24 @@ mod tests {
         let got = hidden_pairs(&mods);
         assert_eq!(got, [Hidden { hidden: "Addon_9999999_P.pak".into(), winner: "Base_999999999_P.pak".into(), files: vec!["/Game/Marvel/Characters/1026/MI_A.uasset".into()] }],
             "a higher priority hides, the same priority is a conflict, a ! or unranked mod is left out");
+        let all: Vec<_> = mods.iter().map(|(p, f)| (p.clone(), keys(f))).collect();
+        let loose = loose_pairs(&all, &got);
+        let has = |a: &str, b: &str| loose.contains(&(a.to_string(), b.to_string()));
+        assert!(has("Addon_9999999_P.pak", "Peer_9999999_P.pak") && has("Addon_9999999_P.pak", "!Bang_999999999_P.pak") && has("Addon_9999999_P.pak", "Plain.pak"), "a tie, a ! mod, and an unranked one are loose: {loose:?}");
+        assert!(!has("Addon_9999999_P.pak", "Base_999999999_P.pak"), "a known order is not loose");
+    }
+
+    #[test]
+    fn a_list_that_could_not_be_read_is_unread() {
+        let t = tempfile::tempdir().unwrap();
+        let list = |f: &[&str]| Some(Arc::new(f.iter().map(|s| s.to_string()).collect::<Vec<_>>()));
+        let legacy = t.path().join("L_P.pak");
+        let io = t.path().join("I_P.pak");
+        std::fs::write(io.with_extension("utoc"), "x").unwrap();
+        assert_eq!(all_keys(&legacy, |_| list(&["/Game/A.uasset"]), |_| None).map(|k| k.len()), Some(1), "a plain .pak has one list");
+        assert_eq!(all_keys(&legacy, |_| list(&[]), |_| None), None, "an unreadable one lists as empty");
+        assert_eq!(all_keys(&io, |_| list(&["/Game/A.uasset"]), |_| None), None, "an IoStore mod whose .pak cannot be read");
+        assert_eq!(all_keys(&io, |_| list(&["/Game/A.uasset"]), |_| list(&["chunknames"])).map(|k| k.len()), Some(1), "chunknames is no game file");
+        assert_eq!(all_keys(&io, |_| list(&["/Game/A.uasset"]), |_| list(&["chunknames", "Marvel/Content/Marvel/B.bnk"])).map(|k| k.len()), Some(2), "a hybrid's raw files count");
     }
 }

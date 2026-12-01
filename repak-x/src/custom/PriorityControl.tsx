@@ -6,8 +6,6 @@ import NumberInput from '../components/ui/NumberInput'
 type Ranked = { path: string; priority?: number }
 /** A leading ! in the file name: Special. */
 export const isSpecial = (path: string) => (path.split(/[\\/]/).pop() ?? '').startsWith('!')
-/** Two mods tie only when both match: a ! mod and an unranked one, or !Skin and Skin, are never tied (xtra_conflicts.rs rank). */
-export const rankKey = (m: Ranked) => `${isSpecial(m.path) ? '!' : ''}${m.priority ?? 0}`
 /** `a` loads above `b` in an order the app sets: the same ! state, both numbered, more nines (xtra_conflicts.rs ordered). */
 export const outranks = (a: Ranked, b: Ranked) =>
   isSpecial(a.path) === isSpecial(b.path) && (b.priority ?? 0) > 0 && (a.priority ?? 0) > (b.priority ?? 0)
