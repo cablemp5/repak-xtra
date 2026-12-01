@@ -121,3 +121,5 @@
 - Fixed old emotes that lost Needs update with the next game update, and old effects past a mod's first three that never got it
 - Fixed an update stopped by a game file another program held counting as failed: the mod keeps Needs update and its row offers Try again
 - Fixed a mod being cleared or marked from a file list that could only be read in part
+- Fixed mods other than emotes that use a game class an update moved, and large Blueprint mods past their first 400 files, never getting a badge
+- Reduced a first scan's time by about a quarter: the game's files are asked only for what they hold, and a moved class is looked for once

@@ -1994,6 +1994,18 @@ mod tests {
     }
 
     #[test]
+    fn a_class_a_game_update_moved_needs_an_update_whatever_kind_the_mod_is() {
+        let f = v(&["Marvel/Content/Marvel/UI/WBP_A.uasset"]);
+        let g: GameAssets = [(match_key(&f[0]), 1)].into();
+        let kind = |m: Facts| judge("m", &m, &g).map(|v| v.kind);
+        assert_eq!(kind(Facts { class_marks: (0, 1), ..facts(&f) }), Some("vfx"), "a widget, no animation");
+        let differs = Some(Some("The game's class has 1 variable this copy lacks.".to_string()));
+        assert_eq!(kind(Facts { class_marks: (0, 1), has_blueprint: true, layout: differs.clone(), ..facts(&f) }), Some("risky"), "pointing it at the class's new place would not make it fit");
+        assert_eq!(kind(Facts { class_marks: (1, 0), has_blueprint: true, layout: differs, ..facts(&f) }), Some("vfx"), "left without a class: rebuilt from its original");
+        assert_eq!(kind(Facts { class_marks: (0, 1), has_blueprint: true, layout: Some(None), ..facts(&f) }), Some("vfx"));
+    }
+
+    #[test]
     fn an_animation_blueprint_gets_no_badge_from_a_date() {
         let abp = "Marvel/Content/Marvel/Characters/1026/1026001/Animations/ABP_1026001.uasset";
         let mut game = game();
