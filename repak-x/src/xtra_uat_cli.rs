@@ -74,6 +74,9 @@ pub(crate) async fn extract(request: &VfxUatRequest<'_>) -> Option<Result<VfxUat
         tokio::task::spawn_blocking(move || -> Result<VfxUatResponse, String> {
             // held until the process has ended, also when nobody waits for it any more
             let (_ending, _one) = (ending, one);
+            if gone() {
+                return Err(GONE.into()); // before it costs anyone the serving command line
+            }
             let out_dir = PathBuf::from(&out);
             std::fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
             let before: std::collections::HashMap<PathBuf, Option<SystemTime>> = files(&out_dir).into_iter().collect();
@@ -104,9 +107,6 @@ pub(crate) async fn extract(request: &VfxUatRequest<'_>) -> Option<Result<VfxUat
             let mut one_shot = || run_until(&mut cmd, &gone);
             // only for the game's own Paks folder: the server keeps one folder's containers loaded, and the material
             // check's one-container folders (xtra_vfx_check.rs alone) made the next mod's extract load the whole game again
-            if gone() {
-                return Err(GONE.into()); // before it costs anyone the serving command line
-            }
             let game = Path::new(&paks).file_name().is_some_and(|n| n.eq_ignore_ascii_case("Paks"));
             let served = if game { serve(&exe, &args, &gone) } else { None };
             let changed = || files(&out_dir).into_iter().filter(|(p, at)| before.get(p).is_none_or(|old| old != at)).map(|(p, _)| p).collect::<Vec<_>>();
@@ -158,18 +158,18 @@ pub(crate) async fn extract(request: &VfxUatRequest<'_>) -> Option<Result<VfxUat
     answer
 }
 
-/// What a short run of the tool wrote (None when it failed). Dropped, it ends.
-pub(crate) async fn output(cmd: std::process::Command) -> Option<Vec<u8>> {
+/// What a short run of the tool wrote, however it ended (Err: it could not be run). Dropped, it ends.
+pub(crate) async fn output(cmd: std::process::Command) -> Result<Vec<u8>, String> {
     let (mut asked, gone) = asked();
     let (ending, ended) = std::sync::mpsc::channel::<()>();
     asked.1 = Some(ended);
     let out = tokio::task::spawn_blocking(move || {
         let _ending = ending;
-        output_until(cmd, &gone)
+        run_output(cmd, &gone)
     })
     .await;
     drop(asked);
-    out.ok().flatten().flatten()
+    Ok(out.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?.ok_or(GONE)?.1)
 }
 
 /// Waits until no tool works on anything: the command line, then the library's calls. Not on an async thread.
@@ -368,28 +368,36 @@ impl Drop for Place {
 }
 
 /// What `cmd` wrote, when it ended well (None inside: it did not). None: `stop` said so while it ran, and it was ended.
-fn output_until(mut cmd: std::process::Command, stop: &dyn Fn() -> bool) -> Option<Option<Vec<u8>>> {
+fn output_until(cmd: std::process::Command, stop: &dyn Fn() -> bool) -> Option<Option<Vec<u8>>> {
+    match run_output(cmd, stop) {
+        Ok(ran) => ran.map(|(ok, out)| Some(out).filter(|_| ok)),
+        Err(_) => Some(None),
+    }
+}
+
+/// Whether `cmd` ended well, and what it wrote. None: `stop` said so while it ran, and it was ended.
+fn run_output(mut cmd: std::process::Command, stop: &dyn Fn() -> bool) -> std::io::Result<Option<(bool, Vec<u8>)>> {
     use std::process::Stdio;
-    let Ok(mut child) = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() else { return Some(None) };
+    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
     let mut pipe = child.stdout.take();
     // read meanwhile: a full pipe would hold the tool
     let reader = std::thread::spawn(move || {
         let mut out = Vec::new();
-        pipe.as_mut().and_then(|p| std::io::Read::read_to_end(p, &mut out).ok()).map(|_| out)
+        pipe.as_mut().map_or(Ok(0), |p| std::io::Read::read_to_end(p, &mut out)).map(|_| out)
     });
     let ended = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status.success(),
-            Ok(None) if stop() => {
+        match child.try_wait()? {
+            Some(status) => break status.success(),
+            None if stop() => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return None;
+                return Ok(None);
             }
-            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(50)),
-            Err(_) => break false,
+            None => std::thread::sleep(std::time::Duration::from_millis(50)),
         }
     };
-    Some(reader.join().ok().flatten().filter(|_| ended))
+    let out = reader.join().unwrap_or_else(|_| Err(std::io::Error::other("its output could not be read")))?;
+    Ok(Some((ended, out)))
 }
 
 /// `listing`, for a pass in the background: None when `stop` ended it (a few seconds a mod, so Pause never waits for one).
@@ -477,6 +485,9 @@ fn ask(s: &mut Server, line: &str, stop: &dyn Fn() -> bool) -> std::io::Result<(
             Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => return Err(std::io::Error::other("the command line closed")),
         };
+        if stop() {
+            return Err(std::io::Error::other(GONE));
+        }
         if let Some(answer) = done(&String::from_utf8_lossy(&line)) {
             return Ok(answer);
         }

@@ -221,10 +221,10 @@ fn now() -> u64 {
 /// later rename) and returns the mods renamed or moved since, (old path, new path). Nothing when the scan found nothing,
 /// the mods folder is gone, or the game path changed since the scan started (no record is orphaned then). The caller
 /// holds the mutation gate (xtra_respace::relink). `before`: the records as the walk saw them, so a move the app makes while
-/// the files are looked at here is not lost. `stamps` reads theirs, in the same order.
-pub fn scan(root: &Path, paths: &[PathBuf], stamps: &dyn Fn() -> Vec<String>, state: &Arc<Mutex<crate::AppState>>, before: &Prints) -> Vec<(PathBuf, PathBuf)> {
+/// the files are looked at here is not lost. `stamps` reads theirs, in the same order. None: the walk is out of date.
+pub fn scan(root: &Path, paths: &[PathBuf], stamps: &dyn Fn() -> Vec<String>, state: &Arc<Mutex<crate::AppState>>, before: &Prints) -> Option<Vec<(PathBuf, PathBuf)>> {
     if paths.is_empty() || !root.is_dir() {
-        return Vec::new();
+        return Some(Vec::new());
     }
     let rk = root_key(root);
     let found: Vec<Found> = paths
@@ -237,10 +237,12 @@ pub fn scan(root: &Path, paths: &[PathBuf], stamps: &dyn Fn() -> Vec<String>, st
         })
         .collect();
     // one that went after the walk (renamed or deleted in Explorer meanwhile): recorded without its stamp, or with the half of it
-    // that was read before, its rename would never match. Nothing is recorded, the next listing sees it as it is
+    // that was read before, its rename would never match. Nothing is recorded and nothing follows this walk: the next listing
+    // sees it as it is (a link to nothing is still there, it says what it always said)
     let changed = |f: &Found| f.stamp.is_empty() || before.get(&f.key).is_some_and(|b| b.stamp != f.stamp);
-    if found.iter().zip(paths).any(|(f, p)| changed(f) && !p.is_file()) {
-        return Vec::new();
+    let went = |p: &Path| p.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+    if found.iter().zip(paths).any(|(f, p)| changed(f) && went(p)) {
+        return None;
     }
     // file lists read without the state locked (only for a possible relink, which is rare)
     let (next, relinks) = reconcile(before, &found, now(), &mut |rel| hash(&at(root, rel)));
@@ -251,7 +253,7 @@ pub fn scan(root: &Path, paths: &[PathBuf], stamps: &dyn Fn() -> Vec<String>, st
         // meanwhile are no such change: they are kept.
         let now_held = s.mod_fingerprints.get(&rk).cloned().unwrap_or_default();
         if s.game_path != root || unhashed(&now_held) != unhashed(before) {
-            return Vec::new();
+            return Some(Vec::new());
         }
         for (k, p) in next.iter_mut() {
             if p.hash.is_none() {
@@ -267,7 +269,7 @@ pub fn scan(root: &Path, paths: &[PathBuf], stamps: &dyn Fn() -> Vec<String>, st
     if !cfg!(test) && next.values().any(|p| p.hash.is_none() && p.missing_since.is_none()) {
         fill(state.clone());
     }
-    relinks.into_iter().map(|(_, new, old)| (at(root, &old), at(root, &next[&new].path))).collect()
+    Some(relinks.into_iter().map(|(_, new, old)| (at(root, &old), at(root, &next[&new].path))).collect())
 }
 
 /// The keys of the mods in the mods folder, as the last scan found them and where the app moved them since.
@@ -784,12 +786,13 @@ mod tests {
         let rk = root_key(dir.path());
         state.lock().unwrap().mod_fingerprints.insert(rk.clone(), prints(&[p("|a", "s", Some("h"))]));
         let kept = |s: &Arc<Mutex<crate::AppState>>| s.lock().unwrap().mod_fingerprints[&rk]["|a"].missing_since.is_none();
-        assert!(scan(dir.path(), &[], &Vec::new, &state, &records(dir.path(), &state)).is_empty() && kept(&state));
+        let none = Some(Vec::new());
+        assert!(scan(dir.path(), &[], &Vec::new, &state, &records(dir.path(), &state)) == none && kept(&state));
         let gone = dir.path().join("missing");
-        assert!(scan(&gone, &[gone.join("b.pak")], &|| vec!["s".to_string()], &state, &records(&gone, &state)).is_empty());
+        assert!(scan(&gone, &[gone.join("b.pak")], &|| vec!["s".to_string()], &state, &records(&gone, &state)) == none);
         state.lock().unwrap().game_path = dir.path().join("elsewhere");
         let other = dir.path().join("b.pak");
         std::fs::write(&other, b"x").unwrap();
-        assert!(scan(dir.path(), &[other.clone()], &|| vec![stamp(&other)], &state, &records(dir.path(), &state)).is_empty() && kept(&state));
+        assert!(scan(dir.path(), &[other.clone()], &|| vec![stamp(&other)], &state, &records(dir.path(), &state)) == none && kept(&state));
     }
 }

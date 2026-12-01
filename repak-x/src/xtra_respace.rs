@@ -121,7 +121,7 @@ fn follow(root: &Path, paths: &[PathBuf], stamps: &dyn Fn() -> Vec<String>, stat
     if !current() || prints::unhashed(&seen) != prints::unhashed(&before) {
         return None;
     }
-    let mut found = prints::scan(root, paths, stamps, state, &before);
+    let mut found = prints::scan(root, paths, stamps, state, &before)?;
     let fresh = found.len(); // found by this scan; the rest are replays
     for (p, from) in paths.iter().zip(prints::relinked_from(root, paths, state)) {
         if let Some(from) = from.filter(|_| !found.iter().any(|(_, n)| n == p)) {
@@ -479,7 +479,7 @@ mod tests {
         // the walk and its check are done, then the app renames the mod, then the scan stores what it read
         let (walked, before) = (files(&a), crate::xtra_fingerprints::records(&a, &state));
         crate::xtra_tags::renamed(&mut state.lock().unwrap(), &cap, &hat, false);
-        assert!(crate::xtra_fingerprints::scan(&a, &walked, &|| stamps(&walked), &state, &before).is_empty());
+        assert_eq!(crate::xtra_fingerprints::scan(&a, &walked, &|| stamps(&walked), &state, &before), Some(Vec::new()));
         std::fs::rename(&cap, &hat).unwrap();
         scan(&a, &state);
         assert_eq!(crate::xtra_tags::of(&state.lock().unwrap(), &hat), ["t"]);
@@ -502,7 +502,7 @@ mod tests {
             let walked = files(&a);
             std::fs::rename(from, to).unwrap();
             let seen = crate::xtra_fingerprints::records(&a, &state);
-            follow(&a, &walked, &|| stamps(&walked), &state, &Default::default(), seen.clone(), &|| true, &|| ());
+            assert!(follow(&a, &walked, &|| stamps(&walked), &state, &Default::default(), seen.clone(), &|| true, &|| ()).is_none(), "nor does anything follow this walk");
             assert_eq!(crate::xtra_fingerprints::records(&a, &state), seen, "nothing is recorded");
             assert_eq!(scan(&a, &state).len(), 1, "the next listing finds the rename");
             assert_eq!(crate::xtra_tags::of(&state.lock().unwrap(), to), ["t"]);
@@ -517,6 +517,14 @@ mod tests {
         scan(&a, &state);
         assert_eq!(crate::xtra_tags::of(&state.lock().unwrap(), &hat), ["t"]);
         std::fs::rename(&hat, &cap).unwrap();
+        scan(&a, &state);
+        // a file that is there but says nothing (a link to nothing) is no reason to look away for good
+        let broken = a.join("Broken_9999999_P.pak");
+        std::fs::write(&broken, b"x").unwrap();
+        let walked = files(&a);
+        let silent = || walked.iter().map(|p| if *p == broken { String::new() } else { crate::xtra_fingerprints::stamp(p) }).collect();
+        assert!(follow(&a, &walked, &silent, &state, &Default::default(), crate::xtra_fingerprints::records(&a, &state), &|| true, &|| ()).is_some());
+        std::fs::remove_file(&broken).unwrap();
         scan(&a, &state);
         // one deleted meanwhile: the next listing records the rest
         let walked = files(&a);
@@ -653,7 +661,7 @@ mod tests {
         let paths: Vec<PathBuf> = std::fs::read_dir(&b).unwrap().flatten().map(|e| e.path()).collect();
         state.lock().unwrap().game_path = b.clone();
         let (before, was) = (crate::xtra_fingerprints::records(&b, &state), held());
-        let found = crate::xtra_fingerprints::scan(&b, &paths, &|| stamps(&paths), &state, &before);
+        let found = crate::xtra_fingerprints::scan(&b, &paths, &|| stamps(&paths), &state, &before).unwrap();
         assert_eq!(found.len(), 1);
         crate::xtra_fingerprints::unscan(&b, before.clone(), &state);
         assert!(held() == was && crate::xtra_fingerprints::records(&b, &state) == before);

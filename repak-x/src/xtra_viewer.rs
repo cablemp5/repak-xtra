@@ -261,6 +261,10 @@ pub(crate) fn reserve_waiting(who: &'static str) -> Result<crate::xtra_previews:
     let stop = previews_dir().join("cancel");
     let mut stopped = false;
     loop {
+        // each time: a resumed check wakes for the kit too, and a click that came meanwhile goes first
+        if who == "texcheck" && WAITERS.load(Ordering::SeqCst) > 0 {
+            return Err("texcheck");
+        }
         match reserve(who) {
             Err("texcheck") if who != "texcheck" && std::time::Instant::now() < until => {
                 if !stopped {
@@ -269,7 +273,7 @@ pub(crate) fn reserve_waiting(who: &'static str) -> Result<crate::xtra_previews:
                 std::thread::sleep(std::time::Duration::from_millis(200))
             }
             // a paused check's kit still ends its current mod: the resumed one waits for it
-            Err("texcheck") if !crate::xtra_vfx::held() && WAITERS.load(Ordering::SeqCst) == 0 && std::time::Instant::now() < until => std::thread::sleep(std::time::Duration::from_millis(200)),
+            Err("texcheck") if !crate::xtra_vfx::held() && std::time::Instant::now() < until => std::thread::sleep(std::time::Duration::from_millis(200)),
             // the default skin exported in the background behind an open 3D view (Rotate3D.tsx): the click waits its
             // turn instead of answering "The 3D model is being prepared"
             Err("viewer" | "prepare") if who != "texcheck" && std::time::Instant::now() < until => std::thread::sleep(std::time::Duration::from_millis(200)),

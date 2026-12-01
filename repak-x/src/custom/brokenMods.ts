@@ -178,7 +178,7 @@ export function useBrokenWatch(mods: { path: string; modified_date?: number; fil
         scanStage(weights.length - 1, weights, scanned || mods.length, { at: i, total: mods.length, path: mods[i] })
         try { found += await invoke<number>('run_texcheck', { paths: mods.slice(i, i + BATCH) }) } catch { break }
       }
-      if (live && found) await check()
+      if (live && found) await unlessHeld(check())
     }
     const chain = (first?: Promise<boolean>): Promise<boolean> => !live ? Promise.resolve(false) : (planned = false, ticked = [], scanStarted(), invoke('xtra_scan_stopped').catch(() => false))
       .then(() => unlessHeld(first ?? check()))
@@ -218,7 +218,7 @@ export function useBrokenWatch(mods: { path: string; modified_date?: number; fil
       .then(() => textures(list))
       // (nothing was left to read: it ended by itself, held or not)
       .then(() => (live && (idle || !scanHeld()) ? invoke<boolean>('xtra_scan_stopped').catch(() => false) : true))
-      .then(stopped => live && !stopped, e => { if (!scanHeld()) console.warn('[brokenMods] background scan failed', e); return false })
+      .then(stopped => live && !stopped, e => { if (!scanHeld()) console.warn('[brokenMods] background scan failed', e); return live && planned && idle && scanHeld() })
       // runs take turns (queued), so this one's end is never another's. One the library outdated is not "paused":
       // the new list's own run follows
       // a run that stopped first (the game, a held scan, an old USMAP) keeps a manual Check's mods for the next one
