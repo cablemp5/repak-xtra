@@ -639,7 +639,12 @@ fn restore_with_tags(root: &Path, ids: &[String], mode: Option<&str>, state: Opt
     let mut errors = Vec::new();
     for (dir, mut records, problem, taken, missing, lost) in plans {
         let saved = if state.is_some() && !dir.join(format!("{TAG_RECORD}.from")).exists() {
-            fs::read(dir.join(TAG_RECORD)).ok().and_then(|b| serde_json::from_slice::<(PathBuf, Vec<String>)>(&b).ok())
+            match fs::read(dir.join(TAG_RECORD)) {
+                Ok(bytes) => Some(serde_json::from_slice::<(PathBuf, Vec<String>)>(&bytes)
+                    .map_err(|e| format!("Could not read the saved tags: {e}"))?),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+                Err(e) => return Err(format!("Could not read the saved tags: {e}")),
+            }
         } else { None };
         let saved = saved.and_then(|(path, tags)| records.iter().position(|r| crate::xtra_bundle::same_name(&r.2, &path))
             .map(|i| (i, tags)));

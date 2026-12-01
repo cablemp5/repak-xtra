@@ -1305,6 +1305,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, app: tauri::AppHandle,
         let usmap = crate::vfx_updater::commands::saved_usmap_path().filter(|u| Path::new(u).is_file());
         if let Some((u, g)) = usmap.as_deref().and_then(|u| crate::xtra_niagara::usmap_behind(u, &paks)) {
             for v in verdicts.iter_mut().filter(|v| v.kind == "vfx" && v.reason != ENCRYPTED) {
+                if stop() { return Err(crate::xtra_vfx::LIST_PAUSED.into()); }
                 v.usmap_wait = usmap_wait(&paks, usmap.as_deref().unwrap_or_default(), &companion(Path::new(&v.path), "utoc"));
                 v.reason += &if v.usmap_wait > 0 {
                     format!(" It waits for the mappings of game build {g}: the update changed {} of the files it rebuilds, which the saved ones (build {u}) would read wrong.", v.usmap_wait)

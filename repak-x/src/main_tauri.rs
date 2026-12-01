@@ -3671,6 +3671,16 @@ async fn delete_mod(
         toast_events::emit_delete_failed(&window, &error_msg);
         return Err(error_msg);
     }
+    if doomed.contains(&actual_path) {
+        let mut s = state.lock().unwrap();
+        let key = xtra_tags::key(&s, &actual_path);
+        let vacant = actual_path.parent().and_then(|d| d.read_dir().ok()).is_some_and(|mut entries| entries.all(|e|
+            e.is_ok_and(|e| !xtra_bundle::is_main(&e.path()) || xtra_tags::key(&s, &e.path()) != key)));
+        if actual_path.starts_with(&s.game_path) && vacant && !xtra_fingerprints::is_away(&s, &key) {
+            xtra_tags::set(&mut s, &actual_path, vec![]);
+            save_state(&s).map_err(|e| e.to_string())?;
+        }
+    }
     xtra_trash::release_if_empty(&trash);
     log::info!("Deleted mod files: {:?}", doomed);
     xtra_activity::record("delete", &[path], &[], ""); // repakxtra: What changed?
@@ -4914,6 +4924,12 @@ async fn rename_mod(
         _ => (new_path, None),
     };
 
+    if let Some(a) = &aside {
+        if let Err(e) = a.save_tags(&state.lock().unwrap()) {
+            if let Some(a) = aside { a.put_back(); }
+            return Err(e);
+        }
+    }
     let overwrite = mode.is_none() && is_pak_type && state.lock().unwrap().allow_mod_overwrite; // repakxtra: mode
     if !overwrite && mode.is_none() { // repakxtra: mode
         if let Some(error_msg) = xtra_export::name_taken(parent, &old_stem, &new_stem).map(xtra_ops::collision) { // repakxtra: on, off and .utoc/.ucas names too; the shared dialog
@@ -4927,6 +4943,7 @@ async fn rename_mod(
         return Err(error_msg);
     }
 
+    let replaced = aside.as_ref().is_some_and(xtra_ops::Aside::replaced) || (overwrite && new_path.exists());
     // A .pak or .bak_repak carries its IoStore files (.ucas, .utoc) along
     let renamed = if overwrite {
         replace_mod_files(&old_path_buf, &new_path)
@@ -4947,7 +4964,7 @@ async fn rename_mod(
         let mut state_guard = state.lock().unwrap();
         move_details(&mut state_guard, &old_path_buf, &new_path);
 
-        if xtra_tags::renamed(&mut state_guard, &old_path_buf, &new_path, false) { // repakxtra: by folder + name, old map mirrored
+        if xtra_tags::placed(&mut state_guard, &old_path_buf, &new_path, replaced) { // repakxtra: by folder + name, old map mirrored
             let _ = save_state(&state_guard);
         }
     }
@@ -5489,8 +5506,7 @@ async fn assign_mod_to_folder(
         return Err(error_msg);
     }
     xtra_tags::after_move(&state, game_path, |s| {
-        if replaced { xtra_tags::set(s, &dest_path, Vec::new()); }
-        xtra_tags::renamed(s, &source_path, &dest_path, false) || replaced
+        xtra_tags::placed(s, &source_path, &dest_path, replaced)
     }); // repakxtra: its tags follow (keys hold the folder; Keep both renames)
 
     Ok(dest_path.to_string_lossy().into_owned())
