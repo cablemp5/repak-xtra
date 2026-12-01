@@ -520,6 +520,10 @@ fn earlier(done: &Scanned, utoc: &Path) -> Option<u64> {
 
 static SCAN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// The mods the first pass read and left for the deep one, as the files they were, in this game and with these mappings: a
+/// run that stopped (Pause, the game, an update) does not read them again before it goes on.
+static LEFT: Mutex<Vec<(PathBuf, crate::xtra_uat_cli::Files, u64, Option<String>)>> = Mutex::new(Vec::new());
+
 /// A mod the scan reads with the tools: its material instances by bare name, and its file list.
 struct Job {
     p: String,
@@ -584,6 +588,9 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
         }
         // the file the answer is for: one replaced while it is listed or read is left to the next scan
         let Some(parts) = crate::xtra_uat_cli::files_of(&utoc) else { continue }; // half of it is there: not now
+        if defer && LEFT.lock().unwrap_or_else(|e| e.into_inner()).contains(&(utoc.clone(), parts.clone(), game, usmap.clone())) {
+            continue; // the deep pass reads it
+        }
         let (st, pc, pk, u, before) = (state.clone(), path.clone(), paks.clone(), utoc.clone(), earlier(&done, &utoc).filter(|_| !again));
         let read = crate::xtra_vfx::unless_held(tauri::async_runtime::spawn_blocking(move || {
             let d = crate::compute_mod_details(&pc, &st).ok()?;
@@ -665,7 +672,13 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
         };
         let Some(r) = crate::xtra_vfx::unless_stopped(look).await else { break };
         match r {
-            Ok(None) => {} // left for the deep pass, or replaced meanwhile: not remembered, so it is still to do
+            // left for the deep pass, or replaced meanwhile (then it is no longer these files): not remembered, so it is still to do
+            Ok(None) if defer => {
+                let mut left = LEFT.lock().unwrap_or_else(|e| e.into_inner());
+                left.retain(|l| l.0 != j.utoc);
+                left.push((j.utoc.clone(), j.parts.clone(), game, Some(usmap.clone())));
+            }
+            Ok(None) => {}
             Ok(Some(_)) => {
                 remember(&mut done, &j.utoc, &j.parts);
                 found += 1;

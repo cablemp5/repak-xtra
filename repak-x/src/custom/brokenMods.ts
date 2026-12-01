@@ -180,8 +180,8 @@ export function useBrokenWatch(mods: { path: string; modified_date?: number; fil
       }
       if (live && found) await unlessHeld(check())
     }
-    const chain = (first?: Promise<boolean>): Promise<boolean> => !live ? Promise.resolve(false) : (planned = false, ticked = [], scanStarted(), invoke('xtra_scan_stopped').catch(() => false))
-      .then(() => unlessHeld(first ?? check()))
+    const chain = (first?: Promise<boolean>): Promise<boolean> => !live ? Promise.resolve(false) : (planned = false, ticked = [], wasForced = [], scanStarted(), invoke('xtra_scan_stopped').catch(() => false))
+      .then(() => (scanHeld() ? first ?? check() : unlessHeld(first ?? check()))) // (held already: the badges all the same)
       .then(ok => { if (!ok) throw new Error('the first check failed') })
       .then(() => {
         // a Scan from the Mod Updater (its ticked mods, the ones that are on, or all) scans only the mods it asked for

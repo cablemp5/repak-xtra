@@ -107,6 +107,11 @@ pub(crate) async fn extract(request: &VfxUatRequest<'_>) -> Option<Result<VfxUat
             let mut one_shot = || run_until(&mut cmd, &gone);
             // only for the game's own Paks folder: the server keeps one folder's containers loaded, and the material
             // check's one-container folders (xtra_vfx_check.rs alone) made the next mod's extract load the whole game again
+            // asked again right before it: a request nobody waits for would cost the serving command line
+            if gone() {
+                list.iter().for_each(|l| { let _ = std::fs::remove_file(l); });
+                return Err(GONE.into());
+            }
             let game = Path::new(&paks).file_name().is_some_and(|n| n.eq_ignore_ascii_case("Paks"));
             let served = if game { serve(&exe, &args, &gone) } else { None };
             let changed = || files(&out_dir).into_iter().filter(|(p, at)| before.get(p).is_none_or(|old| old != at)).map(|(p, _)| p).collect::<Vec<_>>();

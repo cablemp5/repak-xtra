@@ -183,11 +183,12 @@ pub fn viewer_state(key: String, paths: Vec<String>) -> &'static str {
 /// The kit run with `extra` (--viewer or --texcheck) for these mods (`jobs` = [folder, mod key] pairs) and loadout
 /// (`set`): its stdout lines go to `line` as they come, its notes and errors to the app's Logs. Err: the reservation
 /// is taken (busy_text), the kit is missing, or it did not start.
-fn run_kit(who: &'static str, extra: &str, jobs: &[(String, String)], set: Option<&str>, more: &[&str], paks: Option<PathBuf>, mut line: impl FnMut(&str)) -> Result<bool, String> {
+/// `wanted`: whether a texture check still is (asked until it has the kit).
+fn run_kit(who: &'static str, extra: &str, jobs: &[(String, String)], set: Option<&str>, more: &[&str], paks: Option<PathBuf>, wanted: &dyn Fn() -> bool, mut line: impl FnMut(&str)) -> Result<bool, String> {
     if let Some(bad) = jobs.iter().map(|(_, k)| k.as_str()).chain(set).find(|k| !valid_key(k)) {
         return Err(format!("Invalid preview key: {bad}"));
     }
-    let _hold = reserve_waiting(who).map_err(|busy| {
+    let _hold = if who == "texcheck" { reserve_texcheck(wanted) } else { reserve_waiting(who) }.map_err(|busy| {
         if who == "texcheck" && crate::xtra_vfx::xtra_vfx_lock().is_some() { crate::xtra_vfx::note_stopped(); }
         busy_text(busy)
     })?;
@@ -195,7 +196,7 @@ fn run_kit(who: &'static str, extra: &str, jobs: &[(String, String)], set: Optio
         crate::xtra_vfx::note_stopped();
         return Err("Mod update in progress".into());
     }
-    if who == "texcheck" && crate::xtra_vfx::held() {
+    if who == "texcheck" && !wanted() {
         crate::xtra_vfx::note_stopped();
         return Err("The mod scan is paused".into());
     }
@@ -261,10 +262,6 @@ pub(crate) fn reserve_waiting(who: &'static str) -> Result<crate::xtra_previews:
     let stop = previews_dir().join("cancel");
     let mut stopped = false;
     loop {
-        // each time: a resumed check wakes for the kit too, and a click that came meanwhile goes first
-        if who == "texcheck" && WAITERS.load(Ordering::SeqCst) > 0 {
-            return Err("texcheck");
-        }
         match reserve(who) {
             Err("texcheck") if who != "texcheck" && std::time::Instant::now() < until => {
                 if !stopped {
@@ -272,8 +269,6 @@ pub(crate) fn reserve_waiting(who: &'static str) -> Result<crate::xtra_previews:
                 }
                 std::thread::sleep(std::time::Duration::from_millis(200))
             }
-            // a paused check's kit still ends its current mod: the resumed one waits for it
-            Err("texcheck") if !crate::xtra_vfx::held() && std::time::Instant::now() < until => std::thread::sleep(std::time::Duration::from_millis(200)),
             // the default skin exported in the background behind an open 3D view (Rotate3D.tsx): the click waits its
             // turn instead of answering "The 3D model is being prepared"
             Err("viewer" | "prepare") if who != "texcheck" && std::time::Instant::now() < until => std::thread::sleep(std::time::Duration::from_millis(200)),
@@ -283,6 +278,21 @@ pub(crate) fn reserve_waiting(who: &'static str) -> Result<crate::xtra_previews:
                 }
                 return other;
             }
+        }
+    }
+}
+
+/// The kit for a texture check: a paused one's kit still ends its current mod, so the resumed one waits for it, while it is
+/// `wanted` and no click waits (one that comes meanwhile goes first).
+fn reserve_texcheck(wanted: &dyn Fn() -> bool) -> Result<crate::xtra_previews::Hold, &'static str> {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(180);
+    loop {
+        if WAITERS.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+            return Err("texcheck");
+        }
+        match reserve("texcheck") {
+            Err("texcheck") if wanted() && std::time::Instant::now() < until => std::thread::sleep(std::time::Duration::from_millis(200)),
+            other => return other,
         }
     }
 }
@@ -304,7 +314,7 @@ pub async fn generate_mod_viewer(app: AppHandle, paths: Vec<String>, set: Option
     tauri::async_runtime::spawn_blocking(move || {
         let mut result = "failed";
         let key = set.clone().or_else(|| jobs.first().map(|(_, k)| k.clone())).unwrap_or_default();
-        run_kit("viewer", "--viewer", &jobs, set.as_deref(), &[], paks, |l| {
+        run_kit("viewer", "--viewer", &jobs, set.as_deref(), &[], paks, &|| true, |l| {
             if let Some(step) = l.strip_prefix("PREVIEW_STAGE ") {
                 let _ = app.emit("mod-viewer-stage", step.trim().to_string());
             } else if l.starts_with("VIEWER_OVERRIDDEN ") {
@@ -348,7 +358,7 @@ pub async fn prepare_mod_viewer(paths: Vec<String>, set: Option<String>, state: 
     let jobs = jobs_of(&paths);
     let paks = paks_of(&state);
     tauri::async_runtime::spawn_blocking(move || {
-        let _ = run_kit("prepare", "--viewer", &jobs, set.as_deref(), &["--prepare"], paks, |_| {});
+        let _ = run_kit("prepare", "--viewer", &jobs, set.as_deref(), &["--prepare"], paks, &|| true, |_| {});
     })
     .await
     .map_err(|e| e.to_string())
@@ -374,7 +384,7 @@ pub async fn generate_default_viewer(app: AppHandle, target: String, state: Stat
     let paks = paks_of(&state);
     tauri::async_runtime::spawn_blocking(move || {
         let mut made = false;
-        run_kit("viewer", "--viewer", &[], Some(&key), &["--target", &target], paks, |l| {
+        run_kit("viewer", "--viewer", &[], Some(&key), &["--target", &target], paks, &|| true, |l| {
             if let Some(step) = l.strip_prefix("PREVIEW_STAGE ") {
                 let _ = app.emit("mod-viewer-stage", step.trim().to_string());
             } else if l.starts_with("VIEWER ") {
@@ -419,7 +429,8 @@ pub async fn run_texcheck(app: AppHandle, paths: Vec<String>, state: State<'_, A
         let jobs = jobs_of(&todo);
         let mut found = 0;
         let mut answered: Vec<String> = Vec::new();
-        let ok = run_kit("texcheck", "--texcheck", &jobs, None, &[], paks, |l| {
+        let wanted = || !gone() && !crate::xtra_vfx::held();
+        let ok = run_kit("texcheck", "--texcheck", &jobs, None, &[], paks, &wanted, |l| {
             // TEXCHECK <key> {json} or TEXCHECK_FAIL <key>: either way the kit has had its say on this mod
             if let Some(key) = l.strip_prefix("TEXCHECK_FAIL ").or_else(|| l.strip_prefix("TEXCHECK ").and_then(|r| r.split(' ').next())) {
                 answered.push(key.trim().to_string());
