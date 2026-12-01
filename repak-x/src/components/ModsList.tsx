@@ -10,7 +10,8 @@ import Switch from './ui/Switch'
 import { PriorityControl } from '../custom/PriorityControl' // repakxtra
 import { toTagArray } from '../utils/tags'
 import { formatFileSize } from '../utils/format'
-import { useIsConflicting } from '../custom/conflicts' // repakxtra
+import { useClashPointed, useIsConflicting } from '../custom/conflicts' // repakxtra
+import { ConflictBadge } from '../custom/ConflictBadge' // repakxtra
 import { useVerdict } from '../custom/brokenMods' // repakxtra
 import { VerdictBadge } from '../custom/VerdictBadge' // repakxtra
 import { UnreadableBadge, useUnreadable } from '../custom/unreadable' // repakxtra
@@ -172,6 +173,7 @@ const ModItem = memo(function ModItem({
     // repaints the row when they arrive, which `memo` would otherwise skip.
     useHeroImages()
     const conflicting = useIsConflicting(mod.path) && mod.enabled !== false // repakxtra: red Conflict badge, mods that are on (custom/conflicts.ts)
+    const clashPointed = useClashPointed(mod.path) && conflicting // repakxtra: it clashes with the mod whose Conflict badge is pointed at
     const verdict = useVerdict(mod.path) // repakxtra: Broken or May crash badge (custom/brokenMods.ts)
     const unreadable = useUnreadable(mod.path) // repakxtra: skipped, it closed the app (custom/unreadable.tsx)
     const risk = useRisk(mod.path) // repakxtra: Ban risk badge
@@ -317,7 +319,7 @@ const ModItem = memo(function ModItem({
 
     const card = (
         <div
-            className={`mod-card ${isChecked ? 'selected' : ''} ${isViewing ? 'viewing' : ''} ${heroImage && showHeroBg ? 'has-hero-bg' : ''} ${mod.enabled === false ? 'mod-disabled' : ''} ${isLeaving ? 'mod-leaving' : ''}`}
+            className={`mod-card ${isChecked ? 'selected' : ''} ${isViewing ? 'viewing' : ''} ${heroImage && showHeroBg ? 'has-hero-bg' : ''} ${mod.enabled === false ? 'mod-disabled' : ''} ${isLeaving ? 'mod-leaving' : ''}${clashPointed ? ' is-clash' : ''}`}
             // Lets the app scroll a specific mod into view without threading a
             // ref per card (see the reveal effect in App.tsx).
             data-mod-path={mod.path}
@@ -498,7 +500,7 @@ const ModItem = memo(function ModItem({
                     {/* Type badge at end for list view */}
                     {!isCardView && sizeTag}
                     {/* repakxtra: on, and clashing with another enabled mod (same priority, same files), right of the file size */}
-                    {conflicting && <span className="mod-type-badge conflict-badge" title="Conflicts with another enabled mod: Check conflicts shows which">Conflict</span>}
+                    {conflicting && <ConflictBadge path={mod.path} />}
                     {verdict && <VerdictBadge path={mod.path} verdict={verdict} />}
                     {unreadable && <UnreadableBadge />}{/* repakxtra */}
                     {risk && <RiskBadge path={mod.path} risk={risk} name={mod.custom_name} />}

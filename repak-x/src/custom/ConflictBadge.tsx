@@ -1,0 +1,17 @@
+// repakxtra: the red Conflict badge of a Library row. Pointing at it, or reaching it with Tab, tints the rows of the
+// mods it clashes with (conflicts.ts, the pairs the background check already found: nothing is scanned here). Rows that
+// are not on screen change nothing.
+import { useEffect, useState } from 'react'
+import { pointClash } from './conflicts'
+
+export function ConflictBadge({ path }: { path: string }) {
+  const [hover, setHover] = useState(false)
+  const [focus, setFocus] = useState(false)
+  // an effect, so a row that scrolls away or loses its badge takes its highlight along
+  useEffect(() => (hover || focus ? pointClash(path) : undefined), [hover, focus, path])
+  return (
+    <span className="mod-type-badge conflict-badge" title="Conflicts with another enabled mod: Check conflicts shows which" tabIndex={0} role="note"
+      onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}
+      onFocus={e => setFocus(e.currentTarget.matches(':focus-visible'))} onBlur={() => setFocus(false)}>Conflict</span>
+  )
+}

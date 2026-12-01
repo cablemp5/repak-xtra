@@ -430,8 +430,12 @@ html[data-show-header-icons] .header-actions-right .btn-vfx svg { margin-right: 
 .mod-card {
   background: transparent !important;
   box-shadow: none !important;
-  transition: background 0.12s ease !important;
+  transition: background 0.12s ease, box-shadow 0.2s ease !important;
 }
+/* A row whose mod clashes with the one whose Conflict badge is pointed at (ConflictBadge.tsx): that badge's red, as a low
+   tint and a hairline over whatever the row shows. Inset shadows, so a checked or viewed row keeps its own fill under it.
+   The one-class transition above stays under Settings > Animations' off rule */
+.mod-card.is-clash { box-shadow: inset 0 0 0 1px color-mix(in srgb, #f2555a, transparent 55%), inset 0 0 0 100vmax color-mix(in srgb, #f2555a, transparent 88%) !important; }
 .mod-card:hover { background: var(--quiet-hover) !important; transform: none !important; border-color: var(--panel-border); }
 .mod-card.viewing, .mod-card.viewing:hover {
   background: var(--quiet-active) !important;
