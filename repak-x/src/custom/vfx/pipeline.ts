@@ -45,12 +45,15 @@ export const repairedPaths = (r: VfxReport): string[] =>
  *  Any of them may be the one that crashes the game, so no candidate with them goes in, under either policy. */
 export const uncheckedAssets = (r: Pick<VfxReport, 'counts' | 'assets'>) => r.counts.unreadable + r.assets.filter(a => a.kind === 'failed').length
 
+/** A game file another program holds (Steam, an antivirus): nothing about the mod or its mappings, so it is tried again and never kept as failed. */
+const GAME_UNREAD = /one of the game's files could not be read/i
+
 /** A failure another try with the same tools and USMAP would not fix (its pill says Unsupported or ambiguous). Not a
  *  cancel, a wait for a newer USMAP, a lost connection, the game updating mid-run, a decrypt, or a tool that stopped on
  *  an unexpected problem (a layout check that threw included): those keep Try again and leave the mod as it is. */
 export const unsupportedFailure = (r: Pick<VfxReport, 'status' | 'error'>) =>
   r.status === 'failed' && (/without the game's class names/.test(r.error ?? '') // that extract was already read again one-shot (xtra_uat_cli.rs)
-    || !/^(Not updated yet|Stopped on an unexpected problem|Not decrypted|Could not turn it off)|internet|game updated|could not be encrypted|layout could not be checked|could not be listed/i.test(r.error ?? ''))
+    || !GAME_UNREAD.test(r.error ?? '') && !/^(Not updated yet|Stopped on an unexpected problem|Not decrypted|Could not turn it off)|internet|game updated|could not be encrypted|layout could not be checked|could not be listed/i.test(r.error ?? ''))
 
 export const repairOutcome = (r: VfxReport) => (r.status === 'mappings' ? 'Waiting for mappings' : r.status === 'refused' ? 'Not updated' : r.status !== 'fixed' ? 'Failed' : incompleteAssets(r) || r.lost ? 'Partially updated' : 'Updated')
 
@@ -334,7 +337,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     const older = ask.filter(p => !NIAGARA_BY_NAME.test(fileName(p))).map(p => rel(p).replace(/\.uasset$/i, ''))
     let held = false // a game file another program holds: nothing about the mod or its mappings
     const re = older.length ? await invoke<{ files: string[]; failed: string[]; unread: string[]; untold: string[]; complete: boolean; oldBuild: number | null; noUsmap: boolean }>('xtra_vfx_relayout', { modPath: from, gamePaks: o.gamePaksPath, usmapPath: o.usmapPath, modExtract: dirs.modExtract, files: older, stageDir: dirs.stage })
-      .catch(e => { warn(`Could not check its material layout (${e}).`); held = /one of the game's files could not be read/.test(String(e)); return undefined }) : null
+      .catch(e => { warn(`Could not check its material layout (${e}).`); held = GAME_UNREAD.test(String(e)); return undefined }) : null
     check()
     layoutsTold = re === null || Boolean(re && re.complete && !re.unread.length)
     re?.files.forEach(f => relaid.add(assetKey(f)))
@@ -821,7 +824,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     // a finished attempt that left the mod as it was, kept until the mod, the game or the mappings change (xtra_broken.rs
     // Outcome): Failed stops Needs update, Waiting reads Waiting for mappings. Any other result forgets the last one
     // (one that a game file could not be read for is over once it can be: the next try. A refused run says nothing about the mod: whatever was kept before it stays as it was. Nothing to update: fixVfxMod)
-    if (!o.outputDir && !['cancelled', 'refused', 'nothing'].includes(report.status) && sameBuild && !/game updated (while|during)|one of the game's files could not be read/.test(report.error ?? '')) {
+    if (!o.outputDir && !['cancelled', 'refused', 'nothing'].includes(report.status) && sameBuild && !/game updated (while|during)/.test(report.error ?? '') && !GAME_UNREAD.test(report.error ?? '')) {
       const failed = report.status === 'failed'
       await invoke('xtra_vfx_outcome', failed || report.status === 'mappings'
         ? { modPath: o.modPath, status: failed ? 'failed' : 'waiting', error: report.error ?? null, next: failed ? failedNext(report) : null, usmap: o.usmapPath, game: buildAt || null }
@@ -857,7 +860,8 @@ if (import.meta.env.DEV) {
     && !unsupportedFailure({ status: 'failed', error: 'Stopped on an unexpected problem: x.' }) && !unsupportedFailure({ status: 'failed', error: 'Not updated yet. Waits.' })
     && !unsupportedFailure({ status: 'failed', error: 'Not updated: x. Check the internet connection, then try again.' }) && !unsupportedFailure({ status: 'cancelled' })
 
-    && !unsupportedFailure({ status: 'failed', error: 'Not updated: its material layout could not be checked. The mod was not changed. Check the USMAP in Advanced, then try again.' }), 'only a lasting failure is unsupported')
+    && !unsupportedFailure({ status: 'failed', error: 'Not updated: its material layout could not be checked. The mod was not changed. Check the USMAP in Advanced, then try again.' })
+    && !unsupportedFailure({ status: 'failed', error: "Not updated: one of the game's files could not be read. The mod was not changed. Close what uses the game's files, or verify them in Steam, then try again." }), 'only a lasting failure is unsupported')
   console.assert(assetKey('A/MI_Body.uasset') !== assetKey('B/MI_Body.uasset'), 'same basename keeps distinct repair identities')
   console.assert(fixedName('C:/m/BlueColoredVFX_9999999_P.utoc') === 'BlueColoredVFX_UPDATED_9999999_P', 'fixed name drops the priority')
   console.assert(fixedName('C:/m/A b_UPDATED_9999999_P.utoc') === 'A_b_UPDATED_V2_9999999_P', 'an update of an update is its next version')

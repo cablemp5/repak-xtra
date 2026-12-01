@@ -472,7 +472,7 @@ async fn finish(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, work
     if crate::xtra_uat_cli::files_of(&utoc).as_ref() != Some(was) || crate::xtra_vfx::build_hash(paks) != build {
         return Ok(None);
     }
-    out.again |= !whole;
+    out.again |= !whole || !all_known;
     if !whole && out.verdict != "outdated" {
         // nothing is said of it, and nothing kept: the half that could not be listed may be there the next time
         return Ok(Some(out));
@@ -598,7 +598,7 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
     let mut done = load_scanned(&store);
     let legacy = crate::xtra_broken::legacy_uncertain();
     let mut found = 0;
-    // "layout" or "classes" (not told) is kept like any answer: the same file, game and parser give the same one, so
+    // "layout" (not told) is kept like any answer: the same file, game and parser give the same one, so
     // asking again each launch only burned a minute of CPU per mod. A change to any of them asks again
     // `of`: the file the answer is of, never the one that is there by now
     let remember = |done: &mut Scanned, utoc: &Path, of: &crate::xtra_uat_cli::Files| {
@@ -669,7 +669,9 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
                 break; // the game was updated meanwhile: the next scan reads the rest in it
             }
             no_materials(game, &utoc, crate::xtra_uat_cli::stamp_of(&parts), all_known); // no tool to run
-            remember(&mut done, &utoc, &parts);
+            if all_known {
+                remember(&mut done, &utoc, &parts);
+            }
             found += 1;
             continue;
         }

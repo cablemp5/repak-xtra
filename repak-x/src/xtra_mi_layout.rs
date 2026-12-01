@@ -205,10 +205,13 @@ pub(crate) async fn relayout(usmap: &str, mod_extract: &Path, rels: &[String], a
             } else {
                 // not read is not "the game has none", for all of them or for one the game's whole list has
                 let dir = game_copies(paks, usmap, &ask, work, true).await.ok_or(UNREAD_COPIES)?;
-                let list = crate::xtra_broken::game_assets_if(Path::new(paks), || false).filter(crate::xtra_broken::whole_list);
-                let there = |r: &String| list.as_ref().is_some_and(|l| l.contains_key(&crate::xtra_broken::match_key(&format!("{r}.uasset"))));
-                if ask.iter().any(|r| there(r) && !dir.join(format!("{r}.json")).is_file()) {
-                    return Err(UNREAD_COPIES.into());
+                // (a path spelled another way than the game's own comes under no such name: there its date tells, as ever)
+                let missing: Vec<&String> = ask.iter().filter(|r| (r.starts_with("Marvel/") || r.starts_with("Engine/")) && !dir.join(format!("{r}.json")).is_file()).collect();
+                if !missing.is_empty() {
+                    let list = crate::xtra_broken::game_assets(Path::new(paks)).filter(crate::xtra_broken::whole_list).ok_or(UNREAD_COPIES)?;
+                    if missing.iter().any(|r| list.contains_key(&crate::xtra_broken::match_key(&format!("{r}.uasset")))) {
+                        return Err(UNREAD_COPIES.into());
+                    }
                 }
                 Some(dir)
             }
@@ -398,7 +401,7 @@ pub async fn xtra_vfx_relayout(window: Window, mod_path: String, game_paks: Stri
     run(&mod_path, &game_paks, &usmap_path, &mod_extract, &files, &stage_dir, &TauriVfxProgressSink::new(&window)).await
 }
 
-/// pipeline.ts looks for "the game's files could not be read": an update that ends with it is not kept as a failed one.
+/// pipeline.ts GAME_UNREAD looks for it: an update that ends with it is not kept as a failed one.
 const UNREAD_COPIES: &str = "one of the game's files could not be read";
 
 /// xtra_vfx_relayout without a window (xtra_vfx.rs vfx_rpc runs the pipeline headless).

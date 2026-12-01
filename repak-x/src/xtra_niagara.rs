@@ -654,7 +654,7 @@ pub(crate) async fn game_copies(game_paks: &str, usmap: &str, rels: &[String], w
         };
         let r = crate::vfx_updater::uasset_tool::run_vfx_uat_request(&PathBuf::new(), &req).await?;
         if !r.success {
-            return Err(format!("The game's files could not be read: {}", r.message));
+            return Err(format!("one of the game's files could not be read: {}", r.message));
         }
         drop(held);
         // only these, not the dependencies the extract adds: a run folder for the JSON step, then into the cache
@@ -932,7 +932,7 @@ pub async fn xtra_vfx_old_layout(mod_path: String, game_paks: String, usmap_path
     let probes: Vec<String> = probe_files(paks, &have).iter().map(|f| crate::xtra_unjudged::written_rel(&package_rel(f))).collect();
     if !crate::xtra_broken::asset_list_complete(paks) && probes.len() < files.iter().filter(|f| f.rsplit(['/', '\\']).next().is_some_and(|n| n.to_ascii_lowercase().starts_with("ns_"))).count() {
         // one that is not on the list may be the game's all the same: not checked is not "none stale" (pipeline.ts stops the update)
-        return Err("one of the game's containers could not be read".into());
+        return Err("one of the game's files could not be read".into());
     }
     if probes.is_empty() {
         return Ok(Vec::new());
