@@ -4418,7 +4418,7 @@ function App() {
                 <div className="selection-info">
                   <span className="bulk-count">Selected<span className="mod-state-count bulk-count-value"><Num id="bulk-count" value={(selectedMods.size || lastSelectionCount.current).toLocaleString()} /></span></span>{/* repakxtra: the filter tabs' count chip */}
                   <button onClick={() => {
-                    const allPaths = shownMods.map(m => m.path) // repakxtra: the rows shown, built-ins and close matches too
+                    const allPaths = filteredModsRef.current.map(m => m.path) // repakxtra: expanded rows only
                     setSelectedMods(new Set(allPaths))
                   }} className="btn-ghost" title="Select all mods in view">
                     <span className="bulk-label-full">Select all</span>

@@ -1,10 +1,11 @@
-// repakxtra: the Sounds tab's built-in sounds. The first four are short recordings in assets/builtin-sounds (original
-// recreations made for repakxtra), the rest are made here from oscillators and noise (WebAudio, offline at 48 kHz).
+// repakxtra: the Sounds tab's built-in sounds. The recordings live in assets/builtin-sounds. The rest are made here from oscillators and noise (WebAudio, offline at 48 kHz).
 // A slot's Built-in menu plays one or puts it in the slot, rendered to WAV like a dropped file.
 import xpOrb from '../assets/builtin-sounds/minecraft-xp-orb.mp3'
 import pickUp from '../assets/builtin-sounds/minecraft-pick-up.mp3'
 import successChime from '../assets/builtin-sounds/success-chime.mp3'
 import osuHit from '../assets/builtin-sounds/osu-hit.mp3'
+
+import elimination from '../assets/builtin-sounds/blizzard-elimination.mp3'
 
 type Ctx = OfflineAudioContext
 type Osc = { type?: OscillatorType; f: number; to?: number; at?: number; dur: number; gain?: number; attack?: number; sweep?: number }
@@ -50,10 +51,11 @@ function bell(c: Ctx, f: number, dur: number, at = 0, gain = 0.45) {
 export type Preset = { id: string; name: string; hint: string } & ({ file: string } | { seconds: number; make: (c: Ctx) => void })
 
 export const PRESETS: Preset[] = [
-  { id: 'xp-orb', name: 'XP plink', hint: 'Glassy plink', file: xpOrb },
-  { id: 'pick-up', name: 'Item pickup', hint: 'Quick item pop', file: pickUp },
+  { id: 'xp-orb', name: 'Minecraft XP Orb', hint: 'Glassy plink', file: xpOrb },
+  { id: 'pick-up', name: 'Minecraft Pick up', hint: 'Quick item pop', file: pickUp },
   { id: 'success', name: 'Success chime', hint: 'Bright point chime', file: successChime },
-  { id: 'osu-hit', name: 'Rhythm hit', hint: 'Crisp rhythm-game hit', file: osuHit },
+  { id: 'osu-hit', name: 'Osu Hit', hint: 'Crisp rhythm-game hit', file: osuHit },
+  { id: 'overwatch-elimination', name: 'Overwatch Elimination', hint: 'Elimination cue', file: elimination },
   { id: 'bubble', name: 'Bubble pop', hint: 'Short clean pop', seconds: 0.15, make: c => {
     tone(c, { f: 320, to: 1500, sweep: 0.035, dur: 0.07, gain: 0.7, attack: 0.001 }); noise(c, { dur: 0.004, filter: 'highpass', f: 3000, gain: 0.25 }) } },
   { id: 'tap', name: 'Rhythm tap', hint: 'Crisp drum-pad hit', seconds: 0.15, make: c => {

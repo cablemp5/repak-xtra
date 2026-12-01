@@ -1249,6 +1249,7 @@ html:not([data-view="library"]) .container > :is(.vfx-notice, .gl-notice) { marg
 .snd-slot.is-set { border-style: solid; }
 .snd-slot.is-over, .snd-folder.is-over { border-color: var(--accent-primary) !important; background: var(--quiet-active) !important; }
 .snd-icon { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 8px; background: var(--bg-light); color: var(--text-secondary); }
+.snd-icon img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
 .snd-slot.is-set .snd-icon { color: var(--accent-primary); }
 .snd-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
 .snd-name { font-size: 13px; font-weight: 600; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2099,7 +2100,7 @@ html[data-motion="off"] .lo-skel, html[data-motion="off"] .lo-media.is-running .
 
 /* cable's Discord server (custom/CableDiscord.tsx) */
 .cd-card { display: flex; align-items: center; gap: 12px; padding: 12px 16px; margin-top: 12px; border-radius: 10px;
-  background: var(--panel-bg); border: 1px solid var(--panel-border); }   /* the panels' own surface, its hairline the edge */
+  background: var(--discord-card-bg, var(--field-bg)); border: 1px solid var(--panel-border); }
 .cd-icon { width: 40px; height: 40px; border-radius: 12px; flex: none; background: var(--bg-lighter); object-fit: cover; }
 .cd-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
 .cd-name { font-weight: 600; font-size: 14px; color: var(--text-primary); }

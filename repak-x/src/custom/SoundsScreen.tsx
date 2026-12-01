@@ -13,6 +13,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { open as pick } from '@tauri-apps/plugin-dialog'
 import { Box, ChevronDown, FolderOpen, Lock, Play, Search, Square, Volume2, X } from 'lucide-react'
+import { getHeroImageById, useHeroImages } from '../utils/heroImages'
 import data from '../data/sound_slots.json'
 import { oldNames } from './heroAliases'
 import type { LoadoutProps } from './Loadouts'
@@ -171,6 +172,7 @@ function PresetMenu({ anchor, onPick, onClose }: { anchor: HTMLElement; onPick: 
 export type SoundsProps = Pick<LoadoutProps, 'alert' | 'blocked'> & { onInstall: (path: string) => Promise<void> }
 
 export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps) {
+  useHeroImages()
   const shown = useView() === 'sounds'
   const [group, setGroup] = useState(GROUPS[0].id)
   const [query, setQuery] = useState('') // Search sounds: slots of every group whose name (or group) matches
@@ -455,11 +457,12 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
           {!inGroup.length && <li className="snd-none">No sound matches “{query.trim()}”. Try a group name, like Announcer.</li>}
           {inGroup.map(s => {
             const name = st.names[s.id]
+            const portrait = getHeroImageById(/^ult-(\d+)-/.exec(s.id)?.[1])
             const busy = reading[s.id]?.name
             return (
               <li key={s.id} data-snd-slot={s.id} className={`snd-slot${name ? ' is-set' : ''}${over === s.id ? ' is-over' : ''}`}
                 onClick={e => { if (!(e.target as HTMLElement).closest('button') && !busy && !clearing) void browse(s) }}>
-                <span className="snd-icon" aria-hidden><Volume2 size={16} /></span>
+                <span className="snd-icon" aria-hidden>{portrait ? <img src={portrait} alt="" /> : <Volume2 size={16} />}</span>
                 <span className="snd-text">
                   <span className="snd-name">{s.name}{q && <span className="snd-in"> · {groupOf(s)}</span>}</span>
                   <span className="snd-hint">{busy ? <span className="t-shimmer">Reading {busy}</span>
