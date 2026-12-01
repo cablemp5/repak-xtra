@@ -1202,7 +1202,8 @@ html:not([data-view="library"]) .container > :is(.vfx-notice, .gl-notice) { marg
 .snd-screen { display: flex; flex-direction: column; min-height: 0; animation: t-page-from-right var(--page-slide-dur) var(--page-slide-ease) backwards !important; }
 .snd-screen[hidden] { display: none !important; }
 .snd-screen .lo-screen-head .snd-make { height: 36px !important; }   /* the Loadouts head's New: one height for the head's action */
-.snd { flex: 1; min-height: 0; display: grid; grid-template-columns: 264px minmax(0, 1fr); }   /* the longest group's name is whole, also beside a scrollbar */
+.snd { flex: 1; min-height: 0; display: grid; grid-template-columns: 250px minmax(0, 1fr); }
+@media (max-width: 1000px) { .snd { grid-template-columns: 200px minmax(0, 1fr); } }
 .snd-side { display: flex; flex-direction: column; gap: 16px; padding: 0 16px 16px 0; border-right: 1px solid var(--panel-border); min-height: 0; overflow-y: auto;   /* one scroll for the groups and Drop a folder, or a short window shows one group */
   scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.12) transparent; }
 .snd-groups { display: flex; flex-direction: column; gap: 2px; flex: 1 0 auto; }
@@ -1212,7 +1213,7 @@ html:not([data-view="library"]) .container > :is(.vfx-notice, .gl-notice) { marg
   font: inherit; font-size: 13px !important; font-weight: 500 !important; text-align: left; cursor: pointer; transition: background-color 150ms ease, color 150ms ease; }
 .snd-group:hover:not(.is-active) { background: var(--quiet-hover) !important; color: var(--text-primary) !important; }
 .snd-group.is-active { background: var(--quiet-active) !important; color: var(--text-primary) !important; }
-.snd-group-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.snd-group-name { min-width: 0; line-height: 1.15; text-align: left; white-space: normal; }   /* two lines in its 36px row where the column is narrow, never cut */
 .snd-group .lo-group-count { flex: none; font-variant-numeric: tabular-nums; }
 .snd-group .lo-group-count.is-some { color: var(--text-primary); }
 .snd-folder { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 14px 16px !important; min-height: 0 !important; height: auto !important;
