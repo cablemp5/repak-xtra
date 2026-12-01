@@ -148,7 +148,7 @@ import Wordmark from './custom/Wordmark' // repakxtra: the logo
 import { plural } from './custom/modName' // repakxtra: "1 mod", "3 mods"
 import ConflictsPanel from './custom/ConflictsPanel' // repakxtra: in place of Repak X's ClashPanel (grouped, in words)
 import { namesMore } from './custom/crashTimeline' // repakxtra
-import { keepThisOne, setModsBlocked } from './custom/keepOne' // repakxtra: Keep this one
+import { keepThisOne, setModsBlocked } from './custom/keepOne' // repakxtra: Use only this one
 import { NEXUS_TYPE, followRelinks, recordSourceAs, recordSources, renameSource, sourceOf, useNexusScan, useNexusSources } from './custom/nexusSource' // repakxtra: Nexus source
 import { stageOffFiles } from './custom/offFiles' // repakxtra: .pak.off files
 import CrashSuspects, { previousCrashes, withSuspects } from './custom/CrashSuspects' // repakxtra: crash suspects
