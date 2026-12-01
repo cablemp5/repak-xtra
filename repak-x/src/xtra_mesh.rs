@@ -196,7 +196,7 @@ async fn extract(paks: &Path, utoc: Option<&Path>, rels: &[String], out: &Path) 
 }
 
 /// What check_mod found: the reason, the game's skeletons it compared and where the game had them, and the bones an update took
-/// ("<skeleton>|<bone>").
+/// (Done.taken).
 type Checked = (Option<String>, Vec<(String, (u64, u64))>, Vec<String>);
 
 /// The meshes of the mod at `utoc` (`meshes`) checked against the skeletons they are bound to. `own`: the mod's packages
@@ -266,7 +266,7 @@ async fn check_mod(paks: &Path, usmap: &str, utoc: &Path, meshes: &[String], own
     gone.dedup();
     // one the game's list has no place for (a gap since): no answer, an empty list would hold in every game
     let at = |s: String| package_state(paks, &s).map(|st| (s, st));
-    let states: Vec<_> = skeletons.into_iter().map(at).collect::<Option<_>>().ok_or("the game's file list has a gap")?;
+    let states: Vec<_> = skeletons.into_iter().filter(|s| theirs.contains_key(s)).map(at).collect::<Option<_>>().ok_or("the game's file list has a gap")?;
     said(&over, unread).map(|r| (r, states, gone))
 }
 

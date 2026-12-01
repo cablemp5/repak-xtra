@@ -419,7 +419,7 @@ pub(crate) fn game_assets_if(paks: &Path, may_read: impl Fn() -> bool) -> Option
     // two slots: app copies whose reading code differs (a newer build beside an older one, another edition) each keep
     // theirs, instead of evicting each other's and paying the full read on every launch after the other ran
     let (file, prev) = (saved_assets(), saved_assets().with_extension("prev.bin"));
-    let (set, builds) = match load_saved(&file, &saved_key).or_else(|| load_saved(&prev, &saved_key)) {
+    let (set, mut builds) = match load_saved(&file, &saved_key).or_else(|| load_saved(&prev, &saved_key)) {
         Some(saved) => {
             log::info!("[broken] game asset list loaded: {} packages in {:?}", saved.0.len(), t.elapsed());
             saved
@@ -443,16 +443,26 @@ pub(crate) fn game_assets_if(paks: &Path, may_read: impl Fn() -> bool) -> Option
         }
     };
     let set = Arc::new(set);
-    *GAME_BUILDS.lock().unwrap_or_else(|e| e.into_inner()) = Some((key.clone(), Arc::new(builds)));
+    let mut slot = GAME_BUILDS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, b, _)) = slot.as_ref().filter(|(k, b, _)| *k == key && b.lacks == builds.lacks) {
+        builds.tries = b.tries + 1; // the same gap as before
+    }
+    *slot = Some((key.clone(), Arc::new(builds), set.clone()));
+    drop(slot);
     *GAME_ASSETS.lock().unwrap() = Some((key, set.clone()));
     Some(set)
 }
 
 /// Whether the list in memory lacks containers that can be opened now (a program held them, Steam was writing them): it is read again,
-/// at most once a minute (one that opens and still cannot be listed).
+/// after a minute, then after twice as long each time (one that opens and still cannot be listed).
 fn gap_closed(key: &str) -> bool {
-    let builds = GAME_BUILDS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|(k, _)| k == key).map(|(_, b)| b.clone());
-    builds.is_some_and(|b| !b.lacks.is_empty() && b.read.is_none_or(|t| t.elapsed().as_secs() >= 60) && b.lacks.iter().all(|p| whole_toc(p).is_ok()))
+    let builds = GAME_BUILDS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|(k, ..)| k == key).map(|(_, b, _)| b.clone());
+    builds.is_some_and(|b| !b.lacks.is_empty() && b.read.is_none_or(|t| t.elapsed().as_secs() >= 60 << b.tries.min(8)) && b.lacks.iter().all(|p| whole_toc(p).is_ok()))
+}
+
+/// Whether `set` (game_assets) is the game's whole list: asked of that very list, never of one read since.
+pub(crate) fn whole_list(set: &Arc<GameAssets>) -> bool {
+    GAME_BUILDS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|(_, b, s)| b.complete && Arc::ptr_eq(s, set))
 }
 
 /// How many game containers the folder has, None when it could not be read whole.
@@ -589,6 +599,8 @@ pub(crate) struct AssetBuilds {
     /// the containers that could not be read, and when that was
     lacks: Vec<PathBuf>,
     read: Option<std::time::Instant>,
+    /// how often the same ones could not be read again
+    tries: u32,
 }
 
 /// Whether the game's asset list has every container in it: only then does "no package of it is newer" hold, and a check
@@ -601,9 +613,10 @@ pub(crate) fn asset_list_complete(paks: &Path) -> bool {
 /// answer from a game update at `since` then still holds: a class layout change rewrites every package using the class
 /// (changed_since_usmap), so an untouched package reads the same.
 pub(crate) fn untouched_since(paks: &Path, files: &[String], since: u64) -> bool {
-    asset_list_complete(paks) && game_assets(paks).is_some_and(|g| stale_in(&g, files, since).is_empty())
+    game_assets(paks).filter(whole_list).is_some_and(|g| stale_in(&g, files, since).is_empty())
 }
-static GAME_BUILDS: Mutex<Option<(String, Arc<AssetBuilds>)>> = Mutex::new(None);
+/// With the list they were read with (whole_list).
+static GAME_BUILDS: Mutex<Option<(String, Arc<AssetBuilds>, Arc<GameAssets>)>> = Mutex::new(None);
 
 /// Of `files` (paths inside a mod), those whose game copy an update rewrote after `since` (seconds): cooked for an
 /// older game build. None when the game's files in `paks` (its Paks folder) cannot be read.
@@ -639,7 +652,7 @@ pub(crate) fn changed_since_usmap(paks: &Path, usmap: &str, files: &[String]) ->
 fn asset_builds(paks: &Path) -> Option<Arc<AssetBuilds>> {
     game_assets(paks)?;
     let (key, _) = list_key(paks, &game_containers(paks));
-    GAME_BUILDS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|(k, _)| *k == key).map(|(_, b)| b.clone())
+    GAME_BUILDS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|(k, ..)| *k == key).map(|(_, b, _)| b.clone())
 }
 
 /// The newest game build whose patch holds the package `key`, 0 when only the base chunks do. None when it is not told: the game
@@ -668,7 +681,8 @@ pub(crate) fn hold_game(paks: &Path) -> Option<Vec<std::fs::File>> {
         o.open(p).ok()
     };
     let all = game_containers(paks);
-    if container_count(paks) != Some(all.len()) {
+    // (one that is cut short opens too, and the tool skips it as well)
+    if container_count(paks) != Some(all.len()) || all.iter().any(|(utoc, ..)| whole_toc(utoc).is_err()) {
         return None;
     }
     all.iter().flat_map(|(utoc, ..)| [open(utoc), open(&utoc.with_extension("ucas"))]).collect()
@@ -752,7 +766,7 @@ fn is_raw(file: &str) -> bool {
     let name = file.rsplit('/').next().unwrap_or(&file);
     let Some((_, ext)) = name.rsplit_once('.') else { return false };
     let placed = ["marvel/", "engine/", "/game/"].iter().any(|r| file.trim_start_matches("../").starts_with(r));
-    ["bnk", "wem", "locres", "usm", "uplugin", "ushaderbytecode"].contains(&ext) || placed && !["uasset", "umap", "uexp", "ubulk", "uptnl", "txt", "md", "url", "nfo"].contains(&ext)
+    ["bnk", "wem", "locres", "usm", "uplugin", "ushaderbytecode"].contains(&ext) || placed && !["uasset", "umap", "uexp", "ubulk", "uptnl", "txt", "md", "url", "nfo", "png", "jpg", "jpeg", "gif", "webp", "bmp", "tga", "dds", "psd", "blend", "fbx", "pdf", "rtf", "log", "html", "zip", "rar", "7z", "bak", "db"].contains(&ext)
 }
 
 /// The verdict for one mod, or None when it looks fine. Pure: the facts come in, the words go out.
@@ -1233,7 +1247,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, app: tauri::AppHandle,
         let (layouts, usmap_id) = (crate::xtra_layout::load_done(), crate::xtra_layout::usmap_id());
         let (meshes, build) = (crate::xtra_mesh::load_done(), crate::xtra_vfx::build_hash(&paks));
         let (anims, anims_id) = (crate::xtra_anims::load_done(), crate::xtra_anims::scan_id(&paks));
-        let listed = asset_list_complete(&paks);
+        let listed = whole_list(&game);
         let niagara_layouts = crate::xtra_niagara::known_layouts(&paks);
         // an update beside it: <name>_UPDATED next to the original, or the original renamed <name>_BROKEN next to the update
         // each folder's stems, so an _UPDATED name that takes the priority (two originals that would clash) is found
@@ -1644,7 +1658,7 @@ mod tests {
         for raw in ["Marvel/Content/WwiseAudio/bnk_vo_1026001.bnk", "Marvel/Config/DefaultGame.ini", "Marvel/Content/Localization/Game/en/Game.locres", "Marvel/Content/Movies/Intro.bk2"] {
             assert_eq!(judge("m", &facts(&v(&[gone, raw])), &game()), None, "{raw} works whatever the package does");
         }
-        for part in ["Marvel/Content/X.uexp", "Marvel/Content/X.m.ubulk", "Marvel/Content/X.uptnl", "/chunknames", "/patched_files", "readme.txt", "README.png", "Preview/shot.jpg", "Preview/Content/shot.jpg", "marvel", "Content/note"] {
+        for part in ["Marvel/Content/X.uexp", "Marvel/Content/X.m.ubulk", "Marvel/Content/X.uptnl", "/chunknames", "/patched_files", "readme.txt", "README.png", "Preview/shot.jpg", "Preview/Content/shot.jpg", "marvel", "Content/note", "Marvel/Content/Preview.png"] {
             assert_eq!(judge("m", &facts(&v(&[gone, part])), &game()).map(|j| j.kind), Some("broken"), "{part} is no file of the game's");
         }
         assert_eq!(judge("m", &facts(&v(&["Marvel/Content/CableHud/WBP_Core.uasset", "Marvel/Content/Marvel/UI/CableMarks/WBP_Item.uasset"])), &game()), None, "its own folders: an add-on replaces nothing");
@@ -1697,8 +1711,11 @@ mod tests {
     #[test]
     fn a_container_another_program_writes_is_not_readable() {
         let d = tempfile::tempdir().unwrap();
+        let mut toc = b"-==--==--==--==-".to_vec();
+        toc.resize(144, 0);
+        toc[20] = 144; // an empty container's .utoc: its header alone
         for n in ["pakchunk0-Windows.utoc", "pakchunk0-Windows.ucas", "global.utoc", "global.ucas"] {
-            std::fs::write(d.path().join(n), b"x").unwrap();
+            std::fs::write(d.path().join(n), &toc).unwrap();
         }
         assert!(hold_game(d.path()).is_some());
         let held = std::fs::File::options().write(true).open(d.path().join("pakchunk0-Windows.ucas")).unwrap();
@@ -1708,6 +1725,9 @@ mod tests {
         assert!(std::fs::File::options().write(true).open(d.path().join("pakchunk0-Windows.ucas")).is_err(), "nobody writes while it is held");
         assert!(hold_game(d.path()).is_some(), "the tool opens them beside it");
         drop(kept);
+        std::fs::write(d.path().join("global.utoc"), &toc[..100]).unwrap();
+        assert!(hold_game(d.path()).is_none(), "one is cut short");
+        std::fs::write(d.path().join("global.utoc"), &toc).unwrap();
         std::fs::remove_file(d.path().join("global.ucas")).unwrap();
         assert!(hold_game(d.path()).is_none(), "half of one is gone");
     }

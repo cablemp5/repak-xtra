@@ -240,7 +240,7 @@ async fn older_among(game_paks: &str, usmap: &str, dir: &Path, rels: &[String], 
 async fn game_own(game_paks: &str, usmap: &str, rels: &[String], raw: &HashMap<String, HashSet<String>>, work: &Path, kind: &'static Kind) -> Result<Vec<bool>, String> {
     let paks = Path::new(game_paks);
     // with a gap in the list (a container that cannot be read) every copy is asked for, and one that does not come proves nothing
-    let list = crate::xtra_broken::game_assets_if(paks, || false).filter(|_| crate::xtra_broken::asset_list_complete(paks));
+    let list = crate::xtra_broken::game_assets_if(paks, || false).filter(crate::xtra_broken::whole_list);
     let there = |r: &String| list.as_ref().is_none_or(|l| l.contains_key(&crate::xtra_broken::match_key(&format!("{r}.uasset"))));
     let controls: Vec<String> = if rels.iter().all(there) { Vec::new() } else { kind.controls.iter().map(|c| c.to_string()).filter(|c| there(c)).collect() };
     let ask: Vec<String> = rels.iter().filter(|r| there(r)).cloned().chain(controls.iter().cloned()).collect();
@@ -258,7 +258,10 @@ async fn game_own(game_paks: &str, usmap: &str, rels: &[String], raw: &HashMap<S
             with_deps: Some(false),
             ..Default::default()
         };
+        // held meanwhile: a container the tool skipped would leave an older copy to compare with
+        let held = crate::xtra_broken::hold_game(paks).ok_or("one of the game's containers cannot be opened now")?;
         let r = run_vfx_uat_request(Path::new(""), &req).await?;
+        drop(held);
         if !r.success {
             return Err(format!("the game's copies could not be read: {}", r.message));
         }

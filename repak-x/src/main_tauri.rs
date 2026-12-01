@@ -8262,6 +8262,14 @@ struct ModDetails {
     unlisted: bool,
 }
 
+impl ModDetails {
+    /// repakxtra: its .utoc is the half that could not be listed: no check has anything to read. (Without its .pak half a check still
+    /// finds what it finds, and clears nothing.)
+    fn unread(&self) -> bool {
+        self.unlisted && self.utoc_files.is_none()
+    }
+}
+
 #[tauri::command]
 async fn get_mod_details(
     mod_path: String,
@@ -8413,7 +8421,7 @@ fn compute_mod_details(
             .iter()
             .map(|entry| entry.file_path.clone())
             .collect();
-        utoc_count = Some(utoc_files.len()); // repakxtra
+        utoc_count = (!unlisted).then_some(utoc_files.len()); // repakxtra
 
         // For Hybrid detection: Check if the .pak file also contains raw assets.
         // Any enabled/disabled name, so a turned-off hybrid mod still reads as one.

@@ -234,7 +234,11 @@ pub async fn xtra_safety_mods(mod_paths: Vec<String>, state: State<'_, Arc<Mutex
                 Ok(d) => d,
                 Err(_) => { unread.borrow_mut().push(p); return None }
             };
-            judge(&details.files).map(|(short, reason)| Risk { path: p.clone(), short, reason: made_here(reason) })
+            let risk = judge(&details.files).map(|(short, reason)| Risk { path: p.clone(), short, reason: made_here(reason) });
+            if risk.is_none() && details.unlisted {
+                unread.borrow_mut().push(p); // half of its list is not there: nothing found clears nothing
+            }
+            risk
         }).collect();
         Scan { risks, unread: unread.into_inner() }
     }).await.map_err(|e| e.to_string())

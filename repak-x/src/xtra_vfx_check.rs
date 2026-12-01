@@ -230,10 +230,14 @@ async fn check_in(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, wo
     let utoc = crate::xtra_bundle::companion(mod_path, "utoc");
     let was = crate::xtra_uat_cli::files_of(&utoc).ok_or("This mod has no .utoc and .ucas to check.")?;
     let details = crate::compute_mod_details(&mod_path.to_path_buf(), state)?;
+    if details.unread() {
+        return Err("The mod's file list could not be read. Close what uses the mod and check it again.".into());
+    }
     // by class where the name does not tell (a UI material named M_..._Inst), the extract's filter from them (filters_of). The
     // listing runs a process and may read the game's asset list first: off the async workers
     let (p, u, f) = (paks.to_path_buf(), utoc.clone(), details.files.clone());
     let (mics, all_known) = tauri::async_runtime::spawn_blocking(move || crate::xtra_broken::material_instances(&p, &u, &f)).await.map_err(|e| e.to_string())?;
+    let all_known = all_known && !details.unlisted;
     if mics.is_empty() {
         if crate::xtra_uat_cli::files_of(&utoc).as_ref() != Some(&was) {
             return Err(CHANGED.into());
@@ -611,9 +615,9 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
         let (st, pc, pk, u, before) = (state.clone(), path.clone(), paks.clone(), utoc.clone(), earlier(&done, &utoc).filter(|_| !again));
         let (asked, gone) = crate::xtra_uat_cli::asked();
         let read = crate::xtra_vfx::unless_held(tauri::async_runtime::spawn_blocking(move || {
-            let d = crate::compute_mod_details(&pc, &st).ok().filter(|d| !d.unlisted)?;
+            let d = crate::compute_mod_details(&pc, &st).ok().filter(|d| !d.unread())?;
             // looked at in an earlier game update that rewrote none of its packages: the same files give the same answer
-            let kept = before.filter(|g| crate::xtra_broken::untouched_since(&pk, &d.files, *g));
+            let kept = before.filter(|g| !d.unlisted && crate::xtra_broken::untouched_since(&pk, &d.files, *g));
             // finding its materials can list its classes (a process of its own): not while the scan may not run
             let materials = match kept {
                 Some(_) => Some((Vec::new(), true)),
@@ -621,7 +625,7 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
                 None if gone() || !crate::xtra_vfx::background_may_run() => None,
                 None => crate::xtra_broken::material_instances_until(&pk, &u, &d.files, &|| gone() || !crate::xtra_vfx::background_may_run()),
             };
-            Some((d.files, materials, kept))
+            Some((d.files, materials.map(|(m, all)| (m, all && !d.unlisted)), kept))
         }))
         .await
         .and_then(|r| r.ok().flatten());
@@ -663,12 +667,13 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
     };
     let total = todo.len();
     // (none is started for a scan that may not run any more: the loop's own question ends it)
+    let build = crate::xtra_vfx::build_hash(&paks);
     let mut next = todo.first().filter(|_| !crate::xtra_vfx::stopping()).map(|j| start(j, lane(0)));
     for (i, j) in todo.iter().enumerate() {
         let this = next.take();
         // an update runs, or the game: the next scan goes on from here
-        if !crate::xtra_vfx::background_may_run() {
-            break; // its extract, and the next mod's, end with their lanes
+        if !crate::xtra_vfx::background_may_run() || crate::xtra_vfx::build_hash(&paks) != build {
+            break; // its extract, and the next mod's, end with their lanes (the game was updated: the next scan reads the rest in it)
         }
         crate::xtra_broken::scan_progress(&app, "materials", i, total, &j.path);
         next = todo.get(i + 1).map(|n| start(n, lane(i + 1)));

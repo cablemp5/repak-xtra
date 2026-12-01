@@ -630,7 +630,7 @@ pub(crate) async fn game_copies(game_paks: &str, usmap: &str, rels: &[String], w
     // cached only when both the JSON and the package are there. A package the game's asset list (when already read, and
     // complete) does not have is never asked for: a mod's own material instances were extracted for nothing by every
     // mod check
-    let listed = crate::xtra_broken::game_assets_if(Path::new(game_paks), || false).filter(|_| crate::xtra_broken::asset_list_complete(Path::new(game_paks)));
+    let listed = crate::xtra_broken::game_assets_if(Path::new(game_paks), || false).filter(crate::xtra_broken::whole_list);
     let missing: Vec<String> = rels
         .iter()
         .filter(|r| listed.as_ref().is_none_or(|g| g.contains_key(&crate::xtra_broken::match_key(&format!("{r}.uasset")))))
@@ -862,21 +862,21 @@ pub async fn xtra_vfx_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>,
         }
         let (st, pc) = (state.clone(), path.clone());
         let details = crate::xtra_vfx::unless_held(tauri::async_runtime::spawn_blocking(move || crate::compute_mod_details(&pc, &st).ok())).await;
-        let Some(d) = details.and_then(|r| r.ok().flatten()).filter(|d| d.category == "VFX" && !d.unlisted) else { continue };
+        let Some(d) = details.and_then(|r| r.ok().flatten()).filter(|d| d.category == "VFX" && !d.unread()) else { continue };
         let probes: Vec<String> = probe_files(&paks, &d.files).iter().map(|f| crate::xtra_unjudged::written_rel(&package_rel(f))).collect();
         if probes.is_empty() {
-            if keep(false, &paks) && crate::xtra_vfx::pak_listed(&utoc) {
+            if keep(false, &paks) && !d.unlisted && crate::xtra_vfx::pak_listed(&utoc) {
                 cache.insert(key, false);
             }
             continue;
         }
-        todo.push((path, utoc, key, asked, probes));
+        todo.push((path, utoc, key, asked, probes, !d.unlisted));
     }
     save_layouts(&cache);
     let total = todo.len();
     // each run its own: what is left in it after a check says whether that check failed for good
     let work = crate::xtra_vfx::run_work_dir("xlayout")?;
-    for (i, (path, utoc, key, asked, probes)) in todo.into_iter().enumerate() {
+    for (i, (path, utoc, key, asked, probes, whole)) in todo.into_iter().enumerate() {
         // asked only before the tool runs: a mod with nothing to read never counts as work left
         if !crate::xtra_vfx::background_may_run() {
             break; // an update uses the same tool: the rest waits for the next scan
@@ -888,7 +888,7 @@ pub async fn xtra_vfx_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>,
             Ok(_) if layout_build(&usmap, &paks) != build => break, // the game was updated meanwhile: the next scan reads the rest in it
             Ok(old) => {
                 found += usize::from(old);
-                if old || (keep(old, &paks) && crate::xtra_vfx::pak_listed(&utoc)) {
+                if old || (whole && keep(old, &paks) && crate::xtra_vfx::pak_listed(&utoc)) {
                     settle(&mut cache, key, old);
                 }
             }

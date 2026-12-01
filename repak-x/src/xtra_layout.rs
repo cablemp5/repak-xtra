@@ -624,10 +624,10 @@ pub async fn xtra_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>, sta
         let (st, pc) = (state.clone(), path.clone());
         let Some(details) = crate::xtra_vfx::unless_held(tauri::async_runtime::spawn_blocking(move || crate::compute_mod_details(&pc, &st).ok())).await.and_then(|r| r.ok().flatten()) else { continue };
         // not kept: a file list that failed to read looks like no Blueprint, and would stay cleared once it reads
-        if !details.has_blueprint || details.unlisted {
+        if !details.has_blueprint || details.unread() {
             continue;
         }
-        let (pk, files, before) = (paks.clone(), details.files.clone(), earlier(&all, &utoc));
+        let (pk, files, before) = (paks.clone(), details.files.clone(), earlier(&all, &utoc).filter(|_| !details.unlisted));
         let Some(kept) = crate::xtra_vfx::unless_held(tauri::async_runtime::spawn_blocking(move || before.filter(|d| crate::xtra_broken::untouched_since(&pk, &files, d.game)))).await else { continue };
         let kept = kept.ok().flatten();
         if let Some(d) = kept {
@@ -653,6 +653,7 @@ pub async fn xtra_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>, sta
         // seconds of file reads and JSON work between the tool runs: off the async workers
         let (pk, us, ut, wk, va) = (paks.clone(), usmap.clone(), utoc.clone(), work.clone(), vanilla.clone());
         let this = crate::xtra_vfx::this_scan();
+        let whole = !details.unlisted;
         let outcome = tauri::async_runtime::spawn_blocking(move || tauri::async_runtime::block_on(crate::xtra_vfx::as_scan(this, crate::xtra_vfx::unless_stopped(check_mod(&pk, &us, &ut, &details.files, &wk, &va)))))
             .await
             .unwrap_or_else(|e| Some(Err(e.to_string())));
@@ -667,7 +668,7 @@ pub async fn xtra_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>, sta
                 if crate::xtra_broken::file_stamp(&utoc) == Some((size, modified)) {
                     checked += 1;
                     PARTLY.lock().unwrap_or_else(|e| e.into_inner()).push(crate::xtra_broken::decoder_key(&utoc, &usmap_id));
-                    remember(&store, &mut all, &utoc, Done { size, modified, game, usmap: usmap_id.clone(), partial: !o.complete, limit: o.limit, reason: o.reason, parser: crate::xtra_vfx::parser_id().to_string() });
+                    remember(&store, &mut all, &utoc, Done { size, modified, game, usmap: usmap_id.clone(), partial: !(o.complete && whole), limit: o.limit && whole, reason: o.reason, parser: crate::xtra_vfx::parser_id().to_string() });
                 }
             }
             Err(e) => log::warn!("[layout] {p}: {e}"), // tried again by the next scan

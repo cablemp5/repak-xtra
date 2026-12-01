@@ -122,14 +122,14 @@ pub(crate) async fn scan(app: &tauri::AppHandle, mod_paths: &[String], paks: &Pa
         }
         let (st, pc) = (state.clone(), path.clone());
         let details = crate::xtra_vfx::unless_held(tauri::async_runtime::spawn_blocking(move || crate::compute_mod_details(&pc, &st).ok())).await;
-        let Some(d) = details.and_then(|r| r.ok().flatten()).filter(|d| !d.unlisted) else { continue };
+        let Some(d) = details.and_then(|r| r.ok().flatten()).filter(|d| !d.unread()) else { continue };
         if d.files.iter().any(|f| crate::xtra_broken::is_package(f) && crate::xtra_broken::is_animation(&crate::xtra_broken::match_key(f))) {
-            todo.push((path, utoc, files, key, d.files));
+            todo.push((path, utoc, files, key, d.files, !d.unlisted));
         }
     }
     let (total, mut n) = (todo.len(), 0);
     let work = crate::xtra_vfx::run_work_dir("xanims")?;
-    for (i, (path, utoc, files, key, inside)) in todo.into_iter().enumerate() {
+    for (i, (path, utoc, files, key, inside, whole)) in todo.into_iter().enumerate() {
         // asked only before the tool runs: a mod with nothing to read never counts as work left
         if !crate::xtra_vfx::background_may_run() {
             break;
@@ -147,7 +147,7 @@ pub(crate) async fn scan(app: &tauri::AppHandle, mod_paths: &[String], paks: &Pa
             let key = crate::xtra_broken::match_key(f);
             crate::xtra_broken::is_package(f) && crate::xtra_broken::is_animation(&key) && !listed.contains(&key)
         });
-        let apart = (apart || !crate::xtra_vfx::pak_listed(&utoc)).then(|| "some of its animations are in its .pak, or it could not be listed".to_string());
+        let apart = (apart || !whole || !crate::xtra_vfx::pak_listed(&utoc)).then(|| "some of its animations are in its .pak, or it could not be listed".to_string());
         let old = if anims.is_empty() {
             Ok((0, None))
         } else {

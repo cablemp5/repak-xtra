@@ -495,7 +495,9 @@ pub(crate) async fn game_copies(game_paks: &str, usmap: &str, rels: &[String], w
         with_deps: Some(false),
         ..Default::default()
     };
+    let held = crate::xtra_broken::hold_game(Path::new(game_paks))?; // nor an older copy, from an extract that skipped a container
     crate::vfx_updater::uasset_tool::run_vfx_uat_request(Path::new(""), &req).await.ok().filter(|r| r.success)?;
+    drop(held);
     let have: Vec<String> = ask.iter().filter(|r| out.join(format!("{r}.uasset")).is_file()).cloned().collect();
     stage(&out, &work.join("game_in"), &have, true).ok()?;
     to_json(usmap, &work.join("game_in"), &json, &NoOpProgressSink).await.ok()?;
