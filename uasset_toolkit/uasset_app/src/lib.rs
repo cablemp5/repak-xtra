@@ -138,12 +138,6 @@ impl SyncToolkit {
     /// Low-level FFI call: send a raw JSON request envelope and return the raw JSON
     /// response string. Serializes concurrent calls into the native tool via `call_lock`.
     fn invoke_raw(&self, request_json: &str) -> Result<String> {
-        Ok(self.invoke_raw_if(request_json, &|| true)?.unwrap_or_default())
-    }
-
-    /// repakxtra: `invoke_raw`, unless `wanted` says no once it is this call's turn: None (a call waits for the ones before
-    /// it, and whoever asked may have gone meanwhile).
-    fn invoke_raw_if(&self, request_json: &str, wanted: &dyn Fn() -> bool) -> Result<Option<String>> {
         log::debug!("[SyncToolkit] Invoking native: {}...", log_preview(&without_key(request_json))); // repakxtra: never the key
 
         // JSON text never contains an interior NUL, but guard anyway rather than panic.
@@ -155,9 +149,6 @@ impl SyncToolkit {
             .call_lock
             .lock()
             .map_err(|e| anyhow::anyhow!("Failed to acquire call lock: {}", e))?;
-        if !wanted() {
-            return Ok(None); // repakxtra
-        }
 
         unsafe {
             let invoke: Symbol<UatInvokeFn> = self
@@ -179,7 +170,7 @@ impl SyncToolkit {
             free(response_ptr);
 
             log::debug!("[SyncToolkit] Got response: {} bytes", response_json.len());
-            Ok(Some(response_json))
+            Ok(response_json)
         }
     }
 
@@ -577,11 +568,6 @@ pub fn init_global_toolkit() -> Result<()> {
 pub fn invoke_json(request_json: &str) -> Result<String> {
     let toolkit = get_global_toolkit()?;
     toolkit.invoke_raw(request_json)
-}
-
-/// repakxtra: `invoke_json`, unless `wanted` says no once it is this call's turn (None).
-pub fn invoke_json_if(request_json: &str, wanted: &dyn Fn() -> bool) -> Result<Option<String>> {
-    get_global_toolkit()?.invoke_raw_if(request_json, wanted)
 }
 
 /// Resolve the on-disk path of the native UAssetTool library (the location the FFI loads

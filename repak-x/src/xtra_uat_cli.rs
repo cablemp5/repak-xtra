@@ -17,7 +17,7 @@ static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Whoever waits for a tool's answer holds this: dropped (a scan stopped by Pause, the game, or an update drops the mod it
 /// is on), the work it asked for ends.
-pub(crate) struct Asked(std::sync::Arc<std::sync::atomic::AtomicBool>, Option<std::sync::mpsc::Receiver<()>>);
+struct Asked(std::sync::Arc<std::sync::atomic::AtomicBool>, Option<std::sync::mpsc::Receiver<()>>);
 impl Drop for Asked {
     fn drop(&mut self) {
         self.0.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -29,7 +29,7 @@ impl Drop for Asked {
 }
 
 /// An `Asked`, and what tells its work that nobody waits any more.
-pub(crate) fn asked() -> (Asked, impl Fn() -> bool + Send + Sync + Clone + 'static) {
+fn asked() -> (Asked, impl Fn() -> bool + Send + Sync + Clone + 'static) {
     let gone = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let told = gone.clone();
     (Asked(gone, None), move || told.load(std::sync::atomic::Ordering::Relaxed))
@@ -158,7 +158,7 @@ pub(crate) async fn extract(request: &VfxUatRequest<'_>) -> Option<Result<VfxUat
 /// Waits until no tool works on anything: the command line, then the library's calls. Not on an async thread.
 pub(crate) fn wait_idle() {
     drop(ONE.blocking_lock());
-    let _ = uasset_toolkit::invoke_json_if("", &|| false);
+    let _ = uasset_toolkit::invoke_json(r#"{"action":"idle"}"#); // it waits for its turn, and knows no such action
 }
 
 /// What an extract nobody waits for any more ends with.

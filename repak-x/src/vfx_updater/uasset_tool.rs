@@ -109,15 +109,11 @@ pub async fn run_vfx_uat_request(
     // repakxtra: the action and size, not the whole request or response: they list every file, and each line is flushed
     vfx_debug(&format!("UAT request: {} ({} bytes)", request.action, request_json.len()));
 
-    // repakxtra: a scan stopped meanwhile drops this request (xtra_vfx.rs until): one still waiting for its turn never starts
-    let (asked, gone) = crate::xtra_uat_cli::asked();
     let response_json =
-        tokio::task::spawn_blocking(move || uasset_toolkit::invoke_json_if(&request_json, &|| !gone()))
+        tokio::task::spawn_blocking(move || uasset_toolkit::invoke_json(&request_json))
             .await
             .map_err(|e| format!("[VFX] UAT request task failed: {}", e))?
-            .map_err(|e| format!("[VFX] UAT invoke failed: {}", e))?
-            .unwrap_or_default();
-    drop(asked);
+            .map_err(|e| format!("[VFX] UAT invoke failed: {}", e))?;
 
     let response: VfxUatResponse = serde_json::from_str(&response_json).map_err(|e| {
         format!(
