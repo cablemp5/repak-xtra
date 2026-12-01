@@ -737,9 +737,10 @@ html:not([data-show-quick-organize]) .dropzone-container { max-width: 720px; }
 .lt-menu .xtra-item span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lt-menu .xtra-item:focus-visible { outline: none !important; background: var(--quiet-hover) !important; }
 /* mod details: the loadouts, conflicts, folder, hero, and tags that lead on (custom/ModLinks.tsx) */
-.ml-row { gap: 16px; }
+.ml-row { gap: 4px 16px; flex-wrap: wrap; }   /* no room beside the label (a narrow panel, Geist Mono): the value goes under it */
 .ml-row .detail-label { flex: none; }
-.ml-row .detail-value { min-width: 0; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.ml-row .detail-value { flex: 1 1 16ch; min-width: 0; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.ml-row .su-link { white-space: nowrap; }
 .ml-name { display: block !important; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 button.ml-badge { min-height: 0 !important; font-family: inherit; cursor: pointer; }
 button.ml-badge:hover { color: var(--text-primary) !important; background: var(--quiet-hover) !important; }
