@@ -114,11 +114,12 @@ static SCAN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// update, and returns how many it checked. Steps aside like every background scan (xtra_vfx.rs background_may_run).
 #[tauri::command]
 pub async fn xtra_mesh_scan(app: tauri::AppHandle, mod_paths: Vec<String>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<usize, String> {
-    let Ok(_one) = SCAN.try_lock() else {
+    let (state, to) = (state.inner().clone(), app.clone());
+    crate::xtra_vfx::answered(to, async move {
+    let Some(_one) = crate::xtra_vfx::turn(&SCAN).await else {
         crate::xtra_vfx::note_stopped();
         return Ok(0);
     };
-    let state = state.inner().clone();
     let mods_dir = state.lock().unwrap().game_path.clone();
     let Some(paks) = crate::xtra_broken::paks_dir(&mods_dir) else { return Ok(0) };
     // only reading meshes needs the USMAP to match the game: earlier answers carry over without it
@@ -192,6 +193,8 @@ pub async fn xtra_mesh_scan(app: tauri::AppHandle, mod_paths: Vec<String>, state
     }
     crate::xtra_vfx::drop_work(work);
     Ok(n)
+    })
+    .await
 }
 
 #[cfg(test)]

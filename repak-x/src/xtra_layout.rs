@@ -552,11 +552,12 @@ static SCAN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// classes wrong). Stops while a VFX update runs (the next scan goes on from there), skipped while another scan runs.
 #[tauri::command]
 pub async fn xtra_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<usize, String> {
-    let Ok(_one) = SCAN.try_lock() else {
+    let (state, to) = (state.inner().clone(), app.clone());
+    crate::xtra_vfx::answered(to, async move {
+    let Some(_one) = crate::xtra_vfx::turn(&SCAN).await else {
         crate::xtra_vfx::note_stopped();
         return Ok(0);
     };
-    let state = state.inner().clone();
     let mods_dir = state.lock().unwrap().game_path.clone();
     let Some(paks) = mods_dir.ancestors().find(|p| p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("Paks"))).map(Path::to_path_buf) else { return Ok(0) };
     // records are kept per saved USMAP, so answers carry over while it is behind the game: only reading mods waits for it
@@ -634,6 +635,8 @@ pub async fn xtra_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>, sta
     }
     crate::xtra_vfx::drop_work(work);
     Ok(checked)
+    })
+    .await
 }
 
 #[cfg(test)]

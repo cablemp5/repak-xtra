@@ -829,11 +829,12 @@ static SCANNING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// how many were found in an older layout. Skipped while the VFX Updater runs or another scan does.
 #[tauri::command]
 pub async fn xtra_vfx_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>, state: tauri::State<'_, std::sync::Arc<std::sync::Mutex<crate::AppState>>>) -> Result<usize, String> {
-    let Ok(_one) = SCANNING.try_lock() else {
+    let (state, to) = (state.inner().clone(), app.clone());
+    crate::xtra_vfx::answered(to, async move {
+    let Some(_one) = crate::xtra_vfx::turn(&SCANNING).await else {
         crate::xtra_vfx::note_stopped();
         return Ok(0);
     };
-    let state = state.inner().clone();
     let mods_dir = state.lock().unwrap().game_path.clone();
     let Some(paks) = mods_dir.ancestors().find(|p| p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("Paks"))).map(Path::to_path_buf) else { return Ok(0) };
     let Some(usmap) = crate::vfx_updater::commands::saved_usmap_path().filter(|u| Path::new(u).is_file() && usmap_matches(u, &paks)) else { return Ok(0) };
@@ -906,6 +907,8 @@ pub async fn xtra_vfx_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>,
     }
     crate::xtra_vfx::drop_work(work);
     Ok(found)
+    })
+    .await
 }
 
 /// For a run: the mod's Niagara files (paths inside the mod, as `files` gives them) to rebuild although its date says

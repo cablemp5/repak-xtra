@@ -544,11 +544,12 @@ struct Job {
 #[tauri::command]
 pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, defer: Option<bool>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<usize, String> {
     let defer = defer.unwrap_or(false);
-    let Ok(_one) = SCAN.try_lock() else {
+    let (state, to) = (state.inner().clone(), app.clone());
+    crate::xtra_vfx::answered(to, async move {
+    let Some(_one) = crate::xtra_vfx::turn(&SCAN).await else {
         crate::xtra_vfx::note_stopped();
         return Ok(0);
     };
-    let state = state.inner().clone();
     let mods_dir = state.lock().unwrap().game_path.clone();
     let Some(paks) = mods_dir.ancestors().find(|p| p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("Paks"))).map(Path::to_path_buf) else { return Ok(0) };
     // the USMAP is needed only to read mods: answers for mods the update did not touch carry over without it (a game update
@@ -698,6 +699,8 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
     }
     crate::xtra_vfx::drop_work(work);
     Ok(found)
+    })
+    .await
 }
 
 /// The next mod's extract, running beside this one's decode. Dropped (the scan stopped), it ends.

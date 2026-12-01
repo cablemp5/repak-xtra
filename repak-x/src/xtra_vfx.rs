@@ -273,6 +273,42 @@ pub(crate) async fn unless_held<T>(work: impl std::future::Future<Output = T>) -
     done
 }
 
+/// A scan's answer to the Library, within a second of a Pause, an update, or the game: a part of it that cannot be ended in
+/// the middle (a mod's 400 decoded materials read in one go, up to 5 s) ends by itself meanwhile, with the scan still
+/// in its turn. What that still found shows when it is done.
+pub(crate) async fn answered(app: tauri::AppHandle, scan: impl std::future::Future<Output = Result<usize, String>> + Send + 'static) -> Result<usize, String> {
+    let scan = match ended_soon(stopping, tauri::async_runtime::spawn(scan)).await {
+        Ok(done) => return done.map_err(|e| e.to_string())?,
+        Err(ending) => ending,
+    };
+    note_stopped();
+    tauri::async_runtime::spawn(async move {
+        if matches!(scan.await, Ok(Ok(found)) if found > 0) {
+            let _ = app.emit("xtra-verdicts-changed", ()); // brokenMods.ts VERDICTS_CHANGED
+        }
+    });
+    Ok(0)
+}
+
+/// `run` to its end, or itself when it still runs 0.7 s after `stop` said so.
+async fn ended_soon<T>(stop: impl Fn() -> bool, mut run: tauri::async_runtime::JoinHandle<T>) -> Result<tauri::Result<T>, tauri::async_runtime::JoinHandle<T>> {
+    let mut since = None;
+    loop {
+        match tokio::time::timeout(std::time::Duration::from_millis(50), &mut run).await {
+            Ok(done) => return Ok(done),
+            Err(_) if !stop() => since = None,
+            Err(_) if since.get_or_insert_with(std::time::Instant::now).elapsed().as_millis() < 700 => {}
+            Err(_) => return Err(run),
+        }
+    }
+}
+
+/// A scan's turn. One that was stopped may still be ending (`answered`), which the next one waits for. None: another scan
+/// runs, or this one may not.
+pub(crate) async fn turn(one: &'static tokio::sync::Mutex<()>) -> Option<tokio::sync::MutexGuard<'static, ()>> {
+    until(stopping, tokio::time::timeout(std::time::Duration::from_secs(20), one.lock())).await?.ok()
+}
+
 /// A scan's work folder goes. One that stopped may have left the tool in the middle of a file there: it goes once the tool
 /// is done (each run has a folder of its own, so the next one never meets what is left).
 pub(crate) fn drop_work(work: PathBuf) {
@@ -1595,6 +1631,14 @@ mod tests {
         let t = std::time::Instant::now();
         assert!(until(|| t.elapsed().as_millis() > 100, stuck).await.is_none() && t.elapsed().as_millis() < 1200, "{:?}", t.elapsed());
         assert_eq!(until(|| true, async { 1 }).await, Some(1), "done before anyone asked");
+        // a part of a scan that gives no one a chance to ask: the answer does not wait for it, and it goes on to its end
+        let busy = tauri::async_runtime::spawn(async { std::thread::sleep(std::time::Duration::from_millis(2500)); 7 });
+        let t = std::time::Instant::now();
+        let left = ended_soon(|| true, busy).await;
+        assert!(t.elapsed().as_millis() < 2000, "{:?}", t.elapsed());
+        assert_eq!(left.err().expect("it still runs").await.unwrap(), 7);
+        let quick = tauri::async_runtime::spawn(async { tokio::time::sleep(std::time::Duration::from_millis(200)).await; 8 });
+        assert_eq!(ended_soon(|| true, quick).await.ok().expect("ended in time").unwrap(), 8);
     }
 
     #[test]
