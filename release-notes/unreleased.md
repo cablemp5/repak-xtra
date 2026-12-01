@@ -61,7 +61,6 @@
 - Added tags, loadout membership, previews, install records, and Nexus sources following a mod renamed or moved outside the app (Explorer or another mod manager), matched by its size, modified time, and, once repakxtra has read it, its file list, never between two identical copies
 - Fixed a mod renamed or moved outside the app reading its files again for its details
 - Added dragging mods, or all checked mods, onto a folder in the Library's folder tree to move them, and a closed folder opens when you rest on it
-- Added IoStore, Legacy, and Hybrid filters under Format in the Library's Filters
 - Fixed a drop on the Quick Organize card itself installing to the root folder: it now installs to the folder you are viewing
 - Fixed Quick Organize installing into a folder next to the one under the pointer when Windows scaling or the app's zoom is not 100%, and a drop outside its card going into the last folder crossed
 - Fixed the selection bar counting down to 0 as it hides
@@ -121,3 +120,5 @@
 - Fixed old emotes that lost Needs update with the next game update, and old effects past a mod's first three that never got it
 - Fixed an update stopped by a game file another program held counting as failed: the mod keeps Needs update and its row offers Try again
 - Fixed a mod being cleared or marked from a file list that could only be read in part
+- Added a toast with Merge sounds when a sound mod is turned on while another one that is on uses the same sound bank
+- Added loading rows to Settings > Recently deleted while its mods and loadouts are read

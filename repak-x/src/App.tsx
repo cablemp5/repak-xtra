@@ -58,6 +58,7 @@ const quickInstall = async (args: Record<string, unknown>) => {
 import { TagsToggle, useTagsOff, useUiPref } from './custom/uiPrefs'
 import { closeMatches, directMatch } from './custom/smartSearch' // repakxtra
 import { useConflictCount, useConflictWatch } from './custom/conflicts' // repakxtra: red conflict dot and badges
+import { useSoundBankToast } from './custom/soundBanks' // repakxtra
 import { rescanVerdicts, useBrokenVersion, useBrokenWatch } from './custom/brokenMods' // repakxtra: Broken and May crash badges
 import { MergeSoundsButton, MergeSoundsHost } from './custom/MergeSounds' // repakxtra
 import { useSafetyWatch } from './custom/safetyScan' // repakxtra
@@ -609,6 +610,7 @@ function App() {
 
 
   const alert = useAlert();
+  useSoundBankToast(mods, gamePath, alert) // repakxtra: a sound mod came on whose bank another one uses
   useScanProgress() // repakxtra: the background mod checks' progress line
   useGameUpdateWatch(alert, isModsLoading, mods.length, () => { showAll(); setModState('broken') }) // repakxtra: game update notice
   useUsmapWatch() // repakxtra: checks and built-ins again once this game build's USMAP is out

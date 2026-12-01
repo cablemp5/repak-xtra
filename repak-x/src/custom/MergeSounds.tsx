@@ -27,7 +27,7 @@ export const openMergeSounds = (o: Open) => window.dispatchEvent(new CustomEvent
 
 const name = (p: string) => modBase(p.split(/[\\/]/).pop()!).replace(/_\d+_P$/i, '')
 const same = (a: string, b: string) => modBase(a).replace(/\//g, '\\').toLowerCase() === modBase(b).replace(/\//g, '\\').toLowerCase()
-const list = (xs: string[]) => xs.length < 3 ? xs.join(' and ') : `${xs.slice(0, -1).join(', ')}, and ${xs[xs.length - 1]}`
+export const list = (xs: string[]) => xs.length < 3 ? xs.join(' and ') : `${xs.slice(0, -1).join(', ')}, and ${xs[xs.length - 1]}`
 const heroOf = new Map((heroes as { name: string; id: string }[]).map(h => [h.id, h.name.replace(/\s*\([^)]*\)\s*$/, '')]))
 /** A bank's heading: its hero (from the skin number in its name) and the file itself. */
 const bankLabel = (key: string) => {
