@@ -230,12 +230,7 @@ async fn check_mod(paks: &Path, usmap: &str, utoc: &Path, meshes: &[String], own
         if lacks.is_empty() {
             continue;
         }
-        // an older copy's word first. Only with none left to ask (a season update) what an earlier reading found
-        let took = had_once(paks, usmap, &skel, &lacks, work).await.map(|(took, asked)| match asked {
-            true => took,
-            false => lacks.iter().filter(|b| taken.contains(&format!("{skel}|{b}"))).cloned().collect(),
-        });
-        match took {
+        match had_once(paks, usmap, &skel, &lacks, work).await.map(|(took, asked)| proven(took, asked, &lacks, &skel, taken)) {
             Some(took) if took.is_empty() => {}
             Some(took) => {
                 over.push(format!("{}: {} of its {} bones", m.rsplit('/').next().unwrap_or(m), took.len(), bones.len()));
@@ -261,6 +256,12 @@ async fn bones_now(paks: &Path, usmap: &str, skel: &str, work: &Path, vanilla: &
     let (gx, _) = crate::xtra_niagara::game_copies(&paks.to_string_lossy(), usmap, &[skel.to_string()], work, vanilla, &crate::vfx_updater::progress::NoOpProgressSink).await?;
     let file = gx.join(format!("{skel}.uasset")).to_string_lossy().to_string();
     bones_of(vec![file.clone()], usmap).await?.remove(&file).map(|(_, b)| b).filter(|b| !b.is_empty()).ok_or_else(|| "its bones could not be read".into())
+}
+
+/// The bones of `lacks` an update took for certain: an older copy's word (`took`, when there was one to ask: `asked`), and only with
+/// none left to ask (a season update) what an earlier reading found. Pure.
+fn proven(took: HashSet<String>, asked: bool, lacks: &HashSet<String>, skel: &str, taken: &HashSet<String>) -> HashSet<String> {
+    if asked { took } else { lacks.iter().filter(|b| taken.contains(&format!("{skel}|{b}"))).cloned().collect() }
 }
 
 /// Where a container of the game's is linked alone (xtra_vfx_check.rs alone).
@@ -474,6 +475,16 @@ mod tests {
         std::fs::write(utoc.with_extension("pak"), b"pak v2").unwrap();
         assert_eq!(found_now(&all, &utoc, 100), None, "its .pak was replaced (a hybrid mod's mesh can be in it)");
         assert_eq!(taken_before(&all, &utoc), set(&[]));
+    }
+
+    #[test]
+    fn taken_bones_are_an_older_copys_word_or_with_none_left_history() {
+        let set = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<HashSet<String>>();
+        let (lacks, history) = (set(&["tail", "hair"]), set(&["Sk_A|tail", "Sk_B|hair"]));
+        assert_eq!(proven(set(&["hair"]), true, &lacks, "Sk_A", &history), set(&["hair"]));
+        assert_eq!(proven(set(&[]), true, &lacks, "Sk_A", &history), set(&[]), "an older copy without them: the author's own, whatever was found before");
+        assert_eq!(proven(set(&[]), false, &lacks, "Sk_A", &history), set(&["tail"]), "a season update took the older copies away");
+        assert_eq!(proven(set(&[]), false, &lacks, "Sk_C", &history), set(&[]), "never found: not told");
     }
 
     #[test]
