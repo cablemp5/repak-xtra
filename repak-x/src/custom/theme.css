@@ -1394,7 +1394,7 @@ html:not([data-view="library"]) .container > :is(.vfx-notice, .gl-notice) { marg
 .lo-screen-head .lo-head-tools > :not(.lo-new) { min-width: 0; }
 .lo-screen-head .lo-head-tools .lo-gen button, .lo-screen-head .lo-head-tools > .is-unavailable { max-width: 100%; overflow: hidden; }
 .lo-screen-head .lo-head-tools :is(.lo-gen-text, .lo-gen-label, .bulk-btn-label) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.lo-screen-head .lo-head-tools :is(svg, .setup-chip) { flex: none; }
+.lo-screen-head .lo-head-tools svg { flex: none; }
 /* the one row needs about 1090px with the search at its narrowest (1140px in Geist Mono): under that, or whenever
    custom/fit.ts finds the Loadouts row would not fit (a wider font, longer counts), the actions take their own row */
 @media (max-width: 1100px) {
@@ -1816,12 +1816,6 @@ html[data-motion="off"] .t-acc-panel, html[data-motion="off"] .t-acc-panel-inner
    so it moves 0.75px toward its point (optical center), the slot staying 12px */
 .play-glyph { height: 8.5px; margin: 0 1.5px 0 3px; background: currentColor;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 15 17'%3E%3Cpath d='M1.5 1.5L13.5 8.5L1.5 15.5Z' stroke='%23000' stroke-width='3' stroke-linejoin='round'/%3E%3C/svg%3E") center / 100% 100% no-repeat; }
-/* A Generate button on a PC without the preview kit: grayed out, with a small blue "Set up" that says where to go */
-.is-unavailable { color: var(--text-secondary) !important; opacity: 0.85; }
-.is-unavailable svg.lucide { opacity: 0.6; }
-.is-unavailable:hover { color: var(--text-primary) !important; opacity: 1; }
-.setup-chip { margin-left: 2px; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 16px;
-  color: color-mix(in srgb, var(--accent-primary), white 35%); background: color-mix(in srgb, var(--accent-primary), transparent 82%); }
 
 /* Loadout page actions: On/Off, Generate previews, image, and a More menu, on one line */
 .lp-actions { row-gap: 8px; }
@@ -2856,11 +2850,13 @@ html.is-dragging-mods .folder-tree .node-content { transition: background-color 
 .lo-media-cta small { font-size: 12px; }
 .lo-media:hover .lo-media-cta svg.lucide { color: var(--text-primary); }
 .lo-media-cta .lo-text-btn { pointer-events: auto; margin: 8px 0 0; background: var(--bg-darker) !important; }
-.lo-media-cta .lo-text-btn .bulk-num { color: var(--text-secondary); }
 .lo-media-cta small { max-width: 26ch; line-height: 1.45; text-wrap: balance; }
-/* Generate previews stays one line in the card: its words cut with an ellipsis, the icon and mod count keep their size */
-.lo-media-cta .lo-text-btn { max-width: 100%; min-width: 0; white-space: nowrap; }
-.lo-media-cta .lo-text-btn > :is(svg, .bulk-num, .setup-chip) { flex: none; }
+/* Its button's words always fit the card, whole and on one line (Regenerate previews, the longest of them, too): no count
+   beside them (the tooltip says how many mods) and narrower sides, the card's and its own. An ellipsis is the last resort */
+.lo-media-cta { padding: 0 8px; }
+.lo-media-cta .lo-text-btn { max-width: 100%; min-width: 0; padding: 0 10px !important; white-space: nowrap; }
+.lo-media-cta .lo-text-btn > svg { flex: none; }
+.lo-media-cta .lo-text-btn .bulk-num { display: none; }
 .lo-media-cta .lo-text-btn .bulk-btn-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* The empty Capture card: whether the game is open (amber dot closed, green open), and while it is closed the button
    reads as unavailable (dimmed, dashed, a lock in place of the camera) */
@@ -2897,7 +2893,7 @@ html.is-dragging-mods .folder-tree .node-content { transition: background-color 
   background: rgba(10, 11, 14, 0.72) !important; border: 1px solid rgba(255, 255, 255, 0.12) !important; color: var(--text-primary) !important; }
 .lo-media-chip:hover { background: rgba(10, 11, 14, 0.9) !important; }
 .lo-media-chip svg.lucide { width: 12px !important; height: 12px !important; }
-.lo-media-chip .bulk-num, .lo-media-chip .setup-chip { display: none; }
+.lo-media-chip .bulk-num { display: none; }
 .lo-media-gen { gap: 6px; flex-direction: column; align-items: flex-start; }   /* Rotate in 3D above Regenerate: side by side they overlapped on narrow cards */
 
 /* Typed words in place of a picture: big, bold, centered, sized to the card (container query units), with the picked

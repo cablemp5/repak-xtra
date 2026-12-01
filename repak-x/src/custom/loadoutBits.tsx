@@ -10,7 +10,7 @@ import { COVERS, type Cover, type Loadout, type Mod, captureKey, coverFills, dis
 import { ModName, ordinal } from './modName'
 import { predecode, revealOnLoad, SwapText } from './motion'
 import { isIdle } from './idlePause'
-import { BeatVideo, cachedPreviewUrl, clipStill, formKeys, hasPreview, isBoosted, isDecoded, isKoPreview, isLoopClip, isVideoPreview, noPreviewPossible, previewMade, previewSetKey, previewsListed, readyPreview, useCovers, usePreviewStage, usePreviewState, usePreviewUrl, usePreviewVersion } from './previews'
+import { BeatVideo, cachedPreviewUrl, clipStill, formKeys, hasPreview, isBoosted, isDecoded, isKoPreview, isLoopClip, isVideoPreview, noPreviewPossible, previewMade, previewSetKey, previewsListed, readyPreview, useCovers, usePreviewStage, usePreviewsAvailable, usePreviewState, usePreviewUrl, usePreviewVersion } from './previews'
 import { isEmoteAnim, playEmoteSound, stopEmoteSound, useEmoteSound, webpSeconds } from './emoteSound'
 import { useVerdict } from './brokenMods'
 import { VerdictBadge } from './VerdictBadge'
@@ -203,6 +203,7 @@ export function CardMedia({ p, l, className = '', title, onClick, onRemoveImage,
   const remove = !page || empty || editing ? undefined
     : cover === 'image' ? { what: 'image', run: onRemoveImage } : cover === 'capture' ? { what: 'capture', run: onRemoveCapture }
     : cover === 'text' && (caption || l.captionIcon) ? { what: 'text and icon', run: clearCaption } : undefined // a background has its own remove
+  const canGenerate = usePreviewsAvailable()
   const ctaButton = 'lo-text-btn lo-media-gen-btn'
 
   const media = (
@@ -267,7 +268,7 @@ export function CardMedia({ p, l, className = '', title, onClick, onRemoveImage,
       {page && empty && !working && !editing && (
         <div className="lo-media-cta">
           {/* "Nothing to show" is remembered from the last run, which an older preview kit made: it can always try again */}
-          {cover === 'preview' && <><small>{impossible ? 'The last run found nothing to render here.' : 'Renders this loadout on its hero, on this PC.'}</small>{generate!(ctaButton)}</>}
+          {cover === 'preview' && <><small>{impossible ? 'The last run found nothing to render here.' : canGenerate ? 'Renders this loadout on its hero, on this PC.' : 'Renders this loadout on its hero, once the free preview kit is set up.'}</small>{generate!(ctaButton)}</>}
           {cover === 'capture' && (capture?.show
             ? capture.button(ctaButton, 'Capture screenshot', true)
             : <><small>Capture needs a skin, mesh, or texture mod in this loadout.</small>
