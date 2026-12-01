@@ -236,9 +236,10 @@ pub fn scan(root: &Path, paths: &[PathBuf], stamps: &dyn Fn() -> Vec<String>, st
             stamp,
         })
         .collect();
-    // one that went after the walk (renamed or deleted in Explorer meanwhile): recorded without its stamp, its rename would never
-    // match. Nothing is recorded, the next listing sees it as it is (a stamp can also be empty for a file that is there)
-    if found.iter().zip(paths).any(|(f, p)| f.stamp.is_empty() && !p.is_file()) {
+    // one that went after the walk (renamed or deleted in Explorer meanwhile): recorded without its stamp, or with the half of it
+    // that was read before, its rename would never match. Nothing is recorded, the next listing sees it as it is
+    let changed = |f: &Found| f.stamp.is_empty() || before.get(&f.key).is_some_and(|b| b.stamp != f.stamp);
+    if found.iter().zip(paths).any(|(f, p)| changed(f) && !p.is_file()) {
         return Vec::new();
     }
     // file lists read without the state locked (only for a possible relink, which is rare)

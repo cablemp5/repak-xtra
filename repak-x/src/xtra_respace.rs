@@ -508,6 +508,16 @@ mod tests {
             assert_eq!(crate::xtra_tags::of(&state.lock().unwrap(), to), ["t"]);
         }
         assert_eq!(crate::xtra_fingerprints::records(&a, &state).len(), before.len());
+        // and one whose .pak was read and whose companions went before they were
+        let (seen, walked) = (crate::xtra_fingerprints::records(&a, &state), files(&a));
+        std::fs::rename(&cap, &hat).unwrap();
+        let half = || walked.iter().map(|p| if *p == cap { "3:1|-|-".into() } else { crate::xtra_fingerprints::stamp(p) }).collect();
+        follow(&a, &walked, &half, &state, &Default::default(), seen.clone(), &|| true, &|| ());
+        assert_eq!(crate::xtra_fingerprints::records(&a, &state), seen);
+        scan(&a, &state);
+        assert_eq!(crate::xtra_tags::of(&state.lock().unwrap(), &hat), ["t"]);
+        std::fs::rename(&hat, &cap).unwrap();
+        scan(&a, &state);
         // one deleted meanwhile: the next listing records the rest
         let walked = files(&a);
         std::fs::remove_file(&cap).unwrap();
