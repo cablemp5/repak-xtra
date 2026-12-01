@@ -27,7 +27,7 @@ type Mod = { path: string; priority?: number; enabled?: boolean }
 type Hero = { name: string; id: string; skinid?: string; skin_name?: string }
 export type ConflictGroup = { mods: string[]; files: string[]; key?: string } // key: the card's own, kept through renames
 /** xtra_why.rs Hidden: `winner` replaces `files` of `hidden` at a higher priority */
-type Hidden = { hidden: string; winner: string; files: string[] }
+type Hidden = { hidden: string; winner: string; files: string[]; key?: string }
 /** xtra_why.rs LoadOrder: enabled mods that share files. `tied`: the same priority, `unsure`: an order the app does not know,
  *  `unread`: what could not be listed */
 export type Order = { hidden: Hidden[]; tied: [string, string][]; unsure: [string, string][]; unread: string[] }
@@ -89,11 +89,14 @@ export function winAt(mod: Mod, others: Mod[], o: Order | null, find: Find): num
 
 /** The groups to show after a check: the ones shown before keep their place and key (the fresh copy when the check still
  *  has them, else as they were, to show as resolved), then the new ones. Pure. */
+/** A card's own key, given once: a file name can be used again, so no path may name a card. */
+let cards = 0
+const cardKey = () => `card-${++cards}`
 export const groupId = (g: ConflictGroup) => g.mods.map(modId).sort().join('|')
 export function keepSeen(before: ConflictGroup[], now: ConflictGroup[]): ConflictGroup[] {
   const fresh = new Map(now.map(g => [groupId(g), g]))
   const old = new Set(before.map(groupId))
-  return [...before.map(g => ({ ...(fresh.get(groupId(g)) ?? g), key: g.key })), ...now.filter(g => !old.has(groupId(g))).map(g => ({ ...g, key: groupId(g) }))]
+  return [...before.map(g => ({ ...(fresh.get(groupId(g)) ?? g), key: g.key })), ...now.filter(g => !old.has(groupId(g))).map(g => ({ ...g, key: cardKey() }))]
 }
 
 /** Mods grouped by exactly the files they share: three mods that all change the same seven materials are one group, not
@@ -311,7 +314,7 @@ export default function ConflictsPanel({ clashes, mods = [], characterData = [],
       const fresh = new Map(order.hidden.map(h => [id(h), h]))
       const old = new Set(seenHidden.current.map(id))
       const mine = (h: Hidden) => !scope || [h.hidden, h.winner].some(p => modId(p) === modId(scope))
-      seenHidden.current = [...seenHidden.current.map(h => fresh.get(id(h)) ?? h), ...order.hidden.filter(h => !old.has(id(h)) && mine(h))]
+      seenHidden.current = [...seenHidden.current.map(h => ({ ...(fresh.get(id(h)) ?? h), key: h.key })), ...order.hidden.filter(h => !old.has(id(h)) && mine(h)).map(h => ({ ...h, key: cardKey() }))]
     }
     return seenHidden.current
   }, [order, moving, scope])
@@ -361,14 +364,14 @@ export default function ConflictsPanel({ clashes, mods = [], characterData = [],
             <section className="cf-hidden" aria-labelledby="cf-hidden-title">
               <h3 id="cf-hidden-title" className="cf-section">
                 <button type="button" aria-expanded={showHidden} aria-controls="cf-hidden-list" onClick={() => setShowHidden(v => !v)}>
-                  <ChevronRight size={14} className="cf-caret" aria-hidden="true" />Hidden by a higher priority mod
+                  <ChevronRight size={14} className="cf-caret" aria-hidden="true" />Same files at different priorities
                 </button>
               </h3>
               <div id="cf-hidden-list" className="t-acc-panel" data-open={showHidden} ref={el => el?.toggleAttribute('inert', !showHidden)}>
                 <div className="t-acc-panel-inner">
-                  <p className="cf-sub">These mods are on, but a mod with a higher priority loads above them for the same files. Use this one gives the hidden one the higher priority.</p>
+                  <p className="cf-sub">Mods that share files and have different priorities. One marked Hidden loads below the other. Use this one gives a mod the higher priority.</p>
                   {hidden.map(h => { const g = { mods: [h.hidden, h.winner], files: h.files }
-                    return <Group key={`${modId(h.hidden)}>${modId(h.winner)}`} g={g} heroes={characterData} find={find} hidden order={order} ready={ready}
+                    return <Group key={h.key} g={g} heroes={characterData} find={find} hidden order={order} ready={ready}
                       done={onIn(g, find).length <= 1 || (sureTop(g, order, find) !== undefined && sureTop(g, order, find) === find(h.hidden))} onSetPriority={setPriority} onToggleMod={onToggleMod} onKeep={onKeep} onClose={onClose} /> })}
                 </div>
               </div>
@@ -428,6 +431,8 @@ if (import.meta.env.DEV) {
   const before = keepSeen([], [g1, g2]).map(g => ({ ...g, mods: renamed(g.mods, 'm/C_P.pak', 'm/C_99999999_P.pak') }))
   const after = keepSeen(before, [{ mods: ['m/C_99999999_P.pak', 'm/D_9999999_P.pak'], files: ['x'] }, { mods: ['m/E.pak', 'm/F.pak'], files: [] }])
   console.assert(after.length === 3 && after[0].mods === before[0].mods && after[1].files[0] === 'x' && after[1].key === before[1].key && after[2].mods[0] === 'm/E.pak', 'a fixed group stays, a renamed one is refreshed and keeps its card, a new one goes last', after)
+  const reused = keepSeen(keepSeen([], [g1]).map(g => ({ ...g, mods: renamed(g.mods, 'm/A_9999999_P.pak', 'm/A_99999999_P.pak') })), [g1])
+  console.assert(reused.length === 2 && reused[0].key !== reused[1].key, 'a path used again is a new card with its own key', reused)
   const two = renamed(renamed(['m/S_1.pak', 'm/S_2.pak'], 'm/S_1.pak', 'm/S_3.pak'), 'm/S_2.pak', 'm/S_1.pak')
   console.assert(two.join() === 'm/S_3.pak,m/S_1.pak', 'a reused name never takes over an older row')
   const inA = { mods: ['m/A/Skin.pak', 'm/A/Icons.pak'], files: [] }, inB = { mods: ['m/B/Skin.pak', 'm/B/Icons.pak'], files: [] }
