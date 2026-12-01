@@ -23,6 +23,7 @@ import { UpdateModal as UpdateAppModal, WhatsNewModal as ChangelogModal } from '
 import PromiseTransitionLoader from './components/PromiseTransitionLoader'
 import { AuroraText } from './components/ui/AuroraText'
 import { AlertProvider, useAlert } from './components/AlertHandler'
+import { modId, showInLibrary, useScreenLinks } from './custom/showInLibrary' // repakxtra
 import { offerUndoDelete, type TrashedMod } from './custom/undoDelete'
 import { checkUnreadable } from './custom/unreadable' // repakxtra
 import { holdKeys } from './custom/holdKeys' // repakxtra
@@ -833,12 +834,14 @@ function App() {
   }
 
 
-  const handleCheckClashes = async () => {
+  const conflictsAt = useRef<string | null>(null) // repakxtra: the mod Check conflicts opens at (a Conflict badge)
+  const handleCheckClashes = async (at?: string) => {
     try {
       await withPromiseTransitionLoader('Checking conflicts...', async () => {
         console.debug('[Conflicts] Starting global conflict check')
         setStatus('Checking for clashes...')
         clashScopeModPath.current = null
+        conflictsAt.current = at ?? null // repakxtra
         const result = await invoke('check_mod_clashes') as any
         setClashes(result)
         setPanel('clash', true)
@@ -987,6 +990,7 @@ function App() {
         console.debug('[Conflicts] Starting single-mod conflict check', { modPath: mod.path })
         setStatus(`Checking conflicts for ${mod.customName || mod.mod_name || 'mod'}...`)
         clashScopeModPath.current = mod.path
+        conflictsAt.current = null // repakxtra
         const conflicts = await invoke('check_single_mod_conflicts', { modPath: mod.path }) as SingleModConflict[]
 
         // Transform SingleModConflict objects to ModClash format for the ClashPanel
@@ -1134,16 +1138,7 @@ function App() {
         return
       }
 
-      setSelectedFolderId('all')
-      setLocalSearch('')
-      setSearchQuery('')
-      setSelectedCharacters(new Set())
-      setSelectedCategories(new Set())
-      setFilterTag('')
-      // Scroll even if this mod is already selected
-      lastRevealedModRef.current = null
-      revealSection(target.path) // repakxtra
-      setSelectedMod(target)
+      showInLibrary([target.path]) // repakxtra: the one jump (jumpToMods)
       if (!isRightPanelOpen) {
         setLeftPanelWidth(lastPanelWidth > 60 ? lastPanelWidth : 70)
         setIsRightPanelOpen(true)
@@ -2954,20 +2949,9 @@ function App() {
     sameMods.current.push(...items)
     const names = items.map(i => nameKey(i.path))
     const one = items.length === 1
-    const show = async () => {
-      setView('library')
-      const fresh = await loadMods()
-      const found = fresh.filter(m => items.some(i => i.path.toLowerCase() === m.path.toLowerCase()))
-      if (!found.length) return
-      setSearchQuery('')
-      revealSection(found[0].path) // repakxtra
-      setSelectedMod(found[0])
-      if (!one) setSelectedMods(new Set(found.map(m => m.path)))
-      requestAnimationFrame(() => focusRow(found[0].path))
-    }
     alert.info(one ? 'Already installed' : `${items.length} mods already installed`,
       one ? `Kept your copy of ${names[0]}.` : `Kept your copies of ${list(items.length > 3 ? [...names.slice(0, 3), `${items.length - 3} more`] : names)}.`,
-      { action: { label: one ? 'Show it' : 'Show them', onClick: () => void show() } })
+      { action: { label: one ? 'Show it' : 'Show them', onClick: () => showInLibrary(items.map(i => i.path)) } })
   })
   const stableClearRenaming = useStableCallback(() => setRenamingModPath(null))
   const stableRenameBlocked = useStableCallback(() =>
@@ -3164,6 +3148,33 @@ function App() {
       }
     })
   }, [folderMods, modState, isEncrypted, sortBy, sortDirection, brokenVersion])
+
+  // repakxtra: the one jump to mods in the Library (custom/showInLibrary.ts). Filters clear only when they hide one of them
+  const closeOver = useStableCallback(() => { setPanel('settings', false); setPanel('clash', false); setPanel('tools', false) })
+  const jumpToMods = useStableCallback(async (paths: string[]) => {
+    const want = new Set(paths.map(modId))
+    const wanted = (list: ModRecord[]) => list.filter(m => want.has(modId(m.path)))
+    closeOver()
+    setView('library')
+    let found = wanted(mods)
+    if (found.length < want.size) found = wanted(await loadMods())
+    if (!found.length) { alert.warning('Not in the Library', `${paths.length === 1 ? `${nameKey(paths[0])} is` : 'These mods are'} no longer installed under that name.`); return }
+    if (found.some(m => !keepMod(m, true) || !inFolder(m))) showAll()
+    if (!found.every(matchesState(modState, isEncrypted))) setModState('all')
+    if (selectedMod && modId(selectedMod.path) === modId(found[0].path)) setSelectedMod(null) // the list scrolls only to a newly viewed mod
+    revealSection(found[0].path)
+    if (found.length > 1) setSelectedMods(new Set(found.map(m => m.path)))
+    requestAnimationFrame(() => { setSelectedMod(found[0]); focusRow(found[0].path) })
+  })
+  const showConflictsAt = useStableCallback((path: string) => { void handleCheckClashes(path) })
+  useScreenLinks(jumpToMods, showConflictsAt, closeOver)
+  // the details panel's folder, hero, and tag: that filter, with the others cleared only when they would hide the mod itself
+  const narrowTo = (mod: ModRecord) => ({ folder, hero, tag }: { folder?: string; hero?: string; tag?: string }) => {
+    if (!keepMod(mod, true) || !inFolder(mod)) showAll()
+    if (folder) setSelectedFolderId(folder)
+    if (hero) setSelectedCharacters(new Set([hero]))
+    if (tag) setFilterTag(tag)
+  }
 
   // repakxtra: the built-in mods head the list (custom/builtinRows.ts), unless a hero, type or tag filter or a folder
   // narrows it: a search matches their names, the On / Off switch their state
@@ -3857,6 +3868,7 @@ function App() {
           clashes={clashes}
           mods={mods}
           characterData={characterData}
+          at={conflictsAt.current} /* repakxtra */
           scope={clashScopeModPath.current} /* repakxtra: a mod's own check lists only its hidden pairs */
           onSetPriority={handleSetPriority}
           onToggleMod={stableToggleMod}
@@ -4361,7 +4373,7 @@ function App() {
                 </div>
                 <div className="header-actions" data-tour="header-actions">
                   {/* repakxtra: no Asset Explorer button and no dividers here: it opens from Tools, a mod's menu, and its details */}
-                  <button onClick={handleCheckClashes} className="btn-ghost btn-check-conflicts" data-hotkey="C"
+                  <button onClick={() => handleCheckClashes()} className="btn-ghost btn-check-conflicts" data-hotkey="C"
                     title={conflictCount ? `${conflictCount === 1 ? 'A group of enabled mods conflicts' : `${conflictCount} groups of enabled mods conflict`}: check which` : 'Check for conflicts'}>
                     <Layers className="warning-icon" style={{ color: 'var(--accent-primary)', width: '18px', height: '18px' }} />
                     {/* repakxtra: says how many while there are any, in words, even where the label otherwise folds away (theme.css) */}
@@ -4609,6 +4621,7 @@ function App() {
                     characterData={characterData}
                     onUpdateMod={() => handleInitiateUpdate(selectedMod)}
                     onShowInAssetExplorer={() => handleShowInAssetExplorer([selectedMod.path])}
+                    onNarrow={narrowTo(selectedMod)} // repakxtra
                   />
                 </div>
                 {/* repakxtra: the second Contents tree is gone, ModDetailsPanel's File Contents already lists the same files */}
@@ -4699,6 +4712,7 @@ function App() {
                 handleRenameFolder(contextMenu.folder.id, contextMenu.folder.name)
               }
             }}
+            onShowInLibrary={contextMenu.fromLoadout && contextMenu.mod ? (m => () => showInLibrary([m.path]))(contextMenu.mod) : undefined /* repakxtra */}
             onCheckConflicts={() => contextMenu.mod && handleCheckSingleModClashes(contextMenu.mod)}
             onUpdateMod={() => contextMenu.mod && handleInitiateUpdate(contextMenu.mod)}
             onSendToVfxUpdater={() => contextMenu.mod && handleSendToVfxUpdater(contextMenu.mod)}

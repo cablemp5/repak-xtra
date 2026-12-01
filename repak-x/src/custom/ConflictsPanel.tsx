@@ -17,6 +17,7 @@ import { LoadoutTag } from './LoadoutTag'
 import { useShownBusy } from './shownBusy'
 import Duplicates, { type DupMod } from './Duplicates'
 import { modBase } from './loadoutIdentity'
+import { modId } from './showInLibrary'
 
 type Clash = { file_path: string; mod_paths: string[]; files?: string[] }
 type Mod = { path: string; priority?: number; enabled?: boolean }
@@ -141,9 +142,10 @@ export function describe(g: ConflictGroup, heroes: Hero[]) {
 }
 
 /** `hidden`: a hidden pair's card (the hidden mod first), with Load on top in place of Keep this one. */
-function Group({ g, heroes, find, done, hidden, onSetPriority, onToggleMod, onKeep, onClose }: {
+function Group({ g, heroes, find, done, hidden, target, onSetPriority, onToggleMod, onKeep, onClose }: {
   g: ConflictGroup; heroes: Hero[]; find: (path: string) => Mod | undefined; done: boolean
   hidden?: { top: number }
+  target?: boolean // the screen opened for one of its mods (a Conflict badge): marked for a moment
   onSetPriority?: (path: string, priority: number, special?: boolean) => void; onToggleMod?: (path: string) => void
   onKeep?: (keep: string, others: Mod[]) => unknown; onClose: () => void
 }) {
@@ -156,7 +158,7 @@ function Group({ g, heroes, find, done, hidden, onSetPriority, onToggleMod, onKe
   const title = hidden ? `${nameKey(find(g.mods[1])?.path ?? g.mods[1])} hides ${nameKey(find(g.mods[0])?.path ?? g.mods[0])}` : d.title
   const portrait = d.hero ? resolveHeroImage(d.hero, heroes) : undefined
   return (
-    <section className={`cf-group${done ? ' is-resolved' : ''}`}>
+    <section className={`cf-group${done ? ' is-resolved' : ''}${target ? ' is-target' : ''}`}>
       <div className="cf-head">
         {portrait && <img className="cf-hero" src={portrait} alt="" />}
         {done && <span className="cf-resolved" role="status"><Check size={13} strokeWidth={2.5} />Resolved</span>}
@@ -224,13 +226,14 @@ function Group({ g, heroes, find, done, hidden, onSetPriority, onToggleMod, onKe
 }
 
 /** `scope`: a mod's own conflict check, whose hidden section lists only that mod's pairs. */
-export default function ConflictsPanel({ clashes, mods = [], characterData = [], scope, onSetPriority, onToggleMod, onKeep, onRemoveDuplicates, onClose }: {
-  clashes: Clash[]; mods?: Mod[]; characterData?: Hero[]; scope?: string | null
+export default function ConflictsPanel({ clashes, mods = [], characterData = [], scope, at, onSetPriority, onToggleMod, onKeep, onRemoveDuplicates, onClose }: {
+  clashes: Clash[]; mods?: Mod[]; characterData?: Hero[]; scope?: string | null; at?: string | null // the mod whose groups it opens at
   onSetPriority?: (path: string, priority: number, special?: boolean) => void; onToggleMod?: (path: string) => void
   onKeep?: (keep: string, others: Mod[]) => unknown; onClose: () => void
   onRemoveDuplicates?: (paths: string[]) => Promise<unknown> // repakxtra: Duplicates' copies to Recently deleted
 }) {
   useHeroImages()
+  const [target, setTarget] = useState(at ? modId(at) : null)
   const { ref: dialog, onKeyDown: trap } = useDialogFocus(true, onClose) // focus inside, Tab stays inside, Esc closes, back to the opener on close
   // Every group seen since the screen opened stays, in its place: a priority change makes the app check again, and a
   // group it fixed is no longer in the new list, so it would vanish instead of saying Resolved (as Keep this one does)
@@ -265,6 +268,12 @@ export default function ConflictsPanel({ clashes, mods = [], characterData = [],
   }, [clashes])
   const spinHidden = useShownBusy(hidden === null && !hiddenFailed)
   const [showHidden, setShowHidden] = useState(false) // folded: a load order question, rarer than a clash (Tesler, Occam)
+  useEffect(() => {
+    if (!target) return
+    dialog.current?.querySelector('.cf-group.is-target')?.scrollIntoView({ block: 'start' })
+    const t = setTimeout(() => setTarget(null), 2400)
+    return () => clearTimeout(t)
+  }, [target])
   const open = groups.filter(g => !resolved(g, find)).length // still conflicting, as mods are switched here
   const allDone = groups.length > 0 && open === 0
   return (
@@ -292,7 +301,7 @@ export default function ConflictsPanel({ clashes, mods = [], characterData = [],
         <div className="modal-body cf-body">
           {groups.length === 0
             ? <p className="cf-empty">No conflicts: no two mods that are on share files at the same priority.</p>
-            : groups.map(g => <Group key={g.mods.map(stemOf).join('|')} g={g} heroes={characterData} find={find} done={resolved(g, find)}
+            : groups.map(g => <Group key={g.mods.map(stemOf).join('|')} g={g} heroes={characterData} find={find} done={resolved(g, find)} target={Boolean(target && g.mods.some(m => modId(m) === target))}
                 onSetPriority={onSetPriority} onToggleMod={onToggleMod} onKeep={onKeep} onClose={onClose} />)}
           {spinHidden && <p className="su-note why-checking"><LoaderCircle size={14} className="scan-status-spin" aria-hidden="true" /> Checking for hidden mods…</p>}
           {hiddenFailed && <p className="su-note">Could not check for mods hidden by a higher priority mod.</p>}

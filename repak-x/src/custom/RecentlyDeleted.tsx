@@ -10,6 +10,8 @@ import { formatFileSize } from '../utils/format'
 import { type DeletedLoadout, forgetDeleted, nameKey, restoreLoadout, useDeletedLoadouts } from './loadoutStore'
 import { ModName, plural } from './modName'
 import { runOp } from './opDialogs'
+import { showLoadout } from './showInLibrary'
+import { restored } from './undoDelete'
 
 type Trashed = { id: string; paths: string[]; size: number; deleted: number; expires: number }
 
@@ -37,7 +39,7 @@ export default function RecentlyDeleted() {
     setBusy(t.id)
     try {
       // game open, or a mod of that name installed since: the shared dialog asks (custom/opDialogs.tsx)
-      if (await runOp('restore this mod', mode => invoke('restore_trashed_mods', { ids: [t.id], mode }))) alert.success('Restored', `${name(t)} is back in the mods folder.`)
+      if (await runOp('restore this mod', mode => invoke('restore_trashed_mods', { ids: [t.id], mode }))) restored(alert, `${name(t)} is back in the mods folder.`, [t.paths[0]])
     } catch (e) {
       alert.error('Not restored', String(e))
     } finally {
@@ -131,7 +133,7 @@ function DeletedLoadouts() {
         done.unsorted ? 'Its collection is gone, so it is in Unsorted.' : '',
         done.lostHotkey ? `Ctrl+${done.lostHotkey} stays with the loadout that has it now.` : '',
       ]
-      alert.success('Restored', notes.filter(Boolean).join(' '))
+      const id = alert.success('Restored', notes.filter(Boolean).join(' '), { action: { label: 'Open', onClick: () => { alert.dismissAlert(id); showLoadout(r.loadout.id) } } })
     } catch (e) {
       alert.warning('Not restored', String(e))
     }

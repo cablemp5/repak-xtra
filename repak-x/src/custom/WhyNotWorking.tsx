@@ -12,6 +12,7 @@ import { riskOf } from './safetyScan'
 import { blockedReason } from './safeOff'
 import { GAME_RUNNING, modsBlocked } from './keepOne'
 import { useDialogFocus } from './dialogFocus'
+import { showInLibrary } from './showInLibrary'
 import { useShownBusy } from './shownBusy'
 import { modBase } from './loadoutIdentity'
 
@@ -82,7 +83,8 @@ export function WhyNotWorking({ alert, onSetPriority }: { alert: ReturnType<type
     setBusy(true)
     try {
       await invoke('toggle_mod', { modPath: path }) // the Library's own switch: the list updates from the folder watcher
-      alert.success(action === 'turn_on' ? 'Turned on' : 'Turned off', `${name}. The game loads the change from the next launch.`)
+      const id = alert.success(action === 'turn_on' ? 'Turned on' : 'Turned off', `${name}. The game loads the change from the next launch.`,
+        { action: { label: 'Show it', onClick: () => { alert.dismissAlert(id); showInLibrary([path]) } } })
       close()
     } catch (e) {
       alert.warning(`Could not turn ${action === 'turn_on' ? 'it on' : 'it off'}`, blockedReason(e) ?? String(e))

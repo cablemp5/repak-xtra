@@ -2,9 +2,10 @@
 import { showKeptOff } from './safeOff'
 import { KO_BEAT } from './ko/render'
 import { useEffect, useRef, useState } from 'react'
-import { Ban, Camera, ChevronLeft, ChevronRight, Image as ImageIcon, ImagePlus, Lock, Pencil, Type, Volume2, VolumeX, WandSparkles, X } from 'lucide-react'
+import { Ban, Camera, ChevronLeft, ChevronRight, Image as ImageIcon, ImagePlus, Library, Lock, Pencil, Type, Volume2, VolumeX, WandSparkles, X } from 'lucide-react'
 import Switch from '../components/ui/Switch'
 import type { LoadoutProps } from './Loadouts'
+import { showInLibrary } from './showInLibrary'
 import { useMediaUrl } from './loadoutMedia'
 import { COVERS, type Cover, type Loadout, type Mod, captureKey, coverFills, displayName, flipMods, memberName, modKey, modsByKey, nameKey, patchLoadout, pickCover } from './loadoutStore'
 import { ModName, ordinal } from './modName'
@@ -420,6 +421,11 @@ export function ModRow({ p, k: key, mod, onToggle, onRename, unsure, children }:
         : <span className="mod-row-main">
             <span className="mod-row-name" onDoubleClick={canRename ? begin : undefined}>{vfxUpdating ? <span className="t-shimmer"><ModName name={k} /></span> : <ModName name={k} />}</span>
             {!onToggle && mod?.enabled && <span className="on-dot" role="img" aria-label="On now" title="This mod is on now" />}
+            {mod && (
+              <button type="button" className="lo-icon row-rename" title="Show in Library" aria-label={`Show ${k} in the Library`} onClick={() => showInLibrary([mod.path])}>
+                <Library size={13} />
+              </button>
+            )}
             {canRename && (
               <button type="button" className="lo-icon row-rename" title={`Rename ${k} (renames its files)`} aria-label={`Rename ${k}`} onClick={begin}>
                 <Pencil size={13} />

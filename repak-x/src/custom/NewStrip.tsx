@@ -7,7 +7,7 @@ import { useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { ArrowRightLeft } from 'lucide-react'
 import CustomDropdown from '../components/CustomDropdown'
-import { type LoadoutProps, createFromMods } from './Loadouts'
+import { type LoadoutProps, addedTo, createFromMods } from './Loadouts'
 import { ModRow } from './loadoutBits'
 import { Num } from './motion'
 import {
@@ -121,7 +121,7 @@ export default function NewStrip(p: LoadoutProps) {
                       action: { label: 'Open', onClick: () => { p.alert.dismissAlert(id); openLoadout(l.id, true) } },
                     })
                   }}
-                  onChange={(id: string) => { const l = readLoadouts().find(x => x.id === id); if (l) { addModToLoadout(l, k); p.alert.success(`Added to ${l.name}`, nameKey(m.path)) } }}
+                  onChange={(id: string) => { const l = readLoadouts().find(x => x.id === id); if (l) { addModToLoadout(l, k); addedTo(p.alert, l, nameKey(m.path)) } }}
                 />
               </div>
             </ModRow>

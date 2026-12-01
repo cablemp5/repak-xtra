@@ -14,6 +14,8 @@ const norm = (path: string) => path.replace(/\//g, '\\').toLowerCase()
 let clashing = new Map<string, Set<string>>()
 let groups = 0
 let version = 0
+/** The clashing mods' paths as the check spelled them. */
+let spelled = new Map<string, string>()
 const listeners = new Set<() => void>()
 const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l) } }
 const set = (next: Map<string, Set<string>>, n = 0) => { clashing = next; groups = n; version++; listeners.forEach(l => l()) }
@@ -55,7 +57,7 @@ export function useConflictWatch(mods: { path: string; enabled?: boolean; modifi
     let live = true
     const t = setTimeout(() => {
       invoke<Clash[]>('check_mod_clashes', { quiet: true })
-        .then(r => { if (live) set(clashPairs(r), countGroups(r)) })
+        .then(r => { if (!live) return; spelled = new Map(r.flatMap(c => c.mod_paths.map(p => [norm(p), p] as const))); set(clashPairs(r), countGroups(r)) })
         .catch(() => { if (live && clashing.size) set(new Map()) }) // no game folder (or the check failed): no stale red marks
     }, 600)
     return () => { live = false; clearTimeout(t) }
@@ -66,6 +68,13 @@ export function useConflictWatch(mods: { path: string; enabled?: boolean; modifi
 export const useConflictCount = () => { useSyncExternalStore(subscribe, () => version); return groups }
 /** Whether this mod clashes with another enabled one. */
 export const useIsConflicting = (path: string) => useSyncExternalStore(subscribe, () => clashing.has(norm(path)))
+
+const NONE: string[] = []
+/** The mods this one clashes with, by name. */
+export const useClashesOf = (path: string) => {
+  const of = useSyncExternalStore(subscribe, () => clashing.get(norm(path)))
+  return of ? [...of].map(k => spelled.get(k) ?? k).sort((a, b) => a.localeCompare(b)) : NONE
+}
 
 /** The badges pointed at or focused now (ConflictBadge.tsx), the newest last: its mod's clashes are the rows tinted. */
 let pointed: { path: string }[] = []

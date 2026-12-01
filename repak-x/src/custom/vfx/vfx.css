@@ -86,11 +86,6 @@
   border: 1px solid var(--panel-border); border-radius: 6px; font-size: 12px; font-weight: 500; color: var(--text-secondary); }
 /* a button: opens that loadout's page in the main window */
 /* the tag's own size, not the app's 36px buttons, and a quiet hover: only the loadout's name brightens a little */
-button.vf-loadouts { min-height: 0; background: none; font-family: inherit; line-height: normal; cursor: pointer; transition: none; }
-button.vf-loadouts:hover:not(:disabled) { border-color: var(--panel-border); background: none; }
-button.vf-loadouts span { transition: color 0.15s ease; }
-button.vf-loadouts:hover span { color: color-mix(in srgb, var(--text-secondary), var(--text-primary) 45%); }
-button.vf-loadouts:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 1px; }
 .vf-loadouts span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vf-loadouts i { flex: none; font-style: normal; font-weight: 400; color: var(--text-secondary); }
 .vf-loadouts b { flex: none; margin-left: 2px; font-weight: 500; color: var(--text-secondary); white-space: pre; }

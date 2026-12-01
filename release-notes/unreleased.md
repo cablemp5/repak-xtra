@@ -97,3 +97,9 @@
 - Limited Select all to visible Library rows when loadout sections are folded
 - Fixed tags after moving, replacing, and restoring mods
 - Paused file list scans and the Mod Updater list with the Library scan
+- Added a menu to +N on the In loadout tag that opens any of the other loadouts, also in the Mod Updater and the Galacta Converter
+- Changed the Conflict badge to a button that opens Check conflicts at that mod's groups
+- Added the mod's loadouts and conflicts to its details, and its folder, hero, and tags there now filter the Library
+- Added Show in Library to loadout page rows, to their right-click menu, and to finished Mod Updater rows
+- Added Open or Show it to the toasts for adding to a loadout, restoring a mod or a loadout, and Why isn't it working
+- Changed jumps to a mod in the Library to clear your search and filters only when they would hide it
