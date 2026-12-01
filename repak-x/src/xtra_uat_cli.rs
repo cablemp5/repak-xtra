@@ -45,6 +45,14 @@ pub(crate) fn cli() -> Option<PathBuf> {
     [beside, Some(workspace)].into_iter().flatten().find(|p| p.is_file())
 }
 
+/// A run of the command line. The search for a class the game moved costs about 20 CPU seconds and gives the same for the same
+/// script objects: it is kept in this file (uassettool-patches 0027), for every process that asks.
+fn tool(exe: &Path) -> std::process::Command {
+    let mut cmd = std::process::Command::new(exe);
+    cmd.env("UASSETTOOL_MOVED", crate::app_dir().join("repakxtra-moved-classes.txt"));
+    cmd
+}
+
 /// Every file under `dir`, with when it was written.
 fn files(dir: &Path) -> Vec<(PathBuf, Option<SystemTime>)> {
     walkdir::WalkDir::new(dir)
@@ -80,7 +88,7 @@ pub(crate) async fn extract(request: &VfxUatRequest<'_>) -> Option<Result<VfxUat
             let out_dir = PathBuf::from(&out);
             std::fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
             let before: std::collections::HashMap<PathBuf, Option<SystemTime>> = files(&out_dir).into_iter().collect();
-            let mut cmd = std::process::Command::new(&exe);
+            let mut cmd = tool(&exe);
             cmd.arg("extract_iostore_legacy").arg(&paks).arg(&out_dir).arg("--aes").arg(crate::install_mod::AES_KEY_HEX);
             if with_deps {
                 cmd.arg("--with-deps");
@@ -416,7 +424,7 @@ pub(crate) fn listing_until(utoc: &Path, paks: &Path, stop: &dyn Fn() -> bool) -
     if let Some(lines) = key.as_ref().and_then(|k| saved_in(&listings(), utoc, k)) {
         return Some(Some(lines));
     }
-    let mut cmd = std::process::Command::new(&exe);
+    let mut cmd = tool(&exe);
     cmd.arg("list_iostore").arg(utoc).arg("--types").arg("--class-marks").arg("--game-paks").arg(paks);
     #[cfg(windows)]
     {
@@ -447,7 +455,7 @@ fn class_line(line: &str) -> Option<(String, String, String)> {
 }
 
 fn start(exe: &Path) -> std::io::Result<Server> {
-    let mut cmd = std::process::Command::new(exe);
+    let mut cmd = tool(exe);
     cmd.arg("serve");
     server_of(cmd)
 }

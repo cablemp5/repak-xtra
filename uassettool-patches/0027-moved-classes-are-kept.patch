@@ -1,0 +1,103 @@
+diff --git a/src/UAssetTool/ZenPackage/ScriptObjectsDatabase.cs b/src/UAssetTool/ZenPackage/ScriptObjectsDatabase.cs
+--- a/src/UAssetTool/ZenPackage/ScriptObjectsDatabase.cs
++++ b/src/UAssetTool/ZenPackage/ScriptObjectsDatabase.cs
+@@ -301,9 +301,98 @@
+     {
+         if (index.IsNull() || !index.IsScriptImport() || _scriptObjectsByIndex.ContainsKey(index.Value))
+             return null;
+-        return _moved.GetOrAdd(index.Value, FindMoved);
++        return _moved.GetOrAdd(index.Value, KnownMoved);
+     }
+ 
++    // repakxtra: FindMoved's answers, kept for these very script objects in the file UASSETTOOL_MOVED names (0027): one search is every
++    // object under every package name, about 20 CPU seconds, and each listing is a process of its own. The answer is a pure
++    // function of the script objects, so the file is keyed by their SHA-256, and its last line is the SHA-256 of what is
++    // above it: another game's file, or one that is cut short or changed, is no file. A class found is hashed once more
++    // at its place before it is used.
++    private const string MovedMagic = "uassettool-moved-1 ";
++
++    private ScriptObjectEntry? KnownMoved(ulong missing)
++    {
++        string? file = Environment.GetEnvironmentVariable("UASSETTOOL_MOVED");
++        if (string.IsNullOrEmpty(file)) return FindMoved(missing);
++        try
++        {
++            if (ReadMoved(file).TryGetValue(missing, out ulong at))
++            {
++                if (at == 0) return null;
++                if (_scriptObjectsByIndex.TryGetValue(at, out var known) && Stands(missing, at)) return known;
++            }
++        }
++        catch { } // a file that cannot be read is no file
++        var found = FindMoved(missing);
++        try
++        {
++            // read again: another listing may have added its own meanwhile. What two write at once only one keeps, the other is searched again
++            var all = ReadMoved(file);
++            all[missing] = found == null ? 0 : found.GlobalIndex;
++            var text = new System.Text.StringBuilder(MovedMagic + ObjectsHash.Value + "\n");
++            foreach (var (m, at) in all.OrderBy(p => p.Key)) text.Append($"{m:x16} {at:x16}\n");
++            string body = text.ToString(), temp = $"{file}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
++            File.WriteAllText(temp, body + "end " + Sha(System.Text.Encoding.UTF8.GetBytes(body)) + "\n");
++            try { File.Move(temp, file, overwrite: true); } catch { File.Delete(temp); }
++        }
++        catch { }
++        return found;
++    }
++
++    /// <summary>The kept answers (0: none) for these script objects, none when the file is not theirs, or not whole.</summary>
++    private Dictionary<ulong, ulong> ReadMoved(string file)
++    {
++        var none = new Dictionary<ulong, ulong>();
++        if (!File.Exists(file)) return none;
++        string text;
++        using (var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
++        using (var reader = new StreamReader(stream)) text = reader.ReadToEnd();
++        int end = text.LastIndexOf("end ", StringComparison.Ordinal);
++        if (end < 0 || !text.StartsWith(MovedMagic + ObjectsHash.Value + "\n", StringComparison.Ordinal)) return none;
++        string body = text.Substring(0, end);
++        if (text.Substring(end) != "end " + Sha(System.Text.Encoding.UTF8.GetBytes(body)) + "\n") return none;
++        var all = new Dictionary<ulong, ulong>();
++        foreach (string line in body.Split('\n', StringSplitOptions.RemoveEmptyEntries).Skip(1))
++        {
++            var p = line.Split(' ');
++            all[ulong.Parse(p[0], System.Globalization.NumberStyles.HexNumber)] = ulong.Parse(p[1], System.Globalization.NumberStyles.HexNumber);
++        }
++        return all;
++    }
++
++    /// <summary>Whether the object at <paramref name="at"/> hashes to the missing index under another script package's name: what
++    /// FindMoved found, without the search.</summary>
++    private bool Stands(ulong missing, ulong at)
++    {
++        const string Script = "/Script/";
++        ulong want = missing & ~(3ul << 62);
++        var tails = _scriptObjectsByName.Where(p => p.Value == at && p.Key.StartsWith(Script, StringComparison.OrdinalIgnoreCase) && p.Key.IndexOf('/', Script.Length) > 0)
++            .Select(p => p.Key.Substring(p.Key.IndexOf('/', Script.Length))).ToList();
++        var packages = _scriptObjectsByName.Keys.Where(k => k.StartsWith(Script, StringComparison.OrdinalIgnoreCase) && k.IndexOf('/', Script.Length) < 0).ToList();
++        foreach (string tail in tails)
++            foreach (string package in packages)
++            {
++                var b = System.Text.Encoding.Unicode.GetBytes((package + tail).Replace(':', '/').Replace('.', '/').ToLowerInvariant());
++                if ((IoStore.CityHash.CityHash64(b, 0, b.Length) & ~(3ul << 62)) == want) return true;
++            }
++        return false;
++    }
++
++    /// <summary>Everything FindMoved reads: each object's path and index, and which indexes there are.</summary>
++    private Lazy<string>? _objectsHash;
++    private Lazy<string> ObjectsHash => System.Threading.LazyInitializer.EnsureInitialized(ref _objectsHash, () => new Lazy<string>(() =>
++    {
++        using var sha = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
++        foreach (var (path, index) in _scriptObjectsByName.OrderBy(p => p.Key, StringComparer.Ordinal))
++            sha.AppendData(System.Text.Encoding.UTF8.GetBytes($"{path}\t{index:x16}\n"));
++        foreach (ulong index in _scriptObjectsByIndex.Keys.Order())
++            sha.AppendData(System.Text.Encoding.UTF8.GetBytes($"{index:x16}\n"));
++        return Convert.ToHexString(sha.GetHashAndReset());
++    }))!;
++
++    private static string Sha(byte[] data) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(data));
++
+     private ScriptObjectEntry? FindMoved(ulong missing)
+     {
+         const string Script = "/Script/";

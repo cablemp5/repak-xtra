@@ -382,7 +382,11 @@ impl<const N: usize> From<[(String, u64); N]> for GameAssets {
 
 /// FNV-1a: the same number for the same key in every build and on every PC, so the saved list stays readable.
 pub(crate) fn fingerprint(key: &str) -> u64 {
-    key.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3))
+    fnv(key.as_bytes())
+}
+
+fn fnv(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3))
 }
 
 static GAME_ASSETS: Mutex<Option<(String, Arc<GameAssets>)>> = Mutex::new(None);
@@ -502,7 +506,8 @@ fn whole_toc(utoc: &Path) -> Result<(), String> {
 /// The asset list from the containers themselves, and whether every one could be read.
 fn read_containers(containers: &[(PathBuf, u64, u64)]) -> (GameAssets, AssetBuilds, bool) {
     let (mut set, mut builds, mut complete) = (GameAssets::default(), AssetBuilds::default(), true);
-    for (utoc, _, at) in containers {
+    let mut holds: HashMap<u64, u64> = HashMap::new();
+    for (bit, (utoc, _, at)) in containers.iter().enumerate() {
         let cl = container_cl(utoc).unwrap_or(0); // a base chunk: older than every patch
         match whole_toc(utoc).and_then(|()| crate::utoc_utils::try_read_utoc(utoc)) {
             Ok(entries) => {
@@ -511,6 +516,7 @@ fn read_containers(containers: &[(PathBuf, u64, u64)]) -> (GameAssets, AssetBuil
                     set.raise(&k, *at);
                     k.rfind('/').iter().for_each(|end| set.raise(&k[..=*end], *at)); // its folder (has_folder)
                     builds.by_package.raise(&k, cl);
+                    *holds.entry(fingerprint(&bare_name(f))).or_default() |= 1u64.checked_shl(bit as u32).unwrap_or(0);
                 }
             }
             Err(e) => {
@@ -523,6 +529,13 @@ fn read_containers(containers: &[(PathBuf, u64, u64)]) -> (GameAssets, AssetBuil
     }
     builds.complete = complete;
     builds.read = Some(std::time::Instant::now());
+    if containers.len() <= 64 {
+        let of = containers.iter().map(|(p, size, at)| (p.file_name().unwrap_or_default().to_string_lossy().to_string(), *size, *at)).collect();
+        let mut pairs: Vec<(u64, u64)> = holds.into_iter().collect();
+        pairs.sort_unstable();
+        let (keys, masks) = pairs.into_iter().unzip();
+        builds.names = Names { of, keys, masks };
+    }
     (set, builds, complete)
 }
 
@@ -531,7 +544,7 @@ fn saved_assets() -> PathBuf {
     crate::app_dir().join("repakxtra-game-assets.bin")
 }
 
-const SAVED_MAGIC: &[u8; 8] = b"RXGAMES1";
+const SAVED_MAGIC: &[u8; 8] = b"RXGAMES2";
 
 /// The next little-endian u64 of `r`, which moves past it.
 fn take_word(r: &mut &[u8]) -> Option<u64> {
@@ -542,10 +555,15 @@ fn take_word(r: &mut &[u8]) -> Option<u64> {
 
 /// The saved list, when it was saved for exactly this `key` (build_key plus the reading code's stamp). Layout,
 /// little-endian u64s after the magic: key length, key bytes, unread, count, then per package its fingerprint,
-/// GameAssets and AssetBuilds value.
+/// GameAssets and AssetBuilds value. Then the names (Names): their count, per name its fingerprint and containers, and the containers' count,
+/// each one's name length, name, size, and time. Last the fingerprint of all of it.
 fn load_saved(file: &Path, key: &str) -> Option<(GameAssets, AssetBuilds)> {
     let bytes = std::fs::read(file).ok()?;
-    let mut r = bytes.strip_prefix(SAVED_MAGIC.as_slice())?;
+    let (body, sum) = bytes.split_last_chunk::<8>()?;
+    if fnv(body) != u64::from_le_bytes(*sum) {
+        return None; // not a byte of it may have changed: a container wrongly taken for one without a name is never asked
+    }
+    let mut r = body.strip_prefix(SAVED_MAGIC.as_slice())?;
     let len = usize::try_from(take_word(&mut r)?).ok()?;
     if r.get(..len)? != key.as_bytes() {
         return None; // another game build's list, or one the reading code has changed since
@@ -553,8 +571,8 @@ fn load_saved(file: &Path, key: &str) -> Option<(GameAssets, AssetBuilds)> {
     r = &r[len..];
     let unread = take_word(&mut r)?;
     let count = usize::try_from(take_word(&mut r)?).ok()?;
-    // exactly `count` records left, checked before allocating: a damaged count is a reread, never a huge allocation
-    if count == 0 || count.checked_mul(24) != Some(r.len()) {
+    // that many records are left, checked before allocating: a damaged count is a reread, never a huge allocation
+    if count == 0 || count.checked_mul(24).is_none_or(|n| n > r.len()) {
         return None;
     }
     let mut set = GameAssets(HashMap::with_capacity(count));
@@ -564,7 +582,23 @@ fn load_saved(file: &Path, key: &str) -> Option<(GameAssets, AssetBuilds)> {
         set.0.insert(fp, at);
         builds.by_package.0.insert(fp, cl);
     }
-    Some((set, builds))
+    let n = usize::try_from(take_word(&mut r)?).ok()?;
+    if n.checked_mul(16).is_none_or(|b| b > r.len()) {
+        return None;
+    }
+    let names = &mut builds.names;
+    for _ in 0..n {
+        names.keys.push(take_word(&mut r)?);
+        names.masks.push(take_word(&mut r)?);
+    }
+    for _ in 0..take_word(&mut r)? {
+        let len = usize::try_from(take_word(&mut r)?).ok()?;
+        let name = std::str::from_utf8(r.get(..len)?).ok()?.to_string();
+        r = &r[len..];
+        names.of.push((name, take_word(&mut r)?, take_word(&mut r)?));
+    }
+    // sorted, as they are searched, and not a byte more
+    (r.is_empty() && names.of.len() <= 64 && names.keys.windows(2).all(|w| w[0] < w[1])).then_some((set, builds))
 }
 
 fn save(file: &Path, key: &str, set: &GameAssets, builds: &AssetBuilds) -> std::io::Result<()> {
@@ -580,6 +614,16 @@ fn save(file: &Path, key: &str, set: &GameAssets, builds: &AssetBuilds) -> std::
             out.extend_from_slice(&w.to_le_bytes());
         }
     }
+    let names = &builds.names;
+    let pairs = names.keys.iter().zip(&names.masks).flat_map(|(k, m)| [*k, *m]);
+    std::iter::once(names.keys.len() as u64).chain(pairs).chain([names.of.len() as u64]).for_each(|w| out.extend_from_slice(&w.to_le_bytes()));
+    for (name, size, at) in &names.of {
+        out.extend_from_slice(&(name.len() as u64).to_le_bytes());
+        out.extend_from_slice(name.as_bytes());
+        [size, at].iter().for_each(|w| out.extend_from_slice(&w.to_le_bytes()));
+    }
+    let sum = fnv(&out);
+    out.extend_from_slice(&sum.to_le_bytes());
     // written beside it and swapped in, so a crash mid-write never leaves half a list that loads
     let tmp = file.with_extension("bin.tmp");
     std::fs::write(&tmp, &out)?;
@@ -601,6 +645,45 @@ pub(crate) struct AssetBuilds {
     read: Option<std::time::Instant>,
     /// how often the same ones could not be read again
     tries: u32,
+    /// which containers hold a package of which name
+    names: Names,
+}
+
+/// Which of the game's containers hold a package of a name (its bare name, lowercase), by the containers' own file lists: the material
+/// check asks a container only for names it lists (xtra_vfx_check.rs). Empty when the game has more than 64 containers: then every one is asked.
+#[derive(Default)]
+pub(crate) struct Names {
+    /// the containers in the order of the bits: file name, size, and time, as they were listed
+    of: Vec<(String, u64, u64)>,
+    /// fingerprints of the names, sorted, and beside each its containers (bit i: of[i])
+    keys: Vec<u64>,
+    masks: Vec<u64>,
+}
+
+impl Names {
+    /// Whether `container` (as game_containers gives it) lists a package of this name. None: not told (not the container that was listed).
+    pub(crate) fn hold(&self, container: &(PathBuf, u64, u64), name: &str) -> Option<bool> {
+        let file = container.0.file_name()?.to_string_lossy();
+        let bit = self.of.iter().position(|(n, size, at)| *n == *file && (*size, *at) == (container.1, container.2))?;
+        Some(self.keys.binary_search(&fingerprint(name)).is_ok_and(|i| self.masks[i] >> bit & 1 == 1))
+    }
+}
+
+/// The names of `game_assets(paks)`' list, when it is whole.
+pub(crate) fn names_of(paks: &Path) -> Option<Arc<AssetBuilds>> {
+    asset_builds(paks).filter(|b| b.complete)
+}
+
+impl AssetBuilds {
+    pub(crate) fn names(&self) -> &Names {
+        &self.names
+    }
+}
+
+/// A listed package's bare name: "../../../Marvel/Content/X/MI_A.uasset" is "mi_a".
+fn bare_name(file: &str) -> String {
+    let name = file.rsplit(['/', '\\']).next().unwrap_or(file);
+    name.rsplit_once('.').map_or(name, |(n, _)| n).to_lowercase()
 }
 
 /// Whether the game's asset list has every container in it: only then does "no package of it is newer" hold, and a check
@@ -803,7 +886,9 @@ fn judge(path: &str, m: &Facts, game: &GameAssets) -> Option<Verdict> {
     // an emote an earlier update left without a class (the game crashes on it), or one that still names a class a
     // game update moved (Season 11: AnimNotifyState_SetComponentsInActorVisible). The Mod Updater repairs both
     let (damaged, moved) = m.class_marks;
-    if !m.fixed && damaged + moved > 0 {
+    // (a Blueprint mod whose classes differ from the game's can crash it whatever it points at: that is said below)
+    let differs = m.has_blueprint && matches!(m.layout, Some(Some(_))) && !packages.iter().any(|k| is_animation(k));
+    if !m.fixed && damaged + moved > 0 && !(differs && damaged == 0) {
         let files = |n: usize| if n == 1 { "1 of its files".to_string() } else { format!("{n} of its files") };
         return Some(Verdict {
             path: path.to_string(),
@@ -1297,22 +1382,20 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, app: tauri::AppHandle,
                 && crate::xtra_vfx::partial_stem(&stem).eq_ignore_ascii_case(&stem)
                 && installed_mods.contains(&base(&path.with_file_name(format!("{}.pak", crate::xtra_vfx::original_stem(&stem)))))
         };
-        // mods with animations have their container listed for class marks (class_marks_of). shortcut: animations only,
-        // where Season 11 moved a class; list every mod if a later update moves a class other kinds use
+        // every mod that has a container has it listed for class marks (class_marks_of)
         use rayon::prelude::*;
-        let animated: Vec<PathBuf> = mod_paths
+        let with_classes: Vec<PathBuf> = mod_paths
             .par_iter()
             .filter_map(|p| {
                 if stop() { return None; }
                 let path = PathBuf::from(p);
                 if crate::xtra_setup::is_managed_loader(&path) || crate::xtra_builtins::in_folder(&path) { return None; }
                 let details = crate::compute_mod_details(&path, &state).ok()?;
-                // one without a container has no listing
-                details.files.iter().any(|f| is_package(f) && is_animation(&match_key(f))).then(|| companion(&path, "utoc")).filter(|u| u.is_file())
+                details.files.iter().any(|f| is_package(f)).then(|| companion(&path, "utoc")).filter(|u| u.is_file())
             })
             .collect();
         let asked: Vec<PathBuf> = mod_paths.iter().map(|p| companion(Path::new(p), "utoc")).collect();
-        let (marked, unread) = class_marks_of(&app, &paks, &mods_dir, &build_key(&containers), &asked, &animated, &stop);
+        let (marked, unread) = class_marks_of(&app, &paks, &mods_dir, &build_key(&containers), &asked, &with_classes, &stop);
         let mut verdicts = mod_paths
             .iter()
             .filter_map(|p| {
@@ -1606,17 +1689,32 @@ mod tests {
             set.insert(match_key(f), 100 + i as u64);
             builds.by_package.insert(match_key(f), 3962284 * i as u64);
         }
+        let c = |n: &str| (PathBuf::from(format!("C:/Paks/{n}.utoc")), 10, 20);
+        builds.names = Names { of: vec![("a.utoc".into(), 10, 20), ("b.utoc".into(), 10, 20)], keys: vec![], masks: vec![] };
+        let mut pairs = [(fingerprint("mi_a"), 0b01), (fingerprint("mi_b"), 0b11)];
+        pairs.sort();
+        (builds.names.keys, builds.names.masks) = pairs.into_iter().unzip();
         save(&file, "pakchunk0:1:2", &set, &builds).unwrap();
         let (got, got_builds) = load_saved(&file, "pakchunk0:1:2").expect("same build");
         assert_eq!(got.len(), 2);
         assert_eq!(got.get(&match_key("../../../Marvel/Content/Marvel/B.uasset")), Some(&101));
         assert_eq!(got_builds.by_package.get(&match_key("Marvel/Content/Marvel/B.uasset")), Some(&3962284));
         assert_eq!(got_builds.unread, 7);
+        let held = |n: &str, name: &str| got_builds.names.hold(&c(n), name);
+        assert_eq!([held("a", "mi_a"), held("b", "mi_a"), held("b", "mi_b"), held("a", "mi_c")], [Some(true), Some(false), Some(true), Some(false)]);
+        assert_eq!(held("c", "mi_a"), None, "a container that was not listed is asked");
+        assert_eq!(got_builds.names.hold(&(PathBuf::from("C:/Paks/b.utoc"), 11, 20), "mi_a"), None, "nor one that is another file by now");
         assert!(!got.contains_key(&match_key("Marvel/Content/Marvel/C.uasset")));
         assert!(load_saved(&file, "pakchunk0:1:3").is_none(), "another game build's list is not used");
         let bytes = std::fs::read(&file).unwrap();
         std::fs::write(&file, &bytes[..bytes.len() - 5]).unwrap();
         assert!(load_saved(&file, "pakchunk0:1:2").is_none(), "a cut-off file is not used");
+        for at in [9, bytes.len() / 2, bytes.len() - 20, bytes.len() - 1] {
+            let mut one = bytes.clone();
+            one[at] ^= 1;
+            std::fs::write(&file, &one).unwrap();
+            assert!(load_saved(&file, "pakchunk0:1:2").is_none(), "one changed byte at {at}: read again");
+        }
         // the count after magic, key length, key and unread: a damaged one is refused before anything is allocated
         let mut damaged = bytes.clone();
         let at = 8 + 8 + "pakchunk0:1:2".len() + 8;
