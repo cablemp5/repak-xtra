@@ -7,6 +7,7 @@
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
@@ -222,7 +223,7 @@ pub fn xtra_vfx_release(window: Window, token: String) {
 /// its progress per mod).
 /// Each scan asks only for a mod it has work for, so a no means work is left: noted for xtra_scan_stopped.
 pub(crate) fn background_may_run() -> bool {
-    let ok = !held() && background_free();
+    let ok = !stopping();
     if ok {
         READ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     } else {
@@ -231,9 +232,35 @@ pub(crate) fn background_may_run() -> bool {
     ok
 }
 
-/// The header's Pause or Cancel is on.
+tokio::task_local! {
+    /// A scan's own stop, set once the Library was answered without it (`answered`): it ends then, also when a Resume or the
+    /// end of an update comes before it noticed.
+    static OVER: Arc<AtomicBool>;
+}
+/// The scans that were answered for and still end.
+static ENDING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// This scan's own stop, for the part of it that runs on another thread (`as_scan`).
+pub(crate) fn over() -> Arc<AtomicBool> {
+    OVER.try_with(Arc::clone).unwrap_or_default()
+}
+
+pub(crate) async fn as_scan<T>(over: Arc<AtomicBool>, work: impl std::future::Future<Output = T>) -> T {
+    OVER.scope(over, work).await
+}
+
+/// The header's Pause or Cancel is on, or this scan was stopped by it before.
 pub(crate) fn held() -> bool {
-    HELD.load(std::sync::atomic::Ordering::Relaxed)
+    HELD.load(std::sync::atomic::Ordering::Relaxed) || OVER.try_with(|o| o.load(std::sync::atomic::Ordering::Relaxed)).unwrap_or(false)
+}
+
+/// Waits until no scan that was stopped still ends (a few seconds at most): it saves its answers whole, and would write back
+/// what is dropped from them meanwhile. Not on an async thread.
+pub(crate) fn wait_for_ending() {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while ENDING.load(std::sync::atomic::Ordering::SeqCst) > 0 && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
 }
 
 /// The background scans may not go on.
@@ -277,14 +304,22 @@ pub(crate) async fn unless_held<T>(work: impl std::future::Future<Output = T>) -
 /// the middle (a mod's 400 decoded materials read in one go, up to 5 s) ends by itself meanwhile, with the scan still
 /// in its turn. What that still found shows when it is done.
 pub(crate) async fn answered(app: tauri::AppHandle, scan: impl std::future::Future<Output = Result<usize, String>> + Send + 'static) -> Result<usize, String> {
-    let scan = match ended_soon(stopping, tauri::async_runtime::spawn(scan)).await {
+    let over: Arc<AtomicBool> = Arc::default();
+    let scan = match ended_soon(stopping, tauri::async_runtime::spawn(as_scan(over.clone(), scan))).await {
         Ok(done) => return done.map_err(|e| e.to_string())?,
         Err(ending) => ending,
     };
+    over.store(true, std::sync::atomic::Ordering::SeqCst);
+    ENDING.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     note_stopped();
     tauri::async_runtime::spawn(async move {
-        if matches!(scan.await, Ok(Ok(found)) if found > 0) {
+        let found = scan.await;
+        ENDING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        if matches!(found, Ok(Ok(found)) if found > 0) {
             let _ = app.emit("xtra-verdicts-changed", ()); // brokenMods.ts VERDICTS_CHANGED
+        }
+        if held() {
+            xtra_scan_release(); // the run's end came before this scan's
         }
     });
     Ok(0)
@@ -1637,6 +1672,15 @@ mod tests {
         let left = ended_soon(|| true, busy).await;
         assert!(t.elapsed().as_millis() < 2000, "{:?}", t.elapsed());
         assert_eq!(left.err().expect("it still runs").await.unwrap(), 7);
+        // a Resume that comes before that part is over does not keep it going: the scan's own stop does not go away
+        let mine: Arc<AtomicBool> = Arc::default();
+        let t = std::time::Instant::now();
+        let scan = tauri::async_runtime::spawn(as_scan(mine.clone(), async {
+            until(held, async { std::thread::sleep(std::time::Duration::from_millis(600)); tokio::time::sleep(std::time::Duration::from_secs(30)).await }).await
+        }));
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        mine.store(true, Relaxed);
+        assert!(scan.await.unwrap().is_none() && t.elapsed().as_secs() < 10 && !held(), "{:?}", t.elapsed());
         let quick = tauri::async_runtime::spawn(async { tokio::time::sleep(std::time::Duration::from_millis(200)).await; 8 });
         assert_eq!(ended_soon(|| true, quick).await.ok().expect("ended in time").unwrap(), 8);
     }

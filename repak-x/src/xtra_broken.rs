@@ -1099,6 +1099,7 @@ fn forget_in(store: &Path, utocs: &[String]) -> usize {
 /// clearance (Nothing to update) stays: the fresh check overwrites it only with what it finds.
 #[tauri::command(async)]
 pub fn xtra_scan_forget(mod_paths: Vec<String>) -> usize {
+    crate::xtra_vfx::wait_for_ending(); // stamp:skip
     let utocs: Vec<String> = mod_paths.iter().map(|p| checked_key(&companion(Path::new(p), "utoc"))).collect();
     // and an earlier "not known": the fresh check decides again (an outdated finding is rewritten by what it finds)
     for p in &mod_paths {
