@@ -507,7 +507,7 @@ const ModItem = memo(function ModItem({
                     {/* repakxtra: on, and clashing with another enabled mod (same priority, same files), right of the file size */}
                     {conflicting && <ConflictBadge path={mod.path} />}
                     {verdict && <VerdictBadge path={mod.path} verdict={verdict} />}
-                    {unreadable && <UnreadableBadge />}{/* repakxtra */}
+                    {unreadable && <UnreadableBadge path={mod.path} name={mod.custom_name} />}{/* repakxtra */}
                     {risk && <RiskBadge path={mod.path} risk={risk} name={mod.custom_name} />}
                     {builtin && (
                         <button type="button" className="mod-type-badge builtin-badge" title={`Made by ${APP_NAME} from your game files. Open it on Home to change it`}

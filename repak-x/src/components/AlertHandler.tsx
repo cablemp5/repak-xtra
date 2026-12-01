@@ -537,6 +537,7 @@ const ToastItem = memo(function ToastItem({ toast, onDismiss, index, footerLift,
     const held = isPaused || hasFocus || isHovered || Boolean(behindModal) || !isPresent; // repakxtra: paused while hovered, focused, leaving, or hidden behind a dialog
 
     const { id, title, description, color, variant, icon, hideIcon, duration, endContent, action, isLoading, progressValue } = toast;
+    const link = toast.link as { label: string; onClick: () => void } | undefined; // repakxtra: where the description leads, beside the action (Undo)
 
     // Only the front toast (index 0) should auto-dismiss
     const shouldAutoDismiss = index === 0;
@@ -615,7 +616,7 @@ const ToastItem = memo(function ToastItem({ toast, onDismiss, index, footerLift,
 
             <div className="toast-content">
                 {title && <div className="toast-title">{title}</div>}
-                {description && <div className="toast-description">{description}</div>}
+                {description && <div className="toast-description">{description}{link && <> <button type="button" className="su-link" disabled={!isPresent} onClick={e => { e.stopPropagation(); link.onClick(); }}>{link.label}</button></>}</div>}{/* repakxtra: link */}
             </div>
 
             {action && (

@@ -4,7 +4,7 @@ import { useEffect } from 'react'
 import { modBase } from './loadoutIdentity'
 import { openLoadout } from './loadoutStore'
 
-const MODS = 'repakxtra-show-mods', OVER = 'repakxtra-close-panels', CONFLICTS = 'repakxtra-show-conflicts'
+const MODS = 'repakxtra-show-mods', OVER = 'repakxtra-close-panels', CONFLICTS = 'repakxtra-show-conflicts', SETTINGS = 'repakxtra-open-settings'
 const send = (name: string, detail?: unknown) => window.dispatchEvent(new CustomEvent(name, { detail }))
 
 /** Opens the Library on these mods: selected, scrolled to, and focused. */
@@ -14,19 +14,28 @@ export const showLoadout = (id: string) => { send(OVER); openLoadout(id) }
 /** Opens Check conflicts scrolled to this mod's groups. */
 export const showConflicts = (path: string) => send(CONFLICTS, path)
 
+/** Settings' pages (components/SettingsPanel.tsx CATEGORIES). */
+export type SettingsPage = 'general' | 'interface' | 'library' | 'storage' | 'trash' | 'crashes' | 'help'
+/** Opens Settings at a page. */
+export const openSettings = (page: SettingsPage) => send(SETTINGS, page)
+/** The link a toast that mentions Recently deleted carries. */
+export const RECENTLY_DELETED = { label: 'Settings > Recently deleted', onClick: () => openSettings('trash') }
+
 /** One spelling per mod, whatever its switch, slashes, and case. Pure. */
 export const modId = (path: string) => modBase(path).replace(/\//g, '\\').toLowerCase()
 
 /** App's answers. They must keep their identity (useStableCallback). */
-export function useScreenLinks(mods: (paths: string[]) => void, conflicts: (path: string) => void, closePanels: () => void) {
+export function useScreenLinks(mods: (paths: string[]) => void, conflicts: (path: string) => void, closePanels: () => void, settings: (page: SettingsPage) => void) {
   useEffect(() => {
     const onMods = (e: Event) => mods((e as CustomEvent<string[]>).detail)
     const onConflicts = (e: Event) => conflicts((e as CustomEvent<string>).detail)
     window.addEventListener(MODS, onMods)
     window.addEventListener(CONFLICTS, onConflicts)
+    const onSettings = (e: Event) => settings((e as CustomEvent<SettingsPage>).detail)
     window.addEventListener(OVER, closePanels)
-    return () => { window.removeEventListener(MODS, onMods); window.removeEventListener(CONFLICTS, onConflicts); window.removeEventListener(OVER, closePanels) }
-  }, [mods, conflicts, closePanels])
+    window.addEventListener(SETTINGS, onSettings)
+    return () => { window.removeEventListener(MODS, onMods); window.removeEventListener(CONFLICTS, onConflicts); window.removeEventListener(OVER, closePanels); window.removeEventListener(SETTINGS, onSettings) }
+  }, [mods, conflicts, closePanels, settings])
 }
 
 if (import.meta.env.DEV) {

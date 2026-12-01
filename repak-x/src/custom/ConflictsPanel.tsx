@@ -295,11 +295,12 @@ export default function ConflictsPanel({ clashes, mods = [], characterData = [],
   // counts only for the list it was read for. A pair fixed here keeps its card to say Resolved, as the groups above do.
   const [read, setRead] = useState<{ mods: Mod[]; order: Order | null } | null>(null) // order null: it could not be read
   const req = useRef(0)
+  const [again, setAgain] = useState(0) // Check again, after a read that failed
   useEffect(() => {
     const id = ++req.current
     const done = (order: Order | null) => { if (id === req.current) setRead({ mods, order }) }
     invoke<Order>('xtra_load_order').then(done, () => done(null))
-  }, [clashes, mods])
+  }, [clashes, mods, again])
   const ready = read?.mods === mods && !renaming
   const order = ready ? read.order : null
   const hiddenFailed = ready && !order
@@ -355,7 +356,7 @@ export default function ConflictsPanel({ clashes, mods = [], characterData = [],
             : groups.map(g => <Group key={g.key} g={g} heroes={characterData} find={find} done={settled(g)} target={Boolean(target && g.mods.some(m => modId(m) === target))}
                 onSetPriority={setPriority} onToggleMod={onToggleMod} onKeep={onKeep} onClose={onClose} order={order} ready={ready} />)}
           {spinHidden && <p className="su-note why-checking"><LoaderCircle size={14} className="scan-status-spin" aria-hidden="true" /> Checking for hidden mods…</p>}
-          {hiddenFailed && <p className="su-note">Could not check for mods hidden by a higher priority mod.</p>}
+          {hiddenFailed && <p className="su-note">Could not read the load order, so no winner is named. <button type="button" className="su-link" onClick={() => { setRead(null); setAgain(n => n + 1) }}>Check again</button></p>}
           {hidden.length > 0 && !spinHidden && (
             <section className="cf-hidden" aria-labelledby="cf-hidden-title">
               <h3 id="cf-hidden-title" className="cf-section">

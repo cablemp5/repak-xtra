@@ -90,12 +90,13 @@ type SettingsPanelProps = {
   isCheckingUpdates: boolean;
   onReplayTour: () => void;
   onOpenShortcuts: () => void;
+  page?: CategoryId | null; // repakxtra: the page it opens at (custom/showInLibrary.ts openSettings)
 };
 
 
-export default function SettingsPanel({ settings, onSave, onClose, theme, setTheme, accentColor, setAccentColor, gamePath, foundGamePath, onUseFoundGamePath, onKeepGamePath, onAutoDetectGamePath, onBrowseGamePath, onSetGamePath, isGamePathLoading, setParallelProcessing, onCheckForUpdates, onViewChangelog, isCheckingUpdates, onReplayTour, onOpenShortcuts }: SettingsPanelProps) {
+export default function SettingsPanel({ page, settings, onSave, onClose, theme, setTheme, accentColor, setAccentColor, gamePath, foundGamePath, onUseFoundGamePath, onKeepGamePath, onAutoDetectGamePath, onBrowseGamePath, onSetGamePath, isGamePathLoading, setParallelProcessing, onCheckForUpdates, onViewChangelog, isCheckingUpdates, onReplayTour, onOpenShortcuts }: SettingsPanelProps) {
   const alert = useAlert();
-  const [activeCategory, setActiveCategory] = useState<CategoryId>('general');
+  const [activeCategory, setActiveCategory] = useState<CategoryId>(page ?? 'general');
   const focus = useDialogFocus(); // repakxtra
   const [query, setQuery] = useState(''); // repakxtra: Settings search, every page at once while it has text
   const searching = Boolean(query.trim());
@@ -110,6 +111,7 @@ export default function SettingsPanel({ settings, onSave, onClose, theme, setThe
   const shows = (id: CategoryId) => searching ? id !== 'trash' && id !== 'crashes' : activeCategory === id;
   const mark = (id: CategoryId) => searching && <span data-page={id} hidden />; // where a page starts, for the search
   const openPage = (id: CategoryId) => { setActiveCategory(id); setQuery('') };
+  useEffect(() => { if (page) openPage(page) }, [page]); // repakxtra: asked for while it is open
   const [hideSuffix, setHideSuffix] = useState(settings.hideSuffix || false);
   const [autoOpenDetails, setAutoOpenDetails] = useState(settings.autoOpenDetails || false);
   const [showHeroIcons, setShowHeroIcons] = useState(settings.showHeroIcons || false);

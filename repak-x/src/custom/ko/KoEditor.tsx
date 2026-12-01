@@ -24,6 +24,7 @@ import ConfirmRow from '../ConfirmRow'
 import { heroMatches } from '../heroAliases'
 import './ko.css'
 import { useSkeletonFill } from '../useSkeletonFill'
+import { openVfxWindow } from '../vfx/handoff'
 
 type Saved = Record<string, { colors?: Record<string, string>; name?: string; hue?: number }>
 const STORE = 'repakxtra.koEditor'
@@ -299,7 +300,8 @@ function Editor({ onInstall, onReplace, alert, blocked, shown }: KoEditorProps &
       const path = await buildKo({ usmapPath: usmap, widgetJson: loaded.widgetJson, widgetRel: hero.widget, roles, colors, name, step: setStep })
       await (replace ? onReplace(replace, path) : onInstall(path))
     } catch (e) {
-      cue('warning'); alert.warning('Could not prepare the KO prompt', e instanceof Error ? e.message : String(e))
+      cue('warning'); const why = e instanceof Error ? e.message : String(e)
+      alert.warning('Could not prepare the KO prompt', why, /Mod Updater/.test(why) ? { action: { label: 'Open Mod Updater', onClick: () => { void openVfxWindow() } } } : undefined)
     } finally { setStep(null) }
   }
 

@@ -15,10 +15,14 @@ import { useDialogFocus } from './dialogFocus'
 import { flippedPath } from './loadoutIdentity'
 import { showInLibrary } from './showInLibrary'
 import { useShownBusy } from './shownBusy'
+import { sourceOf } from './nexusSource'
+import { isUnreadable } from './unreadable'
+import { APP_NAME } from './edition'
+import { openNexusPage } from './nexus'
 import { modBase } from './loadoutIdentity'
 
 type Action = 'turn_on' | 'turn_off' | 'setup' | 'load_on_top'
-type Finding = { level: 'problem' | 'info'; title: string; detail: string; action?: Action; priority?: number }
+type Finding = { level: 'problem' | 'info'; title: string; detail: string; action?: Action; priority?: number; page?: number }
 type Target = { path: string; name?: string }
 const EVENT = 'repakxtra-why'
 const ACTION_LABEL: Record<Action, string> = { turn_on: 'Turn on', turn_off: 'Turn off', setup: 'Open Setup', load_on_top: 'Load on top' }
@@ -34,7 +38,7 @@ export const WhyButton = ({ path, name }: { path: string; name?: string }) => (
 )
 
 const fileName = (path: string) => modBase(path.split(/[\\/]/).pop()!)
-const isOff = (path: string) => /\.bak_repak$/i.test(path)
+const isOff = (path: string) => /\.(bak_repak|pak_disabled)$/i.test(path)
 
 /** Mounted once in App: listens for openWhy. */
 /** `onSetPriority`: the Library's priority change (App.handleSetPriority), which guards a running game, reloads the list,
@@ -61,20 +65,29 @@ export function WhyNotWorking({ alert, onSetPriority }: { alert: ReturnType<type
     if (!path) return
     const id = ++req.current
     const live = () => id === req.current
-    invoke<Finding[]>('xtra_why_mod', { modPath: path }).then(r => {
+    // a mod that closed the app when it was read is never read again here: its finding and buttons are the answer
+    const skip = isUnreadable(path)
+    ;(skip ? Promise.resolve<Finding[]>([]) : invoke<Finding[]>('xtra_why_mod', { modPath: path })).then(r => {
       if (!live()) return
       // what the Library's badges already know: Broken and May crash stop it from working, Ban risk is worth knowing
-      const v = verdictOf(path), risk = riskOf(path)
+      const v = verdictOf(path), risk = riskOf(path), page = sourceOf(path)
       const extra: Finding[] = [
-        ...(v ? [{ level: v.kind === 'broken' || v.kind === 'risky' ? 'problem' : 'info', title: `Marked ${verdictLabel(v.kind)}`, detail: v.reason } as Finding] : []),
+        ...(isUnreadable(path) ? [{ level: 'problem', title: 'Could not be read', detail: `Reading it closed ${APP_NAME}, so it is skipped until the file changes. Delete it in the Library, or replace it with a fixed copy.`,
+          action: isOff(path) ? undefined : 'turn_off', page: page?.id } as Finding] : []),
+        ...(v ? [{ level: v.kind === 'broken' || v.kind === 'risky' ? 'problem' : 'info', title: `Marked ${verdictLabel(v.kind)}`, detail: v.reason,
+          // a Broken mod is fixed by its author's newer copy, a risky or unchecked one by leaving it off
+          action: v.kind !== 'vfx' && !isOff(path) ? 'turn_off' : undefined, page: v.kind === 'broken' ? page?.id : undefined } as Finding] : []),
         ...(risk ? [{ level: 'info', title: 'Marked Ban risk', detail: risk.reason, action: isOff(path) ? undefined : 'turn_off' } as Finding] : []),
       ]
-      setFound([...r, ...extra])
+      // a Broken mod is not one to turn on again
+      setFound([...(v?.kind === 'broken' ? r.map(f => (f.action === 'turn_on' ? { ...f, action: undefined } : f)) : r), ...extra])
     }).catch(e => live() && setError(String(e)))
     // a failed second pass says so: without it the mod is not known to be working
+    if (skip) { setOthers([]); return () => { req.current++ } }
     invoke<Finding[]>('xtra_why_overrides', { modPath: path }).then(r => live() && setOthers(r), () => { if (live()) { setOthers([]); setOthersFailed(true) } })
     return () => { req.current++ }
   }, [target]) // each opening checks again, the same mod too
+  const recheck = () => { setError(null); setFound(null); setOthers(null); setOthersFailed(false); setTarget(t => t && { ...t }) } // Check again: both passes, by the effect's own rules
   if (!target || !path) return null
   const name = target.name || fileName(path)
   const act = async ({ action, priority }: Finding) => {
@@ -105,7 +118,7 @@ export function WhyNotWorking({ alert, onSetPriority }: { alert: ReturnType<type
           <button className="modal-close" onClick={close} aria-label="Close">×</button>
         </div>
         <div className="modal-body">
-          {error ? <p className="su-note">Could not check this mod. {error}</p> : !all || spinFirst // a spinner that showed stays its minimum time
+          {error ? <p className="su-note">Could not check this mod. {error} <button type="button" className="su-link" onClick={recheck}>Check again</button></p> : !all || spinFirst // a spinner that showed stays its minimum time
             ? spinFirst && <p className="su-note why-checking"><LoaderCircle size={14} className="scan-status-spin" aria-hidden="true" /> Checking…</p> : (
             <>
               <ul className="why-list" aria-live="polite">
@@ -113,13 +126,15 @@ export function WhyNotWorking({ alert, onSetPriority }: { alert: ReturnType<type
                   <li key={`${i}:${f.title}`} className={`why-item is-${f.level}`}>
                     {f.level === 'problem' ? <CircleAlert size={16} aria-hidden="true" /> : <Info size={16} aria-hidden="true" />}
                     <div><b>{f.title}</b><span>{f.detail}</span></div>
+                    {f.page && <button type="button" className="lo-text-btn why-act" onClick={() => openNexusPage(f.page!)} title="A newer copy from its author may work">Open mod page</button>}
                     {f.action && <button type="button" className="btn-primary why-act" disabled={busy} onClick={() => act(f)}>{ACTION_LABEL[f.action]}</button>}
                   </li>
                 ))}
                 {spinOthers && <li className="why-item why-more"><LoaderCircle size={16} className="scan-status-spin" aria-hidden="true" />
                   <div><span>Checking other mods that share its files…</span></div></li>}
                 {othersFailed && <li className="why-item is-info"><Info size={16} aria-hidden="true" />
-                  <div><b>Could not check the other mods</b><span>Mods that share its files were not checked, so one may still replace it. Close this and open it again to check again.</span></div></li>}
+                  <div><b>Could not check the other mods</b><span>Mods that share its files were not checked, so one may still replace it.</span></div>
+                  <button type="button" className="lo-text-btn why-act" onClick={recheck}>Check again</button></li>}
                 {!problems && !pending && !othersFailed && <li className="why-item is-ok"><CircleCheck size={16} aria-hidden="true" />
                   <div><b>This mod should be working</b><span>Still not showing? Restart the game: mods load at launch. A mod made for another skin or hero only shows on that one.</span></div></li>}
               </ul>

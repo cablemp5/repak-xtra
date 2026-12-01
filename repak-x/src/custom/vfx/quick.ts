@@ -17,6 +17,7 @@ import { fixInVfxWindow, openVfxWindow, sendReport, utocOf } from './handoff'
 import { plainToastError, STEPS, fixVfxMod, repairOutcome, type VfxReport } from './pipeline'
 import { claimRun, newRunToken, readKeepEncrypted, readNaming, readOriginals, readRepairPolicy, readSafety, releaseRun, runLock } from './prefs'
 import { modStem } from '../loadoutIdentity'
+import { RECENTLY_DELETED, openSettings } from '../showInLibrary'
 
 type Alert = ReturnType<typeof useAlert>
 let reserved = false // one right-click update at a time in this window, taken before anything is awaited
@@ -79,7 +80,8 @@ export async function updateVfxModInPlace(mod: { path: string; utoc_path?: strin
     const paks = await invoke<string | null>('get_game_path').then(d => (d ? d.replace(/[\\/][^\\/]*$/, '') : null)).catch(() => null)
     const usmap = await findUsmap()
     if (!paks || !usmap) {
-      alert.warning(`${name} was not updated`, !paks ? 'Set the game folder in Setup first.' : 'There are no game mappings yet. Open the Mod Updater to get them.', { action: open })
+      alert.warning(`${name} was not updated`, !paks ? 'The game folder is not set. Choose it in Settings, then update the mod again.' : 'There are no game mappings yet. Open the Mod Updater to get them.',
+        { action: paks ? open : { label: 'Open Settings', onClick: () => openSettings('general') } })
       return
     }
     if (!(await claimRun(token, name))) { busy((await runLock())?.name); return }
@@ -122,12 +124,12 @@ export async function updateVfxModInPlace(mod: { path: string; utoc_path?: strin
 function resultToast(r: VfxReport, name: string, alert: Alert, path: string) {
   const show = { label: 'Show report', onClick: () => { sendReport(r); void openVfxWindow() } }
   if (r.decrypted) {
-    alert.showAlert({ color: 'success', duration: 6000, title: `Decrypted: ${name}`, description: "The game's Season 11 check can read it now. The encrypted copy is in Settings > Recently deleted." })
+    alert.showAlert({ color: 'success', duration: 6000, title: `Decrypted: ${name}`, description: "The game's Season 11 check can read it now. The encrypted copy is kept for 7 days in", link: RECENTLY_DELETED })
   } else if (r.status === 'fixed' && r.placed) {
     const warned = r.warnings.length, left = r.counts.left
     const where = left ? 'The original is off and kept for a full update later.' : r.placed.trashed ? 'The original is in Recently deleted.' : r.placed.turnedOff ? 'The original is off.' : ''
     alert.showAlert({
-      color: warned || left || r.counts.ownGame ? 'warning' : 'success', duration: warned || left || r.counts.ownGame ? 0 : 6000, title: `${repairOutcome(r)}: ${name}`, action: show,
+      color: warned || left || r.counts.ownGame ? 'warning' : 'success', duration: warned || left || r.counts.ownGame ? 0 : 6000, title: `${repairOutcome(r)}: ${name}`, action: show, link: !left && r.placed.trashed ? RECENTLY_DELETED : undefined,
       description: [
         r.counts.updated ? `Rebuilt ${plural(r.counts.updated, 'asset')}.` : '',
         left ? `Left out ${plural(left, 'Niagara file')} made for an older game build, so those effects show their usual colors.` : '',

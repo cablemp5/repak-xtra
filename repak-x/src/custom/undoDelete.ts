@@ -4,7 +4,7 @@ import { invoke } from '@tauri-apps/api/core'
 import type { useAlert } from '../components/AlertHandler'
 import { isModLoader, nameKey as displayName } from './loadoutStore'
 import { gameClosed, runOp } from './opDialogs'
-import { showInLibrary } from './showInLibrary'
+import { RECENTLY_DELETED, showInLibrary } from './showInLibrary'
 
 export type TrashedMod = { id: string; path: string }
 
@@ -20,7 +20,8 @@ export function restored(alert: ReturnType<typeof useAlert>, what: string, from:
 export function offerUndoDelete(alert: ReturnType<typeof useAlert>, entries: TrashedMod[], reload: () => Promise<unknown>, blocked: () => boolean, label?: string, stayed?: string | null) {
   if (entries.length === 0) return
   const what = label ?? (entries.length === 1 ? displayName(entries[0].path) : `${entries.length} mods`)
-  const id = alert.info(`Deleted ${what}`, `${stayed ? `${stayed}. The rest is kept` : 'Kept'} for 7 days in Settings > Recently deleted.`, {
+  const id = alert.info(`Deleted ${what}`, `${stayed ? `${stayed}. The rest is kept` : 'Kept'} for 7 days in`, {
+    link: RECENTLY_DELETED,
     duration: 10000,
     action: {
       label: 'Undo',

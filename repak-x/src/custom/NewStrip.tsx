@@ -117,7 +117,7 @@ export default function NewStrip(p: LoadoutProps) {
                   addNewLabel="+ New loadout"
                   onAddNew={() => {
                     const l = createFromMods([m.path], nameKey(m.path))
-                    const id = p.alert.success(`${l.name} created`, 'With this mod. Rename it on its page.', {
+                    const id = p.alert.success(`${l.name} created`, 'With this mod, named after it.', {
                       action: { label: 'Open', onClick: () => { p.alert.dismissAlert(id); openLoadout(l.id, true) } },
                     })
                   }}

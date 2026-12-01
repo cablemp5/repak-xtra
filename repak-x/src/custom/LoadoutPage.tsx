@@ -214,7 +214,7 @@ export default function LoadoutPage({ p, l, busy, onToggle, onBack, onPickMedia,
     const from = modKey(mod.path)
     const next = to.trim()
     if (!next || next === nameKey(mod.path)) return
-    if (p.isBlocked()) { p.alert.warning('Game running', 'Cannot rename mods while game is running.'); return }
+    if (p.isBlocked()) { p.alert.warning('Game running', 'Close the game, then rename it again. Mods cannot be renamed while it is running.'); return }
     try {
       const path = await invoke<string>('rename_mod', { modPath: mod.path, newName: next })
       renameModKey(from, modKey(path), true)

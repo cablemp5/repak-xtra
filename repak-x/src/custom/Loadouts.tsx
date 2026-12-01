@@ -20,6 +20,10 @@ import { modalOpen } from './dialogFocus'
 import { plural } from './modName'
 import { type Verdict, verdictOf } from './brokenMods'
 import { brokenShown } from './uiPrefs'
+import { RECENTLY_DELETED } from './showInLibrary'
+import { defaultName } from './smartGroups'
+import { heroOfName } from './heroFilter'
+import { fixInVfxWindow } from './vfx/handoff'
 import { GAME_RUNNING } from './keepOne'
 
 export type LoadoutProps = {
@@ -35,8 +39,18 @@ export type LoadoutProps = {
   onModContextMenu?: (e: React.MouseEvent, mod: Mod, rename?: () => void) => void // a mod row's right-click: the Library's menu for that row (rename: the row's own)
 }
 
-/** A new loadout holding exactly these mods (all of them on), named "Loadout N". */
-export function createFromMods(paths: string[], name?: string) {
+/** The name the mods themselves give (one hero, or the words they share), not taken yet. Null when it is not clear. */
+const nameFor = (paths: string[], details: LoadoutProps['modDetails']) =>
+  defaultName(paths.map(p => ({ key: modKey(p), hero: heroOfName(details?.[p]?.character_name) })), readLoadouts().map(l => l.name))
+/** A loadout just made from mods: its name was worked out from them, or it says where to give it one. */
+function created(alert: LoadoutProps['alert'], l: Loadout, what: string, named: boolean) {
+  const id = alert.success(`${l.name} created`, named ? `${what}.` : `${what}. Rename it on its page.`, {
+    action: { label: 'Open', onClick: () => { alert.dismissAlert(id); openLoadout(l.id, true) } },
+  })
+}
+
+/** A new loadout holding exactly these mods (all of them on), named "Loadout N" when no name is given. */
+export function createFromMods(paths: string[], name?: string | null) {
   const keys = [...new Set(paths.map(modKey))]
   const l: Loadout = { id: crypto.randomUUID(), name: name || nextLoadoutName(readLoadouts().map(x => x.name)), label: 'Other', ...withMods({ on: [], scope: [] }, keys) }
   writeLoadouts([...readLoadouts(), l])
@@ -44,7 +58,7 @@ export function createFromMods(paths: string[], name?: string) {
 }
 
 /** Selection bar: add every selected mod to a loadout (it also starts managing them), or start a new one with them. */
-export function AddToLoadoutField({ paths, alert }: { paths: string[]; alert: LoadoutProps['alert'] }) {
+export function AddToLoadoutField({ paths, alert, details }: { paths: string[]; alert: LoadoutProps['alert']; details?: LoadoutProps['modDetails'] }) {
   const loadouts = useLoadouts()
   return (
     <div className="bulk-field" title="Add the selected mods to a loadout">
@@ -56,10 +70,9 @@ export function AddToLoadoutField({ paths, alert }: { paths: string[]; alert: Lo
         disabled={paths.length === 0}
         addNewLabel="+ New loadout"
         onAddNew={() => {
-          const l = createFromMods(paths)
-          const id = alert.success(`${l.name} created`, `With the ${plural(l.on.length, 'selected mod')}. Rename it on its page.`, {
-            action: { label: 'Open', onClick: () => { alert.dismissAlert(id); openLoadout(l.id, true) } },
-          })
+          const name = nameFor(paths, details)
+          const l = createFromMods(paths, name)
+          created(alert, l, `With the ${plural(l.on.length, 'selected mod')}`, Boolean(name))
         }}
         onChange={(id: string) => {
           const l = readLoadouts().find(x => x.id === id)
@@ -79,7 +92,7 @@ export function addedTo(alert: LoadoutProps['alert'], l: Loadout, what: string) 
 }
 
 /** The Library's right-click "Add to loadout" submenu: a new loadout with these mods, then every loadout. */
-export function LoadoutMenuItems({ paths, alert, close }: { paths: string[]; alert: LoadoutProps['alert']; close: () => void }) {
+export function LoadoutMenuItems({ paths, alert, close, details }: { paths: string[]; alert: LoadoutProps['alert']; close: () => void; details?: LoadoutProps['modDetails'] }) {
   const loadouts = useLoadouts()
   const keys = [...new Set(paths.map(modKey))]
   const addTo = (l: Loadout) => {
@@ -88,10 +101,9 @@ export function LoadoutMenuItems({ paths, alert, close }: { paths: string[]; ale
     close()
   }
   const create = () => {
-    const l = createFromMods(paths)
-    const id = alert.success(`${l.name} created`, `With ${plural(l.on.length, 'mod')}. Rename it on its page.`, {
-      action: { label: 'Open', onClick: () => { alert.dismissAlert(id); openLoadout(l.id, true) } },
-    })
+    const name = nameFor(paths, details)
+    const l = createFromMods(paths, name)
+    created(alert, l, `With ${plural(l.on.length, 'mod')}`, Boolean(name))
     close()
   }
   return (
@@ -122,7 +134,8 @@ export function deleteWithUndo(p: LoadoutProps, l: Loadout) {
     p.alert.warning(`${l.name} not deleted`, `It could not be kept in Recently deleted, so it stays. ${String(e)}`)
     return false
   }
-  const id = p.alert.info(`Deleted ${l.name}`, 'Its mods were not changed. Kept for 7 days in Settings > Recently deleted.', {
+  const id = p.alert.info(`Deleted ${l.name}`, 'Its mods were not changed. Kept for 7 days in', {
+    link: RECENTLY_DELETED,
     duration: 10000,
     action: { label: 'Undo', onClick: () => {
       p.alert.dismissAlert(id)
@@ -160,7 +173,7 @@ export async function runChanges(p: LoadoutProps, l: Loadout, changes: Mod[], ve
       const relevant = new Set([l, ...wasOn].flatMap(o => o.on.map(canonKey)))
       const missing = p.mods.filter(m => relevant.has(modKey(m.path)) && (!details[m.path] || (!details[m.path]!.files?.length && !details[m.path]!.files_partial /* repakxtra: a partial list is complete for skins */ && !skinLooks(details[m.path]!).size)))
       const loaded = await Promise.allSettled(missing.map(async m => { details[m.path] = await invoke<SkinDetails>('get_mod_details', { modPath: m.path }) }))
-      if (loaded.some(r => r.status === 'rejected')) p.alert.warning('Skin check incomplete', 'Some mod details could not be read. Conflicts for those mods could not be checked.')
+      if (loaded.some(r => r.status === 'rejected')) p.alert.warning('Skin check incomplete', 'Some mods could not be read, so clashes with other loadouts may be missed. See Check conflicts in the Library.')
     }
     if (p.isBlocked()) { p.alert.warning(...GAME_RUNNING); return }
     // Mods that will not work or may crash, read before the switch renames their files
@@ -188,7 +201,8 @@ export async function runChanges(p: LoadoutProps, l: Loadout, changes: Mod[], ve
     const risky = flagged.filter(v => v.kind === 'risky').map(v => nameKey(v.path))
     const broken = flagged.filter(v => v.kind === 'broken').map(v => nameKey(v.path))
     const vfx = flagged.filter(v => v.kind === 'vfx').map(v => nameKey(v.path))
-    if (vfx.length) p.alert.warning('Made for the old game files', `${vfx.join(', ')} ${vfx.length === 1 ? 'is a VFX, UI, or material mod' : 'are VFX, UI, or material mods'} from before the last game update. The Mod Updater (Update mods at the top, or right-click > More > Send to Mod Updater) rebuilds ${vfx.length === 1 ? 'it' : 'them'}.`, { duration: 15000 })
+    if (vfx.length) p.alert.warning('Made for the old game files', `${vfx.join(', ')} ${vfx.length === 1 ? 'is a VFX, UI, or material mod' : 'are VFX, UI, or material mods'} from before the last game update. The Mod Updater rebuilds ${vfx.length === 1 ? 'it' : 'them'}.`,
+      { duration: 15000, action: { label: 'Open Mod Updater', onClick: () => void fixInVfxWindow(flagged.filter(v => v.kind === 'vfx').map(v => v.path), false) } })
     if (risky.length) p.alert.warning('May crash the game', `${risky.join(', ')} ${risky.length === 1 ? 'is a Blueprint mod' : 'are Blueprint mods'} from before the last game update. If the game crashes, turn ${risky.length === 1 ? 'it' : 'them'} off and look for an updated version.`, { duration: 15000 })
     if (broken.length) p.alert.warning('Will not work in this game version', `${broken.join(', ')} ${broken.length === 1 ? 'replaces' : 'replace'} game files an update renamed or removed.`, { duration: 15000 })
     const mine = looksOf(after, details, l)

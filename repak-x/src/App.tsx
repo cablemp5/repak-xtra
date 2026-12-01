@@ -23,7 +23,7 @@ import { UpdateModal as UpdateAppModal, WhatsNewModal as ChangelogModal } from '
 import PromiseTransitionLoader from './components/PromiseTransitionLoader'
 import { AuroraText } from './components/ui/AuroraText'
 import { AlertProvider, useAlert } from './components/AlertHandler'
-import { modId, showInLibrary, useScreenLinks } from './custom/showInLibrary' // repakxtra
+import { type SettingsPage, modId, showInLibrary, useScreenLinks } from './custom/showInLibrary' // repakxtra
 import { offerUndoDelete, type TrashedMod } from './custom/undoDelete'
 import { checkUnreadable } from './custom/unreadable' // repakxtra
 import { holdKeys } from './custom/holdKeys' // repakxtra
@@ -2945,7 +2945,7 @@ function App() {
   const stableClearRenaming = useStableCallback(() => setRenamingModPath(null))
   const stableRenameBlocked = useStableCallback(() =>
     lockNarrowed() ? alert.warning('Mod loaded', 'The game has this mod loaded. The lock on its row says how to unload it.') // repakxtra: Galacta Mode
-      : alert.warning('Game running', 'Cannot rename mods while game is running.')
+      : alert.warning('Game running', 'Close the game, then rename it again. Mods cannot be renamed while it is running.')
   )
   // repakxtra: a row's Delete while the game runs: the delete waits for the game to close (handleDeleteMod asks)
   const stableDeleteBlocked = useStableCallback((path?: string) => { if (path) void handleDeleteMod(path) })
@@ -3168,7 +3168,10 @@ function App() {
     requestAnimationFrame(() => { setSelectedMod(found[0]); focusRow(found[0].path) })
   })
   const showConflictsAt = useStableCallback((path: string) => { void handleCheckClashes(path) })
-  useScreenLinks(jumpToMods, showConflictsAt, closeOver)
+  const [settingsPage, setSettingsPage] = useState<SettingsPage | null>(null) // the page Settings opens at (openSettings)
+  const openSettingsAt = useStableCallback((page: SettingsPage) => { closeOver(); setSettingsPage(page); setPanel('settings', true) })
+  useEffect(() => { if (!panels.settings) setSettingsPage(null) }, [panels.settings]) // the header's button opens General again
+  useScreenLinks(jumpToMods, showConflictsAt, closeOver, openSettingsAt)
   // the details panel's folder, hero, and tag: that filter, with the others cleared only when they would hide the mod itself
   const narrowTo = (mod: ModRecord) => ({ folder, hero, tag }: { folder?: string; hero?: string; tag?: string }) => {
     if (!shownMods.some(s => s.path === mod.path)) unhide([mod])
@@ -3283,7 +3286,7 @@ function App() {
         if (gameLocked) {
           alert.warning(
             'Game running',
-            'Cannot rename mods while game is running.'
+            'Close the game, then rename it again. Mods cannot be renamed while it is running.'
           )
           return
         }
@@ -3563,6 +3566,7 @@ function App() {
         // Mirror tag assignment flow used by the main list/context menu
         const typeTracker: Record<string, number> = {}
         let tagsFailed = 0 // repakxtra: said once, not only in the console
+        const untagged = new Set<string>()
         let tagged = false // repakxtra
         for (const mod of modsWithSettings.filter(done)) { // repakxtra: no tags for a mod left out as already installed
           const modType = mod.mod_type || 'Unknown'
@@ -3582,6 +3586,7 @@ function App() {
               } catch (e) {
                 console.error(`Failed to add tag ${tag} to ${fullPath}:`, e)
                 tagsFailed++
+                untagged.add(fullPath)
               }
             }
           }
@@ -3589,7 +3594,8 @@ function App() {
           typeTracker[modType] = count + 1
         }
 
-        if (tagsFailed) alert.warning('Tags not added', `${plural(tagsFailed, 'tag')} could not be added to the new mods. Add them from the mod's details.`)
+        if (tagsFailed) alert.warning('Tags not added', `${plural(tagsFailed, 'tag')} could not be added to the new mods. Right-click a mod, then Assign tag, to add them.`,
+          { action: { label: untagged.size === 1 ? 'Show it' : 'Show them', onClick: () => showInLibrary([...untagged]) } })
         const fresh = modsWithSettings.filter(done) // repakxtra: a mod left out as already installed has no new file to save or source
         // repakxtra: Save as a loadout, the copies already installed included
         const kept = modsWithSettings.flatMap(m => { const s = sameOf(m); return s ? [{ path: s.path, loadouts: m.loadouts }] : [] })
@@ -3896,6 +3902,7 @@ function App() {
 
       {panels.settings && (
         <Suspense fallback={null}><SettingsPanel
+          page={settingsPage} /* repakxtra */
           settings={{ hideSuffix, autoOpenDetails, showHeroIcons, showHeroBg, showModType, showExperimental, enableDrp, parallelProcessing, autoCheckUpdates, holdToDelete, showSubfolderMods, bypassGameRunningLock, galactaMode, allowModOverwrite, launcherType, enableAnimations }}
           onSave={handleSaveSettings}
           onClose={() => setPanel('settings', false)}
@@ -4293,7 +4300,7 @@ function App() {
 
         {!gamePath && (
           <div className="config-warning">
-            <TriangleAlert size={18} style={{ flexShrink: 0 }} /> Game path not configured. <button onClick={() => setPanel('settings', true)} className="btn-link-warning">Configure in Settings</button>
+            <TriangleAlert size={18} style={{ flexShrink: 0 }} /> Game path not configured. <button onClick={() => openSettingsAt('general')} className="btn-link-warning">Configure in Settings</button>
           </div>
         )}
 
@@ -4490,7 +4497,7 @@ function App() {
                   </div>}
 
                   {/* repakxtra: add the selected mods to a loadout */}
-                  <AddToLoadoutField paths={[...selectedFiles]} alert={alert} />
+                  <AddToLoadoutField paths={[...selectedFiles]} alert={alert} details={modDetails} />
                   <MergeSoundsButton paths={[...selectedFiles]} details={modDetails} />{/* repakxtra: two or more sound mods selected */}
 
                   {(() => {
@@ -4693,14 +4700,14 @@ function App() {
             }}
             onToggle={() => contextMenu.mod && handleToggleMod(contextMenu.mod.path)}
             loadoutMenu={contextMenu.mod ? (close => ( /* repakxtra: the right-clicked mod, or the selection it belongs to */
-              <LoadoutMenuItems alert={alert} close={close}
+              <LoadoutMenuItems alert={alert} close={close} details={modDetails}
                 paths={menuSelection.has(contextMenu.mod!.path) ? [...menuSelection] : [contextMenu.mod!.path]} />)) : undefined}
             onRename={() => {
               if (contextMenu.mod) {
                 if (gameLocked) {
                   alert.warning(
                     'Game running',
-                    'Cannot rename mods while game is running.'
+                    'Close the game, then rename it again. Mods cannot be renamed while it is running.'
                   )
                   return
                 }
