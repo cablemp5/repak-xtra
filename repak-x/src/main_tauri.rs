@@ -5461,6 +5461,14 @@ async fn assign_mod_to_folder(
         return Err(error_msg);
     }
 
+    let replaced = aside.as_ref().is_some_and(xtra_ops::Aside::replaced) || taken;
+    if let Some(a) = &aside {
+        let saved = a.save_tags(&state.lock().unwrap());
+        if let Err(e) = saved {
+            if let Some(a) = aside { a.put_back() }
+            return Err(e);
+        }
+    }
     // Move the mod together with its .utoc and .ucas files (IoStore files)
     let moved = if allow_overwrite && mode.is_none() { // repakxtra: mode
         replace_mod_files(&source_path, &dest_path)
@@ -5473,7 +5481,10 @@ async fn assign_mod_to_folder(
         toast_events::emit_move_failed(&window, &error_msg);
         return Err(error_msg);
     }
-    xtra_tags::after_move(&state, game_path, |s| xtra_tags::renamed(s, &source_path, &dest_path, false)); // repakxtra: its tags follow (keys hold the folder; Keep both renames)
+    xtra_tags::after_move(&state, game_path, |s| {
+        if replaced { xtra_tags::set(s, &dest_path, Vec::new()); }
+        xtra_tags::renamed(s, &source_path, &dest_path, false) || replaced
+    }); // repakxtra: its tags follow (keys hold the folder; Keep both renames)
 
     Ok(dest_path.to_string_lossy().into_owned())
     }).await

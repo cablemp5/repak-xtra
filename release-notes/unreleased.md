@@ -1,4 +1,4 @@
-- Added a Sounds tab that replaces hit, kill, killstreak, healing, kill feed, alert, match, and announcer sounds with your own .wav, .mp3, or .ogg files or 14 built-in sounds, and makes them into a mod you install from the install card
+- Added a Sounds tab that replaces hit, kill, killstreak, healing, kill feed, alert, match, and announcer sounds with your own .wav, .mp3, or .ogg files or 15 built-in sounds, and makes them into a mod you install from the install card
 - Added the game's own log to Settings > Crash reports: where and as which hero it crashed, the last 10 seconds of game events, the errors near the end, which mods the game loaded, and Copy log and Save log with your user name, account ids, and login tokens taken out
 - Fixed the game crashing on a headshot or bodyshot hit when a Sounds tab mod replaced those sounds
 - Added each hero's ult voice line to the Sounds tab, as their team hears it and as enemies hear it
@@ -87,8 +87,13 @@
 - Fixed Pause and Cancel waiting up to a minute for the mod a scan was reading: the scan now stops in about a second, also while previews render or a built-in builds
 - Fixed the window freezing for seconds when a scan ended while a built-in was building
 - Changed the Generate button shown before previews are set up to Set up previews, so its label is no longer cut off
-- Changed the Discord cards in Settings to the app's own card color
 - Fixed the Library's Filters headings being unevenly spaced while Heroes is folded shut
 - Changed the Library's Filters sections to start closed for new users, anyone who already uses the app keeps theirs as they are
 - Added a red highlight to the Library: hovering a mod's Conflict badge, or reaching it with Tab, marks the mods it conflicts with
 - Added Group mods by loadout (Settings > Library, or G): the Library can list mods under their loadouts, and each loadout folds and opens
+
+- Restored the original built-in sound names and added Overwatch Elimination
+- Added hero portraits to ultimate voice lines in Sounds
+- Limited Select all to visible Library rows when loadout sections are folded
+- Fixed tags after moving, replacing, and restoring mods
+- Paused file list scans and the Mod Updater list with the Library scan

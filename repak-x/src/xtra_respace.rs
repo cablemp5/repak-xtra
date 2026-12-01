@@ -320,6 +320,16 @@ mod tests {
         scan(&a, &state);
         scan(&a, &state);
         assert_eq!(tags("Top_9999999_P.pak"), ["cap"]);
+        put("BeforeUndo.pak", "undo");
+        set("BeforeUndo.pak", "keep");
+        scan(&a, &state);
+        moved("BeforeUndo.pak", "Skins/BeforeUndo.pak");
+        let trash = dir.path().join("undo.pak");
+        std::fs::rename(p("Skins/BeforeUndo.pak"), &trash).unwrap();
+        scan(&a, &state);
+        std::fs::rename(&trash, p("Skins/BeforeUndo.pak")).unwrap();
+        scan(&a, &state);
+        assert_eq!(tags("Skins/BeforeUndo.pak"), ["keep"]);
         // two that swap places
         set("Skins/Old_9999999_P.pak", "old");
         moved("Top_9999999_P.pak", "Skins/Tmp_9999999_P.pak");

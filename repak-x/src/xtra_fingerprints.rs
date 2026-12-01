@@ -186,7 +186,7 @@ pub fn reconcile(prints: &Prints, found: &[Found], now: u64, hash: &mut dyn FnMu
         }
         let since = p.missing_since.unwrap_or(now);
         if now.saturating_sub(since) <= ORPHAN_SECS {
-            next.insert(k.clone(), Print { missing_since: Some(since), tags_to: Default::default(), ..p.clone() });
+            next.insert(k.clone(), Print { missing_since: Some(since), ..p.clone() });
         }
     }
     for p in next.values_mut() {
@@ -440,7 +440,7 @@ fn fill(state: Arc<Mutex<crate::AppState>>) {
     }
     std::thread::spawn(move || {
         let filling = Filling;
-        let free = crate::xtra_vfx::background_free;
+        let free = || !crate::xtra_vfx::held() && crate::xtra_vfx::background_free();
         loop {
             if !free() {
                 std::thread::sleep(std::time::Duration::from_secs(30));

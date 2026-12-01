@@ -492,8 +492,10 @@ export function VfxUpdaterPanel() {
         const read = (problems.length && modsRef.current?.length ? modsRef.current : fresh).filter(m => !skipsUpdater(m.path))
         const listed = [...read, ...addedRef.current.filter(a => !read.some(m => norm(m.utoc) === norm(a.utoc)))]
         if (problems.length) addLog(`Part of the mods folder could not be read: ${problems.slice(0, 3).join('. ')}${problems.length > 3 ? ` and ${problems.length - 3} more` : ''}`, 'warning')
+        if (!live) return
         // every other mod too: one that may crash and is on is listed, and Update turns it off (nothing here rebuilds it)
         const all = await invoke<PakFile[]>('get_pak_files').catch(() => [] as PakFile[])
+        if (!live) return
         let verdicts: Verdict[] = [], failed = false
         try { verdicts = (await invoke<Verdict[]>('xtra_broken_mods', { modPaths: [...new Set([...listed, ...all].map(m => m.path))] })).filter(keptVerdict) } catch (e) { failed = true; addLog(`Could not check which mods need an update: ${e}`, 'warning') }
         const ours = await invoke<{ path: string; partial: boolean; current: boolean }[]>('xtra_made_mods', { modPaths: listed.map(m => m.path) }).catch(() => [])
@@ -574,8 +576,9 @@ export function VfxUpdaterPanel() {
   // an update elsewhere (a right-click update) changed the mods folder: read it again (this window's own runs reload
   // when they end)
   useEffect(() => {
+    const hold = listen<boolean>('scan-hold-changed', () => { if (!busyRef.current) setReload(n => n + 1) })
     const un = listen('mods_dir_changed', () => { if (!busyRef.current) setReload(n => n + 1) })
-    return () => { un.then(f => f()) }
+    return () => { un.then(f => f()); hold.then(f => f()) }
   }, [])
 
   // a right-click update's report, opened from its toast (Show report): shown under its mod, open
@@ -994,7 +997,7 @@ export function VfxUpdaterPanel() {
         {loadError && (
           <p className="vf-warn" role="alert">
             <AlertTriangle size={14} aria-hidden="true" />
-            <span>The mods folder could not be read{mods?.length ? ', so this is the list from before' : ''}. {loadError.replace(/[.!]?\s*$/, '.')}{' '}
+            <span>{loadError.startsWith('List paused.') ? loadError : `The mods folder could not be read${mods?.length ? ', so this is the list from before' : ''}. ${loadError.replace(/[.!]?\s*$/, '.')}`}{' '}
               <button type="button" className="su-link" disabled={busy} onClick={() => setReload(n => n + 1)}>Try again</button></span>
           </p>
         )}
