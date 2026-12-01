@@ -88,3 +88,4 @@
 - Fixed the window freezing for seconds when a scan ended while a built-in was building
 - Changed the Generate button shown before previews are set up to Set up previews, so its label is no longer cut off
 - Changed the Discord cards in Settings to the app's own card color
+- Fixed the Library's Filters headings being unevenly spaced while Heroes is folded shut

@@ -85,6 +85,12 @@ let asked = false
 /** The mods (path, date, size) the Library listed last, to tell which ones a change added. */
 let seen: Set<string> | null = null
 
+/** The game's mappings, fetched when there are newer ones. One fetch at a time: a run resumed while a paused one's still
+ *  downloads waits for that one, or it would go on with the old ones. */
+let fetching: Promise<void> | null = null
+const mappings = () => (fetching ??= invoke<{ updated?: boolean }>('vfx_check_usmap_update', { force: false }).catch(() => null)
+  .then(u => { fetching = null; if (u?.updated) void verdictsChanged() })) // the Library and an open Mod Updater both read them again
+
 /** Full scans run one at a time: the backend's background checks skip a call while one runs (they answer 0), so a scan
  *  started beside another would end early with half the answers. Each waits for the one before it. */
 let queue: Promise<unknown> = Promise.resolve()
@@ -208,8 +214,7 @@ export function useBrokenWatch(mods: { path: string; modified_date?: number; fil
         return live && forget.length ? invoke('xtra_scan_forget', { modPaths: forget }).catch(e => console.warn('[brokenMods] could not clear earlier checks', e)) : undefined
       })
       // new mappings change which mods wait for them (Waiting for mappings): the badges are read again
-      .then(() => (live ? unlessHeld(invoke<{ updated?: boolean }>('vfx_check_usmap_update', { force: false }).catch(() => null)
-        .then(u => { if (live && u?.updated) void verdictsChanged() })) : undefined)) // the Library and an open Mod Updater both read them again
+      .then(() => (live ? unlessHeld(mappings()) : undefined))
       // every mod for meshes: an update carries the original's meshes as they were, and nothing in the Mod Updater checks them
       // the passes planned above, each through every scan
       .then(() => {
