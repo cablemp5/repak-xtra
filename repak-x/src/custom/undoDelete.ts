@@ -2,14 +2,15 @@
 // its trash id; this toast puts exactly those deletions back.
 import { invoke } from '@tauri-apps/api/core'
 import type { useAlert } from '../components/AlertHandler'
-import { nameKey as displayName } from './loadoutStore'
+import { isModLoader, nameKey as displayName } from './loadoutStore'
 import { gameClosed, runOp } from './opDialogs'
 import { showInLibrary } from './showInLibrary'
 
 export type TrashedMod = { id: string; path: string }
 
 /** Restored, with the way to the mods in the Library (no paths: no button. Keep both gave them names only the backend knows). */
-export function restored(alert: ReturnType<typeof useAlert>, what: string, paths: string[]) {
+export function restored(alert: ReturnType<typeof useAlert>, what: string, from: string[]) {
+  const paths = from.filter(p => !isModLoader(p)) // the Library never lists a loader
   const id = alert.success('Restored', what, paths.length
     ? { action: { label: paths.length === 1 ? 'Show it' : 'Show them', onClick: () => { alert.dismissAlert(id); showInLibrary(paths) } } } : undefined)
 }
