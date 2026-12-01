@@ -1,15 +1,15 @@
 diff --git a/src/UAssetTool/Program.cs b/src/UAssetTool/Program.cs
 --- a/src/UAssetTool/Program.cs
 +++ b/src/UAssetTool/Program.cs
-@@ -3021,6 +3021,8 @@
+@@ -3018,6 +3018,8 @@
+                 
+                 // Additional CLI-equivalent operations for parity
+                 "dump" => DumpAssetJson(request.FilePath, request.UsmapPath),
++                // repakxtra: the bones of meshes and skeletons, and the skeleton a mesh is bound to (0026)
++                "batch_bones" => BonesJson(request.FilePaths, request.UsmapPath),
                  "skeletal_mesh_info" => GetSkeletalMeshInfoJson(request.FilePath, request.UsmapPath),
                  // repakxtra: how many exports of each file the tool could not read (0019)
                  "batch_raw_export_counts" => RawExportCountsJson(request.FilePaths, request.UsmapPath),
-+                // repakxtra: the bones of meshes and skeletons, and the skeleton a mesh is bound to (0026)
-+                "batch_bones" => BonesJson(request.FilePaths, request.UsmapPath),
-                 "to_json" or "batch_to_json" => ToJsonJson(request.FilePath, request.FilePaths, request.UsmapPath, request.OutputPath, request.Compact, request.BasePath),
-                 "compact_json" => ToJsonJson(request.FilePath, request.FilePaths, request.UsmapPath, request.OutputPath, compact: true, basePath: request.BasePath),
-                 "from_json" or "batch_from_json" => FromJsonJson(request.FilePath, request.FilePaths, request.OutputPath, request.UsmapPath, request.BasePath),
 @@ -8369,6 +8371,65 @@
          }
      }
