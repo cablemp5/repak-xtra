@@ -124,6 +124,11 @@ fn told(listed: Vec<(String, String, String)>) -> Option<Vec<String>> {
     Some(found)
 }
 
+/// Whether a check while the app ran found the mod at `utoc`, as it is now, to have packages the game cannot load (class_marks_of).
+pub(crate) fn is_marked(utoc: &Path) -> bool {
+    MARKS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|k| k.get(utoc).cloned()).is_some_and(|(at, _, m)| m.is_some_and(|(d, n)| d + n > 0) && at == crate::xtra_uat_cli::files_of(utoc))
+}
+
 /// A mod's class marks as last found while the app ran: the file they are of, the game build, and the marks (None: it
 /// could not be listed). A listing that has to wait (Pause, the game) leaves these in place, so a badge stays.
 type Found = (Stamp, String, Option<(usize, usize)>);
@@ -507,6 +512,7 @@ fn whole_toc(utoc: &Path) -> Result<(), String> {
 fn read_containers(containers: &[(PathBuf, u64, u64)]) -> (GameAssets, AssetBuilds, bool) {
     let (mut set, mut builds, mut complete) = (GameAssets::default(), AssetBuilds::default(), true);
     let mut holds: HashMap<u64, u64> = HashMap::new();
+    let mut at_path: HashMap<u64, (u64, u64)> = HashMap::new();
     for (bit, (utoc, _, at)) in containers.iter().enumerate() {
         let cl = container_cl(utoc).unwrap_or(0); // a base chunk: older than every patch
         match whole_toc(utoc).and_then(|()| crate::utoc_utils::try_read_utoc(utoc)) {
@@ -516,7 +522,11 @@ fn read_containers(containers: &[(PathBuf, u64, u64)]) -> (GameAssets, AssetBuil
                     set.raise(&k, *at);
                     k.rfind('/').iter().for_each(|end| set.raise(&k[..=*end], *at)); // its folder (has_folder)
                     builds.by_package.raise(&k, cl);
-                    *holds.entry(fingerprint(&bare_name(f))).or_default() |= 1u64.checked_shl(bit as u32).unwrap_or(0);
+                    if f.to_ascii_lowercase().ends_with(".uasset") {
+                        let (name, bit) = (fingerprint(&bare_name(f)), 1u64.checked_shl(bit as u32).unwrap_or(0));
+                        *holds.entry(name).or_default() |= bit;
+                        at_path.entry(fingerprint(&k)).or_insert((name, 0)).1 |= bit;
+                    }
                 }
             }
             Err(e) => {
@@ -530,7 +540,11 @@ fn read_containers(containers: &[(PathBuf, u64, u64)]) -> (GameAssets, AssetBuil
     builds.complete = complete;
     builds.read = Some(std::time::Instant::now());
     if containers.len() <= 64 {
-        let of = containers.iter().map(|(p, size, at)| (p.file_name().unwrap_or_default().to_string_lossy().to_string(), *size, *at)).collect();
+        let of = containers.iter().map(|(p, size, _)| (p.file_name().unwrap_or_default().to_string_lossy().to_string(), *size, file_time(p))).collect();
+        // a name that is at several paths: each path too, so one of them that did not come is told from one that is not there
+        let mut paths: HashMap<u64, usize> = HashMap::new();
+        at_path.values().for_each(|(name, _)| *paths.entry(*name).or_default() += 1);
+        holds.extend(at_path.iter().filter(|(_, (name, _))| paths[name] > 1).map(|(p, (_, mask))| (*p, *mask)));
         let mut pairs: Vec<(u64, u64)> = holds.into_iter().collect();
         pairs.sort_unstable();
         let (keys, masks) = pairs.into_iter().unzip();
@@ -653,25 +667,49 @@ pub(crate) struct AssetBuilds {
 /// check asks a container only for names it lists (xtra_vfx_check.rs). Empty when the game has more than 64 containers: then every one is asked.
 #[derive(Default)]
 pub(crate) struct Names {
-    /// the containers in the order of the bits: file name, size, and time, as they were listed
+    /// the containers in the order of the bits: file name, size, and the file's own time, as they were listed
     of: Vec<(String, u64, u64)>,
-    /// fingerprints of the names, sorted, and beside each its containers (bit i: of[i])
+    /// fingerprints of the names (and of the paths of a name that is at several), sorted, and beside each its containers (bit i: of[i])
     keys: Vec<u64>,
     masks: Vec<u64>,
 }
 
 impl Names {
-    /// Whether `container` (as game_containers gives it) lists a package of this name. None: not told (not the container that was listed).
-    pub(crate) fn hold(&self, container: &(PathBuf, u64, u64), name: &str) -> Option<bool> {
+    /// Which bit `container` (as game_containers gives it) has, when it is the very file that was listed.
+    fn bit(&self, container: &(PathBuf, u64, u64)) -> Option<usize> {
         let file = container.0.file_name()?.to_string_lossy();
-        let bit = self.of.iter().position(|(n, size, at)| *n == *file && (*size, *at) == (container.1, container.2))?;
-        Some(self.keys.binary_search(&fingerprint(name)).is_ok_and(|i| self.masks[i] >> bit & 1 == 1))
+        let at = file_time(&container.0);
+        self.of.iter().position(|(n, size, t)| *n == *file && (*size, *t) == (container.1, at) && at != 0)
+    }
+
+    fn mask(&self, key: u64) -> Option<u64> {
+        self.keys.binary_search(&key).ok().map(|i| self.masks[i])
+    }
+
+    /// Whether `container` lists a package of this name. None: not told (not the file that was listed).
+    pub(crate) fn hold(&self, container: &(PathBuf, u64, u64), name: &str) -> Option<bool> {
+        let bit = self.bit(container)?;
+        Some(self.mask(fingerprint(name)).is_some_and(|m| m >> bit & 1 == 1))
+    }
+
+    /// Whether `container` lists the package `rel` (a path without extension, lowercase): asked of one that did not come out of it.
+    pub(crate) fn hold_path(&self, container: &(PathBuf, u64, u64), rel: &str) -> Option<bool> {
+        let bit = self.bit(container)?;
+        // a name at one path in the game is that path
+        let key = self.mask(fingerprint(&match_key(&format!("{rel}.uasset")))).or_else(|| self.mask(fingerprint(rel.rsplit('/').next().unwrap_or(rel))));
+        Some(key.is_some_and(|m| m >> bit & 1 == 1))
     }
 }
 
-/// The names of `game_assets(paks)`' list, when it is whole.
+/// The names of the game's whole list, when that was read (it is, by the time a material is compared): never reads it.
 pub(crate) fn names_of(paks: &Path) -> Option<Arc<AssetBuilds>> {
-    asset_builds(paks).filter(|b| b.complete)
+    let (key, _) = list_key(paks, &game_containers(paks));
+    GAME_BUILDS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|(k, b, _)| *k == key && b.complete).map(|(_, b, _)| b.clone())
+}
+
+/// A container's own time, not the one that is kept while its sizes stay (settle): 0 when it cannot be had.
+fn file_time(p: &Path) -> u64 {
+    file_stamp(p).map_or(0, |s| s.1)
 }
 
 impl AssetBuilds {
@@ -886,9 +924,10 @@ fn judge(path: &str, m: &Facts, game: &GameAssets) -> Option<Verdict> {
     // an emote an earlier update left without a class (the game crashes on it), or one that still names a class a
     // game update moved (Season 11: AnimNotifyState_SetComponentsInActorVisible). The Mod Updater repairs both
     let (damaged, moved) = m.class_marks;
-    // (a Blueprint mod whose classes differ from the game's can crash it whatever it points at: that is said below)
-    let differs = m.has_blueprint && matches!(m.layout, Some(Some(_))) && !packages.iter().any(|k| is_animation(k));
-    if !m.fixed && damaged + moved > 0 && !(differs && damaged == 0) {
+    // (a Blueprint mod whose classes differ, or are not compared yet, and a mesh its skeleton no longer fits: pointing it at the class's
+    // new place would not make it work. Emotes are the Mod Updater's, whatever else is in them)
+    let other = !packages.iter().any(|k| is_animation(k)) && (m.mesh.is_some() || damaged == 0 && m.has_blueprint && !matches!(m.layout, Some(None)));
+    if !m.fixed && damaged + moved > 0 && !other {
         let files = |n: usize| if n == 1 { "1 of its files".to_string() } else { format!("{n} of its files") };
         return Some(Verdict {
             path: path.to_string(),
@@ -1391,7 +1430,12 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, app: tauri::AppHandle,
                 let path = PathBuf::from(p);
                 if crate::xtra_setup::is_managed_loader(&path) || crate::xtra_builtins::in_folder(&path) { return None; }
                 let details = crate::compute_mod_details(&path, &state).ok()?;
-                details.files.iter().any(|f| is_package(f)).then(|| companion(&path, "utoc")).filter(|u| u.is_file())
+                let utoc = details.files.iter().any(|f| is_package(f)).then(|| companion(&path, "utoc")).filter(|u| u.is_file())?;
+                // one without animations that could not be listed in this game (a class it cannot name, as a Project Galacta skin's own) is
+                // not listed again at every check
+                let emote = details.files.iter().any(|f| is_package(f) && is_animation(&match_key(f)));
+                let again = || MARKS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|k| k.get(&utoc)).is_none_or(|k| k.0 != crate::xtra_uat_cli::files_of(&utoc) || k.1 != build_key(&containers) || k.2.is_some());
+                (emote || again()).then_some(utoc)
             })
             .collect();
         let asked: Vec<PathBuf> = mod_paths.iter().map(|p| companion(Path::new(p), "utoc")).collect();
@@ -1435,8 +1479,12 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, app: tauri::AppHandle,
                     });
                 }
                 // its classes are still to be read: no badge yet, never one that lacks what they say
-                if unread.contains(&companion(&path, "utoc")) { return None; }
+                let utoc = companion(&path, "utoc");
                 let details = crate::compute_mod_details(&path, &state).ok()?;
+                let emote = details.files.iter().any(|f| is_package(f) && is_animation(&match_key(f)));
+                if emote && unread.contains(&utoc) { return None; }
+                // of a mod without animations only what this very game's listing says: an emote keeps its badge while the listing waits
+                let marks = marked.get(&utoc).copied().filter(|_| emote || crate::xtra_uat_cli::saved(&utoc, &paks).is_some()).unwrap_or_default();
                 let vfx = details.category == "VFX";
                 let facts = Facts {
                     files: &details.files,
@@ -1445,7 +1493,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, app: tauri::AppHandle,
                     materials: !vfx && crate::xtra_vfx::updatable(&details.category, &details.files),
                     // with a container that cannot be read the game's skeleton may be another one by now
                     mesh: crate::xtra_mesh::found_now(&meshes, &companion(&path, "utoc"), &build).filter(|_| listed),
-                    class_marks: marked.get(&companion(&path, "utoc")).copied().unwrap_or_default(),
+                    class_marks: marks,
                     // an update found nothing to rebuild in it (this file, this game): judged like one with its fix beside it
                     fixed: has_fix(&path),
                     cleared: found == Some(false),
@@ -1689,9 +1737,14 @@ mod tests {
             set.insert(match_key(f), 100 + i as u64);
             builds.by_package.insert(match_key(f), 3962284 * i as u64);
         }
-        let c = |n: &str| (PathBuf::from(format!("C:/Paks/{n}.utoc")), 10, 20);
-        builds.names = Names { of: vec![("a.utoc".into(), 10, 20), ("b.utoc".into(), 10, 20)], keys: vec![], masks: vec![] };
-        let mut pairs = [(fingerprint("mi_a"), 0b01), (fingerprint("mi_b"), 0b11)];
+        let c = |n: &str| (d.path().join(format!("{n}.utoc")), 10, 20);
+        for n in ["a", "b", "c"] {
+            std::fs::write(c(n).0, [0u8; 10]).unwrap();
+        }
+        let of = |n: &str| (format!("{n}.utoc"), 10, file_time(&c(n).0));
+        builds.names = Names { of: vec![of("a"), of("b")], keys: vec![], masks: vec![] };
+        let path = |p: &str| fingerprint(&match_key(&format!("{p}.uasset")));
+        let mut pairs = [(fingerprint("mi_a"), 0b01), (fingerprint("mi_b"), 0b11), (path("marvel/content/x/mi_b"), 0b01), (path("marvel/content/y/mi_b"), 0b10)];
         pairs.sort();
         (builds.names.keys, builds.names.masks) = pairs.into_iter().unzip();
         save(&file, "pakchunk0:1:2", &set, &builds).unwrap();
@@ -1703,7 +1756,12 @@ mod tests {
         let held = |n: &str, name: &str| got_builds.names.hold(&c(n), name);
         assert_eq!([held("a", "mi_a"), held("b", "mi_a"), held("b", "mi_b"), held("a", "mi_c")], [Some(true), Some(false), Some(true), Some(false)]);
         assert_eq!(held("c", "mi_a"), None, "a container that was not listed is asked");
-        assert_eq!(got_builds.names.hold(&(PathBuf::from("C:/Paks/b.utoc"), 11, 20), "mi_a"), None, "nor one that is another file by now");
+        assert_eq!(got_builds.names.hold(&(c("b").0, 11, 20), "mi_a"), None, "nor one that is another file by now");
+        let at = |n: &str, rel: &str| got_builds.names.hold_path(&c(n), rel);
+        assert_eq!([at("a", "marvel/content/x/mi_b"), at("a", "marvel/content/y/mi_b"), at("b", "marvel/content/y/mi_b")], [Some(true), Some(false), Some(true)], "a name at two paths");
+        assert_eq!([at("a", "marvel/content/x/mi_a"), at("b", "marvel/content/x/mi_a")], [Some(true), Some(false)], "a name at one path");
+        std::fs::File::options().write(true).open(c("a").0).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(9_000)).unwrap();
+        assert_eq!(held("a", "mi_c"), None, "replaced by another of the same size: asked");
         assert!(!got.contains_key(&match_key("Marvel/Content/Marvel/C.uasset")));
         assert!(load_saved(&file, "pakchunk0:1:3").is_none(), "another game build's list is not used");
         let bytes = std::fs::read(&file).unwrap();
@@ -2003,6 +2061,11 @@ mod tests {
         assert_eq!(kind(Facts { class_marks: (0, 1), has_blueprint: true, layout: differs.clone(), ..facts(&f) }), Some("risky"), "pointing it at the class's new place would not make it fit");
         assert_eq!(kind(Facts { class_marks: (1, 0), has_blueprint: true, layout: differs, ..facts(&f) }), Some("vfx"), "left without a class: rebuilt from its original");
         assert_eq!(kind(Facts { class_marks: (0, 1), has_blueprint: true, layout: Some(None), ..facts(&f) }), Some("vfx"));
+        assert_eq!(kind(Facts { class_marks: (0, 1), has_blueprint: true, layout: None, ..facts(&f) }), None, "its classes are not compared yet");
+        let mesh = || Some("bones".to_string());
+        assert_eq!(kind(Facts { class_marks: (1, 1), mesh: mesh(), ..facts(&f) }), Some("risky"), "the mesh stays as it is");
+        let emote = v(&["Marvel/Content/Marvel/Characters/1026/Animations/A_Montage.uasset"]);
+        assert_eq!(judge("m", &Facts { class_marks: (0, 1), mesh: mesh(), ..facts(&emote) }, &g).map(|v| v.kind), Some("vfx"), "an emote as before");
     }
 
     #[test]

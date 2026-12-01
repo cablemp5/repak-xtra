@@ -389,9 +389,9 @@ async fn finish(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, work
             match found {
                 Ok(v) => {
                     // an extract of a bare name brings every package of that name, so one asked for and missing is not
-                    // in this container. (One it lists by that name, of which nothing came, was not read: not kept)
-                    let came: HashSet<&str> = v.keys().map(|k| k.rsplit('/').next().unwrap_or(k)).collect();
-                    let (read, lost): (Vec<&String>, Vec<&String>) = ask.iter().partition(|k| held(k) != Some(true) || came.contains(k.rsplit('/').next().unwrap_or(k)));
+                    // in this container. (One the container lists and that did not come was not read: not kept)
+                    let lists_it = |k: &str| lists.as_ref().and_then(|l| l.names().hold_path(c, k)) == Some(true);
+                    let (read, lost): (Vec<&String>, Vec<&String>) = ask.iter().partition(|k| v.contains_key(*k) || !lists_it(k));
                     unreadable |= !lost.is_empty();
                     let got: HashMap<String, Option<u64>> = read.into_iter().map(|k| (k.clone(), v.get(k).map(|s| crate::xtra_broken::fingerprint(s)))).collect();
                     for (k, fp) in &got {

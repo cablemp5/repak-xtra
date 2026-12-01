@@ -422,19 +422,26 @@ pub(crate) async fn check_mod(paks: &Path, usmap: &str, utoc: &Path, files: &[St
         return Err(format!("{} is not there", utoc.display()));
     }
     let rels: Vec<String> = all.into_iter().collect();
-    let (mut found, mut read) = (Vec::new(), true);
+    let (mut found, mut half, mut read, mut failed) = (Vec::new(), true, true, None);
     for part in rels.chunks(MAX_PACKAGES) {
-        read &= compare_part(paks, usmap, utoc, part, work, vanilla, &mut found).await?;
+        match compare_part(paks, usmap, utoc, part, work, vanilla, &mut found).await {
+            Ok((h, all)) => (half, read) = (half && h, read && all),
+            Err(e) => failed = Some(e), // the other parts say what they say: a difference they show stands
+        }
     }
     let game_updated = crate::xtra_broken::game_containers(paks).iter().map(|c| c.2).max().unwrap_or(0);
     let before_update = crate::xtra_broken::file_stamp(utoc).is_some_and(|(_, modified)| modified < game_updated);
+    let reason = reason(&found, before_update);
+    if let Some(e) = failed.filter(|_| reason.is_none()) {
+        return Err(e);
+    }
     // unreadable and nothing found: kept as not complete, so it is never taken for a match
-    Ok(Outcome { complete: read, reason: reason(&found, before_update) })
+    Ok(Outcome { complete: half && (reason.is_some() || read), reason })
 }
 
 /// Some packages (`rels`, at most MAX_PACKAGES) of the mod at `utoc` against the game's copies, their differences added to `found`.
-/// Whether all of them could be read.
-async fn compare_part(paks: &Path, usmap: &str, utoc: &Path, rels: &[String], work: &Path, vanilla: &Path, found: &mut Vec<(String, Vec<Finding>)>) -> Result<bool, String> {
+/// Whether its .pak half could be read, and whether all of them could.
+async fn compare_part(paks: &Path, usmap: &str, utoc: &Path, rels: &[String], work: &Path, vanilla: &Path, found: &mut Vec<(String, Vec<Finding>)>) -> Result<(bool, bool), String> {
     let progress = &crate::vfx_updater::progress::NoOpProgressSink;
     let game_paks = paks.to_string_lossy().to_string();
     let x = work.join("mod_extract");
@@ -489,7 +496,7 @@ async fn compare_part(paks: &Path, usmap: &str, utoc: &Path, rels: &[String], wo
             (false, false) => {}
         }
     }
-    Ok(half_read && unreadable == 0)
+    Ok((half_read, unreadable == 0))
 }
 
 // ---- kept per mod file, game update and USMAP, like xtra_broken's Checked store ----
@@ -532,7 +539,7 @@ pub(crate) fn usmap_id() -> String {
 }
 
 /// The mods this start read in part: one that could not be read is not read again in the same start, and is at the next (what a
-/// full disk or short memory can do looks the same from here). One with too many packages is not: the same again.
+/// full disk or short memory can do looks the same from here).
 static PARTLY: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 fn again(d: &Done, key: &str) -> bool {

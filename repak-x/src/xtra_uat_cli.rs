@@ -333,6 +333,10 @@ pub(crate) fn saved(utoc: &Path, paks: &Path) -> Option<Listing> {
 /// reads those again).
 pub(crate) fn sweep_listings() {
     let _ = std::fs::remove_file(crate::app_dir().join("repakxtra-mod-classes.json"));
+    // what a listing that was ended left of its write (tool)
+    for f in std::fs::read_dir(crate::app_dir()).into_iter().flatten().flatten().filter(|f| { let n = f.file_name(); let n = n.to_string_lossy(); n.starts_with("repakxtra-moved-classes.txt.") && n.ends_with(".tmp") }) {
+        let _ = std::fs::remove_file(f.path());
+    }
     sweep_in(&listings());
 }
 

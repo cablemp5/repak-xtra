@@ -38,8 +38,8 @@ diff --git a/src/UAssetTool/ZenPackage/ScriptObjectsDatabase.cs b/src/UAssetTool
 +            var text = new System.Text.StringBuilder(MovedMagic + ObjectsHash.Value + "\n");
 +            foreach (var (m, at) in all.OrderBy(p => p.Key)) text.Append($"{m:x16} {at:x16}\n");
 +            string body = text.ToString(), temp = $"{file}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
-+            File.WriteAllText(temp, body + "end " + Sha(System.Text.Encoding.UTF8.GetBytes(body)) + "\n");
-+            try { File.Move(temp, file, overwrite: true); } catch { File.Delete(temp); }
++            try { File.WriteAllText(temp, body + "end " + Sha(System.Text.Encoding.UTF8.GetBytes(body)) + "\n"); File.Move(temp, file, overwrite: true); }
++            catch { File.Delete(temp); }
 +        }
 +        catch { }
 +        return found;
