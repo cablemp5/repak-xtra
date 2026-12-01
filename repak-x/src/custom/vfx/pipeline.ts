@@ -332,8 +332,9 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     // a patch that inserts properties into a class moves every later one (3984769: material overrides), and a file cooked
     // before it crashes the game and reads as nothing to change. Rewritten in today's layout here, every step below reads it
     const older = ask.filter(p => !NIAGARA_BY_NAME.test(fileName(p))).map(p => rel(p).replace(/\.uasset$/i, ''))
+    let held = false // a game file another program holds: nothing about the mod or its mappings
     const re = older.length ? await invoke<{ files: string[]; failed: string[]; unread: string[]; untold: string[]; complete: boolean; oldBuild: number | null; noUsmap: boolean }>('xtra_vfx_relayout', { modPath: from, gamePaks: o.gamePaksPath, usmapPath: o.usmapPath, modExtract: dirs.modExtract, files: older, stageDir: dirs.stage })
-      .catch(e => { warn(`Could not check its material layout (${e}).`); return undefined }) : null
+      .catch(e => { warn(`Could not check its material layout (${e}).`); held = /one of the game's files could not be read/.test(String(e)); return undefined }) : null
     check()
     layoutsTold = re === null || Boolean(re && re.complete && !re.unread.length)
     re?.files.forEach(f => relaid.add(assetKey(f)))
@@ -353,11 +354,11 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     if (re === undefined || unrewritten || untold) {
       // no older USMAP could be had at all (offline, or GitHub out of lookups for now): the connection, not the USMAP
       const offline = Boolean(re?.noUsmap) && !unrewritten
-      const why = re === undefined ? 'its material layout could not be checked'
+      const why = held ? "one of the game's files could not be read" : re === undefined ? 'its material layout could not be checked'
         : unrewritten ? `${plural(unrewritten, 'file')} could not be rewritten in the new game build's layout`
           : offline ? `checking the layout of ${plural(untold, 'material or blueprint', 'materials and blueprints')} needs an older game build's USMAP, and none could be downloaded`
             : `the layout of ${plural(untold, 'material or blueprint', 'materials and blueprints')} could not be told (no older USMAP read ${untold === 1 ? 'it' : 'them'})`
-      report.error = `Not updated: ${why}. The mod was not changed. ${offline ? 'Check the internet connection' : 'Check the USMAP in Advanced'}, then try again.`
+      report.error = `Not updated: ${why}. The mod was not changed. ${held ? "Close what uses the game's files, or verify them in Steam" : offline ? 'Check the internet connection' : 'Check the USMAP in Advanced'}, then try again.`
       log(report.error, 'warning')
       return report // failed: Try again stays
     }
@@ -819,8 +820,8 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     }
     // a finished attempt that left the mod as it was, kept until the mod, the game or the mappings change (xtra_broken.rs
     // Outcome): Failed stops Needs update, Waiting reads Waiting for mappings. Any other result forgets the last one
-    // (a refused run says nothing about the mod: whatever was kept before it stays as it was. Nothing to update: fixVfxMod)
-    if (!o.outputDir && !['cancelled', 'refused', 'nothing'].includes(report.status) && sameBuild && !/game updated (while|during)/.test(report.error ?? '')) {
+    // (one that a game file could not be read for is over once it can be: the next try. A refused run says nothing about the mod: whatever was kept before it stays as it was. Nothing to update: fixVfxMod)
+    if (!o.outputDir && !['cancelled', 'refused', 'nothing'].includes(report.status) && sameBuild && !/game updated (while|during)|one of the game's files could not be read/.test(report.error ?? '')) {
       const failed = report.status === 'failed'
       await invoke('xtra_vfx_outcome', failed || report.status === 'mappings'
         ? { modPath: o.modPath, status: failed ? 'failed' : 'waiting', error: report.error ?? null, next: failed ? failedNext(report) : null, usmap: o.usmapPath, game: buildAt || null }

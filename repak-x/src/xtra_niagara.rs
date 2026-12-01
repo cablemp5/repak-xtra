@@ -639,7 +639,7 @@ pub(crate) async fn game_copies(game_paks: &str, usmap: &str, rels: &[String], w
         .collect();
     if !missing.is_empty() {
         // the copies are kept for every mod: none from an extract that went on without a container it could not open
-        let held = crate::xtra_broken::hold_game(Path::new(game_paks)).ok_or("one of the game's containers cannot be opened now")?;
+        let held = crate::xtra_broken::hold_game(Path::new(game_paks)).ok_or("one of the game's files could not be read")?;
         let fresh = work.join("game_extract");
         let _ = std::fs::remove_dir_all(&fresh);
         // without dependencies: the decode below runs on a folder holding only these, so the dependency packages a

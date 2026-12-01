@@ -200,7 +200,18 @@ pub(crate) async fn relayout(usmap: &str, mod_extract: &Path, rels: &[String], a
         Game::Fetch(paks) => {
             // only what the copies could settle: material instances today's USMAP reads whole
             let ask: Vec<String> = rels.iter().filter(|r| whole.get(r).is_some_and(|j| overrides(j).is_some())).cloned().collect();
-            if ask.is_empty() { None } else { Some(game_copies(paks, usmap, &ask, work, true).await.ok_or("the game's copies could not be read")?) } // not read is not "the game has none"
+            if ask.is_empty() {
+                None
+            } else {
+                // not read is not "the game has none", for all of them or for one the game's whole list has
+                let dir = game_copies(paks, usmap, &ask, work, true).await.ok_or(UNREAD_COPIES)?;
+                let list = crate::xtra_broken::game_assets_if(Path::new(paks), || false).filter(crate::xtra_broken::whole_list);
+                let there = |r: &String| list.as_ref().is_some_and(|l| l.contains_key(&crate::xtra_broken::match_key(&format!("{r}.uasset"))));
+                if ask.iter().any(|r| there(r) && !dir.join(format!("{r}.json")).is_file()) {
+                    return Err(UNREAD_COPIES.into());
+                }
+                Some(dir)
+            }
         }
         _ => None,
     };
@@ -386,6 +397,9 @@ pub async fn xtra_vfx_relayout(window: Window, mod_path: String, game_paks: Stri
     for p in [&mod_extract, &stage_dir] { crate::xtra_lock::output(Path::new(p)).map_err(crate::xtra_lock::plain)? }
     run(&mod_path, &game_paks, &usmap_path, &mod_extract, &files, &stage_dir, &TauriVfxProgressSink::new(&window)).await
 }
+
+/// pipeline.ts looks for "the game's files could not be read": an update that ends with it is not kept as a failed one.
+const UNREAD_COPIES: &str = "one of the game's files could not be read";
 
 /// xtra_vfx_relayout without a window (xtra_vfx.rs vfx_rpc runs the pipeline headless).
 pub(crate) async fn run(mod_path: &str, game_paks: &str, usmap_path: &str, mod_extract: &str, files: &[String], stage_dir: &str, progress: &dyn VfxProgressSink) -> Result<Relaid, String> {

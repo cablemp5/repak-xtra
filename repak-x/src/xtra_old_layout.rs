@@ -259,7 +259,7 @@ async fn game_own(game_paks: &str, usmap: &str, rels: &[String], raw: &HashMap<S
             ..Default::default()
         };
         // held meanwhile: a container the tool skipped would leave an older copy to compare with
-        let held = crate::xtra_broken::hold_game(paks).ok_or("one of the game's containers cannot be opened now")?;
+        let held = crate::xtra_broken::hold_game(paks).ok_or("one of the game's files could not be read")?;
         let r = run_vfx_uat_request(Path::new(""), &req).await?;
         drop(held);
         if !r.success {

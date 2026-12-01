@@ -685,8 +685,8 @@ pub(crate) fn hold_game(paks: &Path) -> Option<Vec<std::fs::File>> {
         return None;
     }
     let held: Option<Vec<_>> = all.iter().flat_map(|(utoc, ..)| [open(utoc), open(&utoc.with_extension("ucas"))]).collect();
-    // one that is cut short opens too, and the tool skips it as well: asked now that nobody can change them
-    held.filter(|_| all.iter().all(|(utoc, ..)| whole_toc(utoc).is_ok()))
+    // one that is cut short opens too, and the tool skips it as well: asked now that nobody can change them. And one more may have come
+    held.filter(|_| container_count(paks) == Some(all.len()) && all.iter().all(|(utoc, ..)| whole_toc(utoc).is_ok()))
 }
 
 fn changed_in(by_package: &GameAssets, files: &[String], usmap_build: u64) -> Vec<String> {
@@ -730,6 +730,8 @@ fn stale_in(game: &GameAssets, files: &[String], since: u64) -> Vec<String> {
     files.iter().filter(|f| is_package(f) && game.get(&match_key(f)).is_some_and(|at| *at > since)).cloned().collect()
 }
 
+const GAME_CHANGED: &str = "The game was updated while its mods were looked at.";
+
 /// The facts about one mod that judge reads.
 struct Facts<'a> {
     files: &'a [String],
@@ -767,12 +769,12 @@ fn is_raw(file: &str) -> bool {
     let name = file.rsplit('/').next().unwrap_or(&file);
     let Some((_, ext)) = name.rsplit_once('.') else { return false };
     // a picture is read loose only as interface or loading screen art
-    let art = ["png", "jpg", "jpeg", "bmp", "tga", "dds"].contains(&ext);
+    let art = ["png", "jpg", "jpeg", "bmp", "tga", "dds", "svg"].contains(&ext);
     if art && !file.contains("/slate/") && !file.contains("/splash/") {
         return false;
     }
     let placed = ["marvel/", "engine/", "/game/"].iter().any(|r| file.trim_start_matches("../").starts_with(r));
-    ["bnk", "wem", "locres", "usm", "uplugin", "ushaderbytecode"].contains(&ext) || placed && !["uasset", "umap", "uexp", "ubulk", "uptnl", "txt", "md", "url", "nfo", "gif", "webp", "avif", "heic", "tif", "tiff", "svg", "ico", "psd", "blend", "fbx", "pdf", "rtf", "log", "html", "zip", "rar", "7z", "bak", "db"].contains(&ext)
+    ["bnk", "wem", "locres", "usm", "uplugin", "ushaderbytecode"].contains(&ext) || placed && !["uasset", "umap", "uexp", "ubulk", "uptnl", "txt", "md", "url", "nfo", "gif", "webp", "avif", "heic", "tif", "tiff", "ico", "psd", "blend", "fbx", "pdf", "rtf", "log", "html", "zip", "rar", "7z", "bak", "db"].contains(&ext)
 }
 
 /// The verdict for one mod, or None when it looks fine. Pure: the facts come in, the words go out.
@@ -903,8 +905,9 @@ pub(crate) fn legacy_uncertain() -> HashSet<String> {
 }
 
 /// Only a note for the flag: a store that cannot be written never fails the check that found it.
-pub(crate) fn record_uncertain(mods_dir: &Path, utoc: &Path, of: (u64, u64), reason: String) {
-    if let Err(e) = remember_checked(&checked_store(), utoc, Some(of), game_updated(mods_dir), false, false, Some(reason)) {
+/// `game`: the game it was checked in (game_updated).
+pub(crate) fn record_uncertain(game: u64, utoc: &Path, of: (u64, u64), reason: String) {
+    if let Err(e) = remember_checked(&checked_store(), utoc, Some(of), game, false, false, Some(reason)) {
         log::warn!("[vfx check] {}: {e}", utoc.display());
     }
 }
@@ -1060,9 +1063,9 @@ pub(crate) fn game_updated(mods_dir: &Path) -> u64 {
 
 /// What a check found about the mod at `utoc` (xtra_vfx_check.rs), kept until the mod or the game changes. `old_layout`:
 /// it is outdated for material instances in an older property layout.
-/// `of`: the file it read (remember_checked).
-pub(crate) fn record_check(mods_dir: &Path, utoc: &Path, of: (u64, u64), outdated: bool, old_layout: bool) -> Result<(), String> {
-    remember_checked(&checked_store(), utoc, Some(of), game_updated(mods_dir), outdated, old_layout, None)
+/// `of`: the file it read (remember_checked). `game`: the game it was checked in (game_updated).
+pub(crate) fn record_check(game: u64, utoc: &Path, of: (u64, u64), outdated: bool, old_layout: bool) -> Result<(), String> {
+    remember_checked(&checked_store(), utoc, Some(of), game, outdated, old_layout, None)
 }
 
 /// An update of `mod_path` said Nothing to update: Needs VFX update stops flagging it until the mod or the game changes.
@@ -1242,6 +1245,10 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, app: tauri::AppHandle,
             if crate::xtra_vfx::game_running() {
                 crate::xtra_vfx::note_stopped();
                 return Err("The game's file list is read once the game is closed.".to_string());
+            }
+            if !containers.is_empty() && build_key(&game_containers(&paks)) != build_key(&containers) {
+                crate::xtra_vfx::note_stopped();
+                return Err(GAME_CHANGED.to_string());
             }
             return Ok(Vec::new());
         };
@@ -1447,7 +1454,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, app: tauri::AppHandle,
         // by a list the game has been updated from meanwhile a new file looks gone: the badges so far stay, and the next check asks again
         if build_key(&game_containers(&paks)) != build_key(&containers) {
             crate::xtra_vfx::note_stopped();
-            return Err("The game was updated while its mods were looked at.".to_string());
+            return Err(GAME_CHANGED.to_string());
         }
         Ok(verdicts)
     })
