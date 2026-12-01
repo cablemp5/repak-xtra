@@ -27,7 +27,7 @@ type Summary = {
 const secs = (s: number) => `${s < 10 ? s.toFixed(1) : Math.round(s)} s`
 /** "Practice Range as Namor. Triple kill 1.9 s before the crash." Pure. */
 export function summaryLine(s: Summary): string {
-  const hero = s.hero || (s.hero_id ? `hero ${s.hero_id}` : '')
+  const hero = s.hero || (s.hero_id ? 'an unknown hero' : '')
   const where = s.map && hero ? `${s.map} as ${hero}` : s.map || (hero ? `As ${hero}` : '')
   const last = s.headline
   const what = last ? `${last.text}${last.count > 1 ? ` (${last.count} at once)` : ''} ${secs(last.secs)} before the crash` : ''
@@ -157,7 +157,7 @@ if (import.meta.env.DEV) {
   const base = { events: [], errors: [], mounted: [], iostore: 0 }
   console.assert(summaryLine({ ...base, map: 'Practice Range', hero: 'Namor', headline: { secs: 1.853, text: 'Triple kill', count: 1 } }) === 'Practice Range as Namor. Triple kill 1.9 s before the crash.', 'where, who, and the event to name')
   console.assert(summaryLine({ ...base, map: 'Practice Range', headline: { secs: 3, text: 'A bot died', count: 3 } }) === 'Practice Range. A bot died (3 at once) 3.0 s before the crash.', 'how many at once')
-  console.assert(summaryLine({ ...base, hero_id: '1099' }) === 'As hero 1099.', 'an unknown hero by id')
+  console.assert(summaryLine({ ...base, hero_id: '1099' }) === 'As an unknown hero.', 'an unknown hero has no id shown')
   console.assert(summaryLine(base) === '', 'nothing known: no line')
   console.assert(mountedName('Sub/Cool_9999999_P') === nameKey('Sub/Cool_9999999_P.pak'), 'a mounted path names the mod as the Library does')
 }

@@ -148,7 +148,7 @@ import Wordmark from './custom/Wordmark' // repakxtra: the logo
 import { plural } from './custom/modName' // repakxtra: "1 mod", "3 mods"
 import ConflictsPanel from './custom/ConflictsPanel' // repakxtra: in place of Repak X's ClashPanel (grouped, in words)
 import { namesMore } from './custom/crashTimeline' // repakxtra
-import { keepThisOne, setModsBlocked } from './custom/keepOne' // repakxtra: Keep this one
+import { keepThisOne, setModsBlocked } from './custom/keepOne' // repakxtra: Use only this one
 import { NEXUS_TYPE, followRelinks, recordSourceAs, recordSources, renameSource, sourceOf, useNexusScan, useNexusSources } from './custom/nexusSource' // repakxtra: Nexus source
 import { stageOffFiles } from './custom/offFiles' // repakxtra: .pak.off files
 import CrashSuspects, { previousCrashes, withSuspects } from './custom/CrashSuspects' // repakxtra: crash suspects
@@ -1035,12 +1035,15 @@ function App() {
   }
 
   // repakxtra: priority 1 is _9999999_P (0 Unranked), special sets or clears only the leading ! (undefined keeps it)
-  const handleSetPriority = async (modPath: string, priority: number, special?: boolean) => {
+  // onMoved: the file's exact new path, before the lists are read again
+  const handleSetPriority = async (modPath: string, priority: number, special?: boolean, onMoved?: (to: string) => void) => {
     if (gameLocked && !(await gameClosed('change its priority'))) return // repakxtra: waits for the game to close, then goes on (custom/opDialogs.tsx)
     try {
       const changed = await runOp('change its priority', () => invoke<string>('set_mod_priority', { modPath, priority, special }), { modes: false }) // repakxtra: game open or file in use asks
       if (!changed) return
       if (changed.value && changed.value !== modPath) {
+        onMoved?.(changed.value)
+        if (clashScopeModPath.current && modId(clashScopeModPath.current) === modId(modPath)) clashScopeModPath.current = changed.value
         const oldKey = nameKey(modPath), newKey = nameKey(changed.value)
         renameSource(oldKey, newKey) // repakxtra: its Nexus source follows a ! change
         if (oldKey !== newKey) refreshPreviewsAfterRename(oldKey, newKey) // repakxtra: preview images follow on disk, refresh cache
@@ -1058,18 +1061,10 @@ function App() {
       // Refresh clash list if panel is open
       if (panels.clash) {
         if (clashScopeModPath.current) {
-          // Single-mod conflict scope: find the mod after priority rename by matching clean base name
-          // Strip priority suffixes to get stable base: remove leading "!", trailing "_P", trailing "_999..."
-          const getCleanBase = (filePath: string) => {
-            let stem = modBase(filePath.split(/[/\\]/).pop() || '')
-            stem = stem.replace(/^!/, '')
-            stem = stem.replace(/_P$/, '')
-            stem = stem.replace(/_9+$/, '')
-            return stem
-          }
-          const scopeBase = getCleanBase(clashScopeModPath.current)
+          // repakxtra: the scoped mod by its own path (kept through a rename above), never by its name alone
+          const scopeId = modId(clashScopeModPath.current)
           const freshMods = await invoke('get_pak_files') as any
-          const scopeMod = freshMods.find((m: ModRecord) => getCleanBase(m.path) === scopeBase)
+          const scopeMod = freshMods.find((m: ModRecord) => modId(m.path) === scopeId)
           if (scopeMod) {
             await handleCheckSingleModClashes(scopeMod)
           }

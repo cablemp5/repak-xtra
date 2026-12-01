@@ -2447,6 +2447,8 @@ html[data-motion="off"] .lp-saved { animation: none !important; opacity: 1 !impo
 .cf-role { flex: none; font-size: 12px; font-weight: 500; }
 .cf-role.is-hidden { color: #f5d342; }   /* the app's warning yellow (Problems tab, Why's problems) */
 .cf-role.is-wins { color: var(--focus-ring); }   /* the accent blue, lifted for small text on dark */
+.cf-what .cf-now { color: var(--text-primary); }
+.cf-prio-btn { align-self: flex-start; font-size: 12px !important; line-height: 1.5 !important; color: var(--text-secondary) !important; }
 .cf-hidden { display: flex; flex-direction: column; margin-top: 8px; }
 .cf-section { margin: 0; font-size: 14px; font-weight: 600; }
 .cf-section button { display: inline-flex; align-items: center; gap: 6px; height: auto !important; min-height: 0 !important; padding: 4px 0 !important;

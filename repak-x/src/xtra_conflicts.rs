@@ -152,7 +152,8 @@ pub fn files_cached(
         return Ok(hit);
     }
     let files = Arc::new(read()?);
-    if let Some(k) = key {
+    // an empty list may be a container that could not be read just now (mod_files): asked again next time
+    if let Some(k) = key.filter(|_| !files.is_empty()) {
         let mut c = cache.lock().unwrap();
         if c.len() > 5000 {
             c.clear(); // shortcut: whole-cache reset on overflow, fine for libraries under a few thousand mods
@@ -321,6 +322,10 @@ mod tests {
         std::fs::write(&b, b"changed pak").unwrap();
         files_cached(&b, None, read).unwrap();
         assert_eq!(reads.get(), 2, "new contents: read again");
+        let empty = d.join("Busy_9999999_P.pak");
+        std::fs::write(&empty, b"busy").unwrap();
+        assert!(files_cached(&empty, None, || Ok(Vec::new())).unwrap().is_empty());
+        assert_eq!(files_cached(&empty, None, read).unwrap().len(), 1, "an empty list is not kept: the file may have been busy");
         let _ = std::fs::remove_dir_all(&d);
     }
 }

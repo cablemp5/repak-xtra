@@ -1,4 +1,4 @@
-// repakxtra: Keep this one (conflicts screen) and crash suspects' Turn off selected. Turns mods off all or none: when a
+// repakxtra: Use only this one (conflicts screen) and crash suspects' Turn off selected. Turns mods off all or none: when a
 // switch is refused (the game or Repak X is open) the ones already switched go back. The toast's Undo turns them on
 // again.
 import { invoke } from '@tauri-apps/api/core'

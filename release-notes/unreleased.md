@@ -103,3 +103,7 @@
 - Added Show in Library to loadout page rows, to their right-click menu, and to finished Mod Updater rows
 - Added Open or Show it to the toasts for adding to a loadout, restoring a mod or a loadout, and Why isn't it working
 - Changed jumps to a mod in the Library to clear your search and filters only when they would hide it
+- Added what loads now to each group in Check conflicts, naming a mod only when its load order is certain
+- Changed Keep this one and Load on top in Check conflicts to one action per mod: Use this one raises its priority and leaves the others on, and Use only this one turns the others off when a priority cannot settle it
+- Moved the priority steppers in Check conflicts under Set priorities, and rewrote the Special (!) help to say when to use it
+- Changed heroes the app does not know yet from a number to an unknown hero in Check conflicts and crash logs
