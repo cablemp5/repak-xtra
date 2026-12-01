@@ -646,7 +646,7 @@ export function VfxUpdaterPanel() {
   }
 
   const elsewhere = busy || !held || held.token === myToken.current ? null : held
-  const lock = busy ? null : elsewhere ? `Updating ${elsewhere.name ?? 'a mod'} elsewhere. Update waits for it.` : checking ? 'Checking for newer game mappings…' : !usmap ? 'Choose a game mappings file in Advanced first' : usmapOk === false ? 'The game mappings file is missing' : !paks ? 'Set the game folder in Setup first' : null
+  const lock = busy ? null : elsewhere ? `Updating ${elsewhere.name ?? 'a mod'} elsewhere. Update waits for it.` : checking ? 'Checking for newer game mappings…' : !usmap ? 'Choose a game mappings file first' : usmapOk === false ? 'The game mappings file is missing' : !paks ? 'Set the game folder in Setup first' : null
 
   const asking = useRef(false) // the game open dialog is up for a run
   const run = useCallback(async (keys?: string[], policy?: RepairPolicy) => {
@@ -1149,7 +1149,7 @@ export function VfxUpdaterPanel() {
         <p className="vf-state">
           {summary
             ? <>{summary.text}{summary.retry.length > 0 && <>{' '}<button type="button" className="su-link" onClick={() => void run(summary.retry)}>Try {plural(summary.retry.length, 'mod')} again</button></>}</>
-            : state ? <span className={scan && !busy ? 't-shimmer' : undefined}>{state}</span>
+            : state ? <span className={scan && !busy ? 't-shimmer' : undefined}>{state}{lock && !usmap && !checking && !elsewhere && <>{' '}<button type="button" className="su-link" onClick={() => showAdvanced(true)}>Choose it in Advanced</button></>}</span>
             // only the time it should take, as quiet subtext
             : ahead !== undefined && <span className="vf-eta">{timeLeft(ahead).replace(/^./, c => c.toUpperCase())} for {plural(todo, 'mod')}</span>}
         </p>

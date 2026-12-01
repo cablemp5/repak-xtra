@@ -13,7 +13,7 @@ export type KeepDeps = { alert: ReturnType<typeof useAlert>; isBlocked: () => bo
 /** A mod's path without its on/off extension: the same mod before and after a switch. */
 export const stem = (p: string) => modBase(p).toLowerCase()
 const name = nameKey
-export const GAME_RUNNING = ['Game running', 'Mods cannot be switched while the game is running.'] as const
+export const GAME_RUNNING = ['Game running', 'Close the game, then try again. Mods cannot be switched while it is running.'] as const
 
 /** The Library's live game guard (the game runs and the bypass setting is off), for switches outside the Library: Setup's
  *  Ban risk card and Why isn't it working?. App sets it once. */

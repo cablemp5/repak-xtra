@@ -229,6 +229,7 @@ export function SetupPanel({ alert, onClose, focus, gamePath, onPickInstall }: {
   const [galacta, setGalacta] = useState<Galacta | null>(lastCheck)
   const [galactaError, setGalactaError] = useState<string | null>(null) // repakxtra: its state could not be read
   const [bypassError, setBypassError] = useState(false) // repakxtra: the same for the bypass
+  const [again, setAgain] = useState(0) // Check again
   const [folders, setFolders] = useState<string[] | null>(null) // null: not read yet, so an install waits for it
   const [folder, setFolder] = useState(HERE) // the saved one, once this install's folders show it has it
   const [auto, setAuto] = useState(autoCheck())
@@ -268,7 +269,7 @@ export function SetupPanel({ alert, onClose, focus, gamePath, onPickInstall }: {
         setFolder(saved && there.includes(saved) ? saved : HERE) // a folder picked for another install is none of this one's
       }).catch(() => { if (live) { setFolders([]); setFolder(HERE) } })
     return () => { live = false; setFolders(null); setFolder(HERE); setBypass(null); setBypassError(false); setGalacta(null); setGalactaError(null) }
-  }, [gamePath])
+  }, [gamePath, again])
   const pick = async (i: Install) => {
     setPicking(i.paks); setBusy('pick') // every card's buttons wait: they act on the install in use
     setConfirmOff(null); setAskGalacta(false) // a question asked about the other one
@@ -324,7 +325,7 @@ export function SetupPanel({ alert, onClose, focus, gamePath, onPickInstall }: {
   const b = bypass
   const g = galacta
   const bypassOn = b?.state === 'installed' || b?.state === 'disabled' || b?.state === 'outdated'
-  const bypassLine = !b ? (bypassError ? 'Could not check it. Close and reopen Setup to check again.' : 'Checking…') : {
+  const bypassLine = !b ? (bypassError ? 'Could not check it.' : 'Checking…') : {
     missing: 'Not installed', outdated: 'An older version that does not work with the performance DLC', installed: `Performance DLC compatible · in ${b.files[0]?.place ?? 'the game folder'}`, disabled: 'Off, its files stay in place',
     partial: b.files.filter(f => f.found !== 'same').map(f => `${f.name} is ${({ blocked: 'blocked', old: 'an older version' } as Record<string, string>)[f.found] ?? 'missing'}`).join(', '), other: 'A different loader or bypass is there',
   }[b.state]
@@ -378,7 +379,7 @@ export function SetupPanel({ alert, onClose, focus, gamePath, onPickInstall }: {
                 <PartMark ok={b?.state === 'installed'} />
                 <div className="su-part-text">
                   <b>Loader and bypass</b>
-                  <span>{bypassLine}</span>
+                  <span>{bypassLine}{!b && bypassError && <> <button type="button" className="su-link" onClick={() => setAgain(n => n + 1)}>Check again</button></>}</span>
                 </div>
                 {bypassOn && <span className="su-part-links">
                   {(b.state === 'installed' || (b.state === 'outdated' && b.files[0]?.found !== 'missing')) && <button type="button" className="su-link" disabled={Boolean(busy)}

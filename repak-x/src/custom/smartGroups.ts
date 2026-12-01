@@ -187,6 +187,19 @@ export function propose(mods: Candidate[], taken: string[] = [], rules: Rules = 
     })
 }
 
+/** The name a loadout of these mods gets: the words they all share, or their one hero, not in `taken`. Null when neither
+ *  is clear. Pure. */
+export function defaultName(mods: Candidate[], taken: string[] = []): string | null {
+  const groups = propose(mods, taken)
+  if (groups.length === 1 && groups[0].why.words.length) return groups[0].name
+  const hero = mods[0]?.hero
+  if (!hero || !mods.every(m => m.hero === hero)) return null
+  const used = new Set(taken.map(n => n.trim().toLowerCase()))
+  let n = hero, i = 2
+  while (used.has(n.toLowerCase())) n = `${hero} ${i++}`
+  return n
+}
+
 /** Rules saved under the look keys `moves` picks, saved under `to` instead (a loadout's key changed, as Join other
  *  heroes does): its name (`prefer`'s first), merges, a kept-apart look, and mods moved to it. Pure. */
 export function rekey(rules: Rules, moves: (key: string) => boolean, to: string, prefer?: string): Rules {
@@ -265,6 +278,9 @@ if (import.meta.env.DEV) {
   console.assert(words('bp-skin800-rainbow-flow_matSwap_outline_noPG_v6').join() === 'rainbow,flow', 'file words, numbers and versions are dropped')
   console.assert(names(propose([m('CatboyPantherMesh'), m('CatboyPantherIcons'), m('CatboyPantherKOPrompt')])) === 'Catboy:3', 'one look, one loadout')
   console.assert(names(propose([m('ElectricBlueMesh'), m('ElectricBlueIcons'), m('ElectricOrangeMesh')])) === 'Electric Blue:2,Electric Orange:1', 'different words stay apart')
+  console.assert(defaultName([m('CatboyMesh'), m('CatboyIcons')], ['catboy']) === 'Catboy 2', 'the words they share, not a name in use')
+  console.assert(defaultName([m('CatboyMesh'), m('GreenMesh')]) === BP && defaultName([m('CatboyMesh'), m('GreenMesh')], [BP]) === `${BP} 2`, 'no shared words: their one hero')
+  console.assert(defaultName([m('CatboyMesh', 'Hulk'), m('GreenMesh')]) === null && defaultName([m('CatboyMesh', ''), m('GreenMesh', '')]) === null && defaultName([]) === null, 'neither: no name')
   console.assert(names(propose([m('GreenPanther')])) === 'Green:1', 'a lone mod gets its own loadout')
   const rainbow = [m('bp-rainbow-vfx'), m('bp-rainbow-flow'), m('bp-rainbow-lines')]
   const folded = propose(rainbow)

@@ -107,3 +107,8 @@
 - Changed Keep this one and Load on top in Check conflicts to one action per mod: Use this one raises its priority and leaves the others on, and Use only this one turns the others off when a priority cannot settle it
 - Moved the priority steppers in Check conflicts under Set priorities, and rewrote the Special (!) help to say when to use it
 - Changed heroes the app does not know yet from a number to an unknown hero in Check conflicts and crash logs
+- Added a link to Settings > Recently deleted in the toasts that mention it
+- Changed the Broken, May crash, Safety unknown, and Could not be read badges to open Why isn't it working, which now offers Turn off or the mod's Nexus page there
+- Added Check again to Setup's bypass check, Why isn't it working, Check conflicts, and Duplicates when a check fails
+- Changed messages that said what was wrong to also offer or say the next step: the game folder, the game mappings, tags, renames, switches while the game runs, and the Mod Updater
+- Changed a loadout made from selected mods to take its name from the words they share or their one hero

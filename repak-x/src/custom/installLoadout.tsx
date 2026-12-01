@@ -184,7 +184,7 @@ export async function finishInstallLoadout(installed: Installed[], alert: Return
     const joins = joinsByLoadout(landed, here)
     writeLoadouts(readLoadouts().map(l => joins.has(l.id) ? { ...l, ...withMods(l, joins.get(l.id)!), edited: Date.now() } : l)) // joined: most recent in pickers
     const lost = landed.filter(l => l.loadouts?.length && !found(l)).length
-    if (lost) alert.warning('Not added to its loadout', `${lost} installed mod${lost === 1 ? ' was' : 's were'} not found in the mods folder.`)
+    if (lost) alert.warning('Not added to its loadout', `${lost} installed mod${lost === 1 ? ' was' : 's were'} not found in the mods folder. Refresh the Library, then right-click the mod to add it to the loadout.`)
   }
   if (!job) return
   if ('into' in job) { // the mods joined an existing loadout above: render its preview again with them in it
@@ -199,7 +199,7 @@ export async function finishInstallLoadout(installed: Installed[], alert: Return
   const onDisk = all.filter(m => wanted.has(modKey(m.path)))
   const keys = [...new Set(onDisk.map(m => modKey(m.path)))]
   if (keys.length === 0) {
-    alert.warning('Loadout not created', `None of the ${plural(landed.length, 'installed mod')} were found in the mods folder.`)
+    alert.warning('Loadout not created', `None of the ${plural(landed.length, 'installed mod')} were found in the mods folder. Refresh the Library, then make the loadout from the mods there.`)
     return
   }
   const id = crypto.randomUUID()

@@ -54,7 +54,7 @@ export default function Duplicates({ mods, onRemove }: { mods: DupMod[]; onRemov
   const picked = shown.flatMap(s => s.rest.map(m => m.path)).filter(p => !unchecked.has(p))
 
   if (spin) return <p className="su-note why-checking"><LoaderCircle size={14} className="scan-status-spin" aria-hidden="true" /> Checking for duplicates…</p>
-  if (failed) return <p className="su-note">Could not check for duplicates.</p>
+  if (failed) return <p className="su-note">Could not check for duplicates. A mod file may be in use. <button type="button" className="su-link" onClick={load}>Check again</button></p>
   if (!shown.length) return null
 
   const remove = async () => {
