@@ -15,8 +15,40 @@ use crate::vfx_updater::progress::NoOpProgressSink;
 use crate::vfx_updater::uasset_tool::{run_vfx_uat_request, VfxUatRequest};
 use crate::xtra_niagara::{read_json, stage_links, to_json, usmap_build};
 
-/// The classes asked about, by how their names start.
-pub(crate) type Classes = &'static [&'static str];
+/// What is asked about: the classes, by how their names start, and packages of the game's that hold one, for a mod's own
+/// package the game has no copy of. One of those that is there has to read whole with today's mappings.
+pub(crate) struct Kind {
+    classes: Classes,
+    controls: &'static [&'static str],
+}
+type Classes = &'static [&'static str];
+
+/// The classes stored with AnimSequenceBase's properties.
+pub(crate) const ANIMATIONS: Kind = Kind {
+    classes: &["AnimSequence", "AnimMontage", "AnimComposite", "AnimStreamable"],
+    controls: &[
+        "Marvel/Content/Marvel/Characters/1021/1021001/Animations/Emotes/Emote_99990012970",
+        "Marvel/Content/Marvel/Characters/1026/1026001/Animations/Emotes/Emote_99990012970_MT",
+        "Marvel/Content/Marvel/Characters/1024/1024001/Animations/Emotes/Emote_99990012970_MT",
+        "Marvel/Content/Marvel/Characters/1016/1016001/Animations/Emotes/Emote_10160022130_MT",
+    ],
+};
+
+/// What a Niagara system is made of.
+pub(crate) const EFFECTS: Kind = Kind {
+    classes: &["Niagara"],
+    controls: &[
+        "Marvel/Content/Marvel/VFX/Particles/Characters/1011/1011001/101121/NS_101121_Explosions_01",
+        "Marvel/Content/Marvel/VFX/Particles/Characters/1021/1021001/102111/NS_102111_Energy_03",
+        "Marvel/Content/Marvel/VFX/Particles/Characters/1031/1031001/103197/NS_103197_Release_03",
+    ],
+};
+
+impl Kind {
+    pub(crate) fn is(&self, class: &str) -> bool {
+        self.classes.contains(&class)
+    }
+}
 
 /// How far back the search for mappings that read a raw export goes. Each one asked has to store the classes another way than
 /// today's and than the ones before it, so few are.
@@ -74,22 +106,22 @@ async fn decode_alone(dir: &Path, rels: &[String], usmap: &str, work: &Path) -> 
 }
 
 /// The exports of `classes` in a decode, by number: (all of them, the ones the tool kept as raw bytes). Pure.
-fn exports_of(j: &Value, classes: Classes) -> (usize, HashSet<usize>) {
+fn exports_of(j: &Value, classes: Classes) -> (HashSet<usize>, HashSet<usize>) {
     let exports = j.get("Exports").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
     let class = |e: &Value| {
         let i = e.get("ClassIndex")?.as_i64().filter(|i| *i < 0)?;
         Some(j.get("Imports")?.get((-i - 1) as usize)?.get("ObjectName")?.as_str()?.to_string())
     };
-    let of: Vec<usize> = exports.iter().enumerate().filter(|(_, e)| class(e).is_some_and(|c| classes.iter().any(|s| c.starts_with(s)))).map(|(i, _)| i).collect();
+    let of: HashSet<usize> = exports.iter().enumerate().filter(|(_, e)| class(e).is_some_and(|c| classes.iter().any(|s| c.starts_with(s)))).map(|(i, _)| i).collect();
     let raw = of.iter().copied().filter(|i| exports[*i].get("$type").and_then(Value::as_str).unwrap_or_default().contains("RawExport")).collect();
-    (of.len(), raw)
+    (of, raw)
 }
 
-/// What an older mappings' decode says of a file whose exports `raw` today's cannot read: one of them is whole in it. Pure.
+/// What an older mappings' decode says of a file whose exports `raw` today's cannot read: every one of them is whole in it, and of
+/// the asked class by name (one whose class the decode does not name is not read). Pure.
 fn reads_better(raw: &HashSet<usize>, then: &Value, classes: Classes) -> bool {
-    let (_, raw_then) = exports_of(then, classes);
-    let n = then.get("Exports").and_then(Value::as_array).map_or(0, Vec::len);
-    raw.iter().any(|i| *i < n && !raw_then.contains(i))
+    let (of, raw_then) = exports_of(then, classes);
+    !raw.is_empty() && raw.iter().all(|i| of.contains(i) && !raw_then.contains(i))
 }
 
 /// Whether the mappings at `old` store any of `classes` (or a struct inside one) another way than those at `new`, kept while
@@ -109,9 +141,10 @@ fn differ(old: &str, new: &str, classes: Classes) -> bool {
 }
 
 /// Of `rels` (packages of a mod, extracted under `dir`), those stored in an older game build's layout. `one`: the caller only
-/// asks whether there is any, so not all of them. An error when a file could not be read, or is raw today and nothing
-/// says whether it is old (no older mappings read it, some could not be had, or today's do not read the game's own copy).
-pub(crate) async fn in_older_layout(game_paks: &str, usmap: &str, dir: &Path, rels: &[String], work: &Path, classes: Classes, one: bool) -> Result<Vec<String>, String> {
+/// asks whether there is any, so not all of them. Also what was not settled, if anything (then the list is not all). An error
+/// when a file could not be read, or none is found old and one is raw today with nothing to say whether it is (no older
+/// mappings read it, some could not be had, or today's do not read the game's own).
+pub(crate) async fn in_older_layout(game_paks: &str, usmap: &str, dir: &Path, rels: &[String], work: &Path, kind: &'static Kind, one: bool) -> Result<(Vec<String>, Option<String>), String> {
     let counts = raw_alone(dir, rels, usmap, work).await?;
     if let Some((r, _)) = rels.iter().zip(&counts).find(|(_, n)| n.is_none()) {
         return Err(format!("{r} could not be read"));
@@ -120,7 +153,7 @@ pub(crate) async fn in_older_layout(game_paks: &str, usmap: &str, dir: &Path, re
     let (mut found, mut untold) = (Vec::new(), None);
     while !left.is_empty() && (!one || found.is_empty()) {
         let few: Vec<String> = left.drain(..if one { left.len().min(4) } else { left.len() }).collect();
-        match older_among(game_paks, usmap, dir, &few, work, classes).await {
+        match older_among(game_paks, usmap, dir, &few, work, kind).await {
             Ok((old, open)) => {
                 found.extend(old);
                 untold = untold.or_else(|| open.into_iter().next().map(|r| format!("{r} reads with no mappings")));
@@ -131,17 +164,18 @@ pub(crate) async fn in_older_layout(game_paks: &str, usmap: &str, dir: &Path, re
     // one that is old is, whatever the others turn out to be
     match untold {
         Some(e) if found.is_empty() => Err(e),
-        _ => Ok(found),
+        untold => Ok((found, untold)),
     }
 }
 
 /// Of `rels` (raw exports among theirs with today's mappings): (the ones in an older layout, the ones nothing settled).
-async fn older_among(game_paks: &str, usmap: &str, dir: &Path, rels: &[String], work: &Path, classes: Classes) -> Result<(Vec<String>, Vec<String>), String> {
+async fn older_among(game_paks: &str, usmap: &str, dir: &Path, rels: &[String], work: &Path, kind: &'static Kind) -> Result<(Vec<String>, Vec<String>), String> {
+    let classes = kind.classes;
     let mut open: Vec<(String, HashSet<usize>)> = Vec::new();
     for (r, j) in rels.iter().zip(decode_alone(dir, rels, usmap, work).await?) {
         let j = j.ok_or_else(|| format!("{r} could not be decoded"))?;
         let (all, raw) = exports_of(&j, classes);
-        if all == 0 {
+        if all.is_empty() {
             // a command line that lost the game's class names writes none of them: the next extract starts a fresh one
             crate::xtra_uat_cli::reset();
             return Err(format!("{r} came without its class's name"));
@@ -179,7 +213,7 @@ async fn older_among(game_paks: &str, usmap: &str, dir: &Path, rels: &[String], 
     // the same once more, and today's mappings have to read the game's own copy: with ones they do not read, nothing is told
     let names: Vec<String> = old.iter().map(|(r, _)| r.clone()).collect();
     let again = decode_alone(dir, &names, usmap, work).await?;
-    let own = game_own(game_paks, usmap, &names, work, classes).await?;
+    let own = game_own(game_paks, usmap, &names, work, kind).await?;
     let mut found = Vec::new();
     for (((r, raw), again), own) in old.into_iter().zip(again).zip(own) {
         let same = again.is_some_and(|j| exports_of(&j, classes).1 == raw);
@@ -188,22 +222,25 @@ async fn older_among(game_paks: &str, usmap: &str, dir: &Path, rels: &[String], 
     Ok((found, untold))
 }
 
-/// Whether today's mappings are proven on each of `rels` by the game's own copy: they read it whole, or the game has none (by its
-/// whole list) and the mappings are not newer than the game.
-async fn game_own(game_paks: &str, usmap: &str, rels: &[String], work: &Path, classes: Classes) -> Result<Vec<bool>, String> {
+/// Whether today's mappings are proven on each of `rels` by the game's own copy, which they read whole. For a package the game does not
+/// have (by its whole list) by the game's own of the same kind (Kind::controls): mappings that are not this game's, or lack a
+/// struct, read that one raw too.
+async fn game_own(game_paks: &str, usmap: &str, rels: &[String], work: &Path, kind: &'static Kind) -> Result<Vec<bool>, String> {
     let paks = Path::new(game_paks);
-    let list = crate::xtra_broken::game_assets_if(paks, || false).filter(|_| crate::xtra_broken::asset_list_complete(paks)).ok_or("the game's file list is not complete")?;
-    let not_newer = crate::xtra_vfx::game_cl(paks).is_none_or(|g| usmap_build(usmap).is_some_and(|u| u <= g));
-    let there: Vec<String> = rels.iter().filter(|r| list.contains_key(&crate::xtra_broken::match_key(&format!("{r}.uasset")))).cloned().collect();
+    // with a gap in the list (a container that cannot be read) every copy is asked for, and one that does not come proves nothing
+    let list = crate::xtra_broken::game_assets_if(paks, || false).filter(|_| crate::xtra_broken::asset_list_complete(paks));
+    let there = |r: &String| list.as_ref().is_none_or(|l| l.contains_key(&crate::xtra_broken::match_key(&format!("{r}.uasset"))));
+    let controls: Vec<String> = if rels.iter().all(there) { Vec::new() } else { kind.controls.iter().map(|c| c.to_string()).filter(|c| there(c)).collect() };
+    let ask: Vec<String> = rels.iter().filter(|r| there(r)).cloned().chain(controls.iter().cloned()).collect();
     let gx = work.join("game_own");
     let _ = std::fs::remove_dir_all(&gx);
     let mut reads: HashMap<String, bool> = HashMap::new();
-    if !there.is_empty() {
+    if !ask.is_empty() {
         let req = VfxUatRequest {
             action: "extract_iostore_legacy",
             game_paks: Some(game_paks.to_string()),
             output_path: Some(gx.to_string_lossy().to_string()),
-            filter_patterns: Some(there.iter().map(|r| crate::xtra_niagara::filter_of(r)).collect()),
+            filter_patterns: Some(ask.iter().map(|r| crate::xtra_niagara::filter_of(r)).collect()),
             with_deps: Some(false),
             ..Default::default()
         };
@@ -212,13 +249,15 @@ async fn game_own(game_paks: &str, usmap: &str, rels: &[String], work: &Path, cl
             return Err(format!("the game's copies could not be read: {}", r.message));
         }
         // listed and not extracted: not read, which proves nothing
-        let have: Vec<String> = there.iter().filter(|r| gx.join(format!("{r}.uasset")).is_file()).cloned().collect();
+        let have: Vec<String> = ask.iter().filter(|r| gx.join(format!("{r}.uasset")).is_file()).cloned().collect();
         for (r, j) in have.iter().zip(decode_alone(&gx, &have, usmap, work).await?) {
-            reads.insert(r.clone(), j.is_some_and(|j| { let (all, raw) = exports_of(&j, classes); all > 0 && raw.is_empty() }));
+            reads.insert(r.clone(), j.is_some_and(|j| { let (all, raw) = exports_of(&j, kind.classes); !all.is_empty() && raw.is_empty() }));
         }
     }
     let _ = std::fs::remove_dir_all(&gx);
-    Ok(rels.iter().map(|r| if there.contains(r) { reads.get(r).copied().unwrap_or(false) } else { not_newer }).collect())
+    let known = |r: &String| reads.get(r).copied();
+    let proven = controls.iter().filter_map(known).fold(None, |all: Option<bool>, whole| Some(all.unwrap_or(true) && whole)) == Some(true);
+    Ok(rels.iter().map(|r| if there(r) { known(r) == Some(true) } else { proven }).collect())
 }
 
 #[cfg(test)]
@@ -243,14 +282,20 @@ mod tests {
         assert!(!reads_better(&raw(&old), &doc([true, false, false]), ANIM), "only a notify reads better: says nothing of the montage");
         assert!(raw(&doc([false, true, true])).is_empty(), "a current montage with notifies no mappings read: nothing to ask");
         assert!(!reads_better(&raw(&old), &json!({ "Exports": [] }), ANIM), "another file's decode");
+        let mut unnamed = doc([true, true, false]);
+        unnamed["Imports"][0]["ObjectName"] = json!("__ScriptImport_1__");
+        assert!(!reads_better(&raw(&old), &unnamed, ANIM), "an older decode that does not name the export's class read nothing");
+        let two = |a: bool, b: bool| { let mut d = doc([a, b, false]); d["Imports"][1]["ObjectName"] = json!("AnimSequence"); d };
+        assert!(!reads_better(&raw(&two(true, true)), &two(false, true), ANIM), "one of two is not the file's layout");
+        assert!(reads_better(&raw(&two(true, true)), &two(false, false), ANIM));
     }
 
     #[test]
     fn a_file_without_the_asked_class_is_told_apart_from_a_whole_one() {
-        assert_eq!(exports_of(&doc([false, false, false]), ANIM), (1, HashSet::new()));
+        assert_eq!(exports_of(&doc([false, false, false]), ANIM), (HashSet::from([0]), HashSet::new()));
         let lost = json!({ "Imports": [{ "ObjectName": "__ScriptImport_1234__" }], "Exports": [{ "$type": "UAssetAPI.ExportTypes.RawExport, UAssetAPI", "ClassIndex": -1 }] });
-        assert_eq!(exports_of(&lost, ANIM).0, 0, "a command line that lost the class names: not known");
-        assert_eq!(exports_of(&json!({}), ANIM).0, 0);
+        assert_eq!(exports_of(&lost, ANIM).0.len(), 0, "a command line that lost the class names: not known");
+        assert_eq!(exports_of(&json!({}), ANIM).0.len(), 0);
     }
 
     #[tokio::test]

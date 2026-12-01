@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 
+use crate::xtra_old_layout::ANIMATIONS;
 use crate::AppState;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -21,6 +22,9 @@ pub(crate) struct Done {
     usmap: String,
     /// how many of its animations are in an older layout
     old: usize,
+    /// some of the others could not be told: `old` holds, and the next scan reads the mod again
+    #[serde(default)]
+    partial: bool,
 }
 
 pub(crate) fn store() -> PathBuf {
@@ -58,18 +62,15 @@ fn found_in(all: &HashMap<String, Done>, key: &str, files: &str, parser: &str) -
     mine.or_else(|| of_mod().map(|d| d.old).max()).unwrap_or(0)
 }
 
-/// The classes stored with AnimSequenceBase's properties.
-const ANIMATIONS: &[&str] = &["AnimSequence", "AnimMontage", "AnimComposite", "AnimStreamable"];
-
 /// The animations among a mod's `files`, by its container's classes. None when those could not be read (not known).
 fn animations(files: &[String], listing: Option<Vec<(String, String, String)>>) -> Option<Vec<String>> {
     let listing = listing.filter(|l| crate::xtra_uat_cli::named(l))?;
-    let anims: HashSet<String> = listing.iter().filter(|(_, class, _)| ANIMATIONS.contains(&class.as_str())).map(|(p, ..)| crate::xtra_broken::match_key(p)).collect();
+    let anims: HashSet<String> = listing.iter().filter(|(_, class, _)| ANIMATIONS.is(class)).map(|(p, ..)| crate::xtra_broken::match_key(p)).collect();
     Some(files.iter().filter(|f| crate::xtra_broken::is_package(f) && anims.contains(&crate::xtra_broken::match_key(f))).cloned().collect())
 }
 
-/// How many of `anims` (files of the mod at `utoc`) are in an older layout. An error when any of them could not be read.
-async fn check(paks: &Path, usmap: &str, utoc: &Path, anims: &[String], work: &Path) -> Result<usize, String> {
+/// How many of `anims` (files of the mod at `utoc`) are in an older layout, and what could not be told. An error when any of them could not be read.
+async fn check(paks: &Path, usmap: &str, utoc: &Path, anims: &[String], work: &Path) -> Result<(usize, Option<String>), String> {
     let game = paks.to_string_lossy().to_string();
     let rels: Vec<String> = anims.iter().map(|f| crate::xtra_unjudged::written_rel(&crate::xtra_niagara::package_rel(f))).collect();
     let x = work.join("mod");
@@ -88,7 +89,7 @@ async fn check(paks: &Path, usmap: &str, utoc: &Path, anims: &[String], work: &P
     if !r.success {
         return Err(r.message);
     }
-    Ok(crate::xtra_old_layout::in_older_layout(&game, usmap, &x, &rels, &work.join("older"), ANIMATIONS, false).await?.len())
+    crate::xtra_old_layout::in_older_layout(&game, usmap, &x, &rels, &work.join("older"), &ANIMATIONS, false).await.map(|(old, untold)| (old.len(), untold))
 }
 
 /// Reads the animations of the mods among `mod_paths` not read yet as these files with these mappings, and returns how many mods
@@ -109,7 +110,7 @@ pub(crate) async fn scan(app: &tauri::AppHandle, mod_paths: &[String], paks: &Pa
         let utoc = crate::xtra_bundle::companion(&path, "utoc");
         let Some(files) = files_id(&utoc) else { continue };
         let key = crate::xtra_broken::decoder_key(&utoc, &id);
-        if all.get(&key).is_some_and(|d| d.files == files && d.parser == parser && d.usmap == id) {
+        if all.get(&key).is_some_and(|d| d.files == files && d.parser == parser && d.usmap == id && !d.partial) {
             continue;
         }
         let (st, pc) = (state.clone(), path.clone());
@@ -134,16 +135,17 @@ pub(crate) async fn scan(app: &tauri::AppHandle, mod_paths: &[String], paks: &Pa
         let Some(listing) = listing.and_then(|r| r.ok().flatten()) else { break };
         let Some(anims) = animations(&inside, listing) else { continue }; // its classes could not be read: tried again by the next scan
         let old = if anims.is_empty() {
-            Ok(0)
+            Ok((0, None))
         } else {
             let Some(r) = crate::xtra_vfx::unless_stopped(check(paks, usmap, &utoc, &anims, &work)).await else { break };
             r
         };
         match old {
             // of the files it read, never of what came in meanwhile
-            Ok(old) if files_id(&utoc).as_ref() == Some(&files) => {
+            Ok((old, untold)) if files_id(&utoc).as_ref() == Some(&files) => {
                 log::info!("[anims] {}: {old} of {} in an older layout", path.display(), anims.len());
-                all.insert(key, Done { files, parser: parser.to_string(), usmap: id.clone(), old });
+                all.insert(key, Done { files, parser: parser.to_string(), usmap: id.clone(), old, partial: untold.is_some() });
+                if let Some(e) = untold { log::warn!("[anims] {}: {e}", path.display()); }
                 save(&all);
                 n += 1;
             }
@@ -172,7 +174,7 @@ mod tests {
 
     #[test]
     fn a_finding_is_of_these_files_and_this_decoder() {
-        let done = |files: &str, parser: &str, old| Done { files: files.into(), parser: parser.into(), usmap: "u".into(), old };
+        let done = |files: &str, parser: &str, old| Done { files: files.into(), parser: parser.into(), usmap: "u".into(), old, partial: false };
         let all: HashMap<String, Done> = [("m/a_p.utoc|u1".to_string(), done("f1", "p", 2)), ("m/a_p.utoc|u2".to_string(), done("f1", "p", 0)), ("m/a_p2.utoc|u1".to_string(), done("f1", "p", 9))].into();
         assert_eq!(found_in(&all, "m/a_p.utoc", "f1", "p"), 2, "found old with any mappings: layouts only move forward");
         assert_eq!(found_in(&all, "m/a_p.utoc", "f2", "p"), 0, "replaced since");

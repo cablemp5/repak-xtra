@@ -405,12 +405,39 @@ const KNOWN_MOVES: &[(&str, u64, u64, u64)] = &[("MaterialInstanceBasePropertyOv
 /// is a day or more newer than the mappings of each. Never by the game's files: a reinstall gives them all new dates. A
 /// move whose date cannot be had leaves it unknown.
 pub(crate) async fn age(names: &[&str], made: u64) -> crate::xtra_mi_layout::Age {
+    // "nothing moved since" only where the mappings on disk reach back, one to the next, to a build the moves are known up to, or to one
+    // from before the mod
+    let seen = moves();
+    let reach = seen.iter().map(|m| m.from).min();
+    let newest = seen.iter().map(|m| m.build).max().or(newest_on_disk());
+    let told = newest.is_some_and(|n| n <= KNOWN_UP_TO) || (chained(&seen) && match reach {
+        Some(r) if r <= KNOWN_UP_TO => true,
+        Some(r) => crate::xtra_niagara::usmap_out(r).await.is_some_and(|at| at + 86_400 < made),
+        None => false,
+    });
     let mut builds: Vec<(Option<u64>, Option<u64>)> = KNOWN_MOVES.iter().filter(|(n, ..)| names.contains(n)).map(|(_, _, before, at)| (Some(*before), Some(*at))).collect();
     let known = |m: &Moved| KNOWN_MOVES.iter().any(|(n, b, ..)| names.contains(n) && *b == m.build);
     for m in moves().into_iter().filter(|m| m.structs.iter().any(|s| names.contains(&s.as_str())) && !known(m)) {
         builds.push((crate::xtra_niagara::usmap_out(m.from).await, crate::xtra_niagara::usmap_out(m.build).await));
     }
-    age_among(made, &builds)
+    match age_among(made, &builds) {
+        crate::xtra_mi_layout::Age::Newer if !told => crate::xtra_mi_layout::Age::Unknown,
+        age => age,
+    }
+}
+
+/// KNOWN_MOVES has every move up to this build (the 18 mappings from 3006564 on were compared, 2026-12-01).
+const KNOWN_UP_TO: u64 = 4_117_081;
+
+/// Whether each comparison starts where the one before it ended: a mappings file that could not be read leaves a gap.
+fn chained(moves: &[Moved]) -> bool {
+    moves.windows(2).all(|w| w[0].build == w[1].from)
+}
+
+/// The newest build there are mappings of on disk.
+fn newest_on_disk() -> Option<u64> {
+    let dir = std::fs::read_dir(crate::vfx_updater::commands::managed_usmap_dir()).ok()?;
+    dir.flatten().filter_map(|e| crate::xtra_niagara::usmap_build(&e.path().to_string_lossy())).max()
 }
 
 fn age_among(made: u64, builds: &[(Option<u64>, Option<u64>)]) -> crate::xtra_mi_layout::Age {
@@ -471,6 +498,8 @@ mod tests {
         assert_eq!(age_among(at + day + 1, &[moves[0], (None, None)]), Unknown, "another move, whose date is not known");
         assert_eq!(age_among(before - day - 1, &[moves[0], (None, None)]), Older);
         assert_eq!(age_among(at, &[]), Newer, "nothing moved");
+        let m = |from, build| Moved { from, build, structs: Vec::new() };
+        assert!(chained(&[m(1, 2), m(2, 3)]) && !chained(&[m(1, 2), m(3, 4)]) && chained(&[]));
     }
 
     #[test]

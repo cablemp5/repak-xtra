@@ -169,7 +169,7 @@ async fn read(paks: &Path, mod_utoc: Option<&Path>, names: &[String], usmap: &st
 /// A folder holding only the game's global container (its script objects) and `container`, linked, not copied: under
 /// the first of `bases` where that works (hard links stay on one drive: the temp folder, else one beside the game's Paks).
 /// The tool cannot be pointed at one container (an empty folder with --global and --container extracts nothing, 2026-10-24).
-fn alone(container: &Path, bases: &[PathBuf], name: &str) -> Option<PathBuf> {
+pub(crate) fn alone(container: &Path, bases: &[PathBuf], name: &str) -> Option<PathBuf> {
     let paks = container.parent()?;
     bases.iter().map(|b| b.join(name)).find(|dir| {
         let _ = std::fs::remove_dir_all(dir);

@@ -636,7 +636,9 @@ fn asset_builds(paks: &Path) -> Option<Arc<AssetBuilds>> {
 /// The newest game build whose patch holds the package `key`, 0 when only the base chunks do. None when it is not told: the game
 /// has no such package, or a container could not be read.
 pub(crate) fn package_build(paks: &Path, key: &str) -> Option<u64> {
-    asset_builds(paks).filter(|b| b.complete)?.by_package.get(key).copied()
+    let b = asset_builds(paks)?;
+    // in a patch that could be read: that build or a newer one rebuilt it, whatever a container that could not be read holds
+    b.by_package.get(key).copied().filter(|cl| *cl > 0 || b.complete)
 }
 
 fn changed_in(by_package: &GameAssets, files: &[String], usmap_build: u64) -> Vec<String> {
