@@ -69,16 +69,80 @@ fn plugins_in(win64: &Path) -> Result<Vec<Plugin>, String> {
     Ok(out)
 }
 
+/// A name's words, lowercase: "NoBulletHoles_v2" is no, bullet, holes, v, 2.
+fn words(name: &str) -> Vec<String> {
+    let c: Vec<char> = name.chars().collect();
+    let mut out = vec![String::new()];
+    for (i, &ch) in c.iter().enumerate() {
+        let before = i.checked_sub(1).map(|p| c[p]);
+        let next = c.get(i + 1);
+        // "NO" at the start of a word is one, whatever follows ("NOrecoil")
+        let no = |at: usize| c.get(at) == Some(&'N') && c.get(at + 1) == Some(&'O') && !at.checked_sub(1).is_some_and(|p| c[p].is_alphabetic()) && c.get(at + 2).is_some_and(|n| n.is_lowercase());
+        let inside = i > 0 && no(i - 1);
+        // a capital starts a word after a small letter ("NoRecoil"), and before one after another capital ("NORecoil")
+        let starts = !inside && ch.is_uppercase() && before.is_some_and(|b| b.is_lowercase() || (b.is_uppercase() && next.is_some_and(|n| n.is_lowercase())));
+        if !ch.is_alphanumeric() || starts || (i > 1 && no(i - 2)) || before.is_some_and(|b| b.is_numeric() != ch.is_numeric()) {
+            out.push(String::new());
+        }
+        if ch.is_alphanumeric() {
+            out.last_mut().expect("never empty").extend(ch.to_lowercase());
+        }
+    }
+    out.retain(|w| !w.is_empty());
+    out
+}
+
+/// Whether `words` hold the phrase, its words one after another, joined or apart ("no recoil", "norecoil", "noscreen shake"), the last
+/// one plural or not, or run together with what it means ("bulletholes", "muzzleflash"). Whole words only: "No Trace Recolor" is
+/// not "no tracer", "No Bulletin" is no bullet, and "Techno Impact" removes nothing.
+fn says(words: &[String], phrase: &[&str]) -> bool {
+    const MORE: &[&str] = &["", "s", "hole", "holes", "mark", "marks", "flash", "flashes", "sound", "sounds", "fire", "frame", "frames", "effect", "effects", "fx", "vfx", "sfx", "mod", "tracer", "tracers", "trail", "trails", "impact", "impacts", "decal", "decals"];
+    let whole = phrase.concat();
+    let ends: Vec<usize> = phrase.iter().scan(0, |at, w| { *at += w.len(); Some(*at) }).collect();
+    (0..words.len()).any(|i| {
+        let mut said = String::new();
+        words[i..].iter().zip(i + 1..).any(|(w, next)| {
+            // a word of the name ends where one of the phrase does, or it is another word
+            let fits = said.is_empty() || ends.contains(&said.len());
+            said += w;
+            // "norecoilv2" is the words norecoilv and 2
+            let version = || words.get(next).is_some_and(|n| n.starts_with(|c: char| c.is_numeric()));
+            fits && said.strip_prefix(whole.as_str()).is_some_and(|rest| MORE.contains(&rest) || rest.strip_suffix('v').is_some_and(|r| MORE.contains(&r) && version()))
+        })
+    })
+}
+
 /// A mod named for what the notice bans ("NoRecoil", "no-screen-shake", "No Impact"): its name says what it removes,
 /// whatever its files are called.
 fn by_name(path: &Path) -> Option<(String, String)> {
-    let stem: String = path.file_stem()?.to_string_lossy().to_lowercase().chars().filter(|c| c.is_ascii_alphanumeric()).collect();
-    const REMOVES: &[(&str, &str)] = &[
-        ("noscreenshake", "screen shake"), ("nocamerashake", "screen shake"), ("noshake", "screen shake"), ("norecoil", "weapon recoil"),
-        ("noimpact", "impact effects"), ("nobullet", "bullet effects"), ("notracer", "bullet tracers"),
-        ("nomuzzle", "muzzle flashes"), ("nofootstep", "footstep sounds"),
+    let words = words(&path.file_stem()?.to_string_lossy());
+    const REMOVES: &[(&[&str], &str)] = &[
+        (&["no", "screen", "shake"], "screen shake"), (&["no", "camera", "shake"], "screen shake"), (&["no", "shake"], "screen shake"), (&["no", "recoil"], "weapon recoil"),
+        (&["no", "impact"], "impact effects"), (&["no", "bullet"], "bullet effects"), (&["no", "tracer"], "bullet tracers"),
+        (&["no", "muzzle"], "muzzle flashes"), (&["no", "footstep"], "footstep sounds"),
     ];
-    REMOVES.iter().find(|(word, _)| stem.contains(word)).map(|(_, what)| (format!("Removes {what}"), format!("Its name says it removes {what}.")))
+    REMOVES.iter().find(|(phrase, _)| says(&words, phrase)).map(|(_, what)| (format!("Removes {what}"), format!("Its name says it removes {what}.")))
+}
+
+/// A camera shake or recoil file of the game (946 of the 950 whose path holds one of the words have it in their own name,
+/// the other four are CS_ files in a CameraShake folder). Not a folder's name, nor a picture, material, model, or effect.
+fn is_shake(k: &str) -> bool {
+    let (folder, name) = k.rsplit_once('/').unwrap_or(("", k));
+    if !name.ends_with(".uasset") || ["t_", "m_", "mi_", "mf_", "sk_", "sm_", "ns_", "ne_"].iter().any(|p| name.starts_with(p)) {
+        return false;
+    }
+    ["camerashake", "camera_shake", "recoil"].iter().any(|w| name.contains(w))
+        || (folder.split('/').any(|f| f == "camerashake") && (name.starts_with("cs_") || name.contains("_cs_")))
+}
+
+/// A map that is played (a match, the practice range), or what one is built from: every one that is played sits in these folders.
+/// Not the scenes nobody plays in (lobbies, MVP, the shop, the battle pass), nor a .umap of the mod's own somewhere else.
+fn is_played_map(k: &str) -> bool {
+    const SCENES: &[&str] = &[
+        "marvel/environment/lobby/", "marvel/environment/multilobby/", "marvel/environment/mvp/", "marvel/environment/showitem/",
+        "marvel/maps/lobby/", "marvel/maps/multilobby/", "marvel/maps/teamlobby/", "marvel/maps/mvp/", "marvel/maps/battlepass/",
+    ];
+    crate::xtra_broken::is_package(k) && !SCENES.iter().any(|s| k.starts_with(s)) && ["marvel/environment/", "marvel/maps/", "marvel/levels/"].iter().any(|d| k.starts_with(d))
 }
 
 /// What a mod's files say about it, the first rule that matches. `files` as the mod lists them, any mount root.
@@ -94,11 +158,9 @@ fn judge(files: &[String]) -> Option<(String, String)> {
     let audio = |k: &str| k.contains("wwiseaudio/");
     // shared sound banks are not flagged: most sound mods touch them, so the flag was noise (cable's choice)
     let rules: [(&str, &str, &dyn Fn(&str) -> bool); 3] = [
-        ("Changes camera shake or recoil", "Changes camera shake or weapon recoil", &|k| ["camerashake", "camera_shake", "recoil"].iter().any(|w| k.contains(w))),
+        ("Changes camera shake or recoil", "Changes camera shake or weapon recoil", &is_shake),
         ("Changes footstep sounds", "Changes footstep or movement sounds, which can make enemies easier to hear", &|k| audio(k) && has(k, &["footstep", "foot_step", "foley"])),
-        ("Changes maps", "Changes maps or their models and textures, which can change what players see", &|k| {
-            k.starts_with("marvel/environment/") || k.starts_with("marvel/maps/") || k.starts_with("marvel/levels/") || k.ends_with(".umap")
-        }),
+        ("Changes maps", "Changes maps or their models and textures, which can change what players see", &is_played_map),
     ];
     rules.iter().find_map(|(short, why, test)| find(*test).map(|file| (short.to_string(), format!("{why} ({file})."))))
 }
@@ -172,7 +234,11 @@ pub async fn xtra_safety_mods(mod_paths: Vec<String>, state: State<'_, Arc<Mutex
                 Ok(d) => d,
                 Err(_) => { unread.borrow_mut().push(p); return None }
             };
-            judge(&details.files).map(|(short, reason)| Risk { path: p.clone(), short, reason: made_here(reason) })
+            let risk = judge(&details.files).map(|(short, reason)| Risk { path: p.clone(), short, reason: made_here(reason) });
+            if risk.is_none() && details.unlisted {
+                unread.borrow_mut().push(p); // half of its list is not there: nothing found clears nothing
+            }
+            risk
         }).collect();
         Scan { risks, unread: unread.into_inner() }
     }).await.map_err(|e| e.to_string())
@@ -205,6 +271,42 @@ mod tests {
         assert!(by_name(Path::new("NoRecoil_P.bak_repak")).is_some());
         assert!(by_name(Path::new("No Impact_P.pak")).is_some());
         assert!(by_name(Path::new("NorthStar_Skin_P.pak")).is_none());
+    }
+
+    #[test]
+    fn a_word_that_only_ends_in_no_removes_nothing() {
+        for n in ["Techno Impact VFX", "Casino Bullet Skin", "Volcano Shake Emote", "Domino Tracer", "PianoTracer", "Kimono Muzzle", "No Trace Recolor", "No Bulletin Board", "No Shakespeare", "No Impactful Colors", "techno_impact", "TechnoImpact"] {
+            assert!(by_name(Path::new(&format!("{n}_9999999_P.pak"))).is_none(), "{n}");
+        }
+        for n in ["NoRecoil", "No Recoil", "no-recoil", "no_recoil", "norecoil", "NORECOIL", "NoBulletHoles", "No Tracers", "NoFootsteps", "no footstep sounds", "!NoScreenShake", "no camera shake v2", "Luna NoMuzzle Flash", "NoShake2", "noscreenshake", "nofootsteps", "NOrecoil", "NORecoil", "noscreen_shake", "nocamera-shake", "No Bulletholes", "NoMuzzleflash", "No Footstepsounds", "noimpactframes", "norecoilmod", "norecoilv2_9999999_P", "noscreenshakev2", "nobullettracers", "nobullettrails", "noimpactv3", "nomuzzleflashv2"] {
+            assert!(by_name(Path::new(&format!("{n}_9999999_P.pak"))).is_some(), "{n}");
+        }
+    }
+
+    #[test]
+    fn only_a_camera_shake_or_recoil_file_itself_is_flagged() {
+        assert!(j(&["Marvel/Content/Marvel/AbilitySystem/1027/102731/CameraShake_102731_Hit.uasset"]));
+        assert!(j(&["Marvel/Content/Marvel/AbilitySystem/Common/HitCamshake/CameraShakeHitlow.uasset"]));
+        assert!(j(&["Marvel/Content/Marvel/Prototype/Camera/CameraShake/NoAIM/Prototype_CS_NoAim.uasset"]), "one of four the game names CS_ in such a folder");
+        assert!(j(&["/Game/Marvel/Blueprints/LevelGameplay/M2206/2206CameraShakeClass.uasset"]));
+        for f in ["T_Recoil_Emote_D", "MI_CameraShake_Glow", "SK_Recoil", "NS_Recoil_Flash", "M_Recoil", "SM_Recoil"] {
+            assert!(!j(&[&format!("Marvel/Content/Marvel/UI/{f}.uasset")]), "{f}: a picture, a material, a model, or an effect");
+        }
+        assert!(!j(&["Extras/CameraShakeReference.png", "Marvel/Content/Marvel/Environment/Tokyo/notes.txt"]), "no packages");
+        assert!(!j(&["Marvel/Content/Recoil/T_Wall.uasset", "Marvel/Content/MyRecoilPack/WBP_Menu.uasset"]), "a folder's name");
+    }
+
+    #[test]
+    fn only_maps_that_are_played_count() {
+        for f in ["Environment/Lobby/2001/T_A", "Environment/MVP/1011/MI_A", "Environment/ShowItem/Spray/T_A", "Environment/MultiLobby/T_A", "Maps/Lobby/L_A", "Maps/MVP/L_A", "Maps/TeamLobby/L_A", "Maps/MultiLobby/L_A", "Maps/BattlePass/L_A"] {
+            assert!(!j(&[&format!("Marvel/Content/Marvel/{f}.uasset")]), "{f}");
+        }
+        assert!(!j(&["Marvel/Content/Marvel/Maps/Lobby/2001/L_Lobby.umap", "Marvel/Content/Marvel/UI/BattlePass/S11/L_Show.umap", "Marvel/Content/Marvel/UI/Activity/L_A.umap"]), "scenes nobody plays in");
+        assert!(!j(&["Marvel/Content/ModTools/Preview.umap"]), "a map of the mod's own, in none of the game's folders");
+        for f in ["Environment/Tokyo/T_A.uasset", "Environment/Common/T_A.uasset", "Environment/PracticeRange/T_A.uasset", "Maps/PracticeRange/L_A.umap", "Maps/TokyoE01/L_A.umap", "Environment/5024/L_A.umap", "Environment/MaterialLibrary/M_A.uasset"] {
+            assert!(j(&[&format!("Marvel/Content/Marvel/{f}")]), "{f}");
+        }
+        assert!(j(&["Marvel/Content/Marvel/Maps/Lobby/L_A.umap", "Marvel/Content/Marvel/Environment/Tokyo/T_Wall.uasset"]), "one played map is enough");
     }
 
     #[test]

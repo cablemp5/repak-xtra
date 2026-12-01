@@ -34,7 +34,15 @@ pub struct Relaid {
     untold: Vec<String>,
     /// No older USMAP could be had to read them with (offline, or GitHub out of lookups): unread and untold ones may
     /// be told on a later try
-    no_usmap: bool,
+    pub(crate) no_usmap: bool,
+}
+
+/// Whether a mod was made before the game update that moved the layouts, after it, or neither for certain.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Age {
+    Older,
+    Newer,
+    Unknown,
 }
 
 /// Where relayout finds the game's current copies, for files both layouts read whole.
@@ -127,12 +135,12 @@ fn overrides(j: &Value) -> Option<Vec<(&str, &Value)>> {
 }
 
 /// For a file both layouts read whole: whether the older layout's reading (`then`) is the right one. The one whose
-/// overrides match the game's copy is, else the date (`older`).
-fn old_reading_right(today: &Value, then: &Value, game: Option<&Value>, older: bool) -> bool {
+/// overrides match the game's copy is, else the date. None when that does not tell either.
+fn old_reading_right(today: &Value, then: &Value, game: Option<&Value>, age: Age) -> Option<bool> {
     match game.and_then(overrides) {
-        Some(g) if overrides(today).as_ref() == Some(&g) => false,
-        Some(g) if overrides(then).as_ref() == Some(&g) => true,
-        _ => older,
+        Some(g) if overrides(today).as_ref() == Some(&g) => Some(false),
+        Some(g) if overrides(then).as_ref() == Some(&g) => Some(true),
+        _ => match age { Age::Older => Some(true), Age::Newer => Some(false), Age::Unknown => None },
     }
 }
 
@@ -146,11 +154,11 @@ fn decode(dir: &Path, rel: &str) -> Option<Value> {
 /// cooked from the game's files (unversioned) mostly reads whole in both layouts, just with other values (2026-10-31:
 /// MI_1026300_LobbyTrail_13_309 reads TwoSided true with today's USMAP, false with 3962284's). `game_json`: the game's
 /// current copies, where the reading whose overrides match the game's tells the layout. Without one, or when neither
-/// matches, `older` decides (the mod was written before the game's last update: the old one). `made`: when the mod was
+/// matches, `age` decides (a mod from before the move: the old one), and where it does not, the file stays untold. `made`: when the mod was
 /// written (Unix seconds, 0 when not known), so only USMAPs from before it are asked (xtra_niagara.rs older_usmaps).
 /// `today`: `rels` already decoded with `usmap` under this folder (the material check's own decode), else decoded here.
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn relayout(usmap: &str, mod_extract: &Path, rels: &[String], older: bool, made: u64, game: Game<'_>, today: Option<&Path>, work: &Path, progress: &dyn VfxProgressSink) -> Result<Relaid, String> {
+pub(crate) async fn relayout(usmap: &str, mod_extract: &Path, rels: &[String], age: Age, made: u64, game: Game<'_>, today: Option<&Path>, work: &Path, progress: &dyn VfxProgressSink) -> Result<Relaid, String> {
     let mut out = Relaid::default();
     let Some(build) = usmap_build(usmap) else { return Ok(out) };
     // what each part took, in the app's log and (REPAKXTRA_TIMING set) on the console: .agent/vfx/bench.mjs reads it
@@ -170,7 +178,7 @@ pub(crate) async fn relayout(usmap: &str, mod_extract: &Path, rels: &[String], o
     // A mod made before the game's last update, with no game copies to settle a file both layouts read: the older
     // reading is the right one whatever today's says (old_reading_right), so today's decode of every file (14 s for
     // 400 materials) is not made. Only the files no older USMAP reads are decoded with today's, at the end
-    let old_first = today.is_none() && older && matches!(game, Game::None);
+    let old_first = today.is_none() && age == Age::Older && matches!(game, Game::None);
     let now_json = match today {
         Some(d) => d.to_path_buf(),
         None => {
@@ -188,11 +196,19 @@ pub(crate) async fn relayout(usmap: &str, mod_extract: &Path, rels: &[String], o
     // (several files at a time: reading 400 of them one after the other took over a second)
     use rayon::prelude::*;
     let mut whole: std::collections::HashMap<&String, Value> = rels.par_iter().filter_map(|r| Some((r, decode(&now_json, r).filter(|j| decoded(j, &moved).is_some())?))).collect();
+    let mut asked: Vec<String> = Vec::new();
+    let of = match game { Game::Fetch(paks) => paks, _ => "" };
     let fetched = match game {
         Game::Fetch(paks) => {
             // only what the copies could settle: material instances today's USMAP reads whole
             let ask: Vec<String> = rels.iter().filter(|r| whole.get(r).is_some_and(|j| overrides(j).is_some())).cloned().collect();
-            if ask.is_empty() { None } else { game_copies(paks, usmap, &ask, work, true).await }
+            if ask.is_empty() {
+                None
+            } else {
+                let dir = game_copies(paks, usmap, &ask, work, true).await.map_err(|_| UNREAD_COPIES)?;
+                asked = ask;
+                Some(dir)
+            }
         }
         _ => None,
     };
@@ -201,6 +217,17 @@ pub(crate) async fn relayout(usmap: &str, mod_extract: &Path, rels: &[String], o
         _ => fetched.as_deref(),
     };
     let game: std::collections::HashMap<&String, Value> = game_dir.map_or_else(Default::default, |g| rels.par_iter().filter_map(|r| Some((r, decode(g, r)?))).collect());
+    // not read is not "the game has none", for all of them or for one the game's whole list has (a path spelled another way than the
+    // game's own comes under no such name: there its date tells, as ever)
+    let missing: Vec<&String> = asked.iter().filter(|r| ["marvel/", "engine/"].iter().any(|root| r.to_ascii_lowercase().starts_with(root)) && !game.contains_key(r)).collect();
+    if !missing.is_empty() {
+        // one that was kept and does not parse (the power went as it was written) is fetched again by the next try
+        missing.iter().filter(|r| !r.contains("..")).for_each(|r| { let _ = std::fs::remove_file(fetched.as_deref().unwrap_or(Path::new("")).join(format!("{r}.json"))); });
+        let list = crate::xtra_broken::game_assets(Path::new(of)).filter(crate::xtra_broken::whole_list).ok_or(UNREAD_COPIES)?;
+        if missing.iter().any(|r| list.contains_key(&crate::xtra_broken::match_key(&format!("{r}.uasset")))) {
+            return Err(UNREAD_COPIES.into());
+        }
+    }
     // (package, today's decode when it read whole)
     let mut pending: Vec<(String, Option<Value>)> = rels
         .iter()
@@ -213,7 +240,7 @@ pub(crate) async fn relayout(usmap: &str, mod_extract: &Path, rels: &[String], o
             if today.as_ref().is_some_and(|t| game.get(r).and_then(overrides).is_some_and(|g| overrides(t).as_ref() == Some(&g))) {
                 return None;
             }
-            (today.is_none() || older || game.contains_key(r)).then(|| (r.clone(), today))
+            (today.is_none() || age != Age::Newer || game.contains_key(r)).then(|| (r.clone(), today))
         })
         .collect();
     lap(&format!("game copies and reading {} decodes", rels.len()));
@@ -263,8 +290,10 @@ pub(crate) async fn relayout(usmap: &str, mod_extract: &Path, rels: &[String], o
             if today.as_ref().and_then(|t| decoded(t, &moved)).is_some_and(|t| t == then) {
                 return Told::Settled; // the same in both layouts: nothing to rewrite
             }
-            if today.as_ref().is_some_and(|t| !old_reading_right(t, &j, game.get(r), older)) {
-                return Told::Settled; // both read whole and today's reading is the right one
+            match today.as_ref().map(|t| old_reading_right(t, &j, game.get(r), age)) {
+                Some(Some(false)) => return Told::Settled, // both read whole and today's reading is the right one
+                Some(None) => return Told::Unread,         // nothing tells which is: it stays untold
+                _ => {}
             }
             // the file as the tool read it, headers and all: the moved structs' headers go, the exports' are remapped
             let mut same_layout = false;
@@ -377,6 +406,12 @@ pub async fn xtra_vfx_relayout(window: Window, mod_path: String, game_paks: Stri
     run(&mod_path, &game_paks, &usmap_path, &mod_extract, &files, &stage_dir, &TauriVfxProgressSink::new(&window)).await
 }
 
+/// pipeline.ts GAME_UNREAD looks for it: an update that ends with it is not kept as a failed one.
+const UNREAD_COPIES: &str = "one of the game's files could not be read";
+
+/// The tool could not read the game's copies.
+const UNDECODED: &str = "the game's copies could not be read";
+
 /// xtra_vfx_relayout without a window (xtra_vfx.rs vfx_rpc runs the pipeline headless).
 pub(crate) async fn run(mod_path: &str, game_paks: &str, usmap_path: &str, mod_extract: &str, files: &[String], stage_dir: &str, progress: &dyn VfxProgressSink) -> Result<Relaid, String> {
     let written = std::fs::metadata(mod_path).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
@@ -386,7 +421,8 @@ pub(crate) async fn run(mod_path: &str, game_paks: &str, usmap_path: &str, mod_e
     // newer than the update, its date cannot say a file both layouts read whole is old: the game's copies tell (an
     // extract of only those, no dependencies, so only then)
     let game = if written < updated { Game::None } else { Game::Fetch(game_paks) };
-    let r = relayout(usmap_path, Path::new(mod_extract), files, written < updated, written, game, None, &work, progress).await;
+    let age = if written < updated { Age::Older } else { Age::Newer };
+    let r = relayout(usmap_path, Path::new(mod_extract), files, age, written, game, None, &work, progress).await;
     let _ = std::fs::remove_dir_all(&work);
     r
 }
@@ -441,12 +477,7 @@ pub(crate) async fn verify(usmap_path: &str, dir: &str, rels: &[String], json_di
         // the JSON of 400 materials was 100 MB written and read back for one number each
         // named as stage_links wrote them (the extension added, never swapped in: a name may hold a dot)
         let path = |r: &str| input.join(format!("{r}.uasset")).to_string_lossy().to_string();
-        let req = crate::vfx_updater::uasset_tool::VfxUatRequest { action: "batch_raw_export_counts", file_paths: Some(rels.iter().map(|r| path(r)).collect()), usmap_path: Some(usmap_path), ..Default::default() };
-        let answer = crate::vfx_updater::uasset_tool::run_vfx_uat_request(Path::new(""), &req).await?;
-        if !answer.success {
-            return Err(format!("The rebuilt files could not be read back: {}", answer.message));
-        }
-        let back: std::collections::HashMap<&str, usize> = answer.message.lines().filter_map(|l| l.split_once('\t')).filter_map(|(n, p)| Some((p, n.parse().ok()?))).collect();
+        let back = crate::xtra_old_layout::raw_counts(rels.iter().map(|r| path(r)).collect(), usmap_path).await.map_err(|e| format!("The rebuilt files could not be read back: {e}"))?;
         use rayon::prelude::*;
         let source = |r: &str| raw_count(&Path::new(json_dir).join(format!("{r}.json")));
         Ok::<_, String>(
@@ -473,11 +504,11 @@ pub(crate) async fn verify(usmap_path: &str, dir: &str, rels: &[String], json_di
 /// document of a table, whose structs can be read from the files beside it, so it fetches its copies fresh (`keep`
 /// false), each run in its own folder as before. A file the extract did not give is never remembered: it is asked for
 /// again on the next run, since an extract can miss a file once.
-pub(crate) async fn game_copies(game_paks: &str, usmap: &str, rels: &[String], work: &Path, keep: bool) -> Option<std::path::PathBuf> {
+pub(crate) async fn game_copies(game_paks: &str, usmap: &str, rels: &[String], work: &Path, keep: bool) -> Result<std::path::PathBuf, &'static str> {
     let cache = crate::xtra_vfx::vanilla_dir(game_paks, usmap).join("layout_json");
     let ask: Vec<String> = rels.iter().filter(|r| !keep || !cache.join(format!("{r}.json")).is_file()).cloned().collect();
     if ask.is_empty() {
-        return Some(cache);
+        return Ok(cache);
     }
     let (out, json) = (work.join("game"), work.join("game_json"));
     let _ = std::fs::remove_dir_all(&out);
@@ -489,12 +520,14 @@ pub(crate) async fn game_copies(game_paks: &str, usmap: &str, rels: &[String], w
         with_deps: Some(false),
         ..Default::default()
     };
-    crate::vfx_updater::uasset_tool::run_vfx_uat_request(Path::new(""), &req).await.ok().filter(|r| r.success)?;
+    let held = crate::xtra_broken::hold_game(Path::new(game_paks)).ok_or(UNREAD_COPIES)?; // nor an older copy, from an extract that skipped a container
+    crate::vfx_updater::uasset_tool::run_vfx_uat_request(Path::new(""), &req).await.map_err(|_| UNREAD_COPIES)?.success.then_some(()).ok_or(UNDECODED)?;
+    drop(held);
     let have: Vec<String> = ask.iter().filter(|r| out.join(format!("{r}.uasset")).is_file()).cloned().collect();
-    stage(&out, &work.join("game_in"), &have, true).ok()?;
-    to_json(usmap, &work.join("game_in"), &json, &NoOpProgressSink).await.ok()?;
+    stage(&out, &work.join("game_in"), &have, true).map_err(|_| UNREAD_COPIES)?; // a full disk, not the files
+    to_json(usmap, &work.join("game_in"), &json, &NoOpProgressSink).await.map_err(|_| UNDECODED)?;
     if !keep {
-        return Some(json);
+        return Ok(json);
     }
     // into the cache whole or not at all: written beside its place, then renamed (two runs may fill it at once)
     for (n, r) in have.iter().enumerate() {
@@ -503,13 +536,13 @@ pub(crate) async fn game_copies(game_paks: &str, usmap: &str, rels: &[String], w
             continue; // the tool wrote none for it: not known, asked again next run
         }
         let tmp = to.with_extension(format!("tmp{}-{n}", std::process::id()));
-        std::fs::create_dir_all(to.parent()?).ok()?;
+        std::fs::create_dir_all(to.parent().unwrap_or(&cache)).map_err(|_| UNDECODED)?;
         if std::fs::copy(&from, &tmp).and_then(|_| std::fs::rename(&tmp, &to)).is_err() {
             let _ = std::fs::remove_file(&tmp);
-            return None; // no game copies this run, as when the decode fails
+            return Err(UNDECODED); // no game copies this run, as when the decode fails
         }
     }
-    Some(cache)
+    Ok(cache)
 }
 
 #[cfg(test)]
@@ -561,11 +594,16 @@ mod tests {
         let mi = |two_sided: bool| json!({ "Exports": [{ "Data": [{ "Name": "BasePropertyOverrides", "StructType": "MaterialInstanceBasePropertyOverrides",
             "Value": [{ "Name": "bOverride_TwoSided", "Value": true }, { "Name": "TwoSided", "Value": two_sided }] }] }] });
         let (new, old) = (mi(true), mi(false));
-        assert!(!old_reading_right(&new, &old, Some(&new), true), "matches the game's today: new layout, whatever the date");
-        assert!(old_reading_right(&old, &new, Some(&new), false), "the old reading matches the game's: old layout, whatever the date");
-        assert!(old_reading_right(&new, &old, None, true) && !old_reading_right(&new, &old, None, false), "no game copy: the date");
+        use Age::{Newer, Older, Unknown};
+        for age in [Older, Newer, Unknown] {
+            assert_eq!(old_reading_right(&new, &old, Some(&new), age), Some(false), "matches the game's today: new layout, whatever the date");
+            assert_eq!(old_reading_right(&old, &new, Some(&new), age), Some(true), "the old reading matches the game's: old layout, whatever the date");
+        }
         let other = mi(true);
-        assert!(!old_reading_right(&old, &old, Some(&other), false), "neither matches: the date");
+        for game in [None, Some(&other)] {
+            let tell = |age| old_reading_right(&old, &old, game, age);
+            assert_eq!((tell(Older), tell(Newer), tell(Unknown)), (Some(true), Some(false), None), "no game copy, or neither matches: the date, where it is known");
+        }
     }
 
     /// The catboy eyes material (CatboyPantherBodyLights, cooked before 3984769): rewritten, it reads whole with today's
@@ -597,11 +635,11 @@ mod tests {
         // as a run asks it: only USMAPs from before the mod was written
         let made = std::fs::metadata(&utoc).unwrap().modified().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
         let made = crate::xtra_stamp::made(Path::new(&utoc), made);
-        let r = relayout(&usmap, &x, std::slice::from_ref(&rel), true, made, Game::None, None, &work.join("w"), &NoOpProgressSink).await.unwrap();
+        let r = relayout(&usmap, &x, std::slice::from_ref(&rel), Age::Older, made, Game::None, None, &work.join("w"), &NoOpProgressSink).await.unwrap();
         assert_eq!(r.files, vec![rel.clone()], "rewritten: {r:?}");
         // again, as the update (written after the game update): in today's layout, nothing left to rewrite
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
-        let again = relayout(&usmap, &x, std::slice::from_ref(&rel), false, now, Game::None, None, &work.join("w2"), &NoOpProgressSink).await.unwrap();
+        let again = relayout(&usmap, &x, std::slice::from_ref(&rel), Age::Newer, now, Game::None, None, &work.join("w2"), &NoOpProgressSink).await.unwrap();
         assert!(again.files.is_empty() && again.unread.is_empty() && again.failed.is_empty(), "{again:?}");
         let _ = std::fs::remove_dir_all(&work);
     }

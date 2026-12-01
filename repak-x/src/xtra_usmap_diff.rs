@@ -203,6 +203,30 @@ pub(crate) fn layout(path: &Path) -> Result<std::sync::Arc<Structs>, String> {
     Ok(s)
 }
 
+/// Whether any struct whose name starts with one of `names`, or a struct inside one, is stored another way in the USMAP at `new`
+/// than at `old` (of these alone: all of them take about 2 s a pair). A property added last counts too: the newer one's files use it.
+pub(crate) fn any_moved(old: &Path, new: &Path, names: &[&str]) -> Result<bool, String> {
+    let (a, b) = (layout(old)?, layout(new)?);
+    Ok(any_moved_in(&a, &b, names))
+}
+
+fn any_moved_in(a: &Structs, b: &Structs, names: &[&str]) -> bool {
+    let mut todo: Vec<String> = a.keys().chain(b.keys()).filter(|n| names.iter().any(|s| n.starts_with(s))).cloned().collect();
+    let mut seen: std::collections::HashSet<String> = todo.iter().cloned().collect();
+    while let Some(n) = todo.pop() {
+        let (was, now) = (flat(a, &n), flat(b, &n));
+        if was != now {
+            return true;
+        }
+        for inner in now.values().flat_map(|(_, t)| t.split("Struct<").skip(1).filter_map(|s| s.split(['>', ',']).next())) {
+            if seen.insert(inner.to_string()) {
+                todo.push(inner.to_string());
+            }
+        }
+    }
+    false
+}
+
 /// The structs whose own layout moved between the USMAPs at `old` and `new`: the ones a rewrite gives new headers.
 /// Kept per pair of files while both keep their size (a few pairs): comparing every struct took about 2 s, on every mod
 /// of a batch, for the same answer.
@@ -372,14 +396,68 @@ pub(crate) fn moved_lately() -> std::collections::HashSet<String> {
     moves().into_iter().flat_map(|m| m.structs).collect()
 }
 
-/// Whether the newest game build on disk moved `name`: an older file of that class is in the wrong layout today.
-pub(crate) fn newest_moved(name: &str) -> bool {
-    moves().iter().max_by_key(|m| m.build).is_some_and(|m| m.structs.iter().any(|s| s == name))
+/// A move known for certain, for a PC that has no older mappings: the struct, the build, and when the build before it and the build
+/// itself were out (Unix seconds, the depot's own commits of their USMAPs).
+const KNOWN_MOVES: &[(&str, u64, u64, u64)] = &[("MaterialInstanceBasePropertyOverrides", 4_042_190, 1_793_895_778, 1_794_569_214)]; // 2026-11-05, 2026-11-13
+
+/// Whether a file made at `made` (Unix seconds, 0 when not known) is from before a game build that moved one of `names`, or
+/// from after the last one. Older only when it is a day or more older than the mappings of the build before that one, newer only when it
+/// is a day or more newer than the mappings of each. Never by the game's files: a reinstall gives them all new dates. A
+/// move whose date cannot be had leaves it unknown.
+/// Also whether it is all there is to know: not while a date or mappings that could tell are missing (offline, an unreadable file).
+pub(crate) async fn age(names: &[&str], made: u64) -> (crate::xtra_mi_layout::Age, bool) {
+    // "nothing moved since" only where the mappings on disk reach back, one to the next, to a build the moves are known up to, or to one
+    // from before the mod
+    let seen = moves();
+    let reach = seen.iter().map(|m| m.from).min();
+    let newest = newest_on_disk();
+    // a file that cannot be read is in no comparison: what it or a later one moved is not known
+    let whole = chained(&seen) && seen.last().map(|m| m.build) == newest;
+    let told = newest.is_some_and(|n| n <= KNOWN_UP_TO) || (whole && match reach {
+        Some(r) if r <= KNOWN_UP_TO => true,
+        Some(r) => crate::xtra_niagara::usmap_out(r).await.is_some_and(|at| at + 86_400 < made),
+        None => false,
+    });
+    let mut builds: Vec<(Option<u64>, Option<u64>)> = KNOWN_MOVES.iter().filter(|(n, ..)| names.contains(n)).map(|(_, _, before, at)| (Some(*before), Some(*at))).collect();
+    let known = |m: &Moved| KNOWN_MOVES.iter().any(|(n, b, ..)| names.contains(n) && *b == m.build);
+    for m in moves().into_iter().filter(|m| m.structs.iter().any(|s| names.contains(&s.as_str())) && !known(m)) {
+        builds.push((crate::xtra_niagara::usmap_out(m.from).await, crate::xtra_niagara::usmap_out(m.build).await));
+    }
+    use crate::xtra_mi_layout::Age;
+    let dated = builds.iter().all(|(before, at)| before.is_some() && at.is_some());
+    match age_among(made, &builds) {
+        Age::Newer if !told => (Age::Unknown, false),
+        Age::Unknown => (Age::Unknown, told && dated),
+        age => (age, true),
+    }
 }
 
-/// The newest game build that moved `name` (among the USMAPs on disk).
-pub(crate) fn last_moved(name: &str) -> Option<u64> {
-    moves().iter().filter(|m| m.structs.iter().any(|s| s == name)).map(|m| m.build).max()
+/// KNOWN_MOVES has every move up to this build (the 18 mappings from 3006564 on were compared, 2026-12-01).
+const KNOWN_UP_TO: u64 = 4_117_081;
+
+/// Whether each comparison starts where the one before it ended: a mappings file that could not be read leaves a gap.
+fn chained(moves: &[Moved]) -> bool {
+    moves.windows(2).all(|w| w[0].build == w[1].from)
+}
+
+/// The newest build there are mappings of on disk.
+fn newest_on_disk() -> Option<u64> {
+    let dir = std::fs::read_dir(crate::vfx_updater::commands::managed_usmap_dir()).ok()?;
+    dir.flatten().filter_map(|e| crate::xtra_niagara::usmap_build(&e.path().to_string_lossy())).max()
+}
+
+fn age_among(made: u64, builds: &[(Option<u64>, Option<u64>)]) -> crate::xtra_mi_layout::Age {
+    use crate::xtra_mi_layout::Age;
+    const DAY: u64 = 86_400;
+    if made == 0 {
+        Age::Unknown
+    } else if builds.iter().any(|(before, _)| before.is_some_and(|b| made + DAY < b)) {
+        Age::Older
+    } else if builds.iter().all(|(_, at)| at.is_some_and(|a| made > a + DAY)) {
+        Age::Newer
+    } else {
+        Age::Unknown
+    }
 }
 
 /// The layouts the Mod Updater handles: every moved property layout is rewritten (remap_headers, xtra_mi_layout.rs),
@@ -414,6 +492,23 @@ mod tests {
     }
 
     #[test]
+    fn a_mods_age_is_told_only_for_certain() {
+        use crate::xtra_mi_layout::Age::{Newer, Older, Unknown};
+        let (before, at, day) = (1_793_895_778, 1_794_569_214, 86_400);
+        let moves = [(Some(before), Some(at))];
+        assert_eq!(age_among(before - day - 1, &moves), Older);
+        assert_eq!(age_among(before - 10, &moves), Unknown, "the same day");
+        assert_eq!(age_among((before + at) / 2, &moves), Unknown, "between the two builds");
+        assert_eq!(age_among(at + day + 1, &moves), Newer);
+        assert_eq!(age_among(0, &moves), Unknown, "no date says nothing");
+        assert_eq!(age_among(at + day + 1, &[moves[0], (None, None)]), Unknown, "another move, whose date is not known");
+        assert_eq!(age_among(before - day - 1, &[moves[0], (None, None)]), Older);
+        assert_eq!(age_among(at, &[]), Newer, "nothing moved");
+        let m = |from, build| Moved { from, build, structs: Vec::new() };
+        assert!(chained(&[m(1, 2), m(2, 3)]) && !chained(&[m(1, 2), m(3, 4)]) && chained(&[]));
+    }
+
+    #[test]
     fn an_inserted_property_moves_a_struct_and_its_children_one_added_last_does_not() {
         let old = s(&[
             ("Overrides", None, 3, &[(0, "bOverride_A", "Bool"), (1, "TwoSided", "Bool"), (2, "BlendMode", "Byte")]),
@@ -427,6 +522,18 @@ mod tests {
             ("Tail", None, 2, &[(0, "A", "Int"), (1, "B", "Int")]),
         ]);
         assert_eq!(moved(&old, &new), vec!["Child".to_string(), "Overrides".to_string()], "inserted, and through a parent; appended moves nothing; a removed struct is not compared");
+    }
+
+    #[test]
+    fn one_class_is_compared_without_the_rest() {
+        let anim = |base: &[(u16, &str, &str)], event: &[(u16, &str, &str)]| s(&[("AnimSequenceBase", None, base.len() as u16, base), ("AnimMontage", Some("AnimSequenceBase"), 1, &[(0, "Events", "Array<Struct<AnimNotifyEvent>>")]), ("AnimNotifyEvent", None, event.len() as u16, event), ("Other", None, 1, &[(0, "A", "Int")])]);
+        let old = anim(&[(0, "Notifies", "Array"), (1, "SequenceLength", "Float")], &[(0, "Trigger", "Float")]);
+        let moved = anim(&[(0, "Notifies", "Array"), (1, "Layers", "Array"), (2, "SequenceLength", "Float")], &[(0, "Trigger", "Float")]);
+        let inner = anim(&[(0, "Notifies", "Array"), (1, "SequenceLength", "Float")], &[(0, "Color", "Int"), (1, "Trigger", "Float")]);
+        assert!(any_moved_in(&old, &moved, &["AnimMontage"]), "through its parent");
+        assert!(any_moved_in(&old, &inner, &["AnimMontage"]), "a struct inside it");
+        assert!(!any_moved_in(&old, &moved, &["Other"]) && !any_moved_in(&old, &old, &["Anim"]));
+        assert!(!any_moved_in(&old, &moved, &["Niagara"]), "none of that name");
     }
 
     #[test]

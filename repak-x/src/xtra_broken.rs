@@ -6,7 +6,7 @@
 //!   an older layout (xtra_niagara.rs). Its effects can look wrong or crash the game until the Mod Updater rebuilds it.
 //! - risky: a Blueprint mod whose game classes the last game update changed (on or off: the warning matters before it goes
 //!   on), as xtra_layout.rs found by comparing them with the game's, a mesh with bones its rebuilt skeleton lacks
-//!   (xtra_mesh.rs), or an Animation Blueprint the game cooked again since the mod was made.
+//!   (xtra_mesh.rs).
 //! A badge only ever comes from what a check found, never from a guess a later check could take back (a mod older than
 //! the game update, say): those made badges appear and vanish in the Library (cable's rule). Until a mod is checked it
 //! has no badge.
@@ -309,6 +309,13 @@ fn settle_saved(found: &mut [(PathBuf, u64, u64, u64)]) {
     }
 }
 
+/// build_key of `paks`'s containers for the game's asset list: one that is there and could not be looked at (locked, no rights)
+/// is not among `containers`, and the list without it is never taken for the one with every container, nor saved.
+fn list_key(paks: &Path, containers: &[(PathBuf, u64, u64)]) -> (String, bool) {
+    let whole = container_count(paks) == Some(containers.len());
+    (if whole { build_key(containers) } else { format!("{}|gap", build_key(containers)) }, whole)
+}
+
 /// Names, sizes and dates of the containers: changes whenever an update rewrites one.
 pub(crate) fn build_key(containers: &[(PathBuf, u64, u64)]) -> String {
     containers
@@ -353,6 +360,10 @@ impl GameAssets {
         let v = self.0.entry(fingerprint(key)).or_insert(0);
         *v = (*v).max(value);
     }
+    /// Whether the game has the folder of `key`: kept as "<folder>/", which no package's key looks like.
+    fn has_folder(&self, key: &str) -> bool {
+        key.rfind('/').is_some_and(|at| self.contains_key(&key[..=at]))
+    }
     pub(crate) fn len(&self) -> usize {
         self.0.len()
     }
@@ -362,6 +373,7 @@ impl<const N: usize> From<[(String, u64); N]> for GameAssets {
     fn from(pairs: [(String, u64); N]) -> Self {
         let mut g = GameAssets::default();
         for (k, v) in pairs {
+            k.rfind('/').iter().for_each(|at| g.insert(&k[..=*at], v));
             g.insert(k, v);
         }
         g
@@ -389,8 +401,9 @@ pub(crate) fn game_assets_if(paks: &Path, may_read: impl Fn() -> bool) -> Option
     if containers.is_empty() {
         return None;
     }
-    let key = build_key(&containers);
-    let cached = || GAME_ASSETS.lock().unwrap().as_ref().filter(|(k, _)| *k == key).map(|(_, set)| set.clone());
+    let (key, seen) = list_key(paks, &containers);
+    let again = || gap_closed(&key);
+    let cached = || GAME_ASSETS.lock().unwrap().as_ref().filter(|(k, _)| *k == key).map(|(_, set)| set.clone()).filter(|_| !(again() && may_read()));
     if let Some(set) = cached() {
         return Some(set);
     }
@@ -406,14 +419,16 @@ pub(crate) fn game_assets_if(paks: &Path, may_read: impl Fn() -> bool) -> Option
     // two slots: app copies whose reading code differs (a newer build beside an older one, another edition) each keep
     // theirs, instead of evicting each other's and paying the full read on every launch after the other ran
     let (file, prev) = (saved_assets(), saved_assets().with_extension("prev.bin"));
-    let (set, builds) = match load_saved(&file, &saved_key).or_else(|| load_saved(&prev, &saved_key)) {
+    let (set, mut builds) = match load_saved(&file, &saved_key).or_else(|| load_saved(&prev, &saved_key)) {
         Some(saved) => {
             log::info!("[broken] game asset list loaded: {} packages in {:?}", saved.0.len(), t.elapsed());
             saved
         }
         None if !may_read() => return None,
         None => {
-            let (set, builds, complete) = read_containers(&containers);
+            let (set, mut builds, complete) = read_containers(&containers);
+            let complete = complete && seen;
+            builds.complete = complete;
             if set.0.is_empty() {
                 return None; // the tool failed on every container: no verdicts rather than every mod "broken"
             }
@@ -428,9 +443,60 @@ pub(crate) fn game_assets_if(paks: &Path, may_read: impl Fn() -> bool) -> Option
         }
     };
     let set = Arc::new(set);
-    *GAME_BUILDS.lock().unwrap_or_else(|e| e.into_inner()) = Some((key.clone(), Arc::new(builds)));
+    let mut slot = GAME_BUILDS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, b, _)) = slot.as_ref().filter(|(k, b, _)| *k == key && b.lacks == builds.lacks) {
+        builds.tries = b.tries + 1; // the same gap as before
+    }
+    *slot = Some((key.clone(), Arc::new(builds), set.clone()));
+    drop(slot);
     *GAME_ASSETS.lock().unwrap() = Some((key, set.clone()));
     Some(set)
+}
+
+/// Whether the list in memory lacks containers that can be opened now (a program held them, Steam was writing them): it is read again,
+/// after a minute, then after twice as long each time (one that opens and still cannot be listed).
+fn gap_closed(key: &str) -> bool {
+    let builds = GAME_BUILDS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|(k, ..)| k == key).map(|(_, b, _)| b.clone());
+    builds.is_some_and(|b| !b.lacks.is_empty() && b.read.is_none_or(|t| t.elapsed().as_secs() >= 60 << b.tries.min(8)) && b.lacks.iter().all(|p| whole_toc(p).is_ok()))
+}
+
+/// Whether `set` (game_assets) is the game's whole list: asked of that very list, never of one read since.
+pub(crate) fn whole_list(set: &Arc<GameAssets>) -> bool {
+    GAME_BUILDS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|(_, b, s)| b.complete && Arc::ptr_eq(s, set))
+}
+
+/// How many game containers the folder has, None when it could not be read whole.
+fn container_count(paks: &Path) -> Option<usize> {
+    let names = std::fs::read_dir(paks).ok()?.map(|e| e.map(|e| e.file_name())).collect::<Result<Vec<_>, _>>().ok()?;
+    Some(names.iter().filter(|n| is_game_container(&n.to_string_lossy())).count())
+}
+
+/// Whether the container at `utoc` lists the package `key` (match_key). An error when its list cannot be read whole.
+pub(crate) fn container_holds(utoc: &Path, key: &str) -> Result<bool, String> {
+    whole_toc(utoc)?;
+    Ok(crate::utoc_utils::try_read_utoc(utoc)?.iter().any(|e| is_package(&e.file_path) && match_key(&e.file_path) == key))
+}
+
+/// Whether a container's .utoc is as long as its own header says: the tool lists one that is cut short (a download that broke
+/// off, a disk that was full) as a container with no files, and every mod of those files then looked broken.
+fn whole_toc(utoc: &Path) -> Result<(), String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(utoc).map_err(|e| e.to_string())?;
+    let len = f.metadata().map_err(|e| e.to_string())?.len();
+    let mut h = [0u8; 144];
+    f.read_exact(&mut h).map_err(|e| e.to_string())?;
+    let at = |i: usize| u64::from(u32::from_le_bytes([h[i], h[i + 1], h[i + 2], h[i + 3]]));
+    let (chunks, blocks) = (at(24), at(28));
+    // ids and places, hash seeds, chunks without one, blocks, and method names
+    let mut needs = at(20) + chunks * (12 + 10) + (at(84) + at(96)) * 4 + blocks * at(32) + at(36) * at(40);
+    if h[80] & 4 != 0 {
+        // signed: the signatures' size, two of them, and a hash for each block
+        let mut size = [0u8; 4];
+        f.seek(SeekFrom::Start(needs)).and_then(|_| f.read_exact(&mut size)).map_err(|e| format!("it is cut short ({e})"))?;
+        needs += 4 + 2 * u64::from(u32::from_le_bytes(size)) + blocks * 20;
+    }
+    needs += at(48) + chunks * 33; // the file list, and each chunk's hash
+    if &h[..16] != b"-==--==--==--==-" || len < needs { Err(format!("it is cut short ({len} of {needs} bytes)")) } else { Ok(()) }
 }
 
 /// The asset list from the containers themselves, and whether every one could be read.
@@ -438,22 +504,25 @@ fn read_containers(containers: &[(PathBuf, u64, u64)]) -> (GameAssets, AssetBuil
     let (mut set, mut builds, mut complete) = (GameAssets::default(), AssetBuilds::default(), true);
     for (utoc, _, at) in containers {
         let cl = container_cl(utoc).unwrap_or(0); // a base chunk: older than every patch
-        match crate::utoc_utils::try_read_utoc(utoc) {
+        match whole_toc(utoc).and_then(|()| crate::utoc_utils::try_read_utoc(utoc)) {
             Ok(entries) => {
                 for f in entries.iter().map(|e| &e.file_path).filter(|f| is_package(f)) {
                     let k = match_key(f);
                     set.raise(&k, *at);
+                    k.rfind('/').iter().for_each(|end| set.raise(&k[..=*end], *at)); // its folder (has_folder)
                     builds.by_package.raise(&k, cl);
                 }
             }
             Err(e) => {
                 log::warn!("[broken] could not read {}: {e}", utoc.display());
                 builds.unread = builds.unread.max(cl);
+                builds.lacks.push(utoc.clone());
                 complete = false;
             }
         }
     }
     builds.complete = complete;
+    builds.read = Some(std::time::Instant::now());
     (set, builds, complete)
 }
 
@@ -489,7 +558,7 @@ fn load_saved(file: &Path, key: &str) -> Option<(GameAssets, AssetBuilds)> {
         return None;
     }
     let mut set = GameAssets(HashMap::with_capacity(count));
-    let mut builds = AssetBuilds { by_package: GameAssets(HashMap::with_capacity(count)), unread, complete: true };
+    let mut builds = AssetBuilds { by_package: GameAssets(HashMap::with_capacity(count)), unread, complete: true, ..Default::default() };
     for _ in 0..count {
         let (fp, at, cl) = (take_word(&mut r)?, take_word(&mut r)?, take_word(&mut r)?);
         set.0.insert(fp, at);
@@ -527,6 +596,11 @@ pub(crate) struct AssetBuilds {
     unread: u64,
     /// every container was read (a saved list always was: one with an unread container is never saved)
     complete: bool,
+    /// the containers that could not be read, and when that was
+    lacks: Vec<PathBuf>,
+    read: Option<std::time::Instant>,
+    /// how often the same ones could not be read again
+    tries: u32,
 }
 
 /// Whether the game's asset list has every container in it: only then does "no package of it is newer" hold, and a check
@@ -539,9 +613,10 @@ pub(crate) fn asset_list_complete(paks: &Path) -> bool {
 /// answer from a game update at `since` then still holds: a class layout change rewrites every package using the class
 /// (changed_since_usmap), so an untouched package reads the same.
 pub(crate) fn untouched_since(paks: &Path, files: &[String], since: u64) -> bool {
-    asset_list_complete(paks) && game_assets(paks).is_some_and(|g| stale_in(&g, files, since).is_empty())
+    game_assets(paks).filter(whole_list).is_some_and(|g| stale_in(&g, files, since).is_empty())
 }
-static GAME_BUILDS: Mutex<Option<(String, Arc<AssetBuilds>)>> = Mutex::new(None);
+/// With the list they were read with (whole_list).
+static GAME_BUILDS: Mutex<Option<(String, Arc<AssetBuilds>, Arc<GameAssets>)>> = Mutex::new(None);
 
 /// Of `files` (paths inside a mod), those whose game copy an update rewrote after `since` (seconds): cooked for an
 /// older game build. None when the game's files in `paks` (its Paks folder) cannot be read.
@@ -573,27 +648,45 @@ pub(crate) fn changed_since_usmap(paks: &Path, usmap: &str, files: &[String]) ->
     Some(changed_in(&builds.by_package, files, u))
 }
 
-/// Of `files` (paths inside a mod), its skeletal meshes whose skeleton (`<mesh>_Skeleton`) the game rebuilt after `made`:
-/// the ones xtra_mesh.rs reads. Package paths without the extension.
-pub(crate) fn meshes_with_rebuilt_skeleton(paks: &Path, files: &[String], made: u64) -> Vec<String> {
-    let Some(game) = game_assets(paks) else { return Vec::new() };
-    files
-        .iter()
-        .filter(|f| is_package(f))
-        .filter(|f| {
-            let k = match_key(f);
-            let name = k.rsplit('/').next().unwrap_or(&k).to_string();
-            name.starts_with("sk_") && !name.ends_with("_skeleton") && !name.ends_with("_physicsasset") && game.get(&format!("{k}_skeleton")).is_some_and(|at| *at > made)
-        })
-        .map(|f| f.replace('\\', "/").trim_end_matches(".uasset").to_string())
-        .collect()
-}
-
 /// The game's packages' builds (AssetBuilds), read with its asset list.
 fn asset_builds(paks: &Path) -> Option<Arc<AssetBuilds>> {
     game_assets(paks)?;
-    let key = build_key(&game_containers(paks));
-    GAME_BUILDS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|(k, _)| *k == key).map(|(_, b)| b.clone())
+    let (key, _) = list_key(paks, &game_containers(paks));
+    GAME_BUILDS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|(k, ..)| *k == key).map(|(_, b, _)| b.clone())
+}
+
+/// The newest game build whose patch holds the package `key`, 0 when only the base chunks do. None when it is not told: the game
+/// has no such package, or a container could not be read.
+pub(crate) fn package_build(paks: &Path, key: &str) -> Option<u64> {
+    asset_builds(paks).filter(|b| b.complete)?.by_package.get(key).copied()
+}
+
+/// Where the game has the package `key`: when the newest container that holds it was written, and that patch's build. None when the
+/// game has none, or the list has a gap.
+pub(crate) fn package_state(paks: &Path, key: &str) -> Option<(u64, u64)> {
+    let build = package_build(paks, key)?;
+    Some((*game_assets(paks)?.get(key)?, build))
+}
+
+/// Every one of the game's containers opened as the tool opens them (reading, with nobody writing), None when one cannot be: an extract
+/// skips such a one without an error, and hands back an older copy of what it holds. While these are held nobody can
+/// write or close off a container, so what an extract reads meanwhile is all of them (one that loaded without a part is
+/// never kept, uassettool-patches 0007).
+pub(crate) fn hold_game(paks: &Path) -> Option<Vec<std::fs::File>> {
+    let open = |p: &Path| {
+        let mut o = std::fs::OpenOptions::new();
+        o.read(true);
+        #[cfg(windows)]
+        std::os::windows::fs::OpenOptionsExt::share_mode(&mut o, 1); // FILE_SHARE_READ
+        o.open(p).ok()
+    };
+    let all = game_containers(paks);
+    if container_count(paks) != Some(all.len()) {
+        return None;
+    }
+    let held: Option<Vec<_>> = all.iter().flat_map(|(utoc, ..)| [open(utoc), open(&utoc.with_extension("ucas"))]).collect();
+    // one that is cut short opens too, and the tool skips it as well: asked now that nobody can change them. And one more may have come
+    held.filter(|_| container_count(paks) == Some(all.len()) && all.iter().all(|(utoc, ..)| whole_toc(utoc).is_ok()))
 }
 
 fn changed_in(by_package: &GameAssets, files: &[String], usmap_build: u64) -> Vec<String> {
@@ -637,6 +730,8 @@ fn stale_in(game: &GameAssets, files: &[String], since: u64) -> Vec<String> {
     files.iter().filter(|f| is_package(f) && game.get(&match_key(f)).is_some_and(|at| *at > since)).cloned().collect()
 }
 
+const GAME_CHANGED: &str = "The game was updated while its mods were looked at.";
+
 /// The facts about one mod that judge reads.
 struct Facts<'a> {
     files: &'a [String],
@@ -649,10 +744,11 @@ struct Facts<'a> {
     /// a materials check or an update's Nothing to update cleared it: its materials only, never its meshes or animations
     cleared: bool,
     has_blueprint: bool,
-    /// when the mod was made (seconds): its file's modified time, which installs set to the source's (xtra_made.rs)
-    installed: u64,
-    /// the game's last update moved how animations are stored (AnimSequenceBase, xtra_usmap_diff newest_moved)
-    anims_moved: bool,
+    /// how many of its animations are in an older game build's layout (xtra_anims.rs read them)
+    old_anims: usize,
+    /// every container of the game could be listed, and the mod's own files: only then is a file that is not on the list gone, and the
+    /// mod without a file that works anyway
+    listed: bool,
     /// its Niagara files are in an older layout although it was written after the update (xtra_niagara.rs layout scan)
     old_layout: bool,
     /// its classes against the game's (xtra_layout.rs): None not checked yet, Some(None) they match, Some(Some(reason))
@@ -665,11 +761,31 @@ struct Facts<'a> {
     class_marks: (usize, usize),
 }
 
+/// Files a mod carries beside its packages that the game reads by themselves (sound banks, settings, texts), where it reads them: not
+/// a package's own parts, the lists a packer leaves, nor a note or picture at the top. A kind only the game reads counts anywhere (a .pak
+/// is listed without its mount point).
+fn is_raw(file: &str) -> bool {
+    let file = file.replace('\\', "/").to_ascii_lowercase();
+    let name = file.rsplit('/').next().unwrap_or(&file);
+    let Some((_, ext)) = name.rsplit_once('.') else { return false };
+    // a picture is read loose only as interface or loading screen art
+    let art = ["png", "jpg", "jpeg", "bmp", "tga", "dds", "svg"].contains(&ext);
+    if art && !file.contains("/slate/") && !file.contains("/splash/") {
+        return false;
+    }
+    let placed = ["marvel/", "engine/", "/game/"].iter().any(|r| file.trim_start_matches("../").starts_with(r));
+    ["bnk", "wem", "locres", "usm", "uplugin", "ushaderbytecode"].contains(&ext) || placed && !["uasset", "umap", "uexp", "ubulk", "uptnl", "txt", "md", "url", "nfo", "gif", "webp", "avif", "heic", "tif", "tiff", "ico", "psd", "blend", "fbx", "pdf", "rtf", "log", "html", "zip", "rar", "7z", "bak", "db"].contains(&ext)
+}
+
 /// The verdict for one mod, or None when it looks fine. Pure: the facts come in, the words go out.
-fn judge(path: &str, m: &Facts, game_updated: u64, game: &GameAssets) -> Option<Verdict> {
+fn judge(path: &str, m: &Facts, game: &GameAssets) -> Option<Verdict> {
     let packages: Vec<String> = m.files.iter().filter(|f| is_package(f)).map(|f| match_key(f)).collect();
-    // Project Galacta skins bring their own new files (meshes, textures, configs) by design: never "broken" for that
-    if !m.galacta && !packages.is_empty() && !packages.iter().any(|k| game.contains_key(k)) {
+    // Project Galacta skins bring their own new files (meshes, textures, configs) by design: never "broken" for that. Nor is a mod
+    // that also carries raw files (a sound bank works whatever its packages do), one whose packages all sit in folders the
+    // game does not have (its own, for another mod to load), or any mod while a part of the game's list is missing.
+    // shortcut: a mod made only of its own new files in one of the game's folders still looks broken. Keep every package ever
+    // listed, and ask for one of those, if that comes up
+    if !m.galacta && m.listed && !m.files.iter().any(|f| is_raw(f)) && packages.iter().any(|k| game.has_folder(k)) && !packages.iter().any(|k| game.contains_key(k)) {
         let n = packages.len();
         return Some(Verdict {
             path: path.to_string(),
@@ -707,14 +823,12 @@ fn judge(path: &str, m: &Facts, game_updated: u64, game: &GameAssets) -> Option<
     if let Some(reason) = m.mesh.as_ref().filter(|_| !m.fixed) {
         return Some(Verdict { path: path.to_string(), kind: "risky", reason: reason.clone(), stale_niagara: 0, usmap_wait: 0, off_only: true });
     }
-    // the game files it replaces that the game rewrote since the mod was made
-    let stale: Vec<&String> = packages.iter().filter(|k| game.get(*k).is_some_and(|at| *at > m.installed)).collect();
     if m.vfx && !m.fixed && !m.cleared && m.old_layout {
         let niagara = packages.iter().filter(|k| is_niagara(k) && game.contains_key(*k)).count();
         return Some(Verdict {
             path: path.to_string(),
             kind: "vfx",
-            reason: "Its Niagara effects are in the layout of an older game build, although the file is newer than the last game update (an earlier update made with old game mappings, or an old mod installed again). The game can crash on them. The Mod Updater rebuilds them on the new game files.".into(),
+            reason: "Its Niagara effects are in the layout of an older game build, whatever the file's date says (an earlier update made with old game mappings, or an old mod installed again). The game can crash on them. The Mod Updater rebuilds them on the new game files.".into(),
             stale_niagara: niagara.max(1),
             usmap_wait: 0,
         off_only: false,
@@ -722,28 +836,18 @@ fn judge(path: &str, m: &Facts, game_updated: u64, game: &GameAssets) -> Option<
     }
     // On or off: the warning matters most before a loadout switches it on
     let risky = |reason: String| Some(Verdict { path: path.to_string(), kind: "risky", reason, stale_niagara: 0, usmap_wait: 0, off_only: false });
-    // an Animation Blueprint the game cooked again since the mod was made (3984769 moved AnimBlueprintGeneratedConstantData
-    // and cooked 9 again): whatever its functions look like, nothing here rebuilds it
-    let anims = stale.iter().filter(|k| is_anim_blueprint(k)).count();
-    if !m.fixed && m.installed > 0 && anims > 0 {
-        return risky(format!(
-            "A game update changed how Animation Blueprints are stored and rebuilt the game's copy of {} since this mod was made, so the game can crash on it. Nothing here can rebuild {}: turn the mod off until its author updates it.",
-            if anims == 1 { "its Animation Blueprint".to_string() } else { format!("its {anims} Animation Blueprints") },
-            if anims == 1 { "it" } else { "them" }
-        ));
-    }
-    // an animation or montage made before the game update that moved how animations are stored (4042190 inserted two
-    // AnimSequenceBase properties): the emote does not play and the game crashes a moment later. The Mod Updater
-    // rewrites it in the new layout
-    let moved_anims = packages.iter().filter(|k| is_animation(k)).count();
-    if m.anims_moved && !m.fixed && m.installed > 0 && m.installed < game_updated && moved_anims > 0 {
+    // animations and montages in the layout of before a game update that moved how they are stored (4042190 inserted two
+    // AnimSequenceBase properties): the emote does not play and the game crashes a moment later. The Mod Updater rewrites
+    // them in the new layout
+    let n = m.old_anims;
+    if !m.fixed && n > 0 {
         return Some(Verdict {
             path: path.to_string(),
             kind: "vfx",
             reason: format!(
-                "A game update changed how animations are stored, and {} made before it, so the emote does not play and the game can crash. The Mod Updater rewrites {} in the new layout.",
-                if moved_anims == 1 { "its animation was".to_string() } else { format!("its {moved_anims} animations were") },
-                if moved_anims == 1 { "it" } else { "them" }
+                "A game update changed how animations are stored, and {} still in the old form, so the emote does not play and the game can crash. The Mod Updater rewrites {} in the new layout.",
+                if n == 1 { "its animation is".to_string() } else { format!("its {n} animations are") },
+                if n == 1 { "it" } else { "them" }
             ),
             stale_niagara: 0,
             usmap_wait: 0,
@@ -765,13 +869,13 @@ fn judge(path: &str, m: &Facts, game_updated: u64, game: &GameAssets) -> Option<
 }
 
 /// An inconclusive material comparison replaces date guesses, never evidence from another asset check.
-fn judge_checked(path: &str, mut facts: Facts<'_>, updated: u64, game: &GameAssets, unknown: Option<&str>) -> Option<Verdict> {
-    let Some(reason) = unknown else { return judge(path, &facts, updated, game) };
+fn judge_checked(path: &str, mut facts: Facts<'_>, game: &GameAssets, unknown: Option<&str>) -> Option<Verdict> {
+    let Some(reason) = unknown else { return judge(path, &facts, game) };
     // a kept original (its update beside it) is not judged again: an old "not known" on it is no badge either
-    if facts.old_layout || facts.fixed { return judge(path, &facts, updated, game); }
+    if facts.old_layout || facts.fixed { return judge(path, &facts, game); }
     facts.vfx = false;
     facts.materials = false;
-    judge(path, &facts, updated, game).or_else(|| Some(Verdict {
+    judge(path, &facts, game).or_else(|| Some(Verdict {
         path: path.into(), kind: "unknown", reason: reason.into(), stale_niagara: 0, usmap_wait: 0, off_only: false,
     }))
 }
@@ -801,8 +905,9 @@ pub(crate) fn legacy_uncertain() -> HashSet<String> {
 }
 
 /// Only a note for the flag: a store that cannot be written never fails the check that found it.
-pub(crate) fn record_uncertain(mods_dir: &Path, utoc: &Path, of: (u64, u64), reason: String) {
-    if let Err(e) = remember_checked(&checked_store(), utoc, Some(of), game_updated(mods_dir), false, false, Some(reason)) {
+/// `game`: the game it was checked in (game_updated).
+pub(crate) fn record_uncertain(game: u64, utoc: &Path, of: (u64, u64), reason: String) {
+    if let Err(e) = remember_checked(&checked_store(), utoc, Some(of), game, false, false, Some(reason)) {
         log::warn!("[vfx check] {}: {e}", utoc.display());
     }
 }
@@ -958,9 +1063,9 @@ pub(crate) fn game_updated(mods_dir: &Path) -> u64 {
 
 /// What a check found about the mod at `utoc` (xtra_vfx_check.rs), kept until the mod or the game changes. `old_layout`:
 /// it is outdated for material instances in an older property layout.
-/// `of`: the file it read (remember_checked).
-pub(crate) fn record_check(mods_dir: &Path, utoc: &Path, of: (u64, u64), outdated: bool, old_layout: bool) -> Result<(), String> {
-    remember_checked(&checked_store(), utoc, Some(of), game_updated(mods_dir), outdated, old_layout, None)
+/// `of`: the file it read (remember_checked). `game`: the game it was checked in (game_updated).
+pub(crate) fn record_check(game: u64, utoc: &Path, of: (u64, u64), outdated: bool, old_layout: bool) -> Result<(), String> {
+    remember_checked(&checked_store(), utoc, Some(of), game, outdated, old_layout, None)
 }
 
 /// An update of `mod_path` said Nothing to update: Needs VFX update stops flagging it until the mod or the game changes.
@@ -1114,10 +1219,11 @@ fn scan_forget(mod_paths: Vec<String>) -> usize {
         forget_uncertain(&companion(Path::new(p), "utoc"));
     }
     crate::xtra_unjudged::forget(&utocs);
-    [crate::xtra_vfx_check::scan_store(), crate::xtra_layout::store(), crate::xtra_mesh::store(), crate::xtra_niagara::layout_store(), crate::xtra_unjudged::store()]
+    [crate::xtra_vfx_check::scan_store(), crate::xtra_layout::store(), crate::xtra_niagara::layout_store(), crate::xtra_unjudged::store(), crate::xtra_anims::store()]
         .iter()
         .map(|s| forget_in(s, &utocs))
-        .sum()
+        .sum::<usize>()
+        + crate::xtra_mesh::forget(&utocs)
 }
 
 /// The mods (of `mod_paths`) that will not work, or may crash, in the installed game. Empty when the game's assets
@@ -1131,6 +1237,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, app: tauri::AppHandle,
         if stop() { return Err(crate::xtra_vfx::LIST_PAUSED.into()); }
         let mods_dir = state.lock().unwrap().game_path.clone();
         let Some(paks) = paks_dir(&mods_dir) else { return Ok(Vec::new()) };
+        let containers = game_containers(&paks);
         let Some(game) = game_assets_if(&paks, || !stop() && !crate::xtra_vfx::game_running()) else {
             if stop() { return Err(crate::xtra_vfx::LIST_PAUSED.into()); }
             // not read while the game runs: the badges so far stay (brokenMods.ts keeps them on an error), and the next
@@ -1139,17 +1246,21 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, app: tauri::AppHandle,
                 crate::xtra_vfx::note_stopped();
                 return Err("The game's file list is read once the game is closed.".to_string());
             }
+            if !containers.is_empty() && build_key(&game_containers(&paks)) != build_key(&containers) {
+                crate::xtra_vfx::note_stopped();
+                return Err(GAME_CHANGED.to_string());
+            }
             return Ok(Vec::new());
         };
-        let containers = game_containers(&paks);
         let game_updated = containers.iter().map(|c| c.2).max().unwrap_or(0);
         let stamps = crate::xtra_stamp::load_all();
         let base = |p: &Path| crate::xtra_bundle::base(p).to_string_lossy().to_lowercase();
         let installed_mods: HashSet<String> = mod_paths.iter().map(|p| base(Path::new(p))).collect();
         let checked = load_checked(&checked_store());
         let (layouts, usmap_id) = (crate::xtra_layout::load_done(), crate::xtra_layout::usmap_id());
-        let meshes = crate::xtra_mesh::load_done();
-        let anims_moved = crate::xtra_usmap_diff::newest_moved("AnimSequenceBase");
+        let (meshes, build) = (crate::xtra_mesh::load_done(), crate::xtra_vfx::build_hash(&paks));
+        let (anims, anims_id) = (crate::xtra_anims::load_done(), crate::xtra_anims::scan_id(&paks));
+        let listed = whole_list(&game);
         let niagara_layouts = crate::xtra_niagara::known_layouts(&paks);
         // an update beside it: <name>_UPDATED next to the original, or the original renamed <name>_BROKEN next to the update
         // each folder's stems, so an _UPDATED name that takes the priority (two originals that would clash) is found
@@ -1243,34 +1354,25 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, app: tauri::AppHandle,
                 // its classes are still to be read: no badge yet, never one that lacks what they say
                 if unread.contains(&companion(&path, "utoc")) { return None; }
                 let details = crate::compute_mod_details(&path, &state).ok()?;
-                let installed = std::fs::metadata(&path).and_then(|m| m.modified()).ok()?.duration_since(UNIX_EPOCH).ok()?.as_secs();
-                // an update repakxtra made: the game it was made for. One an earlier version made has no stamp: it counts as
-                // old as the original beside it, since it carries what that version could not rebuild
-                let installed = match crate::xtra_stamp::of_in(&stamps, &path) {
-                    Some(s) => installed.max(s.game_updated), // xtra_stamp::made, from the store read once
-                    None => crate::xtra_vfx::original_of(&companion(&path, "utoc"))
-                        .and_then(|o| std::fs::metadata(o).and_then(|m| m.modified()).ok())
-                        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                        .map_or(installed, |o| installed.min(o.as_secs())),
-                };
                 let vfx = details.category == "VFX";
                 let facts = Facts {
                     files: &details.files,
                     galacta: details.mod_type.contains("Project Galacta"),
                     vfx,
                     materials: !vfx && crate::xtra_vfx::updatable(&details.category, &details.files),
-                    mesh: crate::xtra_mesh::found_now(&meshes, &companion(&path, "utoc"), game_updated),
+                    // with a container that cannot be read the game's skeleton may be another one by now
+                    mesh: crate::xtra_mesh::found_now(&meshes, &companion(&path, "utoc"), &build).filter(|_| listed),
                     class_marks: marked.get(&companion(&path, "utoc")).copied().unwrap_or_default(),
                     // an update found nothing to rebuild in it (this file, this game): judged like one with its fix beside it
                     fixed: has_fix(&path),
                     cleared: found == Some(false),
                     has_blueprint: details.has_blueprint,
-                    installed,
-                    anims_moved: anims_moved && !record.is_some_and(|c| c.anims_told && !c.outdated && c.unknown.is_none()),
+                    old_anims: crate::xtra_anims::found(&anims, &companion(&path, "utoc"), &anims_id),
+                    listed: listed && !details.unlisted,
                     old_layout: details.category == "VFX" && crate::xtra_niagara::known_old_layout(&path, &niagara_layouts),
-                    layout: crate::xtra_layout::found_now(&layouts, &companion(&path, "utoc"), game_updated, &usmap_id),
+                    layout: crate::xtra_layout::found_now(&layouts, &companion(&path, "utoc"), game_updated, &usmap_id).filter(|_| listed),
                 };
-                judge_checked(p, facts, game_updated, &game, record.and_then(|c| c.unknown.as_deref()))
+                judge_checked(p, facts, &game, record.and_then(|c| c.unknown.as_deref()))
                     // last: any other finding says more, and its update comes out unencrypted anyway
                     .or_else(|| (!has_fix(&path) && crate::xtra_encrypt::encrypted(&companion(&path, "utoc"))).then(|| Verdict {
                         path: p.to_string(),
@@ -1296,6 +1398,8 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, app: tauri::AppHandle,
                 || can_finish(p)
                 || crate::xtra_niagara::known_old_layout(p, &niagara_layouts)
                 || checked_record(&checked, &utoc, game_updated).is_some_and(|c| c.outdated && c.old_layout)
+                // its animations read in an older layout only: whoever made it, they do not play
+                || crate::xtra_anims::found(&anims, &utoc, &anims_id) > 0
                 // or an earlier update left its files without a class (or naming a moved one): the game crashes on it
                 || marked.get(&utoc).is_some_and(|(damaged, moved)| damaged + moved > 0)
                 || !made.is_some_and(|s| s.game_updated >= game_updated)
@@ -1347,6 +1451,11 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, app: tauri::AppHandle,
             }
         }
         if stop() { return Err(crate::xtra_vfx::LIST_PAUSED.into()); }
+        // by a list the game has been updated from meanwhile a new file looks gone: the badges so far stay, and the next check asks again
+        if build_key(&game_containers(&paks)) != build_key(&containers) {
+            crate::xtra_vfx::note_stopped();
+            return Err(GAME_CHANGED.to_string());
+        }
         Ok(verdicts)
     })
     .await
@@ -1535,58 +1644,140 @@ mod tests {
     fn v(files: &[&str]) -> Vec<String> {
         files.iter().map(|s| s.to_string()).collect()
     }
-    fn facts(files: &[String], installed: u64) -> Facts<'_> {
-        Facts { files, galacta: false, vfx: false, materials: false, fixed: false, cleared: false, has_blueprint: false, installed, anims_moved: false, old_layout: false, layout: None, mesh: None, class_marks: (0, 0) }
+    fn facts(files: &[String]) -> Facts<'_> {
+        Facts { files, galacta: false, vfx: false, materials: false, fixed: false, cleared: false, has_blueprint: false, old_anims: 0, listed: true, old_layout: false, layout: None, mesh: None, class_marks: (0, 0) }
     }
     const LIVE: &str = "Marvel/Content/Marvel/Characters/1026/1026001/Meshes/SK_1026_1026001.uasset";
 
     #[test]
     fn a_mod_whose_targets_are_gone_is_broken() {
         let files = v(&["../../../Marvel/Content/Marvel/Characters/1026/1026001/Meshes/SK_1026_OLD.uasset", "x/SK_1026_OLD.uexp"]);
-        assert_eq!(judge("m", &facts(&files, 1), 2, &game()).map(|j| j.kind), Some("broken"));
+        assert_eq!(judge("m", &facts(&files), &game()).map(|j| j.kind), Some("broken"));
     }
 
     #[test]
     fn a_mod_with_one_live_target_is_fine() {
         let files = v(&[LIVE, "Marvel/Content/New/T_Extra.uasset"]);
-        assert_eq!(judge("m", &facts(&files, 1), 2, &game()), None);
+        assert_eq!(judge("m", &facts(&files), &game()), None);
     }
 
     #[test]
     fn galacta_skins_add_new_files_and_are_not_broken() {
-        let files = v(&["Marvel/Content/Marvel/Characters/1026/1026001/Textures/T_Cat_New_D.uasset"]);
-        assert_eq!(judge("m.pak", &Facts { galacta: true, ..facts(&files, 1) }, 2, &game()), None);
-        assert_eq!(judge("m.pak", &facts(&files, 1), 2, &game()).map(|j| j.kind), Some("broken"), "the same files without the Galacta tag");
+        let files = v(&["Marvel/Content/Marvel/Characters/1026/1026001/Meshes/T_Cat_New_D.uasset"]);
+        assert_eq!(judge("m.pak", &Facts { galacta: true, ..facts(&files) }, &game()), None);
+        assert_eq!(judge("m.pak", &facts(&files), &game()).map(|j| j.kind), Some("broken"), "the same files without the Galacta tag");
+    }
+
+    #[test]
+    fn broken_needs_the_games_whole_list_and_nothing_that_works_anyway() {
+        let gone = "Marvel/Content/Marvel/Characters/1026/1026001/Meshes/SK_1026_OLD.uasset";
+        assert_eq!(judge("m", &facts(&v(&[gone])), &game()).map(|j| j.kind), Some("broken"));
+        assert_eq!(judge("m", &Facts { listed: false, ..facts(&v(&[gone])) }, &game()), None, "one of the game's containers could not be read");
+        for raw in ["Marvel/Content/WwiseAudio/bnk_vo_1026001.bnk", "Marvel/Config/DefaultGame.ini", "Marvel/Content/Localization/Game/en/Game.locres", "Marvel/Content/Movies/Intro.bk2"] {
+            assert_eq!(judge("m", &facts(&v(&[gone, raw])), &game()), None, "{raw} works whatever the package does");
+        }
+        for part in ["Marvel/Content/X.uexp", "Marvel/Content/X.m.ubulk", "Marvel/Content/X.uptnl", "/chunknames", "/patched_files", "readme.txt", "README.png", "Preview/shot.jpg", "Preview/Content/shot.jpg", "marvel", "Content/note", "Marvel/Content/Preview.png"] {
+            assert_eq!(judge("m", &facts(&v(&[gone, part])), &game()).map(|j| j.kind), Some("broken"), "{part} is no file of the game's");
+        }
+        assert_eq!(judge("m", &facts(&v(&["Marvel/Content/CableHud/WBP_Core.uasset", "Marvel/Content/Marvel/UI/CableMarks/WBP_Item.uasset"])), &game()), None, "its own folders: an add-on replaces nothing");
+    }
+
+    #[test]
+    fn a_container_that_could_not_be_looked_at_makes_the_list_incomplete() {
+        let d = tempfile::tempdir().unwrap();
+        for n in ["pakchunk0-Windows.utoc", "global.utoc", "MyMod_P.utoc"] {
+            std::fs::write(d.path().join(n), b"x").unwrap();
+        }
+        assert_eq!(container_count(d.path()), Some(2));
+        assert_eq!(game_containers(d.path()).len(), 2);
+        std::fs::create_dir(d.path().join("~mods")).unwrap();
+        assert_eq!(container_count(d.path()), Some(2), "the mods folder is no container");
+        assert_eq!(container_count(&d.path().join("gone")), None);
+        let all = game_containers(d.path());
+        let (whole, gap) = (list_key(d.path(), &all), list_key(d.path(), &all[..1]));
+        assert!(whole.1 && !gap.1 && gap.0 != build_key(&all[..1]), "a saved list of the game before the container came is not this one's");
+    }
+
+    #[test]
+    fn a_container_cut_short_is_not_an_empty_one() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("pakchunkUI-Windows.utoc");
+        let mut toc = b"-==--==--==--==-".to_vec();
+        toc.resize(144, 0);
+        // 2 chunks, 3 blocks of 12 bytes, 1 method name of 32, a file list of 100 bytes, 1 hash seed, signed
+        for (at, v) in [(20, 144u32), (24, 2), (28, 3), (32, 12), (36, 1), (40, 32), (48, 100), (84, 1), (96, 0)] {
+            toc[at..at + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        toc[80] = 13;
+        let head = 144 + 2 * 22 + 4 + 36 + 32;
+        let whole = head + 4 + 2 * 256 + 60 + 100 + 2 * 33;
+        for (len, ok) in [(whole, true), (whole + 900, true), (whole - 1, false), (150, false), (20, false)] {
+            let mut b = toc.clone();
+            b.resize(len, 0);
+            if len > head + 4 {
+                b[head..head + 4].copy_from_slice(&256u32.to_le_bytes()); // the signatures' size
+            }
+            std::fs::write(&p, &b).unwrap();
+            assert_eq!(whole_toc(&p).is_ok(), ok, "{len} of {whole} bytes");
+        }
+        std::fs::write(&p, vec![0u8; whole]).unwrap();
+        assert!(whole_toc(&p).is_err(), "not a container");
+        assert!(whole_toc(&d.path().join("gone.utoc")).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_container_another_program_writes_is_not_readable() {
+        let d = tempfile::tempdir().unwrap();
+        let mut toc = b"-==--==--==--==-".to_vec();
+        toc.resize(144, 0);
+        toc[20] = 144; // an empty container's .utoc: its header alone
+        for n in ["pakchunk0-Windows.utoc", "pakchunk0-Windows.ucas", "global.utoc", "global.ucas"] {
+            std::fs::write(d.path().join(n), &toc).unwrap();
+        }
+        assert!(hold_game(d.path()).is_some());
+        let held = std::fs::File::options().write(true).open(d.path().join("pakchunk0-Windows.ucas")).unwrap();
+        assert!(hold_game(d.path()).is_none(), "the tool cannot open it, and an extract would go on without it");
+        drop(held);
+        let kept = hold_game(d.path()).expect("free again");
+        assert!(std::fs::File::options().write(true).open(d.path().join("pakchunk0-Windows.ucas")).is_err(), "nobody writes while it is held");
+        assert!(hold_game(d.path()).is_some(), "the tool opens them beside it");
+        drop(kept);
+        std::fs::write(d.path().join("global.utoc"), &toc[..100]).unwrap();
+        assert!(hold_game(d.path()).is_none(), "one is cut short");
+        std::fs::write(d.path().join("global.utoc"), &toc).unwrap();
+        std::fs::remove_file(d.path().join("global.ucas")).unwrap();
+        assert!(hold_game(d.path()).is_none(), "half of one is gone");
     }
 
     #[test]
     fn plugin_content_matches_the_games_spelling() {
         let game: GameAssets = [(match_key("../../../Marvel/Plugins/MarvelGAS/Content/Marvel/VFX/Particles/NS_A.uasset"), 1)].into();
-        assert_eq!(judge("m.pak", &facts(&v(&["MarvelGAS/Marvel/VFX/Particles/NS_A.uasset"]), 1), 2, &game), None);
+        assert_eq!(judge("m.pak", &facts(&v(&["MarvelGAS/Marvel/VFX/Particles/NS_A.uasset"])), &game), None);
     }
 
     #[test]
     fn raw_only_mods_get_no_verdict() {
-        assert_eq!(judge("m", &facts(&v(&["Marvel/Content/WwiseAudio/Windows/123.wem"]), 1), 2, &game()), None);
+        assert_eq!(judge("m", &facts(&v(&["Marvel/Content/WwiseAudio/Windows/123.wem"])), &game()), None);
     }
 
     #[test]
     fn a_blueprint_mod_gets_no_badge_from_its_date_alone() {
         let files = v(&[LIVE]);
-        let bp = |installed, layout| Facts { has_blueprint: true, layout, ..facts(&files, installed) };
-        assert_eq!(judge("m.pak", &bp(100, None), 200, &game()), None, "older than the update, not compared yet: no guess a later check takes back");
-        assert_eq!(judge("m.bak_repak", &bp(100, Some(Some("x".into()))), 200, &game()).map(|j| j.kind), Some("risky"), "off too, once the check found it");
+        let bp = |layout| Facts { has_blueprint: true, layout, ..facts(&files) };
+        assert_eq!(judge("m.pak", &bp(None), &game()), None, "older than the update, not compared yet: no guess a later check takes back");
+        assert_eq!(judge("m.bak_repak", &bp(Some(Some("x".into()))), &game()).map(|j| j.kind), Some("risky"), "off too, once the check found it");
     }
 
     #[test]
     fn a_blueprint_mods_layout_check_decides_over_its_date() {
         let files = v(&[LIVE]);
-        let bp = |installed, layout| Facts { has_blueprint: true, layout, ..facts(&files, installed) };
-        assert_eq!(judge("m.pak", &bp(100, Some(None)), 200, &game()), None, "older than the update, but its classes match the game's");
-        let found = judge("m.pak", &bp(300, Some(Some("The game's WBP_X has 1 function this copy lacks (OnA).".into()))), 200, &game()).unwrap();
+        let bp = |layout| Facts { has_blueprint: true, layout, ..facts(&files) };
+        assert_eq!(judge("m.pak", &bp(Some(None)), &game()), None, "older than the update, but its classes match the game's");
+        let found = judge("m.pak", &bp(Some(Some("The game's WBP_X has 1 function this copy lacks (OnA).".into()))), &game()).unwrap();
         assert_eq!((found.kind, found.reason.as_str()), ("risky", "The game's WBP_X has 1 function this copy lacks (OnA)."), "newer than the update, made from old files");
-        assert_eq!(judge("m.pak", &bp(100, None), 200, &game()), None, "not compared yet: no badge");
-        assert_eq!(judge("m.pak", &Facts { layout: Some(Some("x".into())), ..facts(&files, 100) }, 200, &game()), None, "not a Blueprint mod");
+        assert_eq!(judge("m.pak", &bp(None), &game()), None, "not compared yet: no badge");
+        assert_eq!(judge("m.pak", &Facts { layout: Some(Some("x".into())), ..facts(&files) }, &game()), None, "not a Blueprint mod");
     }
 
     #[test]
@@ -1596,17 +1787,17 @@ mod tests {
             game.insert(match_key(f), 100);
         }
         let files = v(&["Marvel/Content/Marvel/VFX/NS_Burst.uasset", "Marvel/Content/Marvel/VFX/CurveAtlas_1026.uasset", "Marvel/Content/Marvel/VFX/MI_Glow.uasset"]);
-        let verdict = judge("m.pak", &Facts { vfx: true, old_layout: true, ..facts(&files, 50) }, 200, &game).unwrap();
+        let verdict = judge("m.pak", &Facts { vfx: true, old_layout: true, ..facts(&files) }, &game).unwrap();
         assert_eq!((verdict.kind, verdict.stale_niagara), ("vfx", 2), "the material is rebuilt, the two Niagara files are left out");
     }
 
     #[test]
     fn a_vfx_mod_gets_a_badge_only_from_a_check() {
         let files = v(&[LIVE, "Marvel/Content/Marvel/VFX/NS_Own.uasset"]);
-        let vfx = |installed| Facts { vfx: true, ..facts(&files, installed) };
-        assert_eq!(judge("m.pak", &vfx(50), 200, &game()), None, "game files newer than the mod: a guess the materials check could take back");
-        assert_eq!(judge("m.pak", &Facts { old_layout: true, ..vfx(150) }, 200, &game()).map(|j| j.kind), Some("vfx"), "the Niagara scan found the old layout");
-        assert_eq!(judge("m.pak", &Facts { old_layout: true, cleared: true, ..vfx(150) }, 200, &game()), None, "a materials check cleared it");
+        let vfx = || Facts { vfx: true, ..facts(&files) };
+        assert_eq!(judge("m.pak", &vfx(), &game()), None, "game files newer than the mod: a guess the materials check could take back");
+        assert_eq!(judge("m.pak", &Facts { old_layout: true, ..vfx() }, &game()).map(|j| j.kind), Some("vfx"), "the Niagara scan found the old layout");
+        assert_eq!(judge("m.pak", &Facts { old_layout: true, cleared: true, ..vfx() }, &game()), None, "a materials check cleared it");
     }
 
     #[test]
@@ -1625,12 +1816,12 @@ mod tests {
     #[test]
     fn inconclusive_materials_replace_date_guesses_but_keep_confirmed_risks() {
         let files = v(&[LIVE]);
-        let unknown = || Facts { vfx: true, ..facts(&files, 50) };
-        assert_eq!(judge_checked("m.pak", unknown(), 200, &game(), Some("Custom shader data")).unwrap().kind, "unknown");
-        assert_eq!(judge_checked("m.pak", unknown(), 200, &game(), None), None, "no check, no badge");
-        assert_eq!(judge_checked("m.pak", Facts { old_layout: true, ..unknown() }, 200, &game(), Some("Custom shader data")).unwrap().kind, "vfx");
-        assert_eq!(judge_checked("m.pak", Facts { mesh: Some("Bone mismatch".into()), ..unknown() }, 200, &game(), Some("Custom shader data")).unwrap().kind, "risky");
-        assert_eq!(judge_checked("m.pak", Facts { has_blueprint: true, layout: Some(Some("Class changed".into())), ..unknown() }, 200, &game(), Some("Custom shader data")).unwrap().kind, "risky");
+        let unknown = || Facts { vfx: true, ..facts(&files) };
+        assert_eq!(judge_checked("m.pak", unknown(), &game(), Some("Custom shader data")).unwrap().kind, "unknown");
+        assert_eq!(judge_checked("m.pak", unknown(), &game(), None), None, "no check, no badge");
+        assert_eq!(judge_checked("m.pak", Facts { old_layout: true, ..unknown() }, &game(), Some("Custom shader data")).unwrap().kind, "vfx");
+        assert_eq!(judge_checked("m.pak", Facts { mesh: Some("Bone mismatch".into()), ..unknown() }, &game(), Some("Custom shader data")).unwrap().kind, "risky");
+        assert_eq!(judge_checked("m.pak", Facts { has_blueprint: true, layout: Some(Some("Class changed".into())), ..unknown() }, &game(), Some("Custom shader data")).unwrap().kind, "risky");
         let dir = tempfile::tempdir().unwrap();
         let utoc = dir.path().join("mod.utoc");
         let store = dir.path().join("checked.json");
@@ -1674,15 +1865,15 @@ mod tests {
         let mut game = game();
         let mi = "Marvel/Content/Marvel/Characters/1026/1026800/Materials/MI_Body.uasset";
         game.insert(match_key("/Game/Marvel/Characters/1026/1026800/Materials/MI_Body.uasset"), 100);
-        assert_eq!(judge("m.pak", &Facts { materials: true, ..facts(&v(&[mi]), 50) }, 200, &game), None, "the game rewrote its material: the materials check decides, not the date");
+        assert_eq!(judge("m.pak", &Facts { materials: true, ..facts(&v(&[mi])) }, &game), None, "the game rewrote its material: the materials check decides, not the date");
         let ko = "Marvel/Content/Marvel/UI/Blueprints/Battle/Custom/1026/WBP_Battle_Kill_1026_V3.uasset";
         game.insert(match_key("/Game/Marvel/UI/Blueprints/Battle/Custom/1026/WBP_Battle_Kill_1026_V3.uasset"), 100);
         let ko_files = v(&[ko, &ko.replace(".uasset", ".uexp")]);
-        let kp = |layout| Facts { materials: true, has_blueprint: true, layout, ..facts(&ko_files, 50) };
-        assert_eq!(judge("m.pak", &kp(Some(Some("x".into()))), 200, &game).map(|v| v.kind), Some("vfx"), "the class check found a change: Needs update, the updater rebuilds it");
-        assert_eq!(judge("m.pak", &kp(None), 200, &game), None, "not compared yet");
+        let kp = |layout| Facts { materials: true, has_blueprint: true, layout, ..facts(&ko_files) };
+        assert_eq!(judge("m.pak", &kp(Some(Some("x".into()))), &game).map(|v| v.kind), Some("vfx"), "the class check found a change: Needs update, the updater rebuilds it");
+        assert_eq!(judge("m.pak", &kp(None), &game), None, "not compared yet");
         let other = v(&[ko, "Marvel/Content/Marvel/UI/Blueprints/WBP_Other.uasset"]);
-        assert_eq!(judge("m.pak", &Facts { materials: true, has_blueprint: true, layout: Some(Some("x".into())), ..facts(&other, 150) }, 200, &game).map(|v| v.kind), Some("risky"), "another Blueprint too");
+        assert_eq!(judge("m.pak", &Facts { materials: true, has_blueprint: true, layout: Some(Some("x".into())), ..facts(&other) }, &game).map(|v| v.kind), Some("risky"), "another Blueprint too");
     }
 
     #[test]
@@ -1692,49 +1883,44 @@ mod tests {
         game.insert(match_key(mesh), 10);
         game.insert(match_key("/Game/Marvel/Characters/1026/1026001/Meshes/SK_1026_1026001_Skeleton.uasset"), 100);
         let files = v(&[mesh]);
-        assert_eq!(judge("m.pak", &facts(&files, 50), 200, &game), None, "a rebuilt skeleton alone (24 working swaps had one)");
-        let found = judge("m.pak", &Facts { mesh: Some("SK_X has 302 bones and the game's skeleton 242".into()), ..facts(&files, 50) }, 200, &game).unwrap();
+        assert_eq!(judge("m.pak", &facts(&files), &game), None, "a rebuilt skeleton alone (24 working swaps had one)");
+        let found = judge("m.pak", &Facts { mesh: Some("SK_X has 302 bones and the game's skeleton 242".into()), ..facts(&files) }, &game).unwrap();
         assert_eq!((found.kind, found.off_only), ("risky", true), "the Mod Updater turns it off, it cannot rebuild a mesh");
         let mi = "Marvel/Content/Marvel/Characters/1026/1026001/Materials/MI_1026001_Body.uasset";
         game.insert(match_key(mi), 100);
         let both = v(&[mesh, mi]);
-        let found = judge("m.pak", &Facts { materials: true, mesh: Some("x".into()), ..facts(&both, 50) }, 200, &game).unwrap();
+        let found = judge("m.pak", &Facts { materials: true, mesh: Some("x".into()), ..facts(&both) }, &game).unwrap();
         assert_eq!((found.kind, found.off_only), ("risky", true), "stale materials too: still turned off, never rebuilt with the mesh kept");
-        let found = judge("m.pak", &Facts { materials: true, cleared: true, mesh: Some("x".into()), ..facts(&both, 50) }, 200, &game).unwrap();
+        let found = judge("m.pak", &Facts { materials: true, cleared: true, mesh: Some("x".into()), ..facts(&both) }, &game).unwrap();
         assert_eq!((found.kind, found.off_only), ("risky", true), "a materials check that cleared it never hides its mesh");
     }
 
     #[test]
-    fn an_animation_blueprint_the_game_cooked_again_may_crash() {
+    fn an_animation_blueprint_gets_no_badge_from_a_date() {
         let abp = "Marvel/Content/Marvel/Characters/1026/1026001/Animations/ABP_1026001.uasset";
         let mut game = game();
-        game.insert(match_key(abp), 100);
+        game.insert(match_key(abp), u64::MAX); // the game was reinstalled: every container is newer than every mod
         let files = v(&[abp]);
-        let found = judge("m.pak", &Facts { has_blueprint: true, layout: Some(None), ..facts(&files, 50) }, 200, &game).unwrap();
-        assert_eq!((found.kind, found.reason.contains("Animation Blueprint")), ("risky", true), "whatever its class check found");
-        assert_eq!(judge("m.pak", &Facts { has_blueprint: true, layout: Some(None), ..facts(&files, 150) }, 200, &game), None, "made after the game's copy changed");
+        assert_eq!(judge("m.pak", &Facts { has_blueprint: true, layout: Some(None), ..facts(&files) }, &game), None, "its classes match the game's");
+        assert_eq!(judge("m.pak", &Facts { has_blueprint: true, layout: Some(Some("x".into())), ..facts(&files) }, &game).map(|v| v.kind), Some("risky"), "what the class check found");
     }
 
     #[test]
-    fn an_animation_made_before_the_update_that_moved_animations_needs_an_update() {
-        let emote = "Marvel/Content/Marvel/Characters/1026/1026001/Animations/Emotes/Emote_10260012010.uasset";
-        let montage = "Marvel/Content/MysterySeat/WP_MysterySeat_MT.uasset";
+    fn an_animation_in_an_older_layout_needs_an_update() {
+        let files = v(&["Marvel/Content/Marvel/Characters/1026/1026001/Animations/Emotes/Emote_10260012010.uasset", "Marvel/Content/MysterySeat/WP_MysterySeat_MT.uasset"]);
         let mut game = game();
-        game.insert(match_key(emote), 100);
-        game.insert(match_key(montage), 100);
-        let files = v(&[emote, montage]);
-        let moved = |installed| Facts { anims_moved: true, ..facts(&files, installed) };
-        let found = judge("m.pak", &moved(50), 200, &game).unwrap();
-        assert_eq!((found.kind, found.reason.contains("its 2 animations were")), ("vfx", true), "{}", found.reason);
-        assert_eq!(judge("m.pak", &moved(250), 200, &game), None, "made after the update");
-        assert_eq!(judge("m.pak", &facts(&files, 50), 200, &game), None, "the update did not move animations");
-        assert_eq!(judge("m.pak", &Facts { fixed: true, ..moved(50) }, 200, &game), None, "its update sits beside it");
+        files.iter().for_each(|f| game.insert(match_key(f), u64::MAX));
+        let old = |n| Facts { old_anims: n, ..facts(&files) };
+        let found = judge("m.pak", &old(2), &game).unwrap();
+        assert_eq!((found.kind, found.reason.contains("its 2 animations are")), ("vfx", true), "{}", found.reason);
+        assert_eq!(judge("m.pak", &old(0), &game), None, "they read whole: whatever the dates say");
+        assert_eq!(judge("m.pak", &Facts { fixed: true, ..old(2) }, &game), None, "its update sits beside it");
         // made after the update, but an earlier update left a file without its class, or it names a class the game moved
-        let found = judge("m.pak", &Facts { class_marks: (2, 0), ..facts(&files, 300) }, 200, &game).unwrap();
+        let found = judge("m.pak", &Facts { class_marks: (2, 0), ..facts(&files) }, &game).unwrap();
         assert_eq!((found.kind, found.reason.contains("left 2 of its files without a game class")), ("vfx", true), "{}", found.reason);
-        let found = judge("m.pak", &Facts { class_marks: (0, 1), ..facts(&files, 300) }, 200, &game).unwrap();
+        let found = judge("m.pak", &Facts { class_marks: (0, 1), ..facts(&files) }, &game).unwrap();
         assert_eq!((found.kind, found.reason.contains("moved a game class that 1 of its files uses")), ("vfx", true), "{}", found.reason);
-        assert_eq!(judge("m.pak", &Facts { class_marks: (0, 1), fixed: true, ..facts(&files, 300) }, 200, &game), None, "the kept original beside its update");
+        assert_eq!(judge("m.pak", &Facts { class_marks: (0, 1), fixed: true, ..facts(&files) }, &game), None, "the kept original beside its update");
     }
 
     #[test]
@@ -1771,7 +1957,7 @@ mod tests {
             let newer = files.iter().filter(|f| is_package(f) && game.get(&match_key(f)).is_some_and(|at| *at > installed)).count();
             let pk = files.iter().filter(|f| is_package(f)).count();
             let vfx = p.to_string_lossy().to_lowercase().contains("vfx");
-            let v = judge(&p.to_string_lossy(), &Facts { vfx, ..facts(&files, installed) }, 0, &game).map(|v| v.kind).unwrap_or("ok");
+            let v = judge(&p.to_string_lossy(), &Facts { vfx, ..facts(&files) }, &game).map(|v| v.kind).unwrap_or("ok");
             println!("{v:7} {hits:4}/{pk:<4} newer {newer:4} {}", p.file_name().unwrap().to_string_lossy());
         }
     }
@@ -1786,7 +1972,6 @@ mod tests {
         let usmap = crate::vfx_updater::commands::saved_usmap_path().expect("a saved USMAP");
         assert!(crate::xtra_niagara::usmap_matches(&usmap, &paks), "the saved USMAP is not this game build's");
         let game = game_assets(&paks).expect("game assets");
-        let updated = game_containers(&paks).iter().map(|c| c.2).max().unwrap_or(0);
         let state = Arc::new(Mutex::new(crate::AppState { game_path: paks.join("~mods"), ..Default::default() }));
         let work = std::env::temp_dir().join("repak-x").join("xclass-test");
         let vanilla = crate::xtra_vfx::vanilla_dir(&paks.to_string_lossy(), &usmap);
@@ -1799,7 +1984,6 @@ mod tests {
             if !d.has_blueprint {
                 continue;
             }
-            let installed = std::fs::metadata(&p).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
             let vfx = d.category == "VFX";
             let facts = |layout| Facts {
                 files: &d.files,
@@ -1811,8 +1995,8 @@ mod tests {
                 fixed: false,
                 cleared: false,
                 has_blueprint: true,
-                installed,
-                anims_moved: false,
+                old_anims: 0,
+                listed: true,
                 old_layout: vfx && crate::xtra_niagara::known_old_layout(&p, &niagara_layouts),
                 layout,
             };
@@ -1822,15 +2006,15 @@ mod tests {
                 k => k,
             });
             let name = p.file_name().unwrap().to_string_lossy().to_string();
-            let before = judge(&name, &facts(None), updated, &game);
+            let before = judge(&name, &facts(None), &game);
             let t = std::time::Instant::now();
             let r = tauri::async_runtime::block_on(crate::xtra_layout::check_mod(&paks, &usmap, &p.with_extension("utoc"), &d.files, &work, &vanilla));
             let took = t.elapsed();
             let (after, note) = match &r {
-                Ok(o) if o.reason.is_some() => (judge(&name, &facts(Some(o.reason.clone())), updated, &game), "older than the game".to_string()),
-                Ok(o) if o.complete => (judge(&name, &facts(Some(None)), updated, &game), "matches the game".to_string()),
-                Ok(_) => (judge(&name, &facts(None), updated, &game), "partly read, no badge".to_string()),
-                Err(e) => (judge(&name, &facts(None), updated, &game), format!("not checked, no badge: {e}")),
+                Ok(o) if o.reason.is_some() => (judge(&name, &facts(Some(o.reason.clone())), &game), "older than the game".to_string()),
+                Ok(o) if o.complete => (judge(&name, &facts(Some(None)), &game), "matches the game".to_string()),
+                Ok(_) => (judge(&name, &facts(None), &game), "partly read, no badge".to_string()),
+                Err(e) => (judge(&name, &facts(None), &game), format!("not checked, no badge: {e}")),
             };
             println!("{:9} -> {:9} {:5.1}s  {name}  [{note}]", label(before), label(after), took.as_secs_f64());
             // shown even when a VFX verdict outranks it

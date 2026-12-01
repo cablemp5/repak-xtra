@@ -114,3 +114,10 @@
 - Changed a loadout made from selected mods to take its name from the words they share or their one hero
 - Fixed the details panel's Check conflicts link wrapping onto two lines in a narrow panel
 - Fixed the Library header's buttons lying over each other in a narrow list, such as with the details panel open
+- Fixed Ban risk on names that only end in "no" before such a word (Techno Impact), on pictures and materials named after recoil, and on lobby, MVP, battle pass, and shop scenes
+- Fixed May crash on emote props and other meshes that bring a skeleton of their own, and on Animation Blueprints by their date alone
+- Fixed Needs update on effects their author edited, and on files that only sit in an Animations folder
+- Fixed Broken on add-ons that replace nothing, on mods whose sound bank works, and while a part of the game could not be read
+- Fixed old emotes that lost Needs update with the next game update, and old effects past a mod's first three that never got it
+- Fixed an update stopped by a game file another program held counting as failed: the mod keeps Needs update and its row offers Try again
+- Fixed a mod being cleared or marked from a file list that could only be read in part

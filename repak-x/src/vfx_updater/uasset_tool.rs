@@ -56,6 +56,10 @@ pub struct VfxUatRequest<'a> {
     /// (xtra_uat_cli.rs): the library extracts everything, and a request is not sent to it with this field.
     #[serde(skip)]
     pub no_bulk: bool,
+    /// repakxtra: the mod may name classes the game no longer has, so a file that names one is no sign of a command line that
+    /// lost the game's class names (xtra_uat_cli.rs): the caller looks at what it needs itself
+    #[serde(skip)]
+    pub unnamed: bool,
 }
 
 #[derive(Deserialize, Debug, Clone)]

@@ -215,7 +215,11 @@ pub(crate) fn compare<'a>(game: &'a Value, ours: &'a Value) -> Vec<Finding> {
                     out.push(found(Kind::Parent, name, true));
                 }
                 let theirs = o.variables(oe);
-                let mut mine: Vec<_> = g.variables(e).into_values().collect();
+                // an Animation Blueprint's nodes are variables the compiler names and only the class itself reaches: a rebuilt
+                // one has others, and nothing outside it asks for them
+                let anim = g.name(e["ClassIndex"].as_i64().unwrap_or(0)) == "AnimBlueprintGeneratedClass";
+                let compilers = |n: &str| anim && ["AnimGraphNode_", "AnimBlueprintExtension_", "UberGraphFrame", "ExecuteUbergraph_", "__"].iter().any(|p| n.starts_with(p));
+                let mut mine: Vec<_> = g.variables(e).into_values().filter(|(n, _)| !compilers(n)).collect();
                 mine.sort();
                 for (n, t) in mine {
                     match theirs.get(&n.to_ascii_lowercase()) {
@@ -229,6 +233,10 @@ pub(crate) fn compare<'a>(game: &'a Value, ours: &'a Value) -> Vec<Finding> {
                 mine.sort_by_key(|(i, _)| *i);
                 for (fi, f) in mine {
                     let n = f["ObjectName"].as_str().unwrap_or("");
+                    if compilers(n) {
+                        named.insert(fi); // nor is its export one
+                        continue;
+                    }
                     match theirs.get(&n.to_ascii_lowercase()) {
                         None => {
                             named.insert(fi);
@@ -386,10 +394,14 @@ fn holds_class(j: &Value) -> bool {
 /// show, never cleared on them (was 40, which left the rest of a large Blueprint mod unread).
 const MAX_PACKAGES: usize = 400;
 
+const PARTLY_LISTED: &str = "one of the game's containers could not be read, so its file list has gaps";
+
 /// What one check found: the May crash reason (None: its copies match), and whether it read all of the mod's packages.
 pub(crate) struct Outcome {
     pub reason: Option<String>,
     pub complete: bool,
+    /// not complete only for the number of its packages (MAX_PACKAGES): reading it again gives the same
+    pub limit: bool,
 }
 
 /// The mod at `utoc` (its `files`) against the game in `paks`: the May crash reason when the game's copies of its classes
@@ -400,8 +412,13 @@ pub(crate) struct Outcome {
 pub(crate) async fn check_mod(paks: &Path, usmap: &str, utoc: &Path, files: &[String], work: &Path, vanilla: &Path) -> Result<Outcome, String> {
     let have = crate::xtra_broken::rewritten_since(paks, files, 0).ok_or("the game's file list could not be read")?;
     let all: BTreeSet<String> = have.iter().filter(|f| is_layout_package(f)).map(|f| crate::xtra_niagara::package_rel(f)).collect();
+    // a part of the game's list: what is not on it may be the game's all the same, so nothing found is not a match
+    let listed = crate::xtra_broken::asset_list_complete(paks);
+    if !listed {
+        return Err(PARTLY_LISTED.into()); // nor is a finding one: the game's copy it would be compared with may be an older one
+    }
     if all.is_empty() {
-        return Ok(Outcome { reason: None, complete: true });
+        return Ok(Outcome { reason: None, complete: true, limit: false });
     }
     // with no container to read, the extract hands back the game's own copies, which always match
     if !utoc.is_file() {
@@ -410,26 +427,32 @@ pub(crate) async fn check_mod(paks: &Path, usmap: &str, utoc: &Path, files: &[St
     let complete = all.len() <= MAX_PACKAGES;
     let rels: Vec<String> = all.into_iter().take(MAX_PACKAGES).collect();
     if rels.is_empty() {
-        return Ok(Outcome { reason: None, complete });
+        return Ok(Outcome { reason: None, complete, limit: !complete });
     }
     let progress = &crate::vfx_updater::progress::NoOpProgressSink;
     let game_paks = paks.to_string_lossy().to_string();
     let x = work.join("mod_extract");
     let _ = std::fs::remove_dir_all(&x);
+    let inside: HashSet<String> = crate::utoc_utils::try_read_utoc(utoc)?.iter().map(|e| crate::xtra_broken::match_key(&e.file_path)).collect();
     let req = crate::vfx_updater::uasset_tool::VfxUatRequest {
         action: "extract_iostore_legacy",
         game_paks: Some(game_paks.clone()),
         mod_path: Some(utoc.to_string_lossy().to_string()),
         output_path: Some(x.to_string_lossy().to_string()),
-        filter_patterns: Some(rels.iter().map(|r| crate::xtra_niagara::tail_filter(r)).collect()),
+        // only what the container lists: for anything else (a hybrid mod's .pak half) the extract hands back the game's own copy
+        filter_patterns: Some(rels.iter().filter(|r| inside.contains(&crate::xtra_broken::match_key(&format!("{r}.uasset")))).map(|r| crate::xtra_niagara::tail_filter(r)).collect()),
         with_deps: Some(false),
         ..Default::default()
     };
-    let r = crate::vfx_updater::uasset_tool::run_vfx_uat_request(&PathBuf::new(), &req).await?;
-    if !r.success {
-        return Err(format!("the mod's copies could not be read: {}", r.message));
+    if req.filter_patterns.as_ref().is_some_and(|f| !f.is_empty()) {
+        let r = crate::vfx_updater::uasset_tool::run_vfx_uat_request(&PathBuf::new(), &req).await?;
+        if !r.success {
+            return Err(format!("the mod's copies could not be read: {}", r.message));
+        }
+    } else {
+        std::fs::create_dir_all(&x).map_err(|e| e.to_string())?;
     }
-    // a hybrid mod's .pak half too: the .utoc extract hands back the game's own copies for those, which always match
+    // and a hybrid mod's .pak half
     let half_read = crate::xtra_vfx::pak_half(utoc, &x).is_ok();
     // each one where the extract wrote it: plugin content lands under Marvel/Plugins/<name>/Content, whatever the mod's
     // list calls it
@@ -465,7 +488,8 @@ pub(crate) async fn check_mod(paks: &Path, usmap: &str, utoc: &Path, files: &[St
     let before_update = crate::xtra_broken::file_stamp(utoc).is_some_and(|(_, modified)| modified < game_updated);
     let reason = reason(&found, before_update);
     // unreadable and nothing found: kept as not complete, so the date rule stays and it is not read again for nothing
-    Ok(Outcome { complete: complete && half_read && (reason.is_some() || unreadable == 0), reason })
+    let read = half_read && unreadable == 0;
+    Ok(Outcome { complete: complete && half_read && (reason.is_some() || unreadable == 0), limit: !complete && read, reason })
 }
 
 // ---- kept per mod file, game update and USMAP, like xtra_broken's Checked store ----
@@ -484,6 +508,9 @@ pub(crate) struct Done {
     reason: Option<String>,
     #[serde(default)]
     partial: bool,
+    /// partial for the number of its packages only
+    #[serde(default)]
+    limit: bool,
     /// the decoder (xtra_vfx parser_id): with it a record carries over a game update that left the mod's classes alone
     #[serde(default)]
     parser: String,
@@ -505,6 +532,14 @@ pub(crate) fn load_done() -> HashMap<String, Done> {
 /// The saved USMAP as the check keys it (as the game's cached copies are, xtra_vfx::usmap_hash). Empty without one.
 pub(crate) fn usmap_id() -> String {
     crate::vfx_updater::commands::saved_usmap_path().map(|u| crate::xtra_vfx::usmap_hash(&u)).unwrap_or_default()
+}
+
+/// The mods this start read in part: one that could not be read is not read again in the same start, and is at the next (what a
+/// full disk or short memory can do looks the same from here). One with too many packages is not: the same again.
+static PARTLY: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn again(d: &Done, key: &str) -> bool {
+    d.partial && !d.limit && d.reason.is_none() && !PARTLY.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|k| k == key)
 }
 
 fn current<'a>(all: &'a HashMap<String, Done>, utoc: &Path, game_updated: u64, usmap: &str) -> Option<&'a Done> {
@@ -583,16 +618,16 @@ pub async fn xtra_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>, sta
         let utoc = crate::xtra_bundle::companion(&path, "utoc");
         // the file as it is before it is read: a mod replaced meanwhile is not given this one's result
         let Some((size, modified)) = crate::xtra_broken::file_stamp(&utoc) else { continue };
-        if current(&all, &utoc, game, &usmap_id).is_some() {
+        if current(&all, &utoc, game, &usmap_id).is_some_and(|d| !again(d, &crate::xtra_broken::decoder_key(&utoc, &usmap_id))) {
             continue;
         }
         let (st, pc) = (state.clone(), path.clone());
         let Some(details) = crate::xtra_vfx::unless_held(tauri::async_runtime::spawn_blocking(move || crate::compute_mod_details(&pc, &st).ok())).await.and_then(|r| r.ok().flatten()) else { continue };
         // not kept: a file list that failed to read looks like no Blueprint, and would stay cleared once it reads
-        if !details.has_blueprint {
+        if !details.has_blueprint || details.unread() {
             continue;
         }
-        let (pk, files, before) = (paks.clone(), details.files.clone(), earlier(&all, &utoc));
+        let (pk, files, before) = (paks.clone(), details.files.clone(), earlier(&all, &utoc).filter(|_| !details.unlisted));
         let Some(kept) = crate::xtra_vfx::unless_held(tauri::async_runtime::spawn_blocking(move || before.filter(|d| crate::xtra_broken::untouched_since(&pk, &files, d.game)))).await else { continue };
         let kept = kept.ok().flatten();
         if let Some(d) = kept {
@@ -618,6 +653,7 @@ pub async fn xtra_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>, sta
         // seconds of file reads and JSON work between the tool runs: off the async workers
         let (pk, us, ut, wk, va) = (paks.clone(), usmap.clone(), utoc.clone(), work.clone(), vanilla.clone());
         let this = crate::xtra_vfx::this_scan();
+        let whole = !details.unlisted;
         let outcome = tauri::async_runtime::spawn_blocking(move || tauri::async_runtime::block_on(crate::xtra_vfx::as_scan(this, crate::xtra_vfx::unless_stopped(check_mod(&pk, &us, &ut, &details.files, &wk, &va)))))
             .await
             .unwrap_or_else(|e| Some(Err(e.to_string())));
@@ -626,9 +662,13 @@ pub async fn xtra_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>, sta
             Ok(o) => {
                 let said = if o.reason.is_some() { "older than the game" } else if o.complete { "matches" } else { "partly read or unreadable, date rule stays" };
                 log::info!("[layout] {p}: {:.1}s, {said}", t.elapsed().as_secs_f64());
+                if crate::xtra_broken::game_updated(&mods_dir) != game {
+                    break; // the game was updated meanwhile: the next scan reads the rest in it
+                }
                 if crate::xtra_broken::file_stamp(&utoc) == Some((size, modified)) {
                     checked += 1;
-                    remember(&store, &mut all, &utoc, Done { size, modified, game, usmap: usmap_id.clone(), partial: !o.complete, reason: o.reason, parser: crate::xtra_vfx::parser_id().to_string() });
+                    PARTLY.lock().unwrap_or_else(|e| e.into_inner()).push(crate::xtra_broken::decoder_key(&utoc, &usmap_id));
+                    remember(&store, &mut all, &utoc, Done { size, modified, game, usmap: usmap_id.clone(), partial: !(o.complete && whole), limit: o.limit && whole, reason: o.reason, parser: crate::xtra_vfx::parser_id().to_string() });
                 }
             }
             Err(e) => log::warn!("[layout] {p}: {e}"), // tried again by the next scan
@@ -689,6 +729,21 @@ mod tests {
         assert!(compare(&game, &game).is_empty());
         let more = widget(&[("Img_Bg", "ObjectProperty"), ("Mine", "BoolProperty")], &[("OnShow", vec![]), ("MyEvent", vec![])], &["Img_Bg", "Img_Mine"], false);
         assert!(compare(&game, &more).is_empty(), "{:?}", compare(&game, &more));
+    }
+
+    #[test]
+    fn an_animation_blueprints_own_nodes_are_no_finding() {
+        let anim = |vars: &[(&str, &str)]| {
+            let mut j = widget(vars, &[], &[], false);
+            j["Imports"].as_array_mut().unwrap().push(json!({ "ObjectName": "AnimBlueprintGeneratedClass", "OuterIndex": -1, "ClassName": "Class" }));
+            let n = j["Imports"].as_array().unwrap().len() as i64;
+            j["Exports"][0]["ClassIndex"] = json!(-n);
+            j
+        };
+        let mut game = anim(&[("AnimGraphNode_Slot_12", "StructProperty"), ("__AnimBlueprintMutables", "StructProperty"), ("AnimBlueprintExtension_Base", "StructProperty"), ("UberGraphFrame", "StructProperty"), ("Speed", "FloatProperty")]);
+        game["Exports"].as_array_mut().unwrap().push(export(FUNC, "ExecuteUbergraph_ABP_X", 1, 0));
+        assert!(compare(&game, &anim(&[("AnimGraphNode_Slot_3", "StructProperty"), ("Speed", "FloatProperty")])).is_empty());
+        assert_eq!(kinds(&compare(&game, &anim(&[("AnimGraphNode_Slot_12", "StructProperty")]))), [(Kind::Variable, "Speed", false)], "a variable of its own is");
     }
 
     #[test]
@@ -822,7 +877,7 @@ mod tests {
         let (store, utoc) = (dir.path().join("layout.json"), dir.path().join("Bp_9999999_P.utoc"));
         std::fs::write(&utoc, b"toc").unwrap();
         let (size, modified) = crate::xtra_broken::file_stamp(&utoc).unwrap();
-        let done = |reason: Option<&str>, partial| Done { size, modified, game: 200, usmap: "u1".into(), reason: reason.map(Into::into), partial, parser: String::new() };
+        let done = |reason: Option<&str>, partial| Done { size, modified, game: 200, usmap: "u1".into(), reason: reason.map(Into::into), partial, limit: false, parser: String::new() };
         let mut all = HashMap::new();
         assert_eq!(found_now(&all, &utoc, 200, "u1"), None, "never checked");
         remember(&store, &mut all, &utoc, done(Some("why"), false));
@@ -835,8 +890,14 @@ mod tests {
         remember(&store, &mut all, &utoc, done(None, false));
         assert_eq!(found_now(&load(&store), &utoc, 200, "u1"), Some(None), "checked and clean");
         remember(&store, &mut all, &utoc, done(None, true));
-        assert_eq!(found_now(&load(&store), &utoc, 200, "u1"), None, "clean on part of it clears nothing: the date rule stays");
-        assert!(current(&load(&store), &utoc, 200, "u1").is_some(), "and it is not read again");
+        assert_eq!(found_now(&load(&store), &utoc, 200, "u1"), None, "clean on part of it clears nothing");
+        let (kept, key) = (load(&store), crate::xtra_broken::decoder_key(&utoc, "u1"));
+        let partly = current(&kept, &utoc, 200, "u1").expect("kept");
+        assert!(again(partly, &key), "a part that could not be read is read again by the next start");
+        assert!(!again(&Done { limit: true, ..partly.clone() }, &key), "too many packages: the same again");
+        assert!(!again(&Done { reason: Some("why".into()), ..partly.clone() }, &key), "found already");
+        PARTLY.lock().unwrap().push(key.clone());
+        assert!(!again(partly, &key), "this start has read it");
         remember(&store, &mut all, &utoc, done(Some("why"), true));
         assert_eq!(found_now(&load(&store), &utoc, 200, "u1"), Some(Some("why".into())), "what part of it shows is enough to flag it");
         std::fs::write(&utoc, b"toc v2").unwrap();
