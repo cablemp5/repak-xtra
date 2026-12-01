@@ -113,14 +113,14 @@ fn is_shake(k: &str) -> bool {
         || (folder.split('/').any(|f| f == "camerashake") && (name.starts_with("cs_") || name.contains("_cs_")))
 }
 
-/// A map that is played (a match, the practice range), or what one is built from. Not the scenes nobody plays in: lobbies,
-/// MVP, the shop, the battle pass, and the UI's own.
+/// A map that is played (a match, the practice range), or what one is built from: every one of the game's sits in these folders.
+/// Not the scenes nobody plays in (lobbies, MVP, the shop, the battle pass), nor a .umap of the mod's own somewhere else.
 fn is_played_map(k: &str) -> bool {
     const SCENES: &[&str] = &[
         "marvel/environment/lobby/", "marvel/environment/multilobby/", "marvel/environment/mvp/", "marvel/environment/showitem/",
-        "marvel/maps/lobby/", "marvel/maps/multilobby/", "marvel/maps/teamlobby/", "marvel/maps/mvp/", "marvel/maps/battlepass/", "marvel/ui/",
+        "marvel/maps/lobby/", "marvel/maps/multilobby/", "marvel/maps/teamlobby/", "marvel/maps/mvp/", "marvel/maps/battlepass/",
     ];
-    !SCENES.iter().any(|s| k.starts_with(s)) && (["marvel/environment/", "marvel/maps/", "marvel/levels/"].iter().any(|d| k.starts_with(d)) || k.ends_with(".umap"))
+    !SCENES.iter().any(|s| k.starts_with(s)) && ["marvel/environment/", "marvel/maps/", "marvel/levels/"].iter().any(|d| k.starts_with(d))
 }
 
 /// What a mod's files say about it, the first rule that matches. `files` as the mod lists them, any mount root.
@@ -275,6 +275,7 @@ mod tests {
             assert!(!j(&[&format!("Marvel/Content/Marvel/{f}.uasset")]), "{f}");
         }
         assert!(!j(&["Marvel/Content/Marvel/Maps/Lobby/2001/L_Lobby.umap", "Marvel/Content/Marvel/UI/BattlePass/S11/L_Show.umap", "Marvel/Content/Marvel/UI/Activity/L_A.umap"]), "scenes nobody plays in");
+        assert!(!j(&["Marvel/Content/ModTools/Preview.umap"]), "a map of the mod's own, in none of the game's folders");
         for f in ["Environment/Tokyo/T_A.uasset", "Environment/Common/T_A.uasset", "Environment/PracticeRange/T_A.uasset", "Maps/PracticeRange/L_A.umap", "Maps/TokyoE01/L_A.umap", "Environment/5024/L_A.umap", "Environment/MaterialLibrary/M_A.uasset"] {
             assert!(j(&[&format!("Marvel/Content/Marvel/{f}")]), "{f}");
         }

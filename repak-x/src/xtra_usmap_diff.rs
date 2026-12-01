@@ -409,8 +409,10 @@ pub(crate) async fn age(names: &[&str], made: u64) -> crate::xtra_mi_layout::Age
     // from before the mod
     let seen = moves();
     let reach = seen.iter().map(|m| m.from).min();
-    let newest = seen.iter().map(|m| m.build).max().or(newest_on_disk());
-    let told = newest.is_some_and(|n| n <= KNOWN_UP_TO) || (chained(&seen) && match reach {
+    let newest = newest_on_disk();
+    // a file that cannot be read is in no comparison: what it or a later one moved is not known
+    let whole = chained(&seen) && seen.last().map(|m| m.build) == newest;
+    let told = newest.is_some_and(|n| n <= KNOWN_UP_TO) || (whole && match reach {
         Some(r) if r <= KNOWN_UP_TO => true,
         Some(r) => crate::xtra_niagara::usmap_out(r).await.is_some_and(|at| at + 86_400 < made),
         None => false,

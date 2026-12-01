@@ -147,6 +147,7 @@ asked for the whole JSON of every rebuilt file, 100 MB for a mod's 400 materials
 The check went from 2.0 s to 1.0 s. One difference: a file that loads but whose JSON could not be written used to
 count as unreadable, and now counts by its exports. The packed mods are byte identical.
 
-`0026-skeletal-mesh-info-names-its-skeleton.patch`: `skeletal_mesh_info` also prints the package of the skeleton the mesh is bound
-to (`Skeleton Package: /Game/...`). The mesh check (`xtra_mesh.rs`) compared each mesh with the game's `<mesh>_Skeleton`, and a
-prop with a rig of its own, which the mod brings itself, was called May crash for it.
+`0026-bones-by-name.patch`: a new action, `batch_bones`, loads each file as `batch_raw_export_counts` does and answers with the
+bones by name of each skeletal mesh (and the package of the skeleton it is bound to) and each skeleton in it, one line
+each. A file that does not load has none. The mesh check (`xtra_mesh.rs`) compared bone counts with the game's `<mesh>_Skeleton`
+in a process per mesh: a prop with a rig of its own, which the mod brings itself, was called May crash for it.

@@ -1,0 +1,75 @@
+diff --git a/src/UAssetTool/Program.cs b/src/UAssetTool/Program.cs
+--- a/src/UAssetTool/Program.cs
++++ b/src/UAssetTool/Program.cs
+@@ -3021,6 +3021,8 @@
+                 "skeletal_mesh_info" => GetSkeletalMeshInfoJson(request.FilePath, request.UsmapPath),
+                 // repakxtra: how many exports of each file the tool could not read (0019)
+                 "batch_raw_export_counts" => RawExportCountsJson(request.FilePaths, request.UsmapPath),
++                // repakxtra: the bones of meshes and skeletons, and the skeleton a mesh is bound to (0026)
++                "batch_bones" => BonesJson(request.FilePaths, request.UsmapPath),
+                 "to_json" or "batch_to_json" => ToJsonJson(request.FilePath, request.FilePaths, request.UsmapPath, request.OutputPath, request.Compact, request.BasePath),
+                 "compact_json" => ToJsonJson(request.FilePath, request.FilePaths, request.UsmapPath, request.OutputPath, compact: true, basePath: request.BasePath),
+                 "from_json" or "batch_from_json" => FromJsonJson(request.FilePath, request.FilePaths, request.OutputPath, request.UsmapPath, request.BasePath),
+@@ -8369,6 +8371,62 @@
+         }
+     }
+     
++    // repakxtra: for each file that loads, a line for each skeletal mesh ("mesh<TAB>file<TAB>package of its skeleton<TAB>bones")
++    // and skeleton ("skeleton<TAB>file<TAB><TAB>bones") in it, the bones by name, one space between them (a bone's name holds
++    // none). A file or an export that cannot be read has no line, so nothing is ever taken for a mesh without bones
++    private static UAssetResponse BonesJson(List<string>? filePaths, string? usmapPath)
++    {
++        if (filePaths == null || filePaths.Count == 0)
++            return new UAssetResponse { Success = false, Message = "file_paths is required" };
++        Usmap? mappings = LoadMappings(usmapPath);
++        var lines = new System.Collections.Concurrent.ConcurrentBag<string>();
++        Parallel.ForEach(filePaths, new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount }, fp =>
++        {
++            try
++            {
++                var asset = LoadAssetWithMappings(fp, mappings);
++                foreach (var export in asset.Exports)
++                {
++                    if (export is SkeletalMeshExport mesh)
++                    {
++                        mesh.EnsureExtraDataParsed();
++                        var bones = mesh.ReferenceSkeleton?.RefBoneInfo?.Select(b => b.Name?.ToString() ?? "").ToList();
++                        string? of = null;
++                        foreach (var prop in mesh.Data)
++                            if (prop is ObjectPropertyData bound && prop.Name?.Value?.Value == "Skeleton" && bound.Value.IsImport())
++                            {
++                                var import = bound.Value.ToImport(asset);
++                                if (import.OuterIndex.IsImport()) of = import.OuterIndex.ToImport(asset).ObjectName?.ToString();
++                            }
++                        if (bones is { Count: > 0 } && bones.All(b => b.Length > 0) && of != null)
++                            lines.Add($"mesh\t{fp}\t{of}\t{string.Join(' ', bones)}");
++                    }
++                    else if (export is NormalExport skeleton && export.GetExportClassType()?.Value?.Value == "Skeleton")
++                    {
++                        // its native data starts with the reference skeleton: the count, then each bone's name and parent. The
++                        // BoneTree property has one entry a bone: another count means this is not it
++                        int tree = skeleton.Data.OfType<ArrayPropertyData>().FirstOrDefault(p => p.Name?.Value?.Value == "BoneTree")?.Value?.Length ?? -1;
++                        byte[] data = skeleton.Extras ?? Array.Empty<byte>();
++                        foreach (int at in new[] { 0, 4 })
++                        {
++                            if (tree <= 0 || data.Length < at + 4 + 12L * tree || BitConverter.ToInt32(data, at) != tree) continue;
++                            var bones = new List<string>();
++                            for (int i = 0; i < tree; i++)
++                            {
++                                int index = BitConverter.ToInt32(data, at + 4 + i * 12), number = BitConverter.ToInt32(data, at + 8 + i * 12), parent = BitConverter.ToInt32(data, at + 12 + i * 12);
++                                if (index < 0 || index >= asset.GetNameMapIndexList().Count || number < 0 || parent < -1 || parent >= tree) break;
++                                bones.Add(new FName(asset, index, number).ToString());
++                            }
++                            if (bones.Count == tree && bones.All(b => b.Length > 0)) { lines.Add($"skeleton\t{fp}\t\t{string.Join(' ', bones)}"); break; }
++                        }
++                    }
++                }
++            }
++            catch (Exception) { }
++        });
++        return new UAssetResponse { Success = true, Message = string.Join("\n", lines) };
++    }
++
+     // repakxtra: for each file that loads, how many of its exports the tool kept as raw bytes, as "count<TAB>path"
+     // lines in the message. The app's read-back check before packing asked for the whole JSON of every rebuilt file
+     // (100 MB for a mod's 400 materials, serialized, written, and parsed again) only to count the RawExport entries

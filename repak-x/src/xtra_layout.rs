@@ -400,6 +400,8 @@ const PARTLY_LISTED: &str = "one of the game's containers could not be read, so 
 pub(crate) struct Outcome {
     pub reason: Option<String>,
     pub complete: bool,
+    /// not complete only for the number of its packages (MAX_PACKAGES): reading it again gives the same
+    pub limit: bool,
 }
 
 /// The mod at `utoc` (its `files`) against the game in `paks`: the May crash reason when the game's copies of its classes
@@ -413,7 +415,7 @@ pub(crate) async fn check_mod(paks: &Path, usmap: &str, utoc: &Path, files: &[St
     // a part of the game's list: what is not on it may be the game's all the same, so nothing found is not a match
     let listed = crate::xtra_broken::asset_list_complete(paks);
     if all.is_empty() {
-        return if listed { Ok(Outcome { reason: None, complete: true }) } else { Err(PARTLY_LISTED.into()) };
+        return if listed { Ok(Outcome { reason: None, complete: true, limit: false }) } else { Err(PARTLY_LISTED.into()) };
     }
     // with no container to read, the extract hands back the game's own copies, which always match
     if !utoc.is_file() {
@@ -422,7 +424,7 @@ pub(crate) async fn check_mod(paks: &Path, usmap: &str, utoc: &Path, files: &[St
     let complete = all.len() <= MAX_PACKAGES;
     let rels: Vec<String> = all.into_iter().take(MAX_PACKAGES).collect();
     if rels.is_empty() {
-        return Ok(Outcome { reason: None, complete });
+        return Ok(Outcome { reason: None, complete, limit: !complete });
     }
     let progress = &crate::vfx_updater::progress::NoOpProgressSink;
     let game_paks = paks.to_string_lossy().to_string();
@@ -480,7 +482,8 @@ pub(crate) async fn check_mod(paks: &Path, usmap: &str, utoc: &Path, files: &[St
         return Err(PARTLY_LISTED.into());
     }
     // unreadable and nothing found: kept as not complete, so the date rule stays and it is not read again for nothing
-    Ok(Outcome { complete: complete && half_read && (reason.is_some() || unreadable == 0), reason })
+    let read = half_read && unreadable == 0;
+    Ok(Outcome { complete: complete && half_read && (reason.is_some() || unreadable == 0), limit: !complete && read, reason })
 }
 
 // ---- kept per mod file, game update and USMAP, like xtra_broken's Checked store ----
@@ -499,6 +502,9 @@ pub(crate) struct Done {
     reason: Option<String>,
     #[serde(default)]
     partial: bool,
+    /// partial for the number of its packages only
+    #[serde(default)]
+    limit: bool,
     /// the decoder (xtra_vfx parser_id): with it a record carries over a game update that left the mod's classes alone
     #[serde(default)]
     parser: String,
@@ -520,6 +526,14 @@ pub(crate) fn load_done() -> HashMap<String, Done> {
 /// The saved USMAP as the check keys it (as the game's cached copies are, xtra_vfx::usmap_hash). Empty without one.
 pub(crate) fn usmap_id() -> String {
     crate::vfx_updater::commands::saved_usmap_path().map(|u| crate::xtra_vfx::usmap_hash(&u)).unwrap_or_default()
+}
+
+/// The mods this start read in part: one that could not be read is not read again in the same start, and is at the next (what a
+/// full disk or short memory can do looks the same from here). One with too many packages is not: the same again.
+static PARTLY: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn again(d: &Done, key: &str) -> bool {
+    d.partial && !d.limit && d.reason.is_none() && !PARTLY.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|k| k == key)
 }
 
 fn current<'a>(all: &'a HashMap<String, Done>, utoc: &Path, game_updated: u64, usmap: &str) -> Option<&'a Done> {
@@ -598,7 +612,7 @@ pub async fn xtra_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>, sta
         let utoc = crate::xtra_bundle::companion(&path, "utoc");
         // the file as it is before it is read: a mod replaced meanwhile is not given this one's result
         let Some((size, modified)) = crate::xtra_broken::file_stamp(&utoc) else { continue };
-        if current(&all, &utoc, game, &usmap_id).is_some() {
+        if current(&all, &utoc, game, &usmap_id).is_some_and(|d| !again(d, &crate::xtra_broken::decoder_key(&utoc, &usmap_id))) {
             continue;
         }
         let (st, pc) = (state.clone(), path.clone());
@@ -643,7 +657,8 @@ pub async fn xtra_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>, sta
                 log::info!("[layout] {p}: {:.1}s, {said}", t.elapsed().as_secs_f64());
                 if crate::xtra_broken::file_stamp(&utoc) == Some((size, modified)) {
                     checked += 1;
-                    remember(&store, &mut all, &utoc, Done { size, modified, game, usmap: usmap_id.clone(), partial: !o.complete, reason: o.reason, parser: crate::xtra_vfx::parser_id().to_string() });
+                    PARTLY.lock().unwrap_or_else(|e| e.into_inner()).push(crate::xtra_broken::decoder_key(&utoc, &usmap_id));
+                    remember(&store, &mut all, &utoc, Done { size, modified, game, usmap: usmap_id.clone(), partial: !o.complete, limit: o.limit, reason: o.reason, parser: crate::xtra_vfx::parser_id().to_string() });
                 }
             }
             Err(e) => log::warn!("[layout] {p}: {e}"), // tried again by the next scan
@@ -852,7 +867,7 @@ mod tests {
         let (store, utoc) = (dir.path().join("layout.json"), dir.path().join("Bp_9999999_P.utoc"));
         std::fs::write(&utoc, b"toc").unwrap();
         let (size, modified) = crate::xtra_broken::file_stamp(&utoc).unwrap();
-        let done = |reason: Option<&str>, partial| Done { size, modified, game: 200, usmap: "u1".into(), reason: reason.map(Into::into), partial, parser: String::new() };
+        let done = |reason: Option<&str>, partial| Done { size, modified, game: 200, usmap: "u1".into(), reason: reason.map(Into::into), partial, limit: false, parser: String::new() };
         let mut all = HashMap::new();
         assert_eq!(found_now(&all, &utoc, 200, "u1"), None, "never checked");
         remember(&store, &mut all, &utoc, done(Some("why"), false));
@@ -865,8 +880,14 @@ mod tests {
         remember(&store, &mut all, &utoc, done(None, false));
         assert_eq!(found_now(&load(&store), &utoc, 200, "u1"), Some(None), "checked and clean");
         remember(&store, &mut all, &utoc, done(None, true));
-        assert_eq!(found_now(&load(&store), &utoc, 200, "u1"), None, "clean on part of it clears nothing: the date rule stays");
-        assert!(current(&load(&store), &utoc, 200, "u1").is_some(), "and it is not read again");
+        assert_eq!(found_now(&load(&store), &utoc, 200, "u1"), None, "clean on part of it clears nothing");
+        let (kept, key) = (load(&store), crate::xtra_broken::decoder_key(&utoc, "u1"));
+        let partly = current(&kept, &utoc, 200, "u1").expect("kept");
+        assert!(again(partly, &key), "a part that could not be read is read again by the next start");
+        assert!(!again(&Done { limit: true, ..partly.clone() }, &key), "too many packages: the same again");
+        assert!(!again(&Done { reason: Some("why".into()), ..partly.clone() }, &key), "found already");
+        PARTLY.lock().unwrap().push(key.clone());
+        assert!(!again(partly, &key), "this start has read it");
         remember(&store, &mut all, &utoc, done(Some("why"), true));
         assert_eq!(found_now(&load(&store), &utoc, 200, "u1"), Some(Some("why".into())), "what part of it shows is enough to flag it");
         std::fs::write(&utoc, b"toc v2").unwrap();

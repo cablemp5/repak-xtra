@@ -1,18 +1,20 @@
-//! repakxtra: mesh mods against the game's current skeletons. A skeletal mesh is bound to its skeleton's bones, and a
-//! mesh with bones its skeleton does not have can crash the game when it loads. When the game rebuilt a mod's mesh
-//! skeleton after the mod was made (3962284 rebuilt Black Panther's default ones), the background scan reads the mod's
-//! mesh (its bone count, UAssetTool's skeletal_mesh_info) and the game's current skeleton (its bone tree) once per mod
-//! file and game update. Only more bones than the skeleton has flags it: a rebuilt skeleton alone flagged 24 default
-//! skin swaps here that work (2026-10-31). Kept in repakxtra-mesh-checked.json; xtra_broken.rs turns a finding into May
-//! crash.
+//! repakxtra: mesh mods against the game's current skeletons. A skeletal mesh is bound to a skeleton's bones, and a mesh with
+//! bones a game update took out of its skeleton can crash the game when it loads (3962284 rebuilt Black Panther's default
+//! ones). The background scan reads each of a mod's meshes (its bones by name, and the skeleton it names: UAssetTool's
+//! batch_bones) and the game's current copy of that skeleton, once per mod file and game update. A bone the skeleton lacks is a
+//! finding only when an older copy of the skeleton, in an earlier container of the game, has it: a swap with bones of its
+//! author's own lacks those in every copy, and works. A mesh bound to a skeleton the mod brings itself (a prop with a rig of its
+//! own) is the mod's business. No dates: a copied mod and a reinstalled game have new ones. Kept in
+//! repakxtra-mesh-checked.json. xtra_broken.rs turns a finding into May crash.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
+use crate::vfx_updater::uasset_tool::{run_vfx_uat_request, VfxUatRequest};
 use crate::AppState;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -53,25 +55,39 @@ fn checked(all: &HashMap<String, Done>, utoc: &Path, game_updated: u64) -> bool 
     record(all, utoc).is_some_and(|d| game_updated <= d.game)
 }
 
-/// The bone count UAssetTool's skeletal_mesh_info prints for a mesh (`Bone Count: 302`).
-fn bone_count(info: &str) -> Option<usize> {
-    info.lines().find_map(|l| l.trim().strip_prefix("Bone Count:")).and_then(|n| n.trim().parse().ok())
+/// A mesh's or a skeleton's bones by name, and (a mesh) the package of the skeleton it is bound to, as the extract writes it.
+type Bones = (Option<String>, HashSet<String>);
+
+/// What UAssetTool's batch_bones (patch 0026) answers: a line for each file it can read, by the file's path. Pure.
+fn bones_told(answer: &str) -> HashMap<String, Bones> {
+    answer
+        .lines()
+        .filter_map(|l| {
+            let mut p = l.split('\t');
+            let (kind, file, of, bones) = (p.next()?, p.next()?, p.next()?, p.next()?);
+            let bones: HashSet<String> = bones.split(' ').filter(|b| !b.is_empty()).map(|b| b.to_lowercase()).collect();
+            let of = match kind {
+                "mesh" => Some(crate::xtra_unjudged::written_rel(of.strip_prefix('/')?)),
+                "skeleton" => None,
+                _ => return None,
+            };
+            (!bones.is_empty()).then(|| (file.to_string(), (of, bones)))
+        })
+        .collect()
 }
 
-/// A skeleton's bone count: its BoneTree's entries (one per bone).
-fn skeleton_bones(j: &serde_json::Value) -> Option<usize> {
-    j["Exports"].as_array()?.iter().flat_map(|e| e["Data"].as_array().into_iter().flatten()).find(|p| p["Name"] == "BoneTree").and_then(|p| p["Value"].as_array()).map(Vec::len)
+/// The bones of each of `files` (a .uasset's path). One that cannot be read has no entry, and a tool without the action is an error.
+async fn bones_of(files: Vec<String>, usmap: &str) -> Result<HashMap<String, Bones>, String> {
+    if files.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let req = VfxUatRequest { action: "batch_bones", file_paths: Some(files), usmap_path: Some(usmap), ..Default::default() };
+    let r = run_vfx_uat_request(Path::new(""), &req).await?;
+    if r.success { Ok(bones_told(&r.message)) } else { Err(r.message) }
 }
 
-/// The package of the skeleton a mesh is bound to, as skeletal_mesh_info prints it (`Skeleton Package: /Game/...`, UAssetTool patch
-/// 0026), as the extract writes it. None from a command line without the patch.
-fn skeleton_of(info: &str) -> Option<String> {
-    let p = info.lines().find_map(|l| l.trim().strip_prefix("Skeleton Package:"))?.trim().trim_start_matches('/');
-    (!p.is_empty()).then(|| crate::xtra_unjudged::written_rel(p))
-}
-
-/// What a mod's meshes say: `over` (the ones with more bones than their skeleton) wins, then one that could not be compared
-/// makes the mod not known (an error, tried again by the next scan), and only all of them compared is "they fit". Pure.
+/// What a mod's meshes say: `over` (the ones with bones an update took) wins, then one that could not be compared makes the
+/// mod not known (an error, tried again by the next scan), and only all of them compared is "they fit". Pure.
 fn said(over: &[String], unread: usize) -> Result<Option<String>, String> {
     if !over.is_empty() {
         return Ok(Some(format!("A game update rebuilt the skeleton this mod's mesh is bound to, and the mesh has bones it no longer has ({}). The game can crash loading it. Turn it off until its author updates it.", over.join(", "))));
@@ -79,125 +95,112 @@ fn said(over: &[String], unread: usize) -> Result<Option<String>, String> {
     if unread > 0 { Err(format!("{unread} of its meshes or their skeletons could not be read")) } else { Ok(None) }
 }
 
-/// The meshes of the mod at `utoc` (`meshes`: package paths without extension) checked against the skeletons they are bound to.
-/// `own`: the mod's packages (match_key). A mesh bound to a skeleton the mod brings itself (a prop with a rig of its own) is the
-/// mod's business, whatever the game's skeleton of that name looks like. More bones than the game's skeleton has is a finding only
-/// when an older copy of that skeleton (an earlier container's) had enough: a game update took bones away. A swap with a few
-/// bones of its author's own has more all the time, and works. Also the game's skeletons it compared.
-async fn check_mod(paks: &Path, usmap: &str, utoc: &Path, meshes: &[String], own: &std::collections::HashSet<String>, work: &Path, vanilla: &Path) -> Result<(Option<String>, Vec<String>), String> {
-    let cli = crate::xtra_uat_cli::cli().ok_or("UAssetTool's command line is not there")?;
-    let mx = work.join("mod");
-    let _ = std::fs::remove_dir_all(work);
-    let req = crate::vfx_updater::uasset_tool::VfxUatRequest {
+/// A mod's skeletal meshes, by name: package paths as the extract writes them.
+fn meshes_in(files: &[String]) -> Vec<String> {
+    let mesh = |f: &&String| {
+        let n = f.replace('\\', "/").rsplit('/').next().unwrap_or_default().to_ascii_lowercase();
+        n.starts_with("sk_") && n.ends_with(".uasset") && !n.ends_with("_skeleton.uasset") && !n.contains("_physicsasset")
+    };
+    files.iter().filter(mesh).map(|f| crate::xtra_unjudged::written_rel(&crate::xtra_niagara::package_rel(f))).collect()
+}
+
+async fn extract(paks: &Path, utoc: Option<&Path>, rels: &[String], out: &Path) -> Result<(), String> {
+    let req = VfxUatRequest {
         action: "extract_iostore_legacy",
         game_paks: Some(paks.to_string_lossy().to_string()),
-        mod_path: Some(utoc.to_string_lossy().to_string()),
-        output_path: Some(mx.to_string_lossy().to_string()),
-        filter_patterns: Some(meshes.iter().map(|r| crate::xtra_niagara::tail_filter(r)).collect()),
+        mod_path: utoc.map(|u| u.to_string_lossy().to_string()),
+        output_path: Some(out.to_string_lossy().to_string()),
+        filter_patterns: Some(rels.iter().map(|r| crate::xtra_niagara::filter_of(r)).collect()),
         with_deps: Some(false),
         ..Default::default()
     };
-    let r = crate::vfx_updater::uasset_tool::run_vfx_uat_request(Path::new(""), &req).await?;
-    if !r.success {
-        return Err(r.message);
-    }
-    // each mesh's bones and the skeleton it names. One that cannot be read never ends the check: another may have too many
+    let r = run_vfx_uat_request(Path::new(""), &req).await?;
+    if r.success { Ok(()) } else { Err(r.message) }
+}
+
+/// The meshes of the mod at `utoc` (`meshes`) checked against the skeletons they are bound to. `own`: the mod's packages
+/// (match_key). Also the game's skeletons it compared.
+async fn check_mod(paks: &Path, usmap: &str, utoc: &Path, meshes: &[String], own: &HashSet<String>, work: &Path, vanilla: &Path) -> Result<(Option<String>, Vec<String>), String> {
+    let mx = work.join("mod");
+    let _ = std::fs::remove_dir_all(work);
+    extract(paks, Some(utoc), meshes, &mx).await?;
+    let file = |dir: &Path, r: &str| dir.join(format!("{r}.uasset")).to_string_lossy().to_string();
+    // one file named like a mesh and holding none (a texture) is no mesh: only what is not there or does not load is not known
+    let mine = bones_of(meshes.iter().map(|m| file(&mx, m)).collect(), usmap).await?;
     let (mut bound, mut unread) = (Vec::new(), 0);
-    for mesh in meshes {
-        let mut cmd = std::process::Command::new(&cli);
-        cmd.arg("skeletal_mesh_info").arg(mx.join(format!("{mesh}.uasset"))).arg(usmap);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000 | 0x0000_4000); // no window, below normal priority
-        }
-        let info = crate::xtra_uat_cli::output(cmd).await.map(|o| String::from_utf8_lossy(&o).to_string()).unwrap_or_default();
-        match (bone_count(&info), skeleton_of(&info)) {
-            (Some(_), Some(skel)) if own.contains(&crate::xtra_broken::match_key(&format!("{skel}.uasset"))) => log::info!("[mesh] {mesh}: bound to the mod's own {skel}"),
-            (Some(needs), Some(skel)) => bound.push((mesh, needs, skel)),
+    for m in meshes {
+        match mine.get(&file(&mx, m)) {
+            Some((Some(skel), _)) if own.contains(&crate::xtra_broken::match_key(&format!("{skel}.uasset"))) => log::info!("[mesh] {m}: bound to the mod's own {skel}"),
+            Some((Some(skel), bones)) => bound.push((m, skel.clone(), bones)),
             _ => unread += 1,
         }
     }
-    // the game's skeletons: decoded once per game build and USMAP, kept for every mod that uses them (xtra_niagara.rs)
-    let mut skeletons: Vec<String> = bound.iter().map(|(.., s)| s.clone()).collect();
+    let mut skeletons: Vec<String> = bound.iter().map(|(_, s, _)| s.clone()).collect();
     skeletons.sort();
     skeletons.dedup();
-    let (_, gj) = crate::xtra_niagara::game_copies(&paks.to_string_lossy(), usmap, &skeletons, work, vanilla, &crate::vfx_updater::progress::NoOpProgressSink).await?;
+    // the game's skeletons: extracted once per game build and USMAP, kept for every mod that uses them (xtra_niagara.rs)
+    let (gx, _) = crate::xtra_niagara::game_copies(&paks.to_string_lossy(), usmap, &skeletons, work, vanilla, &crate::vfx_updater::progress::NoOpProgressSink).await?;
+    let theirs = bones_of(skeletons.iter().map(|s| file(&gx, s)).collect(), usmap).await?;
     let mut over = Vec::new();
-    for (mesh, needs, skel) in &bound {
-        let Some(have) = crate::xtra_niagara::read_json(&gj.join(format!("{skel}.json"))).ok().as_ref().and_then(skeleton_bones) else {
+    for (m, skel, bones) in bound {
+        let Some((_, have)) = theirs.get(&file(&gx, &skel)) else {
             unread += 1;
             continue;
         };
-        log::info!("[mesh] {mesh}: {needs} bones, the game's {skel} {have}");
-        if *needs <= have {
-            continue;
-        }
-        match had_once(paks, usmap, skel, *needs, work).await {
-            Some(true) => over.push(format!("{} has {needs} bones and the game's skeleton {have}", mesh.rsplit('/').next().unwrap_or(mesh))),
-            Some(false) => {}
+        let lacks: HashSet<&String> = bones.difference(have).collect();
+        log::info!("[mesh] {m}: {} bones, the game's {skel} {}, {} of the mesh's not in it", bones.len(), have.len(), lacks.len());
+        match if lacks.is_empty() { Some(0) } else { had_once(paks, usmap, &skel, &lacks, work).await } {
+            Some(0) => {}
+            Some(n) => over.push(format!("{}: {n} of its {} bones", m.rsplit('/').next().unwrap_or(m), bones.len())),
             None => unread += 1,
         }
     }
     said(&over, unread).map(|r| (r, skeletons))
 }
 
-/// Whether an older copy of the game's skeleton `skel`, in a container of its own, had `needs` bones or more. None when a copy that
-/// may have had them could not be read.
-async fn had_once(paks: &Path, usmap: &str, skel: &str, needs: usize, work: &Path) -> Option<bool> {
-    let key = crate::xtra_broken::match_key(&format!("{skel}.uasset"));
-    let newest = crate::xtra_broken::package_build(paks, &key)?;
+/// How many of the bones `lacks` an older copy of the game's skeleton `skel`, in a container of its own, has: what an update took.
+/// 0 when no older copy has any of them. None when a copy that may have them could not be read.
+async fn had_once(paks: &Path, usmap: &str, skel: &str, lacks: &HashSet<&String>, work: &Path) -> Option<usize> {
+    let newest = crate::xtra_broken::package_build(paks, &crate::xtra_broken::match_key(&format!("{skel}.uasset")))?;
     let beside = paks.parent().map(|c| c.join(".repakxtra-check"));
     let bases: Vec<PathBuf> = [Some(work.to_path_buf()), beside.clone()].into_iter().flatten().collect();
     // the containers of before the newest copy: the base chunks (0), and the patches older than its own
     let older: Vec<PathBuf> = crate::xtra_broken::game_containers(paks).into_iter().map(|c| c.0)
         .filter(|c| crate::xtra_broken::container_cl(c).unwrap_or(0) < newest && !c.file_stem().is_some_and(|s| s.eq_ignore_ascii_case("global"))).collect();
-    let mut all_read = true;
-    let mut had = false;
+    let (mut all_read, mut had) = (true, 0);
     for (i, c) in older.iter().enumerate() {
         match bones_in(c, usmap, skel, &bases, &work.join(format!("older{i}"))).await {
-            Ok(n) => had = n.is_some_and(|n| n >= needs),
+            Ok(bones) => had = lacks.iter().filter(|b| bones.contains(**b)).count(),
             Err(e) => {
                 log::warn!("[mesh] {skel} in {}: {e}", c.display());
                 all_read = false;
             }
         }
-        if had {
+        if had > 0 {
             break;
         }
     }
     if let Some(b) = beside {
         let _ = std::fs::remove_dir(b); // only when nothing else uses it
     }
-    if had { Some(true) } else { all_read.then_some(false) }
+    if had > 0 { Some(had) } else { all_read.then_some(0) }
 }
 
-/// The bones of the skeleton `skel` as the one container holds it, None when it does not hold it.
-async fn bones_in(container: &Path, usmap: &str, skel: &str, bases: &[PathBuf], work: &Path) -> Result<Option<usize>, String> {
+/// The bones of the skeleton `skel` as the one container holds it, none when it does not hold it. By the container's own list: one
+/// that lists it and does not give it is an error, never "not there".
+async fn bones_in(container: &Path, usmap: &str, skel: &str, bases: &[PathBuf], work: &Path) -> Result<HashSet<String>, String> {
+    let (c, key) = (container.to_path_buf(), crate::xtra_broken::match_key(&format!("{skel}.uasset")));
+    let holds = tauri::async_runtime::spawn_blocking(move || crate::xtra_broken::container_holds(&c, &key)).await.map_err(|e| e.to_string())??;
+    if !holds {
+        return Ok(HashSet::new());
+    }
     let dir = crate::xtra_vfx_check::alone(container, bases, "older-skeleton").ok_or("it could not be linked")?;
-    let (out, json) = (work.join("out"), work.join("json"));
-    let req = crate::vfx_updater::uasset_tool::VfxUatRequest {
-        action: "extract_iostore_legacy",
-        game_paks: Some(dir.to_string_lossy().to_string()),
-        output_path: Some(out.to_string_lossy().to_string()),
-        filter_patterns: Some(vec![crate::xtra_niagara::filter_of(skel)]),
-        with_deps: Some(false),
-        ..Default::default()
-    };
-    let r = crate::vfx_updater::uasset_tool::run_vfx_uat_request(Path::new(""), &req).await;
+    let out = work.join("out");
+    let r = extract(&dir, None, &[skel.to_string()], &out).await;
     let _ = std::fs::remove_dir_all(&dir);
-    let r = r?;
-    if !r.success {
-        return Err(r.message);
-    }
-    if !out.join(format!("{skel}.uasset")).is_file() {
-        return Ok(None);
-    }
-    let only = work.join("only");
-    crate::xtra_niagara::stage(&out, &only, &[skel.to_string()], true)?;
-    crate::xtra_niagara::to_json(usmap, &only, &json, &crate::vfx_updater::progress::NoOpProgressSink).await?;
-    let j = crate::xtra_niagara::read_json(&json.join(format!("{skel}.json")))?;
-    skeleton_bones(&j).map(Some).ok_or_else(|| "its bones could not be read".into())
+    r?;
+    let file = out.join(format!("{skel}.uasset")).to_string_lossy().to_string();
+    bones_of(vec![file.clone()], usmap).await?.remove(&file).map(|(_, b)| b).ok_or_else(|| "its bones could not be read".into())
 }
 
 static SCAN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -244,13 +247,10 @@ pub async fn xtra_mesh_scan(app: tauri::AppHandle, mod_paths: Vec<String>, state
         let (st, pc, pk) = (state.clone(), path.clone(), paks.clone());
         let Some(looked) = crate::xtra_vfx::unless_held(tauri::async_runtime::spawn_blocking(move || {
             let d = crate::compute_mod_details(&pc, &st).ok()?;
-            // an update the Mod Updater made carries the original's meshes as they were: its stamp says nothing about them,
-            // so they are compared with every skeleton the game rebuilt
-            let made = if crate::xtra_stamp::of(&pc).is_some() { 0 } else { modified };
-            // a record from an earlier game still holds when no skeleton its meshes are bound to was rebuilt since
-            let kept = earlier.filter(|e| e.bound.as_ref().is_some_and(|b| crate::xtra_broken::untouched_since(&pk, &b.iter().map(|s| format!("{s}.uasset")).collect::<Vec<_>>(), e.game)) && crate::xtra_broken::meshes_with_rebuilt_skeleton(&pk, &d.files, e.game).is_empty());
-            let own: std::collections::HashSet<String> = d.files.iter().filter(|f| crate::xtra_broken::is_package(f)).map(|f| crate::xtra_broken::match_key(f)).collect();
-            Some((crate::xtra_broken::meshes_with_rebuilt_skeleton(&pk, &d.files, made), kept, own))
+            // a record from an earlier game still holds while the skeletons its meshes are bound to are the ones it compared
+            let kept = earlier.filter(|e| e.bound.as_ref().is_some_and(|b| crate::xtra_broken::untouched_since(&pk, &b.iter().map(|s| format!("{s}.uasset")).collect::<Vec<_>>(), e.game)));
+            let own: HashSet<String> = d.files.iter().filter(|f| crate::xtra_broken::is_package(f)).map(|f| crate::xtra_broken::match_key(f)).collect();
+            Some((meshes_in(&d.files), kept, own))
         }))
         .await else { continue };
         let (meshes, kept, own) = looked.ok().flatten().unwrap_or_default();
@@ -305,7 +305,7 @@ mod tests {
         for name in ["GalacticClawDefaultSwap_9999999_P", "JackedVoidPantherV2Mesh_9999999_P"] {
             let utoc = paks.join("~mods").join(format!("{name}.utoc"));
             let files: Vec<String> = crate::utoc_utils::try_read_utoc(&utoc).unwrap().into_iter().map(|e| e.file_path).collect();
-            let meshes = crate::xtra_broken::meshes_with_rebuilt_skeleton(&paks, &files, 0);
+            let meshes = meshes_in(&files);
             let t = std::time::Instant::now();
             let vanilla = crate::xtra_vfx::vanilla_dir(&paks.to_string_lossy(), &usmap);
             let own = files.iter().map(|f| crate::xtra_broken::match_key(f)).collect();
@@ -315,26 +315,25 @@ mod tests {
     }
 
     #[test]
-    fn bones_are_read_from_the_mesh_info_and_the_skeletons_bone_tree() {
-        assert_eq!(bone_count("  === Reference Skeleton ===\n    Bone Count: 302\n    RefBonePose Count: 302"), Some(302));
-        assert_eq!(bone_count("no mesh here"), None);
-        let j = serde_json::json!({ "Exports": [{ "Data": [{ "Name": "BoneTree", "Value": [{}, {}, {}] }, { "Name": "Sockets", "Value": [] }] }] });
-        assert_eq!(skeleton_bones(&j), Some(3));
+    fn bones_come_by_name_and_a_mesh_names_its_skeleton() {
+        let told = bones_told("mesh\tC:\\x\\SK_A.uasset\t/Game/Marvel/X/WP_Ring_Rig_Skeleton\troot Hips NE_Yatta\nskeleton\tC:\\x\\SK_A_Skeleton.uasset\t\troot hips\nother\tC:\\x\\a.uasset\t\tb\nmesh\tC:\\x\\SK_B.uasset\t/MarvelGAS/Marvel/Y\t\nnoise");
+        let set = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<HashSet<_>>();
+        assert_eq!(told.get("C:\\x\\SK_A.uasset"), Some(&(Some("Marvel/Content/Marvel/X/WP_Ring_Rig_Skeleton".to_string()), set(&["root", "hips", "ne_yatta"]))));
+        assert_eq!(told.get("C:\\x\\SK_A_Skeleton.uasset"), Some(&(None, set(&["root", "hips"]))), "names compare without case, as the engine's do");
+        assert_eq!(told.len(), 2, "no bones, or no line of ours: not known");
     }
 
     #[test]
-    fn a_mesh_is_compared_with_the_skeleton_it_names() {
-        let info = |line: &str| format!("  === Reference Skeleton ===\n    Bone Count: 41\n{line}    RefBonePose Count: 41\n    Skeleton: ObjectPropertyData");
-        assert_eq!(skeleton_of(&info("    Skeleton Package: /Game/Marvel/Characters/1026/Animations/WP_Ring_Rig_Skeleton\n")).as_deref(), Some("Marvel/Content/Marvel/Characters/1026/Animations/WP_Ring_Rig_Skeleton"));
-        assert_eq!(skeleton_of(&info("    Skeleton Package: /MarvelGAS/Marvel/X_Skeleton\n")).as_deref(), Some("Marvel/Plugins/MarvelGAS/Content/Marvel/X_Skeleton"));
-        assert_eq!(skeleton_of(&info("")), None, "an older command line does not say: not known");
+    fn a_mods_meshes_are_told_by_name() {
+        let files: Vec<String> = ["../../../Marvel/Content/Marvel/X/SK_A.uasset", "Marvel/Content/Marvel/X/SK_A.uexp", "Marvel/Content/Marvel/X/SK_A_Skeleton.uasset", "Marvel/Content/Marvel/X/SK_A_PhysicsAsset.uasset", "MarvelGAS/Marvel/X/SK_B.uasset", "Marvel/Content/Marvel/X/T_SK.uasset"].map(String::from).to_vec();
+        assert_eq!(meshes_in(&files), ["Marvel/Content/Marvel/X/SK_A", "Marvel/Plugins/MarvelGAS/Content/Marvel/X/SK_B"]);
     }
 
     #[test]
     fn meshes_that_fit_never_speak_for_one_that_could_not_be_read() {
         assert_eq!(said(&[], 0), Ok(None));
         assert!(said(&[], 1).is_err(), "not known: not saved, tried again");
-        let over = ["SK_A has 302 bones and the game's skeleton 300".to_string()];
-        assert!(said(&over, 0).unwrap().is_some() && said(&over, 1).unwrap().is_some(), "one with too many bones is found whatever the others say");
+        let over = ["SK_A: 2 of its 302 bones".to_string()];
+        assert!(said(&over, 0).unwrap().is_some() && said(&over, 1).unwrap().is_some(), "one with bones an update took is found whatever the others say");
     }
 }

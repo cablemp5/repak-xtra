@@ -779,16 +779,23 @@ pub(crate) fn package_rel(file: &str) -> String {
     rel_no_ext(&f)
 }
 
-/// The Niagara systems (NS_) among a mod's files, its own too: whether the game has a copy says nothing of their layout.
-fn systems(files: &[String]) -> Vec<String> {
-    files
+/// The Niagara systems (NS_) among a mod's files that the game also has: the ones the Mod Updater can rebuild.
+/// shortcut: one of the mod's own is not looked at, nothing here could rebuild it. Say so in the badge if one ever crashes
+fn probe_files(paks: &Path, files: &[String]) -> Vec<String> {
+    let ns: Vec<String> = files
         .iter()
         .filter(|f| {
             let n = f.replace('\\', "/").rsplit('/').next().unwrap_or_default().to_ascii_lowercase();
             n.starts_with("ns_") && n.ends_with(".uasset")
         })
         .cloned()
-        .collect()
+        .collect();
+    crate::xtra_broken::rewritten_since(paks, &ns, 0).unwrap_or_default()
+}
+
+/// Whether an answer may be kept: "current" only by the game's whole list, with a part of it not every system was looked at.
+fn keep(old: bool, paks: &Path) -> bool {
+    old || crate::xtra_broken::asset_list_complete(paks)
 }
 
 static SCANNING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -832,9 +839,11 @@ pub async fn xtra_vfx_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>,
         let (st, pc) = (state.clone(), path.clone());
         let details = crate::xtra_vfx::unless_held(tauri::async_runtime::spawn_blocking(move || crate::compute_mod_details(&pc, &st).ok())).await;
         let Some(d) = details.and_then(|r| r.ok().flatten()).filter(|d| d.category == "VFX") else { continue };
-        let probes: Vec<String> = systems(&d.files).iter().map(|f| crate::xtra_unjudged::written_rel(&package_rel(f))).collect();
+        let probes: Vec<String> = probe_files(&paks, &d.files).iter().map(|f| crate::xtra_unjudged::written_rel(&package_rel(f))).collect();
         if probes.is_empty() {
-            cache.insert(key, false);
+            if keep(false, &paks) {
+                cache.insert(key, false);
+            }
             continue;
         }
         todo.push((path, utoc, key, asked, probes));
@@ -854,7 +863,9 @@ pub async fn xtra_vfx_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>,
         match outcome {
             Ok(old) => {
                 found += usize::from(old);
-                cache.insert(key, old);
+                if keep(old, &paks) {
+                    cache.insert(key, old);
+                }
             }
             Err(e) => {
                 log::warn!("[vfx layout] {}: {e}", utoc.display());
@@ -893,7 +904,7 @@ pub async fn xtra_vfx_old_layout(mod_path: String, game_paks: String, usmap_path
     // the game set in Setup, never one guessed from the mod's folder: a mod chosen from Downloads is checked too
     let paks = Path::new(&game_paks);
     let have = crate::xtra_broken::rewritten_since(paks, &files, 0).unwrap_or_default();
-    let probes: Vec<String> = systems(&files).iter().map(|f| crate::xtra_unjudged::written_rel(&package_rel(f))).collect();
+    let probes: Vec<String> = probe_files(paks, &have).iter().map(|f| crate::xtra_unjudged::written_rel(&package_rel(f))).collect();
     if probes.is_empty() {
         return Ok(Vec::new());
     }
@@ -907,7 +918,7 @@ pub async fn xtra_vfx_old_layout(mod_path: String, game_paks: String, usmap_path
             let _ = std::fs::remove_dir_all(&work);
             match v {
                 Ok(v) => {
-                    if let Some(k) = key {
+                    if let Some(k) = key.filter(|_| keep(v, paks)) {
                         cache.insert(k, v);
                         save_layouts(&cache);
                     }
@@ -1242,7 +1253,7 @@ mod tests {
         crate::xtra_vfx::tune_dotnet_gc();
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             let files: Vec<String> = crate::utoc_utils::try_read_utoc(&utoc).unwrap().iter().map(|e| e.file_path.clone()).collect();
-            let probes: Vec<String> = systems(&files).iter().map(|f| crate::xtra_unjudged::written_rel(&package_rel(f))).take(3).collect();
+            let probes: Vec<String> = probe_files(Path::new(&game), &files).iter().map(|f| crate::xtra_unjudged::written_rel(&package_rel(f))).take(3).collect();
             println!("answer {:?} from {probes:?}", old_layout_of(&game, &usmap, &utoc, &probes, None, &work).await);
             assert!(!cannot_load(&game, &usmap, &probes, &work, &vanilla).await, "it decodes: nothing to keep");
             let cut = work.join("layout_extract").join(format!("{}.uasset", probes[0]));

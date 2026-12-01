@@ -453,6 +453,12 @@ fn container_count(paks: &Path) -> Option<usize> {
     Some(names.iter().filter(|n| is_game_container(&n.to_string_lossy())).count())
 }
 
+/// Whether the container at `utoc` lists the package `key` (match_key). An error when its list cannot be read whole.
+pub(crate) fn container_holds(utoc: &Path, key: &str) -> Result<bool, String> {
+    whole_toc(utoc)?;
+    Ok(crate::utoc_utils::try_read_utoc(utoc)?.iter().any(|e| is_package(&e.file_path) && match_key(&e.file_path) == key))
+}
+
 /// Whether a container's .utoc is as long as its own header says: the tool lists one that is cut short (a download that broke
 /// off, a disk that was full) as a container with no files, and every mod of those files then looked broken.
 fn whole_toc(utoc: &Path) -> Result<(), String> {
@@ -608,22 +614,6 @@ pub(crate) fn changed_since_usmap(paks: &Path, usmap: &str, files: &[String]) ->
         return None;
     }
     Some(changed_in(&builds.by_package, files, u))
-}
-
-/// Of `files` (paths inside a mod), its skeletal meshes whose skeleton (`<mesh>_Skeleton`) the game rebuilt after `made`:
-/// the ones xtra_mesh.rs reads. Package paths without the extension.
-pub(crate) fn meshes_with_rebuilt_skeleton(paks: &Path, files: &[String], made: u64) -> Vec<String> {
-    let Some(game) = game_assets(paks) else { return Vec::new() };
-    files
-        .iter()
-        .filter(|f| is_package(f))
-        .filter(|f| {
-            let k = match_key(f);
-            let name = k.rsplit('/').next().unwrap_or(&k).to_string();
-            name.starts_with("sk_") && !name.ends_with("_skeleton") && !name.ends_with("_physicsasset") && game.get(&format!("{k}_skeleton")).is_some_and(|at| *at > made)
-        })
-        .map(|f| f.replace('\\', "/").trim_end_matches(".uasset").to_string())
-        .collect()
 }
 
 /// The game's packages' builds (AssetBuilds), read with its asset list.

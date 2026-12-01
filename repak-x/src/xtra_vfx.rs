@@ -112,7 +112,7 @@ fn sweep_in(root: &Path) {
     use sysinfo::{Pid, ProcessRefreshKind, RefreshKind, System};
     let mut left: Vec<(PathBuf, u32)> = Vec::new();
     // every kind named <pid> or <pid>-<n>: a kind missing here leaks when the app closes mid-run
-    for kind in ["xcheck", "xclass", "xlayout", "xmesh", "xscan", "pakhalf", "archives", "hybrid", "ko-out", "galacta"] {
+    for kind in ["xcheck", "xclass", "xlayout", "xmesh", "xanims", "xscan", "pakhalf", "archives", "hybrid", "ko-out", "galacta"] {
         for e in std::fs::read_dir(root.join(kind)).into_iter().flatten().flatten() {
             // "<pid>" or "<pid>-<n>"
             let n = e.file_name().to_string_lossy().to_string();
