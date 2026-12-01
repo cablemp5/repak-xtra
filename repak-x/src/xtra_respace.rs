@@ -486,6 +486,37 @@ mod tests {
     }
 
     #[test]
+    fn a_rename_between_the_walk_and_its_stamps_is_found_by_the_next_listing() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join(r"A\Paks\~mods");
+        std::fs::create_dir_all(&a).unwrap();
+        let (cap, hat, kept) = (a.join("Cap_9999999_P.pak"), a.join("Hat_9999999_P.pak"), a.join("Kept_9999999_P.pak"));
+        std::fs::write(&cap, b"mod").unwrap();
+        std::fs::write(&kept, b"another mod").unwrap();
+        let state = Arc::new(Mutex::new(crate::AppState::default()));
+        scan(&a, &state);
+        crate::xtra_tags::set(&mut state.lock().unwrap(), &cap, vec!["t".into()]);
+        let before = crate::xtra_fingerprints::records(&a, &state);
+        // renamed in Explorer once the walk has listed it, before its stamp is read
+        for (from, to) in [(&cap, &hat), (&hat, &cap)] {
+            let walked = files(&a);
+            std::fs::rename(from, to).unwrap();
+            let seen = crate::xtra_fingerprints::records(&a, &state);
+            follow(&a, &walked, &|| stamps(&walked), &state, &Default::default(), seen.clone(), &|| true, &|| ());
+            assert_eq!(crate::xtra_fingerprints::records(&a, &state), seen, "nothing is recorded");
+            assert_eq!(scan(&a, &state).len(), 1, "the next listing finds the rename");
+            assert_eq!(crate::xtra_tags::of(&state.lock().unwrap(), to), ["t"]);
+        }
+        assert_eq!(crate::xtra_fingerprints::records(&a, &state).len(), before.len());
+        // one deleted meanwhile: the next listing records the rest
+        let walked = files(&a);
+        std::fs::remove_file(&cap).unwrap();
+        follow(&a, &walked, &|| stamps(&walked), &state, &Default::default(), crate::xtra_fingerprints::records(&a, &state), &|| true, &|| ());
+        scan(&a, &state);
+        assert_eq!(crate::xtra_fingerprints::records(&a, &state).values().filter(|p| p.missing_since.is_none()).count(), 1);
+    }
+
+    #[test]
     fn a_copy_of_the_tags_stays_with_the_original_under_its_new_name() {
         // the Mod Updater: the original gets a name of its own with a copy of the tags, and the update takes the old one
         let dir = tempfile::tempdir().unwrap();

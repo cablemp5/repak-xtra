@@ -236,6 +236,11 @@ pub fn scan(root: &Path, paths: &[PathBuf], stamps: &dyn Fn() -> Vec<String>, st
             stamp,
         })
         .collect();
+    // one that went after the walk (renamed or deleted in Explorer meanwhile): recorded without its stamp, its rename would never
+    // match. Nothing is recorded, the next listing sees it as it is (a stamp can also be empty for a file that is there)
+    if found.iter().zip(paths).any(|(f, p)| f.stamp.is_empty() && !p.is_file()) {
+        return Vec::new();
+    }
     // file lists read without the state locked (only for a possible relink, which is rare)
     let (next, relinks) = reconcile(before, &found, now(), &mut |rel| hash(&at(root, rel)));
     let mut next = next;
