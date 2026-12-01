@@ -111,7 +111,7 @@ export type Sections<M> = {
   fold: (id: string) => void
   /** The section of this mod's one row that takes focus, a rename, and the scroll. */
   sectionOf: (path: string) => string | undefined
-  /** This mod's row under that section (else its first row) among `rows`, -1 without one. */
+  /** This mod's row under that section among `rows`, -1 without one. */
   rowAt: (path: string, section: string | undefined) => number
   /** The line of this mod's one row (sectionOf), -1 without one. */
   itemAt: (path: string | null | undefined) => number
@@ -131,19 +131,19 @@ export function useLibrarySections<M extends HasPath>(mods: M[], query: string):
     if (!on) return null
     const items = sectionItems(mods, order, id => !shut?.has(id))
     const rows: M[] = [], nav: M[] = [], seen = new Set<string>()
-    const rowIndex = new Map<string, number>(), itemIndex = new Map<string, number>(), first = new Map<string, { row: number; section: string }>()
+    const rowIndex = new Map<string, number>(), itemIndex = new Map<string, number>(), first = new Map<string, string>()
     items.forEach((it, i) => {
       if (!it.mod) return
       const p = it.mod.path
       rowIndex.set(asKey(it.section, p), rows.length)
       itemIndex.set(asKey(it.section, p), i)
-      if (!first.has(p)) first.set(p, { row: rows.length, section: it.section })
+      if (!first.has(p)) first.set(p, it.section)
       rows.push(it.mod)
       if (!seen.has(p) && !isBuiltin(p)) { seen.add(p); nav.push(it.mod) }
     })
     const heads = items.map(it => Boolean(it.head))
     const fold = (id: string) => { if (q) setInSearch(s => ({ q, closed: toggled(s.q === q ? s.closed : new Set(), id) })); else setClosed(toggled(closed, id)) }
-    const sectionOf = (path: string) => (rowIndex.has(asKey(at, path)) ? at : first.get(path)?.section)
+    const sectionOf = (path: string) => (rowIndex.has(asKey(at, path)) ? at : first.get(path))
     const itemAt = (path: string | null | undefined) => (path ? itemIndex.get(asKey(sectionOf(path) ?? '', path)) ?? -1 : -1)
     const step: Sections<M>['step'] = (key, cols, viewed, view) => {
       if (!items.length) return
@@ -165,7 +165,7 @@ export function useLibrarySections<M extends HasPath>(mods: M[], query: string):
       if (it.mod.path !== viewed) view(it.mod)
       focusRow(it.mod.path, it.section)
     }
-    return { items, heads, rows, nav, fold, sectionOf, itemAt, rowAt: (path: string, section: string | undefined) => rowIndex.get(asKey(section ?? '', path)) ?? first.get(path)?.row ?? -1, step }
+    return { items, heads, rows, nav, fold, sectionOf, itemAt, rowAt: (path: string, section: string | undefined) => rowIndex.get(asKey(section ?? '', path)) ?? -1, step }
   }, [on, mods, order, shut, q])
 }
 

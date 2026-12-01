@@ -2665,8 +2665,9 @@ function App() {
     const clickedIndex = sections ? sections.rowAt(mod.path, section) : currentList.findIndex(m => m.path === mod.path)
     if (sections && lastSelectedModIndex.current !== null) {
       const from = lastSelectedRow.current
-      const now = from ? sections.rows.findIndex(m => modBase(m.path) === modBase(from.path)) : -1
-      lastSelectedModIndex.current = now < 0 ? null : sections.rowAt(sections.rows[now].path, from!.section)
+      const now = from && (sections.rows.find(m => m.path === from.path) ?? sections.rows.find(m => modBase(m.path) === modBase(from.path)))
+      const row = now ? sections.rowAt(now.path, from.section) : -1
+      lastSelectedModIndex.current = row < 0 ? null : row // folded away: no range from it
     }
 
     // Shift+Ctrl+click: deselect range from last selected index to clicked index
@@ -3336,7 +3337,7 @@ function App() {
         focusRow(next.path)
       }
       // Delete - delete the checked mods, or the viewed one (undoable, repakxtra)
-      else if (key === 'delete' && (selectedMods.size > 0 || selectedMod)) {
+      else if (key === 'delete' && (selectedMods.size > 0 || (selectedMod && !document.activeElement?.closest('.lib-head') /* repakxtra: on a section's heading it means no mod */))) {
         e.preventDefault()
         { // repakxtra: the deletion key has the same cue as its button, and the delete waits for the game to close
           cue('close', { emphasis: 'strong' })
