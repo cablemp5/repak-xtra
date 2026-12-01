@@ -39,7 +39,8 @@ export default function RecentlyDeleted() {
     setBusy(t.id)
     try {
       // game open, or a mod of that name installed since: the shared dialog asks (custom/opDialogs.tsx)
-      if (await runOp('restore this mod', mode => invoke('restore_trashed_mods', { ids: [t.id], mode }))) restored(alert, `${name(t)} is back in the mods folder.`, [t.paths[0]])
+      let answer: string | undefined
+      if (await runOp('restore this mod', mode => { answer = mode; return invoke('restore_trashed_mods', { ids: [t.id], mode }) })) restored(alert, `${name(t)} is back in the mods folder.`, answer === 'keep_both' ? [] : [t.paths[0]])
     } catch (e) {
       alert.error('Not restored', String(e))
     } finally {

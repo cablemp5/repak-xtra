@@ -1132,18 +1132,12 @@ function App() {
       const modPath = event?.payload?.modPath
       if (typeof modPath !== 'string') return
 
-      const target = mods.find(m => m.path === modPath)
-      if (!target) {
-        uiLog.warn('Asset Explorer', 'That mod is no longer in the mods list')
-        return
-      }
-
-      showInLibrary([target.path]) // repakxtra: the one jump (jumpToMods)
+      showInLibrary([modPath]) // repakxtra: the one jump (jumpToMods), which finds a mod switched since too
       if (!isRightPanelOpen) {
         setLeftPanelWidth(lastPanelWidth > 60 ? lastPanelWidth : 70)
         setIsRightPanelOpen(true)
       }
-      setStatus(`Selected ${target.path.split(/[/\\]/).pop()}`)
+      setStatus(`Selected ${modPath.split(/[/\\]/).pop()}`)
     }).then(fn => {
       if (cancelled) fn()
       else unlisten = fn
@@ -1153,7 +1147,7 @@ function App() {
       cancelled = true
       if (unlisten) unlisten()
     }
-  }, [mods, isRightPanelOpen, lastPanelWidth])
+  }, [isRightPanelOpen, lastPanelWidth])
 
   useEffect(() => forgetKoMods(), [mods]) // repakxtra: a reread mods folder (Replace file, an install) is checked for KO mods again
 
@@ -3152,17 +3146,20 @@ function App() {
   // repakxtra: the one jump to mods in the Library (custom/showInLibrary.ts). Filters clear only when they hide one of them
   const closeOver = useStableCallback(() => { setPanel('settings', false); setPanel('clash', false); setPanel('tools', false) })
   const jumpToMods = useStableCallback(async (paths: string[]) => {
-    const want = new Set(paths.map(modId))
-    const wanted = (list: ModRecord[]) => list.filter(m => want.has(modId(m.path)))
+    const full = (p: string) => p.replace(/\//g, '\\').toLowerCase()
     closeOver()
     setView('library')
-    let found = wanted(mods)
-    if (found.length < want.size) found = wanted(await loadMods())
+    let list = mods
+    // a file switched, restored, or renamed since: the list is read again before any copy of it under another ending counts
+    if (!paths.every(p => list.some(m => full(m.path) === full(p)))) list = await loadMods()
+    const found = [...new Set(paths.flatMap(p => list.find(m => full(m.path) === full(p)) ?? list.find(m => modId(m.path) === modId(p)) ?? []))]
     if (!found.length) { alert.warning('Not in the Library', `${paths.length === 1 ? `${nameKey(paths[0])} is` : 'These mods are'} no longer installed under that name.`); return }
-    if (found.some(m => !keepMod(m, true) || !inFolder(m))) showAll()
-    if (!found.every(matchesState(modState, isEncrypted))) setModState('all')
+    if (!found.every(m => shownMods.some(s => s.path === m.path))) { // close matches of a typo are on show too
+      if (found.some(m => !keepMod(m, true) || !inFolder(m))) showAll()
+      if (!found.every(matchesState(modState, isEncrypted))) setModState('all')
+    }
     if (selectedMod && modId(selectedMod.path) === modId(found[0].path)) setSelectedMod(null) // the list scrolls only to a newly viewed mod
-    revealSection(found[0].path)
+    found.forEach(m => revealSection(m.path))
     if (found.length > 1) setSelectedMods(new Set(found.map(m => m.path)))
     requestAnimationFrame(() => { setSelectedMod(found[0]); focusRow(found[0].path) })
   })

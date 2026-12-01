@@ -19,6 +19,7 @@ import CopySetupReport from './CopySetupReport'
 import { noteGalactaCheck } from './setupReport'
 import { useDialogFocus } from './dialogFocus'
 import { SHOW_LOG } from './toastLog'
+import { nameKey } from './loadoutStore'
 import { offerUndoDelete } from './undoDelete'
 import { SnapshotCard, checkSnapshotLoss } from './SnapshotCard'
 import { SafetyCard, checkBannedPlugins } from './safetyScan'
@@ -318,7 +319,7 @@ export function SetupPanel({ alert, onClose, focus, gamePath, onPickInstall }: {
     const refresh = () => invoke<Galacta>('setup_galacta_status', { online: false }).then(setGalacta)
     await refresh()
     // Setup does not track the game; restore_trashed_mods refuses on its own while it runs
-    offerUndoDelete(alert, [{ id: trashId, path }], refresh, () => false)
+    offerUndoDelete(alert, [{ id: trashId, path: '' }], refresh, () => false, nameKey(path)) // no path: the Library never lists the loader
   })
 
   const b = bypass

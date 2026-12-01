@@ -57,8 +57,13 @@ function RestMenu({ anchor, held, open, close }: { anchor: HTMLElement; held: He
   const onKeyDown = useMenuKeys(menu, back, undefined, { item: '.xtra-item', clicked: true })
   // a portal's events still bubble to the row it is in, which would select, drag, rename, or open its own menu
   const stop = (e: React.SyntheticEvent) => e.stopPropagation()
+  // the focused item scrolls into the menu. Never scrollIntoView: it scrolls the page behind too
+  const show = (e: React.FocusEvent<HTMLElement>) => {
+    const r = e.target.getBoundingClientRect(), m = e.currentTarget.getBoundingClientRect()
+    e.currentTarget.scrollTop += Math.min(0, r.top - m.top - 5) || Math.max(0, r.bottom - m.bottom + 5)
+  }
   return createPortal(
-    <div ref={menu} className="xtra-menu lt-menu" role="menu" aria-label="More loadouts" onKeyDown={onKeyDown} style={{ position: 'fixed', right: 'auto', top: pos?.top ?? -9999, left: pos?.left ?? 0 }}
+    <div ref={menu} className="xtra-menu lt-menu" role="menu" aria-label="More loadouts" onKeyDown={onKeyDown} onFocus={show} style={{ position: 'fixed', right: 'auto', top: pos?.top ?? -9999, left: pos?.left ?? 0 }}
       onClick={stop} onDoubleClick={stop} onPointerDown={stop} onMouseDown={stop} onContextMenu={stop}>
       {held.map(l => <button key={l.id} type="button" role="menuitem" className="xtra-item" title={`Open ${l.name}`} onClick={() => { close(); open(l.id) }}><span>{l.name}</span></button>)}
     </div>, document.body)
