@@ -288,8 +288,9 @@ export default function ConflictsPanel({ clashes, mods = [], characterData = [],
     return seen.current
   }, [clashes, moving])
   const find = useMemo(() => { const byId = new Map(mods.map(m => [modId(m.path), m])); return (path: string) => byId.get(modId(path)) }, [mods])
-  const renaming = moving.some(p => !find(p))
-  useEffect(() => { setMoving(ps => (ps.some(p => find(p)) ? ps.filter(p => !find(p)) : ps)) }, [find]) // seen once: a delete later is no rename
+  const missing = (ids: string[], list: Mod[]) => { const there = new Set(list.map(m => modId(m.path))); return ids.filter(id => !there.has(id)) } // ids against ids: an id is no path to take another id from (Skin.pak.pak)
+  const renaming = missing(moving, mods).length > 0
+  useEffect(() => { setMoving(ps => { const left = missing(ps, mods); return left.length < ps.length ? left : ps }) }, [mods]) // seen once: a delete later is no rename
   // The load order, read again whenever the mod list is (a switch, a rename, a file replaced in its folder). An answer
   // counts only for the list it was read for. A pair fixed here keeps its card to say Resolved, as the groups above do.
   const [read, setRead] = useState<{ mods: Mod[]; order: Order | null } | null>(null) // order null: it could not be read
