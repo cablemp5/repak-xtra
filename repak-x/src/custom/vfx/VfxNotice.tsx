@@ -13,6 +13,7 @@ import { modKey, nameKey, openLoadout, renameModKey } from '../loadoutStore'
 import { renameSource } from '../nexusSource'
 import { useUiPref } from '../uiPrefs'
 import { useScanRun } from '../scanProgress'
+import { raiseWindow } from '../raiseWindow'
 import { FIXED_EVENT, OPEN_LOADOUT_EVENT, fixInVfxWindow, openVfxWindow, utocOf, type Fixed } from './handoff'
 import { onRunChange, runLock } from './prefs'
 import { Num } from '../motion'
@@ -93,8 +94,7 @@ export default function VfxNotice({ mods, reload }: { mods: Mod[]; reload: () =>
     const un = listen<string>(OPEN_LOADOUT_EVENT, async e => {
       openLoadout(e.payload)
       const { getCurrentWindow } = await import('@tauri-apps/api/window')
-      const w = getCurrentWindow()
-      await w.unminimize().catch(() => {}); await w.setFocus().catch(() => {})
+      await raiseWindow(getCurrentWindow()).catch(() => {})
     })
     return () => { un.then(f => f()) }
   }, [])

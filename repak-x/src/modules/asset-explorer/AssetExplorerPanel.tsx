@@ -33,6 +33,7 @@ import {
 import { useAssetIndex } from './useAssetIndex'
 import { ASSET_KINDS, KIND_LABELS, type AssetKindId, type ViewMode } from './types'
 import { APP_NAME } from '../../custom/edition' // repakxtra
+import { raiseWindow } from '../../custom/raiseWindow' // repakxtra
 import { isSpecial } from '../../custom/PriorityControl' // repakxtra
 import './AssetExplorer.css'
 
@@ -205,7 +206,7 @@ export default function AssetExplorerPanel() {
         try {
             await emitTo('main', 'asset-explorer:reveal-mod', { modPath })
             const main = await WebviewWindow.getByLabel('main')
-            await main?.setFocus()
+            if (main) await raiseWindow(main) // repakxtra
         } catch (e) {
             console.error('[AssetExplorer] failed to reveal mod:', e)
         }
