@@ -219,7 +219,7 @@ pub(crate) async fn relayout(usmap: &str, mod_extract: &Path, rels: &[String], a
     let game: std::collections::HashMap<&String, Value> = game_dir.map_or_else(Default::default, |g| rels.par_iter().filter_map(|r| Some((r, decode(g, r)?))).collect());
     // not read is not "the game has none", for all of them or for one the game's whole list has (a path spelled another way than the
     // game's own comes under no such name: there its date tells, as ever)
-    let missing: Vec<&String> = asked.iter().filter(|r| (r.starts_with("Marvel/") || r.starts_with("Engine/")) && !game.contains_key(r)).collect();
+    let missing: Vec<&String> = asked.iter().filter(|r| ["marvel/", "engine/"].iter().any(|root| r.to_ascii_lowercase().starts_with(root)) && !game.contains_key(r)).collect();
     if !missing.is_empty() {
         // one that was kept and does not parse (the power went as it was written) is fetched again by the next try
         missing.iter().filter(|r| !r.contains("..")).for_each(|r| { let _ = std::fs::remove_file(fetched.as_deref().unwrap_or(Path::new("")).join(format!("{r}.json"))); });
@@ -409,7 +409,7 @@ pub async fn xtra_vfx_relayout(window: Window, mod_path: String, game_paks: Stri
 /// pipeline.ts GAME_UNREAD looks for it: an update that ends with it is not kept as a failed one.
 const UNREAD_COPIES: &str = "one of the game's files could not be read";
 
-/// The game's copies cannot be read by the tool, which another try does not change.
+/// The tool could not read the game's copies.
 const UNDECODED: &str = "the game's copies could not be read";
 
 /// xtra_vfx_relayout without a window (xtra_vfx.rs vfx_rpc runs the pipeline headless).
@@ -521,10 +521,10 @@ pub(crate) async fn game_copies(game_paks: &str, usmap: &str, rels: &[String], w
         ..Default::default()
     };
     let held = crate::xtra_broken::hold_game(Path::new(game_paks)).ok_or(UNREAD_COPIES)?; // nor an older copy, from an extract that skipped a container
-    crate::vfx_updater::uasset_tool::run_vfx_uat_request(Path::new(""), &req).await.ok().filter(|r| r.success).ok_or(UNDECODED)?;
+    crate::vfx_updater::uasset_tool::run_vfx_uat_request(Path::new(""), &req).await.map_err(|_| UNREAD_COPIES)?.success.then_some(()).ok_or(UNDECODED)?;
     drop(held);
     let have: Vec<String> = ask.iter().filter(|r| out.join(format!("{r}.uasset")).is_file()).cloned().collect();
-    stage(&out, &work.join("game_in"), &have, true).map_err(|_| UNDECODED)?;
+    stage(&out, &work.join("game_in"), &have, true).map_err(|_| UNREAD_COPIES)?; // a full disk, not the files
     to_json(usmap, &work.join("game_in"), &json, &NoOpProgressSink).await.map_err(|_| UNDECODED)?;
     if !keep {
         return Ok(json);
