@@ -3051,7 +3051,8 @@ function App() {
   const exactSearch = useUiPref('search-exact')
   const libraryName = (m: ModRecord) => { const { name, suffix } = rowName(m); return hideSuffix ? name : name + suffix } // the name a row shows
   // Compute base filtered mods (excluding folder filter). withSearch false: every other filter, for close matches
-  const keepMod = useCallback((mod: ModRecord, withSearch: boolean) => {
+  // `only`: that one filter alone (unhide)
+  const keepMod = useCallback((mod: ModRecord, withSearch: boolean, only?: 'tag' | 'heroes' | 'types') => {
     // Project Galacta is managed from its own Tools panel toggle, not the mods list
     if (projectGalactaMod && mod.path === projectGalactaMod.path) return false
     // repakxtra: the Project Galacta loader never shows in the Library, by name too (before its files are read). Setup manages it
@@ -3062,13 +3063,13 @@ function App() {
 
     const modTags = toTagArray(mod.custom_tags)
 
-    if (filterTag && !modTags.includes(filterTag)) {
+    if ((!only || only === 'tag') && filterTag && !modTags.includes(filterTag)) {
       return false
     }
 
     // New: Multi-select Character/Hero and Category filters using Mod Detection API
-    const hasCharFilter = selectedCharacters.size > 0
-    const hasCatFilter = selectedCategories.size > 0
+    const hasCharFilter = (!only || only === 'heroes') && selectedCharacters.size > 0
+    const hasCatFilter = (!only || only === 'types') && selectedCategories.size > 0
     if (hasCharFilter || hasCatFilter) {
       const d = modDetails[mod.path]
       if (!d) return false // wait for details when filters active
@@ -3145,11 +3146,13 @@ function App() {
 
   // repakxtra: the one jump to mods in the Library (custom/showInLibrary.ts). Filters clear only when they hide one of them
   const closeOver = useStableCallback(() => { setPanel('settings', false); setPanel('clash', false); setPanel('tools', false) })
-  // only the filters that hide one of them: the folder, the search, or the hero, type, and tag
+  // only the filters that hide one of them
   const unhide = (list: ModRecord[]) => {
     if (!list.every(inFolder)) setSelectedFolderId('all')
     if (searchQuery && !list.every(m => directMatch(libraryName(m), searchQuery, exactSearch))) { setLocalSearch(''); debouncedSetSearch(''); setSearchQuery('') }
-    if (!list.every(m => keepMod(m, false))) { setSelectedCharacters(new Set()); setSelectedCategories(new Set()); setFilterTag('') }
+    if (!list.every(m => keepMod(m, false, 'heroes'))) setSelectedCharacters(new Set())
+    if (!list.every(m => keepMod(m, false, 'types'))) setSelectedCategories(new Set())
+    if (!list.every(m => keepMod(m, false, 'tag'))) setFilterTag('')
   }
   const jumpToMods = useStableCallback(async (paths: string[]) => {
     const full = (p: string) => p.replace(/\//g, '\\').toLowerCase()
