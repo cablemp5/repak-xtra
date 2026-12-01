@@ -353,10 +353,10 @@ async fn ended_soon<T>(stop: impl Fn() -> bool, mut run: tauri::async_runtime::J
     }
 }
 
-/// A scan's turn. One that was stopped may still be ending (`answered`), which the next one waits for. None: another scan
-/// runs, or this one may not.
+/// A scan's turn. One that was stopped may still be ending (`answered`), which the next one waits for, an update or the game
+/// too: what it has that needs no reading comes first. None: another scan runs, or Pause ended the wait.
 pub(crate) async fn turn(one: &'static tokio::sync::Mutex<()>) -> Option<tokio::sync::MutexGuard<'static, ()>> {
-    until(stopping, tokio::time::timeout(std::time::Duration::from_secs(20), one.lock())).await?.ok()
+    until(held, tokio::time::timeout(std::time::Duration::from_secs(20), one.lock())).await?.ok()
 }
 
 /// A scan's work folder goes. One that stopped may have left the tool in the middle of a file there: it goes once the tool

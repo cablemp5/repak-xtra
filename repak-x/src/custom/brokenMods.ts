@@ -91,6 +91,9 @@ let fetching: Promise<void> | null = null
 const mappings = () => (fetching ??= invoke<{ updated?: boolean }>('vfx_check_usmap_update', { force: false }).catch(() => null)
   .then(u => { fetching = null; if (u?.updated) void verdictsChanged() })) // the Library and an open Mod Updater both read them again
 
+/** The records a Mod Updater Scan asked to drop, being dropped: a run waits for it, whichever asked. */
+let forgetting: Promise<unknown> = Promise.resolve()
+
 /** Full scans run one at a time: the backend's background checks skip a call while one runs (they answer 0), so a scan
  *  started beside another would end early with half the answers. Each waits for the one before it. */
 let queue: Promise<unknown> = Promise.resolve()
@@ -210,8 +213,13 @@ export function useBrokenWatch(mods: { path: string; modified_date?: number; fil
         weights = [Math.max(1, Math.round(scanned / 20)), ...passes.flatMap(([v, m]) => Array(5).fill(Math.max(1, v.length, m.length))), Math.max(1, Math.round(scanned / 10))]
         scanPlan(weights, scanned)
         const forget = paths.filter(p => fresh.has(norm(p)))
-        if (live) fresh = new Set() // a run the library outdated leaves them for the next one. `forced` stays until a run finishes with them
-        return live && forget.length ? unlessHeld(invoke('xtra_scan_forget', { modPaths: forget }).catch(e => { forget.forEach(p => fresh.add(norm(p))); throw e })) : undefined // (a run that could not drop them ends here: the next one does)
+        if (!live) return
+        fresh = new Set() // a run the library outdated leaves them for the next one. `forced` stays until a run finishes with them
+        if (forget.length) {
+          forgetting = forgetting.then(() => invoke('xtra_scan_forget', { modPaths: forget }))
+            .catch(e => { forgetting = Promise.resolve(); forget.forEach(p => fresh.add(norm(p))); throw e }) // the run ends here, the next one drops them
+        }
+        return unlessHeld(forgetting) // also one a paused run's Scan asked for: it would drop what this run finds
       })
       // new mappings change which mods wait for them (Waiting for mappings): the badges are read again
       .then(() => (live ? unlessHeld(mappings()) : undefined))

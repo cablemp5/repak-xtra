@@ -383,6 +383,9 @@ fn output_until(cmd: std::process::Command, stop: &dyn Fn() -> bool) -> Option<O
 /// Whether `cmd` ended well, and what it wrote. None: `stop` said so while it ran, and it was ended.
 fn run_output(mut cmd: std::process::Command, stop: &dyn Fn() -> bool) -> std::io::Result<Option<(bool, Vec<u8>)>> {
     use std::process::Stdio;
+    if stop() {
+        return Ok(None);
+    }
     let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
     let mut pipe = child.stdout.take();
     // read meanwhile: a full pipe would hold the tool
@@ -660,6 +663,7 @@ mod tests {
         let t = std::time::Instant::now();
         let late = |ms: u128| move || t.elapsed().as_millis() > ms;
         assert!(!run_until(&mut ping(), &late(200)).unwrap().0, "a one-shot run");
+        assert!(run_output(std::process::Command::new("no such program"), &|| true).unwrap().is_none(), "never started for nobody");
         assert!(run_until(std::process::Command::new("cmd").args(["/c", "echo said 1>&2"]), &|| false).is_ok_and(|(ok, log)| ok && log.contains("said")));
         // a serving one, which writes lines and never answers
         let mut s = server_of(ping()).unwrap();
