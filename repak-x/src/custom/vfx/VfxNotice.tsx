@@ -9,12 +9,13 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { AlertTriangle, ExternalLink, RefreshCw } from 'lucide-react'
 import { needsUpdater, useBrokenVersion, verdictOf } from '../brokenMods'
-import { modKey, nameKey, openLoadout, renameModKey } from '../loadoutStore'
+import { modKey, nameKey, renameModKey } from '../loadoutStore'
+import { showInLibrary, showLoadout } from '../showInLibrary'
 import { renameSource } from '../nexusSource'
 import { useUiPref } from '../uiPrefs'
 import { useScanRun } from '../scanProgress'
 import { raiseWindow } from '../raiseWindow'
-import { FIXED_EVENT, OPEN_LOADOUT_EVENT, fixInVfxWindow, openVfxWindow, utocOf, type Fixed } from './handoff'
+import { FIXED_EVENT, OPEN_LOADOUT_EVENT, SHOW_MOD_EVENT, fixInVfxWindow, openVfxWindow, utocOf, type Fixed } from './handoff'
 import { onRunChange, runLock } from './prefs'
 import { Num } from '../motion'
 import './vfx.css'
@@ -92,11 +93,16 @@ export default function VfxNotice({ mods, reload }: { mods: Mod[]; reload: () =>
   // the VFX Updater's "In <loadout>" tag: that loadout's page, here, in front
   useEffect(() => {
     const un = listen<string>(OPEN_LOADOUT_EVENT, async e => {
-      openLoadout(e.payload)
+      showLoadout(e.payload)
       const { getCurrentWindow } = await import('@tauri-apps/api/window')
       await raiseWindow(getCurrentWindow()).catch(() => {})
     })
-    return () => { un.then(f => f()) }
+    const unMod = listen<string>(SHOW_MOD_EVENT, async e => {
+      showInLibrary([e.payload])
+      const { getCurrentWindow } = await import('@tauri-apps/api/window')
+      await raiseWindow(getCurrentWindow()).catch(() => {})
+    })
+    return () => { un.then(f => f()); unMod.then(f => f()) }
   }, [])
 
   const n = stale.length

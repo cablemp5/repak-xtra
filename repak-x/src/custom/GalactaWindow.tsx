@@ -18,6 +18,7 @@ import { modKey, useLoadouts } from './loadoutStore'
 import { plural } from './modName'
 import { Num } from './motion'
 import { openLoadoutInMain } from './vfx/handoff'
+import { InLoadouts } from './LoadoutTag'
 import { GalactaLogo } from './GalactaMods'
 import GalactaWelcome, { welcomeOnOpen } from './GalactaWelcome'
 import './vfx/vfx.css'
@@ -196,10 +197,7 @@ function GalactaPanel() {
                               {m.enabled && <span className="on-dot" role="img" aria-label="On now" title="This mod is on now" />}
                             </Checkbox>
                             {lo.length > 0 && (
-                              <button type="button" className="vf-loadouts" onClick={() => void openLoadoutInMain(lo[0].id)}
-                                title={`Open ${lo[0].name}${lo.length > 1 ? `. Also in ${lo.slice(1).map(l => l.name).join(', ')}` : ''}`}>
-                                <i>In</i><span>{lo[0].name}</span>{lo.length > 1 && <b>{' '}+{lo.length - 1}</b>}
-                              </button>
+                              <InLoadouts className="vf-loadouts" held={lo} open={id => void openLoadoutInMain(id)} />
                             )}
                             {r?.status === 'running' && <span className="vf-pill is-running enc-pill">Converting</span>}
                             {r?.status === 'waiting' && <span className="vf-status">Queued</span>}

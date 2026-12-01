@@ -23,6 +23,7 @@ import { UpdateModal as UpdateAppModal, WhatsNewModal as ChangelogModal } from '
 import PromiseTransitionLoader from './components/PromiseTransitionLoader'
 import { AuroraText } from './components/ui/AuroraText'
 import { AlertProvider, useAlert } from './components/AlertHandler'
+import { modId, showInLibrary, useScreenLinks } from './custom/showInLibrary' // repakxtra
 import { offerUndoDelete, type TrashedMod } from './custom/undoDelete'
 import { checkUnreadable } from './custom/unreadable' // repakxtra
 import { holdKeys } from './custom/holdKeys' // repakxtra
@@ -833,12 +834,14 @@ function App() {
   }
 
 
-  const handleCheckClashes = async () => {
+  const conflictsAt = useRef<string | null>(null) // repakxtra: the mod Check conflicts opens at (a Conflict badge)
+  const handleCheckClashes = async (at?: string) => {
     try {
       await withPromiseTransitionLoader('Checking conflicts...', async () => {
         console.debug('[Conflicts] Starting global conflict check')
         setStatus('Checking for clashes...')
         clashScopeModPath.current = null
+        conflictsAt.current = at ?? null // repakxtra
         const result = await invoke('check_mod_clashes') as any
         setClashes(result)
         setPanel('clash', true)
@@ -987,6 +990,7 @@ function App() {
         console.debug('[Conflicts] Starting single-mod conflict check', { modPath: mod.path })
         setStatus(`Checking conflicts for ${mod.customName || mod.mod_name || 'mod'}...`)
         clashScopeModPath.current = mod.path
+        conflictsAt.current = null // repakxtra
         const conflicts = await invoke('check_single_mod_conflicts', { modPath: mod.path }) as SingleModConflict[]
 
         // Transform SingleModConflict objects to ModClash format for the ClashPanel
@@ -1128,27 +1132,12 @@ function App() {
       const modPath = event?.payload?.modPath
       if (typeof modPath !== 'string') return
 
-      const target = mods.find(m => m.path === modPath)
-      if (!target) {
-        uiLog.warn('Asset Explorer', 'That mod is no longer in the mods list')
-        return
-      }
-
-      setSelectedFolderId('all')
-      setLocalSearch('')
-      setSearchQuery('')
-      setSelectedCharacters(new Set())
-      setSelectedCategories(new Set())
-      setFilterTag('')
-      // Scroll even if this mod is already selected
-      lastRevealedModRef.current = null
-      revealSection(target.path) // repakxtra
-      setSelectedMod(target)
+      showInLibrary([modPath]) // repakxtra: the one jump (jumpToMods), which finds a mod switched since too
       if (!isRightPanelOpen) {
         setLeftPanelWidth(lastPanelWidth > 60 ? lastPanelWidth : 70)
         setIsRightPanelOpen(true)
       }
-      setStatus(`Selected ${target.path.split(/[/\\]/).pop()}`)
+      setStatus(`Selected ${modPath.split(/[/\\]/).pop()}`)
     }).then(fn => {
       if (cancelled) fn()
       else unlisten = fn
@@ -1158,7 +1147,7 @@ function App() {
       cancelled = true
       if (unlisten) unlisten()
     }
-  }, [mods, isRightPanelOpen, lastPanelWidth])
+  }, [isRightPanelOpen, lastPanelWidth])
 
   useEffect(() => forgetKoMods(), [mods]) // repakxtra: a reread mods folder (Replace file, an install) is checked for KO mods again
 
@@ -2954,20 +2943,9 @@ function App() {
     sameMods.current.push(...items)
     const names = items.map(i => nameKey(i.path))
     const one = items.length === 1
-    const show = async () => {
-      setView('library')
-      const fresh = await loadMods()
-      const found = fresh.filter(m => items.some(i => i.path.toLowerCase() === m.path.toLowerCase()))
-      if (!found.length) return
-      setSearchQuery('')
-      revealSection(found[0].path) // repakxtra
-      setSelectedMod(found[0])
-      if (!one) setSelectedMods(new Set(found.map(m => m.path)))
-      requestAnimationFrame(() => focusRow(found[0].path))
-    }
     alert.info(one ? 'Already installed' : `${items.length} mods already installed`,
       one ? `Kept your copy of ${names[0]}.` : `Kept your copies of ${list(items.length > 3 ? [...names.slice(0, 3), `${items.length - 3} more`] : names)}.`,
-      { action: { label: one ? 'Show it' : 'Show them', onClick: () => void show() } })
+      { action: { label: one ? 'Show it' : 'Show them', onClick: () => showInLibrary(items.map(i => i.path)) } })
   })
   const stableClearRenaming = useStableCallback(() => setRenamingModPath(null))
   const stableRenameBlocked = useStableCallback(() =>
@@ -3073,7 +3051,8 @@ function App() {
   const exactSearch = useUiPref('search-exact')
   const libraryName = (m: ModRecord) => { const { name, suffix } = rowName(m); return hideSuffix ? name : name + suffix } // the name a row shows
   // Compute base filtered mods (excluding folder filter). withSearch false: every other filter, for close matches
-  const keepMod = useCallback((mod: ModRecord, withSearch: boolean) => {
+  // `only`: that one filter alone (unhide)
+  const keepMod = useCallback((mod: ModRecord, withSearch: boolean, only?: 'tag' | 'heroes' | 'types') => {
     // Project Galacta is managed from its own Tools panel toggle, not the mods list
     if (projectGalactaMod && mod.path === projectGalactaMod.path) return false
     // repakxtra: the Project Galacta loader never shows in the Library, by name too (before its files are read). Setup manages it
@@ -3084,13 +3063,13 @@ function App() {
 
     const modTags = toTagArray(mod.custom_tags)
 
-    if (filterTag && !modTags.includes(filterTag)) {
+    if ((!only || only === 'tag') && filterTag && !modTags.includes(filterTag)) {
       return false
     }
 
     // New: Multi-select Character/Hero and Category filters using Mod Detection API
-    const hasCharFilter = selectedCharacters.size > 0
-    const hasCatFilter = selectedCategories.size > 0
+    const hasCharFilter = (!only || only === 'heroes') && selectedCharacters.size > 0
+    const hasCatFilter = (!only || only === 'types') && selectedCategories.size > 0
     if (hasCharFilter || hasCatFilter) {
       const d = modDetails[mod.path]
       if (!d) return false // wait for details when filters active
@@ -3164,6 +3143,44 @@ function App() {
       }
     })
   }, [folderMods, modState, isEncrypted, sortBy, sortDirection, brokenVersion])
+
+  // repakxtra: the one jump to mods in the Library (custom/showInLibrary.ts). Filters clear only when they hide one of them
+  const closeOver = useStableCallback(() => { setPanel('settings', false); setPanel('clash', false); setPanel('tools', false) })
+  // only the filters that hide one of them
+  const unhide = (list: ModRecord[]) => {
+    if (!list.every(inFolder)) setSelectedFolderId('all')
+    if (searchQuery && !list.every(m => directMatch(libraryName(m), searchQuery, exactSearch))) { setLocalSearch(''); debouncedSetSearch(''); setSearchQuery('') }
+    if (!list.every(m => keepMod(m, false, 'heroes'))) setSelectedCharacters(new Set())
+    if (!list.every(m => keepMod(m, false, 'types'))) setSelectedCategories(new Set())
+    if (!list.every(m => keepMod(m, false, 'tag'))) setFilterTag('')
+  }
+  const jumpToMods = useStableCallback(async (paths: string[]) => {
+    const full = (p: string) => p.replace(/\//g, '\\').toLowerCase()
+    closeOver()
+    setView('library')
+    let list = mods
+    // a file switched, restored, or renamed since: the list is read again before any copy of it under another ending counts
+    if (!paths.every(p => list.some(m => full(m.path) === full(p)))) list = await loadMods()
+    const found = [...new Set(paths.flatMap(p => list.find(m => full(m.path) === full(p)) ?? list.find(m => modId(m.path) === modId(p)) ?? []))]
+    if (!found.length) { alert.warning('Not in the Library', `${paths.length === 1 ? `${nameKey(paths[0])} is` : 'These mods are'} no longer installed under that name.`); return }
+    if (!found.every(m => shownMods.some(s => s.path === m.path))) { // close matches of a typo are on show too
+      unhide(found)
+      if (!found.every(matchesState(modState, isEncrypted))) setModState('all')
+    }
+    if (selectedMod && modId(selectedMod.path) === modId(found[0].path)) setSelectedMod(null) // the list scrolls only to a newly viewed mod
+    found.forEach(m => revealSection(m.path))
+    if (found.length > 1) setSelectedMods(new Set(found.map(m => m.path)))
+    requestAnimationFrame(() => { setSelectedMod(found[0]); focusRow(found[0].path) })
+  })
+  const showConflictsAt = useStableCallback((path: string) => { void handleCheckClashes(path) })
+  useScreenLinks(jumpToMods, showConflictsAt, closeOver)
+  // the details panel's folder, hero, and tag: that filter, with the others cleared only when they would hide the mod itself
+  const narrowTo = (mod: ModRecord) => ({ folder, hero, tag }: { folder?: string; hero?: string; tag?: string }) => {
+    if (!shownMods.some(s => s.path === mod.path)) unhide([mod])
+    if (folder) setSelectedFolderId(folder)
+    if (hero) setSelectedCharacters(new Set([hero]))
+    if (tag) setFilterTag(tag)
+  }
 
   // repakxtra: the built-in mods head the list (custom/builtinRows.ts), unless a hero, type or tag filter or a folder
   // narrows it: a search matches their names, the On / Off switch their state
@@ -3280,7 +3297,7 @@ function App() {
         setRenamingModPath(selectedMod.path)
       }
       // Enter - Open mod details
-      else if (key === 'enter' && selectedMod && !isRightPanelOpen) {
+      else if (key === 'enter' && selectedMod && !isRightPanelOpen && !(e.target as Element).closest?.('.mod-type-badge')) { // repakxtra: a row's own tag buttons press themselves
         e.preventDefault()
         setLeftPanelWidth(lastPanelWidth > 60 ? lastPanelWidth : 70)
         cue('open') // repakxtra
@@ -3857,6 +3874,7 @@ function App() {
           clashes={clashes}
           mods={mods}
           characterData={characterData}
+          at={conflictsAt.current} /* repakxtra */
           scope={clashScopeModPath.current} /* repakxtra: a mod's own check lists only its hidden pairs */
           onSetPriority={handleSetPriority}
           onToggleMod={stableToggleMod}
@@ -4361,7 +4379,7 @@ function App() {
                 </div>
                 <div className="header-actions" data-tour="header-actions">
                   {/* repakxtra: no Asset Explorer button and no dividers here: it opens from Tools, a mod's menu, and its details */}
-                  <button onClick={handleCheckClashes} className="btn-ghost btn-check-conflicts" data-hotkey="C"
+                  <button onClick={() => handleCheckClashes()} className="btn-ghost btn-check-conflicts" data-hotkey="C"
                     title={conflictCount ? `${conflictCount === 1 ? 'A group of enabled mods conflicts' : `${conflictCount} groups of enabled mods conflict`}: check which` : 'Check for conflicts'}>
                     <Layers className="warning-icon" style={{ color: 'var(--accent-primary)', width: '18px', height: '18px' }} />
                     {/* repakxtra: says how many while there are any, in words, even where the label otherwise folds away (theme.css) */}
@@ -4609,6 +4627,7 @@ function App() {
                     characterData={characterData}
                     onUpdateMod={() => handleInitiateUpdate(selectedMod)}
                     onShowInAssetExplorer={() => handleShowInAssetExplorer([selectedMod.path])}
+                    onNarrow={narrowTo(selectedMod)} // repakxtra
                   />
                 </div>
                 {/* repakxtra: the second Contents tree is gone, ModDetailsPanel's File Contents already lists the same files */}
@@ -4699,6 +4718,7 @@ function App() {
                 handleRenameFolder(contextMenu.folder.id, contextMenu.folder.name)
               }
             }}
+            onShowInLibrary={contextMenu.fromLoadout && contextMenu.mod ? (m => () => showInLibrary([m.path]))(contextMenu.mod) : undefined /* repakxtra */}
             onCheckConflicts={() => contextMenu.mod && handleCheckSingleModClashes(contextMenu.mod)}
             onUpdateMod={() => contextMenu.mod && handleInitiateUpdate(contextMenu.mod)}
             onSendToVfxUpdater={() => contextMenu.mod && handleSendToVfxUpdater(contextMenu.mod)}

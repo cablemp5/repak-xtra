@@ -38,6 +38,7 @@ type ContextMenuProps = {
   onRename: () => void
   onRenameFolder: () => void
   onCheckConflicts?: () => void
+  onShowInLibrary?: () => void // repakxtra: a loadout page's row
   loadoutMenu?: (close: () => void) => React.ReactNode // repakxtra: Add to loadout submenu
   onUpdateMod?: () => void
   onSendToVfxUpdater?: (mod: ModRecord) => void
@@ -54,7 +55,7 @@ type ContextMenuProps = {
   selectionCount?: number
 }
 
-const ContextMenu = ({ x, y, mod, folder, onClose, onAssignTag, onNewTag, onMoveTo, onMoveFolderTo, onCreateFolder, folders, onDelete, onToggle, onRename, onRenameFolder, onCheckConflicts, loadoutMenu, onUpdateMod, onSendToVfxUpdater, onUpdateVfx, onCheckVfx, onOpenInKo, onShowInAssetExplorer, onExtractAssets, allTags, onDeleteTag, gamePath, holdToDelete = true, selectionCount = 0 }: ContextMenuProps) => {
+const ContextMenu = ({ x, y, mod, folder, onClose, onAssignTag, onNewTag, onMoveTo, onMoveFolderTo, onCreateFolder, folders, onDelete, onToggle, onRename, onRenameFolder, onCheckConflicts, onShowInLibrary, loadoutMenu, onUpdateMod, onSendToVfxUpdater, onUpdateVfx, onCheckVfx, onOpenInKo, onShowInAssetExplorer, onExtractAssets, allTags, onDeleteTag, gamePath, holdToDelete = true, selectionCount = 0 }: ContextMenuProps) => {
   const [isDeleting, setIsDeleting] = useState(false)
   const deleteTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
@@ -357,6 +358,7 @@ const ContextMenu = ({ x, y, mod, folder, onClose, onAssignTag, onNewTag, onMove
       <div className="context-menu-item" onClick={handleRenameClick}>
         Rename
       </div>
+      {onShowInLibrary && <div className="context-menu-item" onClick={() => { onShowInLibrary(); onClose(); }}>Show in Library</div>}{/* repakxtra */}
       {onUpdateVfx && <div className="context-menu-item" onClick={() => { onUpdateVfx(); onClose(); }}>Update mod</div>}{/* repakxtra */}
       {onOpenInKo && <div className="context-menu-item" onClick={() => { onOpenInKo(); onClose(); }}>Open in KO Editor</div>}{/* repakxtra */}
       <div className="context-menu-separator" />

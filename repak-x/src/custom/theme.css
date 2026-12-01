@@ -723,10 +723,26 @@ html:not([data-show-quick-organize]) .dropzone-container { max-width: 720px; }
   .mod-list-grid.view-list .mod-main-row { min-width: 40% !important; }
 }
 .mod-type-badge.loadout-badge i { flex: none; font-style: normal; font-weight: 400; }
-.mod-type-badge.loadout-badge span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: color 0.15s ease; }
 .mod-type-badge.loadout-badge b { flex: none; font-weight: 500; }
-.mod-type-badge.loadout-badge:hover span { color: color-mix(in srgb, var(--text-secondary), var(--text-primary) 45%); }
-.mod-type-badge.loadout-badge:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 1px; }
+.mod-type-badge.lt-tag, .vf-loadouts.lt-tag { padding: 0 !important; gap: 0; }
+.lt-tag > button { height: 100% !important; min-height: 0 !important; padding: 0 8px !important; border: 0 !important; border-radius: 5px !important; background: none !important; color: inherit !important;
+  font: inherit !important; line-height: normal !important; cursor: pointer; transition: none; }
+.lt-open { display: inline-flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 0; }
+.lt-open span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: color 0.15s ease; }
+.lt-open:hover span, .lt-tag > .lt-more:hover { color: color-mix(in srgb, var(--text-secondary), var(--text-primary) 45%) !important; }
+.lt-tag > .lt-open:not(:last-child) { padding-right: 2px !important; }
+.lt-tag > .lt-more { flex: none; min-width: 28px; padding: 0 6px !important; }
+.lt-tag > button:focus-visible { outline: 2px solid var(--accent-primary) !important; outline-offset: -2px; }
+.xtra-menu.lt-menu { max-height: min(300px, 60vh); overflow-y: auto; z-index: 10001; }   /* over Check conflicts too */
+.lt-menu .xtra-item span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lt-menu .xtra-item:focus-visible { outline: none !important; background: var(--quiet-hover) !important; }
+/* mod details: the loadouts, conflicts, folder, hero, and tags that lead on (custom/ModLinks.tsx) */
+.ml-row { gap: 16px; }
+.ml-row .detail-label { flex: none; }
+.ml-row .detail-value { min-width: 0; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.ml-name { display: block !important; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.ml-badge { min-height: 0 !important; font-family: inherit; cursor: pointer; }
+button.ml-badge:hover { color: var(--text-primary) !important; background: var(--quiet-hover) !important; }
 .tag-logo { flex: none; width: 12px; height: 12px; }
 .pg-logo { background: currentColor; -webkit-mask: url('./logos/galacta.png') center / contain no-repeat; mask: url('./logos/galacta.png') center / contain no-repeat; }
 [data-theme="light"] .mod-type-badge.pg-badge { --tag: #a3229a; }
@@ -3558,6 +3574,8 @@ body:has(:is(.modal-overlay, .install-mod-overlay, .input-prompt-overlay, .quick
 .crash-screen-actions { display: flex; gap: 8px; }
 /* the line a toast's Details opened the Logs drawer on (toastLog.ts): an accent tint for a moment, its bar fades */
 .log-drawer-line { transition: background 0.1s, box-shadow 0.6s; }
+.cf-group { transition: background-color 0.2s ease, box-shadow 0.2s ease; }
+.cf-group.is-target { scroll-margin-top: 20px; background: color-mix(in srgb, var(--accent-primary), transparent 88%); box-shadow: inset 2px 0 0 var(--accent-primary); }
 .log-drawer-line.is-target { background: color-mix(in srgb, var(--accent-primary), transparent 82%); box-shadow: inset 2px 0 0 var(--accent-primary); }
 html[data-toasts-held] .toast-container { display: none; }   /* the welcome flow is open: no toasts, also ones shown before it (uiPrefs.tsx holdToasts) */
 

@@ -15,6 +15,7 @@ import { NexusSourceLine } from '../custom/nexusSource' // repakxtra
 import { heroLabel } from '../custom/silhouettes' // repakxtra
 import { TypeHint, useTypeHint } from '../custom/typeHints' // repakxtra
 import { WhyButton } from '../custom/WhyNotWorking' // repakxtra
+import { ModLinks } from '../custom/ModLinks' // repakxtra
 import { modBase } from '../custom/loadoutIdentity' // repakxtra
 
 type CharacterDataEntry = {
@@ -53,9 +54,10 @@ type ModDetailsPanelProps = {
   characterData?: CharacterDataEntry[]
   onUpdateMod?: () => void
   onShowInAssetExplorer?: () => void
+  onNarrow?: (to: { folder?: string; hero?: string; tag?: string }) => void // repakxtra: the Library shows only that folder, hero, or tag
 }
 
-export default function ModDetailsPanel({ mod, initialDetails, onClose, characterData = [], onUpdateMod, onShowInAssetExplorer }: ModDetailsPanelProps) {
+export default function ModDetailsPanel({ mod, initialDetails, onClose, characterData = [], onUpdateMod, onShowInAssetExplorer, onNarrow }: ModDetailsPanelProps) {
   // Repaint when the synced hero portraits finish loading.
   useHeroImages()
   const [details, setDetails] = useState<ModDetailsData | null>(initialDetails || null)
@@ -214,12 +216,12 @@ export default function ModDetailsPanel({ mod, initialDetails, onClose, characte
               <h3>Type & Character</h3>
               <div className="badges-container">
                 {details.character_name && (
-                  <div className="character-badge" title="Character">
+                  <button type="button" className="character-badge ml-badge" title={`Show only ${heroLabel(details.character_name)} mods`} onClick={() => onNarrow?.({ hero: details.character_name })}>{/* repakxtra: a link */}
                     {getHeroImage(details.character_name, characterData, details.character_id) && (
                       <img src={getHeroImage(details.character_name, characterData, details.character_id)} alt="" />
                     )}
                     {heroLabel(details.character_name)}{/* repakxtra: no bracketed game name */}
-                  </div>
+                  </button>
                 )}
                 {details.mod_type?.startsWith('Multiple Heroes') && (
                   <HoverTip
@@ -320,11 +322,12 @@ export default function ModDetailsPanel({ mod, initialDetails, onClose, characte
                 <span className="detail-value">{formatFileSize(details.total_size ?? 0)}</span>
               </div>
               {mod.folder_id && (
-                <div className="detail-item">
+                <div className="detail-item ml-row">
                   <span className="detail-label">Folder:</span>
-                  <span className="detail-value">{mod.folder_id}</span>
+                  <span className="detail-value"><button type="button" className="su-link ml-name" title="Show this folder in the Library" onClick={() => onNarrow?.({ folder: mod.folder_id! })}>{mod.folder_id}</button></span>{/* repakxtra: a link */}
                 </div>
               )}
+              <ModLinks path={mod.path} />{/* repakxtra: its loadouts and conflicts */}
               <NexusSourceLine path={mod.path} />{/* repakxtra: Nexus source */}
               <WhyButton path={mod.path} name={cleanName} />{/* repakxtra */}
             </div>
@@ -334,10 +337,10 @@ export default function ModDetailsPanel({ mod, initialDetails, onClose, characte
                 <h3>Tags</h3>
                 <div className="tags-list">
                   {mod.custom_tags.map((tag, idx) => (
-                    <span key={idx} className="tag">
+                    <button key={idx} type="button" className="tag ml-badge" title={`Show only mods tagged ${tag}`} onClick={() => onNarrow?.({ tag })}>{/* repakxtra: a link */}
                       <Tag size="1em" />
                       {tag}
-                    </span>
+                    </button>
                   ))}
                 </div>
               </div>

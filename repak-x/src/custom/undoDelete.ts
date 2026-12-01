@@ -2,10 +2,18 @@
 // its trash id; this toast puts exactly those deletions back.
 import { invoke } from '@tauri-apps/api/core'
 import type { useAlert } from '../components/AlertHandler'
-import { nameKey as displayName } from './loadoutStore'
+import { isModLoader, nameKey as displayName } from './loadoutStore'
 import { gameClosed, runOp } from './opDialogs'
+import { showInLibrary } from './showInLibrary'
 
 export type TrashedMod = { id: string; path: string }
+
+/** Restored, with the way to the mods in the Library (no paths: no button. Keep both gave them names only the backend knows). */
+export function restored(alert: ReturnType<typeof useAlert>, what: string, from: string[]) {
+  const paths = from.filter(p => !isModLoader(p)) // the Library never lists a loader
+  const id = alert.success('Restored', what, paths.length
+    ? { action: { label: paths.length === 1 ? 'Show it' : 'Show them', onClick: () => { alert.dismissAlert(id); showInLibrary(paths) } } } : undefined)
+}
 
 /** `blocked` is read on click, so a game start (or bypass change) after the delete still counts. `label` names what was
  *  deleted when it is not mods by path (a folder: its files' deletions, path unused). `stayed` says what did not go. */
@@ -21,7 +29,8 @@ export function offerUndoDelete(alert: ReturnType<typeof useAlert>, entries: Tra
         alert.dismissAlert(id)
         try {
           // a mod of that name installed since: Keep both or Replace (the shared dialog, xtra_trash.rs restore_from)
-          if (await runOp('put it back', mode => invoke('restore_trashed_mods', { ids: entries.map(e => e.id), mode }))) alert.success('Restored', what)
+          let answer: string | undefined
+          if (await runOp('put it back', mode => { answer = mode; return invoke('restore_trashed_mods', { ids: entries.map(e => e.id), mode }) })) restored(alert, what, answer === 'keep_both' ? [] : entries.map(e => e.path).filter(Boolean))
         } catch (e) {
           alert.error('Undo incomplete', String(e))
         }

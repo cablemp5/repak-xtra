@@ -66,11 +66,16 @@ export function AddToLoadoutField({ paths, alert }: { paths: string[]; alert: Lo
           if (!l) return
           const keys = [...new Set(paths.map(modKey))]
           patchLoadout(id, withMods(l, keys)) // one write however many mods
-          alert.success(`Added to ${l.name}`, `${keys.length} mod${keys.length === 1 ? '' : 's'}.`)
+          addedTo(alert, l, `${plural(keys.length, 'mod')}.`)
         }}
       />
     </div>
   )
+}
+
+/** Added to <loadout>, with the way to its page. */
+export function addedTo(alert: LoadoutProps['alert'], l: Loadout, what: string) {
+  const id = alert.success(`Added to ${l.name}`, what, { action: { label: 'Open', onClick: () => { alert.dismissAlert(id); openLoadout(l.id) } } })
 }
 
 /** The Library's right-click "Add to loadout" submenu: a new loadout with these mods, then every loadout. */
@@ -79,7 +84,7 @@ export function LoadoutMenuItems({ paths, alert, close }: { paths: string[]; ale
   const keys = [...new Set(paths.map(modKey))]
   const addTo = (l: Loadout) => {
     patchLoadout(l.id, withMods(l, keys))
-    alert.success(`Added to ${l.name}`, `${plural(keys.length, 'mod')}.`)
+    addedTo(alert, l, `${plural(keys.length, 'mod')}.`)
     close()
   }
   const create = () => {

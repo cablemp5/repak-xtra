@@ -21,6 +21,13 @@ export async function openLoadoutInMain(id: string) {
   await emitTo('main', OPEN_LOADOUT_EVENT, id).catch(() => {})
 }
 
+/** The same for a mod, shown in the main window's Library. */
+export const SHOW_MOD_EVENT = 'repakxtra:show-mod'
+export async function showModInMain(path: string) {
+  const { emitTo } = await import('@tauri-apps/api/event')
+  await emitTo('main', SHOW_MOD_EVENT, path).catch(() => {})
+}
+
 /** Opens the VFX window, or brings it forward. */
 export async function openVfxWindow() {
   const { WebviewWindow } = await import('@tauri-apps/api/webviewWindow')
