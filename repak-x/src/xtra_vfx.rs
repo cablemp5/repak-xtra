@@ -223,6 +223,7 @@ pub fn xtra_vfx_release(window: Window, token: String) {
 /// its progress per mod).
 /// Each scan asks only for a mod it has work for, so a no means work is left: noted for xtra_scan_stopped.
 pub(crate) fn background_may_run() -> bool {
+    let _ = SCAN.try_with(|s| s.reads.store(true, std::sync::atomic::Ordering::SeqCst));
     let ok = !stopping();
     if ok {
         READ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -232,25 +233,33 @@ pub(crate) fn background_may_run() -> bool {
     ok
 }
 
+/// One run of a background scan.
+#[derive(Default)]
+pub(crate) struct Scan {
+    /// Set once the Library was answered without it (`answered`): it ends then, also when a Resume or the end of an update
+    /// comes before it noticed.
+    over: AtomicBool,
+    /// It has come to the mods it reads with the tools. Before that only Pause and Cancel stop it: an update or the game
+    /// does not keep what needs no reading (findings carried over a game update) from being told.
+    reads: AtomicBool,
+}
 tokio::task_local! {
-    /// A scan's own stop, set once the Library was answered without it (`answered`): it ends then, also when a Resume or the
-    /// end of an update comes before it noticed.
-    static OVER: Arc<AtomicBool>;
+    static SCAN: Arc<Scan>;
 }
 /// The scans that were answered for and still end.
 static ENDING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-/// This scan's own stop, for the part of it that runs on another thread (`as_scan`).
-pub(crate) fn over() -> Arc<AtomicBool> {
-    OVER.try_with(Arc::clone).unwrap_or_default()
+/// The scan this is part of, for the part of it that runs on another thread (`as_scan`).
+pub(crate) fn this_scan() -> Arc<Scan> {
+    SCAN.try_with(Arc::clone).unwrap_or_default()
 }
 
-pub(crate) async fn as_scan<T>(over: Arc<AtomicBool>, work: impl std::future::Future<Output = T>) -> T {
-    OVER.scope(over, work).await
+pub(crate) async fn as_scan<T>(scan: Arc<Scan>, work: impl std::future::Future<Output = T>) -> T {
+    SCAN.scope(scan, work).await
 }
 
 fn is_over() -> bool {
-    OVER.try_with(|o| o.load(std::sync::atomic::Ordering::Relaxed)).unwrap_or(false)
+    SCAN.try_with(|s| s.over.load(std::sync::atomic::Ordering::SeqCst)).unwrap_or(false)
 }
 
 /// The header's Pause or Cancel is on, or this scan was stopped before.
@@ -309,12 +318,13 @@ pub(crate) async fn unless_held<T>(work: impl std::future::Future<Output = T>) -
 /// the middle (a mod's 400 decoded materials read in one go, up to 5 s) ends by itself meanwhile, with the scan still
 /// in its turn. What that still found shows when it is done.
 pub(crate) async fn answered(app: tauri::AppHandle, scan: impl std::future::Future<Output = Result<usize, String>> + Send + 'static) -> Result<usize, String> {
-    let over: Arc<AtomicBool> = Arc::default();
-    let scan = match ended_soon(stopping, tauri::async_runtime::spawn(as_scan(over.clone(), scan))).await {
+    let this: Arc<Scan> = Arc::default();
+    let stop = || held() || (this.reads.load(std::sync::atomic::Ordering::SeqCst) && !background_free());
+    let scan = match ended_soon(stop, tauri::async_runtime::spawn(as_scan(this.clone(), scan))).await {
         Ok(done) => return done.map_err(|e| e.to_string())?,
         Err(ending) => ending,
     };
-    over.store(true, std::sync::atomic::Ordering::SeqCst);
+    this.over.store(true, std::sync::atomic::Ordering::SeqCst);
     ENDING.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     note_stopped();
     tauri::async_runtime::spawn(async move {
@@ -1682,22 +1692,23 @@ mod tests {
         assert!(t.elapsed().as_millis() < 2000, "{:?}", t.elapsed());
         assert_eq!(left.err().expect("it still runs").await.unwrap(), 7);
         // a Resume that comes before that part is over does not keep it going: the scan's own stop does not go away
-        let mine: Arc<AtomicBool> = Arc::default();
+        let mine: Arc<Scan> = Arc::default();
         let t = std::time::Instant::now();
         let scan = tauri::async_runtime::spawn(as_scan(mine.clone(), async {
             until(held, async { std::thread::sleep(std::time::Duration::from_millis(600)); tokio::time::sleep(std::time::Duration::from_secs(30)).await }).await
         }));
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-        mine.store(true, Relaxed);
+        mine.over.store(true, Relaxed);
         assert!(scan.await.unwrap().is_none() && t.elapsed().as_secs() < 10 && !held(), "{:?}", t.elapsed());
         // and it marks nothing as stopped any more: a run that started since would end as paused
         STOPPED.store(false, Relaxed);
-        let mine: Arc<AtomicBool> = Arc::new(AtomicBool::new(true));
-        as_scan(mine, async {
+        let mine: Arc<Scan> = Arc::new(Scan { over: AtomicBool::new(true), ..Default::default() });
+        as_scan(mine.clone(), async {
             assert!(!background_may_run() && unless_stopped(std::future::pending::<()>()).await.is_none() && unless_held(std::future::pending::<()>()).await.is_none());
         })
         .await;
         assert!(!STOPPED.load(Relaxed));
+        assert!(mine.reads.load(Relaxed), "it asked whether it may read");
         let quick = tauri::async_runtime::spawn(async { tokio::time::sleep(std::time::Duration::from_millis(200)).await; 8 });
         assert_eq!(ended_soon(|| true, quick).await.ok().expect("ended in time").unwrap(), 8);
     }

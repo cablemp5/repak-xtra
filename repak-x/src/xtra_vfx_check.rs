@@ -593,6 +593,7 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
             continue; // the deep pass reads it
         }
         let (st, pc, pk, u, before) = (state.clone(), path.clone(), paks.clone(), utoc.clone(), earlier(&done, &utoc).filter(|_| !again));
+        let (asked, gone) = crate::xtra_uat_cli::asked();
         let read = crate::xtra_vfx::unless_held(tauri::async_runtime::spawn_blocking(move || {
             let d = crate::compute_mod_details(&pc, &st).ok()?;
             // looked at in an earlier game update that rewrote none of its packages: the same files give the same answer
@@ -600,13 +601,15 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
             // finding its materials can list its classes (a process of its own): not while the scan may not run
             let materials = match kept {
                 Some(_) => Some((Vec::new(), true)),
-                None if !crate::xtra_vfx::background_may_run() => None,
-                None => crate::xtra_broken::material_instances_until(&pk, &u, &d.files, &|| !crate::xtra_vfx::background_may_run()),
+                // (nobody waits any more: a listing would take the place of one the next run needs)
+                None if gone() || !crate::xtra_vfx::background_may_run() => None,
+                None => crate::xtra_broken::material_instances_until(&pk, &u, &d.files, &|| gone() || !crate::xtra_vfx::background_may_run()),
             };
             Some((d.files, materials, kept))
         }))
         .await
         .and_then(|r| r.ok().flatten());
+        drop(asked);
         let Some((files, materials, kept)) = read else {
             continue; // its details could not be read this time: looked at again by the next scan
         };

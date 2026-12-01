@@ -617,8 +617,8 @@ pub async fn xtra_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>, sta
         let t = std::time::Instant::now();
         // seconds of file reads and JSON work between the tool runs: off the async workers
         let (pk, us, ut, wk, va) = (paks.clone(), usmap.clone(), utoc.clone(), work.clone(), vanilla.clone());
-        let over = crate::xtra_vfx::over();
-        let outcome = tauri::async_runtime::spawn_blocking(move || tauri::async_runtime::block_on(crate::xtra_vfx::as_scan(over, crate::xtra_vfx::unless_stopped(check_mod(&pk, &us, &ut, &details.files, &wk, &va)))))
+        let this = crate::xtra_vfx::this_scan();
+        let outcome = tauri::async_runtime::spawn_blocking(move || tauri::async_runtime::block_on(crate::xtra_vfx::as_scan(this, crate::xtra_vfx::unless_stopped(check_mod(&pk, &us, &ut, &details.files, &wk, &va)))))
             .await
             .unwrap_or_else(|e| Some(Err(e.to_string())));
         let Some(outcome) = outcome else { break };
