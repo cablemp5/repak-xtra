@@ -23,7 +23,7 @@ export async function checkUnreadable(alert: ReturnType<typeof useAlert>, move: 
   for (const path of list) {
     if (offered.has(norm(path))) continue
     offered.add(norm(path))
-    const id = alert.warning('Could not be read', `${displayName(path)} closed ${APP_NAME} when it was read, so it is skipped. Delete keeps it for 7 days in`, {
+    const id = alert.warning(`${displayName(path)} could not be read`, `Reading it closed ${APP_NAME}, so it is skipped. Delete keeps it for 7 days in`, {
       duration: 0, link: RECENTLY_DELETED,
       action: { label: 'Delete', onClick: () => { alert.dismissAlert(id); void move(path) } },
     })

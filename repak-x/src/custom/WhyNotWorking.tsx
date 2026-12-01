@@ -87,12 +87,7 @@ export function WhyNotWorking({ alert, onSetPriority }: { alert: ReturnType<type
     invoke<Finding[]>('xtra_why_overrides', { modPath: path }).then(r => live() && setOthers(r), () => { if (live()) { setOthers([]); setOthersFailed(true) } })
     return () => { req.current++ }
   }, [target]) // each opening checks again, the same mod too
-  const checkOthers = () => {
-    if (!path) return
-    const id = req.current
-    setOthers(null); setOthersFailed(false)
-    invoke<Finding[]>('xtra_why_overrides', { modPath: path }).then(r => { if (id === req.current) setOthers(r) }, () => { if (id === req.current) { setOthers([]); setOthersFailed(true) } })
-  }
+  const recheck = () => { setError(null); setFound(null); setOthers(null); setOthersFailed(false); setTarget(t => t && { ...t }) } // Check again: both passes, by the effect's own rules
   if (!target || !path) return null
   const name = target.name || fileName(path)
   const act = async ({ action, priority }: Finding) => {
@@ -123,7 +118,7 @@ export function WhyNotWorking({ alert, onSetPriority }: { alert: ReturnType<type
           <button className="modal-close" onClick={close} aria-label="Close">×</button>
         </div>
         <div className="modal-body">
-          {error ? <p className="su-note">Could not check this mod. {error} <button type="button" className="su-link" onClick={() => { setError(null); setFound(null); setOthers(null); setOthersFailed(false); setTarget({ ...target }) }}>Check again</button></p> : !all || spinFirst // a spinner that showed stays its minimum time
+          {error ? <p className="su-note">Could not check this mod. {error} <button type="button" className="su-link" onClick={recheck}>Check again</button></p> : !all || spinFirst // a spinner that showed stays its minimum time
             ? spinFirst && <p className="su-note why-checking"><LoaderCircle size={14} className="scan-status-spin" aria-hidden="true" /> Checking…</p> : (
             <>
               <ul className="why-list" aria-live="polite">
@@ -139,7 +134,7 @@ export function WhyNotWorking({ alert, onSetPriority }: { alert: ReturnType<type
                   <div><span>Checking other mods that share its files…</span></div></li>}
                 {othersFailed && <li className="why-item is-info"><Info size={16} aria-hidden="true" />
                   <div><b>Could not check the other mods</b><span>Mods that share its files were not checked, so one may still replace it.</span></div>
-                  <button type="button" className="lo-text-btn why-act" onClick={checkOthers}>Check again</button></li>}
+                  <button type="button" className="lo-text-btn why-act" onClick={recheck}>Check again</button></li>}
                 {!problems && !pending && !othersFailed && <li className="why-item is-ok"><CircleCheck size={16} aria-hidden="true" />
                   <div><b>This mod should be working</b><span>Still not showing? Restart the game: mods load at launch. A mod made for another skin or hero only shows on that one.</span></div></li>}
               </ul>
