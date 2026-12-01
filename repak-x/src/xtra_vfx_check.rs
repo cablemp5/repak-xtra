@@ -390,7 +390,8 @@ async fn finish(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, work
                 Ok(v) => {
                     // an extract of a bare name brings every package of that name, so one asked for and missing is not
                     // in this container. (One the container lists and that did not come was not read: not kept)
-                    let lists_it = |k: &str| lists.as_ref().and_then(|l| l.names().hold_path(c, k)) == Some(true);
+                    // (not told by the names that were read: asked of the container itself, and one that cannot be listed is not read)
+                    let lists_it = |k: &str| lists.as_ref().and_then(|l| l.names().hold_path(c, k)).unwrap_or_else(|| crate::xtra_broken::container_holds(container, &crate::xtra_broken::match_key(&format!("{k}.uasset"))).unwrap_or(true));
                     let (read, lost): (Vec<&String>, Vec<&String>) = ask.iter().partition(|k| v.contains_key(*k) || !lists_it(k));
                     unreadable |= !lost.is_empty();
                     let got: HashMap<String, Option<u64>> = read.into_iter().map(|k| (k.clone(), v.get(k).map(|s| crate::xtra_broken::fingerprint(s)))).collect();
