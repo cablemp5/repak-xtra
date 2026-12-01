@@ -309,6 +309,13 @@ fn settle_saved(found: &mut [(PathBuf, u64, u64, u64)]) {
     }
 }
 
+/// build_key of `paks`'s containers for the game's asset list: one that is there and could not be looked at (locked, no rights)
+/// is not among `containers`, and the list without it is never taken for the one with every container, nor saved.
+fn list_key(paks: &Path, containers: &[(PathBuf, u64, u64)]) -> (String, bool) {
+    let whole = container_count(paks) == Some(containers.len());
+    (if whole { build_key(containers) } else { format!("{}|gap", build_key(containers)) }, whole)
+}
+
 /// Names, sizes and dates of the containers: changes whenever an update rewrites one.
 pub(crate) fn build_key(containers: &[(PathBuf, u64, u64)]) -> String {
     containers
@@ -394,7 +401,7 @@ pub(crate) fn game_assets_if(paks: &Path, may_read: impl Fn() -> bool) -> Option
     if containers.is_empty() {
         return None;
     }
-    let key = build_key(&containers);
+    let (key, seen) = list_key(paks, &containers);
     let cached = || GAME_ASSETS.lock().unwrap().as_ref().filter(|(k, _)| *k == key).map(|(_, set)| set.clone());
     if let Some(set) = cached() {
         return Some(set);
@@ -419,8 +426,7 @@ pub(crate) fn game_assets_if(paks: &Path, may_read: impl Fn() -> bool) -> Option
         None if !may_read() => return None,
         None => {
             let (set, mut builds, complete) = read_containers(&containers);
-            // one that is there and could not be looked at (locked, no rights) is not among `containers` at all
-            let complete = complete && container_count(paks) == Some(containers.len());
+            let complete = complete && seen;
             builds.complete = complete;
             if set.0.is_empty() {
                 return None; // the tool failed on every container: no verdicts rather than every mod "broken"
@@ -447,12 +453,28 @@ fn container_count(paks: &Path) -> Option<usize> {
     Some(names.iter().filter(|n| is_game_container(&n.to_string_lossy())).count())
 }
 
+/// Whether a container's .utoc is as long as its own header says: the tool lists one that is cut short (a download that broke
+/// off, a disk that was full) as a container with no files, and every mod of those files then looked broken.
+fn whole_toc(utoc: &Path) -> Result<(), String> {
+    use std::io::Read;
+    let mut h = [0u8; 144];
+    let mut f = std::fs::File::open(utoc).map_err(|e| e.to_string())?;
+    f.read_exact(&mut h).map_err(|e| e.to_string())?;
+    let at = |i: usize| u64::from(u32::from_le_bytes([h[i], h[i + 1], h[i + 2], h[i + 3]]));
+    let (chunks, blocks) = (at(24), at(28));
+    let signed = if h[80] & 4 != 0 { blocks * 20 } else { 0 };
+    // ids, places, hash seeds, chunks without one, blocks, method names, the file list, and each chunk's hash
+    let needs = at(20) + chunks * (12 + 10 + 33) + (at(84) + at(96)) * 4 + blocks * at(32) + at(36) * at(40) + signed + at(48);
+    let len = f.metadata().map_err(|e| e.to_string())?.len();
+    if &h[..16] != b"-==--==--==--==-" || len < needs { Err(format!("it is cut short ({len} of {needs} bytes)")) } else { Ok(()) }
+}
+
 /// The asset list from the containers themselves, and whether every one could be read.
 fn read_containers(containers: &[(PathBuf, u64, u64)]) -> (GameAssets, AssetBuilds, bool) {
     let (mut set, mut builds, mut complete) = (GameAssets::default(), AssetBuilds::default(), true);
     for (utoc, _, at) in containers {
         let cl = container_cl(utoc).unwrap_or(0); // a base chunk: older than every patch
-        match crate::utoc_utils::try_read_utoc(utoc) {
+        match whole_toc(utoc).and_then(|()| crate::utoc_utils::try_read_utoc(utoc)) {
             Ok(entries) => {
                 for f in entries.iter().map(|e| &e.file_path).filter(|f| is_package(f)) {
                     let k = match_key(f);
@@ -607,8 +629,14 @@ pub(crate) fn meshes_with_rebuilt_skeleton(paks: &Path, files: &[String], made: 
 /// The game's packages' builds (AssetBuilds), read with its asset list.
 fn asset_builds(paks: &Path) -> Option<Arc<AssetBuilds>> {
     game_assets(paks)?;
-    let key = build_key(&game_containers(paks));
+    let (key, _) = list_key(paks, &game_containers(paks));
     GAME_BUILDS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|(k, _)| *k == key).map(|(_, b)| b.clone())
+}
+
+/// The newest game build whose patch holds the package `key`, 0 when only the base chunks do. None when it is not told: the game
+/// has no such package, or a container could not be read.
+pub(crate) fn package_build(paks: &Path, key: &str) -> Option<u64> {
+    asset_builds(paks).filter(|b| b.complete)?.by_package.get(key).copied()
 }
 
 fn changed_in(by_package: &GameAssets, files: &[String], usmap_build: u64) -> Vec<String> {
@@ -1301,6 +1329,8 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, app: tauri::AppHandle,
                 || can_finish(p)
                 || crate::xtra_niagara::known_old_layout(p, &niagara_layouts)
                 || checked_record(&checked, &utoc, game_updated).is_some_and(|c| c.outdated && c.old_layout)
+                // its animations read in an older layout only: whoever made it, they do not play
+                || crate::xtra_anims::found(&anims, &utoc) > 0
                 // or an earlier update left its files without a class (or naming a moved one): the game crashes on it
                 || marked.get(&utoc).is_some_and(|(damaged, moved)| damaged + moved > 0)
                 || !made.is_some_and(|s| s.game_updated >= game_updated)
@@ -1589,6 +1619,32 @@ mod tests {
         std::fs::create_dir(d.path().join("~mods")).unwrap();
         assert_eq!(container_count(d.path()), Some(2), "the mods folder is no container");
         assert_eq!(container_count(&d.path().join("gone")), None);
+        let all = game_containers(d.path());
+        let (whole, gap) = (list_key(d.path(), &all), list_key(d.path(), &all[..1]));
+        assert!(whole.1 && !gap.1 && gap.0 != build_key(&all[..1]), "a saved list of the game before the container came is not this one's");
+    }
+
+    #[test]
+    fn a_container_cut_short_is_not_an_empty_one() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("pakchunkUI-Windows.utoc");
+        let mut toc = b"-==--==--==--==-".to_vec();
+        toc.resize(144, 0);
+        // 2 chunks, 3 blocks of 12 bytes, 1 method name of 32, a file list of 100 bytes, 1 hash seed, signed
+        for (at, v) in [(20, 144u32), (24, 2), (28, 3), (32, 12), (36, 1), (40, 32), (48, 100), (84, 1), (96, 0)] {
+            toc[at..at + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        toc[80] = 13;
+        let whole = 144 + 2 * 55 + 4 + 36 + 32 + 60 + 100;
+        for (len, ok) in [(whole, true), (whole + 900, true), (whole - 1, false), (150, false), (20, false)] {
+            let mut b = toc.clone();
+            b.resize(len, 0);
+            std::fs::write(&p, &b).unwrap();
+            assert_eq!(whole_toc(&p).is_ok(), ok, "{len} of {whole} bytes");
+        }
+        std::fs::write(&p, vec![0u8; whole]).unwrap();
+        assert!(whole_toc(&p).is_err(), "not a container");
+        assert!(whole_toc(&d.path().join("gone.utoc")).is_err());
     }
 
     #[test]

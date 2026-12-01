@@ -16,6 +16,7 @@ pub fn cache_stamps() {
         no_tests("src/vfx_updater/uasset_tool.rs"),
         without(&no_tests("src/xtra_niagara.rs"), "pub async fn xtra_vfx_layout_scan("),
         without(&no_tests("src/xtra_layout.rs"), "pub async fn xtra_layout_scan("),
+        no_tests("src/xtra_old_layout.rs"),
     ];
     println!("cargo:rustc-env=REPAKXTRA_DECODE_LOGIC={:016x}", fnv(&(decode.concat() + &native)));
     let details = [

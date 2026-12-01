@@ -331,45 +331,6 @@ fn carry(mod_json: &Value, game_json: &Value, mod_bytes: &[u8], game_bytes: &[u8
     Ok((out, edits))
 }
 
-/// Whether two decodings of a package differ in structure anywhere, every export checked (a carry stops at its first
-/// problem, so it cannot tell): a part only one side decodes, another type, a property only the mod has, a list of
-/// another length. Values are not compared.
-fn shape_differs(mod_json: &Value, game_json: &Value, mod_bytes: &[u8], game_bytes: &[u8]) -> bool {
-    fn shape(m: &Value, g: &Value) -> bool {
-        if primitive_bytes(g).is_some() {
-            return primitive_bytes(m).is_none() || !same_property(m, g);
-        }
-        match (m, g) {
-            (Value::Object(mo), Value::Object(go)) => {
-                mo.get("$type") != go.get("$type")
-                    || mo.keys().any(|k| k != "OriginalUnversionedHeader" && !go.contains_key(k))
-                    || go.iter().any(|(k, gv)| k != "OriginalUnversionedHeader" && mo.get(k).is_some_and(|mv| shape(mv, gv)))
-            }
-            (Value::Array(ma), Value::Array(ga)) => ma.len() != ga.len() || ma.iter().zip(ga).any(|(a, b)| shape(a, b)),
-            (Value::Object(_), _) | (_, Value::Object(_)) | (Value::Array(_), _) | (_, Value::Array(_)) => true,
-            _ => false,
-        }
-    }
-    let (mp, gp) = (export_paths(mod_json), export_paths(game_json));
-    let (Some(mex), Some(gex)) = (mod_json.get("Exports").and_then(Value::as_array), game_json.get("Exports").and_then(Value::as_array)) else { return true };
-    if mp.iter().any(|p| !gp.contains(p)) {
-        return true;
-    }
-    let mine: HashMap<&str, usize> = mp.iter().enumerate().map(|(i, p)| (p.as_str(), i)).collect();
-    let bytes = |e: &Value, all: &[u8]| -> Option<Vec<u8>> {
-        let (at, size) = (usize::try_from(num(e.get("SerialOffset"))?).ok()?, usize::try_from(num(e.get("SerialSize"))?).ok()?);
-        all.get(at..at + size).map(<[u8]>::to_vec)
-    };
-    gex.iter().enumerate().any(|(i, ge)| {
-        let Some(me) = mine.get(gp[i].as_str()).map(|&j| &mex[j]) else { return false }; // new in the game's build
-        match (is_raw(me), is_raw(ge)) {
-            (false, false) => shape(me.get("Data").unwrap_or(&Value::Null), ge.get("Data").unwrap_or(&Value::Null)),
-            (true, true) => false, // neither side decodes it: no sign of a layout either way
-            _ => bytes(me, mod_bytes) != bytes(ge, game_bytes), // only one side decodes it: the other is in another layout
-        }
-    })
-}
-
 // ---- the files around it ----
 
 pub(crate) fn read_json(p: &Path) -> Result<Value, String> {
@@ -579,6 +540,11 @@ async fn usmap_time(name: &str, times: &mut HashMap<String, String>, lookups: &m
 /// is left out too, until one older than the mod is found: the run then says the layout could not be told, and is tried
 /// again, rather than settle on a USMAP that may be too new. Without `made`, every one, as before.
 pub(crate) async fn older_usmaps(build: u64, made: Option<u64>) -> Vec<OlderUsmap> {
+    older_usmaps_back(build, made, OLDER_DEPTH).await
+}
+
+/// Every mappings file there is, here or in the depot, with a build under `build`: (build, name, URL), newest first, one per build.
+async fn mappings_before(build: u64) -> Vec<(u64, String, Option<String>)> {
     let dir = crate::vfx_updater::commands::managed_usmap_dir();
     let mut all: Vec<(u64, String, Option<String>)> = std::fs::read_dir(&dir)
         .into_iter()
@@ -592,14 +558,38 @@ pub(crate) async fn older_usmaps(build: u64, made: Option<u64>) -> Vec<OlderUsma
     if let Ok(listing) = depot_usmaps().await {
         all.extend(listing.into_iter().filter(|(b, ..)| *b < build).map(|(b, name, url)| (b, name, Some(url))));
     }
-    let all = newest_per_build(all, |name| dir.join(name).is_file());
+    newest_per_build(all, |name| dir.join(name).is_file())
+}
+
+/// When the depot got the mappings of `build` (Unix seconds), asked of GitHub once and kept. None when they are not known.
+pub(crate) async fn usmap_out(build: u64) -> Option<u64> {
+    let (_, name, _) = mappings_before(build + 1).await.into_iter().next().filter(|m| m.0 == build)?;
+    let store = crate::vfx_updater::commands::managed_usmap_dir().join("repakxtra-usmap-times.json");
+    let mut times: HashMap<String, String> = std::fs::read_to_string(&store).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let (had, mut lookups) = (times.len(), 0);
+    let at = usmap_time(&name, &mut times, &mut lookups).await?;
+    if times.len() > had {
+        let _ = std::fs::write(&store, serde_json::to_string(&times).unwrap_or_default());
+    }
+    u64::try_from(chrono::DateTime::parse_from_rfc3339(&at).ok()?.timestamp()).ok()
+}
+
+/// When the newest mappings older than `build` were out (usmap_out): what a game update brought was not there before that.
+pub(crate) async fn out_before(build: u64) -> Option<u64> {
+    usmap_out(mappings_before(build).await.first()?.0).await
+}
+
+/// older_usmaps, `back` of them at most.
+pub(crate) async fn older_usmaps_back(build: u64, made: Option<u64>, back: usize) -> Vec<OlderUsmap> {
+    let dir = crate::vfx_updater::commands::managed_usmap_dir();
+    let all = mappings_before(build).await;
     // same format as GitHub's, so the strings compare as times
     let made = made.and_then(|s| chrono::DateTime::from_timestamp(s as i64, 0)).map(|d| d.format("%Y-%m-%dT%H:%M:%SZ").to_string());
     let store = dir.join("repakxtra-usmap-times.json");
     let mut times: HashMap<String, String> = std::fs::read_to_string(&store).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
     let (mut out, mut lookups, mut before_mod) = (Vec::new(), 0, made.is_none());
     for (_, name, url) in all {
-        if out.len() == OLDER_DEPTH {
+        if out.len() == back {
             break;
         }
         // shortcut: builds are added in order, so the ones older than the first USMAP from before the mod are taken
@@ -689,8 +679,8 @@ pub(crate) async fn game_copies(game_paks: &str, usmap: &str, rels: &[String], w
 // ---- Niagara files in an older layout than their date says ----
 // A mod written after a game update can still carry Niagara files in the old layout: an update made by repakxtra
 // 0.17.0 with the old USMAP, or an old mod installed again. Its date says current, so the date check misses it and the
-// game crashes on it (FlamingBPVFX, 2026-10-23). One of its Niagara systems is decoded with today's USMAP: a part the
-// game's own copy decodes that the mod's does not (or another shape) means the old layout. Each answer is kept per mod
+// game crashes on it (FlamingBPVFX, 2026-10-23). Every one of its Niagara systems is read with today's USMAP: one that only
+// an older build's reads is in an older layout (xtra_old_layout.rs). Each answer is kept per mod
 // file and USMAP, so a mod is decoded once.
 
 pub(crate) fn layout_store() -> PathBuf {
@@ -740,14 +730,24 @@ pub(crate) fn known_old_layout(mod_path: &Path, known: &Option<(String, HashMap<
     })
 }
 
+/// Whether the check of `probes` that just failed in `work` fails the same way next time: one of the mod's copies does not load,
+/// beside the game's own copies of the same packages, which do (xtra_unjudged.rs repeats).
+async fn cannot_load(game_paks: &str, usmap: &str, probes: &[String], work: &Path, vanilla: &Path) -> bool {
+    let x = work.join("layout_extract");
+    let Ok(counts) = crate::xtra_old_layout::raw_alone(&x, probes, usmap, &work.join("older")).await else { return false };
+    let bad: Vec<String> = probes.iter().zip(counts).filter(|(_, n)| n.is_none()).map(|(p, _)| p.clone()).take(3).collect();
+    !bad.is_empty()
+        && game_copies(game_paks, usmap, &bad, work, vanilla, &crate::vfx_updater::progress::NoOpProgressSink).await.is_ok()
+        && crate::xtra_unjudged::repeats(usmap, work, vanilla, &bad).await
+}
+
 /// How the names of the classes a Niagara system is made of start.
 const CLASSES: &[&str] = &["Niagara"];
 
 /// Whether any of `rels` (the mod's Niagara systems, package paths without extension) is in an older layout than the game's. One
 /// that cannot be read makes the answer unknown (an error), never "current". `extracted`: the run's own extract of the mod,
 /// else they are extracted from the mod's container.
-async fn old_layout_of(game_paks: &str, usmap: &str, mod_utoc: &Path, rels: &[String], extracted: Option<&Path>, work: &Path, vanilla: &Path) -> Result<bool, String> {
-    let progress = &crate::vfx_updater::progress::NoOpProgressSink;
+async fn old_layout_of(game_paks: &str, usmap: &str, mod_utoc: &Path, rels: &[String], extracted: Option<&Path>, work: &Path) -> Result<bool, String> {
     let t = std::time::Instant::now();
     let x = match extracted {
         Some(dir) if rels.iter().all(|r| dir.join(format!("{r}.uasset")).exists()) => dir.to_path_buf(),
@@ -774,66 +774,9 @@ async fn old_layout_of(game_paks: &str, usmap: &str, mod_utoc: &Path, rels: &[St
             x
         }
     };
-    // every system, by what today's mappings cannot read of it
-    let read = crate::xtra_mi_layout::in_older_layout(game_paks, usmap, &x, rels, &work.join("older"), CLASSES, true).await;
-    if read.as_ref().is_ok_and(|old| !old.is_empty()) {
-        eprintln!("[niagara timing] old-layout check {:.1}s (old, {} systems)", t.elapsed().as_secs_f64(), rels.len());
-        return Ok(true);
-    }
-    // an older layout can also read whole with other values: the first three, shape by shape against the game's own. A shape
-    // that differs is the modder's edit (a property, an entry, or an export more) unless older mappings read it in the
-    // game's shape
-    let rels = &rels[..rels.len().min(3)];
-    let (gx, gj) = game_copies(game_paks, usmap, rels, work, vanilla, progress).await?;
-    read?;
-    // each probe alone in its own folder (its own Content tree): it decodes seeing only itself, as before
-    let (only, json) = (work.join("layout_only"), work.join("layout_json"));
-    let _ = std::fs::remove_dir_all(&only);
-    let mut listed = Vec::new();
-    for (i, r) in rels.iter().enumerate() {
-        if x.join(format!("{r}.uasset")).exists() {
-            stage(&x, &only.join(i.to_string()), std::slice::from_ref(r), true)?;
-            listed.push(format!("{i}/{r}"));
-        }
-    }
-    let list = |names: &[String]| std::fs::write(only.join("uasset_list.txt"), names.join("\n")).map_err(|e| e.to_string());
-    list(&listed)?;
-    to_json(usmap, &only, &json, progress).await?;
-    let differs = |i: usize, r: &str, json: &Path| -> Result<bool, String> {
-        if !gj.join(format!("{r}.json")).exists() {
-            return Err("the game's copy could not be read".into());
-        }
-        let m = read_json(&json.join(i.to_string()).join(format!("{r}.json"))).map_err(|_| "the mod's copy could not be read".to_string())?;
-        let g = read_json(&gj.join(format!("{r}.json")))?;
-        let (mb, _) = read_package(&x.join(format!("{r}.uasset")))?;
-        let (gb, _) = read_package(&gx.join(format!("{r}.uasset")))?;
-        Ok(shape_differs(&m, &g, &mb, &gb))
-    };
-    let mut open = Vec::new();
-    for (i, r) in rels.iter().enumerate() {
-        if differs(i, r, &json)? {
-            open.push(i);
-        }
-    }
-    let (mut read_any, mut old) = (open.is_empty(), false);
-    if !open.is_empty() {
-        list(&open.iter().map(|i| format!("{i}/{}", rels[*i])).collect::<Vec<_>>())?;
-        let then = work.join("layout_then");
-        let readers = crate::xtra_mi_layout::older_readers(usmap, CLASSES).await?;
-        read_any = readers.is_empty(); // every older build stores them as today's does: the shape is the modder's
-        for u in readers {
-            if to_json(&u, &only, &then, progress).await.is_err() {
-                continue;
-            }
-            read_any = true;
-            if open.iter().any(|&i| differs(i, &rels[i], &then).is_ok_and(|d| !d)) {
-                old = true;
-                break;
-            }
-        }
-    }
-    eprintln!("[niagara timing] old-layout check {:.1}s{}", t.elapsed().as_secs_f64(), if old { " (old)" } else { "" });
-    if read_any { Ok(old) } else { Err("no older mappings could be read".into()) }
+    let old = crate::xtra_old_layout::in_older_layout(game_paks, usmap, &x, rels, &work.join("older"), CLASSES, true).await;
+    eprintln!("[niagara timing] old-layout check {:.1}s ({} systems{})", t.elapsed().as_secs_f64(), rels.len(), if old.as_ref().is_ok_and(|o| !o.is_empty()) { ", old" } else { "" });
+    Ok(!old?.is_empty())
 }
 
 /// A mod file's path as a package path without extension, from "Marvel/Content/" on.
@@ -918,18 +861,21 @@ pub async fn xtra_vfx_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>,
         }
         crate::xtra_broken::scan_progress(&app, "effects", i, total, &path);
         let _ = std::fs::remove_dir_all(&work); // nothing of the mod before it
-        let Some(outcome) = crate::xtra_vfx::unless_stopped(old_layout_of(&game_paks, &usmap, &utoc, &probes, None, &work, &vanilla)).await else { break };
+        let Some(outcome) = crate::xtra_vfx::unless_stopped(old_layout_of(&game_paks, &usmap, &utoc, &probes, None, &work)).await else { break };
         match outcome {
             Ok(old) => {
                 found += usize::from(old);
-                cache.insert(key, old);
+                // "current" only by the game's whole list: with a part of it not every system of the mod's was looked at
+                if old || crate::xtra_broken::asset_list_complete(&paks) {
+                    cache.insert(key, old);
+                }
             }
             Err(e) => {
                 log::warn!("[vfx layout] {}: {e}", utoc.display());
                 // it decodes once more: asked again, the game may have started meanwhile. Counted only for the files it was
                 // decoded from
                 let again = match crate::xtra_vfx::background_may_run() {
-                    true => crate::xtra_vfx::unless_stopped(crate::xtra_unjudged::repeats(&usmap, &work, &vanilla, &probes)).await,
+                    true => crate::xtra_vfx::unless_stopped(cannot_load(&game_paks, &usmap, &probes, &work, &vanilla)).await,
                     false => None,
                 };
                 let Some(again) = again else { break };
@@ -971,8 +917,7 @@ pub async fn xtra_vfx_old_layout(mod_path: String, game_paks: String, usmap_path
         Some(v) => *v,
         None => {
             let work = std::env::temp_dir().join("repak-x").join("xlayout-run");
-            let vanilla = crate::xtra_vfx::vanilla_dir(&game_paks, &usmap_path);
-            let v = old_layout_of(&game_paks, &usmap_path, &utoc, &probes, mod_extract.as_deref().map(Path::new), &work, &vanilla).await;
+            let v = old_layout_of(&game_paks, &usmap_path, &utoc, &probes, mod_extract.as_deref().map(Path::new), &work).await;
             let _ = std::fs::remove_dir_all(&work);
             match v {
                 Ok(v) => {
@@ -1291,35 +1236,6 @@ mod tests {
     }
 
     #[test]
-    fn stale_parser_json_is_not_reused_as_a_layout_difference() {
-        let old = json!({ "Exports": [export(0, 4, vec![json!({ "$type": "NiagaraVariable", "Name": "Parameter" })])] });
-        let mut current = old.clone();
-        current["Exports"][0]["Data"][0]["TypeDef"] = json!({ "Name": "Float" });
-        current["Exports"][0]["Data"][0]["VariableName"] = json!("Scale");
-        current["Exports"][0]["Data"][0]["VarData"] = json!([0, 0, 128, 63]);
-        assert!(shape_differs(&current, &old, &[0; 4], &[0; 4]), "mixed parser JSON reproduces the false warning");
-        assert!(!shape_differs(&current, &current, &[0; 4], &[0; 4]), "same parser JSON clears it");
-        let mut outdated = current.clone();
-        outdated["Exports"][0]["$type"] = json!("UAssetAPI.ExportTypes.RawExport, UAssetAPI");
-        assert!(shape_differs(&outdated, &current, &[1; 4], &[0; 4]), "a genuinely undecodable old export still warns");
-    }
-
-    #[test]
-    fn a_layout_difference_is_found_past_a_value_difference() {
-        // export 1 differs only in a lone value (a carry stops there), export 2 decodes only on the game's side
-        let g = json!({ "Exports": [
-            { "$type": "UAssetAPI.ExportTypes.NormalExport, UAssetAPI", "ObjectName": "A", "OuterIndex": 0, "SerialOffset": 0, "SerialSize": 4, "Data": [{ "$type": "F", "Name": "S", "Value": 1.0 }] },
-            { "$type": "UAssetAPI.ExportTypes.NormalExport, UAssetAPI", "ObjectName": "B", "OuterIndex": 0, "SerialOffset": 4, "SerialSize": 4, "Data": [] } ] });
-        let mut m = g.clone();
-        m["Exports"][0]["Data"][0]["Value"] = json!(2.0);
-        assert!(!shape_differs(&m, &g, &[0; 8], &[0; 8]), "values alone are no layout change");
-        m["Exports"][1]["$type"] = json!("UAssetAPI.ExportTypes.RawExport, UAssetAPI");
-        assert!(carry(&m, &g, &[1; 8], &[0; 8], false).is_err());
-        assert!(shape_differs(&m, &g, &[1; 8], &[0; 8]), "the second export, only the game's side decodes");
-        assert!(!shape_differs(&g, &g, &[0; 8], &[0; 8]));
-    }
-
-    #[test]
     fn exports_are_matched_by_their_outer_path_not_their_name() {
         let j = json!({ "Exports": [
             { "ObjectName": "NS_A", "OuterIndex": 0 }, { "ObjectName": "Emitter1", "OuterIndex": 1 }, { "ObjectName": "Curve_0", "OuterIndex": 2 },
@@ -1341,58 +1257,16 @@ mod tests {
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             let files: Vec<String> = crate::utoc_utils::try_read_utoc(&utoc).unwrap().iter().map(|e| e.file_path.clone()).collect();
             let probes: Vec<String> = probe_files(Path::new(&game), &files).iter().map(|f| crate::xtra_unjudged::written_rel(&package_rel(f))).take(3).collect();
-            println!("answer {:?} from {probes:?}", old_layout_of(&game, &usmap, &utoc, &probes, None, &work, &vanilla).await);
-            assert!(!crate::xtra_unjudged::repeats(&usmap, &work, &vanilla, &probes).await, "it decodes: nothing to keep");
+            println!("answer {:?} from {probes:?}", old_layout_of(&game, &usmap, &utoc, &probes, None, &work).await);
+            assert!(!cannot_load(&game, &usmap, &probes, &work, &vanilla).await, "it decodes: nothing to keep");
             let cut = work.join("layout_extract").join(format!("{}.uasset", probes[0]));
             let whole = std::fs::read(&cut).unwrap();
             std::fs::write(&cut, &whole[..whole.len() / 3]).unwrap();
-            assert!(crate::xtra_unjudged::repeats(&usmap, &work, &vanilla, &probes).await, "a package cut short never decodes: kept");
+            assert!(cannot_load(&game, &usmap, &probes, &work, &vanilla).await, "a package cut short never decodes: kept");
             std::fs::write(&cut, &whole).unwrap();
-            assert!(!crate::xtra_unjudged::repeats("C:/none.usmap", &work, &vanilla, &probes).await, "no USMAP: not the mod's fault");
+            assert!(!cannot_load(&game, "C:/none.usmap", &probes, &work, &vanilla).await, "no USMAP: not the mod's fault");
         });
         let _ = std::fs::remove_dir_all(&work);
-    }
-
-    /// Read-only comparison against diagnostic extracts, plus the installed mod's production check.
-    /// NIAGARA_LAYOUT_CHECK has game/ and shipped/ extracts. Outputs stay in the system temp folder.
-    #[test]
-    #[ignore]
-    fn niagara_layout_real() {
-        let base = PathBuf::from(std::env::var("NIAGARA_LAYOUT_CHECK").expect("NIAGARA_LAYOUT_CHECK"));
-        let game = std::env::var("NIAGARA_GAME_PAKS").expect("NIAGARA_GAME_PAKS");
-        let usmap = std::env::var("NIAGARA_USMAP").expect("NIAGARA_USMAP");
-        let utoc = PathBuf::from(std::env::var("NIAGARA_MOD_UTOC").expect("NIAGARA_MOD_UTOC"));
-        let work = std::env::temp_dir().join(format!("niagara-layout-proof-{}", std::process::id()));
-        std::fs::create_dir_all(&work).unwrap();
-        crate::xtra_vfx::tune_dotnet_gc();
-        let rt = tokio::runtime::Runtime::new().unwrap();
-        rt.block_on(async {
-            let progress = &crate::vfx_updater::progress::NoOpProgressSink;
-            to_json(&usmap, &base.join("shipped"), &work.join("mod_json"), progress).await.unwrap();
-            to_json(&usmap, &base.join("game"), &work.join("game_json"), progress).await.unwrap();
-            let mut walk = vec![work.join("game_json")];
-            let mut rels = Vec::new();
-            while let Some(dir) = walk.pop() {
-                for e in std::fs::read_dir(dir).unwrap().flatten() {
-                    let p = e.path();
-                    if p.is_dir() { walk.push(p); continue; }
-                    if p.extension().is_none_or(|x| x != "json") { continue; }
-                    let rel = p.strip_prefix(work.join("game_json")).unwrap().with_extension("");
-                    let (mb, _) = read_package(&base.join("shipped").join(&rel).with_extension("uasset")).unwrap();
-                    let (gb, _) = read_package(&base.join("game").join(&rel).with_extension("uasset")).unwrap();
-                    let m = read_json(&work.join("mod_json").join(&rel).with_extension("json")).unwrap();
-                    let g = read_json(&p).unwrap();
-                    assert!(!shape_differs(&m, &g, &mb, &gb), "{}", rel.display());
-                    rels.push(rel.to_string_lossy().replace('\\', "/"));
-                }
-            }
-            assert!(!rels.is_empty());
-            rels.sort();
-            let vanilla = crate::xtra_vfx::vanilla_dir(&game, &usmap);
-            let old = old_layout_of(&game, &usmap, &utoc, &rels, None, &work.join("installed"), &vanilla).await.unwrap();
-            assert!(!old, "the installed mod still warns");
-            println!("Compared {} fresh same-parser packages. Installed mod older-layout verdict: {old}. Cache: {}", rels.len(), vanilla.display());
-        });
     }
 
     /// Real data: carries a mod's Niagara files onto the installed game's and compares with a reference port.

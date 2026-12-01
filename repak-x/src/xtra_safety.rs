@@ -92,7 +92,8 @@ fn words(name: &str) -> Vec<String> {
 /// whatever its files are called. "no" is a word of its own or starts one ("norecoil"): "Techno Impact" removes nothing.
 fn by_name(path: &Path) -> Option<(String, String)> {
     let words = words(&path.file_stem()?.to_string_lossy());
-    let says = |what: &str| (0..words.len()).any(|i| words[i].starts_with(what) || (words[i] == "no" && words[i..].concat().starts_with(what)));
+    // from a word on: the first is "no", the whole of it ("norecoil"), or its start ("noscreen_shake", and "NOrecoil" is n, orecoil)
+    let says = |what: &str| (0..words.len()).any(|i| (what.starts_with(words[i].as_str()) || words[i].starts_with(what)) && words[i..].concat().starts_with(what));
     const REMOVES: &[(&str, &str)] = &[
         ("noscreenshake", "screen shake"), ("nocamerashake", "screen shake"), ("noshake", "screen shake"), ("norecoil", "weapon recoil"),
         ("noimpact", "impact effects"), ("nobullet", "bullet effects"), ("notracer", "bullet tracers"),
@@ -251,7 +252,7 @@ mod tests {
         for n in ["Techno Impact VFX", "Casino Bullet Skin", "Volcano Shake Emote", "Domino Tracer", "PianoTracer", "Kimono Muzzle", "techno_impact", "TechnoImpact"] {
             assert!(by_name(Path::new(&format!("{n}_9999999_P.pak"))).is_none(), "{n}");
         }
-        for n in ["NoRecoil", "No Recoil", "no-recoil", "no_recoil", "norecoil", "NORECOIL", "NoBulletHoles", "No Tracers", "NoFootsteps", "no footstep sounds", "!NoScreenShake", "no camera shake v2", "Luna NoMuzzle Flash", "NoShake2", "noscreenshake", "nofootsteps"] {
+        for n in ["NoRecoil", "No Recoil", "no-recoil", "no_recoil", "norecoil", "NORECOIL", "NoBulletHoles", "No Tracers", "NoFootsteps", "no footstep sounds", "!NoScreenShake", "no camera shake v2", "Luna NoMuzzle Flash", "NoShake2", "noscreenshake", "nofootsteps", "NOrecoil", "NORecoil", "noscreen_shake", "nocamera-shake"] {
             assert!(by_name(Path::new(&format!("{n}_9999999_P.pak"))).is_some(), "{n}");
         }
     }

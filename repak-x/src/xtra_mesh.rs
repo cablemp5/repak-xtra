@@ -24,6 +24,9 @@ pub(crate) struct Done {
     parser: String,
     /// the May crash reason, None when every mesh fits its skeleton
     reason: Option<String>,
+    /// the game's skeletons its meshes are bound to (package paths): while the game leaves them alone the answer holds
+    #[serde(default)]
+    bound: Option<Vec<String>>,
 }
 
 pub(crate) fn store() -> PathBuf {
@@ -78,8 +81,10 @@ fn said(over: &[String], unread: usize) -> Result<Option<String>, String> {
 
 /// The meshes of the mod at `utoc` (`meshes`: package paths without extension) checked against the skeletons they are bound to.
 /// `own`: the mod's packages (match_key). A mesh bound to a skeleton the mod brings itself (a prop with a rig of its own) is the
-/// mod's business, whatever the game's skeleton of that name looks like.
-async fn check_mod(paks: &Path, usmap: &str, utoc: &Path, meshes: &[String], own: &std::collections::HashSet<String>, work: &Path, vanilla: &Path) -> Result<Option<String>, String> {
+/// mod's business, whatever the game's skeleton of that name looks like. More bones than the game's skeleton has is a finding only
+/// when a patch rebuilt that skeleton after the mod was made (`made`), by the patch's own build and never by file dates: a swap
+/// with a few bones of the author's own has more all the time, and works. Also the game's skeletons it compared.
+async fn check_mod(paks: &Path, usmap: &str, utoc: &Path, meshes: &[String], own: &std::collections::HashSet<String>, made: u64, work: &Path, vanilla: &Path) -> Result<(Option<String>, Vec<String>), String> {
     let cli = crate::xtra_uat_cli::cli().ok_or("UAssetTool's command line is not there")?;
     let mx = work.join("mod");
     let _ = std::fs::remove_dir_all(work);
@@ -125,11 +130,27 @@ async fn check_mod(paks: &Path, usmap: &str, utoc: &Path, meshes: &[String], own
             continue;
         };
         log::info!("[mesh] {mesh}: {needs} bones, the game's {skel} {have}");
-        if *needs > have {
-            over.push(format!("{} has {needs} bones and the game's skeleton {have}", mesh.rsplit('/').next().unwrap_or(mesh)));
+        if *needs <= have {
+            continue;
+        }
+        match rebuilt_after(paks, skel, made).await {
+            Some(true) => over.push(format!("{} has {needs} bones and the game's skeleton {have}", mesh.rsplit('/').next().unwrap_or(mesh))),
+            Some(false) => {}
+            None => unread += 1,
         }
     }
-    said(&over, unread)
+    said(&over, unread).map(|r| (r, skeletons))
+}
+
+/// Whether a patch rebuilt the game's skeleton `skel` after a mod made at `made`, for certain: the patch that holds it is a build
+/// newer than mappings that came out a day or more after the mod was made. A skeleton only in the base chunks was rebuilt at no
+/// known time. None when it cannot be told now (the build's date, the game's list).
+async fn rebuilt_after(paks: &Path, skel: &str, made: u64) -> Option<bool> {
+    let build = crate::xtra_broken::package_build(paks, &crate::xtra_broken::match_key(&format!("{skel}.uasset")))?;
+    if build == 0 {
+        return Some(false);
+    }
+    Some(made + 86_400 < crate::xtra_niagara::out_before(build).await?)
 }
 
 static SCAN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -179,20 +200,20 @@ pub async fn xtra_mesh_scan(app: tauri::AppHandle, mod_paths: Vec<String>, state
             // an update the Mod Updater made carries the original's meshes as they were: its stamp says nothing about them,
             // so they are compared with every skeleton the game rebuilt
             let made = if crate::xtra_stamp::of(&pc).is_some() { 0 } else { modified };
-            // a record from an earlier game still holds when no skeleton of its meshes was rebuilt since
-            let kept = earlier.filter(|e| crate::xtra_broken::asset_list_complete(&pk) && crate::xtra_broken::meshes_with_rebuilt_skeleton(&pk, &d.files, e.game).is_empty());
+            // a record from an earlier game still holds when no skeleton its meshes are bound to was rebuilt since
+            let kept = earlier.filter(|e| e.bound.as_ref().is_some_and(|b| crate::xtra_broken::untouched_since(&pk, &b.iter().map(|s| format!("{s}.uasset")).collect::<Vec<_>>(), e.game)) && crate::xtra_broken::meshes_with_rebuilt_skeleton(&pk, &d.files, e.game).is_empty());
             let own: std::collections::HashSet<String> = d.files.iter().filter(|f| crate::xtra_broken::is_package(f)).map(|f| crate::xtra_broken::match_key(f)).collect();
-            Some((crate::xtra_broken::meshes_with_rebuilt_skeleton(&pk, &d.files, made), kept, own))
+            Some((crate::xtra_broken::meshes_with_rebuilt_skeleton(&pk, &d.files, made), kept, own, made))
         }))
         .await else { continue };
-        let (meshes, kept, own) = looked.ok().flatten().unwrap_or_default();
+        let (meshes, kept, own, made) = looked.ok().flatten().unwrap_or_default();
         if let Some(e) = kept {
             all.insert(crate::xtra_broken::decoder_key(&utoc, parser), Done { game, ..e });
             n += 1; // the Library reads the verdicts again: a carried finding shows only then
             continue;
         }
         if !meshes.is_empty() {
-            todo.push((p, path, utoc, size, modified, meshes, own));
+            todo.push((p, path, utoc, size, modified, meshes, own, made));
         }
     }
     let _ = std::fs::write(store(), serde_json::to_string(&all).unwrap_or_default()); // the records carried to this game
@@ -201,16 +222,16 @@ pub async fn xtra_mesh_scan(app: tauri::AppHandle, mod_paths: Vec<String>, state
     }
     let total = todo.len();
     let work = crate::xtra_vfx::run_work_dir("xmesh")?;
-    for (i, (p, path, utoc, size, modified, meshes, own)) in todo.into_iter().enumerate() {
+    for (i, (p, path, utoc, size, modified, meshes, own, made)) in todo.into_iter().enumerate() {
         // asked only before the tool runs: a mod with nothing to read never counts as work left
         if !crate::xtra_vfx::background_may_run() {
             break;
         }
         crate::xtra_broken::scan_progress(&app, "meshes", i, total, &path);
-        let Some(outcome) = crate::xtra_vfx::unless_stopped(check_mod(&paks, &usmap, &utoc, &meshes, &own, &work, &vanilla)).await else { break };
+        let Some(outcome) = crate::xtra_vfx::unless_stopped(check_mod(&paks, &usmap, &utoc, &meshes, &own, made, &work, &vanilla)).await else { break };
         match outcome {
-            Ok(reason) => {
-                all.insert(crate::xtra_broken::decoder_key(&utoc, parser), Done { size, modified, game, parser: parser.to_string(), reason });
+            Ok((reason, bound)) => {
+                all.insert(crate::xtra_broken::decoder_key(&utoc, parser), Done { size, modified, game, parser: parser.to_string(), reason, bound: Some(bound) });
                 let _ = std::fs::write(store(), serde_json::to_string(&all).unwrap_or_default());
                 n += 1;
             }
@@ -241,7 +262,7 @@ mod tests {
             let t = std::time::Instant::now();
             let vanilla = crate::xtra_vfx::vanilla_dir(&paks.to_string_lossy(), &usmap);
             let own = files.iter().map(|f| crate::xtra_broken::match_key(f)).collect();
-            let r = check_mod(&paks, &usmap, &utoc, &meshes, &own, &std::env::temp_dir().join("repakxtra-mesh-test"), &vanilla).await;
+            let r = check_mod(&paks, &usmap, &utoc, &meshes, &own, 0, &std::env::temp_dir().join("repakxtra-mesh-test"), &vanilla).await;
             println!("{name}: {meshes:?} -> {r:?} in {:?}", t.elapsed()); // Err when nothing was compared
         }
     }

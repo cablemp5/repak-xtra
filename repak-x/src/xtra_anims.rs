@@ -1,9 +1,9 @@
 //! repakxtra: animations in an older game build's layout. A game update that inserts properties into AnimSequenceBase (4042190
 //! did) moves everything after them, so an emote cooked before it does not play and the game crashes a moment later.
-//! Whether a file is from before it is read from the file (xtra_mi_layout.rs in_older_layout), never told from its date: a
+//! Whether a file is from before it is read from the file (xtra_old_layout.rs), never told from its date: a
 //! copied mod has a new one, a reinstalled game too, and an emote cooked in Unreal's editor reads in every layout. Which
 //! packages are animations comes from the container's classes: a skeleton, a texture, or a prop's mesh sits in the same
-//! folders. Each mod is read once per file, decoder, and mappings, and kept in repakxtra-anim-checked.json.
+//! folders. Each mod is read once per file, decoder, mappings, and game build, and kept in repakxtra-anim-checked.json.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -44,15 +44,18 @@ fn files_id(utoc: &Path) -> Option<String> {
     Some(crate::xtra_uat_cli::files_of(utoc)?.iter().map(|(p, size, t)| format!("{}:{size}:{}", p.file_name().unwrap_or_default().to_string_lossy(), at(*t))).collect::<Vec<_>>().join("|"))
 }
 
-/// How many animations of the mod at `utoc`, as the files it is now, were found in an older layout, by any mappings: layouts
-/// only move forward. 0 when none was, or it was not read yet.
+/// How many animations of the mod at `utoc`, as the files it is now, were found in an older layout, by any mappings in any game:
+/// layouts only move forward. 0 when none was, or it was not read yet. This decoder's answers, and another's only until this
+/// one has read the mod itself.
 pub(crate) fn found(all: &HashMap<String, Done>, utoc: &Path) -> usize {
     let Some(files) = files_id(utoc) else { return 0 };
     found_in(all, &crate::xtra_broken::checked_key(utoc), &files, crate::xtra_vfx::parser_id())
 }
 
 fn found_in(all: &HashMap<String, Done>, key: &str, files: &str, parser: &str) -> usize {
-    all.iter().filter(|(k, d)| k.strip_prefix(key).is_some_and(|rest| rest.starts_with('|')) && d.files == files && d.parser == parser).map(|(_, d)| d.old).max().unwrap_or(0)
+    let of_mod = || all.iter().filter(|(k, d)| k.strip_prefix(key).is_some_and(|rest| rest.starts_with('|')) && d.files == files).map(|(_, d)| d);
+    let mine = of_mod().filter(|d| d.parser == parser).map(|d| d.old).max();
+    mine.or_else(|| of_mod().map(|d| d.old).max()).unwrap_or(0)
 }
 
 /// The classes stored with AnimSequenceBase's properties.
@@ -63,12 +66,6 @@ fn animations(files: &[String], listing: Option<Vec<(String, String, String)>>) 
     let listing = listing.filter(|l| crate::xtra_uat_cli::named(l))?;
     let anims: HashSet<String> = listing.iter().filter(|(_, class, _)| ANIMATIONS.contains(&class.as_str())).map(|(p, ..)| crate::xtra_broken::match_key(p)).collect();
     Some(files.iter().filter(|f| crate::xtra_broken::is_package(f) && anims.contains(&crate::xtra_broken::match_key(f))).cloned().collect())
-}
-
-/// Whether an extracted package names an animation's class: one from a command line that lost the game's class names does not,
-/// and would read raw with every mappings.
-fn named_class(uasset: &[u8]) -> bool {
-    ANIMATIONS.iter().any(|c| uasset.windows(c.len()).any(|w| w == c.as_bytes()))
 }
 
 /// How many of `anims` (files of the mod at `utoc`) are in an older layout. An error when any of them could not be read.
@@ -84,23 +81,20 @@ async fn check(paks: &Path, usmap: &str, utoc: &Path, anims: &[String], work: &P
         output_path: Some(x.to_string_lossy().to_string()),
         filter_patterns: Some(rels.iter().map(|r| crate::xtra_niagara::filter_of(r)).collect()),
         with_deps: Some(false),
-        unnamed: true, // an emote's notifies may be of classes the game dropped: named_class below looks at the animation's own
+        unnamed: true, // an emote's notifies may be of classes the game dropped: xtra_old_layout.rs looks for the animation's own
         ..Default::default()
     };
     let r = crate::vfx_updater::uasset_tool::run_vfx_uat_request(Path::new(""), &req).await?;
     if !r.success {
         return Err(r.message);
     }
-    if let Some(r) = rels.iter().find(|r| !std::fs::read(x.join(format!("{r}.uasset"))).is_ok_and(|b| named_class(&b))) {
-        return Err(format!("{r} was not extracted with its class's name"));
-    }
-    Ok(crate::xtra_mi_layout::in_older_layout(&game, usmap, &x, &rels, &work.join("older"), ANIMATIONS, false).await?.len())
+    Ok(crate::xtra_old_layout::in_older_layout(&game, usmap, &x, &rels, &work.join("older"), ANIMATIONS, false).await?.len())
 }
 
 /// Reads the animations of the mods among `mod_paths` not read yet as these files with these mappings, and returns how many mods
 /// it read. The end of xtra_mesh.rs xtra_mesh_scan, which holds the turn: `usmap` is the saved one and matches the game.
 pub(crate) async fn scan(app: &tauri::AppHandle, mod_paths: &[String], paks: &Path, usmap: &str, state: &Arc<Mutex<AppState>>) -> Result<usize, String> {
-    let (id, parser) = (crate::xtra_layout::usmap_id(), crate::xtra_vfx::parser_id());
+    let (id, parser) = (format!("{}|{}", crate::xtra_layout::usmap_id(), crate::xtra_vfx::build_hash(paks)), crate::xtra_vfx::parser_id());
     let mut all = load_done();
     let mut todo = Vec::new();
     for p in mod_paths {
@@ -172,7 +166,6 @@ mod tests {
         let line = |p: &str, c: &str| (format!("../../../{p}"), c.to_string(), String::new());
         let listing = vec![line(&files[0], "AnimSequence"), line(&files[2], "Texture2D"), line(&files[3], "Skeleton"), line(&files[4], "Texture2D"), line(&files[5], "AnimMontage")];
         assert_eq!(animations(&files, Some(listing.clone())), Some(vec![files[0].clone(), files[5].clone()]), "by class, wherever it sits");
-        assert!(named_class(b"..AnimMontage..__ScriptImport_1__") && !named_class(b"..__ScriptImport_1__.."));
         assert_eq!(animations(&files, None), None, "could not be listed: not known");
         assert_eq!(animations(&files, Some(vec![line(&files[0], "unknown")])), None, "no class names: not known");
     }
@@ -183,6 +176,9 @@ mod tests {
         let all: HashMap<String, Done> = [("m/a_p.utoc|u1".to_string(), done("f1", "p", 2)), ("m/a_p.utoc|u2".to_string(), done("f1", "p", 0)), ("m/a_p2.utoc|u1".to_string(), done("f1", "p", 9))].into();
         assert_eq!(found_in(&all, "m/a_p.utoc", "f1", "p"), 2, "found old with any mappings: layouts only move forward");
         assert_eq!(found_in(&all, "m/a_p.utoc", "f2", "p"), 0, "replaced since");
-        assert_eq!(found_in(&all, "m/a_p.utoc", "f1", "q"), 0, "another decoder's finding is read again first");
+        assert_eq!(found_in(&all, "m/a_p.utoc", "f1", "q"), 2, "another decoder's finding holds until this one has read the mod (an app update)");
+        let mut own = all.clone();
+        own.insert("m/a_p.utoc|u3".into(), done("f1", "q", 0));
+        assert_eq!(found_in(&own, "m/a_p.utoc", "f1", "q"), 0, "then its own answer counts");
     }
 }

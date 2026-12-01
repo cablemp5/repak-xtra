@@ -218,7 +218,8 @@ pub(crate) fn compare<'a>(game: &'a Value, ours: &'a Value) -> Vec<Finding> {
                 // an Animation Blueprint's nodes are variables the compiler names and only the class itself reaches: a rebuilt
                 // one has others, and nothing outside it asks for them
                 let anim = g.name(e["ClassIndex"].as_i64().unwrap_or(0)) == "AnimBlueprintGeneratedClass";
-                let mut mine: Vec<_> = g.variables(e).into_values().filter(|(n, _)| !anim || !(n.starts_with("AnimGraphNode_") || n.starts_with("__"))).collect();
+                let compilers = |n: &str| anim && ["AnimGraphNode_", "AnimBlueprintExtension_", "UberGraphFrame", "ExecuteUbergraph_", "__"].iter().any(|p| n.starts_with(p));
+                let mut mine: Vec<_> = g.variables(e).into_values().filter(|(n, _)| !compilers(n)).collect();
                 mine.sort();
                 for (n, t) in mine {
                     match theirs.get(&n.to_ascii_lowercase()) {
@@ -232,6 +233,10 @@ pub(crate) fn compare<'a>(game: &'a Value, ours: &'a Value) -> Vec<Finding> {
                 mine.sort_by_key(|(i, _)| *i);
                 for (fi, f) in mine {
                     let n = f["ObjectName"].as_str().unwrap_or("");
+                    if compilers(n) {
+                        named.insert(fi); // nor is its export one
+                        continue;
+                    }
                     match theirs.get(&n.to_ascii_lowercase()) {
                         None => {
                             named.insert(fi);
@@ -710,7 +715,8 @@ mod tests {
             j["Exports"][0]["ClassIndex"] = json!(-n);
             j
         };
-        let game = anim(&[("AnimGraphNode_Slot_12", "StructProperty"), ("__AnimBlueprintMutables", "StructProperty"), ("Speed", "FloatProperty")]);
+        let mut game = anim(&[("AnimGraphNode_Slot_12", "StructProperty"), ("__AnimBlueprintMutables", "StructProperty"), ("AnimBlueprintExtension_Base", "StructProperty"), ("UberGraphFrame", "StructProperty"), ("Speed", "FloatProperty")]);
+        game["Exports"].as_array_mut().unwrap().push(export(FUNC, "ExecuteUbergraph_ABP_X", 1, 0));
         assert!(compare(&game, &anim(&[("AnimGraphNode_Slot_3", "StructProperty"), ("Speed", "FloatProperty")])).is_empty());
         assert_eq!(kinds(&compare(&game, &anim(&[("AnimGraphNode_Slot_12", "StructProperty")]))), [(Kind::Variable, "Speed", false)], "a variable of its own is");
     }
