@@ -83,3 +83,8 @@
 - Fixed a mod turned off as .pak.bak_repak turning on as .pak.pak, which the game never loads
 - Fixed edge scrolling stuttering while dragging files over Quick Organize
 - Reduced the memory kept after a scan
+- Fixed opening the Mod Updater, the Galacta Converter, or the Asset Explorer doing nothing while its window was minimized: it now comes back to the front
+- Fixed Pause and Cancel waiting up to a minute for the mod a scan was reading: the scan now stops in about a second, also while previews render or a built-in builds
+- Fixed the window freezing for seconds when a scan ended while a built-in was building
+- Changed the Generate button shown before previews are set up to Set up previews, so its label is no longer cut off
+- Changed the Discord cards in Settings to the app's own card color
