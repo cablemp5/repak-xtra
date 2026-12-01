@@ -147,13 +147,14 @@ fn follow(root: &Path, paths: &[PathBuf], stamps: &dyn Fn() -> Vec<String>, stat
 /// After a full scan of `root` found `paths` (`era`: xtra_mutation::era before the walk): tags, previews, and install records follow mods renamed this way. The
 /// mods whose tags or previews followed go in the activity log (install records are not shown anywhere). False when it
 /// could not look (then loadouts wait too). `seen`: the records before the walk. `stamps` reads the mods' stamps.
-pub fn relink(root: &Path, paths: &[PathBuf], stamps: &dyn Fn() -> Vec<String>, state: &Arc<Mutex<crate::AppState>>, era: Option<u64>, seen: crate::xtra_fingerprints::Prints) -> bool {
+pub fn relink(root: &Path, paths: &[PathBuf], stamps: &dyn Fn() -> Vec<String>, state: &Arc<Mutex<crate::AppState>>, era: Option<u64>, seen: crate::xtra_fingerprints::Prints, stop: &dyn Fn() -> bool) -> bool {
     // a mod change (a restore, a VFX update moving a file aside, a toggle) that ran during the walk (`era` is from before
     // it) or runs now may have left the walk a half-done folder: the next scan relinks. Holding the gate
     // keeps restores and cleanups out until it is done, without counting as one (scans beside it stay quiet).
     let Some(_reading) = crate::xtra_mutation::reading() else { return false };
     // what another install of the game still has is not gone: its data stays, and a mod renamed here gets a copy (tags as
     // the rename is found, the rest also on a later scan)
+    if stop() { return false; }
     let away = crate::xtra_fingerprints::elsewhere(root, state);
     if era.is_none() || crate::xtra_mutation::era() != era {
         return false;
@@ -167,7 +168,7 @@ pub fn relink(root: &Path, paths: &[PathBuf], stamps: &dyn Fn() -> Vec<String>, 
     // mods renamed or moved outside the app (xtra_fingerprints.rs), (old path, new path): those found now and, again,
     // those found in the last 7 days, so a store that had to wait (a preview run holding the folder) follows on a later
     // scan. Each store keys them its own way, and `pairs` never moves anything twice (the old key must still hold data).
-    let Some((found, tags)) = follow(root, paths, stamps, state, &away, seen, &|| crate::xtra_mutation::era() == era, &|| ()) else { return false };
+    let Some((found, tags)) = follow(root, paths, stamps, state, &away, seen, &|| !stop() && crate::xtra_mutation::era() == era, &|| ()) else { return false };
     let moved = |key: &dyn Fn(&Path) -> String| found.iter().map(|(o, n)| (key(o), key(n))).collect::<Vec<_>>();
 
     let tag_key = |p: &Path| crate::xtra_dupes::key(root, p);
@@ -320,6 +321,16 @@ mod tests {
         scan(&a, &state);
         scan(&a, &state);
         assert_eq!(tags("Top_9999999_P.pak"), ["cap"]);
+        put("BeforeUndo.pak", "undo");
+        set("BeforeUndo.pak", "keep");
+        scan(&a, &state);
+        moved("BeforeUndo.pak", "Skins/BeforeUndo.pak");
+        let trash = dir.path().join("undo.pak");
+        std::fs::rename(p("Skins/BeforeUndo.pak"), &trash).unwrap();
+        scan(&a, &state);
+        std::fs::rename(&trash, p("Skins/BeforeUndo.pak")).unwrap();
+        scan(&a, &state);
+        assert_eq!(tags("Skins/BeforeUndo.pak"), ["keep"]);
         // two that swap places
         set("Skins/Old_9999999_P.pak", "old");
         moved("Top_9999999_P.pak", "Skins/Tmp_9999999_P.pak");

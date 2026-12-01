@@ -74,6 +74,16 @@ fn has_tags(s: &crate::AppState, key: &str) -> bool {
     s.mod_tags_by_key.get(key).is_some_and(|t| !t.is_empty())
 }
 
+/// A move or rename after its files landed. A displaced mod's tags are kept with its trash entry.
+pub fn placed(s: &mut crate::AppState, old: &Path, new: &Path, replaced: bool) -> bool {
+    if replaced && key(s, old) != key(s, new) {
+        let incoming = of(s, old);
+        set(s, old, incoming);
+        set(s, new, Vec::new());
+    }
+    renamed(s, old, new, false) || replaced
+}
+
 /// An in-app rename, move, update, or priority change put the mod at `old` at `new` (`copy`: a copy, `old` stays): its
 /// tags follow (`moved`), and the old map mirrors both names. Old tags not migrated yet go to `new`'s key and stay in the
 /// old map for that name's other mods: never under `new`'s name there, where the migration would give them to its
@@ -191,6 +201,16 @@ mod tests {
     }
     fn tags(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn replace_before_migration_keeps_the_incoming_tags() {
+        let mut s = st();
+        let (old, new) = (p("A.pak"), p("B.pak"));
+        s.mod_tags.insert(crate::get_mod_key(&old), tags(&["incoming"]));
+        s.mod_tags.insert(crate::get_mod_key(&new), tags(&["displaced"]));
+        placed(&mut s, &old, &new, true);
+        assert_eq!(of(&s, &new), tags(&["incoming"]));
     }
 
     #[test]

@@ -186,7 +186,10 @@ pub fn reconcile(prints: &Prints, found: &[Found], now: u64, hash: &mut dyn FnMu
         }
         let since = p.missing_since.unwrap_or(now);
         if now.saturating_sub(since) <= ORPHAN_SECS {
-            next.insert(k.clone(), Print { missing_since: Some(since), tags_to: Default::default(), ..p.clone() });
+            let mut orphan = p.clone();
+            orphan.missing_since = Some(since);
+            orphan.tags_to.retain(|key| !next.contains_key(key) || next[key].missing_since.is_some());
+            next.insert(k.clone(), orphan);
         }
     }
     for p in next.values_mut() {
@@ -226,6 +229,7 @@ pub fn scan(root: &Path, paths: &[PathBuf], stamps: &dyn Fn() -> Vec<String>, st
     if paths.is_empty() || !root.is_dir() {
         return Some(Vec::new());
     }
+    let stop = crate::xtra_vfx::list_stop();
     let rk = root_key(root);
     let found: Vec<Found> = paths
         .iter()
@@ -245,7 +249,9 @@ pub fn scan(root: &Path, paths: &[PathBuf], stamps: &dyn Fn() -> Vec<String>, st
         return None;
     }
     // file lists read without the state locked (only for a possible relink, which is rare)
-    let (next, relinks) = reconcile(before, &found, now(), &mut |rel| hash(&at(root, rel)));
+    if found.len() != paths.len() || stop() { return None; }
+    let (next, relinks) = reconcile(before, &found, now(), &mut |rel| hash_if(&at(root, rel), &|| !stop()));
+    if stop() { return None; }
     let mut next = next;
     {
         let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
@@ -440,7 +446,7 @@ fn fill(state: Arc<Mutex<crate::AppState>>) {
     }
     std::thread::spawn(move || {
         let filling = Filling;
-        let free = crate::xtra_vfx::background_free;
+        let free = || !crate::xtra_vfx::held() && crate::xtra_vfx::background_free();
         loop {
             if !free() {
                 std::thread::sleep(std::time::Duration::from_secs(30));

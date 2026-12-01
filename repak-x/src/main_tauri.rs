@@ -784,8 +784,9 @@ fn watch_mods_folder(window: &Window, game_path: &Path, watcher_state: &WatcherS
 }
 
 #[tauri::command]
-async fn get_pak_files(state: State<'_, Arc<Mutex<AppState>>>) -> Result<Vec<ModEntry>, String> {
-    list_mods(state.inner(), &|_| ()) // repakxtra
+async fn get_pak_files(updater_list: Option<bool>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Vec<ModEntry>, String> {
+    let stop = xtra_vfx::list_stop();
+    list_mods(state.inner(), &|_| (), &|| updater_list == Some(true) && stop()) // repakxtra
 }
 
 /// repakxtra: the mod list. When another window's scan changed the records during the walk, nothing follows from it and
@@ -793,15 +794,16 @@ async fn get_pak_files(state: State<'_, Arc<Mutex<AppState>>>) -> Result<Vec<Mod
 /// relink refuses it when a mod change ran since the first walk began or another folder was picked. Else the first one
 /// stands, held, as before (it is what its caller asked for: an install's "before" list). `at` is told each step (a test's
 /// other window).
-fn list_mods(state: &Arc<Mutex<AppState>>, at: &dyn Fn(ListStep)) -> Result<Vec<ModEntry>, String> {
+fn list_mods(state: &Arc<Mutex<AppState>>, at: &dyn Fn(ListStep), stop: &dyn Fn() -> bool) -> Result<Vec<ModEntry>, String> {
     let game_path = state.lock().unwrap().game_path.clone(); // copied, so the walk never holds up other commands
-    let (mods, walk) = walk_mods(state, &game_path, None, at)?;
+    let (mut mods, walk) = walk_mods(state, &game_path, None, at, stop)?;
     if let Walk::Outdated(era) = walk {
         at(ListStep::Again);
-        if let Ok((again, Walk::Followed)) = walk_mods(state, &game_path, Some(era), at) {
-            return Ok(again);
+        if let Ok((again, Walk::Followed)) = walk_mods(state, &game_path, Some(era), at, stop) {
+            mods = again;
         }
     }
+    if stop() { return Err(xtra_vfx::LIST_PAUSED.into()); }
     Ok(mods)
 }
 
@@ -822,7 +824,7 @@ enum Walk {
 }
 
 /// repakxtra: the mods in `game_path`. `since`: the era the walk this one repeats began in.
-fn walk_mods(state: &Arc<Mutex<AppState>>, game_path: &PathBuf, since: Option<u64>, at: &dyn Fn(ListStep)) -> Result<(Vec<ModEntry>, Walk), String> {
+fn walk_mods(state: &Arc<Mutex<AppState>>, game_path: &PathBuf, since: Option<u64>, at: &dyn Fn(ListStep), stop: &dyn Fn() -> bool) -> Result<(Vec<ModEntry>, Walk), String> {
     let scan_started = std::time::Instant::now();
 
     info!("Loading mods from: {}", game_path.display());
@@ -850,6 +852,7 @@ fn walk_mods(state: &Arc<Mutex<AppState>>, game_path: &PathBuf, since: Option<u6
     let name = |p: &Path| p.to_string_lossy().to_lowercase();
     let mut walked = std::collections::HashMap::new();
     for entry in WalkDir::new(&game_path).into_iter().filter_entry(crate::xtra_bundle::library_walk) /* repakxtra */.filter_map(|e| e.map_err(|_| walk_failed = true).ok()) {
+        if stop() { return Err(xtra_vfx::LIST_PAUSED.into()); }
         // repakxtra: a .pak.off set (RivalsFPS's off state) becomes this app's off state here, so every feature knows it
         let adopted = entry.file_type().is_file().then(|| crate::xtra_offfiles::adopt(entry.path())).flatten();
         let path = adopted.as_deref().unwrap_or(entry.path());
@@ -929,10 +932,11 @@ fn walk_mods(state: &Arc<Mutex<AppState>>, game_path: &PathBuf, since: Option<u6
     at(ListStep::Walked);
     // repakxtra: each file asked once, for the stamps and the list
     let facts = std::cell::OnceCell::new();
-    let facts = || facts.get_or_init(|| paths.iter().map(|p| crate::xtra_fingerprints::Facts::of(p)).collect::<Vec<_>>());
+    let facts = || facts.get_or_init(|| paths.iter().take_while(|_| !stop()).map(|p| crate::xtra_fingerprints::Facts::of(p)).collect::<Vec<_>>());
     let stamps = || facts().iter().map(|f| f.stamp()).collect();
-    let relinked = !walk_failed && crate::xtra_respace::relink(game_path, &paths, &stamps, state, era, seen.clone());
+    let relinked = !walk_failed && crate::xtra_respace::relink(game_path, &paths, &stamps, state, era, seen.clone(), stop);
     for (m, f) in mods.iter_mut().zip(facts()) {
+        if stop() { return Err(xtra_vfx::LIST_PAUSED.into()); }
         // of one switched, renamed, or moved since the walk, or right now (its container goes first): what the walk saw
         let gone = |p: &Path| walked.get(&name(p)).filter(|(p, _)| !p.exists()).map(|(_, w)| w);
         let side = |ext: &str| { let p = crate::xtra_bundle::companion(&m.path, ext); gone(&p).map(|w| w.len()).map(|n| (p, n)) };
@@ -3659,10 +3663,23 @@ async fn delete_mod(
     }
 
     // repakxtra: all of the mod goes to Recently deleted, or none of it (a file that cannot move puts the rest back)
+    if doomed.contains(&actual_path) {
+        xtra_trash::save_tags(&trash, &actual_path, &state.lock().unwrap())?;
+    }
     if let Err((p, e)) = xtra_trash::discard_all(&trash, &doomed.iter().map(|p| p.as_path()).collect::<Vec<_>>()) {
         let error_msg = xtra_ops::io(&e).unwrap_or_else(|| format!("Failed to delete {}: {}", p.display(), e));
         toast_events::emit_delete_failed(&window, &error_msg);
         return Err(error_msg);
+    }
+    if doomed.contains(&actual_path) {
+        let mut s = state.lock().unwrap();
+        let key = xtra_tags::key(&s, &actual_path);
+        let vacant = actual_path.parent().and_then(|d| d.read_dir().ok()).is_some_and(|mut entries| entries.all(|e|
+            e.is_ok_and(|e| !xtra_bundle::is_main(&e.path()) || xtra_tags::key(&s, &e.path()) != key)));
+        if actual_path.starts_with(&s.game_path) && vacant && !xtra_fingerprints::is_away(&s, &key) {
+            xtra_tags::set(&mut s, &actual_path, vec![]);
+            save_state(&s).map_err(|e| e.to_string())?;
+        }
     }
     xtra_trash::release_if_empty(&trash);
     log::info!("Deleted mod files: {:?}", doomed);
@@ -4478,13 +4495,13 @@ mod list_mods_tests {
             std::fs::create_dir_all(&mods).unwrap();
             std::fs::write(mods.join("zzListCap_9999999_P.pak"), b"mod").unwrap();
             let state = Arc::new(Mutex::new(AppState { game_path: mods.clone(), ..Default::default() }));
-            assert!(!list_mods(&state, &|_| ()).unwrap()[0].relink_held);
+            assert!(!list_mods(&state, &|_| (), &|| false).unwrap()[0].relink_held);
             std::fs::rename(mods.join("zzListCap_9999999_P.pak"), mods.join("zzListHat_9999999_P.pak")).unwrap();
             Self { _dir: dir, mods, state }
         }
         /// The Mod Updater's window lists the folder at the same time and is first to the records.
         fn other_window(&self) {
-            walk_mods(&self.state, &self.mods, None, &|_| ()).unwrap();
+            walk_mods(&self.state, &self.mods, None, &|_| (), &|| false).unwrap();
         }
         fn add(&self, name: &str) {
             std::fs::write(self.mods.join(name), b"new").unwrap();
@@ -4497,7 +4514,7 @@ mod list_mods_tests {
                     walks.set(walks.get() + 1);
                 }
                 during(step, walks.get());
-            });
+            }, &|| false);
             (list, walks.get())
         }
     }
@@ -4907,6 +4924,12 @@ async fn rename_mod(
         _ => (new_path, None),
     };
 
+    if let Some(a) = &aside {
+        if let Err(e) = a.save_tags(&state.lock().unwrap()) {
+            if let Some(a) = aside { a.put_back(); }
+            return Err(e);
+        }
+    }
     let overwrite = mode.is_none() && is_pak_type && state.lock().unwrap().allow_mod_overwrite; // repakxtra: mode
     if !overwrite && mode.is_none() { // repakxtra: mode
         if let Some(error_msg) = xtra_export::name_taken(parent, &old_stem, &new_stem).map(xtra_ops::collision) { // repakxtra: on, off and .utoc/.ucas names too; the shared dialog
@@ -4920,6 +4943,7 @@ async fn rename_mod(
         return Err(error_msg);
     }
 
+    let replaced = aside.as_ref().is_some_and(xtra_ops::Aside::replaced) || (overwrite && new_path.exists());
     // A .pak or .bak_repak carries its IoStore files (.ucas, .utoc) along
     let renamed = if overwrite {
         replace_mod_files(&old_path_buf, &new_path)
@@ -4940,7 +4964,7 @@ async fn rename_mod(
         let mut state_guard = state.lock().unwrap();
         move_details(&mut state_guard, &old_path_buf, &new_path);
 
-        if xtra_tags::renamed(&mut state_guard, &old_path_buf, &new_path, false) { // repakxtra: by folder + name, old map mirrored
+        if xtra_tags::placed(&mut state_guard, &old_path_buf, &new_path, replaced) { // repakxtra: by folder + name, old map mirrored
             let _ = save_state(&state_guard);
         }
     }
@@ -5461,6 +5485,14 @@ async fn assign_mod_to_folder(
         return Err(error_msg);
     }
 
+    let replaced = aside.as_ref().is_some_and(xtra_ops::Aside::replaced) || taken;
+    if let Some(a) = &aside {
+        let saved = a.save_tags(&state.lock().unwrap());
+        if let Err(e) = saved {
+            if let Some(a) = aside { a.put_back() }
+            return Err(e);
+        }
+    }
     // Move the mod together with its .utoc and .ucas files (IoStore files)
     let moved = if allow_overwrite && mode.is_none() { // repakxtra: mode
         replace_mod_files(&source_path, &dest_path)
@@ -5473,7 +5505,9 @@ async fn assign_mod_to_folder(
         toast_events::emit_move_failed(&window, &error_msg);
         return Err(error_msg);
     }
-    xtra_tags::after_move(&state, game_path, |s| xtra_tags::renamed(s, &source_path, &dest_path, false)); // repakxtra: its tags follow (keys hold the folder; Keep both renames)
+    xtra_tags::after_move(&state, game_path, |s| {
+        xtra_tags::placed(s, &source_path, &dest_path, replaced)
+    }); // repakxtra: its tags follow (keys hold the folder; Keep both renames)
 
     Ok(dest_path.to_string_lossy().into_owned())
     }).await

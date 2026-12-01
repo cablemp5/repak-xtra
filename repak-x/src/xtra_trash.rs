@@ -335,6 +335,18 @@ fn remove_empty(d: &Path) -> io::Result<()> {
     })
 }
 
+// A Replace reserves a folder for just the displaced mod and its companions.
+const TAG_RECORD: &str = ".repakxtra-tags.json";
+
+pub(crate) fn save_tags(dir: &Path, path: &Path, state: &crate::AppState) -> Result<(), String> {
+    let record = serde_json::to_string(&(path, crate::xtra_tags::of(state, path))).map_err(|e| e.to_string())?;
+    crate::xtra_datadir::write_atomic(&dir.join(TAG_RECORD), &record).map_err(|e| e.to_string())
+}
+
+pub(crate) fn drop_saved_tags(dir: &Path) {
+    let _ = fs::remove_file(dir.join(TAG_RECORD));
+}
+
 /// Removes a reserved folder that ended up holding nothing (the delete failed or found no files).
 pub fn release_if_empty(dir: &Path) {
     let _ = fs::remove_dir(dir); // only succeeds when empty
@@ -521,18 +533,24 @@ fn empty_in(root: &Path, ids: &[String], needed: Needed) -> Result<usize, String
 /// Puts back every file of the given deletions (ids from delete_mod), each where it was deleted from. Not while Repak X
 /// is open, nor while the game has one of them locked (xtra_lock.rs, as for every other mod change).
 #[tauri::command]
-pub async fn restore_trashed_mods(ids: Vec<String>, mode: Option<String>) -> Result<usize, String> {
+pub async fn restore_trashed_mods(ids: Vec<String>, mode: Option<String>, state: tauri::State<'_, std::sync::Arc<std::sync::Mutex<crate::AppState>>>) -> Result<usize, String> {
     // one delete or restore at a time, waited for: a folder delete still copying to another drive would take what is put back
     // into it along, and a renamed folder would be missing under it. Every other mod change goes on beside it, as before
     let _one = ONE_MOVE.lock().await;
     let _mutation = crate::xtra_mutation::edit()?;
     crate::xtra_identity::upstream_guard()?; // Undo moves files back into the mods folder: not while Repak X is open
-    crate::blocking(move || restore_from(&trash_dir(), &ids, mode.as_deref())).await // a copy from another drive takes a while
+    let state = state.inner().clone();
+    crate::blocking(move || restore_with_tags(&trash_dir(), &ids, mode.as_deref(), Some(&state))).await // a copy from another drive takes a while
 }
 
 /// `mode` answers a name taken in the mods folder since the delete (xtra_ops::place): "replace" sends the mod there to
 /// Recently deleted, "keep_both" restores this one as "Name (1)". Without one that is a collision error.
+#[cfg(test)]
 fn restore_from(root: &Path, ids: &[String], mode: Option<&str>) -> Result<usize, String> {
+    restore_with_tags(root, ids, mode, None)
+}
+
+fn restore_with_tags(root: &Path, ids: &[String], mode: Option<&str>, state: Option<&std::sync::Mutex<crate::AppState>>) -> Result<usize, String> {
     if let Some(bad) = ids.iter().find(|id| !valid_id(id)) {
         return Err(format!("Invalid trash id: {bad}"));
     }
@@ -608,7 +626,17 @@ fn restore_from(root: &Path, ids: &[String], mode: Option<&str>) -> Result<usize
             problem = problem.or(Some(format!("Not in Recently deleted any more: {}. Nothing was changed.", crate::xtra_lock::names_of(&lost))));
         }
         let taken = records.iter().find(|(_, _, o)| problem.is_none() && o.exists()).map(|(_, _, o)| crate::xtra_dupes::bare_name(o));
-        plans.push((dir, records, problem, taken, missing, lost));
+        let saved = if state.is_some() && !dir.join(format!("{TAG_RECORD}.from")).exists() {
+            match fs::read(dir.join(TAG_RECORD)) {
+                Ok(bytes) => Some(serde_json::from_slice::<(PathBuf, Vec<String>)>(&bytes)
+                    .map_err(|e| format!("Could not read the saved tags: {e}"))?),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+                Err(e) => return Err(format!("Could not read the saved tags: {e}")),
+            }
+        } else { None };
+        let saved = saved.and_then(|(path, tags)| records.iter().position(|r| crate::xtra_bundle::same_name(&r.2, &path))
+            .map(|i| (i, tags)));
+        plans.push((dir, records, problem, taken, missing, lost, saved));
     }
     // every mod that comes back, before any file moves (a retry then restores all of them)
     crate::xtra_lock::change(&plans.iter().flat_map(|p| mods_of(&p.1)).collect::<Vec<_>>())?;
@@ -619,7 +647,7 @@ fn restore_from(root: &Path, ids: &[String], mode: Option<&str>) -> Result<usize
     }
     let mut restored = 0;
     let mut errors = Vec::new();
-    for (dir, mut records, problem, taken, missing, lost) in plans {
+    for (dir, mut records, problem, taken, missing, lost, saved) in plans {
         let mut aside = Vec::new();
         let problem = problem.or_else(|| match (&taken, mode) {
             (Some(_), Some(m)) => retarget(&mut records, m, &mut aside).err(),
@@ -631,6 +659,13 @@ fn restore_from(root: &Path, ids: &[String], mode: Option<&str>) -> Result<usize
             errors.push(p);
             continue;
         }
+        if let Some(state) = state {
+            let s = state.lock().unwrap();
+            if let Err(e) = aside.iter().try_for_each(|a| a.save_tags(&s)) {
+                aside.into_iter().for_each(crate::xtra_ops::Aside::put_back);
+                return Err(e);
+            }
+        }
         if let Err(e) = restore_whole(&records, true) {
             // what Replace moved aside goes back, unless part of the new one had to stay: never half of each
             let kept = e.partly && !aside.is_empty();
@@ -639,6 +674,26 @@ fn restore_from(root: &Path, ids: &[String], mode: Option<&str>) -> Result<usize
             }
             errors.push(if kept { format!("{} The mod it replaces is in Settings > Recently deleted.", e.error) } else { e.error });
             continue;
+        }
+        if let Some(state) = state {
+            let mut s = state.lock().unwrap();
+            let mut changed = false;
+            for p in aside.iter().filter_map(crate::xtra_ops::Aside::displaced_path) {
+                if p.starts_with(&s.game_path) {
+                    crate::xtra_tags::set(&mut s, p, vec![]);
+                    changed = true;
+                }
+            }
+            if let Some((i, tags)) = saved {
+                if records[i].2.starts_with(&s.game_path) {
+                    crate::xtra_tags::set(&mut s, &records[i].2, tags);
+                    changed = true;
+                }
+            }
+            if changed { crate::save_state(&s).map_err(|e| e.to_string())?; }
+            if !dir.join(format!("{TAG_RECORD}.from")).exists() && !records.iter().any(|r| r.1 == dir.join(TAG_RECORD)) {
+                drop_saved_tags(&dir);
+            }
         }
         restored += records.len();
         for (sidecar, original) in missing {

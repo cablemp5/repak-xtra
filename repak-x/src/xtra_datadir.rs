@@ -474,7 +474,7 @@ fn replace_ci(text: &str, pat: &str, rep: &str) -> String {
 }
 
 /// Written whole to a temporary file and synced first, so a crash never leaves half a marker (read as nothing to move).
-fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
+pub(crate) fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
     use std::io::Write;
     // this process's own name: two starts at the same moment never write into one temporary file
     let tmp = path.with_file_name(format!("{}.{}.tmp", path.file_name().unwrap_or_default().to_string_lossy(), std::process::id()));

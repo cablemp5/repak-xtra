@@ -110,6 +110,19 @@ pub fn place(dest: &Path, own: &Path, mode: Option<&str>) -> Result<(PathBuf, As
 #[derive(Debug)]
 pub struct Aside(Option<(PathBuf, Vec<PathBuf>)>);
 impl Aside {
+    pub fn replaced(&self) -> bool { self.0.is_some() }
+
+    pub fn displaced_path(&self) -> Option<&PathBuf> {
+        self.0.as_ref()?.1.iter().find(|p| !matches!(p.extension().and_then(|e| e.to_str()), Some("utoc" | "ucas")))
+    }
+
+    pub fn save_tags(&self, state: &crate::AppState) -> Result<(), String> {
+        if let (Some((dir, _)), Some(main)) = (&self.0, self.displaced_path()) {
+            return crate::xtra_trash::save_tags(dir, main, state);
+        }
+        Ok(())
+    }
+
     pub fn put_back(self) {
         let Some((trash, files)) = self.0 else { return };
         for f in &files {
@@ -117,6 +130,7 @@ impl Aside {
                 log::warn!("{} stays in Recently deleted: {e}", f.display());
             }
         }
+        if files.iter().all(|p| !trash.join(p.file_name().unwrap_or_default()).exists()) { crate::xtra_trash::drop_saved_tags(&trash); }
         crate::xtra_trash::release_if_empty(&trash);
     }
 }
