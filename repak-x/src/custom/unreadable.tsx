@@ -7,6 +7,7 @@ import type { useAlert } from '../components/AlertHandler'
 import { nameKey as displayName } from './loadoutStore'
 import { APP_NAME } from './edition'
 import { openWhy } from './WhyNotWorking'
+import { RECENTLY_DELETED } from './showInLibrary'
 
 let paths = new Set<string>()
 const subs = new Set<() => void>()
@@ -22,8 +23,8 @@ export async function checkUnreadable(alert: ReturnType<typeof useAlert>, move: 
   for (const path of list) {
     if (offered.has(norm(path))) continue
     offered.add(norm(path))
-    const id = alert.warning('Could not be read', `${displayName(path)} closed ${APP_NAME} the last time it was read, so it is skipped until the file changes. Delete moves it to Recently deleted.`, {
-      duration: 0,
+    const id = alert.warning('Could not be read', `${displayName(path)} closed ${APP_NAME} when it was read, so it is skipped. Delete keeps it for 7 days in`, {
+      duration: 0, link: RECENTLY_DELETED,
       action: { label: 'Delete', onClick: () => { alert.dismissAlert(id); void move(path) } },
     })
   }

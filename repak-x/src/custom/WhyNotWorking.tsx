@@ -38,7 +38,7 @@ export const WhyButton = ({ path, name }: { path: string; name?: string }) => (
 )
 
 const fileName = (path: string) => modBase(path.split(/[\\/]/).pop()!)
-const isOff = (path: string) => /\.bak_repak$/i.test(path)
+const isOff = (path: string) => /\.(bak_repak|pak_disabled)$/i.test(path)
 
 /** Mounted once in App: listens for openWhy. */
 /** `onSetPriority`: the Library's priority change (App.handleSetPriority), which guards a running game, reloads the list,
@@ -65,7 +65,9 @@ export function WhyNotWorking({ alert, onSetPriority }: { alert: ReturnType<type
     if (!path) return
     const id = ++req.current
     const live = () => id === req.current
-    invoke<Finding[]>('xtra_why_mod', { modPath: path }).then(r => {
+    // a mod that closed the app when it was read is never read again here: its finding and buttons are the answer
+    const skip = isUnreadable(path)
+    ;(skip ? Promise.resolve<Finding[]>([]) : invoke<Finding[]>('xtra_why_mod', { modPath: path })).then(r => {
       if (!live()) return
       // what the Library's badges already know: Broken and May crash stop it from working, Ban risk is worth knowing
       const v = verdictOf(path), risk = riskOf(path), page = sourceOf(path)
@@ -77,10 +79,11 @@ export function WhyNotWorking({ alert, onSetPriority }: { alert: ReturnType<type
           action: v.kind !== 'vfx' && !isOff(path) ? 'turn_off' : undefined, page: v.kind === 'broken' ? page?.id : undefined } as Finding] : []),
         ...(risk ? [{ level: 'info', title: 'Marked Ban risk', detail: risk.reason, action: isOff(path) ? undefined : 'turn_off' } as Finding] : []),
       ]
-      // a mod that closed the app, or is Broken, is not one to turn on again
-      setFound([...(isUnreadable(path) || v?.kind === 'broken' ? r.map(f => (f.action === 'turn_on' ? { ...f, action: undefined } : f)) : r), ...extra])
+      // a Broken mod is not one to turn on again
+      setFound([...(v?.kind === 'broken' ? r.map(f => (f.action === 'turn_on' ? { ...f, action: undefined } : f)) : r), ...extra])
     }).catch(e => live() && setError(String(e)))
     // a failed second pass says so: without it the mod is not known to be working
+    if (skip) { setOthers([]); return () => { req.current++ } }
     invoke<Finding[]>('xtra_why_overrides', { modPath: path }).then(r => live() && setOthers(r), () => { if (live()) { setOthers([]); setOthersFailed(true) } })
     return () => { req.current++ }
   }, [target]) // each opening checks again, the same mod too
@@ -120,7 +123,7 @@ export function WhyNotWorking({ alert, onSetPriority }: { alert: ReturnType<type
           <button className="modal-close" onClick={close} aria-label="Close">×</button>
         </div>
         <div className="modal-body">
-          {error ? <p className="su-note">Could not check this mod. {error}</p> : !all || spinFirst // a spinner that showed stays its minimum time
+          {error ? <p className="su-note">Could not check this mod. {error} <button type="button" className="su-link" onClick={() => { setError(null); setFound(null); setOthers(null); setOthersFailed(false); setTarget({ ...target }) }}>Check again</button></p> : !all || spinFirst // a spinner that showed stays its minimum time
             ? spinFirst && <p className="su-note why-checking"><LoaderCircle size={14} className="scan-status-spin" aria-hidden="true" /> Checking…</p> : (
             <>
               <ul className="why-list" aria-live="polite">
