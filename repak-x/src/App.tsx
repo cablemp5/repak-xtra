@@ -3145,6 +3145,12 @@ function App() {
 
   // repakxtra: the one jump to mods in the Library (custom/showInLibrary.ts). Filters clear only when they hide one of them
   const closeOver = useStableCallback(() => { setPanel('settings', false); setPanel('clash', false); setPanel('tools', false) })
+  // only the filters that hide one of them: the folder, the search, or the hero, type, and tag
+  const unhide = (list: ModRecord[]) => {
+    if (!list.every(inFolder)) setSelectedFolderId('all')
+    if (searchQuery && !list.every(m => directMatch(libraryName(m), searchQuery, exactSearch))) { setLocalSearch(''); debouncedSetSearch(''); setSearchQuery('') }
+    if (!list.every(m => keepMod(m, false))) { setSelectedCharacters(new Set()); setSelectedCategories(new Set()); setFilterTag('') }
+  }
   const jumpToMods = useStableCallback(async (paths: string[]) => {
     const full = (p: string) => p.replace(/\//g, '\\').toLowerCase()
     closeOver()
@@ -3155,7 +3161,7 @@ function App() {
     const found = [...new Set(paths.flatMap(p => list.find(m => full(m.path) === full(p)) ?? list.find(m => modId(m.path) === modId(p)) ?? []))]
     if (!found.length) { alert.warning('Not in the Library', `${paths.length === 1 ? `${nameKey(paths[0])} is` : 'These mods are'} no longer installed under that name.`); return }
     if (!found.every(m => shownMods.some(s => s.path === m.path))) { // close matches of a typo are on show too
-      if (found.some(m => !keepMod(m, true) || !inFolder(m))) showAll()
+      unhide(found)
       if (!found.every(matchesState(modState, isEncrypted))) setModState('all')
     }
     if (selectedMod && modId(selectedMod.path) === modId(found[0].path)) setSelectedMod(null) // the list scrolls only to a newly viewed mod
@@ -3167,7 +3173,7 @@ function App() {
   useScreenLinks(jumpToMods, showConflictsAt, closeOver)
   // the details panel's folder, hero, and tag: that filter, with the others cleared only when they would hide the mod itself
   const narrowTo = (mod: ModRecord) => ({ folder, hero, tag }: { folder?: string; hero?: string; tag?: string }) => {
-    if (!keepMod(mod, true) || !inFolder(mod)) showAll()
+    if (!shownMods.some(s => s.path === mod.path)) unhide([mod])
     if (folder) setSelectedFolderId(folder)
     if (hero) setSelectedCharacters(new Set([hero]))
     if (tag) setFilterTag(tag)
@@ -3288,7 +3294,7 @@ function App() {
         setRenamingModPath(selectedMod.path)
       }
       // Enter - Open mod details
-      else if (key === 'enter' && selectedMod && !isRightPanelOpen) {
+      else if (key === 'enter' && selectedMod && !isRightPanelOpen && !(e.target as Element).closest?.('.mod-type-badge')) { // repakxtra: a row's own tag buttons press themselves
         e.preventDefault()
         setLeftPanelWidth(lastPanelWidth > 60 ? lastPanelWidth : 70)
         cue('open') // repakxtra

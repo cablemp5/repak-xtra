@@ -725,6 +725,7 @@ export function VfxUpdaterPanel() {
       if (fixedFile && isUnsupported(fixedFile)) {
         const from = fixedFile
         fixedFile = await invoke<string>('rename_mod', { modPath: from, newName: unsupportedName(from, false), mode: REFUSE }).catch(e => { addLog(`Its update keeps the _UNSUPPORTED name: ${e}`, 'warning'); return from })
+        patch(key, { report: { ...r, placed: { ...r.placed!, fixed: fixedFile } } }) // Show in Library opens the renamed file
       }
       if (r.placed) await emitTo('main', FIXED_EVENT, { from: r.placed.source, to: fixedFile!, swap: true, original: r.placed.original } satisfies Fixed).catch(e => addLog(`Loadouts may still point at the old copy. Re-add the updated mod to them: ${e}`, 'warning')) // repakxtra: said, not swallowed
       // an update named _UPDATED is a new file and its original leaves the list: its result moves with it
