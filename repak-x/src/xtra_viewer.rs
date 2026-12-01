@@ -189,19 +189,19 @@ fn run_kit(who: &'static str, extra: &str, jobs: &[(String, String)], set: Optio
         return Err(format!("Invalid preview key: {bad}"));
     }
     let _hold = if who == "texcheck" { reserve_texcheck(wanted) } else { reserve_waiting(who) }.map_err(|busy| {
-        if who == "texcheck" && crate::xtra_vfx::xtra_vfx_lock().is_some() { crate::xtra_vfx::note_stopped(); }
+        if who == "texcheck" && wanted() && crate::xtra_vfx::xtra_vfx_lock().is_some() { crate::xtra_vfx::note_stopped(); }
         busy_text(busy)
     })?;
-    if who == "texcheck" && crate::xtra_vfx::xtra_vfx_lock().is_some() {
-        crate::xtra_vfx::note_stopped();
-        return Err("Mod update in progress".into());
-    }
     if who == "texcheck" && !wanted() {
         // (one left over from a Pause that a Resume ended since says nothing about the resumed run)
         if crate::xtra_vfx::held() {
             crate::xtra_vfx::note_stopped();
         }
         return Err("The mod scan is paused".into());
+    }
+    if who == "texcheck" && crate::xtra_vfx::xtra_vfx_lock().is_some() {
+        crate::xtra_vfx::note_stopped();
+        return Err("Mod update in progress".into());
     }
     let mut cmd = generator_command(paks, false)?;
     cmd.arg("--out").arg(previews_dir()).arg(extra);
