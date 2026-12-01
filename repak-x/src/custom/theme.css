@@ -2096,7 +2096,7 @@ html[data-motion="off"] .lo-skel, html[data-motion="off"] .lo-media.is-running .
 
 /* cable's Discord server (custom/CableDiscord.tsx) */
 .cd-card { display: flex; align-items: center; gap: 12px; padding: 12px 16px; margin-top: 12px; border-radius: 10px;
-  background: var(--field-bg); border: 1px solid var(--panel-border); }
+  background: var(--panel-bg); border: 1px solid var(--panel-border); }   /* the panels' own surface, its hairline the edge */
 .cd-icon { width: 40px; height: 40px; border-radius: 12px; flex: none; background: var(--bg-lighter); object-fit: cover; }
 .cd-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
 .cd-name { font-weight: 600; font-size: 14px; color: var(--text-primary); }
