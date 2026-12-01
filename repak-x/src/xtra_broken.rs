@@ -462,16 +462,22 @@ pub(crate) fn container_holds(utoc: &Path, key: &str) -> Result<bool, String> {
 /// Whether a container's .utoc is as long as its own header says: the tool lists one that is cut short (a download that broke
 /// off, a disk that was full) as a container with no files, and every mod of those files then looked broken.
 fn whole_toc(utoc: &Path) -> Result<(), String> {
-    use std::io::Read;
-    let mut h = [0u8; 144];
+    use std::io::{Read, Seek, SeekFrom};
     let mut f = std::fs::File::open(utoc).map_err(|e| e.to_string())?;
+    let len = f.metadata().map_err(|e| e.to_string())?.len();
+    let mut h = [0u8; 144];
     f.read_exact(&mut h).map_err(|e| e.to_string())?;
     let at = |i: usize| u64::from(u32::from_le_bytes([h[i], h[i + 1], h[i + 2], h[i + 3]]));
     let (chunks, blocks) = (at(24), at(28));
-    let signed = if h[80] & 4 != 0 { blocks * 20 } else { 0 };
-    // ids, places, hash seeds, chunks without one, blocks, method names, the file list, and each chunk's hash
-    let needs = at(20) + chunks * (12 + 10 + 33) + (at(84) + at(96)) * 4 + blocks * at(32) + at(36) * at(40) + signed + at(48);
-    let len = f.metadata().map_err(|e| e.to_string())?.len();
+    // ids and places, hash seeds, chunks without one, blocks, and method names
+    let mut needs = at(20) + chunks * (12 + 10) + (at(84) + at(96)) * 4 + blocks * at(32) + at(36) * at(40);
+    if h[80] & 4 != 0 {
+        // signed: the signatures' size, two of them, and a hash for each block
+        let mut size = [0u8; 4];
+        f.seek(SeekFrom::Start(needs)).and_then(|_| f.read_exact(&mut size)).map_err(|e| format!("it is cut short ({e})"))?;
+        needs += 4 + 2 * u64::from(u32::from_le_bytes(size)) + blocks * 20;
+    }
+    needs += at(48) + chunks * 33; // the file list, and each chunk's hash
     if &h[..16] != b"-==--==--==--==-" || len < needs { Err(format!("it is cut short ({len} of {needs} bytes)")) } else { Ok(()) }
 }
 
@@ -626,9 +632,7 @@ fn asset_builds(paks: &Path) -> Option<Arc<AssetBuilds>> {
 /// The newest game build whose patch holds the package `key`, 0 when only the base chunks do. None when it is not told: the game
 /// has no such package, or a container could not be read.
 pub(crate) fn package_build(paks: &Path, key: &str) -> Option<u64> {
-    let b = asset_builds(paks)?;
-    // in a patch that could be read: that build or a newer one rebuilt it, whatever a container that could not be read holds
-    b.by_package.get(key).copied().filter(|cl| *cl > 0 || b.complete)
+    asset_builds(paks).filter(|b| b.complete)?.by_package.get(key).copied()
 }
 
 fn changed_in(by_package: &GameAssets, files: &[String], usmap_build: u64) -> Vec<String> {
@@ -1183,7 +1187,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, app: tauri::AppHandle,
         let checked = load_checked(&checked_store());
         let (layouts, usmap_id) = (crate::xtra_layout::load_done(), crate::xtra_layout::usmap_id());
         let meshes = crate::xtra_mesh::load_done();
-        let anims = crate::xtra_anims::load_done();
+        let (anims, anims_id) = (crate::xtra_anims::load_done(), crate::xtra_anims::scan_id(&paks));
         let listed = asset_list_complete(&paks);
         let niagara_layouts = crate::xtra_niagara::known_layouts(&paks);
         // an update beside it: <name>_UPDATED next to the original, or the original renamed <name>_BROKEN next to the update
@@ -1290,7 +1294,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, app: tauri::AppHandle,
                     fixed: has_fix(&path),
                     cleared: found == Some(false),
                     has_blueprint: details.has_blueprint,
-                    old_anims: crate::xtra_anims::found(&anims, &companion(&path, "utoc")),
+                    old_anims: crate::xtra_anims::found(&anims, &companion(&path, "utoc"), &anims_id),
                     listed,
                     old_layout: details.category == "VFX" && crate::xtra_niagara::known_old_layout(&path, &niagara_layouts),
                     layout: crate::xtra_layout::found_now(&layouts, &companion(&path, "utoc"), game_updated, &usmap_id),
@@ -1322,7 +1326,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, app: tauri::AppHandle,
                 || crate::xtra_niagara::known_old_layout(p, &niagara_layouts)
                 || checked_record(&checked, &utoc, game_updated).is_some_and(|c| c.outdated && c.old_layout)
                 // its animations read in an older layout only: whoever made it, they do not play
-                || crate::xtra_anims::found(&anims, &utoc) > 0
+                || crate::xtra_anims::found(&anims, &utoc, &anims_id) > 0
                 // or an earlier update left its files without a class (or naming a moved one): the game crashes on it
                 || marked.get(&utoc).is_some_and(|(damaged, moved)| damaged + moved > 0)
                 || !made.is_some_and(|s| s.game_updated >= game_updated)
@@ -1627,10 +1631,14 @@ mod tests {
             toc[at..at + 4].copy_from_slice(&v.to_le_bytes());
         }
         toc[80] = 13;
-        let whole = 144 + 2 * 55 + 4 + 36 + 32 + 60 + 100;
+        let head = 144 + 2 * 22 + 4 + 36 + 32;
+        let whole = head + 4 + 2 * 256 + 60 + 100 + 2 * 33;
         for (len, ok) in [(whole, true), (whole + 900, true), (whole - 1, false), (150, false), (20, false)] {
             let mut b = toc.clone();
             b.resize(len, 0);
+            if len > head + 4 {
+                b[head..head + 4].copy_from_slice(&256u32.to_le_bytes()); // the signatures' size
+            }
             std::fs::write(&p, &b).unwrap();
             assert_eq!(whole_toc(&p).is_ok(), ok, "{len} of {whole} bytes");
         }

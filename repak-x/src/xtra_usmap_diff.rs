@@ -404,7 +404,8 @@ const KNOWN_MOVES: &[(&str, u64, u64, u64)] = &[("MaterialInstanceBasePropertyOv
 /// from after the last one. Older only when it is a day or more older than the mappings of the build before that one, newer only when it
 /// is a day or more newer than the mappings of each. Never by the game's files: a reinstall gives them all new dates. A
 /// move whose date cannot be had leaves it unknown.
-pub(crate) async fn age(names: &[&str], made: u64) -> crate::xtra_mi_layout::Age {
+/// Also whether it is all there is to know: not while a date or mappings that could tell are missing (offline, an unreadable file).
+pub(crate) async fn age(names: &[&str], made: u64) -> (crate::xtra_mi_layout::Age, bool) {
     // "nothing moved since" only where the mappings on disk reach back, one to the next, to a build the moves are known up to, or to one
     // from before the mod
     let seen = moves();
@@ -422,9 +423,12 @@ pub(crate) async fn age(names: &[&str], made: u64) -> crate::xtra_mi_layout::Age
     for m in moves().into_iter().filter(|m| m.structs.iter().any(|s| names.contains(&s.as_str())) && !known(m)) {
         builds.push((crate::xtra_niagara::usmap_out(m.from).await, crate::xtra_niagara::usmap_out(m.build).await));
     }
+    use crate::xtra_mi_layout::Age;
+    let dated = builds.iter().all(|(before, at)| before.is_some() && at.is_some());
     match age_among(made, &builds) {
-        crate::xtra_mi_layout::Age::Newer if !told => crate::xtra_mi_layout::Age::Unknown,
-        age => age,
+        Age::Newer if !told => (Age::Unknown, false),
+        Age::Unknown => (Age::Unknown, told && dated),
+        age => (age, true),
     }
 }
 

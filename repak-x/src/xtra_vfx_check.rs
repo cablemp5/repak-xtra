@@ -37,6 +37,9 @@ pub struct VfxCheck {
     /// not be read, so materials not named MI_ may be missing), else "elsewhere" (they match no game version: built by
     /// the modder). "layout" and "classes" are looked at again by the next scan
     why: Option<&'static str>,
+    /// "layout" for want of a date or mappings that may come: the next scan looks again
+    #[serde(skip)]
+    again: bool,
 }
 
 #[derive(Debug, PartialEq, Clone, Copy)]
@@ -211,7 +214,7 @@ async fn check(mod_path: &Path, usmap: &str, state: &Arc<Mutex<AppState>>, deep:
 }
 
 fn none() -> VfxCheck {
-    VfxCheck { verdict: "none", outdated: vec![], current: vec![], unknown: vec![], old_layout: vec![], why: None }
+    VfxCheck { verdict: "none", outdated: vec![], current: vec![], unknown: vec![], old_layout: vec![], why: None, again: false }
 }
 
 /// A mod with no material instance found: none, or not known when its file list with classes could not be read.
@@ -404,7 +407,7 @@ async fn finish(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, work
     // older than the build that moved them, never by the game's own files (a reinstall gives them all new dates)
     let written = std::fs::metadata(&utoc).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
     let written = crate::xtra_stamp::made(&utoc, written);
-    let age = crate::xtra_usmap_diff::age(&["MaterialInstanceBasePropertyOverrides", "MaterialInstance", "MaterialInstanceConstant"], written).await;
+    let (age, settled) = crate::xtra_usmap_diff::age(&["MaterialInstanceBasePropertyOverrides", "MaterialInstance", "MaterialInstanceConstant"], written).await;
     // today's decode is the one just made (mod_json): the relayout reads it rather than decoding the same files again
     let layout = crate::xtra_mi_layout::relayout(usmap, &work.join("mod"), rels, age, written, crate::xtra_mi_layout::Game::Json(&game_json), Some(&work.join("mod_json")), &work.join("relayout"), &NoOpProgressSink).await;
     let layout_ok = layout.as_ref().is_ok_and(|r| r.complete);
@@ -444,6 +447,7 @@ async fn finish(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, work
         out.unknown.append(&mut out.current);
         out.why = Some(if all_known { "layout" } else { "classes" });
     }
+    out.again = out.verdict == "unknown" && !layout_ok && !settled;
     // the Needs VFX update flag follows it: outdated flags it whatever its date, current clears it (only for a mod without
     // Niagara files, which this does not look at)
     let niagara = files.iter().any(|f| {
@@ -693,8 +697,10 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
                 left.push((j.utoc.clone(), j.parts.clone(), game, Some(usmap.clone())));
             }
             Ok(None) => {}
-            Ok(Some(_)) => {
-                remember(&mut done, &j.utoc, &j.parts);
+            Ok(Some(c)) => {
+                if !c.again {
+                    remember(&mut done, &j.utoc, &j.parts);
+                }
                 found += 1;
             }
             Err(e) => log::warn!("[vfx check] {}: {e}", j.p), // tried again by the next scan

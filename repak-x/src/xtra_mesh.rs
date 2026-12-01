@@ -29,6 +29,10 @@ pub(crate) struct Done {
     /// the game's skeletons its meshes are bound to (package paths): while the game leaves them alone the answer holds
     #[serde(default)]
     bound: Option<Vec<String>>,
+    /// the bones a game update took, "<skeleton>|<bone>": the finding stands while the game's skeleton lacks them, also once the
+    /// older copy that showed it is gone (a season update writes the base chunks anew)
+    #[serde(default)]
+    taken: Vec<String>,
 }
 
 pub(crate) fn store() -> PathBuf {
@@ -39,10 +43,21 @@ pub(crate) fn load_done() -> HashMap<String, Done> {
     std::fs::read_to_string(store()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
 }
 
-/// What the scan found for the mod at `utoc` as it is now, in this game: Some(reason) when a mesh has more bones than
-/// its skeleton, None when it fits or was not checked.
+fn save(all: &HashMap<String, Done>) {
+    let tmp = store().with_extension("json.tmp");
+    if std::fs::write(&tmp, serde_json::to_string(all).unwrap_or_default()).is_ok() {
+        let _ = std::fs::rename(&tmp, store());
+    }
+}
+
+/// What the scan found for the mod at `utoc` as it is now: Some(reason) when a game update took bones its mesh has. This
+/// decoder's answer for this game, else (a game or an app update) what was found before, until the mod was read again.
 pub(crate) fn found_now(all: &HashMap<String, Done>, utoc: &Path, game_updated: u64) -> Option<String> {
-    record(all, utoc).filter(|d| game_updated <= d.game).and_then(|d| d.reason.clone())
+    let parser = crate::xtra_vfx::parser_id();
+    match record(all, utoc).filter(|d| game_updated <= d.game) {
+        Some(d) => d.reason.clone(),
+        None => found_before(all, utoc, parser).and_then(|d| d.reason.clone()),
+    }
 }
 
 /// This decoder's record for the mod at `utoc` as the file it is now, whatever game it was for.
@@ -51,11 +66,21 @@ fn record<'a>(all: &'a HashMap<String, Done>, utoc: &Path) -> Option<&'a Done> {
     crate::xtra_broken::record_of(all, utoc, parser).filter(|d| crate::xtra_broken::file_stamp(utoc) == Some((d.size, d.modified)) && d.parser == parser)
 }
 
+/// The newest finding about the file at `utoc`, this decoder's first. One of the count rule before `taken` was kept is none.
+fn found_before<'a>(all: &'a HashMap<String, Done>, utoc: &Path, parser: &str) -> Option<&'a Done> {
+    let (key, stamp) = (crate::xtra_broken::checked_key(utoc), crate::xtra_broken::file_stamp(utoc));
+    all.iter()
+        .filter(|(k, d)| k.strip_prefix(key.as_str()).is_some_and(|rest| rest.starts_with('|')) && stamp == Some((d.size, d.modified)) && d.reason.is_some() && !d.taken.is_empty())
+        .map(|(_, d)| d)
+        .max_by_key(|d| (d.parser == parser, d.game))
+}
+
 fn checked(all: &HashMap<String, Done>, utoc: &Path, game_updated: u64) -> bool {
     record(all, utoc).is_some_and(|d| game_updated <= d.game)
 }
 
-/// A mesh's or a skeleton's bones by name, and (a mesh) the package of the skeleton it is bound to, as the extract writes it.
+/// A mesh's or a skeleton's bones by name, and (a mesh) the package of the skeleton it is bound to, as the extract writes it. A file
+/// that loads and holds neither (a physics file, a texture named SK_) has no bones.
 type Bones = (Option<String>, HashSet<String>);
 
 /// What UAssetTool's batch_bones (patch 0026) answers: a line for each file it can read, by the file's path. Pure.
@@ -65,10 +90,11 @@ fn bones_told(answer: &str) -> HashMap<String, Bones> {
         .filter_map(|l| {
             let mut p = l.split('\t');
             let (kind, file, of, bones) = (p.next()?, p.next()?, p.next()?, p.next()?);
-            let bones: HashSet<String> = bones.split(' ').filter(|b| !b.is_empty()).map(|b| b.to_lowercase()).collect();
+            let bones: HashSet<String> = bones.split('\u{1f}').filter(|b| !b.is_empty()).map(|b| b.to_lowercase()).collect();
             let of = match kind {
                 "mesh" => Some(crate::xtra_unjudged::written_rel(of.strip_prefix('/')?)),
                 "skeleton" => None,
+                "none" => return Some((file.to_string(), (None, HashSet::new()))),
                 _ => return None,
             };
             (!bones.is_empty()).then(|| (file.to_string(), (of, bones)))
@@ -118,21 +144,37 @@ async fn extract(paks: &Path, utoc: Option<&Path>, rels: &[String], out: &Path) 
     if r.success { Ok(()) } else { Err(r.message) }
 }
 
+/// What check_mod found: the reason, the game's skeletons it compared, and the bones an update took ("<skeleton>|<bone>").
+type Checked = (Option<String>, Vec<String>, Vec<String>);
+
 /// The meshes of the mod at `utoc` (`meshes`) checked against the skeletons they are bound to. `own`: the mod's packages
-/// (match_key). Also the game's skeletons it compared.
-async fn check_mod(paks: &Path, usmap: &str, utoc: &Path, meshes: &[String], own: &HashSet<String>, work: &Path, vanilla: &Path) -> Result<(Option<String>, Vec<String>), String> {
+/// (match_key). `taken`: the bones found taken before. The game's file list is whole (the caller asks): with a container missing, the
+/// game's copy can be an older one, and an older copy can be nowhere.
+#[allow(clippy::too_many_arguments)]
+async fn check_mod(paks: &Path, usmap: &str, utoc: &Path, meshes: &[String], own: &HashSet<String>, taken: &HashSet<String>, work: &Path, vanilla: &Path) -> Result<Checked, String> {
     let mx = work.join("mod");
     let _ = std::fs::remove_dir_all(work);
-    extract(paks, Some(utoc), meshes, &mx).await?;
+    // only what the container lists: for anything else (a hybrid mod's .pak half) the extract hands back the game's own copy
+    let u = utoc.to_path_buf();
+    let listed: HashSet<String> = tauri::async_runtime::spawn_blocking(move || crate::utoc_utils::try_read_utoc(&u)).await.map_err(|e| e.to_string())??.iter().map(|e| crate::xtra_broken::match_key(&e.file_path)).collect();
+    let here: Vec<String> = meshes.iter().filter(|m| listed.contains(&crate::xtra_broken::match_key(&format!("{m}.uasset")))).cloned().collect();
+    if !here.is_empty() {
+        extract(paks, Some(utoc), &here, &mx).await?;
+    }
+    if here.len() < meshes.len() {
+        std::fs::create_dir_all(&mx).map_err(|e| e.to_string())?;
+        let (u, to) = (utoc.to_path_buf(), mx.clone());
+        tauri::async_runtime::spawn_blocking(move || crate::xtra_vfx::pak_half(&u, &to)).await.map_err(|e| e.to_string())??;
+    }
     let file = |dir: &Path, r: &str| dir.join(format!("{r}.uasset")).to_string_lossy().to_string();
-    // one file named like a mesh and holding none (a texture) is no mesh: only what is not there or does not load is not known
     let mine = bones_of(meshes.iter().map(|m| file(&mx, m)).collect(), usmap).await?;
     let (mut bound, mut unread) = (Vec::new(), 0);
     for m in meshes {
         match mine.get(&file(&mx, m)) {
             Some((Some(skel), _)) if own.contains(&crate::xtra_broken::match_key(&format!("{skel}.uasset"))) => log::info!("[mesh] {m}: bound to the mod's own {skel}"),
             Some((Some(skel), bones)) => bound.push((m, skel.clone(), bones)),
-            _ => unread += 1,
+            Some((None, _)) => {} // it loads and is no mesh
+            None => unread += 1,
         }
     }
     let mut skeletons: Vec<String> = bound.iter().map(|(_, s, _)| s.clone()).collect();
@@ -141,66 +183,86 @@ async fn check_mod(paks: &Path, usmap: &str, utoc: &Path, meshes: &[String], own
     // the game's skeletons: extracted once per game build and USMAP, kept for every mod that uses them (xtra_niagara.rs)
     let (gx, _) = crate::xtra_niagara::game_copies(&paks.to_string_lossy(), usmap, &skeletons, work, vanilla, &crate::vfx_updater::progress::NoOpProgressSink).await?;
     let theirs = bones_of(skeletons.iter().map(|s| file(&gx, s)).collect(), usmap).await?;
-    let mut over = Vec::new();
+    let (mut over, mut gone) = (Vec::new(), Vec::new());
     for (m, skel, bones) in bound {
-        let Some((_, have)) = theirs.get(&file(&gx, &skel)) else {
+        let Some((_, have)) = theirs.get(&file(&gx, &skel)).filter(|(_, b)| !b.is_empty()) else {
             unread += 1;
             continue;
         };
-        let lacks: HashSet<&String> = bones.difference(have).collect();
+        let lacks: HashSet<String> = bones.difference(have).cloned().collect();
         log::info!("[mesh] {m}: {} bones, the game's {skel} {}, {} of the mesh's not in it", bones.len(), have.len(), lacks.len());
-        match if lacks.is_empty() { Some(0) } else { had_once(paks, usmap, &skel, &lacks, work).await } {
-            Some(0) => {}
-            Some(n) => over.push(format!("{}: {n} of its {} bones", m.rsplit('/').next().unwrap_or(m), bones.len())),
+        if lacks.is_empty() {
+            continue;
+        }
+        let known: HashSet<String> = lacks.iter().filter(|b| taken.contains(&format!("{skel}|{b}"))).cloned().collect();
+        match if known.is_empty() { had_once(paks, usmap, &skel, &lacks, work).await } else { Some(known) } {
+            Some(took) if took.is_empty() => {}
+            Some(took) => {
+                over.push(format!("{}: {} of its {} bones", m.rsplit('/').next().unwrap_or(m), took.len(), bones.len()));
+                gone.extend(took.iter().map(|b| format!("{skel}|{b}")));
+            }
             None => unread += 1,
         }
     }
-    said(&over, unread).map(|r| (r, skeletons))
+    gone.sort();
+    gone.dedup();
+    said(&over, unread).map(|r| (r, skeletons, gone))
 }
 
-/// How many of the bones `lacks` an older copy of the game's skeleton `skel`, in a container of its own, has: what an update took.
-/// 0 when no older copy has any of them. None when a copy that may have them could not be read.
-async fn had_once(paks: &Path, usmap: &str, skel: &str, lacks: &HashSet<&String>, work: &Path) -> Option<usize> {
+/// Which of the bones `lacks` an older copy of the game's skeleton `skel`, in a container of its own, has: what an update took. None
+/// when a copy that may have them could not be read.
+async fn had_once(paks: &Path, usmap: &str, skel: &str, lacks: &HashSet<String>, work: &Path) -> Option<HashSet<String>> {
     let newest = crate::xtra_broken::package_build(paks, &crate::xtra_broken::match_key(&format!("{skel}.uasset")))?;
     let beside = paks.parent().map(|c| c.join(".repakxtra-check"));
     let bases: Vec<PathBuf> = [Some(work.to_path_buf()), beside.clone()].into_iter().flatten().collect();
     // the containers of before the newest copy: the base chunks (0), and the patches older than its own
     let older: Vec<PathBuf> = crate::xtra_broken::game_containers(paks).into_iter().map(|c| c.0)
         .filter(|c| crate::xtra_broken::container_cl(c).unwrap_or(0) < newest && !c.file_stem().is_some_and(|s| s.eq_ignore_ascii_case("global"))).collect();
-    let (mut all_read, mut had) = (true, 0);
+    let (mut all_read, mut took) = (true, HashSet::new());
     for (i, c) in older.iter().enumerate() {
         match bones_in(c, usmap, skel, &bases, &work.join(format!("older{i}"))).await {
-            Ok(bones) => had = lacks.iter().filter(|b| bones.contains(**b)).count(),
+            Ok(bones) => took = lacks.intersection(&bones).cloned().collect(),
             Err(e) => {
                 log::warn!("[mesh] {skel} in {}: {e}", c.display());
                 all_read = false;
             }
         }
-        if had > 0 {
+        if !took.is_empty() {
             break;
         }
     }
     if let Some(b) = beside {
         let _ = std::fs::remove_dir(b); // only when nothing else uses it
     }
-    if had > 0 { Some(had) } else { all_read.then_some(0) }
+    // asked again: a container that went away in between is in no list
+    all_read &= crate::xtra_broken::asset_list_complete(paks);
+    (!took.is_empty() || all_read).then_some(took)
 }
 
 /// The bones of the skeleton `skel` as the one container holds it, none when it does not hold it. By the container's own list: one
-/// that lists it and does not give it is an error, never "not there".
+/// that lists it and does not give it is an error, never "not there". Kept while the app runs (a swap with bones of its
+/// author's own asks every older container).
 async fn bones_in(container: &Path, usmap: &str, skel: &str, bases: &[PathBuf], work: &Path) -> Result<HashSet<String>, String> {
+    type Asked = (PathBuf, (u64, u64), String, String);
+    static KNOWN: Mutex<Vec<(Asked, HashSet<String>)>> = Mutex::new(Vec::new());
+    let asked: Asked = (container.to_path_buf(), crate::xtra_broken::file_stamp(container).ok_or("it is not there")?, skel.to_string(), usmap.to_string());
+    if let Some((_, b)) = KNOWN.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(a, _)| *a == asked) {
+        return Ok(b.clone());
+    }
     let (c, key) = (container.to_path_buf(), crate::xtra_broken::match_key(&format!("{skel}.uasset")));
     let holds = tauri::async_runtime::spawn_blocking(move || crate::xtra_broken::container_holds(&c, &key)).await.map_err(|e| e.to_string())??;
-    if !holds {
-        return Ok(HashSet::new());
+    let mut bones = HashSet::new();
+    if holds {
+        let dir = crate::xtra_vfx_check::alone(container, bases, "older-skeleton").ok_or("it could not be linked")?;
+        let out = work.join("out");
+        let r = extract(&dir, None, &[skel.to_string()], &out).await;
+        let _ = std::fs::remove_dir_all(&dir);
+        r?;
+        let file = out.join(format!("{skel}.uasset")).to_string_lossy().to_string();
+        bones = bones_of(vec![file.clone()], usmap).await?.remove(&file).map(|(_, b)| b).filter(|b| !b.is_empty()).ok_or("its bones could not be read")?;
     }
-    let dir = crate::xtra_vfx_check::alone(container, bases, "older-skeleton").ok_or("it could not be linked")?;
-    let out = work.join("out");
-    let r = extract(&dir, None, &[skel.to_string()], &out).await;
-    let _ = std::fs::remove_dir_all(&dir);
-    r?;
-    let file = out.join(format!("{skel}.uasset")).to_string_lossy().to_string();
-    bones_of(vec![file.clone()], usmap).await?.remove(&file).map(|(_, b)| b).ok_or_else(|| "its bones could not be read".into())
+    KNOWN.lock().unwrap_or_else(|e| e.into_inner()).push((asked, bones.clone()));
+    Ok(bones)
 }
 
 static SCAN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -242,7 +304,8 @@ pub async fn xtra_mesh_scan(app: tauri::AppHandle, mod_paths: Vec<String>, state
         if checked(&all, &utoc, game) {
             continue;
         }
-        let Some((size, modified)) = crate::xtra_broken::file_stamp(&utoc) else { continue };
+        let Some(parts) = crate::xtra_uat_cli::files_of(&utoc) else { continue }; // half of it is there: not now
+        let (size, modified) = crate::xtra_uat_cli::stamp_of(&parts);
         let earlier = record(&all, &utoc).cloned();
         let (st, pc, pk) = (state.clone(), path.clone(), paks.clone());
         let Some(looked) = crate::xtra_vfx::unless_held(tauri::async_runtime::spawn_blocking(move || {
@@ -260,26 +323,32 @@ pub async fn xtra_mesh_scan(app: tauri::AppHandle, mod_paths: Vec<String>, state
             continue;
         }
         if !meshes.is_empty() {
-            todo.push((p, path, utoc, size, modified, meshes, own));
+            todo.push((p, path, utoc, parts, meshes, own));
         }
     }
-    let _ = std::fs::write(store(), serde_json::to_string(&all).unwrap_or_default()); // the records carried to this game
+    save(&all); // the records carried to this game
     if !reads {
         return Ok(n); // the rest is read once the USMAP matches the game
     }
+    if !crate::xtra_broken::asset_list_complete(&paks) {
+        todo.clear(); // a container of the game's cannot be read: nothing is told of any mesh, the next start asks again
+    }
     let total = todo.len();
     let work = crate::xtra_vfx::run_work_dir("xmesh")?;
-    for (i, (p, path, utoc, size, modified, meshes, own)) in todo.into_iter().enumerate() {
+    for (i, (p, path, utoc, parts, meshes, own)) in todo.into_iter().enumerate() {
         // asked only before the tool runs: a mod with nothing to read never counts as work left
         if !crate::xtra_vfx::background_may_run() {
             break;
         }
         crate::xtra_broken::scan_progress(&app, "meshes", i, total, &path);
-        let Some(outcome) = crate::xtra_vfx::unless_stopped(check_mod(&paks, &usmap, &utoc, &meshes, &own, &work, &vanilla)).await else { break };
+        let (size, modified) = crate::xtra_uat_cli::stamp_of(&parts);
+        let taken: HashSet<String> = found_before(&all, &utoc, parser).map(|d| d.taken.iter().cloned().collect()).unwrap_or_default();
+        let Some(outcome) = crate::xtra_vfx::unless_stopped(check_mod(&paks, &usmap, &utoc, &meshes, &own, &taken, &work, &vanilla)).await else { break };
         match outcome {
-            Ok((reason, bound)) => {
-                all.insert(crate::xtra_broken::decoder_key(&utoc, parser), Done { size, modified, game, parser: parser.to_string(), reason, bound: Some(bound) });
-                let _ = std::fs::write(store(), serde_json::to_string(&all).unwrap_or_default());
+            Ok(_) if crate::xtra_uat_cli::files_of(&utoc).as_ref() != Some(&parts) => {} // replaced meanwhile: the next scan reads what came in
+            Ok((reason, bound, taken)) => {
+                all.insert(crate::xtra_broken::decoder_key(&utoc, parser), Done { size, modified, game, parser: parser.to_string(), reason, bound: Some(bound), taken });
+                save(&all);
                 n += 1;
             }
             Err(e) => log::warn!("[mesh] {p}: {e}"), // tried again by the next scan
@@ -309,18 +378,40 @@ mod tests {
             let t = std::time::Instant::now();
             let vanilla = crate::xtra_vfx::vanilla_dir(&paks.to_string_lossy(), &usmap);
             let own = files.iter().map(|f| crate::xtra_broken::match_key(f)).collect();
-            let r = check_mod(&paks, &usmap, &utoc, &meshes, &own, &std::env::temp_dir().join("repakxtra-mesh-test"), &vanilla).await;
+            let r = check_mod(&paks, &usmap, &utoc, &meshes, &own, &HashSet::new(), &std::env::temp_dir().join("repakxtra-mesh-test"), &vanilla).await;
             println!("{name}: {meshes:?} -> {r:?} in {:?}", t.elapsed()); // Err when nothing was compared
         }
     }
 
     #[test]
     fn bones_come_by_name_and_a_mesh_names_its_skeleton() {
-        let told = bones_told("mesh\tC:\\x\\SK_A.uasset\t/Game/Marvel/X/WP_Ring_Rig_Skeleton\troot Hips NE_Yatta\nskeleton\tC:\\x\\SK_A_Skeleton.uasset\t\troot hips\nother\tC:\\x\\a.uasset\t\tb\nmesh\tC:\\x\\SK_B.uasset\t/MarvelGAS/Marvel/Y\t\nnoise");
+        let told = bones_told("mesh\tC:\\x\\SK_A.uasset\t/Game/Marvel/X/WP_Ring_Rig_Skeleton\troot\u{1f}Hips\u{1f}NE_Yatta\u{1f}Upper Arm\nskeleton\tC:\\x\\SK_A_Skeleton.uasset\t\troot\u{1f}hips\nnone\tC:\\x\\SK_PA.uasset\t\t\nother\tC:\\x\\a.uasset\t\tb\nmesh\tC:\\x\\SK_B.uasset\t/MarvelGAS/Marvel/Y\t\nnoise");
         let set = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<HashSet<_>>();
-        assert_eq!(told.get("C:\\x\\SK_A.uasset"), Some(&(Some("Marvel/Content/Marvel/X/WP_Ring_Rig_Skeleton".to_string()), set(&["root", "hips", "ne_yatta"]))));
+        assert_eq!(told.get("C:\\x\\SK_A.uasset"), Some(&(Some("Marvel/Content/Marvel/X/WP_Ring_Rig_Skeleton".to_string()), set(&["root", "hips", "ne_yatta", "upper arm"]))));
         assert_eq!(told.get("C:\\x\\SK_A_Skeleton.uasset"), Some(&(None, set(&["root", "hips"]))), "names compare without case, as the engine's do");
-        assert_eq!(told.len(), 2, "no bones, or no line of ours: not known");
+        assert_eq!(told.get("C:\\x\\SK_PA.uasset"), Some(&(None, set(&[]))), "it loads and is no mesh");
+        assert_eq!(told.len(), 3, "a mesh without bones, or no line of ours: not known");
+    }
+
+    #[test]
+    fn a_finding_stays_until_the_mod_is_read_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let utoc = dir.path().join("M_9999999_P.utoc");
+        std::fs::write(&utoc, b"toc").unwrap();
+        let (size, modified) = crate::xtra_broken::file_stamp(&utoc).unwrap();
+        let mine = crate::xtra_vfx::parser_id();
+        let done = |parser: &str, game, reason: Option<&str>, taken: &[&str]| Done { size, modified, game, parser: parser.into(), reason: reason.map(Into::into), bound: Some(vec![]), taken: taken.iter().map(|s| s.to_string()).collect() };
+        let at = |parser: &str| crate::xtra_broken::decoder_key(&utoc, parser);
+        let mut all = HashMap::from([(at("old"), done("old", 100, Some("x"), &["s|b"]))]);
+        assert_eq!(found_now(&all, &utoc, 100).as_deref(), Some("x"), "another decoder's (an app update)");
+        assert_eq!(found_now(&all, &utoc, 200).as_deref(), Some("x"), "a game update");
+        all.insert(at(mine), done(mine, 200, None, &[]));
+        assert_eq!(found_now(&all, &utoc, 200), None, "read again in this game");
+        assert_eq!(found_now(&all, &utoc, 300).as_deref(), Some("x"), "the next game: what was found, until it is read");
+        let counted = HashMap::from([(at("old"), done("old", 100, Some("x"), &[]))]);
+        assert_eq!(found_now(&counted, &utoc, 100), None, "the count rule's finding is none");
+        std::fs::write(&utoc, b"toc v2").unwrap();
+        assert_eq!(found_now(&all, &utoc, 300), None, "the mod changed");
     }
 
     #[test]

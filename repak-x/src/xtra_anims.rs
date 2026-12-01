@@ -48,12 +48,21 @@ fn files_id(utoc: &Path) -> Option<String> {
     Some(crate::xtra_uat_cli::files_of(utoc)?.iter().map(|(p, size, t)| format!("{}:{size}:{}", p.file_name().unwrap_or_default().to_string_lossy(), at(*t))).collect::<Vec<_>>().join("|"))
 }
 
-/// How many animations of the mod at `utoc`, as the files it is now, were found in an older layout, by any mappings in any game:
-/// layouts only move forward. 0 when none was, or it was not read yet. This decoder's answers, and another's only until this
-/// one has read the mod itself.
-pub(crate) fn found(all: &HashMap<String, Done>, utoc: &Path) -> usize {
+/// How many animations of the mod at `utoc`, as the files it is now, were found in an older layout. This decoder's answer for this
+/// game and these mappings (`id`: scan_id), else any it found before, until the mod is read again: layouts only move forward.
+/// Another decoder's only until this one has read the mod itself. 0 when none was, or it was not read yet.
+pub(crate) fn found(all: &HashMap<String, Done>, utoc: &Path, id: &str) -> usize {
     let Some(files) = files_id(utoc) else { return 0 };
-    found_in(all, &crate::xtra_broken::checked_key(utoc), &files, crate::xtra_vfx::parser_id())
+    let parser = crate::xtra_vfx::parser_id();
+    match all.get(&crate::xtra_broken::decoder_key(utoc, id)).filter(|d| d.files == files && d.parser == parser) {
+        Some(d) => d.old,
+        None => found_in(all, &crate::xtra_broken::checked_key(utoc), &files, parser),
+    }
+}
+
+/// The saved mappings and the game a scan reads with, as its records are kept.
+pub(crate) fn scan_id(paks: &Path) -> String {
+    format!("{}|{}", crate::xtra_layout::usmap_id(), crate::xtra_vfx::build_hash(paks))
 }
 
 fn found_in(all: &HashMap<String, Done>, key: &str, files: &str, parser: &str) -> usize {
@@ -95,7 +104,7 @@ async fn check(paks: &Path, usmap: &str, utoc: &Path, anims: &[String], work: &P
 /// Reads the animations of the mods among `mod_paths` not read yet as these files with these mappings, and returns how many mods
 /// it read. The end of xtra_mesh.rs xtra_mesh_scan, which holds the turn: `usmap` is the saved one and matches the game.
 pub(crate) async fn scan(app: &tauri::AppHandle, mod_paths: &[String], paks: &Path, usmap: &str, state: &Arc<Mutex<AppState>>) -> Result<usize, String> {
-    let (id, parser) = (format!("{}|{}", crate::xtra_layout::usmap_id(), crate::xtra_vfx::build_hash(paks)), crate::xtra_vfx::parser_id());
+    let (id, parser) = (scan_id(paks), crate::xtra_vfx::parser_id());
     let mut all = load_done();
     let mut todo = Vec::new();
     for p in mod_paths {

@@ -113,7 +113,7 @@ fn is_shake(k: &str) -> bool {
         || (folder.split('/').any(|f| f == "camerashake") && (name.starts_with("cs_") || name.contains("_cs_")))
 }
 
-/// A map that is played (a match, the practice range), or what one is built from: every one of the game's sits in these folders.
+/// A map that is played (a match, the practice range), or what one is built from: every one that is played sits in these folders.
 /// Not the scenes nobody plays in (lobbies, MVP, the shop, the battle pass), nor a .umap of the mod's own somewhere else.
 fn is_played_map(k: &str) -> bool {
     const SCENES: &[&str] = &[

@@ -905,6 +905,10 @@ pub async fn xtra_vfx_old_layout(mod_path: String, game_paks: String, usmap_path
     let paks = Path::new(&game_paks);
     let have = crate::xtra_broken::rewritten_since(paks, &files, 0).unwrap_or_default();
     let probes: Vec<String> = probe_files(paks, &have).iter().map(|f| crate::xtra_unjudged::written_rel(&package_rel(f))).collect();
+    if !crate::xtra_broken::asset_list_complete(paks) && probes.len() < files.iter().filter(|f| f.rsplit(['/', '\\']).next().is_some_and(|n| n.to_ascii_lowercase().starts_with("ns_"))).count() {
+        // one that is not on the list may be the game's all the same: not checked is not "none stale" (pipeline.ts stops the update)
+        return Err("one of the game's containers could not be read".into());
+    }
     if probes.is_empty() {
         return Ok(Vec::new());
     }

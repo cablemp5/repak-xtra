@@ -430,20 +430,26 @@ pub(crate) async fn check_mod(paks: &Path, usmap: &str, utoc: &Path, files: &[St
     let game_paks = paks.to_string_lossy().to_string();
     let x = work.join("mod_extract");
     let _ = std::fs::remove_dir_all(&x);
+    let inside: HashSet<String> = crate::utoc_utils::try_read_utoc(utoc)?.iter().map(|e| crate::xtra_broken::match_key(&e.file_path)).collect();
     let req = crate::vfx_updater::uasset_tool::VfxUatRequest {
         action: "extract_iostore_legacy",
         game_paks: Some(game_paks.clone()),
         mod_path: Some(utoc.to_string_lossy().to_string()),
         output_path: Some(x.to_string_lossy().to_string()),
-        filter_patterns: Some(rels.iter().map(|r| crate::xtra_niagara::tail_filter(r)).collect()),
+        // only what the container lists: for anything else (a hybrid mod's .pak half) the extract hands back the game's own copy
+        filter_patterns: Some(rels.iter().filter(|r| inside.contains(&crate::xtra_broken::match_key(&format!("{r}.uasset")))).map(|r| crate::xtra_niagara::tail_filter(r)).collect()),
         with_deps: Some(false),
         ..Default::default()
     };
-    let r = crate::vfx_updater::uasset_tool::run_vfx_uat_request(&PathBuf::new(), &req).await?;
-    if !r.success {
-        return Err(format!("the mod's copies could not be read: {}", r.message));
+    if req.filter_patterns.as_ref().is_some_and(|f| !f.is_empty()) {
+        let r = crate::vfx_updater::uasset_tool::run_vfx_uat_request(&PathBuf::new(), &req).await?;
+        if !r.success {
+            return Err(format!("the mod's copies could not be read: {}", r.message));
+        }
+    } else {
+        std::fs::create_dir_all(&x).map_err(|e| e.to_string())?;
     }
-    // a hybrid mod's .pak half too: the .utoc extract hands back the game's own copies for those, which always match
+    // and a hybrid mod's .pak half
     let half_read = crate::xtra_vfx::pak_half(utoc, &x).is_ok();
     // each one where the extract wrote it: plugin content lands under Marvel/Plugins/<name>/Content, whatever the mod's
     // list calls it

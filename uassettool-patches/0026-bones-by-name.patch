@@ -10,13 +10,13 @@ diff --git a/src/UAssetTool/Program.cs b/src/UAssetTool/Program.cs
                  "to_json" or "batch_to_json" => ToJsonJson(request.FilePath, request.FilePaths, request.UsmapPath, request.OutputPath, request.Compact, request.BasePath),
                  "compact_json" => ToJsonJson(request.FilePath, request.FilePaths, request.UsmapPath, request.OutputPath, compact: true, basePath: request.BasePath),
                  "from_json" or "batch_from_json" => FromJsonJson(request.FilePath, request.FilePaths, request.OutputPath, request.UsmapPath, request.BasePath),
-@@ -8369,6 +8371,62 @@
+@@ -8369,6 +8371,65 @@
          }
      }
      
 +    // repakxtra: for each file that loads, a line for each skeletal mesh ("mesh<TAB>file<TAB>package of its skeleton<TAB>bones")
-+    // and skeleton ("skeleton<TAB>file<TAB><TAB>bones") in it, the bones by name, one space between them (a bone's name holds
-+    // none). A file or an export that cannot be read has no line, so nothing is ever taken for a mesh without bones
++    // and skeleton ("skeleton<TAB>file<TAB><TAB>bones") in it, the bones by name, a unit separator between them. A file
++    // that loads and holds neither is "none". A file or an export that cannot be read has no line, so nothing is ever taken for a mesh without bones
 +    private static UAssetResponse BonesJson(List<string>? filePaths, string? usmapPath)
 +    {
 +        if (filePaths == null || filePaths.Count == 0)
@@ -28,6 +28,9 @@ diff --git a/src/UAssetTool/Program.cs b/src/UAssetTool/Program.cs
 +            try
 +            {
 +                var asset = LoadAssetWithMappings(fp, mappings);
++                // a class the game's names do not give, or a mesh that did not parse, is not "none"
++                if (asset.Exports.All(e => e.GetExportClassType()?.Value?.Value is string c && c.Length > 0 && c != "SkeletalMesh" && c != "Skeleton" && !c.Contains("__ScriptImport_")))
++                    lines.Add($"none\t{fp}\t\t");
 +                foreach (var export in asset.Exports)
 +                {
 +                    if (export is SkeletalMeshExport mesh)
@@ -42,7 +45,7 @@ diff --git a/src/UAssetTool/Program.cs b/src/UAssetTool/Program.cs
 +                                if (import.OuterIndex.IsImport()) of = import.OuterIndex.ToImport(asset).ObjectName?.ToString();
 +                            }
 +                        if (bones is { Count: > 0 } && bones.All(b => b.Length > 0) && of != null)
-+                            lines.Add($"mesh\t{fp}\t{of}\t{string.Join(' ', bones)}");
++                            lines.Add($"mesh\t{fp}\t{of}\t{string.Join('\u001f', bones)}");
 +                    }
 +                    else if (export is NormalExport skeleton && export.GetExportClassType()?.Value?.Value == "Skeleton")
 +                    {
@@ -60,7 +63,7 @@ diff --git a/src/UAssetTool/Program.cs b/src/UAssetTool/Program.cs
 +                                if (index < 0 || index >= asset.GetNameMapIndexList().Count || number < 0 || parent < -1 || parent >= tree) break;
 +                                bones.Add(new FName(asset, index, number).ToString());
 +                            }
-+                            if (bones.Count == tree && bones.All(b => b.Length > 0)) { lines.Add($"skeleton\t{fp}\t\t{string.Join(' ', bones)}"); break; }
++                            if (bones.Count == tree && bones.All(b => b.Length > 0)) { lines.Add($"skeleton\t{fp}\t\t{string.Join('\u001f', bones)}"); break; }
 +                        }
 +                    }
 +                }
