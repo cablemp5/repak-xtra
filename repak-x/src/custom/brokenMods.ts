@@ -211,7 +211,7 @@ export function useBrokenWatch(mods: { path: string; modified_date?: number; fil
         scanPlan(weights, scanned)
         const forget = paths.filter(p => fresh.has(norm(p)))
         if (live) fresh = new Set() // a run the library outdated leaves them for the next one. `forced` stays until a run finishes with them
-        return live && forget.length ? invoke('xtra_scan_forget', { modPaths: forget }).catch(e => console.warn('[brokenMods] could not clear earlier checks', e)) : undefined
+        return live && forget.length ? invoke('xtra_scan_forget', { modPaths: forget }).catch(e => { forget.forEach(p => fresh.add(norm(p))); console.warn('[brokenMods] could not clear earlier checks', e) }) : undefined
       })
       // new mappings change which mods wait for them (Waiting for mappings): the badges are read again
       .then(() => (live ? unlessHeld(mappings()) : undefined))

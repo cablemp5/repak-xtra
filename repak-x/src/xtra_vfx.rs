@@ -249,18 +249,23 @@ pub(crate) async fn as_scan<T>(over: Arc<AtomicBool>, work: impl std::future::Fu
     OVER.scope(over, work).await
 }
 
-/// The header's Pause or Cancel is on, or this scan was stopped by it before.
+fn is_over() -> bool {
+    OVER.try_with(|o| o.load(std::sync::atomic::Ordering::Relaxed)).unwrap_or(false)
+}
+
+/// The header's Pause or Cancel is on, or this scan was stopped before.
 pub(crate) fn held() -> bool {
-    HELD.load(std::sync::atomic::Ordering::Relaxed) || OVER.try_with(|o| o.load(std::sync::atomic::Ordering::Relaxed)).unwrap_or(false)
+    HELD.load(std::sync::atomic::Ordering::Relaxed) || is_over()
 }
 
 /// Waits until no scan that was stopped still ends (a few seconds at most): it saves its answers whole, and would write back
-/// what is dropped from them meanwhile. Not on an async thread.
-pub(crate) fn wait_for_ending() {
+/// what is dropped from them meanwhile. False: one still does. Not on an async thread.
+pub(crate) fn wait_for_ending() -> bool {
     let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
     while ENDING.load(std::sync::atomic::Ordering::SeqCst) > 0 && std::time::Instant::now() < until {
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
+    ENDING.load(std::sync::atomic::Ordering::SeqCst) == 0
 }
 
 /// The background scans may not go on.
@@ -318,7 +323,7 @@ pub(crate) async fn answered(app: tauri::AppHandle, scan: impl std::future::Futu
         if matches!(found, Ok(Ok(found)) if found > 0) {
             let _ = app.emit("xtra-verdicts-changed", ()); // brokenMods.ts VERDICTS_CHANGED
         }
-        if held() {
+        if stopping() {
             xtra_scan_release(); // the run's end came before this scan's
         }
     });
@@ -347,7 +352,7 @@ pub(crate) async fn turn(one: &'static tokio::sync::Mutex<()>) -> Option<tokio::
 /// A scan's work folder goes. One that stopped may have left the tool in the middle of a file there: it goes once the tool
 /// is done (each run has a folder of its own, so the next one never meets what is left).
 pub(crate) fn drop_work(work: PathBuf) {
-    if STOPPED.load(std::sync::atomic::Ordering::Relaxed) {
+    if STOPPED.load(std::sync::atomic::Ordering::Relaxed) || is_over() {
         std::thread::spawn(move || {
             crate::xtra_uat_cli::wait_idle();
             let _ = std::fs::remove_dir_all(work);
@@ -404,6 +409,10 @@ pub fn xtra_scan_hold(on: bool) {
 }
 
 pub(crate) fn note_stopped() {
+    // a scan that was answered for has said so already, and says nothing about the run that may have started since
+    if is_over() {
+        return;
+    }
     STOPPED.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
@@ -1681,6 +1690,14 @@ mod tests {
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         mine.store(true, Relaxed);
         assert!(scan.await.unwrap().is_none() && t.elapsed().as_secs() < 10 && !held(), "{:?}", t.elapsed());
+        // and it marks nothing as stopped any more: a run that started since would end as paused
+        STOPPED.store(false, Relaxed);
+        let mine: Arc<AtomicBool> = Arc::new(AtomicBool::new(true));
+        as_scan(mine, async {
+            assert!(!background_may_run() && unless_stopped(std::future::pending::<()>()).await.is_none() && unless_held(std::future::pending::<()>()).await.is_none());
+        })
+        .await;
+        assert!(!STOPPED.load(Relaxed));
         let quick = tauri::async_runtime::spawn(async { tokio::time::sleep(std::time::Duration::from_millis(200)).await; 8 });
         assert_eq!(ended_soon(|| true, quick).await.ok().expect("ended in time").unwrap(), 8);
     }
