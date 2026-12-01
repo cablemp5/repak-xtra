@@ -3306,8 +3306,9 @@ html[data-motion="off"] .ct-pop, html[data-motion="off"] .ct-btn svg { animation
 /* a quiet hairline info strip: no tint and no red, grey words and mark (cable, 2026-11-24, was red since 2026-11-02) */
 .beta-note { display: grid; grid-template-columns: 20px 1fr; column-gap: 12px; align-items: center; margin: 0; padding: 10px 14px; box-sizing: border-box;
   font-size: 13px; line-height: 1.5; color: var(--text-secondary); border: 1px solid var(--panel-border); border-radius: 10px; background: transparent; }
+.beta-note:has(> .beta-mark) { grid-template-columns: 32px 1fr; }   /* as tall as its words' two lines allow (cable, 2026-11-30) */
 /* the mark beside the note: its picture as a mask, in the note's grey */
-.beta-mark { display: block; width: 20px; height: 20px; background: currentColor; mask: center / contain no-repeat; -webkit-mask: center / contain no-repeat; }
+.beta-mark { display: block; width: 32px; height: 32px; background: currentColor; mask: center / contain no-repeat; -webkit-mask: center / contain no-repeat; }
 /* Galacta Mode (galactaLock.tsx): the strip is the Info strip, the row's lock a grey mark in the switch's line */
 .gl-notice { flex: none; margin: 0 0 10px; }
 .gl-notice > svg { color: var(--text-secondary); }
