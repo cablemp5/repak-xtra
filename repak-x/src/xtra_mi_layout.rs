@@ -482,8 +482,7 @@ fn moves_any(old: &str, new: &str, classes: &'static [&'static str]) -> Result<b
     if let Some((_, known)) = KNOWN.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(a, _)| *a == asked) {
         return Ok(*known);
     }
-    let moved = crate::xtra_usmap_diff::moved_between(Path::new(old), Path::new(new))?;
-    let any = moved.iter().any(|m| classes.iter().any(|c| m.starts_with(c)));
+    let any = crate::xtra_usmap_diff::any_moved(Path::new(old), Path::new(new), classes)?;
     KNOWN.lock().unwrap_or_else(|e| e.into_inner()).push((asked, any));
     Ok(any)
 }

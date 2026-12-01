@@ -203,6 +203,20 @@ pub(crate) fn layout(path: &Path) -> Result<std::sync::Arc<Structs>, String> {
     Ok(s)
 }
 
+/// Whether any struct whose name starts with one of `names` is stored another way in the USMAP at `new` than at `old` (moved_itself,
+/// of these alone: all of them take about 2 s a pair).
+pub(crate) fn any_moved(old: &Path, new: &Path, names: &[&str]) -> Result<bool, String> {
+    let (a, b) = (layout(old)?, layout(new)?);
+    Ok(any_moved_in(&a, &b, names))
+}
+
+fn any_moved_in(a: &Structs, b: &Structs, names: &[&str]) -> bool {
+    a.keys().filter(|n| b.contains_key(*n) && names.iter().any(|s| n.starts_with(s))).any(|n| {
+        let now = flat(b, n);
+        flat(a, n).iter().any(|(i, p)| now.get(i) != Some(p))
+    })
+}
+
 /// The structs whose own layout moved between the USMAPs at `old` and `new`: the ones a rewrite gives new headers.
 /// Kept per pair of files while both keep their size (a few pairs): comparing every struct took about 2 s, on every mod
 /// of a batch, for the same answer.
@@ -450,6 +464,16 @@ mod tests {
             ("Tail", None, 2, &[(0, "A", "Int"), (1, "B", "Int")]),
         ]);
         assert_eq!(moved(&old, &new), vec!["Child".to_string(), "Overrides".to_string()], "inserted, and through a parent; appended moves nothing; a removed struct is not compared");
+    }
+
+    #[test]
+    fn one_class_is_compared_without_the_rest() {
+        let old = s(&[("AnimSequenceBase", None, 2, &[(0, "Notifies", "Array"), (1, "SequenceLength", "Float")]), ("AnimMontage", Some("AnimSequenceBase"), 1, &[(0, "Blend", "Byte")]), ("Other", None, 1, &[(0, "A", "Int")])]);
+        let new = s(&[("AnimSequenceBase", None, 3, &[(0, "Notifies", "Array"), (1, "Layers", "Array"), (2, "SequenceLength", "Float")]), ("AnimMontage", Some("AnimSequenceBase"), 1, &[(0, "Blend", "Byte")]), ("Other", None, 2, &[(0, "A", "Int"), (1, "B", "Int")])]);
+        assert!(any_moved_in(&old, &new, &["AnimMontage"]), "through its parent");
+        assert!(!any_moved_in(&old, &new, &["Other"]), "a property added last moves nothing");
+        assert!(!any_moved_in(&old, &old, &["Anim"]));
+        assert!(!any_moved_in(&old, &new, &["Niagara"]), "none of that name");
     }
 
     #[test]
