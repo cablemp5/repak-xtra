@@ -624,7 +624,7 @@ pub async fn xtra_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>, sta
         let (st, pc) = (state.clone(), path.clone());
         let Some(details) = crate::xtra_vfx::unless_held(tauri::async_runtime::spawn_blocking(move || crate::compute_mod_details(&pc, &st).ok())).await.and_then(|r| r.ok().flatten()) else { continue };
         // not kept: a file list that failed to read looks like no Blueprint, and would stay cleared once it reads
-        if !details.has_blueprint {
+        if !details.has_blueprint || details.unlisted {
             continue;
         }
         let (pk, files, before) = (paks.clone(), details.files.clone(), earlier(&all, &utoc));
@@ -661,6 +661,9 @@ pub async fn xtra_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>, sta
             Ok(o) => {
                 let said = if o.reason.is_some() { "older than the game" } else if o.complete { "matches" } else { "partly read or unreadable, date rule stays" };
                 log::info!("[layout] {p}: {:.1}s, {said}", t.elapsed().as_secs_f64());
+                if crate::xtra_broken::game_updated(&mods_dir) != game {
+                    break; // the game was updated meanwhile: the next scan reads the rest in it
+                }
                 if crate::xtra_broken::file_stamp(&utoc) == Some((size, modified)) {
                     checked += 1;
                     PARTLY.lock().unwrap_or_else(|e| e.into_inner()).push(crate::xtra_broken::decoder_key(&utoc, &usmap_id));

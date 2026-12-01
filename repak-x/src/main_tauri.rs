@@ -8256,6 +8256,10 @@ struct ModDetails {
     /// reads that part from here instead of the disk
     #[serde(default)]
     utoc_files: Option<usize>,
+    /// repakxtra: one half of it (its .utoc, its .pak) could not be listed this time: `files` lacks that half, so nothing is told from
+    /// what is not there. Never in the cache, so the next ask reads it again
+    #[serde(skip)]
+    unlisted: bool,
 }
 
 #[tauri::command]
@@ -8397,10 +8401,15 @@ fn compute_mod_details(
     let mut pak_list_info: Option<uasset_toolkit::PakListResult> = None;
     let mut is_hybrid = false;
     let mut utoc_count = None; // repakxtra: see ModDetails::utoc_files
+    let mut unlisted = false; // repakxtra: see ModDetails::unlisted
     let files: Vec<String> = if is_iostore {
         // For IoStore, read from utoc (handles both normal and obfuscated containers)
-        use crate::utoc_utils::read_utoc;
-        let mut utoc_files: Vec<String> = read_utoc(&utoc_path)
+        let mut utoc_files: Vec<String> = crate::utoc_utils::try_read_utoc(&utoc_path)
+            .unwrap_or_else(|e| { // repakxtra: an error is not an empty mod
+                warn!("{}: {e}", utoc_path.display());
+                unlisted = true;
+                Vec::new()
+            })
             .iter()
             .map(|entry| entry.file_path.clone())
             .collect();
@@ -8409,11 +8418,16 @@ fn compute_mod_details(
         // For Hybrid detection: Check if the .pak file also contains raw assets.
         // Any enabled/disabled name, so a turned-off hybrid mod still reads as one.
         if path.exists() {
-            if let Ok(listing) = uasset_toolkit::list_pak(
+            let listed = uasset_toolkit::list_pak(
                 path.to_str().unwrap_or_default(),
                 Some(crate::install_mod::AES_KEY_HEX),
                 None,
-            ) {
+            );
+            if let Err(e) = &listed {
+                warn!("{}: its .pak could not be listed: {e}", path.display()); // repakxtra
+                unlisted = true;
+            }
+            if let Ok(listing) = listed {
                 let all_pak_files: Vec<String> =
                     listing.files.iter().map(|e| e.path.clone()).collect();
 
@@ -8529,11 +8543,12 @@ fn compute_mod_details(
         files_partial: false,
         library_files: None,
         utoc_files: utoc_count,
+        unlisted,
     };
     let details = ModDetails { library_files: Some(xtra_library_files::library_files(&details.files)), ..details }; // repakxtra
 
     // --- Cache store ---
-    {
+    if !unlisted { // repakxtra: read again by the next ask
         let mut state_guard = state.lock().unwrap();
         state_guard
             .mod_details_cache

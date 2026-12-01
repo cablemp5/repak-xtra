@@ -5,7 +5,7 @@
 //! finding only when an older copy of the skeleton, in an earlier container of the game, has it: a swap with bones of its
 //! author's own lacks those in every copy, and works. A mesh bound to a skeleton the mod brings itself (a prop with a rig of its
 //! own) is the mod's business. No dates: a copied mod and a reinstalled game have new ones. Kept in
-//! repakxtra-mesh-checked.json. xtra_broken.rs turns a finding into May crash.
+//! repakxtra-mesh-checked-v2.json. xtra_broken.rs turns a finding into May crash.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -34,8 +34,8 @@ pub(crate) struct Done {
     /// the answer holds in another game build
     #[serde(default)]
     skeletons: Option<Vec<(String, (u64, u64))>>,
-    /// the bones a game update took, "<skeleton>|<bone>": history, for when the older copy that showed it is gone (a season update
-    /// writes the base chunks anew)
+    /// the bones a game update took, "<skeleton>|<bone>|<the older container that had it>": history, for when that container is gone (a
+    /// season update writes the base chunks anew)
     #[serde(default)]
     taken: Vec<String>,
     /// when it was read (Unix seconds)
@@ -81,8 +81,8 @@ fn of_mod(key: &str, k: &str) -> bool {
     k.strip_prefix(key).is_some_and(|rest| rest.is_empty() || rest.starts_with('|'))
 }
 
-/// The bones the newest reading of these files found taken, whichever decoder's: only where no older copy of the skeleton is left
-/// to ask (check_mod). A newer reading that found none leaves none.
+/// The bones the newest reading of these files found taken, whichever decoder's: for when the older copy that had them is gone
+/// (proven). A newer reading that found none leaves none.
 fn taken_before(all: &HashMap<String, Done>, utoc: &Path) -> HashSet<String> {
     let (key, files) = (crate::xtra_broken::checked_key(utoc), files_id(utoc));
     all.iter()
@@ -200,7 +200,7 @@ async fn extract(paks: &Path, utoc: Option<&Path>, rels: &[String], out: &Path) 
 type Checked = (Option<String>, Vec<(String, (u64, u64))>, Vec<String>);
 
 /// The meshes of the mod at `utoc` (`meshes`) checked against the skeletons they are bound to. `own`: the mod's packages
-/// (match_key). `taken`: the bones found taken before, asked only where no older copy of the skeleton is left. The game's file list is whole (the caller asks): with a container missing, the
+/// (match_key). `taken`: the bones found taken before (proven). The game's file list is whole (the caller asks): with a container missing, the
 /// game's copy can be an older one, and an older copy can be nowhere.
 #[allow(clippy::too_many_arguments)]
 async fn check_mod(paks: &Path, usmap: &str, utoc: &Path, meshes: &[String], own: &HashSet<String>, taken: &HashSet<String>, work: &Path, vanilla: &Path) -> Result<Checked, String> {
@@ -242,7 +242,7 @@ async fn check_mod(paks: &Path, usmap: &str, utoc: &Path, meshes: &[String], own
             Err(e) => log::warn!("[mesh] the game's {s}: {e}"),
         }
     }
-    let (mut over, mut gone) = (Vec::new(), Vec::new());
+    let (mut over, mut gone): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
     for (m, skel, bones) in bound {
         let Some(have) = theirs.get(&skel) else {
             unread += 1;
@@ -253,19 +253,20 @@ async fn check_mod(paks: &Path, usmap: &str, utoc: &Path, meshes: &[String], own
         if lacks.is_empty() {
             continue;
         }
-        match had_once(paks, usmap, &skel, &lacks, work).await.map(|(took, asked)| proven(took, asked, &lacks, &skel, taken)) {
+        match had_once(paks, usmap, &skel, &lacks, work).await.map(|took| proven(took, &lacks, &skel, taken, |c| stands(paks, c))) {
             Some(took) if took.is_empty() => {}
             Some(took) => {
                 over.push(format!("{}: {} of its {} bones", m.rsplit('/').next().unwrap_or(m), took.len(), bones.len()));
-                gone.extend(took.iter().map(|b| format!("{skel}|{b}")));
+                gone.extend(took);
             }
             None => unread += 1,
         }
     }
     gone.sort();
     gone.dedup();
-    let at = |s: String| { let st = package_state(paks, &s); st.map(|st| (s, st)) };
-    let states: Vec<_> = skeletons.into_iter().filter_map(at).collect();
+    // one the game's list has no place for (a gap since): no answer, an empty list would hold in every game
+    let at = |s: String| package_state(paks, &s).map(|st| (s, st));
+    let states: Vec<_> = skeletons.into_iter().map(at).collect::<Option<_>>().ok_or("the game's file list has a gap")?;
     said(&over, unread).map(|r| (r, states, gone))
 }
 
@@ -288,10 +289,29 @@ fn package_state(paks: &Path, rel: &str) -> Option<(u64, u64)> {
     crate::xtra_broken::package_state(paks, &crate::xtra_broken::match_key(&format!("{rel}.uasset")))
 }
 
-/// The bones of `lacks` an update took for certain: an older copy's word (`took`, when there was one to ask: `asked`), and only with
-/// none left to ask (a season update) what an earlier reading found. Pure.
-fn proven(took: HashSet<String>, asked: bool, lacks: &HashSet<String>, skel: &str, taken: &HashSet<String>) -> HashSet<String> {
-    if asked { took } else { lacks.iter().filter(|b| taken.contains(&format!("{skel}|{b}"))).cloned().collect() }
+/// The bones of `lacks` an update took for certain, as `taken` has them: what an older copy has (`took`), and what an earlier reading
+/// found in one that is gone since (a season update). One that `stands` was just asked, and its word is the one that counts. Pure.
+fn proven(took: Vec<(String, String)>, lacks: &HashSet<String>, skel: &str, taken: &HashSet<String>, stands: impl Fn(&str) -> bool) -> Vec<String> {
+    let now = took.into_iter().map(|(b, from)| format!("{skel}|{b}|{from}"));
+    let before = taken.iter().filter(|t| {
+        let mut p = t.splitn(3, '|');
+        p.next() == Some(skel) && p.next().is_some_and(|b| lacks.contains(b)) && p.next().is_some_and(|from| !stands(from))
+    });
+    let mut all: Vec<String> = now.chain(before.cloned()).collect();
+    all.sort();
+    all.dedup_by(|a, b| a.rsplitn(2, '|').nth(1) == b.rsplitn(2, '|').nth(1)); // a bone once
+    all
+}
+
+/// A container as `taken` names it: its file, size, and time.
+fn named(container: &Path) -> String {
+    let (size, at) = crate::xtra_broken::file_stamp(container).unwrap_or_default();
+    format!("{}:{size}:{at}", container.file_name().unwrap_or_default().to_string_lossy())
+}
+
+/// Whether the container named so is still there as it was.
+fn stands(paks: &Path, name: &str) -> bool {
+    crate::xtra_broken::game_containers(paks).iter().any(|c| named(&c.0) == name)
 }
 
 /// Where a container of the game's is linked alone (xtra_vfx_check.rs alone).
@@ -299,20 +319,19 @@ fn bases(paks: &Path, work: &Path) -> Vec<PathBuf> {
     [Some(work.to_path_buf()), paks.parent().map(|c| c.join(".repakxtra-check"))].into_iter().flatten().collect()
 }
 
-/// Which of the bones `lacks` an older copy of the game's skeleton `skel`, in a container of its own, has: what an update took. Also
-/// whether there was an older copy to ask at all. None when a copy that may have them could not be read.
-async fn had_once(paks: &Path, usmap: &str, skel: &str, lacks: &HashSet<String>, work: &Path) -> Option<(HashSet<String>, bool)> {
+/// Which of the bones `lacks` an older copy of the game's skeleton `skel`, in a container of its own, has: what an update took, and from
+/// which container. None when a copy that may have them could not be read.
+async fn had_once(paks: &Path, usmap: &str, skel: &str, lacks: &HashSet<String>, work: &Path) -> Option<Vec<(String, String)>> {
     let newest = crate::xtra_broken::package_build(paks, &crate::xtra_broken::match_key(&format!("{skel}.uasset")))?;
     let bases = bases(paks, work);
     // the containers of before the newest copy: the base chunks (0), and the patches older than its own
     let older: Vec<PathBuf> = crate::xtra_broken::game_containers(paks).into_iter().map(|c| c.0)
         .filter(|c| crate::xtra_broken::container_cl(c).unwrap_or(0) < newest && !c.file_stem().is_some_and(|s| s.eq_ignore_ascii_case("global"))).collect();
-    let (mut all_read, mut took, mut asked) = (true, HashSet::new(), false);
+    let (mut all_read, mut took) = (true, Vec::new());
     for (i, c) in older.iter().enumerate() {
         match bones_in(c, usmap, skel, &bases, &work.join(format!("older{i}"))).await {
             Ok(bones) => {
-                asked |= !bones.is_empty();
-                took = lacks.intersection(&bones).cloned().collect();
+                took = lacks.intersection(&bones).map(|b| (b.clone(), named(c))).collect();
             }
             Err(e) => {
                 log::warn!("[mesh] {skel} in {}: {e}", c.display());
@@ -328,7 +347,7 @@ async fn had_once(paks: &Path, usmap: &str, skel: &str, lacks: &HashSet<String>,
     }
     // asked again: a container that went away in between is in no list
     all_read &= crate::xtra_broken::asset_list_complete(paks);
-    (!took.is_empty() || all_read).then_some((took, asked))
+    (!took.is_empty() || all_read).then_some(took)
 }
 
 /// The bones of the skeleton `skel` as the one container holds it, none when it does not hold it. By the container's own list: one
@@ -400,7 +419,7 @@ pub async fn xtra_mesh_scan(app: tauri::AppHandle, mod_paths: Vec<String>, state
         let earlier = record(&all, &utoc).cloned();
         let (st, pc, pk) = (state.clone(), path.clone(), paks.clone());
         let Some(looked) = crate::xtra_vfx::unless_held(tauri::async_runtime::spawn_blocking(move || {
-            let d = crate::compute_mod_details(&pc, &st).ok()?;
+            let d = crate::compute_mod_details(&pc, &st).ok().filter(|d| !d.unlisted)?;
             // a record from another game build still holds while the skeletons its meshes are bound to are the ones it compared
             let kept = earlier.filter(|e| crate::xtra_broken::asset_list_complete(&pk) && holds(e, |s| package_state(&pk, s)));
             let own: HashSet<String> = d.files.iter().filter(|f| crate::xtra_broken::is_package(f)).map(|f| crate::xtra_broken::match_key(f)).collect();
@@ -435,6 +454,7 @@ pub async fn xtra_mesh_scan(app: tauri::AppHandle, mod_paths: Vec<String>, state
         let taken = taken_before(&all, &utoc);
         let Some(outcome) = crate::xtra_vfx::unless_stopped(check_mod(&paks, &usmap, &utoc, &meshes, &own, &taken, &work, &vanilla)).await else { break };
         match outcome {
+            Ok(_) if crate::xtra_vfx::build_hash(&paks) != build => break, // the game was updated meanwhile: the next scan reads the rest in it
             Ok(_) if files_id(&utoc).as_ref() != Some(&parts) => {} // replaced meanwhile: the next scan reads what came in
             Ok((reason, skeletons, taken)) => {
                 all.insert(crate::xtra_broken::decoder_key(&utoc, parser), Done { files: parts, build: build.clone(), parser: parser.to_string(), reason, skeletons: Some(skeletons), taken, read: now() });
@@ -513,13 +533,16 @@ mod tests {
     }
 
     #[test]
-    fn taken_bones_are_an_older_copys_word_or_with_none_left_history() {
+    fn taken_bones_are_an_older_copys_word_or_one_that_is_gone() {
         let set = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<HashSet<String>>();
-        let (lacks, history) = (set(&["tail", "hair"]), set(&["Sk_A|tail", "Sk_B|hair"]));
-        assert_eq!(proven(set(&["hair"]), true, &lacks, "Sk_A", &history), set(&["hair"]));
-        assert_eq!(proven(set(&[]), true, &lacks, "Sk_A", &history), set(&[]), "an older copy without them: the author's own, whatever was found before");
-        assert_eq!(proven(set(&[]), false, &lacks, "Sk_A", &history), set(&["tail"]), "a season update took the older copies away");
-        assert_eq!(proven(set(&[]), false, &lacks, "Sk_C", &history), set(&[]), "never found: not told");
+        let (lacks, history) = (set(&["tail", "hair"]), set(&["Sk_A|tail|c1", "Sk_B|hair|c1"]));
+        let took = |l: &[&str]| l.iter().map(|b| (b.to_string(), "c2".to_string())).collect::<Vec<_>>();
+        assert_eq!(proven(took(&["hair"]), &lacks, "Sk_A", &set(&[]), |_| true), ["Sk_A|hair|c2"]);
+        assert_eq!(proven(took(&[]), &lacks, "Sk_A", &history, |_| true), [""; 0], "the copy that had them is asked and has none: the author's own");
+        assert_eq!(proven(took(&[]), &lacks, "Sk_A", &history, |_| false), ["Sk_A|tail|c1"], "a season update took that copy away, whatever older ones there are since");
+        assert_eq!(proven(took(&["tail"]), &lacks, "Sk_A", &history, |_| false), ["Sk_A|tail|c1"], "a bone once");
+        assert_eq!(proven(took(&[]), &set(&["hair"]), "Sk_A", &history, |_| false), [""; 0], "the game has it again");
+        assert_eq!(proven(took(&[]), &lacks, "Sk_C", &history, |_| false), [""; 0], "never found: not told");
     }
 
     #[test]

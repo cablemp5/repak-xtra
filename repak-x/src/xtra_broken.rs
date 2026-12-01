@@ -402,7 +402,8 @@ pub(crate) fn game_assets_if(paks: &Path, may_read: impl Fn() -> bool) -> Option
         return None;
     }
     let (key, seen) = list_key(paks, &containers);
-    let cached = || GAME_ASSETS.lock().unwrap().as_ref().filter(|(k, _)| *k == key).map(|(_, set)| set.clone());
+    let again = || gap_closed(&key);
+    let cached = || GAME_ASSETS.lock().unwrap().as_ref().filter(|(k, _)| *k == key).map(|(_, set)| set.clone()).filter(|_| !(again() && may_read()));
     if let Some(set) = cached() {
         return Some(set);
     }
@@ -445,6 +446,13 @@ pub(crate) fn game_assets_if(paks: &Path, may_read: impl Fn() -> bool) -> Option
     *GAME_BUILDS.lock().unwrap_or_else(|e| e.into_inner()) = Some((key.clone(), Arc::new(builds)));
     *GAME_ASSETS.lock().unwrap() = Some((key, set.clone()));
     Some(set)
+}
+
+/// Whether the list in memory lacks containers that can be opened now (a program held them, Steam was writing them): it is read again,
+/// at most once a minute (one that opens and still cannot be listed).
+fn gap_closed(key: &str) -> bool {
+    let builds = GAME_BUILDS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|(k, _)| k == key).map(|(_, b)| b.clone());
+    builds.is_some_and(|b| !b.lacks.is_empty() && b.read.is_none_or(|t| t.elapsed().as_secs() >= 60) && b.lacks.iter().all(|p| whole_toc(p).is_ok()))
 }
 
 /// How many game containers the folder has, None when it could not be read whole.
@@ -498,11 +506,13 @@ fn read_containers(containers: &[(PathBuf, u64, u64)]) -> (GameAssets, AssetBuil
             Err(e) => {
                 log::warn!("[broken] could not read {}: {e}", utoc.display());
                 builds.unread = builds.unread.max(cl);
+                builds.lacks.push(utoc.clone());
                 complete = false;
             }
         }
     }
     builds.complete = complete;
+    builds.read = Some(std::time::Instant::now());
     (set, builds, complete)
 }
 
@@ -538,7 +548,7 @@ fn load_saved(file: &Path, key: &str) -> Option<(GameAssets, AssetBuilds)> {
         return None;
     }
     let mut set = GameAssets(HashMap::with_capacity(count));
-    let mut builds = AssetBuilds { by_package: GameAssets(HashMap::with_capacity(count)), unread, complete: true };
+    let mut builds = AssetBuilds { by_package: GameAssets(HashMap::with_capacity(count)), unread, complete: true, ..Default::default() };
     for _ in 0..count {
         let (fp, at, cl) = (take_word(&mut r)?, take_word(&mut r)?, take_word(&mut r)?);
         set.0.insert(fp, at);
@@ -576,6 +586,9 @@ pub(crate) struct AssetBuilds {
     unread: u64,
     /// every container was read (a saved list always was: one with an unread container is never saved)
     complete: bool,
+    /// the containers that could not be read, and when that was
+    lacks: Vec<PathBuf>,
+    read: Option<std::time::Instant>,
 }
 
 /// Whether the game's asset list has every container in it: only then does "no package of it is newer" hold, and a check
@@ -642,18 +655,23 @@ pub(crate) fn package_state(paks: &Path, key: &str) -> Option<(u64, u64)> {
     Some((*game_assets(paks)?.get(key)?, build))
 }
 
-/// Whether every one of the game's containers can be opened as the tool opens them (reading, with nobody writing): an extract skips one
-/// that cannot, without an error, and hands back an older copy of what it holds.
-pub(crate) fn game_readable(paks: &Path) -> bool {
+/// Every one of the game's containers opened as the tool opens them (reading, with nobody writing), None when one cannot be: an extract
+/// skips such a one without an error, and hands back an older copy of what it holds. While these are held nobody can
+/// write or close off a container, so what an extract reads meanwhile is all of them (one that loaded without a part is
+/// never kept, uassettool-patches 0007).
+pub(crate) fn hold_game(paks: &Path) -> Option<Vec<std::fs::File>> {
     let open = |p: &Path| {
         let mut o = std::fs::OpenOptions::new();
         o.read(true);
         #[cfg(windows)]
         std::os::windows::fs::OpenOptionsExt::share_mode(&mut o, 1); // FILE_SHARE_READ
-        o.open(p).is_ok()
+        o.open(p).ok()
     };
     let all = game_containers(paks);
-    container_count(paks) == Some(all.len()) && all.iter().all(|(utoc, ..)| open(utoc) && open(&utoc.with_extension("ucas")))
+    if container_count(paks) != Some(all.len()) {
+        return None;
+    }
+    all.iter().flat_map(|(utoc, ..)| [open(utoc), open(&utoc.with_extension("ucas"))]).collect()
 }
 
 fn changed_in(by_package: &GameAssets, files: &[String], usmap_build: u64) -> Vec<String> {
@@ -711,7 +729,8 @@ struct Facts<'a> {
     has_blueprint: bool,
     /// how many of its animations are in an older game build's layout (xtra_anims.rs read them)
     old_anims: usize,
-    /// every container of the game could be listed: only then is a file that is not on the list gone
+    /// every container of the game could be listed, and the mod's own files: only then is a file that is not on the list gone, and the
+    /// mod without a file that works anyway
     listed: bool,
     /// its Niagara files are in an older layout although it was written after the update (xtra_niagara.rs layout scan)
     old_layout: bool,
@@ -726,14 +745,14 @@ struct Facts<'a> {
 }
 
 /// Files a mod carries beside its packages that the game reads by themselves (sound banks, settings, texts), where it reads them: not
-/// a package's own parts, the lists a packer leaves, nor a note or picture at the top.
+/// a package's own parts, the lists a packer leaves, nor a note or picture at the top. A kind only the game reads counts anywhere (a .pak
+/// is listed without its mount point).
 fn is_raw(file: &str) -> bool {
     let file = file.replace('\\', "/").to_ascii_lowercase();
-    if !["marvel/", "engine/", "/game/"].iter().any(|r| file.trim_start_matches("../").starts_with(r)) {
-        return false;
-    }
     let name = file.rsplit('/').next().unwrap_or(&file);
-    name.rsplit_once('.').is_some_and(|(_, ext)| !["uasset", "umap", "uexp", "ubulk", "uptnl", "txt", "md", "url", "nfo"].contains(&ext))
+    let Some((_, ext)) = name.rsplit_once('.') else { return false };
+    let placed = ["marvel/", "engine/", "/game/"].iter().any(|r| file.trim_start_matches("../").starts_with(r));
+    ["bnk", "wem", "locres", "usm", "uplugin", "ushaderbytecode"].contains(&ext) || placed && !["uasset", "umap", "uexp", "ubulk", "uptnl", "txt", "md", "url", "nfo"].contains(&ext)
 }
 
 /// The verdict for one mod, or None when it looks fine. Pure: the facts come in, the words go out.
@@ -1322,7 +1341,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, app: tauri::AppHandle,
                     cleared: found == Some(false),
                     has_blueprint: details.has_blueprint,
                     old_anims: crate::xtra_anims::found(&anims, &companion(&path, "utoc"), &anims_id),
-                    listed,
+                    listed: listed && !details.unlisted,
                     old_layout: details.category == "VFX" && crate::xtra_niagara::known_old_layout(&path, &niagara_layouts),
                     layout: crate::xtra_layout::found_now(&layouts, &companion(&path, "utoc"), game_updated, &usmap_id).filter(|_| listed),
                 };
@@ -1625,7 +1644,7 @@ mod tests {
         for raw in ["Marvel/Content/WwiseAudio/bnk_vo_1026001.bnk", "Marvel/Config/DefaultGame.ini", "Marvel/Content/Localization/Game/en/Game.locres", "Marvel/Content/Movies/Intro.bk2"] {
             assert_eq!(judge("m", &facts(&v(&[gone, raw])), &game()), None, "{raw} works whatever the package does");
         }
-        for part in ["Marvel/Content/X.uexp", "Marvel/Content/X.m.ubulk", "Marvel/Content/X.uptnl", "/chunknames", "/patched_files", "readme.txt", "README.png", "Preview/shot.jpg", "Preview/Content/shot.jpg"] {
+        for part in ["Marvel/Content/X.uexp", "Marvel/Content/X.m.ubulk", "Marvel/Content/X.uptnl", "/chunknames", "/patched_files", "readme.txt", "README.png", "Preview/shot.jpg", "Preview/Content/shot.jpg", "marvel", "Content/note"] {
             assert_eq!(judge("m", &facts(&v(&[gone, part])), &game()).map(|j| j.kind), Some("broken"), "{part} is no file of the game's");
         }
         assert_eq!(judge("m", &facts(&v(&["Marvel/Content/CableHud/WBP_Core.uasset", "Marvel/Content/Marvel/UI/CableMarks/WBP_Item.uasset"])), &game()), None, "its own folders: an add-on replaces nothing");
@@ -1681,13 +1700,16 @@ mod tests {
         for n in ["pakchunk0-Windows.utoc", "pakchunk0-Windows.ucas", "global.utoc", "global.ucas"] {
             std::fs::write(d.path().join(n), b"x").unwrap();
         }
-        assert!(game_readable(d.path()));
+        assert!(hold_game(d.path()).is_some());
         let held = std::fs::File::options().write(true).open(d.path().join("pakchunk0-Windows.ucas")).unwrap();
-        assert!(!game_readable(d.path()), "the tool cannot open it, and an extract would go on without it");
+        assert!(hold_game(d.path()).is_none(), "the tool cannot open it, and an extract would go on without it");
         drop(held);
-        assert!(game_readable(d.path()));
+        let kept = hold_game(d.path()).expect("free again");
+        assert!(std::fs::File::options().write(true).open(d.path().join("pakchunk0-Windows.ucas")).is_err(), "nobody writes while it is held");
+        assert!(hold_game(d.path()).is_some(), "the tool opens them beside it");
+        drop(kept);
         std::fs::remove_file(d.path().join("global.ucas")).unwrap();
-        assert!(!game_readable(d.path()), "half of one is gone");
+        assert!(hold_game(d.path()).is_none(), "half of one is gone");
     }
 
     #[test]

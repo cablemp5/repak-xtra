@@ -122,7 +122,7 @@ pub(crate) async fn scan(app: &tauri::AppHandle, mod_paths: &[String], paks: &Pa
         }
         let (st, pc) = (state.clone(), path.clone());
         let details = crate::xtra_vfx::unless_held(tauri::async_runtime::spawn_blocking(move || crate::compute_mod_details(&pc, &st).ok())).await;
-        let Some(d) = details.and_then(|r| r.ok().flatten()) else { continue };
+        let Some(d) = details.and_then(|r| r.ok().flatten()).filter(|d| !d.unlisted) else { continue };
         if d.files.iter().any(|f| crate::xtra_broken::is_package(f) && crate::xtra_broken::is_animation(&crate::xtra_broken::match_key(f))) {
             todo.push((path, utoc, files, key, d.files));
         }
@@ -155,6 +155,7 @@ pub(crate) async fn scan(app: &tauri::AppHandle, mod_paths: &[String], paks: &Pa
             r
         };
         match old {
+            Ok(_) if scan_id(paks) != id => break, // the game was updated meanwhile: the next scan reads the rest in it
             // of the files it read, never of what came in meanwhile
             Ok((old, mut untold)) if files_id(&utoc).as_ref() == Some(&files) => {
                 untold = untold.or(apart);

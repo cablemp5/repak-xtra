@@ -639,8 +639,7 @@ pub(crate) async fn game_copies(game_paks: &str, usmap: &str, rels: &[String], w
         .collect();
     if !missing.is_empty() {
         // the copies are kept for every mod: none from an extract that went on without a container it could not open
-        let whole = || crate::xtra_broken::game_readable(Path::new(game_paks)).then_some(()).ok_or("one of the game's containers cannot be opened now");
-        whole()?;
+        let held = crate::xtra_broken::hold_game(Path::new(game_paks)).ok_or("one of the game's containers cannot be opened now")?;
         let fresh = work.join("game_extract");
         let _ = std::fs::remove_dir_all(&fresh);
         // without dependencies: the decode below runs on a folder holding only these, so the dependency packages a
@@ -657,7 +656,7 @@ pub(crate) async fn game_copies(game_paks: &str, usmap: &str, rels: &[String], w
         if !r.success {
             return Err(format!("The game's files could not be read: {}", r.message));
         }
-        whole()?;
+        drop(held);
         // only these, not the dependencies the extract adds: a run folder for the JSON step, then into the cache
         let only = work.join("game_only");
         stage(&fresh, &only, &missing, true)?;
@@ -863,7 +862,7 @@ pub async fn xtra_vfx_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>,
         }
         let (st, pc) = (state.clone(), path.clone());
         let details = crate::xtra_vfx::unless_held(tauri::async_runtime::spawn_blocking(move || crate::compute_mod_details(&pc, &st).ok())).await;
-        let Some(d) = details.and_then(|r| r.ok().flatten()).filter(|d| d.category == "VFX") else { continue };
+        let Some(d) = details.and_then(|r| r.ok().flatten()).filter(|d| d.category == "VFX" && !d.unlisted) else { continue };
         let probes: Vec<String> = probe_files(&paks, &d.files).iter().map(|f| crate::xtra_unjudged::written_rel(&package_rel(f))).collect();
         if probes.is_empty() {
             if keep(false, &paks) && crate::xtra_vfx::pak_listed(&utoc) {
@@ -886,6 +885,7 @@ pub async fn xtra_vfx_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>,
         let _ = std::fs::remove_dir_all(&work); // nothing of the mod before it
         let Some(outcome) = crate::xtra_vfx::unless_stopped(old_layout_of(&game_paks, &usmap, &utoc, &probes, None, &work)).await else { break };
         match outcome {
+            Ok(_) if layout_build(&usmap, &paks) != build => break, // the game was updated meanwhile: the next scan reads the rest in it
             Ok(old) => {
                 found += usize::from(old);
                 if old || (keep(old, &paks) && crate::xtra_vfx::pak_listed(&utoc)) {

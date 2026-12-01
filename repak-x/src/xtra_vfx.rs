@@ -1389,10 +1389,6 @@ pub async fn xtra_vfx_mods(window: Window, state: State<'_, Arc<Mutex<AppState>>
     .map_err(|e| e.to_string())?
 }
 
-/// A hybrid mod's .pak half (the legacy .pak beside its .utoc; `main` is any of the mod's files): its packages and raw
-/// files (audio banks, configs) extracted into `out` beside what is there, never over it. Their paths under `out`:
-/// packages by their .uasset or .umap, raw files as they are. Empty when the .pak holds only the IoStore chunk list.
-/// Without this an update read and packed only the .utoc half, and the rest of the mod was gone from it.
 /// A mod's files as one text: the .utoc, each .ucas, and the .pak (on or off), size and time of each by itself, so any of them replaced
 /// is another mod. None while a part of it is not there.
 pub(crate) fn files_id(utoc: &Path) -> Option<String> {
@@ -1409,6 +1405,10 @@ pub(crate) fn pak_listed(utoc: &Path) -> bool {
     crate::xtra_bundle::mains(utoc).into_iter().find(|p| p.is_file()).is_none_or(|p| uasset_toolkit::list_pak_files(&p.to_string_lossy(), Some(crate::install_mod::AES_KEY_HEX)).is_ok())
 }
 
+/// A hybrid mod's .pak half (the legacy .pak beside its .utoc; `main` is any of the mod's files): its packages and raw
+/// files (audio banks, configs) extracted into `out` beside what is there, never over it. Their paths under `out`:
+/// packages by their .uasset or .umap, raw files as they are. Empty when the .pak holds only the IoStore chunk list.
+/// Without this an update read and packed only the .utoc half, and the rest of the mod was gone from it.
 pub(crate) fn pak_half(main: &Path, out: &Path) -> Result<Vec<String>, String> {
     let pak = crate::xtra_bundle::mains(main).into_iter().find(|p| p.is_file()).ok_or("the mod's .pak is not there")?;
     let aes = Some(crate::install_mod::AES_KEY_HEX);
@@ -1545,7 +1545,7 @@ fn stale(mod_path: &str, game_paks: &str, files: &[String]) -> Result<Vec<String
     // the game set in Setup, never one guessed from the mod's folder: a mod chosen from Downloads is checked too
     // with a container that cannot be read, "not stale" is not known, nor is a rebuild on the game's current copy
     let paks = Path::new(game_paks);
-    if !files.is_empty() && crate::xtra_broken::game_assets(paks).is_some() && !crate::xtra_broken::asset_list_complete(paks) {
+    if !files.is_empty() && (crate::xtra_broken::game_assets(paks).is_none() || !crate::xtra_broken::asset_list_complete(paks)) {
         return Err("Not updated: one of the game's files could not be read, so which of its files are old is not known. Close what uses the game's files, or verify them in Steam.".into());
     }
     Ok(crate::xtra_broken::rewritten_since(paks, files, written).unwrap_or_default())

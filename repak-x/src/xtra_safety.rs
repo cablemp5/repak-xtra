@@ -96,16 +96,18 @@ fn words(name: &str) -> Vec<String> {
 /// one plural or not, or run together with what it means ("bulletholes", "muzzleflash"). Whole words only: "No Trace Recolor" is
 /// not "no tracer", "No Bulletin" is no bullet, and "Techno Impact" removes nothing.
 fn says(words: &[String], phrase: &[&str]) -> bool {
-    const MORE: &[&str] = &["", "s", "hole", "holes", "mark", "marks", "flash", "flashes", "sound", "sounds", "fire", "frame", "frames", "effect", "effects", "fx", "vfx", "sfx", "mod"];
+    const MORE: &[&str] = &["", "s", "hole", "holes", "mark", "marks", "flash", "flashes", "sound", "sounds", "fire", "frame", "frames", "effect", "effects", "fx", "vfx", "sfx", "mod", "tracer", "tracers", "trail", "trails", "impact", "impacts", "decal", "decals"];
     let whole = phrase.concat();
     let ends: Vec<usize> = phrase.iter().scan(0, |at, w| { *at += w.len(); Some(*at) }).collect();
     (0..words.len()).any(|i| {
         let mut said = String::new();
-        words[i..].iter().any(|w| {
+        words[i..].iter().zip(i + 1..).any(|(w, next)| {
             // a word of the name ends where one of the phrase does, or it is another word
             let fits = said.is_empty() || ends.contains(&said.len());
             said += w;
-            fits && said.strip_prefix(whole.as_str()).is_some_and(|rest| MORE.contains(&rest))
+            // "norecoilv2" is the words norecoilv and 2
+            let version = || words.get(next).is_some_and(|n| n.starts_with(|c: char| c.is_numeric()));
+            fits && said.strip_prefix(whole.as_str()).is_some_and(|rest| MORE.contains(&rest) || rest.strip_suffix('v').is_some_and(|r| MORE.contains(&r) && version()))
         })
     })
 }
@@ -272,7 +274,7 @@ mod tests {
         for n in ["Techno Impact VFX", "Casino Bullet Skin", "Volcano Shake Emote", "Domino Tracer", "PianoTracer", "Kimono Muzzle", "No Trace Recolor", "No Bulletin Board", "No Shakespeare", "No Impactful Colors", "techno_impact", "TechnoImpact"] {
             assert!(by_name(Path::new(&format!("{n}_9999999_P.pak"))).is_none(), "{n}");
         }
-        for n in ["NoRecoil", "No Recoil", "no-recoil", "no_recoil", "norecoil", "NORECOIL", "NoBulletHoles", "No Tracers", "NoFootsteps", "no footstep sounds", "!NoScreenShake", "no camera shake v2", "Luna NoMuzzle Flash", "NoShake2", "noscreenshake", "nofootsteps", "NOrecoil", "NORecoil", "noscreen_shake", "nocamera-shake", "No Bulletholes", "NoMuzzleflash", "No Footstepsounds", "noimpactframes", "norecoilmod"] {
+        for n in ["NoRecoil", "No Recoil", "no-recoil", "no_recoil", "norecoil", "NORECOIL", "NoBulletHoles", "No Tracers", "NoFootsteps", "no footstep sounds", "!NoScreenShake", "no camera shake v2", "Luna NoMuzzle Flash", "NoShake2", "noscreenshake", "nofootsteps", "NOrecoil", "NORecoil", "noscreen_shake", "nocamera-shake", "No Bulletholes", "NoMuzzleflash", "No Footstepsounds", "noimpactframes", "norecoilmod", "norecoilv2_9999999_P", "noscreenshakev2", "nobullettracers", "nobullettrails", "noimpactv3", "nomuzzleflashv2"] {
             assert!(by_name(Path::new(&format!("{n}_9999999_P.pak"))).is_some(), "{n}");
         }
     }

@@ -320,6 +320,7 @@ fn save_found() {
 #[allow(clippy::too_many_arguments)]
 async fn finish(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, work: &Path, bases: &[PathBuf], files: &[String], all_known: bool, rels: &[String], deep: bool, defer: bool, was: &crate::xtra_uat_cli::Files) -> Result<Option<VfxCheck>, String> {
     let utoc = crate::xtra_bundle::companion(mod_path, "utoc");
+    let build = crate::xtra_vfx::build_hash(paks);
     // each step's seconds, logged once per mod: what a slow check spent its time on
     let t = std::time::Instant::now();
     let mine = decode(&work.join("mod"), rels, usmap, &work.join("mod_json")).await?;
@@ -454,7 +455,8 @@ async fn finish(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, work
         let n = f.replace('\\', "/").rsplit('/').next().unwrap_or_default().to_ascii_lowercase();
         (n.starts_with("ns_") || n.starts_with("ne_")) && n.ends_with(".uasset")
     });
-    if crate::xtra_uat_cli::files_of(&utoc).as_ref() != Some(was) {
+    // replaced meanwhile, or the game was updated: the answer is of neither
+    if crate::xtra_uat_cli::files_of(&utoc).as_ref() != Some(was) || crate::xtra_vfx::build_hash(paks) != build {
         return Ok(None);
     }
     let of = crate::xtra_uat_cli::stamp_of(was); // and what is kept is kept of that file, whatever comes in now
@@ -609,7 +611,7 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
         let (st, pc, pk, u, before) = (state.clone(), path.clone(), paks.clone(), utoc.clone(), earlier(&done, &utoc).filter(|_| !again));
         let (asked, gone) = crate::xtra_uat_cli::asked();
         let read = crate::xtra_vfx::unless_held(tauri::async_runtime::spawn_blocking(move || {
-            let d = crate::compute_mod_details(&pc, &st).ok()?;
+            let d = crate::compute_mod_details(&pc, &st).ok().filter(|d| !d.unlisted)?;
             // looked at in an earlier game update that rewrote none of its packages: the same files give the same answer
             let kept = before.filter(|g| crate::xtra_broken::untouched_since(&pk, &d.files, *g));
             // finding its materials can list its classes (a process of its own): not while the scan may not run
