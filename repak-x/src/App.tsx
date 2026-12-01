@@ -37,7 +37,7 @@ import { modalOpen, topModal } from './custom/dialogFocus' // repakxtra: one "a 
 import './custom/fpsMeter' // repakxtra: F3 frame rate counter
 import './custom/selectionScroll' // repakxtra: the clicked row stays put when the selection bar opens
 import { focusRow, relink, rowElement, useLibraryFocus } from './custom/libraryFocus' // repakxtra: keyboard focus follows the viewed mod
-import FilterPanel, { filterScope, FORMATS, isFormat } from './custom/FilterPanel'
+import FilterPanel, { filterScope } from './custom/FilterPanel'
 import LoadoutHotkeys, { AddToLoadoutField, LoadoutMenuItems } from './custom/Loadouts'
 import LoadoutsScreen, { ViewTabs } from './custom/LoadoutsScreen'
 import KoEditor from './custom/ko/KoView' // repakxtra: the KO Editor view, its code loaded when it first opens
@@ -2126,7 +2126,7 @@ function App() {
     setSelectedCategories(prev => {
       const next = new Set<string>()
       for (const v of prev) {
-        if (validCats.has(v) || v === NEXUS_TYPE || isFormat(v)) next.add(v) // repakxtra: Nexus and the formats are filters, not detected types
+        if (validCats.has(v) || v === NEXUS_TYPE) next.add(v) // repakxtra: Nexus is a filter, not a detected type
       }
       return next
     })
@@ -3070,16 +3070,11 @@ function App() {
       if (!d) return false // wait for details when filters active
 
       if (hasCatFilter) {
-        // repakxtra: the Format filters narrow on their own, beside the types (custom/FilterPanel.tsx FORMATS)
-        const formats = [...selectedCategories].filter(isFormat)
-        if (formats.length && !formats.some(f => FORMATS[f](d))) return false
-        if (selectedCategories.size > formats.length) {
-          const mainCatMatch = d.category && selectedCategories.has(d.category)
-          const adds = getAdditionalCategories(d)
-          const addCatMatch = adds.some((cat: string) => selectedCategories.has(cat))
-          const nexusMatch = selectedCategories.has(NEXUS_TYPE) && Boolean(sourceOf(mod.path)) // repakxtra: the Nexus type filter
-          if (!mainCatMatch && !addCatMatch && !nexusMatch) return false
-        }
+        const mainCatMatch = d.category && selectedCategories.has(d.category)
+        const adds = getAdditionalCategories(d)
+        const addCatMatch = adds.some((cat: string) => selectedCategories.has(cat))
+        const nexusMatch = selectedCategories.has(NEXUS_TYPE) && Boolean(sourceOf(mod.path)) // repakxtra: the Nexus type filter
+        if (!mainCatMatch && !addCatMatch && !nexusMatch) return false
       }
 
       if (hasCharFilter) {
