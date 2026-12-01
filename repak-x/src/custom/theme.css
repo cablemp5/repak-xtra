@@ -3150,6 +3150,7 @@ html[data-motion="off"] .setting-sub, html[data-motion="off"] .bulk-actions-tool
 .bi-status { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; color: var(--text-secondary);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bi-status > span { overflow: hidden; text-overflow: ellipsis; }
+.bi-status .t-shimmer { animation-timing-function: steps(60); }   /* up for a whole build: 30 steps a second, as the scan's label */
 /* a warning reads as one sentence: what is happening in gray, then the icon and "Not in the game yet" in amber */
 .bi-status.is-warn { display: block; white-space: normal; }
 .bi-status.is-warn > span { overflow: visible; }
