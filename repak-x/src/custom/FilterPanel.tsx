@@ -8,7 +8,7 @@ import { NEXUS_TYPE, sourceOf, useNexusVersion } from './nexusSource'
 import { useUiPref } from './uiPrefs'
 import { loadoutable, modKey } from './loadoutStore'
 import { heroLabel } from './silhouettes'
-import { savedItem } from './storageCarryOver'
+import { firstRun, savedItem } from './storageCarryOver'
 import nexusLogo from './logos/nexus.png'
 import { RarityIcon } from './icons/rivals'
 import { skinRarity } from './skinRarity'
@@ -28,6 +28,9 @@ type Props = {
 
 const COLLAPSED_HEROES = 6
 const CLOSED_KEY = 'repakxtra.filters.closed' // the sections folded shut, kept between runs
+// A new user starts with every section shut, saved on the first run: anyone who used the app before keeps all of them
+// open, also with nothing saved here
+if (firstRun && savedItem(CLOSED_KEY) === null) try { localStorage.setItem(CLOSED_KEY, '["heroes","types","formats"]') } catch { /* full: they start open */ }
 const GALACTA = 'Project Galacta'   // an additional category the classifier appends ("Skin [Project Galacta]")
 const SPECIAL: Record<string, string> = { __multi: 'Multiple heroes', __generic: 'No Hero' }
 /** The Format section's filters. They ride in selectedCategories (so Clear, the title line, and the reset cover them)
