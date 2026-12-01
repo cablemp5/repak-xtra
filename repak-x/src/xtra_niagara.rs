@@ -891,7 +891,12 @@ pub async fn xtra_vfx_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>,
                 log::warn!("[vfx layout] {}: {e}", utoc.display());
                 // it decodes once more: asked again, the game may have started meanwhile. Counted only for the files it was
                 // decoded from
-                if crate::xtra_vfx::background_may_run() && crate::xtra_vfx::unless_stopped(crate::xtra_unjudged::repeats(&usmap, &work, &vanilla, &probes)).await == Some(true) && crate::xtra_unjudged::key(&key, &utoc) == asked {
+                let again = match crate::xtra_vfx::background_may_run() {
+                    true => crate::xtra_vfx::unless_stopped(crate::xtra_unjudged::repeats(&usmap, &work, &vanilla, &probes)).await,
+                    false => None,
+                };
+                let Some(again) = again else { break };
+                if again && crate::xtra_unjudged::key(&key, &utoc) == asked {
                     crate::xtra_unjudged::note(&mut unjudged, asked);
                     crate::xtra_unjudged::save(&crate::xtra_unjudged::store(), &unjudged);
                 }

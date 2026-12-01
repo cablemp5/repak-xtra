@@ -216,7 +216,8 @@ export function useBrokenWatch(mods: { path: string; modified_date?: number; fil
         return passes.reduce<Promise<unknown>>((r, [v, m], i) => r.then(() => scans(v, m, 1 + 5 * i)).then(() => deep(v, 1 + 5 * i)), Promise.resolve())
       })
       .then(() => textures(list))
-      .then(() => (on() ? invoke<boolean>('xtra_scan_stopped').catch(() => false) : true))
+      // (nothing was left to read: it ended by itself, held or not)
+      .then(() => (live && (idle || !scanHeld()) ? invoke<boolean>('xtra_scan_stopped').catch(() => false) : true))
       .then(stopped => live && !stopped, e => { if (!scanHeld()) console.warn('[brokenMods] background scan failed', e); return false })
       // runs take turns (queued), so this one's end is never another's. One the library outdated is not "paused":
       // the new list's own run follows

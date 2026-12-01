@@ -269,7 +269,7 @@ pub(crate) fn reserve_waiting(who: &'static str) -> Result<crate::xtra_previews:
                 std::thread::sleep(std::time::Duration::from_millis(200))
             }
             // a paused check's kit still ends its current mod: the resumed one waits for it
-            Err("texcheck") if !crate::xtra_vfx::held() && std::time::Instant::now() < until => std::thread::sleep(std::time::Duration::from_millis(200)),
+            Err("texcheck") if !crate::xtra_vfx::held() && WAITERS.load(Ordering::SeqCst) == 0 && std::time::Instant::now() < until => std::thread::sleep(std::time::Duration::from_millis(200)),
             // the default skin exported in the background behind an open 3D view (Rotate3D.tsx): the click waits its
             // turn instead of answering "The 3D model is being prepared"
             Err("viewer" | "prepare") if who != "texcheck" && std::time::Instant::now() < until => std::thread::sleep(std::time::Duration::from_millis(200)),
@@ -390,15 +390,19 @@ pub async fn generate_default_viewer(app: AppHandle, target: String, state: Stat
 /// unchanged mod costs nothing). Returns how many have textures the game cannot read. The Library calls it a few mods
 /// at a time, so the reservation is free again within seconds when Generate preview is clicked meanwhile.
 #[tauri::command]
-pub async fn run_texcheck(paths: Vec<String>, state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<usize, String> {
+pub async fn run_texcheck(app: AppHandle, paths: Vec<String>, state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<usize, String> {
     let paks = paks_of(&state);
     // Pause ends it here, the kit ends its current mod by itself (xtra_previews.rs pause_texture_check)
-    crate::xtra_vfx::unless_held(tauri::async_runtime::spawn_blocking(move || {
+    let (asked, gone) = crate::xtra_uat_cli::asked();
+    let answer = crate::xtra_vfx::unless_held(tauri::async_runtime::spawn_blocking(move || {
         // mods the kit already answered (or could not check) for these files and this game build: no kit start for
         // them, so most Library scans start none, and a game update asks again
         let game = paks.as_deref().map(|p| crate::xtra_broken::build_key(&crate::xtra_broken::game_containers(p))).unwrap_or_default();
         let seen_path = previews_dir().join("texcheck-seen.json");
-        let mut seen: serde_json::Map<String, serde_json::Value> = std::fs::read_to_string(&seen_path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        // a paused check's kit can still be ending beside a resumed one: each adds its own answers to what is there by then
+        static SEEN: Mutex<()> = Mutex::new(());
+        let read = || -> serde_json::Map<String, serde_json::Value> { std::fs::read_to_string(&seen_path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default() };
+        let seen = { let _one = SEEN.lock().unwrap_or_else(|e| e.into_inner()); read() };
         let sig = |p: &Path| -> Option<String> {
             let m = std::fs::metadata(utoc_of(p)).ok()?;
             let ns = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
@@ -421,6 +425,8 @@ pub async fn run_texcheck(paths: Vec<String>, state: State<'_, Arc<Mutex<crate::
                 .is_some_and(|v| v["unreadable"].as_array().is_some_and(|a| !a.is_empty()));
             found += usize::from(bad);
         })?;
+        let one = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+        let mut seen = read();
         for p in &todo {
             let key = kit_key(&utoc_of(Path::new(p)));
             if let (true, Some(s)) = (answered.contains(&key), sig(Path::new(p))) {
@@ -428,14 +434,18 @@ pub async fn run_texcheck(paths: Vec<String>, state: State<'_, Arc<Mutex<crate::
             }
         }
         let _ = std::fs::write(&seen_path, serde_json::Value::Object(seen).to_string());
+        drop(one);
+        if found > 0 && gone() {
+            let _ = app.emit("xtra-verdicts-changed", ()); // brokenMods.ts VERDICTS_CHANGED: nobody waits for `found` any more
+        }
         if !ok {
             return Err("The texture check did not finish (a preview kit older than 19 has none). The details are in Logs.".to_string());
         }
         Ok(found)
     }))
-    .await
-    .ok_or("The mod scan is paused")?
-    .map_err(|e| e.to_string())?
+    .await;
+    drop(asked);
+    answer.ok_or("The mod scan is paused")?.map_err(|e| e.to_string())?
 }
 
 /// [folder, kit key] per mod file, what the kit's --mods and --key take.

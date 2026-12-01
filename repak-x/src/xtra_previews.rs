@@ -37,7 +37,9 @@ pub(crate) fn interrupt_texture_check() -> bool {
 
 /// Pause or Cancel of the checks: a texture check ends after its current mod (its run does not wait for it). Never waits.
 pub(crate) fn pause_texture_check() {
-    if *OWNER.lock().unwrap_or_else(|e| e.into_inner()) == Some("texcheck") {
+    // held over both: a preview run that takes the kit meanwhile is never the one told to stop
+    let owner = OWNER.lock().unwrap_or_else(|e| e.into_inner());
+    if *owner == Some("texcheck") {
         UPDATE_INTERRUPTED.store(true, std::sync::atomic::Ordering::Release);
         signal_texture_stop();
     }
@@ -798,12 +800,13 @@ static RUNNING: std::sync::Mutex<Option<u32>> = std::sync::Mutex::new(None);
 /// Stops a run now: ends the generator's whole process tree. Safe mid-render: the generator writes every preview to a
 /// temp file and renames it, and Windows frees its lock when it dies. The cancel file stays as a fallback (the generator
 /// checks it between mods) in case the kill fails.
-#[tauri::command(async)] // ending the run's processes can take a second: never on the window's thread
+#[tauri::command]
 pub fn cancel_mod_previews() -> Result<(), String> {
     STOPPED.store(true, std::sync::atomic::Ordering::SeqCst);
     std::fs::create_dir_all(previews_dir()).map_err(|e| e.to_string())?;
     std::fs::write(previews_dir().join("cancel"), b"").map_err(|e| e.to_string())?;
-    if let Some(pid) = *RUNNING.lock().unwrap() {
+    let running = *RUNNING.lock().unwrap();
+    if let Some(pid) = running {
         let mut kill = Command::new("taskkill");
         kill.args(["/PID", &pid.to_string(), "/T", "/F"]).stdout(Stdio::null()).stderr(Stdio::null());
         #[cfg(windows)]
@@ -811,7 +814,8 @@ pub fn cancel_mod_previews() -> Result<(), String> {
             use std::os::windows::process::CommandExt;
             kill.creation_flags(0x08000000); // CREATE_NO_WINDOW
         }
-        let _ = kill.status();
+        // it can take a second: never on the window's thread, which this runs on (so a Stop is never late to the next run)
+        std::thread::spawn(move || { let _ = kill.status(); });
     }
     Ok(())
 }

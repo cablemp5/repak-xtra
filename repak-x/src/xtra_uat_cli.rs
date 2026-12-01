@@ -17,7 +17,7 @@ static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Whoever waits for a tool's answer holds this: dropped (a scan stopped by Pause, the game, or an update drops the mod it
 /// is on), the work it asked for ends.
-struct Asked(std::sync::Arc<std::sync::atomic::AtomicBool>, Option<std::sync::mpsc::Receiver<()>>);
+pub(crate) struct Asked(std::sync::Arc<std::sync::atomic::AtomicBool>, Option<std::sync::mpsc::Receiver<()>>);
 impl Drop for Asked {
     fn drop(&mut self) {
         self.0.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -29,7 +29,7 @@ impl Drop for Asked {
 }
 
 /// An `Asked`, and what tells its work that nobody waits any more.
-fn asked() -> (Asked, impl Fn() -> bool + Send + Sync + Clone + 'static) {
+pub(crate) fn asked() -> (Asked, impl Fn() -> bool + Send + Sync + Clone + 'static) {
     let gone = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let told = gone.clone();
     (Asked(gone, None), move || told.load(std::sync::atomic::Ordering::Relaxed))
@@ -104,6 +104,9 @@ pub(crate) async fn extract(request: &VfxUatRequest<'_>) -> Option<Result<VfxUat
             let mut one_shot = || run_until(&mut cmd, &gone);
             // only for the game's own Paks folder: the server keeps one folder's containers loaded, and the material
             // check's one-container folders (xtra_vfx_check.rs alone) made the next mod's extract load the whole game again
+            if gone() {
+                return Err(GONE.into()); // before it costs anyone the serving command line
+            }
             let game = Path::new(&paks).file_name().is_some_and(|n| n.eq_ignore_ascii_case("Paks"));
             let served = if game { serve(&exe, &args, &gone) } else { None };
             let changed = || files(&out_dir).into_iter().filter(|(p, at)| before.get(p).is_none_or(|old| old != at)).map(|(p, _)| p).collect::<Vec<_>>();
@@ -153,6 +156,20 @@ pub(crate) async fn extract(request: &VfxUatRequest<'_>) -> Option<Result<VfxUat
     );
     drop(asked);
     answer
+}
+
+/// What a short run of the tool wrote (None when it failed). Dropped, it ends.
+pub(crate) async fn output(cmd: std::process::Command) -> Option<Vec<u8>> {
+    let (mut asked, gone) = asked();
+    let (ending, ended) = std::sync::mpsc::channel::<()>();
+    asked.1 = Some(ended);
+    let out = tokio::task::spawn_blocking(move || {
+        let _ending = ending;
+        output_until(cmd, &gone)
+    })
+    .await;
+    drop(asked);
+    out.ok().flatten().flatten()
 }
 
 /// Waits until no tool works on anything: the command line, then the library's calls. Not on an async thread.

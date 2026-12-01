@@ -236,6 +236,11 @@ pub(crate) fn held() -> bool {
     HELD.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// The background scans may not go on.
+pub(crate) fn stopping() -> bool {
+    held() || !background_free()
+}
+
 /// `work`, unless `stop` says so while it runs: None then, and `work` is dropped where it stands. The tool run it waited for
 /// is ended (xtra_uat_cli.rs Asked), and a decode the tool is in the middle of goes on alone with nobody to read it.
 async fn until<T>(stop: impl Fn() -> bool, work: impl std::future::Future<Output = T>) -> Option<T> {
@@ -252,7 +257,7 @@ async fn until<T>(stop: impl Fn() -> bool, work: impl std::future::Future<Output
 /// A background scan's look at one mod, unless the scan may not run any more: Pause, an update, or the game ends it in the
 /// middle of the mod (a large one takes a minute), which the next scan reads again. What it read of the game stays read.
 pub(crate) async fn unless_stopped<T>(work: impl std::future::Future<Output = T>) -> Option<T> {
-    let done = until(|| held() || !background_free(), work).await;
+    let done = until(stopping, work).await;
     if done.is_none() {
         note_stopped();
     }

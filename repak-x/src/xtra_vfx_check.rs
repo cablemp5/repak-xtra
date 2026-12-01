@@ -635,7 +635,8 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
         Lane(tauri::async_runtime::spawn(async move { extract(&pk, Some(&u), &names, &dir.join("mod")).await }))
     };
     let total = todo.len();
-    let mut next = todo.first().map(|j| start(j, lane(0)));
+    // (none is started for a scan that may not run any more: the loop's own question ends it)
+    let mut next = todo.first().filter(|_| !crate::xtra_vfx::stopping()).map(|j| start(j, lane(0)));
     for (i, j) in todo.iter().enumerate() {
         let this = next.take();
         // an update runs, or the game: the next scan goes on from here

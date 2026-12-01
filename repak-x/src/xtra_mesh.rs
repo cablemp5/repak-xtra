@@ -93,8 +93,8 @@ async fn check_mod(paks: &Path, usmap: &str, utoc: &Path, meshes: &[String], wor
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x0800_0000 | 0x0000_4000); // no window, below normal priority
         }
-        let out = tauri::async_runtime::spawn_blocking(move || cmd.output()).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
-        let Some(needs) = bone_count(&String::from_utf8_lossy(&out.stdout)) else { continue };
+        let Some(out) = crate::xtra_uat_cli::output(cmd).await else { continue };
+        let Some(needs) = bone_count(&String::from_utf8_lossy(&out)) else { continue };
         compared += 1;
         log::info!("[mesh] {mesh}: {needs} bones, the game's skeleton {have}");
         if needs > have {

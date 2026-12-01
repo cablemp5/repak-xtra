@@ -104,9 +104,9 @@ export const releaseScan = () => {
 export const scanHeld = () => run.held !== null
 /** `work`, unless Pause or Cancel comes first: then this ends with an error, and `work` goes on alone (what it finds still
  *  shows). For the parts of a run that cannot end in the middle: reading the game's files, a download. */
-export const unlessHeld = <T>(work: Promise<T>) => new Promise<T>((ok, no) => {
-  const look = () => { if (scanHeld()) { off(); no(new Error('paused')) } }
-  const off = subscribe(look)
+export const unlessHeld = <T>(work: Promise<T>, held = scanHeld, listen = subscribe) => new Promise<T>((ok, no) => {
+  const look = () => { if (held()) { off(); no(new Error('paused')) } }
+  const off = listen(look)
   work.then(v => { off(); ok(v) }, e => { off(); no(e) })
   look()
 })
@@ -145,18 +145,19 @@ if (import.meta.env.DEV) {
   run = keep
   // Pause ends a wait that cannot end by itself, and what it waited for still lands
   void (async () => {
-    const was = run.held
-    set({ held: null })
-    let landed = false
+    let held = false, landed = false
+    const told = new Set<() => void>()
+    const on = (l: () => void) => { told.add(l); return () => { told.delete(l) } }
+    const ask = <T>(work: Promise<T>) => unlessHeld(work, () => held, on)
     const work = new Promise<void>(ok => setTimeout(() => { landed = true; ok() }, 0))
-    const waited = unlessHeld(work).then(() => 'done', () => 'paused')
-    set({ held: 'paused' })
-    console.assert(await waited === 'paused' && !landed, 'unlessHeld: Pause ends the wait')
+    const waited = ask(work).then(() => 'done', () => 'paused')
+    held = true
+    told.forEach(l => l())
+    console.assert(await waited === 'paused' && !landed && told.size === 0, 'unlessHeld: Pause ends the wait')
     await work
     console.assert(landed, 'unlessHeld: the work goes on')
-    console.assert(await unlessHeld(Promise.resolve(1)).catch(() => 'paused') === 'paused', 'unlessHeld: paused already')
-    set({ held: null })
-    console.assert(await unlessHeld(Promise.resolve(1)) === 1, 'unlessHeld: not paused')
-    set({ held: was })
+    console.assert(await ask(Promise.resolve(1)).catch(() => 'paused') === 'paused', 'unlessHeld: paused already')
+    held = false
+    console.assert(await ask(Promise.resolve(1)) === 1 && told.size === 0, 'unlessHeld: not paused')
   })()
 }
