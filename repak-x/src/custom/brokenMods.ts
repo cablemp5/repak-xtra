@@ -5,7 +5,7 @@ import { useEffect, useSyncExternalStore } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { emit, listen } from '@tauri-apps/api/event'
 import { isModLoader } from './loadoutStore'
-import { releaseScan, scanEnded, scanHeld, scanPlan, scanStage, scanStarted } from './scanProgress'
+import { releaseScan, scanEnded, scanHeld, scanPlan, scanStage, scanStarted, unlessHeld } from './scanProgress'
 import { modBase, modStem } from './loadoutIdentity'
 
 /** usmapWait (Needs VFX update only): files it rebuilds that a patch newer than the saved USMAP changed. While it is not
@@ -145,40 +145,43 @@ export function useBrokenWatch(mods: { path: string; modified_date?: number; fil
     // null for a manual Check's mods first, which move no step. `weights`: what each of the run's steps weighs (about the
     // mods it reads), `scanned`: how many mods it scans
     let weights = [1], scanned = 0, passes: string[][][] = []
-    const step = (at: number | null, i: number) => { if (at !== null) scanStage(at + i, weights, scanned) }
+    const step = (at: number | null, i: number) => { if (at !== null && !scanHeld()) scanStage(at + i, weights, scanned) }
+    // Pause and Cancel end the run here: each scan ends in the middle of its mod (xtra_vfx.rs unless_stopped), and none
+    // after it starts
+    const on = () => live && !scanHeld()
     const scans = (vfx: string[], meshes: string[], at: number | null) => Promise.resolve()
-      .then(() => { step(at, 0); return live ? invoke<number>('xtra_vfx_layout_scan', { modPaths: vfx }) : 0 })
-      .then(found => (live && found ? check() : undefined))
+      .then(() => { step(at, 0); return on() ? invoke<number>('xtra_vfx_layout_scan', { modPaths: vfx }) : 0 })
+      .then(found => (live && found ? unlessHeld(check()) : undefined))
       // materials that match no current game copy wait for the deep pass at the end (deep, below)
-      .then(() => { step(at, 1); return live ? invoke<number>('xtra_vfx_check_scan', { modPaths: vfx, defer: true }) : 0 })
-      .then(found => (live && found ? check() : undefined))
-      .then(() => { step(at, 2); return live ? invoke<number>('xtra_layout_scan', { modPaths: vfx }) : 0 })
-      .then(checked => (live && checked ? check() : undefined))
+      .then(() => { step(at, 1); return on() ? invoke<number>('xtra_vfx_check_scan', { modPaths: vfx, defer: true }) : 0 })
+      .then(found => (live && found ? unlessHeld(check()) : undefined))
+      .then(() => { step(at, 2); return on() ? invoke<number>('xtra_layout_scan', { modPaths: vfx }) : 0 })
+      .then(checked => (live && checked ? unlessHeld(check()) : undefined))
       // and mesh mods whose skeleton the game rebuilt: more bones than it has gets May crash (xtra_mesh.rs)
-      .then(() => { step(at, 3); return live ? invoke<number>('xtra_mesh_scan', { modPaths: meshes }) : 0 })
-      .then(checked => (live && checked ? check() : undefined))
+      .then(() => { step(at, 3); return on() ? invoke<number>('xtra_mesh_scan', { modPaths: meshes }) : 0 })
+      .then(checked => (live && checked ? unlessHeld(check()) : undefined))
     // the slow part last: the materials check's search of the game's older containers, once every mod has its badges
     const deep = (vfx: string[], at: number | null) => Promise.resolve()
-      .then(() => { step(at, 4); return live ? invoke<number>('xtra_vfx_check_scan', { modPaths: vfx, defer: false }) : 0 })
-      .then(found => (live && found ? check() : undefined))
+      .then(() => { step(at, 4); return on() ? invoke<number>('xtra_vfx_check_scan', { modPaths: vfx, defer: false }) : 0 })
+      .then(found => (live && found ? unlessHeld(check()) : undefined))
     // last, textures the game cannot read (the preview kit's texture check, kit 19 and newer; xtra_viewer.rs): 5 mods a
     // run, so a Generate preview clicked meanwhile waits seconds, not minutes. The kit keeps each mod's answer until its
     // files change, so later runs cost little. Stops at the first refusal: previews running, no kit, or an older kit
     const textures = async (list: string[]) => {
-      if (!live || !(await invoke<boolean>('previews_available').catch(() => false))) return
+      if (!on() || !(await invoke<boolean>('previews_available').catch(() => false))) return
       const mods = list.filter(p => !isModLoader(p))
       let found = 0
       // 40 a run: the kit starts (and mounts the game) once per run, and a click on Rotate in 3D or Generate preview
       // stops it after its current mod (xtra_viewer.rs reserve_waiting), so it never waits on a whole run
       const BATCH = 40
-      for (let i = 0; i < mods.length && live; i += BATCH) {
+      for (let i = 0; i < mods.length && on(); i += BATCH) {
         scanStage(weights.length - 1, weights, scanned || mods.length, { at: i, total: mods.length, path: mods[i] })
         try { found += await invoke<number>('run_texcheck', { paths: mods.slice(i, i + BATCH) }) } catch { break }
       }
       if (live && found) await check()
     }
     const chain = (first?: Promise<boolean>): Promise<boolean> => !live ? Promise.resolve(false) : (planned = false, ticked = [], scanStarted(), invoke('xtra_scan_stopped').catch(() => false))
-      .then(() => first ?? check())
+      .then(() => unlessHeld(first ?? check()))
       .then(ok => { if (!ok) throw new Error('the first check failed') })
       .then(() => {
         // a Scan from the Mod Updater (its ticked mods, the ones that are on, or all) scans only the mods it asked for
@@ -205,16 +208,16 @@ export function useBrokenWatch(mods: { path: string; modified_date?: number; fil
         return live && forget.length ? invoke('xtra_scan_forget', { modPaths: forget }).catch(e => console.warn('[brokenMods] could not clear earlier checks', e)) : undefined
       })
       // new mappings change which mods wait for them (Waiting for mappings): the badges are read again
-      .then(() => (live ? invoke<{ updated?: boolean }>('vfx_check_usmap_update', { force: false }).catch(() => null) : null))
-      .then(u => (live && u?.updated ? verdictsChanged() : undefined)) // the Library and an open Mod Updater both read them again
+      .then(() => (live ? unlessHeld(invoke<{ updated?: boolean }>('vfx_check_usmap_update', { force: false }).catch(() => null)
+        .then(u => { if (live && u?.updated) void verdictsChanged() })) : undefined)) // the Library and an open Mod Updater both read them again
       // every mod for meshes: an update carries the original's meshes as they were, and nothing in the Mod Updater checks them
       // the passes planned above, each through every scan
       .then(() => {
         return passes.reduce<Promise<unknown>>((r, [v, m], i) => r.then(() => scans(v, m, 1 + 5 * i)).then(() => deep(v, 1 + 5 * i)), Promise.resolve())
       })
       .then(() => textures(list))
-      .then(() => (live ? invoke<boolean>('xtra_scan_stopped').catch(() => false) : true))
-      .then(stopped => live && !stopped, e => { console.warn('[brokenMods] background scan failed', e); return false })
+      .then(() => (on() ? invoke<boolean>('xtra_scan_stopped').catch(() => false) : true))
+      .then(stopped => live && !stopped, e => { if (!scanHeld()) console.warn('[brokenMods] background scan failed', e); return false })
       // runs take turns (queued), so this one's end is never another's. One the library outdated is not "paused":
       // the new list's own run follows
       // a run that stopped first (the game, a held scan, an old USMAP) keeps a manual Check's mods for the next one

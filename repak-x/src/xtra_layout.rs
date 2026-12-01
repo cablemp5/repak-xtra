@@ -564,7 +564,6 @@ pub async fn xtra_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>, sta
     let usmap_id = crate::xtra_vfx::usmap_hash(&usmap);
     let game = crate::xtra_broken::game_updated(&mods_dir);
     let vanilla = crate::xtra_vfx::vanilla_dir(&paks.to_string_lossy(), &usmap);
-    let work = std::env::temp_dir().join("repak-x").join("xclass").join(std::process::id().to_string());
     let store = store();
     let mut all = load(&store);
     let mut checked = 0;
@@ -572,6 +571,10 @@ pub async fn xtra_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>, sta
     // those and not the list
     let mut todo = Vec::new();
     for p in mod_paths {
+        if crate::xtra_vfx::held() {
+            crate::xtra_vfx::note_stopped();
+            break;
+        }
         let path = PathBuf::from(&p);
         if crate::xtra_builtins::in_folder(&path) {
             continue; // built-ins: xtra_builtins judges them by the game build they were made for, never these checks
@@ -583,13 +586,14 @@ pub async fn xtra_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>, sta
             continue;
         }
         let (st, pc) = (state.clone(), path.clone());
-        let Some(details) = tauri::async_runtime::spawn_blocking(move || crate::compute_mod_details(&pc, &st).ok()).await.ok().flatten() else { continue };
+        let Some(details) = crate::xtra_vfx::unless_held(tauri::async_runtime::spawn_blocking(move || crate::compute_mod_details(&pc, &st).ok())).await.and_then(|r| r.ok().flatten()) else { continue };
         // not kept: a file list that failed to read looks like no Blueprint, and would stay cleared once it reads
         if !details.has_blueprint {
             continue;
         }
         let (pk, files, before) = (paks.clone(), details.files.clone(), earlier(&all, &utoc));
-        let kept = tauri::async_runtime::spawn_blocking(move || before.filter(|d| crate::xtra_broken::untouched_since(&pk, &files, d.game))).await.ok().flatten();
+        let Some(kept) = crate::xtra_vfx::unless_held(tauri::async_runtime::spawn_blocking(move || before.filter(|d| crate::xtra_broken::untouched_since(&pk, &files, d.game)))).await else { continue };
+        let kept = kept.ok().flatten();
         if let Some(d) = kept {
             all.insert(crate::xtra_broken::decoder_key(&utoc, &usmap_id), Done { game, usmap: usmap_id.clone(), ..d });
             checked += 1; // the Library reads the verdicts again: a carried finding shows only then
@@ -602,6 +606,7 @@ pub async fn xtra_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>, sta
         return Ok(checked); // the rest is read once the USMAP matches the game
     }
     let total = todo.len();
+    let work = crate::xtra_vfx::run_work_dir("xclass")?;
     for (i, (p, path, utoc, size, modified, details)) in todo.into_iter().enumerate() {
         // asked only before the tool runs: a mod with nothing to read never counts as work left
         if !crate::xtra_vfx::background_may_run() {
@@ -611,9 +616,10 @@ pub async fn xtra_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>, sta
         let t = std::time::Instant::now();
         // seconds of file reads and JSON work between the tool runs: off the async workers
         let (pk, us, ut, wk, va) = (paks.clone(), usmap.clone(), utoc.clone(), work.clone(), vanilla.clone());
-        let outcome = tauri::async_runtime::spawn_blocking(move || tauri::async_runtime::block_on(check_mod(&pk, &us, &ut, &details.files, &wk, &va)))
+        let outcome = tauri::async_runtime::spawn_blocking(move || tauri::async_runtime::block_on(crate::xtra_vfx::unless_stopped(check_mod(&pk, &us, &ut, &details.files, &wk, &va))))
             .await
-            .unwrap_or_else(|e| Err(e.to_string()));
+            .unwrap_or_else(|e| Some(Err(e.to_string())));
+        let Some(outcome) = outcome else { break };
         match outcome {
             Ok(o) => {
                 let said = if o.reason.is_some() { "older than the game" } else if o.complete { "matches" } else { "partly read or unreadable, date rule stays" };
@@ -626,7 +632,7 @@ pub async fn xtra_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>, sta
             Err(e) => log::warn!("[layout] {p}: {e}"), // tried again by the next scan
         }
     }
-    let _ = std::fs::remove_dir_all(&work);
+    crate::xtra_vfx::drop_work(work);
     Ok(checked)
 }
 

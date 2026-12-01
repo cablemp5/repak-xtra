@@ -35,6 +35,14 @@ pub(crate) fn interrupt_texture_check() -> bool {
     true
 }
 
+/// Pause or Cancel of the checks: a texture check ends after its current mod (its run does not wait for it). Never waits.
+pub(crate) fn pause_texture_check() {
+    if *OWNER.lock().unwrap_or_else(|e| e.into_inner()) == Some("texcheck") {
+        UPDATE_INTERRUPTED.store(true, std::sync::atomic::Ordering::Release);
+        signal_texture_stop();
+    }
+}
+
 // The generator removes a stale cancel file at startup. Reassert this run's request on its output.
 pub(crate) fn signal_texture_stop() {
     if UPDATE_INTERRUPTED.load(std::sync::atomic::Ordering::Acquire)
@@ -790,7 +798,7 @@ static RUNNING: std::sync::Mutex<Option<u32>> = std::sync::Mutex::new(None);
 /// Stops a run now: ends the generator's whole process tree. Safe mid-render: the generator writes every preview to a
 /// temp file and renames it, and Windows frees its lock when it dies. The cancel file stays as a fallback (the generator
 /// checks it between mods) in case the kill fails.
-#[tauri::command]
+#[tauri::command(async)] // ending the run's processes can take a second: never on the window's thread
 pub fn cancel_mod_previews() -> Result<(), String> {
     STOPPED.store(true, std::sync::atomic::Ordering::SeqCst);
     std::fs::create_dir_all(previews_dir()).map_err(|e| e.to_string())?;

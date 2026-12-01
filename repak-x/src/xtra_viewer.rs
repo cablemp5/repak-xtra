@@ -195,6 +195,10 @@ fn run_kit(who: &'static str, extra: &str, jobs: &[(String, String)], set: Optio
         crate::xtra_vfx::note_stopped();
         return Err("Mod update in progress".into());
     }
+    if who == "texcheck" && crate::xtra_vfx::held() {
+        crate::xtra_vfx::note_stopped();
+        return Err("The mod scan is paused".into());
+    }
     let mut cmd = generator_command(paks, false)?;
     cmd.arg("--out").arg(previews_dir()).arg(extra);
     let mut dirs: Vec<&String> = jobs.iter().map(|(d, _)| d).collect();
@@ -264,6 +268,8 @@ pub(crate) fn reserve_waiting(who: &'static str) -> Result<crate::xtra_previews:
                 }
                 std::thread::sleep(std::time::Duration::from_millis(200))
             }
+            // a paused check's kit still ends its current mod: the resumed one waits for it
+            Err("texcheck") if !crate::xtra_vfx::held() && std::time::Instant::now() < until => std::thread::sleep(std::time::Duration::from_millis(200)),
             // the default skin exported in the background behind an open 3D view (Rotate3D.tsx): the click waits its
             // turn instead of answering "The 3D model is being prepared"
             Err("viewer" | "prepare") if who != "texcheck" && std::time::Instant::now() < until => std::thread::sleep(std::time::Duration::from_millis(200)),
@@ -386,7 +392,8 @@ pub async fn generate_default_viewer(app: AppHandle, target: String, state: Stat
 #[tauri::command]
 pub async fn run_texcheck(paths: Vec<String>, state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<usize, String> {
     let paks = paks_of(&state);
-    tauri::async_runtime::spawn_blocking(move || {
+    // Pause ends it here, the kit ends its current mod by itself (xtra_previews.rs pause_texture_check)
+    crate::xtra_vfx::unless_held(tauri::async_runtime::spawn_blocking(move || {
         // mods the kit already answered (or could not check) for these files and this game build: no kit start for
         // them, so most Library scans start none, and a game update asks again
         let game = paks.as_deref().map(|p| crate::xtra_broken::build_key(&crate::xtra_broken::game_containers(p))).unwrap_or_default();
@@ -425,8 +432,9 @@ pub async fn run_texcheck(paths: Vec<String>, state: State<'_, Arc<Mutex<crate::
             return Err("The texture check did not finish (a preview kit older than 19 has none). The details are in Logs.".to_string());
         }
         Ok(found)
-    })
+    }))
     .await
+    .ok_or("The mod scan is paused")?
     .map_err(|e| e.to_string())?
 }
 

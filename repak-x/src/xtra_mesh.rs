@@ -125,7 +125,6 @@ pub async fn xtra_mesh_scan(app: tauri::AppHandle, mod_paths: Vec<String>, state
     let Some(usmap) = crate::vfx_updater::commands::saved_usmap_path() else { return Ok(0) };
     let reads = crate::xtra_niagara::usmap_matches(&usmap, &paks);
     let game = crate::xtra_broken::game_updated(&mods_dir);
-    let work = std::env::temp_dir().join("repak-x").join("xmesh").join(std::process::id().to_string());
     let vanilla = crate::xtra_vfx::vanilla_dir(&paks.to_string_lossy(), &usmap);
     let parser = crate::xtra_vfx::parser_id();
     let mut all = load_done();
@@ -134,6 +133,10 @@ pub async fn xtra_mesh_scan(app: tauri::AppHandle, mod_paths: Vec<String>, state
     // those and not the list
     let mut todo = Vec::new();
     for p in mod_paths {
+        if crate::xtra_vfx::held() {
+            crate::xtra_vfx::note_stopped();
+            break;
+        }
         let path = PathBuf::from(&p);
         if crate::xtra_builtins::in_folder(&path) {
             continue; // built-ins: xtra_builtins judges them by the game build they were made for, never these checks
@@ -145,7 +148,7 @@ pub async fn xtra_mesh_scan(app: tauri::AppHandle, mod_paths: Vec<String>, state
         let Some((size, modified)) = crate::xtra_broken::file_stamp(&utoc) else { continue };
         let earlier = record(&all, &utoc).cloned();
         let (st, pc, pk) = (state.clone(), path.clone(), paks.clone());
-        let (meshes, kept) = tauri::async_runtime::spawn_blocking(move || {
+        let Some(looked) = crate::xtra_vfx::unless_held(tauri::async_runtime::spawn_blocking(move || {
             let d = crate::compute_mod_details(&pc, &st).ok()?;
             // an update the Mod Updater made carries the original's meshes as they were: its stamp says nothing about them,
             // so they are compared with every skeleton the game rebuilt
@@ -153,11 +156,9 @@ pub async fn xtra_mesh_scan(app: tauri::AppHandle, mod_paths: Vec<String>, state
             // a record from an earlier game still holds when no skeleton of its meshes was rebuilt since
             let kept = earlier.filter(|e| crate::xtra_broken::asset_list_complete(&pk) && crate::xtra_broken::meshes_with_rebuilt_skeleton(&pk, &d.files, e.game).is_empty());
             Some((crate::xtra_broken::meshes_with_rebuilt_skeleton(&pk, &d.files, made), kept))
-        })
-        .await
-        .ok()
-        .flatten()
-        .unwrap_or_default();
+        }))
+        .await else { continue };
+        let (meshes, kept) = looked.ok().flatten().unwrap_or_default();
         if let Some(e) = kept {
             all.insert(crate::xtra_broken::decoder_key(&utoc, parser), Done { game, ..e });
             n += 1; // the Library reads the verdicts again: a carried finding shows only then
@@ -172,13 +173,15 @@ pub async fn xtra_mesh_scan(app: tauri::AppHandle, mod_paths: Vec<String>, state
         return Ok(n); // the rest is read once the USMAP matches the game
     }
     let total = todo.len();
+    let work = crate::xtra_vfx::run_work_dir("xmesh")?;
     for (i, (p, path, utoc, size, modified, meshes)) in todo.into_iter().enumerate() {
         // asked only before the tool runs: a mod with nothing to read never counts as work left
         if !crate::xtra_vfx::background_may_run() {
             break;
         }
         crate::xtra_broken::scan_progress(&app, "meshes", i, total, &path);
-        match check_mod(&paks, &usmap, &utoc, &meshes, &work, &vanilla).await {
+        let Some(outcome) = crate::xtra_vfx::unless_stopped(check_mod(&paks, &usmap, &utoc, &meshes, &work, &vanilla)).await else { break };
+        match outcome {
             Ok(reason) => {
                 all.insert(crate::xtra_broken::decoder_key(&utoc, parser), Done { size, modified, game, parser: parser.to_string(), reason });
                 let _ = std::fs::write(store(), serde_json::to_string(&all).unwrap_or_default());
@@ -187,7 +190,7 @@ pub async fn xtra_mesh_scan(app: tauri::AppHandle, mod_paths: Vec<String>, state
             Err(e) => log::warn!("[mesh] {p}: {e}"), // tried again by the next scan
         }
     }
-    let _ = std::fs::remove_dir_all(&work);
+    crate::xtra_vfx::drop_work(work);
     Ok(n)
 }
 

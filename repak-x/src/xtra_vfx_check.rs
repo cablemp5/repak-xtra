@@ -568,6 +568,10 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
     // those and not the list
     let mut todo = Vec::new();
     for p in mod_paths {
+        if crate::xtra_vfx::held() {
+            crate::xtra_vfx::note_stopped();
+            break;
+        }
         let path = PathBuf::from(&p);
         if crate::xtra_builtins::in_folder(&path) {
             continue; // built-ins: xtra_builtins judges them by the game build they were made for, never these checks
@@ -581,7 +585,7 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
         // the file the answer is for: one replaced while it is listed or read is left to the next scan
         let Some(parts) = crate::xtra_uat_cli::files_of(&utoc) else { continue }; // half of it is there: not now
         let (st, pc, pk, u, before) = (state.clone(), path.clone(), paks.clone(), utoc.clone(), earlier(&done, &utoc).filter(|_| !again));
-        let read = tauri::async_runtime::spawn_blocking(move || {
+        let read = crate::xtra_vfx::unless_held(tauri::async_runtime::spawn_blocking(move || {
             let d = crate::compute_mod_details(&pc, &st).ok()?;
             // looked at in an earlier game update that rewrote none of its packages: the same files give the same answer
             let kept = before.filter(|g| crate::xtra_broken::untouched_since(&pk, &d.files, *g));
@@ -592,10 +596,9 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
                 None => crate::xtra_broken::material_instances_until(&pk, &u, &d.files, &|| !crate::xtra_vfx::background_may_run()),
             };
             Some((d.files, materials, kept))
-        })
+        }))
         .await
-        .ok()
-        .flatten();
+        .and_then(|r| r.ok().flatten());
         let Some((files, materials, kept)) = read else {
             continue; // its details could not be read this time: looked at again by the next scan
         };
@@ -622,14 +625,14 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
     // Two lanes: the next mod's extract (the tool's command line, a process of its own) runs while this one decodes (the
     // tool's library, one call at a time). Each lane has its own folder. Where no command line ships, both run in the
     // library one after the other, as before
-    let work = std::env::temp_dir().join("repak-x").join("xscan").join(std::process::id().to_string());
+    let work = crate::xtra_vfx::run_work_dir("xscan")?;
     let lane = |i: usize| work.join(format!("lane{}", i % 2));
     // where the game's older containers are linked for a mod whose materials match no current copy (as check() does)
     let beside = paks.parent().map(|c| c.join(".repakxtra-check"));
     let bases: Vec<PathBuf> = [Some(work.join("older")), beside.clone()].into_iter().flatten().collect();
     let start = |j: &Job, dir: PathBuf| {
         let (pk, u, names) = (paks.clone(), j.utoc.clone(), j.names.clone());
-        tauri::async_runtime::spawn(async move { extract(&pk, Some(&u), &names, &dir.join("mod")).await })
+        Lane(tauri::async_runtime::spawn(async move { extract(&pk, Some(&u), &names, &dir.join("mod")).await }))
     };
     let total = todo.len();
     let mut next = todo.first().map(|j| start(j, lane(0)));
@@ -637,32 +640,31 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
         let this = next.take();
         // an update runs, or the game: the next scan goes on from here
         if !crate::xtra_vfx::background_may_run() {
-            if let Some(h) = this {
-                let _ = h.await; // its process ends before the folder goes
-            }
-            break;
+            break; // its extract, and the next mod's, end with their lanes
         }
         crate::xtra_broken::scan_progress(&app, "materials", i, total, &j.path);
         next = todo.get(i + 1).map(|n| start(n, lane(i + 1)));
         let te = std::time::Instant::now();
-        let rels = match this {
-            Some(h) => h.await.unwrap_or_else(|e| Err(e.to_string())),
-            None => extract(&paks, Some(&j.utoc), &j.names, &lane(i).join("mod")).await,
-        };
-        log::info!("[vfx check] {}: extract waited {:.1}s", j.p, te.elapsed().as_secs_f64());
-        let r = match rels {
-            Ok(rels) => {
-                let _one = CHECKING.lock().await; // a Check for update the user started waits for this mod
-                if crate::xtra_uat_cli::files_of(&j.utoc).as_ref() != Some(&j.parts) {
-                    continue; // replaced since its extract (also while waiting for the lock): its own scan follows
-                }
-                // deep: older builds are read only for materials that match no current copy, so most mods cost nothing more
-                finish(&j.path, &usmap, &mods_dir, &paks, &lane(i), &bases, &j.files, j.all_known, &rels, true, defer, &j.parts).await
+        let look = async {
+            let rels = match this {
+                Some(mut h) => (&mut h.0).await.unwrap_or_else(|e| Err(e.to_string())),
+                None => extract(&paks, Some(&j.utoc), &j.names, &lane(i).join("mod")).await,
+            };
+            log::info!("[vfx check] {}: extract waited {:.1}s", j.p, te.elapsed().as_secs_f64());
+            let rels = match rels {
+                Ok(rels) => rels,
+                Err(e) => return Err(e),
+            };
+            let _one = CHECKING.lock().await; // a Check for update the user started waits for this mod
+            if crate::xtra_uat_cli::files_of(&j.utoc).as_ref() != Some(&j.parts) {
+                return Ok(None); // replaced since its extract (also while waiting for the lock): its own scan follows
             }
-            Err(e) => Err(e),
+            // deep: older builds are read only for materials that match no current copy, so most mods cost nothing more
+            finish(&j.path, &usmap, &mods_dir, &paks, &lane(i), &bases, &j.files, j.all_known, &rels, true, defer, &j.parts).await
         };
+        let Some(r) = crate::xtra_vfx::unless_stopped(look).await else { break };
         match r {
-            Ok(None) => {} // left for the deep pass: not remembered, so it is still to do
+            Ok(None) => {} // left for the deep pass, or replaced meanwhile: not remembered, so it is still to do
             Ok(Some(_)) => {
                 remember(&mut done, &j.utoc, &j.parts);
                 found += 1;
@@ -670,15 +672,26 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
             Err(e) => log::warn!("[vfx check] {}: {e}", j.p), // tried again by the next scan
         }
     }
-    if let Some(h) = next {
-        let _ = h.await;
+    drop(next);
+    save_found(); // what a save that failed left, and what a stopped search read
+    if let Some(b) = beside.filter(|b| b.exists()) {
+        // once no check reads through its links: one that was stopped here may be ending still
+        std::thread::spawn(move || {
+            crate::xtra_uat_cli::wait_idle();
+            let _one = CHECKING.blocking_lock();
+            let _ = std::fs::remove_dir_all(b);
+        });
     }
-    save_found(); // what a save that failed left
-    let _ = std::fs::remove_dir_all(&work);
-    if let Some(b) = beside {
-        let _ = std::fs::remove_dir_all(b);
-    }
+    crate::xtra_vfx::drop_work(work);
     Ok(found)
+}
+
+/// The next mod's extract, running beside this one's decode. Dropped (the scan stopped), it ends.
+struct Lane(tauri::async_runtime::JoinHandle<Result<Vec<String>, String>>);
+impl Drop for Lane {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 #[cfg(test)]
