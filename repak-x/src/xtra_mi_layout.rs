@@ -418,6 +418,141 @@ fn raw_count(p: &Path) -> Option<usize> {
     }
 }
 
+/// How many exports of each file (a .uasset's path) the tool cannot read with `usmap`. One that does not load has no entry.
+async fn raw_counts(files: Vec<String>, usmap: &str) -> Result<std::collections::HashMap<String, usize>, String> {
+    let req = crate::vfx_updater::uasset_tool::VfxUatRequest { action: "batch_raw_export_counts", file_paths: Some(files), usmap_path: Some(usmap), ..Default::default() };
+    let answer = crate::vfx_updater::uasset_tool::run_vfx_uat_request(Path::new(""), &req).await?;
+    if !answer.success {
+        return Err(answer.message);
+    }
+    Ok(answer.message.lines().filter_map(|l| l.split_once('\t')).filter_map(|(n, p)| Some((p.to_string(), n.parse().ok()?))).collect())
+}
+
+/// Each of `rels` (packages under `dir`), alone in a folder of its own under `work`, with how many exports `usmap` cannot read.
+/// Every one or an error.
+async fn raw_alone(dir: &Path, rels: &[String], usmap: &str, work: &Path) -> Result<Vec<usize>, String> {
+    let _ = std::fs::remove_dir_all(work);
+    let mut files = Vec::new();
+    for (i, r) in rels.iter().enumerate() {
+        let alone = work.join(i.to_string());
+        stage_links(dir, &alone, std::slice::from_ref(r))?;
+        files.push(alone.join(format!("{r}.uasset")).to_string_lossy().to_string());
+    }
+    let counts = raw_counts(files.clone(), usmap).await;
+    let _ = std::fs::remove_dir_all(work);
+    let counts = counts?;
+    files.iter().zip(rels).map(|(f, r)| counts.get(f).copied().ok_or_else(|| format!("{r} could not be read"))).collect()
+}
+
+/// Which files are in an older layout, by how many exports could not be read with today's mappings (`now`), with older ones
+/// (`then`, None: not read with any), and in the game's own copy (`game`, None: the game has none). Only a file that today's
+/// mappings read worse than older ones did, and than they read the game's own copy: what the tool cannot read in any
+/// layout, or an edit of the modder's, is no sign of one. Pure.
+fn older_by(now: usize, then: Option<usize>, game: Option<usize>) -> bool {
+    then.is_some_and(|t| t < now) && game.is_none_or(|g| g < now)
+}
+
+/// The older mappings that read `classes` (class names, or how they start) another way than today's and than the newer ones of the
+/// list do, newest first. Mappings that store them the same read such a file the same, so asking those again tells
+/// nothing: of the eight newest older builds, one or two do not. An error when none could be had, or one could not be compared.
+pub(crate) async fn older_readers(usmap: &str, classes: &'static [&'static str]) -> Result<Vec<String>, String> {
+    let build = usmap_build(usmap).ok_or("the mappings' build is not in their name")?;
+    let (mut out, mut had): (Vec<String>, bool) = (Vec::new(), false);
+    for older in older_usmaps(build, None).await {
+        let Some(u) = older.fetch().await else { continue };
+        had = true;
+        let mut other = moves_any(&u, usmap, classes)?;
+        for kept in &out {
+            other = other && moves_any(&u, kept, classes)?;
+        }
+        if other {
+            out.push(u);
+        }
+    }
+    if had { Ok(out) } else { Err("no older mappings could be read".into()) }
+}
+
+/// Whether any of `classes` is stored another way in the mappings at `old` than in those at `new`. Kept while the app runs: a
+/// comparison of two files takes a moment, and every mod asks for the same few.
+fn moves_any(old: &str, new: &str, classes: &'static [&'static str]) -> Result<bool, String> {
+    type Asked = (String, u64, String, u64, &'static [&'static str]);
+    static KNOWN: std::sync::Mutex<Vec<(Asked, bool)>> = std::sync::Mutex::new(Vec::new());
+    let len = |p: &str| std::fs::metadata(p).map(|m| m.len()).map_err(|e| format!("{p}: {e}"));
+    let asked: Asked = (old.to_string(), len(old)?, new.to_string(), len(new)?, classes);
+    if let Some((_, known)) = KNOWN.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(a, _)| *a == asked) {
+        return Ok(*known);
+    }
+    let moved = crate::xtra_usmap_diff::moved_between(Path::new(old), Path::new(new))?;
+    let any = moved.iter().any(|m| classes.iter().any(|c| m.starts_with(c)));
+    KNOWN.lock().unwrap_or_else(|e| e.into_inner()).push((asked, any));
+    Ok(any)
+}
+
+/// Of `rels` (packages of a mod, extracted under `dir`), those stored in an older game build's layout, read from the files
+/// themselves: today's mappings cannot read what an older build's can. No date is asked, and a file whose values the
+/// modder changed reads as whole as before. Measured on emotes and effects from before 4042190 and 3962284 (2026-12-01): each
+/// reads raw today and whole with its own build's, each current one the other way round, and one cooked in Unreal's editor (property
+/// names in the file) reads whole in every layout. `one`: the caller only asks whether there is any, so the ones found are not
+/// all. `classes`: what the files are of (older_readers). An error when it cannot be told.
+pub(crate) async fn in_older_layout(game_paks: &str, usmap: &str, dir: &Path, rels: &[String], work: &Path, classes: &'static [&'static str], one: bool) -> Result<Vec<String>, String> {
+    let now = raw_alone(dir, rels, usmap, &work.join("now")).await?;
+    let mut raw: Vec<(String, usize)> = rels.iter().cloned().zip(now).filter(|(_, n)| *n > 0).collect();
+    let mut found = Vec::new();
+    while !raw.is_empty() && (!one || found.is_empty()) {
+        let few: Vec<(String, usize)> = raw.drain(..if one { raw.len().min(4) } else { raw.len() }).collect();
+        found.extend(older_among(game_paks, usmap, dir, few, work, classes).await?);
+    }
+    Ok(found)
+}
+
+/// Of `open` (packages under `dir`, with how many exports today's mappings cannot read), those in an older layout.
+async fn older_among(game_paks: &str, usmap: &str, dir: &Path, mut open: Vec<(String, usize)>, work: &Path, classes: &'static [&'static str]) -> Result<Vec<String>, String> {
+    let readers = older_readers(usmap, classes).await?;
+    // every older build stores these classes as today's does: none of the files can be in another layout
+    let (mut read_any, mut found) = (readers.is_empty(), Vec::new());
+    for u in readers {
+        if open.is_empty() {
+            break;
+        }
+        let names: Vec<String> = open.iter().map(|(r, _)| r.clone()).collect();
+        let Ok(then) = raw_alone(dir, &names, &u, &work.join("then")).await else { continue };
+        read_any = true;
+        let (better, rest): (Vec<_>, Vec<_>) = open.into_iter().zip(then).partition(|((_, now), then)| then < now);
+        found.extend(better.into_iter().map(|((r, now), then)| (r, now, then)));
+        open = rest.into_iter().map(|(o, _)| o).collect();
+    }
+    if !read_any {
+        return Err("no older mappings could be read".into());
+    }
+    if found.is_empty() {
+        return Ok(Vec::new());
+    }
+    // the same once more, and the game's own copies of them, where it has any
+    let names: Vec<String> = found.iter().map(|(r, ..)| r.clone()).collect();
+    let again = raw_alone(dir, &names, usmap, &work.join("now")).await?;
+    let gx = work.join("game_own");
+    let _ = std::fs::remove_dir_all(&gx);
+    let req = crate::vfx_updater::uasset_tool::VfxUatRequest {
+        action: "extract_iostore_legacy",
+        game_paks: Some(game_paks.to_string()),
+        output_path: Some(gx.to_string_lossy().to_string()),
+        filter_patterns: Some(names.iter().map(|r| crate::xtra_niagara::filter_of(r)).collect()),
+        with_deps: Some(false),
+        ..Default::default()
+    };
+    let r = crate::vfx_updater::uasset_tool::run_vfx_uat_request(Path::new(""), &req).await?;
+    if !r.success {
+        return Err(format!("the game's copies could not be read: {}", r.message));
+    }
+    let have: Vec<String> = names.iter().filter(|r| gx.join(format!("{r}.uasset")).is_file()).cloned().collect();
+    let own: std::collections::HashMap<String, usize> = have.iter().cloned().zip(raw_alone(&gx, &have, usmap, &work.join("now")).await?).collect();
+    let _ = std::fs::remove_dir_all(&gx);
+    if found.iter().zip(&again).any(|((_, now, _), again)| now != again) {
+        return Err("two reads of the same files differ".into());
+    }
+    Ok(found.into_iter().filter(|(r, now, then)| older_by(*now, Some(*then), own.get(r).copied())).map(|(r, ..)| r).collect())
+}
+
 /// pipeline.ts, before packing: of `rels` (rebuilt packages under `dir`, no extension), those that do not read back
 /// with `usmap` as well as the JSON they were written from (under `json_dir`): no decode at all, or more exports the
 /// tool cannot read than that JSON had. The game's own files keep a few such exports (a KO prompt's widget: 6 of 562,
@@ -441,12 +576,7 @@ pub(crate) async fn verify(usmap_path: &str, dir: &str, rels: &[String], json_di
         // the JSON of 400 materials was 100 MB written and read back for one number each
         // named as stage_links wrote them (the extension added, never swapped in: a name may hold a dot)
         let path = |r: &str| input.join(format!("{r}.uasset")).to_string_lossy().to_string();
-        let req = crate::vfx_updater::uasset_tool::VfxUatRequest { action: "batch_raw_export_counts", file_paths: Some(rels.iter().map(|r| path(r)).collect()), usmap_path: Some(usmap_path), ..Default::default() };
-        let answer = crate::vfx_updater::uasset_tool::run_vfx_uat_request(Path::new(""), &req).await?;
-        if !answer.success {
-            return Err(format!("The rebuilt files could not be read back: {}", answer.message));
-        }
-        let back: std::collections::HashMap<&str, usize> = answer.message.lines().filter_map(|l| l.split_once('\t')).filter_map(|(n, p)| Some((p, n.parse().ok()?))).collect();
+        let back = raw_counts(rels.iter().map(|r| path(r)).collect(), usmap_path).await.map_err(|e| format!("The rebuilt files could not be read back: {e}"))?;
         use rayon::prelude::*;
         let source = |r: &str| raw_count(&Path::new(json_dir).join(format!("{r}.json")));
         Ok::<_, String>(
@@ -516,6 +646,17 @@ pub(crate) async fn game_copies(game_paks: &str, usmap: &str, rels: &[String], w
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn an_older_layout_is_what_only_older_mappings_read() {
+        assert!(older_by(4, Some(0), Some(0)), "an old emote: raw today, whole with its own build's mappings");
+        assert!(older_by(4, Some(0), None), "a package of the mod's own");
+        assert!(!older_by(0, Some(48), Some(0)), "a current effect an author edited: whole today, raw with the older ones");
+        assert!(!older_by(0, Some(0), Some(0)), "cooked with property names: whole in every layout");
+        assert!(!older_by(2, Some(2), Some(0)), "what the tool cannot read in any layout");
+        assert!(!older_by(2, Some(0), Some(2)), "the game's own copy reads no better");
+        assert!(!older_by(2, None, None), "no older mappings read it: not known");
+    }
 
     #[test]
     fn a_raw_export_reads_whole_only_when_its_class_did_not_move() {

@@ -146,3 +146,7 @@ one `count<TAB>path` line per file that loads. The app's read-back check before 
 asked for the whole JSON of every rebuilt file, 100 MB for a mod's 400 materials, to count the RawExport entries in it.
 The check went from 2.0 s to 1.0 s. One difference: a file that loads but whose JSON could not be written used to
 count as unreadable, and now counts by its exports. The packed mods are byte identical.
+
+`0026-skeletal-mesh-info-names-its-skeleton.patch`: `skeletal_mesh_info` also prints the package of the skeleton the mesh is bound
+to (`Skeleton Package: /Game/...`). The mesh check (`xtra_mesh.rs`) compared each mesh with the game's `<mesh>_Skeleton`, and a
+prop with a rig of its own, which the mod brings itself, was called May crash for it.

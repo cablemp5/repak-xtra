@@ -372,14 +372,27 @@ pub(crate) fn moved_lately() -> std::collections::HashSet<String> {
     moves().into_iter().flat_map(|m| m.structs).collect()
 }
 
-/// Whether the newest game build on disk moved `name`: an older file of that class is in the wrong layout today.
-pub(crate) fn newest_moved(name: &str) -> bool {
-    moves().iter().max_by_key(|m| m.build).is_some_and(|m| m.structs.iter().any(|s| s == name))
+/// A struct's last move known for certain, and when the build before it was out (Unix seconds, the depot's own commit of its
+/// USMAP): for a PC that has no older mappings.
+const KNOWN_MOVES: &[(&str, u64)] = &[("MaterialInstanceBasePropertyOverrides", 1_793_895_778)]; // 4042190, after 4008108 (2026-11-05)
+
+/// Whether a file made at `made` (Unix seconds) is from before a game build that moved `name`, for certain: a day or more older
+/// than the mappings of the build before that one. Never by the game's files: a reinstall gives them all new dates. A
+/// move whose date is not known says nothing.
+pub(crate) fn made_before_move(name: &str, made: u64) -> bool {
+    let dir = crate::vfx_updater::commands::managed_usmap_dir();
+    let times: HashMap<String, String> = std::fs::read_to_string(dir.join("repakxtra-usmap-times.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let out = |build: u64| {
+        let at = times.iter().find(|(n, _)| crate::xtra_niagara::usmap_build(n) == Some(build))?.1;
+        u64::try_from(chrono::DateTime::parse_from_rfc3339(at).ok()?.timestamp()).ok()
+    };
+    let known = KNOWN_MOVES.iter().filter(|(n, _)| *n == name).map(|(_, at)| *at);
+    let on_disk = moves().into_iter().filter(|m| m.structs.iter().any(|s| s == name)).filter_map(|m| out(m.from));
+    before(made, known.chain(on_disk))
 }
 
-/// The newest game build that moved `name` (among the USMAPs on disk).
-pub(crate) fn last_moved(name: &str) -> Option<u64> {
-    moves().iter().filter(|m| m.structs.iter().any(|s| s == name)).map(|m| m.build).max()
+fn before(made: u64, mut builds: impl Iterator<Item = u64>) -> bool {
+    made > 0 && builds.any(|at| made + 86_400 < at)
 }
 
 /// The layouts the Mod Updater handles: every moved property layout is rewritten (remap_headers, xtra_mi_layout.rs),
@@ -411,6 +424,16 @@ mod tests {
             .iter()
             .map(|(n, parent, count, props)| (n.to_string(), (parent.map(String::from), *count, props.iter().map(|(i, p, t)| (*i, 1, p.to_string(), t.to_string())).collect())))
             .collect()
+    }
+
+    #[test]
+    fn a_file_is_older_than_a_move_only_by_a_day_or_more() {
+        let at = 1_793_895_778;
+        assert!(before(at - 86_401, [at].into_iter()));
+        assert!(!before(at - 86_000, [at].into_iter()), "the same day");
+        assert!(!before(at + 5, [at].into_iter()));
+        assert!(!before(0, [at].into_iter()), "no date says nothing");
+        assert!(!before(1, std::iter::empty()), "no move known");
     }
 
     #[test]

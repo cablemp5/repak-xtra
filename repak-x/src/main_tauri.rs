@@ -64,6 +64,7 @@ mod xtra_library_files; // repakxtra: the part of a mod's file list the Library 
 mod xtra_details_cache; // repakxtra: the mod details cache kept between launches
 mod xtra_vfx; // repakxtra: VFX fixing after game updates
 mod xtra_niagara; // repakxtra: the VFX Updater's Niagara step
+mod xtra_anims; // repakxtra: animations in an older game build's layout
 mod xtra_mesh; // repakxtra: mesh mods against the game's rebuilt skeletons
 mod xtra_stamp; // repakxtra: what each update the Mod Updater made was built for
 mod xtra_tables; // repakxtra: DataTable and StringTable mods carried onto the game's current tables

@@ -1,0 +1,17 @@
+diff --git a/src/UAssetTool/Program.cs b/src/UAssetTool/Program.cs
+--- a/src/UAssetTool/Program.cs
++++ b/src/UAssetTool/Program.cs
+@@ -8107,6 +8107,13 @@
+                 {
+                     Console.WriteLine($"\n  === Reference Skeleton ===");
+                     Console.WriteLine($"    Bone Count: {skelMesh.ReferenceSkeleton.BoneCount}");
++                    // repakxtra: the package of the skeleton the mesh is bound to (0026), by its import
++                    foreach (var prop in skelMesh.Data)
++                        if (prop is ObjectPropertyData bound && prop.Name?.Value?.Value == "Skeleton" && bound.Value.IsImport())
++                        {
++                            var of = bound.Value.ToImport(asset);
++                            if (of.OuterIndex.IsImport()) Console.WriteLine($"    Skeleton Package: {of.OuterIndex.ToImport(asset).ObjectName}");
++                        }
+                     Console.WriteLine($"    RefBonePose Count: {skelMesh.ReferenceSkeleton.RefBonePose.Count}");
+                     Console.WriteLine($"    NameToIndexMap Count: {skelMesh.ReferenceSkeleton.NameToIndexMap.Count}");
+                     

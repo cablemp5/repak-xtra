@@ -66,7 +66,7 @@ pub(crate) async fn extract(request: &VfxUatRequest<'_>) -> Option<Result<VfxUat
     let one = ONE.lock().await;
     let (Some(paks), Some(out)) = (request.game_paks.clone(), request.output_path.clone()) else { return None };
     let filters = request.filter_patterns.clone().unwrap_or_default();
-    let (mod_path, with_deps, no_bulk) = (request.mod_path.clone(), request.with_deps.unwrap_or(false), request.no_bulk);
+    let (mod_path, with_deps, no_bulk, may_lack) = (request.mod_path.clone(), request.with_deps.unwrap_or(false), request.no_bulk, request.unnamed);
     let (mut asked, gone) = asked();
     let (ending, ended) = std::sync::mpsc::channel::<()>();
     asked.1 = Some(ended);
@@ -118,7 +118,7 @@ pub(crate) async fn extract(request: &VfxUatRequest<'_>) -> Option<Result<VfxUat
             let ran = match served {
                 // a running server that lost the game's class names (seen once, cause not found) writes them as
                 // __ScriptImport_<hash>__, which a good extract never does: it stops, and this request runs one-shot
-                Some((true, _)) if unnamed(&changed()) => {
+                Some((true, _)) if !may_lack && unnamed(&changed()) => {
                     log::warn!("[uat serve] an extract came back without the game's class names: the command line restarts, and this one runs one-shot");
                     reset();
                     one_shot()

@@ -215,7 +215,10 @@ pub(crate) fn compare<'a>(game: &'a Value, ours: &'a Value) -> Vec<Finding> {
                     out.push(found(Kind::Parent, name, true));
                 }
                 let theirs = o.variables(oe);
-                let mut mine: Vec<_> = g.variables(e).into_values().collect();
+                // an Animation Blueprint's nodes are variables the compiler names and only the class itself reaches: a rebuilt
+                // one has others, and nothing outside it asks for them
+                let anim = g.name(e["ClassIndex"].as_i64().unwrap_or(0)) == "AnimBlueprintGeneratedClass";
+                let mut mine: Vec<_> = g.variables(e).into_values().filter(|(n, _)| !anim || !(n.starts_with("AnimGraphNode_") || n.starts_with("__"))).collect();
                 mine.sort();
                 for (n, t) in mine {
                     match theirs.get(&n.to_ascii_lowercase()) {
@@ -386,6 +389,8 @@ fn holds_class(j: &Value) -> bool {
 /// show, never cleared on them (was 40, which left the rest of a large Blueprint mod unread).
 const MAX_PACKAGES: usize = 400;
 
+const PARTLY_LISTED: &str = "one of the game's containers could not be read, so its file list has gaps";
+
 /// What one check found: the May crash reason (None: its copies match), and whether it read all of the mod's packages.
 pub(crate) struct Outcome {
     pub reason: Option<String>,
@@ -400,8 +405,10 @@ pub(crate) struct Outcome {
 pub(crate) async fn check_mod(paks: &Path, usmap: &str, utoc: &Path, files: &[String], work: &Path, vanilla: &Path) -> Result<Outcome, String> {
     let have = crate::xtra_broken::rewritten_since(paks, files, 0).ok_or("the game's file list could not be read")?;
     let all: BTreeSet<String> = have.iter().filter(|f| is_layout_package(f)).map(|f| crate::xtra_niagara::package_rel(f)).collect();
+    // a part of the game's list: what is not on it may be the game's all the same, so nothing found is not a match
+    let listed = crate::xtra_broken::asset_list_complete(paks);
     if all.is_empty() {
-        return Ok(Outcome { reason: None, complete: true });
+        return if listed { Ok(Outcome { reason: None, complete: true }) } else { Err(PARTLY_LISTED.into()) };
     }
     // with no container to read, the extract hands back the game's own copies, which always match
     if !utoc.is_file() {
@@ -464,6 +471,9 @@ pub(crate) async fn check_mod(paks: &Path, usmap: &str, utoc: &Path, files: &[St
     let game_updated = crate::xtra_broken::game_containers(paks).iter().map(|c| c.2).max().unwrap_or(0);
     let before_update = crate::xtra_broken::file_stamp(utoc).is_some_and(|(_, modified)| modified < game_updated);
     let reason = reason(&found, before_update);
+    if reason.is_none() && !listed {
+        return Err(PARTLY_LISTED.into());
+    }
     // unreadable and nothing found: kept as not complete, so the date rule stays and it is not read again for nothing
     Ok(Outcome { complete: complete && half_read && (reason.is_some() || unreadable == 0), reason })
 }
@@ -689,6 +699,20 @@ mod tests {
         assert!(compare(&game, &game).is_empty());
         let more = widget(&[("Img_Bg", "ObjectProperty"), ("Mine", "BoolProperty")], &[("OnShow", vec![]), ("MyEvent", vec![])], &["Img_Bg", "Img_Mine"], false);
         assert!(compare(&game, &more).is_empty(), "{:?}", compare(&game, &more));
+    }
+
+    #[test]
+    fn an_animation_blueprints_own_nodes_are_no_finding() {
+        let anim = |vars: &[(&str, &str)]| {
+            let mut j = widget(vars, &[], &[], false);
+            j["Imports"].as_array_mut().unwrap().push(json!({ "ObjectName": "AnimBlueprintGeneratedClass", "OuterIndex": -1, "ClassName": "Class" }));
+            let n = j["Imports"].as_array().unwrap().len() as i64;
+            j["Exports"][0]["ClassIndex"] = json!(-n);
+            j
+        };
+        let game = anim(&[("AnimGraphNode_Slot_12", "StructProperty"), ("__AnimBlueprintMutables", "StructProperty"), ("Speed", "FloatProperty")]);
+        assert!(compare(&game, &anim(&[("AnimGraphNode_Slot_3", "StructProperty"), ("Speed", "FloatProperty")])).is_empty());
+        assert_eq!(kinds(&compare(&game, &anim(&[("AnimGraphNode_Slot_12", "StructProperty")]))), [(Kind::Variable, "Speed", false)], "a variable of its own is");
     }
 
     #[test]

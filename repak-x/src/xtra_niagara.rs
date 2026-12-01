@@ -628,6 +628,13 @@ pub(crate) fn tail_filter(rel: &str) -> String {
     parts.join("/")
 }
 
+/// The extract's filter for a package as the extract writes it: its whole path, which the tool finds by lookup (a name makes
+/// it test every game package, 0.65 s against 0.27 s for three), or folder and name where the path is not the tool's own
+/// (tail_filter).
+pub(crate) fn filter_of(rel: &str) -> String {
+    if rel.starts_with("Marvel/Content/") { format!("{rel}.uasset") } else { tail_filter(rel) }
+}
+
 /// The game's copies of `rels`, extracted and decoded with `usmap` into the cache under `vanilla` (kept for the next
 /// mod): (packages, JSON) folders. xtra_layout.rs reads the game's Blueprints through it too.
 pub(crate) async fn game_copies(game_paks: &str, usmap: &str, rels: &[String], work: &Path, vanilla: &Path, progress: &dyn VfxProgressSink) -> Result<(PathBuf, PathBuf), String> {
@@ -687,7 +694,7 @@ pub(crate) async fn game_copies(game_paks: &str, usmap: &str, rels: &[String], w
 // file and USMAP, so a mod is decoded once.
 
 pub(crate) fn layout_store() -> PathBuf {
-    crate::app_dir().join("repakxtra-vfx-layout.json")
+    crate::app_dir().join("repakxtra-vfx-layout-v2.json") // v2: an older layout is read from the file, never told from an edit
 }
 
 /// The mod file, game build, mappings, and parser must all match before reusing a layout verdict.
@@ -733,14 +740,15 @@ pub(crate) fn known_old_layout(mod_path: &Path, known: &Option<(String, HashMap<
     })
 }
 
-/// Whether any of `rels` (up to three of the mod's Niagara systems, package paths without extension) is in an older
-/// layout than the game's. One that cannot be read makes the answer unknown (an error), never "current". `extracted`:
-/// the run's own extract of the mod, else each probe is extracted from the mod's container.
+/// How the names of the classes a Niagara system is made of start.
+const CLASSES: &[&str] = &["Niagara"];
+
+/// Whether any of `rels` (the mod's Niagara systems, package paths without extension) is in an older layout than the game's. One
+/// that cannot be read makes the answer unknown (an error), never "current". `extracted`: the run's own extract of the mod,
+/// else they are extracted from the mod's container.
 async fn old_layout_of(game_paks: &str, usmap: &str, mod_utoc: &Path, rels: &[String], extracted: Option<&Path>, work: &Path, vanilla: &Path) -> Result<bool, String> {
     let progress = &crate::vfx_updater::progress::NoOpProgressSink;
     let t = std::time::Instant::now();
-    let rels: Vec<String> = rels.iter().take(3).cloned().collect();
-    let (gx, gj) = game_copies(game_paks, usmap, &rels, work, vanilla, progress).await?;
     let x = match extracted {
         Some(dir) if rels.iter().all(|r| dir.join(format!("{r}.uasset")).exists()) => dir.to_path_buf(),
         _ => {
@@ -755,7 +763,7 @@ async fn old_layout_of(game_paks: &str, usmap: &str, mod_utoc: &Path, rels: &[St
                 game_paks: Some(game_paks.to_string()),
                 mod_path: Some(mod_utoc.to_string_lossy().to_string()),
                 output_path: Some(x.to_string_lossy().to_string()),
-                filter_patterns: Some(rels.iter().map(|r| r.rsplit('/').next().unwrap_or(r).to_string()).collect()),
+                filter_patterns: Some(rels.iter().map(|r| filter_of(r)).collect()),
                 with_deps: Some(false),
                 ..Default::default()
             };
@@ -766,6 +774,18 @@ async fn old_layout_of(game_paks: &str, usmap: &str, mod_utoc: &Path, rels: &[St
             x
         }
     };
+    // every system, by what today's mappings cannot read of it
+    let read = crate::xtra_mi_layout::in_older_layout(game_paks, usmap, &x, rels, &work.join("older"), CLASSES, true).await;
+    if read.as_ref().is_ok_and(|old| !old.is_empty()) {
+        eprintln!("[niagara timing] old-layout check {:.1}s (old, {} systems)", t.elapsed().as_secs_f64(), rels.len());
+        return Ok(true);
+    }
+    // an older layout can also read whole with other values: the first three, shape by shape against the game's own. A shape
+    // that differs is the modder's edit (a property, an entry, or an export more) unless older mappings read it in the
+    // game's shape
+    let rels = &rels[..rels.len().min(3)];
+    let (gx, gj) = game_copies(game_paks, usmap, rels, work, vanilla, progress).await?;
+    read?;
     // each probe alone in its own folder (its own Content tree): it decodes seeing only itself, as before
     let (only, json) = (work.join("layout_only"), work.join("layout_json"));
     let _ = std::fs::remove_dir_all(&only);
@@ -776,31 +796,44 @@ async fn old_layout_of(game_paks: &str, usmap: &str, mod_utoc: &Path, rels: &[St
             listed.push(format!("{i}/{r}"));
         }
     }
-    std::fs::write(only.join("uasset_list.txt"), listed.join("\n")).map_err(|e| e.to_string())?;
+    let list = |names: &[String]| std::fs::write(only.join("uasset_list.txt"), names.join("\n")).map_err(|e| e.to_string());
+    list(&listed)?;
     to_json(usmap, &only, &json, progress).await?;
-    let mut unknown = None;
+    let differs = |i: usize, r: &str, json: &Path| -> Result<bool, String> {
+        if !gj.join(format!("{r}.json")).exists() {
+            return Err("the game's copy could not be read".into());
+        }
+        let m = read_json(&json.join(i.to_string()).join(format!("{r}.json"))).map_err(|_| "the mod's copy could not be read".to_string())?;
+        let g = read_json(&gj.join(format!("{r}.json")))?;
+        let (mb, _) = read_package(&x.join(format!("{r}.uasset")))?;
+        let (gb, _) = read_package(&gx.join(format!("{r}.uasset")))?;
+        Ok(shape_differs(&m, &g, &mb, &gb))
+    };
+    let mut open = Vec::new();
     for (i, r) in rels.iter().enumerate() {
-        let verdict = (|| -> Result<bool, String> {
-            if !gj.join(format!("{r}.json")).exists() {
-                return Err("the game's copy could not be read".into());
-            }
-            let m = read_json(&json.join(i.to_string()).join(format!("{r}.json"))).map_err(|_| "the mod's copy could not be read".to_string())?;
-            let g = read_json(&gj.join(format!("{r}.json")))?;
-            let (mb, _) = read_package(&x.join(format!("{r}.uasset")))?;
-            let (gb, _) = read_package(&gx.join(format!("{r}.uasset")))?;
-            Ok(shape_differs(&m, &g, &mb, &gb))
-        })();
-        match verdict {
-            Ok(true) => {
-                eprintln!("[niagara timing] old-layout check {:.1}s (old)", t.elapsed().as_secs_f64());
-                return Ok(true);
-            }
-            Ok(false) => {}
-            Err(e) => unknown = Some(e),
+        if differs(i, r, &json)? {
+            open.push(i);
         }
     }
-    eprintln!("[niagara timing] old-layout check {:.1}s", t.elapsed().as_secs_f64());
-    unknown.map_or(Ok(false), Err)
+    let (mut read_any, mut old) = (open.is_empty(), false);
+    if !open.is_empty() {
+        list(&open.iter().map(|i| format!("{i}/{}", rels[*i])).collect::<Vec<_>>())?;
+        let then = work.join("layout_then");
+        let readers = crate::xtra_mi_layout::older_readers(usmap, CLASSES).await?;
+        read_any = readers.is_empty(); // every older build stores them as today's does: the shape is the modder's
+        for u in readers {
+            if to_json(&u, &only, &then, progress).await.is_err() {
+                continue;
+            }
+            read_any = true;
+            if open.iter().any(|&i| differs(i, &rels[i], &then).is_ok_and(|d| !d)) {
+                old = true;
+                break;
+            }
+        }
+    }
+    eprintln!("[niagara timing] old-layout check {:.1}s{}", t.elapsed().as_secs_f64(), if old { " (old)" } else { "" });
+    if read_any { Ok(old) } else { Err("no older mappings could be read".into()) }
 }
 
 /// A mod file's path as a package path without extension, from "Marvel/Content/" on.
@@ -866,7 +899,10 @@ pub async fn xtra_vfx_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>,
         let Some(d) = details.and_then(|r| r.ok().flatten()).filter(|d| d.category == "VFX") else { continue };
         let probes: Vec<String> = probe_files(&paks, &d.files).iter().map(|f| crate::xtra_unjudged::written_rel(&package_rel(f))).collect();
         if probes.is_empty() {
-            cache.insert(key, false);
+            // none of the game's, by its whole list: with a part of it a system of the mod's may only not be listed
+            if crate::xtra_broken::asset_list_complete(&paks) {
+                cache.insert(key, false);
+            }
             continue;
         }
         todo.push((path, utoc, key, asked, probes));

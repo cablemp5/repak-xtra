@@ -148,7 +148,16 @@ async fn decode(out: &Path, rels: &[String], usmap: &str, json: &Path) -> Result
     std::fs::write(out.join("uasset_list.txt"), rels.join("\n")).map_err(|e| e.to_string())?;
     let _ = std::fs::remove_dir_all(json);
     crate::vfx_updater::pipeline::step_convert_mod_to_json(&PathBuf::new(), usmap, &out.to_string_lossy(), &json.to_string_lossy(), &NoOpProgressSink).await?;
-    Ok(shader_of(json, rels))
+    whole(shader_of(json, rels), rels)
+}
+
+/// A decode that lacks one of its files (a full disk, a tool that died) is an error, tried again: never a mod judged by the rest,
+/// nor a file today's mappings are taken not to read (xtra_mi_layout.rs relayout).
+fn whole(read: HashMap<String, String>, rels: &[String]) -> Result<HashMap<String, String>, String> {
+    match rels.iter().find(|r| !read.contains_key(&r.replace('\\', "/").to_lowercase())) {
+        Some(r) => Err(format!("{r} was not decoded")),
+        None => Ok(read),
+    }
 }
 
 /// extract, then decode into `json`.
@@ -391,10 +400,11 @@ async fn finish(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, work
             Built::Empty => {}
         }
     }
-    // the layout, read as the VFX Updater reads it before an update (the date only settles a file both layouts read whole)
+    // the layout, read as the VFX Updater reads it before an update. A date settles a file both layouts read whole only when it is
+    // older than the build that moved them, never by the game's own files (a reinstall gives them all new dates)
     let written = std::fs::metadata(&utoc).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
     let written = crate::xtra_stamp::made(&utoc, written);
-    let older = written < crate::xtra_broken::game_updated(mods_dir);
+    let older = crate::xtra_usmap_diff::made_before_move("MaterialInstanceBasePropertyOverrides", written);
     // today's decode is the one just made (mod_json): the relayout reads it rather than decoding the same files again
     let layout = crate::xtra_mi_layout::relayout(usmap, &work.join("mod"), rels, older, written, crate::xtra_mi_layout::Game::Json(&game_json), Some(&work.join("mod_json")), &work.join("relayout"), &NoOpProgressSink).await;
     let layout_ok = layout.as_ref().is_ok_and(|r| r.complete);
