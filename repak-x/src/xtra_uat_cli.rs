@@ -449,7 +449,13 @@ pub(crate) fn listing_until(utoc: &Path, paks: &Path, stop: &dyn Fn() -> bool) -
         cmd.creation_flags(0x0800_0000 | 0x0000_4000); // CREATE_NO_WINDOW, BELOW_NORMAL_PRIORITY_CLASS
     }
     let place = Place::take(stop)?;
-    let out = output_until(cmd, stop);
+    // through a listing server (0030): the process start and the game's class names once, not for every mod
+    let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().to_string()).collect();
+    let out = match list_served(&exe, &args, stop) {
+        Some(out) => Some(out),
+        None if stop() => None,
+        None => output_until(cmd, stop),
+    };
     drop(place);
     let Some(out) = out? else { return Some(None) };
     let lines: Vec<_> = String::from_utf8_lossy(&out).lines().filter_map(class_line).collect();
@@ -506,11 +512,17 @@ fn server_of(mut cmd: std::process::Command) -> std::io::Result<Server> {
 }
 
 fn ask(s: &mut Server, line: &str, stop: &dyn Fn() -> bool) -> std::io::Result<(bool, String)> {
+    ask_lines(s, line, stop).map(|(ok, _, log)| (ok, log))
+}
+
+/// `ask`, with what the request wrote before its done line (a listing's lines, newlines kept: the bytes a one-shot run writes).
+fn ask_lines(s: &mut Server, line: &str, stop: &dyn Fn() -> bool) -> std::io::Result<(bool, Vec<u8>, String)> {
     use std::io::Write;
     use std::sync::mpsc::RecvTimeoutError;
     s.stdin.write_all(line.as_bytes())?;
     s.stdin.write_all(b"\n")?;
     s.stdin.flush()?;
+    let mut wrote = Vec::new();
     loop {
         let line = match s.out.recv_timeout(std::time::Duration::from_millis(50)) {
             Ok(line) => line,
@@ -521,8 +533,48 @@ fn ask(s: &mut Server, line: &str, stop: &dyn Fn() -> bool) -> std::io::Result<(
         if stop() {
             return Err(std::io::Error::other(GONE));
         }
-        if let Some(answer) = done(&String::from_utf8_lossy(&line)) {
-            return Ok(answer);
+        if let Some((ok, log)) = done(&String::from_utf8_lossy(&line)) {
+            return Ok((ok, wrote, log));
+        }
+        wrote.extend_from_slice(&line);
+    }
+}
+
+/// The listing servers (serve asked for list_iostore, uassettool-patches 0030), never the extracts' SERVER, so a listing does not
+/// wait behind an extract: at most one for each LISTERS place, each listing mod after mod with the game's class names read once.
+static LIST_SERVERS: std::sync::Mutex<Vec<Server>> = std::sync::Mutex::new(Vec::new());
+
+/// The listing `args` (list_iostore) through a listing server: what it wrote, when it succeeded (None inside: it did not, as a one-shot
+/// run that fails). None: `stop` said so (it was ended), or no server could take it (an older command line, one that broke): the caller
+/// runs it one-shot.
+fn list_served(exe: &Path, args: &[String], stop: &dyn Fn() -> bool) -> Option<Option<Vec<u8>>> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static CANNOT: AtomicBool = AtomicBool::new(false);
+    if CANNOT.load(Ordering::Relaxed) || std::env::var("REPAKXTRA_UAT_SERVE").is_ok_and(|v| v.eq_ignore_ascii_case("off")) || args.iter().any(|a| a.contains('\x1f') || a.contains('\n')) {
+        return None;
+    }
+    let idle = LIST_SERVERS.lock().unwrap_or_else(|e| e.into_inner()).pop();
+    // (one that exited after idling 90 s is started again)
+    let mut s = match idle.map(|mut s| (matches!(s.child.try_wait(), Ok(None)), s)) {
+        Some((true, s)) => s,
+        _ => start(exe).ok()?,
+    };
+    match ask_lines(&mut s, &args.join("\x1f"), stop) {
+        // an older command line serves extracts only: every listing runs one-shot from now on
+        Ok((false, _, log)) if log.contains("serve runs extract_iostore_legacy only") => {
+            CANNOT.store(true, Ordering::Relaxed);
+            let _ = s.child.kill();
+            let _ = s.child.wait();
+            None
+        }
+        Ok((ok, wrote, _)) => {
+            LIST_SERVERS.lock().unwrap_or_else(|e| e.into_inner()).push(s);
+            Some(Some(wrote).filter(|_| ok))
+        }
+        Err(_) => {
+            let _ = s.child.kill();
+            let _ = s.child.wait();
+            None
         }
     }
 }
