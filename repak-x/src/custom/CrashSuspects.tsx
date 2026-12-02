@@ -29,10 +29,10 @@ type Details = { character_id?: string | null; character_name?: string | null; f
 type Hero = { id: string; name: string }
 export type CrashPayload = { crash_type?: string | null; asset_path?: string | null; character_id?: string | null; crash_folder?: string | null }
 /** `why`: the row's own evidence under its name ("Needs update", "Turned on Nov 21, 9:42 PM") */
-export type Suspect = { mod: Mod; reason: string; tier: Tier; why?: string }
+export type Suspect = { mod: Mod; reason: string; tier: Tier; why?: string; full?: string }
 /** What the dialog knows beyond the toast: the hero from the game's log, the mods the scan flagged, and the mods changed
  *  before the crash, each with its row's evidence */
-export type Evidence = { heroId?: string | null; flagged?: { path: string; why: string }[]; changed?: { path: string; why: string }[] }
+export type Evidence = { heroId?: string | null; flagged?: { path: string; why: string; full?: string }[]; changed?: { path: string; why: string }[] }
 
 const OPEN = 'repakxtra-crash-suspects'
 /** Crash folders the startup check reported (crashes from before the app started): their suspects are the mods on now,
@@ -67,7 +67,7 @@ export async function findSuspects(p: CrashPayload, on: Mod[], details: Record<s
   let failed = false
   const heroId = p.character_id || ev.heroId || null
   const byPath = new Map(on.map(m => [m.path, m]))
-  const extra = (tier: Tier, list: { path: string; why: string }[] = []) => list.flatMap(x => { const mod = byPath.get(x.path); return mod ? [{ mod, tier, reason: reasonFor(tier), why: x.why }] : [] })
+  const extra = (tier: Tier, list: { path: string; why: string; full?: string }[] = []) => list.flatMap(x => { const mod = byPath.get(x.path); return mod ? [{ mod, tier, reason: reasonFor(tier), why: x.why, full: x.full }] : [] })
   const found: Suspect[] = [...extra('flagged', ev.flagged), ...extra('changed', ev.changed)]
   if ((p.asset_path || heroId) && on.length) {
     const rows = await invoke<Tiered[]>('xtra_crash_tiers', { assetPath: p.asset_path ?? '', heroId, modPaths: on.map(m => m.path) })
@@ -98,7 +98,7 @@ export function changedMods(events: { t: number; kind: string; ok: string[] }[],
 export const flaggedMods = (on: Mod[]) => on.flatMap(m => {
   const v = verdictOf(m.path)
   // an encrypted mod's Needs update is about the Mod Updater reading it, not about crashing the game
-  return v && keptVerdict(v) && !v.reason.startsWith(ENCRYPTED) && (v.kind === 'vfx' || v.kind === 'risky') ? [{ path: m.path, why: `${verdictLabel(v.kind)}: ${v.reason}` }] : []
+  return v && keptVerdict(v) && !v.reason.startsWith(ENCRYPTED) && (v.kind === 'vfx' || v.kind === 'risky') ? [{ path: m.path, why: `${verdictLabel(v.kind)}. ${v.reason.split(/[.:]/)[0]}`, full: v.reason }] : []
 })
 
 /** The mod's file was written after the crash (seconds): a new copy, not the one the game had. */
@@ -240,7 +240,7 @@ export default function CrashSuspects({ deps, mods, details, heroes }: {
                           })}>
                             <span className="cs-row-text">
                               <span className="cs-name"><ModName name={name(s.mod.path)} /></span>
-                              {(s.why || !s.mod.enabled || replacedAfter(s.mod, ctx.time)) && <span className="cs-why" title={s.why}>{[!s.mod.enabled && 'Off now', replacedAfter(s.mod, ctx.time) && 'Replaced after the crash', s.why].filter(Boolean).join('. ')}</span>}
+                              {(s.why || !s.mod.enabled || replacedAfter(s.mod, ctx.time)) && <span className="cs-why" title={s.full ?? s.why}>{[!s.mod.enabled && 'Off now', replacedAfter(s.mod, ctx.time) && 'Replaced after the crash', s.why].filter(Boolean).join('. ')}</span>}
                             </span>
                           </Checkbox>
                         </li>
