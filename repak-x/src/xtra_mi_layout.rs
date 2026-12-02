@@ -525,6 +525,7 @@ pub(crate) async fn game_copies(game_paks: &str, usmap: &str, rels: &[String], w
     drop(held);
     let have: Vec<String> = ask.iter().filter(|r| out.join(format!("{r}.uasset")).is_file()).cloned().collect();
     stage(&out, &work.join("game_in"), &have, true).map_err(|_| UNREAD_COPIES)?; // a full disk, not the files
+    std::fs::create_dir_all(&json).map_err(|_| UNREAD_COPIES)?; // as is its folder
     to_json(usmap, &work.join("game_in"), &json, &NoOpProgressSink).await.map_err(|_| UNDECODED)?;
     if !keep {
         return Ok(json);

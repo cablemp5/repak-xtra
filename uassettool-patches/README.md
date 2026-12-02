@@ -167,6 +167,6 @@ marked container's listing takes about 5 s more (it opens the game's tables), th
 `0028-moved-classes-are-kept.patch`: the search for a class the game moved (0021) takes about 20 CPU seconds for each missing
 index, and each listing is a process of its own, so a scan made the same few searches again and again. Its answers, a miss
 too, are kept in the file the environment variable `UASSETTOOL_MOVED` names (`xtra_uat_cli.rs` `tool`), keyed by the SHA-256 of the
-script objects (never by a container's size or time) and closed by the SHA-256 of the file itself: another game's file, or one that is
+script objects and of the tool's own file (its size and time: a new build of the tool searches again, never by a container's size or time) and closed by the SHA-256 of the file itself: another game's file, or one that is
 cut short or changed, is no file. A class found is hashed once more at its place before it is used. Without the variable the tool
 searches as before.

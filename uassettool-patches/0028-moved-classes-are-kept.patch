@@ -11,7 +11,7 @@ diff --git a/src/UAssetTool/ZenPackage/ScriptObjectsDatabase.cs b/src/UAssetTool
  
 +    // repakxtra: FindMoved's answers, kept for these very script objects in the file UASSETTOOL_MOVED names (0028): one search is every
 +    // object under every package name, about 20 CPU seconds, and each listing is a process of its own. The answer is a pure
-+    // function of the script objects, so the file is keyed by their SHA-256, and its last line is the SHA-256 of what is
++    // function of the script objects and this tool's build, so the file is keyed by both (SHA-256), its last line the SHA-256 of what is
 +    // above it: another game's file, or one that is cut short or changed, is no file. A class found is hashed once more
 +    // at its place before it is used.
 +    private const string MovedMagic = "uassettool-moved-1 ";
@@ -93,7 +93,7 @@ diff --git a/src/UAssetTool/ZenPackage/ScriptObjectsDatabase.cs b/src/UAssetTool
 +            sha.AppendData(System.Text.Encoding.UTF8.GetBytes($"{path}\t{index:x16}\n"));
 +        foreach (ulong index in _scriptObjectsByIndex.Keys.Order())
 +            sha.AppendData(System.Text.Encoding.UTF8.GetBytes($"{index:x16}\n"));
-+        return Convert.ToHexString(sha.GetHashAndReset());
++        sha.AppendData(System.Text.Encoding.UTF8.GetBytes(Environment.ProcessPath is string exe && File.Exists(exe) ? $"tool\t{new FileInfo(exe).Length}\t{File.GetLastWriteTimeUtc(exe).Ticks}\n" : $"tool\t{Guid.NewGuid()}\n")); return Convert.ToHexString(sha.GetHashAndReset());
 +    }))!;
 +
 +    private static string Sha(byte[] data) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(data));
