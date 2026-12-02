@@ -512,11 +512,13 @@ export function VfxUpdaterPanel() {
         // listed only for its marks: kept only with a verdict (one whose classes are not compared yet has none, nor a check that
         // failed), or with a failed update kept for it, whose verdict that hides: its row keeps what went wrong. By its .utoc, as
         // the merges: a copy turned on or off since the list was read is the same mod
-        const failedAt = new Set(Object.entries(outcomes).filter(([, o]) => o.status === 'failed').map(([p]) => norm(utocOf(p))))
-        listed = listed.filter(m => !m.markedOnly || failedAt.has(norm(m.utoc)) || isUnsupported(m.path) || verdicts.some(v => norm(utocOf(v.path)) === norm(m.utoc)))
-        const inList = new Set(listed.map(m => norm(m.path)))
+        const failedAt = new Set(Object.entries(outcomes).filter(([, o]) => o.status === 'failed').map(([p]) => norm(p)))
+        const same = (m: Mod, path: string) => norm(m.path) === norm(path) || norm(m.utoc) === norm(utocOf(path))
+        listed = listed.filter(m => !m.markedOnly || [...failedAt].some(p => same(m, p)) || isUnsupported(m.path) || verdicts.some(v => same(m, v.path)))
+        // by path and by .utoc: a cached row of a copy turned on or off since is the same mod, never a second row
+        const inList = new Set(listed.flatMap(m => [norm(m.path), norm(m.utoc)]))
         const files = new Map(all.map(m => [norm(m.path), m]))
-        const risky: Mod[] = verdicts.filter(v => v.kind === 'risky' && !inList.has(norm(v.path)) && /\.pak$/i.test(v.path) && !skipsUpdater(v.path)).map(v => {
+        const risky: Mod[] = verdicts.filter(v => v.kind === 'risky' && !inList.has(norm(v.path)) && !inList.has(norm(files.get(norm(v.path))?.utoc_path || utocOf(v.path))) && /\.pak$/i.test(v.path) && !skipsUpdater(v.path)).map(v => {
           const m = files.get(norm(v.path))
           return { path: v.path, utoc: m?.utoc_path || utocOf(v.path), enabled: true, name: m?.custom_name?.trim() || modStem(fileName(v.path)).replace(/(_\d+)?_P$/i, ''),
             hero: m?.character_name ?? null, modified: m?.modified_date, risky: v.reason }
