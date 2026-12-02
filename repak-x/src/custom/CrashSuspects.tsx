@@ -1,7 +1,9 @@
-// repakxtra: crash suspects. The crash toast's "See suspects" opens a small list of the mods that were on and match the
-// crash (xtra_crash.rs xtra_crash_tiers): the ones holding the asset that crashed, then the ones changing the same skin,
-// then the same hero. When none match, the hero detection the Library uses (multi-hero mods). Checked ones turn off
-// together, with Undo.
+// repakxtra: crash suspects. The crash toast's "See suspects" opens a small list of the mods that were on when it crashed
+// (saved as the game started, xtra_mods_on_at) and match the crash: the ones holding the asset that crashed
+// (xtra_crash.rs xtra_crash_tiers), the ones the scan flagged, the ones changed since the launch before it
+// (crashTimeline.ts), then the ones changing the same skin, then the same hero (the crash's, else the game log's). When
+// none match, the hero detection the Library uses (multi-hero mods). Checked ones turn off together, with Undo. Below
+// the list, the same game log line and What changed? as Settings > Crash reports.
 import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { motion } from 'framer-motion'
@@ -11,7 +13,13 @@ import { useDialogFocus } from './dialogFocus'
 import { type KeepDeps, turnOffWithUndo } from './keepOne'
 import { nameKey } from './loadoutStore'
 import { ModName, plural } from './modName'
-import { type Tier, type Tiered, grouped, ordered, prechecked, reasonFor } from './crashTiers'
+import { type CrashFacts, type Tier, type Tiered, best, crashPlace, grouped, prechecked, reasonFor } from './crashTiers'
+import { crashTimeline, whenText } from './crashTimeline'
+import { keptVerdict, verdictLabel, verdictOf } from './brokenMods'
+import { modStem } from './loadoutIdentity'
+import { onKey } from './setupReport'
+import CrashLog from './CrashLog'
+import CrashChanges from './CrashChanges'
 import BisectPanel from './BisectPanel'
 import { OPEN_BISECT } from './crashBisect'
 import { APP_NAME } from './edition'
@@ -20,7 +28,11 @@ type Mod = { path: string; enabled?: boolean }
 type Details = { character_id?: string | null; character_name?: string | null; files?: string[] }
 type Hero = { id: string; name: string }
 export type CrashPayload = { crash_type?: string | null; asset_path?: string | null; character_id?: string | null; crash_folder?: string | null }
-export type Suspect = { mod: Mod; reason: string; tier: Tier }
+/** `why`: the row's own evidence under its name ("Needs update", "Turned on Nov 21, 9:42 PM") */
+export type Suspect = { mod: Mod; reason: string; tier: Tier; why?: string }
+/** What the dialog knows beyond the toast: the hero from the game's log, the mods the scan flagged, and the mods changed
+ *  before the crash, each with its row's evidence */
+export type Evidence = { heroId?: string | null; flagged?: { path: string; why: string }[]; changed?: { path: string; why: string }[] }
 
 const OPEN = 'repakxtra-crash-suspects'
 /** Crash folders the startup check reported (crashes from before the app started): their suspects are the mods on now,
@@ -51,20 +63,42 @@ export function heroSuspects(on: Mod[], details: Record<string, Details | undefi
 }
 
 /** The suspects, or 'failed' when the check could not run and nothing else matched (never read as "no match"). */
-export async function findSuspects(p: CrashPayload, on: Mod[], details: Record<string, Details | undefined>, heroes: Hero[]): Promise<Suspect[] | 'failed'> {
+export async function findSuspects(p: CrashPayload, on: Mod[], details: Record<string, Details | undefined>, heroes: Hero[], ev: Evidence = {}): Promise<Suspect[] | 'failed'> {
   let failed = false
-  if ((p.asset_path || p.character_id) && on.length) {
-    const rows = await invoke<Tiered[]>('xtra_crash_tiers', { assetPath: p.asset_path ?? '', heroId: p.character_id ?? null, modPaths: on.map(m => m.path) })
+  const heroId = p.character_id || ev.heroId || null
+  const byPath = new Map(on.map(m => [m.path, m]))
+  const extra = (tier: Tier, list: { path: string; why: string }[] = []) => list.flatMap(x => { const mod = byPath.get(x.path); return mod ? [{ mod, tier, reason: reasonFor(tier), why: x.why }] : [] })
+  const found: Suspect[] = [...extra('flagged', ev.flagged), ...extra('changed', ev.changed)]
+  if ((p.asset_path || heroId) && on.length) {
+    const rows = await invoke<Tiered[]>('xtra_crash_tiers', { assetPath: p.asset_path ?? '', heroId, modPaths: on.map(m => m.path) })
       .catch(() => { failed = true; return [] as Tiered[] })
-    const byPath = new Map(on.map(m => [m.path, m]))
     // the hero the backend matched on (the crashed asset's folder wins over the crash's id)
-    const heroName = (r: Tiered) => heroes.find(h => h.id === (r.hero ?? p.character_id))?.name
-    const found = ordered(rows).flatMap(r => { const mod = byPath.get(r.path); return mod ? [{ mod, tier: r.tier, reason: reasonFor(r.tier, heroName(r), r.other_skin) }] : [] })
-    if (found.length) return found
+    const heroName = (r: Tiered) => heroes.find(h => h.id === (r.hero ?? heroId))?.name
+    found.push(...rows.flatMap(r => { const mod = byPath.get(r.path); return mod ? [{ mod, tier: r.tier, reason: reasonFor(r.tier, heroName(r), r.other_skin) }] : [] }))
   }
-  const hero = p.character_id ? heroSuspects(on, details, heroes, p.character_id) : []
-  return hero.length || !failed ? hero : 'failed'
+  if (!found.some(s => s.tier === 'asset' || s.tier === 'skin' || s.tier === 'hero') && heroId) found.push(...heroSuspects(on, details, heroes, heroId))
+  return found.length || !failed ? best(found) : 'failed'
 }
+
+/** The mods (of `on`) a timeline says were installed, replaced, turned on, or updated before the crash, newest change
+ *  each, as the row's evidence. A timeline keeps mod names (xtra_activity.rs mod_name): the file name without its
+ *  priority suffix. Pure. */
+export function changedMods(events: { t: number; kind: string; ok: string[] }[], on: Mod[]): { path: string; why: string }[] {
+  const verb: Record<string, string> = { install: 'Installed', replace: 'Replaced with a new copy', enable: 'Turned on', update: 'Updated in the Mod Updater', loadout: 'Switched by a loadout' }
+  const name = (path: string) => modStem(path.split(/[\\/]/).pop()!).replace(/(_\d+)?_P$/i, '').toLowerCase()
+  const latest = new Map<string, { t: number; kind: string }>()
+  for (const e of events) if (verb[e.kind]) for (const n of e.ok) { const k = n.toLowerCase(); if ((latest.get(k)?.t ?? -1) <= e.t) latest.set(k, e) }
+  return on.flatMap(m => { const e = latest.get(name(m.path)); return e ? [{ path: m.path, why: `${verb[e.kind]} ${whenText(e.t)}` }] : [] })
+}
+
+/** The mods (of `on`) whose scan badge says they can crash the game: Needs update or May crash, with the badge's reason. */
+export const flaggedMods = (on: Mod[]) => on.flatMap(m => {
+  const v = verdictOf(m.path)
+  return v && keptVerdict(v) && (v.kind === 'vfx' || v.kind === 'risky') ? [{ path: m.path, why: `${verdictLabel(v.kind)}: ${v.reason}` }] : []
+})
+
+/** The UECC folder's name, the id the crash's history and log are read by. */
+const crashId = (folder?: string | null) => folder?.split(/[\\/]/).filter(Boolean).pop() ?? ''
 
 const name = nameKey
 
@@ -74,6 +108,8 @@ export default function CrashSuspects({ deps, mods, details, heroes }: {
 }) {
   const [crash, setCrash] = useState<{ payload: CrashPayload; previous: boolean } | null>(null)
   const [suspects, setSuspects] = useState<Suspect[] | null>(null)
+  // atCrash: the mods on when it crashed are known (else the mods on now), place: where it crashed when not the game's code
+  const [ctx, setCtx] = useState<{ atCrash: boolean; place: string | null; time?: number }>({ atCrash: false, place: null })
   const [failed, setFailed] = useState(false)
   const [picked, setPicked] = useState<Set<string>>(new Set())
   const [busy, setBusy] = useState(false)
@@ -90,33 +126,51 @@ export default function CrashSuspects({ deps, mods, details, heroes }: {
   // focus moves into the dialog, Tab stays in it, and it goes back to the toast's button on close
   const { ref, onKeyDown } = useDialogFocus(Boolean(crash), () => setCrash(null))
   useEffect(() => {
-    const open = (e: Event) => { setCrash((e as CustomEvent).detail); setSuspects(null); setFailed(false); setShowFile(false) }
+    const open = (e: Event) => { setCrash((e as CustomEvent).detail); setSuspects(null); setFailed(false); setShowFile(false); setCtx({ atCrash: false, place: null }) }
     window.addEventListener(OPEN, open)
     return () => window.removeEventListener(OPEN, open)
   }, [])
   useEffect(() => {
     if (!crash) return
     let live = true
-    findSuspects(crash.payload, mods.filter(m => m.enabled), details, heroes).then(found => {
+    void (async () => {
+      const id = crashId(crash.payload.crash_folder)
+      const quiet = <T,>(p: Promise<T>) => p.catch(() => null)
+      // the newest report has the module it crashed in; an older one (two crashes before See suspects) only its time
+      const newest = id ? await quiet(invoke<CrashFacts & { id: string; time: number }>('xtra_newest_crash')) : null
+      const time = newest?.id === id ? newest.time : id ? (await quiet(invoke<{ id: string; time: number }[]>('xtra_recent_crashes')))?.find(c => c.id === id)?.time : undefined
+      const [onThen, log, timeline] = await Promise.all([
+        time ? quiet(invoke<string[] | null>('xtra_mods_on_at', { time })) : null,
+        crash.payload.character_id || !id ? null : quiet(invoke<{ hero_id?: string | null }>('xtra_crash_log_summary', { id })),
+        id ? crashTimeline(id) : null,
+      ])
+      const keys = onThen && new Set(onThen)
+      const on = keys ? mods.filter(m => keys.has(onKey(m.path))) : mods.filter(m => m.enabled)
+      const found = await findSuspects(crash.payload, on, details, heroes, { heroId: log?.hero_id, flagged: flaggedMods(on), changed: changedMods(timeline?.events ?? [], on) })
       if (!live) return
       const s = found === 'failed' ? [] : found
+      const place = newest?.id === id ? crashPlace(newest) : null
+      setCtx({ atCrash: Boolean(keys), place, time })
       setFailed(found === 'failed')
       setSuspects(s)
-      setPicked(new Set(prechecked(s).map(x => x.mod.path)))
-    })
+      // a crash outside the game's code: nothing checked, the mods are less likely the cause. One turned off since: not again
+      setPicked(new Set(place ? [] : prechecked(s).filter(x => x.mod.enabled).map(x => x.mod.path)))
+    })()
     return () => { live = false }
   }, [crash])   // once per opening: the list does not reshuffle while it is open
   const bisect = <BisectPanel deps={deps} mods={mods} />
   if (!crash) return bisect
   const close = () => setCrash(null)
   const turnOff = async () => {
-    const chosen = (suspects ?? []).filter(s => picked.has(s.mod.path)).map(s => s.mod)
+    const chosen = (suspects ?? []).filter(s => picked.has(s.mod.path) && s.mod.enabled).map(s => s.mod)
     setBusy(true)
     const done = await turnOffWithUndo(deps, chosen, 'Suspects off', chosen.length === 1 ? `Turned off ${name(chosen[0].path)}.` : `Turned off ${plural(chosen.length, 'mod')}.`)
     setBusy(false)
     if (done) close()
   }
   const p = crash.payload
+  const id = crashId(p.crash_folder)
+  const was = ctx.atCrash ? 'was' : 'is'
   return (<>{bisect}
     <div className="modal-overlay" onClick={close}>
       <motion.div className="modal-content cs-modal" role="dialog" aria-modal="true" aria-label="Crash suspects" onClick={e => e.stopPropagation()}
@@ -126,7 +180,7 @@ export default function CrashSuspects({ deps, mods, details, heroes }: {
           <div>
             <h2>Crash suspects</h2>
             {/* the plain words first, the error and the file for whoever wants them, with Copy (Tesler) */}
-            <p className="cs-lead">{suspects?.length === 0 ? 'No mod that is on matches this crash.' : 'These mods that are on match the crash, closest first.'}</p>
+            <p className="cs-lead">{suspects?.length === 0 ? `No mod that ${was} on matches this crash.` : `These mods that ${ctx.atCrash ? 'were on when it crashed' : 'are on'} match the crash, closest first.`}</p>
             {(p.crash_type || p.asset_path) && (
               <details className="cs-file" onToggle={e => setShowFile(e.currentTarget.open)}>
                 <summary>Crash details</summary>
@@ -147,7 +201,10 @@ export default function CrashSuspects({ deps, mods, details, heroes }: {
           <button className="modal-close" onClick={close} aria-label="Close">×</button>
         </div>
         <div className="modal-body cs-body">
-          {crash.previous && <p className="cs-note">This crash happened before {APP_NAME} started, and its report does not say which mods were on. These are the mods that are on now.</p>}
+          {ctx.place && <p className="cs-place">{ctx.place}</p>}
+          {suspects !== null && !ctx.atCrash && (crash.previous
+            ? <p className="cs-note">This crash happened before {APP_NAME} started, and its report does not say which mods were on. These are the mods that are on now.</p>
+            : <p className="cs-note">Which mods were on when it crashed was not saved. These are the mods that are on now.</p>)}
           {suspects === null
             ? <p className="cs-empty">Looking through the mods that are on…</p>
             : suspects.length === 0
@@ -161,12 +218,16 @@ export default function CrashSuspects({ deps, mods, details, heroes }: {
                       <h3 className="cs-group-title">{g.title}</h3>
                       <ul className="cs-list">{g.rows.map(s => (
                         <li key={s.mod.path}>
-                          <Checkbox size="sm" checked={picked.has(s.mod.path)} onChange={(v: boolean) => setPicked(prev => {
+                          {/* a mod turned off since the crash stays listed (it was on then), but there is nothing to turn off */}
+                          <Checkbox size="sm" isDisabled={!s.mod.enabled} checked={picked.has(s.mod.path) && Boolean(s.mod.enabled)} onChange={(v: boolean) => setPicked(prev => {
                             const next = new Set(prev)
                             if (v) next.add(s.mod.path); else next.delete(s.mod.path)
                             return next
                           })}>
-                            <span className="cs-name"><ModName name={name(s.mod.path)} /></span>
+                            <span className="cs-row-text">
+                              <span className="cs-name"><ModName name={name(s.mod.path)} /></span>
+                              {(s.why || !s.mod.enabled) && <span className="cs-why" title={s.why}>{[!s.mod.enabled && 'Off now', s.why].filter(Boolean).join('. ')}</span>}
+                            </span>
                           </Checkbox>
                         </li>
                       ))}</ul>
@@ -175,6 +236,14 @@ export default function CrashSuspects({ deps, mods, details, heroes }: {
                   {/* the matches are a guess from file names: the test finds the mod for sure */}
                   <p className="cs-note">Not sure it is one of these? <button type="button" className="bs-link" onClick={() => { close(); window.dispatchEvent(new Event(OPEN_BISECT)) }}>Find the crashing mod</button> by playing.</p>
                 </>}
+          {/* the same game log line and What changed? as Settings > Crash reports (Jakob), folded, after the list */}
+          {id && suspects !== null && (
+            <section className="cs-log" aria-label="About this crash">
+              <h3 className="cs-group-title">About this crash</h3>
+              <CrashLog id={id} time={ctx.time ?? Math.floor(Date.now() / 1000)} alert={deps.alert} modPaths={mods.map(m => m.path)} />
+              <CrashChanges id={id} />
+            </section>
+          )}
         </div>
         <div className="modal-footer cs-footer">
           {/* the reassurance at the risky click: it can be undone, and the button says how many */}
@@ -205,4 +274,7 @@ if (import.meta.env.DEV) {
   const s = heroSuspects(on, details, heroes, '1026')
   console.assert(s.map(x => x.mod.path).join() === 'a.pak,b.pak' && s[0].reason === 'Black Panther', 'hero suspects: own id and multi-hero files', s)
   console.assert(heroSuspects(on, details, heroes, '9999').length === 0, 'an unknown hero id names no suspects')
+  const mods = [{ path: 'C:/m/~mods/Cool Wheel_9999999_P.pak' }, { path: 'C:/m/~mods/Other_P.bak_repak' }, { path: 'C:/m/~mods/Kept.pak' }]
+  const ch = changedMods([{ t: 100, kind: 'install', ok: ['Cool Wheel'] }, { t: 200, kind: 'enable', ok: ['cool wheel', 'Other'] }, { t: 300, kind: 'delete', ok: ['Kept'] }], mods)
+  console.assert(ch.map(c => c.path.split('/').pop()).join() === 'Cool Wheel_9999999_P.pak,Other_P.bak_repak' && ch[0].why.startsWith('Turned on '), 'changed mods by name, newest change, never a delete', ch)
 }
