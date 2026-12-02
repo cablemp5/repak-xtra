@@ -620,6 +620,40 @@ pub(crate) fn filter_of(rel: &str) -> String {
     if rel.starts_with("Marvel/Content/") { format!("{rel}.uasset") } else { tail_filter(rel) }
 }
 
+/// After an extract by filter_of: the ones of `rels` it did not bring (`got` false) that went by whole path, asked again by folder and
+/// name. An index that spells a path another way (no container of today's game does) brings nothing by path, and the name always found it.
+pub(crate) fn by_name_again(rels: &[String], got: impl Fn(&str) -> bool) -> Vec<String> {
+    rels.iter().filter(|r| r.starts_with("Marvel/Content/") && !got(r)).map(|r| tail_filter(r)).collect()
+}
+
+/// `req` asked by name again (by_name_again's patterns) into a folder of its own, from which only the packages of `rels` missing in `out`
+/// move over: a retry that fails, or writes part of a package, never touches what the first extract wrote. Whether it ran to its end and every
+/// package it brought moved whole (false: the caller is told one is missing).
+pub(crate) async fn extract_again(mut req: crate::vfx_updater::uasset_tool::VfxUatRequest<'_>, rels: &[String], out: &Path) -> bool {
+    let lost: Vec<&String> = rels.iter().filter(|r| r.starts_with("Marvel/Content/") && !out.join(format!("{r}.uasset")).is_file()).collect();
+    let side = out.with_extension("again");
+    let _ = std::fs::remove_dir_all(&side);
+    req.output_path = Some(side.to_string_lossy().to_string());
+    req.filter_patterns = Some(lost.iter().map(|r| tail_filter(r)).collect());
+    let ok = crate::vfx_updater::uasset_tool::run_vfx_uat_request(&PathBuf::new(), &req).await.is_ok_and(|r| r.success);
+    let mut all_moved = true;
+    if ok {
+        // each package whole or not at all: one whose part could not move (a reader holds it) is taken back out, and the caller is told
+        for r in &lost {
+            let parts: Vec<(PathBuf, PathBuf)> = ["uasset", "uexp", "ubulk", "uptnl"].iter().map(|x| (side.join(format!("{r}.{x}")), out.join(format!("{r}.{x}")))).filter(|(from, _)| from.is_file()).collect();
+            // (a .uasset is a package only with its .uexp: one whose .uexp cannot be seen is no whole package)
+            let paired = parts.iter().any(|(f, _)| f.extension().is_some_and(|x| x == "uexp")) || !parts.iter().any(|(f, _)| f.extension().is_some_and(|x| x == "uasset"));
+            let moved = paired && parts.first().and_then(|(_, to)| to.parent()).is_some_and(|p| std::fs::create_dir_all(p).is_ok()) && parts.iter().all(|(from, to)| std::fs::rename(from, to).is_ok());
+            if !moved && !parts.is_empty() {
+                parts.iter().for_each(|(_, to)| drop(std::fs::remove_file(to)));
+                all_moved = false;
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&side);
+    ok && all_moved
+}
+
 /// The game's copies of `rels`, extracted and decoded with `usmap` into the cache under `vanilla` (kept for the next
 /// mod): (packages, JSON) folders. xtra_layout.rs reads the game's Blueprints through it too.
 pub(crate) async fn game_copies(game_paks: &str, usmap: &str, rels: &[String], work: &Path, vanilla: &Path, progress: &dyn VfxProgressSink) -> Result<(PathBuf, PathBuf), String> {
@@ -644,17 +678,28 @@ pub(crate) async fn game_copies(game_paks: &str, usmap: &str, rels: &[String], w
         let _ = std::fs::remove_dir_all(&fresh);
         // without dependencies: the decode below runs on a folder holding only these, so the dependency packages a
         // usual extract adds were written and never read (the same JSON, a fraction of the extract)
-        let req = crate::vfx_updater::uasset_tool::VfxUatRequest {
+        let mut req = crate::vfx_updater::uasset_tool::VfxUatRequest {
             action: "extract_iostore_legacy",
             game_paks: Some(game_paks.to_string()),
             output_path: Some(fresh.to_string_lossy().to_string()),
-            filter_patterns: Some(missing.iter().map(|r| tail_filter(r)).collect()),
+            // by whole path where the tool indexes it (gate_c.py: the same files, a fraction of the time)
+            filter_patterns: Some(missing.iter().map(|r| filter_of(r)).collect()),
             with_deps: Some(false),
             ..Default::default()
         };
         let r = crate::vfx_updater::uasset_tool::run_vfx_uat_request(&PathBuf::new(), &req).await?;
         if !r.success {
-            return Err(format!("one of the game's files could not be read: {}", r.message));
+            // the request by whole path failed as a whole: main's own request by folder and name, in a clean folder
+            let _ = std::fs::remove_dir_all(&fresh);
+            req.filter_patterns = Some(missing.iter().map(|r| tail_filter(r)).collect());
+            let r = crate::vfx_updater::uasset_tool::run_vfx_uat_request(&PathBuf::new(), &req).await?;
+            if !r.success {
+                return Err(format!("one of the game's files could not be read: {}", r.message));
+            }
+        } else if !by_name_again(&missing, |r| fresh.join(format!("{r}.uasset")).is_file()).is_empty() && !extract_again(req, &missing, &fresh).await {
+            // a retry that fails is not known: the material check drops a material with no game copy from its comparison (verdicts), so a
+            // copy left out could end in a clearance. A finding it hides is not known too, which the bar allows
+            return Err("one of the game's files could not be read: the extract by name failed".to_string());
         }
         drop(held);
         // only these, not the dependencies the extract adds: a run folder for the JSON step, then into the cache
@@ -1123,6 +1168,15 @@ pub async fn xtra_vfx_niagara(window: Window, game_paks: String, usmap_path: Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_whole_path_that_brought_nothing_is_asked_again_by_name() {
+        let rels: Vec<String> = ["Marvel/Content/A/MI_X", "Marvel/Content/B/MI_Y", "MarvelGAS/Marvel/C/MI_Z"].map(String::from).to_vec();
+        assert_eq!(by_name_again(&rels, |r| r.ends_with("MI_X")), vec!["B/MI_Y".to_string()], "a folder-and-name one already went by name");
+        assert!(by_name_again(&rels, |_| true).is_empty());
+        assert_eq!(filter_of(&rels[0]), "Marvel/Content/A/MI_X.uasset");
+        assert_eq!(filter_of(&rels[2]), "C/MI_Z");
+    }
     use serde_json::json;
 
     #[test]

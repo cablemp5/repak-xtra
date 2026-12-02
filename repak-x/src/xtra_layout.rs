@@ -447,20 +447,30 @@ async fn compare_part(paks: &Path, usmap: &str, utoc: &Path, rels: &[String], wo
     let x = work.join("mod_extract");
     let _ = std::fs::remove_dir_all(&x);
     let inside: HashSet<String> = crate::utoc_utils::try_read_utoc(utoc)?.iter().map(|e| crate::xtra_broken::match_key(&e.file_path)).collect();
-    let req = crate::vfx_updater::uasset_tool::VfxUatRequest {
+    let mut req = crate::vfx_updater::uasset_tool::VfxUatRequest {
         action: "extract_iostore_legacy",
         game_paks: Some(game_paks.clone()),
         mod_path: Some(utoc.to_string_lossy().to_string()),
         output_path: Some(x.to_string_lossy().to_string()),
         // only what the container lists: for anything else (a hybrid mod's .pak half) the extract hands back the game's own copy
-        filter_patterns: Some(rels.iter().filter(|r| inside.contains(&crate::xtra_broken::match_key(&format!("{r}.uasset")))).map(|r| crate::xtra_niagara::tail_filter(r)).collect()),
+        filter_patterns: Some(rels.iter().filter(|r| inside.contains(&crate::xtra_broken::match_key(&format!("{r}.uasset")))).map(|r| crate::xtra_niagara::filter_of(r)).collect()),
         with_deps: Some(false),
         ..Default::default()
     };
     if req.filter_patterns.as_ref().is_some_and(|f| !f.is_empty()) {
+        let asked: Vec<String> = rels.iter().filter(|r| inside.contains(&crate::xtra_broken::match_key(&format!("{r}.uasset")))).cloned().collect();
         let r = crate::vfx_updater::uasset_tool::run_vfx_uat_request(&PathBuf::new(), &req).await?;
         if !r.success {
-            return Err(format!("the mod's copies could not be read: {}", r.message));
+            // the request by whole path failed as a whole: main's own request by folder and name, in a clean folder
+            let _ = std::fs::remove_dir_all(&x);
+            req.filter_patterns = Some(asked.iter().map(|r| crate::xtra_niagara::tail_filter(r)).collect());
+            let r = crate::vfx_updater::uasset_tool::run_vfx_uat_request(&PathBuf::new(), &req).await?;
+            if !r.success {
+                return Err(format!("the mod's copies could not be read: {}", r.message));
+            }
+        } else if !crate::xtra_niagara::by_name_again(&asked, |r| x.join(format!("{r}.uasset")).is_file()).is_empty() {
+            // in a folder of its own: what the first brought is never touched, and one still missing counts as unreadable below
+            let _ = crate::xtra_niagara::extract_again(req, &asked, &x).await;
         }
     } else {
         std::fs::create_dir_all(&x).map_err(|e| e.to_string())?;
