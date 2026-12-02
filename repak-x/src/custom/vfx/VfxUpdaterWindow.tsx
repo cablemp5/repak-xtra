@@ -523,8 +523,15 @@ export function VfxUpdaterPanel() {
           return { path: v.path, utoc: m?.utoc_path || utocOf(v.path), enabled: true, name: m?.custom_name?.trim() || modStem(fileName(v.path)).replace(/(_\d+)?_P$/i, ''),
             hero: m?.character_name ?? null, modified: m?.modified_date, risky: v.reason }
         })
-        // the live copy's May crash row wins over a cached row of the same mod (turned on since): one row, with its Turn off
-        listed = listed.filter(m => !risky.some(r => norm(r.utoc) === norm(m.utoc) && norm(r.path) !== norm(m.path)))
+        // the live copy's May crash row wins over a cached row of the same mod (turned on since): one row, with its Turn off,
+        // and with the cached row's hero and kept failure (its report and Retry)
+        listed = listed.filter(m => {
+          const r = risky.find(r => norm(r.utoc) === norm(m.utoc) && norm(r.path) !== norm(m.path))
+          if (!r) return true
+          r.hero ??= m.hero
+          if (outcomes[m.path] && !outcomes[r.path]) outcomes[r.path] = outcomes[m.path]
+          return false
+        })
         // a listed mod with a May crash nothing here fixes (a mesh with bones its skeleton lacks): turned off, not rebuilt
         // and one listed only for a moved class, when it may crash for something else
         const marked = new Set(listed.filter(m => m.markedOnly).map(m => norm(m.path)))
