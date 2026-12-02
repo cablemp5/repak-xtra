@@ -111,10 +111,10 @@ export const heroNamed = (p: CrashPayload) => Boolean(p.character_id) || /(^|\/)
 /** The mod's file was written after the crash (seconds): a new copy, not the one the game had. */
 const replacedAfter = (m: Mod, crashTime?: number) => Boolean(crashTime && m.modified_date && m.modified_date > crashTime)
 
-/** A flagged row's evidence: the badge and the reason's opening words, or the badge alone when they run long (the full
- *  reason is the row's tooltip). Pure. */
-// a list's commas ("1 object, 1 variable, and 1 function") are not a break: only ", so" is. 80: what one row shows
-export const shortWhy = (label: string, reason: string) => { const head = reason.split(/[.:(]|, so /)[0].trim(); return head && head.length <= 80 ? `${label}. ${head}` : label }
+/** A flagged row's evidence: the badge and the reason's opening words (the full reason is the row's tooltip). Pure. */
+// a comma ends the opening unless a count follows it: a list ("1 object, 1 variable, and 1 function") stays whole. No length
+// cap: the row's ellipsis cuts a long one, and the full reason is the tooltip
+export const shortWhy = (label: string, reason: string) => { const head = reason.split(/[.:(]|, (?!(?:and )?\d)/)[0].trim(); return head ? `${label}. ${head}` : label }
 
 /** The UECC folder's name, the id the crash's history and log are read by. */
 const crashId = (folder?: string | null) => folder?.split(/[\\/]/).filter(Boolean).pop() ?? ''
@@ -307,7 +307,8 @@ if (import.meta.env.DEV) {
   console.assert(changedMods([{ t: 1, kind: 'install', ok: ['Cool Wheel'] }], [...mods, { path: 'C:/m/~mods/Sub/Cool Wheel_P.pak' }]).length === 0, 'a name two mods share names neither')
   console.assert(changedMods([{ t: 1, kind: 'install', ok: ['Cool Wheel'] }], mods, ['c:/m/~mods/cool wheel_9999999_p', 'c:/m/~mods/gone/cool wheel_p']).length === 0, 'one deleted since still shares the name')
   console.assert(changedMods([{ t: 1, kind: 'install', ok: ['X.pak'] }], [{ path: 'C:/m/~mods/X.pak.pak' }, { path: 'C:/m/~mods/X.pak' }], ['c:/m/~mods/x.pak', 'c:/m/~mods/x']).map(c => c.path).join() === 'C:/m/~mods/X.pak.pak', 'a saved key keeps a name with .pak in it')
-  console.assert(shortWhy('May crash', 'Made for an older game version: 2 of its files') === 'May crash. Made for an older game version' && shortWhy('May crash', "The game's BP_X has 1 object, 1 variable, and 1 function this copy lacks (A, B, C).") === "May crash. The game's BP_X has 1 object, 1 variable, and 1 function this copy lacks" && shortWhy('May crash', 'Its mesh has bones the skeleton lacks, so the game can crash') === 'May crash. Its mesh has bones the skeleton lacks' && shortWhy('Needs update', 'x'.repeat(90)) === 'Needs update', 'short evidence lines, a list stays whole')
+  // the backend's own wording (xtra_mesh.rs, xtra_broken.rs, xtra_layout.rs), not paraphrases
+  console.assert(shortWhy('X', "A game update rebuilt the skeleton this mod's mesh is bound to, and the mesh has bones it no longer has (root_b). The game can crash loading it. Turn it off until its author updates it.") === "X. A game update rebuilt the skeleton this mod's mesh is bound to" && shortWhy('X', "Its Niagara effects are in the layout of an older game build, whatever the file's date says (an earlier update made with old game mappings, or an old mod installed again). The game can crash on them. The Mod Updater rebuilds them on the new game files.") === "X. Its Niagara effects are in the layout of an older game build" && shortWhy('X', "A game update changed how animations are stored, and its 2 animations are still in the old form, so the emote does not play and the game can crash. The Mod Updater rewrites them in the new layout.") === "X. A game update changed how animations are stored" && shortWhy('X', "Made for an older game version: 2 of its files use a game class the game no longer has. The game can crash when it loads them. A newer version from its author fixes it.") === "X. Made for an older game version" && shortWhy('X', "The game's BP_X has 1 object, 1 variable, and 1 function this copy lacks (A, B, C).") === "X. The game's BP_X has 1 object, 1 variable, and 1 function this copy lacks" && shortWhy('X', '(odd)') === 'X', 'evidence openings of the real reasons, a list stays whole')
   console.assert(!heroNamed({ asset_path: '/Game/Marvel/Characters/1033' }), 'a path ending at the hero folder is not one (xtra_heroes.rs)')
   console.assert(heroNamed({ asset_path: '/Game/Marvel/characters/1033/1033001/Meshes/SK' }) && !heroNamed({ asset_path: '/Game/Marvel/UI/T_Icon' }) && heroNamed({ character_id: '1026' }), "the crashed file's folder names the hero")
   console.assert(replacedAfter({ path: 'a', modified_date: 200 }, 100) && !replacedAfter({ path: 'a', modified_date: 50 }, 100) && !replacedAfter({ path: 'a' }, 100), 'a file written after the crash')
