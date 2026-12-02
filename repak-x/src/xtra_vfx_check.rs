@@ -91,15 +91,31 @@ fn packages(dir: &Path, names: &HashSet<String>) -> Vec<String> {
 }
 
 /// The shader data of each of `rels` (package paths) whose JSON is under `dir`, by its path (lowercase, no extension).
+/// Only `Exports[*].Extras` is read (the rest of a document is skipped, never built), files side by side: whole documents read
+/// one after the other were 3% of a scan (6.9 s of 212 s on the sample, 2026-12-02).
 fn shader_of(dir: &Path, rels: &[String]) -> HashMap<String, String> {
-    rels.iter()
+    use rayon::prelude::*;
+    rels.par_iter()
         .filter_map(|r| {
             let text = std::fs::read_to_string(dir.join(format!("{r}.json"))).ok()?;
-            let json: serde_json::Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
-            let extras: String = json["Exports"].as_array()?.iter().filter_map(|x| x["Extras"].as_str()).collect();
+            let doc: ShaderDoc = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
+            let extras: String = doc.exports?.iter().filter_map(|x| x.extras.as_ref()?.as_str()).collect();
             Some((r.replace('\\', "/").to_lowercase(), extras))
         })
         .collect()
+}
+
+/// What shader_of reads of a package's JSON: each export's Extras (a string when it has shader data), nothing else.
+#[derive(serde::Deserialize)]
+struct ShaderDoc {
+    #[serde(rename = "Exports", default)]
+    exports: Option<Vec<ShaderExport>>,
+}
+
+#[derive(serde::Deserialize)]
+struct ShaderExport {
+    #[serde(rename = "Extras", default)]
+    extras: Option<serde_json::Value>,
 }
 
 /// Extracts the packages `names` picks (bare names, or full paths the tool finds by lookup) from `paks` (a Paks folder:
@@ -888,6 +904,35 @@ impl Drop for Lane {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shader_data_reads_only_what_the_whole_document_gave() {
+        let d = tempfile::tempdir().unwrap();
+        let docs = [
+            ("A/MI_A", r#"{"Imports":[{"x":1}],"Exports":[{"Extras":"AAA","Data":[1,2]},{"Data":{"k":"v"}},{"Extras":"BB"}]}"#),
+            ("A/MI_B", r#"{"Exports":[{"Extras":null},{"Extras":5},{"Extras":"C"}]}"#),
+            ("A/MI_C", r#"{"Name":"no exports"}"#),
+            ("A/MI_D", r#"{"Exports":null}"#),
+            ("A/MI_E", "\u{feff}{\"Exports\":[]}"),
+            ("A/MI_F", "not json"),
+        ];
+        std::fs::create_dir_all(d.path().join("A")).unwrap();
+        for (r, text) in docs {
+            std::fs::write(d.path().join(format!("{r}.json")), text).unwrap();
+        }
+        let rels: Vec<String> = docs.iter().map(|(r, _)| r.to_string()).chain(["A/MI_GONE".to_string()]).collect();
+        // the whole-document read it replaces
+        let whole: HashMap<String, String> = rels
+            .iter()
+            .filter_map(|r| {
+                let text = std::fs::read_to_string(d.path().join(format!("{r}.json"))).ok()?;
+                let json: serde_json::Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
+                Some((r.to_lowercase(), json["Exports"].as_array()?.iter().filter_map(|x| x["Extras"].as_str()).collect()))
+            })
+            .collect();
+        assert_eq!(shader_of(d.path(), &rels), whole);
+        assert_eq!(whole.get("a/mi_a").map(String::as_str), Some("AAABB"));
+    }
 
     #[test]
     fn a_kept_decode_is_read_only_for_the_files_game_and_mappings_it_was_made_from() {
