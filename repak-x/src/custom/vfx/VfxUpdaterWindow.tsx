@@ -499,13 +499,15 @@ export function VfxUpdaterPanel() {
         if (verdicts.some(v => v.kind === 'vfx' && /\.(pak|bak_repak)$/i.test(v.path) && !skipsUpdater(v.path) && !listed.some(m => norm(m.path) === norm(v.path)))) {
           const again = await invoke<ModList>('xtra_vfx_mods').catch(() => null)
           if (!live) return
-          listed = [...listed, ...(again?.mods ?? []).filter(m => m.markedOnly && !listed.some(l => norm(l.path) === norm(m.path)))]
+          listed = [...listed, ...(again?.mods ?? []).filter(m => m.markedOnly && !skipsUpdater(m.path) && !listed.some(l => norm(l.path) === norm(m.path)))]
         }
-        // listed only for its marks: kept only with a verdict (one whose classes are not compared yet has none, nor a check that failed)
-        listed = listed.filter(m => !m.markedOnly || verdicts.some(v => norm(v.path) === norm(m.path)))
         const ours = await invoke<{ path: string; partial: boolean; current: boolean }[]>('xtra_made_mods', { modPaths: listed.map(m => m.path) }).catch(() => [])
         const outcomes = await invoke<Record<string, Outcome>>('xtra_vfx_outcomes', { modPaths: listed.map(m => m.path) }).catch(() => ({} as Record<string, Outcome>))
         if (!live) return
+        // listed only for its marks: kept only with a verdict (one whose classes are not compared yet has none, nor a check that
+        // failed), or with a failed update kept for it, whose verdict that hides: its row keeps what went wrong
+        const failedAt = new Set(Object.entries(outcomes).filter(([, o]) => o.status === 'failed').map(([p]) => norm(p)))
+        listed = listed.filter(m => !m.markedOnly || failedAt.has(norm(m.path)) || isUnsupported(m.path) || verdicts.some(v => norm(v.path) === norm(m.path)))
         const inList = new Set(listed.map(m => norm(m.path)))
         const files = new Map(all.map(m => [norm(m.path), m]))
         const risky: Mod[] = verdicts.filter(v => v.kind === 'risky' && !inList.has(norm(v.path)) && /\.pak$/i.test(v.path) && !skipsUpdater(v.path)).map(v => {

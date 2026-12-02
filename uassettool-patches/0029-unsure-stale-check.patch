@@ -1,6 +1,6 @@
 --- a/src/UAssetTool/Program.cs
 +++ b/src/UAssetTool/Program.cs
-@@ -5565,6 +5565,9 @@ public partial class Program
+@@ -5565,19 +5565,31 @@ public partial class Program
                  bool moved(ZenPackage.FPackageObjectIndex i) => i.IsScriptImport() && scriptObjects.GetScriptObject(i) == null && scriptObjects.GetMoved(i) != null;
                  // stale (0027) before moved: a package with both cannot be repaired by repointing the moved one
                  bool lost(ZenPackage.FPackageObjectIndex i) => i.IsScriptImport() && scriptObjects.GetScriptObject(i) == null && scriptObjects.GetMoved(i) == null;
@@ -9,14 +9,24 @@
 +                bool unsure = false;
                  if (game != null && exports.Any(e => lost(e.ClassIndex)))
                  {
-                     // a game copy that cannot be read says nothing: the moved check below still runs
-@@ -5572,12 +5575,14 @@ public partial class Program
+-                    // a game copy that cannot be read says nothing: the moved check below still runs
+-                    try { if (StaleAgainstGame(reader.ReadChunk(exportChunk), game.Read(exportChunk), scriptObjects)) return "stale"; }
++                    // the game's copy that could not be read (a container that cannot be opened, a short or damaged read) is
++                    // unsure. Anything else, the mod's own read or a header that does not decode, says nothing (as before)
++                    byte[]? theirs = null;
++                    try { theirs = game.Read(exportChunk); }
                      catch (Exception ex)
                      {
-                         if (Environment.GetEnvironmentVariable("DEBUG") == "1") Console.Error.WriteLine($"[ReadClassMark] stale: {ex.GetType().Name}: {ex.Message}");
-+                        // a game container that could not be opened or read is unsure, a header that does not decode says nothing (as before)
-+                        unsure = game.Unavailable || ex is IOException;
+-                        if (Environment.GetEnvironmentVariable("DEBUG") == "1") Console.Error.WriteLine($"[ReadClassMark] stale: {ex.GetType().Name}: {ex.Message}");
++                        if (Environment.GetEnvironmentVariable("DEBUG") == "1") Console.Error.WriteLine($"[ReadClassMark] game copy: {ex.GetType().Name}: {ex.Message}");
++                        unsure = true;
                      }
++                    if (!unsure)
++                        try { if (StaleAgainstGame(reader.ReadChunk(exportChunk), theirs, scriptObjects)) return "stale"; }
++                        catch (Exception ex)
++                        {
++                            if (Environment.GetEnvironmentVariable("DEBUG") == "1") Console.Error.WriteLine($"[ReadClassMark] stale: {ex.GetType().Name}: {ex.Message}");
++                        }
                  }
 -                if (exports.Any(e => moved(e.ClassIndex) || moved(e.SuperIndex) || moved(e.TemplateIndex))) return "moved";
 +                if (exports.Any(e => moved(e.ClassIndex) || moved(e.SuperIndex) || moved(e.TemplateIndex))) return unsure ? "moved-unsure" : "moved";
@@ -28,7 +38,7 @@
              }
          }
          catch (Exception ex)
-@@ -5641,10 +5646,10 @@ public partial class Program
+@@ -5641,10 +5653,10 @@ public partial class Program
      // it, else the base one. Opened on first use only (most mods never need it), once per run.
      private sealed class GameCopies
      {
@@ -42,7 +52,7 @@
              Directory.GetFiles(paks, "*.utoc", SearchOption.TopDirectoryOnly)
                  // the game's own (xtra_broken.rs is_game_container), never a mod left directly in Paks
                  .Where(f => Path.GetFileName(f).StartsWith("pakchunk", StringComparison.OrdinalIgnoreCase)
-@@ -5654,9 +5659,10 @@ public partial class Program
+@@ -5654,9 +5666,10 @@ public partial class Program
                  .ThenByDescending(f => System.Text.RegularExpressions.Regex.Match(Path.GetFileNameWithoutExtension(f), @"(\d+)_P$", System.Text.RegularExpressions.RegexOptions.IgnoreCase) is { Success: true } m && ulong.TryParse(m.Groups[1].Value, out ulong build) ? build : 0)
                  .Select(f => { try { return IoStore.IoStoreReader.OpenGame(f, aesKeyHex); } catch { return null; } })
                  .ToList() is var all && all.All(r => r != null) ? all.OfType<IoStore.IoStoreReader>().ToList()
@@ -56,7 +66,7 @@
      }
  
      private static int CliListIoStore(string[] args)
-@@ -5673,7 +5679,7 @@ public partial class Program
+@@ -5673,7 +5686,7 @@ public partial class Program
              Console.Error.WriteLine("                             (Texture2D, SkeletalMesh, BlueprintGeneratedClass, ...)");
              Console.Error.WriteLine("                             Off by default: it reads each package header, which");
              Console.Error.WriteLine("                             the rest of the listing does not need.");

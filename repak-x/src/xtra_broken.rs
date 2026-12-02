@@ -189,7 +189,7 @@ fn class_marks_of(app: &tauri::AppHandle, paks: &Path, mods_dir: &Path, game: &s
         let read = crate::xtra_uat_cli::listing_until(u, paks, &|| stop() || !crate::xtra_vfx::background_may_run())?;
         // read to its end, and one class has no name (a tool that failed gives nothing)
         // (one where no class has a name is the tool's: the game's script objects could not be read)
-        if read.as_ref().is_some_and(|l| !l.is_empty() && !crate::xtra_uat_cli::classes_named(l) && l.iter().any(|(_, c, m)| m.is_empty() && !c.is_empty() && !c.to_ascii_lowercase().contains("unknown"))) {
+        if read.as_ref().is_some_and(|l| !l.is_empty() && !crate::xtra_uat_cli::classes_named(l) && !crate::xtra_uat_cli::unsure(l) && l.iter().any(|(_, c, m)| m.is_empty() && !c.is_empty() && !c.to_ascii_lowercase().contains("unknown"))) {
             *UNNAMED.lock().unwrap_or_else(|e| e.into_inner()).entry((u.to_path_buf(), at, game.to_string())).or_default() += 1;
         }
         Some(read.and_then(told).and_then(marks_in))
