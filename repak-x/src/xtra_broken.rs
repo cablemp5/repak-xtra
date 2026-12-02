@@ -781,6 +781,19 @@ fn is_raw(file: &str) -> bool {
     ["bnk", "wem", "locres", "usm", "uplugin", "ushaderbytecode"].contains(&ext) || placed && !["uasset", "umap", "uexp", "ubulk", "uptnl", "txt", "md", "url", "nfo", "gif", "webp", "avif", "heic", "tif", "tiff", "ico", "psd", "blend", "fbx", "pdf", "rtf", "log", "html", "zip", "rar", "7z", "bak", "db"].contains(&ext)
 }
 
+/// A mod with `stale` packages (marks_in): May crash with Turn off only, since nothing repairs it yet.
+fn stale_verdict(path: &str, stale: usize) -> Verdict {
+    let files = if stale == 1 { "1 of its files uses".to_string() } else { format!("{stale} of its files use") };
+    Verdict {
+        path: path.to_string(),
+        kind: "risky",
+        reason: format!("Made for an older game version: {files} a game class the game no longer has. The game can crash when it loads {}. A newer version from its author fixes it.", if stale == 1 { "it" } else { "them" }),
+        stale_niagara: 0,
+        usmap_wait: 0,
+        off_only: true,
+    }
+}
+
 /// The verdict for one mod, or None when it looks fine. Pure: the facts come in, the words go out.
 fn judge(path: &str, m: &Facts, game: &GameAssets) -> Option<Verdict> {
     let packages: Vec<String> = m.files.iter().filter(|f| is_package(f)).map(|f| match_key(f)).collect();
@@ -810,15 +823,7 @@ fn judge(path: &str, m: &Facts, game: &GameAssets) -> Option<Verdict> {
     // moved class too, an update would fail on this one and its saved failure would hide the badge
     let (damaged, moved, stale) = m.class_marks;
     if stale > 0 {
-        let files = if stale == 1 { "1 of its files uses".to_string() } else { format!("{stale} of its files use") };
-        return Some(Verdict {
-            path: path.to_string(),
-            kind: "risky",
-            reason: format!("Made for an older game version: {files} a game class the game no longer has. The game can crash when it loads {}. A newer version from its author fixes it.", if stale == 1 { "it" } else { "them" }),
-            stale_niagara: 0,
-            usmap_wait: 0,
-            off_only: true,
-        });
+        return Some(stale_verdict(path, stale));
     }
     // an emote an earlier update left without a class (the game crashes on it), or one that still names a class a
     // game update moved (Season 11: AnimNotifyState_SetComponentsInActorVisible). The Mod Updater repairs both
@@ -1342,6 +1347,11 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, app: tauri::AppHandle,
                 if crate::xtra_builtins::in_folder(&path) {
                     return crate::xtra_builtins::outdated_elsewhere(&path, &paks)
                         .map(|reason| Verdict { path: p.clone(), kind: "risky", reason, stale_niagara: 0, usmap_wait: 0, off_only: false });
+                }
+                // a class the game no longer has (stale): before any verdict that offers the Mod Updater, which would fail
+                // on it, and its saved failure would then hide every badge
+                if let Some(&(_, _, stale)) = marked.get(&companion(&path, "utoc")).filter(|m| m.2 > 0) {
+                    return Some(stale_verdict(&p, stale));
                 }
                 if can_finish(&path) {
                     return Some(Verdict {

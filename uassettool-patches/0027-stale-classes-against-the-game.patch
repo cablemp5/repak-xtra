@@ -24,17 +24,18 @@
      {
          if (scriptObjects == null) return null;
          try
-@@ -5566,6 +5566,9 @@
+@@ -5563,6 +5563,10 @@
+                 // import map. One the game lacks altogether says nothing: its own files keep some (6 packages of
+                 // 267,106 in Character, 2026-11-14) and load
+                 bool moved(ZenPackage.FPackageObjectIndex i) => i.IsScriptImport() && scriptObjects.GetScriptObject(i) == null && scriptObjects.GetMoved(i) != null;
++                // stale (0027) before moved: a package with both cannot be repaired by repointing the moved one
++                bool lost(ZenPackage.FPackageObjectIndex i) => i.IsScriptImport() && scriptObjects.GetScriptObject(i) == null && scriptObjects.GetMoved(i) == null;
++                if (game != null && exports.Any(e => lost(e.ClassIndex))
++                    && StaleAgainstGame(reader.ReadChunk(exportChunk), game.Read(exportChunk), scriptObjects)) return "stale";
                  if (exports.Any(e => moved(e.ClassIndex) || moved(e.SuperIndex) || moved(e.TemplateIndex))) return "moved";
                  for (int at = start; at + 8 <= end; at += 8)
                      if (moved(new ZenPackage.FPackageObjectIndex(BitConverter.ToUInt64(header, at)))) return "moved";
-+                bool lost(ZenPackage.FPackageObjectIndex i) => i.IsScriptImport() && scriptObjects.GetScriptObject(i) == null && scriptObjects.GetMoved(i) == null;
-+                if (game != null && exports.Any(e => lost(e.ClassIndex) || lost(e.SuperIndex) || lost(e.TemplateIndex))
-+                    && StaleAgainstGame(reader.ReadChunk(exportChunk), game.Read(exportChunk), scriptObjects)) return "stale";
-                 return null;
-             }
-         }
-@@ -5577,6 +5580,73 @@
+@@ -5577,6 +5581,75 @@
          return null;
      }
  
@@ -59,7 +60,8 @@
 +            {
 +                if (n < 0 || n >= h.ExportMap.Count) return null;
 +                var name = h.ExportMap[n].ObjectName;
-+                if (name.Index >= h.NameMap.Count) return null;
++                // only a name of the package's own map is in NameMap
++                if (name.Type != ZenPackage.EMappedNameType.Package || name.Index >= h.NameMap.Count) return null;
 +                parts.Add(name.Number == 0 ? h.NameMap[(int)name.Index] : $"{h.NameMap[(int)name.Index]}_{name.Number - 1}");
 +                var outer = h.ExportMap[n].OuterIndex;
 +                if (outer.IsNull()) { parts.Reverse(); return string.Join(".", parts).ToLowerInvariant(); }
@@ -77,12 +79,11 @@
 +        bool loads(ZenPackage.FPackageObjectIndex i) => (i.IsScriptImport() && scriptObjects.GetScriptObject(i) != null) || i.IsPackageImport();
 +        for (int n = 0; n < mod.ExportMap.Count; n++)
 +        {
-+            var e = mod.ExportMap[n];
-+            if (!lost(e.ClassIndex) && !lost(e.SuperIndex) && !lost(e.TemplateIndex)) continue;
++            // the class only: a lost parent or template alone falls back to the class's defaults, and every package proven so
++            // far (72 in the library, 2026-12-02) lost its class
++            if (!lost(mod.ExportMap[n].ClassIndex)) continue;
 +            if (PathOf(mod, n) is not string key || twice.Contains(key) || !vanByPath.TryGetValue(key, out int at)) continue;
-+            var g = van.ExportMap[at];
-+            bool proven(ZenPackage.FPackageObjectIndex m, ZenPackage.FPackageObjectIndex game) => !lost(m) || loads(game);
-+            if (proven(e.ClassIndex, g.ClassIndex) && proven(e.SuperIndex, g.SuperIndex) && proven(e.TemplateIndex, g.TemplateIndex)) return true;
++            if (loads(van.ExportMap[at].ClassIndex)) return true;
 +        }
 +        return false;
 +    }
@@ -101,14 +102,16 @@
 +                .OrderBy(f => Path.GetFileName(f).StartsWith("patch_", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
 +                .ThenByDescending(f => System.Text.RegularExpressions.Regex.Match(Path.GetFileNameWithoutExtension(f), @"(\d+)_P$", System.Text.RegularExpressions.RegexOptions.IgnoreCase) is { Success: true } m && ulong.TryParse(m.Groups[1].Value, out ulong build) ? build : 0)
 +                .Select(f => { try { return IoStore.IoStoreReader.OpenGame(f, aesKeyHex); } catch { return null; } })
-+                .OfType<IoStore.IoStoreReader>().ToList());
++                .ToList() is var all && all.All(r => r != null) ? all.OfType<IoStore.IoStoreReader>().ToList()
++                // one that cannot be opened (Steam has it, it is cut): which copy is the game's is not known, so none
++                : new List<IoStore.IoStoreReader>());
 +        public byte[]? Read(IoStore.FIoChunkId id) => _readers.Value.FirstOrDefault(r => r.HasChunk(id))?.ReadChunk(id);
 +    }
 +
      private static int CliListIoStore(string[] args)
      {
          if (args.Length < 2)
-@@ -5591,7 +5661,7 @@
+@@ -5591,7 +5664,7 @@
              Console.Error.WriteLine("                             (Texture2D, SkeletalMesh, BlueprintGeneratedClass, ...)");
              Console.Error.WriteLine("                             Off by default: it reads each package header, which");
              Console.Error.WriteLine("                             the rest of the listing does not need.");
@@ -117,7 +120,7 @@
              Console.Error.WriteLine("                             package whose class references this game cannot load as they are");
              Console.Error.WriteLine("  --type <name>            - Only list packages of this asset type. Repeatable,");
              Console.Error.WriteLine("                             and accepts a comma separated list. Matches the class");
-@@ -5676,6 +5746,8 @@
+@@ -5676,6 +5749,8 @@
                                            + "Pass --game-paks <dir> or --script-objects <path>.");
              }
  
@@ -126,7 +129,7 @@
              foreach (var utocPath in utocFiles)
              {
                  stdout.WriteLine($"=== {Path.GetFileName(utocPath)} ===");
-@@ -5741,7 +5813,7 @@
+@@ -5741,7 +5816,7 @@
                      System.Threading.Tasks.Parallel.For(0, listed.Count, i =>
                      {
                          assetTypes[i] = ReadAssetType(reader, listed[i].ExportChunk, scriptObjects);
