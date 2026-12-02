@@ -808,8 +808,9 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
             }
             // deep: older builds are read only for materials that match no current copy, so most mods cost nothing more
             let r = finish(&j.path, &usmap, &mods_dir, &paks, &lane(i), &bases, &j.files, j.all_known, &rels, true, defer, &j.parts, j.whole, &build, decoded.is_some()).await;
-            // left for the deep pass, and still the same file: its extract and decode wait for it there
-            if defer && matches!(r, Ok(None)) && crate::xtra_uat_cli::files_of(&j.utoc).as_ref() == Some(&j.parts) {
+            // left for the deep pass, still the same file in the same game (finish's other None, a file or game that changed, may
+            // have rewritten the extract): its extract and decode wait for it there
+            if defer && matches!(r, Ok(None)) && crate::xtra_uat_cli::files_of(&j.utoc).as_ref() == Some(&j.parts) && crate::xtra_vfx::build_hash(&paks) == build {
                 if let Some(root) = decoded_root() {
                     keep_decoded(&root, &lane(i), key(j), rels);
                 }
