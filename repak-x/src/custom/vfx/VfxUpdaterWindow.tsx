@@ -523,6 +523,9 @@ export function VfxUpdaterPanel() {
           return { path: v.path, utoc: m?.utoc_path || utocOf(v.path), enabled: true, name: m?.custom_name?.trim() || modStem(fileName(v.path)).replace(/(_\d+)?_P$/i, ''),
             hero: m?.character_name ?? null, modified: m?.modified_date, risky: v.reason }
         })
+        // a cached marks-only row of a mod whose live copy has its own May crash row goes: main lists no marks-only row, so the live
+        // row alone is what main shows (its warning in Needs an update)
+        listed = listed.filter(m => !(m.markedOnly && risky.some(r => norm(r.utoc) === norm(m.utoc) && norm(r.path) !== norm(m.path))))
         // a listed mod with a May crash nothing here fixes (a mesh with bones its skeleton lacks): turned off, not rebuilt
         // and one listed only for a moved class, when it may crash for something else
         const marked = new Set(listed.filter(m => m.markedOnly).map(m => norm(m.path)))
