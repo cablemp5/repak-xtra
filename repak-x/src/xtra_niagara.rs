@@ -627,7 +627,8 @@ pub(crate) fn by_name_again(rels: &[String], got: impl Fn(&str) -> bool) -> Vec<
 }
 
 /// `req` asked by name again (by_name_again's patterns) into a folder of its own, from which only the packages of `rels` missing in `out`
-/// move over: a retry that fails, or writes part of a package, never touches what the first extract wrote. Whether it ran to its end.
+/// move over: a retry that fails, or writes part of a package, never touches what the first extract wrote. Whether it ran to its end and every
+/// package it brought moved whole (false: the caller is told one is missing).
 pub(crate) async fn extract_again(mut req: crate::vfx_updater::uasset_tool::VfxUatRequest<'_>, rels: &[String], out: &Path) -> bool {
     let lost: Vec<&String> = rels.iter().filter(|r| r.starts_with("Marvel/Content/") && !out.join(format!("{r}.uasset")).is_file()).collect();
     let side = out.with_extension("again");
@@ -635,18 +636,20 @@ pub(crate) async fn extract_again(mut req: crate::vfx_updater::uasset_tool::VfxU
     req.output_path = Some(side.to_string_lossy().to_string());
     req.filter_patterns = Some(lost.iter().map(|r| tail_filter(r)).collect());
     let ok = crate::vfx_updater::uasset_tool::run_vfx_uat_request(&PathBuf::new(), &req).await.is_ok_and(|r| r.success);
+    let mut all_moved = true;
     if ok {
-        // each package whole or not at all: one whose part could not move (a reader holds it) is taken back out, so it is missing (not known)
+        // each package whole or not at all: one whose part could not move (a reader holds it) is taken back out, and the caller is told
         for r in &lost {
             let parts: Vec<(PathBuf, PathBuf)> = ["uasset", "uexp", "ubulk", "uptnl"].iter().map(|x| (side.join(format!("{r}.{x}")), out.join(format!("{r}.{x}")))).filter(|(from, _)| from.is_file()).collect();
             let moved = parts.first().and_then(|(_, to)| to.parent()).is_some_and(|p| std::fs::create_dir_all(p).is_ok()) && parts.iter().all(|(from, to)| std::fs::rename(from, to).is_ok());
-            if !moved {
+            if !moved && !parts.is_empty() {
                 parts.iter().for_each(|(_, to)| drop(std::fs::remove_file(to)));
+                all_moved = false;
             }
         }
     }
     let _ = std::fs::remove_dir_all(&side);
-    ok
+    ok && all_moved
 }
 
 /// The game's copies of `rels`, extracted and decoded with `usmap` into the cache under `vanilla` (kept for the next
