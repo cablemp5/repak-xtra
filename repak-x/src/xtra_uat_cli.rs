@@ -450,8 +450,8 @@ pub(crate) fn listing_until(utoc: &Path, paks: &Path, stop: &dyn Fn() -> bool) -
     }
     let place = Place::take(stop)?;
     // through a listing server (0030): the process start and the game's class names once, not for every mod
-    let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().to_string()).collect();
-    let out = match list_served(&exe, &args, stop) {
+    let args: Option<Vec<String>> = cmd.get_args().map(|a| a.to_str().map(String::from)).collect();
+    let out = match args.and_then(|args| list_served(&exe, &args, stop)) {
         Some(out) => Some(out),
         None if stop() => None,
         None => output_until(cmd, stop),
@@ -554,9 +554,11 @@ static LIST_SERVERS: std::sync::Mutex<Vec<Server>> = std::sync::Mutex::new(Vec::
 /// run that fails). None: `stop` said so (it was ended), or no server could take it (an older command line, one that broke): the caller
 /// runs it one-shot.
 fn list_served(exe: &Path, args: &[String], stop: &dyn Fn() -> bool) -> Option<Option<Vec<u8>>> {
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     static CANNOT: AtomicBool = AtomicBool::new(false);
-    if CANNOT.load(Ordering::Relaxed) || std::env::var("REPAKXTRA_UAT_SERVE").is_ok_and(|v| v.eq_ignore_ascii_case("off")) || args.iter().any(|a| a.contains('\x1f') || a.contains('\n')) {
+    // servers that broke one after the other (not stopped): at two, this command line does not serve listings for the session
+    static BROKE: AtomicUsize = AtomicUsize::new(0);
+    if stop() || CANNOT.load(Ordering::Relaxed) || std::env::var("REPAKXTRA_UAT_SERVE").is_ok_and(|v| v.eq_ignore_ascii_case("off")) || args.iter().any(|a| a.contains('\x1f') || a.contains('\n')) {
         return None;
     }
     let idle = LIST_SERVERS.lock().unwrap_or_else(|e| e.into_inner()).pop();
@@ -577,6 +579,7 @@ fn list_served(exe: &Path, args: &[String], stop: &dyn Fn() -> bool) -> Option<O
             None
         }
         Ok((ok, wrote, _)) => {
+            BROKE.store(0, Ordering::Relaxed);
             // one whose listing named no class (its decompressor or the game's class names failed to load, which it remembers) is not
             // kept: the next listing starts a fresh one, as a one-shot run would
             if ok && !wrote.windows(9).any(|w| w == b"<unknown>") {
@@ -590,6 +593,9 @@ fn list_served(exe: &Path, args: &[String], stop: &dyn Fn() -> bool) -> Option<O
         Err(_) => {
             let _ = s.child.kill();
             let _ = s.child.wait();
+            if !stop() && BROKE.fetch_add(1, Ordering::Relaxed) + 1 >= 2 {
+                CANNOT.store(true, Ordering::Relaxed);
+            }
             None
         }
     }
@@ -656,6 +662,15 @@ pub(crate) fn reset() {
         let _ = s.child.kill();
         let _ = s.child.wait();
     }
+    end_listers();
+}
+
+/// The idle listing servers ended (one at work ends itself once it idles 90 s, or when its stop asks).
+fn end_listers() {
+    for mut s in std::mem::take(&mut *LIST_SERVERS.lock().unwrap_or_else(|e| e.into_inner())) {
+        let _ = s.child.kill();
+        let _ = s.child.wait();
+    }
 }
 
 /// `reset`, unless it is working on a request right now (a built-in's build, say): that one ends by itself once it idles.
@@ -665,6 +680,7 @@ pub(crate) fn reset_idle() {
         let _ = s.child.kill();
         let _ = s.child.wait();
     }
+    end_listers();
 }
 
 fn uniq() -> u64 {

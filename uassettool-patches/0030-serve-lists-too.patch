@@ -1,6 +1,6 @@
 --- a/src/UAssetTool/Program.cs
 +++ b/src/UAssetTool/Program.cs
-@@ -1490,13 +1490,28 @@ public partial class Program
+@@ -1490,13 +1490,32 @@ public partial class Program
          while (lines.TryTake(out var line, TimeSpan.FromSeconds(90)) && line != null)
          {
              string[] args = line.Split('\x1f');
@@ -24,13 +24,17 @@
 +                        args = args.Where((_, i) => i != at && i != at + 1).ToArray();
 +                    }
 +                    code = CliListIoStore(args);
++                    // the files it opened (the mod's, and the game's for a stale check) closed before the answer, as a one-shot run's
++                    // exit closes them: their readers are left to the finalizers on a failure path
++                    GC.Collect();
++                    GC.WaitForPendingFinalizers();
 +                    goto answered;
 +                }
 +                if (args.Length < 3 || args[0] != "extract_iostore_legacy") throw new ArgumentException("serve runs extract_iostore_legacy and list_iostore only");
                  var aesKeys = new List<string>();
                  for (int i = 3; i + 1 < args.Length; i++) if (args[i] == "--aes" || args[i] == "--aes-key") aesKeys.Add(args[++i]);
                  string key = GameKey(args[1], aesKeys);
-@@ -1532,7 +1547,8 @@ public partial class Program
+@@ -1532,7 +1551,8 @@ public partial class Program
                  Console.Error.WriteLine($"Error: {ex.Message}");
                  code = 1;
              }
@@ -40,7 +44,7 @@
              protocol.Flush();
              // between requests (the caller already has its answer): give back what the request used, so an idle server
              // holds only the game's index
-@@ -5385,6 +5401,10 @@ public partial class Program
+@@ -5385,6 +5405,10 @@ public partial class Program
      /// above) the container being listed.
      /// Returns null when nothing usable is found; the caller reports that rather than failing.
      /// </summary>
@@ -51,7 +55,7 @@
      private static ZenPackage.ScriptObjectsDatabase? LoadScriptObjectsForListing(
          string? scriptObjectsPath, string? gamePaks, string containerPath, string? aesKeyHex)
      {
-@@ -5410,9 +5430,20 @@ public partial class Program
+@@ -5410,9 +5434,20 @@ public partial class Program
                  string globalPath = Path.Combine(candidate, "global.utoc");
                  if (!File.Exists(globalPath)) continue;
  
