@@ -691,10 +691,10 @@ pub(crate) async fn game_copies(game_paks: &str, usmap: &str, rels: &[String], w
             if !r.success {
                 return Err(format!("one of the game's files could not be read: {}", r.message));
             }
-        } else if !by_name_again(&missing, |r| fresh.join(format!("{r}.uasset")).is_file()).is_empty() {
-            // one the retry still does not bring has no copy here, and every caller takes a missing copy as not known (the relayout's
-            // UNREAD_COPIES, check_mod's unreadable, the Niagara rebuild's Try again, the mesh check's error): never a match, never dropped
-            let _ = extract_again(req, &missing, &fresh).await;
+        } else if !by_name_again(&missing, |r| fresh.join(format!("{r}.uasset")).is_file()).is_empty() && !extract_again(req, &missing, &fresh).await {
+            // a retry that fails is not known: the material check drops a material with no game copy from its comparison (verdicts), so a
+            // copy left out could end in a clearance. A finding it hides is not known too, which the bar allows
+            return Err("one of the game's files could not be read: the extract by name failed".to_string());
         }
         drop(held);
         // only these, not the dependencies the extract adds: a run folder for the JSON step, then into the cache
