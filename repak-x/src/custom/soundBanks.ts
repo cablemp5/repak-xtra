@@ -13,23 +13,34 @@ type Mod = { path: string; enabled?: boolean; modified_date?: number; file_size?
 type Clash = { mods: string[]; merge: string[] }
 
 const norm = (path: string) => path.replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase()
-/** What says it is the same mod as before: its file without the on or off ending, or its size and date (a rename, a new
- *  priority, and a move to another folder keep those). */
-const marks = (m: Mod) => [modBase(norm(m.path)), `${m.file_size}|${m.modified_date}`]
-/** The mods in `on` that no mod of `before` was. Pure. */
-export const turnedOn = (before: Set<string>, on: Mod[]) => on.filter(m => !marks(m).some(k => before.has(k)))
+const base = (m: Mod) => modBase(norm(m.path))
+const stamp = (m: Mod) => `${m.file_size}|${m.modified_date}`
+type Seen = { bases: Set<string>; stamps: Map<string, string[]> }
+/** The mods that were on, to tell later which mods came on. */
+const seen = (on: Mod[]): Seen => {
+  const stamps = new Map<string, string[]>()
+  for (const m of on) stamps.set(stamp(m), [...(stamps.get(stamp(m)) ?? []), base(m)])
+  return { bases: new Set(on.map(base)), stamps }
+}
+/** The mods in `on` that no mod of `before` was: not the same file without its on or off ending, and not a mod that was
+ *  on and is gone now under its old name with the same size and date (a rename, a new priority, a move). Pure. */
+export const turnedOn = (before: Seen, on: Mod[]) => {
+  const now = new Set(on.map(base))
+  return on.filter(m => !before.bases.has(base(m)) && !(before.stamps.get(stamp(m)) ?? []).some(b => !now.has(b)))
+}
 
 const short = (name: string) => name.length > 24 ? `${name.slice(0, 23).trimEnd()}…` : name
 /** The toast's words for mods that share a bank, under the 120 characters a warning shows whole (toastLog.ts). Pure. */
 export const clashText = ({ mods, merge }: Clash) => {
   const names = mods.map(p => short(nameKey(p)))
   return `${list(names.length > 2 ? [...names.slice(0, 2), `${names.length - 2} more`] : names)} use the same sound bank. `
-    + (merge.length ? `Merge them to hear ${merge.length > 2 ? 'them all' : 'both'}.` : 'Turn off all but one.')
+    + (!merge.length ? 'Turn off all but one.' : merge.length === mods.length ? `Merge them to hear ${merge.length > 2 ? 'them all' : 'both'}.`
+      : `Merge ${list(merge.map(p => short(nameKey(p))))} to hear ${merge.length > 2 ? 'them all' : 'both'}.`)
 }
 
 /** `folder`: the mods folder on screen, '' until it is known. */
 export function useSoundBankToast(mods: Mod[], folder: string, alert: ReturnType<typeof useAlert>) {
-  const known = useRef<{ folder: string; on: Set<string> } | null>(null)
+  const known = useRef<{ folder: string; on: Seen } | null>(null)
   const fresh = useRef(new Set<string>()) // on since the last check, by modBase
   const shown = useRef<{ id: number; mods: string[] }[]>([])
   const current = useRef(new Set<string>()) // what is on now, for an answer that comes after the list changed again
@@ -44,7 +55,7 @@ export function useSoundBankToast(mods: Mod[], folder: string, alert: ReturnType
     const was = known.current
     // shortcut: an empty list is no start to compare with (it is empty while a folder loads), so the first mods installed
     // into an empty folder are not checked against each other
-    known.current = here.length ? { folder: root, on: new Set(on.flatMap(marks)) } : null
+    known.current = here.length ? { folder: root, on: seen(on) } : null
     if (!was || was.folder !== root) { fresh.current.clear(); return }
     for (const m of turnedOn(was.on, on)) fresh.current.add(modBase(norm(m.path)))
     if (!fresh.current.size) return
@@ -52,6 +63,7 @@ export function useSoundBankToast(mods: Mod[], folder: string, alert: ReturnType
       const asked = on.filter(m => fresh.current.has(modBase(norm(m.path)))).map(m => m.path)
       fresh.current.clear()
       if (asked.length) invoke<Clash[]>('sound_bank_clashes', { fresh: asked, on: on.map(m => m.path) }).then(found => {
+        if (readBisect()) return // started while this was asked
         for (const c of found) {
           const keys = c.mods.map(p => modBase(norm(p)))
           if (!keys.every(k => current.current.has(k))) continue
@@ -69,12 +81,14 @@ export function useSoundBankToast(mods: Mod[], folder: string, alert: ReturnType
 
 if (import.meta.env.DEV) {
   const m = (path: string, file_size = 1, modified_date = path.length) => ({ path, file_size, modified_date, enabled: true })
-  const before = new Set([m('C:/~mods/A_9999999_P.pak', 5, 5)].flatMap(marks))
+  const before = seen([m('C:/~mods/A_9999999_P.pak', 5, 5)])
   const fresh = (...on: Mod[]) => turnedOn(before, on).map(x => x.path).join()
   console.assert(fresh(m('c:\\~mods\\a_9999999_P.pak', 9, 9)) === '', 'sound banks: an updated file is the mod that was on')
   console.assert(fresh(m('C:/~mods/New name_99999999_P.pak', 5, 5)) === '', 'sound banks: so is a renamed one')
   console.assert(fresh(m('C:/~mods/A_9999999_P.pak', 5, 5), m('C:/~mods/B.pak')) === 'C:/~mods/B.pak', 'sound banks: only what came on')
+  console.assert(fresh(m('C:/~mods/A_9999999_P.pak', 5, 5), m('C:/~mods/Twin_9999999_P.pak', 5, 5)) === 'C:/~mods/Twin_9999999_P.pak', 'sound banks: same size and date beside it is another mod')
   const text = (n: number, merge = n) => clashText({ mods: [...'abcdefgh'].slice(0, n).map(c => `x/${c.repeat(40)}_9999999_P.pak`), merge: Array(merge).fill('') })
+  console.assert(clashText({ mods: ['x/A.pak', 'x/B.pak', 'x/C.pak'], merge: ['x/A.pak', 'x/C.pak'] }).endsWith('Merge A and C to hear both.'), 'sound banks: the ones a merge takes')
   console.assert(text(2).endsWith('Merge them to hear both.') && text(3).includes(', and 1 more use') && text(2, 0).endsWith('all but one.')
     && [text(2), text(8), text(2, 0), text(8, 0)].every(t => t.length <= 120), 'sound banks: what the toast says, whole')
 }
