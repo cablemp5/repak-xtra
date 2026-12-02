@@ -179,6 +179,6 @@ before), a mod without animations gets no marks from it, and the Mod Updater sto
 
 `0030-serve-lists-too.patch`: `serve` takes `list_iostore` requests too: the listing's lines go to stdout before the done line
 (the listing flushes its own writer before it returns), so the app reads them as a one-shot run's output. A listing keeps the game's
-script objects while `global.utoc` and `global.ucas` are the same files (path, size, time, key). A process start and the game's class names
+script objects parsed once for the very same bytes (SHA-256), read every time. A process start and the game's class names
 were most of a mod's listing: 30 sample mods took 6.1 s one process each and 0.5 s in one, with the same lines (2026-12-02).
 `xtra_uat_cli.rs` `list_served` keeps up to three listing servers, never the extracts' one, and runs one-shot when one cannot list.

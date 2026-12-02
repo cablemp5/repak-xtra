@@ -536,7 +536,9 @@ fn ask_lines(s: &mut Server, line: &str, token: Option<&str>, stop: &dyn Fn() ->
         }
         let text = String::from_utf8_lossy(&line);
         let answer = match token {
-            Some(t) => text.strip_prefix(&format!("@@DONE:{t} ")).and_then(|rest| done(&format!("@@DONE {rest}"))),
+            // (or a command line without 0030, which answers a listing untagged that it serves extracts only: list_served then runs it one-shot)
+            Some(t) => text.strip_prefix(&format!("@@DONE:{t} ")).and_then(|rest| done(&format!("@@DONE {rest}")))
+                .or_else(|| done(&text).filter(|(ok, log)| !ok && log.contains("serve runs extract_iostore_legacy only"))),
             None => done(&text),
         };
         if let Some((ok, log)) = answer {

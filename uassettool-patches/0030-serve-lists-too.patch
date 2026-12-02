@@ -55,21 +55,17 @@
      private static ZenPackage.ScriptObjectsDatabase? LoadScriptObjectsForListing(
          string? scriptObjectsPath, string? gamePaks, string containerPath, string? aesKeyHex)
      {
-@@ -5410,9 +5434,20 @@ public partial class Program
-                 string globalPath = Path.Combine(candidate, "global.utoc");
-                 if (!File.Exists(globalPath)) continue;
+@@ -5412,7 +5436,16 @@ public partial class Program
  
-+                // repakxtra (0030): kept while global.utoc and global.ucas are the same files (a serve process lists mod after mod)
-+                // every container of the folder, as ExtractScriptObjects may read the script objects from any of them
-+                string stamp = string.Join("|", Directory.GetFiles(candidate, "*.utoc", SearchOption.TopDirectoryOnly)
-+                    .SelectMany(u => new[] { u, Path.ChangeExtension(u, ".ucas") }).OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
-+                    .Select(f => File.Exists(f) ? $"{f}:{new FileInfo(f).Length}:{File.GetLastWriteTimeUtc(f).Ticks}" : $"{f}:-")) + "|" + (aesKeyHex ?? "");
-+                lock (_listingScriptsLock)
-+                    if (_listingScripts is var (kept, db) && kept == stamp) return db;
                  byte[]? scriptObjects = IoStore.IoStoreReader.ExtractScriptObjects(candidate, aesKeyHex);
                  if (scriptObjects != null)
 -                    return ZenPackage.ScriptObjectsDatabase.Load(scriptObjects);
 +                {
++                    // repakxtra (0030): read every time, parsed once: the table of the last listing is reused only for the very same
++                    // bytes (SHA-256), whichever container they came from (a serve process lists mod after mod)
++                    string stamp = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(scriptObjects));
++                    lock (_listingScriptsLock)
++                        if (_listingScripts is var (kept, db) && kept == stamp) return db;
 +                    var loaded = ZenPackage.ScriptObjectsDatabase.Load(scriptObjects);
 +                    lock (_listingScriptsLock) _listingScripts = (stamp, loaded);
 +                    return loaded;

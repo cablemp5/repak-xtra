@@ -127,4 +127,4 @@
 - Fixed mods other than emotes that use a game class an update moved, and large Blueprint mods past their first 400 files, never getting a badge
 - Reduced a first scan's time by about a seventh and its work by about a quarter: the game's files are asked only for what they hold, and a moved class is looked for once
 - Reduced a scan's time further: the game's copies and Blueprint mods are read by their whole path, and a mod the first pass decoded is not decoded again for the deep search
-- Reduced a scan's time further: a material's shader data is read without the rest of its file, and mods are listed by one running tool instead of one tool start each
+- Reduced a scan's time further: materials' shader data is read side by side, and mods are listed by one running tool instead of one tool start each
