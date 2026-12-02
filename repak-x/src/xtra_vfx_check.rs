@@ -590,8 +590,8 @@ fn decoded_root() -> Option<PathBuf> {
 }
 
 /// Keeps `lane`'s extract ("mod") and decode ("mod_json") of `key`, whose packages are `rels`, for the deep pass.
-/// `free`: the free space of `root`'s volume (free_space).
-fn keep_decoded(root: &Path, free: Option<u64>, lane: &Path, key: DecodedKey, rels: Vec<String>) {
+/// `free`: the free space of `root`'s volume now (free_space), asked when the decode is taken in.
+fn keep_decoded(root: &Path, free: impl Fn() -> Option<u64>, lane: &Path, key: DecodedKey, rels: Vec<String>) {
     // only an extract that brought every material it was asked for: one a read error cut short is extracted again by the deep pass
     // only an extract asked for by whole paths, each of which came: a bare name (a plugin's material) may stand for several packages,
     // and one of them that did not come cannot be told from the rest, so such a mod is extracted again by the deep pass
@@ -608,7 +608,7 @@ fn keep_decoded(root: &Path, free: Option<u64>, lane: &Path, key: DecodedKey, re
         let _ = std::fs::remove_dir_all(&all.remove(i).1);
     }
     // and room left for the scan's own lanes: a decode is kept only with 4 GiB free beside it
-    if all.iter().map(|d| d.3).sum::<u64>() + size > DECODED_MAX || free.is_none_or(|free| free < size + (4 << 30)) {
+    if all.iter().map(|d| d.3).sum::<u64>() + size > DECODED_MAX || free().is_none_or(|free| free < size + (4 << 30)) {
         return;
     }
     let dir = root.join(format!("{:016x}", crate::xtra_broken::fingerprint(&key.0.to_string_lossy())));
@@ -835,7 +835,7 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
             if defer && matches!(r, Ok(None)) && crate::xtra_uat_cli::files_of(&j.utoc).as_ref() == Some(&j.parts) && crate::xtra_vfx::build_hash(&paks) == build {
                 // and with the same mappings as when it began
                 if let Some(root) = decoded_root().filter(|_| key(j) == made_with) {
-                    keep_decoded(&root, free_space(&root), &lane(i), made_with, rels);
+                    keep_decoded(&root, || free_space(&root), &lane(i), made_with, rels);
                 }
             }
             r
@@ -902,36 +902,36 @@ mod tests {
         let files: crate::xtra_uat_cli::Files = Vec::new();
         let key = |m: &str, usmap: &str| (d.path().join(m), files.clone(), "g1".to_string(), usmap.to_string(), vec![format!("../../../Marvel/Content/{}/MI_A.uasset", m.trim_end_matches(".utoc").to_uppercase())]);
         put();
-        keep_decoded(&root, Some(u64::MAX), &lane, key("a.utoc", "u1"), vec!["Marvel/Content/A/MI_A".into()]);
+        keep_decoded(&root, || Some(u64::MAX), &lane, key("a.utoc", "u1"), vec!["Marvel/Content/A/MI_A".into()]);
         assert!(!lane.join("mod").exists() && has_decoded(&key("a.utoc", "u1")), "moved, not copied");
         assert_eq!(take_decoded(&lane, &key("a.utoc", "u2")), None, "other mappings: read again");
         assert!(!has_decoded(&key("a.utoc", "u1")), "and the stale one is gone");
         put();
-        keep_decoded(&root, Some(u64::MAX), &lane, key("a.utoc", "u1"), vec!["Marvel/Content/A/MI_A".into()]);
+        keep_decoded(&root, || Some(u64::MAX), &lane, key("a.utoc", "u1"), vec!["Marvel/Content/A/MI_A".into()]);
         let more = (d.path().join("a.utoc"), files.clone(), "g1".to_string(), "u1".to_string(), vec!["../../../Marvel/Content/A/MI_A.uasset".to_string(), "../../../Marvel/Content/A/M_B_Inst.uasset".to_string()]);
         assert_eq!(take_decoded(&lane, &more), None, "asked for more materials (the first pass's class listing failed): read again");
         put();
-        keep_decoded(&root, Some(u64::MAX), &lane, more.clone(), vec!["Marvel/Content/A/MI_A".into()]);
+        keep_decoded(&root, || Some(u64::MAX), &lane, more.clone(), vec!["Marvel/Content/A/MI_A".into()]);
         assert!(!has_decoded(&more) && lane.join("mod").exists(), "M_B_Inst did not come out: not kept, the deep pass extracts it again");
         let two = (d.path().join("a.utoc"), files.clone(), "g1".to_string(), "u1".to_string(), vec!["../../../Marvel/Content/A/MI_X.uasset".to_string(), "../../../Marvel/Content/B/MI_X.uasset".to_string()]);
-        keep_decoded(&root, Some(u64::MAX), &lane, two.clone(), vec!["Marvel/Content/A/MI_X".into()]);
+        keep_decoded(&root, || Some(u64::MAX), &lane, two.clone(), vec!["Marvel/Content/A/MI_X".into()]);
         assert!(!has_decoded(&two), "B's MI_X did not come: A's of the same name does not stand for it");
-        keep_decoded(&root, Some(u64::MAX), &lane, two.clone(), vec!["Marvel/Content/A/MI_X".into(), "Marvel/Content/B/MI_X".into()]);
+        keep_decoded(&root, || Some(u64::MAX), &lane, two.clone(), vec!["Marvel/Content/A/MI_X".into(), "Marvel/Content/B/MI_X".into()]);
         assert!(has_decoded(&two), "both came");
         let named = (d.path().join("c.utoc"), files.clone(), "g1".to_string(), "u1".to_string(), vec!["../../../Marvel/Content/A/MI_X.uasset".to_string(), "MI_X".to_string()]);
         put();
-        keep_decoded(&root, Some(u64::MAX), &lane, named.clone(), vec!["Marvel/Content/A/MI_X".into()]);
+        keep_decoded(&root, || Some(u64::MAX), &lane, named.clone(), vec!["Marvel/Content/A/MI_X".into()]);
         assert!(!has_decoded(&named), "a plugin's MI_X asked by name did not come: A's, asked by path, does not stand for it");
-        keep_decoded(&root, Some(u64::MAX), &lane, named.clone(), vec!["Marvel/Content/A/MI_X".into(), "Marvel/Plugins/P/Content/MI_X".into()]);
+        keep_decoded(&root, || Some(u64::MAX), &lane, named.clone(), vec!["Marvel/Content/A/MI_X".into(), "Marvel/Plugins/P/Content/MI_X".into()]);
         assert!(!has_decoded(&named), "nor when one came: a bare name may stand for several, so it is never kept");
         put();
-        keep_decoded(&root, Some(u64::MAX), &lane, key("a.utoc", "u1"), vec!["Marvel/Content/A/MI_A".into()]);
+        keep_decoded(&root, || Some(u64::MAX), &lane, key("a.utoc", "u1"), vec!["Marvel/Content/A/MI_A".into()]);
         std::fs::remove_dir_all(&lane).unwrap();
         assert_eq!(take_decoded(&lane, &key("a.utoc", "u1")), Some(vec!["Marvel/Content/A/MI_A".to_string()]));
         assert_eq!(std::fs::read_to_string(lane.join("mod_json").join("a.json")).unwrap(), "mod_json", "back in the lane");
         assert_eq!(take_decoded(&lane, &key("a.utoc", "u1")), None, "once");
         put();
-        keep_decoded(&root, Some(u64::MAX), &lane, key("b.utoc", "u1"), vec!["Marvel/Content/B/MI_A".into()]);
+        keep_decoded(&root, || Some(u64::MAX), &lane, key("b.utoc", "u1"), vec!["Marvel/Content/B/MI_A".into()]);
         assert!(has_decoded(&key("b.utoc", "u1")), "kept, so the next line has something to throw away");
         drop_decoded();
         assert!(!has_decoded(&key("b.utoc", "u1")) && std::fs::read_dir(&root).unwrap().next().is_none(), "a first pass throws them away");

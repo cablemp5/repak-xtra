@@ -641,7 +641,9 @@ pub(crate) async fn extract_again(mut req: crate::vfx_updater::uasset_tool::VfxU
         // each package whole or not at all: one whose part could not move (a reader holds it) is taken back out, and the caller is told
         for r in &lost {
             let parts: Vec<(PathBuf, PathBuf)> = ["uasset", "uexp", "ubulk", "uptnl"].iter().map(|x| (side.join(format!("{r}.{x}")), out.join(format!("{r}.{x}")))).filter(|(from, _)| from.is_file()).collect();
-            let moved = parts.first().and_then(|(_, to)| to.parent()).is_some_and(|p| std::fs::create_dir_all(p).is_ok()) && parts.iter().all(|(from, to)| std::fs::rename(from, to).is_ok());
+            // (a .uasset is a package only with its .uexp: one whose .uexp cannot be seen is no whole package)
+            let paired = parts.iter().any(|(f, _)| f.extension().is_some_and(|x| x == "uexp")) || !parts.iter().any(|(f, _)| f.extension().is_some_and(|x| x == "uasset"));
+            let moved = paired && parts.first().and_then(|(_, to)| to.parent()).is_some_and(|p| std::fs::create_dir_all(p).is_ok()) && parts.iter().all(|(from, to)| std::fs::rename(from, to).is_ok());
             if !moved && !parts.is_empty() {
                 parts.iter().for_each(|(_, to)| drop(std::fs::remove_file(to)));
                 all_moved = false;
