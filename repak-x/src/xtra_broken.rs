@@ -1479,7 +1479,8 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, app: tauri::AppHandle,
         let asked: Vec<PathBuf> = mod_paths.iter().map(|p| companion(Path::new(p), "utoc")).collect();
         let (marked, unread) = class_marks_of(&app, &paks, &mods_dir, &build_key(&containers), &asked, &with_classes, &stop);
         // of a mod without animations only what this very game's listing says: an emote keeps its badge while the listing waits
-        let marks_of = |utoc: &Path, emote: bool| marked.get(utoc).copied().filter(|(damaged, moved, stale)| damaged + moved + stale > 0 && (emote || crate::xtra_uat_cli::saved(utoc, &paks).is_some())).unwrap_or_default();
+        // stale only of an animation mod, as main lists only those: proven on emote notifies only (uassettool-patches 0027)
+        let marks_of = |utoc: &Path, emote: bool| marked.get(utoc).map(|&(d, m, s)| (d, m, if emote { s } else { 0 })).filter(|(damaged, moved, stale)| damaged + moved + stale > 0 && (emote || crate::xtra_uat_cli::saved(utoc, &paks).is_some())).unwrap_or_default();
         let is_emote = |path: &Path| crate::compute_mod_details(&path.to_path_buf(), &state).is_ok_and(|d| d.files.iter().any(|f| is_package(f) && is_animation(&match_key(f))));
         let mut verdicts = mod_paths
             .iter()
