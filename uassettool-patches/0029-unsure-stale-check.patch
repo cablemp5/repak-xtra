@@ -1,6 +1,6 @@
 --- a/src/UAssetTool/Program.cs
 +++ b/src/UAssetTool/Program.cs
-@@ -5565,19 +5565,40 @@ public partial class Program
+@@ -5565,19 +5565,41 @@ public partial class Program
                  bool moved(ZenPackage.FPackageObjectIndex i) => i.IsScriptImport() && scriptObjects.GetScriptObject(i) == null && scriptObjects.GetMoved(i) != null;
                  // stale (0027) before moved: a package with both cannot be repaired by repointing the moved one
                  bool lost(ZenPackage.FPackageObjectIndex i) => i.IsScriptImport() && scriptObjects.GetScriptObject(i) == null && scriptObjects.GetMoved(i) == null;
@@ -20,9 +20,10 @@
 +                        if (Environment.GetEnvironmentVariable("DEBUG") == "1") Console.Error.WriteLine($"[ReadClassMark] game copy: {ex.GetType().Name}: {ex.Message}");
 +                        unsure = true;
                      }
-+                    // the mod's own whole package that could not be read (a .ucas cut past its header) is unsure too
++                    // the mod's own whole package that could not be read (a .ucas cut past its header) is unsure too, where the game
++                    // has a copy to compare with (without one there is no stale mark whatever the mod holds)
 +                    byte[]? mine = null;
-+                    if (!unsure)
++                    if (!unsure && theirs != null)
 +                        try { mine = reader.ReadChunk(exportChunk); }
 +                        catch (Exception ex)
 +                        {
@@ -47,7 +48,7 @@
              }
          }
          catch (Exception ex)
-@@ -5641,10 +5662,10 @@ public partial class Program
+@@ -5641,10 +5663,10 @@ public partial class Program
      // it, else the base one. Opened on first use only (most mods never need it), once per run.
      private sealed class GameCopies
      {
@@ -61,7 +62,7 @@
              Directory.GetFiles(paks, "*.utoc", SearchOption.TopDirectoryOnly)
                  // the game's own (xtra_broken.rs is_game_container), never a mod left directly in Paks
                  .Where(f => Path.GetFileName(f).StartsWith("pakchunk", StringComparison.OrdinalIgnoreCase)
-@@ -5654,9 +5675,10 @@ public partial class Program
+@@ -5654,9 +5676,10 @@ public partial class Program
                  .ThenByDescending(f => System.Text.RegularExpressions.Regex.Match(Path.GetFileNameWithoutExtension(f), @"(\d+)_P$", System.Text.RegularExpressions.RegexOptions.IgnoreCase) is { Success: true } m && ulong.TryParse(m.Groups[1].Value, out ulong build) ? build : 0)
                  .Select(f => { try { return IoStore.IoStoreReader.OpenGame(f, aesKeyHex); } catch { return null; } })
                  .ToList() is var all && all.All(r => r != null) ? all.OfType<IoStore.IoStoreReader>().ToList()
@@ -75,7 +76,7 @@
      }
  
      private static int CliListIoStore(string[] args)
-@@ -5673,7 +5695,7 @@ public partial class Program
+@@ -5673,7 +5696,7 @@ public partial class Program
              Console.Error.WriteLine("                             (Texture2D, SkeletalMesh, BlueprintGeneratedClass, ...)");
              Console.Error.WriteLine("                             Off by default: it reads each package header, which");
              Console.Error.WriteLine("                             the rest of the listing does not need.");

@@ -298,7 +298,8 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     // a class check that could not be made (a game container that could not be opened, 0029): what an update would fix is not
     // known, so nothing is changed and nothing kept, never "Nothing to update"
     const unsureIn = (m: Record<string, string>) => Object.values(m).some(v => v.endsWith('unsure'))
-    const unsureText = "Not updated: one of the game's files could not be read, so which game classes it uses is not known. The mod was not changed. Close what uses the game's files, or verify them in Steam, then try again."
+    // (the game-file words keep it from being kept as failed: GAME_UNREAD)
+    const unsureText = "Not updated: one of the game's files could not be read, or one of the mod's own, so which game classes it uses is not known. The mod was not changed. Close what uses the game's files, or verify them in Steam, then try again. If it stays, install the mod again from where you got it."
     if (unsureIn(marks)) {
       report.error = unsureText
       log(report.error, 'warning')
