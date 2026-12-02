@@ -99,14 +99,18 @@ export function changedMods(events: { t: number; kind: string; ok: string[] }[],
 export const flaggedMods = (on: Mod[]) => on.flatMap(m => {
   const v = verdictOf(m.path)
   // an encrypted mod's Needs update is about the Mod Updater reading it, not about crashing the game
-  return v && keptVerdict(v) && !v.reason.startsWith(ENCRYPTED) && (v.kind === 'vfx' || v.kind === 'risky') ? [{ path: m.path, why: `${verdictLabel(v.kind)}. ${v.reason.split(/[.:]/)[0]}`, full: v.reason }] : []
+  return v && keptVerdict(v) && !v.reason.startsWith(ENCRYPTED) && (v.kind === 'vfx' || v.kind === 'risky') ? [{ path: m.path, why: shortWhy(verdictLabel(v.kind), v.reason), full: v.reason }] : []
 })
 
 /** The report names the hero: by id, or by the crashed file's folder (xtra_crash.rs hero_skin: any characters/NNNN) */
-export const heroNamed = (p: CrashPayload) => Boolean(p.character_id) || /(^|\/)characters\/\d{4}(\/|$)/i.test(p.asset_path ?? '')
+export const heroNamed = (p: CrashPayload) => Boolean(p.character_id) || /(^|\/)characters\/\d{4}\//i.test(p.asset_path ?? '')
 
 /** The mod's file was written after the crash (seconds): a new copy, not the one the game had. */
 const replacedAfter = (m: Mod, crashTime?: number) => Boolean(crashTime && m.modified_date && m.modified_date > crashTime)
+
+/** A flagged row's evidence: the badge and the reason's opening words, or the badge alone when they run long (the full
+ *  reason is the row's tooltip). Pure. */
+export const shortWhy = (label: string, reason: string) => { const head = reason.split(/[.:,(]/)[0].trim(); return head && head.length <= 60 ? `${label}. ${head}` : label }
 
 /** The UECC folder's name, the id the crash's history and log are read by. */
 const crashId = (folder?: string | null) => folder?.split(/[\\/]/).filter(Boolean).pop() ?? ''
@@ -298,6 +302,8 @@ if (import.meta.env.DEV) {
   console.assert(ch.map(c => c.path.split('/').pop()).join() === 'Cool Wheel_9999999_P.pak,Other_P.bak_repak' && ch[0].why.startsWith('Turned on '), 'changed mods by name, newest change, never a delete', ch)
   console.assert(changedMods([{ t: 1, kind: 'install', ok: ['Cool Wheel'] }], [...mods, { path: 'C:/m/~mods/Sub/Cool Wheel_P.pak' }]).length === 0, 'a name two mods share names neither')
   console.assert(changedMods([{ t: 1, kind: 'install', ok: ['Cool Wheel'] }], mods, ['c:/m/~mods/cool wheel_9999999_p', 'c:/m/~mods/gone/cool wheel_p']).length === 0, 'one deleted since still shares the name')
+  console.assert(shortWhy('May crash', 'Made for an older game version: 2 of its files') === 'May crash. Made for an older game version' && shortWhy('Needs update', 'Its Niagara effects are in the layout of an older game build, whatever the date says') === 'Needs update. Its Niagara effects are in the layout of an older game build' && shortWhy('Needs update', 'x'.repeat(70)) === 'Needs update', 'short evidence lines')
+  console.assert(!heroNamed({ asset_path: '/Game/Marvel/Characters/1033' }), 'a path ending at the hero folder is not one (xtra_heroes.rs)')
   console.assert(heroNamed({ asset_path: '/Game/Marvel/characters/1033/1033001/Meshes/SK' }) && !heroNamed({ asset_path: '/Game/Marvel/UI/T_Icon' }) && heroNamed({ character_id: '1026' }), "the crashed file's folder names the hero")
   console.assert(replacedAfter({ path: 'a', modified_date: 200 }, 100) && !replacedAfter({ path: 'a', modified_date: 50 }, 100) && !replacedAfter({ path: 'a' }, 100), 'a file written after the crash')
 }
