@@ -496,7 +496,11 @@ export function VfxUpdaterPanel() {
         let verdicts: Verdict[] = [], failed = false
         try { verdicts = (await invoke<Verdict[]>('xtra_broken_mods', { updaterList: true, modPaths: [...new Set([...listed, ...all].map(m => m.path))] })).filter(keptVerdict) } catch (e) { if (String(e).startsWith('List paused.')) throw e; failed = true; addLog(`Could not check which mods need an update: ${e}`, 'warning') }
         // a mod the check just found a moved class in (its listing is saved now): listed for it in this load too
-        if (verdicts.some(v => v.kind === 'vfx' && /\.(pak|bak_repak)$/i.test(v.path) && !skipsUpdater(v.path) && !listed.some(m => norm(m.path) === norm(v.path)))) {
+        // or one whose kept failed update hides its verdict (the first load after the tool changed lists it again)
+        const failedElsewhere = Object.entries(await invoke<Record<string, Outcome>>('xtra_vfx_outcomes', { modPaths: all.map(m => m.path) }).catch(() => ({} as Record<string, Outcome>)))
+          .some(([p, o]) => o.status === 'failed' && !skipsUpdater(p) && !listed.some(m => norm(m.path) === norm(p)))
+        if (!live) return
+        if (failedElsewhere || verdicts.some(v => v.kind === 'vfx' && /\.(pak|bak_repak)$/i.test(v.path) && !skipsUpdater(v.path) && !listed.some(m => norm(m.path) === norm(v.path)))) {
           const again = await invoke<ModList>('xtra_vfx_mods').catch(() => null)
           if (!live) return
           listed = [...listed, ...(again?.mods ?? []).filter(m => m.markedOnly && !skipsUpdater(m.path) && !listed.some(l => norm(l.path) === norm(m.path)))]
