@@ -495,12 +495,14 @@ export function VfxUpdaterPanel() {
         if (!live) return
         let verdicts: Verdict[] = [], failed = false
         try { verdicts = (await invoke<Verdict[]>('xtra_broken_mods', { updaterList: true, modPaths: [...new Set([...listed, ...all].map(m => m.path))] })).filter(keptVerdict) } catch (e) { if (String(e).startsWith('List paused.')) throw e; failed = true; addLog(`Could not check which mods need an update: ${e}`, 'warning') }
+        // a row is a mod by its path or its .utoc: a copy turned on or off since the list was read is the same mod
+        const same = (m: Mod, path: string) => norm(m.path) === norm(path) || norm(m.utoc) === norm(utocOf(path))
         // a mod the check just found a moved class in (its listing is saved now): listed for it in this load too
         // or one whose kept failed update hides its verdict (the first load after the tool changed lists it again)
         const failedElsewhere = Object.entries(await invoke<Record<string, Outcome>>('xtra_vfx_outcomes', { modPaths: all.map(m => m.path) }).catch(() => ({} as Record<string, Outcome>)))
-          .some(([p, o]) => o.status === 'failed' && !skipsUpdater(p) && !listed.some(m => norm(m.utoc) === norm(utocOf(p))))
+          .some(([p, o]) => o.status === 'failed' && !skipsUpdater(p) && !listed.some(m => same(m, p)))
         if (!live) return
-        if (failedElsewhere || verdicts.some(v => v.kind === 'vfx' && /\.(pak|bak_repak)$/i.test(v.path) && !skipsUpdater(v.path) && !listed.some(m => norm(m.utoc) === norm(utocOf(v.path))))) {
+        if (failedElsewhere || verdicts.some(v => v.kind === 'vfx' && /\.(pak|bak_repak)$/i.test(v.path) && !skipsUpdater(v.path) && !listed.some(m => same(m, v.path)))) {
           const again = await invoke<ModList>('xtra_vfx_mods').catch(() => null)
           if (!live) return
           // by its .utoc, as the first merge: a turned-off copy is the same mod
@@ -510,19 +512,19 @@ export function VfxUpdaterPanel() {
         const outcomes = await invoke<Record<string, Outcome>>('xtra_vfx_outcomes', { modPaths: listed.map(m => m.path) }).catch(() => ({} as Record<string, Outcome>))
         if (!live) return
         // listed only for its marks: kept only with a verdict (one whose classes are not compared yet has none, nor a check that
-        // failed), or with a failed update kept for it, whose verdict that hides: its row keeps what went wrong. By its .utoc, as
-        // the merges: a copy turned on or off since the list was read is the same mod
+        // failed), or with a failed update kept for it, whose verdict that hides: its row keeps what went wrong. By its path or its
+        // .utoc: a copy turned on or off since the list was read is the same mod
         const failedAt = new Set(Object.entries(outcomes).filter(([, o]) => o.status === 'failed').map(([p]) => norm(p)))
-        const same = (m: Mod, path: string) => norm(m.path) === norm(path) || norm(m.utoc) === norm(utocOf(path))
         listed = listed.filter(m => !m.markedOnly || [...failedAt].some(p => same(m, p)) || isUnsupported(m.path) || verdicts.some(v => same(m, v.path)))
-        // by path and by .utoc: a cached row of a copy turned on or off since is the same mod, never a second row
-        const inList = new Set(listed.flatMap(m => [norm(m.path), norm(m.utoc)]))
+        const inList = new Set(listed.map(m => norm(m.path)))
         const files = new Map(all.map(m => [norm(m.path), m]))
-        const risky: Mod[] = verdicts.filter(v => v.kind === 'risky' && !inList.has(norm(v.path)) && !inList.has(norm(files.get(norm(v.path))?.utoc_path || utocOf(v.path))) && /\.pak$/i.test(v.path) && !skipsUpdater(v.path)).map(v => {
+        const risky: Mod[] = verdicts.filter(v => v.kind === 'risky' && !inList.has(norm(v.path)) && /\.pak$/i.test(v.path) && !skipsUpdater(v.path)).map(v => {
           const m = files.get(norm(v.path))
           return { path: v.path, utoc: m?.utoc_path || utocOf(v.path), enabled: true, name: m?.custom_name?.trim() || modStem(fileName(v.path)).replace(/(_\d+)?_P$/i, ''),
             hero: m?.character_name ?? null, modified: m?.modified_date, risky: v.reason }
         })
+        // the live copy's May crash row wins over a cached row of the same mod (turned on since): one row, with its Turn off
+        listed = listed.filter(m => !risky.some(r => norm(r.utoc) === norm(m.utoc) && norm(r.path) !== norm(m.path)))
         // a listed mod with a May crash nothing here fixes (a mesh with bones its skeleton lacks): turned off, not rebuilt
         // and one listed only for a moved class, when it may crash for something else
         const marked = new Set(listed.filter(m => m.markedOnly).map(m => norm(m.path)))
