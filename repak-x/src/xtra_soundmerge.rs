@@ -620,10 +620,11 @@ pub struct BankClash {
 }
 
 /// stem_of without its priority (a new priority renames the file, a merged pack's too: X_19999999_P, X_19999999_9999999_P).
-/// Only the long all-nines kind of number: Voice_2 stays Voice_2.
+/// Only the long nines kind of number: Voice_2 and Voice_20261201 stay as they are.
 fn unranked(stem: &str) -> &str {
     let Some(mut s) = stem.strip_suffix("_p") else { return stem };
-    while let Some((head, _)) = s.rsplit_once('_').filter(|(h, n)| !h.is_empty() && n.len() >= 7 && n.bytes().all(|b| b.is_ascii_digit())) {
+    // nines, or 1 then nines: what the app writes (a date like 20261201 is part of the name)
+    while let Some((head, _)) = s.rsplit_once('_').filter(|(h, n)| !h.is_empty() && n.len() >= 7 && n.trim_start_matches('1').len() + 1 >= n.len() && n.trim_start_matches('1').bytes().all(|b| b == b'9')) {
         s = head;
     }
     s
@@ -662,10 +663,12 @@ fn clashes(fresh: &[Banks], on: &[Banks], packs: &[(String, Vec<String>)], same:
 }
 
 /// The mods sharing one of `keys` that Merge sounds would put together: single paks that change sounds of the game's bank,
-/// the most of any of these banks. One made for another game version cannot come along (changes errs), here or in any other
-/// bank it shares with the rest: the window would leave that version out and then switch the mod off. `read`: a mod's
-/// bank, `game`: the game's.
-fn mergeable(group: &[Banks], keys: &[String], read: impl Fn(&Banks, &str) -> Option<Arc<Vec<u8>>>, game: impl Fn(&str) -> Option<Arc<Vec<u8>>>) -> Vec<String> {
+/// the most of any of these banks. The merged pack holds every bank of the mods it takes, above every other mod, and switches
+/// the sound-only ones off, so a mod stays out when that would cost a sound: its version of another bank it shares is for
+/// another game version (changes errs) or differs from theirs where the game has no such bank (only one is kept whole), or
+/// another mod that is on (`on`) has its own version of one of its other banks (the pack would play over it). `read`: a
+/// mod's bank, `game`: the game's, `same`: two mods' copies of a bank are the same bytes.
+fn mergeable(group: &[Banks], keys: &[String], on: &[Banks], read: impl Fn(&Banks, &str) -> Option<Arc<Vec<u8>>>, game: impl Fn(&str) -> Option<Arc<Vec<u8>>>, same: impl Fn(&Banks, &Banks, &str) -> bool) -> Vec<String> {
     // a mod's version against the game's bank: None when the game has no such bank or this one cannot be read (used as it
     // is), else whether it changes sounds, or Err when it is for another game version
     let against = |m: &Banks, k: &str| -> Option<Result<bool, ()>> {
@@ -677,9 +680,16 @@ fn mergeable(group: &[Banks], keys: &[String], read: impl Fn(&Banks, &str) -> Op
     let best = keys.iter().map(|key| {
         let mut with: Vec<&Banks> = group.iter().filter(|m| m.single && against(m, key) == Some(Ok(true))).collect();
         loop {
-            let shared = |m: &Banks, k: &String| with.iter().any(|o| o.path != m.path && o.banks.contains_key(k));
             let before = with.len();
-            with = with.iter().copied().filter(|m| m.banks.keys().filter(|k| k != &key && shared(m, k)).all(|k| against(m, k) != Some(Err(())))).collect();
+            let keeps = |m: &Banks, k: &String| {
+                let inside = with.iter().filter(|o| o.path != m.path && o.banks.contains_key(k));
+                let fits = match game(k) {
+                    Some(_) => against(m, k) != Some(Err(())),
+                    None => inside.clone().all(|o| same(m, o, k)),
+                };
+                fits && !on.iter().any(|o| o.path != m.path && o.banks.contains_key(k) && !with.iter().any(|w| w.path == o.path) && !same(m, o, k))
+            };
+            with = with.iter().copied().filter(|m| m.banks.keys().filter(|k| k != &key).all(|k| keeps(m, k))).collect();
             if with.len() == before {
                 break;
             }
@@ -723,8 +733,9 @@ pub async fn sound_bank_clashes(fresh: Vec<String>, on: Vec<String>, state: Stat
             return Vec::new();
         }
         let game = paks.map(|p| game_files(&p)).unwrap_or_default();
+        let same = |a: &Banks, b: &Banks, key: &str| once(Path::new(&a.path), &a.banks[key]).is_some_and(|x| once(Path::new(&b.path), &b.banks[key]) == Some(x));
         groups.into_iter().map(|(keys, g)| BankClash {
-            merge: mergeable(&g, &keys, read, |k| game.get(k).and_then(|(p, e)| once(p, e))),
+            merge: mergeable(&g, &keys, &on, read, |k| game.get(k).and_then(|(p, e)| once(p, e)), same),
             mods: g.into_iter().map(|m| m.path).collect(),
         }).collect()
     }).await.map_err(|e| e.to_string())
@@ -862,23 +873,33 @@ mod tests {
         assert_eq!(run(&["B"], &[]), ["B+A", "B+C"]);
         // offered a merge: only single paks that both change the game's bank as it is now
         let game = bank(&[(1, b"one"), (2, b"two")], b"h");
-        let offered = |n: &[&str]| mergeable(&n.iter().map(|n| m(n, if n.starts_with("Y") { &["x", "y"] } else { &["x"] }, *n != "H")).collect::<Vec<_>>(), &["x".to_string()], |m, k| Some(Arc::new(match (file_label(&m.path).as_str(), k) {
+        let version = |m: &Banks, k: &str| Some(Arc::new(match (file_label(&m.path).as_str(), k) {
             ("Old", _) | ("YOld", "y") => bank(&[(1, b"OLD")], b"h"),
             ("Same", _) | ("YStock", "y") => game.clone(),
             (n, _) => bank(&[(1, n.as_bytes()), (2, b"two")], b"h"),
-        })), |_| Some(Arc::new(game.clone()))).len();
+        }));
+        let same = |a: &Banks, b: &Banks, k: &str| version(a, k) == version(b, k);
+        let mods = |n: &[&str]| n.iter().map(|n| m(n, if n.starts_with("Y") { &["x", "y"] } else { &["x"] }, *n != "H")).collect::<Vec<_>>();
+        let offered = |n: &[&str]| { let g = mods(n); mergeable(&g, &["x".to_string()], &g, version, |_| Some(Arc::new(game.clone())), same).len() };
+        // another mod that is on with its own version of y: merging Y1 and Y2 would play their y over it
+        let (g, more) = (mods(&["Y1", "Y2"]), [mods(&["Y1", "Y2"]), vec![m("C", &["y"], true)]].concat());
+        assert_eq!(mergeable(&g, &["x".to_string()], &more, version, |_| Some(Arc::new(game.clone())), same).len(), 0, "C would stop playing");
+        // a bank the game lacks, in two versions: only one would be kept whole
+        assert_eq!(mergeable(&g, &["x".to_string()], &g, version, |k| (k == "x").then(|| Arc::new(game.clone())), same).len(), 0);
         assert_eq!([offered(&["A", "B"]), offered(&["A", "Old"]), offered(&["A", "Same"]), offered(&["A", "H"]), offered(&["A", "B", "Old"])], [2, 0, 0, 0, 2]);
-        assert_eq!([offered(&["A", "Y1", "YOld"]), offered(&["Y1", "Y2"]), offered(&["YStock", "Y1"])], [2, 2, 2], "one whose version of another shared bank is too old stays out, a stock copy comes along");
+        assert_eq!([offered(&["A", "Y1", "YOld"]), offered(&["Y1", "Y2"]), offered(&["YStock", "Y1"])], [0, 2, 2],
+            "one whose version of another shared bank is too old stays out, and then Y1 too, as its y would play over YOld's. A stock copy comes along");
         // two banks, the same mods: a bank the game lacks (used whole) does not hide one that merges
         let both = [m("P", &["nogame", "x"], true), m("Q", &["nogame", "x"], true)];
         let read = |m: &Banks, _: &str| Some(Arc::new(bank(&[(1, file_label(&m.path).as_bytes()), (2, b"two")], b"h")));
-        assert_eq!(mergeable(&both, &["nogame".into(), "x".into()], read, |k| (k == "x").then(|| Arc::new(game.clone()))).len(), 2);
+        assert_eq!(mergeable(&both, &["nogame".into(), "x".into()], &both, read, |k| (k == "x").then(|| Arc::new(game.clone())), |_, _, _| true).len(), 2);
         assert!(clashes(&[m("A", &["x"], true)], &on(), &[], |_, _, _| true).is_empty(), "the same bank twice plays the same");
         assert!(clashes(&[m("E", &["w"], true)], &on(), &[], |_, _, _| false).is_empty(), "a bank of its own");
         assert!(run(&["A"], &[(stem("B"), vec![stem("A")])]).is_empty(), "a merged pack and what it was made from");
         assert!(run(&["A"], &[(stem("D"), vec![stem("A"), stem("B")])]).is_empty(), "two sources of a merged pack that is on");
         assert!(run(&["A"], &[(stem("B").replace("_9999999_p", "_19999999_p"), vec![stem("A").replace("_9999999_p", "_99999999_p")])]).is_empty(), "both under a new priority");
         assert_eq!(["m_19999999_9999999_p", "m_v2_9999999_p", "m_2", "_9_p", "voice_2_9999999_p"].map(unranked), ["m", "m_v2", "m_2", "_9", "voice_2"]);
+        assert_eq!(unranked("voice_20261201_9999999_p"), "voice_20261201", "a date in the name stays");
     }
 
     #[test]

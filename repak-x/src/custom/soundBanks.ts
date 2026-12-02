@@ -23,9 +23,10 @@ const seen = (on: Mod[]): Seen => {
   return { bases: new Set(on.map(base)), stamps }
 }
 /** The mods in `on` that no mod of `before` was: not the same file without its on or off ending, and not a mod that was
- *  on and is gone now under its old name with the same size and date (a rename, a new priority, a move). Pure. */
-export const turnedOn = (before: Seen, on: Mod[]) => {
-  const now = new Set(on.map(base))
+ *  on and is gone from the folder (`listed`, on or off) under its old name with the same size and date (a rename, a new
+ *  priority, a move). Pure. */
+export const turnedOn = (before: Seen, on: Mod[], listed: Mod[] = on) => {
+  const now = new Set(listed.map(base))
   return on.filter(m => !before.bases.has(base(m)) && !(before.stamps.get(stamp(m)) ?? []).some(b => !now.has(b)))
 }
 
@@ -57,7 +58,7 @@ export function useSoundBankToast(mods: Mod[], folder: string, alert: ReturnType
     // into an empty folder are not checked against each other
     known.current = here.length ? { folder: root, on: seen(on) } : null
     if (!was || was.folder !== root) { fresh.current.clear(); return }
-    for (const m of turnedOn(was.on, on)) fresh.current.add(modBase(norm(m.path)))
+    for (const m of turnedOn(was.on, on, here)) fresh.current.add(modBase(norm(m.path)))
     if (!fresh.current.size) return
     const t = setTimeout(() => { // a loadout switch or an install turns several on: one check
       const asked = on.filter(m => fresh.current.has(modBase(norm(m.path)))).map(m => m.path)
@@ -87,6 +88,7 @@ if (import.meta.env.DEV) {
   console.assert(fresh(m('C:/~mods/New name_99999999_P.pak', 5, 5)) === '', 'sound banks: so is a renamed one')
   console.assert(fresh(m('C:/~mods/A_9999999_P.pak', 5, 5), m('C:/~mods/B.pak')) === 'C:/~mods/B.pak', 'sound banks: only what came on')
   console.assert(fresh(m('C:/~mods/A_9999999_P.pak', 5, 5), m('C:/~mods/Twin_9999999_P.pak', 5, 5)) === 'C:/~mods/Twin_9999999_P.pak', 'sound banks: same size and date beside it is another mod')
+  console.assert(turnedOn(before, [m('C:/~mods/Twin_9999999_P.pak', 5, 5)], [m('C:/~mods/Twin_9999999_P.pak', 5, 5), { ...m('C:/~mods/A_9999999_P.bak_repak', 5, 5), enabled: false }]).length === 1, 'sound banks: and so it is when the first one was only switched off')
   const text = (n: number, merge = n) => clashText({ mods: [...'abcdefgh'].slice(0, n).map(c => `x/${c.repeat(40)}_9999999_P.pak`), merge: Array(merge).fill('') })
   console.assert(clashText({ mods: ['x/A.pak', 'x/B.pak', 'x/C.pak'], merge: ['x/A.pak', 'x/C.pak'] }).endsWith('Merge 2 of them to hear both.'), 'sound banks: the ones a merge takes')
   console.assert(text(2).endsWith('Merge them to hear both.') && text(3).includes(', and 1 more use') && text(2, 0).endsWith('all but one.')
