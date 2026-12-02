@@ -569,8 +569,9 @@ static SCAN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// run that stopped (Pause, the game, an update) does not read them again before it goes on.
 static LEFT: Mutex<Vec<(PathBuf, crate::xtra_uat_cli::Files, u64, Option<String>)>> = Mutex::new(Vec::new());
 
-/// What a decode kept for the deep pass is of: the mod, its container's files, the game (build_hash), and the mappings.
-type DecodedKey = (PathBuf, crate::xtra_uat_cli::Files, String, String);
+/// What a decode kept for the deep pass is of: the mod, its container's files, the game (build_hash), the mappings and decoder
+/// (usmap_hash), and the material instances it was asked for (a pass whose class listing failed asks fewer).
+type DecodedKey = (PathBuf, crate::xtra_uat_cli::Files, String, String, Vec<String>);
 
 /// The first pass's extract and decode of the mods it left for the deep pass (moved there, never copied), so the deep pass does not
 /// extract and decode the same files again. Only for the very key it was made from: anything else is read again.
@@ -763,7 +764,8 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
     if defer {
         drop_decoded();
     }
-    let key = |j: &Job| (j.utoc.clone(), j.parts.clone(), build.clone(), usmap.clone());
+    let usmap_id = crate::xtra_vfx::usmap_hash(&usmap);
+    let key = |j: &Job| (j.utoc.clone(), j.parts.clone(), build.clone(), usmap_id.clone(), j.names.clone());
     let kept = |j: &Job| !defer && has_decoded(&key(j));
     // (none is started for a scan that may not run any more: the loop's own question ends it, nor for a mod whose decode is kept)
     let mut next = todo.first().filter(|j| !crate::xtra_vfx::stopping() && !kept(j)).map(|j| start(j, lane(0)));
@@ -859,12 +861,16 @@ mod tests {
             }
         };
         let files: crate::xtra_uat_cli::Files = Vec::new();
-        let key = |m: &str, usmap: &str| (d.path().join(m), files.clone(), "g1".to_string(), usmap.to_string());
+        let key = |m: &str, usmap: &str| (d.path().join(m), files.clone(), "g1".to_string(), usmap.to_string(), vec!["MI_A".to_string()]);
         put();
         keep_decoded(&root, &lane, key("a.utoc", "u1"), vec!["A/MI_A".into()]);
         assert!(!lane.join("mod").exists() && has_decoded(&key("a.utoc", "u1")), "moved, not copied");
         assert_eq!(take_decoded(&lane, &key("a.utoc", "u2")), None, "other mappings: read again");
         assert!(!has_decoded(&key("a.utoc", "u1")), "and the stale one is gone");
+        put();
+        keep_decoded(&root, &lane, key("a.utoc", "u1"), vec!["A/MI_A".into()]);
+        let more = (d.path().join("a.utoc"), files.clone(), "g1".to_string(), "u1".to_string(), vec!["MI_A".to_string(), "M_B_Inst".to_string()]);
+        assert_eq!(take_decoded(&lane, &more), None, "asked for more materials (the first pass's class listing failed): read again");
         put();
         keep_decoded(&root, &lane, key("a.utoc", "u1"), vec!["A/MI_A".into()]);
         std::fs::remove_dir_all(&lane).unwrap();
