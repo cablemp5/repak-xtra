@@ -125,4 +125,4 @@
 - Added more to Crash suspects: it uses the mods that were on when the game crashed, lists the mods the scan flagged and the mods changed since the launch before the crash, takes the hero from the game's log when the crash names none, says when the crash was in the graphics driver, Windows, or another program, and shows the game log line and What changed? from Settings > Crash reports
 - Added a May crash badge for mods made before a game update removed or renamed a game class they use, such as emotes whose effects use classes the game no longer has
 - Fixed mods other than emotes that use a game class an update moved, and large Blueprint mods past their first 400 files, never getting a badge
-- Reduced a first scan's time by about a quarter: the game's files are asked only for what they hold, and a moved class is looked for once
+- Reduced a first scan's time by about a seventh and its work by about a quarter: the game's files are asked only for what they hold, and a moved class is looked for once
