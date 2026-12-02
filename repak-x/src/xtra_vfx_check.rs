@@ -606,7 +606,8 @@ fn keep_decoded(root: &Path, lane: &Path, key: DecodedKey, rels: Vec<String>) {
     if let Some(i) = all.iter().position(|d| d.0 .0 == key.0) {
         let _ = std::fs::remove_dir_all(&all.remove(i).1);
     }
-    if all.iter().map(|d| d.3).sum::<u64>() + size > DECODED_MAX {
+    // and room left for the scan's own lanes: a decode is kept only with 4 GiB free beside it
+    if all.iter().map(|d| d.3).sum::<u64>() + size > DECODED_MAX || free_space(root).is_none_or(|free| free < size + (4 << 30)) {
         return;
     }
     let dir = root.join(format!("{:016x}", crate::xtra_broken::fingerprint(&key.0.to_string_lossy())));
@@ -616,6 +617,12 @@ fn keep_decoded(root: &Path, lane: &Path, key: DecodedKey, rels: Vec<String>) {
     } else {
         let _ = std::fs::remove_dir_all(&dir);
     }
+}
+
+/// The free space of the volume `path` is on (the disk whose mount point is its longest prefix). None when it cannot be told.
+fn free_space(path: &Path) -> Option<u64> {
+    let disks = sysinfo::Disks::new_with_refreshed_list();
+    disks.iter().filter(|d| path.starts_with(d.mount_point())).max_by_key(|d| d.mount_point().as_os_str().len()).map(|d| d.available_space())
 }
 
 /// Whether a decode is kept for exactly `key`.

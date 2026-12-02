@@ -636,12 +636,12 @@ pub(crate) async fn extract_again(mut req: crate::vfx_updater::uasset_tool::VfxU
     req.filter_patterns = Some(lost.iter().map(|r| tail_filter(r)).collect());
     let ok = crate::vfx_updater::uasset_tool::run_vfx_uat_request(&PathBuf::new(), &req).await.is_ok_and(|r| r.success);
     if ok {
+        // each package whole or not at all: one whose part could not move (a reader holds it) is taken back out, so it is missing (not known)
         for r in &lost {
-            for x in ["uasset", "uexp", "ubulk", "uptnl"] {
-                let (from, to) = (side.join(format!("{r}.{x}")), out.join(format!("{r}.{x}")));
-                if from.is_file() && to.parent().is_some_and(|p| std::fs::create_dir_all(p).is_ok()) {
-                    let _ = std::fs::rename(&from, &to);
-                }
+            let parts: Vec<(PathBuf, PathBuf)> = ["uasset", "uexp", "ubulk", "uptnl"].iter().map(|x| (side.join(format!("{r}.{x}")), out.join(format!("{r}.{x}")))).filter(|(from, _)| from.is_file()).collect();
+            let moved = parts.first().and_then(|(_, to)| to.parent()).is_some_and(|p| std::fs::create_dir_all(p).is_ok()) && parts.iter().all(|(from, to)| std::fs::rename(from, to).is_ok());
+            if !moved {
+                parts.iter().for_each(|(_, to)| drop(std::fs::remove_file(to)));
             }
         }
     }
