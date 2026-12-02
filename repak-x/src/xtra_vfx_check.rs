@@ -574,8 +574,11 @@ static LEFT: Mutex<Vec<(PathBuf, crate::xtra_uat_cli::Files, u64, Option<String>
 type DecodedKey = (PathBuf, crate::xtra_uat_cli::Files, String, String, Vec<String>);
 
 /// The first pass's extract and decode of the mods it left for the deep pass (moved there, never copied), so the deep pass does not
-/// extract and decode the same files again. Only for the very key it was made from: anything else is read again.
-static DECODED: Mutex<Vec<(DecodedKey, PathBuf, Vec<String>)>> = Mutex::new(Vec::new());
+/// extract and decode the same files again. Only for the very key it was made from: anything else is read again. With each its size.
+static DECODED: Mutex<Vec<(DecodedKey, PathBuf, Vec<String>, u64)>> = Mutex::new(Vec::new());
+
+/// At most this much is kept (the rest is read again by the deep pass, as before): temp space stays bounded whatever the library.
+const DECODED_MAX: u64 = 2 << 30;
 
 /// Where kept decodes live: a folder of this run (swept at the next start, as every work folder).
 fn decoded_root() -> Option<PathBuf> {
@@ -585,13 +588,22 @@ fn decoded_root() -> Option<PathBuf> {
 
 /// Keeps `lane`'s extract ("mod") and decode ("mod_json") of `key`, whose packages are `rels`, for the deep pass.
 fn keep_decoded(root: &Path, lane: &Path, key: DecodedKey, rels: Vec<String>) {
+    // only an extract that brought every material it was asked for: one a read error cut short is extracted again by the deep pass
+    if !key.4.iter().all(|n| rels.iter().any(|r| bare(r) == bare(n))) {
+        return;
+    }
+    let size: u64 = ["mod", "mod_json"].iter().flat_map(|d| walkdir::WalkDir::new(lane.join(d)).into_iter().flatten()).filter_map(|e| e.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).sum();
+    let mut all = DECODED.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(i) = all.iter().position(|d| d.0 .0 == key.0) {
+        let _ = std::fs::remove_dir_all(&all.remove(i).1);
+    }
+    if all.iter().map(|d| d.3).sum::<u64>() + size > DECODED_MAX {
+        return;
+    }
     let dir = root.join(format!("{:016x}", crate::xtra_broken::fingerprint(&key.0.to_string_lossy())));
     let _ = std::fs::remove_dir_all(&dir);
-    let moved = std::fs::create_dir_all(&dir).is_ok() && ["mod", "mod_json"].iter().all(|d| std::fs::rename(lane.join(d), dir.join(d)).is_ok());
-    let mut all = DECODED.lock().unwrap_or_else(|e| e.into_inner());
-    all.retain(|d| d.0 .0 != key.0);
-    if moved {
-        all.push((key, dir, rels));
+    if std::fs::create_dir_all(&dir).is_ok() && ["mod", "mod_json"].iter().all(|d| std::fs::rename(lane.join(d), dir.join(d)).is_ok()) {
+        all.push((key, dir, rels, size));
     } else {
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -605,7 +617,7 @@ fn has_decoded(key: &DecodedKey) -> bool {
 /// The kept decode of `key`, moved into `lane`: its packages. None when none is kept for exactly these files, game, and mappings (one for
 /// other ones is thrown away), or it could not be moved: then the mod is extracted and decoded again.
 fn take_decoded(lane: &Path, key: &DecodedKey) -> Option<Vec<String>> {
-    let (k, dir, rels) = {
+    let (k, dir, rels, _) = {
         let mut all = DECODED.lock().unwrap_or_else(|e| e.into_inner());
         let i = all.iter().position(|d| d.0 .0 == key.0)?;
         all.remove(i)
@@ -622,7 +634,7 @@ fn take_decoded(lane: &Path, key: &DecodedKey) -> Option<Vec<String>> {
 
 /// Every kept decode thrown away: a first pass begins (those of an earlier one are of an earlier scan).
 fn drop_decoded() {
-    for (_, dir, _) in std::mem::take(&mut *DECODED.lock().unwrap_or_else(|e| e.into_inner())) {
+    for (_, dir, ..) in std::mem::take(&mut *DECODED.lock().unwrap_or_else(|e| e.into_inner())) {
         let _ = std::fs::remove_dir_all(dir);
     }
 }
@@ -871,6 +883,9 @@ mod tests {
         keep_decoded(&root, &lane, key("a.utoc", "u1"), vec!["A/MI_A".into()]);
         let more = (d.path().join("a.utoc"), files.clone(), "g1".to_string(), "u1".to_string(), vec!["MI_A".to_string(), "M_B_Inst".to_string()]);
         assert_eq!(take_decoded(&lane, &more), None, "asked for more materials (the first pass's class listing failed): read again");
+        put();
+        keep_decoded(&root, &lane, more.clone(), vec!["A/MI_A".into()]);
+        assert!(!has_decoded(&more) && lane.join("mod").exists(), "M_B_Inst did not come out: not kept, the deep pass extracts it again");
         put();
         keep_decoded(&root, &lane, key("a.utoc", "u1"), vec!["A/MI_A".into()]);
         std::fs::remove_dir_all(&lane).unwrap();

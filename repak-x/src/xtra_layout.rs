@@ -447,7 +447,7 @@ async fn compare_part(paks: &Path, usmap: &str, utoc: &Path, rels: &[String], wo
     let x = work.join("mod_extract");
     let _ = std::fs::remove_dir_all(&x);
     let inside: HashSet<String> = crate::utoc_utils::try_read_utoc(utoc)?.iter().map(|e| crate::xtra_broken::match_key(&e.file_path)).collect();
-    let req = crate::vfx_updater::uasset_tool::VfxUatRequest {
+    let mut req = crate::vfx_updater::uasset_tool::VfxUatRequest {
         action: "extract_iostore_legacy",
         game_paks: Some(game_paks.clone()),
         mod_path: Some(utoc.to_string_lossy().to_string()),
@@ -461,6 +461,15 @@ async fn compare_part(paks: &Path, usmap: &str, utoc: &Path, rels: &[String], wo
         let r = crate::vfx_updater::uasset_tool::run_vfx_uat_request(&PathBuf::new(), &req).await?;
         if !r.success {
             return Err(format!("the mod's copies could not be read: {}", r.message));
+        }
+        let asked: Vec<String> = rels.iter().filter(|r| inside.contains(&crate::xtra_broken::match_key(&format!("{r}.uasset")))).cloned().collect();
+        let again = crate::xtra_niagara::by_name_again(&asked, |r| x.join(format!("{r}.uasset")).is_file());
+        if !again.is_empty() {
+            req.filter_patterns = Some(again);
+            let r = crate::vfx_updater::uasset_tool::run_vfx_uat_request(&PathBuf::new(), &req).await?;
+            if !r.success {
+                return Err(format!("the mod's copies could not be read: {}", r.message));
+            }
         }
     } else {
         std::fs::create_dir_all(&x).map_err(|e| e.to_string())?;

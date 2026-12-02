@@ -620,6 +620,12 @@ pub(crate) fn filter_of(rel: &str) -> String {
     if rel.starts_with("Marvel/Content/") { format!("{rel}.uasset") } else { tail_filter(rel) }
 }
 
+/// After an extract by filter_of: the ones of `rels` it did not bring (`got` false) that went by whole path, asked again by folder and
+/// name. An index that spells a path another way (no container of today's game does) brings nothing by path, and the name always found it.
+pub(crate) fn by_name_again(rels: &[String], got: impl Fn(&str) -> bool) -> Vec<String> {
+    rels.iter().filter(|r| r.starts_with("Marvel/Content/") && !got(r)).map(|r| tail_filter(r)).collect()
+}
+
 /// The game's copies of `rels`, extracted and decoded with `usmap` into the cache under `vanilla` (kept for the next
 /// mod): (packages, JSON) folders. xtra_layout.rs reads the game's Blueprints through it too.
 pub(crate) async fn game_copies(game_paks: &str, usmap: &str, rels: &[String], work: &Path, vanilla: &Path, progress: &dyn VfxProgressSink) -> Result<(PathBuf, PathBuf), String> {
@@ -644,7 +650,7 @@ pub(crate) async fn game_copies(game_paks: &str, usmap: &str, rels: &[String], w
         let _ = std::fs::remove_dir_all(&fresh);
         // without dependencies: the decode below runs on a folder holding only these, so the dependency packages a
         // usual extract adds were written and never read (the same JSON, a fraction of the extract)
-        let req = crate::vfx_updater::uasset_tool::VfxUatRequest {
+        let mut req = crate::vfx_updater::uasset_tool::VfxUatRequest {
             action: "extract_iostore_legacy",
             game_paks: Some(game_paks.to_string()),
             output_path: Some(fresh.to_string_lossy().to_string()),
@@ -656,6 +662,14 @@ pub(crate) async fn game_copies(game_paks: &str, usmap: &str, rels: &[String], w
         let r = crate::vfx_updater::uasset_tool::run_vfx_uat_request(&PathBuf::new(), &req).await?;
         if !r.success {
             return Err(format!("one of the game's files could not be read: {}", r.message));
+        }
+        let again = by_name_again(&missing, |r| fresh.join(format!("{r}.uasset")).is_file());
+        if !again.is_empty() {
+            req.filter_patterns = Some(again);
+            let r = crate::vfx_updater::uasset_tool::run_vfx_uat_request(&PathBuf::new(), &req).await?;
+            if !r.success {
+                return Err(format!("one of the game's files could not be read: {}", r.message));
+            }
         }
         drop(held);
         // only these, not the dependencies the extract adds: a run folder for the JSON step, then into the cache
