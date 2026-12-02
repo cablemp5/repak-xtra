@@ -1,6 +1,13 @@
 --- a/src/UAssetTool/Program.cs
 +++ b/src/UAssetTool/Program.cs
-@@ -1496,7 +1496,14 @@ public partial class Program
+@@ -1490,13 +1490,28 @@ public partial class Program
+         while (lines.TryTake(out var line, TimeSpan.FromSeconds(90)) && line != null)
+         {
+             string[] args = line.Split('\x1f');
++            string token = "";
+             var log = new TailWriter(8);
+             Console.SetOut(log);
+             Console.SetError(log);
              int code;
              try
              {
@@ -9,6 +16,13 @@
 +                // own writer, so they come first), the game's script objects kept between requests (LoadScriptObjectsForListing)
 +                if (args.Length >= 2 && args[0] == "list_iostore")
 +                {
++                    // the caller's token, repeated in the done line: a listing line (a package path may hold a line break) never ends it
++                    int at = Array.IndexOf(args, "--serve-token");
++                    if (at > 0 && at + 1 < args.Length)
++                    {
++                        token = ":" + args[at + 1];
++                        args = args.Where((_, i) => i != at && i != at + 1).ToArray();
++                    }
 +                    code = CliListIoStore(args);
 +                    goto answered;
 +                }
@@ -16,15 +30,17 @@
                  var aesKeys = new List<string>();
                  for (int i = 3; i + 1 < args.Length; i++) if (args[i] == "--aes" || args[i] == "--aes-key") aesKeys.Add(args[++i]);
                  string key = GameKey(args[1], aesKeys);
-@@ -1532,6 +1539,7 @@ public partial class Program
+@@ -1532,7 +1547,8 @@ public partial class Program
                  Console.Error.WriteLine($"Error: {ex.Message}");
                  code = 1;
              }
+-            protocol.WriteLine($"@@DONE {code}\x1f{string.Join('\x1f', log.Lines())}");
 +            answered:
-             protocol.WriteLine($"@@DONE {code}\x1f{string.Join('\x1f', log.Lines())}");
++            protocol.WriteLine($"@@DONE{token} {code}\x1f{string.Join('\x1f', log.Lines())}");
              protocol.Flush();
              // between requests (the caller already has its answer): give back what the request used, so an idle server
-@@ -5385,6 +5393,10 @@ public partial class Program
+             // holds only the game's index
+@@ -5385,6 +5401,10 @@ public partial class Program
      /// above) the container being listed.
      /// Returns null when nothing usable is found; the caller reports that rather than failing.
      /// </summary>
@@ -35,15 +51,15 @@
      private static ZenPackage.ScriptObjectsDatabase? LoadScriptObjectsForListing(
          string? scriptObjectsPath, string? gamePaks, string containerPath, string? aesKeyHex)
      {
-@@ -5410,9 +5422,20 @@ public partial class Program
+@@ -5410,9 +5430,20 @@ public partial class Program
                  string globalPath = Path.Combine(candidate, "global.utoc");
                  if (!File.Exists(globalPath)) continue;
  
 +                // repakxtra (0030): kept while global.utoc and global.ucas are the same files (a serve process lists mod after mod)
-+                string ucasPath = Path.ChangeExtension(globalPath, ".ucas");
-+                string stamp = string.Join("|", globalPath, aesKeyHex ?? "",
-+                    new FileInfo(globalPath).Length, File.GetLastWriteTimeUtc(globalPath).Ticks,
-+                    File.Exists(ucasPath) ? new FileInfo(ucasPath).Length : -1, File.Exists(ucasPath) ? File.GetLastWriteTimeUtc(ucasPath).Ticks : -1);
++                // every container of the folder, as ExtractScriptObjects may read the script objects from any of them
++                string stamp = string.Join("|", Directory.GetFiles(candidate, "*.utoc", SearchOption.TopDirectoryOnly)
++                    .SelectMany(u => new[] { u, Path.ChangeExtension(u, ".ucas") }).OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
++                    .Select(f => File.Exists(f) ? $"{f}:{new FileInfo(f).Length}:{File.GetLastWriteTimeUtc(f).Ticks}" : $"{f}:-")) + "|" + (aesKeyHex ?? "");
 +                lock (_listingScriptsLock)
 +                    if (_listingScripts is var (kept, db) && kept == stamp) return db;
                  byte[]? scriptObjects = IoStore.IoStoreReader.ExtractScriptObjects(candidate, aesKeyHex);

@@ -91,32 +91,20 @@ fn packages(dir: &Path, names: &HashSet<String>) -> Vec<String> {
 }
 
 /// The shader data of each of `rels` (package paths) whose JSON is under `dir`, by its path (lowercase, no extension).
-/// Only `Exports[*].Extras` is read (the rest of a document is skipped, never built), files side by side: whole documents read
-/// one after the other were 3% of a scan (6.9 s of 212 s on the sample, 2026-12-02).
+/// Files side by side: read one after the other they were 3% of a scan (6.9 s of 212 s on the sample, 2026-12-02). Each is parsed
+/// whole, as before, so a document it rejects is rejected as before.
 fn shader_of(dir: &Path, rels: &[String]) -> HashMap<String, String> {
     use rayon::prelude::*;
     rels.par_iter()
         .filter_map(|r| {
             let text = std::fs::read_to_string(dir.join(format!("{r}.json"))).ok()?;
-            let doc: ShaderDoc = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
-            let extras: String = doc.exports?.iter().filter_map(|x| x.extras.as_ref()?.as_str()).collect();
+            let json: serde_json::Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
+            let extras: String = json["Exports"].as_array()?.iter().filter_map(|x| x["Extras"].as_str()).collect();
             Some((r.replace('\\', "/").to_lowercase(), extras))
         })
         .collect()
 }
 
-/// What shader_of reads of a package's JSON: each export's Extras (a string when it has shader data), nothing else.
-#[derive(serde::Deserialize)]
-struct ShaderDoc {
-    #[serde(rename = "Exports", default)]
-    exports: Option<Vec<ShaderExport>>,
-}
-
-#[derive(serde::Deserialize)]
-struct ShaderExport {
-    #[serde(rename = "Extras", default)]
-    extras: Option<serde_json::Value>,
-}
 
 /// Extracts the packages `names` picks (bare names, or full paths the tool finds by lookup) from `paks` (a Paks folder:
 /// every container in it), or from the mod at `mod_utoc`, into `out`: their paths there. The tool's command line runs it as a process of its own when it

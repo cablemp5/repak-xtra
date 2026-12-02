@@ -512,11 +512,12 @@ fn server_of(mut cmd: std::process::Command) -> std::io::Result<Server> {
 }
 
 fn ask(s: &mut Server, line: &str, stop: &dyn Fn() -> bool) -> std::io::Result<(bool, String)> {
-    ask_lines(s, line, stop).map(|(ok, _, log)| (ok, log))
+    ask_lines(s, line, None, stop).map(|(ok, _, log)| (ok, log))
 }
 
 /// `ask`, with what the request wrote before its done line (a listing's lines, newlines kept: the bytes a one-shot run writes).
-fn ask_lines(s: &mut Server, line: &str, stop: &dyn Fn() -> bool) -> std::io::Result<(bool, Vec<u8>, String)> {
+/// `token`: the request's own (0030), which its done line repeats ("@@DONE:<token> "), so no line it writes can end it.
+fn ask_lines(s: &mut Server, line: &str, token: Option<&str>, stop: &dyn Fn() -> bool) -> std::io::Result<(bool, Vec<u8>, String)> {
     use std::io::Write;
     use std::sync::mpsc::RecvTimeoutError;
     s.stdin.write_all(line.as_bytes())?;
@@ -533,7 +534,12 @@ fn ask_lines(s: &mut Server, line: &str, stop: &dyn Fn() -> bool) -> std::io::Re
         if stop() {
             return Err(std::io::Error::other(GONE));
         }
-        if let Some((ok, log)) = done(&String::from_utf8_lossy(&line)) {
+        let text = String::from_utf8_lossy(&line);
+        let answer = match token {
+            Some(t) => text.strip_prefix(&format!("@@DONE:{t} ")).and_then(|rest| done(&format!("@@DONE {rest}"))),
+            None => done(&text),
+        };
+        if let Some((ok, log)) = answer {
             return Ok((ok, wrote, log));
         }
         wrote.extend_from_slice(&line);
@@ -559,7 +565,10 @@ fn list_served(exe: &Path, args: &[String], stop: &dyn Fn() -> bool) -> Option<O
         Some((true, s)) => s,
         _ => start(exe).ok()?,
     };
-    match ask_lines(&mut s, &args.join("\x1f"), stop) {
+    // a token of this request alone (no listing line can be its done line)
+    let token = format!("{:016x}", std::hash::BuildHasher::hash_one(&std::collections::hash_map::RandomState::new(), std::time::SystemTime::now()));
+    let line = args.iter().map(String::as_str).chain(["--serve-token", &token]).collect::<Vec<_>>().join("");
+    match ask_lines(&mut s, &line, Some(&token), stop) {
         // an older command line serves extracts only: every listing runs one-shot from now on
         Ok((false, _, log)) if log.contains("serve runs extract_iostore_legacy only") => {
             CANNOT.store(true, Ordering::Relaxed);
@@ -568,7 +577,14 @@ fn list_served(exe: &Path, args: &[String], stop: &dyn Fn() -> bool) -> Option<O
             None
         }
         Ok((ok, wrote, _)) => {
-            LIST_SERVERS.lock().unwrap_or_else(|e| e.into_inner()).push(s);
+            // one whose listing named no class (its decompressor or the game's class names failed to load, which it remembers) is not
+            // kept: the next listing starts a fresh one, as a one-shot run would
+            if ok && !wrote.windows(9).any(|w| w == b"<unknown>") {
+                LIST_SERVERS.lock().unwrap_or_else(|e| e.into_inner()).push(s);
+            } else {
+                let _ = s.child.kill();
+                let _ = s.child.wait();
+            }
             Some(Some(wrote).filter(|_| ok))
         }
         Err(_) => {
