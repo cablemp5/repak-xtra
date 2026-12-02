@@ -136,14 +136,16 @@ export default function CrashSuspects({ deps, mods, details, heroes }: {
     void (async () => {
       const id = crashId(crash.payload.crash_folder)
       const quiet = <T,>(p: Promise<T>) => p.catch(() => null)
-      // the newest report has the module it crashed in; an older one (two crashes before See suspects) only its time
-      const newest = id ? await quiet(invoke<CrashFacts & { id: string; time: number }>('xtra_newest_crash')) : null
-      const time = newest?.id === id ? newest.time : id ? (await quiet(invoke<{ id: string; time: number }[]>('xtra_recent_crashes')))?.find(c => c.id === id)?.time : undefined
-      const [onThen, log, timeline] = await Promise.all([
-        time ? quiet(invoke<string[] | null>('xtra_mods_on_at', { time })) : null,
+      // the newest report has the module it crashed in, an older one (two crashes before See suspects) only its time.
+      // Read together, so the list waits for the slowest read only (Doherty)
+      const [newest, recent, log, timeline] = await Promise.all([
+        id ? quiet(invoke<CrashFacts & { id: string; time: number }>('xtra_newest_crash')) : null,
+        id ? quiet(invoke<{ id: string; time: number }[]>('xtra_recent_crashes')) : null,
         crash.payload.character_id || !id ? null : quiet(invoke<{ hero_id?: string | null }>('xtra_crash_log_summary', { id })),
         id ? crashTimeline(id) : null,
       ])
+      const time = newest?.id === id ? newest.time : recent?.find(c => c.id === id)?.time
+      const onThen = time ? await quiet(invoke<string[] | null>('xtra_mods_on_at', { time })) : null
       const keys = onThen && new Set(onThen)
       const on = keys ? mods.filter(m => keys.has(onKey(m.path))) : mods.filter(m => m.enabled)
       const found = await findSuspects(crash.payload, on, details, heroes, { heroId: log?.hero_id, flagged: flaggedMods(on), changed: changedMods(timeline?.events ?? [], on) })
