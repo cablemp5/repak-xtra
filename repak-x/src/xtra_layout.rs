@@ -465,11 +465,9 @@ async fn compare_part(paks: &Path, usmap: &str, utoc: &Path, rels: &[String], wo
         let asked: Vec<String> = rels.iter().filter(|r| inside.contains(&crate::xtra_broken::match_key(&format!("{r}.uasset")))).cloned().collect();
         let again = crate::xtra_niagara::by_name_again(&asked, |r| x.join(format!("{r}.uasset")).is_file());
         if !again.is_empty() {
+            // one that fails keeps what the first brought: what is still missing counts as unreadable below, as from one partial extract
             req.filter_patterns = Some(again);
-            let r = crate::vfx_updater::uasset_tool::run_vfx_uat_request(&PathBuf::new(), &req).await?;
-            if !r.success {
-                return Err(format!("the mod's copies could not be read: {}", r.message));
-            }
+            let _ = crate::vfx_updater::uasset_tool::run_vfx_uat_request(&PathBuf::new(), &req).await;
         }
     } else {
         std::fs::create_dir_all(&x).map_err(|e| e.to_string())?;

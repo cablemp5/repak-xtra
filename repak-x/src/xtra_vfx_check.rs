@@ -589,7 +589,13 @@ fn decoded_root() -> Option<PathBuf> {
 /// Keeps `lane`'s extract ("mod") and decode ("mod_json") of `key`, whose packages are `rels`, for the deep pass.
 fn keep_decoded(root: &Path, lane: &Path, key: DecodedKey, rels: Vec<String>) {
     // only an extract that brought every material it was asked for: one a read error cut short is extracted again by the deep pass
-    if !key.4.iter().all(|n| rels.iter().any(|r| bare(r) == bare(n))) {
+    let came = |n: &String| if n.contains('/') {
+        let k = crate::xtra_broken::match_key(n);
+        rels.iter().any(|r| crate::xtra_broken::match_key(&format!("{r}.uasset")) == k)
+    } else {
+        rels.iter().any(|r| bare(r) == bare(n))
+    };
+    if !key.4.iter().all(came) {
         return;
     }
     let size: u64 = ["mod", "mod_json"].iter().flat_map(|d| walkdir::WalkDir::new(lane.join(d)).into_iter().flatten()).filter_map(|e| e.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).sum();
@@ -776,8 +782,8 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
     if defer {
         drop_decoded();
     }
-    let usmap_id = crate::xtra_vfx::usmap_hash(&usmap);
-    let key = |j: &Job| (j.utoc.clone(), j.parts.clone(), build.clone(), usmap_id.clone(), j.names.clone());
+    // (the mappings' identity now: one replaced in place since the decode was made is another key)
+    let key = |j: &Job| (j.utoc.clone(), j.parts.clone(), build.clone(), crate::xtra_vfx::usmap_hash(&usmap), j.names.clone());
     let kept = |j: &Job| !defer && has_decoded(&key(j));
     // (none is started for a scan that may not run any more: the loop's own question ends it, nor for a mod whose decode is kept)
     let mut next = todo.first().filter(|j| !crate::xtra_vfx::stopping() && !kept(j)).map(|j| start(j, lane(0)));
@@ -791,7 +797,8 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
         next = todo.get(i + 1).filter(|n| !kept(n)).map(|n| start(n, lane(i + 1)));
         let te = std::time::Instant::now();
         let look = async {
-            let decoded = if defer { None } else { take_decoded(&lane(i), &key(j)) };
+            let made_with = key(j);
+            let decoded = if defer { None } else { take_decoded(&lane(i), &made_with) };
             let rels = match (&decoded, this) {
                 (Some(rels), _) => Ok(rels.clone()),
                 (None, Some(mut h)) => (&mut h.0).await.unwrap_or_else(|e| Err(e.to_string())),
@@ -811,8 +818,9 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
             // left for the deep pass, still the same file in the same game (finish's other None, a file or game that changed, may
             // have rewritten the extract): its extract and decode wait for it there
             if defer && matches!(r, Ok(None)) && crate::xtra_uat_cli::files_of(&j.utoc).as_ref() == Some(&j.parts) && crate::xtra_vfx::build_hash(&paks) == build {
-                if let Some(root) = decoded_root() {
-                    keep_decoded(&root, &lane(i), key(j), rels);
+                // and with the same mappings as when it began
+                if let Some(root) = decoded_root().filter(|_| key(j) == made_with) {
+                    keep_decoded(&root, &lane(i), made_with, rels);
                 }
             }
             r
@@ -836,6 +844,9 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
         }
     }
     drop(next);
+    if !defer {
+        drop_decoded(); // what it did not take (a mod that stopped needing it): the next deep pass reads it again
+    }
     save_found(); // what a save that failed left, and what a stopped search read
     if let Some(b) = beside.filter(|b| b.exists()) {
         // once no check reads through its links: one that was stopped here may be ending still
@@ -887,6 +898,11 @@ mod tests {
         put();
         keep_decoded(&root, &lane, more.clone(), vec!["A/MI_A".into()]);
         assert!(!has_decoded(&more) && lane.join("mod").exists(), "M_B_Inst did not come out: not kept, the deep pass extracts it again");
+        let two = (d.path().join("a.utoc"), files.clone(), "g1".to_string(), "u1".to_string(), vec!["../../../Marvel/Content/A/MI_X.uasset".to_string(), "../../../Marvel/Content/B/MI_X.uasset".to_string()]);
+        keep_decoded(&root, &lane, two.clone(), vec!["Marvel/Content/A/MI_X".into()]);
+        assert!(!has_decoded(&two), "B's MI_X did not come: A's of the same name does not stand for it");
+        keep_decoded(&root, &lane, two.clone(), vec!["Marvel/Content/A/MI_X".into(), "Marvel/Content/B/MI_X".into()]);
+        assert!(has_decoded(&two), "both came");
         put();
         keep_decoded(&root, &lane, key("a.utoc", "u1"), vec!["A/MI_A".into()]);
         std::fs::remove_dir_all(&lane).unwrap();

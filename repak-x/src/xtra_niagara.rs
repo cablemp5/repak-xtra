@@ -665,11 +665,9 @@ pub(crate) async fn game_copies(game_paks: &str, usmap: &str, rels: &[String], w
         }
         let again = by_name_again(&missing, |r| fresh.join(format!("{r}.uasset")).is_file());
         if !again.is_empty() {
+            // one that fails keeps what the first brought: what is still missing has no copy here, as from one partial extract
             req.filter_patterns = Some(again);
-            let r = crate::vfx_updater::uasset_tool::run_vfx_uat_request(&PathBuf::new(), &req).await?;
-            if !r.success {
-                return Err(format!("one of the game's files could not be read: {}", r.message));
-            }
+            let _ = crate::vfx_updater::uasset_tool::run_vfx_uat_request(&PathBuf::new(), &req).await;
         }
         drop(held);
         // only these, not the dependencies the extract adds: a run folder for the JSON step, then into the cache
@@ -1138,6 +1136,15 @@ pub async fn xtra_vfx_niagara(window: Window, game_paks: String, usmap_path: Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_whole_path_that_brought_nothing_is_asked_again_by_name() {
+        let rels: Vec<String> = ["Marvel/Content/A/MI_X", "Marvel/Content/B/MI_Y", "MarvelGAS/Marvel/C/MI_Z"].map(String::from).to_vec();
+        assert_eq!(by_name_again(&rels, |r| r.ends_with("MI_X")), vec!["B/MI_Y".to_string()], "a folder-and-name one already went by name");
+        assert!(by_name_again(&rels, |_| true).is_empty());
+        assert_eq!(filter_of(&rels[0]), "Marvel/Content/A/MI_X.uasset");
+        assert_eq!(filter_of(&rels[2]), "C/MI_Z");
+    }
     use serde_json::json;
 
     #[test]
