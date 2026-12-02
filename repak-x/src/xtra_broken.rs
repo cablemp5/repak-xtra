@@ -105,12 +105,16 @@ pub(crate) fn material_instances_until(paks: &Path, utoc: &Path, files: &[String
     Some((out, complete))
 }
 
-/// The packages of `utoc` this game cannot load as they are, (damaged, moved) counts (xtra_uat_cli::class_marks): an
-/// export an earlier update left without its class, and a game class a game update moved to another script package.
+/// The packages of `utoc` this game cannot load as they are, (damaged, moved, stale) counts (xtra_uat_cli::class_marks):
+/// an export an earlier update left without its class, a game class a game update moved to another script package, and
+/// a game class the game no longer has where its own copy of the package names one it has (uassettool-patches 0027).
 /// None when the container could not be listed.
-fn marks_in(l: Vec<String>) -> Option<(usize, usize)> {
-    Some((l.iter().filter(|k| k.starts_with("!damaged:")).count(), l.iter().filter(|k| k.starts_with("!moved:")).count()))
+fn marks_in(l: Vec<String>) -> Option<Marks> {
+    let n = |mark: &str| l.iter().filter(|k| k.starts_with(&format!("!{mark}:"))).count();
+    Some((n("damaged"), n("moved"), n("stale")))
 }
+/// (damaged, moved, stale) package counts, see marks_in
+type Marks = (usize, usize, usize);
 
 /// The material instances of a container's listing by their class, and its marked packages as "!<mark>:<key>".
 fn told(listed: Vec<(String, String, String)>) -> Option<Vec<String>> {
@@ -126,7 +130,7 @@ fn told(listed: Vec<(String, String, String)>) -> Option<Vec<String>> {
 
 /// A mod's class marks as last found while the app ran: the file they are of, the game build, and the marks (None: it
 /// could not be listed). A listing that has to wait (Pause, the game) leaves these in place, so a badge stays.
-type Found = (Stamp, String, Option<(usize, usize)>);
+type Found = (Stamp, String, Option<Marks>);
 type Stamp = Option<crate::xtra_uat_cli::Files>;
 static MARKS: Mutex<Option<HashMap<PathBuf, Found>>> = Mutex::new(None);
 /// The mods whose class listing waits: the scan is not done until they are read (xtra_vfx.rs xtra_scan_stopped).
@@ -160,13 +164,13 @@ fn read_marks<M: Send>(todo: &[&PathBuf], may_run: impl Fn() -> bool + Sync, rea
 /// (xtra_uat_cli.rs). One that has to wait keeps the marks found before for the same file. `unread`: no marks are known
 /// at all, so no verdict can be given for it yet. `asked`: every mod of this check, `mods_dir`: the library, whose waiting
 /// mods keep the scan open.
-fn class_marks_of(app: &tauri::AppHandle, paks: &Path, mods_dir: &Path, game: &str, asked: &[PathBuf], utocs: &[PathBuf], stop: &(dyn Fn() -> bool + Sync)) -> (HashMap<PathBuf, (usize, usize)>, HashSet<PathBuf>) {
+fn class_marks_of(app: &tauri::AppHandle, paks: &Path, mods_dir: &Path, game: &str, asked: &[PathBuf], utocs: &[PathBuf], stop: &(dyn Fn() -> bool + Sync)) -> (HashMap<PathBuf, Marks>, HashSet<PathBuf>) {
     use rayon::prelude::*;
     // one pass at a time: the Library's and the Mod Updater's checks at once would list everything twice
     static READING: Mutex<()> = Mutex::new(());
     let _one = READING.lock().unwrap_or_else(|e| e.into_inner());
     let before: Vec<Stamp> = utocs.iter().map(|u| crate::xtra_uat_cli::files_of(u)).collect();
-    let saved: Vec<Option<Option<(usize, usize)>>> = utocs.par_iter().map(|u| crate::xtra_uat_cli::saved(u, paks).map(|l| told(l).and_then(marks_in))).collect();
+    let saved: Vec<Option<Option<Marks>>> = utocs.par_iter().map(|u| crate::xtra_uat_cli::saved(u, paks).map(|l| told(l).and_then(marks_in))).collect();
     let todo: Vec<&PathBuf> = utocs.iter().zip(&saved).filter(|(_, s)| s.is_none()).map(|(u, _)| u).collect();
     let mut read = read_marks(&todo, || !stop() && crate::xtra_vfx::background_may_run(), |at, u| {
         scan_progress(app, "classes", at, todo.len(), u);
@@ -194,7 +198,7 @@ fn still_left(left: &mut Vec<PathBuf>, mods_dir: &Path, asked: &[PathBuf], waits
 /// One mod's listing: its marks (None: not read), and its files before and after.
 struct Read<'a> {
     utoc: &'a PathBuf,
-    marks: Option<Option<(usize, usize)>>,
+    marks: Option<Option<Marks>>,
     before: Stamp,
     after: Stamp,
 }
@@ -202,7 +206,7 @@ struct Read<'a> {
 /// What class_marks_of answers from what was read `now` and what is `known` from before, which it updates: (the marks, the
 /// ones with no marks at all, the ones to read again). Nothing is said of one that was replaced meanwhile, neither what was
 /// read nor what was found in the file before it: the next check reads it.
-fn settle_marks(known: &mut HashMap<PathBuf, Found>, game: &str, now: Vec<Read>) -> (HashMap<PathBuf, (usize, usize)>, HashSet<PathBuf>, Vec<PathBuf>) {
+fn settle_marks(known: &mut HashMap<PathBuf, Found>, game: &str, now: Vec<Read>) -> (HashMap<PathBuf, Marks>, HashSet<PathBuf>, Vec<PathBuf>) {
     let (mut out, mut unread, mut waits) = (HashMap::new(), HashSet::new(), Vec::new());
     for Read { utoc: u, marks, before, after: at } in now {
         if before.is_none() && at.is_none() {
@@ -757,8 +761,8 @@ struct Facts<'a> {
     /// a mesh with more bones than its rebuilt skeleton (xtra_mesh.rs), the reason
     mesh: Option<String>,
     /// packages the game cannot load as they are (class_marks): (left without a class by an earlier update, using a
-    /// game class a game update moved)
-    class_marks: (usize, usize),
+    /// game class a game update moved, using a game class the game no longer has)
+    class_marks: Marks,
 }
 
 /// Files a mod carries beside its packages that the game reads by themselves (sound banks, settings, texts), where it reads them: not
@@ -802,7 +806,7 @@ fn judge(path: &str, m: &Facts, game: &GameAssets) -> Option<Verdict> {
     }
     // an emote an earlier update left without a class (the game crashes on it), or one that still names a class a
     // game update moved (Season 11: AnimNotifyState_SetComponentsInActorVisible). The Mod Updater repairs both
-    let (damaged, moved) = m.class_marks;
+    let (damaged, moved, stale) = m.class_marks;
     if !m.fixed && damaged + moved > 0 {
         let files = |n: usize| if n == 1 { "1 of its files".to_string() } else { format!("{n} of its files") };
         return Some(Verdict {
@@ -816,6 +820,20 @@ fn judge(path: &str, m: &Facts, game: &GameAssets) -> Option<Verdict> {
             stale_niagara: 0,
             usmap_wait: 0,
             off_only: false,
+        });
+    }
+    // made before a game update that renamed or removed a game class it uses, where the game's own copy names one it has
+    // (emote effects, 2026-12). Read from the file as it is, so never cleared by an update stamp. Nothing repairs it yet
+    // (the Mod Updater refuses to pack a file still marked), so May crash with Turn off, never Needs update
+    if stale > 0 {
+        let files = if stale == 1 { "1 of its files uses".to_string() } else { format!("{stale} of its files use") };
+        return Some(Verdict {
+            path: path.to_string(),
+            kind: "risky",
+            reason: format!("Made for an older game version: {files} a game class the game no longer has. The game can crash when it loads {}. A newer version from its author fixes it.", if stale == 1 { "it" } else { "them" }),
+            stale_niagara: 0,
+            usmap_wait: 0,
+            off_only: true,
         });
     }
     // a mesh with more bones than the skeleton the game rebuilt since the mod was made (xtra_mesh.rs read both): first,
@@ -1401,7 +1419,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, app: tauri::AppHandle,
                 // its animations read in an older layout only: whoever made it, they do not play
                 || crate::xtra_anims::found(&anims, &utoc, &anims_id) > 0
                 // or an earlier update left its files without a class (or naming a moved one): the game crashes on it
-                || marked.get(&utoc).is_some_and(|(damaged, moved)| damaged + moved > 0)
+                || marked.get(&utoc).is_some_and(|(damaged, moved, _)| damaged + moved > 0)
                 || !made.is_some_and(|s| s.game_updated >= game_updated)
         });
         // A mod that needs an update can be updated with the saved USMAP when no patch newer than it rewrote the files
@@ -1507,24 +1525,24 @@ mod tests {
         let at = |n: u64| Some(vec![(PathBuf::from("x"), n, UNIX_EPOCH)]);
         let read = |utoc, marks| Read { utoc, marks, before: at(1), after: at(1) };
         let mut known = HashMap::new();
-        let (marks, unread, waits) = settle_marks(&mut known, "g1", vec![read(&a, Some(Some((1, 0)))), read(&b, Some(Some((0, 0)))), read(&c, Some(None))]);
+        let (marks, unread, waits) = settle_marks(&mut known, "g1", vec![read(&a, Some(Some((1, 0, 0)))), read(&b, Some(Some((0, 0, 0)))), read(&c, Some(None))]);
         assert_eq!((marks.len(), unread.len(), waits.len()), (2, 0, 0), "c could not be listed: judged without, as ever");
         // the game updated while the app is open, and Pause is on: every mark stays
         let (marks, unread, waits) = settle_marks(&mut known, "g2", vec![read(&a, None), read(&b, None), read(&c, None)]);
-        assert_eq!((marks.get(&a), marks.get(&b)), (Some(&(1, 0)), Some(&(0, 0))));
+        assert_eq!((marks.get(&a), marks.get(&b)), (Some(&(1, 0, 0)), Some(&(0, 0, 0))));
         assert_eq!((unread, waits), (HashSet::from([c.clone()]), vec![a.clone(), b.clone(), c.clone()]));
         let (marks, ..) = settle_marks(&mut known, "g2", vec![read(&a, Some(None))]);
-        assert_eq!(marks.get(&a), Some(&(1, 0)), "its listing failed: the badge stays");
+        assert_eq!(marks.get(&a), Some(&(1, 0, 0)), "its listing failed: the badge stays");
         // in the same game, one that cannot be listed is no work left
         assert_eq!(settle_marks(&mut known, "g1", vec![read(&c, None)]).2, Vec::<PathBuf>::new());
         // replaced while it was read: neither what was read nor what the file before it had, whatever that was
-        for (u, marks) in [(&a, Some(Some((0, 0)))), (&a, None), (&b, Some(Some((3, 0)))), (&c, Some(None)), (&c, None)] {
+        for (u, marks) in [(&a, Some(Some((0, 0, 0)))), (&a, None), (&b, Some(Some((3, 0, 0)))), (&c, Some(None)), (&c, None)] {
             let (marks, unread, waits) = settle_marks(&mut known, "g1", vec![Read { utoc: u, marks, before: at(1), after: at(2) }]);
             assert!(marks.is_empty() && unread.contains(u) && waits == [u.clone()], "{u:?}");
         }
-        known.insert(b.clone(), (at(1), "g1".into(), Some((3, 0))));
+        known.insert(b.clone(), (at(1), "g1".into(), Some((3, 0, 0))));
         let (marks, unread, waits) = settle_marks(&mut known, "g1", vec![Read { utoc: &b, marks: Some(None), before: None, after: None }]);
-        assert!(marks.get(&b) == Some(&(3, 0)) && unread.is_empty() && waits.is_empty() && known[&b].2 == Some((3, 0)), "a swap has its .ucas aside: its badge stays");
+        assert!(marks.get(&b) == Some(&(3, 0, 0)) && unread.is_empty() && waits.is_empty() && known[&b].2 == Some((3, 0, 0)), "a swap has its .ucas aside: its badge stays");
         let new = PathBuf::from("new");
         let (marks, unread, waits) = settle_marks(&mut known, "g1", vec![Read { utoc: &new, marks: Some(None), before: None, after: None }]);
         assert!(marks.is_empty() && unread.contains(&new) && waits == [new.clone()], "nothing is known of it yet: no verdict without its marks");
@@ -1645,7 +1663,7 @@ mod tests {
         files.iter().map(|s| s.to_string()).collect()
     }
     fn facts(files: &[String]) -> Facts<'_> {
-        Facts { files, galacta: false, vfx: false, materials: false, fixed: false, cleared: false, has_blueprint: false, old_anims: 0, listed: true, old_layout: false, layout: None, mesh: None, class_marks: (0, 0) }
+        Facts { files, galacta: false, vfx: false, materials: false, fixed: false, cleared: false, has_blueprint: false, old_anims: 0, listed: true, old_layout: false, layout: None, mesh: None, class_marks: (0, 0, 0) }
     }
     const LIVE: &str = "Marvel/Content/Marvel/Characters/1026/1026001/Meshes/SK_1026_1026001.uasset";
 
@@ -1916,11 +1934,16 @@ mod tests {
         assert_eq!(judge("m.pak", &old(0), &game), None, "they read whole: whatever the dates say");
         assert_eq!(judge("m.pak", &Facts { fixed: true, ..old(2) }, &game), None, "its update sits beside it");
         // made after the update, but an earlier update left a file without its class, or it names a class the game moved
-        let found = judge("m.pak", &Facts { class_marks: (2, 0), ..facts(&files) }, &game).unwrap();
+        let found = judge("m.pak", &Facts { class_marks: (2, 0, 0), ..facts(&files) }, &game).unwrap();
         assert_eq!((found.kind, found.reason.contains("left 2 of its files without a game class")), ("vfx", true), "{}", found.reason);
-        let found = judge("m.pak", &Facts { class_marks: (0, 1), ..facts(&files) }, &game).unwrap();
+        let found = judge("m.pak", &Facts { class_marks: (0, 1, 0), ..facts(&files) }, &game).unwrap();
         assert_eq!((found.kind, found.reason.contains("moved a game class that 1 of its files uses")), ("vfx", true), "{}", found.reason);
-        assert_eq!(judge("m.pak", &Facts { class_marks: (0, 1), fixed: true, ..facts(&files) }, &game), None, "the kept original beside its update");
+        assert_eq!(judge("m.pak", &Facts { class_marks: (0, 1, 0), fixed: true, ..facts(&files) }, &game), None, "the kept original beside its update");
+        // a class the game no longer has where its own copy names one: May crash with Turn off only, even beside an update,
+        // and a moved class the Mod Updater can repoint comes first
+        let found = judge("m.pak", &Facts { class_marks: (0, 0, 2), fixed: true, ..facts(&files) }, &game).unwrap();
+        assert_eq!((found.kind, found.off_only, found.reason.starts_with("Made for an older game version: 2 of its files use")), ("risky", true, true), "{}", found.reason);
+        assert_eq!(judge("m.pak", &Facts { class_marks: (0, 1, 1), ..facts(&files) }, &game).unwrap().kind, "vfx", "the repairable mark first");
     }
 
     #[test]
@@ -1991,7 +2014,7 @@ mod tests {
                 vfx,
                 materials: !vfx && crate::xtra_vfx::updatable(&d.category, &d.files),
                 mesh: None,
-                class_marks: (0, 0),
+                class_marks: (0, 0, 0),
                 fixed: false,
                 cleared: false,
                 has_blueprint: true,
