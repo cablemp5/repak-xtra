@@ -10,11 +10,12 @@
                  if (game != null && exports.Any(e => lost(e.ClassIndex)))
                  {
                      // a game copy that cannot be read says nothing: the moved check below still runs
-@@ -5572,12 +5575,13 @@ public partial class Program
+@@ -5572,12 +5575,14 @@ public partial class Program
                      catch (Exception ex)
                      {
                          if (Environment.GetEnvironmentVariable("DEBUG") == "1") Console.Error.WriteLine($"[ReadClassMark] stale: {ex.GetType().Name}: {ex.Message}");
-+                        unsure = true;
++                        // a game container that could not be opened or read is unsure, a header that does not decode says nothing (as before)
++                        unsure = game.Unavailable || ex is IOException;
                      }
                  }
 -                if (exports.Any(e => moved(e.ClassIndex) || moved(e.SuperIndex) || moved(e.TemplateIndex))) return "moved";
@@ -27,7 +28,7 @@
              }
          }
          catch (Exception ex)
-@@ -5641,10 +5645,10 @@ public partial class Program
+@@ -5641,10 +5646,10 @@ public partial class Program
      // it, else the base one. Opened on first use only (most mods never need it), once per run.
      private sealed class GameCopies
      {
@@ -41,7 +42,7 @@
              Directory.GetFiles(paks, "*.utoc", SearchOption.TopDirectoryOnly)
                  // the game's own (xtra_broken.rs is_game_container), never a mod left directly in Paks
                  .Where(f => Path.GetFileName(f).StartsWith("pakchunk", StringComparison.OrdinalIgnoreCase)
-@@ -5654,9 +5658,9 @@ public partial class Program
+@@ -5654,9 +5659,10 @@ public partial class Program
                  .ThenByDescending(f => System.Text.RegularExpressions.Regex.Match(Path.GetFileNameWithoutExtension(f), @"(\d+)_P$", System.Text.RegularExpressions.RegexOptions.IgnoreCase) is { Success: true } m && ulong.TryParse(m.Groups[1].Value, out ulong build) ? build : 0)
                  .Select(f => { try { return IoStore.IoStoreReader.OpenGame(f, aesKeyHex); } catch { return null; } })
                  .ToList() is var all && all.All(r => r != null) ? all.OfType<IoStore.IoStoreReader>().ToList()
@@ -50,11 +51,12 @@
 -        public byte[]? Read(IoStore.FIoChunkId id) => _readers.Value.FirstOrDefault(r => r.HasChunk(id))?.ReadChunk(id);
 +                // one that cannot be opened (Steam has it, it is cut): which copy is the game's is not known (0029: unsure)
 +                : null;
++        public bool Unavailable => _readers.Value == null;
 +        public byte[]? Read(IoStore.FIoChunkId id) => (_readers.Value ?? throw new IOException("a game container could not be opened")).FirstOrDefault(r => r.HasChunk(id))?.ReadChunk(id);
      }
  
      private static int CliListIoStore(string[] args)
-@@ -5673,7 +5677,7 @@ public partial class Program
+@@ -5673,7 +5679,7 @@ public partial class Program
              Console.Error.WriteLine("                             (Texture2D, SkeletalMesh, BlueprintGeneratedClass, ...)");
              Console.Error.WriteLine("                             Off by default: it reads each package header, which");
              Console.Error.WriteLine("                             the rest of the listing does not need.");

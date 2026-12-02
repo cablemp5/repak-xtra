@@ -309,9 +309,9 @@ pub(crate) fn named(lines: &Listing) -> bool {
 }
 
 /// Whether a listing names every class (one it could not name is asked again). A marked package says its own: a class the
-/// game moved, or an export left without one, reads as unknown.
+/// game moved, or an export left without one, reads as unknown. "unsure" (0029) is no mark here, as main's tool printed none.
 pub(crate) fn classes_named(lines: &Listing) -> bool {
-    !lines.is_empty() && lines.iter().all(|(_, class, mark)| !mark.is_empty() || !class.is_empty() && !class.to_ascii_lowercase().contains("unknown"))
+    !lines.is_empty() && lines.iter().all(|(_, class, mark)| !mark.is_empty() && mark != "unsure" || !class.is_empty() && !class.to_ascii_lowercase().contains("unknown"))
 }
 
 /// Whether a package's stale check could not be made (a game container that could not be opened, uassettool-patches 0029):
@@ -664,8 +664,11 @@ mod tests {
         for bad in [vec![], vec![line("unknown", "")], vec![line("", ""), line("AnimMontage", "")]] {
             assert!(!named(&bad), "{bad:?}");
         }
-        for bad in [vec![line("AnimMontage", ""), line("AnimMontage", "unsure")], vec![line("unknown", "unsure")], vec![line("unknown", "moved-unsure")]] {
+        for bad in [vec![line("AnimMontage", ""), line("AnimMontage", "unsure")], vec![line("unknown", "moved-unsure")]] {
             assert!(!named(&bad) && unsure(&bad) && classes_named(&bad), "the stale check could not be made, its classes are named: {bad:?}");
+        }
+        for bad in [vec![line("unknown", "unsure")], vec![line("AnimMontage", "moved"), line("", "unsure")]] {
+            assert!(!classes_named(&bad), "unsure names no class, as main's tool printed no mark: {bad:?}");
         }
     }
 

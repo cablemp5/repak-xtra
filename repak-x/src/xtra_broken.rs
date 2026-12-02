@@ -502,6 +502,16 @@ pub(crate) fn container_holds(utoc: &Path, key: &str) -> Result<bool, String> {
     Ok(crate::utoc_utils::try_read_utoc(utoc)?.iter().any(|e| is_package(&e.file_path) && match_key(&e.file_path) == key))
 }
 
+/// Whether `utoc` may hold a package of `key` (match_key): a package, or a name without an extension in its index, which an extract
+/// by name may still match. Asked where the names were not told (xtra_vfx_check.rs): more is "unreadable", never "not there".
+pub(crate) fn container_may_hold(utoc: &Path, key: &str) -> Result<bool, String> {
+    whole_toc(utoc)?;
+    Ok(crate::utoc_utils::try_read_utoc(utoc)?.iter().any(|e| {
+        let f = &e.file_path;
+        is_package(f) && match_key(f) == key || !f.rsplit(['/', '\\']).next().unwrap_or(f).contains('.') && match_key(&format!("{f}.uasset")) == key
+    }))
+}
+
 /// Whether a container's .utoc is as long as its own header says: the tool lists one that is cut short (a download that broke
 /// off, a disk that was full) as a container with no files, and every mod of those files then looked broken.
 fn whole_toc(utoc: &Path) -> Result<(), String> {

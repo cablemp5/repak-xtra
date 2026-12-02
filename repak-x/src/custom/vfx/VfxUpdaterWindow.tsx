@@ -501,6 +501,8 @@ export function VfxUpdaterPanel() {
           if (!live) return
           listed = [...listed, ...(again?.mods ?? []).filter(m => m.markedOnly && !listed.some(l => norm(l.path) === norm(m.path)))]
         }
+        // listed only for its marks: kept only with a verdict (one whose classes are not compared yet has none, nor a check that failed)
+        listed = listed.filter(m => !m.markedOnly || verdicts.some(v => norm(v.path) === norm(m.path)))
         const ours = await invoke<{ path: string; partial: boolean; current: boolean }[]>('xtra_made_mods', { modPaths: listed.map(m => m.path) }).catch(() => [])
         const outcomes = await invoke<Record<string, Outcome>>('xtra_vfx_outcomes', { modPaths: listed.map(m => m.path) }).catch(() => ({} as Record<string, Outcome>))
         if (!live) return
