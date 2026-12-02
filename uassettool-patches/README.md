@@ -172,6 +172,7 @@ cut short or changed, is no file. A class found is hashed once more at its place
 searches as before.
 
 `0029-unsure-stale-check.patch`: a stale check (0027) that could not be made, because one of the game's containers could not be opened or
-the game's copy could not be read, marks the package `!unsure` instead of going on to `!moved`: a moved mark would then be said of a
-package an update cannot repair, and the listing with it was kept. `xtra_uat_cli.rs` `named` and `unsure` take a listing with it as one
-that failed: not kept, no marks from it, asked again.
+the game's copy could not be read, goes on as before and says so: `!moved-unsure` where it then finds a moved class, `!unsure` where it
+finds nothing. Before, it said `!moved` or nothing, and that listing was kept, so a mod without animations could be offered an update that
+cannot repair it. `xtra_uat_cli.rs` `named` keeps no listing with either mark, an emote counts `!moved-unsure` as moved (its badge as
+before), a mod without animations gets no marks from it, and the Mod Updater stops on it with Try again (`pipeline.ts`).

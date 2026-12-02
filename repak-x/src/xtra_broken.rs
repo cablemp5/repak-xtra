@@ -111,7 +111,8 @@ pub(crate) fn material_instances_until(paks: &Path, utoc: &Path, files: &[String
 /// None when the container could not be listed.
 fn marks_in(l: Vec<String>) -> Option<Marks> {
     let n = |mark: &str| l.iter().filter(|k| k.starts_with(&format!("!{mark}:"))).count();
-    Some((n("damaged"), n("moved"), n("stale")))
+    // "moved-unsure" (0029): moved, as main's tool said it, whose stale check could not be made. Never in a kept listing
+    Some((n("damaged"), n("moved") + n("moved-unsure"), n("stale")))
 }
 /// (damaged, moved, stale) package counts, see marks_in
 type Marks = (usize, usize, usize);
@@ -184,10 +185,10 @@ fn class_marks_of(app: &tauri::AppHandle, paks: &Path, mods_dir: &Path, game: &s
     let mut read = read_marks(&todo, || !stop() && crate::xtra_vfx::background_may_run(), |at, u| {
         scan_progress(app, "classes", at, todo.len(), u);
         let at = crate::xtra_uat_cli::files_of(u);
-        let read = crate::xtra_uat_cli::listing_until(u, paks, &|| stop() || !crate::xtra_vfx::background_may_run())?.filter(|l| !crate::xtra_uat_cli::unsure(l));
+        let read = crate::xtra_uat_cli::listing_until(u, paks, &|| stop() || !crate::xtra_vfx::background_may_run());
         // read to its end, and one class has no name (a tool that failed gives nothing)
         // (one where no class has a name is the tool's: the game's script objects could not be read)
-        if read.as_ref().is_some_and(|l| !l.is_empty() && !crate::xtra_uat_cli::named(l) && l.iter().any(|(_, c, m)| m.is_empty() && !c.is_empty() && !c.to_ascii_lowercase().contains("unknown"))) {
+        if read.as_ref().is_some_and(|l| !l.is_empty() && !crate::xtra_uat_cli::named(l) && !crate::xtra_uat_cli::unsure(l) && l.iter().any(|(_, c, m)| m.is_empty() && !c.is_empty() && !c.to_ascii_lowercase().contains("unknown"))) {
             *UNNAMED.lock().unwrap_or_else(|e| e.into_inner()).entry((u.to_path_buf(), at, game.to_string())).or_default() += 1;
         }
         Some(read.and_then(told).and_then(marks_in))
@@ -536,6 +537,10 @@ fn read_containers(containers: &[(PathBuf, u64, u64)]) -> (GameAssets, AssetBuil
         of.push((utoc.file_name().unwrap_or_default().to_string_lossy().to_string(), *size, before.filter(|b| file_nanos(utoc) == Some(*b) && b.0 == *size).map_or(0, |b| b.1)));
         match read {
             Ok(entries) => {
+                // a name without an extension the extract may still match: its container is asked for it
+                for f in entries.iter().map(|e| &e.file_path).filter(|f| !f.rsplit(['/', '\\']).next().unwrap_or(f).contains('.')) {
+                    *holds.entry(fingerprint(&bare_name(f))).or_default() |= 1u64.checked_shl(bit as u32).unwrap_or(0);
+                }
                 for f in entries.iter().map(|e| &e.file_path).filter(|f| is_package(f)) {
                     let k = match_key(f);
                     set.raise(&k, *at);

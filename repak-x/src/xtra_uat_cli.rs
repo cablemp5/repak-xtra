@@ -304,15 +304,16 @@ fn listing_file(dir: &Path, utoc: &Path, parser: &str) -> PathBuf {
 }
 
 /// Whether a listing names every class (one it could not name is asked again). A marked package says its own: a class the
-/// game moved, or an export left without one, reads as unknown. One whose stale check could not be made (unsure, 0029) is not known.
+/// game moved, or an export left without one, reads as unknown. One whose stale check could not be made (unsure, 0029) is never kept.
 pub(crate) fn named(lines: &Listing) -> bool {
     !lines.is_empty() && !unsure(lines) && lines.iter().all(|(_, class, mark)| !mark.is_empty() || !class.is_empty() && !class.to_ascii_lowercase().contains("unknown"))
 }
 
 /// Whether a package's stale check could not be made (a game container that could not be opened, uassettool-patches 0029):
-/// the listing's marks are not known, so it is as one that failed.
+/// "unsure", or "moved-unsure" where the tool went on to find a moved class as before. Such a listing is never kept, so it
+/// says nothing of a mod without animations (xtra_broken.rs marks_of), and the Mod Updater stops on it (pipeline.ts).
 pub(crate) fn unsure(lines: &Listing) -> bool {
-    lines.iter().any(|(_, _, mark)| mark == "unsure")
+    lines.iter().any(|(_, _, mark)| mark.ends_with("unsure"))
 }
 
 fn saved_in(dir: &Path, utoc: &Path, key: &ListingKey) -> Option<Listing> {
@@ -658,7 +659,7 @@ mod tests {
         for bad in [vec![], vec![line("unknown", "")], vec![line("", ""), line("AnimMontage", "")]] {
             assert!(!named(&bad), "{bad:?}");
         }
-        for bad in [vec![line("AnimMontage", ""), line("AnimMontage", "unsure")], vec![line("unknown", "unsure")]] {
+        for bad in [vec![line("AnimMontage", ""), line("AnimMontage", "unsure")], vec![line("unknown", "unsure")], vec![line("unknown", "moved-unsure")]] {
             assert!(!named(&bad) && unsure(&bad), "the stale check could not be made: {bad:?}");
         }
     }

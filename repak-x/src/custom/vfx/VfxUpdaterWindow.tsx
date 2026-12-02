@@ -496,7 +496,7 @@ export function VfxUpdaterPanel() {
         let verdicts: Verdict[] = [], failed = false
         try { verdicts = (await invoke<Verdict[]>('xtra_broken_mods', { updaterList: true, modPaths: [...new Set([...listed, ...all].map(m => m.path))] })).filter(keptVerdict) } catch (e) { if (String(e).startsWith('List paused.')) throw e; failed = true; addLog(`Could not check which mods need an update: ${e}`, 'warning') }
         // a mod the check just found a moved class in (its listing is saved now): listed for it in this load too
-        if (verdicts.some(v => v.kind === 'vfx' && /\.pak$/i.test(v.path) && !skipsUpdater(v.path) && !listed.some(m => norm(m.path) === norm(v.path)))) {
+        if (verdicts.some(v => v.kind === 'vfx' && /\.(pak|bak_repak)$/i.test(v.path) && !skipsUpdater(v.path) && !listed.some(m => norm(m.path) === norm(v.path)))) {
           const again = await invoke<ModList>('xtra_vfx_mods').catch(() => null)
           if (!live) return
           listed = [...listed, ...(again?.mods ?? []).filter(m => m.markedOnly && !listed.some(l => norm(l.path) === norm(m.path)))]

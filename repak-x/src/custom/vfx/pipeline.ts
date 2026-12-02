@@ -295,12 +295,20 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     const classMarks = (modPath: string) => invoke<Record<string, string> | null>('xtra_vfx_class_marks', { modPath, gamePaks: o.gamePaksPath }).catch(() => null)
     const damagedIn = (m: Record<string, string>) => Object.values(m).filter(v => v === 'damaged').length
     let from = src, marks = await classMarks(src) ?? {}
+    // a class check that could not be made (a game container that could not be opened, 0029): what an update would fix is not
+    // known, so nothing is changed and nothing kept, never "Nothing to update"
+    const unsureIn = (m: Record<string, string>) => Object.values(m).some(v => v.endsWith('unsure'))
+    if (unsureIn(marks)) {
+      report.error = "Not updated: one of the game's files could not be read, so which game classes it uses is not known. The mod was not changed. Close what uses the game's files, or verify them in Steam, then try again."
+      log(report.error, 'warning')
+      return report
+    }
     const damaged = damagedIn(marks)
     if (damaged) {
       let sound: string | undefined
       for (const original of await invoke<string[]>('xtra_vfx_trashed_originals', { modPath: o.modPath }).catch(() => [] as string[])) {
         const m = await classMarks(original)
-        if (m && !damagedIn(m)) { sound = original; marks = m; break } // one that cannot be listed is not known to be sound
+        if (m && !damagedIn(m) && !unsureIn(m)) { sound = original; marks = m; break } // one that cannot be listed is not known to be sound
       }
       if (!sound) {
         report.error = `Not updated: an earlier update left ${plural(damaged, 'file')} without a game class, so the game crashes on it, and its original is no longer in Recently deleted. Install the mod again from where you got it.`
