@@ -150,6 +150,21 @@ pub async fn xtra_newest_crash() -> Option<NewestCrash> {
 
 fn newest_crash() -> Option<NewestCrash> {
     let (id, folder) = crash_monitor::get_newest_crash_folder()?;
+    crash_facts(id, folder)
+}
+
+/// One crash's facts by its report's id (the UECC folder's name, xtra_recent_crashes'), for Crash suspects: the toast it
+/// opens from may be an older crash than the newest. None for a name that is not a report folder there.
+#[tauri::command]
+pub async fn xtra_crash_by_id(id: String) -> Option<NewestCrash> {
+    if id.is_empty() || id.starts_with('.') || id.contains(['/', '\\', ':']) { return None; }
+    let folder = crash_monitor::get_crash_log_path().join(&id);
+    // the report's own folder, never a link or a file
+    std::fs::symlink_metadata(&folder).ok().filter(|m| m.is_dir())?;
+    tauri::async_runtime::spawn_blocking(move || crash_facts(id, folder)).await.ok().flatten()
+}
+
+fn crash_facts(id: String, folder: std::path::PathBuf) -> Option<NewestCrash> {
     let info = crash_monitor::parse_crash_info(&folder, Vec::new())?;
     let (asset_path, error_type, detail) = crash_monitor::parse_error_details(info.error_message.as_deref().unwrap_or(""));
     let time = info.timestamp.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);

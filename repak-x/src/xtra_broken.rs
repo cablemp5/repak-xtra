@@ -804,9 +804,24 @@ fn judge(path: &str, m: &Facts, game: &GameAssets) -> Option<Verdict> {
         off_only: false,
         });
     }
+    // made before a game update that renamed or removed a game class it uses, where the game's own copy names one it has
+    // (emote effects, 2026-12). Read from the file as it is, so never cleared by an update stamp. Nothing repairs it yet
+    // (the Mod Updater refuses to pack a file still marked), so May crash with Turn off, never Needs update. First: with a
+    // moved class too, an update would fail on this one and its saved failure would hide the badge
+    let (damaged, moved, stale) = m.class_marks;
+    if stale > 0 {
+        let files = if stale == 1 { "1 of its files uses".to_string() } else { format!("{stale} of its files use") };
+        return Some(Verdict {
+            path: path.to_string(),
+            kind: "risky",
+            reason: format!("Made for an older game version: {files} a game class the game no longer has. The game can crash when it loads {}. A newer version from its author fixes it.", if stale == 1 { "it" } else { "them" }),
+            stale_niagara: 0,
+            usmap_wait: 0,
+            off_only: true,
+        });
+    }
     // an emote an earlier update left without a class (the game crashes on it), or one that still names a class a
     // game update moved (Season 11: AnimNotifyState_SetComponentsInActorVisible). The Mod Updater repairs both
-    let (damaged, moved, stale) = m.class_marks;
     if !m.fixed && damaged + moved > 0 {
         let files = |n: usize| if n == 1 { "1 of its files".to_string() } else { format!("{n} of its files") };
         return Some(Verdict {
@@ -820,20 +835,6 @@ fn judge(path: &str, m: &Facts, game: &GameAssets) -> Option<Verdict> {
             stale_niagara: 0,
             usmap_wait: 0,
             off_only: false,
-        });
-    }
-    // made before a game update that renamed or removed a game class it uses, where the game's own copy names one it has
-    // (emote effects, 2026-12). Read from the file as it is, so never cleared by an update stamp. Nothing repairs it yet
-    // (the Mod Updater refuses to pack a file still marked), so May crash with Turn off, never Needs update
-    if stale > 0 {
-        let files = if stale == 1 { "1 of its files uses".to_string() } else { format!("{stale} of its files use") };
-        return Some(Verdict {
-            path: path.to_string(),
-            kind: "risky",
-            reason: format!("Made for an older game version: {files} a game class the game no longer has. The game can crash when it loads {}. A newer version from its author fixes it.", if stale == 1 { "it" } else { "them" }),
-            stale_niagara: 0,
-            usmap_wait: 0,
-            off_only: true,
         });
     }
     // a mesh with more bones than the skeleton the game rebuilt since the mod was made (xtra_mesh.rs read both): first,
@@ -1940,10 +1941,10 @@ mod tests {
         assert_eq!((found.kind, found.reason.contains("moved a game class that 1 of its files uses")), ("vfx", true), "{}", found.reason);
         assert_eq!(judge("m.pak", &Facts { class_marks: (0, 1, 0), fixed: true, ..facts(&files) }, &game), None, "the kept original beside its update");
         // a class the game no longer has where its own copy names one: May crash with Turn off only, even beside an update,
-        // and a moved class the Mod Updater can repoint comes first
+        // and before a moved class, which an update could not finish while the stale one stays
         let found = judge("m.pak", &Facts { class_marks: (0, 0, 2), fixed: true, ..facts(&files) }, &game).unwrap();
         assert_eq!((found.kind, found.off_only, found.reason.starts_with("Made for an older game version: 2 of its files use")), ("risky", true, true), "{}", found.reason);
-        assert_eq!(judge("m.pak", &Facts { class_marks: (0, 1, 1), ..facts(&files) }, &game).unwrap().kind, "vfx", "the repairable mark first");
+        assert_eq!(judge("m.pak", &Facts { class_marks: (0, 1, 1), ..facts(&files) }, &game).unwrap().kind, "risky", "an update would fail on the stale one: May crash first");
     }
 
     #[test]

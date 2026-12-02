@@ -9554,6 +9554,7 @@ fn main() {
             xtra_trust::xtra_self_sha256, // repakxtra: Settings > Is it safe?
             xtra_identity::xtra_upstream_running, // repakxtra: beside Repak X
             xtra_crash::xtra_newest_crash, // repakxtra: setup report
+            xtra_crash::xtra_crash_by_id, // repakxtra: Crash suspects
             xtra_crash::xtra_recent_crashes, // repakxtra: setup report crash list
             xtra_crash::xtra_mods_on_at, // repakxtra: the mods on when a crash happened
             xtra_vfx::xtra_scan_release, // repakxtra: the command line's memory back when the checks end

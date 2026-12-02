@@ -34,7 +34,7 @@
                  return null;
              }
          }
-@@ -5577,6 +5580,71 @@
+@@ -5577,6 +5580,73 @@
          return null;
      }
  
@@ -94,10 +94,12 @@
 +        private readonly Lazy<List<IoStore.IoStoreReader>> _readers;
 +        public GameCopies(string paks, string? aesKeyHex) => _readers = new(() =>
 +            Directory.GetFiles(paks, "*.utoc", SearchOption.TopDirectoryOnly)
-+                .Where(f => !Path.GetFileName(f).Equals("global.utoc", StringComparison.OrdinalIgnoreCase))
-+                // patch containers (..._P) first, newest first, then the rest
-+                .OrderBy(f => Path.GetFileNameWithoutExtension(f).EndsWith("_P", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
-+                .ThenByDescending(f => Path.GetFileName(f), StringComparer.OrdinalIgnoreCase)
++                // the game's own (xtra_broken.rs is_game_container), never a mod left directly in Paks
++                .Where(f => Path.GetFileName(f).StartsWith("pakchunk", StringComparison.OrdinalIgnoreCase)
++                         || Path.GetFileName(f).StartsWith("patch_", StringComparison.OrdinalIgnoreCase))
++                // patch containers first, the newest build first (Patch_-Windows_1.1.4117081_P), then the rest
++                .OrderBy(f => Path.GetFileName(f).StartsWith("patch_", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
++                .ThenByDescending(f => System.Text.RegularExpressions.Regex.Match(Path.GetFileNameWithoutExtension(f), @"(\d+)_P$", System.Text.RegularExpressions.RegexOptions.IgnoreCase) is { Success: true } m && ulong.TryParse(m.Groups[1].Value, out ulong build) ? build : 0)
 +                .Select(f => { try { return IoStore.IoStoreReader.OpenGame(f, aesKeyHex); } catch { return null; } })
 +                .OfType<IoStore.IoStoreReader>().ToList());
 +        public byte[]? Read(IoStore.FIoChunkId id) => _readers.Value.FirstOrDefault(r => r.HasChunk(id))?.ReadChunk(id);
@@ -106,7 +108,7 @@
      private static int CliListIoStore(string[] args)
      {
          if (args.Length < 2)
-@@ -5591,7 +5659,7 @@
+@@ -5591,7 +5661,7 @@
              Console.Error.WriteLine("                             (Texture2D, SkeletalMesh, BlueprintGeneratedClass, ...)");
              Console.Error.WriteLine("                             Off by default: it reads each package header, which");
              Console.Error.WriteLine("                             the rest of the listing does not need.");
@@ -115,7 +117,7 @@
              Console.Error.WriteLine("                             package whose class references this game cannot load as they are");
              Console.Error.WriteLine("  --type <name>            - Only list packages of this asset type. Repeatable,");
              Console.Error.WriteLine("                             and accepts a comma separated list. Matches the class");
-@@ -5676,6 +5744,8 @@
+@@ -5676,6 +5746,8 @@
                                            + "Pass --game-paks <dir> or --script-objects <path>.");
              }
  
@@ -124,7 +126,7 @@
              foreach (var utocPath in utocFiles)
              {
                  stdout.WriteLine($"=== {Path.GetFileName(utocPath)} ===");
-@@ -5741,7 +5811,7 @@
+@@ -5741,7 +5813,7 @@
                      System.Threading.Tasks.Parallel.For(0, listed.Count, i =>
                      {
                          assetTypes[i] = ReadAssetType(reader, listed[i].ExportChunk, scriptObjects);

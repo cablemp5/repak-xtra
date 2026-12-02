@@ -52,20 +52,26 @@ export function best<T extends { tier: Tier; mod: { path: string } }>(rows: T[])
 /** The newest crash's report facts the dialog reads (xtra_crash.rs NewestCrash). */
 export type CrashFacts = { oom?: boolean; faulting_module?: string | null; faulting_class?: string | null; stack?: string[]; third_party?: string[] }
 /** Where the crash happened when that is not the game's own code: the graphics driver, Windows, another program loaded
- *  into the game, or out of memory. Null when it was the game's code or not known. Pure. */
-export function crashPlace(c: CrashFacts | null | undefined): string | null {
+ *  into the game, or out of memory. `notMods`: it happened there (nothing is pre-checked), not only another program seen
+ *  further down the stack. Null when it was the game's code or not known. Pure. */
+export function crashPlace(c: CrashFacts | null | undefined): { text: string; notMods: boolean } | null {
+  const at = crashPlaceText(c)
+  return at && { text: at.text, notMods: at.top }
+}
+function crashPlaceText(c: CrashFacts | null | undefined): { text: string; top: boolean } | null {
   if (!c) return null
-  if (c.oom) return 'The game ran out of memory. Mods are less likely the cause, unless they add very large textures or models.'
+  const top = (text: string) => ({ text, top: true })
+  if (c.oom) return top('The game ran out of memory. Mods are less likely the cause, unless they add very large textures or models.')
   const mod = c.faulting_module ?? 'a module'
-  if (c.faulting_class === 'GPU driver') return `The crash was in the graphics driver (${mod}). Mods are less likely the cause. Updating the driver often fixes this.`
-  if (c.faulting_class === 'Windows') return `The crash was inside Windows (${mod}), where the game called it. A mod can still be behind it.`
+  if (c.faulting_class === 'GPU driver') return top(`The crash was in the graphics driver (${mod}). Mods are less likely the cause. Updating the driver often fixes this.`)
+  if (c.faulting_class === 'Windows') return top(`The crash was inside Windows (${mod}), where the game called it. A mod can still be behind it.`)
   // a program loaded into the game (an overlay, a recorder, a mod loader): its own list leaves out what the app installs
   // the stack names a module by its stem, the list by its file name
   const stem = (n: string) => n.toLowerCase().replace(/\.(dll|asi|exe)$/, '')
   const other = (c.third_party ?? []).map(stem)
-  if (c.faulting_class === 'third-party' && other.includes(stem(mod))) return `The crash was in ${mod}, which is not part of the game (an overlay, a recorder, or another program). Mods are less likely the cause.`
+  if (c.faulting_class === 'third-party' && other.includes(stem(mod))) return top(`The crash was in ${mod}, which is not part of the game (an overlay, a recorder, or another program). Mods are less likely the cause.`)
   const inStack = (c.stack ?? []).map(f => f.split(' + ')[0]).find(m => other.includes(stem(m)))
-  return inStack ? `${inStack}, which is not part of the game, was running in the crash. Closing that program is a quick test.` : null
+  return inStack ? { text: `${inStack}, which is not part of the game, was running in the crash. Closing that program is a quick test.`, top: false } : null
 }
 
 /** The setup report's lines for the newest crash. `tiers` undefined: the check failed. */
@@ -98,11 +104,12 @@ if (import.meta.env.DEV) {
   console.assert(prechecked([{ tier: 'hero', n: 1 }, { tier: 'changed', n: 2 }, { tier: 'flagged', n: 3 }]).map(r => r.n).join() === '3', 'flagged rows before changed and hero rows')
   const m = (path: string, tier: Tier) => ({ mod: { path }, tier })
   console.assert(best([m('a', 'hero'), m('b', 'changed'), m('a', 'flagged')]).map(r => `${r.mod.path}:${r.tier}`).join() === 'a:flagged,b:changed', 'each mod once, at its closest tier')
-  console.assert(crashPlace({ faulting_class: 'GPU driver', faulting_module: 'nvwgf2umx.dll' })!.includes('graphics driver (nvwgf2umx.dll)'), 'a driver crash says so')
-  console.assert(crashPlace({ faulting_class: 'game', stack: ['Marvel-Win64-Shipping + 1 (game)', 'gameoverlayrenderer64 + 2 (third-party)'], third_party: ['GameOverlayRenderer64.dll'] })!.startsWith('gameoverlayrenderer64, which'), 'another program in the stack is named')
+  const inStack = crashPlace({ faulting_class: 'game', stack: ['Marvel-Win64-Shipping + 1 (game)', 'gameoverlayrenderer64 + 2 (third-party)'], third_party: ['GameOverlayRenderer64.dll'] })
+  console.assert(crashPlace({ faulting_class: 'GPU driver', faulting_module: 'nvwgf2umx.dll' })!.text.includes('graphics driver (nvwgf2umx.dll)'), 'a driver crash says so')
+  console.assert(inStack!.text.startsWith('gameoverlayrenderer64, which') && !inStack!.notMods, 'another program further down the stack is named, and the mods stay pre-checked')
   console.assert(crashPlace({ faulting_class: 'third-party', faulting_module: 'x.dll', third_party: [] }) === null, 'a module the app installs is not called another program')
   console.assert(crashPlace({ faulting_class: 'game' }) === null && crashPlace(null) === null, "the game's own code: no line")
-  console.assert(crashPlace({ oom: true, faulting_class: 'game' })!.startsWith('The game ran out of memory'), 'out of memory first')
+  console.assert(crashPlace({ oom: true, faulting_class: 'game' })!.text.startsWith('The game ran out of memory') && crashPlace({ oom: true })!.notMods, 'out of memory first')
   console.assert(tierLines(rows, p => p.toUpperCase()).join('|') === 'mods holding that asset: A|mods for that skin: S|mods for that hero: H', 'all three report lines', tierLines(rows, p => p))
   console.assert(tierLines([{ path: 'h', tier: 'hero' }], p => p).join('|') === 'no mod that is on holds that asset|mods for that hero: h', 'no asset, no skin line')
   console.assert(tierLines(undefined, p => p)[0] === 'mods holding that asset: could not check', 'a failed check says so')

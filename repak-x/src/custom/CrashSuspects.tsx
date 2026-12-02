@@ -24,7 +24,7 @@ import BisectPanel from './BisectPanel'
 import { OPEN_BISECT } from './crashBisect'
 import { APP_NAME } from './edition'
 
-type Mod = { path: string; enabled?: boolean }
+type Mod = { path: string; enabled?: boolean; modified_date?: number }
 type Details = { character_id?: string | null; character_name?: string | null; files?: string[] }
 type Hero = { id: string; name: string }
 export type CrashPayload = { crash_type?: string | null; asset_path?: string | null; character_id?: string | null; crash_folder?: string | null }
@@ -88,7 +88,10 @@ export function changedMods(events: { t: number; kind: string; ok: string[] }[],
   const name = (path: string) => modStem(path.split(/[\\/]/).pop()!).replace(/(_\d+)?_P$/i, '').toLowerCase()
   const latest = new Map<string, { t: number; kind: string }>()
   for (const e of events) if (verb[e.kind]) for (const n of e.ok) { const k = n.toLowerCase(); if ((latest.get(k)?.t ?? -1) <= e.t) latest.set(k, e) }
-  return on.flatMap(m => { const e = latest.get(name(m.path)); return e ? [{ path: m.path, why: `${verb[e.kind]} ${whenText(e.t)}` }] : [] })
+  // a name two mods that were on share (one per folder) does not say which of them changed: neither
+  const count = new Map<string, number>()
+  for (const m of on) count.set(name(m.path), (count.get(name(m.path)) ?? 0) + 1)
+  return on.flatMap(m => { const e = count.get(name(m.path)) === 1 && latest.get(name(m.path)); return e ? [{ path: m.path, why: `${verb[e.kind]} ${whenText(e.t)}` }] : [] })
 }
 
 /** The mods (of `on`) whose scan badge says they can crash the game: Needs update or May crash, with the badge's reason. */
@@ -96,6 +99,9 @@ export const flaggedMods = (on: Mod[]) => on.flatMap(m => {
   const v = verdictOf(m.path)
   return v && keptVerdict(v) && (v.kind === 'vfx' || v.kind === 'risky') ? [{ path: m.path, why: `${verdictLabel(v.kind)}: ${v.reason}` }] : []
 })
+
+/** The mod's file was written after the crash (seconds): a new copy, not the one the game had. */
+const replacedAfter = (m: Mod, crashTime?: number) => Boolean(crashTime && m.modified_date && m.modified_date > crashTime)
 
 /** The UECC folder's name, the id the crash's history and log are read by. */
 const crashId = (folder?: string | null) => folder?.split(/[\\/]/).filter(Boolean).pop() ?? ''
@@ -136,27 +142,27 @@ export default function CrashSuspects({ deps, mods, details, heroes }: {
     void (async () => {
       const id = crashId(crash.payload.crash_folder)
       const quiet = <T,>(p: Promise<T>) => p.catch(() => null)
-      // the newest report has the module it crashed in, an older one (two crashes before See suspects) only its time.
-      // Read together, so the list waits for the slowest read only (Doherty)
-      const [newest, recent, log, timeline] = await Promise.all([
-        id ? quiet(invoke<CrashFacts & { id: string; time: number }>('xtra_newest_crash')) : null,
-        id ? quiet(invoke<{ id: string; time: number }[]>('xtra_recent_crashes')) : null,
+      // this crash's own report (the toast may be of an older one than the newest), read together, so the list waits for
+      // the slowest read only (Doherty)
+      const [facts, log, timeline] = await Promise.all([
+        id ? quiet(invoke<(CrashFacts & { time: number }) | null>('xtra_crash_by_id', { id })) : null,
         crash.payload.character_id || !id ? null : quiet(invoke<{ hero_id?: string | null }>('xtra_crash_log_summary', { id })),
         id ? crashTimeline(id) : null,
       ])
-      const time = newest?.id === id ? newest.time : recent?.find(c => c.id === id)?.time
+      const time = facts?.time
       const onThen = time ? await quiet(invoke<string[] | null>('xtra_mods_on_at', { time })) : null
       const keys = onThen && new Set(onThen)
       const on = keys ? mods.filter(m => keys.has(onKey(m.path))) : mods.filter(m => m.enabled)
       const found = await findSuspects(crash.payload, on, details, heroes, { heroId: log?.hero_id, flagged: flaggedMods(on), changed: changedMods(timeline?.events ?? [], on) })
       if (!live) return
       const s = found === 'failed' ? [] : found
-      const place = newest?.id === id ? crashPlace(newest) : null
-      setCtx({ atCrash: Boolean(keys), place, time })
+      const place = crashPlace(facts)
+      setCtx({ atCrash: Boolean(keys), place: place?.text ?? null, time })
       setFailed(found === 'failed')
       setSuspects(s)
-      // a crash outside the game's code: nothing checked, the mods are less likely the cause. One turned off since: not again
-      setPicked(new Set(place ? [] : prechecked(s).filter(x => x.mod.enabled).map(x => x.mod.path)))
+      // a crash outside the game's code: nothing checked, the mods are less likely the cause. One turned off since: not
+      // again. One whose file changed after the crash (a fixed copy at the same path) is not the copy that crashed
+      setPicked(new Set(place?.notMods ? [] : prechecked(s).filter(x => x.mod.enabled && !replacedAfter(x.mod, time)).map(x => x.mod.path)))
     })()
     return () => { live = false }
   }, [crash])   // once per opening: the list does not reshuffle while it is open
@@ -228,7 +234,7 @@ export default function CrashSuspects({ deps, mods, details, heroes }: {
                           })}>
                             <span className="cs-row-text">
                               <span className="cs-name"><ModName name={name(s.mod.path)} /></span>
-                              {(s.why || !s.mod.enabled) && <span className="cs-why" title={s.why}>{[!s.mod.enabled && 'Off now', s.why].filter(Boolean).join('. ')}</span>}
+                              {(s.why || !s.mod.enabled || replacedAfter(s.mod, ctx.time)) && <span className="cs-why" title={s.why}>{[!s.mod.enabled && 'Off now', replacedAfter(s.mod, ctx.time) && 'Replaced after the crash', s.why].filter(Boolean).join('. ')}</span>}
                             </span>
                           </Checkbox>
                         </li>
@@ -279,4 +285,6 @@ if (import.meta.env.DEV) {
   const mods = [{ path: 'C:/m/~mods/Cool Wheel_9999999_P.pak' }, { path: 'C:/m/~mods/Other_P.bak_repak' }, { path: 'C:/m/~mods/Kept.pak' }]
   const ch = changedMods([{ t: 100, kind: 'install', ok: ['Cool Wheel'] }, { t: 200, kind: 'enable', ok: ['cool wheel', 'Other'] }, { t: 300, kind: 'delete', ok: ['Kept'] }], mods)
   console.assert(ch.map(c => c.path.split('/').pop()).join() === 'Cool Wheel_9999999_P.pak,Other_P.bak_repak' && ch[0].why.startsWith('Turned on '), 'changed mods by name, newest change, never a delete', ch)
+  console.assert(changedMods([{ t: 1, kind: 'install', ok: ['Cool Wheel'] }], [...mods, { path: 'C:/m/~mods/Sub/Cool Wheel_P.pak' }]).length === 0, 'a name two mods share names neither')
+  console.assert(replacedAfter({ path: 'a', modified_date: 200 }, 100) && !replacedAfter({ path: 'a', modified_date: 50 }, 100) && !replacedAfter({ path: 'a' }, 100), 'a file written after the crash')
 }
