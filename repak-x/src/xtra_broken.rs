@@ -129,11 +129,12 @@ fn told(listed: Vec<(String, String, String)>) -> Option<Vec<String>> {
 }
 
 /// Whether a check found the mod at `utoc`, as it is now, to have packages the game cannot load (class_marks_of): while the app ran, or kept.
+/// Only marks the Mod Updater repairs: a stale one it refuses (and of a mod without animations it is not said at all).
 pub(crate) fn is_marked(utoc: &Path, paks: Option<&Path>) -> bool {
-    if paks.and_then(|p| crate::xtra_uat_cli::saved(utoc, p)).is_some_and(|l| l.iter().any(|(_, _, mark)| !mark.is_empty())) {
+    if paks.and_then(|p| crate::xtra_uat_cli::saved(utoc, p)).is_some_and(|l| l.iter().any(|(_, _, mark)| mark == "damaged" || mark == "moved")) {
         return true;
     }
-    MARKS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|k| k.get(utoc).cloned()).is_some_and(|(at, _, m)| m.is_some_and(|(d, n)| d + n > 0) && at == crate::xtra_uat_cli::files_of(utoc))
+    MARKS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|k| k.get(utoc).cloned()).is_some_and(|(at, _, m)| m.is_some_and(|(d, n, _)| d + n > 0) && at == crate::xtra_uat_cli::files_of(utoc))
 }
 
 /// A mod's class marks as last found while the app ran: the file they are of, the game build, and the marks (None: it
