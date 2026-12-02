@@ -686,10 +686,12 @@ fn mergeable(group: &[Banks], keys: &[String], on: &[Banks], read: impl Fn(&Bank
                 let inside = with.iter().filter(|o| o.path != m.path && o.banks.contains_key(k));
                 let fits = match game(k) {
                     Some(_) => against(m, k) != Some(Err(())),
+                    // a streamed sound is one row of the window, picked like any other
+                    None if k.ends_with(".wem") => true,
                     None => inside.clone().all(|o| same(m, o, k)),
                 };
-                // one for another game version is no sound to lose: the game cannot play its version anyway
-                fits && !on.iter().any(|o| o.path != m.path && o.banks.contains_key(k) && !with.iter().any(|w| w.path == o.path) && !same(m, o, k) && against(o, k) != Some(Err(())))
+                // even one made for another game version may still play the sounds it has
+                fits && !on.iter().any(|o| o.path != m.path && o.banks.contains_key(k) && !with.iter().any(|w| w.path == o.path) && !same(m, o, k))
             };
             with = with.iter().copied().filter(|m| m.banks.keys().filter(|k| k != &key).all(|k| keeps(m, k))).collect();
             if with.len() == before {
@@ -902,8 +904,11 @@ mod tests {
         // a bank the game lacks, in two versions: only one would be kept whole
         assert_eq!(mergeable(&g, &["x".to_string()], &g, version, |k| (k == "x").then(|| Arc::new(game.clone())), same).len(), 0);
         assert_eq!([offered(&["A", "B"]), offered(&["A", "Old"]), offered(&["A", "Same"]), offered(&["A", "H"]), offered(&["A", "B", "Old"])], [2, 0, 0, 0, 2]);
-        assert_eq!([offered(&["A", "Y1", "YOld"]), offered(&["Y1", "Y2"]), offered(&["YStock", "Y1"])], [2, 2, 2],
-            "one whose version of another shared bank is too old stays out (it plays nothing there to lose), a stock copy comes along");
+        assert_eq!([offered(&["A", "Y1", "YOld"]), offered(&["Y1", "Y2"]), offered(&["YStock", "Y1"])], [0, 2, 2],
+            "one whose version of another shared bank is too old stays out, and then Y1 too, as its y would play over YOld's. A stock copy comes along");
+        // two versions of a streamed sound the game lacks: the window picks one, the bank edits both stay
+        let wem = [m("S1", &["x", "media/9.wem"], true), m("S2", &["x", "media/9.wem"], true)];
+        assert_eq!(mergeable(&wem, &["x".to_string()], &wem, version, |k| (k == "x").then(|| Arc::new(game.clone())), same).len(), 2);
         // two banks, the same mods: a bank the game lacks (used whole) does not hide one that merges
         let both = [m("P", &["nogame", "x"], true), m("Q", &["nogame", "x"], true)];
         let read = |m: &Banks, k: &str| Some(Arc::new(if k == "nogame" { bank(&[(1, b"same")], b"h") } else { bank(&[(1, file_label(&m.path).as_bytes()), (2, b"two")], b"h") }));

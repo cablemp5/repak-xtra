@@ -45,10 +45,14 @@ export function useSoundBankToast(mods: Mod[], folder: string, alert: ReturnType
   const fresh = useRef(new Set<string>()) // on since the last check, by modBase
   const shown = useRef<{ id: number; mods: string[] }[]>([])
   const current = useRef(new Set<string>()) // what is on now, for an answer that comes after the list changed again
-  const onPaths = useRef<string[]>([])
-  /** Merge, asked again with what is on now: a mod turned on since the toast can make the merge play over it. */
+  const folderNow = useRef(folder)
+  folderNow.current = folder
+  /** Merge, asked again with what is on in the folder now (not the list on screen, which follows the folder a moment
+   *  later): a mod turned on since the toast can make the merge play over it. */
   const merge = async (c: Clash) => {
-    const now = await invoke<Clash[]>('sound_bank_clashes', { fresh: c.merge, on: onPaths.current }).catch(() => [] as Clash[])
+    const listed = await invoke<Mod[]>('get_pak_files').catch(() => null)
+    const on = (listed ?? []).filter(m => m.enabled && norm(m.path).startsWith(`${norm(folderNow.current)}\\`)).map(m => m.path)
+    const now = listed ? await invoke<Clash[]>('sound_bank_clashes', { fresh: c.merge, on }).catch(() => [] as Clash[]) : []
     const still = now.find(n => n.merge.length > 1 && n.merge.every(p => c.merge.includes(p)))
     if (still) openMergeSounds({ paths: still.merge })
     else alert.info('Merge not offered now', 'A mod turned on since then uses these sounds too, so a merge would play over it. Turn off all but one.')
@@ -58,7 +62,6 @@ export function useSoundBankToast(mods: Mod[], folder: string, alert: ReturnType
     const here = root ? mods.filter(m => norm(m.path).startsWith(`${root}\\`)) : []
     const on = here.filter(m => m.enabled)
     const now = current.current = new Set(on.map(m => modBase(norm(m.path))))
-    onPaths.current = on.map(m => m.path)
     // a toast about a mod that is off by now has nothing left to say
     shown.current = shown.current.filter(s => { const still = s.mods.every(k => now.has(k)); if (!still) alert.dismissAlert(s.id); return still })
     if (readBisect()) return // its test switches mods back and forth: what it puts back was on before
