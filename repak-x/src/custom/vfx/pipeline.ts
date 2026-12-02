@@ -298,20 +298,23 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     // a class check that could not be made (a game container that could not be opened, 0029): what an update would fix is not
     // known, so nothing is changed and nothing kept, never "Nothing to update"
     const unsureIn = (m: Record<string, string>) => Object.values(m).some(v => v.endsWith('unsure'))
+    const unsureText = "Not updated: one of the game's files could not be read, so which game classes it uses is not known. The mod was not changed. Close what uses the game's files, or verify them in Steam, then try again."
     if (unsureIn(marks)) {
-      report.error = "Not updated: one of the game's files could not be read, so which game classes it uses is not known. The mod was not changed. Close what uses the game's files, or verify them in Steam, then try again."
+      report.error = unsureText
       log(report.error, 'warning')
       return report
     }
     const damaged = damagedIn(marks)
     if (damaged) {
-      let sound: string | undefined
+      let sound: string | undefined, unsure = false
       for (const original of await invoke<string[]>('xtra_vfx_trashed_originals', { modPath: o.modPath }).catch(() => [] as string[])) {
         const m = await classMarks(original)
+        unsure ||= Boolean(m && unsureIn(m))
         if (m && !damagedIn(m) && !unsureIn(m)) { sound = original; marks = m; break } // one that cannot be listed is not known to be sound
       }
       if (!sound) {
-        report.error = `Not updated: an earlier update left ${plural(damaged, 'file')} without a game class, so the game crashes on it, and its original is no longer in Recently deleted. Install the mod again from where you got it.`
+        // an original that is there but could not be checked: Try again, never "no longer in Recently deleted"
+        report.error = unsure ? unsureText : `Not updated: an earlier update left ${plural(damaged, 'file')} without a game class, so the game crashes on it, and its original is no longer in Recently deleted. Install the mod again from where you got it.`
         log(report.error, 'warning')
         return report
       }
@@ -536,7 +539,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
       const packed = Object.keys(marks).length ? await classMarks(utoc) : {}
       const unsound = packed ? Object.keys(packed).length : -1
       if (unsound) {
-        report.error = unsound < 0 ? 'Not updated: the update could not be listed to check its class references, so it is not known to be safe. The mod was not changed.'
+        report.error = packed && unsureIn(packed) ? unsureText : unsound < 0 ? 'Not updated: the update could not be listed to check its class references, so it is not known to be safe. The mod was not changed.'
           : `Not updated: ${plural(unsound, 'file')} of the update still ${unsound === 1 ? 'has' : 'have'} a class reference the game cannot load, so it could crash the game. The mod was not changed.`
         log(report.error, 'warning')
         return

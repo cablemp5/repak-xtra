@@ -119,8 +119,9 @@ type Marks = (usize, usize, usize);
 
 /// The material instances of a container's listing by their class, and its marked packages as "!<mark>:<key>".
 fn told(listed: Vec<(String, String, String)>) -> Option<Vec<String>> {
-    // a class it could not name (no script objects): not known, and asked again next time
-    if !crate::xtra_uat_cli::named(&listed) {
+    // a class it could not name (no script objects): not known, and asked again next time. An unsure stale check is read
+    // (moved-unsure counts as moved, as main's tool said), only never kept (xtra_uat_cli::named)
+    if !crate::xtra_uat_cli::classes_named(&listed) {
         return None;
     }
     let found: Vec<String> = listed.iter().filter(|(_, c, _)| c.starts_with("MaterialInstance")).map(|(p, _, _)| match_key(p))
@@ -188,7 +189,7 @@ fn class_marks_of(app: &tauri::AppHandle, paks: &Path, mods_dir: &Path, game: &s
         let read = crate::xtra_uat_cli::listing_until(u, paks, &|| stop() || !crate::xtra_vfx::background_may_run())?;
         // read to its end, and one class has no name (a tool that failed gives nothing)
         // (one where no class has a name is the tool's: the game's script objects could not be read)
-        if read.as_ref().is_some_and(|l| !l.is_empty() && !crate::xtra_uat_cli::named(l) && !crate::xtra_uat_cli::unsure(l) && l.iter().any(|(_, c, m)| m.is_empty() && !c.is_empty() && !c.to_ascii_lowercase().contains("unknown"))) {
+        if read.as_ref().is_some_and(|l| !l.is_empty() && !crate::xtra_uat_cli::classes_named(l) && l.iter().any(|(_, c, m)| m.is_empty() && !c.is_empty() && !c.to_ascii_lowercase().contains("unknown"))) {
             *UNNAMED.lock().unwrap_or_else(|e| e.into_inner()).entry((u.to_path_buf(), at, game.to_string())).or_default() += 1;
         }
         Some(read.and_then(told).and_then(marks_in))
@@ -539,7 +540,9 @@ fn read_containers(containers: &[(PathBuf, u64, u64)]) -> (GameAssets, AssetBuil
             Ok(entries) => {
                 // a name without an extension the extract may still match: its container is asked for it
                 for f in entries.iter().map(|e| &e.file_path).filter(|f| !f.rsplit(['/', '\\']).next().unwrap_or(f).contains('.')) {
-                    *holds.entry(fingerprint(&bare_name(f))).or_default() |= 1u64.checked_shl(bit as u32).unwrap_or(0);
+                    let (name, bit) = (fingerprint(&bare_name(f)), 1u64.checked_shl(bit as u32).unwrap_or(0));
+                    *holds.entry(name).or_default() |= bit;
+                    at_path.entry(path_key(&format!("{f}.uasset"))).or_insert((name, 0)).1 |= bit;
                 }
                 for f in entries.iter().map(|e| &e.file_path).filter(|f| is_package(f)) {
                     let k = match_key(f);
@@ -1674,6 +1677,15 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, app: tauri::AppHandle,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unsure_stale_check_says_what_the_tool_said_before() {
+        let l = |m: &str| vec![("../../../Marvel/Content/A/Emote_MT.uasset".to_string(), "AnimMontage".to_string(), m.to_string()), ("../../../Marvel/Content/A/T.uasset".to_string(), "Texture2D".to_string(), String::new())];
+        assert_eq!(told(l("moved-unsure")).and_then(marks_in), Some((0, 1, 0)), "moved, as main's tool said");
+        assert_eq!(told(l("unsure")).and_then(marks_in), Some((0, 0, 0)), "nothing, as main's tool said");
+        assert_eq!(told(l("stale")).and_then(marks_in), Some((0, 0, 1)));
+        assert!(!crate::xtra_uat_cli::named(&l("moved-unsure")) && !crate::xtra_uat_cli::named(&l("unsure")), "never kept");
+    }
 
     #[test]
     fn listings_run_three_at_a_time_and_stop_when_they_may_not_run() {

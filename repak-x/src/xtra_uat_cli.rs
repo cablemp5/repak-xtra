@@ -303,10 +303,15 @@ fn listing_file(dir: &Path, utoc: &Path, parser: &str) -> PathBuf {
     dir.join(format!("{:016x}.json", hash.finish()))
 }
 
-/// Whether a listing names every class (one it could not name is asked again). A marked package says its own: a class the
-/// game moved, or an export left without one, reads as unknown. One whose stale check could not be made (unsure, 0029) is never kept.
+/// Whether a listing is kept: it names every class (classes_named) and no stale check of it was left unsure (0029).
 pub(crate) fn named(lines: &Listing) -> bool {
-    !lines.is_empty() && !unsure(lines) && lines.iter().all(|(_, class, mark)| !mark.is_empty() || !class.is_empty() && !class.to_ascii_lowercase().contains("unknown"))
+    classes_named(lines) && !unsure(lines)
+}
+
+/// Whether a listing names every class (one it could not name is asked again). A marked package says its own: a class the
+/// game moved, or an export left without one, reads as unknown.
+pub(crate) fn classes_named(lines: &Listing) -> bool {
+    !lines.is_empty() && lines.iter().all(|(_, class, mark)| !mark.is_empty() || !class.is_empty() && !class.to_ascii_lowercase().contains("unknown"))
 }
 
 /// Whether a package's stale check could not be made (a game container that could not be opened, uassettool-patches 0029):
@@ -660,7 +665,7 @@ mod tests {
             assert!(!named(&bad), "{bad:?}");
         }
         for bad in [vec![line("AnimMontage", ""), line("AnimMontage", "unsure")], vec![line("unknown", "unsure")], vec![line("unknown", "moved-unsure")]] {
-            assert!(!named(&bad) && unsure(&bad), "the stale check could not be made: {bad:?}");
+            assert!(!named(&bad) && unsure(&bad) && classes_named(&bad), "the stale check could not be made, its classes are named: {bad:?}");
         }
     }
 
