@@ -571,7 +571,7 @@ fn list_served(exe: &Path, args: &[String], stop: &dyn Fn() -> bool) -> Option<O
     };
     // a token of this request alone (no listing line can be its done line)
     let token = format!("{:016x}", std::hash::BuildHasher::hash_one(&std::collections::hash_map::RandomState::new(), std::time::SystemTime::now()));
-    let line = args.iter().map(String::as_str).chain(["--serve-token", &token]).collect::<Vec<_>>().join("");
+    let line = args.iter().map(String::as_str).chain(["--serve-token", &token]).collect::<Vec<_>>().join("\x1f");
     match ask_lines(&mut s, &line, Some(&token), stop) {
         // an older command line serves extracts only: every listing runs one-shot from now on
         Ok((false, _, log)) if log.contains("serve runs extract_iostore_legacy only") => {
