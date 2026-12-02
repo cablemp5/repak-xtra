@@ -22,3 +22,5 @@ html[data-motion="off"] .is-skeleton *, html[data-motion="off"] .is-ghost::befor
 .sk-row .sk-box { flex: none; width: 16px; height: 16px; border-radius: 4px; }
 .sk-row .sk-line { height: 12px; border-radius: 4px; }
 .sk-row:nth-child(2n) :is(.sk-box, .sk-line) { animation-delay: 0.2s; }
+/* Settings > Recently deleted (RecentlyDeleted.tsx): the two lines sit where a row's name and details will */
+.rd-row.sk-row .rd-text { gap: 8px; }

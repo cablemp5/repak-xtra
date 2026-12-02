@@ -46,7 +46,7 @@ pub(crate) fn cli() -> Option<PathBuf> {
 }
 
 /// A run of the command line. The search for a class the game moved costs about 20 CPU seconds and gives the same for the same
-/// script objects: it is kept in this file (uassettool-patches 0027), for every process that asks.
+/// script objects: it is kept in this file (uassettool-patches 0028), for every process that asks.
 fn tool(exe: &Path) -> std::process::Command {
     let mut cmd = std::process::Command::new(exe);
     cmd.env("UASSETTOOL_MOVED", crate::app_dir().join("repakxtra-moved-classes.txt"));
@@ -240,7 +240,8 @@ pub(crate) fn classes(utoc: &Path, paks: &Path) -> Option<Vec<(String, String)>>
 /// The packages of `utoc` this game cannot load as they are (uassettool-patches 0021): (path, "damaged") an export
 /// without a class, which an earlier update left where the extract could not name it and the game crashes on,
 /// (path, "moved") a game class a game update moved to another script package, which an extract now reads at its
-/// current place. None without the command line or when it fails. An older command line marks nothing.
+/// current place, (path, "stale") a game class the game no longer has where the game's own copy of the package names one
+/// it has (0027). None without the command line or when it fails. An older command line marks nothing.
 pub(crate) fn class_marks(utoc: &Path, paks: &Path) -> Option<Vec<(String, String)>> {
     Some(listing(utoc, paks)?.into_iter().filter(|(_, _, mark)| !mark.is_empty()).map(|(p, _, mark)| (p, mark)).collect())
 }
@@ -450,7 +451,7 @@ pub(crate) fn listing_until(utoc: &Path, paks: &Path, stop: &dyn Fn() -> bool) -
 }
 
 /// One listing line: `  ../../../Marvel/Content/X/MI_A.uasset [no bulk]  <MaterialInstanceConstant>  (export=1b)`, with
-/// `  !moved` or `  !damaged` after the class when the listing marks it.
+/// `  !moved`, `  !damaged`, or `  !stale` after the class when the listing marks it.
 fn class_line(line: &str) -> Option<(String, String, String)> {
     let (path, rest) = line.trim_start().split_once(" [")?;
     let (class, after) = rest.split_once("]")?.1.split_once('<')?.1.split_once('>')?;
@@ -647,7 +648,7 @@ mod tests {
     #[test]
     fn a_marked_package_without_a_class_does_not_keep_a_listing_from_being_saved() {
         let line = |c: &str, m: &str| ("A".to_string(), c.to_string(), m.to_string());
-        assert!(named(&vec![line("AnimMontage", ""), line("unknown", "damaged"), line("unknown", "moved"), line("", "damaged")]));
+        assert!(named(&vec![line("AnimMontage", ""), line("unknown", "damaged"), line("unknown", "moved"), line("", "damaged"), line("unknown", "stale")]));
         for bad in [vec![], vec![line("unknown", "")], vec![line("", ""), line("AnimMontage", "")]] {
             assert!(!named(&bad), "{bad:?}");
         }
@@ -734,6 +735,8 @@ mod tests {
         assert_eq!(class_line(l), Some(("../../../Marvel/Content/Marvel/UI/Materials/Battle/PP_Sceen_Effect_Dying_Ins.uasset".into(), "MaterialInstanceConstant".into(), String::new())));
         let marked = "  ../../../Marvel/Content/Marvel/Characters/1026/1026001/Animations/Emotes/Emote_1_MT.uasset [no bulk]  <AnimMontage>  !damaged  (export=3,096b)";
         assert_eq!(class_line(marked).map(|(_, c, m)| (c, m)), Some(("AnimMontage".into(), "damaged".into())), "a mark follows the class");
+        let stale = "  ../../../Marvel/Content/Marvel/Characters/1026/1026001/Animations/Emotes/Emote_10265012050_Lobby_MT.uasset [no bulk]  <AnimMontage>  !stale  (export=6,120b)";
+        assert_eq!(class_line(stale).map(|(_, c, m)| (c, m)), Some(("AnimMontage".into(), "stale".into())), "a real stale line (0027)");
         assert_eq!(class_line("  Summary: 4 packages, 0 with .ubulk"), None);
         assert_eq!(class_line("=== Patch_-Windows_1.1.3984769_P.utoc ==="), None);
     }

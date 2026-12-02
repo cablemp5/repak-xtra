@@ -150,6 +150,22 @@ pub async fn xtra_newest_crash() -> Option<NewestCrash> {
 
 fn newest_crash() -> Option<NewestCrash> {
     let (id, folder) = crash_monitor::get_newest_crash_folder()?;
+    crash_facts(id, folder, true)
+}
+
+/// One crash's facts by its report's id (the UECC folder's name, xtra_recent_crashes'), for Crash suspects: the toast it
+/// opens from may be an older crash than the newest. None for a name that is not a report folder there.
+#[tauri::command]
+pub async fn xtra_crash_by_id(id: String) -> Option<NewestCrash> {
+    if id.is_empty() || id.starts_with('.') || id.contains(['/', '\\', ':']) { return None; }
+    let folder = crash_monitor::get_crash_log_path().join(&id);
+    // the report's own folder, never a link or a file
+    std::fs::symlink_metadata(&folder).ok().filter(|m| m.is_dir())?;
+    // no dump scan: Crash suspects reads only where it crashed, and the dump can be 64 MB
+    tauri::async_runtime::spawn_blocking(move || crash_facts(id, folder, false)).await.ok().flatten()
+}
+
+fn crash_facts(id: String, folder: std::path::PathBuf, with_dump: bool) -> Option<NewestCrash> {
     let info = crash_monitor::parse_crash_info(&folder, Vec::new())?;
     let (asset_path, error_type, detail) = crash_monitor::parse_error_details(info.error_message.as_deref().unwrap_or(""));
     let time = info.timestamp.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
@@ -195,8 +211,8 @@ fn newest_crash() -> Option<NewestCrash> {
             .filter(|p| class_of_path(p, &root) == ModuleClass::ThirdParty && !crate::xtra_setup::is_bundled_bypass(std::path::Path::new(p)))
             .map(|p| redact(p.rsplit(['\\', '/']).next().unwrap_or(p), &users)).collect(),
         // a path that redact() would change holds a name or id: dropped, not shown cut (a changed path breaks the lookup)
-        dump_assets: dump_assets(&read_capped(&folder.join("UEMinidump.dmp"), MAX_DUMP)).into_iter()
-            .filter(|a| redact(a, &users) == *a && asset_path.as_deref().is_none_or(|c| asset_key(c) != asset_key(a))).collect(),
+        dump_assets: if !with_dump { Vec::new() } else { dump_assets(&read_capped(&folder.join("UEMinidump.dmp"), MAX_DUMP)).into_iter()
+            .filter(|a| redact(a, &users) == *a && asset_path.as_deref().is_none_or(|c| asset_key(c) != asset_key(a))).collect() },
     })
 }
 

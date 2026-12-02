@@ -9530,7 +9530,7 @@ fn main() {
             xtra_previews::list_mod_previews, xtra_previews::delete_loadout_previews,
             xtra_previews::list_preview_files, // repakxtra: pictures load as files (asset protocol)
             xtra_viewer::get_viewer_file, xtra_viewer::viewer_state, xtra_viewer::generate_mod_viewer, xtra_viewer::prepare_mod_viewer, xtra_viewer::generate_default_viewer, xtra_viewer::run_texcheck, // repakxtra: Rotate in 3D, texture check
-            xtra_soundmerge::sound_merge_plan, xtra_soundmerge::sound_merge_play, xtra_soundmerge::sound_merge_make, xtra_soundmerge::sound_merge_info, xtra_soundmerge::sound_merge_cleanup, xtra_soundmerge::sound_merge_done, // repakxtra: Merge sounds
+            xtra_soundmerge::sound_merge_plan, xtra_soundmerge::sound_merge_play, xtra_soundmerge::sound_merge_make, xtra_soundmerge::sound_merge_info, xtra_soundmerge::sound_merge_cleanup, xtra_soundmerge::sound_merge_done, xtra_soundmerge::sound_bank_clashes, // repakxtra: Merge sounds, and the toast that offers it
             xtra_sounds::sounds_state, xtra_sounds::sounds_set, xtra_sounds::sounds_clear, xtra_sounds::sounds_get, xtra_sounds::sounds_read, xtra_sounds::sounds_folder, xtra_sounds::sounds_original, xtra_sounds::sounds_make, // repakxtra: Sounds tab
             xtra_previews::get_preview_covers,
             xtra_previews::generate_mod_previews,
@@ -9554,6 +9554,7 @@ fn main() {
             xtra_trust::xtra_self_sha256, // repakxtra: Settings > Is it safe?
             xtra_identity::xtra_upstream_running, // repakxtra: beside Repak X
             xtra_crash::xtra_newest_crash, // repakxtra: setup report
+            xtra_crash::xtra_crash_by_id, // repakxtra: Crash suspects
             xtra_crash::xtra_recent_crashes, // repakxtra: setup report crash list
             xtra_crash::xtra_mods_on_at, // repakxtra: the mods on when a crash happened
             xtra_vfx::xtra_scan_release, // repakxtra: the command line's memory back when the checks end

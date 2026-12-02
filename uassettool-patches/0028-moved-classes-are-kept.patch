@@ -9,7 +9,7 @@ diff --git a/src/UAssetTool/ZenPackage/ScriptObjectsDatabase.cs b/src/UAssetTool
 +        return _moved.GetOrAdd(index.Value, KnownMoved);
      }
  
-+    // repakxtra: FindMoved's answers, kept for these very script objects in the file UASSETTOOL_MOVED names (0027): one search is every
++    // repakxtra: FindMoved's answers, kept for these very script objects in the file UASSETTOOL_MOVED names (0028): one search is every
 +    // object under every package name, about 20 CPU seconds, and each listing is a process of its own. The answer is a pure
 +    // function of the script objects, so the file is keyed by their SHA-256, and its last line is the SHA-256 of what is
 +    // above it: another game's file, or one that is cut short or changed, is no file. A class found is hashed once more

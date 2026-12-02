@@ -152,7 +152,19 @@ bones by name of each skeletal mesh (and the package of the skeleton it is bound
 each. A file that does not load has none. The mesh check (`xtra_mesh.rs`) compared bone counts with the game's `<mesh>_Skeleton`
 in a process per mesh: a prop with a rig of its own, which the mod brings itself, was called May crash for it.
 
-`0027-moved-classes-are-kept.patch`: the search for a class the game moved (0021) takes about 20 CPU seconds for each missing
+`0027-stale-classes-against-the-game.patch`: `list_iostore --class-marks` with `--game-paks` adds `!stale` to a package with
+an export whose class is a script import the game has nowhere (not as it is, not moved), when the game's own copy of the
+same package has an export at the same path whose class there loads (a script class it has, or a class in another
+package). It is checked before moved (a package with both cannot be repaired by repointing). Only the game's containers
+count (pakchunk*, Patch_*, newest patch build first), and none when one of them cannot be opened. Emotes cooked before an update that renamed their Niagara notify classes crashed the game on
+play with no badge (Panther Emote Wheel 5 v1, 2026-12-02). Anchored on the game's copy, so the game's own packages that keep
+such an import and load get no mark. The game's containers open only for a package with such an import. Measured 2026-12-02: the library's 325 containers gave 28 with 72 stale packages and no other mark
+changed. All 72, decoded with today's mappings (Cue4Export), have notify exports with no class that the game's copy decodes
+as AnimNotifyState_TimedNiagaraEffectEx or AnimNotify_PlayNiagaraEffectEx. The game's own pakchunkCharacter, pakchunk0, and
+both patch containers listed as a mod (449,412 packages) gave none. A cut `.ucas` or no game folder gives no mark. A
+marked container's listing takes about 5 s more (it opens the game's tables), the rest the same.
+
+`0028-moved-classes-are-kept.patch`: the search for a class the game moved (0021) takes about 20 CPU seconds for each missing
 index, and each listing is a process of its own, so a scan made the same few searches again and again. Its answers, a miss
 too, are kept in the file the environment variable `UASSETTOOL_MOVED` names (`xtra_uat_cli.rs` `tool`), keyed by the SHA-256 of the
 script objects (never by a container's size or time) and closed by the SHA-256 of the file itself: another game's file, or one that is
