@@ -659,9 +659,15 @@ pub(crate) async fn game_copies(game_paks: &str, usmap: &str, rels: &[String], w
             with_deps: Some(false),
             ..Default::default()
         };
-        let r = crate::vfx_updater::uasset_tool::run_vfx_uat_request(&PathBuf::new(), &req).await?;
+        let mut r = crate::vfx_updater::uasset_tool::run_vfx_uat_request(&PathBuf::new(), &req).await?;
         if !r.success {
-            return Err(format!("one of the game's files could not be read: {}", r.message));
+            // the request by whole path failed as a whole: main's own request by folder and name, in a clean folder
+            let _ = std::fs::remove_dir_all(&fresh);
+            req.filter_patterns = Some(missing.iter().map(|r| tail_filter(r)).collect());
+            r = crate::vfx_updater::uasset_tool::run_vfx_uat_request(&PathBuf::new(), &req).await?;
+            if !r.success {
+                return Err(format!("one of the game's files could not be read: {}", r.message));
+            }
         }
         let again = by_name_again(&missing, |r| fresh.join(format!("{r}.uasset")).is_file());
         if !again.is_empty() {

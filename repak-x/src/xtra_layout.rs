@@ -459,18 +459,25 @@ async fn compare_part(paks: &Path, usmap: &str, utoc: &Path, rels: &[String], wo
         ..Default::default()
     };
     if req.filter_patterns.as_ref().is_some_and(|f| !f.is_empty()) {
-        let r = crate::vfx_updater::uasset_tool::run_vfx_uat_request(&PathBuf::new(), &req).await?;
-        if !r.success {
-            return Err(format!("the mod's copies could not be read: {}", r.message));
-        }
         let asked: Vec<String> = rels.iter().filter(|r| inside.contains(&crate::xtra_broken::match_key(&format!("{r}.uasset")))).cloned().collect();
-        let lost: Vec<String> = asked.iter().filter(|r| r.starts_with("Marvel/Content/") && !x.join(format!("{r}.uasset")).is_file()).cloned().collect();
+        let mut r = crate::vfx_updater::uasset_tool::run_vfx_uat_request(&PathBuf::new(), &req).await?;
+        if !r.success {
+            // the request by whole path failed as a whole: main's own request by folder and name, in a clean folder
+            let _ = std::fs::remove_dir_all(&x);
+            req.filter_patterns = Some(asked.iter().map(|r| crate::xtra_niagara::tail_filter(r)).collect());
+            r = crate::vfx_updater::uasset_tool::run_vfx_uat_request(&PathBuf::new(), &req).await?;
+            if !r.success {
+                return Err(format!("the mod's copies could not be read: {}", r.message));
+            }
+        }
         let again = crate::xtra_niagara::by_name_again(&asked, |r| x.join(format!("{r}.uasset")).is_file());
         if !again.is_empty() {
-            // one that fails keeps what the first brought, and what it may have half written is not read: those count as unreadable below
-            req.filter_patterns = Some(again);
+            // one that fails keeps what the first brought, and nothing it could have written is read (its folder-and-name filter matches part
+            // of a path, so siblings too): those count as unreadable below
+            req.filter_patterns = Some(again.clone());
             if !crate::vfx_updater::uasset_tool::run_vfx_uat_request(&PathBuf::new(), &req).await.is_ok_and(|r| r.success) {
-                failed.extend(lost.iter().map(|r| crate::xtra_broken::match_key(&format!("{r}.uasset"))));
+                let hit = |r: &String| again.iter().any(|p| r.to_lowercase().contains(&p.to_lowercase()));
+                failed.extend(asked.iter().filter(|r| hit(r)).map(|r| crate::xtra_broken::match_key(&format!("{r}.uasset"))));
             }
         }
     } else {
