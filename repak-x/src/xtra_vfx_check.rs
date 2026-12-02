@@ -254,7 +254,7 @@ async fn check_in(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, wo
     }
     let rels = extract(paks, Some(&utoc), &filters_of(&mics, &details.files), &work.join("mod")).await?;
     // never deferred: none is a mod that was replaced meanwhile
-    finish(mod_path, usmap, mods_dir, paks, work, bases, &details.files, all_known, &rels, deep, false, &was, !details.unlisted, build, false).await?.ok_or_else(|| CHANGED.to_string())
+    finish(mod_path, usmap, mods_dir, paks, work, bases, &details.files, all_known, &rels, deep, false, &was, !details.unlisted, build, None).await?.ok_or_else(|| CHANGED.to_string())
 }
 
 const CHANGED: &str = "The mod or the game changed while it was checked. Check it again.";
@@ -330,14 +330,15 @@ fn save_found() {
 /// every other mod gets its badges first. `was`: the container's files when the scan took the mod (files_of): nothing is
 /// kept for one replaced since (None, so the next scan reads it), the decode and the search can take a minute. `whole`: the mod's
 /// file list lacks no half (ModDetails.unlisted): without it only what was found is kept. `build`: the game it was begun in (build_hash).
-/// `decoded`: `work` already holds this very file's decode (the first pass's, take_decoded).
+/// `decoded`: `work` already holds this very file's decode (the first pass's, take_decoded), made with the mappings of this usmap_hash.
 #[allow(clippy::too_many_arguments)]
-async fn finish(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, work: &Path, bases: &[PathBuf], files: &[String], all_known: bool, rels: &[String], deep: bool, defer: bool, was: &crate::xtra_uat_cli::Files, whole: bool, build: &str, decoded: bool) -> Result<Option<VfxCheck>, String> {
+async fn finish(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, work: &Path, bases: &[PathBuf], files: &[String], all_known: bool, rels: &[String], deep: bool, defer: bool, was: &crate::xtra_uat_cli::Files, whole: bool, build: &str, decoded: Option<&str>) -> Result<Option<VfxCheck>, String> {
     let utoc = crate::xtra_bundle::companion(mod_path, "utoc");
-    let mappings = crate::xtra_vfx::usmap_hash(usmap);
+    // the mappings the mod's decode is of: any others at the end, and nothing is kept
+    let mappings = decoded.map_or_else(|| crate::xtra_vfx::usmap_hash(usmap), str::to_string);
     // each step's seconds, logged once per mod: what a slow check spent its time on
     let t = std::time::Instant::now();
-    let mine = if decoded { crate::xtra_vfx_check::whole(shader_of(&work.join("mod_json"), rels), rels)? } else { decode(&work.join("mod"), rels, usmap, &work.join("mod_json")).await? };
+    let mine = if decoded.is_some() { crate::xtra_vfx_check::whole(shader_of(&work.join("mod_json"), rels), rels)? } else { decode(&work.join("mod"), rels, usmap, &work.join("mod_json")).await? };
     let t_decode = t.elapsed().as_secs_f64();
     // the game's current copies of the same packages: extracted and decoded once per game build and USMAP, kept for
     // every mod that replaces them (xtra_niagara game_copies)
@@ -482,7 +483,8 @@ async fn finish(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, work
     let game = crate::xtra_broken::game_updated(mods_dir);
     // replaced meanwhile, or the game was updated: the answer is of neither
     if crate::xtra_uat_cli::files_of(&utoc).as_ref() != Some(was) || crate::xtra_vfx::build_hash(paks) != build || crate::xtra_vfx::usmap_hash(usmap) != mappings {
-        return Ok(None);
+        // an error, not None: None says "left for the deep pass", and the relayout may have rewritten this extract (never kept)
+        return Err(CHANGED.to_string());
     }
     out.again |= !whole || !all_known;
     if !whole && out.verdict != "outdated" {
@@ -590,13 +592,11 @@ fn decoded_root() -> Option<PathBuf> {
 /// Keeps `lane`'s extract ("mod") and decode ("mod_json") of `key`, whose packages are `rels`, for the deep pass.
 fn keep_decoded(root: &Path, lane: &Path, key: DecodedKey, rels: Vec<String>) {
     // only an extract that brought every material it was asked for: one a read error cut short is extracted again by the deep pass
-    let by_path: HashSet<String> = key.4.iter().filter(|n| n.contains('/')).map(|n| crate::xtra_broken::match_key(n)).collect();
-    let came = |n: &String| if n.contains('/') {
+    // only an extract asked for by whole paths, each of which came: a bare name (a plugin's material) may stand for several packages,
+    // and one of them that did not come cannot be told from the rest, so such a mod is extracted again by the deep pass
+    let came = |n: &String| {
         let k = crate::xtra_broken::match_key(n);
-        rels.iter().any(|r| crate::xtra_broken::match_key(&format!("{r}.uasset")) == k)
-    } else {
-        // (one a path request already accounts for is that one's, not this name's)
-        rels.iter().any(|r| bare(r) == bare(n) && !by_path.contains(&crate::xtra_broken::match_key(&format!("{r}.uasset"))))
+        n.contains('/') && rels.iter().any(|r| crate::xtra_broken::match_key(&format!("{r}.uasset")) == k)
     };
     if !key.4.iter().all(came) {
         return;
@@ -801,7 +801,8 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
         let te = std::time::Instant::now();
         let look = async {
             let made_with = key(j);
-            let decoded = if defer { None } else { take_decoded(&lane(i), &made_with) };
+            // (never into a lane an extract is writing)
+            let decoded = if defer || this.is_some() { None } else { take_decoded(&lane(i), &made_with) };
             let rels = match (&decoded, this) {
                 (Some(rels), _) => Ok(rels.clone()),
                 (None, Some(mut h)) => (&mut h.0).await.unwrap_or_else(|e| Err(e.to_string())),
@@ -820,7 +821,7 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
                 return Ok(None); // the mappings were replaced while it waited: its kept decode is of the old ones, the next scan reads it
             }
             // deep: older builds are read only for materials that match no current copy, so most mods cost nothing more
-            let r = finish(&j.path, &usmap, &mods_dir, &paks, &lane(i), &bases, &j.files, j.all_known, &rels, true, defer, &j.parts, j.whole, &build, decoded.is_some()).await;
+            let r = finish(&j.path, &usmap, &mods_dir, &paks, &lane(i), &bases, &j.files, j.all_known, &rels, true, defer, &j.parts, j.whole, &build, decoded.as_ref().map(|_| made_with.3.as_str())).await;
             // left for the deep pass, still the same file in the same game (finish's other None, a file or game that changed, may
             // have rewritten the extract): its extract and decode wait for it there
             if defer && matches!(r, Ok(None)) && crate::xtra_uat_cli::files_of(&j.utoc).as_ref() == Some(&j.parts) && crate::xtra_vfx::build_hash(&paks) == build {
@@ -891,18 +892,18 @@ mod tests {
             }
         };
         let files: crate::xtra_uat_cli::Files = Vec::new();
-        let key = |m: &str, usmap: &str| (d.path().join(m), files.clone(), "g1".to_string(), usmap.to_string(), vec!["MI_A".to_string()]);
+        let key = |m: &str, usmap: &str| (d.path().join(m), files.clone(), "g1".to_string(), usmap.to_string(), vec![format!("../../../Marvel/Content/{}/MI_A.uasset", m.trim_end_matches(".utoc").to_uppercase())]);
         put();
-        keep_decoded(&root, &lane, key("a.utoc", "u1"), vec!["A/MI_A".into()]);
+        keep_decoded(&root, &lane, key("a.utoc", "u1"), vec!["Marvel/Content/A/MI_A".into()]);
         assert!(!lane.join("mod").exists() && has_decoded(&key("a.utoc", "u1")), "moved, not copied");
         assert_eq!(take_decoded(&lane, &key("a.utoc", "u2")), None, "other mappings: read again");
         assert!(!has_decoded(&key("a.utoc", "u1")), "and the stale one is gone");
         put();
-        keep_decoded(&root, &lane, key("a.utoc", "u1"), vec!["A/MI_A".into()]);
-        let more = (d.path().join("a.utoc"), files.clone(), "g1".to_string(), "u1".to_string(), vec!["MI_A".to_string(), "M_B_Inst".to_string()]);
+        keep_decoded(&root, &lane, key("a.utoc", "u1"), vec!["Marvel/Content/A/MI_A".into()]);
+        let more = (d.path().join("a.utoc"), files.clone(), "g1".to_string(), "u1".to_string(), vec!["../../../Marvel/Content/A/MI_A.uasset".to_string(), "../../../Marvel/Content/A/M_B_Inst.uasset".to_string()]);
         assert_eq!(take_decoded(&lane, &more), None, "asked for more materials (the first pass's class listing failed): read again");
         put();
-        keep_decoded(&root, &lane, more.clone(), vec!["A/MI_A".into()]);
+        keep_decoded(&root, &lane, more.clone(), vec!["Marvel/Content/A/MI_A".into()]);
         assert!(!has_decoded(&more) && lane.join("mod").exists(), "M_B_Inst did not come out: not kept, the deep pass extracts it again");
         let two = (d.path().join("a.utoc"), files.clone(), "g1".to_string(), "u1".to_string(), vec!["../../../Marvel/Content/A/MI_X.uasset".to_string(), "../../../Marvel/Content/B/MI_X.uasset".to_string()]);
         keep_decoded(&root, &lane, two.clone(), vec!["Marvel/Content/A/MI_X".into()]);
@@ -913,14 +914,16 @@ mod tests {
         put();
         keep_decoded(&root, &lane, named.clone(), vec!["Marvel/Content/A/MI_X".into()]);
         assert!(!has_decoded(&named), "a plugin's MI_X asked by name did not come: A's, asked by path, does not stand for it");
+        keep_decoded(&root, &lane, named.clone(), vec!["Marvel/Content/A/MI_X".into(), "Marvel/Plugins/P/Content/MI_X".into()]);
+        assert!(!has_decoded(&named), "nor when one came: a bare name may stand for several, so it is never kept");
         put();
-        keep_decoded(&root, &lane, key("a.utoc", "u1"), vec!["A/MI_A".into()]);
+        keep_decoded(&root, &lane, key("a.utoc", "u1"), vec!["Marvel/Content/A/MI_A".into()]);
         std::fs::remove_dir_all(&lane).unwrap();
-        assert_eq!(take_decoded(&lane, &key("a.utoc", "u1")), Some(vec!["A/MI_A".to_string()]));
+        assert_eq!(take_decoded(&lane, &key("a.utoc", "u1")), Some(vec!["Marvel/Content/A/MI_A".to_string()]));
         assert_eq!(std::fs::read_to_string(lane.join("mod_json").join("a.json")).unwrap(), "mod_json", "back in the lane");
         assert_eq!(take_decoded(&lane, &key("a.utoc", "u1")), None, "once");
         put();
-        keep_decoded(&root, &lane, key("b.utoc", "u1"), vec!["B/MI_A".into()]);
+        keep_decoded(&root, &lane, key("b.utoc", "u1"), vec!["Marvel/Content/B/MI_A".into()]);
         assert!(has_decoded(&key("b.utoc", "u1")), "kept, so the next line has something to throw away");
         drop_decoded();
         assert!(!has_decoded(&key("b.utoc", "u1")) && std::fs::read_dir(&root).unwrap().next().is_none(), "a first pass throws them away");

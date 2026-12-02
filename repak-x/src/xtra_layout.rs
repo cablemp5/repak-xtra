@@ -447,6 +447,7 @@ async fn compare_part(paks: &Path, usmap: &str, utoc: &Path, rels: &[String], wo
     let x = work.join("mod_extract");
     let _ = std::fs::remove_dir_all(&x);
     let inside: HashSet<String> = crate::utoc_utils::try_read_utoc(utoc)?.iter().map(|e| crate::xtra_broken::match_key(&e.file_path)).collect();
+    let mut failed: HashSet<String> = HashSet::new();
     let mut req = crate::vfx_updater::uasset_tool::VfxUatRequest {
         action: "extract_iostore_legacy",
         game_paks: Some(game_paks.clone()),
@@ -463,11 +464,14 @@ async fn compare_part(paks: &Path, usmap: &str, utoc: &Path, rels: &[String], wo
             return Err(format!("the mod's copies could not be read: {}", r.message));
         }
         let asked: Vec<String> = rels.iter().filter(|r| inside.contains(&crate::xtra_broken::match_key(&format!("{r}.uasset")))).cloned().collect();
+        let lost: Vec<String> = asked.iter().filter(|r| r.starts_with("Marvel/Content/") && !x.join(format!("{r}.uasset")).is_file()).cloned().collect();
         let again = crate::xtra_niagara::by_name_again(&asked, |r| x.join(format!("{r}.uasset")).is_file());
         if !again.is_empty() {
-            // one that fails keeps what the first brought: what is still missing counts as unreadable below, as from one partial extract
+            // one that fails keeps what the first brought, and what it may have half written is not read: those count as unreadable below
             req.filter_patterns = Some(again);
-            let _ = crate::vfx_updater::uasset_tool::run_vfx_uat_request(&PathBuf::new(), &req).await;
+            if !crate::vfx_updater::uasset_tool::run_vfx_uat_request(&PathBuf::new(), &req).await.is_ok_and(|r| r.success) {
+                failed.extend(lost.iter().map(|r| crate::xtra_broken::match_key(&format!("{r}.uasset"))));
+            }
         }
     } else {
         std::fs::create_dir_all(&x).map_err(|e| e.to_string())?;
@@ -485,7 +489,7 @@ async fn compare_part(paks: &Path, usmap: &str, utoc: &Path, rels: &[String], wo
             Some((crate::xtra_broken::match_key(&format!("{rel}.uasset")), rel))
         })
         .collect();
-    let present: Vec<String> = rels.iter().filter_map(|r| written.get(&crate::xtra_broken::match_key(&format!("{r}.uasset"))).cloned()).collect();
+    let present: Vec<String> = rels.iter().filter(|r| !failed.contains(&crate::xtra_broken::match_key(&format!("{r}.uasset")))).filter_map(|r| written.get(&crate::xtra_broken::match_key(&format!("{r}.uasset"))).cloned()).collect();
     let mut unreadable = rels.len() - present.len();
     let (only, json) = (work.join("mod_only"), work.join("mod_json"));
     crate::xtra_niagara::stage(&x, &only, &present, true)?;
