@@ -498,9 +498,9 @@ export function VfxUpdaterPanel() {
         // a mod the check just found a moved class in (its listing is saved now): listed for it in this load too
         // or one whose kept failed update hides its verdict (the first load after the tool changed lists it again)
         const failedElsewhere = Object.entries(await invoke<Record<string, Outcome>>('xtra_vfx_outcomes', { modPaths: all.map(m => m.path) }).catch(() => ({} as Record<string, Outcome>)))
-          .some(([p, o]) => o.status === 'failed' && !skipsUpdater(p) && !listed.some(m => norm(m.path) === norm(p)))
+          .some(([p, o]) => o.status === 'failed' && !skipsUpdater(p) && !listed.some(m => norm(m.utoc) === norm(utocOf(p))))
         if (!live) return
-        if (failedElsewhere || verdicts.some(v => v.kind === 'vfx' && /\.(pak|bak_repak)$/i.test(v.path) && !skipsUpdater(v.path) && !listed.some(m => norm(m.path) === norm(v.path)))) {
+        if (failedElsewhere || verdicts.some(v => v.kind === 'vfx' && /\.(pak|bak_repak)$/i.test(v.path) && !skipsUpdater(v.path) && !listed.some(m => norm(m.utoc) === norm(utocOf(v.path))))) {
           const again = await invoke<ModList>('xtra_vfx_mods').catch(() => null)
           if (!live) return
           // by its .utoc, as the first merge: a turned-off copy is the same mod
@@ -510,9 +510,10 @@ export function VfxUpdaterPanel() {
         const outcomes = await invoke<Record<string, Outcome>>('xtra_vfx_outcomes', { modPaths: listed.map(m => m.path) }).catch(() => ({} as Record<string, Outcome>))
         if (!live) return
         // listed only for its marks: kept only with a verdict (one whose classes are not compared yet has none, nor a check that
-        // failed), or with a failed update kept for it, whose verdict that hides: its row keeps what went wrong
-        const failedAt = new Set(Object.entries(outcomes).filter(([, o]) => o.status === 'failed').map(([p]) => norm(p)))
-        listed = listed.filter(m => !m.markedOnly || failedAt.has(norm(m.path)) || isUnsupported(m.path) || verdicts.some(v => norm(v.path) === norm(m.path)))
+        // failed), or with a failed update kept for it, whose verdict that hides: its row keeps what went wrong. By its .utoc, as
+        // the merges: a copy turned on or off since the list was read is the same mod
+        const failedAt = new Set(Object.entries(outcomes).filter(([, o]) => o.status === 'failed').map(([p]) => norm(utocOf(p))))
+        listed = listed.filter(m => !m.markedOnly || failedAt.has(norm(m.utoc)) || isUnsupported(m.path) || verdicts.some(v => norm(utocOf(v.path)) === norm(m.utoc)))
         const inList = new Set(listed.map(m => norm(m.path)))
         const files = new Map(all.map(m => [norm(m.path), m]))
         const risky: Mod[] = verdicts.filter(v => v.kind === 'risky' && !inList.has(norm(v.path)) && /\.pak$/i.test(v.path) && !skipsUpdater(v.path)).map(v => {
