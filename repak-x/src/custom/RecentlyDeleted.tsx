@@ -12,6 +12,7 @@ import { ModName, plural } from './modName'
 import { runOp } from './opDialogs'
 import { showLoadout } from './showInLibrary'
 import { restored } from './undoDelete'
+import './skeletons.css'
 
 type Trashed = { id: string; paths: string[]; size: number; deleted: number; expires: number }
 
@@ -22,6 +23,21 @@ export const relative = (secs: number, now = Date.now() / 1000) => {
   const a = Math.abs(d)
   const [n, unit]: [number, Intl.RelativeTimeFormatUnit] = a < 60 ? [d, 'second'] : a < 3600 ? [d / 60, 'minute'] : a < 86400 ? [d / 3600, 'hour'] : [d / 86400, 'day']
   return a < 45 ? 'just now' : rtf.format(Math.round(n), unit)
+}
+
+/** Both lists' rows while the trash is read (transitions.dev Skeleton loader): a name and the line under it. */
+function Rows({ label }: { label: string }) {
+  return (
+    <div role="status" aria-label={label}>
+      <ul className="rd-list is-skeleton" aria-hidden="true">
+        {[[38, 56], [46, 60], [30, 52]].map(([name, meta]) => (
+          <li key={name} className="rd-row sk-row"><div className="rd-text">
+            <span className="sk-line" style={{ width: `${name}%` }} /><span className="sk-line" style={{ width: `${meta}%` }} />
+          </div></li>
+        ))}
+      </ul>
+    </div>
+  )
 }
 
 export default function RecentlyDeleted() {
@@ -68,7 +84,7 @@ export default function RecentlyDeleted() {
       <p className="setting-subtext">Deleted mods stay here for 7 days, then they are deleted for good. Restore puts a mod back where it was.</p>
       <div className="setting-group">
         {items === null
-          ? <p className="rd-empty">Loading…</p>
+          ? <Rows label="Reading the deleted mods" />
           : items.length === 0
             ? <p className="rd-empty">Nothing deleted in the last 7 days.</p>
             : (
@@ -114,14 +130,15 @@ export default function RecentlyDeleted() {
               </button>
         )}
       </div>
-      <DeletedLoadouts />
+      <DeletedLoadouts loading={items === null} />
     </div>
   )
 }
 
-/** Deleted loadouts: Restore puts one back where it was (its mods are not switched), Delete for good drops it and its
+/** `loading`: the trash above is still read, so both lists land together and nothing here jumps as the mods come in.
+ *  Deleted loadouts: Restore puts one back where it was (its mods are not switched), Delete for good drops it and its
  *  pictures now. */
-function DeletedLoadouts() {
+function DeletedLoadouts({ loading }: { loading: boolean }) {
   const alert = useAlert()
   const items = useDeletedLoadouts()
   const [asking, setAsking] = useState<string | null>(null)
@@ -148,7 +165,9 @@ function DeletedLoadouts() {
       <h3 className="setting-icon-label rd-loadouts-head"><Trash2 size={18} aria-hidden="true" />Deleted loadouts</h3>
       <p className="setting-subtext">Deleted loadouts stay here for 7 days, then they are deleted for good. Restore puts one back with its mods and pictures, and switches no mods.</p>
       <div className="setting-group">
-        {items === null
+        {loading
+          ? <Rows label="Reading the deleted loadouts" />
+          : items === null
           ? <p className="rd-empty">The deleted loadouts could not be read. Nothing is cleaned up until they can.</p>
           : items.length === 0
             ? <p className="rd-empty">No loadouts deleted in the last 7 days.</p>

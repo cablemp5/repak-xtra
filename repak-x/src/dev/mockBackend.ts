@@ -515,6 +515,7 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
       }
       // the Sounds tab (xtra_sounds.rs): window.__soundNames = { 'head-hit': 'file.wav' } fills slots, localStorage
       // 'mock.soundsLong' gives every slot a very long file name
+      case 'sound_bank_clashes': return mock.__bankClash ? [{ mods: args?.on.slice(0, mock.__bankClash), merge: args?.on.slice(0, mock.__bankClash) }] : [] // window.__bankClash = how many mods share a bank
       case 'sounds_state': {
         const long = localStorage.getItem('mock.soundsLong') ? Object.fromEntries(soundSlots.slots.map(sl => [sl.id, 'an extremely long file name for a sound someone downloaded from a site that names everything verbosely.wav'])) : {}
         return { names: { ...long, ...(mock.__soundNames ?? {}) }, can_play_original: true }
