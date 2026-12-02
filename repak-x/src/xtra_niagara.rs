@@ -626,6 +626,29 @@ pub(crate) fn by_name_again(rels: &[String], got: impl Fn(&str) -> bool) -> Vec<
     rels.iter().filter(|r| r.starts_with("Marvel/Content/") && !got(r)).map(|r| tail_filter(r)).collect()
 }
 
+/// `req` asked by name again (by_name_again's patterns) into a folder of its own, from which only the packages of `rels` missing in `out`
+/// move over: a retry that fails, or writes part of a package, never touches what the first extract wrote. Whether it ran to its end.
+pub(crate) async fn extract_again(mut req: crate::vfx_updater::uasset_tool::VfxUatRequest<'_>, rels: &[String], out: &Path) -> bool {
+    let lost: Vec<&String> = rels.iter().filter(|r| r.starts_with("Marvel/Content/") && !out.join(format!("{r}.uasset")).is_file()).collect();
+    let side = out.with_extension("again");
+    let _ = std::fs::remove_dir_all(&side);
+    req.output_path = Some(side.to_string_lossy().to_string());
+    req.filter_patterns = Some(lost.iter().map(|r| tail_filter(r)).collect());
+    let ok = crate::vfx_updater::uasset_tool::run_vfx_uat_request(&PathBuf::new(), &req).await.is_ok_and(|r| r.success);
+    if ok {
+        for r in &lost {
+            for x in ["uasset", "uexp", "ubulk", "uptnl"] {
+                let (from, to) = (side.join(format!("{r}.{x}")), out.join(format!("{r}.{x}")));
+                if from.is_file() && to.parent().is_some_and(|p| std::fs::create_dir_all(p).is_ok()) {
+                    let _ = std::fs::rename(&from, &to);
+                }
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&side);
+    ok
+}
+
 /// The game's copies of `rels`, extracted and decoded with `usmap` into the cache under `vanilla` (kept for the next
 /// mod): (packages, JSON) folders. xtra_layout.rs reads the game's Blueprints through it too.
 pub(crate) async fn game_copies(game_paks: &str, usmap: &str, rels: &[String], work: &Path, vanilla: &Path, progress: &dyn VfxProgressSink) -> Result<(PathBuf, PathBuf), String> {
@@ -659,24 +682,19 @@ pub(crate) async fn game_copies(game_paks: &str, usmap: &str, rels: &[String], w
             with_deps: Some(false),
             ..Default::default()
         };
-        let mut r = crate::vfx_updater::uasset_tool::run_vfx_uat_request(&PathBuf::new(), &req).await?;
+        let r = crate::vfx_updater::uasset_tool::run_vfx_uat_request(&PathBuf::new(), &req).await?;
         if !r.success {
             // the request by whole path failed as a whole: main's own request by folder and name, in a clean folder
             let _ = std::fs::remove_dir_all(&fresh);
             req.filter_patterns = Some(missing.iter().map(|r| tail_filter(r)).collect());
-            r = crate::vfx_updater::uasset_tool::run_vfx_uat_request(&PathBuf::new(), &req).await?;
-            if !r.success {
-                return Err(format!("one of the game's files could not be read: {}", r.message));
-            }
-        }
-        let again = by_name_again(&missing, |r| fresh.join(format!("{r}.uasset")).is_file());
-        if !again.is_empty() {
-            // one that fails is not known: a copy left out would drop its material from the comparison, never flag it
-            req.filter_patterns = Some(again);
             let r = crate::vfx_updater::uasset_tool::run_vfx_uat_request(&PathBuf::new(), &req).await?;
             if !r.success {
                 return Err(format!("one of the game's files could not be read: {}", r.message));
             }
+        } else if !by_name_again(&missing, |r| fresh.join(format!("{r}.uasset")).is_file()).is_empty() {
+            // one the retry still does not bring has no copy here, and every caller takes a missing copy as not known (the relayout's
+            // UNREAD_COPIES, check_mod's unreadable, the Niagara rebuild's Try again, the mesh check's error): never a match, never dropped
+            let _ = extract_again(req, &missing, &fresh).await;
         }
         drop(held);
         // only these, not the dependencies the extract adds: a run folder for the JSON step, then into the cache
