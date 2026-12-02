@@ -163,3 +163,16 @@ changed. All 72, decoded with today's mappings (Cue4Export), have notify exports
 as AnimNotifyState_TimedNiagaraEffectEx or AnimNotify_PlayNiagaraEffectEx. The game's own pakchunkCharacter, pakchunk0, and
 both patch containers listed as a mod (449,412 packages) gave none. A cut `.ucas` or no game folder gives no mark. A
 marked container's listing takes about 5 s more (it opens the game's tables), the rest the same.
+
+`0028-moved-classes-are-kept.patch`: the search for a class the game moved (0021) takes about 20 CPU seconds for each missing
+index, and each listing is a process of its own, so a scan made the same few searches again and again. Its answers, a miss
+too, are kept in the file the environment variable `UASSETTOOL_MOVED` names (`xtra_uat_cli.rs` `tool`), keyed by the SHA-256 of the
+script objects and of the tool's own file (its size and time: a new build of the tool searches again, never by a container's size or time) and closed by the SHA-256 of the file itself: another game's file, or one that is
+cut short or changed, is no file. A class found is hashed once more at its place before it is used. Without the variable the tool
+searches as before.
+
+`0029-unsure-stale-check.patch`: a stale check (0027) that could not be made, because one of the game's containers could not be opened or
+the game's copy could not be read, goes on as before and says so: `!moved-unsure` where it then finds a moved class, `!unsure` where it
+finds nothing. Before, it said `!moved` or nothing, and that listing was kept, so a mod without animations could be offered an update that
+cannot repair it. `xtra_uat_cli.rs` `named` keeps no listing with either mark, an emote counts `!moved-unsure` as moved (its badge as
+before), a mod without animations gets no marks from it, and the Mod Updater stops on it with Try again (`pipeline.ts`).

@@ -12,7 +12,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { blend, learn, typical } from './eta'
 import { modStem } from './loadoutIdentity'
 
-/** classes: the game classes of the mods with animations (xtra_broken.rs class_marks_of), read before the run's own steps */
+/** classes: the game classes of the mods (xtra_broken.rs class_marks_of), read before the run's own steps */
 export type ScanStep = { step: 'classes' | 'effects' | 'materials' | 'blueprints' | 'meshes'; at: number; total: number; path: string }
 /** Sent when a full run of the checks ends (finished, stopped for the game, or failed) */
 export const SCAN_DONE = 'repakxtra-scan-done'

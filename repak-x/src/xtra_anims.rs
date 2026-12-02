@@ -71,7 +71,8 @@ fn found_in(all: &HashMap<String, Done>, key: &str, files: &str, parser: &str) -
 
 /// The animations among a mod's `files`, by its container's classes. None when those could not be read (not known).
 fn animations(files: &[String], listing: Option<Vec<(String, String, String)>>) -> Option<Vec<String>> {
-    let listing = listing.filter(|l| crate::xtra_uat_cli::named(l))?;
+    // whatever its stale check said (0029): the classes are what this reads
+    let listing = listing.filter(|l| crate::xtra_uat_cli::classes_named(l))?;
     let anims: HashSet<String> = listing.iter().filter(|(_, class, _)| ANIMATIONS.is(class)).map(|(p, ..)| crate::xtra_broken::match_key(p)).collect();
     Some(files.iter().filter(|f| crate::xtra_broken::is_package(f) && anims.contains(&crate::xtra_broken::match_key(f))).cloned().collect())
 }
@@ -186,6 +187,8 @@ mod tests {
         assert_eq!(animations(&files, Some(listing.clone())), Some(vec![files[0].clone(), files[5].clone()]), "by class, wherever it sits");
         assert_eq!(animations(&files, None), None, "could not be listed: not known");
         assert_eq!(animations(&files, Some(vec![line(&files[0], "unknown")])), None, "no class names: not known");
+        let unsure = listing.iter().cloned().map(|(p, c, _)| (p, c, "unsure".to_string())).collect();
+        assert_eq!(animations(&files, Some(unsure)), Some(vec![files[0].clone(), files[5].clone()]), "a stale check that could not be made: the classes are known");
     }
 
     #[test]

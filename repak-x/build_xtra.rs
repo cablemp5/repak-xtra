@@ -34,6 +34,8 @@ pub fn cache_stamps() {
         part("src/xtra_broken.rs", "fn is_package("),
         part("src/xtra_broken.rs", "pub(crate) fn match_key("),
         part("src/xtra_broken.rs", "fn read_containers("),
+        part("src/xtra_broken.rs", "fn bare_name("),
+        part("src/xtra_broken.rs", "fn path_key("),
         part("src/xtra_crash.rs", "pub(crate) fn asset_key("),
         whole("src/utoc_utils.rs"),
     ];

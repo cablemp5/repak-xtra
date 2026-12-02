@@ -390,8 +390,7 @@ fn holds_class(j: &Value) -> bool {
     arr(&j["Exports"]).iter().any(|e| matches!(type_of(e), "ClassExport" | "FunctionExport" | "DataTableExport" | "StringTableExport"))
 }
 
-/// Packages read per mod: a few seconds each pair, in the background scan. A mod with more is flagged on what these
-/// show, never cleared on them (was 40, which left the rest of a large Blueprint mod unread).
+/// Packages read at once. A mod with more is read in parts, and cleared only when every part matched.
 const MAX_PACKAGES: usize = 400;
 
 const PARTLY_LISTED: &str = "one of the game's containers could not be read, so its file list has gaps";
@@ -400,8 +399,6 @@ const PARTLY_LISTED: &str = "one of the game's containers could not be read, so 
 pub(crate) struct Outcome {
     pub reason: Option<String>,
     pub complete: bool,
-    /// not complete only for the number of its packages (MAX_PACKAGES): reading it again gives the same
-    pub limit: bool,
 }
 
 /// The mod at `utoc` (its `files`) against the game in `paks`: the May crash reason when the game's copies of its classes
@@ -418,17 +415,33 @@ pub(crate) async fn check_mod(paks: &Path, usmap: &str, utoc: &Path, files: &[St
         return Err(PARTLY_LISTED.into()); // nor is a finding one: the game's copy it would be compared with may be an older one
     }
     if all.is_empty() {
-        return Ok(Outcome { reason: None, complete: true, limit: false });
+        return Ok(Outcome { reason: None, complete: true });
     }
     // with no container to read, the extract hands back the game's own copies, which always match
     if !utoc.is_file() {
         return Err(format!("{} is not there", utoc.display()));
     }
-    let complete = all.len() <= MAX_PACKAGES;
-    let rels: Vec<String> = all.into_iter().take(MAX_PACKAGES).collect();
-    if rels.is_empty() {
-        return Ok(Outcome { reason: None, complete, limit: !complete });
+    let rels: Vec<String> = all.into_iter().collect();
+    let (mut found, mut half, mut read, mut failed) = (Vec::new(), true, true, None);
+    for part in rels.chunks(MAX_PACKAGES) {
+        match compare_part(paks, usmap, utoc, part, work, vanilla, &mut found).await {
+            Ok((h, all)) => (half, read) = (half && h, read && all),
+            Err(e) => failed = Some(e), // the other parts say what they say: a difference they show stands
+        }
     }
+    let game_updated = crate::xtra_broken::game_containers(paks).iter().map(|c| c.2).max().unwrap_or(0);
+    let before_update = crate::xtra_broken::file_stamp(utoc).is_some_and(|(_, modified)| modified < game_updated);
+    let reason = reason(&found, before_update);
+    if let Some(e) = failed.filter(|_| reason.is_none()) {
+        return Err(e);
+    }
+    // unreadable and nothing found: kept as not complete, so it is never taken for a match
+    Ok(Outcome { complete: half && (reason.is_some() || read), reason })
+}
+
+/// Some packages (`rels`, at most MAX_PACKAGES) of the mod at `utoc` against the game's copies, their differences added to `found`.
+/// Whether its .pak half could be read, and whether all of them could.
+async fn compare_part(paks: &Path, usmap: &str, utoc: &Path, rels: &[String], work: &Path, vanilla: &Path, found: &mut Vec<(String, Vec<Finding>)>) -> Result<(bool, bool), String> {
     let progress = &crate::vfx_updater::progress::NoOpProgressSink;
     let game_paks = paks.to_string_lossy().to_string();
     let x = work.join("mod_extract");
@@ -471,7 +484,6 @@ pub(crate) async fn check_mod(paks: &Path, usmap: &str, utoc: &Path, files: &[St
     crate::xtra_niagara::stage(&x, &only, &present, true)?;
     crate::xtra_niagara::to_json(usmap, &only, &json, progress).await?;
     let (_, gj) = crate::xtra_niagara::game_copies(&game_paks, usmap, &present, work, vanilla, progress).await?;
-    let mut found = Vec::new();
     for r in &present {
         let (Ok(g), Ok(m)) = (crate::xtra_niagara::read_json(&gj.join(format!("{r}.json"))), crate::xtra_niagara::read_json(&json.join(format!("{r}.json")))) else {
             unreadable += 1;
@@ -484,12 +496,7 @@ pub(crate) async fn check_mod(paks: &Path, usmap: &str, utoc: &Path, files: &[St
             (false, false) => {}
         }
     }
-    let game_updated = crate::xtra_broken::game_containers(paks).iter().map(|c| c.2).max().unwrap_or(0);
-    let before_update = crate::xtra_broken::file_stamp(utoc).is_some_and(|(_, modified)| modified < game_updated);
-    let reason = reason(&found, before_update);
-    // unreadable and nothing found: kept as not complete, so the date rule stays and it is not read again for nothing
-    let read = half_read && unreadable == 0;
-    Ok(Outcome { complete: complete && half_read && (reason.is_some() || unreadable == 0), limit: !complete && read, reason })
+    Ok((half_read, unreadable == 0))
 }
 
 // ---- kept per mod file, game update and USMAP, like xtra_broken's Checked store ----
@@ -508,9 +515,6 @@ pub(crate) struct Done {
     reason: Option<String>,
     #[serde(default)]
     partial: bool,
-    /// partial for the number of its packages only
-    #[serde(default)]
-    limit: bool,
     /// the decoder (xtra_vfx parser_id): with it a record carries over a game update that left the mod's classes alone
     #[serde(default)]
     parser: String,
@@ -535,11 +539,11 @@ pub(crate) fn usmap_id() -> String {
 }
 
 /// The mods this start read in part: one that could not be read is not read again in the same start, and is at the next (what a
-/// full disk or short memory can do looks the same from here). One with too many packages is not: the same again.
+/// full disk or short memory can do looks the same from here).
 static PARTLY: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 fn again(d: &Done, key: &str) -> bool {
-    d.partial && !d.limit && d.reason.is_none() && !PARTLY.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|k| k == key)
+    d.partial && d.reason.is_none() && !PARTLY.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|k| k == key)
 }
 
 fn current<'a>(all: &'a HashMap<String, Done>, utoc: &Path, game_updated: u64, usmap: &str) -> Option<&'a Done> {
@@ -668,7 +672,7 @@ pub async fn xtra_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>, sta
                 if crate::xtra_broken::file_stamp(&utoc) == Some((size, modified)) {
                     checked += 1;
                     PARTLY.lock().unwrap_or_else(|e| e.into_inner()).push(crate::xtra_broken::decoder_key(&utoc, &usmap_id));
-                    remember(&store, &mut all, &utoc, Done { size, modified, game, usmap: usmap_id.clone(), partial: !(o.complete && whole), limit: o.limit && whole, reason: o.reason, parser: crate::xtra_vfx::parser_id().to_string() });
+                    remember(&store, &mut all, &utoc, Done { size, modified, game, usmap: usmap_id.clone(), partial: !(o.complete && whole), reason: o.reason, parser: crate::xtra_vfx::parser_id().to_string() });
                 }
             }
             Err(e) => log::warn!("[layout] {p}: {e}"), // tried again by the next scan
@@ -877,7 +881,7 @@ mod tests {
         let (store, utoc) = (dir.path().join("layout.json"), dir.path().join("Bp_9999999_P.utoc"));
         std::fs::write(&utoc, b"toc").unwrap();
         let (size, modified) = crate::xtra_broken::file_stamp(&utoc).unwrap();
-        let done = |reason: Option<&str>, partial| Done { size, modified, game: 200, usmap: "u1".into(), reason: reason.map(Into::into), partial, limit: false, parser: String::new() };
+        let done = |reason: Option<&str>, partial| Done { size, modified, game: 200, usmap: "u1".into(), reason: reason.map(Into::into), partial, parser: String::new() };
         let mut all = HashMap::new();
         assert_eq!(found_now(&all, &utoc, 200, "u1"), None, "never checked");
         remember(&store, &mut all, &utoc, done(Some("why"), false));
@@ -894,7 +898,6 @@ mod tests {
         let (kept, key) = (load(&store), crate::xtra_broken::decoder_key(&utoc, "u1"));
         let partly = current(&kept, &utoc, 200, "u1").expect("kept");
         assert!(again(partly, &key), "a part that could not be read is read again by the next start");
-        assert!(!again(&Done { limit: true, ..partly.clone() }, &key), "too many packages: the same again");
         assert!(!again(&Done { reason: Some("why".into()), ..partly.clone() }, &key), "found already");
         PARTLY.lock().unwrap().push(key.clone());
         assert!(!again(partly, &key), "this start has read it");

@@ -45,6 +45,14 @@ pub(crate) fn cli() -> Option<PathBuf> {
     [beside, Some(workspace)].into_iter().flatten().find(|p| p.is_file())
 }
 
+/// A run of the command line. The search for a class the game moved costs about 20 CPU seconds and gives the same for the same
+/// script objects: it is kept in this file (uassettool-patches 0028), for every process that asks.
+fn tool(exe: &Path) -> std::process::Command {
+    let mut cmd = std::process::Command::new(exe);
+    cmd.env("UASSETTOOL_MOVED", crate::app_dir().join("repakxtra-moved-classes.txt"));
+    cmd
+}
+
 /// Every file under `dir`, with when it was written.
 fn files(dir: &Path) -> Vec<(PathBuf, Option<SystemTime>)> {
     walkdir::WalkDir::new(dir)
@@ -80,7 +88,7 @@ pub(crate) async fn extract(request: &VfxUatRequest<'_>) -> Option<Result<VfxUat
             let out_dir = PathBuf::from(&out);
             std::fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
             let before: std::collections::HashMap<PathBuf, Option<SystemTime>> = files(&out_dir).into_iter().collect();
-            let mut cmd = std::process::Command::new(&exe);
+            let mut cmd = tool(&exe);
             cmd.arg("extract_iostore_legacy").arg(&paks).arg(&out_dir).arg("--aes").arg(crate::install_mod::AES_KEY_HEX);
             if with_deps {
                 cmd.arg("--with-deps");
@@ -295,10 +303,22 @@ fn listing_file(dir: &Path, utoc: &Path, parser: &str) -> PathBuf {
     dir.join(format!("{:016x}.json", hash.finish()))
 }
 
-/// Whether a listing names every class (one it could not name is asked again). A marked package says its own: a class the
-/// game moved, or an export left without one, reads as unknown.
+/// Whether a listing is kept: it names every class (classes_named) and no stale check of it was left unsure (0029).
 pub(crate) fn named(lines: &Listing) -> bool {
-    !lines.is_empty() && lines.iter().all(|(_, class, mark)| !mark.is_empty() || !class.is_empty() && !class.to_ascii_lowercase().contains("unknown"))
+    classes_named(lines) && !unsure(lines)
+}
+
+/// Whether a listing names every class (one it could not name is asked again). A marked package says its own: a class the
+/// game moved, or an export left without one, reads as unknown. "unsure" (0029) is no mark here, as main's tool printed none.
+pub(crate) fn classes_named(lines: &Listing) -> bool {
+    !lines.is_empty() && lines.iter().all(|(_, class, mark)| !mark.is_empty() && mark != "unsure" || !class.is_empty() && !class.to_ascii_lowercase().contains("unknown"))
+}
+
+/// Whether a package's stale check could not be made (a game container that could not be opened, uassettool-patches 0029):
+/// "unsure", or "moved-unsure" where the tool went on to find a moved class as before. Such a listing is never kept, so it
+/// says nothing of a mod without animations (xtra_broken.rs marks_of), and the Mod Updater stops on it (pipeline.ts).
+pub(crate) fn unsure(lines: &Listing) -> bool {
+    lines.iter().any(|(_, _, mark)| mark.ends_with("unsure"))
 }
 
 fn saved_in(dir: &Path, utoc: &Path, key: &ListingKey) -> Option<Listing> {
@@ -326,6 +346,10 @@ pub(crate) fn saved(utoc: &Path, paks: &Path) -> Option<Listing> {
 /// reads those again).
 pub(crate) fn sweep_listings() {
     let _ = std::fs::remove_file(crate::app_dir().join("repakxtra-mod-classes.json"));
+    // what a listing that was ended left of its write (tool)
+    for f in std::fs::read_dir(crate::app_dir()).into_iter().flatten().flatten().filter(|f| { let n = f.file_name(); let n = n.to_string_lossy(); n.starts_with("repakxtra-moved-classes.txt.") && n.ends_with(".tmp") }) {
+        let _ = std::fs::remove_file(f.path());
+    }
     sweep_in(&listings());
 }
 
@@ -417,7 +441,7 @@ pub(crate) fn listing_until(utoc: &Path, paks: &Path, stop: &dyn Fn() -> bool) -
     if let Some(lines) = key.as_ref().and_then(|k| saved_in(&listings(), utoc, k)) {
         return Some(Some(lines));
     }
-    let mut cmd = std::process::Command::new(&exe);
+    let mut cmd = tool(&exe);
     cmd.arg("list_iostore").arg(utoc).arg("--types").arg("--class-marks").arg("--game-paks").arg(paks);
     #[cfg(windows)]
     {
@@ -448,7 +472,7 @@ fn class_line(line: &str) -> Option<(String, String, String)> {
 }
 
 fn start(exe: &Path) -> std::io::Result<Server> {
-    let mut cmd = std::process::Command::new(exe);
+    let mut cmd = tool(exe);
     cmd.arg("serve");
     server_of(cmd)
 }
@@ -639,6 +663,12 @@ mod tests {
         assert!(named(&vec![line("AnimMontage", ""), line("unknown", "damaged"), line("unknown", "moved"), line("", "damaged"), line("unknown", "stale")]));
         for bad in [vec![], vec![line("unknown", "")], vec![line("", ""), line("AnimMontage", "")]] {
             assert!(!named(&bad), "{bad:?}");
+        }
+        for bad in [vec![line("AnimMontage", ""), line("AnimMontage", "unsure")], vec![line("unknown", "moved-unsure")]] {
+            assert!(!named(&bad) && unsure(&bad) && classes_named(&bad), "the stale check could not be made, its classes are named: {bad:?}");
+        }
+        for bad in [vec![line("unknown", "unsure")], vec![line("AnimMontage", "moved"), line("", "unsure")]] {
+            assert!(!classes_named(&bad), "unsure names no class, as main's tool printed no mark: {bad:?}");
         }
     }
 

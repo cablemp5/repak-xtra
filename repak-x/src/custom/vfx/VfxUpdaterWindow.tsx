@@ -38,7 +38,7 @@ import { modStem } from '../loadoutIdentity'
 
 type Status = 'waiting' | 'running' | 'fixed' | 'nothing' | 'failed' | 'cancelled' | 'mappings' | 'refused'
 type Run = { status: Status; step?: number; sub?: string; report?: VfxReport }
-type Mod = { path: string; utoc: string; enabled: boolean; name: string; hero?: string | null; modified?: number; niagara?: boolean; materials?: boolean; ui?: boolean
+type Mod = { path: string; utoc: string; enabled: boolean; name: string; hero?: string | null; modified?: number; niagara?: boolean; materials?: boolean; ui?: boolean; markedOnly?: boolean
   /** A May crash mod the updater cannot rebuild (not a VFX or material mod), with why: Update turns it off */
   risky?: string }
 type ModList = { mods: Mod[]; problems: string[] }
@@ -487,7 +487,7 @@ export function VfxUpdaterPanel() {
         // a read that missed folders or mods keeps the list from before (when there is one), and says so with Try again
         // built-ins and project loaders never: the app that made them keeps them current
         const read = (problems.length && modsRef.current?.length ? modsRef.current : fresh).filter(m => !skipsUpdater(m.path))
-        const listed = [...read, ...addedRef.current.filter(a => !read.some(m => norm(m.utoc) === norm(a.utoc)))]
+        let listed = [...read, ...addedRef.current.filter(a => !read.some(m => norm(m.utoc) === norm(a.utoc)))]
         if (problems.length) addLog(`Part of the mods folder could not be read: ${problems.slice(0, 3).join('. ')}${problems.length > 3 ? ` and ${problems.length - 3} more` : ''}`, 'warning')
         if (!live) return
         // every other mod too: one that may crash and is on is listed, and Update turns it off (nothing here rebuilds it)
@@ -495,9 +495,27 @@ export function VfxUpdaterPanel() {
         if (!live) return
         let verdicts: Verdict[] = [], failed = false
         try { verdicts = (await invoke<Verdict[]>('xtra_broken_mods', { updaterList: true, modPaths: [...new Set([...listed, ...all].map(m => m.path))] })).filter(keptVerdict) } catch (e) { if (String(e).startsWith('List paused.')) throw e; failed = true; addLog(`Could not check which mods need an update: ${e}`, 'warning') }
+        // a row is a mod by its path or its .utoc: a copy turned on or off since the list was read is the same mod
+        const same = (m: Mod, path: string) => norm(m.path) === norm(path) || norm(m.utoc) === norm(utocOf(path))
+        // a mod the check just found a moved class in (its listing is saved now): listed for it in this load too
+        // or one whose kept failed update hides its verdict (the first load after the tool changed lists it again)
+        const failedElsewhere = Object.entries(await invoke<Record<string, Outcome>>('xtra_vfx_outcomes', { modPaths: all.map(m => m.path) }).catch(() => ({} as Record<string, Outcome>)))
+          .some(([p, o]) => o.status === 'failed' && !skipsUpdater(p) && !listed.some(m => same(m, p)))
+        if (!live) return
+        if (failedElsewhere || verdicts.some(v => v.kind === 'vfx' && /\.(pak|bak_repak)$/i.test(v.path) && !skipsUpdater(v.path) && !listed.some(m => same(m, v.path)))) {
+          const again = await invoke<ModList>('xtra_vfx_mods').catch(() => null)
+          if (!live) return
+          // by its .utoc, as the first merge: a turned-off copy is the same mod
+          listed = [...listed, ...(again?.mods ?? []).filter(m => m.markedOnly && !skipsUpdater(m.path) && !listed.some(l => norm(l.utoc) === norm(m.utoc)))]
+        }
         const ours = await invoke<{ path: string; partial: boolean; current: boolean }[]>('xtra_made_mods', { modPaths: listed.map(m => m.path) }).catch(() => [])
         const outcomes = await invoke<Record<string, Outcome>>('xtra_vfx_outcomes', { modPaths: listed.map(m => m.path) }).catch(() => ({} as Record<string, Outcome>))
         if (!live) return
+        // listed only for its marks: kept only with a verdict (one whose classes are not compared yet has none, nor a check that
+        // failed), or with a failed update kept for it, whose verdict that hides: its row keeps what went wrong. By its path or its
+        // .utoc: a copy turned on or off since the list was read is the same mod
+        const failedAt = new Set(Object.entries(outcomes).filter(([, o]) => o.status === 'failed').map(([p]) => norm(p)))
+        listed = listed.filter(m => !m.markedOnly || [...failedAt].some(p => same(m, p)) || isUnsupported(m.path) || verdicts.some(v => same(m, v.path)))
         const inList = new Set(listed.map(m => norm(m.path)))
         const files = new Map(all.map(m => [norm(m.path), m]))
         const risky: Mod[] = verdicts.filter(v => v.kind === 'risky' && !inList.has(norm(v.path)) && /\.pak$/i.test(v.path) && !skipsUpdater(v.path)).map(v => {
@@ -505,8 +523,13 @@ export function VfxUpdaterPanel() {
           return { path: v.path, utoc: m?.utoc_path || utocOf(v.path), enabled: true, name: m?.custom_name?.trim() || modStem(fileName(v.path)).replace(/(_\d+)?_P$/i, ''),
             hero: m?.character_name ?? null, modified: m?.modified_date, risky: v.reason }
         })
+        // a cached marks-only row of a mod whose live copy has its own May crash row goes: main lists no marks-only row, so the live
+        // row alone is what main shows (its warning in Needs an update)
+        listed = listed.filter(m => !(m.markedOnly && risky.some(r => norm(r.utoc) === norm(m.utoc) && norm(r.path) !== norm(m.path))))
         // a listed mod with a May crash nothing here fixes (a mesh with bones its skeleton lacks): turned off, not rebuilt
-        const offOnly = new Map(verdicts.filter(v => v.offOnly).map(v => [norm(v.path), v.reason]))
+        // and one listed only for a moved class, when it may crash for something else
+        const marked = new Set(listed.filter(m => m.markedOnly).map(m => norm(m.path)))
+        const offOnly = new Map(verdicts.filter(v => v.offOnly || v.kind === 'risky' && marked.has(norm(v.path))).map(v => [norm(v.path), v.reason]))
         // off too: rebuilt, it would come back on (it was turned off to stay safe) with the same mesh
         const list = [...listed.map(m => (offOnly.has(norm(m.path)) ? { ...m, risky: offOnly.get(norm(m.path)) } : m)), ...risky]
         // a VFX or material mod that may crash and is on is rebuilt like one that needs an update (its blueprints on the

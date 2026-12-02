@@ -1307,6 +1307,8 @@ pub struct VfxMod {
     materials: bool,
     /// A UI mod (the Library's UI type) listed for its UI materials, in the window's UI mods group
     ui: bool,
+    /// listed only for a class the game moved (or lost): nothing else of it is rebuilt here, so a May crash of it is turned off
+    marked_only: bool,
 }
 
 /// The mods folder's VFX mods (the Library's VFX type) the VFX Updater can update: IoStore mods, no originals with an update
@@ -1367,7 +1369,9 @@ pub async fn xtra_vfx_mods(window: Window, state: State<'_, Arc<Mutex<AppState>>
                     || details.files.iter().any(|f| crate::xtra_broken::is_animation(&crate::xtra_broken::match_key(f)))
                     || crate::xtra_encrypt::encrypted(&utoc)
                     || paks.as_ref().is_some_and(|p| !crate::xtra_broken::material_instances_until(p, &utoc, &details.files, &stop).unwrap_or_default().0.is_empty());
-                listed.then(|| VfxMod {
+                let marked_only = !listed && crate::xtra_broken::is_marked(&utoc, paks.as_deref());
+                (listed || marked_only).then(|| VfxMod {
+                    marked_only,
                     name: m.custom_name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| split_priority(&stem).0.to_string()),
                     // the mod list leaves it empty for most mods: the details name it (the window's hero filter)
                     hero: m.character_name.clone().filter(|c| !c.is_empty()).or_else(|| Some(details.character_name.clone()).filter(|c| !c.is_empty())),

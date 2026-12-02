@@ -351,7 +351,12 @@ async fn finish(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, work
     // the older copies: each game container alone, newest first, until every one of the mod's is placed (or none is left)
     let mut containers: Vec<_> = crate::xtra_broken::game_containers(paks).into_iter().filter(|c| !c.0.file_stem().is_some_and(|s| s.eq_ignore_ascii_case("global"))).collect();
     containers.sort_by(|a, b| b.2.cmp(&a.2).then(a.0.cmp(&b.0)));
-    for (i, (container, _, _)) in containers.iter().enumerate().filter(|_| deep) {
+    // by the containers' own file lists: one that lists no package of a material's name gives nothing for it (the tool's filter is
+    // a part of the path, and packages() keeps exact names only)
+    let lists = if deep { crate::xtra_broken::names_of(paks) } else { None };
+    for (i, c) in containers.iter().enumerate().filter(|_| deep) {
+        let container = &c.0;
+        let held = |k: &str| lists.as_ref().and_then(|l| l.names().hold(c, k.rsplit('/').next().unwrap_or(k)));
         let open: Vec<String> = verdicts(&mine, &current, &older).into_iter().filter(|(_, b)| *b == Built::Unknown).map(|(k, _)| k).collect();
         if open.is_empty() {
             break;
@@ -368,6 +373,7 @@ async fn finish(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, work
                         here.insert(k.clone(), *fp);
                     }
                     Some(None) => {} // not in this container
+                    None if held(k) == Some(false) => {} // it lists none of that name
                     None => ask.push(k.clone()),
                 }
             }
@@ -383,8 +389,12 @@ async fn finish(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, work
             match found {
                 Ok(v) => {
                     // an extract of a bare name brings every package of that name, so one asked for and missing is not
-                    // in this container
-                    let got: HashMap<String, Option<u64>> = ask.iter().map(|k| (k.clone(), v.get(k).map(|s| crate::xtra_broken::fingerprint(s)))).collect();
+                    // in this container. (One the container lists and that did not come was not read: not kept)
+                    // (not told by the names that were read: asked of the container itself, and one that cannot be listed is not read)
+                    let lists_it = |k: &str| lists.as_ref().and_then(|l| l.names().hold_path(c, k)).unwrap_or_else(|| crate::xtra_broken::container_may_hold(container, &crate::xtra_broken::match_key(&format!("{k}.uasset"))).unwrap_or(true));
+                    let (read, lost): (Vec<&String>, Vec<&String>) = ask.iter().partition(|k| v.contains_key(*k) || !lists_it(k));
+                    unreadable |= !lost.is_empty();
+                    let got: HashMap<String, Option<u64>> = read.into_iter().map(|k| (k.clone(), v.get(k).map(|s| crate::xtra_broken::fingerprint(s)))).collect();
                     for (k, fp) in &got {
                         if let Some(fp) = fp {
                             here.insert(k.clone(), *fp);
