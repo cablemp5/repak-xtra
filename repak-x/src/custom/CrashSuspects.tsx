@@ -83,14 +83,15 @@ export async function findSuspects(p: CrashPayload, on: Mod[], details: Record<s
 /** The mods (of `on`) a timeline says were installed, replaced, turned on, or updated before the crash, newest change
  *  each, as the row's evidence. A timeline keeps mod names (xtra_activity.rs mod_name): the file name without its
  *  priority suffix. Pure. */
-export function changedMods(events: { t: number; kind: string; ok: string[] }[], on: Mod[]): { path: string; why: string }[] {
+export function changedMods(events: { t: number; kind: string; ok: string[] }[], on: Mod[], onKeys?: string[]): { path: string; why: string }[] {
   const verb: Record<string, string> = { install: 'Installed', replace: 'Replaced with a new copy', enable: 'Turned on', update: 'Updated in the Mod Updater', loadout: 'Switched by a loadout' }
   const name = (path: string) => modStem(path.split(/[\\/]/).pop()!).replace(/(_\d+)?_P$/i, '').toLowerCase()
   const latest = new Map<string, { t: number; kind: string }>()
   for (const e of events) if (verb[e.kind]) for (const n of e.ok) { const k = n.toLowerCase(); if ((latest.get(k)?.t ?? -1) <= e.t) latest.set(k, e) }
-  // a name two mods that were on share (one per folder) does not say which of them changed: neither
+  // a name two mods that were on share (one per folder) does not say which of them changed: neither. Counted over the
+  // saved session's keys when known, so one deleted since still counts
   const count = new Map<string, number>()
-  for (const m of on) count.set(name(m.path), (count.get(name(m.path)) ?? 0) + 1)
+  for (const p of onKeys ?? on.map(m => m.path)) count.set(name(p), (count.get(name(p)) ?? 0) + 1)
   return on.flatMap(m => { const e = count.get(name(m.path)) === 1 && latest.get(name(m.path)); return e ? [{ path: m.path, why: `${verb[e.kind]} ${whenText(e.t)}` }] : [] })
 }
 
@@ -100,6 +101,9 @@ export const flaggedMods = (on: Mod[]) => on.flatMap(m => {
   // an encrypted mod's Needs update is about the Mod Updater reading it, not about crashing the game
   return v && keptVerdict(v) && !v.reason.startsWith(ENCRYPTED) && (v.kind === 'vfx' || v.kind === 'risky') ? [{ path: m.path, why: `${verdictLabel(v.kind)}. ${v.reason.split(/[.:]/)[0]}`, full: v.reason }] : []
 })
+
+/** The report names the hero: by id, or by the crashed file's folder (xtra_crash.rs hero_skin: any characters/NNNN) */
+export const heroNamed = (p: CrashPayload) => Boolean(p.character_id) || /(^|\/)characters\/\d{4}(\/|$)/i.test(p.asset_path ?? '')
 
 /** The mod's file was written after the crash (seconds): a new copy, not the one the game had. */
 const replacedAfter = (m: Mod, crashTime?: number) => Boolean(crashTime && m.modified_date && m.modified_date > crashTime)
@@ -147,15 +151,16 @@ export default function CrashSuspects({ deps, mods, details, heroes }: {
       // the slowest read only (Doherty)
       const [facts, log, timeline] = await Promise.all([
         id ? quiet(invoke<(CrashFacts & { time: number }) | null>('xtra_crash_by_id', { id })) : null,
-        // read once here and handed to the log line below (CrashLog), which would read it again
-        id ? quiet(invoke<Summary>('xtra_crash_log_summary', { id })) : null,
+        // the hero the report does not name: read once here and handed to the log line below (CrashLog). With the hero
+        // named, CrashLog reads it after the list shows
+        crash.payload.character_id || !id ? null : quiet(invoke<Summary>('xtra_crash_log_summary', { id })),
         id ? crashTimeline(id) : null,
       ])
       const time = facts?.time
       const onThen = time ? await quiet(invoke<string[] | null>('xtra_mods_on_at', { time })) : null
       const keys = onThen && new Set(onThen)
       const on = keys ? mods.filter(m => keys.has(onKey(m.path))) : mods.filter(m => m.enabled)
-      const found = await findSuspects(crash.payload, on, details, heroes, { heroId: crash.payload.character_id ? null : log?.hero_id, flagged: flaggedMods(on), changed: changedMods(timeline?.events ?? [], on) })
+      const found = await findSuspects(crash.payload, on, details, heroes, { heroId: crash.payload.character_id ? null : log?.hero_id, flagged: flaggedMods(on), changed: changedMods(timeline?.events ?? [], on, onThen ?? undefined) })
       if (!live) return
       const s = found.rows
       const place = crashPlace(facts)
@@ -165,7 +170,7 @@ export default function CrashSuspects({ deps, mods, details, heroes }: {
       // a crash outside the game's code: only a mod holding the crashed file, the rest are less likely the cause. One
       // turned off since: not again. One whose file changed after the crash (a fixed copy at the same path) is not the
       // copy that crashed
-      setPicked(new Set(picks(s, Boolean(crash.payload.character_id), place?.notMods).filter(x => x.mod.enabled && !replacedAfter(x.mod, time)).map(x => x.mod.path)))
+      setPicked(new Set(picks(s, heroNamed(crash.payload), place?.notMods).filter(x => x.mod.enabled && !replacedAfter(x.mod, time)).map(x => x.mod.path)))
     })()
     return () => { live = false }
   }, [crash])   // once per opening: the list does not reshuffle while it is open
@@ -292,5 +297,7 @@ if (import.meta.env.DEV) {
   const ch = changedMods([{ t: 100, kind: 'install', ok: ['Cool Wheel'] }, { t: 200, kind: 'enable', ok: ['cool wheel', 'Other'] }, { t: 300, kind: 'delete', ok: ['Kept'] }], mods)
   console.assert(ch.map(c => c.path.split('/').pop()).join() === 'Cool Wheel_9999999_P.pak,Other_P.bak_repak' && ch[0].why.startsWith('Turned on '), 'changed mods by name, newest change, never a delete', ch)
   console.assert(changedMods([{ t: 1, kind: 'install', ok: ['Cool Wheel'] }], [...mods, { path: 'C:/m/~mods/Sub/Cool Wheel_P.pak' }]).length === 0, 'a name two mods share names neither')
+  console.assert(changedMods([{ t: 1, kind: 'install', ok: ['Cool Wheel'] }], mods, ['c:/m/~mods/cool wheel_9999999_p', 'c:/m/~mods/gone/cool wheel_p']).length === 0, 'one deleted since still shares the name')
+  console.assert(heroNamed({ asset_path: '/Game/Marvel/characters/1033/1033001/Meshes/SK' }) && !heroNamed({ asset_path: '/Game/Marvel/UI/T_Icon' }) && heroNamed({ character_id: '1026' }), "the crashed file's folder names the hero")
   console.assert(replacedAfter({ path: 'a', modified_date: 200 }, 100) && !replacedAfter({ path: 'a', modified_date: 50 }, 100) && !replacedAfter({ path: 'a' }, 100), 'a file written after the crash')
 }
