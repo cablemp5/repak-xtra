@@ -334,6 +334,7 @@ fn save_found() {
 #[allow(clippy::too_many_arguments)]
 async fn finish(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, work: &Path, bases: &[PathBuf], files: &[String], all_known: bool, rels: &[String], deep: bool, defer: bool, was: &crate::xtra_uat_cli::Files, whole: bool, build: &str, decoded: bool) -> Result<Option<VfxCheck>, String> {
     let utoc = crate::xtra_bundle::companion(mod_path, "utoc");
+    let mappings = crate::xtra_vfx::usmap_hash(usmap);
     // each step's seconds, logged once per mod: what a slow check spent its time on
     let t = std::time::Instant::now();
     let mine = if decoded { crate::xtra_vfx_check::whole(shader_of(&work.join("mod_json"), rels), rels)? } else { decode(&work.join("mod"), rels, usmap, &work.join("mod_json")).await? };
@@ -480,7 +481,7 @@ async fn finish(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, work
     });
     let game = crate::xtra_broken::game_updated(mods_dir);
     // replaced meanwhile, or the game was updated: the answer is of neither
-    if crate::xtra_uat_cli::files_of(&utoc).as_ref() != Some(was) || crate::xtra_vfx::build_hash(paks) != build {
+    if crate::xtra_uat_cli::files_of(&utoc).as_ref() != Some(was) || crate::xtra_vfx::build_hash(paks) != build || crate::xtra_vfx::usmap_hash(usmap) != mappings {
         return Ok(None);
     }
     out.again |= !whole || !all_known;
@@ -589,11 +590,13 @@ fn decoded_root() -> Option<PathBuf> {
 /// Keeps `lane`'s extract ("mod") and decode ("mod_json") of `key`, whose packages are `rels`, for the deep pass.
 fn keep_decoded(root: &Path, lane: &Path, key: DecodedKey, rels: Vec<String>) {
     // only an extract that brought every material it was asked for: one a read error cut short is extracted again by the deep pass
+    let by_path: HashSet<String> = key.4.iter().filter(|n| n.contains('/')).map(|n| crate::xtra_broken::match_key(n)).collect();
     let came = |n: &String| if n.contains('/') {
         let k = crate::xtra_broken::match_key(n);
         rels.iter().any(|r| crate::xtra_broken::match_key(&format!("{r}.uasset")) == k)
     } else {
-        rels.iter().any(|r| bare(r) == bare(n))
+        // (one a path request already accounts for is that one's, not this name's)
+        rels.iter().any(|r| bare(r) == bare(n) && !by_path.contains(&crate::xtra_broken::match_key(&format!("{r}.uasset"))))
     };
     if !key.4.iter().all(came) {
         return;
@@ -813,6 +816,9 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
             if crate::xtra_uat_cli::files_of(&j.utoc).as_ref() != Some(&j.parts) {
                 return Ok(None); // replaced since its extract (also while waiting for the lock): its own scan follows
             }
+            if decoded.is_some() && key(j) != made_with {
+                return Ok(None); // the mappings were replaced while it waited: its kept decode is of the old ones, the next scan reads it
+            }
             // deep: older builds are read only for materials that match no current copy, so most mods cost nothing more
             let r = finish(&j.path, &usmap, &mods_dir, &paks, &lane(i), &bases, &j.files, j.all_known, &rels, true, defer, &j.parts, j.whole, &build, decoded.is_some()).await;
             // left for the deep pass, still the same file in the same game (finish's other None, a file or game that changed, may
@@ -903,6 +909,10 @@ mod tests {
         assert!(!has_decoded(&two), "B's MI_X did not come: A's of the same name does not stand for it");
         keep_decoded(&root, &lane, two.clone(), vec!["Marvel/Content/A/MI_X".into(), "Marvel/Content/B/MI_X".into()]);
         assert!(has_decoded(&two), "both came");
+        let named = (d.path().join("c.utoc"), files.clone(), "g1".to_string(), "u1".to_string(), vec!["../../../Marvel/Content/A/MI_X.uasset".to_string(), "MI_X".to_string()]);
+        put();
+        keep_decoded(&root, &lane, named.clone(), vec!["Marvel/Content/A/MI_X".into()]);
+        assert!(!has_decoded(&named), "a plugin's MI_X asked by name did not come: A's, asked by path, does not stand for it");
         put();
         keep_decoded(&root, &lane, key("a.utoc", "u1"), vec!["A/MI_A".into()]);
         std::fs::remove_dir_all(&lane).unwrap();
@@ -910,7 +920,8 @@ mod tests {
         assert_eq!(std::fs::read_to_string(lane.join("mod_json").join("a.json")).unwrap(), "mod_json", "back in the lane");
         assert_eq!(take_decoded(&lane, &key("a.utoc", "u1")), None, "once");
         put();
-        keep_decoded(&root, &lane, key("b.utoc", "u1"), vec![]);
+        keep_decoded(&root, &lane, key("b.utoc", "u1"), vec!["B/MI_A".into()]);
+        assert!(has_decoded(&key("b.utoc", "u1")), "kept, so the next line has something to throw away");
         drop_decoded();
         assert!(!has_decoded(&key("b.utoc", "u1")) && std::fs::read_dir(&root).unwrap().next().is_none(), "a first pass throws them away");
     }

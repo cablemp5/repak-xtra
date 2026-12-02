@@ -665,9 +665,12 @@ pub(crate) async fn game_copies(game_paks: &str, usmap: &str, rels: &[String], w
         }
         let again = by_name_again(&missing, |r| fresh.join(format!("{r}.uasset")).is_file());
         if !again.is_empty() {
-            // one that fails keeps what the first brought: what is still missing has no copy here, as from one partial extract
+            // one that fails is not known: a copy left out would drop its material from the comparison, never flag it
             req.filter_patterns = Some(again);
-            let _ = crate::vfx_updater::uasset_tool::run_vfx_uat_request(&PathBuf::new(), &req).await;
+            let r = crate::vfx_updater::uasset_tool::run_vfx_uat_request(&PathBuf::new(), &req).await?;
+            if !r.success {
+                return Err(format!("one of the game's files could not be read: {}", r.message));
+            }
         }
         drop(held);
         // only these, not the dependencies the extract adds: a run folder for the JSON step, then into the cache
