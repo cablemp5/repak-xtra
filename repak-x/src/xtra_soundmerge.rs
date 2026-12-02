@@ -684,10 +684,9 @@ fn mergeable(group: &[Banks], keys: &[String], on: &[Banks], read: impl Fn(&Bank
             let before = with.len();
             let keeps = |m: &Banks, k: &String| {
                 let inside = with.iter().filter(|o| o.path != m.path && o.banks.contains_key(k));
-                let fits = match game(k) {
+                // a streamed sound is one row of the window, picked like any other (and never read for this)
+                let fits = k.ends_with(".wem") || match game(k) {
                     Some(_) => against(m, k) != Some(Err(())),
-                    // a streamed sound is one row of the window, picked like any other
-                    None if k.ends_with(".wem") => true,
                     None => inside.clone().all(|o| same(m, o, k)),
                 };
                 // even one made for another game version may still play the sounds it has

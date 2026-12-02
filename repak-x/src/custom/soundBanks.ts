@@ -52,10 +52,14 @@ export function useSoundBankToast(mods: Mod[], folder: string, alert: ReturnType
   const merge = async (c: Clash) => {
     const listed = await invoke<Mod[]>('get_pak_files').catch(() => null)
     const on = (listed ?? []).filter(m => m.enabled && norm(m.path).startsWith(`${norm(folderNow.current)}\\`)).map(m => m.path)
-    const now = listed ? await invoke<Clash[]>('sound_bank_clashes', { fresh: c.merge, on }).catch(() => [] as Clash[]) : []
-    const still = now.find(n => n.merge.length > 1 && n.merge.every(p => c.merge.includes(p)))
+    // the toast's mods where they are now (a new priority renames the file)
+    const wanted = new Set(c.merge.map(p => modBase(norm(p))))
+    const mine = on.filter(p => wanted.has(modBase(norm(p))))
+    const now = listed && mine.length > 1 ? await invoke<Clash[]>('sound_bank_clashes', { fresh: mine, on }).catch(() => null) : []
+    if (!now) { alert.warning('Merge not opened', 'The sound banks could not be checked. Try again in a moment.'); return }
+    const still = now.find(n => n.merge.length > 1 && n.merge.every(p => mine.includes(p)))
     if (still) openMergeSounds({ paths: still.merge })
-    else alert.info('Merge not offered now', 'A mod turned on since then uses these sounds too, so a merge would play over it. Turn off all but one.')
+    else alert.info('Merge not offered now', 'The mods that are on changed since then, and a merge would play over one of them. Turn off all but one.')
   }
   useEffect(() => {
     const root = norm(folder)
