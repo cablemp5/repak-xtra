@@ -85,13 +85,16 @@ export async function findSuspects(p: CrashPayload, on: Mod[], details: Record<s
  *  priority suffix. Pure. */
 export function changedMods(events: { t: number; kind: string; ok: string[] }[], on: Mod[], onKeys?: string[]): { path: string; why: string }[] {
   const verb: Record<string, string> = { install: 'Installed', replace: 'Replaced with a new copy', enable: 'Turned on', update: 'Updated in the Mod Updater', loadout: 'Switched by a loadout' }
-  const name = (path: string) => modStem(path.split(/[\\/]/).pop()!).replace(/(_\d+)?_P$/i, '').toLowerCase()
+  // a saved key (on_key) has its suffix off already: only the priority suffix comes off it
+  const bare = (file: string) => file.replace(/(_\d+)?_P$/i, '').toLowerCase()
+  const name = (path: string) => bare(modStem(path.split(/[\\/]/).pop()!))
+  const keyName = (key: string) => bare(key.split('/').pop()!)
   const latest = new Map<string, { t: number; kind: string }>()
   for (const e of events) if (verb[e.kind]) for (const n of e.ok) { const k = n.toLowerCase(); if ((latest.get(k)?.t ?? -1) <= e.t) latest.set(k, e) }
   // a name two mods that were on share (one per folder) does not say which of them changed: neither. Counted over the
   // saved session's keys when known, so one deleted since still counts
   const count = new Map<string, number>()
-  for (const p of onKeys ?? on.map(m => m.path)) count.set(name(p), (count.get(name(p)) ?? 0) + 1)
+  for (const n of onKeys ? onKeys.map(keyName) : on.map(m => name(m.path))) count.set(n, (count.get(n) ?? 0) + 1)
   return on.flatMap(m => { const e = count.get(name(m.path)) === 1 && latest.get(name(m.path)); return e ? [{ path: m.path, why: `${verb[e.kind]} ${whenText(e.t)}` }] : [] })
 }
 
@@ -302,6 +305,7 @@ if (import.meta.env.DEV) {
   console.assert(ch.map(c => c.path.split('/').pop()).join() === 'Cool Wheel_9999999_P.pak,Other_P.bak_repak' && ch[0].why.startsWith('Turned on '), 'changed mods by name, newest change, never a delete', ch)
   console.assert(changedMods([{ t: 1, kind: 'install', ok: ['Cool Wheel'] }], [...mods, { path: 'C:/m/~mods/Sub/Cool Wheel_P.pak' }]).length === 0, 'a name two mods share names neither')
   console.assert(changedMods([{ t: 1, kind: 'install', ok: ['Cool Wheel'] }], mods, ['c:/m/~mods/cool wheel_9999999_p', 'c:/m/~mods/gone/cool wheel_p']).length === 0, 'one deleted since still shares the name')
+  console.assert(changedMods([{ t: 1, kind: 'install', ok: ['X.pak'] }], [{ path: 'C:/m/~mods/X.pak.pak' }, { path: 'C:/m/~mods/X.pak' }], ['c:/m/~mods/x.pak', 'c:/m/~mods/x']).map(c => c.path).join() === 'C:/m/~mods/X.pak.pak', 'a saved key keeps a name with .pak in it')
   console.assert(shortWhy('May crash', 'Made for an older game version: 2 of its files') === 'May crash. Made for an older game version' && shortWhy('Needs update', 'Its Niagara effects are in the layout of an older game build, whatever the date says') === 'Needs update. Its Niagara effects are in the layout of an older game build' && shortWhy('Needs update', 'x'.repeat(70)) === 'Needs update', 'short evidence lines')
   console.assert(!heroNamed({ asset_path: '/Game/Marvel/Characters/1033' }), 'a path ending at the hero folder is not one (xtra_heroes.rs)')
   console.assert(heroNamed({ asset_path: '/Game/Marvel/characters/1033/1033001/Meshes/SK' }) && !heroNamed({ asset_path: '/Game/Marvel/UI/T_Icon' }) && heroNamed({ character_id: '1026' }), "the crashed file's folder names the hero")
