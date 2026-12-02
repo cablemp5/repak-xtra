@@ -526,6 +526,9 @@ export function VfxUpdaterPanel() {
         // a cached marks-only row of a mod whose live copy has its own May crash row goes: main lists no marks-only row, so the live
         // row alone is what main shows (its warning in Needs an update)
         listed = listed.filter(m => !(m.markedOnly && risky.some(r => norm(r.utoc) === norm(m.utoc) && norm(r.path) !== norm(m.path))))
+        // the live May crash rows' kept outcomes too (one may stand where a cached row was): a failure report stays with its row
+        if (risky.length) Object.assign(outcomes, await invoke<Record<string, Outcome>>('xtra_vfx_outcomes', { modPaths: risky.map(r => r.path) }).catch(() => ({})))
+        if (!live) return
         // a listed mod with a May crash nothing here fixes (a mesh with bones its skeleton lacks): turned off, not rebuilt
         // and one listed only for a moved class, when it may crash for something else
         const marked = new Set(listed.filter(m => m.markedOnly).map(m => norm(m.path)))
