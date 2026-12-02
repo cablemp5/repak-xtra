@@ -35,7 +35,7 @@ export const clashText = ({ mods, merge }: Clash) => {
   const names = mods.map(p => short(nameKey(p)))
   return `${list(names.length > 2 ? [...names.slice(0, 2), `${names.length - 2} more`] : names)} use the same sound bank. `
     + (!merge.length ? 'Turn off all but one.' : merge.length === mods.length ? `Merge them to hear ${merge.length > 2 ? 'them all' : 'both'}.`
-      : `Merge ${list(merge.map(p => short(nameKey(p))))} to hear ${merge.length > 2 ? 'them all' : 'both'}.`)
+      : `Merge ${merge.length} of them to hear ${merge.length > 2 ? 'those' : 'both'}.`)
 }
 
 /** `folder`: the mods folder on screen, '' until it is known. */
@@ -88,7 +88,7 @@ if (import.meta.env.DEV) {
   console.assert(fresh(m('C:/~mods/A_9999999_P.pak', 5, 5), m('C:/~mods/B.pak')) === 'C:/~mods/B.pak', 'sound banks: only what came on')
   console.assert(fresh(m('C:/~mods/A_9999999_P.pak', 5, 5), m('C:/~mods/Twin_9999999_P.pak', 5, 5)) === 'C:/~mods/Twin_9999999_P.pak', 'sound banks: same size and date beside it is another mod')
   const text = (n: number, merge = n) => clashText({ mods: [...'abcdefgh'].slice(0, n).map(c => `x/${c.repeat(40)}_9999999_P.pak`), merge: Array(merge).fill('') })
-  console.assert(clashText({ mods: ['x/A.pak', 'x/B.pak', 'x/C.pak'], merge: ['x/A.pak', 'x/C.pak'] }).endsWith('Merge A and C to hear both.'), 'sound banks: the ones a merge takes')
+  console.assert(clashText({ mods: ['x/A.pak', 'x/B.pak', 'x/C.pak'], merge: ['x/A.pak', 'x/C.pak'] }).endsWith('Merge 2 of them to hear both.'), 'sound banks: the ones a merge takes')
   console.assert(text(2).endsWith('Merge them to hear both.') && text(3).includes(', and 1 more use') && text(2, 0).endsWith('all but one.')
-    && [text(2), text(8), text(2, 0), text(8, 0)].every(t => t.length <= 120), 'sound banks: what the toast says, whole')
+    && [text(2), text(8), text(2, 0), text(8, 0), text(3, 2), text(8, 7)].every(t => t.length <= 120), 'sound banks: what the toast says, whole')
 }
