@@ -45,11 +45,20 @@ export function useSoundBankToast(mods: Mod[], folder: string, alert: ReturnType
   const fresh = useRef(new Set<string>()) // on since the last check, by modBase
   const shown = useRef<{ id: number; mods: string[] }[]>([])
   const current = useRef(new Set<string>()) // what is on now, for an answer that comes after the list changed again
+  const onPaths = useRef<string[]>([])
+  /** Merge, asked again with what is on now: a mod turned on since the toast can make the merge play over it. */
+  const merge = async (c: Clash) => {
+    const now = await invoke<Clash[]>('sound_bank_clashes', { fresh: c.merge, on: onPaths.current }).catch(() => [] as Clash[])
+    const still = now.find(n => n.merge.length > 1 && n.merge.every(p => c.merge.includes(p)))
+    if (still) openMergeSounds({ paths: still.merge })
+    else alert.info('Merge not offered now', 'A mod turned on since then uses these sounds too, so a merge would play over it. Turn off all but one.')
+  }
   useEffect(() => {
     const root = norm(folder)
     const here = root ? mods.filter(m => norm(m.path).startsWith(`${root}\\`)) : []
     const on = here.filter(m => m.enabled)
     const now = current.current = new Set(on.map(m => modBase(norm(m.path))))
+    onPaths.current = on.map(m => m.path)
     // a toast about a mod that is off by now has nothing left to say
     shown.current = shown.current.filter(s => { const still = s.mods.every(k => now.has(k)); if (!still) alert.dismissAlert(s.id); return still })
     if (readBisect()) return // its test switches mods back and forth: what it puts back was on before
@@ -70,7 +79,7 @@ export function useSoundBankToast(mods: Mod[], folder: string, alert: ReturnType
           if (!keys.every(k => current.current.has(k))) continue
           const id = alert.warning('Only one of these plays', clashText(c), {
             duration: 15000,
-            ...(c.merge.length ? { action: { label: 'Merge', onClick: () => { alert.dismissAlert(id); openMergeSounds({ paths: c.merge }) } } } : {}),
+            ...(c.merge.length ? { action: { label: 'Merge', onClick: () => { alert.dismissAlert(id); void merge(c) } } } : {}),
           })
           shown.current.push({ id, mods: keys })
         }
