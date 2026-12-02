@@ -1,0 +1,149 @@
+--- a/src/UAssetTool/IoStore/IoStoreReader.cs
++++ b/src/UAssetTool/IoStore/IoStoreReader.cs
+@@ -174,6 +174,9 @@
+         return bytes;
+     }
+ 
++    // repakxtra (0027): a game container, with the given key or the game's own
++    internal static IoStoreReader OpenGame(string utocPath, string? aesKeyHex) => new(utocPath, ParseAesKey(aesKeyHex ?? DEFAULT_AES_KEY_HEX));
++
+     public IoStoreReader(string utocPath, byte[]? aesKey = null)
+     {
+         _utocPath = utocPath;
+--- a/src/UAssetTool/Program.cs
++++ b/src/UAssetTool/Program.cs
+@@ -5534,9 +5534,9 @@
+     // repakxtra: what a package's class references say about loading it in this game. "damaged": an export without a
+     // class (a repack that lost it, the game crashes on it). "moved": a script import the game has under another script
+     // package (ScriptObjectsDatabase.GetMoved), which an extract reads at its current place. Null when neither, or the
+-    // header cannot be read.
++    // header cannot be read. "stale" (repakxtra, 0027): see StaleAgainstGame.
+     private static string? ReadClassMark(
+-        IoStore.IoStoreReader reader, IoStore.FIoChunkId exportChunk, ZenPackage.ScriptObjectsDatabase? scriptObjects)
++        IoStore.IoStoreReader reader, IoStore.FIoChunkId exportChunk, ZenPackage.ScriptObjectsDatabase? scriptObjects, GameCopies? game = null)
+     {
+         if (scriptObjects == null) return null;
+         try
+@@ -5563,6 +5563,17 @@
+                 // import map. One the game lacks altogether says nothing: its own files keep some (6 packages of
+                 // 267,106 in Character, 2026-11-14) and load
+                 bool moved(ZenPackage.FPackageObjectIndex i) => i.IsScriptImport() && scriptObjects.GetScriptObject(i) == null && scriptObjects.GetMoved(i) != null;
++                // stale (0027) before moved: a package with both cannot be repaired by repointing the moved one
++                bool lost(ZenPackage.FPackageObjectIndex i) => i.IsScriptImport() && scriptObjects.GetScriptObject(i) == null && scriptObjects.GetMoved(i) == null;
++                if (game != null && exports.Any(e => lost(e.ClassIndex)))
++                {
++                    // a game copy that cannot be read says nothing: the moved check below still runs
++                    try { if (StaleAgainstGame(reader.ReadChunk(exportChunk), game.Read(exportChunk), scriptObjects)) return "stale"; }
++                    catch (Exception ex)
++                    {
++                        if (Environment.GetEnvironmentVariable("DEBUG") == "1") Console.Error.WriteLine($"[ReadClassMark] stale: {ex.GetType().Name}: {ex.Message}");
++                    }
++                }
+                 if (exports.Any(e => moved(e.ClassIndex) || moved(e.SuperIndex) || moved(e.TemplateIndex))) return "moved";
+                 for (int at = start; at + 8 <= end; at += 8)
+                     if (moved(new ZenPackage.FPackageObjectIndex(BitConverter.ToUInt64(header, at)))) return "moved";
+@@ -5577,6 +5588,77 @@
+         return null;
+     }
+ 
++    // repakxtra (0027): "stale", a class the mod's package imports that the game lacks, where the game's own copy of the
++    // same package names a class that resolves today for the same export. A package cooked before an update that renamed or
++    // removed a script class (emote notifies: AnimNotifyState_TimedNiagaraEffectEx, 2026-12) still names the old one, and
++    // the game crashes when it plays it. Anchored on the game's copy, so the game's own packages that keep such an import
++    // and load (6 in Character) never get it: their copy has the same import. False (not known) when the game has no copy,
++    // an export's path is not in it once, or either header cannot be read.
++    private static bool StaleAgainstGame(byte[] modChunk, byte[]? gameChunk, ZenPackage.ScriptObjectsDatabase scriptObjects)
++    {
++        if (gameChunk == null) return false;
++        var v = ZenPackage.EIoContainerHeaderVersion.NoExportInfo;
++        var mod = ZenPackage.FZenPackageHeader.Deserialize(modChunk, v);
++        var van = ZenPackage.FZenPackageHeader.Deserialize(gameChunk, v);
++        // an export by its path inside the package ("Emote_MT.AnimNotifyState_TimedNiagaraEffectEx_3"): names repeat under
++        // other outers, and the game's copy may hold its exports in another order
++        static string? PathOf(ZenPackage.FZenPackageHeader h, int n)
++        {
++            var parts = new List<string>();
++            for (int depth = 0; depth < 64; depth++)
++            {
++                if (n < 0 || n >= h.ExportMap.Count) return null;
++                var name = h.ExportMap[n].ObjectName;
++                // only a name of the package's own map is in NameMap
++                if (name.Type != ZenPackage.EMappedNameType.Package || name.Index >= h.NameMap.Count) return null;
++                parts.Add(name.Number == 0 ? h.NameMap[(int)name.Index] : $"{h.NameMap[(int)name.Index]}_{name.Number - 1}");
++                var outer = h.ExportMap[n].OuterIndex;
++                if (outer.IsNull()) { parts.Reverse(); return string.Join(".", parts).ToLowerInvariant(); }
++                if (!outer.IsExport()) return null;
++                n = (int)outer.ToExportIndex();
++            }
++            return null;
++        }
++        var vanByPath = new Dictionary<string, int>();
++        var twice = new HashSet<string>();
++        for (int n = 0; n < van.ExportMap.Count; n++)
++            if (PathOf(van, n) is string key && !vanByPath.TryAdd(key, n)) twice.Add(key);
++        bool lost(ZenPackage.FPackageObjectIndex i) => i.IsScriptImport() && scriptObjects.GetScriptObject(i) == null && scriptObjects.GetMoved(i) == null;
++        // the game's own index for the same slot loads today: a script class it has, or a class in another package
++        bool loads(ZenPackage.FPackageObjectIndex i) => (i.IsScriptImport() && scriptObjects.GetScriptObject(i) != null) || i.IsPackageImport();
++        for (int n = 0; n < mod.ExportMap.Count; n++)
++        {
++            // the class only: a lost parent or template alone falls back to the class's defaults, and every package proven so
++            // far (72 in the library, 2026-12-02) lost its class
++            if (!lost(mod.ExportMap[n].ClassIndex)) continue;
++            if (PathOf(mod, n) is not string key || twice.Contains(key) || !vanByPath.TryGetValue(key, out int at)) continue;
++            if (loads(van.ExportMap[at].ClassIndex)) return true;
++        }
++        return false;
++    }
++
++    // repakxtra (0027): the game's own copy of a package, from the game's containers: the newest patch container that has
++    // it, else the base one. Opened on first use only (most mods never need it), once per run.
++    private sealed class GameCopies
++    {
++        private readonly Lazy<List<IoStore.IoStoreReader>> _readers;
++        public GameCopies(string paks, string? aesKeyHex) => _readers = new(() => { try { return Open(paks, aesKeyHex); } catch { return new(); } });
++        // none when the folder cannot be listed either (a Lazy would keep the exception and throw it at every package)
++        private static List<IoStore.IoStoreReader> Open(string paks, string? aesKeyHex) =>
++            Directory.GetFiles(paks, "*.utoc", SearchOption.TopDirectoryOnly)
++                // the game's own (xtra_broken.rs is_game_container), never a mod left directly in Paks
++                .Where(f => Path.GetFileName(f).StartsWith("pakchunk", StringComparison.OrdinalIgnoreCase)
++                         || Path.GetFileName(f).StartsWith("patch_", StringComparison.OrdinalIgnoreCase))
++                // patch containers first, the newest build first (Patch_-Windows_1.1.4117081_P), then the rest
++                .OrderBy(f => Path.GetFileName(f).StartsWith("patch_", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
++                .ThenByDescending(f => System.Text.RegularExpressions.Regex.Match(Path.GetFileNameWithoutExtension(f), @"(\d+)_P$", System.Text.RegularExpressions.RegexOptions.IgnoreCase) is { Success: true } m && ulong.TryParse(m.Groups[1].Value, out ulong build) ? build : 0)
++                .Select(f => { try { return IoStore.IoStoreReader.OpenGame(f, aesKeyHex); } catch { return null; } })
++                .ToList() is var all && all.All(r => r != null) ? all.OfType<IoStore.IoStoreReader>().ToList()
++                // one that cannot be opened (Steam has it, it is cut): which copy is the game's is not known, so none
++                : new List<IoStore.IoStoreReader>();
++        public byte[]? Read(IoStore.FIoChunkId id) => _readers.Value.FirstOrDefault(r => r.HasChunk(id))?.ReadChunk(id);
++    }
++
+     private static int CliListIoStore(string[] args)
+     {
+         if (args.Length < 2)
+@@ -5591,7 +5673,7 @@
+             Console.Error.WriteLine("                             (Texture2D, SkeletalMesh, BlueprintGeneratedClass, ...)");
+             Console.Error.WriteLine("                             Off by default: it reads each package header, which");
+             Console.Error.WriteLine("                             the rest of the listing does not need.");
+-            Console.Error.WriteLine("  --class-marks            - With --types: add !moved or !damaged after the type of a");
++            Console.Error.WriteLine("  --class-marks            - With --types: add !moved, !damaged, or !stale (with --game-paks) after the type of a");
+             Console.Error.WriteLine("                             package whose class references this game cannot load as they are");
+             Console.Error.WriteLine("  --type <name>            - Only list packages of this asset type. Repeatable,");
+             Console.Error.WriteLine("                             and accepts a comma separated list. Matches the class");
+@@ -5676,6 +5758,8 @@
+                                           + "Pass --game-paks <dir> or --script-objects <path>.");
+             }
+ 
++            // repakxtra (0027): the game's copies, for the stale mark
++            var gameCopies = classMarks && !string.IsNullOrEmpty(gamePaks) && Directory.Exists(gamePaks) ? new GameCopies(gamePaks, aesKey) : null;
+             foreach (var utocPath in utocFiles)
+             {
+                 stdout.WriteLine($"=== {Path.GetFileName(utocPath)} ===");
+@@ -5741,7 +5825,7 @@
+                     System.Threading.Tasks.Parallel.For(0, listed.Count, i =>
+                     {
+                         assetTypes[i] = ReadAssetType(reader, listed[i].ExportChunk, scriptObjects);
+-                        if (classMarks) marks[i] = ReadClassMark(reader, listed[i].ExportChunk, scriptObjects);
++                        if (classMarks) marks[i] = ReadClassMark(reader, listed[i].ExportChunk, scriptObjects, gameCopies);
+                     });
+                 }
+ 

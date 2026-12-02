@@ -14,7 +14,7 @@ import { ModName } from './modName'
 
 type Alert = ReturnType<typeof useAlert>
 type Event = { secs: number; text: string; count: number; kind?: string }
-type Summary = {
+export type Summary = {
   map?: string | null; hero?: string | null; hero_id?: string | null
   events: Event[]; events_more?: number
   /** the newest event that is not a bot respawning (xtra_crash_log.rs) */
@@ -37,8 +37,9 @@ export function summaryLine(s: Summary): string {
 /** A mounted path under ~mods ("Sub/Cool_9999999_P") as the name the Library shows. */
 const mountedName = (rel: string) => nameKey(`${rel}.pak`)
 
-export default function CrashLog({ id, time, alert, modPaths }: { id: string; time: number; alert: Alert; modPaths: string[] }) {
-  const [s, setS] = useState<Summary | null>(null)
+/** `summary`: one the caller already read (Crash suspects), so the log is not decrypted twice */
+export default function CrashLog({ id, time, alert, modPaths, summary }: { id: string; time: number; alert: Alert; modPaths: string[]; summary?: Summary | null }) {
+  const [s, setS] = useState<Summary | null>(summary ?? null)
   const [why, setWhy] = useState('') // no log, or one that could not be read
   const [open, setOpen] = useState(false)
   const [names, setNames] = useState(false)
@@ -47,6 +48,7 @@ export default function CrashLog({ id, time, alert, modPaths }: { id: string; ti
   const [busy, setBusy] = useState<'copy' | 'pick' | 'save' | null>(null)
   const spin = useShownBusy(busy === 'copy' || busy === 'save')
   useEffect(() => {
+    if (summary) return
     let live = true
     invoke<Summary>('xtra_crash_log_summary', { id }).then(r => { if (live) setS(r) }).catch(e => { if (live) setWhy(logStatusText(e)) })
     return () => { live = false }
