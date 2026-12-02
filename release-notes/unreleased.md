@@ -122,3 +122,5 @@
 - Fixed a mod being cleared or marked from a file list that could only be read in part
 - Added a toast with Merge sounds when a sound mod is turned on while another one that is on uses the same sound bank
 - Added loading rows to Settings > Recently deleted while its mods and loadouts are read
+- Added more to Crash suspects: it uses the mods that were on when the game crashed, lists the mods the scan flagged and the mods changed since the launch before the crash, takes the hero from the game's log when the crash names none, says when the crash was in the graphics driver, Windows, or another program, and shows the game log line and What changed? from Settings > Crash reports
+- Added a May crash badge for mods made before a game update removed or renamed a game class they use, such as emotes whose effects use classes the game no longer has
