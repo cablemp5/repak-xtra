@@ -648,7 +648,8 @@ pub(crate) async fn game_copies(game_paks: &str, usmap: &str, rels: &[String], w
             action: "extract_iostore_legacy",
             game_paks: Some(game_paks.to_string()),
             output_path: Some(fresh.to_string_lossy().to_string()),
-            filter_patterns: Some(missing.iter().map(|r| tail_filter(r)).collect()),
+            // by whole path where the tool indexes it (gate_c.py: the same files, a fraction of the time)
+            filter_patterns: Some(missing.iter().map(|r| filter_of(r)).collect()),
             with_deps: Some(false),
             ..Default::default()
         };

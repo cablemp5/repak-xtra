@@ -453,7 +453,7 @@ async fn compare_part(paks: &Path, usmap: &str, utoc: &Path, rels: &[String], wo
         mod_path: Some(utoc.to_string_lossy().to_string()),
         output_path: Some(x.to_string_lossy().to_string()),
         // only what the container lists: for anything else (a hybrid mod's .pak half) the extract hands back the game's own copy
-        filter_patterns: Some(rels.iter().filter(|r| inside.contains(&crate::xtra_broken::match_key(&format!("{r}.uasset")))).map(|r| crate::xtra_niagara::tail_filter(r)).collect()),
+        filter_patterns: Some(rels.iter().filter(|r| inside.contains(&crate::xtra_broken::match_key(&format!("{r}.uasset")))).map(|r| crate::xtra_niagara::filter_of(r)).collect()),
         with_deps: Some(false),
         ..Default::default()
     };
