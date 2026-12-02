@@ -14,6 +14,8 @@ type Clash = { mods: string[]; merge: string[] }
 
 const norm = (path: string) => path.replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase()
 const base = (m: Mod) => modBase(norm(m.path))
+/** A mod's file without its on or off ending and its priority (as xtra_soundmerge.rs unranked). Pure. */
+export const unranked = (path: string) => modBase(norm(path)).replace(/(_1?9{7,})+_p$/, '')
 const stamp = (m: Mod) => `${m.file_size}|${m.modified_date}`
 type Seen = { bases: Set<string>; stamps: Map<string, string[]> }
 /** The mods that were on, to tell later which mods came on. */
@@ -50,13 +52,16 @@ export function useSoundBankToast(mods: Mod[], folder: string, alert: ReturnType
   /** Merge, asked again with what is on in the folder now (not the list on screen, which follows the folder a moment
    *  later): a mod turned on since the toast can make the merge play over it. */
   const merge = async (c: Clash) => {
+    const failed = () => alert.warning('Merge not opened', 'The sound banks could not be checked. Try again in a moment.')
     const listed = await invoke<Mod[]>('get_pak_files').catch(() => null)
-    const on = (listed ?? []).filter(m => m.enabled && norm(m.path).startsWith(`${norm(folderNow.current)}\\`)).map(m => m.path)
-    // the toast's mods where they are now (a new priority renames the file)
-    const wanted = new Set(c.merge.map(p => modBase(norm(p))))
-    const mine = on.filter(p => wanted.has(modBase(norm(p))))
-    const now = listed && mine.length > 1 ? await invoke<Clash[]>('sound_bank_clashes', { fresh: mine, on }).catch(() => null) : []
-    if (!now) { alert.warning('Merge not opened', 'The sound banks could not be checked. Try again in a moment.'); return }
+    if (!listed) { failed(); return }
+    const on = listed.filter(m => m.enabled && norm(m.path).startsWith(`${norm(folderNow.current)}\\`)).map(m => m.path)
+    // the toast's mods where they are now: a new priority renames the file
+    const wanted = new Set(c.merge.map(unranked))
+    const mine = on.filter(p => wanted.has(unranked(p)))
+    if (mine.length < 2) { alert.info('Merge not opened', 'One of these mods is off now, so there is nothing to merge.'); return }
+    const now = await invoke<Clash[]>('sound_bank_clashes', { fresh: mine, on }).catch(() => null)
+    if (!now) { failed(); return }
     const still = now.find(n => n.merge.length > 1 && n.merge.every(p => mine.includes(p)))
     if (still) openMergeSounds({ paths: still.merge })
     else alert.info('Merge not offered now', 'The mods that are on changed since then, and a merge would play over one of them. Turn off all but one.')
@@ -106,6 +111,8 @@ if (import.meta.env.DEV) {
   console.assert(fresh(m('C:/~mods/A_9999999_P.pak', 5, 5), m('C:/~mods/Twin_9999999_P.pak', 5, 5)) === 'C:/~mods/Twin_9999999_P.pak', 'sound banks: same size and date beside it is another mod')
   console.assert(turnedOn(before, [m('C:/~mods/Twin_9999999_P.pak', 5, 5)], [m('C:/~mods/Twin_9999999_P.pak', 5, 5), { ...m('C:/~mods/A_9999999_P.bak_repak', 5, 5), enabled: false }]).length === 1, 'sound banks: and so it is when the first one was only switched off')
   const text = (n: number, merge = n) => clashText({ mods: [...'abcdefgh'].slice(0, n).map(c => `x/${c.repeat(40)}_9999999_P.pak`), merge: Array(merge).fill('') })
+  console.assert(unranked('C:/m/Voice_9999999_P.pak') === unranked('c:/M/Voice_99999999_P.bak_repak') && unranked('C:/m/Voice_20261201_9999999_P.pak') !== unranked('C:/m/Voice_20261130_9999999_P.pak')
+    && unranked('C:/m/Merged_19999999_9999999_P.pak') === unranked('C:/m/Merged.pak'), 'sound banks: a priority is not part of the mod')
   console.assert(clashText({ mods: ['x/A.pak', 'x/B.pak', 'x/C.pak'], merge: ['x/A.pak', 'x/C.pak'] }).endsWith('Merge 2 of them to hear both.'), 'sound banks: the ones a merge takes')
   console.assert(text(2).endsWith('Merge them to hear both.') && text(3).includes(', and 1 more use') && text(2, 0).endsWith('all but one.')
     && [text(2), text(8), text(2, 0), text(8, 0), text(3, 2), text(8, 7)].every(t => t.length <= 120), 'sound banks: what the toast says, whole')
