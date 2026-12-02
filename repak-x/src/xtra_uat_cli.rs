@@ -584,7 +584,10 @@ fn list_served(exe: &Path, args: &[String], stop: &dyn Fn() -> bool) -> Option<O
             BROKE.store(0, Ordering::Relaxed);
             // one whose listing named no class (its decompressor or the game's class names failed to load, which it remembers) is not
             // kept: the next listing starts a fresh one, as a one-shot run would
-            if ok && !wrote.windows(9).any(|w| w == b"<unknown>") {
+            // (a marked package names its own: "<unknown>  !moved" says nothing of the server)
+            let unnamed = wrote.split(|b| *b == b'
+').any(|l| l.windows(9).any(|w| w == b"<unknown>") && !l.windows(12).any(|w| w == b"<unknown>  !"));
+            if ok && !unnamed {
                 LIST_SERVERS.lock().unwrap_or_else(|e| e.into_inner()).push(s);
             } else {
                 let _ = s.child.kill();

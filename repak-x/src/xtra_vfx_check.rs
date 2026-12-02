@@ -105,7 +105,6 @@ fn shader_of(dir: &Path, rels: &[String]) -> HashMap<String, String> {
         .collect()
 }
 
-
 /// Extracts the packages `names` picks (bare names, or full paths the tool finds by lookup) from `paks` (a Paks folder:
 /// every container in it), or from the mod at `mod_utoc`, into `out`: their paths there. The tool's command line runs it as a process of its own when it
 /// ships (xtra_uat_cli.rs), so the background scan extracts the next mod while this one decodes.
@@ -894,7 +893,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn shader_data_reads_only_what_the_whole_document_gave() {
+    fn shader_data_side_by_side_is_what_one_after_the_other_gave() {
         let d = tempfile::tempdir().unwrap();
         let docs = [
             ("A/MI_A", r#"{"Imports":[{"x":1}],"Exports":[{"Extras":"AAA","Data":[1,2]},{"Data":{"k":"v"}},{"Extras":"BB"}]}"#),
