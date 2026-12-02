@@ -170,3 +170,8 @@ too, are kept in the file the environment variable `UASSETTOOL_MOVED` names (`xt
 script objects and of the tool's own file (its size and time: a new build of the tool searches again, never by a container's size or time) and closed by the SHA-256 of the file itself: another game's file, or one that is
 cut short or changed, is no file. A class found is hashed once more at its place before it is used. Without the variable the tool
 searches as before.
+
+`0029-unsure-stale-check.patch`: a stale check (0027) that could not be made, because one of the game's containers could not be opened or
+the game's copy could not be read, marks the package `!unsure` instead of going on to `!moved`: a moved mark would then be said of a
+package an update cannot repair, and the listing with it was kept. `xtra_uat_cli.rs` `named` and `unsure` take a listing with it as one
+that failed: not kept, no marks from it, asked again.

@@ -487,7 +487,7 @@ export function VfxUpdaterPanel() {
         // a read that missed folders or mods keeps the list from before (when there is one), and says so with Try again
         // built-ins and project loaders never: the app that made them keeps them current
         const read = (problems.length && modsRef.current?.length ? modsRef.current : fresh).filter(m => !skipsUpdater(m.path))
-        const listed = [...read, ...addedRef.current.filter(a => !read.some(m => norm(m.utoc) === norm(a.utoc)))]
+        let listed = [...read, ...addedRef.current.filter(a => !read.some(m => norm(m.utoc) === norm(a.utoc)))]
         if (problems.length) addLog(`Part of the mods folder could not be read: ${problems.slice(0, 3).join('. ')}${problems.length > 3 ? ` and ${problems.length - 3} more` : ''}`, 'warning')
         if (!live) return
         // every other mod too: one that may crash and is on is listed, and Update turns it off (nothing here rebuilds it)
@@ -495,6 +495,12 @@ export function VfxUpdaterPanel() {
         if (!live) return
         let verdicts: Verdict[] = [], failed = false
         try { verdicts = (await invoke<Verdict[]>('xtra_broken_mods', { updaterList: true, modPaths: [...new Set([...listed, ...all].map(m => m.path))] })).filter(keptVerdict) } catch (e) { if (String(e).startsWith('List paused.')) throw e; failed = true; addLog(`Could not check which mods need an update: ${e}`, 'warning') }
+        // a mod the check just found a moved class in (its listing is saved now): listed for it in this load too
+        if (verdicts.some(v => v.kind === 'vfx' && /\.pak$/i.test(v.path) && !skipsUpdater(v.path) && !listed.some(m => norm(m.path) === norm(v.path)))) {
+          const again = await invoke<ModList>('xtra_vfx_mods').catch(() => null)
+          if (!live) return
+          listed = [...listed, ...(again?.mods ?? []).filter(m => m.markedOnly && !listed.some(l => norm(l.path) === norm(m.path)))]
+        }
         const ours = await invoke<{ path: string; partial: boolean; current: boolean }[]>('xtra_made_mods', { modPaths: listed.map(m => m.path) }).catch(() => [])
         const outcomes = await invoke<Record<string, Outcome>>('xtra_vfx_outcomes', { modPaths: listed.map(m => m.path) }).catch(() => ({} as Record<string, Outcome>))
         if (!live) return

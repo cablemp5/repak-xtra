@@ -1,0 +1,53 @@
+--- a/src/UAssetTool/Program.cs
++++ b/src/UAssetTool/Program.cs
+@@ -5567,11 +5567,13 @@ public partial class Program
+                 bool lost(ZenPackage.FPackageObjectIndex i) => i.IsScriptImport() && scriptObjects.GetScriptObject(i) == null && scriptObjects.GetMoved(i) == null;
+                 if (game != null && exports.Any(e => lost(e.ClassIndex)))
+                 {
+-                    // a game copy that cannot be read says nothing: the moved check below still runs
++                    // repakxtra (0029): a game copy that cannot be read is "unsure", never "not stale": "moved" would then be said
++                    // of a package an update cannot repair, and a listing with it is kept
+                     try { if (StaleAgainstGame(reader.ReadChunk(exportChunk), game.Read(exportChunk), scriptObjects)) return "stale"; }
+                     catch (Exception ex)
+                     {
+                         if (Environment.GetEnvironmentVariable("DEBUG") == "1") Console.Error.WriteLine($"[ReadClassMark] stale: {ex.GetType().Name}: {ex.Message}");
++                        return "unsure";
+                     }
+                 }
+                 if (exports.Any(e => moved(e.ClassIndex) || moved(e.SuperIndex) || moved(e.TemplateIndex))) return "moved";
+@@ -5641,10 +5643,10 @@ public partial class Program
+     // it, else the base one. Opened on first use only (most mods never need it), once per run.
+     private sealed class GameCopies
+     {
+-        private readonly Lazy<List<IoStore.IoStoreReader>> _readers;
+-        public GameCopies(string paks, string? aesKeyHex) => _readers = new(() => { try { return Open(paks, aesKeyHex); } catch { return new(); } });
++        private readonly Lazy<List<IoStore.IoStoreReader>?> _readers;
++        public GameCopies(string paks, string? aesKeyHex) => _readers = new(() => { try { return Open(paks, aesKeyHex); } catch { return null; } });
+         // none when the folder cannot be listed either (a Lazy would keep the exception and throw it at every package)
+-        private static List<IoStore.IoStoreReader> Open(string paks, string? aesKeyHex) =>
++        private static List<IoStore.IoStoreReader>? Open(string paks, string? aesKeyHex) =>
+             Directory.GetFiles(paks, "*.utoc", SearchOption.TopDirectoryOnly)
+                 // the game's own (xtra_broken.rs is_game_container), never a mod left directly in Paks
+                 .Where(f => Path.GetFileName(f).StartsWith("pakchunk", StringComparison.OrdinalIgnoreCase)
+@@ -5654,9 +5656,9 @@ public partial class Program
+                 .ThenByDescending(f => System.Text.RegularExpressions.Regex.Match(Path.GetFileNameWithoutExtension(f), @"(\d+)_P$", System.Text.RegularExpressions.RegexOptions.IgnoreCase) is { Success: true } m && ulong.TryParse(m.Groups[1].Value, out ulong build) ? build : 0)
+                 .Select(f => { try { return IoStore.IoStoreReader.OpenGame(f, aesKeyHex); } catch { return null; } })
+                 .ToList() is var all && all.All(r => r != null) ? all.OfType<IoStore.IoStoreReader>().ToList()
+-                // one that cannot be opened (Steam has it, it is cut): which copy is the game's is not known, so none
+-                : new List<IoStore.IoStoreReader>();
+-        public byte[]? Read(IoStore.FIoChunkId id) => _readers.Value.FirstOrDefault(r => r.HasChunk(id))?.ReadChunk(id);
++                // one that cannot be opened (Steam has it, it is cut): which copy is the game's is not known (0029: unsure)
++                : null;
++        public byte[]? Read(IoStore.FIoChunkId id) => (_readers.Value ?? throw new IOException("a game container could not be opened")).FirstOrDefault(r => r.HasChunk(id))?.ReadChunk(id);
+     }
+ 
+     private static int CliListIoStore(string[] args)
+@@ -5673,7 +5675,7 @@ public partial class Program
+             Console.Error.WriteLine("                             (Texture2D, SkeletalMesh, BlueprintGeneratedClass, ...)");
+             Console.Error.WriteLine("                             Off by default: it reads each package header, which");
+             Console.Error.WriteLine("                             the rest of the listing does not need.");
+-            Console.Error.WriteLine("  --class-marks            - With --types: add !moved, !damaged, or !stale (with --game-paks) after the type of a");
++            Console.Error.WriteLine("  --class-marks            - With --types: add !moved, !damaged, !stale, or !unsure (with --game-paks) after the type of a");
+             Console.Error.WriteLine("                             package whose class references this game cannot load as they are");
+             Console.Error.WriteLine("  --type <name>            - Only list packages of this asset type. Repeatable,");
+             Console.Error.WriteLine("                             and accepts a comma separated list. Matches the class");

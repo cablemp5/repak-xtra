@@ -129,12 +129,10 @@ fn told(listed: Vec<(String, String, String)>) -> Option<Vec<String>> {
 }
 
 /// Whether a check found the mod at `utoc`, as it is now, to have packages the game cannot load (class_marks_of): while the app ran, or kept.
-/// Only marks the Mod Updater repairs, and none beside a stale one, which it refuses.
+/// Only marks the Mod Updater repairs, and none beside a stale one, which it refuses. Only by this game's saved listing, as the
+/// badge of a mod without animations (marks_of), the only kind it lists for its marks alone.
 pub(crate) fn is_marked(utoc: &Path, paks: Option<&Path>) -> bool {
-    if paks.and_then(|p| crate::xtra_uat_cli::saved(utoc, p)).is_some_and(|l| l.iter().any(|(_, _, mark)| mark == "damaged" || mark == "moved") && !l.iter().any(|(_, _, mark)| mark == "stale")) {
-        return true;
-    }
-    MARKS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|k| k.get(utoc).cloned()).is_some_and(|(at, _, m)| m.is_some_and(|(d, n, s)| d + n > 0 && s == 0) && at == crate::xtra_uat_cli::files_of(utoc))
+    paks.and_then(|p| crate::xtra_uat_cli::saved(utoc, p)).is_some_and(|l| l.iter().any(|(_, _, mark)| mark == "damaged" || mark == "moved") && !l.iter().any(|(_, _, mark)| mark == "stale"))
 }
 
 /// A mod's class marks as last found while the app ran: the file they are of, the game build, and the marks (None: it
@@ -186,9 +184,10 @@ fn class_marks_of(app: &tauri::AppHandle, paks: &Path, mods_dir: &Path, game: &s
     let mut read = read_marks(&todo, || !stop() && crate::xtra_vfx::background_may_run(), |at, u| {
         scan_progress(app, "classes", at, todo.len(), u);
         let at = crate::xtra_uat_cli::files_of(u);
-        let read = crate::xtra_uat_cli::listing_until(u, paks, &|| stop() || !crate::xtra_vfx::background_may_run())?;
+        let read = crate::xtra_uat_cli::listing_until(u, paks, &|| stop() || !crate::xtra_vfx::background_may_run())?.filter(|l| !crate::xtra_uat_cli::unsure(l));
         // read to its end, and one class has no name (a tool that failed gives nothing)
-        if read.as_ref().is_some_and(|l| !l.is_empty() && !crate::xtra_uat_cli::named(l)) {
+        // (one where no class has a name is the tool's: the game's script objects could not be read)
+        if read.as_ref().is_some_and(|l| !l.is_empty() && !crate::xtra_uat_cli::named(l) && l.iter().any(|(_, c, m)| m.is_empty() && !c.is_empty() && !c.to_ascii_lowercase().contains("unknown"))) {
             *UNNAMED.lock().unwrap_or_else(|e| e.into_inner()).entry((u.to_path_buf(), at, game.to_string())).or_default() += 1;
         }
         Some(read.and_then(told).and_then(marks_in))
@@ -545,7 +544,7 @@ fn read_containers(containers: &[(PathBuf, u64, u64)]) -> (GameAssets, AssetBuil
                     if f.to_ascii_lowercase().ends_with(".uasset") {
                         let (name, bit) = (fingerprint(&bare_name(f)), 1u64.checked_shl(bit as u32).unwrap_or(0));
                         *holds.entry(name).or_default() |= bit;
-                        at_path.entry(fingerprint(&k)).or_insert((name, 0)).1 |= bit;
+                        at_path.entry(path_key(f)).or_insert((name, 0)).1 |= bit;
                     }
                 }
             }
@@ -697,8 +696,8 @@ impl Names {
     /// Which bit `container` (as game_containers gives it) has, when it is the very file that was listed.
     fn bit(&self, container: &(PathBuf, u64, u64)) -> Option<usize> {
         let file = container.0.file_name()?.to_string_lossy();
-        let at = file_time(&container.0);
-        self.of.iter().position(|(n, size, t)| *n == *file && (*size, *t) == (container.1, at) && at != 0)
+        let (len, at) = file_nanos(&container.0)?;
+        self.of.iter().position(|(n, size, t)| *n == *file && (*size, *t) == (container.1, at) && len == container.1 && at != 0)
     }
 
     fn mask(&self, key: u64) -> Option<u64> {
@@ -715,9 +714,26 @@ impl Names {
     pub(crate) fn hold_path(&self, container: &(PathBuf, u64, u64), rel: &str) -> Option<bool> {
         let bit = self.bit(container)?;
         // a name at one path in the game is that path
-        let key = self.mask(fingerprint(&match_key(&format!("{rel}.uasset")))).or_else(|| self.mask(fingerprint(rel.rsplit('/').next().unwrap_or(rel))));
+        let key = self.mask(path_key(&format!("{rel}.uasset"))).or_else(|| self.mask(fingerprint(rel.rsplit('/').next().unwrap_or(rel))));
         Some(key.is_some_and(|m| m >> bit & 1 == 1))
     }
+}
+
+/// A package's whole path as Names keeps it: its root too (asset_key and match_key make Marvel/Content/X and Engine/Content/X one),
+/// "../" resolved, lowercase, and after a "/", so it is never the key of a bare name.
+fn path_key(file: &str) -> u64 {
+    let file = file.replace('\\', "/").to_lowercase();
+    let mut parts: Vec<&str> = Vec::new();
+    for part in file.split('/') {
+        match part {
+            ".." => {
+                parts.pop();
+            }
+            "" | "." => {}
+            part => parts.push(part),
+        }
+    }
+    fingerprint(&format!("/{}", parts.join("/")))
 }
 
 /// The names of the game's whole list, when that was read (it is, by the time a material is compared): never reads it.
@@ -972,7 +988,7 @@ fn judge(path: &str, m: &Facts, game: &GameAssets) -> Option<Verdict> {
     // game update moved (Season 11: AnimNotifyState_SetComponentsInActorVisible). The Mod Updater repairs both
     // (a Blueprint mod whose classes differ, or are not compared yet, and a mesh its skeleton no longer fits: pointing it at the class's
     // new place would not make it work. Emotes are the Mod Updater's, whatever else is in them)
-    let other = !packages.iter().any(|k| is_animation(k)) && (m.mesh.is_some() || m.vfx && !m.cleared && m.old_layout || damaged == 0 && m.has_blueprint && !matches!(m.layout, Some(None)));
+    let other = !packages.iter().any(|k| is_animation(k)) && (m.mesh.is_some() || m.vfx && !m.cleared && m.old_layout || m.has_blueprint && !matches!(m.layout, Some(None)));
     if !m.fixed && damaged + moved > 0 && !other {
         let files = |n: usize| if n == 1 { "1 of its files".to_string() } else { format!("{n} of its files") };
         return Some(Verdict {
@@ -1800,8 +1816,9 @@ mod tests {
         }
         let of = |n: &str| (format!("{n}.utoc"), 10, file_time(&c(n).0));
         builds.names = Names { of: vec![of("a"), of("b")], keys: vec![], masks: vec![] };
-        let path = |p: &str| fingerprint(&match_key(&format!("{p}.uasset")));
-        let mut pairs = [(fingerprint("mi_a"), 0b01), (fingerprint("mi_b"), 0b11), (path("marvel/content/x/mi_b"), 0b01), (path("marvel/content/y/mi_b"), 0b10)];
+        let path = |p: &str| path_key(&format!("{p}.uasset"));
+        let mut pairs = [(fingerprint("mi_a"), 0b01), (fingerprint("mi_b"), 0b11), (path("marvel/content/x/mi_b"), 0b01), (path("marvel/content/y/mi_b"), 0b10),
+            (fingerprint("mi_e"), 0b11), (path("marvel/content/x/mi_e"), 0b01), (path("engine/content/x/mi_e"), 0b10)];
         pairs.sort();
         (builds.names.keys, builds.names.masks) = pairs.into_iter().unzip();
         save(&file, "pakchunk0:1:2", &set, &builds).unwrap();
@@ -1817,6 +1834,7 @@ mod tests {
         let at = |n: &str, rel: &str| got_builds.names.hold_path(&c(n), rel);
         assert_eq!([at("a", "marvel/content/x/mi_b"), at("a", "marvel/content/y/mi_b"), at("b", "marvel/content/y/mi_b")], [Some(true), Some(false), Some(true)], "a name at two paths");
         assert_eq!([at("a", "marvel/content/x/mi_a"), at("b", "marvel/content/x/mi_a")], [Some(true), Some(false)], "a name at one path");
+        assert_eq!([at("a", "engine/content/x/mi_e"), at("b", "Engine/Content/X/MI_E"), at("a", "Marvel/Content/X/MI_E")], [Some(false), Some(true), Some(true)], "the same path under two roots is two");
         std::fs::File::options().write(true).open(c("a").0).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(9_000)).unwrap();
         assert_eq!(held("a", "mi_c"), None, "replaced by another of the same size: asked");
         assert!(!got.contains_key(&match_key("Marvel/Content/Marvel/C.uasset")));
@@ -2116,7 +2134,7 @@ mod tests {
         assert_eq!(kind(Facts { class_marks: (0, 1, 0), ..facts(&f) }), Some("vfx"), "a widget, no animation");
         let differs = Some(Some("The game's class has 1 variable this copy lacks.".to_string()));
         assert_eq!(kind(Facts { class_marks: (0, 1, 0), has_blueprint: true, layout: differs.clone(), ..facts(&f) }), Some("risky"), "pointing it at the class's new place would not make it fit");
-        assert_eq!(kind(Facts { class_marks: (1, 0, 0), has_blueprint: true, layout: differs, ..facts(&f) }), Some("vfx"), "left without a class: rebuilt from its original");
+        assert_eq!(kind(Facts { class_marks: (1, 0, 0), has_blueprint: true, layout: differs, ..facts(&f) }), Some("risky"), "left without a class too: the classes still differ (main's answer)");
         assert_eq!(kind(Facts { class_marks: (0, 1, 0), has_blueprint: true, layout: Some(None), ..facts(&f) }), Some("vfx"));
         assert_eq!(kind(Facts { class_marks: (0, 1, 0), has_blueprint: true, layout: None, ..facts(&f) }), None, "its classes are not compared yet");
         let mesh = || Some("bones".to_string());
