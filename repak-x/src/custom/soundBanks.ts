@@ -59,7 +59,7 @@ export function useSoundBankToast(mods: Mod[], folder: string, alert: ReturnType
     // the toast's mods where they are now: a new priority renames the file
     const wanted = new Set(c.merge.map(unranked))
     const mine = on.filter(p => wanted.has(unranked(p)))
-    if (mine.length < 2) { alert.info('Merge not opened', 'One of these mods is off now, so there is nothing to merge.'); return }
+    if (mine.length < 2) { alert.info('Merge not opened', 'One of these mods is off or gone now, so there is nothing to merge.'); return }
     const now = await invoke<Clash[]>('sound_bank_clashes', { fresh: mine, on, strict: true }).catch(() => null)
     if (!now) { failed(); return }
     const still = now.find(n => n.merge.length > 1 && n.merge.every(p => mine.includes(p)))

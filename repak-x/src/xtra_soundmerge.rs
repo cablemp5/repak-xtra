@@ -696,25 +696,36 @@ fn mergeable(group: &[Banks], keys: &[String], on: &[Banks], read: impl Fn(&Bank
         loop {
             let before = with.len();
             // the media numbers of the game's banks two or more of them share: their streams fold into those rows
-            // (the game's, and any a mod adds)
-            let folded = |id: u32| {
-                let has = |b: &[u8]| media(b).is_ok_and(|m| m.iter().any(|(i, _)| *i == id));
+            // where the window folds a stream: a bank sound with its number that two or more of them change (a row of the
+            // window, as sound_merge_plan builds it). Those mods are the ones that row can pick
+            let pickers = |id: u32| -> Option<Vec<&str>> {
                 let shared: std::collections::BTreeSet<&String> = with.iter().flat_map(|w| w.banks.keys()).filter(|k| !k.ends_with(".wem") && with.iter().filter(|o| o.banks.contains_key(*k)).count() > 1).collect();
-                shared.into_iter().any(|k| game(k).is_some_and(|g| has(&g)) || with.iter().filter(|w| w.banks.contains_key(k)).any(|w| read(w, k).is_some_and(|b| has(&b))))
+                shared.into_iter().find_map(|k| {
+                    let gm = game(k)?;
+                    let gm = media(&gm).ok()?;
+                    let by: Vec<&str> = with.iter().filter(|w| w.banks.contains_key(k))
+                        .filter(|w| read(w, k).is_some_and(|b| changes(&gm, &b).is_ok_and(|c| c.contains_key(&id)))).map(|w| w.path.as_str()).collect();
+                    (by.len() > 1).then_some(by)
+                })
             };
             let keeps = |m: &Banks, k: &String| {
                 let inside = with.iter().filter(|o| o.path != m.path && o.banks.contains_key(k));
                 // a bank only this one has goes in whole, as it plays today. A streamed sound is a row of the window, picked like
                 // any other, unless the window folds it into the row of a bank sound with its number: then only the mods
-                // that change that sound in the bank can be picked, so the copies must be the same
-                let fits = inside.clone().next().is_none() || if k.ends_with(".wem") { !folded(wem_id(k)) || inside.clone().all(|o| same(m, o, k)) } else { match game(k) {
+                // that change that sound in the bank can be picked, so each one with its own copy must be one of them
+                let stream = || match pickers(wem_id(k)) {
+                    None => true,
+                    Some(by) => inside.clone().chain([&m]).filter(|o| o.path == m.path || !same(m, o, k)).all(|o| by.contains(&o.path.as_str())),
+                };
+                let fits = inside.clone().next().is_none() || if k.ends_with(".wem") { inside.clone().all(|o| same(m, o, k)) || stream() } else { match game(k) {
                     Some(_) => against(m, k) != Some(Err(())),
                     None => inside.clone().all(|o| same(m, o, k)),
                 } };
                 // even one made for another game version may still play the sounds it has
-                fits && !on.iter().any(|o| o.path != m.path && o.banks.contains_key(k) && !with.iter().any(|w| w.path == o.path) && !same(m, o, k))
+                (k == key || fits) && !on.iter().any(|o| o.path != m.path && o.banks.contains_key(k) && !with.iter().any(|w| w.path == o.path) && !same(m, o, k))
             };
-            with = with.iter().copied().filter(|m| m.banks.keys().filter(|k| k != &key).all(|k| keeps(m, k))).collect();
+            // every bank, the shared one too: a mod that is on with it (a merged pack, one too old to merge) would be played over
+            with = with.iter().copied().filter(|m| m.banks.keys().all(|k| keeps(m, k))).collect();
             if with.len() == before {
                 break;
             }
@@ -930,7 +941,8 @@ mod tests {
         assert_eq!(clashes(&[m("W", &["media/1.wem"], true)], &all, &[], |_, _, _| false).len(), 0, "a .wem alone is no bank clash");
         // a bank the game lacks, in two versions: only one would be kept whole
         assert_eq!(mergeable(&g, &["x".to_string()], &g, version, |k| (k == "x").then(|| Arc::new(game.clone())), same).len(), 0);
-        assert_eq!([offered(&["A", "B"]), offered(&["A", "Old"]), offered(&["A", "Same"]), offered(&["A", "H"]), offered(&["A", "B", "Old"])], [2, 0, 0, 0, 2]);
+        assert_eq!([offered(&["A", "B"]), offered(&["A", "Old"]), offered(&["A", "Same"]), offered(&["A", "H"]), offered(&["A", "B", "Old"])], [2, 0, 0, 0, 0]);
+        // (A and B with Old on beside them: their pack would play over Old's x, which may still play some of its sounds)
         assert_eq!([offered(&["A", "Y1", "YOld"]), offered(&["Y1", "Y2"]), offered(&["YStock", "Y1"])], [0, 2, 2],
             "one whose version of another shared bank is too old stays out, and then Y1 too, as its y would play over YOld's. A stock copy comes along");
         // an old version of a bank the other one lacks goes in whole: no reason to keep the merge away
@@ -938,12 +950,17 @@ mod tests {
         let lone_old = |m: &Banks, k: &str| if file_label(&m.path) == "Y1" && k == "y" { Some(Arc::new(bank(&[(1, b"OLD")], b"h"))) } else { version(m, k) };
         assert_eq!(mergeable(&lone, &["x".to_string()], &lone, lone_old, |_| Some(Arc::new(game.clone())), same).len(), 2);
         // two versions of a stream whose number is a sound of the bank they share: the window folds it into that row, so no
+        // both change that bank sound, so the row picks between their streams too
         let folds = [m("F1", &["x", "media/1.wem"], true), m("F2", &["x", "media/1.wem"], true)];
-        assert_eq!(mergeable(&folds, &["x".to_string()], &folds, version, |k| (k == "x").then(|| Arc::new(game.clone())), same).len(), 0);
-        // a stream whose number a mod adds to the bank they share folds too
+        assert_eq!(mergeable(&folds, &["x".to_string()], &folds, version, |k| (k == "x").then(|| Arc::new(game.clone())), same).len(), 2);
+        // a third with its own copy of the stream but not of that bank sound cannot be picked there: and being on, it blocks
+        let f3 = |m: &Banks, k: &str| if file_label(&m.path) == "F3" && k == "x" { Some(Arc::new(bank(&[(1, b"one"), (2, b"F3")], b"h"))) } else { version(m, k) };
+        let three = [folds.to_vec(), vec![m("F3", &["x", "media/1.wem"], true)]].concat();
+        assert_eq!(mergeable(&three, &["x".to_string()], &three, f3, |k| (k == "x").then(|| Arc::new(game.clone())), |a, b, k| f3(a, k) == f3(b, k)).len(), 0);
+        // a stream whose number both add to the bank they share folds too, into a row that picks between them
         let added = |m: &Banks, k: &str| if k == "x" { Some(Arc::new(bank(&[(1, b"one"), (2, b"two"), (7, file_label(&m.path).as_bytes())], b"h"))) } else { version(m, k) };
         let folds7 = [m("F1", &["x", "media/7.wem"], true), m("F2", &["x", "media/7.wem"], true)];
-        assert_eq!(mergeable(&folds7, &["x".to_string()], &folds7, added, |k| (k == "x").then(|| Arc::new(game.clone())), |a, b, k| added(a, k) == added(b, k)).len(), 0);
+        assert_eq!(mergeable(&folds7, &["x".to_string()], &folds7, added, |k| (k == "x").then(|| Arc::new(game.clone())), |a, b, k| added(a, k) == added(b, k)).len(), 2);
         // both change which sounds the bank plays: only one way survives a merge, so none is offered
         let routed = |m: &Banks, _: &str| Some(Arc::new(bank(&[(1, file_label(&m.path).as_bytes()), (2, b"two")], format!("h-{}", file_label(&m.path)).as_bytes())));
         let pair = [m("R1", &["x"], true), m("R2", &["x"], true)];
