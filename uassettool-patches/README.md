@@ -185,5 +185,5 @@ were most of a mod's listing: 30 sample mods took 6.1 s one process each and 0.5
 
 `0031-a-listing-server-ends-without-its-decompressor.patch`: `OodleCompression.LoadFailed` (loading was tried and failed, read without trying
 to load it), and a `serve` process ends itself after answering a listing once it is true: a decompressor that failed to load is remembered for the
-process, so a listing server would otherwise go on without it (an older uncompressed copy of the class names could even hide that). The next
-listing starts a fresh one, as a one-shot run would.
+process, so a listing server would otherwise go on without it (an older uncompressed copy of the class names could even hide that). Its done
+line then ends in "@@ENDS", so `list_served` never keeps it for the next listing. The next listing starts a fresh one, as a one-shot run would.

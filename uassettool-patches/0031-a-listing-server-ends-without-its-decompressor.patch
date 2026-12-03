@@ -29,7 +29,15 @@
                      goto answered;
                  }
                  if (args.Length < 3 || args[0] != "extract_iostore_legacy") throw new ArgumentException("serve runs extract_iostore_legacy and list_iostore only");
-@@ -1558,6 +1561,7 @@ public partial class Program
+@@ -1552,12 +1555,14 @@ public partial class Program
+                 code = 1;
+             }
+             answered:
+-            protocol.WriteLine($"@@DONE{token} {code}\x1f{string.Join('\x1f', log.Lines())}");
++            // repakxtra (0031): one that ends after this answer says so, so it is never taken for the next request
++            protocol.WriteLine($"@@DONE{token} {code}\x1f{string.Join('\x1f', log.Lines())}{(endAfter ? "\x1f@@ENDS" : "")}");
+             protocol.Flush();
+             // between requests (the caller already has its answer): give back what the request used, so an idle server
              // holds only the game's index
              System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
              GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);

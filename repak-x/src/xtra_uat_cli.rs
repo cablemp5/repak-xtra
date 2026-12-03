@@ -580,11 +580,12 @@ fn list_served(exe: &Path, args: &[String], stop: &dyn Fn() -> bool) -> Option<O
             let _ = s.child.wait();
             None
         }
-        Ok((ok, wrote, _)) => {
+        Ok((ok, wrote, log)) => {
             BROKE.store(0, Ordering::Relaxed);
             // one whose listing named no class (its decompressor or the game's class names failed to load, which it remembers) is not
             // kept: the next listing starts a fresh one, as a one-shot run would
-            if ok && !spent(&wrote) {
+            // (nor one that said it ends after this answer, 0031: its decompressor failed to load)
+            if ok && !spent(&wrote) && !log.contains(ENDS) {
                 LIST_SERVERS.lock().unwrap_or_else(|e| e.into_inner()).push(s);
             } else {
                 let _ = s.child.kill();
@@ -602,6 +603,9 @@ fn list_served(exe: &Path, args: &[String], stop: &dyn Fn() -> bool) -> Option<O
         }
     }
 }
+
+/// What a listing server's done line carries when it ends after that answer (uassettool-patches 0031).
+const ENDS: &str = "@@ENDS";
 
 /// Whether a listing server is not kept after `wrote` (its listing): one that named a class unknown (a marked package names its own),
 /// or could not read a game copy (unsure, 0029), as its decompressor may have failed to load, which it remembers (it also ends itself
@@ -879,6 +883,7 @@ mod tests {
         assert_eq!(done("Loading game containers from: C:/Paks"), None, "its own output before the answer is skipped");
         assert_eq!(done("@@DONE 0\x1f\r\n"), Some((true, String::new())));
         assert_eq!(done("@@DONE 1\x1fa\x1fb\r\n"), Some((false, "a\nb".to_string())));
+        assert!(done("@@DONE 0\x1fa\x1f@@ENDS\r\n").is_some_and(|(ok, log)| ok && log.contains(ENDS)), "a server that ends after its answer (0031)");
         // a log line in another code page arrives lossy, and the answer still reads
         let bytes = b"@@DONE 1\x1f[Filter] C:\\Users\\J\xfcrgen\n";
         assert_eq!(done(&String::from_utf8_lossy(bytes)).map(|(ok, _)| ok), Some(false));
