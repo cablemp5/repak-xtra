@@ -584,10 +584,7 @@ fn list_served(exe: &Path, args: &[String], stop: &dyn Fn() -> bool) -> Option<O
             BROKE.store(0, Ordering::Relaxed);
             // one whose listing named no class (its decompressor or the game's class names failed to load, which it remembers) is not
             // kept: the next listing starts a fresh one, as a one-shot run would
-            // (a marked package names its own: "<unknown>  !moved" says nothing of the server). Nor one that could not read a game copy
-            // (unsure, 0029): its decompressor may have failed to load, which it remembers
-            let unnamed = wrote.split(|b| *b == b'\n').any(|l| l.windows(9).any(|w| w == b"<unknown>") && !l.windows(12).any(|w| w == b"<unknown>  !")) || wrote.windows(7).any(|w| w == b"unsure ");
-            if ok && !unnamed {
+            if ok && !spent(&wrote) {
                 LIST_SERVERS.lock().unwrap_or_else(|e| e.into_inner()).push(s);
             } else {
                 let _ = s.child.kill();
@@ -604,6 +601,14 @@ fn list_served(exe: &Path, args: &[String], stop: &dyn Fn() -> bool) -> Option<O
             None
         }
     }
+}
+
+/// Whether a listing server is not kept after `wrote` (its listing): one that named a class unknown (a marked package names its own),
+/// or could not read a game copy (unsure, 0029), as its decompressor may have failed to load, which it remembers (it also ends itself
+/// then, 0031).
+fn spent(wrote: &[u8]) -> bool {
+    let lines: Listing = String::from_utf8_lossy(wrote).lines().filter_map(class_line).collect();
+    !classes_named(&lines) || unsure(&lines)
 }
 
 /// A serve reply line, "@@DONE <code>\x1f<log lines>": whether it succeeded, and the log lines. None for any other line.
@@ -857,6 +862,16 @@ mod tests {
         std::fs::write(&data, b"..__ScriptImport_..").unwrap();
         assert!(!unnamed(&[good.clone(), data.clone()]), "named classes, and export data is not looked at");
         assert!(unnamed(&[good, bad]));
+    }
+
+    #[test]
+    fn a_listing_server_is_kept_only_after_a_listing_that_named_and_read_everything() {
+        let l = |c: &str, m: &str| format!("  ../../../Marvel/Content/A/{c}_X.uasset [no bulk]  <{c}>{m}  (export=1b)\n");
+        assert!(!spent(format!("=== a.utoc ===\n{}{}", l("AnimMontage", ""), l("Texture2D", "")).as_bytes()));
+        assert!(!spent(l("unknown", "  !moved").as_bytes()), "a marked package names its own");
+        assert!(spent(l("unknown", "").as_bytes()), "a class it could not name");
+        assert!(spent(l("AnimMontage", "  !unsure").as_bytes()) && spent(l("AnimMontage", "  !moved-unsure").as_bytes()), "a game copy it could not read");
+        assert!(!spent(format!("  ../../../Marvel/Content/unsure /A.uasset [no bulk]  <Texture2D>  (export=1b)\n").as_bytes()), "a path is no mark");
     }
 
     #[test]

@@ -95,14 +95,20 @@ fn packages(dir: &Path, names: &HashSet<String>) -> Vec<String> {
 /// whole, as before, so a document it rejects is rejected as before.
 fn shader_of(dir: &Path, rels: &[String]) -> HashMap<String, String> {
     use rayon::prelude::*;
-    rels.par_iter()
+    // four at a time: each holds a whole document and its parse, so memory stays bounded whatever the mod
+    static POOL: std::sync::OnceLock<Option<rayon::ThreadPool>> = std::sync::OnceLock::new();
+    let read = || rels.par_iter()
         .filter_map(|r| {
             let text = std::fs::read_to_string(dir.join(format!("{r}.json"))).ok()?;
             let json: serde_json::Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
             let extras: String = json["Exports"].as_array()?.iter().filter_map(|x| x["Extras"].as_str()).collect();
             Some((r.replace('\\', "/").to_lowercase(), extras))
         })
-        .collect()
+        .collect::<HashMap<String, String>>();
+    match POOL.get_or_init(|| rayon::ThreadPoolBuilder::new().num_threads(4).build().ok()) {
+        Some(pool) => pool.install(read),
+        None => read(),
+    }
 }
 
 /// Extracts the packages `names` picks (bare names, or full paths the tool finds by lookup) from `paks` (a Paks folder:

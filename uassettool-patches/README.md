@@ -182,3 +182,8 @@ before), a mod without animations gets no marks from it, and the Mod Updater sto
 script objects parsed once for the very same bytes (SHA-256), read every time. A process start and the game's class names
 were most of a mod's listing: 30 sample mods took 6.1 s one process each and 0.5 s in one, with the same lines (2026-12-02).
 `xtra_uat_cli.rs` `list_served` keeps up to three listing servers, never the extracts' one, and runs one-shot when one cannot list.
+
+`0031-a-listing-server-ends-without-its-decompressor.patch`: `OodleCompression.LoadFailed` (loading was tried and failed, read without trying
+to load it), and a `serve` process ends itself after answering a listing once it is true: a decompressor that failed to load is remembered for the
+process, so a listing server would otherwise go on without it (an older uncompressed copy of the class names could even hide that). The next
+listing starts a fresh one, as a one-shot run would.

@@ -1,0 +1,39 @@
+--- a/src/UAssetTool/IoStore/OodleCompression.cs
++++ b/src/UAssetTool/IoStore/OodleCompression.cs
+@@ -170,6 +170,9 @@ public static class OodleCompression
+     /// <summary>
+     /// Check if Oodle is available.
+     /// </summary>
++    // repakxtra (0031): loading was tried and failed, which this process remembers (read without trying to load it)
++    public static bool LoadFailed => _initialized && !_available;
++
+     public static bool IsAvailable
+     {
+         get
+--- a/src/UAssetTool/Program.cs
++++ b/src/UAssetTool/Program.cs
+@@ -1491,6 +1491,7 @@ public partial class Program
+         {
+             string[] args = line.Split('\x1f');
+             string token = "";
++            bool endAfter = false;
+             var log = new TailWriter(8);
+             Console.SetOut(log);
+             Console.SetError(log);
+@@ -1513,6 +1514,8 @@ public partial class Program
+                     // exit closes them: their readers are left to the finalizers on a failure path
+                     GC.Collect();
+                     GC.WaitForPendingFinalizers();
++                    // repakxtra (0031): a decompressor that failed to load is remembered: this server ends after its answer, the next listing starts a fresh one
++                    endAfter = IoStore.OodleCompression.LoadFailed;
+                     goto answered;
+                 }
+                 if (args.Length < 3 || args[0] != "extract_iostore_legacy") throw new ArgumentException("serve runs extract_iostore_legacy and list_iostore only");
+@@ -1558,6 +1561,7 @@ public partial class Program
+             // holds only the game's index
+             System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+             GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
++            if (endAfter) break;
+         }
+         game?.Dispose();
+         return 0;
