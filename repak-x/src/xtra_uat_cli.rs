@@ -534,6 +534,10 @@ fn ask_lines(s: &mut Server, line: &str, token: Option<&str>, stop: &dyn Fn() ->
         if stop() {
             return Err(std::io::Error::other(GONE));
         }
+        // a line without its end only comes when the command line closed in the middle of it: no answer, even one that reads as done
+        if !line.ends_with(b"\n") {
+            return Err(std::io::Error::other("the command line closed"));
+        }
         let text = String::from_utf8_lossy(&line);
         let answer = match token {
             // (or a command line without 0030, which answers a listing untagged that it serves extracts only: list_served then runs it one-shot)
