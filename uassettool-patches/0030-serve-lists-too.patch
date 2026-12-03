@@ -1,0 +1,75 @@
+--- a/src/UAssetTool/Program.cs
++++ b/src/UAssetTool/Program.cs
+@@ -1490,13 +1490,32 @@ public partial class Program
+         while (lines.TryTake(out var line, TimeSpan.FromSeconds(90)) && line != null)
+         {
+             string[] args = line.Split('\x1f');
++            string token = "";
+             var log = new TailWriter(8);
+             Console.SetOut(log);
+             Console.SetError(log);
+             int code;
+             try
+             {
+-                if (args.Length < 3 || args[0] != "extract_iostore_legacy") throw new ArgumentException("serve runs extract_iostore_legacy only");
++                // repakxtra (0030): a listing too, its lines written to stdout before the done line (each listing ends by flushing its
++                // own writer, so they come first), the game's script objects kept between requests (LoadScriptObjectsForListing)
++                if (args.Length >= 2 && args[0] == "list_iostore")
++                {
++                    // the caller's token, repeated in the done line: a listing line (a package path may hold a line break) never ends it
++                    int at = Array.IndexOf(args, "--serve-token");
++                    if (at > 0 && at + 1 < args.Length)
++                    {
++                        token = ":" + args[at + 1];
++                        args = args.Where((_, i) => i != at && i != at + 1).ToArray();
++                    }
++                    code = CliListIoStore(args);
++                    // the files it opened (the mod's, and the game's for a stale check) closed before the answer, as a one-shot run's
++                    // exit closes them: their readers are left to the finalizers on a failure path
++                    GC.Collect();
++                    GC.WaitForPendingFinalizers();
++                    goto answered;
++                }
++                if (args.Length < 3 || args[0] != "extract_iostore_legacy") throw new ArgumentException("serve runs extract_iostore_legacy and list_iostore only");
+                 var aesKeys = new List<string>();
+                 for (int i = 3; i + 1 < args.Length; i++) if (args[i] == "--aes" || args[i] == "--aes-key") aesKeys.Add(args[++i]);
+                 string key = GameKey(args[1], aesKeys);
+@@ -1532,7 +1551,8 @@ public partial class Program
+                 Console.Error.WriteLine($"Error: {ex.Message}");
+                 code = 1;
+             }
+-            protocol.WriteLine($"@@DONE {code}\x1f{string.Join('\x1f', log.Lines())}");
++            answered:
++            protocol.WriteLine($"@@DONE{token} {code}\x1f{string.Join('\x1f', log.Lines())}");
+             protocol.Flush();
+             // between requests (the caller already has its answer): give back what the request used, so an idle server
+             // holds only the game's index
+@@ -5385,6 +5405,10 @@ public partial class Program
+     /// above) the container being listed.
+     /// Returns null when nothing usable is found; the caller reports that rather than failing.
+     /// </summary>
++    // repakxtra (0030): the script objects of the last listing, by the files they were read from
++    private static readonly object _listingScriptsLock = new();
++    private static (string, ZenPackage.ScriptObjectsDatabase)? _listingScripts;
++
+     private static ZenPackage.ScriptObjectsDatabase? LoadScriptObjectsForListing(
+         string? scriptObjectsPath, string? gamePaks, string containerPath, string? aesKeyHex)
+     {
+@@ -5412,7 +5436,16 @@ public partial class Program
+ 
+                 byte[]? scriptObjects = IoStore.IoStoreReader.ExtractScriptObjects(candidate, aesKeyHex);
+                 if (scriptObjects != null)
+-                    return ZenPackage.ScriptObjectsDatabase.Load(scriptObjects);
++                {
++                    // repakxtra (0030): read every time, parsed once: the table of the last listing is reused only for the very same
++                    // bytes (SHA-256), whichever container they came from (a serve process lists mod after mod)
++                    string stamp = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(scriptObjects));
++                    lock (_listingScriptsLock)
++                        if (_listingScripts is var (kept, db) && kept == stamp) return db;
++                    var loaded = ZenPackage.ScriptObjectsDatabase.Load(scriptObjects);
++                    lock (_listingScriptsLock) _listingScripts = (stamp, loaded);
++                    return loaded;
++                }
+             }
+         }
+         catch (Exception ex)

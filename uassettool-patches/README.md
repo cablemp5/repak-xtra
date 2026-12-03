@@ -176,3 +176,14 @@ the game's copy could not be read, goes on as before and says so: `!moved-unsure
 finds nothing. Before, it said `!moved` or nothing, and that listing was kept, so a mod without animations could be offered an update that
 cannot repair it. `xtra_uat_cli.rs` `named` keeps no listing with either mark, an emote counts `!moved-unsure` as moved (its badge as
 before), a mod without animations gets no marks from it, and the Mod Updater stops on it with Try again (`pipeline.ts`).
+
+`0030-serve-lists-too.patch`: `serve` takes `list_iostore` requests too: the listing's lines go to stdout before the done line
+(the listing flushes its own writer before it returns), so the app reads them as a one-shot run's output. A listing keeps the game's
+script objects parsed once for the very same bytes (SHA-256), read every time. A process start and the game's class names
+were most of a mod's listing: 30 sample mods took 6.1 s one process each and 0.5 s in one, with the same lines (2026-12-02).
+`xtra_uat_cli.rs` `list_served` keeps up to three listing servers, never the extracts' one, and runs one-shot when one cannot list.
+
+`0031-a-listing-server-ends-without-its-decompressor.patch`: `OodleCompression.LoadFailed` (loading was tried and failed, read without trying
+to load it), and a `serve` process ends itself after answering a listing once it is true: a decompressor that failed to load is remembered for the
+process, so a listing server would otherwise go on without it (an older uncompressed copy of the class names could even hide that). Its done
+line then ends in "@@ENDS", so `list_served` never keeps it for the next listing. The next listing starts a fresh one, as a one-shot run would.

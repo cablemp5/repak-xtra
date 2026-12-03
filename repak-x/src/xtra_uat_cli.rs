@@ -449,7 +449,13 @@ pub(crate) fn listing_until(utoc: &Path, paks: &Path, stop: &dyn Fn() -> bool) -
         cmd.creation_flags(0x0800_0000 | 0x0000_4000); // CREATE_NO_WINDOW, BELOW_NORMAL_PRIORITY_CLASS
     }
     let place = Place::take(stop)?;
-    let out = output_until(cmd, stop);
+    // through a listing server (0030): the process start and the game's class names once, not for every mod
+    let args: Option<Vec<String>> = cmd.get_args().map(|a| a.to_str().map(String::from)).collect();
+    let out = match args.and_then(|args| list_served(&exe, &args, stop)) {
+        Some(out) => Some(out),
+        None if stop() => None,
+        None => output_until(cmd, stop),
+    };
     drop(place);
     let Some(out) = out? else { return Some(None) };
     let lines: Vec<_> = String::from_utf8_lossy(&out).lines().filter_map(class_line).collect();
@@ -506,11 +512,18 @@ fn server_of(mut cmd: std::process::Command) -> std::io::Result<Server> {
 }
 
 fn ask(s: &mut Server, line: &str, stop: &dyn Fn() -> bool) -> std::io::Result<(bool, String)> {
+    ask_lines(s, line, None, stop).map(|(ok, _, log)| (ok, log))
+}
+
+/// `ask`, with what the request wrote before its done line (a listing's lines, newlines kept: the bytes a one-shot run writes).
+/// `token`: the request's own (0030), which its done line repeats ("@@DONE:<token> "), so no line it writes can end it.
+fn ask_lines(s: &mut Server, line: &str, token: Option<&str>, stop: &dyn Fn() -> bool) -> std::io::Result<(bool, Vec<u8>, String)> {
     use std::io::Write;
     use std::sync::mpsc::RecvTimeoutError;
     s.stdin.write_all(line.as_bytes())?;
     s.stdin.write_all(b"\n")?;
     s.stdin.flush()?;
+    let mut wrote = Vec::new();
     loop {
         let line = match s.out.recv_timeout(std::time::Duration::from_millis(50)) {
             Ok(line) => line,
@@ -521,10 +534,89 @@ fn ask(s: &mut Server, line: &str, stop: &dyn Fn() -> bool) -> std::io::Result<(
         if stop() {
             return Err(std::io::Error::other(GONE));
         }
-        if let Some(answer) = done(&String::from_utf8_lossy(&line)) {
-            return Ok(answer);
+        // a line without its end only comes when the command line closed in the middle of it: no answer, even one that reads as done
+        if !line.ends_with(b"\n") {
+            return Err(std::io::Error::other("the command line closed"));
+        }
+        let text = String::from_utf8_lossy(&line);
+        let answer = match token {
+            // (or a command line without 0030, which answers a listing untagged that it serves extracts only: list_served then runs it one-shot)
+            Some(t) => text.strip_prefix(&format!("@@DONE:{t} ")).and_then(|rest| done(&format!("@@DONE {rest}")))
+                .or_else(|| done(&text).filter(|(ok, log)| !ok && log.contains("serve runs extract_iostore_legacy only"))),
+            None => done(&text),
+        };
+        if let Some((ok, log)) = answer {
+            return Ok((ok, wrote, log));
+        }
+        wrote.extend_from_slice(&line);
+    }
+}
+
+/// The listing servers (serve asked for list_iostore, uassettool-patches 0030), never the extracts' SERVER, so a listing does not
+/// wait behind an extract: at most one for each LISTERS place, each listing mod after mod with the game's class names read once.
+static LIST_SERVERS: std::sync::Mutex<Vec<Server>> = std::sync::Mutex::new(Vec::new());
+
+/// The listing `args` (list_iostore) through a listing server: what it wrote, when it succeeded (None inside: it did not, as a one-shot
+/// run that fails). None: `stop` said so (it was ended), or no server could take it (an older command line, one that broke): the caller
+/// runs it one-shot.
+fn list_served(exe: &Path, args: &[String], stop: &dyn Fn() -> bool) -> Option<Option<Vec<u8>>> {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    static CANNOT: AtomicBool = AtomicBool::new(false);
+    // servers that broke one after the other (not stopped): at two, this command line does not serve listings for the session
+    static BROKE: AtomicUsize = AtomicUsize::new(0);
+    if stop() || CANNOT.load(Ordering::Relaxed) || std::env::var("REPAKXTRA_UAT_SERVE").is_ok_and(|v| v.eq_ignore_ascii_case("off")) || args.iter().any(|a| a.contains('\x1f') || a.contains('\n')) {
+        return None;
+    }
+    let idle = LIST_SERVERS.lock().unwrap_or_else(|e| e.into_inner()).pop();
+    // (one that exited after idling 90 s is started again)
+    let mut s = match idle.map(|mut s| (matches!(s.child.try_wait(), Ok(None)), s)) {
+        Some((true, s)) => s,
+        _ => start(exe).ok()?,
+    };
+    // a token of this request alone (no listing line can be its done line)
+    let token = format!("{:016x}", std::hash::BuildHasher::hash_one(&std::collections::hash_map::RandomState::new(), std::time::SystemTime::now()));
+    let line = args.iter().map(String::as_str).chain(["--serve-token", &token]).collect::<Vec<_>>().join("\x1f");
+    match ask_lines(&mut s, &line, Some(&token), stop) {
+        // an older command line serves extracts only: every listing runs one-shot from now on
+        Ok((false, _, log)) if log.contains("serve runs extract_iostore_legacy only") => {
+            CANNOT.store(true, Ordering::Relaxed);
+            let _ = s.child.kill();
+            let _ = s.child.wait();
+            None
+        }
+        Ok((ok, wrote, log)) => {
+            BROKE.store(0, Ordering::Relaxed);
+            // one whose listing named no class (its decompressor or the game's class names failed to load, which it remembers) is not
+            // kept: the next listing starts a fresh one, as a one-shot run would
+            // (nor one that said it ends after this answer, 0031: its decompressor failed to load)
+            if ok && !spent(&wrote) && !log.contains(ENDS) {
+                LIST_SERVERS.lock().unwrap_or_else(|e| e.into_inner()).push(s);
+            } else {
+                let _ = s.child.kill();
+                let _ = s.child.wait();
+            }
+            Some(Some(wrote).filter(|_| ok))
+        }
+        Err(_) => {
+            let _ = s.child.kill();
+            let _ = s.child.wait();
+            if !stop() && BROKE.fetch_add(1, Ordering::Relaxed) + 1 >= 2 {
+                CANNOT.store(true, Ordering::Relaxed);
+            }
+            None
         }
     }
+}
+
+/// What a listing server's done line carries when it ends after that answer (uassettool-patches 0031).
+const ENDS: &str = "@@ENDS";
+
+/// Whether a listing server is not kept after `wrote` (its listing): one that named a class unknown (a marked package names its own),
+/// or could not read a game copy (unsure, 0029), as its decompressor may have failed to load, which it remembers (it also ends itself
+/// then, 0031).
+fn spent(wrote: &[u8]) -> bool {
+    let lines: Listing = String::from_utf8_lossy(wrote).lines().filter_map(class_line).collect();
+    !classes_named(&lines) || unsure(&lines)
 }
 
 /// A serve reply line, "@@DONE <code>\x1f<log lines>": whether it succeeded, and the log lines. None for any other line.
@@ -588,6 +680,15 @@ pub(crate) fn reset() {
         let _ = s.child.kill();
         let _ = s.child.wait();
     }
+    end_listers();
+}
+
+/// The idle listing servers ended (one at work ends itself once it idles 90 s, or when its stop asks).
+fn end_listers() {
+    for mut s in std::mem::take(&mut *LIST_SERVERS.lock().unwrap_or_else(|e| e.into_inner())) {
+        let _ = s.child.kill();
+        let _ = s.child.wait();
+    }
 }
 
 /// `reset`, unless it is working on a request right now (a built-in's build, say): that one ends by itself once it idles.
@@ -597,6 +698,7 @@ pub(crate) fn reset_idle() {
         let _ = s.child.kill();
         let _ = s.child.wait();
     }
+    end_listers();
 }
 
 fn uniq() -> u64 {
@@ -771,10 +873,21 @@ mod tests {
     }
 
     #[test]
+    fn a_listing_server_is_kept_only_after_a_listing_that_named_and_read_everything() {
+        let l = |c: &str, m: &str| format!("  ../../../Marvel/Content/A/{c}_X.uasset [no bulk]  <{c}>{m}  (export=1b)\n");
+        assert!(!spent(format!("=== a.utoc ===\n{}{}", l("AnimMontage", ""), l("Texture2D", "")).as_bytes()));
+        assert!(!spent(l("unknown", "  !moved").as_bytes()), "a marked package names its own");
+        assert!(spent(l("unknown", "").as_bytes()), "a class it could not name");
+        assert!(spent(l("AnimMontage", "  !unsure").as_bytes()) && spent(l("AnimMontage", "  !moved-unsure").as_bytes()), "a game copy it could not read");
+        assert!(!spent(format!("  ../../../Marvel/Content/unsure /A.uasset [no bulk]  <Texture2D>  (export=1b)\n").as_bytes()), "a path is no mark");
+    }
+
+    #[test]
     fn a_serve_reply_is_its_done_line_and_nothing_else() {
         assert_eq!(done("Loading game containers from: C:/Paks"), None, "its own output before the answer is skipped");
         assert_eq!(done("@@DONE 0\x1f\r\n"), Some((true, String::new())));
         assert_eq!(done("@@DONE 1\x1fa\x1fb\r\n"), Some((false, "a\nb".to_string())));
+        assert!(done("@@DONE 0\x1fa\x1f@@ENDS\r\n").is_some_and(|(ok, log)| ok && log.contains(ENDS)), "a server that ends after its answer (0031)");
         // a log line in another code page arrives lossy, and the answer still reads
         let bytes = b"@@DONE 1\x1f[Filter] C:\\Users\\J\xfcrgen\n";
         assert_eq!(done(&String::from_utf8_lossy(bytes)).map(|(ok, _)| ok), Some(false));
