@@ -1,4 +1,4 @@
-- Added a Sounds tab that replaces hit, kill, killstreak, healing, kill feed, alert, match, and announcer sounds with your own .wav, .mp3, or .ogg files or 15 built-in sounds, and makes them into a mod you install from the install card
+- Added a Sounds tab that replaces hit, kill, killstreak, healing, kill feed, alert, match, and announcer sounds with your own .wav, .mp3, or .ogg files or 16 built-in sounds, and makes them into a mod you install from the install card
 - Added the game's own log to Settings > Crash reports: where and as which hero it crashed, the last 10 seconds of game events, the errors near the end, which mods the game loaded, and Copy log and Save log with your user name, account ids, and login tokens taken out
 - Fixed the game crashing on a headshot or bodyshot hit when a Sounds tab mod replaced those sounds
 - Added each hero's ult voice line to the Sounds tab, as their team hears it and as enemies hear it
@@ -130,4 +130,3 @@
 - Reduced a scan's time further: materials' shader data is read side by side, and mods are listed by up to three running tools instead of one tool start each
 - Added Left and Right arrow keys on a loadout's page: they open the loadout beside it on the Loadouts page
 - Fixed built-in mods showing under Not in a loadout in the Library's loadout view: they have their own Built-in heading at the top
-- Added PVZ Kill to the Sounds tab's built-in sounds
