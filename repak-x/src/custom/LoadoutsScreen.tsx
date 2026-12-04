@@ -390,7 +390,14 @@ function LoadoutsHome(p: LoadoutProps) {
         if (!to) return
         e.stopPropagation(); e.preventDefault()
         cue('navigate', { direction: e.key === 'ArrowLeft' ? 'back' : 'forward', emphasis: 'subtle' })
+        const focused = Boolean((document.activeElement as Element | null)?.closest('.lp'))
         setOpenId(to)
+        // the new page starts at its top, and focus that was on the last page goes to the new one's Back
+        requestAnimationFrame(() => {
+          const page = document.querySelector<HTMLElement>('.lp')
+          if (page?.parentElement) page.parentElement.scrollTop = 0
+          if (focused) page?.querySelector<HTMLElement>('.lp-back')?.focus({ preventScroll: true })
+        })
       }
     }
     // Ctrl+V with an image, GIF or video sets the open loadout's media, or the hovered card's
