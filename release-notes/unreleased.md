@@ -128,3 +128,6 @@
 - Reduced a first scan's time by about a seventh and its work by about a quarter: the game's files are asked only for what they hold, and a moved class is looked for once
 - Reduced a scan's time further: the game's copies and Blueprint mods are read by their whole path, and a mod the first pass decoded is not decoded again for the deep search
 - Reduced a scan's time further: materials' shader data is read side by side, and mods are listed by up to three running tools instead of one tool start each
+- Added Left and Right arrow keys on a loadout's page: they open the loadout beside it on the Loadouts page
+- Fixed built-in mods showing under Not in a loadout in the Library's loadout view: they have their own Built-in heading at the top
+- Added PVZ Kill to the Sounds tab's built-in sounds
