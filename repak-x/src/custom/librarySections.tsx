@@ -1,5 +1,6 @@
-// repakxtra: the Library's loadout sections (Settings > Library, or G, off by default): one heading per loadout that has a
-// mod in the list, in the order of the Loadouts screen, and "Not in a loadout" last. A heading folds and opens its rows,
+// repakxtra: the Library's loadout sections (Settings > Library, or G, off by default): the built-in mods first under
+// their own heading, then one heading per loadout that has a mod in the list, in the order of the Loadouts screen, and
+// "Not in a loadout" last. A heading folds and opens its rows,
 // remembered per loadout id. A mod in several loadouts has a row under each of them and is still one mod: everything
 // that acts goes by its path. What needs one row of them (focus, a rename, a range, the scroll to it) goes to the one
 // the user touched last (`at`), else to the first one shown. A search opens every heading for as long as it lasts.
@@ -19,6 +20,7 @@ export type Head = { id: string; name: string; label: string; count: number; ope
 export type Item<M> = { section: string; head: Head; mod?: undefined } | { section: string; head?: undefined; mod: M }
 
 const NONE = 'none' // the section of the mods in no loadout (loadout ids are UUIDs)
+const BUILTIN = 'builtin' // the built-in mods' section: a loadout never holds them
 const CLOSED = 'repakxtra.library.closed' // the sections folded shut, by loadout id, kept between runs
 
 /** The list's lines: `mods` in their order under each loadout that holds them. A loadout none of them is in has no heading. Pure. */
@@ -26,8 +28,9 @@ export function sectionItems<M extends HasPath>(mods: M[], loadouts: Pick<Loadou
   const holders = new Map<string, number[]>()
   loadouts.forEach((l, i) => { for (const k of new Set(l.on.map(canonKey))) { const in_ = holders.get(k); if (in_) in_.push(i); else holders.set(k, [i]) } })
   const under: M[][] = loadouts.map(() => [])
-  const none: M[] = []
+  const none: M[] = [], builtin: M[] = []
   for (const m of mods) {
+    if (isBuiltin(m.path)) { builtin.push(m); continue }
     const held = holders.get(modKey(m.path))
     if (held) for (const i of held) under[i].push(m)
     else none.push(m)
@@ -39,6 +42,7 @@ export function sectionItems<M extends HasPath>(mods: M[], loadouts: Pick<Loadou
     out.push({ section: id, head: { id, name, label, count: list.length, open } })
     if (open) for (const mod of list) out.push({ section: id, mod })
   }
+  add(BUILTIN, 'Built-in', OTHER, builtin)
   loadouts.forEach((l, i) => add(l.id, l.name, l.label, under[i]))
   add(NONE, 'Not in a loadout', OTHER, none)
   return out
@@ -90,7 +94,7 @@ export function revealSection(path: string) {
   if (!prefOn('library-sections')) return
   const key = modKey(path)
   const held = screenOrder(readLoadouts()).filter(l => l.on.some(k => canonKey(k) === key)).map(l => l.id)
-  if (!held.length) held.push(NONE)
+  if (!held.length) held.push(isBuiltin(path) ? BUILTIN : NONE)
   if (held.every(id => closed.has(id))) setClosed(toggled(closed, held[0]))
 }
 
@@ -138,7 +142,7 @@ export function useLibrarySections<M extends HasPath>(mods: M[], query: string):
   if (inSearch.q !== q) setInSearch({ q, closed: NO_FOLDS })
   const shut = !q ? saved : inSearch.q === q ? inSearch.closed : NO_FOLDS
   // a deleted loadout's fold is forgotten with it
-  useEffect(() => { if (on && [...closed].some(id => id !== NONE && !order.some(l => l.id === id))) setClosed(closed) }, [on, order])
+  useEffect(() => { if (on && [...closed].some(id => id !== NONE && id !== BUILTIN && !order.some(l => l.id === id))) setClosed(closed) }, [on, order])
   return useMemo(() => {
     if (!on) return null
     const items = sectionItems(mods, order, id => !shut.has(id))
@@ -179,7 +183,7 @@ export function useLibrarySections<M extends HasPath>(mods: M[], query: string):
       if (it.mod.path !== viewed) view(it.mod)
       focusRow(it.mod.path, it.section)
     }
-    const headOf = (path: string) => { const k = modKey(path); return order.find(l => l.on.some(x => canonKey(x) === k))?.id ?? NONE }
+    const headOf = (path: string) => { if (isBuiltin(path)) return BUILTIN; const k = modKey(path); return order.find(l => l.on.some(x => canonKey(x) === k))?.id ?? NONE }
     const reveal = (path: string) => { if (first.has(path)) return; if (q) setInSearch({ q, closed: NO_FOLDS }); else revealSection(path) }
     const bring = (section: string, path?: string) => showItem(path === undefined ? items.findIndex(it => it.head && it.section === section) : itemIndex.get(asKey(section, path)) ?? -1)
     return { items, heads, rows, spots, headOf, bring, reveal, fold, sectionOf, itemAt, rowAt: (path: string, section: string | undefined) => rowIndex.get(asKey(section ?? '', path)) ?? -1, step }
@@ -192,7 +196,7 @@ export const useShowItem = (show: (i: number) => void) => useLayoutEffect(() => 
 
 /** A section's heading: the Mod Updater's group heading (vfx.css .vf-grp-fold), as a line of the list. */
 export function SectionHead({ head, onFold }: { head: Head; onFold: (id: string) => void }) {
-  const where = head.id === NONE ? '' : `, in ${groupKey(head.label) === groupKey(OTHER) ? OTHER_LABEL : head.label.trim()}`
+  const where = head.id === NONE || head.id === BUILTIN ? '' : `, in ${groupKey(head.label) === groupKey(OTHER) ? OTHER_LABEL : head.label.trim()}`
   return (
     <h3 className="lib-head vf-grp-title" data-section={head.id}>
       <button type="button" className="vf-grp-fold" aria-expanded={head.open} onClick={() => onFold(head.id)}
@@ -215,7 +219,9 @@ if (import.meta.env.DEV) {
   const all = [l('x', OTHER, 'a', 'b', 'a'), l('y', OTHER, 'gone'), l('z', OTHER, 'a')]
   console.assert(show(sectionItems(mods, all, () => true)) === '[X 2] b a [Z 1] a [Not in a loadout 1] c', `sections: the list's order under each loadout, a mod under each of its own, an empty one left out: ${show(sectionItems(mods, all, () => true))}`)
   console.assert(show(sectionItems(mods, all, id => id !== 'x')) === '[X 2] [Z 1] a [Not in a loadout 1] c', 'sections: a folded one keeps its heading and count')
-  console.assert(show(sectionItems(mods, [], () => true)) === '[Not in a loadout 3] b a c' && sectionItems([], all, () => true).length === 0, 'sections: no loadouts, and no mods')
+  const skip = { path: 'C:/g/~mods/.repakxtra-builtin/repakxtra-skip-intro-movies_9999999_P.pak' }
+  console.assert(show(sectionItems([...mods, skip], all, () => true)).startsWith('[Built-in 1] '), `sections: the built-ins first, under their own heading: ${show(sectionItems([...mods, skip], all, () => true))}`)
+  console.assert(show(sectionItems(mods, [], () => true)) === '[Not in a loadout 3] b a c' &&sectionItems([], all, () => true).length === 0, 'sections: no loadouts, and no mods')
   const H = true, r = false
   const heads = [H, r, r, r, r, H, H, r] // a section of 4, one folded, one of 1
   const walk = (from: number[], key: string, cols: number) => from.map(i => stepItem(heads, i, key, cols)).join()
