@@ -6,6 +6,7 @@ import successChime from '../assets/builtin-sounds/success-chime.mp3'
 import osuHit from '../assets/builtin-sounds/osu-hit.mp3'
 
 import elimination from '../assets/builtin-sounds/blizzard-elimination.mp3'
+import pvzKill from '../assets/builtin-sounds/pvz-kill.mp3'
 
 type Ctx = OfflineAudioContext
 type Osc = { type?: OscillatorType; f: number; to?: number; at?: number; dur: number; gain?: number; attack?: number; sweep?: number }
@@ -56,6 +57,7 @@ export const PRESETS: Preset[] = [
   { id: 'success', name: 'Success chime', hint: 'Bright point chime', file: successChime },
   { id: 'osu-hit', name: 'Osu Hit', hint: 'Crisp rhythm-game hit', file: osuHit },
   { id: 'overwatch-elimination', name: 'Overwatch Elimination', hint: 'Elimination cue', file: elimination },
+  { id: 'pvz-kill', name: 'PVZ Kill', hint: 'Cartoon kill pop', file: pvzKill },
   { id: 'bubble', name: 'Bubble pop', hint: 'Short clean pop', seconds: 0.15, make: c => {
     tone(c, { f: 320, to: 1500, sweep: 0.035, dur: 0.07, gain: 0.7, attack: 0.001 }); noise(c, { dur: 0.004, filter: 'highpass', f: 3000, gain: 0.25 }) } },
   { id: 'tap', name: 'Rhythm tap', hint: 'Crisp drum-pad hit', seconds: 0.15, make: c => {

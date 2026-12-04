@@ -315,6 +315,7 @@ function LoadoutsHome(p: LoadoutProps) {
   const hovered = useRef<string | null>(null)
   const openRef = useRef(openId)
   openRef.current = openId
+  const orderRef = useRef<string[]>([]) // the cards' order as shown, for Left and Right on a page
   const open = loadouts.find(l => l.id === openId)
   // Leaving a loadout page puts focus back on its card's Edit mods (or on New loadout when it was deleted); only then,
   // never on first paint or a Home/Library switch
@@ -381,6 +382,23 @@ function LoadoutsHome(p: LoadoutProps) {
     // Esc on a loadout page goes back to the cards (a text field, an open menu or a dialog takes its own Esc first)
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && openRef.current && !isTyping(e.target) && !modalOpen() && !document.querySelector('[role="menu"], .custom-dropdown-menu, .ct-pop')) { e.stopPropagation(); closePage() }
+      // Left and Right open the loadout beside it on the cards (their order, groups, folds, and search as shown), not past either end
+      if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && openRef.current && !e.ctrlKey && !e.altKey && !e.metaKey && !isTyping(e.target) && !modalOpen()
+        && !(e.target as Element | null)?.closest?.('[role="slider"]') && !document.querySelector('[role="menu"], .custom-dropdown-menu, .ct-pop')) {
+        const order = orderRef.current, at = order.indexOf(openRef.current)
+        const to = at < 0 ? undefined : order[at + (e.key === 'ArrowLeft' ? -1 : 1)] // a page the cards no longer show has no neighbor
+        if (!to) return
+        e.stopPropagation(); e.preventDefault()
+        cue('navigate', { direction: e.key === 'ArrowLeft' ? 'back' : 'forward', emphasis: 'subtle' })
+        const focused = Boolean((document.activeElement as Element | null)?.closest('.lp'))
+        setOpenId(to)
+        // the new page starts at its top, and focus that was on the last page goes to the new one's Back
+        requestAnimationFrame(() => {
+          const page = document.querySelector<HTMLElement>('.lp')
+          if (page?.parentElement) page.parentElement.scrollTop = 0
+          if (focused) page?.querySelector<HTMLElement>('.lp-back')?.focus({ preventScroll: true })
+        })
+      }
     }
     // Ctrl+V with an image, GIF or video sets the open loadout's media, or the hovered card's
     const onPaste = (e: ClipboardEvent) => {
@@ -504,6 +522,9 @@ function LoadoutsHome(p: LoadoutProps) {
     : groupBy === 'hero' ? movedBeside(loadouts, drag.dragId, besideOf(drag.dragId, spot))
     : placed(loadouts, drag.dragId, spot.group, besideOf(drag.dragId, spot))
   const groups: [string, Loadout[]][] = (groupBy === 'hero' ? heroGroups(shown) : grouped(shown)).filter(([, list]) => !filtered || list.length > 0)
+  const foldIdsOf = (group: string) => groupBy === 'group' ? [`group:${groupKey(group)}`] : everyName(group).map(n => `hero:${n}`) // its old name first, for older builds
+  const isShut = (group: string) => foldIdsOf(group).some(id => folded.has(id)) && drag.dragId === null && !q // a drag or a search opens every group (the saved folding stays)
+  orderRef.current = groups.flatMap(([group, list]) => (isShut(group) ? [] : list.map(l => l.id)))
   // repakxtra: many cards mount only near the viewport, the rest are empty cards of their height (nearCards.ts)
   // the card holding keyboard focus stays mounted too, so focus is never dropped by scrolling
   const focused = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>('.lo-card[data-loadout]')?.dataset.loadout ?? null
@@ -534,7 +555,8 @@ function LoadoutsHome(p: LoadoutProps) {
       <div className="lo-screen" aria-label={`Loadout ${open.name}`}>
         {hidden}
         <div className="lo-body">
-          <LoadoutPage p={p} l={open} busy={busy === open.id} onToggle={on => toggle(open, on)} onBack={closePage}
+          {/* keyed: Left and Right open another loadout as a fresh page, nothing of the last one carried over */}
+          <LoadoutPage key={open.id} p={p} l={open} busy={busy === open.id} onToggle={on => toggle(open, on)} onBack={closePage}
             onPickMedia={() => pickMedia(open.id)} onSetCapture={image => setMedia(open.id, image, 'capture')} />
         </div>
       </div>
@@ -663,8 +685,8 @@ function LoadoutsHome(p: LoadoutProps) {
 
         {close.length > 0 && <p className="lib-close-label lo-close-label">Close matches for “{q}”</p>}
         {groups.map(([group, list]) => {
-          const foldIds = groupBy === 'group' ? [`group:${groupKey(group)}`] : everyName(group).map(n => `hero:${n}`) // its old name first, for older builds
-          const isFolded = foldIds.some(id => folded.has(id)) && drag.dragId === null && !q // a drag or a search opens every group (the saved folding stays)
+          const foldIds = foldIdsOf(group)
+          const isFolded = isShut(group)
           return (
           // A collection lights up while a card from another one would land in it
           <section className={`lo-group ${groupBy === 'group' && drag.dragId && spot && 'group' in spot && groupKey(spot.group) === groupKey(group) && groupKey(dragFrom ?? '') !== groupKey(group) ? 'is-drop' : ''}${isFolded ? ' is-folded' : ''}`}
