@@ -83,7 +83,7 @@ const subscribe = (l: () => void) => { listeners.add(l); return () => { listener
 /** Remembers it, without the sections of loadouts that are gone. */
 const setClosed = (next: Set<string>) => {
   const live = new Set(readLoadouts().map(l => l.id))
-  closed = new Set([...next].filter(id => id === NONE || live.has(id)))
+  closed = new Set([...next].filter(id => id === NONE || id === BUILTIN || live.has(id)))
   localStorage.setItem(CLOSED, JSON.stringify([...closed]))
   listeners.forEach(l => l())
 }
@@ -221,7 +221,7 @@ if (import.meta.env.DEV) {
   console.assert(show(sectionItems(mods, all, id => id !== 'x')) === '[X 2] [Z 1] a [Not in a loadout 1] c', 'sections: a folded one keeps its heading and count')
   const skip = { path: 'C:/g/~mods/.repakxtra-builtin/repakxtra-skip-intro-movies_9999999_P.pak' }
   console.assert(show(sectionItems([...mods, skip], all, () => true)).startsWith('[Built-in 1] '), `sections: the built-ins first, under their own heading: ${show(sectionItems([...mods, skip], all, () => true))}`)
-  console.assert(show(sectionItems(mods, [], () => true)) === '[Not in a loadout 3] b a c' &&sectionItems([], all, () => true).length === 0, 'sections: no loadouts, and no mods')
+  console.assert(show(sectionItems(mods, [], () => true)) === '[Not in a loadout 3] b a c' && sectionItems([], all, () => true).length === 0, 'sections: no loadouts, and no mods')
   const H = true, r = false
   const heads = [H, r, r, r, r, H, H, r] // a section of 4, one folded, one of 1
   const walk = (from: number[], key: string, cols: number) => from.map(i => stepItem(heads, i, key, cols)).join()
