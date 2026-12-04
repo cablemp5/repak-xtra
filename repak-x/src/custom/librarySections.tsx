@@ -93,8 +93,8 @@ const toggled = (set: Set<string>, id: string) => { const next = new Set(set); i
 export function revealSection(path: string) {
   if (!prefOn('library-sections')) return
   const key = modKey(path)
-  const held = screenOrder(readLoadouts()).filter(l => l.on.some(k => canonKey(k) === key)).map(l => l.id)
-  if (!held.length) held.push(isBuiltin(path) ? BUILTIN : NONE)
+  const held = isBuiltin(path) ? [BUILTIN] : screenOrder(readLoadouts()).filter(l => l.on.some(k => canonKey(k) === key)).map(l => l.id)
+  if (!held.length) held.push(NONE)
   if (held.every(id => closed.has(id))) setClosed(toggled(closed, held[0]))
 }
 

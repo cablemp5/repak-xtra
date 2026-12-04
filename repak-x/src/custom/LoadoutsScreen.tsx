@@ -548,7 +548,8 @@ function LoadoutsHome(p: LoadoutProps) {
       <div className="lo-screen" aria-label={`Loadout ${open.name}`}>
         {hidden}
         <div className="lo-body">
-          <LoadoutPage p={p} l={open} busy={busy === open.id} onToggle={on => toggle(open, on)} onBack={closePage}
+          {/* keyed: Left and Right open another loadout as a fresh page, nothing of the last one carried over */}
+          <LoadoutPage key={open.id} p={p} l={open} busy={busy === open.id} onToggle={on => toggle(open, on)} onBack={closePage}
             onPickMedia={() => pickMedia(open.id)} onSetCapture={image => setMedia(open.id, image, 'capture')} />
         </div>
       </div>
