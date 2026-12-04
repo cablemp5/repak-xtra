@@ -315,6 +315,7 @@ function LoadoutsHome(p: LoadoutProps) {
   const hovered = useRef<string | null>(null)
   const openRef = useRef(openId)
   openRef.current = openId
+  const orderRef = useRef<string[]>([]) // the cards' order as shown, for Left and Right on a page
   const open = loadouts.find(l => l.id === openId)
   // Leaving a loadout page puts focus back on its card's Edit mods (or on New loadout when it was deleted); only then,
   // never on first paint or a Home/Library switch
@@ -381,6 +382,15 @@ function LoadoutsHome(p: LoadoutProps) {
     // Esc on a loadout page goes back to the cards (a text field, an open menu or a dialog takes its own Esc first)
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && openRef.current && !isTyping(e.target) && !modalOpen() && !document.querySelector('[role="menu"], .custom-dropdown-menu, .ct-pop')) { e.stopPropagation(); closePage() }
+      // Left and Right open the loadout beside it on the cards (their order, groups and search as shown), not past either end
+      if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && openRef.current && !e.ctrlKey && !e.altKey && !e.metaKey && !isTyping(e.target) && !modalOpen()
+        && !(e.target as Element | null)?.closest?.('[role="slider"]') && !document.querySelector('[role="menu"], .custom-dropdown-menu, .ct-pop')) {
+        const order = orderRef.current, to = order[order.indexOf(openRef.current) + (e.key === 'ArrowLeft' ? -1 : 1)]
+        if (!to) return
+        e.stopPropagation(); e.preventDefault()
+        cue('navigate', { direction: e.key === 'ArrowLeft' ? 'back' : 'forward', emphasis: 'subtle' })
+        setOpenId(to)
+      }
     }
     // Ctrl+V with an image, GIF or video sets the open loadout's media, or the hovered card's
     const onPaste = (e: ClipboardEvent) => {
@@ -504,6 +514,7 @@ function LoadoutsHome(p: LoadoutProps) {
     : groupBy === 'hero' ? movedBeside(loadouts, drag.dragId, besideOf(drag.dragId, spot))
     : placed(loadouts, drag.dragId, spot.group, besideOf(drag.dragId, spot))
   const groups: [string, Loadout[]][] = (groupBy === 'hero' ? heroGroups(shown) : grouped(shown)).filter(([, list]) => !filtered || list.length > 0)
+  orderRef.current = groups.flatMap(([, list]) => list.map(l => l.id))
   // repakxtra: many cards mount only near the viewport, the rest are empty cards of their height (nearCards.ts)
   // the card holding keyboard focus stays mounted too, so focus is never dropped by scrolling
   const focused = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>('.lo-card[data-loadout]')?.dataset.loadout ?? null
