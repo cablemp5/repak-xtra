@@ -177,6 +177,8 @@ if ($Release -or $Installer) {
             & $7z x -y "-o$check" $setup | Out-Null
             if ($LASTEXITCODE -ne 0) { throw "7-Zip could not unpack $setup." }
             $root = (Resolve-Path $check).Path
+            # 7-Zip reports the installer's runtime temp variable as its archive member name.
+            Move-Item -LiteralPath (Join-Path $root '$R8') -Destination (Join-Path $root $exeName) -ErrorAction Stop
             $have = @{}
             Get-ChildItem -LiteralPath $root -Recurse -File | Where-Object { $_.FullName -notlike "$root\`$PLUGINSDIR*" -and $_.Name -ne 'uninstall.exe' } |
                 ForEach-Object { $have[$_.FullName.Substring($root.Length + 1)] = (Get-FileHash -LiteralPath $_.FullName).Hash }

@@ -652,9 +652,6 @@ Section Install
 
   !insertmacro RepakxtraCheckAppClosed ; repakxtra: this folder's exe only, never killed
 
-  ; Copy main executable
-  File "${MAINBINARYSRCPATH}"
-
   ; Copy resources
   {{#each resources_dirs}}
     CreateDirectory "$INSTDIR\\{{this}}"
@@ -667,6 +664,19 @@ Section Install
   {{#each binaries}}
     File /a "/oname={{this}}" "{{no-escape @key}}"
   {{/each}}
+
+  ; Keep a launchable exe throughout extraction. The old copy can recover an interrupted update.
+  GetTempFileName $R8 "$INSTDIR"
+  IfErrors main_exe_failed
+  File "/oname=$R8" "${MAINBINARYSRCPATH}"
+  IfErrors main_exe_failed
+  System::Call 'kernel32::MoveFileExW(w r18, w "$INSTDIR\${MAINBINARYNAME}.exe", i 9) i .r0'
+  IntCmp $0 0 main_exe_failed main_exe_ready main_exe_ready
+  main_exe_failed:
+    Delete "$R8"
+    SetErrorLevel 1
+    Abort
+  main_exe_ready:
 
   ; Create file associations
   {{#each file_associations as |association| ~}}
