@@ -206,7 +206,7 @@ export default memo(function BuiltinMods({ blocked, alert }: { blocked: boolean;
           <ul className="mod-rows bi-rows">
             {list.map(b => <Row key={b.id} b={b} building={busy.has(b.id)} blocked={blocked} alert={alert} revealed={revealed === b.id} />)}
           </ul>
-          <p className="bi-tip">Before you take a screenshot or record, hide your username in the game under Settings &gt; Social &gt; Streaming Mode. [unverified]</p>
+          <p className="bi-tip">Before you take a screenshot or record, hide your username in the game under Settings &gt; Social &gt; Streaming Mode.</p>
         </div>
       </div>
     </section>
