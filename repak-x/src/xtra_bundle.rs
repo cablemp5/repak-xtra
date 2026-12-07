@@ -130,8 +130,9 @@ pub fn replace_all(moves: &[(PathBuf, PathBuf)]) -> Result<Option<String>, Strin
 /// `replace_all`, also moving `retire` (other files of the replaced mod, such as its off copy or another priority's
 /// name) to the same Recently deleted entry.
 pub fn replace_all_retiring(moves: &[(PathBuf, PathBuf)], retire: &[PathBuf]) -> Result<Option<String>, String> {
-    // the retired files first, in their own spelling: a new mod whose name differs only in case is another mod (Galacta
-    // copies follow names), though Windows sees one file
+    // the retired files first, in their own spelling. A destination nothing retired is noted as the incoming mod spells
+    // it, though Windows may hold another mod's file under it: the Galacta match reads the name on disk
+    // (xtra_galacta::prepare_batch_replacement)
     let mut old: Vec<&PathBuf> = Vec::new();
     for p in retire.iter().chain(moves.iter().map(|(_, d)| d)) {
         if p.exists() && !old.iter().any(|o| same_name(o, p)) {
