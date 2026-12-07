@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc f6b4871394a4a2c85af47de7095e0883af9ef6a957acb8dbdfc39da5a97b8703 # shrinks to dir = "C:\\Game\\~mods", name = ".pak"
+cc b037d5f3c15eeef5e5f3f66ba264c6382edff3a656f16686fc9f7db29564ed11 # shrinks to dir = "C:\\Game\\~mods", name = "ß"

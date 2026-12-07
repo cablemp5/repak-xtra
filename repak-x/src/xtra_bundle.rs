@@ -273,7 +273,7 @@ pub(crate) mod tests {
             "[^/\\\\:\\x00]{1,12}",
             "[a-z]{200,240}",
             prop::sample::select(vec!["CON", "nul", "COM1", ".pak", ".PAK", ".bak_repak", ".pak.bak", ".utoc", "_9999999_P",
-                "_disabled", "!", " ", ".", "\n", "é", "名", "🙂"]).prop_map(String::from),
+                "_disabled", ".pak_disabled", "!", " ", ".", "\n", "é", "ß", "名", "🙂"]).prop_map(String::from),
         ];
         prop::collection::vec(piece, 1..5).prop_map(|v| v.concat())
     }
@@ -302,7 +302,7 @@ pub(crate) mod tests {
             let all = mains(&on);
             prop_assert_eq!(&all[..2], &[on.clone(), off.clone()][..], "on first, then this app's off name");
             prop_assert_eq!(&mains(&off), &all);
-            let loud = PathBuf::from(format!("{}. ", on.display().to_string().to_uppercase()));
+            let loud = PathBuf::from(format!("{}. ", on.display().to_string().to_ascii_uppercase()));
             prop_assert!(same_name(&on, &loud), "case and trailing dots or spaces do not count");
         }
     }
