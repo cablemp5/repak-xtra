@@ -519,8 +519,7 @@ fn check_orphan_copy(original: &Path, owner: &str) -> Result<(), String> {
         load_state(&store_path())?
     };
     for file in sources.iter().filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("utoc"))) {
-        let stem = crate::xtra_bundle::stem_of(file).to_ascii_lowercase();
-        if stem.contains(" (galacta g") { continue }
+        if is_galacta_copy(file) { continue } // a source the user named "Skin (Galacta Gold)" still proves its copy
         if let Ok(id) = owner_id_in(file, &state) { copy_ids.remove(&id.to_ascii_lowercase()); }
     }
     if copy_ids.is_empty() { return Ok(()) }
@@ -1194,6 +1193,13 @@ impl Manifest {
 }
 
 /// `owner`: every line of this copy goes (its meshes live under .../<owner>/), so a skin the rebuilt copy dropped leaves too.
+/// Whether Galacta's skin list still names this owner's copy (Galacta can drop an off copy's lines when it rescans).
+fn lists_owner(content: &Path, owner: &str) -> bool {
+    let folder = format!("/{}/", owner.to_ascii_lowercase());
+    std::fs::read_to_string(content.join("Marvel").join("ProjectGalacta").join("skins.txt"))
+        .is_ok_and(|text| text.lines().any(|l| l.split('|').nth(2).is_some_and(|m| m.to_ascii_lowercase().contains(&folder))))
+}
+
 fn stage_manifest(content: &Path, lines: &[String], owner: &str) -> Result<Manifest, String> {
     let fail = |e: std::io::Error| format!("Could not write Galacta's skin list: {e}");
     let dir = content.join("Marvel").join("ProjectGalacta");
@@ -1222,7 +1228,7 @@ fn stage_manifest(content: &Path, lines: &[String], owner: &str) -> Result<Manif
 
 /// Makes the Galacta copy of one mod (its .pak, .bak_repak or .utoc) and puts it beside the mod. With `on`: the copy is
 /// on, added to Galacta's skin list, and the original is turned off, all here, so closing the window midway still
-/// finishes the job. Without `on`, retain the existing copy's activation and refresh its manifest if active. `name` is the mod's name in the Library, shown
+/// finishes the job. Without `on`, retain the existing copy's activation and refresh its manifest lines if it is on or still listed. `name` is the mod's name in the Library, shown
 /// in Galacta's Skin Swapper. The copy's suffix identifies its source bundle.
 #[tauri::command]
 pub async fn xtra_galacta_make(window: tauri::Window, path: String, name: String, usmap_path: String, on: bool, portraits: Option<PortraitMode>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Made, String> {
@@ -1277,8 +1283,8 @@ pub async fn xtra_galacta_make(window: tauri::Window, path: String, name: String
                 crate::xtra_lock::change(&[dir.join(format!("{stem}.pak"))]).map_err(crate::xtra_lock::plain)?;
                 // the skin list is written beside the old one first, so a failure on either side changes neither
                 let active = dir.join(format!("{stem}.pak")).is_file();
-                // a copy that is off keeps its lines too (turning it off only renames it): rebuilt, they are replaced
-                let manifest = if on || active || exists {
+                // a copy that is off keeps its lines (turning it off only renames it): rebuilt, they are replaced, never added back
+                let manifest = if on || active || (exists && lists_owner(&content, &owner)) {
                     Some(stage_manifest(&content, &lines, &owner)?)
                 } else { None };
                 let (pak, undo) = match install(&base, &dir, &stem, on) {
@@ -1552,6 +1558,25 @@ mod tests {
         std::fs::write(&src, b"src").unwrap();
         std::fs::write(dir.path().join("Skin (Galacta Gold)_9999999_P.pak"), b"a user's mod").unwrap();
         check_orphan_copy(&src, &owner_id(&src).unwrap()).unwrap();
+        // two sources with that name: the first one's copy is proved by the first one, so the second converts too
+        let gold = dir.path().join("Skin (Galacta Gold)_9_P.utoc");
+        let gold2 = dir.path().join("Skin (Galacta Gold)_99_P.utoc");
+        std::fs::write(&gold, b"one").unwrap();
+        std::fs::write(&gold2, b"two").unwrap();
+        let first = owner_id(&gold).unwrap();
+        std::fs::write(dir.path().join(format!("{}.pak", copy_stem(&gold, &first).unwrap())), b"copy").unwrap();
+        check_orphan_copy(&gold2, &owner_id(&gold2).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn an_off_copy_is_put_back_in_the_skin_list_only_while_listed() {
+        let content = tempfile::tempdir().unwrap();
+        let list = content.path().join("Marvel").join("ProjectGalacta");
+        assert!(!lists_owner(content.path(), "GAbc"));
+        std::fs::create_dir_all(&list).unwrap();
+        std::fs::write(list.join("skins.txt"), "1026|1026001|/Game/ProjectGalacta/GABC/Mesh|x|y|0\r\n").unwrap();
+        assert!(lists_owner(content.path(), "GAbc"));
+        assert!(!lists_owner(content.path(), "GOther"));
     }
 
     #[test]

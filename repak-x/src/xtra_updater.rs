@@ -332,6 +332,8 @@ function Save-State([string]$phase) {
 if ($keep) {
     try {
         Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction SilentlyContinue
+        # an earlier run's files would be inventoried and put back with this one's
+        if (Test-Path -LiteralPath $backup) { throw "an earlier update's files are still in use" }
         Copy-Item -LiteralPath $target -Destination $backup -Recurse -Force
         $base = & $full $backup # as Get-ChildItem spells it: a short 8.3 temp path would cut the wrong length
         $kept = @(Get-ChildItem -LiteralPath $base -Recurse -File | ForEach-Object { $_.FullName.Substring($base.Length).TrimStart('\') })
@@ -408,7 +410,10 @@ if ($env:RX_TEST -ne '1') {
         while (-not (Test-Path -LiteralPath $marker) -and -not $started.HasExited -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200 }
     }
     Remove-Item Env:REPAKXTRA_INSTALL_READY -ErrorAction SilentlyContinue
-    if (-not (& $said)) {
+    $ready = & $said
+    # gone now, not with the folder below: the new copy moves its shortcuts once it is (xtra_updater.rs accepted)
+    if ($ready) { Remove-Item -LiteralPath $marker -Force -ErrorAction SilentlyContinue }
+    if (-not $ready) {
         if ($started) {
             Stop-Process -Id $started.Id -Force -ErrorAction SilentlyContinue
             $null = $started.WaitForExit(10000) # its files stay locked until it is gone
@@ -865,7 +870,7 @@ mod tests {
     fn a_leftover_that_cannot_be_cleared_stops_the_update_before_anything_changes() {
         use std::os::windows::fs::OpenOptionsExt;
         let r = root("stale-locked");
-        let left = r.join("update").join("extracted");
+        let left = r.join("update").join("previous"); // unpacking would go ahead: only the guard stops it
         fs::create_dir_all(&left).unwrap();
         fs::write(left.join("dropped.dll"), b"from an older release").unwrap();
         // readable, so only its delete fails (as when a virus scan holds it)
@@ -873,7 +878,6 @@ mod tests {
         let (ok, app) = apply(&r, &[("repakxtra.exe", b"new exe")]);
         drop(lock);
         assert!(!ok);
-        assert!(!app.join("dropped.dll").exists());
         assert_eq!(fs::read(app.join("repakxtra.exe")).unwrap(), b"old exe");
         let _ = fs::remove_dir_all(r.parent().unwrap());
     }
@@ -1138,6 +1142,13 @@ mod tests {
     /// install's start: `end` ends setup.cmd, `installed` is what the target holds before (another installed copy).
     fn install_start(tag: &str, new_app: &[u8], edition: &str, end: &str, in_place: bool, installed: &[(&str, &[u8])])
         -> (std::process::Child, PathBuf, PathBuf) {
+        let (script, app, target, ()) = install_start_with(tag, new_app, edition, end, in_place, installed, |_| ());
+        (script, app, target)
+    }
+
+    /// install_start, with `before` given the update folder just before the script starts (what it returns is kept).
+    fn install_start_with<T>(tag: &str, new_app: &[u8], edition: &str, end: &str, in_place: bool, installed: &[(&str, &[u8])],
+        before: impl FnOnce(&Path) -> T) -> (std::process::Child, PathBuf, PathBuf, T) {
         let r = plain_root(tag);
         let (temp, payload) = (r.join("update"), r.join("payload"));
         let app = r.join("app");
@@ -1152,13 +1163,14 @@ mod tests {
         fs::write(payload.join("edition.json"), format!("{{\"edition\":\"{edition}\"}}")).unwrap();
         let setup = temp.join("repak-xtra-setup.cmd");
         fs::write(&setup, format!("@echo off\r\nset \"args=%*\"\r\nset \"dir=%args:*/D=%\"\r\nset \"dir=%dir:~1%\"\r\nmkdir \"%dir%\" 2>nul\r\ncopy /y \"{}\\*\" \"%dir%\\\" >nul\r\n{end}\r\n", payload.display())).unwrap();
+        let kept = before(&temp);
         let script = fixture_powershell(RUN_INSTALLER)
             .env("RX_SHA256", crate::xtra_update::sha256_file(&setup).unwrap())
             .env("RX_PID", exited_pid()).env("RX_INSTALLER", &setup).env("RX_TEMP", &temp).env("RX_APP", &app)
             .env("RX_EXE", app.join("run.cmd")).env("RX_TARGET", &target).env("RX_EDITION", crate::xtra_edition::NAME)
             .env("RX_TEST", "2").env("RX_WAIT", "2").env("RX_HEALTH", "5")
             .spawn().unwrap();
-        (script, app, target)
+        (script, app, target, kept)
     }
 
     #[test]
@@ -1272,6 +1284,23 @@ mod tests {
         assert_eq!(code, Some(2));
         assert_eq!(fs::read(app.join("run.cmd")).unwrap(), OLD_APP, "the backup went back over the installed copy");
         assert!(old_reopened(&app));
+        let _ = fs::remove_dir_all(app.parent().unwrap().parent().unwrap());
+    }
+
+    #[test]
+    fn an_installed_copy_never_takes_files_from_an_earlier_runs_backup() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (mut script, app, _, lock) = install_start_with("inst-stale", EXITS, crate::xtra_edition::NAME, "exit /b 0", true, &[], |temp| {
+            fs::create_dir_all(temp.join("previous")).unwrap();
+            fs::write(temp.join("previous").join("stale.dat"), b"another version's file").unwrap();
+            // readable, so only its delete fails (as when a virus scan holds it)
+            fs::OpenOptions::new().read(true).share_mode(1).open(temp.join("previous").join("stale.dat")).unwrap()
+        });
+        let code = script.wait().unwrap().code();
+        drop(lock);
+        assert_eq!(code, Some(1), "refused before setup");
+        assert!(!app.join("stale.dat").exists());
+        assert_eq!(fs::read(app.join("run.cmd")).unwrap(), OLD_APP);
         let _ = fs::remove_dir_all(app.parent().unwrap().parent().unwrap());
     }
 
