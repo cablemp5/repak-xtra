@@ -458,34 +458,37 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
           {inGroup.map(s => {
             const name = st.names[s.id]
             const portrait = getHeroImageById(/^ult-(\d+)-/.exec(s.id)?.[1])
+            const kind = name ? 'yours' : 'game'
+            const isPlaying = playing === `${s.id}:${kind}`
+            const previewLabel = `${isPlaying ? 'Stop' : 'Play'} ${s.name}: ${name ?? "game sound"}`
+            const needsKit = !name && !st.can_play_original
             const busy = reading[s.id]?.name
             return (
               <li key={s.id} data-snd-slot={s.id} className={`snd-slot${name ? ' is-set' : ''}${over === s.id ? ' is-over' : ''}`}
                 onClick={e => { if (!(e.target as HTMLElement).closest('button') && !busy && !clearing) void browse(s) }}>
-                <span className="snd-icon" aria-hidden>{portrait ? <img src={portrait} alt="" /> : <Volume2 size={16} />}</span>
+                <button type="button" className="snd-icon" onClick={() => void play(s, kind)} disabled={needsKit || Boolean(busy) || clearing}
+                  aria-label={previewLabel} title={needsKit ? "Playing the game's sound needs the preview kit (Setup)" : previewLabel}>
+                  {isPlaying ? <Square size={14} aria-hidden /> : portrait ? <img src={portrait} alt="" /> : <Volume2 size={16} aria-hidden />}
+                </button>
                 <span className="snd-text">
                   <span className="snd-name">{s.name}{q && <span className="snd-in"> · {groupOf(s)}</span>}</span>
                   <span className="snd-hint">{busy ? <span className="t-shimmer">Reading {busy}</span>
                     : <span>{name ?? 'Drop an audio file or click to browse'}</span>}</span>
                 </span>
                 <span className="snd-tools">
-                  <button type="button" className="snd-play" disabled={!st.can_play_original} onClick={() => void play(s, 'game')}
-                    title={st.can_play_original ? (playing === `${s.id}:game` ? 'Stop' : "Play the game's sound") : "Playing the game's sound needs the preview kit (Setup)"}
-                    aria-label={`Play the game's ${s.name}`}>
-                    {playing === `${s.id}:game` ? <Square size={12} aria-hidden /> : <Play size={12} aria-hidden />}Game
-                  </button>
-                  {name && <>
-                    <button type="button" className="snd-play" disabled={clearing} onClick={() => void play(s, 'yours')} title={playing === `${s.id}:yours` ? 'Stop' : 'Play yours'} aria-label={`Play your ${s.name}`}>
-                      {playing === `${s.id}:yours` ? <Square size={12} aria-hidden /> : <Play size={12} aria-hidden />}Yours
-                    </button>
-                    <span className="snd-sep" aria-hidden />{/* apart from Yours, so a play click never lands on clear */}
-                    <button type="button" className="lo-icon" disabled={Boolean(busy) || clearing || Boolean(making)} onClick={() => void clear(s)} title="Back to the game's sound" aria-label={`Remove your ${s.name}`}><X size={14} /></button>
-                  </>}
                   <button type="button" className="lo-text-btn snd-browse" aria-haspopup="menu" aria-expanded={menuFor?.slot.id === s.id} disabled={Boolean(busy) || clearing}
                     onClick={e => { const anchor = e.currentTarget; setMenuFor(m => m?.slot.id === s.id ? null : { slot: s, anchor }) }} title="Pick one of the app's own sounds">
-                    Built-in<ChevronDown size={14} aria-hidden />
+                    Built in<ChevronDown size={14} aria-hidden />
                   </button>
-                  <button type="button" className="lo-text-btn snd-browse" disabled={Boolean(busy) || clearing} onClick={() => void browse(s)}>{name ? 'Replace' : 'Browse'}</button>
+                  <button type="button" className="lo-text-btn snd-browse" disabled={Boolean(busy) || clearing} onClick={() => void browse(s)}>Browse</button>
+                  {name && <>
+                    <button type="button" className="snd-play" disabled={!st.can_play_original} onClick={() => void play(s, 'game')}
+                      title={st.can_play_original ? "Compare with the game's sound" : "Playing the game's sound needs the preview kit (Setup)"}
+                      aria-label={`${playing === `${s.id}:game` ? 'Stop' : 'Play'} the game's ${s.name}`}>
+                      {playing === `${s.id}:game` ? <Square size={12} aria-hidden /> : <Play size={12} aria-hidden />}Game
+                    </button>
+                    <button type="button" className="lo-icon" disabled={Boolean(busy) || clearing || Boolean(making)} onClick={() => void clear(s)} title="Back to the game's sound" aria-label={`Remove your ${s.name}`}><X size={14} /></button>
+                  </>}
                 </span>
               </li>
             )
