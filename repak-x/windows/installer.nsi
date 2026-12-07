@@ -666,8 +666,10 @@ Section Install
   {{/each}}
 
   ; Keep a launchable exe throughout extraction. The old copy can recover an interrupted update.
+  ; One fixed name, so a retry or the uninstaller removes what an interrupted run left.
+  StrCpy $R8 "$INSTDIR\${MAINBINARYNAME}.exe.partial"
   ClearErrors
-  GetTempFileName $R8 "$INSTDIR"
+  Delete "$R8"
   IfErrors main_exe_failed
   File "/oname=$R8" "${MAINBINARYSRCPATH}"
   IfErrors main_exe_failed
@@ -799,6 +801,7 @@ Section Uninstall
   ; Delete the app directory and its content from disk
   ; Copy main executable
   Delete "$INSTDIR\${MAINBINARYNAME}.exe"
+  Delete "$INSTDIR\${MAINBINARYNAME}.exe.partial" ; repakxtra: what an interrupted install left
 
   ; Delete resources
   {{#each resources}}
