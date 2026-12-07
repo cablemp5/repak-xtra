@@ -22,8 +22,12 @@ fn require_idle_update(dir: &Path) -> Result<(), String> {
     if state.try_exists().map_err(|e| e.to_string())? {
         let app = std::fs::read(&state).ok().and_then(|data| serde_json::from_slice::<serde_json::Value>(&data).ok())
             .and_then(|record| record["app"].as_str().map(str::to_owned));
-        // its copy was deleted or moved (the drive is there, the folder is not): nothing would ever finish it
-        let gone = app.as_deref().map(Path::new).is_some_and(|a| a.try_exists().is_ok_and(|e| !e) && a.ancestors().last().is_some_and(Path::exists));
+        // its copy was deleted, uninstalled (only the Logs it wrote are left) or moved, on a drive that is there: nothing
+        // would ever finish it. A folder that cannot be read is not gone
+        let gone = app.as_deref().map(Path::new).is_some_and(|a| a.ancestors().last().is_some_and(Path::exists) && match std::fs::read_dir(a) {
+            Ok(mut left) => left.all(|e| e.is_ok_and(|e| e.file_name().eq_ignore_ascii_case("Logs"))),
+            Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+        });
         if gone && std::fs::remove_file(&state).is_ok() { return Ok(()) }
         return Err(format!("Start the copy in {} to finish its previous update, then try again.",
             app.as_deref().unwrap_or("the installation folder")));
@@ -1291,6 +1295,12 @@ mod tests {
         fs::write(&state, serde_json::json!({ "app": dir.path().join("cannot<check") }).to_string()).unwrap();
         assert!(require_idle_update(dir.path()).is_err());
         assert!(state.exists());
+        // uninstalled: the uninstaller leaves the folder when it holds Logs
+        fs::create_dir_all(dir.path().join("uninstalled").join("Logs")).unwrap();
+        fs::write(dir.path().join("uninstalled").join("Logs").join("app.log"), b"log").unwrap();
+        fs::write(&state, serde_json::json!({ "app": dir.path().join("uninstalled") }).to_string()).unwrap();
+        require_idle_update(dir.path()).unwrap();
+        assert!(!state.exists());
     }
 
     #[test]

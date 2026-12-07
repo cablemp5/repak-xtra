@@ -110,12 +110,6 @@ fn legacy_portrait_key(path: &Path) -> String {
     crate::xtra_bundle::base(path).to_string_lossy().replace('/', "\\").to_ascii_lowercase()
 }
 
-/// The whole name, never cut to a copy name's length: two long names that differ late are two mods.
-fn clean_source_name(path: &Path) -> String {
-    let stem = crate::xtra_bundle::stem_of(path);
-    bare(&stem).trim_start_matches('!').to_ascii_lowercase()
-}
-
 fn same_dir(a: &Path, b: &Path) -> bool {
     match (a.parent(), b.parent()) {
         (Some(pa), Some(pb)) => crate::xtra_bundle::same_name(pa, pb),
@@ -423,9 +417,12 @@ pub(crate) fn prepare_batch_replacement(moves: &[(PathBuf, PathBuf)], old: &[&Pa
         let candidates: Vec<&Path> = if incoming.len() == 1 && one_mod {
             old_utocs.iter().copied().filter(|o| same_dir(o, dest)).collect()
         } else {
-            let dest_clean = clean_source_name(dest);
+            // Quick Organize's own rule, the one it retired the old files by: Skin_1_P and Skin_2_P are two mods. The whole
+            // name, never cut to a copy name's length: two long names that differ late are two mods
+            let clean = |p: &Path| p.file_name().map(|n| crate::get_clean_base_name(&n.to_string_lossy()).to_ascii_lowercase());
+            let dest_clean = clean(dest);
             old_utocs.iter().copied()
-                .filter(|o| same_dir(o, dest) && (crate::xtra_bundle::same_name(o, dest) || clean_source_name(o) == dest_clean))
+                .filter(|o| same_dir(o, dest) && (crate::xtra_bundle::same_name(o, dest) || clean(o) == dest_clean))
                 .collect()
         };
         if let Some(transfer) = select_transfer(&candidates, staged, &state)? {
@@ -1780,27 +1777,29 @@ mod tests {
     #[test]
     fn an_unrelated_mod_in_a_batch_never_takes_a_converted_ones_copy() {
         // Quick Organize: converted A comes back as a PAK-only build and unrelated IoStore B is new, in one batch
-        let root = tempfile::tempdir().unwrap();
-        let mods = root.path().join("mods");
-        let staged = root.path().join("staged");
-        std::fs::create_dir_all(&mods).unwrap();
-        std::fs::create_dir_all(&staged).unwrap();
-        with_test_store(root.path().join("galacta-state.json"), || {
-            let a = write_bundle(&mods, "A_9999999_P", "bak_repak", "a1");
-            let owner = owner_id(&a[1]).unwrap();
-            write_bundle(&mods, &format!("A (Galacta {owner})_9999999_P"), "pak", "copy");
-            std::fs::write(staged.join("A_9999999_P.pak"), b"a2").unwrap();
-            let b = write_bundle(&staged, "B_9999999_P", "pak", "b");
-            let moves = vec![
-                (staged.join("A_9999999_P.pak"), mods.join("A_9999999_P.pak")),
-                (b[0].clone(), mods.join("B_9999999_P.pak")),
-                (b[1].clone(), mods.join("B_9999999_P.utoc")),
-                (b[2].clone(), mods.join("B_9999999_P.ucas")),
-            ];
-            let old: Vec<&PathBuf> = a.iter().collect();
-            let replacement = prepare_batch_replacement(&moves, &old).unwrap();
-            assert!(replacement.transfers.is_empty(), "{:?}", replacement.transfers);
-        });
+        for (a_name, b_name) in [("A_9999999_P", "B_9999999_P"), ("Skin_1_P", "Skin_2_P")] {
+            let root = tempfile::tempdir().unwrap();
+            let mods = root.path().join("mods");
+            let staged = root.path().join("staged");
+            std::fs::create_dir_all(&mods).unwrap();
+            std::fs::create_dir_all(&staged).unwrap();
+            with_test_store(root.path().join("galacta-state.json"), || {
+                let a = write_bundle(&mods, a_name, "bak_repak", "a1");
+                let owner = owner_id(&a[1]).unwrap();
+                write_bundle(&mods, &copy_stem(&a[0], &owner).unwrap(), "pak", "copy");
+                std::fs::write(staged.join(format!("{a_name}.pak")), b"a2").unwrap();
+                let b = write_bundle(&staged, b_name, "pak", "b");
+                let moves = vec![
+                    (staged.join(format!("{a_name}.pak")), mods.join(format!("{a_name}.pak"))),
+                    (b[0].clone(), mods.join(format!("{b_name}.pak"))),
+                    (b[1].clone(), mods.join(format!("{b_name}.utoc"))),
+                    (b[2].clone(), mods.join(format!("{b_name}.ucas"))),
+                ];
+                let old: Vec<&PathBuf> = a.iter().collect();
+                let replacement = prepare_batch_replacement(&moves, &old).unwrap();
+                assert!(replacement.transfers.is_empty(), "{:?}", replacement.transfers);
+            });
+        }
     }
 
     #[test]
