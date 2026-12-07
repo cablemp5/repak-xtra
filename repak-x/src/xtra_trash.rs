@@ -53,12 +53,13 @@ pub(crate) fn move_file_if(from: &Path, to: &Path, same_drive: bool, allowed: &d
         let _ = fs::remove_file(&part); // a partial copy is not data: the original is still there
         return Err(e);
     }
-    crate::xtra_galacta::carry_owner(id, from, to); // a copy has a new file id
     // the original is still in use: drop the copy, or it would sit in the trash forever with no record
     sync(to).and_then(|()| fs::remove_file(from)).map_err(|e| {
         let _ = fs::remove_file(to);
         e
-    })
+    })?;
+    crate::xtra_galacta::carry_owner(id, from, to); // a copy has a new file id: only once the move is made
+    Ok(())
 }
 
 /// A read-only file cannot be opened for it: left to Windows.
@@ -782,11 +783,7 @@ fn restore_whole(records: &[(PathBuf, PathBuf, PathBuf)], same_drive: bool) -> R
             return fs::remove_file(&p).map_err(|e| format!("{}: {e}", p.display()));
         }
         let _ = fs::remove_file(&p); // never into a leftover of that name, which could be a second name of a mod
-        let id = crate::xtra_galacta::id_before_copy(trashed);
         let r = fs::copy(trashed, &p).and_then(|_| sync(&p)).map_err(|e| format!("{}: {e}", original.display()));
-        if r.is_ok() {
-            crate::xtra_galacta::carry_owner(id, trashed, &p); // the copy keeps its file id when renamed into place
-        }
         parts.insert(original, p);
         r
     });
@@ -809,7 +806,8 @@ fn restore_whole(records: &[(PathBuf, PathBuf, PathBuf)], same_drive: bool) -> R
     let mut done: Vec<&(PathBuf, PathBuf, PathBuf)> = Vec::new();
     for r in &order {
         let moved = match parts.get(r.2.as_path()) {
-            Some(part) => name_copy(part, &r.2),
+            // a copy has a new file id: its Galacta owner follows it once it is in place
+            Some(part) => name_copy(part, &r.2).inspect(|()| crate::xtra_galacta::carry_owner(crate::xtra_galacta::id_before_copy(&r.1), &r.1, &r.2)),
             None if r.2.exists() => Err(io::Error::new(io::ErrorKind::AlreadyExists, "a file with this name is there again")),
             None => fs::rename(&r.1, &r.2),
         };
