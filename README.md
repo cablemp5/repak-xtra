@@ -264,11 +264,12 @@ npm install
 npm run build
 cd ..
 $env:SKIP_UASSET_TOOL_BUILD = '1'
-cargo build --release --target x86_64-pc-windows-msvc --features custom-protocol
+cargo build --profile testcopy --target x86_64-pc-windows-msvc --features custom-protocol
 ```
 
 It then copies `REPAK-X.exe` as `repakxtra.exe`, with the asset tool and `data\character_data.json`, into the output folder.
-`-Release` uses `npm ci` and `cargo build --locked` instead, so it builds exactly the versions CI tested.
+A test build skips the `dotnet publish` steps when tools built from the same source are kept in `target\uassettool-<id>-<publish>\`.
+`-Release` uses `npm ci`, fresh tools, and `cargo build --release --locked` instead, so it builds exactly the versions CI tested (`-Installer` also builds on `release`).
 </details>
 
 ### Checks

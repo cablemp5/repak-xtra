@@ -104,7 +104,7 @@ Use-UatPatches {
     Run { dotnet publish UAssetToolRivals/src/UAssetTool/UAssetTool.csproj -c Release -r win-x64 -p:PublishAot=true -p:TrimMode=partial -p:PublishSingleFile=false -p:IlcOptimizationPreference=Speed -p:DebugType=none -p:DebugSymbols=false -o target/uassettool-cli }
 }
 Write-UatSource
-Save-UatCache $PSScriptRoot
+if ($Test) { Save-UatCache $PSScriptRoot } # never a release's step: a cache error must not stop one
 }
 # A release must say what its tools were built from (xtra_vfx.rs tools_id), or every user's mods are checked again
 if ($Release -and -not (Test-Path target\uassettool\UAssetTool.source)) { throw 'target\uassettool has no UAssetTool.source: build once without -SkipTools.' }

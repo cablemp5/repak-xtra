@@ -77,10 +77,15 @@ function Write-UatSource {
     foreach ($dir in @('target\uassettool', 'target\uassettool-cli')) { [IO.File]::WriteAllText((Join-Path (Join-Path $PSScriptRoot '..') "$dir\UAssetTool.source"), $id) }
 }
 # Test builds reuse the tools built from the same source (Get-UatSourceId) instead of publishing both again: each source
-# keeps both tools in target\uassettool-<id>\, so the two editions no longer rebuild over each other. Releases always
+# keeps both tools in target\uassettool-<id>-<publish>\, so the two editions no longer rebuild over each other. Releases always
 # publish fresh tools (build.ps1). An entry appears under its name only once both tools are in it (written aside, then
 # renamed), and only the newest three are kept.
-function Get-UatCache([string]$root) { Join-Path $root "target\uassettool-$(Get-UatSourceId)" }
+# The folder name also carries build.ps1's publish commands, so a changed publish flag builds fresh tools
+function Get-UatCache([string]$root) {
+    $publish = (Select-String -LiteralPath (Join-Path $root 'build.ps1') -Pattern 'dotnet publish' -ErrorAction SilentlyContinue | ForEach-Object Line) -join "`n"
+    $bytes = [Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($publish))
+    Join-Path $root "target\uassettool-$(Get-UatSourceId)-$(-join ($bytes[0..3] | ForEach-Object { $_.ToString('x2') }))"
+}
 function Restore-UatCache([string]$root) {
     $cache = Get-UatCache $root
     $id = Get-UatSourceId
@@ -91,7 +96,8 @@ function Restore-UatCache([string]$root) {
     if (-not (Test-Path -LiteralPath "$cache\uassettool\UAssetTool.dll") -or -not (Test-Path -LiteralPath "$cache\uassettool-cli\UAssetTool.exe")) { return $false }
     foreach ($dir in 'uassettool', 'uassettool-cli') {
         $dest = Join-Path $root "target\$dir"
-        Remove-Item -LiteralPath $dest -Recurse -Force -ErrorAction SilentlyContinue
+        # Stop when a running copy holds a tool open: copying into the folder left behind would keep the old tool
+        if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Recurse -Force -ErrorAction Stop }
         Copy-Item -LiteralPath "$cache\$dir" -Destination $dest -Recurse
     }
     (Get-Item -LiteralPath $cache).LastWriteTime = Get-Date # the newest three are the ones last used
@@ -105,6 +111,8 @@ function Save-UatCache([string]$root) {
     foreach ($dir in 'uassettool', 'uassettool-cli') { Copy-Item -LiteralPath (Join-Path $root "target\$dir") -Destination "$temp\$dir" -Recurse }
     Remove-Item -LiteralPath $cache -Recurse -Force -ErrorAction SilentlyContinue
     Rename-Item -LiteralPath $temp -NewName (Split-Path $cache -Leaf)
-    Get-ChildItem -LiteralPath (Join-Path $root 'target') -Directory | Where-Object Name -match '^uassettool-[0-9a-f]{64}$' |
-        Sort-Object LastWriteTime -Descending | Select-Object -Skip 3 | Remove-Item -Recurse -Force
+    $entries = @(Get-ChildItem -LiteralPath (Join-Path $root 'target') -Directory | Where-Object Name -match '^uassettool-[0-9a-f]{64}-[0-9a-f]{8}(\.partial-\d+)?$')
+    $entries | Where-Object Name -notlike '*.partial-*' | Sort-Object LastWriteTime -Descending | Select-Object -Skip 3 | Remove-Item -Recurse -Force
+    # what a stopped build left half written
+    $entries | Where-Object { $_.Name -like '*.partial-*' -and $_.LastWriteTime -lt (Get-Date).AddDays(-1) } | Remove-Item -Recurse -Force
 }
