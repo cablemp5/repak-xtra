@@ -507,7 +507,7 @@ fn check_orphan_copy(original: &Path, owner: &str) -> Result<(), String> {
             return Err("An earlier Galacta copy of this mod is in the Mods folder. Move that copy out of the Mods folder before converting this source again.".into());
         }
         let Some((name, id)) = bare(&stem).rsplit_once(" (galacta g") else { continue };
-        let Some(id) = id.strip_suffix(')') else { continue };
+        let Some(id) = id.strip_suffix(')').filter(|id| is_owner_id(id)) else { continue }; // a user's "Skin (Galacta Gold)" is no copy
         let id_lower = format!("g{id}");
         if name.trim_start_matches('!') == source && id_lower != owner_lower {
             copy_ids.insert(id_lower);
@@ -1277,7 +1277,8 @@ pub async fn xtra_galacta_make(window: tauri::Window, path: String, name: String
                 crate::xtra_lock::change(&[dir.join(format!("{stem}.pak"))]).map_err(crate::xtra_lock::plain)?;
                 // the skin list is written beside the old one first, so a failure on either side changes neither
                 let active = dir.join(format!("{stem}.pak")).is_file();
-                let manifest = if on || active {
+                // a copy that is off keeps its lines too (turning it off only renames it): rebuilt, they are replaced
+                let manifest = if on || active || exists {
                     Some(stage_manifest(&content, &lines, &owner)?)
                 } else { None };
                 let (pak, undo) = match install(&base, &dir, &stem, on) {
@@ -1545,6 +1546,12 @@ mod tests {
         assert!(is_galacta_copy(Path::new(&format!("Skin (Galacta G{})_9999999_P.utoc", "0a".repeat(16)))));
         assert!(is_galacta_copy(Path::new("Skin (Galacta Gx00000000000000ff)_9999999_P.utoc")));
         assert!(is_galacta_copy(Path::new("Skin (Galacta)_9999999_P.utoc")));
+        // and it never stops its namesake from being converted
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("Skin_9999999_P.utoc");
+        std::fs::write(&src, b"src").unwrap();
+        std::fs::write(dir.path().join("Skin (Galacta Gold)_9999999_P.pak"), b"a user's mod").unwrap();
+        check_orphan_copy(&src, &owner_id(&src).unwrap()).unwrap();
     }
 
     #[test]

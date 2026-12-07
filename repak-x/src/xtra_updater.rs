@@ -129,8 +129,11 @@ $waitFor = [int]$env:RX_PID
 while (Get-Process -Id $waitFor -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 300 }
 
 $extracted = Join-Path $temp 'extracted'
-# what an earlier update cut off or refused left here would be copied in with this one
-Remove-Item -LiteralPath $extracted -Recurse -Force -ErrorAction SilentlyContinue
+# what an earlier update or installer run cut off or refused left here would be copied in, or put back, with this one
+foreach ($left in @($extracted, (Join-Path $temp 'previous'))) {
+    Remove-Item -LiteralPath $left -Recurse -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $left) { Fail "An earlier update's files are still in use, so nothing was changed. Restart Windows, then update again." }
+}
 try { Expand-Archive -LiteralPath $zip -DestinationPath $extracted -Force }
 catch { Fail "The update could not be unpacked, so nothing was changed. Download it from github.com/cablemp5/repak-xtra/releases" }
 
@@ -471,7 +474,20 @@ pub fn xtra_started_ok() {
         Ok(id) if id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()) => format!("started-{id}"),
         _ => "started".to_owned(), // a zip updater, including one from before the installer
     };
-    started_ok_in(&update_dir(), &marker, crate::xtra_migrate::after_start, || std::env::remove_var(crate::xtra_migrate::MOVED_FROM));
+    let said = update_dir().join(&marker);
+    started_ok_in(&update_dir(), &marker, || crate::xtra_migrate::after_start(move || accepted(&said, std::time::Duration::from_secs(90))),
+        || std::env::remove_var(crate::xtra_migrate::MOVED_FROM));
+}
+
+/// RUN_INSTALLER deletes the update folder, marker and all, once it has taken the marker. One that read it too late
+/// stops this copy and leaves the marker: shortcuts never follow a copy it is about to uninstall.
+fn accepted(marker: &Path, within: std::time::Duration) -> bool {
+    let end = std::time::Instant::now() + within;
+    while marker.exists() {
+        if std::time::Instant::now() >= end { return false }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    true
 }
 
 /// Writes the marker, then finishes a move only once the script can see it: without it the script undoes the install,
@@ -842,6 +858,47 @@ mod tests {
         let (ok, app) = apply(&r, &[("repakxtra.exe", b"new exe")]);
         assert!(ok);
         assert!(!app.join("dropped.dll").exists());
+        let _ = fs::remove_dir_all(r.parent().unwrap());
+    }
+
+    #[test]
+    fn a_leftover_that_cannot_be_cleared_stops_the_update_before_anything_changes() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let r = root("stale-locked");
+        let left = r.join("update").join("extracted");
+        fs::create_dir_all(&left).unwrap();
+        fs::write(left.join("dropped.dll"), b"from an older release").unwrap();
+        // readable, so only its delete fails (as when a virus scan holds it)
+        let lock = fs::OpenOptions::new().read(true).share_mode(1).open(left.join("dropped.dll")).unwrap();
+        let (ok, app) = apply(&r, &[("repakxtra.exe", b"new exe")]);
+        drop(lock);
+        assert!(!ok);
+        assert!(!app.join("dropped.dll").exists());
+        assert_eq!(fs::read(app.join("repakxtra.exe")).unwrap(), b"old exe");
+        let _ = fs::remove_dir_all(r.parent().unwrap());
+    }
+
+    #[test]
+    fn a_backup_an_earlier_run_left_is_never_put_back() {
+        let r = plain_root("stale-backup");
+        fs::create_dir_all(r.join("update").join("previous")).unwrap();
+        fs::write(r.join("update").join("previous").join("added.dll"), b"another install's file").unwrap();
+        let (code, app) = started_app(&r, EXITS);
+        assert_eq!(code, Some(2));
+        assert!(!app.join("added.dll").exists(), "a file the update added goes, never comes back from an old backup");
+        let _ = fs::remove_dir_all(r.parent().unwrap());
+    }
+
+    #[test]
+    fn shortcuts_wait_until_the_script_has_kept_the_install() {
+        let r = plain_root("accepted");
+        let marker = r.join("started-x");
+        fs::write(&marker, b"x").unwrap();
+        assert!(!accepted(&marker, std::time::Duration::from_millis(300)), "a script that rolled back leaves the marker");
+        let m = marker.clone();
+        let script = std::thread::spawn(move || { std::thread::sleep(std::time::Duration::from_millis(300)); fs::remove_file(m).unwrap() });
+        assert!(accepted(&marker, std::time::Duration::from_secs(10)));
+        script.join().unwrap();
         let _ = fs::remove_dir_all(r.parent().unwrap());
     }
 
