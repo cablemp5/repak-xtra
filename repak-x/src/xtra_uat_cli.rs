@@ -796,7 +796,7 @@ mod tests {
         let t = std::time::Instant::now();
         let late = |ms: u128| move || t.elapsed().as_millis() > ms;
         assert!(!run_until(&mut ping(), &late(200)).unwrap().0, "a one-shot run");
-        assert!(run_output(std::process::Command::new("no such program"), &|| true).unwrap().is_none(), "never started for nobody");
+        assert!(run_output(crate::hidden_command("no such program"), &|| true).unwrap().is_none(), "never started for nobody");
         assert!(run_until(crate::hidden_command("cmd").args(["/c", "echo said 1>&2"]), &|| false).is_ok_and(|(ok, log)| ok && log.contains("said")));
         // a serving one, which writes lines and never answers
         let mut s = server_of(ping()).unwrap();

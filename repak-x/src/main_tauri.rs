@@ -4059,27 +4059,37 @@ fn clipboard_command(script: &str, text: &str) -> std::process::Command {
 
 /// repakxtra: a console program a test starts (cmd, icacls, ping, powershell), in a console of its own with no window.
 /// A test run without a console (an agent or an editor starting it detached) otherwise opens an empty terminal for each.
-#[cfg(all(test, target_os = "windows"))]
+#[cfg(test)]
 pub(crate) fn hidden_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
-    use std::os::windows::process::CommandExt;
+    #[allow(unused_mut)]
     let mut cmd = std::process::Command::new(program);
-    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
     cmd
 }
 
 #[cfg(all(test, target_os = "windows"))]
-mod clipboard_tests {
+mod hidden_command_tests {
     #[test]
-    fn a_test_helper_gets_a_console_of_its_own_never_the_tests() {
-        // without CREATE_NO_WINDOW the child shares this run's console, or opens a visible one when the run has none
-        let script = "Add-Type -Namespace RX -Name Con -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern uint GetConsoleProcessList(uint[] l, uint n);'
+    fn a_test_helper_gets_a_console_of_its_own_with_no_window() {
+        // without CREATE_NO_WINDOW the child shares this run's console, or opens a console window when the run has none
+        let script = "Add-Type -Namespace RX -Name Con -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern uint GetConsoleProcessList(uint[] l, uint n); [DllImport(\"kernel32.dll\")] public static extern System.IntPtr GetConsoleWindow();'
 $l = New-Object uint32[] 64; $n = [RX.Con]::GetConsoleProcessList($l, 64)
-if ($n -gt 0 -and $l[0..($n - 1)] -contains [uint32]$env:RX_PARENT) { 'shared' } else { 'own' }";
+if ($n -lt 1 -or $n -gt 64) { \"list $n\" }
+elseif ($l[0..($n - 1)] -contains [uint32]$env:RX_PARENT) { 'shared' }
+elseif ([RX.Con]::GetConsoleWindow() -ne [System.IntPtr]::Zero) { 'window' }
+else { 'own' }";
         let out = super::hidden_command("powershell").args(["-NoProfile", "-NonInteractive", "-Command", script])
             .env_remove("PSModulePath").env("RX_PARENT", std::process::id().to_string()).output().unwrap();
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "own", "{}", String::from_utf8_lossy(&out.stderr));
     }
+}
 
+#[cfg(all(test, target_os = "windows"))]
+mod clipboard_tests {
     #[test]
     fn a_curly_quote_in_a_name_is_copied_as_text_and_nothing_runs() {
         use std::os::windows::process::CommandExt;

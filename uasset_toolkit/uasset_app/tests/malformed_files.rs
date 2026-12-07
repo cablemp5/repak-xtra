@@ -6,6 +6,7 @@
 #![cfg(windows)]
 
 use std::os::windows::io::AsRawHandle;
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -65,6 +66,7 @@ fn run(mode: &str, file: &str, out: &str, limit: Duration) -> Outcome {
         .env(CASE, format!("{mode}|{file}|{out}"))
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
+        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW: a run without a console otherwise opens a terminal for each case
         .spawn()
         .unwrap();
     let status = loop {
