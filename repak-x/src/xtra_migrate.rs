@@ -1,13 +1,13 @@
 //! repakxtra: the move from a zip copy to the installed one. The update (xtra_updater.rs RUN_INSTALLER) installs the app
 //! and starts the installed copy with REPAKXTRA_MOVED_FROM set to the old exe. Once that copy's window has loaded as the
 //! right edition (xtra_started_ok), it points the shortcuts that opened the old exe at itself, makes a Start menu entry
-//! when it has none, and leaves the old folder a note (MOVED.txt) and moved.json. A later start of the old exe opens the
+//! when it has none, and leaves the old folder a note (MOVED.txt) and repakxtra-moved-to.json. A later start of the old exe opens the
 //! installed copy instead (moved_to). The old folder is kept: a later release deletes it.
 
 use std::path::{Path, PathBuf};
 
 pub const MOVED_FROM: &str = "REPAKXTRA_MOVED_FROM";
-const MARK: &str = "moved.json";
+const MARK: &str = "repakxtra-moved-to.json"; // its own name: a flat zip's folder (Downloads) may hold a moved.json
 
 fn same_path(a: &Path, b: &Path) -> bool {
     matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
@@ -30,7 +30,7 @@ fn moved_to_in(dir: &Path, me: &Path) -> Option<PathBuf> {
     let v: serde_json::Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
     if v["edition"].as_str()? != crate::xtra_edition::NAME { return None }
     let to = PathBuf::from(v["exe"].as_str()?);
-    (to.is_file() && !same_path(&to, me)).then_some(to)
+    (to.is_file() && !same_path(&to, me) && edition_of(to.parent()?).as_deref() == Some(crate::xtra_edition::NAME)).then_some(to)
 }
 
 /// Points every shortcut whose target is RX_OLD at RX_NEW (the desktop, the Start menu with its folders, and taskbar
@@ -107,10 +107,18 @@ fn finish_move(old_exe: &Path, exe: &Path, places: &Places) -> Result<String, St
     }
     // the old exe opens this copy from now on (moved_to), and the note says where the app went
     let mark = serde_json::json!({ "edition": crate::xtra_edition::NAME, "exe": exe });
-    std::fs::write(old_dir.join(MARK), mark.to_string()).map_err(|e| e.to_string())?;
+    match std::fs::OpenOptions::new().write(true).create_new(true).open(old_dir.join(MARK)) {
+        Ok(mut f) => std::io::Write::write_all(&mut f, mark.to_string().as_bytes()).map_err(|e| e.to_string())?,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists
+            && moved_to_in(old_dir, old_exe).is_some_and(|p| same_path(&p, exe)) => (),
+        Err(e) => return Err(format!("Kept the existing files in {} ({e})", old_dir.display())),
+    }
     let note = format!("{name} has moved to:\r\n{}\r\n\r\nYour settings, loadouts, and mods stay where they were. Your shortcuts now open the new copy, \
-        and so does the {name} exe in this folder.\r\n\r\nThis folder is no longer used. You can delete it.\r\n", dir.display());
-    let _ = std::fs::write(old_dir.join("MOVED.txt"), note);
+        and so does the {name} exe in this folder.\r\n", dir.display());
+    // never over a file of the user's with this name
+    if let Ok(mut f) = std::fs::OpenOptions::new().write(true).create_new(true).open(old_dir.join("MOVED.txt")) {
+        let _ = std::io::Write::write_all(&mut f, note.as_bytes());
+    }
     Ok(format!("Moved to {}: {moved} shortcuts now open it", dir.display()))
 }
 
@@ -165,6 +173,27 @@ mod tests {
         fs::write(other.join("edition.json"), "{\"edition\":\"another\"}").unwrap();
         assert!(finish_move(&other_exe, &new_exe, &places).is_err());
         assert!(finish_move(&new_exe, &new_exe, &places).is_err());
+        let _ = fs::remove_dir_all(&r);
+    }
+
+    #[test]
+    fn a_move_never_replaces_a_file_of_the_same_name_in_the_old_folder() {
+        let r = std::env::temp_dir().join(format!("repakxtra-migrate-own-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&r);
+        let (old, new) = (r.join("Downloads"), r.join("Programs").join("repakxtra"));
+        for d in [&old, &new] { fs::create_dir_all(d).unwrap() }
+        let edition = format!("{{\"edition\":\"{}\"}}", crate::xtra_edition::NAME);
+        for d in [&old, &new] { fs::write(d.join("edition.json"), &edition).unwrap() }
+        let (old_exe, new_exe) = (old.join("repakxtra.exe"), new.join("repakxtra.exe"));
+        for e in [&old_exe, &new_exe] { fs::write(e, b"exe").unwrap() }
+        // a flat zip unpacked into a folder that already holds the user's own files of these names
+        for f in ["MOVED.txt", "moved.json"] { fs::write(old.join(f), "mine").unwrap() }
+        finish_move(&old_exe, &new_exe, &Places { desktop: None, programs: None, taskbar: None }).unwrap();
+        for f in ["MOVED.txt", "moved.json"] { assert_eq!(fs::read_to_string(old.join(f)).unwrap(), "mine", "{f}") }
+        assert!(moved_to_in(&old, &old_exe).is_some_and(|p| same_path(&p, &new_exe)));
+        fs::write(old.join(MARK), "mine").unwrap();
+        assert!(finish_move(&old_exe, &new_exe, &Places { desktop: None, programs: None, taskbar: None }).is_err());
+        assert_eq!(fs::read_to_string(old.join(MARK)).unwrap(), "mine");
         let _ = fs::remove_dir_all(&r);
     }
 }

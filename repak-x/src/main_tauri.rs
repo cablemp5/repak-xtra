@@ -7150,6 +7150,9 @@ async fn download_update(
     // repakxtra: or an installer, for a release copy only (xtra_update.rs offers it). Its checksum is checked below, and
     // the update script starts it only once the installed folder says it is this edition
     let setup = asset_name.to_ascii_lowercase().ends_with("-setup.exe") && crate::xtra_updater::installs_itself();
+    if setup && (asset_name != xtra_edition::setup_name(&update) || asset_url.rsplit('/').next() != Some(asset_name.as_str())) {
+        return Err("The installer does not match this edition's release.".into());
+    }
     if !crate::xtra_updater::safe_file_name(&asset_name) || !(setup || asset_name.to_ascii_lowercase().ends_with(".zip")) {
         return Err(format!("Unexpected update file name: {asset_name}"));
     }
@@ -7275,9 +7278,13 @@ async fn download_update(
         }
     }
     // repakxtra: a corrupted or swapped download never reaches apply_update
-    if let Err(error) = crate::xtra_update::verify_checksum(&client, &asset_url, &download_path).await {
-        let _ = std::fs::remove_file(&download_path);
-        return Err(error);
+    match crate::xtra_update::verify_checksum(&client, &asset_url, &download_path).await {
+        Ok(digest) if setup => crate::xtra_updater::remember_installer(&download_path, digest),
+        Ok(_) => (),
+        Err(error) => {
+            let _ = std::fs::remove_file(&download_path);
+            return Err(error);
+        }
     }
 
     info!("Update downloaded to: {:?}", download_path);
@@ -9261,8 +9268,7 @@ fn main() {
     };
     // repakxtra: a zip copy the app has moved away from opens the installed copy instead, with its arguments (a link)
     if let Some(installed) = xtra_migrate::moved_to() {
-        let _ = std::process::Command::new(installed).args(std::env::args_os().skip(1)).spawn();
-        return;
+        if std::process::Command::new(installed).args(std::env::args_os().skip(1)).spawn().is_ok() { return; }
     }
     xtra_vfx::tune_dotnet_gc(); // repakxtra: before UAssetTool loads, while no other thread runs
     let moved = xtra_datadir::move_out(); // repakxtra: its data out of Repak X's folder, before anything reads it

@@ -476,6 +476,13 @@ FunctionEnd
 {{/each}}
 
 Function .onInit
+  ; A silent update must match the running app before setup touches files or Installed apps.
+  ${GetOptions} $CMDLINE "/RXAPP=" $R1
+  ${IfNot} ${Errors}
+  ${AndIf} $R1 != "${MAINBINARYNAME}.exe"
+    SetErrorLevel 1
+    Abort
+  ${EndIf}
   ${GetOptions} $CMDLINE "/P" $PassiveMode
   ${IfNot} ${Errors}
     StrCpy $PassiveMode 1

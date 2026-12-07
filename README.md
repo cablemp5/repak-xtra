@@ -34,13 +34,13 @@ the original project.
 You need Windows, Marvel Rivals, and a mod (`.pak`, `.zip`, `.rar`, or `.7z`, no need to unzip it).
 
 1. **Download** the file ending in `-windows-setup.exe` from the [newest release](https://github.com/cablemp5/repak-xtra/releases/latest).
+   Prefer no installer? The file ending in `-windows.zip` holds the same app: unzip it and double-click `repakxtra.exe`.
 2. **Close Marvel Rivals**, then run the setup. If Windows says "Windows protected your PC", click **More info**, then
    **Run anyway**. It needs no admin rights and installs to `%LOCALAPPDATA%\Programs\repakxtra`, with a Start menu and a
    desktop shortcut. Leave **Run repakxtra** checked and click **Finish**.
-3. Prefer no installer? The file ending in `-windows.zip` holds the same app: unzip it and double-click `repakxtra.exe`.
-4. **Click Set up repakxtra.** Four short steps, about two minutes: it finds the game, installs the signature bypass and
+3. **Click Set up repakxtra.** Four short steps, about two minutes: it finds the game, installs the signature bypass and
    Project Galacta, and adds your first mod as a loadout.
-5. **Click Launch.** Your mods load with the game.
+4. **Click Launch.** Your mods load with the game.
 
 <img src=".github/screenshots/onboarding.png" alt="The first-launch setup asking Got mods already?" width="100%">
 

@@ -472,7 +472,7 @@ pub async fn preview_kit_install(app: AppHandle, file: Option<String>) -> Result
             }
             let mut got = download(&app, &release.asset, &downloaded).await;
             if got.is_ok() {
-                got = crate::xtra_update::verify_checksum(&reqwest::Client::new(), &release.asset, &downloaded).await;
+                got = crate::xtra_update::verify_checksum(&reqwest::Client::new(), &release.asset, &downloaded).await.map(|_| ());
             }
             if let Err(e) = got {
                 let _ = fs::remove_file(&downloaded);

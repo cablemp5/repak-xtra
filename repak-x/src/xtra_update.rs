@@ -118,7 +118,7 @@ pub fn check_update_zip(path: &std::path::Path) -> Result<(), String> {
 /// Releases since v0.5.0 (and preview kits) publish `<zip>.sha256` ("<hex>  <name>") beside the zip, and the download must
 /// match it. A release without one (404) is refused. The checksum comes from the same release as the zip: it catches a
 /// corrupted or swapped download, not a release someone else published.
-pub async fn verify_checksum(client: &reqwest::Client, asset_url: &str, path: &std::path::Path) -> Result<(), String> {
+pub async fn verify_checksum(client: &reqwest::Client, asset_url: &str, path: &std::path::Path) -> Result<String, String> {
     let res = client.get(format!("{asset_url}.sha256")).header("User-Agent", "repakxtra").send().await
         .map_err(|e| format!("Could not download the checksum: {e}"))?;
     if res.status() == reqwest::StatusCode::NOT_FOUND {
@@ -136,7 +136,7 @@ pub async fn verify_checksum(client: &reqwest::Client, asset_url: &str, path: &s
         return Err("The download does not match its published checksum. Nothing was changed. Try again.".into());
     }
     crate::ui_log::info("Update", "Download matches the release's checksum");
-    Ok(())
+    Ok(expected)
 }
 
 pub fn sha256_file(path: &std::path::Path) -> Result<String, String> {

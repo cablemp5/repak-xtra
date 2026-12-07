@@ -165,6 +165,9 @@ if ($Release -or $Installer) {
     if ($built.Count -ne 1) { throw "The bundler left $($built.Count) installers in $bundleDir, expected 1." }
     $setup = if ($Release) { "dist\repak-xtra-$editionName-v$appVer-windows-setup.exe" } else { "dist\$($product -replace ' ', '-')-setup.exe" }
     Copy-Item $built[0].FullName $setup -Force
+    # The bundler wrote its bundle type into the exe it packed (3 bytes, same size): the zip ships that exe too, so a
+    # Repair (which compares with the zip) never finds an installed copy's exe changed
+    Copy-Item "target\x86_64-pc-windows-msvc\release\$exeName" "$out\$exeName" -Force
     # Unpacked with 7-Zip, the installer must hold exactly the staged files, byte for byte (a release cannot skip this)
     $7z = Join-Path $env:ProgramFiles '7-Zip\7z.exe'
     if (Test-Path $7z) {
@@ -179,8 +182,6 @@ if ($Release -or $Installer) {
                 ForEach-Object { $have[$_.FullName.Substring($root.Length + 1)] = (Get-FileHash -LiteralPath $_.FullName).Hash }
             $want = @{}
             Get-ChildItem -LiteralPath $staged -Recurse -File | ForEach-Object { $want[$_.FullName.Substring($staged.Length + 1)] = (Get-FileHash -LiteralPath $_.FullName).Hash }
-            # The bundler writes its bundle type into the exe it packs (same size), so the exe is checked against that copy
-            $want[$exeName] = (Get-FileHash -LiteralPath "target\x86_64-pc-windows-msvc\release\$exeName").Hash
             $wrong = @($want.Keys | Where-Object { $have[$_] -ne $want[$_] }) + @($have.Keys | Where-Object { -not $want.ContainsKey($_) })
             if ($wrong.Count) { throw "$setup does not hold the staged app ($($wrong.Count) files differ or are missing or extra: $(($wrong | Select-Object -First 5) -join ', ')). Nothing to publish." }
         } finally { Remove-Item $check -Recurse -Force -ErrorAction SilentlyContinue }
