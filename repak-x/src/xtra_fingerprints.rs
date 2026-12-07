@@ -750,7 +750,7 @@ mod tests {
         leaving(&mut state.lock().unwrap(), &downloads);
         state.lock().unwrap().mod_fingerprints.insert(root_key(&downloads), prints(&[p("|loose", "s", None)]));
         let link = dir.path().join("Link");
-        let made = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(&link).arg(dir.path().join("Here")).output().unwrap();
+        let made = crate::hidden_command("cmd").args(["/C", "mklink", "/J"]).arg(&link).arg(dir.path().join("Here")).output().unwrap();
         assert!(made.status.success());
         leaving(&mut state.lock().unwrap(), &link.join("Paks").join("~mods"));
         assert!(held().is_empty());
@@ -777,7 +777,7 @@ mod tests {
         let state = Mutex::new(crate::AppState { game_path: here.clone(), ..Default::default() });
         state.lock().unwrap().mod_fingerprints.insert(root_key(&mods), prints(&[p("shut|cap", "s", None)]));
         assert!(elsewhere(&here, &state).is_empty(), "readable and empty");
-        let acl = |args: &[&str]| assert!(std::process::Command::new("icacls").arg(&shut).args(args).output().unwrap().status.success());
+        let acl = |args: &[&str]| assert!(crate::hidden_command("icacls").arg(&shut).args(args).output().unwrap().status.success());
         let me = std::env::var("USERNAME").unwrap();
         acl(&["/deny", &format!("{me}:(RD)")]);
         let away = elsewhere(&here, &state);

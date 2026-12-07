@@ -124,7 +124,7 @@ mod tests {
         assert!(check(["Marvel/Content/X.uasset".to_string()], "m.pak", Some(&d.join("out"))).is_ok());
         #[cfg(windows)]
         {
-            let made = std::process::Command::new("cmd")
+            let made = crate::hidden_command("cmd")
                 .args(["/c", "mklink", "/J"])
                 .arg(d.join("out").join("Link"))
                 .arg(d.join("elsewhere"))

@@ -764,7 +764,7 @@ mod tests {
         let shared = t.path().join("shared-cache");
         put(&shared.join("keep.png"), "not ours to move");
         fs::create_dir_all(&old).unwrap();
-        let made = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(old.join("previews")).arg(&shared).output().unwrap();
+        let made = crate::hidden_command("cmd").args(["/c", "mklink", "/J"]).arg(old.join("previews")).arg(&shared).output().unwrap();
         assert!(made.status.success());
         marker(&new, &["previews"]);
         put(&new.join(r"previews\x.png"), "made since"); // the target exists, so this is a merge

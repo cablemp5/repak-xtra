@@ -818,7 +818,7 @@ mod tests {
         // a running exe cannot be overwritten: ping stands in for the command line mid-extract (60 s, longer than the wait)
         let cli = app.join("uassettool-cli.exe");
         fs::copy(r"C:\Windows\System32\PING.EXE", &cli).unwrap();
-        let mut busy = std::process::Command::new(&cli).args(["-n", "60", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();
+        let mut busy = crate::hidden_command(&cli).args(["-n", "60", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();
         let (ok, app) = apply(&r, &[("repakxtra.exe", b"new exe"), ("uassettool-cli.exe", b"new cli")]);
         let stopped = busy.try_wait().unwrap().is_some();
         let _ = busy.kill();
@@ -867,7 +867,7 @@ mod tests {
         // another program started from under the app's folder (a flat zip unpacked into Downloads): never stopped
         let stub = other.join("other-tool.exe");
         fs::copy(r"C:\Windows\System32\PING.EXE", &stub).unwrap();
-        let mut foreign = std::process::Command::new(&stub).args(["-n", "60", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();
+        let mut foreign = crate::hidden_command(&stub).args(["-n", "60", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();
         let (ok, _) = apply(&r, &[("repakxtra.exe", b"new exe")]);
         let survived = foreign.try_wait().unwrap().is_none();
         let _ = foreign.kill();
@@ -1114,7 +1114,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
         assert_eq!(fs::read(app.join("run.cmd")).unwrap(), b"new", "setup reached the file replacement");
-        let _ = std::process::Command::new("taskkill").args(["/F", "/T", "/PID", &script.id().to_string()]).output();
+        let _ = crate::hidden_command("taskkill").args(["/F", "/T", "/PID", &script.id().to_string()]).output();
         let temp = app.parent().unwrap().join("update");
         let recovery = recover_in(&temp, &app, "run.cmd", |_, _| false);
         assert!(matches!(&recovery, Recovery::Done(s) | Recovery::Restart(s) if s.contains("undone")), "{recovery:?}");
