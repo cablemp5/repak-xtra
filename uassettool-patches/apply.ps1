@@ -76,3 +76,52 @@ function Write-UatSource {
     $id = "$(Get-UatSourceId)`n$(Get-UatReadId)"
     foreach ($dir in @('target\uassettool', 'target\uassettool-cli')) { [IO.File]::WriteAllText((Join-Path (Join-Path $PSScriptRoot '..') "$dir\UAssetTool.source"), $id) }
 }
+# Test builds reuse the tools built from the same source (Get-UatSourceId) instead of publishing both again: each source
+# keeps both tools in target\uassettool-<id>-<publish>\, so the two editions no longer rebuild over each other. Releases always
+# publish fresh tools (build.ps1). An entry appears under its name only once both tools are in it (written aside, then
+# renamed), and only the newest three are kept.
+# The folder name also carries build.ps1's publish commands and the .NET SDK version, so a changed flag or SDK builds fresh tools
+function Get-UatCache([string]$root) {
+    $publish = (Select-String -LiteralPath (Join-Path $root 'build.ps1') -Pattern 'dotnet publish' -ErrorAction SilentlyContinue | ForEach-Object Line) -join "`n"
+    $publish += "`n$(try { dotnet --version 2>$null } catch { '' })" # no dotnet on PATH: a cache hit still works
+    $bytes = [Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($publish))
+    Join-Path $root "target\uassettool-$(Get-UatSourceId)-$(-join ($bytes[0..3] | ForEach-Object { $_.ToString('x2') }))"
+}
+# an edited submodule, new untracked files included (the SDK compiles every .cs it finds), is no known source
+function Test-UatClean { -not (git -C (Join-Path $PSScriptRoot '..\UAssetToolRivals') status --porcelain -- .) }
+function Restore-UatCache([string]$root) {
+    if (-not (Test-UatClean)) { return $false }
+    $cache = Get-UatCache $root
+    $id = Get-UatSourceId
+    foreach ($dir in 'uassettool', 'uassettool-cli') {
+        $stamp = Get-Content -Raw -LiteralPath "$cache\$dir\UAssetTool.source" -ErrorAction SilentlyContinue
+        if ((("$stamp".Trim()) -split "`r?`n")[0] -ne $id) { return $false }
+    }
+    if (-not (Test-Path -LiteralPath "$cache\uassettool\UAssetTool.dll") -or -not (Test-Path -LiteralPath "$cache\uassettool-cli\UAssetTool.exe")) { return $false }
+    # Both old tools go before either new one comes in, so a tool held open by a running copy stops the restore with no
+    # mixed pair: at worst a tool is missing, and the next build or dev.ps1 publishes it again
+    foreach ($dir in 'uassettool-cli', 'uassettool') {
+        $dest = Join-Path $root "target\$dir"
+        if (Test-Path -LiteralPath $dest) {
+            try { Remove-Item -LiteralPath $dest -Recurse -Force -ErrorAction Stop }
+            catch { throw "target\$dir is in use (a dev copy or another program runs a tool from it): close it, then build again. $_" }
+        }
+    }
+    foreach ($dir in 'uassettool', 'uassettool-cli') { Copy-Item -LiteralPath "$cache\$dir" -Destination (Join-Path $root "target\$dir") -Recurse }
+    (Get-Item -LiteralPath $cache).LastWriteTime = Get-Date # the newest three are the ones last used
+    $true
+}
+function Save-UatCache([string]$root) {
+    if (-not (Test-UatClean)) { return } # tools built with untracked files in the source are not this source id's
+    $cache = Get-UatCache $root
+    $temp = "$cache.partial-$PID"
+    Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force $temp | Out-Null
+    foreach ($dir in 'uassettool', 'uassettool-cli') { Copy-Item -LiteralPath (Join-Path $root "target\$dir") -Destination "$temp\$dir" -Recurse }
+    Remove-Item -LiteralPath $cache -Recurse -Force -ErrorAction SilentlyContinue
+    Rename-Item -LiteralPath $temp -NewName (Split-Path $cache -Leaf)
+    $entries = @(Get-ChildItem -LiteralPath (Join-Path $root 'target') -Directory | Where-Object Name -match '^uassettool-[0-9a-f]{64}-[0-9a-f]{8}(\.partial-\d+)?$')
+    $entries | Where-Object Name -notlike '*.partial-*' | Sort-Object LastWriteTime -Descending | Select-Object -Skip 3 | Remove-Item -Recurse -Force
+    # what a stopped build left half written
+    $entries | Where-Object { $_.Name -like '*.partial-*' -and $_.LastWriteTime -lt (Get-Date).AddDays(-1) } | Remove-Item -Recurse -Force
+}

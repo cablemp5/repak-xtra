@@ -38,3 +38,16 @@ debug = 1
 # took 46 s in the dev copy at level 0 and 14.5 s with this, as in a release build). Only the app crate rebuilds on an edit
 [profile.dev.package."*"]
 opt-level = 3
+
+# repakxtra: test copies (build.ps1 -Test without -Installer). Release without LTO, the app crate at opt-level 1 and
+# incremental, dependencies at 3: a Rust edit rebuilt in 116 s instead of 344 s (pilot, 2026-12-07). Releases,
+# installers, and every timing or performance check stay on release.
+[profile.testcopy]
+inherits = "release"
+lto = false
+opt-level = 1
+incremental = true
+codegen-units = 256
+
+[profile.testcopy.package."*"]
+opt-level = 3

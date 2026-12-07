@@ -84,8 +84,12 @@ if ($SkipTools) {
         if (-not (Test-Path -LiteralPath $tool)) { throw "Cannot reuse missing tool: $tool. Build once without -SkipTools." }
     }
     # Both editions build into the same folders from different patch sets: reuse only tools built from this one
-    $stamp = Get-Content -Raw -LiteralPath target\uassettool\UAssetTool.source -ErrorAction SilentlyContinue
-    if ((("$stamp".Trim()) -split "`r?`n")[0] -ne (Get-UatSourceId)) { throw 'The built tools come from another source (the other edition, or older patches). Build once without -SkipTools.' }
+    foreach ($dir in 'uassettool', 'uassettool-cli') { # both: a restore stopped by a held tool can leave a mixed pair
+        $stamp = Get-Content -Raw -LiteralPath "target\$dir\UAssetTool.source" -ErrorAction SilentlyContinue
+        if ((("$stamp".Trim()) -split "`r?`n")[0] -ne (Get-UatSourceId)) { throw 'The built tools come from another source (the other edition, or older patches). Build once without -SkipTools.' }
+    }
+} elseif (-not $Release -and (Restore-UatCache $PSScriptRoot)) {
+    Write-Host 'UAssetTool: reused both tools built from this source (target\uassettool-<source id>-<publish>).'
 } else {
 # A fresh folder each time, so no file of another edition's or an older build is copied into this one
 Remove-Item target\uassettool, target\uassettool-cli -Recurse -Force -ErrorAction SilentlyContinue
@@ -102,6 +106,7 @@ Use-UatPatches {
     Run { dotnet publish UAssetToolRivals/src/UAssetTool/UAssetTool.csproj -c Release -r win-x64 -p:PublishAot=true -p:TrimMode=partial -p:PublishSingleFile=false -p:IlcOptimizationPreference=Speed -p:DebugType=none -p:DebugSymbols=false -o target/uassettool-cli }
 }
 Write-UatSource
+if ($Test) { Save-UatCache $PSScriptRoot } # never a release's step: a cache error must not stop one
 }
 # A release must say what its tools were built from (xtra_vfx.rs tools_id), or every user's mods are checked again
 if ($Release -and -not (Test-Path target\uassettool\UAssetTool.source)) { throw 'target\uassettool has no UAssetTool.source: build once without -SkipTools.' }
@@ -115,7 +120,10 @@ Run { npm run build }
 Pop-Location
 $env:SKIP_UASSET_TOOL_BUILD = '1'
 $locked = @(if ($Release) { '--locked' }) # @(): an if returns a one-item array as a string, and splatting a string passes each character
-Run { cargo build --release --target x86_64-pc-windows-msvc --features custom-protocol @locked }
+# A test copy without an installer builds on the testcopy profile (Cargo.toml: no LTO, the app at opt-level 1 and
+# incremental, dependencies at 3), about 3 times faster after an edit. Releases and installers stay on release.
+$cargoProfile = if ($Test -and -not $Installer) { 'testcopy' } else { 'release' }
+Run { cargo build --profile $cargoProfile --target x86_64-pc-windows-msvc --features custom-protocol @locked }
 
 if (-not (Test-BuildOutputAvailable $out)) { throw 'The selected copy was opened during the build. Close it and run the build again.' }
 New-Item -ItemType Directory -Force "$out\data" | Out-Null
@@ -123,7 +131,7 @@ New-Item -ItemType Directory -Force "$out\data" | Out-Null
 # cargo names the exe after upstream's bin (REPAK-X); it ships as repakxtra.exe (Task Manager and Explorer show that
 # name). An older build's REPAK-X.exe goes, so a shortcut still pointing at it fails instead of opening a stale copy.
 $exeName = 'repakxtra.exe'
-Copy-Item target\x86_64-pc-windows-msvc\release\REPAK-X.exe "$out\$exeName" -Force
+Copy-Item target\x86_64-pc-windows-msvc\$cargoProfile\REPAK-X.exe "$out\$exeName" -Force
 Remove-Item "$out\UAssetTool.source" -ErrorAction SilentlyContinue # never an older build's stamp beside these tools
 Copy-Item target\uassettool\* $out -Recurse -Force
 Remove-Item "$out\*.pdb", "$out\UAssetTool.exe", "$out\REPAK-X.exe" -ErrorAction SilentlyContinue
