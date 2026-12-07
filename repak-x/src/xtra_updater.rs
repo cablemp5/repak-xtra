@@ -979,6 +979,14 @@ mod tests {
         let _ = fs::remove_dir_all(app.parent().unwrap().parent().unwrap());
     }
 
+    /// Installer acceptance only (`cargo test real_installer_run -- --ignored --nocapture`): the caller sets every RX_*
+    /// variable launch_installer sets, for a real setup from build.ps1 -Installer.
+    #[test]
+    #[ignore]
+    fn real_installer_run() {
+        println!("RUN_INSTALLER exit {:?}", powershell(RUN_INSTALLER).status().unwrap().code());
+    }
+
     #[test]
     fn only_files_in_the_update_folder_are_accepted() {
         let inside = update_dir().join(format!("test-{}.zip", std::process::id()));

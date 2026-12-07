@@ -179,6 +179,8 @@ if ($Release -or $Installer) {
                 ForEach-Object { $have[$_.FullName.Substring($root.Length + 1)] = (Get-FileHash -LiteralPath $_.FullName).Hash }
             $want = @{}
             Get-ChildItem -LiteralPath $staged -Recurse -File | ForEach-Object { $want[$_.FullName.Substring($staged.Length + 1)] = (Get-FileHash -LiteralPath $_.FullName).Hash }
+            # The bundler writes its bundle type into the exe it packs (same size), so the exe is checked against that copy
+            $want[$exeName] = (Get-FileHash -LiteralPath "target\x86_64-pc-windows-msvc\release\$exeName").Hash
             $wrong = @($want.Keys | Where-Object { $have[$_] -ne $want[$_] }) + @($have.Keys | Where-Object { -not $want.ContainsKey($_) })
             if ($wrong.Count) { throw "$setup does not hold the staged app ($($wrong.Count) files differ or are missing or extra: $(($wrong | Select-Object -First 5) -join ', ')). Nothing to publish." }
         } finally { Remove-Item $check -Recurse -Force -ErrorAction SilentlyContinue }
