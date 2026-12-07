@@ -6,7 +6,7 @@ import { useEffect, useSyncExternalStore } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { ExternalLink } from 'lucide-react'
 import { nameKey } from './loadoutStore'
-import { awayModNames } from './loadoutIdentity'
+import { awayModNames, legacyPath } from './loadoutIdentity'
 import { installedKey } from './installLoadout'
 import { savedItem } from './storageCarryOver'
 import nexusLogo from './logos/nexus.png'
@@ -116,7 +116,7 @@ export function followRelinks(mods: { path: string; relinked_from?: string; reli
   const count = new Map<string, number>()
   for (const m of mods) { const n = norm(nameKey(m.path)); count.set(n, (count.get(n) ?? 0) + 1) }
   for (const m of mods) {
-    const from = m.relinked_from && norm(nameKey(m.relinked_from)), to = norm(nameKey(m.path))
+    const was = m.relinked_from || legacyPath(m.path), from = was && norm(nameKey(was)), to = norm(nameKey(m.path)) // or an older build's key
     if (from && !count.has(from) && count.get(to) === 1 && !read()[to]) renameSource(from, to)
   }
 }
