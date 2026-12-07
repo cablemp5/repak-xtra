@@ -104,9 +104,10 @@ fn legacy_portrait_key(path: &Path) -> String {
     crate::xtra_bundle::base(path).to_string_lossy().replace('/', "\\").to_ascii_lowercase()
 }
 
+/// The whole name, never cut to a copy name's length: two long names that differ late are two mods.
 fn clean_source_name(path: &Path) -> String {
     let stem = crate::xtra_bundle::stem_of(path);
-    file_safe(bare(&stem).trim_start_matches('!')).to_ascii_lowercase()
+    bare(&stem).trim_start_matches('!').to_ascii_lowercase()
 }
 
 fn same_dir(a: &Path, b: &Path) -> bool {
@@ -176,9 +177,13 @@ impl GalactaState {
         if old_raw_id == new_raw_id {
             return logical;
         }
-        // Detach the replaced file ID so kept backups (_BROKEN/_ORIGINAL) or restored files never alias the live owner.
+        // Detach the replaced file ID, and every copy of it in Recently deleted (carry_owner), so kept backups
+        // (_BROKEN/_ORIGINAL) or restored files never alias the live owner.
         self.next_id += 1;
         let detached = format!("Gx{:016x}", self.next_id);
+        for (raw, owner) in self.owners.iter_mut() {
+            if *owner == logical && raw != new_raw_id { *owner = detached.clone(); }
+        }
         self.owners.insert(old_raw_id.to_owned(), detached);
         if new_raw_id == logical {
             self.owners.remove(new_raw_id);
@@ -252,6 +257,39 @@ fn owner_id(utoc: &Path) -> Result<String, String> {
     let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let state = load_state(&store_path())?;
     Ok(state.resolve_owner(&raw))
+}
+
+/// A UTOC's id before a move that may be a copy (another drive), for `carry_owner`.
+pub(crate) fn id_before_copy(utoc: &Path) -> Option<String> {
+    utoc.extension().is_some_and(|e| e.eq_ignore_ascii_case("utoc")).then(|| raw_owner_id(utoc).ok()).flatten()
+}
+
+/// A copied UTOC has a new file id: its Galacta owner follows it (Recently deleted is on another drive than most Mods
+/// folders, so a rollback or a Restore copies the file twice). Never fails the move.
+pub(crate) fn carry_owner(old_raw: Option<String>, from: &Path, to: &Path) {
+    let Some(old_raw) = old_raw else { return };
+    let Ok(new_raw) = raw_owner_id(to) else { return };
+    if new_raw == old_raw { return }
+    let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let path = store_path();
+    let Ok(mut state) = load_state(&path) else { return };
+    let logical = state.resolve_owner(&old_raw);
+    // anyone who has converted a mod has the settings file (xtra_galacta_make makes it): their sources are followed even
+    // when the copy is already in Recently deleted
+    let has_copy = [from, to].iter().filter_map(|p| p.parent()).any(|d| has_existing_copy(d, &logical).unwrap_or(false));
+    if !path.is_file() && !has_copy { return }
+    state.owners.insert(new_raw, logical);
+    if let Err(e) = save_state(&path, &state) {
+        crate::ui_log::warn("Galacta", format!("Could not keep the Galacta link of {}: {e}", to.display()));
+    }
+}
+
+fn ensure_store() {
+    let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let path = store_path();
+    if !path.exists() {
+        let _ = save_state(&path, &GalactaState::default());
+    }
 }
 
 fn effective_portrait_mode(owner: &str, source: Option<&Path>) -> Result<PortraitMode, String> {
@@ -330,6 +368,12 @@ fn select_transfer(old_utocs: &[&Path], new_staged_utoc: &Path, state: &GalactaS
     Ok(Some(OwnerTransfer { logical, old_raw_id, old_legacy_key, new_raw_id }))
 }
 
+/// The state for a replacement, or None when it cannot be read: an install never fails over Galacta's settings file.
+/// The caller holds STATE_LOCK.
+fn readable_state() -> Option<GalactaState> {
+    load_state(&store_path()).map_err(|e| crate::ui_log::warn("Galacta", format!("{e} The Galacta link is not carried over."))).ok()
+}
+
 /// Prepare a Galacta ownership transfer for a single staged mod replacement (e.g. Mod Updater `place`).
 pub(crate) fn prepare_replacement(old_utocs: &[PathBuf], new_staged_utoc: &Path, new_dest_utoc: &Path) -> Result<Replacement, String> {
     if is_galacta_copy(new_dest_utoc) || !new_staged_utoc.is_file() {
@@ -340,7 +384,7 @@ pub(crate) fn prepare_replacement(old_utocs: &[PathBuf], new_staged_utoc: &Path,
         return Ok(Replacement { transfers: Vec::new() });
     }
     let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let state = load_state(&store_path())?;
+    let Some(state) = readable_state() else { return Ok(Replacement { transfers: Vec::new() }) };
     let transfers = select_transfer(&existing, new_staged_utoc, &state)?.into_iter().collect();
     Ok(Replacement { transfers })
 }
@@ -363,11 +407,14 @@ pub(crate) fn prepare_batch_replacement(moves: &[(PathBuf, PathBuf)], old: &[&Pa
         return Ok(Replacement { transfers: Vec::new() });
     }
     let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let state = load_state(&store_path())?;
+    let Some(state) = readable_state() else { return Ok(Replacement { transfers: Vec::new() }) };
     let mut transfers = Vec::new();
     let mut claimed = HashSet::new();
+    // one mod coming in (an install over another name) may take any linked one's place; a batch matches by name, so an
+    // unrelated mod in it never takes a converted one's copy
+    let one_mod = moves.iter().filter(|(_, to)| crate::xtra_bundle::is_main(to) && !is_galacta_copy(to)).count() == 1;
     for &(staged, dest) in &incoming {
-        let candidates: Vec<&Path> = if incoming.len() == 1 {
+        let candidates: Vec<&Path> = if incoming.len() == 1 && one_mod {
             old_utocs.iter().copied().filter(|o| same_dir(o, dest)).collect()
         } else {
             let dest_clean = clean_source_name(dest);
@@ -437,6 +484,12 @@ fn check_orphan_copy(original: &Path, owner: &str) -> Result<(), String> {
     let mut copy_ids = HashSet::new();
     for file in sources.iter().filter(|p| crate::xtra_bundle::is_main(p) && p.is_file()) {
         let stem = crate::xtra_bundle::stem_of(file).to_ascii_lowercase();
+        // a copy from before owner ids (0.45.0): nothing proves whose it is, so it is never adopted or doubled. Its source
+        // part can still hold a priority that build did not strip ("Skin_9999999_p (Galacta)_9999999_P")
+        let legacy_of = bare(&stem).strip_suffix(" (galacta)").map(|name| file_safe(bare(name).trim_start_matches('!')).to_ascii_lowercase());
+        if legacy_of.as_deref() == Some(source.as_str()) {
+            return Err("An earlier Galacta copy of this mod is in the Mods folder. Move that copy out of the Mods folder before converting this source again.".into());
+        }
         let Some((name, id)) = bare(&stem).rsplit_once(" (galacta g") else { continue };
         let Some(id) = id.strip_suffix(')') else { continue };
         let id_lower = format!("g{id}");
@@ -1124,7 +1177,8 @@ impl Manifest {
     }
 }
 
-fn stage_manifest(content: &Path, lines: &[String]) -> Result<Manifest, String> {
+/// `owner`: every line of this copy goes (its meshes live under .../<owner>/), so a skin the rebuilt copy dropped leaves too.
+fn stage_manifest(content: &Path, lines: &[String], owner: &str) -> Result<Manifest, String> {
     let fail = |e: std::io::Error| format!("Could not write Galacta's skin list: {e}");
     let dir = content.join("Marvel").join("ProjectGalacta");
     let file = dir.join("skins.txt");
@@ -1135,8 +1189,9 @@ fn stage_manifest(content: &Path, lines: &[String]) -> Result<Manifest, String> 
     };
     let field = |l: &str, n: usize| l.split('|').nth(n).map(str::to_ascii_lowercase);
     let ours: HashSet<_> = lines.iter().filter_map(|l| field(l, 2)).collect();
+    let folder = format!("/{}/", owner.to_ascii_lowercase());
     let mut all: Vec<String> = old.lines().map(str::trim_end)
-        .filter(|l| !l.is_empty() && !field(l, 2).is_some_and(|m| ours.contains(&m)))
+        .filter(|l| !l.is_empty() && !field(l, 2).is_some_and(|m| ours.contains(&m) || m.contains(&folder)))
         .map(|l| if l.split('|').count() == 5 { format!("{l}|0") } else { l.to_string() })
         .collect();
     all.extend(lines.iter().cloned());
@@ -1207,7 +1262,7 @@ pub async fn xtra_galacta_make(window: tauri::Window, path: String, name: String
                 // the skin list is written beside the old one first, so a failure on either side changes neither
                 let active = dir.join(format!("{stem}.pak")).is_file();
                 let manifest = if on || active {
-                    Some(stage_manifest(&content, &lines)?)
+                    Some(stage_manifest(&content, &lines, &owner)?)
                 } else { None };
                 let (pak, undo) = match install(&base, &dir, &stem, on) {
                     Ok(done) => done,
@@ -1221,6 +1276,7 @@ pub async fn xtra_galacta_make(window: tauri::Window, path: String, name: String
                         return Err(if undo.run() { e } else { format!("{e} The copy stays in the mods folder, because the game may have loaded it.") });
                     }
                 }
+                ensure_store(); // from now on this user's sources are followed across drives (carry_owner)
                 let note = if missing_portraits > 0 {
                     Some("Some skin card portraits could not be generated. See Logs for details.".into())
                 } else if skipped_portraits {
@@ -1377,21 +1433,30 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         // an old app's line (no form number), one of ours to replace, and another app's line with form 2
         std::fs::write(dir.join("skins.txt"), "1026|1026001|/Game/A/SK_A.SK_A|A|x\r\n1026|1026001|/Game/B/SK_B.SK_B|Old B|repakxtra|0\r\n1026|1026001|/Game/C/SK_C.SK_C|C|y|2\r\n").unwrap();
-        stage_manifest(d.path(), &["1026|1026001|/Game/B/SK_B.SK_B|New B|repakxtra|0".into()]).unwrap().commit().unwrap();
+        stage_manifest(d.path(), &["1026|1026001|/Game/B/SK_B.SK_B|New B|repakxtra|0".into()], "G1").unwrap().commit().unwrap();
         assert_eq!(std::fs::read(dir.join("skins.txt")).unwrap(),
             b"1026|1026001|/Game/A/SK_A.SK_A|A|x|0\r\n1026|1026001|/Game/C/SK_C.SK_C|C|y|2\r\n1026|1026001|/Game/B/SK_B.SK_B|New B|repakxtra|0\r\n",
             "CRLF, a 5-field line gets its form number, a form already there stays");
         assert!(std::fs::read_to_string(dir.join("skins.txt.bak")).unwrap().contains("Old B"));
         let fresh = tempfile::tempdir().unwrap();
-        stage_manifest(fresh.path(), &["1|2|/Game/C.C|C|repakxtra|0".into()]).unwrap().commit().unwrap();
+        stage_manifest(fresh.path(), &["1|2|/Game/C.C|C|repakxtra|0".into()], "G1").unwrap().commit().unwrap();
         assert!(fresh.path().join("Marvel/ProjectGalacta/skins.txt").is_file(), "made when Galacta has none yet");
         // Another copy with the same display name has a separate mesh package.
-        stage_manifest(fresh.path(), &["1|2|/Game/D.D|C|repakxtra|0".into()]).unwrap().commit().unwrap();
+        stage_manifest(fresh.path(), &["1|2|/Game/D.D|C|repakxtra|0".into()], "G1").unwrap().commit().unwrap();
         assert_eq!(std::fs::read_to_string(fresh.path().join("Marvel/ProjectGalacta/skins.txt")).unwrap(), "1|2|/Game/C.C|C|repakxtra|0\r\n1|2|/Game/D.D|C|repakxtra|0\r\n");
         // staged but not committed: the list is as it was
-        stage_manifest(fresh.path(), &["1|2|/Game/E.E|E|repakxtra|0".into()]).unwrap().discard();
+        stage_manifest(fresh.path(), &["1|2|/Game/E.E|E|repakxtra|0".into()], "G1").unwrap().discard();
         assert!(!std::fs::read_to_string(fresh.path().join("Marvel/ProjectGalacta/skins.txt")).unwrap().contains("/Game/E.E"));
         assert!(!fresh.path().join("Marvel/ProjectGalacta/skins.txt.repakxtra-new").exists());
+        // a rebuilt copy that no longer covers skin 2 drops that skin's line, and another copy's line stays
+        let mine = "/Game/Marvel/ProjectGalacta/Meshes/1/2/Gab12/SK_X_Gab12.SK_X_Gab12";
+        let theirs = "/Game/Marvel/ProjectGalacta/Meshes/1/2/Gcd34/SK_Y_Gcd34.SK_Y_Gcd34";
+        std::fs::write(fresh.path().join("Marvel/ProjectGalacta/skins.txt"), format!("1|2|{mine}|X|repakxtra|0
+1|2|{theirs}|Y|repakxtra|0
+")).unwrap();
+        stage_manifest(fresh.path(), &["1|3|/Game/Marvel/ProjectGalacta/Meshes/1/3/Gab12/SK_Z_Gab12.SK_Z_Gab12|X|repakxtra|0".into()], "GAB12").unwrap().commit().unwrap();
+        let list = std::fs::read_to_string(fresh.path().join("Marvel/ProjectGalacta/skins.txt")).unwrap();
+        assert!(!list.contains(mine) && list.contains(theirs) && list.contains("/1/3/Gab12/"), "{list}");
     }
 
     #[test]
@@ -1470,6 +1535,22 @@ mod tests {
         check_orphan_copy(&v2, &new_owner).unwrap();
         std::fs::remove_file(v1).unwrap();
         assert!(check_orphan_copy(&v2, &new_owner).is_err());
+    }
+
+    #[test]
+    fn a_copy_from_before_owner_ids_is_never_doubled() {
+        // 0.45.0 named copies "<mod> (Galacta)": nothing proves whose it is, so converting again stops instead of adding a second
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("!Skin_9999999_P.utoc");
+        std::fs::write(&src, b"src").unwrap();
+        let owner = owner_id(&src).unwrap();
+        check_orphan_copy(&src, &owner).unwrap();
+        std::fs::write(dir.path().join("Skin (Galacta)_9999999_P.pak"), b"legacy").unwrap();
+        assert!(check_orphan_copy(&src, &owner).unwrap_err().contains("earlier Galacta copy"));
+        // that build left a lowercase priority in the name
+        std::fs::remove_file(dir.path().join("Skin (Galacta)_9999999_P.pak")).unwrap();
+        std::fs::write(dir.path().join("Skin_9999999_p (Galacta)_9999999_P.bak_repak"), b"legacy").unwrap();
+        assert!(check_orphan_copy(&src, &owner).unwrap_err().contains("earlier Galacta copy"));
     }
 
     #[test]
@@ -1561,6 +1642,109 @@ mod tests {
             std::fs::write(path, format!("{tag}-{i}")).unwrap();
         }
         files.to_vec()
+    }
+
+    #[test]
+    fn a_copy_to_another_drive_and_back_keeps_the_galacta_link() {
+        // Recently deleted is on another drive than most Mods folders: a rollback or a Restore copies the UTOC (new file id)
+        let root = tempfile::tempdir().unwrap();
+        let mods = root.path().join("mods");
+        let trash = root.path().join("trash");
+        std::fs::create_dir_all(&mods).unwrap();
+        std::fs::create_dir_all(&trash).unwrap();
+        with_test_store(root.path().join("galacta-state.json"), || {
+            let files = write_bundle(&mods, "Skin_9999999_P", "bak_repak", "v1");
+            let owner = owner_id(&files[1]).unwrap();
+            write_bundle(&mods, &format!("Skin (Galacta {owner})_9999999_P"), "pak", "copy");
+            let mut prefs = PortraitPrefs::default();
+            prefs.overrides.insert(owner.clone(), false);
+            xtra_galacta_portraits_set(prefs).unwrap();
+            let away = trash.join("Skin_9999999_P.utoc");
+            crate::xtra_trash::move_file_if(&files[1], &away, false, &|| Ok(())).unwrap();
+            crate::xtra_trash::move_file_if(&away, &files[1], false, &|| Ok(())).unwrap();
+            assert_eq!(owner_id(&files[1]).unwrap(), owner, "the restored source keeps its copy");
+            assert_eq!(effective_portrait_mode(&owner, Some(&files[0])).unwrap(), PortraitMode::Off);
+            // a later replacement detaches the copy left in Recently deleted, so restoring that one never aliases the live owner
+            let live_raw = raw_owner_id(&files[1]).unwrap();
+            crate::xtra_trash::move_file_if(&files[1], &away, false, &|| Ok(())).unwrap();
+            let trashed_raw = raw_owner_id(&away).unwrap();
+            assert_eq!(owner_id(&away).unwrap(), owner, "the copy in Recently deleted is linked until the replacement commits");
+            let new_utoc = mods.join("Skin_9999999_P.utoc");
+            std::fs::write(&new_utoc, b"v2").unwrap();
+            let mut state = load_state(&store_path()).unwrap();
+            state.transfer_owner(&live_raw, "", &raw_owner_id(&new_utoc).unwrap());
+            assert!(is_detached_id(&state.resolve_owner(&trashed_raw)));
+            assert_eq!(state.resolve_owner(&raw_owner_id(&new_utoc).unwrap()), owner);
+        });
+    }
+
+    #[test]
+    fn a_source_is_followed_across_drives_after_its_copy_was_deleted_first() {
+        let root = tempfile::tempdir().unwrap();
+        let mods = root.path().join("mods");
+        let trash = root.path().join("trash");
+        std::fs::create_dir_all(&mods).unwrap();
+        std::fs::create_dir_all(&trash).unwrap();
+        with_test_store(root.path().join("galacta-state.json"), || {
+            let files = write_bundle(&mods, "Skin_9999999_P", "bak_repak", "v1");
+            let owner = owner_id(&files[1]).unwrap();
+            ensure_store(); // as after a conversion, default portrait settings
+            // the copy went to Recently deleted earlier: neither folder of the source's move has it
+            let away = trash.join("Skin_9999999_P.utoc");
+            crate::xtra_trash::move_file_if(&files[1], &away, false, &|| Ok(())).unwrap();
+            crate::xtra_trash::move_file_if(&away, &files[1], false, &|| Ok(())).unwrap();
+            assert_eq!(owner_id(&files[1]).unwrap(), owner);
+        });
+    }
+
+    #[test]
+    fn long_names_that_differ_late_are_two_mods_in_a_batch() {
+        let root = tempfile::tempdir().unwrap();
+        let mods = root.path().join("mods");
+        let staged = root.path().join("staged");
+        std::fs::create_dir_all(&mods).unwrap();
+        std::fs::create_dir_all(&staged).unwrap();
+        with_test_store(root.path().join("galacta-state.json"), || {
+            let long = "A".repeat(90);
+            let a = write_bundle(&mods, &format!("{long}x_9999999_P"), "bak_repak", "a1");
+            let owner = owner_id(&a[1]).unwrap();
+            write_bundle(&mods, &copy_stem(&a[0], &owner).unwrap(), "pak", "copy");
+            std::fs::write(staged.join(format!("{long}x_9999999_P.pak")), b"a2").unwrap();
+            let b = write_bundle(&staged, &format!("{long}y_9999999_P"), "pak", "b");
+            let to = |ext: &str| mods.join(format!("{long}y_9999999_P.{ext}"));
+            let moves = vec![
+                (staged.join(format!("{long}x_9999999_P.pak")), mods.join(format!("{long}x_9999999_P.pak"))),
+                (b[0].clone(), to("pak")), (b[1].clone(), to("utoc")), (b[2].clone(), to("ucas")),
+            ];
+            let old: Vec<&PathBuf> = a.iter().collect();
+            assert!(prepare_batch_replacement(&moves, &old).unwrap().transfers.is_empty());
+        });
+    }
+
+    #[test]
+    fn an_unrelated_mod_in_a_batch_never_takes_a_converted_ones_copy() {
+        // Quick Organize: converted A comes back as a PAK-only build and unrelated IoStore B is new, in one batch
+        let root = tempfile::tempdir().unwrap();
+        let mods = root.path().join("mods");
+        let staged = root.path().join("staged");
+        std::fs::create_dir_all(&mods).unwrap();
+        std::fs::create_dir_all(&staged).unwrap();
+        with_test_store(root.path().join("galacta-state.json"), || {
+            let a = write_bundle(&mods, "A_9999999_P", "bak_repak", "a1");
+            let owner = owner_id(&a[1]).unwrap();
+            write_bundle(&mods, &format!("A (Galacta {owner})_9999999_P"), "pak", "copy");
+            std::fs::write(staged.join("A_9999999_P.pak"), b"a2").unwrap();
+            let b = write_bundle(&staged, "B_9999999_P", "pak", "b");
+            let moves = vec![
+                (staged.join("A_9999999_P.pak"), mods.join("A_9999999_P.pak")),
+                (b[0].clone(), mods.join("B_9999999_P.pak")),
+                (b[1].clone(), mods.join("B_9999999_P.utoc")),
+                (b[2].clone(), mods.join("B_9999999_P.ucas")),
+            ];
+            let old: Vec<&PathBuf> = a.iter().collect();
+            let replacement = prepare_batch_replacement(&moves, &old).unwrap();
+            assert!(replacement.transfers.is_empty(), "{:?}", replacement.transfers);
+        });
     }
 
     #[test]
