@@ -7,7 +7,7 @@ import { flippedPath, memberKey, modBase, modsRoot, modStem, nameKey, rowName, s
 const piece = fc.oneof(
   fc.string({ unit: 'binary', minLength: 1, maxLength: 12 }).filter(s => !/[/\\:|\0]/.test(s)),
   fc.stringMatching(/^[a-z]{200,240}$/),
-  fc.constantFrom('CON', 'nul', 'COM1', '.pak', '.PAK', '.bak_repak', '.pak.bak', '.utoc', '_9999999_P', '_disabled', '!', ' ', '.', '\n', 'é', '名', '🙂'),
+  fc.constantFrom('CON', 'nul', 'COM1', '.pak', '.PAK', '.bak_repak', '.pak.bak', '.utoc', '_9999999_P', '_disabled', '.pak_disabled', '!', ' ', '.', '\n', 'é', 'ß', '名', '🙂'),
 )
 export const modNames = fc.array(piece, { minLength: 1, maxLength: 4 }).map(p => p.join(''))
 const dirs = fc.constantFrom('C:/Game/Paks/~mods', 'C:\\Game\\Paks\\~mods\\Sub dir. \\Deep', `C:/Game/Paks/~mods/${'d'.repeat(240)}`)
