@@ -76,3 +76,35 @@ function Write-UatSource {
     $id = "$(Get-UatSourceId)`n$(Get-UatReadId)"
     foreach ($dir in @('target\uassettool', 'target\uassettool-cli')) { [IO.File]::WriteAllText((Join-Path (Join-Path $PSScriptRoot '..') "$dir\UAssetTool.source"), $id) }
 }
+# Test builds reuse the tools built from the same source (Get-UatSourceId) instead of publishing both again: each source
+# keeps both tools in target\uassettool-<id>\, so the two editions no longer rebuild over each other. Releases always
+# publish fresh tools (build.ps1). An entry appears under its name only once both tools are in it (written aside, then
+# renamed), and only the newest three are kept.
+function Get-UatCache([string]$root) { Join-Path $root "target\uassettool-$(Get-UatSourceId)" }
+function Restore-UatCache([string]$root) {
+    $cache = Get-UatCache $root
+    $id = Get-UatSourceId
+    foreach ($dir in 'uassettool', 'uassettool-cli') {
+        $stamp = Get-Content -Raw -LiteralPath "$cache\$dir\UAssetTool.source" -ErrorAction SilentlyContinue
+        if ((("$stamp".Trim()) -split "`r?`n")[0] -ne $id) { return $false }
+    }
+    if (-not (Test-Path -LiteralPath "$cache\uassettool\UAssetTool.dll") -or -not (Test-Path -LiteralPath "$cache\uassettool-cli\UAssetTool.exe")) { return $false }
+    foreach ($dir in 'uassettool', 'uassettool-cli') {
+        $dest = Join-Path $root "target\$dir"
+        Remove-Item -LiteralPath $dest -Recurse -Force -ErrorAction SilentlyContinue
+        Copy-Item -LiteralPath "$cache\$dir" -Destination $dest -Recurse
+    }
+    (Get-Item -LiteralPath $cache).LastWriteTime = Get-Date # the newest three are the ones last used
+    $true
+}
+function Save-UatCache([string]$root) {
+    $cache = Get-UatCache $root
+    $temp = "$cache.partial-$PID"
+    Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force $temp | Out-Null
+    foreach ($dir in 'uassettool', 'uassettool-cli') { Copy-Item -LiteralPath (Join-Path $root "target\$dir") -Destination "$temp\$dir" -Recurse }
+    Remove-Item -LiteralPath $cache -Recurse -Force -ErrorAction SilentlyContinue
+    Rename-Item -LiteralPath $temp -NewName (Split-Path $cache -Leaf)
+    Get-ChildItem -LiteralPath (Join-Path $root 'target') -Directory | Where-Object Name -match '^uassettool-[0-9a-f]{64}$' |
+        Sort-Object LastWriteTime -Descending | Select-Object -Skip 3 | Remove-Item -Recurse -Force
+}

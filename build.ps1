@@ -86,6 +86,8 @@ if ($SkipTools) {
     # Both editions build into the same folders from different patch sets: reuse only tools built from this one
     $stamp = Get-Content -Raw -LiteralPath target\uassettool\UAssetTool.source -ErrorAction SilentlyContinue
     if ((("$stamp".Trim()) -split "`r?`n")[0] -ne (Get-UatSourceId)) { throw 'The built tools come from another source (the other edition, or older patches). Build once without -SkipTools.' }
+} elseif (-not $Release -and (Restore-UatCache $PSScriptRoot)) {
+    Write-Host 'UAssetTool: reused both tools built from this source (target\uassettool-<source id>).'
 } else {
 # A fresh folder each time, so no file of another edition's or an older build is copied into this one
 Remove-Item target\uassettool, target\uassettool-cli -Recurse -Force -ErrorAction SilentlyContinue
@@ -102,6 +104,7 @@ Use-UatPatches {
     Run { dotnet publish UAssetToolRivals/src/UAssetTool/UAssetTool.csproj -c Release -r win-x64 -p:PublishAot=true -p:TrimMode=partial -p:PublishSingleFile=false -p:IlcOptimizationPreference=Speed -p:DebugType=none -p:DebugSymbols=false -o target/uassettool-cli }
 }
 Write-UatSource
+Save-UatCache $PSScriptRoot
 }
 # A release must say what its tools were built from (xtra_vfx.rs tools_id), or every user's mods are checked again
 if ($Release -and -not (Test-Path target\uassettool\UAssetTool.source)) { throw 'target\uassettool has no UAssetTool.source: build once without -SkipTools.' }
