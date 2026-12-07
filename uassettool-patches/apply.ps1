@@ -83,13 +83,14 @@ function Write-UatSource {
 # The folder name also carries build.ps1's publish commands and the .NET SDK version, so a changed flag or SDK builds fresh tools
 function Get-UatCache([string]$root) {
     $publish = (Select-String -LiteralPath (Join-Path $root 'build.ps1') -Pattern 'dotnet publish' -ErrorAction SilentlyContinue | ForEach-Object Line) -join "`n"
-    $publish += "`n$(dotnet --version 2>$null)"
+    $publish += "`n$(try { dotnet --version 2>$null } catch { '' })" # no dotnet on PATH: a cache hit still works
     $bytes = [Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($publish))
     Join-Path $root "target\uassettool-$(Get-UatSourceId)-$(-join ($bytes[0..3] | ForEach-Object { $_.ToString('x2') }))"
 }
+# an edited submodule, new untracked files included (the SDK compiles every .cs it finds), is no known source
+function Test-UatClean { -not (git -C (Join-Path $PSScriptRoot '..\UAssetToolRivals') status --porcelain -- .) }
 function Restore-UatCache([string]$root) {
-    # an edited submodule is no known source: the publish path (Use-UatPatches) stops on it or takes stale patches out
-    if (git -C (Join-Path $PSScriptRoot '..\UAssetToolRivals') status --porcelain --untracked-files=no -- .) { return $false }
+    if (-not (Test-UatClean)) { return $false }
     $cache = Get-UatCache $root
     $id = Get-UatSourceId
     foreach ($dir in 'uassettool', 'uassettool-cli') {
@@ -97,20 +98,21 @@ function Restore-UatCache([string]$root) {
         if ((("$stamp".Trim()) -split "`r?`n")[0] -ne $id) { return $false }
     }
     if (-not (Test-Path -LiteralPath "$cache\uassettool\UAssetTool.dll") -or -not (Test-Path -LiteralPath "$cache\uassettool-cli\UAssetTool.exe")) { return $false }
-    # the command line first: a running copy holds it open more often, and a stop there leaves both old tools together
+    # Both old tools go before either new one comes in, so a tool held open by a running copy stops the restore with no
+    # mixed pair: at worst a tool is missing, and the next build or dev.ps1 publishes it again
     foreach ($dir in 'uassettool-cli', 'uassettool') {
         $dest = Join-Path $root "target\$dir"
-        # Stop when a running copy holds a tool open: copying into the folder left behind would keep the old tool
         if (Test-Path -LiteralPath $dest) {
             try { Remove-Item -LiteralPath $dest -Recurse -Force -ErrorAction Stop }
             catch { throw "target\$dir is in use (a dev copy or another program runs a tool from it): close it, then build again. $_" }
         }
-        Copy-Item -LiteralPath "$cache\$dir" -Destination $dest -Recurse
     }
+    foreach ($dir in 'uassettool', 'uassettool-cli') { Copy-Item -LiteralPath "$cache\$dir" -Destination (Join-Path $root "target\$dir") -Recurse }
     (Get-Item -LiteralPath $cache).LastWriteTime = Get-Date # the newest three are the ones last used
     $true
 }
 function Save-UatCache([string]$root) {
+    if (-not (Test-UatClean)) { return } # tools built with untracked files in the source are not this source id's
     $cache = Get-UatCache $root
     $temp = "$cache.partial-$PID"
     Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue

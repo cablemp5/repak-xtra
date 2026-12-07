@@ -12,6 +12,8 @@ function Tools([string]$text, [string]$stamp) {
 }
 function Old([string]$name, [int]$days) { New-Item -ItemType Directory -Force "$root\target\$name" | Out-Null; (Get-Item "$root\target\$name").LastWriteTime = (Get-Date).AddDays(-$days) }
 try {
+    # the cache reads the real submodule's state: a build stopped with its patches in makes every case below miss
+    Assert (Test-UatClean) 'UAssetToolRivals has changes (a stopped build left patches in?): run build.ps1 or dev.ps1 once, then this test.'
     New-Item -ItemType Directory -Force $root | Out-Null
     [IO.File]::WriteAllText("$root\build.ps1", "Run { dotnet publish a.csproj -p:TrimMode=partial }")
     $id = Get-UatSourceId
@@ -33,6 +35,12 @@ try {
     Assert $stopped 'A tool held open must stop the restore.'
     Assert (-not (Test-Path "$root\target\uassettool-cli\uassettool-cli")) 'A held tool must never get the cache copied inside its folder.'
     Assert ((Get-Content -Raw "$root\target\uassettool\UAssetTool.dll") -eq 'dll other edition') 'A stopped restore must leave the library with its own command line, not a mixed pair.'
+    Tools 'other edition' "other-source`nread-id"
+    $held = [IO.File]::Open("$root\target\uassettool\UAssetTool.dll", 'Open', 'Read', 'None') # the library held this time
+    $stopped = $false
+    try { Restore-UatCache $root | Out-Null } catch { $stopped = $true } finally { $held.Dispose() }
+    Assert $stopped 'A held library must stop the restore.'
+    Assert (-not (Test-Path "$root\target\uassettool-cli\UAssetTool.exe")) 'A held library must not end up beside the cached command line.'
     [IO.File]::WriteAllText("$root\build.ps1", "Run { dotnet publish a.csproj -p:TrimMode=full }")
     Assert ((Get-UatCache $root) -ne $cache) 'A changed publish command must use another entry.'
     Assert (-not (Restore-UatCache $root)) 'A changed publish command must not reuse the old tools.'
@@ -51,7 +59,7 @@ try {
     Assert ($kept.Count -eq 3 -and ($kept.FullName -contains $cache)) "Pruning must keep the newest three, this one included (kept $($kept.Count))."
     Assert (-not (Test-Path "$root\target\uassettool-$(& $hex 5).partial-42")) 'A day-old partial entry must go.'
     Assert (Test-Path "$root\target\uassettool-$(& $hex 6).partial-43") 'A fresh partial entry (a build still saving) must stay.'
-    Write-Output 'UAssetTool cache: empty, save, restore, held tool, publish flags, missing tool, other source, and pruning passed.'
+    Write-Output 'UAssetTool cache: empty, save, restore, held command line, held library, publish flags, missing tool, other source, and pruning passed.'
 } finally {
     $absolute = [IO.Path]::GetFullPath($root)
     if (-not $absolute.StartsWith($targetRoot + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Fixture cleanup escaped target.' }
