@@ -25,6 +25,8 @@
    a 20px bold title (a welcome, a step above Setup's 16px card titles), 13px body. Rhythm: the title and its lead sit tight, the picture and the steps form the middle,
    the warning closes it, and a bar under a hairline holds the choice and Got it, pinned while the middle scrolls */
 .gal-panel { position: relative; }
+.gal-portrait-setting { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.gal-portrait-setting .custom-dropdown-container { width: 180px; }
 .gal-about { flex: none; align-self: center; display: inline-flex !important; align-items: center; gap: 4px !important; font-size: 13px; }
 .gal-about svg { position: relative; top: 1px; }   /* centered on the word's lowercase letters, not its cap height */
 .gal-welcome { position: absolute; inset: 0; z-index: 20; display: grid; place-items: center; padding: 24px; background: color-mix(in srgb, var(--bg-darkest), transparent 25%); backdrop-filter: blur(6px); animation: gal-fade .18s ease-out; }

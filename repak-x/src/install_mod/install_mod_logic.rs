@@ -253,7 +253,7 @@ fn install_staged(output_dir: &Path, base: &str, source: &Path, build: impl FnOn
 
 /// `install_staged`, with `replaces` (files of the mod it takes the place of, under another name) going in the same step,
 /// and coming in off when `off`: an update is one swap, so a lock that comes in between leaves the old version as it was.
-fn install_staged_as(output_dir: &Path, base: &str, source: &Path, replaces: &[PathBuf], off: bool, build: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
+pub(crate) fn install_staged_as(output_dir: &Path, base: &str, source: &Path, replaces: &[PathBuf], off: bool, build: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
     let made = crate::xtra_made::made_at(source);
     let staging = crate::xtra_bundle::staging_dir(output_dir, "installing")?;
     let result = build(&staging).and_then(|_| {

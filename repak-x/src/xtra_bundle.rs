@@ -151,6 +151,13 @@ fn replace_with(moves: &[(PathBuf, PathBuf)], old: &[&PathBuf], dir: &Path) -> R
         crate::xtra_trash::release_if_empty(dir);
         stuck
     };
+    let galacta = match crate::xtra_galacta::prepare_batch_replacement(moves, old) {
+        Ok(g) => g,
+        Err(e) => {
+            crate::xtra_trash::release_if_empty(dir);
+            return Err(e);
+        }
+    };
     // noted first, so a crash in between puts every file back at the next start (xtra_journal.rs)
     let plan = crate::xtra_journal::begin(&crate::xtra_journal::Plan { trash: Some(dir.to_path_buf()), trashed: old.iter().map(|p| p.to_path_buf()).collect(), renames: moves.to_vec(), ..Default::default() })?;
     if let Err((d, e)) = crate::xtra_trash::discard_all(dir, &old.iter().map(|p| p.as_path()).collect::<Vec<_>>()) {
@@ -166,6 +173,21 @@ fn replace_with(moves: &[(PathBuf, PathBuf)], old: &[&PathBuf], dir: &Path) -> R
         // move_all names the files it could not put back: the plan stays for the next start then
         let stuck = put_back(old); // never over a file that took the name meanwhile: that one stays, the old copy is named
         if !stuck.is_empty() || e.contains("could not be put back") {
+            plan.keep();
+        }
+        return Err(crate::xtra_lock::stayed(e, "Still in Settings > Recently deleted", &stuck));
+    }
+    if let Err(e) = galacta.commit() {
+        let mut stuck: Vec<String> = Vec::new();
+        let mut order: Vec<&(PathBuf, PathBuf)> = moves.iter().collect();
+        order.sort_by_key(|m| !is_main(&m.1)); // main file first when undoing
+        for (from, to) in order {
+            if let Err(re) = fs::rename(to, from) {
+                stuck.push(format!("{} (should be {}) ({re})", to.display(), from.display()));
+            }
+        }
+        stuck.extend(put_back(old));
+        if !stuck.is_empty() {
             plan.keep();
         }
         return Err(crate::xtra_lock::stayed(e, "Still in Settings > Recently deleted", &stuck));
