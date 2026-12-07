@@ -110,6 +110,13 @@ fn legacy_portrait_key(path: &Path) -> String {
     crate::xtra_bundle::base(path).to_string_lossy().replace('/', "\\").to_ascii_lowercase()
 }
 
+/// `p` as its folder spells it. Windows opens Skin_P.utoc by skin_P.utoc, but Quick Organize counts them as two mods.
+fn on_disk(p: &Path) -> PathBuf {
+    let names: Vec<PathBuf> = p.parent().and_then(|d| std::fs::read_dir(d).ok()).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    let exact = names.iter().find(|n| n.file_name() == p.file_name());
+    exact.or_else(|| names.iter().find(|n| crate::xtra_bundle::same_name(n, p))).cloned().unwrap_or_else(|| p.to_path_buf())
+}
+
 fn same_dir(a: &Path, b: &Path) -> bool {
     match (a.parent(), b.parent()) {
         (Some(pa), Some(pb)) => crate::xtra_bundle::same_name(pa, pb),
@@ -397,8 +404,9 @@ pub(crate) fn prepare_batch_replacement(moves: &[(PathBuf, PathBuf)], old: &[&Pa
             && !is_galacta_copy(to))
         .map(|(from, to)| (from.as_path(), to.as_path()))
         .collect();
-    let old_utocs: Vec<&Path> = old.iter()
-        .map(|p| p.as_path())
+    // by the names on disk: a file the batch did not retire is noted in the incoming mod's spelling (xtra_bundle.rs)
+    let old_utocs: Vec<PathBuf> = old.iter()
+        .map(|p| on_disk(p))
         .filter(|p| p.is_file()
             && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("utoc"))
             && !is_galacta_copy(p))
@@ -412,18 +420,19 @@ pub(crate) fn prepare_batch_replacement(moves: &[(PathBuf, PathBuf)], old: &[&Pa
     let mut claimed = HashSet::new();
     // one mod coming in (an install over another name) may take any linked one's place; a batch matches by name, so an
     // unrelated mod in it never takes a converted one's copy
-    let mut stems = moves.iter().filter(|(_, to)| !is_galacta_copy(to)).map(|(_, to)| crate::xtra_bundle::stem_of(to));
-    let one_mod = stems.next().is_some_and(|first| stems.all(|s| s.eq_ignore_ascii_case(&first))); // file names: case-blind
+    // file names: case-blind, folded as Quick Organize's own clash key folds them (Éclair and éclair too)
+    let mut stems = moves.iter().filter(|(_, to)| !is_galacta_copy(to)).map(|(_, to)| crate::xtra_bundle::stem_of(to).to_lowercase());
+    let one_mod = stems.next().is_some_and(|first| stems.all(|s| s == first));
     for &(staged, dest) in &incoming {
         let candidates: Vec<&Path> = if incoming.len() == 1 && one_mod {
-            old_utocs.iter().copied().filter(|o| same_dir(o, dest)).collect()
+            old_utocs.iter().map(PathBuf::as_path).filter(|o| same_dir(o, dest)).collect()
         } else {
             // Quick Organize's own rule, the one it retired the old files by, case and all: Skin_1_P and Skin_2_P, or Skin_P
             // and skin_P, are two mods. The whole name, never cut to a copy name's length: two long names that differ late
             // are two mods
             let clean = |p: &Path| p.file_name().map(|n| crate::get_clean_base_name(&n.to_string_lossy()));
             let dest_clean = clean(dest).filter(|c| !c.is_empty()); // Quick Organize never matches an empty name either
-            old_utocs.iter().copied()
+            old_utocs.iter().map(PathBuf::as_path)
                 .filter(|o| same_dir(o, dest) && dest_clean.is_some() && clean(o) == dest_clean)
                 .collect()
         };
@@ -1824,6 +1833,43 @@ mod tests {
             moves.extend(b.iter().map(|f| (f.clone(), mods.join(f.file_name().unwrap()))));
             crate::xtra_bundle::replace_all_retiring(&moves, &a).unwrap();
             assert_ne!(owner_id(&mods.join("skin_9999999_P.utoc")).unwrap(), owner);
+        });
+    }
+
+    #[test]
+    fn a_mod_named_like_a_converted_one_but_for_case_never_takes_its_copy_when_nothing_retires_it() {
+        // Quick Organize retires nothing for an unrelated skin_9999999_P (case counts there), so the converted UTOC is noted
+        // under the incoming spelling: only the name on disk says whose it is
+        let root = tempfile::tempdir().unwrap();
+        let (mods, staged) = (root.path().join("mods"), root.path().join("staged"));
+        for d in [&mods, &staged] { std::fs::create_dir_all(d).unwrap() }
+        with_test_store(root.path().join("galacta-state.json"), || {
+            let a = write_bundle(&mods, "Skin_9999999_P", "bak_repak", "a1");
+            let owner = owner_id(&a[1]).unwrap();
+            write_bundle(&mods, &copy_stem(&a[0], &owner).unwrap(), "pak", "copy");
+            let incoming = [write_bundle(&staged, "skin_9999999_P", "pak", "b"), write_bundle(&staged, "B_9999999_P", "pak", "c")].concat();
+            let moves: Vec<(PathBuf, PathBuf)> = incoming.iter().map(|f| (f.clone(), mods.join(f.file_name().unwrap()))).collect();
+            crate::xtra_bundle::replace_all_retiring(&moves, &[]).unwrap();
+            assert_ne!(owner_id(&mods.join("skin_9999999_P.utoc")).unwrap(), owner);
+        });
+    }
+
+    #[test]
+    fn one_mod_whose_files_differ_only_in_non_ascii_case_keeps_its_copy() {
+        // one mod coming in, its .pak spelled Éclair and its .utoc and .ucas éclair: one name to Windows and Quick Organize
+        let root = tempfile::tempdir().unwrap();
+        let (mods, staged) = (root.path().join("mods"), root.path().join("staged"));
+        for d in [&mods, &staged] { std::fs::create_dir_all(d).unwrap() }
+        with_test_store(root.path().join("galacta-state.json"), || {
+            let a = write_bundle(&mods, "Éclair_9999999_P", "bak_repak", "a1");
+            let owner = owner_id(&a[1]).unwrap();
+            write_bundle(&mods, &copy_stem(&a[0], &owner).unwrap(), "pak", "copy");
+            let moves: Vec<(PathBuf, PathBuf)> = ["Éclair_9999999_P.pak", "éclair_9999999_P.utoc", "éclair_9999999_P.ucas"].iter().map(|n| {
+                std::fs::write(staged.join(n), b"a2").unwrap();
+                (staged.join(n), mods.join(n))
+            }).collect();
+            let old: Vec<&PathBuf> = a.iter().collect();
+            assert_eq!(prepare_batch_replacement(&moves, &old).unwrap().transfers.len(), 1);
         });
     }
 
