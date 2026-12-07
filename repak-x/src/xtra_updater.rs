@@ -411,8 +411,12 @@ if ($env:RX_TEST -ne '1') {
     }
     Remove-Item Env:REPAKXTRA_INSTALL_READY -ErrorAction SilentlyContinue
     $ready = & $said
-    # gone now, not with the folder below: the new copy moves its shortcuts once it is (xtra_updater.rs accepted)
-    if ($ready) { Remove-Item -LiteralPath $marker -Force -ErrorAction SilentlyContinue }
+    # gone now, not with the folder below: the new copy moves its shortcuts once it is (xtra_updater.rs accepted). A
+    # moment's hold on it (a virus scan) is waited out, well inside the new copy's 90 s wait
+    for ($i = 0; $ready -and (Test-Path -LiteralPath $marker) -and $i -lt 300; $i++) {
+        Remove-Item -LiteralPath $marker -Force -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath $marker) { Start-Sleep -Milliseconds 200 }
+    }
     if (-not $ready) {
         if ($started) {
             Stop-Process -Id $started.Id -Force -ErrorAction SilentlyContinue
@@ -484,7 +488,7 @@ pub fn xtra_started_ok() {
         || std::env::remove_var(crate::xtra_migrate::MOVED_FROM));
 }
 
-/// RUN_INSTALLER deletes the update folder, marker and all, once it has taken the marker. One that read it too late
+/// RUN_INSTALLER deletes the marker once it has kept the install. One that read it too late
 /// stops this copy and leaves the marker: shortcuts never follow a copy it is about to uninstall.
 fn accepted(marker: &Path, within: std::time::Duration) -> bool {
     let end = std::time::Instant::now() + within;
