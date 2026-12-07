@@ -118,14 +118,15 @@ function GalactaPanel() {
   const [portraits, setPortraits] = useState(() => readPortraits())
   const portraitRef = useRef(portraits)
   const portraitSeqRef = useRef(0)
-  const savePortraits = (next: Portraits, sync = true) => {
+  const [portraitError, setPortraitError] = useState<string | null>(null)
+  // resolves once the backend has the setting (conversions read it there), rejects when it could not be saved
+  const savePortraits = (next: Portraits, sync = true): Promise<void> => {
     localStorage.setItem(PORTRAITS, JSON.stringify(next))
     portraitRef.current = next
     setPortraits(next)
-    if (sync) {
-      portraitSeqRef.current += 1
-      void invoke('xtra_galacta_portraits_set', { prefs: next }).catch(() => {})
-    }
+    if (!sync) return Promise.resolve()
+    portraitSeqRef.current += 1
+    return invoke('xtra_galacta_portraits_set', { prefs: next }).then(() => setPortraitError(null))
   }
   const [mods, setMods] = useState<Mod[] | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -232,7 +233,7 @@ function GalactaPanel() {
         const preserveActivation = m.made
         const latestBefore = readPortraits()
         if (effective(m, latestBefore) === requested) {
-          savePortraits(confirmPortrait(m, latestBefore, 1))
+          void savePortraits(confirmPortrait(m, latestBefore, 1)).catch(() => {})
         }
         const made = await invoke<Made>('xtra_galacta_make', {
           path: m.path, name: m.name, usmapPath: usmap, on: !preserveActivation, portraits: requested,
@@ -240,7 +241,7 @@ function GalactaPanel() {
         changed = true
         const latest = readPortraits()
         if (effective(m, latest) === effective(m, prefs)) {
-          savePortraits(confirmPortrait(m, latest, made.missingPortraits))
+          void savePortraits(confirmPortrait(m, latest, made.missingPortraits)).catch(() => {})
         }
         setRuns(r => ({ ...r, [k]: { status: 'done', made } }))
         setPicked(p => { const n = new Set(p); n.delete(k); return n })
@@ -251,10 +252,18 @@ function GalactaPanel() {
     busyRef.current = false
     setBusy(false)
   }
-  const changePortraits = (next: Portraits) => {
-    const updated = queuePortraitChanges(all, portraitRef.current, next)
-    const affected = all.filter(m => m.made && effective(m, updated) !== effective(m, portraitRef.current))
-    savePortraits(updated)
+  const changePortraits = async (next: Portraits) => {
+    const before = portraitRef.current
+    const updated = queuePortraitChanges(all, before, next)
+    const affected = all.filter(m => m.made && effective(m, updated) !== effective(m, before))
+    try {
+      await savePortraits(updated)
+    } catch (e) {
+      // nothing is rebuilt for a setting that did not stick: it would come back as the old one at the next look
+      void savePortraits(before, false)
+      setPortraitError(String(e))
+      return
+    }
     void run(affected.map(m => norm(m.path)), updated, true)
   }
   const overridePortrait = (m: Mod, enabled?: boolean) => {
@@ -262,7 +271,7 @@ function GalactaPanel() {
     delete overrides[legacyPortraitKey(m)]
     if (enabled === undefined) delete overrides[portraitKey(m)]
     else overrides[portraitKey(m)] = enabled
-    changePortraits({ ...portraits, overrides })
+    void changePortraits({ ...portraits, overrides })
   }
   const stop = () => { stopRef.current = true; setCancelling(true) }
 
@@ -295,8 +304,14 @@ function GalactaPanel() {
             { value: 'own', label: "Only the mod's own" },
             { value: 'off', label: 'Off' },
           ]} ariaLabel="Skin card portraits" disabled={busy || !mods || !!loadError}
-            value={portraits.mode} onChange={value => changePortraits({ ...portraits, mode: value as Mode })} />
+            value={portraits.mode} onChange={value => void changePortraits({ ...portraits, mode: value as Mode })} />
         </div>
+        {portraitError && (
+          <p className="vf-warn" role="alert">
+            <AlertTriangle size={14} aria-hidden="true" />
+            <span>The portrait setting could not be saved, so nothing was rebuilt. {portraitError.replace(/[.!]?\s*$/, '.')}</span>
+          </p>
+        )}
         {loadError && (
           <p className="vf-warn" role="alert">
             <AlertTriangle size={14} aria-hidden="true" />
