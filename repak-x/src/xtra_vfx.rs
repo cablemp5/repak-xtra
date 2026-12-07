@@ -918,7 +918,7 @@ pub struct Placed {
 /// back what moved and names any file it could not. A `partial` update (Niagara files left out) is always
 /// `<name>_PARTIAL` and its original always stays, off, as `<name>_ORIGINAL`, whatever the naming and originals choices,
 /// so a full update can start from it later. Returns the names tags should carry over to.
-fn place(source: &Path, staged_base: &Path, turn_off_original: bool, keep_name: bool, trash_original: bool, partial: bool, trash_root: &Path) -> Result<(Placed, String, Vec<String>), String> {
+pub(crate) fn place(source: &Path, staged_base: &Path, turn_off_original: bool, keep_name: bool, trash_original: bool, partial: bool, trash_root: &Path) -> Result<(Placed, String, Vec<String>), String> {
     let dir = source.parent().ok_or("The mod has no folder")?;
     let stem = source.file_stem().ok_or("The mod has no name")?.to_string_lossy().to_string();
     let at = |s: &str, x: &str| crate::xtra_bundle::companion(&dir.join(format!("{s}.pak")), x); // the one place that names a mod's files
@@ -1025,6 +1025,23 @@ fn place(source: &Path, staged_base: &Path, turn_off_original: bool, keep_name: 
         .collect();
     let mut originals = originals;
     originals.sort_by_key(|(_, to)| crate::xtra_bundle::is_main(to)); // the main file last, the game mounts the mod by it
+    let mut galacta_old: Vec<PathBuf> = Vec::new();
+    for s in superseded.iter().chain([&stem, &target]) {
+        let u = dir.join(format!("{s}.utoc"));
+        if u.is_file() && !galacta_old.iter().any(|p| crate::xtra_bundle::same_name(p, &u)) {
+            galacta_old.push(u);
+        }
+    }
+    let galacta = match crate::xtra_galacta::prepare_replacement(&galacta_old, &tmp("utoc"), &dir.join(format!("{target}.utoc"))) {
+        Ok(g) => g,
+        Err(e) => {
+            drop_temps();
+            if let Some(t) = &trash {
+                crate::xtra_trash::release_if_empty(t);
+            }
+            return Err(format!("{e} Nothing in the mods folder changed."));
+        }
+    };
     let plan = crate::xtra_journal::begin(&crate::xtra_journal::Plan { trash: trash.clone(), trashed: existing.clone(), renames: originals.iter().cloned().chain(finals.iter().cloned()).collect(), ..Default::default() });
     let plan = match plan {
         Ok(p) => p,
@@ -1109,6 +1126,16 @@ fn place(source: &Path, staged_base: &Path, turn_off_original: bool, keep_name: 
             stuck.extend(undo(&trashed, &renamed));
             return Err(fail(held(&e, format!("Could not put the update in place: {e}.")), stuck));
         }
+    }
+    if let Err(e) = galacta.commit() {
+        let mut stuck: Vec<String> = finals
+            .iter()
+            .rev()
+            .filter_map(|(t, done)| std::fs::rename(done, t).err().map(|re| format!("{} is still in the mods folder ({re})", done.display())))
+            .collect();
+        drop_temps();
+        stuck.extend(undo(&trashed, &renamed));
+        return Err(fail(e, stuck));
     }
 
     drop(plan); // the update is in
