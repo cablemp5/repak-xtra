@@ -87,8 +87,13 @@ struct Saved {
     /// The game build the files on disk were made from
     #[serde(default)]
     built_for: Option<String>,
+    /// Last installed build when the old files had to be removed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_built_for: Option<String>,
     #[serde(default)]
     built_at: Option<u64>,
+    #[serde(default)]
+    build_seconds: Option<u64>,
     /// What the last build changed, for the card
     #[serde(default)]
     summary: Option<String>,
@@ -136,6 +141,9 @@ pub struct BuiltinView {
     on: bool,
     /// On, built, and made from the installed game build
     current: bool,
+    ready: bool,
+    game_changed: bool,
+    build_seconds: Option<u64>,
     /// Files made for the installed game build are in the game
     active: bool,
     built_at: Option<u64>,
@@ -289,12 +297,19 @@ fn unpark(dir: &Path, id: &str) -> Result<(), String> {
 }
 
 fn view(id: &str, s: &Saved, dir: &Path, build: &str) -> BuiltinView {
-    let present = files_of(dir, id).iter().all(|f| f.exists());
+    let [pak, utoc, ucas] = files_of(dir, id);
+    let companions = utoc.is_file() && ucas.is_file();
+    let present = companions && pak.is_file();
+    let compatible = fits(id, s, build);
     let for_build = s.built_for.as_deref() == Some(build);
+    let last_build = s.built_for.as_deref().or(s.last_built_for.as_deref());
     BuiltinView {
         id: id.to_string(),
         on: s.on,
-        current: s.on && fits(id, s, build) && present,
+        current: s.on && compatible && present,
+        ready: compatible && companions && (present || parked(dir, id).is_file()),
+        game_changed: !build.is_empty() && last_build.is_some_and(|previous| previous != build),
+        build_seconds: s.build_seconds,
         active: s.on && for_build && present,
         built_at: s.built_at,
         summary: s.summary.clone(),
@@ -712,9 +727,14 @@ async fn build(app: &tauri::AppHandle, id: &str, dir: &Path, paks: &Path) -> Res
     let made_for = made_for(id, &build_at_start);
     let failed_key = failed_key(id, &build_at_start);
     let kept = std::fs::read_to_string(pending.join("made-for")).ok().filter(|k| *k == made_for).and_then(|_| std::fs::read_to_string(pending.join("summary")).ok());
-    let (made, from) = match kept {
-        Some(summary) => (Ok(summary), pending.join(stem(id))),
-        None => (async { make(&get_uasset_tool_path(app)?, id, paks, &work, &out_base).await }.await, out_base.clone()),
+    let (made, from, elapsed) = match kept {
+        Some(summary) => (Ok(summary), pending.join(stem(id)), None),
+        None => {
+            let start = std::time::Instant::now();
+            let result = async { make(&get_uasset_tool_path(app)?, id, paks, &work, &out_base).await }.await;
+            let elapsed = result.as_ref().ok().map(|_| start.elapsed().as_secs());
+            (result, out_base.clone(), elapsed)
+        }
     };
     // repakxtra: what this build left out for a newer USMAP, saved below only if it goes in (a kept one keeps its own)
     let waited = if from.starts_with(&pending) { read_waited(&pending) } else { take_waited(id) };
@@ -724,6 +744,11 @@ async fn build(app: &tauri::AppHandle, id: &str, dir: &Path, paks: &Path) -> Res
     // turned off while it built (the switch saves first, then waits for this build): nothing goes into the game
     if !load().get(id).is_some_and(|s| s.on) {
         clean(&work);
+        if let Some(seconds) = elapsed {
+            if let Err(err) = update(|all| all.entry(id.to_string()).or_default().build_seconds = Some(seconds)) {
+                log::warn!("[builtins] {id}: could not save build time: {err}");
+            }
+        }
         return gate.and_then(|_gate| park(dir, id));
     }
     // the game or Repak X may have opened while it built: checked again before any file moves
@@ -757,9 +782,13 @@ async fn build(app: &tauri::AppHandle, id: &str, dir: &Path, paks: &Path) -> Res
     // the state as it is now: the other built-in may have changed while this one built
     update(|all| {
         let s = all.entry(id.to_string()).or_default();
+        if let Some(seconds) = elapsed {
+            s.build_seconds = Some(seconds);
+        }
         match &result {
             Ok(summary) => {
                 s.built_for = Some(build_at_start.clone());
+                s.last_built_for = None;
                 s.built_recipe = recipe(id);
                 (s.waited_usmap, s.waiting_files) = waited.clone();
                 s.built_at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs());
@@ -771,7 +800,9 @@ async fn build(app: &tauri::AppHandle, id: &str, dir: &Path, paks: &Path) -> Res
                 s.error = Some(e.clone());
                 // files made for an older game build come out: an old table on a new patch can crash the game
                 if blocked.is_none() && s.built_for.as_deref() != Some(game_build(paks).as_str()) && remove(dir, id).is_ok() {
-                    s.built_for = None;
+                    if let Some(previous) = s.built_for.take() {
+                        s.last_built_for = Some(previous);
+                    }
                 }
             }
         }
@@ -1190,6 +1221,12 @@ mod tests {
         park(&dir, SKIP_INTRO).unwrap();
         assert!(!files_of(&dir, SKIP_INTRO)[0].exists() && parked(&dir, SKIP_INTRO).exists(), "off: the game no longer loads it");
         assert!(!view(SKIP_INTRO, &s, &dir, "b1").active);
+        assert!(view(SKIP_INTRO, &s, &dir, "b1").ready);
+        assert!(!view(SKIP_INTRO, &s, &dir, "b2").ready);
+        assert!(view(SKIP_INTRO, &s, &dir, "b2").game_changed);
+        let removed = Saved { built_for: None, last_built_for: Some("b1".into()), ..s.clone() };
+        assert!(view(SKIP_INTRO, &removed, &dir, "b2").game_changed);
+        assert!(!view(SKIP_INTRO, &removed, &dir, "b2").ready);
         s.on = true;
         assert!(fits(SKIP_INTRO, &s, "b1"));
         unpark(&dir, SKIP_INTRO).unwrap();

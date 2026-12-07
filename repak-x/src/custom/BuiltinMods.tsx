@@ -14,6 +14,7 @@ import { ClapperboardIcon, type BuiltinIconComponent } from './PixelIcon'
 import { cue } from './sounds'
 
 export type Builtin = { id: string; on: boolean; current: boolean; active: boolean; builtAt?: number; summary?: string; error?: string; path: string; size: number
+  ready?: boolean; gameChanged?: boolean; buildSeconds?: number | null
   gaveUp?: boolean
   /** In the game but partly built: these many game files the last patch changed wait for its USMAP (xtra_builtins.rs) */
   partial?: number }
@@ -113,13 +114,19 @@ export const retryable = (error?: string) => Boolean(error) && !error!.startsWit
 export const partialText = (n: number) =>
   `In the game, but ${n === 1 ? '1 file' : `${n} files`} the last patch changed ${n === 1 ? 'is' : 'are'} left as the game ships ${n === 1 ? 'it' : 'them'} until the new game mappings are out. Then it completes by itself`
 
+export function builtinReadiness(b: Builtin) {
+  if (b.ready) return 'Ready'
+  if (b.gameChanged) return 'Out of date, rebuilds after the game update'
+  return b.buildSeconds == null ? 'Builds on first use' : `Builds on first use, about ${Math.max(1, Math.round(b.buildSeconds / 60))} min`
+}
+
 function status(b: Builtin, building: boolean) {
   if (building) return b.active ? 'Rebuilding from your game files. The last build stays in use' : 'Building from your game files. Not in the game yet'
-  if (!b.on) return ABOUT[b.id].what
+  if (!b.on) return builtinReadiness(b)
   if (b.error) return b.active ? `${b.error}. The last build is still in use` : retryable(b.error) ? `${b.error}. Not in the game` : b.error
   if (b.current && b.partial) return partialText(b.partial)
   if (b.current) return [b.summary ?? 'Up to date', b.builtAt ? `Built ${ago(b.builtAt)} for this game version` : ''].filter(Boolean).join('. ')
-  return 'Waiting to rebuild for this game version'
+  return b.gameChanged ? builtinReadiness(b) : 'Waiting to rebuild for this game version'
 }
 
 function Row({ b, building, blocked, alert, revealed }: { b: Builtin; building: boolean; blocked: boolean; alert: LoadoutProps['alert']; revealed: boolean }) {
@@ -147,6 +154,7 @@ function Row({ b, building, blocked, alert, revealed }: { b: Builtin; building: 
         <span className="bi-icon" aria-hidden="true"><Icon size={20} /></span>
         <div className="bi-text">
           <span className="bi-name">{about.name}{b.current && b.partial ? <span className="bi-partial" tabIndex={0} title={`${partialText(b.partial)}. ${b.summary ?? ''}`}>Partly built</span> : null}</span>
+          {!b.on && !building && <span className="bi-status" title={about.what}><span>{about.what}</span></span>}
           <span className={`bi-status${warn ? ' is-warn' : ''}`} title={text} aria-live="polite">
             {lead && (building ? <span className="t-shimmer"><SwapText text={lead} /></span> : <SwapText text={lead} />)}
             {warn && <span className="bi-warn"><TriangleAlert size={13} aria-hidden="true" />{text.slice(cut)}</span>}
@@ -198,6 +206,7 @@ export default memo(function BuiltinMods({ blocked, alert }: { blocked: boolean;
           <ul className="mod-rows bi-rows">
             {list.map(b => <Row key={b.id} b={b} building={busy.has(b.id)} blocked={blocked} alert={alert} revealed={revealed === b.id} />)}
           </ul>
+          <p className="bi-tip">Before you take a screenshot or record, hide your username in the game under Settings &gt; Social &gt; Streaming Mode. [unverified]</p>
         </div>
       </div>
     </section>
