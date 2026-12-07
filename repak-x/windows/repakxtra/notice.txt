@@ -1,0 +1,13 @@
+repakxtra is free and open source software, a fork of Repak X. It is released under the GNU General Public License,
+version 3, printed in full below. You may use, copy, change, and share it under those terms.
+
+Use at your own risk
+
+repakxtra changes files in your Marvel Rivals folder. Mods may break the game's rules, and the game's publisher can
+restrict or ban an account for using them. Whether you use mods is your choice, and that risk is yours.
+
+repakxtra comes with no warranty. It is provided as is, with no promise that it works or fits any purpose, and its
+authors are not liable for any loss or damage that comes from using it (sections 15 and 16 of the license below).
+
+repakxtra is unofficial: it is not made by the Repak X team, and it is not affiliated with NetEase or Marvel.
+

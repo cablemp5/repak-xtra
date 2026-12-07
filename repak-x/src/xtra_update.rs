@@ -11,8 +11,17 @@ pub fn version() -> &'static str {
 }
 
 fn asset<'a>(release: &'a serde_json::Value, version: &semver::Version) -> Option<&'a serde_json::Value> {
-    let name = crate::xtra_edition::asset_name(version);
-    release["assets"].as_array()?.iter().find(|a| a["name"].as_str() == Some(name.as_str()) && a["browser_download_url"].as_str().is_some())
+    named(release, &crate::xtra_edition::asset_name(version))
+}
+
+fn named<'a>(release: &'a serde_json::Value, name: &str) -> Option<&'a serde_json::Value> {
+    release["assets"].as_array()?.iter().find(|a| a["name"].as_str() == Some(name) && a["browser_download_url"].as_str().is_some())
+}
+
+/// What this copy downloads from the release: its installer for a release copy, when the release has one, else the zip
+/// (every release keeps the zip, so copies from before the installer still update).
+fn download<'a>(release: &'a serde_json::Value, version: &semver::Version, installs: bool) -> Option<&'a serde_json::Value> {
+    installs.then(|| named(release, &crate::xtra_edition::setup_name(version))).flatten().or_else(|| asset(release, version))
 }
 
 /// Only this edition's tags and exact Windows asset names qualify. A partly uploaded release is skipped.
@@ -68,7 +77,7 @@ pub async fn check() -> Result<Option<crate::UpdateInfo>, String> {
         crate::ui_log::success("Update", format!("repakxtra v{current} is up to date"));
         return Ok(None);
     };
-    let zip = asset(r, &latest);
+    let zip = download(r, &latest, crate::xtra_updater::installs_itself());
     let text = |v: &serde_json::Value| v.as_str().map(str::to_string);
     crate::ui_log::warn("Update", format!("Update available: v{latest} (running v{current})"));
     Ok(Some(crate::UpdateInfo {
@@ -263,6 +272,21 @@ mod tests {
         assert!(ok(String::new()).is_err());
     }
 
+
+    #[test]
+    fn a_release_copy_takes_the_installer_and_others_the_zip() {
+        let v = semver::Version::parse("1.2.0").unwrap();
+        let (zip, setup) = (crate::xtra_edition::asset_name(&v), crate::xtra_edition::setup_name(&v));
+        let both = serde_json::json!({"tag_name": "v1.2.0", "assets": [
+            {"name": zip, "browser_download_url": "https://example.com/app.zip"},
+            {"name": setup, "browser_download_url": "https://example.com/setup.exe"}
+        ]});
+        assert_eq!(download(&both, &v, true).unwrap()["name"], setup.as_str());
+        assert_eq!(download(&both, &v, false).unwrap()["name"], zip.as_str(), "dev and test copies keep the zip");
+        let zip_only = serde_json::json!({"tag_name": "v1.2.0", "assets": [{"name": zip, "browser_download_url": "https://example.com/app.zip"}]});
+        assert_eq!(download(&zip_only, &v, true).unwrap()["name"], zip.as_str(), "a release without an installer still updates");
+        assert!(setup.ends_with("-setup.exe"), "apply_update routes it by this ending");
+    }
 
     #[test]
     fn version_comes_from_version_ts() {

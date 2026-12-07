@@ -33,10 +33,11 @@ the original project.
 
 You need Windows, Marvel Rivals, and a mod (`.pak`, `.zip`, `.rar`, or `.7z`, no need to unzip it).
 
-1. **Download** the file ending in `-windows.zip` from the [newest release](https://github.com/cablemp5/repak-xtra/releases/latest).
-2. **Unzip it.** Right-click the zip, click **Extract All...**, then **Extract**.
-3. **Close Marvel Rivals**, then double-click `repakxtra.exe`. If Windows says "Windows protected your PC", click
-   **More info**, then **Run anyway**.
+1. **Download** the file ending in `-windows-setup.exe` from the [newest release](https://github.com/cablemp5/repak-xtra/releases/latest).
+2. **Close Marvel Rivals**, then run the setup. If Windows says "Windows protected your PC", click **More info**, then
+   **Run anyway**. It needs no admin rights and installs to `%LOCALAPPDATA%\Programs\repakxtra`, with a Start menu and a
+   desktop shortcut. Leave **Run repakxtra** checked and click **Finish**.
+3. Prefer no installer? The file ending in `-windows.zip` holds the same app: unzip it and double-click `repakxtra.exe`.
 4. **Click Set up repakxtra.** Four short steps, about two minutes: it finds the game, installs the signature bypass and
    Project Galacta, and adds your first mod as a loadout.
 5. **Click Launch.** Your mods load with the game.
@@ -202,7 +203,9 @@ Open the **Mod Updater** and update the mods it ticks. If it still crashes, use 
 <br>
 
 Updates download by themselves: click **Restart now** when it says one is ready. Or use **Settings > Updates >
-Check now**. Loadouts, settings, and pictures carry over.
+Check now**. Loadouts, settings, and pictures carry over. A copy unzipped from an older release moves itself to the
+installed location at its next update: its shortcuts follow, and its old folder gets a `MOVED.txt` saying where it went.
+To remove repakxtra, uninstall it from Windows' **Installed apps**. Your settings and loadouts stay for a later install.
 
 </details>
 
@@ -236,8 +239,12 @@ Build:
 # Builds the folder as it is, uncommitted edits included, into dist\Repak-X-Test\repakxtra.exe
 .\build.ps1 -Test
 
+# The same, plus its installer: dist\repakxtra-test-setup.exe (installs as "repakxtra test", beside a release copy)
+.\build.ps1 -Test -Installer
+
 # A release: only from a clean main whose check passed on GitHub. Builds the locked versions into
-# dist\repak-xtra-standard-v<version>-windows.zip and copies the gh command that publishes it
+# dist\repak-xtra-standard-v<version>-windows.zip and its installer (-windows-setup.exe, checked file by file against
+# what the zip ships, with 7-Zip), and copies the gh command that publishes both
 .\build.ps1 -Release
 ```
 
