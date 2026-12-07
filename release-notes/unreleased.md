@@ -139,3 +139,4 @@
 - Added a silent move for copies unzipped from an older release: the update after their next one installs repakxtra, moves the shortcuts that opened the old copy, and leaves the old folder a note saying where it went
 - Fixed a mod whose name ends in .pak_disabled, or one turned off by an older Repak X, counting as a different mod when turned on or off, so its tags and duplicate check now follow it
 - Fixed Export as zip renaming a turned-off mod whose own name ends in .pak_disabled and leaving out its .utoc and .ucas
+- Fixed tags, loadouts, and the Nexus source of a mod an older Repak X turned off not showing after the update that keeps it one mod: they move to it on the first scan

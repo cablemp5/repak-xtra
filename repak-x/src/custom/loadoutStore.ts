@@ -11,7 +11,7 @@ import { isTyping } from './hotkeys'
 import { modalOpen } from './dialogFocus'
 import { MOD_LOADERS } from './edition'
 import { recordActivity } from './crashTimeline'
-import { canonKey, contestedTargets, isAway, isMemberKey, keysByName, memberFolder, memberKey, memberName, modsRoot, movesBetween, nameKey, resolveKeys, respaced, setAway } from './loadoutIdentity'
+import { canonKey, contestedTargets, isAway, isMemberKey, keysByName, legacyMoves, memberFolder, memberKey, memberName, modsRoot, movesBetween, nameKey, resolveKeys, respaced, setAway } from './loadoutIdentity'
 export { memberName, nameKey } from './loadoutIdentity'
 
 export type Mod = { path: string; enabled?: boolean; modified_date?: number }
@@ -269,6 +269,8 @@ export function syncLoadoutKeys(mods: Mod[], away: string[] | null = []) {
   const unsure = [...found].filter(([, to]) => !to).map(([from]) => `${memberFolder(from)}|${respaced(memberName(from))}`)
   for (const [from, to] of [...moved]) if (ends.has(to) || found.has(from)) moved.delete(from)
   for (const [from, to] of found) if (to) moved.set(from, to)
+  // members saved under the key an older build gave a mod it turned off follow its key now, once
+  if (!held) for (const [from, to] of legacyMoves(mods.map(m => m.path))) if (!moved.has(from)) moved.set(from, to)
   if (!keys.length) return
   if (!held) lastKeys = keys
   const byName = keysByName(keys)
@@ -697,6 +699,14 @@ if (import.meta.env.DEV) {
   for (const [path, key] of [['C:/m/~mods/X_9999999_P.pak', 'X'], ['X_9999999_P.bak_repak', 'X'], ['X_9999999_P.pak.bak_repak', 'X'],
     ['X_9999999_P.pak_disabled', 'X'], ['X_disabled', 'X'], ['bp-lime-vfx_vfx_noPG_v2_9999999_P.pak', 'bp-lime-vfx_vfx_noPG_v2'], ['B_P.pak', 'B_P']])
     console.assert(nameKey(path) === key && modKey(path) === `|${key}`, `nameKey(${path}) = ${nameKey(path)}, modKey ${modKey(path)}, expected ${key}`)
+  { // a loadout saved before 52d028a7 kept Skin.pak, turned off by an older Repak X (Skin.pak.pak_disabled), as "|Skin"
+    const saved = decode('[{"id":"l1","name":"Old","label":"Other","on":["|Skin","sub|Hat"],"scope":["|Skin","sub|Hat","|Both"]}]')
+    const paths = ['C:/G/~mods/Skin.pak.pak_disabled', 'C:/G/~mods/Both.pak.pak_disabled', 'C:/G/~mods/Both.pak', 'C:/G/~mods/Sub/Hat.pak']
+    const by = keysByName(paths.map(modKey)), fixed = saved.map(l => resolveKeys(l, by, legacyMoves(paths)))
+    const got = fixed.map(l => `${l.on} / ${l.scope}`).join()
+    console.assert(got === '|Skin.pak,sub|Hat / |Skin.pak,sub|Hat,|Both', `an older off name's member follows its key, Both.pak keeps "|Both": ${got}`)
+    console.assert(fixed.every(l => resolveKeys(l, by, legacyMoves(paths)) === l), 'once')
+  }
   { // a member key survives priority 1 -> 0 -> 1, and same-named mods in two folders are two mods
     const at = (p: string, enabled = true): Mod => ({ path: `C:/G/~mods/${p}`, enabled })
     const lo: Loadout = { id: 's', name: 'S', label: OTHER, ...withMods({ on: [], scope: [] }, [modKey(at('A/Skin_9999999_P.pak').path)]) }

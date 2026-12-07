@@ -62,7 +62,8 @@ fn follow_tags(s: &mut crate::AppState, root: &Path, paths: &[PathBuf], found: &
         .map(|(_, n)| n.clone())
         .filter(|n| !away.contains(n))
         .collect();
-    let mut moved = pairs(&held, &tag_keys, &tag_moves);
+    // and tags saved under a key 52d028a7 moved (an older build's off name), once
+    let mut moved = pairs(&held, &tag_keys, &[tag_moves.clone(), crate::xtra_dupes::legacy_moves(root, paths)].concat());
     moved.retain(|(old, new)| !away.contains(old) || tag_moves[..fresh].iter().any(|(o, n)| o == old && n == new));
     for (old, new) in &moved {
         let t = if away.contains(old) { s.mod_tags_by_key.get(old).cloned() } else { s.mod_tags_by_key.remove(old) };
@@ -207,7 +208,7 @@ pub fn relink(root: &Path, paths: &[PathBuf], stamps: &dyn Fn() -> Vec<String>, 
     if switched() {
         return false;
     }
-    let sources = crate::xtra_dupes::relink(root, paths, &moved(&tag_key), &away).len();
+    let sources = crate::xtra_dupes::relink(root, paths, &[moved(&tag_key), crate::xtra_dupes::legacy_moves(root, paths)].concat(), &away).len();
     crate::details_after_scan(state, &found);
 
     let (tags_to, previews_to): (HashSet<&str>, HashSet<&str>) =
@@ -273,6 +274,35 @@ mod tests {
         let mut paths: Vec<PathBuf> = walkdir::WalkDir::new(root).into_iter().flatten().filter(|e| e.file_type().is_file()).map(|e| e.into_path()).collect();
         paths.sort();
         paths
+    }
+
+    #[test]
+    fn tags_an_older_build_saved_for_an_off_mod_follow_its_key_now() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join(r"G\Paks\~mods");
+        std::fs::create_dir_all(a.join("Sub")).unwrap();
+        // turned off by an older Repak X (Skin.pak) and by this app (a mod named Hat.pak_disabled), and Both.pak off beside
+        // a plain Both, which keeps the old key "both"
+        for f in ["Skin.pak.pak_disabled", r"Sub\Hat_9999999_P.pak_disabled.bak_repak", "Both.pak.pak_disabled", "Both.pak"] {
+            std::fs::write(a.join(f), f).unwrap();
+        }
+        // repakxtra-state.json as builds before 52d028a7 saved it: those keys cut every state ending
+        let mut saved = serde_json::to_value(crate::AppState::default()).unwrap();
+        saved["mod_tags_by_key"] = serde_json::json!({ "|skin": ["red"], "sub|hat": ["blue"], "|both": ["green"] });
+        let state = Arc::new(Mutex::new(serde_json::from_value::<crate::AppState>(saved).unwrap()));
+        scan(&a, &state);
+        let tags = |rel: &str| crate::xtra_tags::of(&state.lock().unwrap(), &a.join(rel));
+        assert_eq!(tags("Skin.pak.pak_disabled"), ["red"]);
+        assert_eq!(tags("Skin.pak.pak"), ["red"], "and on again");
+        assert_eq!(tags(r"Sub\Hat_9999999_P.pak_disabled.bak_repak"), ["blue"]);
+        assert_eq!(tags("Both.pak"), ["green"], "a mod that still has the old key keeps them");
+        assert!(tags("Both.pak.pak_disabled").is_empty());
+        let keys = |s: &crate::AppState| { let mut k: Vec<String> = s.mod_tags_by_key.keys().cloned().collect(); k.sort(); k };
+        let once = keys(&state.lock().unwrap());
+        assert_eq!(once, ["sub|hat_9999999_p.pak", "|both", "|skin.pak"]);
+        crate::xtra_tags::set(&mut state.lock().unwrap(), &a.join("Skin.pak.pak_disabled"), vec![]);
+        scan(&a, &state);
+        assert!(tags("Skin.pak.pak_disabled").is_empty(), "once: a tag removed later stays removed");
     }
 
     #[test]

@@ -83,6 +83,21 @@ export const memberName = (key: string) => (isMemberKey(key) ? key.slice(key.las
 /** A member key's folder ("" is the mods folder itself), or undefined for a legacy name. */
 export const memberFolder = (key: string) => (isMemberKey(key) ? key.slice(0, key.lastIndexOf(SEP)) : undefined)
 
+/** A mod an older Repak X turned off (X.pak.pak_disabled) under the name builds before 52d028a7 keyed it by (X.pak,
+ *  so "X"), else undefined. Its key is "X.pak" now. */
+export const legacyPath = (path: string) => (/\.pak\.pak_disabled$/i.test(path) ? path.replace(/\.pak_disabled$/i, '') : undefined)
+
+/** (old key, key now) for members saved under legacyPath's key, as moves for resolveKeys (xtra_dupes.rs legacy_moves):
+ *  never from a key an installed mod has, nor one two mods had. Pure. */
+export function legacyMoves(paths: string[]) {
+  const installed = new Set(paths.map(memberKey)), out = new Map<string, string>()
+  for (const p of paths) {
+    const was = legacyPath(p), from = was && memberKey(was)
+    if (from && !installed.has(from)) out.set(from, out.has(from) ? '' : memberKey(p))
+  }
+  return new Map([...out].filter(([, to]) => to))
+}
+
 /** Installed member keys by name, for resolving legacy names and moved mods. Pure. */
 export const keysByName = (keys: Iterable<string>) => {
   const out = new Map<string, string[]>()

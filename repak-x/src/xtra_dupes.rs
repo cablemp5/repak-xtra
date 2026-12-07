@@ -14,10 +14,15 @@ use std::sync::Mutex;
 /// The file name without on/off extension, priority suffix, or the "!" priority-zero mark (loadoutIdentity.ts bare).
 pub fn bare_name(path: &Path) -> String {
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let lower = name.to_ascii_lowercase(); // same byte offsets as `name`
     // one whole ending, as xtra_bundle names a mod's files: Skin.pak_disabled.bak_repak is Skin.pak_disabled off, and
     // Skin.pak.pak_disabled (older Repak X's off name) is Skin.pak
-    let mut end = crate::xtra_bundle::stem(&name).len();
+    let end = crate::xtra_bundle::stem(&name).len();
+    bare(&name, end)
+}
+
+/// bare_name of `name[..end]`, its on/off ending already gone.
+fn bare(name: &str, mut end: usize) -> String {
+    let lower = name.to_ascii_lowercase(); // same byte offsets as `name`
     if lower[..end].ends_with("_disabled") {
         end -= 9;
     }
@@ -36,9 +41,30 @@ pub fn bare_name(path: &Path) -> String {
 
 /// The mod's loadout key, lowercase: "<folder in the mods folder>|<bare name>".
 pub fn key(root: &Path, path: &Path) -> String {
+    key_as(root, path, &bare_name(path))
+}
+
+/// `key` with the bare name `name`.
+fn key_as(root: &Path, path: &Path, name: &str) -> String {
     let parent = path.parent().unwrap_or(Path::new(""));
     let folder = parent.strip_prefix(root).unwrap_or(parent).to_string_lossy().replace('\\', "/");
-    format!("{}|{}", folder.trim_matches('/'), bare_name(path)).to_lowercase()
+    format!("{}|{}", folder.trim_matches('/'), name).to_lowercase()
+}
+
+/// (key builds before 52d028a7 gave the mod at `path`, its key now) for each mod whose key that change moved: they cut
+/// every state ending in turn, so Skin.pak.pak_disabled (an older Repak X's off name) and Skin.pak_disabled.bak_repak
+/// were "skin". Data saved under the old key follows through xtra_respace::pairs, once, like a rename.
+pub fn legacy_moves(root: &Path, paths: &[PathBuf]) -> Vec<(String, String)> {
+    paths
+        .iter()
+        .filter_map(|p| {
+            let name = p.file_name()?.to_string_lossy().into_owned();
+            let lower = name.to_ascii_lowercase();
+            let end = [".bak_repak", ".pak_disabled", ".pak"].iter().fold(name.len(), |end, ext| if lower[..end].ends_with(ext) { end - ext.len() } else { end });
+            let (now, old) = (key(root, p), key_as(root, p, &bare(&name, end)));
+            (old != now).then_some((old, now))
+        })
+        .collect()
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
