@@ -11,11 +11,7 @@ use std::path::{Path, PathBuf};
 
 /// The files of one installed mod and their names in the zip: the pak (enabled name), then its .utoc and .ucas if present.
 fn files_of(pak: &Path) -> Vec<(PathBuf, String)> {
-    let name = pak.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-    let stem = ["_disabled", ".bak_repak", ".pak_disabled", ".pak"]
-        .iter()
-        .fold(name.as_str(), |s, ext| s.strip_suffix(ext).unwrap_or(s))
-        .to_string();
+    let stem = crate::xtra_bundle::stem_of(pak); // one whole ending: Skin.pak_disabled.bak_repak is Skin.pak_disabled off
     let dir = pak.parent().unwrap_or(Path::new(""));
     let mut out = vec![(pak.to_path_buf(), format!("{stem}.pak"))];
     for ext in ["utoc", "ucas"] {
@@ -114,6 +110,16 @@ mod tests {
         let mut z = zip::ZipArchive::new(File::open(&dest).unwrap()).unwrap();
         let at = crate::xtra_made::zip_time(z.by_name("B.pak").unwrap().last_modified()).unwrap();
         assert!(at.duration_since(old).unwrap_or_default().as_secs() <= 2 && old.duration_since(at).unwrap_or_default().as_secs() <= 2);
+    }
+
+    #[test]
+    fn a_mod_named_like_an_off_file_keeps_its_name_and_iostore_files() {
+        let dir = tempfile::tempdir().unwrap();
+        for f in ["Skin.pak_disabled.bak_repak", "Skin.pak_disabled.utoc", "Skin.pak_disabled.ucas"] {
+            std::fs::write(dir.path().join(f), f).unwrap();
+        }
+        let names: Vec<String> = files_of(&dir.path().join("Skin.pak_disabled.bak_repak")).into_iter().map(|(_, n)| n).collect();
+        assert_eq!(names, ["Skin.pak_disabled.pak", "Skin.pak_disabled.utoc", "Skin.pak_disabled.ucas"]);
     }
 
     #[test]
