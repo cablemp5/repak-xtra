@@ -380,11 +380,11 @@ function GalactaPanel() {
         <p className="vf-state">
           {!busy && pending.length > 0 && <>
             {plural(pending.length, 'portrait update')} pending.{' '}
-            <button type="button" className="su-link" onClick={() => void run(pending, portraits, true)}>Apply portrait updates</button>{' '}
+            <button type="button" className="su-link" disabled={saving} onClick={() => void run(pending, portraits, true)}>Apply portrait updates</button>{' '}
           </>}
           {state || (runsNow.length && !busy
             ? <>{done ? `${plural(done, 'mod')} converted. Pick an enabled copy in Galacta’s skin list with P on that skin.` : ''}{failed.length > 0 && <>{done ? ' ' : ''}{plural(failed.length, 'mod')} failed.{' '}
-                <button type="button" className="su-link" onClick={() => void run(failed, portraits, false, true)}>Try again</button></>}</>
+                <button type="button" className="su-link" disabled={saving} onClick={() => void run(failed, portraits, false, true)}>Try again</button></>}</>
             : <>
                 {hiddenTicked > 0 && <span className="vf-hidden-line"><b className="vf-hidden-n">{hiddenTicked} ticked {hiddenTicked === 1 ? 'mod is' : 'mods are'} hidden by the filter.</b>{' '}
                   <button type="button" className="su-link" onClick={() => { setQ(''); setHero('') }}>Show {hiddenTicked === 1 ? 'it' : 'them'}</button></span>}
@@ -395,7 +395,7 @@ function GalactaPanel() {
         <div className="vf-foot-actions">
           {busy && <button type="button" className="lo-text-btn" disabled={cancelling} onClick={stop} title="Stops after the mod in progress"><span className="stop-glyph" aria-hidden="true" />{cancelling ? 'Stopping' : 'Stop'}</button>}
           {/* while it runs: the Mod Encryptor and Mod Updater buttons' look, its icon and Converting */}
-          <button type="button" className="btn-primary" disabled={busy || !todo.length} onClick={() => void run()}>
+          <button type="button" className="btn-primary" disabled={busy || saving || !todo.length} onClick={() => void run()}>
             <GalactaLogo size={14} />{busy ? 'Converting' : todo.length ? <>Convert <Num id="gal-todo" value={todo.length} /> {todo.length === 1 ? 'mod' : 'mods'}</> : 'Convert'}
           </button>
         </div>

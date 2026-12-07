@@ -97,7 +97,13 @@ fn is_galacta_copy(path: &Path) -> bool {
     let stem = crate::xtra_bundle::stem_of(path);
     let clean = bare(&stem).to_ascii_lowercase();
     clean.ends_with(" (galacta)")
-        || clean.rsplit_once(" (galacta g").is_some_and(|(_, id)| id.ends_with(')') && id.len() > 1)
+        || clean.rsplit_once(" (galacta g").and_then(|(_, id)| id.strip_suffix(')')).is_some_and(is_owner_id)
+}
+
+/// An owner id after its "G": 32 hex digits (raw_owner_id), or "x" and 16 (detached), never a word ("Gold").
+fn is_owner_id(id: &str) -> bool {
+    let hex = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_hexdigit());
+    hex(id, 32) || id.strip_prefix('x').is_some_and(|d| hex(d, 16))
 }
 
 fn legacy_portrait_key(path: &Path) -> String {
@@ -451,15 +457,25 @@ pub fn xtra_galacta_portraits_set(prefs: PortraitPrefs) -> Result<(), String> {
 
 /// Resolve the existing copy by its owner marker and keep its actual Library priority.
 fn copy_stem(original: &Path, owner: &str) -> Result<String, String> {
-    let dir = original.parent().ok_or("The mod has no folder.")?;
-    let suffix = format!(" (Galacta {owner})").to_ascii_lowercase();
-    let mut stems = BTreeMap::new();
+    copy_stem_in(&main_stems(original.parent().ok_or("The mod has no folder.")?)?, original, owner)
+}
+
+/// The stems of a folder's main files, read once for a whole list (xtra_galacta_list).
+fn main_stems(dir: &Path) -> Result<Vec<String>, String> {
+    let mut stems = Vec::new();
     for entry in std::fs::read_dir(dir).map_err(|e| e.to_string())? {
         let path = entry.map_err(|e| e.to_string())?.path();
-        if !crate::xtra_bundle::is_main(&path) || !path.is_file() { continue }
-        let stem = crate::xtra_bundle::stem_of(&path);
-        if bare(&stem).to_ascii_lowercase().ends_with(&suffix) {
-            stems.entry(stem.to_ascii_lowercase()).or_insert(stem);
+        if crate::xtra_bundle::is_main(&path) && path.is_file() { stems.push(crate::xtra_bundle::stem_of(&path)) }
+    }
+    Ok(stems)
+}
+
+fn copy_stem_in(in_dir: &[String], original: &Path, owner: &str) -> Result<String, String> {
+    let suffix = format!(" (Galacta {owner})").to_ascii_lowercase();
+    let mut stems = BTreeMap::new();
+    for stem in in_dir {
+        if bare(stem).to_ascii_lowercase().ends_with(&suffix) {
+            stems.entry(stem.to_ascii_lowercase()).or_insert_with(|| stem.clone());
         }
     }
     if stems.len() > 1 {
@@ -1328,6 +1344,7 @@ pub async fn xtra_galacta_list(state: State<'_, Arc<Mutex<AppState>>>) -> Result
             let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
             load_state(&store_path())?
         };
+        let mut folders: HashMap<PathBuf, Option<Vec<String>>> = HashMap::new();
         Ok(mods.into_iter().filter_map(|m| {
             let utoc = m.utoc_path.clone().filter(|u| u.is_file())?;
             let files: Vec<String> = crate::utoc_utils::try_read_utoc(&utoc).ok()?.into_iter().map(|e| e.file_path).collect();
@@ -1335,7 +1352,8 @@ pub async fn xtra_galacta_list(state: State<'_, Arc<Mutex<AppState>>>) -> Result
             let file = m.path.file_name()?.to_string_lossy().to_string();
             let name = m.custom_name.clone().filter(|c| !c.is_empty()).unwrap_or_else(|| bare(crate::xtra_bundle::stem(&file)).to_string());
             let owner = owner_id_in(&utoc, &galacta_state).ok()?;
-            let stem = copy_stem(&m.path, &owner).ok()?;
+            let in_dir = folders.entry(m.path.parent()?.to_path_buf()).or_insert_with_key(|d| main_stems(d).ok()).as_deref()?;
+            let stem = copy_stem_in(in_dir, &m.path, &owner).ok()?;
             let made = copy_exists(m.path.parent()?, &stem);
             // the mod list leaves the hero empty for most mods: it comes from their details, as in the Encrypt window
             let hero = m.character_name.clone().filter(|c| !c.is_empty())
@@ -1519,6 +1537,14 @@ mod tests {
         assert_eq!(copy_stem(&source, "GOwner").unwrap(), expected);
         std::fs::write(dir.path().join("Skin (Galacta GOwner)_3_P.pak"), b"duplicate").unwrap();
         assert!(copy_stem(&source, "GOwner").is_err());
+    }
+
+    #[test]
+    fn a_users_own_galacta_named_mod_is_not_a_copy() {
+        assert!(!is_galacta_copy(Path::new("Skin (Galacta Gold)_9999999_P.utoc")));
+        assert!(is_galacta_copy(Path::new(&format!("Skin (Galacta G{})_9999999_P.utoc", "0a".repeat(16)))));
+        assert!(is_galacta_copy(Path::new("Skin (Galacta Gx00000000000000ff)_9999999_P.utoc")));
+        assert!(is_galacta_copy(Path::new("Skin (Galacta)_9999999_P.utoc")));
     }
 
     #[test]

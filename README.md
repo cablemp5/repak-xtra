@@ -203,8 +203,9 @@ Open the **Mod Updater** and update the mods it ticks. If it still crashes, use 
 <br>
 
 Updates download by themselves: click **Restart now** when it says one is ready. Or use **Settings > Updates >
-Check now**. Loadouts, settings, and pictures carry over. A copy unzipped from an older release moves itself to the
-installed location at its next update: its shortcuts follow, and its old folder gets a `MOVED.txt` saying where it went.
+Check now**. Loadouts, settings, and pictures carry over. A copy unzipped from an older release first updates in
+place, then moves itself to the installed location at the update after that: its shortcuts follow, and its old folder
+gets a `MOVED.txt` saying where it went.
 To remove repakxtra, uninstall it from Windows' **Installed apps**. Your settings and loadouts stay for a later install.
 
 </details>

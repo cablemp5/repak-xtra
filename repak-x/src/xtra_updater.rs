@@ -129,6 +129,8 @@ $waitFor = [int]$env:RX_PID
 while (Get-Process -Id $waitFor -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 300 }
 
 $extracted = Join-Path $temp 'extracted'
+# what an earlier update cut off or refused left here would be copied in with this one
+Remove-Item -LiteralPath $extracted -Recurse -Force -ErrorAction SilentlyContinue
 try { Expand-Archive -LiteralPath $zip -DestinationPath $extracted -Force }
 catch { Fail "The update could not be unpacked, so nothing was changed. Download it from github.com/cablemp5/repak-xtra/releases" }
 
@@ -428,6 +430,9 @@ fn powershell(script: &str) -> std::process::Command {
     // started from PowerShell 7 (a pwsh terminal, CI), 5.1 would load 7's modules and fail on Get-FileHash. Without the
     // variable 5.1 builds its own module path
     cmd.env_remove("PSModulePath");
+    // an installed copy started by RUN_INSTALLER inherits its id: a later zip update or repair would start the new
+    // version with it, and that writes started-<id> while APPLY_ZIP waits for started
+    cmd.env_remove("REPAKXTRA_INSTALL_READY");
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -462,19 +467,20 @@ pub fn launch_zip(zip: &Path, app_dir: &Path, exe: &Path, only: &[String]) -> Re
 /// holds this edition's name, which the installer's script checks. A copy the installer just moved also finishes that.
 #[tauri::command]
 pub fn xtra_started_ok() {
-    let dir = update_dir();
-    if dir.is_dir() {
-        // whole, never read half written: the installer's script checks its text
-        let marker = match std::env::var("REPAKXTRA_INSTALL_READY") {
-            Ok(id) if id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()) => format!("started-{id}"),
-            _ => "started".to_owned(), // a zip updater, including one from before the installer
-        };
-        let next = dir.join(format!("{marker}.{}.next", std::process::id()));
-        if std::fs::write(&next, crate::xtra_edition::NAME).is_ok() {
-            let _ = std::fs::rename(&next, dir.join(marker));
-        }
-    }
-    crate::xtra_migrate::after_start();
+    let marker = match std::env::var("REPAKXTRA_INSTALL_READY") {
+        Ok(id) if id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()) => format!("started-{id}"),
+        _ => "started".to_owned(), // a zip updater, including one from before the installer
+    };
+    started_ok_in(&update_dir(), &marker, crate::xtra_migrate::after_start, || std::env::remove_var(crate::xtra_migrate::MOVED_FROM));
+}
+
+/// Writes the marker, then finishes a move only once the script can see it: without it the script undoes the install,
+/// and shortcuts already pointed at the new copy would lead nowhere.
+fn started_ok_in(dir: &Path, marker: &str, finish: impl FnOnce(), skip: impl FnOnce()) {
+    // whole, never read half written: the installer's script checks its text
+    let next = dir.join(format!("{marker}.{}.next", std::process::id()));
+    let said = dir.is_dir() && std::fs::write(&next, crate::xtra_edition::NAME).is_ok() && std::fs::rename(&next, dir.join(marker)).is_ok();
+    if said { finish() } else { let _ = std::fs::remove_file(&next); skip() }
 }
 
 /// What recover_killed_update found.
@@ -825,6 +831,38 @@ mod tests {
         assert!(ok, "the update went in");
         assert!(stopped, "the tool was stopped");
         assert_eq!(fs::read(app.join("uassettool-cli.exe")).unwrap(), b"new cli");
+        let _ = fs::remove_dir_all(r.parent().unwrap());
+    }
+
+    #[test]
+    fn files_an_earlier_cut_off_update_left_unpacked_are_never_copied_in() {
+        let r = root("stale");
+        fs::create_dir_all(r.join("update").join("extracted")).unwrap();
+        fs::write(r.join("update").join("extracted").join("dropped.dll"), b"from an older release").unwrap();
+        let (ok, app) = apply(&r, &[("repakxtra.exe", b"new exe")]);
+        assert!(ok);
+        assert!(!app.join("dropped.dll").exists());
+        let _ = fs::remove_dir_all(r.parent().unwrap());
+    }
+
+    #[test]
+    fn helper_scripts_never_hand_the_installer_id_to_the_app_they_start() {
+        assert!(powershell("").get_envs().any(|(k, v)| k == "REPAKXTRA_INSTALL_READY" && v.is_none()));
+    }
+
+    #[test]
+    fn a_move_is_finished_only_once_its_marker_is_written() {
+        let r = plain_root("marker");
+        let run = |marker: &str| {
+            let (mut finished, mut skipped) = (false, false);
+            started_ok_in(&r, marker, || finished = true, || skipped = true);
+            (finished, skipped)
+        };
+        assert_eq!(run("started-a"), (true, false));
+        assert_eq!(fs::read(r.join("started-a")).unwrap(), crate::xtra_edition::NAME.as_bytes());
+        fs::create_dir_all(r.join("started-b")).unwrap(); // the marker cannot be put in place
+        assert_eq!(run("started-b"), (false, true));
+        assert!(fs::read_dir(&r).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().ends_with(".next")));
         let _ = fs::remove_dir_all(r.parent().unwrap());
     }
 
