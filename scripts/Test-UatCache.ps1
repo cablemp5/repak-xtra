@@ -32,6 +32,7 @@ try {
     try { Restore-UatCache $root | Out-Null } catch { $stopped = $true } finally { $held.Dispose() }
     Assert $stopped 'A tool held open must stop the restore.'
     Assert (-not (Test-Path "$root\target\uassettool-cli\uassettool-cli")) 'A held tool must never get the cache copied inside its folder.'
+    Assert ((Get-Content -Raw "$root\target\uassettool\UAssetTool.dll") -eq 'dll other edition') 'A stopped restore must leave the library with its own command line, not a mixed pair.'
     [IO.File]::WriteAllText("$root\build.ps1", "Run { dotnet publish a.csproj -p:TrimMode=full }")
     Assert ((Get-UatCache $root) -ne $cache) 'A changed publish command must use another entry.'
     Assert (-not (Restore-UatCache $root)) 'A changed publish command must not reuse the old tools.'

@@ -80,13 +80,16 @@ function Write-UatSource {
 # keeps both tools in target\uassettool-<id>-<publish>\, so the two editions no longer rebuild over each other. Releases always
 # publish fresh tools (build.ps1). An entry appears under its name only once both tools are in it (written aside, then
 # renamed), and only the newest three are kept.
-# The folder name also carries build.ps1's publish commands, so a changed publish flag builds fresh tools
+# The folder name also carries build.ps1's publish commands and the .NET SDK version, so a changed flag or SDK builds fresh tools
 function Get-UatCache([string]$root) {
     $publish = (Select-String -LiteralPath (Join-Path $root 'build.ps1') -Pattern 'dotnet publish' -ErrorAction SilentlyContinue | ForEach-Object Line) -join "`n"
+    $publish += "`n$(dotnet --version 2>$null)"
     $bytes = [Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($publish))
     Join-Path $root "target\uassettool-$(Get-UatSourceId)-$(-join ($bytes[0..3] | ForEach-Object { $_.ToString('x2') }))"
 }
 function Restore-UatCache([string]$root) {
+    # an edited submodule is no known source: the publish path (Use-UatPatches) stops on it or takes stale patches out
+    if (git -C (Join-Path $PSScriptRoot '..\UAssetToolRivals') status --porcelain --untracked-files=no -- .) { return $false }
     $cache = Get-UatCache $root
     $id = Get-UatSourceId
     foreach ($dir in 'uassettool', 'uassettool-cli') {
@@ -94,10 +97,14 @@ function Restore-UatCache([string]$root) {
         if ((("$stamp".Trim()) -split "`r?`n")[0] -ne $id) { return $false }
     }
     if (-not (Test-Path -LiteralPath "$cache\uassettool\UAssetTool.dll") -or -not (Test-Path -LiteralPath "$cache\uassettool-cli\UAssetTool.exe")) { return $false }
-    foreach ($dir in 'uassettool', 'uassettool-cli') {
+    # the command line first: a running copy holds it open more often, and a stop there leaves both old tools together
+    foreach ($dir in 'uassettool-cli', 'uassettool') {
         $dest = Join-Path $root "target\$dir"
         # Stop when a running copy holds a tool open: copying into the folder left behind would keep the old tool
-        if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Recurse -Force -ErrorAction Stop }
+        if (Test-Path -LiteralPath $dest) {
+            try { Remove-Item -LiteralPath $dest -Recurse -Force -ErrorAction Stop }
+            catch { throw "target\$dir is in use (a dev copy or another program runs a tool from it): close it, then build again. $_" }
+        }
         Copy-Item -LiteralPath "$cache\$dir" -Destination $dest -Recurse
     }
     (Get-Item -LiteralPath $cache).LastWriteTime = Get-Date # the newest three are the ones last used
