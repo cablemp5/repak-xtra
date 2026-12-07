@@ -13,6 +13,16 @@ fn same_path(a: &Path, b: &Path) -> bool {
     matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
 }
 
+fn long_path(p: &Path) -> PathBuf {
+    match std::fs::canonicalize(p) {
+        Ok(c) => {
+            let s = c.to_string_lossy();
+            PathBuf::from(s.strip_prefix(r"\\?\").unwrap_or(&s))
+        }
+        Err(_) => p.to_path_buf(),
+    }
+}
+
 fn edition_of(dir: &Path) -> Option<String> {
     let text = std::fs::read_to_string(dir.join("edition.json")).ok()?;
     let v: serde_json::Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
@@ -86,11 +96,12 @@ fn finish_move(old_exe: &Path, exe: &Path, places: &Places) -> Result<String, St
     if same_path(old_dir, dir) { return Err("the old copy is this one".into()) }
     if edition_of(old_dir).as_deref() != Some(crate::xtra_edition::NAME) { return Err("the old folder is not this edition's".into()) }
     let name = crate::xtra_edition::APP_NAME;
+    let (old_long, new_long) = (long_path(old_exe), long_path(exe));
     let mut cmd = std::process::Command::new("powershell");
     cmd.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", MOVE_SHORTCUTS])
         .env_remove("PSModulePath")
-        .env("RX_OLD", old_exe)
-        .env("RX_NEW", exe)
+        .env("RX_OLD", &old_long)
+        .env("RX_NEW", &new_long)
         .env("RX_DESKTOP", places.desktop.clone().unwrap_or_default())
         .env("RX_PROGRAMS", places.programs.clone().unwrap_or_default())
         .env("RX_TASKBAR", places.taskbar.clone().unwrap_or_default())
@@ -160,11 +171,11 @@ mod tests {
         let said = finish_move(&old_exe, &new_exe, &places).unwrap();
         assert!(said.contains("3 shortcuts"), "{said}");
         for l in [desk.join("repakxtra.lnk"), menu.join("Games").join("rx.lnk"), bar.join("repakxtra.lnk")] {
-            assert!(target_of(&l).eq_ignore_ascii_case(&new_exe.to_string_lossy()), "{}", l.display());
+            assert!(same_path(Path::new(&target_of(&l)), &new_exe), "{}", l.display());
         }
-        assert!(target_of(&desk.join("mine.lnk")).eq_ignore_ascii_case(&other_exe.to_string_lossy()));
+        assert!(same_path(Path::new(&target_of(&desk.join("mine.lnk"))), &other_exe));
         let menu_entry = menu.join(format!("{}.lnk", crate::xtra_edition::APP_NAME));
-        assert!(target_of(&menu_entry).eq_ignore_ascii_case(&new_exe.to_string_lossy()), "a Start menu entry for the installed copy");
+        assert!(same_path(Path::new(&target_of(&menu_entry)), &new_exe), "a Start menu entry for the installed copy");
         assert!(old.join("MOVED.txt").is_file() && old_exe.is_file(), "the old folder is kept, with its note");
         // the old exe now opens the installed copy, and the installed copy never opens itself
         assert!(moved_to_in(&old, &old_exe).is_some_and(|p| same_path(&p, &new_exe)));
