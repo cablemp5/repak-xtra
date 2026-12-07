@@ -262,8 +262,50 @@ pub fn sweep_staging(mods: &Path, before: std::time::SystemTime) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use proptest::prelude::*;
+
+    /// The file-name class councils keep finding, for every name test to share: Unicode, a newline, trailing dots and
+    /// spaces, reserved device names, very long names, and names that end in a mod ending themselves (X.pak.pak.bak).
+    pub(crate) fn mod_names() -> impl Strategy<Value = String> {
+        let piece = prop_oneof![
+            "[^/\\\\:\\x00]{1,12}",
+            "[a-z]{200,240}",
+            prop::sample::select(vec!["CON", "nul", "COM1", ".pak", ".PAK", ".bak_repak", ".pak.bak", ".utoc", "_9999999_P",
+                "_disabled", "!", " ", ".", "\n", "é", "名", "🙂"]).prop_map(String::from),
+        ];
+        prop::collection::vec(piece, 1..5).prop_map(|v| v.concat())
+    }
+
+    /// A mods folder, plain, with dots and spaces, or long enough that the whole path passes 260 characters.
+    fn mod_dirs() -> impl Strategy<Value = PathBuf> {
+        prop_oneof![Just("C:\\Game\\~mods".to_string()), Just("C:\\Game\\~mods\\Sub dir. \\Deep".to_string()), "C:\\\\[a-z]{240}"]
+            .prop_map(PathBuf::from)
+    }
+
+    proptest! {
+        #[test]
+        fn every_name_keeps_one_mod_through_on_off_and_its_containers(dir in mod_dirs(), name in mod_names()) {
+            let on = dir.join(format!("{name}.pak"));
+            let off = flipped(&on);
+            prop_assert_eq!(&off, &companion(&on, "bak_repak"));
+            prop_assert_eq!(&companion(&off, "pak"), &on, "back on under its own name");
+            let (utoc, ucas) = (companion(&on, "utoc"), companion(&off, "ucas"));
+            for p in [&on, &off, &utoc, &ucas] {
+                prop_assert_eq!(stem_of(p), name.clone(), "{:?}", p);
+                prop_assert_eq!(base(p), dir.join(&name));
+                prop_assert_eq!(crate::xtra_previews::mod_key(p), crate::xtra_previews::mod_key(&on));
+            }
+            prop_assert_eq!(crate::xtra_dupes::bare_name(&off), crate::xtra_dupes::bare_name(&on));
+            prop_assert!(is_main(&on) && is_main(&off) && !is_main(&utoc) && !is_main(&ucas));
+            let all = mains(&on);
+            prop_assert_eq!(&all[..2], &[on.clone(), off.clone()][..], "on first, then this app's off name");
+            prop_assert_eq!(&mains(&off), &all);
+            let loud = PathBuf::from(format!("{}. ", on.display().to_string().to_uppercase()));
+            prop_assert!(same_name(&on, &loud), "case and trailing dots or spaces do not count");
+        }
+    }
 
     #[test]
     fn library_walk_enters_the_builtins_folder_but_not_the_folders_in_it() {

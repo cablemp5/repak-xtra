@@ -98,7 +98,7 @@ fn finish_move(old_exe: &Path, exe: &Path, places: &Places) -> Result<String, St
     if edition_of(old_dir).as_deref() != Some(crate::xtra_edition::NAME) { return Err("the old folder is not this edition's".into()) }
     let name = crate::xtra_edition::APP_NAME;
     let (old_long, new_long) = (long_path(old_exe), long_path(exe));
-    let mut cmd = std::process::Command::new("powershell");
+    let mut cmd = crate::hidden_command("powershell");
     cmd.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", MOVE_SHORTCUTS])
         .env_remove("PSModulePath")
         .env("RX_OLD", &old_long)
@@ -107,11 +107,6 @@ fn finish_move(old_exe: &Path, exe: &Path, places: &Places) -> Result<String, St
         .env("RX_PROGRAMS", places.programs.clone().unwrap_or_default())
         .env("RX_TASKBAR", places.taskbar.clone().unwrap_or_default())
         .env("RX_MENU", places.programs.as_ref().map(|p| p.join(format!("{name}.lnk"))).unwrap_or_default());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
-    }
     let out = cmd.output().map_err(|e| format!("PowerShell did not start: {e}"))?;
     let moved = String::from_utf8_lossy(&out.stdout).trim().to_string();
     if !out.status.success() {

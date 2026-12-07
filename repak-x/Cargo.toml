@@ -87,3 +87,6 @@ custom-protocol = ["tauri/custom-protocol"]
 
 [build-dependencies]
 tauri-build = { version = "2.0", features = [] }
+
+[dev-dependencies]
+proptest = { version = "1.7", default-features = false, features = ["std"] }
