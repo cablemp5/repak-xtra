@@ -1354,8 +1354,8 @@ pub async fn xtra_galacta_list(state: State<'_, Arc<Mutex<AppState>>>) -> Result
             let name = m.custom_name.clone().filter(|c| !c.is_empty()).unwrap_or_else(|| bare(crate::xtra_bundle::stem(&file)).to_string());
             let owner = owner_id_in(&utoc, &galacta_state).ok()?;
             let in_dir = folders.entry(m.path.parent()?.to_path_buf()).or_insert_with_key(|d| main_stems(d).ok()).as_deref()?;
-            let stem = copy_stem_in(in_dir, &m.path, &owner).ok()?;
-            let made = copy_exists(m.path.parent()?, &stem);
+            // two copies of it: listed as made, so Convert says which to keep instead of the row going missing
+            let made = copy_stem_in(in_dir, &m.path, &owner).map_or(true, |stem| copy_exists(m.path.parent().unwrap_or(Path::new("")), &stem));
             // the mod list leaves the hero empty for most mods: it comes from their details, as in the Encrypt window
             let hero = m.character_name.clone().filter(|c| !c.is_empty())
                 .or_else(|| crate::compute_mod_details(&m.path, &state).ok().map(|d| d.character_name).filter(|c| !c.is_empty()));

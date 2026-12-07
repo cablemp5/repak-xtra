@@ -22,6 +22,9 @@ fn require_idle_update(dir: &Path) -> Result<(), String> {
     if state.try_exists().map_err(|e| e.to_string())? {
         let app = std::fs::read(&state).ok().and_then(|data| serde_json::from_slice::<serde_json::Value>(&data).ok())
             .and_then(|record| record["app"].as_str().map(str::to_owned));
+        // its copy was deleted or moved (the drive is there, the folder is not): nothing would ever finish it
+        let gone = app.as_deref().map(Path::new).is_some_and(|a| !a.exists() && a.ancestors().last().is_some_and(Path::exists));
+        if gone && std::fs::remove_file(&state).is_ok() { return Ok(()) }
         return Err(format!("Start the copy in {} to finish its previous update, then try again.",
             app.as_deref().unwrap_or("the installation folder")));
     }
@@ -311,7 +314,8 @@ try {
 $pending = Join-Path $target ('.repakxtra-installing-' + $env:RX_EDITION + '-' + $expectedExe)
 $resume = Test-Path -LiteralPath $pending -PathType Leaf
 $keep = $inPlace -or (Test-Path -LiteralPath (Join-Path $target 'uninstall.exe'))
-if (-not $inPlace -and (Test-Path -LiteralPath $target) -and @(Get-ChildItem -LiteralPath $target -Force).Count) {
+# Logs: what a copy started from here wrote (a move undone, or an uninstalled copy), never in the way of a new install
+if (-not $inPlace -and (Test-Path -LiteralPath $target) -and @(Get-ChildItem -LiteralPath $target -Force | Where-Object { $_.Name -ne 'Logs' }).Count) {
     $priorEdition = try { (Get-Content -Raw -LiteralPath (Join-Path $target 'edition.json') | ConvertFrom-Json).edition } catch { $null }
     if ((($priorEdition -or $keep) -and $priorEdition -ne $env:RX_EDITION) -or (-not $keep -and -not $resume)) {
         Fail 'The install folder already contains other files. The current copy was kept.'
@@ -336,7 +340,8 @@ if ($keep) {
         if (Test-Path -LiteralPath $backup) { throw "an earlier update's files are still in use" }
         Copy-Item -LiteralPath $target -Destination $backup -Recurse -Force
         $base = & $full $backup # as Get-ChildItem spells it: a short 8.3 temp path would cut the wrong length
-        $kept = @(Get-ChildItem -LiteralPath $base -Recurse -File | ForEach-Object { $_.FullName.Substring($base.Length).TrimStart('\') })
+        # Logs stay as the new start leaves them: they say why it did not start
+        $kept = @(Get-ChildItem -LiteralPath $base -Recurse -File | ForEach-Object { $_.FullName.Substring($base.Length).TrimStart('\') } | Where-Object { -not $_.StartsWith('Logs\', 'OrdinalIgnoreCase') })
         Save-State 'copying'
     } catch {
         Remove-Item -LiteralPath $state -Force -ErrorAction SilentlyContinue
@@ -411,9 +416,12 @@ if ($env:RX_TEST -ne '1') {
     }
     Remove-Item Env:REPAKXTRA_INSTALL_READY -ErrorAction SilentlyContinue
     $ready = & $said
+    # a marker held for a moment (a virus scan) reads as nothing: read again for up to 5 s before undoing a good start
+    for ($i = 0; -not $ready -and (Test-Path -LiteralPath $marker) -and $i -lt 25; $i++) { Start-Sleep -Milliseconds 200; $ready = & $said }
     # gone now, not with the folder below: the new copy moves its shortcuts once it is (xtra_updater.rs accepted). A
-    # moment's hold on it (a virus scan) is waited out, well inside the new copy's 90 s wait
-    for ($i = 0; $ready -and (Test-Path -LiteralPath $marker) -and $i -lt 300; $i++) {
+    # moment's hold on it (a virus scan) is waited out for 45 s by the clock, inside the new copy's 90 s wait
+    $end = (Get-Date).AddSeconds(45)
+    while ($ready -and (Test-Path -LiteralPath $marker) -and (Get-Date) -lt $end) {
         Remove-Item -LiteralPath $marker -Force -ErrorAction SilentlyContinue
         if (Test-Path -LiteralPath $marker) { Start-Sleep -Milliseconds 200 }
     }
@@ -1255,6 +1263,29 @@ mod tests {
         assert!(!app.join("old-started.txt").exists(), "and not reopened");
         assert!(!target.parent().unwrap().parent().unwrap().join("update").exists(), "the download goes");
         let _ = fs::remove_dir_all(target.parent().unwrap().parent().unwrap().parent().unwrap());
+    }
+
+    #[test]
+    fn logs_an_undone_move_left_never_block_the_next_one() {
+        let (mut script, _, target, ()) = install_start_with("inst-logs", &says_edition(), crate::xtra_edition::NAME, "exit /b 0", false, &[], |temp| {
+            let logs = temp.parent().unwrap().join("Programs").join("repakxtra").join("Logs");
+            fs::create_dir_all(&logs).unwrap();
+            fs::write(logs.join("startup.log"), b"from the start that was undone").unwrap();
+        });
+        assert_eq!(script.wait().unwrap().code(), Some(0));
+        assert!(target.join("run.cmd").is_file(), "installed");
+        let _ = fs::remove_dir_all(target.parent().unwrap().parent().unwrap().parent().unwrap());
+    }
+
+    #[test]
+    fn a_record_whose_copy_is_gone_never_blocks_updates() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state.json");
+        fs::write(&state, serde_json::json!({ "app": dir.path().join("deleted copy") }).to_string()).unwrap();
+        require_idle_update(dir.path()).unwrap();
+        assert!(!state.exists());
+        fs::write(&state, serde_json::json!({ "app": dir.path() }).to_string()).unwrap();
+        assert!(require_idle_update(dir.path()).is_err(), "its copy is there: it finishes it");
     }
 
     #[test]
