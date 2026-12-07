@@ -626,6 +626,21 @@ mod tests {
     use super::*;
     use std::fs;
     use std::io::Write;
+    use std::os::windows::process::CommandExt;
+
+    // RX_PID must name a process that has exited. PID 0 is the Windows Idle process.
+    fn exited_pid() -> String {
+        let mut child = std::process::Command::new("cmd").args(["/d", "/c", "exit"])
+            .creation_flags(0x08000000) // CREATE_NO_WINDOW
+            .spawn().unwrap();
+        child.wait().unwrap();
+        child.id().to_string()
+    }
+
+    fn fixture_powershell(script: &str) -> std::process::Command {
+        // The fixture's setup and app are batch files, including the old app reopened during rollback.
+        powershell(&format!("$PSDefaultParameterValues['Start-Process:NoNewWindow'] = $true\n{script}"))
+    }
 
     #[test]
     fn update_file_names_stay_in_the_update_folder() {
@@ -663,14 +678,11 @@ mod tests {
         }
         let zip = temp.join("repak-xtra-v9.9.9-windows.zip");
         zip_with(&zip, files);
-        // a process that already exited, so the wait ends at once (PID 0 is Windows' Idle process, which never does)
-        let mut gone = std::process::Command::new("cmd").args(["/c", "exit"]).spawn().unwrap();
-        gone.wait().unwrap();
         // the update folder by another spelling than Windows lists it (CI's temp is a short 8.3 path, RUNNER~1): the script
         // must still copy each file to its own place
         let alias = temp.join("..").join("update");
-        let code = powershell(APPLY_ZIP)
-            .env("RX_PID", gone.id().to_string())
+        let code = fixture_powershell(APPLY_ZIP)
+            .env("RX_PID", exited_pid())
             .env("RX_ZIP", alias.join("repak-xtra-v9.9.9-windows.zip"))
             .env("RX_TEMP", &alias)
             .env("RX_APP", &app)
@@ -994,9 +1006,7 @@ mod tests {
         let mut files: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), &b"new"[..])).collect();
         files.push(("repakxtra.exe", b"new exe"));
         zip_with(&temp.join("u.zip"), &files);
-        let mut gone = std::process::Command::new("cmd").args(["/c", "exit"]).spawn().unwrap();
-        gone.wait().unwrap();
-        let mut script = powershell(APPLY_ZIP).env("RX_PID", gone.id().to_string()).env("RX_ZIP", temp.join("u.zip")).env("RX_TEMP", &temp)
+        let mut script = powershell(APPLY_ZIP).env("RX_PID", exited_pid()).env("RX_ZIP", temp.join("u.zip")).env("RX_TEMP", &temp)
             .env("RX_APP", &app).env("RX_EXE", app.join("repakxtra.exe")).env("RX_TEST", "1").spawn().unwrap();
         // the signal: the state file says at least 20 files are under way
         let state = temp.join("state.json");
@@ -1047,11 +1057,9 @@ mod tests {
         fs::write(payload.join("edition.json"), format!("{{\"edition\":\"{edition}\"}}")).unwrap();
         let setup = temp.join("repak-xtra-setup.cmd");
         fs::write(&setup, format!("@echo off\r\nset \"args=%*\"\r\nset \"dir=%args:*/D=%\"\r\nset \"dir=%dir:~1%\"\r\nmkdir \"%dir%\" 2>nul\r\ncopy /y \"{}\\*\" \"%dir%\\\" >nul\r\n{end}\r\n", payload.display())).unwrap();
-        let mut gone = std::process::Command::new("cmd").args(["/c", "exit"]).spawn().unwrap();
-        gone.wait().unwrap();
-        let script = powershell(RUN_INSTALLER)
+        let script = fixture_powershell(RUN_INSTALLER)
             .env("RX_SHA256", crate::xtra_update::sha256_file(&setup).unwrap())
-            .env("RX_PID", gone.id().to_string()).env("RX_INSTALLER", &setup).env("RX_TEMP", &temp).env("RX_APP", &app)
+            .env("RX_PID", exited_pid()).env("RX_INSTALLER", &setup).env("RX_TEMP", &temp).env("RX_APP", &app)
             .env("RX_EXE", app.join("run.cmd")).env("RX_TARGET", &target).env("RX_EDITION", crate::xtra_edition::NAME)
             .env("RX_TEST", "2").env("RX_WAIT", "2").env("RX_HEALTH", "5")
             .spawn().unwrap();
@@ -1065,9 +1073,7 @@ mod tests {
         fs::create_dir_all(&app).unwrap();
         let setup = r.join("setup.cmd");
         fs::write(&setup, b"@mkdir \"%RX_TARGET%\"\r\n").unwrap();
-        let mut gone = std::process::Command::new("cmd").args(["/c", "exit"]).spawn().unwrap();
-        gone.wait().unwrap();
-        let code = powershell(RUN_INSTALLER).env("RX_PID", gone.id().to_string()).env("RX_INSTALLER", &setup)
+        let code = fixture_powershell(RUN_INSTALLER).env("RX_PID", exited_pid()).env("RX_INSTALLER", &setup)
             .env("RX_SHA256", "0".repeat(64)).env("RX_TEMP", &r).env("RX_APP", &app)
             .env("RX_EXE", app.join("run.cmd")).env("RX_TARGET", &target).env("RX_TEST", "1").status().unwrap();
         assert_eq!(code.code(), Some(1));
