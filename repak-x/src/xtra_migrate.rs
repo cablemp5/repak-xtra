@@ -66,11 +66,12 @@ if ($env:RX_MENU -and -not (Test-Path -LiteralPath $env:RX_MENU)) { Point ($shel
 "#;
 
 /// Called once the window has loaded: finishes a move the update started (see the module notes). Once per move.
-pub fn after_start() {
+/// `accepted`: waits until the update's script has kept this install (xtra_updater.rs started_ok_in).
+pub fn after_start(accepted: impl FnOnce() -> bool + Send + 'static) {
     let Some(old) = std::env::var_os(MOVED_FROM).map(PathBuf::from) else { return };
     std::env::remove_var(MOVED_FROM); // never handed on to what this copy starts
     let Ok(exe) = std::env::current_exe() else { return };
-    std::thread::spawn(move || match finish_move(&old, &exe, &Places::of_user()) {
+    std::thread::spawn(move || match if accepted() { finish_move(&old, &exe, &Places::of_user()) } else { Err("the update did not keep this copy".into()) } {
         Ok(said) => crate::ui_log::success("Update", said),
         Err(e) => crate::ui_log::warn("Update", format!("The old copy's shortcuts were not moved: {e}")),
     });
