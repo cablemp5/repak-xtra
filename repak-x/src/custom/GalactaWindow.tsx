@@ -119,6 +119,8 @@ function GalactaPanel() {
   const portraitRef = useRef(portraits)
   const portraitSeqRef = useRef(0)
   const [portraitError, setPortraitError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const savingRef = useRef(false)
   // resolves once the backend has the setting (conversions read it there), rejects when it could not be saved
   const savePortraits = (next: Portraits, sync = true): Promise<void> => {
     localStorage.setItem(PORTRAITS, JSON.stringify(next))
@@ -253,6 +255,13 @@ function GalactaPanel() {
     setBusy(false)
   }
   const changePortraits = async (next: Portraits) => {
+    // one change at a time: a second one while this save is out would find the window busy and never rebuild its rows
+    if (savingRef.current) return
+    savingRef.current = true
+    setSaving(true)
+    try { await changeAndRebuild(next) } finally { savingRef.current = false; setSaving(false) }
+  }
+  const changeAndRebuild = async (next: Portraits) => {
     const before = portraitRef.current
     const updated = queuePortraitChanges(all, before, next)
     const affected = all.filter(m => m.made && effective(m, updated) !== effective(m, before))
@@ -303,7 +312,7 @@ function GalactaPanel() {
             { value: 'on', label: 'On' },
             { value: 'own', label: "Only the mod's own" },
             { value: 'off', label: 'Off' },
-          ]} ariaLabel="Skin card portraits" disabled={busy || !mods || !!loadError}
+          ]} ariaLabel="Skin card portraits" disabled={busy || saving || !mods || !!loadError}
             value={portraits.mode} onChange={value => void changePortraits({ ...portraits, mode: value as Mode })} />
         </div>
         {portraitError && (
@@ -339,12 +348,12 @@ function GalactaPanel() {
                               <span className={`vf-row-name${r?.status === 'running' ? ' t-shimmer' : ''}`} title={m.path}>{m.name}</span>
                               {m.enabled && <span className="on-dot" role="img" aria-label="On now" title="This mod is on now" />}
                             </Checkbox>
-                            <Switch size="sm" isDisabled={busy}
+                            <Switch size="sm" isDisabled={busy || saving}
                               aria-label={`Skin card portrait for ${m.name}`} checked={effective(m, portraits) !== 'off'}
                               onChange={enabled => overridePortrait(m, enabled)}>Portrait</Switch>
-                            {effective(m, portraits) === 'own' && <button type="button" className="vf-select" disabled={busy}
+                            {effective(m, portraits) === 'own' && <button type="button" className="vf-select" disabled={busy || saving}
                               onClick={() => overridePortrait(m, true)} aria-label={`Generate a portrait for ${m.name}`}>Generate portrait</button>}
-                            {overrideOf(m, portraits) !== undefined && <button type="button" className="vf-select" disabled={busy}
+                            {overrideOf(m, portraits) !== undefined && <button type="button" className="vf-select" disabled={busy || saving}
                               onClick={() => overridePortrait(m)} aria-label={`Use the portrait setting for ${m.name}`}>Use setting</button>}
                             {lo.length > 0 && (
                               <InLoadouts className="vf-loadouts" held={lo} open={id => void openLoadoutInMain(id)} />
