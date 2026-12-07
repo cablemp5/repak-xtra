@@ -1216,7 +1216,7 @@ mod tests {
         let (mods, root, base) = roots("junction");
         put(&base.join("outside/Keep.pak"), b"k");
         put(&mods.join("Hulk/A.pak"), b"a");
-        let made = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(mods.join("Hulk").join("link")).arg(base.join("outside")).output().unwrap();
+        let made = crate::hidden_command("cmd").args(["/C", "mklink", "/J"]).arg(mods.join("Hulk").join("link")).arg(base.join("outside")).output().unwrap();
         assert!(made.status.success(), "mklink /J failed");
         assert_eq!(discard_tree_in(&root, &mods.join("Hulk")).unwrap().stayed, None);
         assert!(!mods.join("Hulk").exists(), "the link itself goes");
@@ -1224,7 +1224,7 @@ mod tests {
         assert_eq!(list_in(&root).len(), 1);
         // the folder itself a link to another mods folder: only the link goes
         put(&mods.join("Thor/B.pak"), b"b");
-        let made = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(mods.join("Alias")).arg(mods.join("Thor")).output().unwrap();
+        let made = crate::hidden_command("cmd").args(["/C", "mklink", "/J"]).arg(mods.join("Alias")).arg(mods.join("Thor")).output().unwrap();
         assert!(made.status.success(), "mklink /J failed");
         let d = discard_tree_in(&root, &mods.join("Alias")).unwrap();
         assert!(d.ids.is_empty() && d.stayed.is_none() && mods.join("Alias").symlink_metadata().is_err());
@@ -1317,7 +1317,7 @@ mod tests {
         let hulk = mods.join("Hulk");
         put(&hulk.join("A_P.pak"), b"a");
         put(&hulk.join("Sub/B_P.pak"), b"b");
-        let icacls = |args: &[&str]| assert!(std::process::Command::new("icacls").arg(hulk.join("Sub")).args(args).output().unwrap().status.success());
+        let icacls = |args: &[&str]| assert!(crate::hidden_command("icacls").arg(hulk.join("Sub")).args(args).output().unwrap().status.success());
         icacls(&["/deny", "*S-1-1-0:(RD)"]);
         let e = discard_tree_in(&root, &hulk);
         icacls(&["/remove:d", "*S-1-1-0"]);

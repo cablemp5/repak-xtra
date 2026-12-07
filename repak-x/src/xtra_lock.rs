@@ -980,7 +980,7 @@ mod tests {
         #[cfg(windows)]
         {
             let link = f.p("Linked");
-            let ok = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(&link).arg(f.p("Sub")).output().is_ok_and(|o| o.status.success());
+            let ok = crate::hidden_command("cmd").args(["/C", "mklink", "/J"]).arg(&link).arg(f.p("Sub")).output().is_ok_and(|o| o.status.success());
             assert!(ok, "a junction could not be made");
             no(f.p("Linked/B_P.pak"));
             f.loaded(&["Linked/B_P"]);
@@ -1063,7 +1063,7 @@ mod tests {
             let g = Fake::new(&["A_P.pak", "A_P.ucas"]);
             let real = g.dir.path().join("real");
             std::fs::rename(&g.mods, &real).unwrap();
-            assert!(std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(&g.mods).arg(&real).output().is_ok_and(|o| o.status.success()));
+            assert!(crate::hidden_command("cmd").args(["/C", "mklink", "/J"]).arg(&g.mods).arg(&real).output().is_ok_and(|o| o.status.success()));
             g.loaded(&["A_P"]);
             g.run(|| {
                 assert!(is_loaded(&change(&[g.p("A_P.pak")])), "the linked mods folder itself is read");

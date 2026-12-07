@@ -844,7 +844,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let (j, drive, mods) = (d.path().join("journal"), d.path().join("drive"), d.path().join("mods"));
         std::fs::create_dir_all(drive.join("sub")).unwrap();
-        let made = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(&mods).arg(&drive).output().unwrap();
+        let made = crate::hidden_command("cmd").args(["/C", "mklink", "/J"]).arg(&mods).arg(&drive).output().unwrap();
         assert!(made.status.success(), "mklink /J failed");
         let (a, b) = (mods.join("sub").join("A_P.pak"), mods.join("sub").join("B_P.pak"));
         std::fs::write(&a, "a").unwrap();

@@ -4057,17 +4057,39 @@ fn clipboard_command(script: &str, text: &str) -> std::process::Command {
     c
 }
 
+/// repakxtra: a console program a test starts (cmd, icacls, ping, powershell), in a console of its own with no window.
+/// A test run without a console (an agent or an editor starting it detached) otherwise opens an empty terminal for each.
+#[cfg(all(test, target_os = "windows"))]
+pub(crate) fn hidden_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    use std::os::windows::process::CommandExt;
+    let mut cmd = std::process::Command::new(program);
+    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    cmd
+}
+
 #[cfg(all(test, target_os = "windows"))]
 mod clipboard_tests {
     #[test]
+    fn a_test_helper_gets_a_console_of_its_own_never_the_tests() {
+        // without CREATE_NO_WINDOW the child shares this run's console, or opens a visible one when the run has none
+        let script = "Add-Type -Namespace RX -Name Con -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern uint GetConsoleProcessList(uint[] l, uint n);'
+$l = New-Object uint32[] 64; $n = [RX.Con]::GetConsoleProcessList($l, 64)
+if ($n -gt 0 -and $l[0..($n - 1)] -contains [uint32]$env:RX_PARENT) { 'shared' } else { 'own' }";
+        let out = super::hidden_command("powershell").args(["-NoProfile", "-NonInteractive", "-Command", script])
+            .env_remove("PSModulePath").env("RX_PARENT", std::process::id().to_string()).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "own", "{}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    #[test]
     fn a_curly_quote_in_a_name_is_copied_as_text_and_nothing_runs() {
+        use std::os::windows::process::CommandExt;
         let dir = tempfile::tempdir().unwrap();
         let marker = dir.path().join("ran.txt");
         let out = dir.path().join("out.txt");
         let text = format!("C:\\mods\\Bob\u{2019};New-Item -Path '{}';\u{2018}_9999999_P.pak", marker.display());
         let mut c = super::clipboard_command("Set-Content -LiteralPath $env:OUT -Value $env:REPAKXTRA_CLIP -Encoding UTF8 -NoNewline", &text);
         assert!(!c.get_args().any(|a| a.to_string_lossy().contains("New-Item")));
-        assert!(c.env("OUT", &out).status().unwrap().success());
+        assert!(c.env("OUT", &out).creation_flags(0x0800_0000).status().unwrap().success()); // CREATE_NO_WINDOW, as copy_to_clipboard
         assert!(!marker.exists(), "part of the name ran as a command");
         assert_eq!(std::fs::read_to_string(&out).unwrap().trim_start_matches('\u{feff}'), text);
     }

@@ -139,14 +139,14 @@ mod tests {
     use std::fs;
 
     fn lnk(path: &Path, target: &Path) {
-        let ok = std::process::Command::new("powershell")
+        let ok = crate::hidden_command("powershell")
             .args(["-NoProfile", "-NonInteractive", "-Command", "$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:L); $s.TargetPath = $env:T; $s.Save()"])
             .env_remove("PSModulePath").env("L", path).env("T", target).status().unwrap().success();
         assert!(ok);
     }
 
     fn target_of(path: &Path) -> String {
-        let out = std::process::Command::new("powershell")
+        let out = crate::hidden_command("powershell")
             .args(["-NoProfile", "-NonInteractive", "-Command", "(New-Object -ComObject WScript.Shell).CreateShortcut($env:L).TargetPath"])
             .env_remove("PSModulePath").env("L", path).output().unwrap();
         String::from_utf8_lossy(&out.stdout).trim().to_string()

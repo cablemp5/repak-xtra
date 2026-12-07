@@ -777,13 +777,13 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn a_tool_is_ended_at_once_when_it_may_not_run() {
-        let cmd = |args: &[&str]| { let mut c = std::process::Command::new("cmd"); c.arg("/c").args(args); c };
+        let cmd = |args: &[&str]| { let mut c = crate::hidden_command("cmd"); c.arg("/c").args(args); c };
         let say = output_until(cmd(&["for /L %i in (1,1,20000) do @echo a long line of output"]), &|| false);
         assert!(say.flatten().is_some_and(|o| o.len() > 400_000), "more than a pipe holds");
         assert_eq!(output_until(cmd(&["exit 1"]), &|| false), Some(None), "it failed");
         let t = std::time::Instant::now();
         // the process itself, not a shell around it: `ping` waits a second between its lines
-        let mut long = std::process::Command::new("ping");
+        let mut long = crate::hidden_command("ping");
         long.args(["-n", "30", "127.0.0.1"]);
         assert_eq!(output_until(long, &|| t.elapsed().as_millis() > 300), None);
         assert!(t.elapsed().as_secs() < 5, "{:?}", t.elapsed());
@@ -792,12 +792,12 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn a_request_nobody_waits_for_any_more_ends() {
-        let ping = || { let mut c = std::process::Command::new("ping"); c.args(["-n", "30", "127.0.0.1"]); c };
+        let ping = || { let mut c = crate::hidden_command("ping"); c.args(["-n", "30", "127.0.0.1"]); c };
         let t = std::time::Instant::now();
         let late = |ms: u128| move || t.elapsed().as_millis() > ms;
         assert!(!run_until(&mut ping(), &late(200)).unwrap().0, "a one-shot run");
         assert!(run_output(std::process::Command::new("no such program"), &|| true).unwrap().is_none(), "never started for nobody");
-        assert!(run_until(std::process::Command::new("cmd").args(["/c", "echo said 1>&2"]), &|| false).is_ok_and(|(ok, log)| ok && log.contains("said")));
+        assert!(run_until(crate::hidden_command("cmd").args(["/c", "echo said 1>&2"]), &|| false).is_ok_and(|(ok, log)| ok && log.contains("said")));
         // a serving one, which writes lines and never answers
         let mut s = server_of(ping()).unwrap();
         assert_eq!(ask(&mut s, "x", &late(600)).unwrap_err().to_string(), GONE);
