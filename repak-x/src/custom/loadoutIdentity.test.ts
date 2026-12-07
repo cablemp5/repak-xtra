@@ -29,7 +29,8 @@ if (import.meta.env.DEV) {
     const off = flippedPath(on)
     const same = [on, off].every(p => modBase(p) === `${dir}${sep}${name}` && nameKey(p) === nameKey(on) && memberKey(p) === memberKey(on)
       && rowName({ path: p }).name === rowName({ path: on }).name)
-    return /\.bak_repak$/.test(off) && flippedPath(off) === on && same
+    const legacy = `${dir}${sep}${name}.pak_disabled` // the off name older Repak X gave it
+    return /\.bak_repak$/.test(off) && flippedPath(off) === on && same && nameKey(legacy) === nameKey(on) && flippedPath(legacy) === on
       && [`${dir}${sep}${name}.utoc`, `${dir}${sep}${name}.ucas`].every(p => modStem(p) === modBase(on))
   }))
   setModsRoot(was)

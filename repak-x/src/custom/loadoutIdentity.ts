@@ -24,7 +24,7 @@ export const setAway = (keys: string[]) => { away = new Set(keys); awayNames = n
  *  A member key gives its name. */
 export const nameKey = (path: string) => path.includes(SEP)
   ? path.slice(path.lastIndexOf(SEP) + 1)
-  : (path.split(/[/\\]/).pop() || path).replace(/(\.pak)?(\.bak_repak|\.pak_disabled)?$/i, '').replace(/_disabled$/i, '').replace(PRIORITY, '')
+  : modBase(path.split(/[/\\]/).pop() || path).replace(/_disabled$/i, '').replace(PRIORITY, '') // one ending, as xtra_bundle.rs stem
 
 /** A mod file's path without its whole on or off ending (".pak.bak_repak" too): the same mod before and after a switch. */
 export const modBase = (path: string) => path.replace(/\.(pak\.bak_repak|bak_repak|pak_disabled|pak)$/i, '')

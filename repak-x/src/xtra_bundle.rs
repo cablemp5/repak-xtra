@@ -298,6 +298,8 @@ pub(crate) mod tests {
                 prop_assert_eq!(crate::xtra_previews::mod_key(p), crate::xtra_previews::mod_key(&on));
             }
             prop_assert_eq!(crate::xtra_dupes::bare_name(&off), crate::xtra_dupes::bare_name(&on));
+            let legacy = companion(&on, "pak_disabled"); // the off name older Repak X gave it
+            prop_assert_eq!(crate::xtra_dupes::bare_name(&legacy), crate::xtra_dupes::bare_name(&on));
             prop_assert!(is_main(&on) && is_main(&off) && !is_main(&utoc) && !is_main(&ucas));
             let all = mains(&on);
             prop_assert_eq!(&all[..2], &[on.clone(), off.clone()][..], "on first, then this app's off name");
