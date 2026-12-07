@@ -326,11 +326,15 @@ function Undo {
     } elseif (Test-Path -LiteralPath (Join-Path $target 'uninstall.exe')) {
         # _?= runs the uninstaller in place, so -Wait waits for it (without it, it copies itself to %TEMP% and returns at
         # once). It then leaves only itself behind
-        try { Start-Process -FilePath (Join-Path $target 'uninstall.exe') -ArgumentList "/S _?=$target" -Wait } catch { }
-        Remove-Item -LiteralPath (Join-Path $target 'uninstall.exe') -Force -ErrorAction SilentlyContinue
-        try { [IO.Directory]::Delete($target) } catch { } # only when empty
-        if (Test-Path -LiteralPath $new) { $failed++ } # the new copy could not be removed
+        $uninstaller = Join-Path $target 'uninstall.exe'
+        try {
+            $result = Start-Process -FilePath $uninstaller -ArgumentList "/S _?=$target" -Wait -PassThru
+            if ($result.ExitCode -ne 0) { throw "uninstall exited with $($result.ExitCode)" }
+            if (Test-Path -LiteralPath $uninstaller) { Remove-Item -LiteralPath $uninstaller -Force }
+            try { [IO.Directory]::Delete($target) } catch { } # only when empty
+        } catch { $failed++ } # keep the uninstaller for a retry
     }
+    if (-not $keep -and (Test-Path -LiteralPath $new)) { $failed++ }
     $failed
 }
 $broken = 'Download repakxtra again from github.com/cablemp5/repak-xtra/releases'
