@@ -1,10 +1,12 @@
 # Local builds are TEST ONLY. Stable applications update through the in-app updater.
 # .\build.ps1 -Test
-# -Release prepares a separate update ZIP; it never replaces an installed stable app.
+# -Release prepares a separate update ZIP and installer; it never replaces an installed stable app.
+# -Installer also makes a test build's installer (a release always makes one).
 param(
     [switch]$Test,
     [switch]$Release,
-    [switch]$SkipTools
+    [switch]$SkipTools,
+    [switch]$Installer
 )
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
@@ -21,6 +23,7 @@ $tagPrefix = 'v'
 if (-not $Test -and -not $Release) { throw 'Stable apps update only through the app. Use -Test for local builds, or -Release to prepare separate update artifacts.' }
 if ($Test -and $Release) { throw 'Choose -Test or -Release, not both.' }
 if ($Release -and $SkipTools) { throw 'Release builds require clean main and freshly built tools.' }
+if ($Installer -and -not $Test) { throw '-Installer is for test builds: a release always makes its installer.' }
 
 if ($Release) {
     $branch = (git rev-parse --abbrev-ref HEAD)
@@ -127,6 +130,68 @@ Remove-Item "$out\*.pdb", "$out\UAssetTool.exe", "$out\REPAK-X.exe" -ErrorAction
 Copy-Item target\uassettool-cli\UAssetTool.exe "$out\uassettool-cli.exe" -Force
 Copy-Item repak-x\src\data\character_data.json "$out\data" -Force
 Copy-Item repak-x\src\xtra_wem.NOTICE.md "$out\data\THIRD-PARTY-NOTICES.md" -Force # the Sounds tab's notice for the PCM .wem header it uses ships in the zip (data\ is packed)
+if ($Release -or $Installer) {
+    # The installer (Tauri's NSIS bundler with repak-x\windows\installer.nsi) holds every file staged above, so it always
+    # ships what the zip ships, whatever this edition stages. A test's product is "<app> test": its own folder and Installed
+    # apps entry, so trying a test setup never replaces an installed release copy
+    $cli = (& repak-x\node_modules\.bin\tauri.cmd --version) -join ''
+    if ($cli -ne 'tauri-cli 2.9.5') { throw "repak-x\windows\installer.nsi is the template of tauri-cli 2.9.5, this is '$cli': compare the new CLI's template with it and update both together." }
+    $appVer = [regex]::Match((Get-Content -Raw repak-x\src\custom\version.ts), "REPAKXTRA_VERSION = '([^']+)'").Groups[1].Value
+    $product = if ($Test) { "$appName test" } else { $appName }
+    $brand = "repak-x\windows\$appName"
+    $work = New-Item -ItemType Directory -Force target\installer
+    # This edition's own license text, or (repakxtra) its notice above the full GPL
+    $license = Join-Path $work.FullName 'license.txt'
+    $text = if (Test-Path "$brand\license.txt") { Get-Content -Raw "$brand\license.txt" } else { (Get-Content -Raw "$brand\notice.txt") + (Get-Content -Raw LICENSE) }
+    [IO.File]::WriteAllText($license, $text, (New-Object Text.UTF8Encoding $true)) # NSIS reads a BOM as UTF-8
+    $staged = (Resolve-Path $out).Path
+    $resources = [ordered]@{}
+    Get-ChildItem -LiteralPath $staged -Recurse -File | Where-Object { $_.FullName -ne (Join-Path $staged $exeName) } |
+        ForEach-Object { $resources[$_.FullName] = $_.FullName.Substring($staged.Length + 1).Replace('\', '/') }
+    $exeStem = [IO.Path]::GetFileNameWithoutExtension($exeName)
+    $overlay = [ordered]@{ productName = $product; mainBinaryName = $exeStem; version = $appVer; bundle = [ordered]@{
+        licenseFile = $license; resources = $resources
+        windows = @{ nsis = [ordered]@{ headerImage = (Resolve-Path "$brand\header.bmp").Path; sidebarImage = (Resolve-Path "$brand\sidebar.bmp").Path; installerIcon = (Resolve-Path repak-x\icons\RepakIcon.ico).Path } } } }
+    $config = Join-Path $work.FullName 'tauri.installer.json'
+    [IO.File]::WriteAllText($config, ($overlay | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding $false))
+    # The bundler takes the exe under its shipped name from cargo's folder
+    Copy-Item target\x86_64-pc-windows-msvc\release\REPAK-X.exe "target\x86_64-pc-windows-msvc\release\$exeName" -Force
+    $bundleDir = 'target\x86_64-pc-windows-msvc\release\bundle\nsis'
+    Remove-Item $bundleDir -Recurse -Force -ErrorAction SilentlyContinue
+    Push-Location repak-x
+    Run { node_modules\.bin\tauri.cmd bundle --bundles nsis --target x86_64-pc-windows-msvc --config $config }
+    Pop-Location
+    $built = @(Get-ChildItem "$bundleDir\*-setup.exe")
+    if ($built.Count -ne 1) { throw "The bundler left $($built.Count) installers in $bundleDir, expected 1." }
+    $setup = if ($Release) { "dist\repak-xtra-$editionName-v$appVer-windows-setup.exe" } else { "dist\$($product -replace ' ', '-')-setup.exe" }
+    # The bundler wrote its bundle type into the exe it packed (3 bytes, same size): the zip ships that exe too, so a
+    # Repair (which compares with the zip) never finds an installed copy's exe changed
+    Copy-Item "target\x86_64-pc-windows-msvc\release\$exeName" "$out\$exeName" -Force
+    # Unpacked with 7-Zip, the installer must hold exactly the staged files, byte for byte (a release cannot skip this)
+    $7z = Join-Path $env:ProgramFiles '7-Zip\7z.exe'
+    if (Test-Path $7z) {
+        $check = Join-Path $env:TEMP "repakxtra-setup-check-$PID"
+        Remove-Item $check -Recurse -Force -ErrorAction SilentlyContinue
+        try {
+            & $7z x -y "-o$check" $built[0].FullName | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "7-Zip could not unpack $setup." }
+            $root = (Resolve-Path $check).Path
+            # 7-Zip reports the installer's runtime temp variable as its archive member name.
+            if (-not (Test-Path -LiteralPath (Join-Path $root '$R8'))) { throw '7-Zip did not extract the staged installer executable as $R8. Check the NSIS archive layout.' }
+            Move-Item -LiteralPath (Join-Path $root '$R8') -Destination (Join-Path $root $exeName) -ErrorAction Stop
+            $have = @{}
+            Get-ChildItem -LiteralPath $root -Recurse -File | Where-Object { $_.FullName -notlike "$root\`$PLUGINSDIR*" -and $_.Name -ne 'uninstall.exe' } |
+                ForEach-Object { $have[$_.FullName.Substring($root.Length + 1)] = (Get-FileHash -LiteralPath $_.FullName).Hash }
+            $want = @{}
+            Get-ChildItem -LiteralPath $staged -Recurse -File | ForEach-Object { $want[$_.FullName.Substring($staged.Length + 1)] = (Get-FileHash -LiteralPath $_.FullName).Hash }
+            $wrong = @($want.Keys | Where-Object { $have[$_] -ne $want[$_] }) + @($have.Keys | Where-Object { -not $want.ContainsKey($_) })
+            if ($wrong.Count) { throw "$setup does not hold the staged app ($($wrong.Count) files differ or are missing or extra: $(($wrong | Select-Object -First 5) -join ', ')). Nothing to publish." }
+        } finally { Remove-Item $check -Recurse -Force -ErrorAction SilentlyContinue }
+        Write-Host "Installer: $setup (matches the staged $($want.Count) files)" -ForegroundColor Green
+    } elseif ($Release) { throw "A release checks its installer with 7-Zip: install it (7-zip.org) so $7z exists, then build again." }
+    else { Write-Host "Installer: $setup (not checked: 7-Zip is not installed)" -ForegroundColor Yellow }
+    Copy-Item $built[0].FullName $setup -Force
+}
 if ($Test) {
     # Remove only the known junction, never its target or an ordinary folder.
     if (Test-Path $link) {
@@ -159,21 +224,27 @@ if ($Release) {
     $name = Split-Path $zip -Leaf
     $sum = "$zip.sha256"
     [IO.File]::WriteAllText((Join-Path $PWD $sum), "$hash  $name`n")
+    # The installer beside the zip: new installs and every update from this release on use it, older copies take the zip
+    $setupName = Split-Path $setup -Leaf
+    $setupHash = (Get-FileHash $setup).Hash.ToLower()
+    $setupSum = "$setup.sha256"
+    [IO.File]::WriteAllText((Join-Path $PWD $setupSum), "$setupHash  $setupName`n")
     $lines = @(Get-Content $changes | Where-Object { $_ -match '^\s*[-*]\s+\S' } | ForEach-Object { '- ' + ($_ -replace '^\s*[-*]\s+', '') })
     $url = "https://github.com/cablemp5/repak-xtra/releases/download/$tagPrefix$ver"
     $notes = "dist\release-notes-$editionName-v$ver.md"
     $scan = 'https://www.virustotal.com/gui/file/'
-    $body = @('## Downloads', '', '| File | | |', '| :---: | :---: | :---: |', "| [$name]($url/$name) | [checksum]($url/$name.sha256) | [VirusTotal]($scan$hash) |", '',
+    $body = @('## Downloads', '', '| File | | |', '| :---: | :---: | :---: |', "| [$setupName]($url/$setupName) | [checksum]($url/$setupName.sha256) | [VirusTotal]($scan$setupHash) |",
+        "| [$name]($url/$name) | [checksum]($url/$name.sha256) | [VirusTotal]($scan$hash) |", '',
         '## Changelog', '') + $lines
     [IO.File]::WriteAllText((Join-Path $PWD $notes), ($body -join "`n") + "`n")
     Write-Host "Notes: $notes" -ForegroundColor Green
     # On the clipboard as one line: a wrapped terminal line copied by hand can pick up a line break and fail to parse
     $releaseFlags = '--latest'
-    $publish = "gh release create $tagPrefix$ver $zip $sum -R cablemp5/repak-xtra --target main $releaseFlags --title `"$appName $ver`" --notes-file $notes"
+    $publish = "gh release create $tagPrefix$ver $setup $setupSum $zip $sum -R cablemp5/repak-xtra --target main $releaseFlags --title `"$appName $ver`" --notes-file $notes"
     Set-Clipboard -Value $publish
     # Both scan links (the notes' and Settings > Is it safe?'s) resolve only once each file has been uploaded once
     $exeHash = (Get-FileHash "$out\$exeName").Hash.ToLower()
-    Write-Host "Upload $zip at https://www.virustotal.com/gui/home/upload so the notes' scan link works: $scan$hash" -ForegroundColor Yellow
+    Write-Host "Upload $zip and $setup at https://www.virustotal.com/gui/home/upload so the notes' scan links work: $scan$hash, $scan$setupHash" -ForegroundColor Yellow
     Write-Host "Upload $out\$exeName there too so Settings > Is it safe? finds it: $scan$exeHash" -ForegroundColor Yellow
     Write-Host 'The publish command is on the clipboard: paste it and press Enter:'
     Write-Host "  $publish"

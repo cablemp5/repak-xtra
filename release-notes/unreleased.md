@@ -130,3 +130,6 @@
 - Reduced a scan's time further: materials' shader data is read side by side, and mods are listed by up to three running tools instead of one tool start each
 - Added Left and Right arrow keys on a loadout's page: they open the loadout beside it on the Loadouts page
 - Fixed built-in mods showing under Not in a loadout in the Library's loadout view: they have their own Built-in heading at the top
+- Added an installer that needs no admin rights: Start menu and desktop shortcuts, and an Installed apps entry with an uninstaller
+- Changed app updates to run the installer silently, putting the previous version back if the new one does not start
+- Added a silent move for copies unzipped from an older release: their next update installs repakxtra, moves the shortcuts that opened the old copy, and leaves the old folder a note saying where it went

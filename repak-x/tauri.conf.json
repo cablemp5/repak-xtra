@@ -11,6 +11,13 @@
   },
   "bundle": {
     "active": true,
+    "targets": ["nsis"],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "template": "windows/installer.nsi"
+      }
+    },
     "icon": [
       "icons/RepakIcon.ico",
       "icons/RepakIcon.png"

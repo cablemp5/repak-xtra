@@ -5,9 +5,40 @@
 
 use std::path::{Path, PathBuf};
 
+static VERIFIED_INSTALLER: std::sync::Mutex<Option<(PathBuf, String)>> = std::sync::Mutex::new(None);
+
+pub fn remember_installer(path: &Path, digest: String) {
+    *VERIFIED_INSTALLER.lock().unwrap() = Some((path.to_owned(), digest));
+}
+
 /// Where downloads land. apply_update only accepts a file directly inside it.
 pub fn update_dir() -> PathBuf {
     std::env::temp_dir().join("repakxtra_update")
+}
+
+/// A portable copy may share this folder with an installed copy that still needs its backup.
+fn require_idle_update(dir: &Path) -> Result<(), String> {
+    let state = dir.join("state.json");
+    if state.try_exists().map_err(|e| e.to_string())? {
+        let app = std::fs::read(&state).ok().and_then(|data| serde_json::from_slice::<serde_json::Value>(&data).ok())
+            .and_then(|record| record["app"].as_str().map(str::to_owned));
+        return Err(format!("Start the copy in {} to finish its previous update, then try again.",
+            app.as_deref().unwrap_or("the installation folder")));
+    }
+    Ok(())
+}
+
+pub fn clear_downloads(dir: &Path) -> Result<(), String> {
+    require_idle_update(dir)?;
+    if !dir.exists() { return Ok(()) }
+    for entry in std::fs::read_dir(dir).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if (name.ends_with(".zip") || name.ends_with("-setup.exe")) && entry.file_type().map_err(|e| e.to_string())?.is_file() {
+            std::fs::remove_file(entry.path()).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
 }
 
 /// One plain file name Windows accepts (no folders, drive, stream, device name or trailing dot or space), so joining
@@ -39,7 +70,47 @@ pub fn owned_download(path: &Path) -> Result<PathBuf, String> {
     }
 }
 
-const APPLY_ZIP: &str = r#"
+/// Stops what the app started from its own folder and left running (UAssetTool's command line, mid-extract): it gets a
+/// moment to finish, then it is stopped. Only programs the app ships (the names in $shipped), so another program run from
+/// the same folder (a flat zip unpacked into Downloads) is never stopped. The folder by both names: the dist\repakxtra
+/// link and its target. Every path through Get-Item, which spells it out in full (a short 8.3 RUNNER~1 and its long name
+/// compare equal). Never what stops an update: a failure here leaves the copy below to try. Defines Left for later use,
+/// and Swap-In.
+macro_rules! stop_left_tools {
+    () => {
+        r#"
+# Swaps a side file in whole. Something else can hold the file for a moment (an antivirus reading state.json): a few tries
+function Swap-In([string]$from, [string]$to) {
+    for ($i = 0; ; $i++) {
+        try {
+            if (Test-Path -LiteralPath $to) { [IO.File]::Replace($from, $to, [NullString]::Value) } else { [IO.File]::Move($from, $to) }
+            return
+        } catch { if ($i -ge 20) { throw }; Start-Sleep -Milliseconds 50 }
+    }
+}
+try {
+    $long = { param($p) try { (Get-Item -LiteralPath $p -ErrorAction Stop).FullName } catch { $p } }
+    $roots = @((& $long $app).TrimEnd('\') + '\')
+    $linked = (Get-Item -LiteralPath $app).Target
+    if ($linked) { $roots += @($linked | ForEach-Object { (& $long $_).TrimEnd('\') + '\' }) }
+    function Left {
+        @(Get-Process | Where-Object {
+            $p = try { $_.Path } catch { $null }
+            if ($p) { $p = & $long $p }
+            $p -and $shipped -contains (Split-Path $p -Leaf) -and @($roots | Where-Object { $p.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count
+        })
+    }
+    $deadline = (Get-Date).AddSeconds($(if ($env:RX_WAIT) { [int]$env:RX_WAIT } else { 30 }))
+    while (@(Left).Count -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 300 }
+    $stop = @(Left)
+    $stop | Stop-Process -Force -ErrorAction SilentlyContinue
+    $stop | Wait-Process -Timeout 10 -ErrorAction SilentlyContinue
+} catch { }
+"#
+    };
+}
+
+const APPLY_ZIP: &str = concat!(r#"
 $ErrorActionPreference = 'Stop'
 $zip = $env:RX_ZIP; $temp = $env:RX_TEMP; $app = $env:RX_APP; $exe = $env:RX_EXE
 # RX_TEST: '1' starts nothing and shows nothing, '2' starts the app but shows no message (the tests' stub app)
@@ -72,31 +143,10 @@ if (@(Get-ChildItem -LiteralPath $src -File -Filter '*.exe').Count -eq 0) {
     Fail "The update holds no app, so nothing was changed. Download it from github.com/cablemp5/repak-xtra/releases"
 }
 
-# What the app started from its own folder (UAssetTool's command line, mid-extract) can outlive it and keeps its files in
-# use: it gets a moment to finish, then it is stopped. Only programs the app ships (an .exe name in the update, or the
-# app's own), so another program run from the same folder (a flat zip unpacked into Downloads) is never stopped. The
-# folder by both names: the dist\repakxtra link and its target. Every path through Get-Item, which spells it out in full
-# (a short 8.3 RUNNER~1 and its long name compare equal). Never what stops an update: a failure here leaves the copy
-# below to try
-try {
-    $shipped = @(Get-ChildItem -LiteralPath $src -Recurse -File -Filter '*.exe' | ForEach-Object { $_.Name }) + @(Split-Path $exe -Leaf)
-    $long = { param($p) try { (Get-Item -LiteralPath $p -ErrorAction Stop).FullName } catch { $p } }
-    $roots = @((& $long $app).TrimEnd('\') + '\')
-    $linked = (Get-Item -LiteralPath $app).Target
-    if ($linked) { $roots += @($linked | ForEach-Object { (& $long $_).TrimEnd('\') + '\' }) }
-    function Left {
-        @(Get-Process | Where-Object {
-            $p = try { $_.Path } catch { $null }
-            if ($p) { $p = & $long $p }
-            $p -and $shipped -contains (Split-Path $p -Leaf) -and @($roots | Where-Object { $p.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count
-        })
-    }
-    $deadline = (Get-Date).AddSeconds($(if ($env:RX_WAIT) { [int]$env:RX_WAIT } else { 30 }))
-    while (@(Left).Count -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 300 }
-    $stop = @(Left)
-    $stop | Stop-Process -Force -ErrorAction SilentlyContinue
-    $stop | Wait-Process -Timeout 10 -ErrorAction SilentlyContinue
-} catch { }
+# What the app started from its own folder can outlive it and keep its files in use: an .exe name in the update, or the
+# app's own
+$shipped = @(try { Get-ChildItem -LiteralPath $src -Recurse -File -Filter '*.exe' | ForEach-Object { $_.Name } } catch { }) + @(Split-Path $exe -Leaf)
+"#, stop_left_tools!(), r#"
 
 # Copy every file (a repair: only the ones RX_ONLY lists), keeping a backup of each one it replaces
 $backup = Join-Path $temp 'previous'
@@ -132,7 +182,7 @@ $since = [DateTimeOffset]::new($me.StartTime).ToUnixTimeSeconds()
 function Save-State([string]$phase) {
     $next = "$state.next"
     [IO.File]::WriteAllText($next, (@{ pid = $PID; started = $since; phase = $phase; app = $app; src = $src; files = @($copied) } | ConvertTo-Json -Compress))
-    if (Test-Path -LiteralPath $state) { [IO.File]::Replace($next, $state, [NullString]::Value) } else { [IO.File]::Move($next, $state) }
+    Swap-In $next $state
 }
 $exeName = Split-Path $exe -Leaf
 try {
@@ -214,14 +264,163 @@ if (-not $only.Count) {
 }
 
 Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
-"#;
+"#);
 
-const RUN_INSTALLER: &str = r#"
+/// Runs the downloaded installer silently once the app has closed (launch_installer). RX_TARGET is where it installs:
+/// this copy's own folder when it is the installed one (then backed up first and put back on a failure), otherwise the
+/// installed copy's folder, which is a move from a zip copy (then a failure uninstalls the new copy, and the old one
+/// opens with its shortcuts as they were). Kept until the new version's window has loaded as this edition (it writes
+/// RX_EDITION into 'started'). The installer runs with /NS: shortcuts move only after that (xtra_migrate.rs).
+const RUN_INSTALLER: &str = concat!(r#"
+$ErrorActionPreference = 'Stop'
+$setup = $env:RX_INSTALLER; $temp = $env:RX_TEMP; $app = $env:RX_APP; $exe = $env:RX_EXE; $target = $env:RX_TARGET
+# RX_TEST: '1' starts nothing and shows nothing, '2' starts the app but shows no message (the tests' stub app)
+function Say([string]$msg) {
+    if (-not $env:RX_TEST) {
+        Add-Type -AssemblyName PresentationFramework
+        [System.Windows.MessageBox]::Show($msg, 'repakxtra update') | Out-Null
+    }
+}
+function Fail([string]$msg) {
+    if ($env:RX_TEST -ne '1') { try { Start-Process -FilePath $exe } catch { } }
+    Say $msg
+    exit 1
+}
 $waitFor = [int]$env:RX_PID
 while (Get-Process -Id $waitFor -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 300 }
-Start-Process -FilePath $env:RX_INSTALLER -Wait
-Remove-Item -LiteralPath $env:RX_INSTALLER -Force -ErrorAction SilentlyContinue
-"#;
+$shipped = @((Split-Path $exe -Leaf), 'uassettool-cli.exe')
+"#, stop_left_tools!(), r#"
+$full = { param($p) try { (Get-Item -LiteralPath $p -ErrorAction Stop).FullName.TrimEnd('\') } catch { $p.TrimEnd('\') } }
+try { $roots += @((& $full $target) + '\') } catch { } # Left also finds what a failed new copy left running
+$inPlace = (& $full $app) -ieq (& $full $target)
+# The installed exe's name (installer.nsi's), so a zip copy whose exe was renamed still finds it
+$new = Join-Path $target $(if ($env:RX_NEW) { $env:RX_NEW } else { Split-Path $exe -Leaf })
+$expectedExe = Split-Path $new -Leaf
+# Hold a read-only handle from the digest check through setup exit so the checked file cannot be replaced.
+try {
+    $lock = [IO.File]::Open($setup, 'Open', 'Read', 'Read')
+    if ((Get-FileHash -InputStream $lock -Algorithm SHA256).Hash -ne $env:RX_SHA256) { throw 'checksum mismatch' }
+} catch { Fail 'The installer could not be verified. Download the update again.' }
+# An install already in the target (this copy, or the one a move lands on) is backed up and put back on a failure, never
+# uninstalled. Only an install this run made is uninstalled again
+$pending = Join-Path $target ('.repakxtra-installing-' + $env:RX_EDITION + '-' + $expectedExe)
+$resume = Test-Path -LiteralPath $pending -PathType Leaf
+$keep = $inPlace -or (Test-Path -LiteralPath (Join-Path $target 'uninstall.exe'))
+if (-not $inPlace -and (Test-Path -LiteralPath $target) -and @(Get-ChildItem -LiteralPath $target -Force).Count) {
+    $priorEdition = try { (Get-Content -Raw -LiteralPath (Join-Path $target 'edition.json') | ConvertFrom-Json).edition } catch { $null }
+    if ((($priorEdition -or $keep) -and $priorEdition -ne $env:RX_EDITION) -or (-not $keep -and -not $resume)) {
+        Fail 'The install folder already contains other files. The current copy was kept.'
+    }
+}
+$backup = Join-Path $temp 'previous'
+$kept = @()
+# What a cut-off setup (power cut) leaves for the app's next start, as APPLY_ZIP's record (recover_killed_update): every
+# backed up file, put back while the phase is copying or restoring, kept once it is copied
+$state = Join-Path $temp 'state.json'
+if (Test-Path -LiteralPath $state) { Fail 'Start the installed copy to complete its previous update before retrying.' }
+$since = [DateTimeOffset]::new((Get-Process -Id $PID).StartTime).ToUnixTimeSeconds()
+function Save-State([string]$phase) {
+    $next = "$state.next"
+    [IO.File]::WriteAllText($next, (@{ pid = $PID; started = $since; phase = $phase; app = $target; src = ''; files = @($kept) } | ConvertTo-Json -Compress))
+    Swap-In $next $state
+}
+if ($keep) {
+    try {
+        Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction SilentlyContinue
+        Copy-Item -LiteralPath $target -Destination $backup -Recurse -Force
+        $base = & $full $backup # as Get-ChildItem spells it: a short 8.3 temp path would cut the wrong length
+        $kept = @(Get-ChildItem -LiteralPath $base -Recurse -File | ForEach-Object { $_.FullName.Substring($base.Length).TrimStart('\') })
+        Save-State 'copying'
+    } catch {
+        Remove-Item -LiteralPath $state -Force -ErrorAction SilentlyContinue
+        Fail "The update could not keep a copy of the current version ($($_.Exception.Message)), so nothing was changed."
+    }
+} elseif (-not $resume) {
+    try {
+        [void][IO.Directory]::CreateDirectory($target)
+        [IO.File]::Open($pending, 'CreateNew', 'Write', 'None').Dispose()
+    } catch { Fail 'The install folder could not be prepared. The current copy was kept.' }
+}
+# Puts the previous version back: the backed up files that changed, or the new copy uninstalled. Returns how many files
+# could not go back (then the record says 'retry', and the next start puts them back)
+function Undo {
+    $failed = 0
+    if ($keep) {
+        foreach ($rel in $kept) {
+            $b = Join-Path $backup $rel
+            $dest = Join-Path $target $rel
+            try {
+                if ((Test-Path -LiteralPath $dest) -and (Get-FileHash -LiteralPath $dest).Hash -eq (Get-FileHash -LiteralPath $b).Hash) { continue }
+                [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($dest))
+                $part = Join-Path ([IO.Path]::GetDirectoryName($dest)) ([IO.Path]::GetRandomFileName())
+                try {
+                    Copy-Item -LiteralPath $b -Destination $part -ErrorAction Stop
+                    Swap-In $part $dest
+                } finally { Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue }
+            } catch { $failed++ }
+        }
+        if ($failed) {
+            try { Save-State 'retry' } catch { $env:REPAKXTRA_FINISHED_RESTORE = "$PID/$since" }
+        } else { Remove-Item -LiteralPath $state -Force -ErrorAction SilentlyContinue }
+    } elseif (Test-Path -LiteralPath (Join-Path $target 'uninstall.exe')) {
+        # _?= runs the uninstaller in place, so -Wait waits for it (without it, it copies itself to %TEMP% and returns at
+        # once). It then leaves only itself behind
+        $uninstaller = Join-Path $target 'uninstall.exe'
+        try {
+            $result = Start-Process -FilePath $uninstaller -ArgumentList "/S _?=$target" -Wait -PassThru
+            if ($result.ExitCode -ne 0) { throw "uninstall exited with $($result.ExitCode)" }
+            if (Test-Path -LiteralPath $uninstaller) { Remove-Item -LiteralPath $uninstaller -Force }
+            Remove-Item -LiteralPath $pending -Force -ErrorAction SilentlyContinue
+            try { [IO.Directory]::Delete($target) } catch { } # only when empty
+        } catch { $failed++ } # keep the uninstaller for a retry
+    }
+    if (-not $keep -and (Test-Path -LiteralPath $new)) { $failed++ }
+    $failed
+}
+$broken = 'Download repakxtra again from github.com/cablemp5/repak-xtra/releases'
+$code = $null
+try { $code = (Start-Process -FilePath $setup -ArgumentList "/S /NS /EDITIONEXE=$expectedExe /D=$target" -Wait -PassThru).ExitCode } catch { }
+$lock.Dispose()
+$edition = try { (Get-Content -Raw -LiteralPath (Join-Path $target 'edition.json') | ConvertFrom-Json).edition } catch { $null }
+if ($code -ne 0 -or -not (Test-Path -LiteralPath $new) -or $edition -ne $env:RX_EDITION) {
+    $bad = Undo
+    if ($bad) { Fail "The update could not be installed (setup ended with $code), and $bad files could not be put back. $broken" }
+    Fail "The update could not be installed (setup ended with $code). The previous version was kept."
+}
+if ($keep) { try { Save-State 'copied' } catch { } } # installed: a start from now on is the new version's
+
+# Started, it writes this edition into 'started' once its window has loaded. If that never comes within 60 s, or the
+# new copy exits first, the previous version goes back and starts. An already-open copy cannot confirm this installation.
+if ($env:RX_TEST -ne '1') {
+    $env:REPAKXTRA_INSTALL_READY = [guid]::NewGuid().ToString('N')
+    $marker = Join-Path $temp ("started-" + $env:REPAKXTRA_INSTALL_READY)
+    if (-not $inPlace) { $env:REPAKXTRA_MOVED_FROM = $exe } # the new copy moves the old one's shortcuts once it has loaded
+    $started = $null
+    try { $started = Start-Process -FilePath $new -PassThru; $null = $started.Handle } catch { }
+    $said = { (Get-Content -Raw -LiteralPath $marker -ErrorAction SilentlyContinue) -match "^\s*$($env:RX_EDITION)\s*$" }
+    if ($started) {
+        $deadline = (Get-Date).AddSeconds($(if ($env:RX_HEALTH) { [int]$env:RX_HEALTH } else { 60 }))
+        while (-not (Test-Path -LiteralPath $marker) -and -not $started.HasExited -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200 }
+    }
+    Remove-Item Env:REPAKXTRA_INSTALL_READY -ErrorAction SilentlyContinue
+    if (-not (& $said)) {
+        if ($started) {
+            Stop-Process -Id $started.Id -Force -ErrorAction SilentlyContinue
+            $null = $started.WaitForExit(10000) # its files stay locked until it is gone
+        }
+        try { $left = @(Left); $left | Stop-Process -Force -ErrorAction SilentlyContinue; $left | Wait-Process -Timeout 10 -ErrorAction SilentlyContinue } catch { }
+        if ($keep) { try { Save-State 'restoring' } catch { } }
+        $bad = Undo
+        Remove-Item Env:REPAKXTRA_MOVED_FROM -ErrorAction SilentlyContinue # the old copy reopens as itself
+        try { Start-Process -FilePath $exe } catch { }
+        if ($bad) { Say "The new version did not start, and $bad files of the previous one could not be put back. $broken" }
+        else { Say 'The new version did not start, so repakxtra went back to the previous one.' }
+        exit 2
+    }
+}
+if ($resume -or -not $keep) { Remove-Item -LiteralPath $pending -Force -ErrorAction SilentlyContinue }
+Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
+"#);
 
 fn powershell(script: &str) -> std::process::Command {
     let mut cmd = std::process::Command::new("powershell");
@@ -241,6 +440,7 @@ fn powershell(script: &str) -> std::process::Command {
 /// keeps the replaced files until the new version reports a loaded window. `only`: just these zip files (a repair).
 pub fn launch_zip(zip: &Path, app_dir: &Path, exe: &Path, only: &[String]) -> Result<(), String> {
     let temp = zip.parent().ok_or("The update has no folder")?;
+    require_idle_update(temp)?;
     // the command line kept running between extracts holds uassettool-cli.exe, which the update replaces (0.20.0 to 0.21.0
     // failed on it): stopped now, and the helper waits for anything else still running from the app's folder
     crate::xtra_uat_cli::reset();
@@ -258,13 +458,23 @@ pub fn launch_zip(zip: &Path, app_dir: &Path, exe: &Path, only: &[String]) -> Re
 }
 
 /// The new version's window has loaded (main.tsx, once after the first render): the update script, waiting in the
-/// update folder, may now drop the backup of the previous version. Nothing is written when no update is under way.
+/// update folder, may now drop the backup of the previous version. Nothing is written when no update is under way. It
+/// holds this edition's name, which the installer's script checks. A copy the installer just moved also finishes that.
 #[tauri::command]
 pub fn xtra_started_ok() {
     let dir = update_dir();
     if dir.is_dir() {
-        let _ = std::fs::write(dir.join("started"), b"ok");
+        // whole, never read half written: the installer's script checks its text
+        let marker = match std::env::var("REPAKXTRA_INSTALL_READY") {
+            Ok(id) if id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()) => format!("started-{id}"),
+            _ => "started".to_owned(), // a zip updater, including one from before the installer
+        };
+        let next = dir.join(format!("{marker}.{}.next", std::process::id()));
+        if std::fs::write(&next, crate::xtra_edition::NAME).is_ok() {
+            let _ = std::fs::rename(&next, dir.join(marker));
+        }
     }
+    crate::xtra_migrate::after_start();
 }
 
 /// What recover_killed_update found.
@@ -292,6 +502,8 @@ pub fn recover_killed_update() -> Recovery {
     let (Some(dir), Some(name)) = (exe.parent(), exe.file_name().and_then(|n| n.to_str())) else { return Recovery::Nothing };
     recover_in(&update_dir(), dir, name, |pid, started| {
         use sysinfo::{ProcessRefreshKind, RefreshKind, System};
+        // The helper finished its restore but could not write 'retry'. Its error dialog can still be open.
+        if std::env::var("REPAKXTRA_FINISHED_RESTORE").ok().as_deref() == Some(&format!("{pid}/{started}")) { return false }
         let s = System::new_with_specifics(RefreshKind::new().with_processes(ProcessRefreshKind::new()));
         // the same process, not another one that got its id after a restart
         s.process(sysinfo::Pid::from_u32(pid)).is_some_and(|p| p.start_time().abs_diff(started) <= 2)
@@ -322,7 +534,7 @@ fn recover_state(dir: &Path, app: &Path, exe_name: &str, alive: impl Fn(u32, u64
         .filter(|p| p.components().all(|c| matches!(c, std::path::Component::Normal(_)))).collect();
     let src = Path::new(state["src"].as_str().unwrap_or_default());
     let hash = |p: &Path| crate::xtra_update::sha256_file(p).ok();
-    let exe_in = files.iter().any(|f| f.as_os_str().eq_ignore_ascii_case(exe_name))
+    let exe_in = src.is_absolute() && files.iter().any(|f| f.as_os_str().eq_ignore_ascii_case(exe_name))
         && hash(&app.join(exe_name)).is_some_and(|h| Some(h) == hash(&src.join(exe_name)));
     if phase == "copied" || (phase == "copying" && exe_in) {
         let _ = std::fs::remove_dir_all(dir);
@@ -365,11 +577,45 @@ fn recover_state(dir: &Path, app: &Path, exe_name: &str, alive: impl Fn(u32, u64
     Some(if restart { Recovery::Restart(said) } else { Recovery::Done(said) })
 }
 
-/// Starts the hidden helper that waits for this process to exit, then runs `installer` and deletes it.
-pub fn launch_installer(installer: &Path) -> Result<(), String> {
+/// Only a release copy moves to and updates through the installer. Dev and test copies keep the zip.
+pub fn installs_itself() -> bool {
+    !cfg!(debug_assertions) && option_env!("REPAKXTRA_BUILD") != Some("test")
+}
+
+/// Where this edition's installer puts the app: the folder its Installed apps entry names, else installer.nsi's default
+/// (%LOCALAPPDATA%\Programs\<app>).
+pub fn install_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+        let key = format!(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{}", crate::xtra_edition::APP_NAME);
+        let named = RegKey::predef(HKEY_CURRENT_USER).open_subkey(key).and_then(|k| k.get_value::<String, _>("InstallLocation"));
+        if let Some(dir) = named.ok().map(|d| d.trim().trim_matches('"').to_string()).filter(|d| !d.is_empty()) {
+            return Some(PathBuf::from(dir));
+        }
+    }
+    dirs::data_local_dir().map(|d| d.join("Programs").join(crate::xtra_edition::APP_NAME))
+}
+
+/// Starts the hidden helper that waits for this process to exit, then installs `installer` silently over the installed
+/// copy (or moves this zip copy there) and starts it, putting the previous version back if that fails (RUN_INSTALLER).
+pub fn launch_installer(installer: &Path, app_dir: &Path, exe: &Path) -> Result<(), String> {
+    let temp = installer.parent().ok_or("The update has no folder")?;
+    require_idle_update(temp)?;
+    let target = install_dir().ok_or("Could not find the folder for installed apps")?;
+    let digest = VERIFIED_INSTALLER.lock().unwrap().as_ref().filter(|(path, _)| path == installer)
+        .map(|(_, digest)| digest.clone()).ok_or("Download and verify the installer before applying it.")?;
+    crate::xtra_uat_cli::reset();
     powershell(RUN_INSTALLER)
         .env("RX_PID", std::process::id().to_string())
         .env("RX_INSTALLER", installer)
+        .env("RX_TEMP", temp)
+        .env("RX_APP", app_dir)
+        .env("RX_EXE", exe)
+        .env("RX_TARGET", target)
+        .env("RX_SHA256", digest)
+        .env("RX_NEW", format!("{}.exe", crate::xtra_edition::APP_NAME)) // installer.nsi's exe (build.ps1 mainBinaryName)
+        .env("RX_EDITION", crate::xtra_edition::NAME)
         .spawn()
         .map(|_| ())
         .map_err(|e| format!("Failed to launch updater: {e}"))
@@ -380,6 +626,21 @@ mod tests {
     use super::*;
     use std::fs;
     use std::io::Write;
+    use std::os::windows::process::CommandExt;
+
+    // RX_PID must name a process that has exited. PID 0 is the Windows Idle process.
+    fn exited_pid() -> String {
+        let mut child = std::process::Command::new("cmd").args(["/d", "/c", "exit"])
+            .creation_flags(0x08000000) // CREATE_NO_WINDOW
+            .spawn().unwrap();
+        child.wait().unwrap();
+        child.id().to_string()
+    }
+
+    fn fixture_powershell(script: &str) -> std::process::Command {
+        // The fixture's setup and app are batch files, including the old app reopened during rollback.
+        powershell(&format!("$PSDefaultParameterValues['Start-Process:NoNewWindow'] = $true\n{script}"))
+    }
 
     #[test]
     fn update_file_names_stay_in_the_update_folder() {
@@ -417,14 +678,11 @@ mod tests {
         }
         let zip = temp.join("repak-xtra-v9.9.9-windows.zip");
         zip_with(&zip, files);
-        // a process that already exited, so the wait ends at once (PID 0 is Windows' Idle process, which never does)
-        let mut gone = std::process::Command::new("cmd").args(["/c", "exit"]).spawn().unwrap();
-        gone.wait().unwrap();
         // the update folder by another spelling than Windows lists it (CI's temp is a short 8.3 path, RUNNER~1): the script
         // must still copy each file to its own place
         let alias = temp.join("..").join("update");
-        let code = powershell(APPLY_ZIP)
-            .env("RX_PID", gone.id().to_string())
+        let code = fixture_powershell(APPLY_ZIP)
+            .env("RX_PID", exited_pid())
             .env("RX_ZIP", alias.join("repak-xtra-v9.9.9-windows.zip"))
             .env("RX_TEMP", &alias)
             .env("RX_APP", &app)
@@ -649,6 +907,21 @@ mod tests {
     }
 
     #[test]
+    fn cancelling_a_download_preserves_another_copys_recovery() {
+        let (r, dir, app) = killed("cancel-journal", "restoring", &["a.dll"]);
+        let asset = dir.join("update-setup.exe");
+        fs::write(&asset, b"installer").unwrap();
+        assert!(clear_downloads(&dir).unwrap_err().contains(&*app.to_string_lossy()));
+        assert!(asset.exists());
+        assert!(dir.join("state.json").is_file());
+        fs::remove_file(dir.join("state.json")).unwrap();
+        clear_downloads(&dir).unwrap();
+        assert!(!asset.exists());
+        assert_eq!(fs::read(dir.join("previous/a.dll")).unwrap(), b"old a");
+        fs::remove_dir_all(r.parent().unwrap()).unwrap();
+    }
+
+    #[test]
     fn a_killed_update_with_every_file_in_is_kept() {
         for (tag, phase, files) in [("copied", "copied", &["a.dll", "added.dll"][..]), ("exe-in", "copying", &["a.dll", "added.dll", "repakxtra.exe"][..])] {
             let (r, dir, app) = killed(tag, phase, files);
@@ -733,16 +1006,18 @@ mod tests {
         let mut files: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), &b"new"[..])).collect();
         files.push(("repakxtra.exe", b"new exe"));
         zip_with(&temp.join("u.zip"), &files);
-        let mut gone = std::process::Command::new("cmd").args(["/c", "exit"]).spawn().unwrap();
-        gone.wait().unwrap();
-        let mut script = powershell(APPLY_ZIP).env("RX_PID", gone.id().to_string()).env("RX_ZIP", temp.join("u.zip")).env("RX_TEMP", &temp)
+        let mut script = powershell(APPLY_ZIP).env("RX_PID", exited_pid()).env("RX_ZIP", temp.join("u.zip")).env("RX_TEMP", &temp)
             .env("RX_APP", &app).env("RX_EXE", app.join("repakxtra.exe")).env("RX_TEST", "1").spawn().unwrap();
         // the signal: the state file says at least 20 files are under way
         let state = temp.join("state.json");
         let copying = || fs::read_to_string(&state).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(t.trim_start_matches('\u{feff}')).ok())
             .is_some_and(|v| v["phase"] == "copying" && v["files"].as_array().is_some_and(|f| f.len() >= 20));
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-        while !copying() && std::time::Instant::now() < deadline { std::thread::sleep(std::time::Duration::from_millis(20)) }
+        // unpacking 2000 files takes 25 s here and over 50 s on a busy machine: the bound only ends a stuck run
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(240);
+        while !copying() && std::time::Instant::now() < deadline {
+            assert!(script.try_wait().unwrap().is_none(), "update helper exited before copying");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
         let _ = script.kill();
         let _ = script.wait();
         assert!(fs::read_to_string(&state).is_ok_and(|t| t.contains("copying")), "killed while copying");
@@ -755,6 +1030,171 @@ mod tests {
         }
         assert!(!temp.exists());
         let _ = fs::remove_dir_all(r.parent().unwrap());
+    }
+
+    /// Runs RUN_INSTALLER with a stand-in setup.cmd that copies `new_app` (as run.cmd) and an edition.json for `edition`
+    /// into its /D= folder and ends with `exit`. The app before is run.cmd too (OLD_APP). `in_place`: the app already is
+    /// the installed copy.
+    fn install(tag: &str, new_app: &[u8], edition: &str, exit: u8, in_place: bool) -> (Option<i32>, PathBuf, PathBuf) {
+        let (mut script, app, target) = install_start(tag, new_app, edition, &format!("exit /b {exit}"), in_place, &[]);
+        (script.wait().unwrap().code(), app, target)
+    }
+
+    /// install's start: `end` ends setup.cmd, `installed` is what the target holds before (another installed copy).
+    fn install_start(tag: &str, new_app: &[u8], edition: &str, end: &str, in_place: bool, installed: &[(&str, &[u8])])
+        -> (std::process::Child, PathBuf, PathBuf) {
+        let r = plain_root(tag);
+        let (temp, payload) = (r.join("update"), r.join("payload"));
+        let app = r.join("app");
+        let target = if in_place { app.clone() } else { r.join("Programs").join("repakxtra") };
+        for d in [&temp, &payload, &app] { fs::create_dir_all(d).unwrap() }
+        fs::write(app.join("run.cmd"), OLD_APP).unwrap();
+        fs::write(app.join("edition.json"), format!("{{\"edition\":\"{}\"}}", crate::xtra_edition::NAME)).unwrap();
+        fs::create_dir_all(&target).unwrap();
+        if !installed.is_empty() { fs::copy(app.join("edition.json"), target.join("edition.json")).unwrap(); }
+        for (name, data) in installed { fs::write(target.join(name), data).unwrap() }
+        fs::write(payload.join("run.cmd"), new_app).unwrap();
+        fs::write(payload.join("edition.json"), format!("{{\"edition\":\"{edition}\"}}")).unwrap();
+        let setup = temp.join("repak-xtra-setup.cmd");
+        fs::write(&setup, format!("@echo off\r\nset \"args=%*\"\r\nset \"dir=%args:*/D=%\"\r\nset \"dir=%dir:~1%\"\r\nmkdir \"%dir%\" 2>nul\r\ncopy /y \"{}\\*\" \"%dir%\\\" >nul\r\n{end}\r\n", payload.display())).unwrap();
+        let script = fixture_powershell(RUN_INSTALLER)
+            .env("RX_SHA256", crate::xtra_update::sha256_file(&setup).unwrap())
+            .env("RX_PID", exited_pid()).env("RX_INSTALLER", &setup).env("RX_TEMP", &temp).env("RX_APP", &app)
+            .env("RX_EXE", app.join("run.cmd")).env("RX_TARGET", &target).env("RX_EDITION", crate::xtra_edition::NAME)
+            .env("RX_TEST", "2").env("RX_WAIT", "2").env("RX_HEALTH", "5")
+            .spawn().unwrap();
+        (script, app, target)
+    }
+
+    #[test]
+    fn a_setup_with_a_changed_checksum_is_refused_before_installation() {
+        let r = plain_root("inst-checksum");
+        let (app, target) = (r.join("old"), r.join("new"));
+        fs::create_dir_all(&app).unwrap();
+        let setup = r.join("setup.cmd");
+        fs::write(&setup, b"@mkdir \"%RX_TARGET%\"\r\n").unwrap();
+        let code = fixture_powershell(RUN_INSTALLER).env("RX_PID", exited_pid()).env("RX_INSTALLER", &setup)
+            .env("RX_SHA256", "0".repeat(64)).env("RX_TEMP", &r).env("RX_APP", &app)
+            .env("RX_EXE", app.join("run.cmd")).env("RX_TARGET", &target).env("RX_TEST", "1").status().unwrap();
+        assert_eq!(code.code(), Some(1));
+        assert!(!target.exists(), "setup never ran");
+        let _ = fs::remove_dir_all(r.parent().unwrap());
+    }
+
+    #[test]
+    fn a_failed_move_onto_an_installed_copy_puts_that_copy_back() {
+        // the user's installed copy is already in the target: a failed move never uninstalls it
+        let installed: &[(&str, &[u8])] = &[("run.cmd", b"installed"), ("uninstall.exe", b"its uninstaller"), ("mine.txt", b"user")];
+        let (mut script, app, target) = install_start("inst-onto", &says_edition(), crate::xtra_edition::NAME, "exit /b 2", false, installed);
+        assert_eq!(script.wait().unwrap().code(), Some(1));
+        for (name, data) in installed { assert_eq!(fs::read(target.join(name)).unwrap(), *data, "{name}") }
+        assert!(old_reopened(&app));
+        let _ = fs::remove_dir_all(target.parent().unwrap().parent().unwrap().parent().unwrap());
+    }
+
+    #[test]
+    fn a_partial_first_install_can_resume_without_deleting_user_files() {
+        let edition = crate::xtra_edition::NAME;
+        let marker = format!(".repakxtra-installing-{edition}-run.cmd");
+        let occupied: &[(&str, &[u8])] = &[(&marker, b""), ("keep.txt", b"user file")];
+        let (mut script, app, target) = install_start("inst-partial", &says_edition(), edition, "exit /b 0", false, occupied);
+        assert_eq!(script.wait().unwrap().code(), Some(0));
+        assert_eq!(fs::read(target.join("keep.txt")).unwrap(), b"user file");
+        assert!(!target.join(marker).exists());
+        let _ = fs::remove_dir_all(app.parent().unwrap().parent().unwrap());
+    }
+
+    #[test]
+    fn an_installed_copy_cut_off_mid_setup_is_put_back_at_the_next_start() {
+        // setup has written the new files and is still running when the power goes (the script and setup both die)
+        let (mut script, app, _) = install_start("inst-cut", b"new", crate::xtra_edition::NAME, "ping -n 60 127.0.0.1 >nul", true, &[]);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while fs::read(app.join("run.cmd")).ok().as_deref() != Some(&b"new"[..]) && std::time::Instant::now() < deadline {
+            assert!(script.try_wait().unwrap().is_none(), "setup exited before writing the new file");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert_eq!(fs::read(app.join("run.cmd")).unwrap(), b"new", "setup reached the file replacement");
+        let _ = std::process::Command::new("taskkill").args(["/F", "/T", "/PID", &script.id().to_string()]).output();
+        let temp = app.parent().unwrap().join("update");
+        let recovery = recover_in(&temp, &app, "run.cmd", |_, _| false);
+        assert!(matches!(&recovery, Recovery::Done(s) | Recovery::Restart(s) if s.contains("undone")), "{recovery:?}");
+        assert_eq!(fs::read(app.join("run.cmd")).unwrap(), OLD_APP, "the previous version is back");
+        let _ = fs::remove_dir_all(app.parent().unwrap().parent().unwrap());
+    }
+
+    fn says_edition() -> Vec<u8> {
+        format!("@echo {}> \"%RX_TEMP%\\started-%REPAKXTRA_INSTALL_READY%\"\r\n", crate::xtra_edition::NAME).into_bytes()
+    }
+
+    /// The old app writes old-started.txt when it is opened again: waits for it (the real signal), at most 10 s.
+    fn old_reopened(app: &Path) -> bool {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !app.join("old-started.txt").exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        app.join("old-started.txt").exists()
+    }
+
+    #[test]
+    fn a_zip_copy_moves_to_the_installed_copy_once_it_loads_as_this_edition() {
+        let (code, app, target) = install("inst-move", &says_edition(), crate::xtra_edition::NAME, 0, false);
+        assert_eq!(code, Some(0));
+        assert!(target.join("run.cmd").is_file(), "installed");
+        assert_eq!(fs::read(app.join("run.cmd")).unwrap(), OLD_APP, "the old copy is kept as it was");
+        assert!(!app.join("old-started.txt").exists(), "and not reopened");
+        assert!(!target.parent().unwrap().parent().unwrap().join("update").exists(), "the download goes");
+        let _ = fs::remove_dir_all(target.parent().unwrap().parent().unwrap().parent().unwrap());
+    }
+
+    #[test]
+    fn a_failed_setup_reopens_the_old_copy() {
+        let (code, app, target) = install("inst-fail", &says_edition(), crate::xtra_edition::NAME, 2, false);
+        assert_eq!(code, Some(1));
+        assert!(old_reopened(&app), "the previous version was started");
+        let _ = fs::remove_dir_all(target.parent().unwrap().parent().unwrap().parent().unwrap());
+    }
+
+    #[test]
+    fn an_installed_copy_of_another_edition_is_never_started() {
+        let (code, app, target) = install("inst-edition", &says_edition(), "another", 0, false);
+        assert_eq!(code, Some(1));
+        assert!(old_reopened(&app));
+        let _ = fs::remove_dir_all(target.parent().unwrap().parent().unwrap().parent().unwrap());
+    }
+
+    #[test]
+    fn a_new_copy_that_never_says_its_edition_is_undone() {
+        // it starts and writes 'started', but not this edition's name: never taken as loaded
+        let (code, app, target) = install("inst-silent", b"@echo wrong> \"%RX_TEMP%\\started-%REPAKXTRA_INSTALL_READY%\"\r\n@exit /b 0\r\n", crate::xtra_edition::NAME, 0, false);
+        assert_eq!(code, Some(2));
+        assert!(old_reopened(&app));
+        let _ = fs::remove_dir_all(target.parent().unwrap().parent().unwrap().parent().unwrap());
+    }
+
+    #[test]
+    fn an_installed_copy_puts_its_previous_files_back_when_the_new_version_fails() {
+        let (code, app, _) = install("inst-inplace", EXITS, crate::xtra_edition::NAME, 0, true);
+        assert_eq!(code, Some(2));
+        assert_eq!(fs::read(app.join("run.cmd")).unwrap(), OLD_APP, "the backup went back over the installed copy");
+        assert!(old_reopened(&app));
+        let _ = fs::remove_dir_all(app.parent().unwrap().parent().unwrap());
+    }
+
+    #[test]
+    fn an_installed_copy_keeps_a_new_version_that_loads() {
+        let (code, app, _) = install("inst-inplace-ok", &says_edition(), crate::xtra_edition::NAME, 0, true);
+        assert_eq!(code, Some(0));
+        assert_eq!(fs::read(app.join("run.cmd")).unwrap(), says_edition());
+        assert!(!app.parent().unwrap().join("update").exists());
+        let _ = fs::remove_dir_all(app.parent().unwrap().parent().unwrap());
+    }
+
+    /// Installer acceptance only (`cargo test real_installer_run -- --ignored --nocapture`): the caller sets every RX_*
+    /// variable launch_installer sets, for a real setup from build.ps1 -Installer.
+    #[test]
+    #[ignore]
+    fn real_installer_run() {
+        println!("RUN_INSTALLER exit {:?}", powershell(RUN_INSTALLER).status().unwrap().code());
     }
 
     #[test]

@@ -53,6 +53,7 @@ mod xtra_mutation;
 mod xtra_unjudged;
 mod xtra_updater; // repakxtra: applies an update without string-built shell commands
 mod xtra_repair; // repakxtra: Settings > Check app files and Repair
+mod xtra_migrate; // repakxtra: a zip copy's move to the installed copy (shortcuts, the old folder's note)
 mod xtra_conflicts; // repakxtra: conflict comparison by normalized asset path, cached file lists
 mod xtra_container; // repakxtra: the check a decrypted mod passes before it goes in
 mod xtra_installs; // repakxtra: the game installs found, and the recommended one
@@ -7146,12 +7147,16 @@ async fn download_update(
     let temp_dir = crate::xtra_updater::update_dir(); // repakxtra: not Repak X's
     // repakxtra: the name comes from the release listing: one plain file name, so the download stays in temp_dir
     // repakxtra: only the release zip, which apply_update checks for the app and edition before installing
-    if !crate::xtra_updater::safe_file_name(&asset_name) || !asset_name.to_ascii_lowercase().ends_with(".zip") {
+    // repakxtra: or an installer, for a release copy only (xtra_update.rs offers it). Its checksum is checked below, and
+    // the update script starts it only once the installed folder says it is this edition
+    let setup = asset_name.to_ascii_lowercase().ends_with("-setup.exe") && crate::xtra_updater::installs_itself();
+    if setup && (asset_name != xtra_edition::setup_name(&update) || asset_url.rsplit('/').next() != Some(asset_name.as_str())) {
+        return Err("The installer does not match this edition's release.".into());
+    }
+    if !crate::xtra_updater::safe_file_name(&asset_name) || !(setup || asset_name.to_ascii_lowercase().ends_with(".zip")) {
         return Err(format!("Unexpected update file name: {asset_name}"));
     }
-    if temp_dir.exists() {
-        let _ = std::fs::remove_dir_all(&temp_dir);
-    }
+    crate::xtra_updater::clear_downloads(&temp_dir)?;
     std::fs::create_dir_all(&temp_dir)
         .map_err(|e| format!("Failed to create temp directory: {}", e))?;
 
@@ -7271,9 +7276,13 @@ async fn download_update(
         }
     }
     // repakxtra: a corrupted or swapped download never reaches apply_update
-    if let Err(error) = crate::xtra_update::verify_checksum(&client, &asset_url, &download_path).await {
-        let _ = std::fs::remove_file(&download_path);
-        return Err(error);
+    match crate::xtra_update::verify_checksum(&client, &asset_url, &download_path).await {
+        Ok(digest) if setup => crate::xtra_updater::remember_installer(&download_path, digest),
+        Ok(_) => (),
+        Err(error) => {
+            let _ = std::fs::remove_file(&download_path);
+            return Err(error);
+        }
     }
 
     info!("Update downloaded to: {:?}", download_path);
@@ -7338,8 +7347,11 @@ async fn apply_update(downloaded_path: String, window: Window) -> Result<(), Str
         // no folder name can change the command, and a failed copy puts the old files back
         if is_zip {
             crate::xtra_updater::launch_zip(&download_path, app_dir, &exe_path, &[])?;
+        } else if downloaded_path.to_ascii_lowercase().ends_with("-setup.exe") && crate::xtra_updater::installs_itself() {
+            // repakxtra: this edition's installer, run silently over the installed copy (or moving this zip copy there)
+            crate::xtra_updater::launch_installer(&download_path, app_dir, &exe_path)?;
         } else {
-            crate::xtra_updater::launch_installer(&download_path)?;
+            return Err(format!("Not an update this app can install: {downloaded_path}"));
         }
         let _ = exe_name;
     } else if cfg!(target_os = "linux") {
@@ -7595,12 +7607,7 @@ async fn set_auto_update_enabled(
 /// Cancel an ongoing update download (cleanup temp files)
 #[tauri::command]
 async fn cancel_update_download() -> Result<(), String> {
-    let temp_dir = std::env::temp_dir().join("repakxtra_update"); // repakxtra: not Repak X's
-    if temp_dir.exists() {
-        std::fs::remove_dir_all(&temp_dir)
-            .map_err(|e| format!("Failed to cleanup temp directory: {}", e))?;
-    }
-    Ok(())
+    crate::xtra_updater::clear_downloads(&crate::xtra_updater::update_dir())
 }
 
 // ============================================================================
@@ -9252,6 +9259,10 @@ fn main() {
         xtra_updater::Recovery::Done(done) => Some(done),
         xtra_updater::Recovery::Nothing => None,
     };
+    // repakxtra: a zip copy the app has moved away from opens the installed copy instead, with its arguments (a link)
+    if let Some(installed) = xtra_migrate::moved_to() {
+        if std::process::Command::new(installed).args(std::env::args_os().skip(1)).spawn().is_ok() { return; }
+    }
     xtra_vfx::tune_dotnet_gc(); // repakxtra: before UAssetTool loads, while no other thread runs
     let moved = xtra_datadir::move_out(); // repakxtra: its data out of Repak X's folder, before anything reads it
     xtra_identity::carry_over_webview_storage(); // repakxtra: before the window opens

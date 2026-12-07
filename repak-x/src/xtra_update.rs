@@ -11,8 +11,17 @@ pub fn version() -> &'static str {
 }
 
 fn asset<'a>(release: &'a serde_json::Value, version: &semver::Version) -> Option<&'a serde_json::Value> {
-    let name = crate::xtra_edition::asset_name(version);
-    release["assets"].as_array()?.iter().find(|a| a["name"].as_str() == Some(name.as_str()) && a["browser_download_url"].as_str().is_some())
+    named(release, &crate::xtra_edition::asset_name(version))
+}
+
+fn named<'a>(release: &'a serde_json::Value, name: &str) -> Option<&'a serde_json::Value> {
+    release["assets"].as_array()?.iter().find(|a| a["name"].as_str() == Some(name) && a["browser_download_url"].as_str().is_some())
+}
+
+/// What this copy downloads from the release: its installer for a release copy, when the release has one, else the zip
+/// (every release keeps the zip, so copies from before the installer still update).
+fn download<'a>(release: &'a serde_json::Value, version: &semver::Version, installs: bool) -> Option<&'a serde_json::Value> {
+    installs.then(|| named(release, &crate::xtra_edition::setup_name(version))).flatten().or_else(|| asset(release, version))
 }
 
 /// Only this edition's tags and exact Windows asset names qualify. A partly uploaded release is skipped.
@@ -68,7 +77,7 @@ pub async fn check() -> Result<Option<crate::UpdateInfo>, String> {
         crate::ui_log::success("Update", format!("repakxtra v{current} is up to date"));
         return Ok(None);
     };
-    let zip = asset(r, &latest);
+    let zip = download(r, &latest, crate::xtra_updater::installs_itself());
     let text = |v: &serde_json::Value| v.as_str().map(str::to_string);
     crate::ui_log::warn("Update", format!("Update available: v{latest} (running v{current})"));
     Ok(Some(crate::UpdateInfo {
@@ -109,7 +118,7 @@ pub fn check_update_zip(path: &std::path::Path) -> Result<(), String> {
 /// Releases since v0.5.0 (and preview kits) publish `<zip>.sha256` ("<hex>  <name>") beside the zip, and the download must
 /// match it. A release without one (404) is refused. The checksum comes from the same release as the zip: it catches a
 /// corrupted or swapped download, not a release someone else published.
-pub async fn verify_checksum(client: &reqwest::Client, asset_url: &str, path: &std::path::Path) -> Result<(), String> {
+pub async fn verify_checksum(client: &reqwest::Client, asset_url: &str, path: &std::path::Path) -> Result<String, String> {
     let res = client.get(format!("{asset_url}.sha256")).header("User-Agent", "repakxtra").send().await
         .map_err(|e| format!("Could not download the checksum: {e}"))?;
     if res.status() == reqwest::StatusCode::NOT_FOUND {
@@ -127,7 +136,7 @@ pub async fn verify_checksum(client: &reqwest::Client, asset_url: &str, path: &s
         return Err("The download does not match its published checksum. Nothing was changed. Try again.".into());
     }
     crate::ui_log::info("Update", "Download matches the release's checksum");
-    Ok(())
+    Ok(expected)
 }
 
 pub fn sha256_file(path: &std::path::Path) -> Result<String, String> {
@@ -263,6 +272,21 @@ mod tests {
         assert!(ok(String::new()).is_err());
     }
 
+
+    #[test]
+    fn a_release_copy_takes_the_installer_and_others_the_zip() {
+        let v = semver::Version::parse("1.2.0").unwrap();
+        let (zip, setup) = (crate::xtra_edition::asset_name(&v), crate::xtra_edition::setup_name(&v));
+        let both = serde_json::json!({"tag_name": "v1.2.0", "assets": [
+            {"name": zip, "browser_download_url": "https://example.com/app.zip"},
+            {"name": setup, "browser_download_url": "https://example.com/setup.exe"}
+        ]});
+        assert_eq!(download(&both, &v, true).unwrap()["name"], setup.as_str());
+        assert_eq!(download(&both, &v, false).unwrap()["name"], zip.as_str(), "dev and test copies keep the zip");
+        let zip_only = serde_json::json!({"tag_name": "v1.2.0", "assets": [{"name": zip, "browser_download_url": "https://example.com/app.zip"}]});
+        assert_eq!(download(&zip_only, &v, true).unwrap()["name"], zip.as_str(), "a release without an installer still updates");
+        assert!(setup.ends_with("-setup.exe"), "apply_update routes it by this ending");
+    }
 
     #[test]
     fn version_comes_from_version_ts() {
