@@ -35,7 +35,7 @@ fn move_file(from: &Path, to: &Path) -> io::Result<()> {
 
 /// Moves `from` to `to`. Across drives that is a copy, which can take a while, then a delete: `allowed` is asked once more
 /// in between, right before the file that goes is gone. `to` only ever shows up whole.
-fn move_file_if(from: &Path, to: &Path, same_drive: bool, allowed: &dyn Fn() -> io::Result<()>) -> io::Result<()> {
+pub(crate) fn move_file_if(from: &Path, to: &Path, same_drive: bool, allowed: &dyn Fn() -> io::Result<()>) -> io::Result<()> {
     if to.exists() {
         // a rename would replace it, also in an undo: a file that took the name meanwhile is never lost
         return Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("{} is there again", to.display())));
@@ -43,6 +43,7 @@ fn move_file_if(from: &Path, to: &Path, same_drive: bool, allowed: &dyn Fn() -> 
     if same_drive && fs::rename(from, to).is_ok() {
         return Ok(());
     }
+    let id = crate::xtra_galacta::id_before_copy(from);
     let part = part_of(to);
     let _ = fs::remove_file(&part); // never into a leftover of that name, which could be a second name of a mod
     // whole on the disk before it has its name, and its name before the original goes, or a power loss could leave half a
@@ -52,6 +53,7 @@ fn move_file_if(from: &Path, to: &Path, same_drive: bool, allowed: &dyn Fn() -> 
         let _ = fs::remove_file(&part); // a partial copy is not data: the original is still there
         return Err(e);
     }
+    crate::xtra_galacta::carry_owner(id, from, to); // a copy has a new file id
     // the original is still in use: drop the copy, or it would sit in the trash forever with no record
     sync(to).and_then(|()| fs::remove_file(from)).map_err(|e| {
         let _ = fs::remove_file(to);
@@ -780,7 +782,11 @@ fn restore_whole(records: &[(PathBuf, PathBuf, PathBuf)], same_drive: bool) -> R
             return fs::remove_file(&p).map_err(|e| format!("{}: {e}", p.display()));
         }
         let _ = fs::remove_file(&p); // never into a leftover of that name, which could be a second name of a mod
+        let id = crate::xtra_galacta::id_before_copy(trashed);
         let r = fs::copy(trashed, &p).and_then(|_| sync(&p)).map_err(|e| format!("{}: {e}", original.display()));
+        if r.is_ok() {
+            crate::xtra_galacta::carry_owner(id, trashed, &p); // the copy keeps its file id when renamed into place
+        }
         parts.insert(original, p);
         r
     });
