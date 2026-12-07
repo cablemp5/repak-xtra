@@ -164,7 +164,6 @@ if ($Release -or $Installer) {
     $built = @(Get-ChildItem "$bundleDir\*-setup.exe")
     if ($built.Count -ne 1) { throw "The bundler left $($built.Count) installers in $bundleDir, expected 1." }
     $setup = if ($Release) { "dist\repak-xtra-$editionName-v$appVer-windows-setup.exe" } else { "dist\$($product -replace ' ', '-')-setup.exe" }
-    Copy-Item $built[0].FullName $setup -Force
     # The bundler wrote its bundle type into the exe it packed (3 bytes, same size): the zip ships that exe too, so a
     # Repair (which compares with the zip) never finds an installed copy's exe changed
     Copy-Item "target\x86_64-pc-windows-msvc\release\$exeName" "$out\$exeName" -Force
@@ -174,10 +173,11 @@ if ($Release -or $Installer) {
         $check = Join-Path $env:TEMP "repakxtra-setup-check-$PID"
         Remove-Item $check -Recurse -Force -ErrorAction SilentlyContinue
         try {
-            & $7z x -y "-o$check" $setup | Out-Null
+            & $7z x -y "-o$check" $built[0].FullName | Out-Null
             if ($LASTEXITCODE -ne 0) { throw "7-Zip could not unpack $setup." }
             $root = (Resolve-Path $check).Path
             # 7-Zip reports the installer's runtime temp variable as its archive member name.
+            if (-not (Test-Path -LiteralPath (Join-Path $root '$R8'))) { throw '7-Zip did not extract the staged installer executable as $R8. Check the NSIS archive layout.' }
             Move-Item -LiteralPath (Join-Path $root '$R8') -Destination (Join-Path $root $exeName) -ErrorAction Stop
             $have = @{}
             Get-ChildItem -LiteralPath $root -Recurse -File | Where-Object { $_.FullName -notlike "$root\`$PLUGINSDIR*" -and $_.Name -ne 'uninstall.exe' } |
@@ -190,6 +190,7 @@ if ($Release -or $Installer) {
         Write-Host "Installer: $setup (matches the staged $($want.Count) files)" -ForegroundColor Green
     } elseif ($Release) { throw "A release checks its installer with 7-Zip: install it (7-zip.org) so $7z exists, then build again." }
     else { Write-Host "Installer: $setup (not checked: 7-Zip is not installed)" -ForegroundColor Yellow }
+    Copy-Item $built[0].FullName $setup -Force
 }
 if ($Test) {
     # Remove only the known junction, never its target or an ordinary folder.

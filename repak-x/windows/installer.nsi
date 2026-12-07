@@ -477,7 +477,7 @@ FunctionEnd
 
 Function .onInit
   ; A silent update must match the running app before setup touches files or Installed apps.
-  ${GetOptions} $CMDLINE "/RXAPP=" $R1
+  ${GetOptions} $CMDLINE "/EDITIONEXE=" $R1
   ${IfNot} ${Errors}
   ${AndIf} $R1 != "${MAINBINARYNAME}.exe"
     SetErrorLevel 1
@@ -666,6 +666,7 @@ Section Install
   {{/each}}
 
   ; Keep a launchable exe throughout extraction. The old copy can recover an interrupted update.
+  ClearErrors
   GetTempFileName $R8 "$INSTDIR"
   IfErrors main_exe_failed
   File "/oname=$R8" "${MAINBINARYSRCPATH}"
@@ -675,7 +676,7 @@ Section Install
   main_exe_failed:
     Delete "$R8"
     SetErrorLevel 1
-    Abort
+    Abort "Setup could not replace ${MAINBINARYNAME}.exe. Close the app and run setup again."
   main_exe_ready:
 
   ; Create file associations

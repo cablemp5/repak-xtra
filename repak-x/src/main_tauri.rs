@@ -7156,9 +7156,7 @@ async fn download_update(
     if !crate::xtra_updater::safe_file_name(&asset_name) || !(setup || asset_name.to_ascii_lowercase().ends_with(".zip")) {
         return Err(format!("Unexpected update file name: {asset_name}"));
     }
-    if temp_dir.exists() {
-        let _ = std::fs::remove_dir_all(&temp_dir);
-    }
+    crate::xtra_updater::clear_downloads(&temp_dir)?;
     std::fs::create_dir_all(&temp_dir)
         .map_err(|e| format!("Failed to create temp directory: {}", e))?;
 
@@ -7609,12 +7607,7 @@ async fn set_auto_update_enabled(
 /// Cancel an ongoing update download (cleanup temp files)
 #[tauri::command]
 async fn cancel_update_download() -> Result<(), String> {
-    let temp_dir = std::env::temp_dir().join("repakxtra_update"); // repakxtra: not Repak X's
-    if temp_dir.exists() {
-        std::fs::remove_dir_all(&temp_dir)
-            .map_err(|e| format!("Failed to cleanup temp directory: {}", e))?;
-    }
-    Ok(())
+    crate::xtra_updater::clear_downloads(&crate::xtra_updater::update_dir())
 }
 
 // ============================================================================
