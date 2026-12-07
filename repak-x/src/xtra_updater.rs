@@ -23,7 +23,7 @@ fn require_idle_update(dir: &Path) -> Result<(), String> {
         let app = std::fs::read(&state).ok().and_then(|data| serde_json::from_slice::<serde_json::Value>(&data).ok())
             .and_then(|record| record["app"].as_str().map(str::to_owned));
         // its copy was deleted or moved (the drive is there, the folder is not): nothing would ever finish it
-        let gone = app.as_deref().map(Path::new).is_some_and(|a| !a.exists() && a.ancestors().last().is_some_and(Path::exists));
+        let gone = app.as_deref().map(Path::new).is_some_and(|a| a.try_exists().is_ok_and(|e| !e) && a.ancestors().last().is_some_and(Path::exists));
         if gone && std::fs::remove_file(&state).is_ok() { return Ok(()) }
         return Err(format!("Start the copy in {} to finish its previous update, then try again.",
             app.as_deref().unwrap_or("the installation folder")));
@@ -338,10 +338,11 @@ if ($keep) {
         Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction SilentlyContinue
         # an earlier run's files would be inventoried and put back with this one's
         if (Test-Path -LiteralPath $backup) { throw "an earlier update's files are still in use" }
-        Copy-Item -LiteralPath $target -Destination $backup -Recurse -Force
+        # Logs stay out (a held log never stops the update) and stay as the new start leaves them: they say why it did not start
+        New-Item -ItemType Directory -Path $backup -Force | Out-Null
+        Get-ChildItem -LiteralPath $target -Force | Where-Object { $_.Name -ne 'Logs' } | Copy-Item -Destination $backup -Recurse -Force
         $base = & $full $backup # as Get-ChildItem spells it: a short 8.3 temp path would cut the wrong length
-        # Logs stay as the new start leaves them: they say why it did not start
-        $kept = @(Get-ChildItem -LiteralPath $base -Recurse -File | ForEach-Object { $_.FullName.Substring($base.Length).TrimStart('\') } | Where-Object { -not $_.StartsWith('Logs\', 'OrdinalIgnoreCase') })
+        $kept = @(Get-ChildItem -LiteralPath $base -Recurse -File | ForEach-Object { $_.FullName.Substring($base.Length).TrimStart('\') })
         Save-State 'copying'
     } catch {
         Remove-Item -LiteralPath $state -Force -ErrorAction SilentlyContinue
@@ -419,9 +420,9 @@ if ($env:RX_TEST -ne '1') {
     # a marker held for a moment (a virus scan) reads as nothing: read again for up to 5 s before undoing a good start
     for ($i = 0; -not $ready -and (Test-Path -LiteralPath $marker) -and $i -lt 25; $i++) { Start-Sleep -Milliseconds 200; $ready = & $said }
     # gone now, not with the folder below: the new copy moves its shortcuts once it is (xtra_updater.rs accepted). A
-    # moment's hold on it (a virus scan) is waited out for 45 s by the clock, inside the new copy's 90 s wait
-    $end = (Get-Date).AddSeconds(45)
-    while ($ready -and (Test-Path -LiteralPath $marker) -and (Get-Date) -lt $end) {
+    # moment's hold on it (a virus scan) is waited out for 45 s on a stopwatch, inside the new copy's 90 s wait
+    $held = [Diagnostics.Stopwatch]::StartNew()
+    while ($ready -and (Test-Path -LiteralPath $marker) -and $held.Elapsed.TotalSeconds -lt 45) {
         Remove-Item -LiteralPath $marker -Force -ErrorAction SilentlyContinue
         if (Test-Path -LiteralPath $marker) { Start-Sleep -Milliseconds 200 }
     }
@@ -1286,6 +1287,26 @@ mod tests {
         assert!(!state.exists());
         fs::write(&state, serde_json::json!({ "app": dir.path() }).to_string()).unwrap();
         assert!(require_idle_update(dir.path()).is_err(), "its copy is there: it finishes it");
+        // a folder that cannot be checked (access denied, here a name Windows refuses) is not gone
+        fs::write(&state, serde_json::json!({ "app": dir.path().join("cannot<check") }).to_string()).unwrap();
+        assert!(require_idle_update(dir.path()).is_err());
+        assert!(state.exists());
+    }
+
+    #[test]
+    fn a_held_log_never_stops_an_installed_copys_update() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (mut script, app, _, lock) = install_start_with("inst-held-log", &says_edition(), crate::xtra_edition::NAME, "exit /b 0", true, &[], |temp| {
+            let logs = temp.parent().unwrap().join("app").join("Logs");
+            fs::create_dir_all(&logs).unwrap();
+            fs::write(logs.join("app.log"), b"being written").unwrap();
+            fs::OpenOptions::new().write(true).share_mode(0).open(logs.join("app.log")).unwrap()
+        });
+        let code = script.wait().unwrap().code();
+        drop(lock);
+        assert_eq!(code, Some(0));
+        assert_eq!(fs::read(app.join("run.cmd")).unwrap(), says_edition());
+        let _ = fs::remove_dir_all(app.parent().unwrap().parent().unwrap());
     }
 
     #[test]
