@@ -16,18 +16,25 @@ pub fn update_dir() -> PathBuf {
     std::env::temp_dir().join("repakxtra_update")
 }
 
+/// What an uninstall leaves of a copy: the Logs it wrote and an interrupted copy's parts. One that cannot be read is a copy.
+fn only_leftovers(dir: &Path) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|mut left| left.all(|e| e.is_ok_and(|e| {
+        let name = e.file_name();
+        name.eq_ignore_ascii_case("Logs") || name.to_string_lossy().ends_with(".repakxtra-part")
+            || e.file_type().is_ok_and(|t| t.is_dir()) && only_leftovers(&e.path())
+    })))
+}
+
 /// A portable copy may share this folder with an installed copy that still needs its backup.
 fn require_idle_update(dir: &Path) -> Result<(), String> {
     let state = dir.join("state.json");
     if state.try_exists().map_err(|e| e.to_string())? {
         let app = std::fs::read(&state).ok().and_then(|data| serde_json::from_slice::<serde_json::Value>(&data).ok())
             .and_then(|record| record["app"].as_str().map(str::to_owned));
-        // its copy was deleted, uninstalled (only the Logs it wrote are left) or moved, on a drive that is there: nothing
-        // would ever finish it. A folder that cannot be read is not gone
-        let gone = app.as_deref().map(Path::new).is_some_and(|a| a.ancestors().last().is_some_and(Path::exists) && match std::fs::read_dir(a) {
-            Ok(mut left) => left.all(|e| e.is_ok_and(|e| e.file_name().eq_ignore_ascii_case("Logs"))),
-            Err(e) => e.kind() == std::io::ErrorKind::NotFound,
-        });
+        // its copy was deleted, uninstalled or moved, on a drive that is there: nothing would ever finish it. A folder that
+        // cannot be read is not gone
+        let gone = app.as_deref().map(Path::new).is_some_and(|a| a.ancestors().last().is_some_and(Path::exists)
+            && (a.try_exists().is_ok_and(|e| !e) || only_leftovers(a)));
         if gone && std::fs::remove_file(&state).is_ok() { return Ok(()) }
         return Err(format!("Start the copy in {} to finish its previous update, then try again.",
             app.as_deref().unwrap_or("the installation folder")));
@@ -1295,9 +1302,11 @@ mod tests {
         fs::write(&state, serde_json::json!({ "app": dir.path().join("cannot<check") }).to_string()).unwrap();
         assert!(require_idle_update(dir.path()).is_err());
         assert!(state.exists());
-        // uninstalled: the uninstaller leaves the folder when it holds Logs
+        // uninstalled: the uninstaller leaves the folder when it holds Logs or a cut-off repair's parts
         fs::create_dir_all(dir.path().join("uninstalled").join("Logs")).unwrap();
         fs::write(dir.path().join("uninstalled").join("Logs").join("app.log"), b"log").unwrap();
+        fs::create_dir_all(dir.path().join("uninstalled").join("data")).unwrap();
+        fs::write(dir.path().join("uninstalled").join("data").join("a.json.repakxtra-part"), b"half").unwrap();
         fs::write(&state, serde_json::json!({ "app": dir.path().join("uninstalled") }).to_string()).unwrap();
         require_idle_update(dir.path()).unwrap();
         assert!(!state.exists());

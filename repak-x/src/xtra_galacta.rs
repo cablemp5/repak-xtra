@@ -412,17 +412,19 @@ pub(crate) fn prepare_batch_replacement(moves: &[(PathBuf, PathBuf)], old: &[&Pa
     let mut claimed = HashSet::new();
     // one mod coming in (an install over another name) may take any linked one's place; a batch matches by name, so an
     // unrelated mod in it never takes a converted one's copy
-    let one_mod = moves.iter().filter(|(_, to)| crate::xtra_bundle::is_main(to) && !is_galacta_copy(to)).count() == 1;
+    let mut stems = moves.iter().filter(|(_, to)| !is_galacta_copy(to)).map(|(_, to)| crate::xtra_bundle::stem_of(to));
+    let one_mod = stems.next().is_some_and(|first| stems.all(|s| s == first));
     for &(staged, dest) in &incoming {
         let candidates: Vec<&Path> = if incoming.len() == 1 && one_mod {
             old_utocs.iter().copied().filter(|o| same_dir(o, dest)).collect()
         } else {
-            // Quick Organize's own rule, the one it retired the old files by: Skin_1_P and Skin_2_P are two mods. The whole
+            // Quick Organize's own rule, the one it retired the old files by, case and all: Skin_1_P and Skin_2_P, or Skin_P
+            // and skin_P, are two mods. The whole
             // name, never cut to a copy name's length: two long names that differ late are two mods
-            let clean = |p: &Path| p.file_name().map(|n| crate::get_clean_base_name(&n.to_string_lossy()).to_ascii_lowercase());
-            let dest_clean = clean(dest);
+            let clean = |p: &Path| p.file_name().map(|n| crate::get_clean_base_name(&n.to_string_lossy()));
+            let dest_clean = clean(dest).filter(|c| !c.is_empty()); // Quick Organize never matches an empty name either
             old_utocs.iter().copied()
-                .filter(|o| same_dir(o, dest) && (crate::xtra_bundle::same_name(o, dest) || clean(o) == dest_clean))
+                .filter(|o| same_dir(o, dest) && (crate::xtra_bundle::same_name(o, dest) || dest_clean.is_some() && clean(o) == dest_clean))
                 .collect()
         };
         if let Some(transfer) = select_transfer(&candidates, staged, &state)? {
@@ -1777,7 +1779,9 @@ mod tests {
     #[test]
     fn an_unrelated_mod_in_a_batch_never_takes_a_converted_ones_copy() {
         // Quick Organize: converted A comes back as a PAK-only build and unrelated IoStore B is new, in one batch
-        for (a_name, b_name) in [("A_9999999_P", "B_9999999_P"), ("Skin_1_P", "Skin_2_P")] {
+        // and with B as UTOC/UCAS only, so the batch holds one PAK but two mods
+        for (a_name, b_name, b_pak) in [("A_9999999_P", "B_9999999_P", true), ("Skin_1_P", "Skin_2_P", true),
+            ("Skin_9999999_P", "skin_999_P", true), ("A_9999999_P", "B_9999999_P", false)] {
             let root = tempfile::tempdir().unwrap();
             let mods = root.path().join("mods");
             let staged = root.path().join("staged");
@@ -1789,12 +1793,12 @@ mod tests {
                 write_bundle(&mods, &copy_stem(&a[0], &owner).unwrap(), "pak", "copy");
                 std::fs::write(staged.join(format!("{a_name}.pak")), b"a2").unwrap();
                 let b = write_bundle(&staged, b_name, "pak", "b");
-                let moves = vec![
+                let mut moves = vec![
                     (staged.join(format!("{a_name}.pak")), mods.join(format!("{a_name}.pak"))),
-                    (b[0].clone(), mods.join(format!("{b_name}.pak"))),
                     (b[1].clone(), mods.join(format!("{b_name}.utoc"))),
                     (b[2].clone(), mods.join(format!("{b_name}.ucas"))),
                 ];
+                if b_pak { moves.push((b[0].clone(), mods.join(format!("{b_name}.pak")))) }
                 let old: Vec<&PathBuf> = a.iter().collect();
                 let replacement = prepare_batch_replacement(&moves, &old).unwrap();
                 assert!(replacement.transfers.is_empty(), "{:?}", replacement.transfers);
