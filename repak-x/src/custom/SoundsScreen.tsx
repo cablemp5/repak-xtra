@@ -482,8 +482,8 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
                   </button>
                   <button type="button" className="lo-text-btn snd-browse" disabled={Boolean(busy) || clearing} onClick={() => void browse(s)}>Browse</button>
                   {name && <>
-                    <button type="button" className="snd-play" disabled={!st.can_play_original} onClick={() => void play(s, 'game')}
-                      title={st.can_play_original ? "Compare with the game's sound" : "Playing the game's sound needs the preview kit (Setup)"}
+                    <button type="button" className="snd-play" disabled={!st.can_play_original || Boolean(busy) || clearing} onClick={() => void play(s, 'game')}
+                      title={st.can_play_original ? (playing === `${s.id}:game` ? 'Stop' : "Compare with the game's sound") : "Playing the game's sound needs the preview kit (Setup)"}
                       aria-label={`${playing === `${s.id}:game` ? 'Stop' : 'Play'} the game's ${s.name}`}>
                       {playing === `${s.id}:game` ? <Square size={12} aria-hidden /> : <Play size={12} aria-hidden />}Game
                     </button>

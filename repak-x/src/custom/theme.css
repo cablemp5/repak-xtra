@@ -1283,8 +1283,6 @@ html:not([data-view="library"]) .container > :is(.vfx-notice, .gl-notice) { marg
   font: inherit; font-size: 12px !important; font-weight: 500 !important; cursor: pointer; transition: background-color 150ms ease, color 150ms ease; }
 .snd-play:hover:not(:disabled) { background: var(--quiet-active) !important; color: var(--text-primary) !important; }
 .snd-play:disabled { opacity: 0.45; cursor: not-allowed; }
-.snd-browse { margin-left: 4px; }
-.snd-sep { flex: none; width: 1px; height: 16px; margin: 0 4px; background: var(--panel-border); }   /* Yours, then a gap and this hairline, then the clear x */
 .snd-screen .lo-head-tools .snd-clear-all { height: 36px !important; min-height: 0 !important; }   /* the head's row height, like Make mod */
 .snd-screen .lo-head-tools .su-confirm { height: 36px; box-sizing: border-box; padding: 0 4px 0 12px; white-space: nowrap; }
 .snd-screen .lo-head-tools .su-confirm .lo-text-btn { height: 28px !important; min-height: 0 !important; }
