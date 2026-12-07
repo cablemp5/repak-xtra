@@ -118,7 +118,10 @@ Run { npm run build }
 Pop-Location
 $env:SKIP_UASSET_TOOL_BUILD = '1'
 $locked = @(if ($Release) { '--locked' }) # @(): an if returns a one-item array as a string, and splatting a string passes each character
-Run { cargo build --release --target x86_64-pc-windows-msvc --features custom-protocol @locked }
+# A test copy without an installer builds on the testcopy profile (Cargo.toml: no LTO, the app at opt-level 1 and
+# incremental, dependencies at 3), about 3 times faster after an edit. Releases and installers stay on release.
+$cargoProfile = if ($Test -and -not $Installer) { 'testcopy' } else { 'release' }
+Run { cargo build --profile $cargoProfile --target x86_64-pc-windows-msvc --features custom-protocol @locked }
 
 if (-not (Test-BuildOutputAvailable $out)) { throw 'The selected copy was opened during the build. Close it and run the build again.' }
 New-Item -ItemType Directory -Force "$out\data" | Out-Null
@@ -126,7 +129,7 @@ New-Item -ItemType Directory -Force "$out\data" | Out-Null
 # cargo names the exe after upstream's bin (REPAK-X); it ships as repakxtra.exe (Task Manager and Explorer show that
 # name). An older build's REPAK-X.exe goes, so a shortcut still pointing at it fails instead of opening a stale copy.
 $exeName = 'repakxtra.exe'
-Copy-Item target\x86_64-pc-windows-msvc\release\REPAK-X.exe "$out\$exeName" -Force
+Copy-Item target\x86_64-pc-windows-msvc\$cargoProfile\REPAK-X.exe "$out\$exeName" -Force
 Remove-Item "$out\UAssetTool.source" -ErrorAction SilentlyContinue # never an older build's stamp beside these tools
 Copy-Item target\uassettool\* $out -Recurse -Force
 Remove-Item "$out\*.pdb", "$out\UAssetTool.exe", "$out\REPAK-X.exe" -ErrorAction SilentlyContinue
