@@ -185,8 +185,10 @@ const ModItem = memo(function ModItem({
     const builtin = isBuiltin(mod.path) // repakxtra: a built-in mod's row (custom/builtinRows.ts): no file actions
     const builtinState = useBuiltins()
     const builtinInfo = builtin ? builtinState.list.find(b => b.id === mod.builtin) : undefined
+    const builtinBusy = builtinState.busy.has(mod.builtin) // repakxtra: the name shimmers during the operation
     const readiness = builtinInfo && !builtinInfo.on ? builtinReadiness(builtinInfo) : undefined
-    const builtinBusy = builtinState.busy.has(mod.builtin) // repakxtra: it is building, its name shimmers
+    // Busy also covers turning off or reusing a kept build. The last readiness snapshot may be stale.
+    const builtinStatus = builtinBusy ? 'Working...' : readiness
     const [isDeleteHolding, setIsDeleteHolding] = useState(false)
     const [isLeaving, setIsLeaving] = useState(false)
     const nameReveal = useHoverTextReveal(animationsEnabled)
@@ -516,7 +518,7 @@ const ModItem = memo(function ModItem({
                         <button type="button" className="mod-type-badge builtin-badge" title={`Made by ${APP_NAME} from your game files. Open it on Home to change it`}
                             onClick={(e) => { e.stopPropagation(); revealBuiltin(mod.builtin) }}>Built-in</button>
                     )}
-                    {readiness && <span className="bi-status" title={readiness}><span>{readiness}</span></span>}
+                    {builtinStatus && <span className="bi-status" title={builtinStatus}><span>{builtinStatus}</span></span>}
                     <NexusTag path={mod.path} />{/* repakxtra: installed from Nexus Mods (custom/nexusSource.tsx), right of the file size */}
                     {modDetails?.is_encrypted && <span className="mod-type-badge mod-lock" title="Encrypted. The game's Season 11 check reports it, and Project Galacta skips it. The Mod Updater decrypts it."><Lock size={9} aria-hidden="true" />Encrypted</span>}{/* repakxtra: Settings > On each mod hides it */}
                     {!builtin && <LoadoutTag path={mod.path} except={section} />}{/* repakxtra: the loadouts it is in (custom/LoadoutTag.tsx) */}
@@ -539,11 +541,12 @@ const ModItem = memo(function ModItem({
                         onChange={(p, special) => handleSetPriority(mod.path, p, special)} />}{/* repakxtra: 1 to 7, Unranked, and Special (!) */}
                     <LoadedLock path={mod.path} />{/* repakxtra: the game has it loaded */}
                     <div className="mod-switch-wrapper" onClick={(e) => e.stopPropagation()} >
-                        <Switch title={mod.enabled ? 'Turn off' : readiness ?? 'Turn on'} aria-label={mod.enabled ? `Turn ${cleanName} off` : `Turn ${cleanName} on`}
+                        <Switch title={builtinBusy ? builtinStatus : mod.enabled ? 'Turn off' : readiness ?? 'Turn on'}
+                            aria-label={builtinBusy ? cleanName : mod.enabled ? `Turn ${cleanName} off` : `Turn ${cleanName} on`}
                             size="sm"
                             color="primary"
                             checked={mod.enabled}
-                            isDisabled={builtinBusy /* repakxtra: a built-in building takes no second switch */}
+                            isDisabled={builtinBusy /* repakxtra: a busy built-in takes no second switch */}
                             onChange={(_, event) => {
                                 event?.stopPropagation()
                                 handleToggleMod(mod.path)
