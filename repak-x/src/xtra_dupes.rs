@@ -15,15 +15,9 @@ use std::sync::Mutex;
 pub fn bare_name(path: &Path) -> String {
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let lower = name.to_ascii_lowercase(); // same byte offsets as `name`
-    let mut end = name.len();
-    for ext in [".bak_repak", ".pak_disabled"] {
-        if lower[..end].ends_with(ext) {
-            end -= ext.len();
-        }
-    }
-    if lower[..end].ends_with(".pak") {
-        end -= 4;
-    }
+    // one whole ending, as xtra_bundle names a mod's files: Skin.pak_disabled.bak_repak is Skin.pak_disabled off, and
+    // Skin.pak.pak_disabled (older Repak X's off name) is Skin.pak
+    let mut end = crate::xtra_bundle::stem(&name).len();
     if lower[..end].ends_with("_disabled") {
         end -= 9;
     }
@@ -359,6 +353,9 @@ mod tests {
         }
         assert_eq!(bare_name(Path::new("Spider-Man 2099_9999999_P.pak")), "Spider-Man 2099");
         assert_eq!(bare_name(Path::new("Mod_1_P_9999999_P.pak")), "Mod");
+        // one state ending only: a mod named Skin.pak_disabled keeps its key on and off (nameKey in loadoutIdentity.ts)
+        assert_eq!(bare_name(Path::new("Skin.pak_disabled.bak_repak")), bare_name(Path::new("Skin.pak_disabled.pak")));
+        assert_eq!(bare_name(Path::new("Skin.pak.pak_disabled")), bare_name(Path::new("Skin.pak.pak")), "older Repak X off name");
     }
 
     #[test]

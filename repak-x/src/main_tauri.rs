@@ -4057,9 +4057,9 @@ fn clipboard_command(script: &str, text: &str) -> std::process::Command {
     c
 }
 
-/// repakxtra: a console program a test starts (cmd, icacls, ping, powershell), in a console of its own with no window.
-/// A test run without a console (an agent or an editor starting it detached) otherwise opens an empty terminal for each.
-#[cfg(test)]
+/// repakxtra: a console program the app or a test starts (cmd, icacls, ping, powershell), in a console of its own with no
+/// window. A run without a console (the app, or an agent or an editor starting the tests detached) otherwise opens an empty
+/// terminal for each. Every new process in xtra_*.rs starts here (the lint step in check.ps1).
 pub(crate) fn hidden_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
     #[allow(unused_mut)]
     let mut cmd = std::process::Command::new(program);
