@@ -35,7 +35,7 @@ fn move_file(from: &Path, to: &Path) -> io::Result<()> {
 
 /// Moves `from` to `to`. Across drives that is a copy, which can take a while, then a delete: `allowed` is asked once more
 /// in between, right before the file that goes is gone. `to` only ever shows up whole.
-fn move_file_if(from: &Path, to: &Path, same_drive: bool, allowed: &dyn Fn() -> io::Result<()>) -> io::Result<()> {
+pub(crate) fn move_file_if(from: &Path, to: &Path, same_drive: bool, allowed: &dyn Fn() -> io::Result<()>) -> io::Result<()> {
     if to.exists() {
         // a rename would replace it, also in an undo: a file that took the name meanwhile is never lost
         return Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("{} is there again", to.display())));
@@ -43,6 +43,7 @@ fn move_file_if(from: &Path, to: &Path, same_drive: bool, allowed: &dyn Fn() -> 
     if same_drive && fs::rename(from, to).is_ok() {
         return Ok(());
     }
+    let id = crate::xtra_galacta::id_before_copy(from);
     let part = part_of(to);
     let _ = fs::remove_file(&part); // never into a leftover of that name, which could be a second name of a mod
     // whole on the disk before it has its name, and its name before the original goes, or a power loss could leave half a
@@ -56,7 +57,9 @@ fn move_file_if(from: &Path, to: &Path, same_drive: bool, allowed: &dyn Fn() -> 
     sync(to).and_then(|()| fs::remove_file(from)).map_err(|e| {
         let _ = fs::remove_file(to);
         e
-    })
+    })?;
+    crate::xtra_galacta::carry_owner(id, from, to); // a copy has a new file id: only once the move is made
+    Ok(())
 }
 
 /// A read-only file cannot be opened for it: left to Windows.
@@ -803,7 +806,8 @@ fn restore_whole(records: &[(PathBuf, PathBuf, PathBuf)], same_drive: bool) -> R
     let mut done: Vec<&(PathBuf, PathBuf, PathBuf)> = Vec::new();
     for r in &order {
         let moved = match parts.get(r.2.as_path()) {
-            Some(part) => name_copy(part, &r.2),
+            // a copy has a new file id: its Galacta owner follows it once it is in place
+            Some(part) => name_copy(part, &r.2).inspect(|()| crate::xtra_galacta::carry_owner(crate::xtra_galacta::id_before_copy(&r.1), &r.1, &r.2)),
             None if r.2.exists() => Err(io::Error::new(io::ErrorKind::AlreadyExists, "a file with this name is there again")),
             None => fs::rename(&r.1, &r.2),
         };

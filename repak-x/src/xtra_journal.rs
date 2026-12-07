@@ -39,7 +39,7 @@ fn print(p: &Path) -> Option<(u64, u128)> {
 /// file wherever it moved (size and time do not: an install copies the source's time, and every empty companion .pak
 /// is 416 bytes). Asked without opening the contents, so a file in use has one too.
 #[cfg(windows)]
-fn id(p: &Path) -> Option<(u64, u64)> {
+pub(crate) fn id(p: &Path) -> Option<(u64, u64)> {
     use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
     #[repr(C)]
     #[derive(Default)]
@@ -64,7 +64,7 @@ fn id(p: &Path) -> Option<(u64, u64)> {
 }
 
 #[cfg(not(windows))]
-fn id(p: &Path) -> Option<(u64, u64)> {
+pub(crate) fn id(p: &Path) -> Option<(u64, u64)> {
     use std::os::unix::fs::MetadataExt;
     std::fs::metadata(p).ok().map(|m| (m.dev(), m.ino()))
 }

@@ -6,8 +6,7 @@
 //! that mesh reaches through its imports, and the game's own material instances of that mesh that use a mod file, all
 //! under new names in that folder. Only package headers change. Each export keeps its original bytes, because the
 //! library re-encodes textures and mesh material slots a few bytes differently (measured 2026-11-01), and every .uexp
-//! is compared byte for byte with its source before packing. Lobby meshes, VFX, sounds and UI are left out: Galacta
-//! swaps one gameplay mesh per entry.
+//! is compared byte for byte with its source before packing. A skin may also link a lobby mesh and a skin card.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -69,7 +68,7 @@ fn kind_of(files: &[String]) -> Option<&'static str> {
         let Some(at) = f.find("Marvel/Content/") else { continue };
         let path = game_path(f[at..].trim_end_matches(".uasset"));
         let Some((hero, skin)) = skin_of(&path) else { continue };
-        if f.ends_with(".uasset") && path == mesh_of(&hero, &skin) {
+        if f.ends_with(".uasset") && (path == mesh_of(&hero, &skin) || (short(&path).to_ascii_lowercase().starts_with("sk_") && path.to_ascii_lowercase().ends_with("_lobby"))) {
             kind = Some("mesh");
         } else if kind.is_none() && ["Textures/", "Materials/"].iter().any(|d| path.contains(&format!("/{skin}/{d}"))) {
             kind = Some("texture");
@@ -84,27 +83,441 @@ fn file_safe(name: &str) -> String {
     s.trim().trim_end_matches(['.', ' ']).chars().take(80).collect()
 }
 
-/// The copy's file stem from the original's file name (unique in its folder, unlike Library names, which can repeat):
-/// "Skin_9999999_P.pak" -> "Skin (Galacta)_9999999_P".
-fn copy_stem(original: &Path) -> String {
-    let file = original.file_name().unwrap_or_default().to_string_lossy();
-    format!("{} (Galacta)_9999999_P", file_safe(bare(crate::xtra_bundle::stem(&file))))
+/// The UTOC's raw volume and file number, which survives a same-volume rename or priority change.
+fn raw_owner_id(utoc: &Path) -> Result<String, String> {
+    let (volume, file) = crate::xtra_journal::id(utoc).ok_or("Could not identify this mod's IoStore bundle.")?;
+    Ok(format!("G{volume:016x}{file:016x}"))
 }
 
-/// The copy's Galacta folder and name suffix, from the original's file name: its letters and digits, then a short id of
-/// the whole name, so "Suit.Red" and "SuitRed" (or two names of only other letters) never share a folder. Letters and
-/// digits only, starting with a letter: a trailing _<digits> would read as an FName number.
-fn folder_of(original: &Path) -> String {
-    let file = original.file_name().unwrap_or_default().to_string_lossy();
-    let stem = bare(crate::xtra_bundle::stem(&file)).to_lowercase();
-    let id = stem.bytes().fold(0x811c_9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193)); // FNV-1a
-    let s: String = stem.chars().filter(char::is_ascii_alphanumeric).take(32).collect();
-    format!("{}{s}G{:06x}", if s.starts_with(|c: char| c.is_ascii_alphabetic()) { "" } else { "Mod" }, id & 0xff_ffff)
+fn is_detached_id(id: &str) -> bool {
+    id.starts_with("Gx")
+}
+
+fn is_galacta_copy(path: &Path) -> bool {
+    let stem = crate::xtra_bundle::stem_of(path);
+    let clean = bare(&stem).to_ascii_lowercase();
+    clean.ends_with(" (galacta)")
+        || clean.rsplit_once(" (galacta g").is_some_and(|(_, id)| id.ends_with(')') && id.len() > 1)
+}
+
+fn legacy_portrait_key(path: &Path) -> String {
+    crate::xtra_bundle::base(path).to_string_lossy().replace('/', "\\").to_ascii_lowercase()
+}
+
+/// The whole name, never cut to a copy name's length: two long names that differ late are two mods.
+fn clean_source_name(path: &Path) -> String {
+    let stem = crate::xtra_bundle::stem_of(path);
+    bare(&stem).trim_start_matches('!').to_ascii_lowercase()
+}
+
+fn same_dir(a: &Path, b: &Path) -> bool {
+    match (a.parent(), b.parent()) {
+        (Some(pa), Some(pb)) => crate::xtra_bundle::same_name(pa, pb),
+        _ => false,
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, serde::Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PortraitPrefs {
+    #[serde(default)]
+    pub mode: PortraitMode,
+    #[serde(default)]
+    pub overrides: BTreeMap<String, bool>,
+    #[serde(default)]
+    pub pending: BTreeMap<String, bool>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, serde::Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct GalactaState {
+    #[serde(default)]
+    owners: BTreeMap<String, String>,
+    #[serde(default)]
+    next_id: u64,
+    #[serde(default)]
+    portraits_saved: bool,
+    #[serde(default)]
+    portraits: PortraitPrefs,
+}
+
+impl GalactaState {
+    fn resolve_owner(&self, raw_id: &str) -> String {
+        self.owners.get(raw_id).cloned().unwrap_or_else(|| raw_id.to_owned())
+    }
+
+    fn effective_portrait_mode(&self, owner: &str, source: Option<&Path>) -> PortraitMode {
+        let override_val = self.portraits.overrides.get(owner).copied().or_else(|| {
+            source.and_then(|p| self.portraits.overrides.get(&legacy_portrait_key(p)).copied())
+        });
+        match override_val {
+            Some(true) => PortraitMode::On,
+            Some(false) => PortraitMode::Off,
+            None => self.portraits.mode,
+        }
+    }
+
+    fn has_portrait_state(&self, owner: &str, legacy_key: &str) -> bool {
+        self.portraits.overrides.contains_key(owner)
+            || self.portraits.pending.contains_key(owner)
+            || self.portraits.overrides.contains_key(legacy_key)
+            || self.portraits.pending.contains_key(legacy_key)
+    }
+
+    fn transfer_owner(&mut self, old_raw_id: &str, old_legacy_key: &str, new_raw_id: &str) -> String {
+        let logical = self.resolve_owner(old_raw_id);
+        if let Some(val) = self.portraits.overrides.remove(old_legacy_key) {
+            self.portraits.overrides.entry(logical.clone()).or_insert(val);
+            self.portraits_saved = true;
+        }
+        if let Some(val) = self.portraits.pending.remove(old_legacy_key) {
+            self.portraits.pending.entry(logical.clone()).or_insert(val);
+            self.portraits_saved = true;
+        }
+        if old_raw_id == new_raw_id {
+            return logical;
+        }
+        // Detach the replaced file ID, and every copy of it in Recently deleted (carry_owner), so kept backups
+        // (_BROKEN/_ORIGINAL) or restored files never alias the live owner.
+        self.next_id += 1;
+        let detached = format!("Gx{:016x}", self.next_id);
+        for (raw, owner) in self.owners.iter_mut() {
+            if *owner == logical && raw != new_raw_id { *owner = detached.clone(); }
+        }
+        self.owners.insert(old_raw_id.to_owned(), detached);
+        if new_raw_id == logical {
+            self.owners.remove(new_raw_id);
+        } else {
+            self.owners.insert(new_raw_id.to_owned(), logical.clone());
+        }
+        logical
+    }
+}
+
+static STATE_LOCK: Mutex<()> = Mutex::new(());
+
+#[cfg(test)]
+thread_local! {
+    static TEST_STORE: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+    static FAIL_COMMIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn store_path() -> PathBuf {
+    #[cfg(test)]
+    if let Some(path) = TEST_STORE.with(|s| s.borrow().clone()) {
+        return path;
+    }
+    #[cfg(test)]
+    {
+        return std::env::temp_dir().join(format!("repakxtra-test-galacta-{:?}.json", std::thread::current().id()));
+    }
+    #[cfg(not(test))]
+    {
+        crate::app_dir().join("repakxtra-galacta.json")
+    }
+}
+
+fn load_state(path: &Path) -> Result<GalactaState, String> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => serde_json::from_str(&text)
+            .map_err(|e| format!("Could not read Galacta settings ({}): {e}", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(GalactaState::default()),
+        Err(e) => Err(format!("Could not read Galacta settings ({}): {e}", path.display())),
+    }
+}
+
+fn save_state(path: &Path, state: &GalactaState) -> Result<(), String> {
+    let parent = path.parent().ok_or("Galacta settings path has no folder.")?;
+    std::fs::create_dir_all(parent).map_err(|e| format!("Could not save Galacta settings: {e}"))?;
+    let tmp = path.with_extension(format!("json.{}.tmp", uuid::Uuid::new_v4()));
+    let bytes = serde_json::to_vec_pretty(state).map_err(|e| format!("Could not serialize Galacta settings: {e}"))?;
+    use std::io::Write;
+    let write_res = std::fs::File::create(&tmp).and_then(|mut f| {
+        f.write_all(&bytes)?;
+        f.sync_all()
+    });
+    if let Err(e) = write_res {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("Could not save Galacta settings: {e}"));
+    }
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("Could not save Galacta settings: {e}"));
+    }
+    Ok(())
+}
+
+fn owner_id_in(utoc: &Path, state: &GalactaState) -> Result<String, String> {
+    Ok(state.resolve_owner(&raw_owner_id(utoc)?))
+}
+
+/// The logical Galacta owner for this source UTOC, preserved across same-volume renames and tracked mod replacements.
+fn owner_id(utoc: &Path) -> Result<String, String> {
+    let raw = raw_owner_id(utoc)?;
+    let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let state = load_state(&store_path())?;
+    Ok(state.resolve_owner(&raw))
+}
+
+/// A UTOC's id before a move that may be a copy (another drive), for `carry_owner`.
+pub(crate) fn id_before_copy(utoc: &Path) -> Option<String> {
+    utoc.extension().is_some_and(|e| e.eq_ignore_ascii_case("utoc")).then(|| raw_owner_id(utoc).ok()).flatten()
+}
+
+/// A copied UTOC has a new file id: its Galacta owner follows it (Recently deleted is on another drive than most Mods
+/// folders, so a rollback or a Restore copies the file twice). Never fails the move.
+pub(crate) fn carry_owner(old_raw: Option<String>, from: &Path, to: &Path) {
+    let Some(old_raw) = old_raw else { return };
+    let Ok(new_raw) = raw_owner_id(to) else { return };
+    if new_raw == old_raw { return }
+    let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let path = store_path();
+    let Ok(mut state) = load_state(&path) else { return };
+    let logical = state.resolve_owner(&old_raw);
+    // anyone who has converted a mod has the settings file (xtra_galacta_make makes it): their sources are followed even
+    // when the copy is already in Recently deleted
+    let has_copy = [from, to].iter().filter_map(|p| p.parent()).any(|d| has_existing_copy(d, &logical).unwrap_or(false));
+    if !path.is_file() && !has_copy { return }
+    state.owners.insert(new_raw, logical);
+    if let Err(e) = save_state(&path, &state) {
+        crate::ui_log::warn("Galacta", format!("Could not keep the Galacta link of {}: {e}", to.display()));
+    }
+}
+
+fn ensure_store() {
+    let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let path = store_path();
+    if !path.exists() {
+        let _ = save_state(&path, &GalactaState::default());
+    }
+}
+
+fn effective_portrait_mode(owner: &str, source: Option<&Path>) -> Result<PortraitMode, String> {
+    let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let state = load_state(&store_path())?;
+    Ok(state.effective_portrait_mode(owner, source))
+}
+
+fn has_existing_copy(dir: &Path, owner: &str) -> Result<bool, String> {
+    let suffix = format!(" (Galacta {owner})").to_ascii_lowercase();
+    for entry in std::fs::read_dir(dir).map_err(|e| e.to_string())? {
+        let path = entry.map_err(|e| e.to_string())?.path();
+        if !crate::xtra_bundle::is_main(&path) || !path.is_file() { continue }
+        let stem = crate::xtra_bundle::stem_of(&path);
+        if bare(&stem).to_ascii_lowercase().ends_with(&suffix) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+#[derive(Debug)]
+struct OwnerTransfer {
+    logical: String,
+    old_raw_id: String,
+    old_legacy_key: String,
+    new_raw_id: String,
+}
+
+#[must_use]
+pub(crate) struct Replacement {
+    transfers: Vec<OwnerTransfer>,
+}
+
+impl Replacement {
+    pub(crate) fn commit(self) -> Result<(), String> {
+        if self.transfers.is_empty() {
+            return Ok(());
+        }
+        #[cfg(test)]
+        if FAIL_COMMIT.with(|f| f.replace(false)) {
+            return Err("Could not save Galacta settings: injected failure".into());
+        }
+        let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let path = store_path();
+        let mut state = load_state(&path)?;
+        for transfer in &self.transfers {
+            state.transfer_owner(&transfer.old_raw_id, &transfer.old_legacy_key, &transfer.new_raw_id);
+        }
+        save_state(&path, &state)
+    }
+}
+
+fn select_transfer(old_utocs: &[&Path], new_staged_utoc: &Path, state: &GalactaState) -> Result<Option<OwnerTransfer>, String> {
+    let mut seen_raw = HashSet::new();
+    let mut linked: BTreeMap<String, (String, String)> = BTreeMap::new();
+    for old in old_utocs {
+        if !old.is_file() || is_galacta_copy(old) { continue }
+        let Some(dir) = old.parent() else { continue };
+        let raw = raw_owner_id(old)?;
+        if !seen_raw.insert(raw.clone()) { continue }
+        let logical = state.resolve_owner(&raw);
+        let legacy = legacy_portrait_key(old);
+        let has_active_alias = logical != raw && !is_detached_id(&logical);
+        if has_existing_copy(dir, &logical)? || state.has_portrait_state(&logical, &legacy) || has_active_alias {
+            linked.entry(logical).or_insert((raw, legacy));
+        }
+    }
+    if linked.len() > 1 {
+        return Err("Multiple Galacta-converted mods would be replaced at once. Keep one copy before updating.".into());
+    }
+    let Some((logical, (old_raw_id, old_legacy_key))) = linked.into_iter().next() else {
+        return Ok(None);
+    };
+    let new_raw_id = raw_owner_id(new_staged_utoc)?;
+    Ok(Some(OwnerTransfer { logical, old_raw_id, old_legacy_key, new_raw_id }))
+}
+
+/// The state for a replacement, or None when it cannot be read: an install never fails over Galacta's settings file.
+/// The caller holds STATE_LOCK.
+fn readable_state() -> Option<GalactaState> {
+    load_state(&store_path()).map_err(|e| crate::ui_log::warn("Galacta", format!("{e} The Galacta link is not carried over."))).ok()
+}
+
+/// Prepare a Galacta ownership transfer for a single staged mod replacement (e.g. Mod Updater `place`).
+pub(crate) fn prepare_replacement(old_utocs: &[PathBuf], new_staged_utoc: &Path, new_dest_utoc: &Path) -> Result<Replacement, String> {
+    if is_galacta_copy(new_dest_utoc) || !new_staged_utoc.is_file() {
+        return Ok(Replacement { transfers: Vec::new() });
+    }
+    let existing: Vec<&Path> = old_utocs.iter().map(PathBuf::as_path).filter(|p| p.is_file() && !is_galacta_copy(p)).collect();
+    if existing.is_empty() {
+        return Ok(Replacement { transfers: Vec::new() });
+    }
+    let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(state) = readable_state() else { return Ok(Replacement { transfers: Vec::new() }) };
+    let transfers = select_transfer(&existing, new_staged_utoc, &state)?.into_iter().collect();
+    Ok(Replacement { transfers })
+}
+
+/// Prepare Galacta ownership transfers for a staged bundle replacement (`xtra_bundle::replace_with`).
+pub(crate) fn prepare_batch_replacement(moves: &[(PathBuf, PathBuf)], old: &[&PathBuf]) -> Result<Replacement, String> {
+    let incoming: Vec<(&Path, &Path)> = moves.iter()
+        .filter(|(from, to)| from.is_file()
+            && to.extension().is_some_and(|e| e.eq_ignore_ascii_case("utoc"))
+            && !is_galacta_copy(to))
+        .map(|(from, to)| (from.as_path(), to.as_path()))
+        .collect();
+    let old_utocs: Vec<&Path> = old.iter()
+        .map(|p| p.as_path())
+        .filter(|p| p.is_file()
+            && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("utoc"))
+            && !is_galacta_copy(p))
+        .collect();
+    if incoming.is_empty() || old_utocs.is_empty() {
+        return Ok(Replacement { transfers: Vec::new() });
+    }
+    let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(state) = readable_state() else { return Ok(Replacement { transfers: Vec::new() }) };
+    let mut transfers = Vec::new();
+    let mut claimed = HashSet::new();
+    // one mod coming in (an install over another name) may take any linked one's place; a batch matches by name, so an
+    // unrelated mod in it never takes a converted one's copy
+    let one_mod = moves.iter().filter(|(_, to)| crate::xtra_bundle::is_main(to) && !is_galacta_copy(to)).count() == 1;
+    for &(staged, dest) in &incoming {
+        let candidates: Vec<&Path> = if incoming.len() == 1 && one_mod {
+            old_utocs.iter().copied().filter(|o| same_dir(o, dest)).collect()
+        } else {
+            let dest_clean = clean_source_name(dest);
+            old_utocs.iter().copied()
+                .filter(|o| same_dir(o, dest) && (crate::xtra_bundle::same_name(o, dest) || clean_source_name(o) == dest_clean))
+                .collect()
+        };
+        if let Some(transfer) = select_transfer(&candidates, staged, &state)? {
+            if !claimed.insert(transfer.logical.clone()) {
+                return Err("Multiple replacement mods matched the same Galacta copy.".into());
+            }
+            transfers.push(transfer);
+        }
+    }
+    Ok(Replacement { transfers })
+}
+
+#[tauri::command]
+pub fn xtra_galacta_portraits_get() -> Result<Option<PortraitPrefs>, String> {
+    let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let state = load_state(&store_path())?;
+    Ok(state.portraits_saved.then_some(state.portraits))
+}
+
+#[tauri::command]
+pub fn xtra_galacta_portraits_set(prefs: PortraitPrefs) -> Result<(), String> {
+    let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let path = store_path();
+    let mut state = load_state(&path)?;
+    state.portraits = prefs;
+    state.portraits_saved = true;
+    save_state(&path, &state)
+}
+
+/// Resolve the existing copy by its owner marker and keep its actual Library priority.
+fn copy_stem(original: &Path, owner: &str) -> Result<String, String> {
+    let dir = original.parent().ok_or("The mod has no folder.")?;
+    let suffix = format!(" (Galacta {owner})").to_ascii_lowercase();
+    let mut stems = BTreeMap::new();
+    for entry in std::fs::read_dir(dir).map_err(|e| e.to_string())? {
+        let path = entry.map_err(|e| e.to_string())?.path();
+        if !crate::xtra_bundle::is_main(&path) || !path.is_file() { continue }
+        let stem = crate::xtra_bundle::stem_of(&path);
+        if bare(&stem).to_ascii_lowercase().ends_with(&suffix) {
+            stems.entry(stem.to_ascii_lowercase()).or_insert(stem);
+        }
+    }
+    if stems.len() > 1 {
+        return Err("More than one Galacta copy belongs to this mod. Keep one copy in the Library before rebuilding.".into());
+    }
+    let fallback = || {
+        let base = crate::xtra_bundle::stem_of(original);
+        format!("{} (Galacta {owner})_9999999_P", file_safe(bare(&base)))
+    };
+    Ok(stems.into_values().next().unwrap_or_else(fallback))
+}
+
+/// An updated source can have a new file ID. Never create a second copy while a same-name
+/// copy remains in the folder with no source ID that proves it belongs to a different mod.
+fn check_orphan_copy(original: &Path, owner: &str) -> Result<(), String> {
+    let dir = original.parent().ok_or("The mod has no folder.")?;
+    let source = crate::xtra_bundle::stem_of(original);
+    let source = file_safe(bare(&source).trim_start_matches('!')).to_ascii_lowercase();
+    let sources: Vec<PathBuf> = std::fs::read_dir(dir).map_err(|e| e.to_string())?
+        .map(|entry| entry.map(|e| e.path())).collect::<Result<_, _>>().map_err(|e| e.to_string())?;
+    let owner_lower = owner.to_ascii_lowercase();
+    let mut copy_ids = HashSet::new();
+    for file in sources.iter().filter(|p| crate::xtra_bundle::is_main(p) && p.is_file()) {
+        let stem = crate::xtra_bundle::stem_of(file).to_ascii_lowercase();
+        // a copy from before owner ids (0.45.0): nothing proves whose it is, so it is never adopted or doubled. Its source
+        // part can still hold a priority that build did not strip ("Skin_9999999_p (Galacta)_9999999_P")
+        let legacy_of = bare(&stem).strip_suffix(" (galacta)").map(|name| file_safe(bare(name).trim_start_matches('!')).to_ascii_lowercase());
+        if legacy_of.as_deref() == Some(source.as_str()) {
+            return Err("An earlier Galacta copy of this mod is in the Mods folder. Move that copy out of the Mods folder before converting this source again.".into());
+        }
+        let Some((name, id)) = bare(&stem).rsplit_once(" (galacta g") else { continue };
+        let Some(id) = id.strip_suffix(')') else { continue };
+        let id_lower = format!("g{id}");
+        if name.trim_start_matches('!') == source && id_lower != owner_lower {
+            copy_ids.insert(id_lower);
+        }
+    }
+    if copy_ids.is_empty() { return Ok(()) }
+    let state = {
+        let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        load_state(&store_path())?
+    };
+    for file in sources.iter().filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("utoc"))) {
+        let stem = crate::xtra_bundle::stem_of(file).to_ascii_lowercase();
+        if stem.contains(" (galacta g") { continue }
+        if let Ok(id) = owner_id_in(file, &state) { copy_ids.remove(&id.to_ascii_lowercase()); }
+    }
+    if copy_ids.is_empty() { return Ok(()) }
+    Err("An earlier Galacta copy has this name. Move that copy out of the Mods folder before converting this source again.".into())
+}
+
+fn copy_exists(dir: &Path, stem: &str) -> bool {
+    crate::xtra_bundle::mains(&dir.join(format!("{stem}.pak"))).iter().any(|p| p.is_file())
 }
 
 /// A Library name without its load order suffix: "Skin_9999999_P" -> "Skin".
 fn bare(stem: &str) -> &str {
-    let s = stem.strip_suffix("_P").unwrap_or(stem);
+    let s = stem.strip_suffix("_P").or_else(|| stem.strip_suffix("_p")).unwrap_or(stem);
     match s.rfind('_') {
         Some(i) if i + 1 < s.len() && s[i + 1..].bytes().all(|b| b.is_ascii_digit()) => &s[..i],
         _ => s,
@@ -187,6 +600,36 @@ fn set_prop(asset: &mut Value, name: &str, value: Value) {
     }
 }
 
+/// A top-level export's class lives in the import named by its negative ClassIndex.
+fn exports_class(asset: &Value, class: &str) -> bool {
+    asset["Exports"].as_array().into_iter().flatten().any(|export| {
+        export["OuterIndex"] == 0 && export["ClassIndex"].as_i64().filter(|i| *i < 0)
+            .is_some_and(|i| asset["Imports"][(-1 - i) as usize]["ObjectName"] == class)
+    })
+}
+
+fn portrait_path(path: &str, hero: &str, skin: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    let parts: Vec<_> = lower.split(|c: char| !c.is_ascii_alphanumeric()).collect();
+    (parts.contains(&skin) || (parts.contains(&hero) && !parts.iter().any(|s| s.len() == 7 && s.bytes().all(|b| b.is_ascii_digit()))))
+        && ["portrait", "skinhead", "skinicon", "heroportrait", "skincard"].iter().any(|tag| lower.contains(tag))
+}
+
+/// The 1.7 Blueprint declares both optional slots as soft references.
+fn link_slot(config: &mut Value, slot: &str, path: &str) {
+    let names = config["NameMap"].as_array_mut().expect("config names");
+    for name in [path, short(path)] {
+        if !names.iter().any(|n| n == name) { names.push(name.into()); }
+    }
+    set_prop(config, slot, serde_json::json!({
+        "AssetPath": {"PackageName": path, "AssetName": short(path)}, "SubPathString": ""
+    }));
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, serde::Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum PortraitMode { #[default] On, Own, Off }
+
 /// Assets read for one run, by lowercase package path: (package path, .uasset file, JSON).
 type Assets = HashMap<String, (String, PathBuf, Value)>;
 
@@ -220,7 +663,13 @@ fn cli(args: &[&std::ffi::OsStr]) -> Option<String> {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000 | 0x0000_4000); // CREATE_NO_WINDOW, BELOW_NORMAL_PRIORITY_CLASS
     }
-    let out = cmd.output().ok().filter(|o| o.status.success())?;
+    let out = cmd.output().ok()?;
+    if !out.status.success() {
+        if args.first().is_some_and(|arg| *arg == "extract_iostore") { return None }
+        crate::ui_log::warn("Galacta", format!("UAssetTool {} failed ({}): {}",
+            args.first()?.to_string_lossy(), out.status, String::from_utf8_lossy(&out.stderr).trim()));
+        return None;
+    }
     Some(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
@@ -266,15 +715,116 @@ pub struct Made {
     path: String,
     /// The skins it has a Galacta entry for
     skins: Vec<String>,
-    /// How many of the mod's files are not in the copy (lobby meshes, VFX, sounds, UI)
+    /// Number of source mod files outside the converted assets and their dependencies
     left_out: usize,
-    /// Something to tell even though the copy was made (the original could not be turned off)
+    /// Conversion warnings, including a missing generated portrait or an original that stayed on.
     note: Option<String>,
+    missing_portraits: usize,
+}
+
+fn game_card_path(path: &str, hero: &str, skin: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    lower.contains("/ui/") && short(&lower).starts_with("t_") && portrait_path(&lower, hero, skin)
+}
+
+/// Find the installed game's card for this skin, falling back to the hero's card.
+fn game_portrait_candidates(paks: &Path, hero: &str, skin: &str) -> Vec<String> {
+    let mut candidates = Vec::new();
+    for (toc, _, _) in crate::xtra_broken::game_containers(paks) {
+        let entries = match crate::xtra_conflicts::files_cached(&toc.with_extension("pak"), Some(&toc), || {
+            crate::utoc_utils::try_read_utoc(&toc).map(|entries| entries.into_iter().map(|entry| entry.file_path).collect())
+        }) {
+            Ok(entries) => entries,
+            Err(error) => {
+                crate::ui_log::warn("Galacta", format!("Could not list {}: {error}", toc.display()));
+                continue;
+            }
+        };
+        for entry in entries.iter() {
+            let file = entry.replace('\\', "/");
+            if !file.ends_with(".uasset") || !game_card_path(&file, hero, skin) { continue }
+            if let Some(at) = file.find("Marvel/Content/") {
+                candidates.push(file[at..file.len()-7].to_owned());
+            }
+        }
+    }
+    candidates.sort_by_key(|p| {
+        let lower = p.to_ascii_lowercase();
+        (!p.contains(skin), !lower.contains("skincard"), p.clone())
+    });
+    candidates.dedup();
+    candidates
+}
+
+/// Render into the conversion's own directory. The preview kit also supplies Pillow for the cover crop.
+fn crop_preview(original: &Path, paks: &Path, usmap: &str, work: &Path, card: &Path) -> Result<PathBuf, String> {
+    let key = crate::xtra_previews::mod_key(original);
+    if !crate::xtra_previews::valid_key(&key) { return Err("The mod name cannot be used for a preview.".into()) }
+    let _hold = crate::xtra_viewer::reserve_waiting("previews").map_err(crate::xtra_previews::busy_text)?;
+    let render_dir = work.join("render");
+    std::fs::create_dir_all(&render_dir).map_err(|e| e.to_string())?;
+    let preview = render_dir.join(format!("{key}.png"));
+    if !preview.exists() {
+        let input = work.join("preview-input");
+        std::fs::create_dir_all(&input).map_err(|e| e.to_string())?;
+        for ext in ["pak", "utoc", "ucas"] {
+            let src = if ext == "pak" { original.to_path_buf() } else { crate::xtra_bundle::companion(original, ext) };
+            let dest = input.join(format!("{}.{ext}", crate::xtra_bundle::stem_of(original)));
+            std::fs::hard_link(&src, &dest).or_else(|_| std::fs::copy(&src, &dest).map(|_| ())).map_err(|e| e.to_string())?;
+        }
+        let mut cmd = crate::xtra_previews::generator_command(Some(paks.into()), true)?;
+        let result = cmd.arg("--out").arg(&render_dir).arg("--mods").arg(&input)
+            .arg("--key").arg(&key).env("REPAKXTRA_USMAP", usmap).output().map_err(|e| e.to_string())?;
+        if !result.status.success() || !preview.is_file() {
+            crate::ui_log::warn("Galacta", format!("Preview render exited with {}: {}", result.status,
+                String::from_utf8_lossy(&result.stderr).trim()));
+            return Err("The preview kit could not render this mod.".into());
+        }
+    }
+    let python = crate::xtra_kit::installed_kit().ok_or("Install the preview kit in Setup.")?.join(r"python\python.exe");
+    let mut cmd = std::process::Command::new(python);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let cropped = card.with_file_name("cropped.png");
+    let crop = "import sys; from PIL import Image, ImageOps; src,ref,dest=sys.argv[1:]; im=Image.open(src).convert('RGBA'); target=Image.open(ref).size; ImageOps.fit(im,target,method=Image.Resampling.LANCZOS,centering=(0.5,0.25)).save(dest)";
+    let result = cmd.arg("-c").arg(crop).arg(preview).arg(card).arg(&cropped).output().map_err(|e| e.to_string())?;
+    if !result.status.success() {
+        crate::ui_log::warn("Galacta", format!("Portrait crop failed: {}", String::from_utf8_lossy(&result.stderr).trim()));
+        return Err("Could not crop the preview to the skin card size.".into())
+    }
+    Ok(cropped)
+}
+
+fn rename_generated_card(asset: &mut Value, target: &str) -> Result<(), String> {
+    let source = asset["FolderName"].as_str().ok_or("The generated texture has no package name.")?.to_owned();
+    rename(asset, &HashMap::from([(source, target.to_owned())]));
+    if asset["FolderName"] != target || !asset["Exports"].as_array().into_iter().flatten().any(|export| {
+        export["OuterIndex"] == 0 && export["ObjectName"] == short(target)
+    }) {
+        return Err("The generated texture could not be renamed.".into());
+    }
+    Ok(())
+}
+
+fn unused_name(used: &mut HashSet<String>, name: String) -> String {
+    if used.insert(name.to_lowercase()) { return name }
+    for n in 2.. {
+        let next = format!("{name}{n}");
+        if used.insert(next.to_lowercase()) { return next }
+    }
+    unreachable!("every package suffix was used")
+}
+
+fn card_cli(args: &[&std::ffi::OsStr], message: &str) -> Result<(), String> {
+    cli(args).map(|_| ()).ok_or_else(|| message.to_owned())
 }
 
 /// Builds the copy into `work`: a packed <stem>.pak/.utoc/.ucas under work/out. Returns its base path, its lines for
-/// Galacta's manifest (one per skin) and the number of mod files left out.
-async fn build(utoc: &Path, original: &Path, name: &str, paks: &Path, usmap: &str, work: &Path) -> Result<(PathBuf, Vec<String>, usize), String> {
+/// Galacta's manifest, the count of source files left out, and portrait warning state.
+async fn build(utoc: &Path, original: &Path, name: &str, paks: &Path, usmap: &str, work: &Path, stem: &str, owner: &str, portraits: PortraitMode) -> Result<(PathBuf, Vec<String>, usize, usize, bool), String> {
     let (ex, game, json, pack) = (work.join("mod"), work.join("game"), work.join("json"), work.join("pack"));
     std::fs::create_dir_all(&ex).map_err(|e| e.to_string())?;
     // what each part took, in the app's log and (REPAKXTRA_TIMING set) on the console
@@ -300,7 +850,7 @@ async fn build(utoc: &Path, original: &Path, name: &str, paks: &Path, usmap: &st
     for (path, _, _) in mine.values() {
         let Some((hero, skin)) = skin_of(path) else { continue };
         let own = path.eq_ignore_ascii_case(&mesh_of(&hero, &skin));
-        if own || ["Textures/", "Materials/"].iter().any(|d| path.contains(&format!("/{skin}/{d}"))) {
+        if own || (path.to_ascii_lowercase().ends_with("_lobby") && short(path).to_ascii_lowercase().starts_with("sk_")) || ["Textures/", "Materials/"].iter().any(|d| path.contains(&format!("/{skin}/{d}"))) {
             *skins.entry((hero, skin)).or_default() |= own;
         }
     }
@@ -325,9 +875,15 @@ async fn build(utoc: &Path, original: &Path, name: &str, paks: &Path, usmap: &st
     }
 
     lap("the game's meshes (extract, decode, bulk data)");
-    let folder = folder_of(original);
+    let folder = owner;
     let cannot_read = |k: &str| format!("{} could not be read, so nothing was made.", short(k));
     let (mut used, mut made, mut out_json, mut checks, mut kept) = (HashSet::new(), Vec::new(), Vec::new(), Vec::new(), HashSet::new());
+    let mut missing_portraits = 0;
+    let mut skipped_portraits = false;
+    let single_skin = skins.keys().filter(|(hero, skin)| {
+        let mesh = mesh_of(hero, skin).to_lowercase();
+        mine.contains_key(&mesh) || theirs.contains_key(&mesh)
+    }).count() == 1;
     for (round, ((hero, skin), _)) in skins.iter().enumerate() {
         let mesh = mesh_of(hero, skin).to_lowercase();
         if unread.contains(&mesh) {
@@ -338,11 +894,22 @@ async fn build(utoc: &Path, original: &Path, name: &str, paks: &Path, usmap: &st
         }
         let mut set = Vec::new();
         reach(mesh.clone(), &mut set, &theirs, &mine);
+        let skin_folder = format!("/game/marvel/characters/{hero}/{skin}/");
+        let lobby = mine.iter().filter(|(key, (_, _, asset))|
+            key.starts_with(&skin_folder) && key.ends_with("_lobby") && exports_class(asset, "SkeletalMesh"))
+            .map(|(key, _)| key.clone()).min_by_key(|k| (!k.ends_with(&format!("sk_{hero}_{skin}_lobby")), k.clone()));
+        let portrait = mine.iter().filter(|(key, (_, _, asset))|
+            portraits != PortraitMode::Off && portrait_path(key, hero, skin) && exports_class(asset, "Texture2D"))
+            .map(|(key, _)| key.clone()).min_by_key(|k| (!k.contains(skin), k.clone()));
+        for key in lobby.iter().chain(&portrait) {
+            reach(key.clone(), &mut set, &theirs, &mine);
+        }
         // a texture mod changes files the game's own material instances use: those come along, with new names
-        let folder_files = |set: &Vec<String>| mine.keys().any(|k| k.starts_with(&format!("/game/marvel/characters/{hero}/{skin}/")) && !set.contains(k) && !k.contains("/lobby/") && !k.ends_with("_lobby"));
-        if folder_files(&set) {
-            let mesh_json = &theirs.get(&mesh).or_else(|| mine.get(&mesh)).ok_or("The mesh could not be read")?.2;
-            let wanted: Vec<String> = imports(mesh_json).into_iter()
+        let folder_files = |set: &Vec<String>| mine.keys().any(|k| k.starts_with(&format!("/game/marvel/characters/{hero}/{skin}/")) && !set.contains(k) && (lobby.is_some() || (!k.contains("/lobby/") && !k.ends_with("_lobby"))));
+        if lobby.is_some() || folder_files(&set) {
+            let wanted: HashSet<String> = std::iter::once(&mesh).chain(lobby.iter())
+                .filter_map(|key| mine.get(key).or_else(|| theirs.get(key)))
+                .flat_map(|(_, _, asset)| imports(asset))
                 .filter(|p| p.starts_with("/Game/Marvel/Characters/") && !mine.contains_key(&p.to_lowercase()) && short(p).to_ascii_lowercase().starts_with("mi_"))
                 .collect();
             if !wanted.is_empty() {
@@ -376,11 +943,7 @@ async fn build(utoc: &Path, original: &Path, name: &str, paks: &Path, usmap: &st
         let mut map = HashMap::new();
         for k in &set {
             let (path, _, _) = mine.get(k).or_else(|| theirs.get(k)).ok_or("A file went missing")?;
-            let mut new = format!("{dir}/{}_{folder}", short(path));
-            for n in 2.. {
-                if used.insert(new.to_lowercase()) { break }
-                new = format!("{dir}/{}_{folder}{n}", short(path));
-            }
+            let new = unused_name(&mut used, format!("{dir}/{}_{folder}", short(path)));
             map.insert(path.clone(), new);
         }
         for k in &set {
@@ -391,7 +954,7 @@ async fn build(utoc: &Path, original: &Path, name: &str, paks: &Path, usmap: &st
             let new = &map[path];
             out_json.push((rel_path(new), asset));
             checks.push((file.with_extension("uexp"), pack.join(format!("{}.uexp", rel_path(new)))));
-            for x in ["ubulk", "uptnl"] {
+            for x in ["ubulk", "uptnl", "m.ubulk"] {
                 let side = file.with_extension(x);
                 if side.is_file() {
                     let to = pack.join(format!("{}.{x}", rel_path(new)));
@@ -404,6 +967,91 @@ async fn build(utoc: &Path, original: &Path, name: &str, paks: &Path, usmap: &st
         let mesh_path = mine.get(&mesh).or_else(|| theirs.get(&mesh)).map(|a| a.0.clone()).ok_or("The mesh could not be read")?;
         let da = format!("{dir}/DA_{folder}");
         rename(&mut config, &HashMap::from([(TEMPLATE_DA.to_string(), da.clone()), (TEMPLATE_SK.to_string(), map[&mesh_path].clone())]));
+        for (key, slot) in [(lobby.as_ref(), "MeshToSwapLobby"), (portrait.as_ref(), "CustomPortrait")] {
+            if let Some(key) = key {
+                link_slot(&mut config, slot, &map[&mine[key].0]);
+            }
+        }
+        if portrait.is_none() && portraits == PortraitMode::On && !single_skin {
+            skipped_portraits = true;
+        }
+        if portrait.is_none() && portraits == PortraitMode::On && single_skin {
+            let prepared: Result<_, String> = async {
+                let (game_paks, hero_id, skin_id) = (paks.to_owned(), hero.clone(), skin.clone());
+                let candidates = crate::blocking(move || Ok(game_portrait_candidates(&game_paks, &hero_id, &skin_id))).await?;
+                let card_dir = work.join(format!("card{round}"));
+                let mut selected = None;
+                for (index, source) in candidates.into_iter().enumerate() {
+                    let candidate = card_dir.join(format!("candidate{index}"));
+                    if let Err(error) = extract(paks, &candidate, vec![source.clone()], false).await {
+                        crate::ui_log::warn("Galacta", format!("Could not read {source}: {error}"));
+                        continue;
+                    }
+                    let base = candidate.join(&source).with_extension("uasset");
+                    let sample = candidate.join("size.png");
+                    let (asset, picture, mapping) = (base.clone(), sample.clone(), usmap.to_owned());
+                    let extracted = crate::blocking(move || card_cli(&["extract_texture".as_ref(),
+                        asset.as_os_str(), picture.as_os_str(), "--usmap".as_ref(), mapping.as_ref()],
+                        "Could not read the game's skin card size.")).await;
+                    if extracted.is_ok() && sample.is_file() {
+                        selected = Some((source, base, sample));
+                        break;
+                    }
+                }
+                let (source, base, sample) = selected.ok_or_else(|| format!("No suitable game skin card texture was found for {skin}."))?;
+                let (render_mod, render_paks, render_usmap, render_work) =
+                    (original.to_owned(), paks.to_owned(), usmap.to_owned(), work.to_owned());
+                let cropped = crate::blocking(move || crop_preview(&render_mod, &render_paks, &render_usmap, &render_work, &sample)).await?;
+                let injected = card_dir.join("injected");
+                let texture = injected.join(&source).with_extension("uasset");
+                std::fs::create_dir_all(texture.parent().unwrap()).map_err(|e| e.to_string())?;
+                let (out, image, mapping) = (texture.clone(), cropped.clone(), usmap.to_owned());
+                crate::blocking(move || card_cli(&["inject_texture".as_ref(), base.as_os_str(), image.as_os_str(), out.as_os_str(),
+                    "--no-mips".as_ref(), "--usmap".as_ref(), mapping.as_ref()], "Could not create the skin card.")).await?;
+                let mut decoded = Assets::new();
+                read(&injected, vec![texture], &card_dir.join("json"), usmap, &mut decoded, &mut HashSet::new()).await?;
+                let (_, _, mut asset) = decoded.into_values().next().ok_or("Could not read the generated portrait.")?;
+                let target = unused_name(&mut used, format!("{dir}/T_Card_{folder}"));
+                rename_generated_card(&mut asset, &target)?;
+                let final_texture = card_dir.join(format!("{}.uasset", short(&target)));
+                let (out, mapping) = (final_texture.clone(), usmap.to_owned());
+                crate::blocking(move || {
+                    let json = card_dir.join("renamed.json");
+                    let renamed = card_dir.join("renamed.uasset");
+                    std::fs::write(&json, serde_json::to_vec(&asset).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+                    card_cli(&["from_json".as_ref(), json.as_os_str(), renamed.as_os_str(), mapping.as_ref()],
+                        "Could not rename the generated skin card.")?;
+                    card_cli(&["inject_texture".as_ref(), renamed.as_os_str(), cropped.as_os_str(), out.as_os_str(),
+                        "--usmap".as_ref(), mapping.as_ref()], "Could not finish the generated skin card.")?;
+                    for ext in ["uasset", "uexp"] {
+                        if std::fs::metadata(out.with_extension(ext)).map_or(true, |meta| meta.len() == 0) {
+                            return Err(format!("The generated skin card has no {ext} data."));
+                        }
+                    }
+                    Ok(())
+                }).await?;
+                Ok((target, final_texture))
+            }.await;
+            match prepared {
+                Ok((target, texture)) => {
+                    let dest = pack.join(rel_path(&target));
+                    std::fs::create_dir_all(dest.parent().unwrap()).map_err(|e| e.to_string())?;
+                    for ext in ["uasset", "uexp", "ubulk", "uptnl", "m.ubulk"] {
+                        let source = texture.with_extension(ext);
+                        if source.is_file() {
+                            let destination = dest.with_extension(ext);
+                            std::fs::copy(&source, &destination).map_err(|e| e.to_string())?;
+                            checks.push((source, destination));
+                        }
+                    }
+                    link_slot(&mut config, "CustomPortrait", &target);
+                }
+                Err(error) => {
+                    crate::ui_log::warn("Galacta", format!("Could not generate the skin card for {skin}: {error}"));
+                    missing_portraits += 1;
+                }
+            }
+        }
         set_prop(&mut config, "TargetHeroID", hero.parse::<i64>().unwrap_or_default().into());
         set_prop(&mut config, "TargetSkinID", skin.parse::<i64>().unwrap_or_default().into());
         set_prop(&mut config, "SkinName", name.into());
@@ -431,16 +1079,35 @@ async fn build(utoc: &Path, original: &Path, name: &str, paks: &Path, usmap: &st
     uat(VfxUatRequest { action: "batch_from_json", file_paths: Some(paths), usmap_path: Some(usmap), output_path: Some(pack.to_string_lossy().to_string()), base_path: Some(jdir.to_string_lossy().to_string()), ..Default::default() }, "Writing the Galacta files").await?;
     lap("JSON back to assets");
     for (from, to) in &checks {
-        if std::fs::read(from).ok() != std::fs::read(to).ok() {
+        if !std::fs::read(from).ok().zip(std::fs::read(to).ok()).is_some_and(|(from, to)| from == to) {
             return Err(format!("{} changed while it was renamed, so nothing was made.", to.file_stem().unwrap_or_default().to_string_lossy()));
         }
     }
     lap("compare every body with its source");
-    let base = work.join("out").join(copy_stem(original));
+    let base = work.join("out").join(stem);
     std::fs::create_dir_all(work.join("out")).map_err(|e| e.to_string())?;
-    uat(VfxUatRequest { action: "create_mod_iostore", output_path: Some(base.to_string_lossy().to_string()), input_dir: Some(pack.to_string_lossy().to_string()), compress: Some(true), ..Default::default() }, "Packing the copy").await?;
+    let packed = uat(VfxUatRequest { action: "create_mod_iostore", output_path: Some(base.to_string_lossy().to_string()), input_dir: Some(pack.to_string_lossy().to_string()), compress: Some(true), ..Default::default() }, "Packing the copy").await?;
+    let expected = walkdir::WalkDir::new(&pack).into_iter().collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?;
+    let expected = expected.iter().filter(|entry| entry.file_type().is_file()).map(|entry| {
+        entry.path().strip_prefix(&pack).expect("pack entry").to_string_lossy().replace('\\', "/")
+    });
+    verify_pack(&packed, expected)?;
     lap("pack");
-    Ok((base, made, mine.len() - kept.len()))
+    Ok((base, made, mine.len() - kept.len(), missing_portraits, skipped_portraits))
+}
+
+fn verify_pack(packed: &Value, expected: impl IntoIterator<Item = String>) -> Result<(), String> {
+    if !packed["errors"].is_null() && !packed["errors"].as_array().is_some_and(Vec::is_empty) {
+        return Err(format!("Packing returned asset errors: {}", packed["errors"]));
+    }
+    let paths: HashSet<_> = packed["file_paths"].as_array().ok_or("Packing returned no asset list.")?
+        .iter().filter_map(Value::as_str).map(|path| path.replace('\\', "/").to_ascii_lowercase()).collect();
+    for path in expected {
+        if !paths.contains(&path.to_ascii_lowercase()) {
+            return Err(format!("The packed copy is missing {path}."));
+        }
+    }
+    Ok(())
 }
 
 /// Undoes `install`: its files go, and the copy it replaced comes back from Recently deleted.
@@ -493,8 +1160,7 @@ fn install(base: &Path, dir: &Path, stem: &str, on: bool) -> Result<(PathBuf, Un
 /// hero|skin|mesh object|name|author|form, CRLF, as its Companion App writes it (compared with the app's own file,
 /// 2026-11-01, the format is not documented). Galacta skips a line without the form number (TargetSculptID, 0 for a hero
 /// with one form), which older app versions left out, so a kept line without it gets "|0".
-/// Lines for these meshes, and earlier lines this app wrote for the same mod and skin (an older folder name), are
-/// replaced, everything else stays. Written beside the list first: `commit` puts it in place, so a failure before then
+/// Replace entries for the exact mesh object so mods with the same display name remain distinct. Written beside the list first: `commit` puts it in place, so a failure before then
 /// leaves the list as it was. The old list is kept as skins.txt.bak, as the app does, and a list that cannot be read
 /// (not just missing) stops the run instead of being rewritten without its lines.
 /// shortcut: a copy turned off or deleted later keeps its line until the Companion App rescans.
@@ -511,7 +1177,8 @@ impl Manifest {
     }
 }
 
-fn stage_manifest(content: &Path, lines: &[String]) -> Result<Manifest, String> {
+/// `owner`: every line of this copy goes (its meshes live under .../<owner>/), so a skin the rebuilt copy dropped leaves too.
+fn stage_manifest(content: &Path, lines: &[String], owner: &str) -> Result<Manifest, String> {
     let fail = |e: std::io::Error| format!("Could not write Galacta's skin list: {e}");
     let dir = content.join("Marvel").join("ProjectGalacta");
     let file = dir.join("skins.txt");
@@ -521,11 +1188,10 @@ fn stage_manifest(content: &Path, lines: &[String]) -> Result<Manifest, String> 
         Err(e) => return Err(format!("Galacta's skin list could not be read, so it was left as it is: {e}")),
     };
     let field = |l: &str, n: usize| l.split('|').nth(n).map(str::to_ascii_lowercase);
-    let key = |l: &str| (field(l, 0), field(l, 1), field(l, 3), field(l, 4));
     let ours: HashSet<_> = lines.iter().filter_map(|l| field(l, 2)).collect();
-    let same: HashSet<_> = lines.iter().map(|l| key(l)).collect();
+    let folder = format!("/{}/", owner.to_ascii_lowercase());
     let mut all: Vec<String> = old.lines().map(str::trim_end)
-        .filter(|l| !l.is_empty() && !field(l, 2).is_some_and(|m| ours.contains(&m)) && !same.contains(&key(l)))
+        .filter(|l| !l.is_empty() && !field(l, 2).is_some_and(|m| ours.contains(&m) || m.contains(&folder)))
         .map(|l| if l.split('|').count() == 5 { format!("{l}|0") } else { l.to_string() })
         .collect();
     all.extend(lines.iter().cloned());
@@ -540,10 +1206,10 @@ fn stage_manifest(content: &Path, lines: &[String]) -> Result<Manifest, String> 
 
 /// Makes the Galacta copy of one mod (its .pak, .bak_repak or .utoc) and puts it beside the mod. With `on`: the copy is
 /// on, added to Galacta's skin list, and the original is turned off, all here, so closing the window midway still
-/// finishes the job. Without: the copy is off and nothing else changes. `name` is the mod's name in the Library, shown
-/// in Galacta's Skin Swapper. The copy is named after the original's file: "<file> (Galacta)".
+/// finishes the job. Without `on`, retain the existing copy's activation and refresh its manifest if active. `name` is the mod's name in the Library, shown
+/// in Galacta's Skin Swapper. The copy's suffix identifies its source bundle.
 #[tauri::command]
-pub async fn xtra_galacta_make(window: tauri::Window, path: String, name: String, usmap_path: String, on: bool, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Made, String> {
+pub async fn xtra_galacta_make(window: tauri::Window, path: String, name: String, usmap_path: String, on: bool, portraits: Option<PortraitMode>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Made, String> {
     let _one = ONE.try_lock().map_err(|_| "A Galacta version is already being made.")?;
     let name = file_safe(&name);
     if name.is_empty() {
@@ -554,27 +1220,50 @@ pub async fn xtra_galacta_make(window: tauri::Window, path: String, name: String
     if !utoc.is_file() {
         return Err(format!("Only IoStore mods (.utoc and .ucas) can be made Galacta compatible. Install it through {} first.", crate::xtra_edition::APP_NAME));
     }
+    let raw_owner = raw_owner_id(&utoc)?;
+    let owner = owner_id(&utoc)?;
+    let stem = copy_stem(&original, &owner)?;
+    check_orphan_copy(&original, &owner)?;
+    let portraits = match portraits {
+        Some(mode) => mode,
+        None => effective_portrait_mode(&owner, Some(&original))?,
+    };
     let paks = crate::xtra_ko::paks(&state)?;
     let token = uuid::Uuid::new_v4().to_string();
     if !crate::xtra_vfx::xtra_vfx_claim(window.clone(), token.clone(), Some("Making a Galacta version".into())) {
         return Err("Wait for the Mod Updater to finish first.".into());
     }
     let work = std::env::temp_dir().join("repak-x").join("galacta").join(format!("{}-{token}", std::process::id())); // <pid>-: sweep_work_dirs clears it after a closed run
-    let built = build(&utoc, &original, &name, &paks, &usmap_path, &work).await;
+    let built = build(&utoc, &original, &name, &paks, &usmap_path, &work, &stem, &owner, portraits).await;
     crate::xtra_vfx::xtra_vfx_release(window.clone(), token);
     let placed = match built {
-        Ok((base, lines, left_out)) => {
+        Ok((base, lines, left_out, missing_portraits, skipped_portraits)) => {
             let skins = lines.iter().filter_map(|l| l.split('|').nth(1)).map(str::to_string).collect();
             let content = paks.parent().ok_or("The game folder has no Content folder")?.to_path_buf();
             let dir = utoc.parent().ok_or("The mod has no folder")?.to_path_buf();
-            let stem = copy_stem(&original);
+            let source = original.clone();
             crate::blocking(move || {
                 let _mutation = crate::xtra_mutation::edit()?;
                 crate::xtra_identity::upstream_guard()?;
+                if raw_owner_id(&utoc)? != raw_owner || owner_id(&utoc)? != owner {
+                    return Err("The source bundle changed during conversion. Try again.".into());
+                }
+                check_orphan_copy(&source, &owner)?;
+                let copy = copy_stem(&source, &owner)?;
+                if copy != stem {
+                    return Err("The Galacta copy was renamed during conversion. Try again.".into());
+                }
+                let exists = copy_exists(&dir, &stem);
+                if exists && missing_portraits > 0 {
+                    return Err("Could not generate the requested skin card. The existing copy was kept. See Logs for details.".into());
+                }
                 // the copy's own name, on or off, and Galacta's skin list, which it reads while the game runs
                 crate::xtra_lock::change(&[dir.join(format!("{stem}.pak"))]).map_err(crate::xtra_lock::plain)?;
                 // the skin list is written beside the old one first, so a failure on either side changes neither
-                let manifest = if on { Some(stage_manifest(&content, &lines)?) } else { None };
+                let active = dir.join(format!("{stem}.pak")).is_file();
+                let manifest = if on || active {
+                    Some(stage_manifest(&content, &lines, &owner)?)
+                } else { None };
                 let (pak, undo) = match install(&base, &dir, &stem, on) {
                     Ok(done) => done,
                     Err(e) => {
@@ -587,7 +1276,13 @@ pub async fn xtra_galacta_make(window: tauri::Window, path: String, name: String
                         return Err(if undo.run() { e } else { format!("{e} The copy stays in the mods folder, because the game may have loaded it.") });
                     }
                 }
-                Ok(Made { path: pak.to_string_lossy().into_owned(), skins, left_out, note: None })
+                ensure_store(); // from now on this user's sources are followed across drives (carry_owner)
+                let note = if missing_portraits > 0 {
+                    Some("Some skin card portraits could not be generated. See Logs for details.".into())
+                } else if skipped_portraits {
+                    Some("This mod changes several skins. Add a mod portrait for each skin to show its artwork.".into())
+                } else { None };
+                Ok(Made { path: pak.to_string_lossy().into_owned(), skins, left_out, missing_portraits, note })
             }).await
         }
         Err(e) => Err(e),
@@ -599,7 +1294,8 @@ pub async fn xtra_galacta_make(window: tauri::Window, path: String, name: String
     let original_on = original.extension().is_some_and(|x| x.eq_ignore_ascii_case("pak"));
     if on && original_on {
         if let Err(e) = crate::toggle_mod(path, window, state).await {
-            made.note = Some(format!("The original is still on: {}", crate::xtra_lock::plain(e)));
+            let warning = format!("The original is still on: {}", crate::xtra_lock::plain(e));
+            made.note = Some(made.note.take().map_or_else(|| warning.clone(), |note| format!("{note} {warning}")));
         }
     }
     Ok(made)
@@ -610,6 +1306,7 @@ pub async fn xtra_galacta_make(window: tauri::Window, path: String, name: String
 #[serde(rename_all = "camelCase")]
 pub struct Listed {
     path: String,
+    owner: String,
     name: String,
     enabled: bool,
     hero: Option<String>,
@@ -627,18 +1324,23 @@ pub async fn xtra_galacta_list(state: State<'_, Arc<Mutex<AppState>>>) -> Result
     let mods = crate::get_pak_files(None, state.clone()).await?;
     let state = state.inner().clone();
     crate::blocking(move || {
+        let galacta_state = {
+            let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            load_state(&store_path())?
+        };
         Ok(mods.into_iter().filter_map(|m| {
             let utoc = m.utoc_path.clone().filter(|u| u.is_file())?;
             let files: Vec<String> = crate::utoc_utils::try_read_utoc(&utoc).ok()?.into_iter().map(|e| e.file_path).collect();
             let kind = kind_of(&files)?;
             let file = m.path.file_name()?.to_string_lossy().to_string();
             let name = m.custom_name.clone().filter(|c| !c.is_empty()).unwrap_or_else(|| bare(crate::xtra_bundle::stem(&file)).to_string());
-            let stem = copy_stem(&m.path);
-            let made = crate::xtra_bundle::mains(&m.path.with_file_name(format!("{stem}.pak"))).iter().any(|p| p.is_file());
+            let owner = owner_id_in(&utoc, &galacta_state).ok()?;
+            let stem = copy_stem(&m.path, &owner).ok()?;
+            let made = copy_exists(m.path.parent()?, &stem);
             // the mod list leaves the hero empty for most mods: it comes from their details, as in the Encrypt window
             let hero = m.character_name.clone().filter(|c| !c.is_empty())
                 .or_else(|| crate::compute_mod_details(&m.path, &state).ok().map(|d| d.character_name).filter(|c| !c.is_empty()));
-            Some(Listed { path: m.path.to_string_lossy().into_owned(), name, enabled: m.enabled, hero, modified: m.modified_date, kind, made })
+            Some(Listed { path: m.path.to_string_lossy().into_owned(), owner, name, enabled: m.enabled, hero, modified: m.modified_date, kind, made })
         }).collect())
     }).await
 }
@@ -662,7 +1364,7 @@ mod tests {
             rt.block_on(crate::xtra_vfx::xtra_vfx_warm(paks.to_string_lossy().into_owned()));
         }
         let t = std::time::Instant::now();
-        let made = rt.block_on(build(&utoc, &utoc.with_extension("pak"), "Bench", &paks, &usmap, work.path()));
+        let made = rt.block_on(build(&utoc, &utoc.with_extension("pak"), "Bench", &paks, &usmap, work.path(), "Bench", "GTest", PortraitMode::On));
         println!("[galacta total] {:.2} s, {:?}", t.elapsed().as_secs_f32(), made.as_ref().map(|m| (&m.1, m.2)));
         use sha2::{Digest, Sha256};
         let mut files: Vec<PathBuf> = walkdir::WalkDir::new(work.path().join("pack")).into_iter().flatten().filter(|e| e.file_type().is_file()).map(|e| e.into_path()).collect();
@@ -682,17 +1384,8 @@ mod tests {
         assert_eq!(skin_of("/Game/Marvel/Characters/1026/1011001/Meshes/X"), None, "another hero's skin id");
         assert_eq!(skin_of("/Game/Marvel/Characters/1026/1026001"), None, "the folder itself");
         assert_eq!(bare("Black Skin_9999999_P"), "Black Skin");
+        assert_eq!(bare("black skin_9999999_p"), "black skin");
         assert_eq!(bare("Skin_v2"), "Skin_v2");
-        let p = |s: &str| PathBuf::from(format!("C:/mods/{s}"));
-        assert_eq!(copy_stem(&p("Gold Suit_9999999_P.pak")), "Gold Suit (Galacta)_9999999_P");
-        assert_eq!(copy_stem(&p("Gold Suit_9999999_P.bak_repak")), "Gold Suit (Galacta)_9999999_P", "off or on, the same copy");
-        let tung = folder_of(&p("bp-tung swap v1_9999999_P.pak"));
-        assert!(tung.starts_with("bptungswapv1G") && tung.len() == "bptungswapv1G".len() + 6, "{tung}");
-        assert_eq!(tung, folder_of(&p("bp-tung swap v1_9999999_P.bak_repak")), "stable: off or on");
-        assert_ne!(folder_of(&p("Suit.Red_9999999_P.pak")), folder_of(&p("SuitRed_9999999_P.pak")), "names that clean the same differ");
-        assert_ne!(folder_of(&p("\u{c2a4}\u{d0a8}_9999999_P.pak")), folder_of(&p("\u{c2a5}_9999999_P.pak")), "names without ASCII letters differ");
-        assert!(folder_of(&p("2099_9999999_P.pak")).starts_with("Mod2099G"), "starts with a letter");
-        assert!(!folder_of(&p("x_9999999_P.pak")).contains('_'), "no underscore, so never an FName number");
         assert_eq!(rel_path(&game_path("Marvel/Content/Marvel/X/Y")), "Marvel/Content/Marvel/X/Y");
     }
 
@@ -702,7 +1395,7 @@ mod tests {
         let c = "../../../Marvel/Content/Marvel/Characters/1026/1026001";
         assert_eq!(kind_of(&v(&[&format!("{c}/Textures/T_Body_D.uasset"), &format!("{c}/Meshes/SK_1026_1026001.uasset")])), Some("mesh"));
         assert_eq!(kind_of(&v(&[&format!("{c}/Textures/T_Body_D.uasset")])), Some("texture"));
-        assert_eq!(kind_of(&v(&[&format!("{c}/Meshes/SK_1026_1026001_Lobby.uasset")])), None, "a lobby mesh alone");
+        assert_eq!(kind_of(&v(&[&format!("{c}/Meshes/SK_1026_1026001_Lobby.uasset")])), Some("mesh"), "a lobby mesh alone");
         assert_eq!(kind_of(&v(&["../../../Marvel/Content/Marvel/VFX/T_Glow.uasset"])), None);
         assert_eq!(kind_of(&v(&[&format!("{c}/Meshes/SK_1026_1026001.uasset"), "../../../Marvel/Content/Marvel/ProjectGalacta/Meshes/1026/1026001/X/SK.uasset"])), None);
     }
@@ -740,21 +1433,30 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         // an old app's line (no form number), one of ours to replace, and another app's line with form 2
         std::fs::write(dir.join("skins.txt"), "1026|1026001|/Game/A/SK_A.SK_A|A|x\r\n1026|1026001|/Game/B/SK_B.SK_B|Old B|repakxtra|0\r\n1026|1026001|/Game/C/SK_C.SK_C|C|y|2\r\n").unwrap();
-        stage_manifest(d.path(), &["1026|1026001|/Game/B/SK_B.SK_B|New B|repakxtra|0".into()]).unwrap().commit().unwrap();
+        stage_manifest(d.path(), &["1026|1026001|/Game/B/SK_B.SK_B|New B|repakxtra|0".into()], "G1").unwrap().commit().unwrap();
         assert_eq!(std::fs::read(dir.join("skins.txt")).unwrap(),
             b"1026|1026001|/Game/A/SK_A.SK_A|A|x|0\r\n1026|1026001|/Game/C/SK_C.SK_C|C|y|2\r\n1026|1026001|/Game/B/SK_B.SK_B|New B|repakxtra|0\r\n",
             "CRLF, a 5-field line gets its form number, a form already there stays");
         assert!(std::fs::read_to_string(dir.join("skins.txt.bak")).unwrap().contains("Old B"));
         let fresh = tempfile::tempdir().unwrap();
-        stage_manifest(fresh.path(), &["1|2|/Game/C.C|C|repakxtra|0".into()]).unwrap().commit().unwrap();
+        stage_manifest(fresh.path(), &["1|2|/Game/C.C|C|repakxtra|0".into()], "G1").unwrap().commit().unwrap();
         assert!(fresh.path().join("Marvel/ProjectGalacta/skins.txt").is_file(), "made when Galacta has none yet");
-        // the same mod again under a new folder name: its old line goes, another mod's line with the same mesh name stays
-        stage_manifest(fresh.path(), &["1|2|/Game/D.D|C|repakxtra|0".into()]).unwrap().commit().unwrap();
-        assert_eq!(std::fs::read_to_string(fresh.path().join("Marvel/ProjectGalacta/skins.txt")).unwrap(), "1|2|/Game/D.D|C|repakxtra|0\r\n");
+        // Another copy with the same display name has a separate mesh package.
+        stage_manifest(fresh.path(), &["1|2|/Game/D.D|C|repakxtra|0".into()], "G1").unwrap().commit().unwrap();
+        assert_eq!(std::fs::read_to_string(fresh.path().join("Marvel/ProjectGalacta/skins.txt")).unwrap(), "1|2|/Game/C.C|C|repakxtra|0\r\n1|2|/Game/D.D|C|repakxtra|0\r\n");
         // staged but not committed: the list is as it was
-        stage_manifest(fresh.path(), &["1|2|/Game/E.E|E|repakxtra|0".into()]).unwrap().discard();
+        stage_manifest(fresh.path(), &["1|2|/Game/E.E|E|repakxtra|0".into()], "G1").unwrap().discard();
         assert!(!std::fs::read_to_string(fresh.path().join("Marvel/ProjectGalacta/skins.txt")).unwrap().contains("/Game/E.E"));
         assert!(!fresh.path().join("Marvel/ProjectGalacta/skins.txt.repakxtra-new").exists());
+        // a rebuilt copy that no longer covers skin 2 drops that skin's line, and another copy's line stays
+        let mine = "/Game/Marvel/ProjectGalacta/Meshes/1/2/Gab12/SK_X_Gab12.SK_X_Gab12";
+        let theirs = "/Game/Marvel/ProjectGalacta/Meshes/1/2/Gcd34/SK_Y_Gcd34.SK_Y_Gcd34";
+        std::fs::write(fresh.path().join("Marvel/ProjectGalacta/skins.txt"), format!("1|2|{mine}|X|repakxtra|0
+1|2|{theirs}|Y|repakxtra|0
+")).unwrap();
+        stage_manifest(fresh.path(), &["1|3|/Game/Marvel/ProjectGalacta/Meshes/1/3/Gab12/SK_Z_Gab12.SK_Z_Gab12|X|repakxtra|0".into()], "GAB12").unwrap().commit().unwrap();
+        let list = std::fs::read_to_string(fresh.path().join("Marvel/ProjectGalacta/skins.txt")).unwrap();
+        assert!(!list.contains(mine) && list.contains(theirs) && list.contains("/1/3/Gab12/"), "{list}");
     }
 
     #[test]
@@ -789,6 +1491,110 @@ mod tests {
     }
 
     #[test]
+    fn copy_owner_survives_priority_rename_without_aliasing_other_sources() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("Skin_1_P.utoc");
+        let b = dir.path().join("Skin_2_P.utoc");
+        std::fs::write(&a, b"same contents").unwrap();
+        std::fs::write(&b, b"same contents").unwrap();
+        let owner = owner_id(&a).unwrap();
+        let other = owner_id(&b).unwrap();
+        assert_ne!(owner, other);
+        assert_ne!(copy_stem(&a, &owner).unwrap(), copy_stem(&b, &other).unwrap());
+        let moved = dir.path().join("!Skin_3_P.utoc");
+        std::fs::rename(&a, &moved).unwrap();
+        assert_eq!(owner_id(&moved).unwrap(), owner);
+    }
+
+    #[test]
+    fn reprioritized_and_legacy_copies_are_never_confused() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("Skin_1_P.pak");
+        let legacy = dir.path().join("Skin (Galacta)_9999999_P.pak");
+        std::fs::write(&legacy, b"historical copy").unwrap();
+        let expected = "Skin (Galacta GOwner)_2_P";
+        assert_eq!(copy_stem(&source, "GOwner").unwrap(), "Skin (Galacta GOwner)_9999999_P");
+        assert!(legacy.exists());
+        std::fs::write(dir.path().join(format!("{expected}.bak_repak")), b"current copy").unwrap();
+        assert_eq!(copy_stem(&source, "GOwner").unwrap(), expected);
+        std::fs::write(dir.path().join("Skin (Galacta GOwner)_3_P.pak"), b"duplicate").unwrap();
+        assert!(copy_stem(&source, "GOwner").is_err());
+    }
+
+    #[test]
+    fn an_unclaimed_copy_prevents_automatic_duplicate_after_source_replacement() {
+        let dir = tempfile::tempdir().unwrap();
+        let v1 = dir.path().join("Skin_1_P.utoc");
+        let v2 = dir.path().join("Skin_2_P.utoc");
+        std::fs::write(&v1, b"old").unwrap();
+        std::fs::write(&v2, b"new").unwrap();
+        let old_owner = owner_id(&v1).unwrap();
+        let new_owner = owner_id(&v2).unwrap();
+        let copy = dir.path().join(format!("{}.pak", copy_stem(&v1, &old_owner).unwrap()));
+        std::fs::write(copy, b"installed").unwrap();
+        check_orphan_copy(&v2, &new_owner).unwrap();
+        std::fs::remove_file(v1).unwrap();
+        assert!(check_orphan_copy(&v2, &new_owner).is_err());
+    }
+
+    #[test]
+    fn a_copy_from_before_owner_ids_is_never_doubled() {
+        // 0.45.0 named copies "<mod> (Galacta)": nothing proves whose it is, so converting again stops instead of adding a second
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("!Skin_9999999_P.utoc");
+        std::fs::write(&src, b"src").unwrap();
+        let owner = owner_id(&src).unwrap();
+        check_orphan_copy(&src, &owner).unwrap();
+        std::fs::write(dir.path().join("Skin (Galacta)_9999999_P.pak"), b"legacy").unwrap();
+        assert!(check_orphan_copy(&src, &owner).unwrap_err().contains("earlier Galacta copy"));
+        // that build left a lowercase priority in the name
+        std::fs::remove_file(dir.path().join("Skin (Galacta)_9999999_P.pak")).unwrap();
+        std::fs::write(dir.path().join("Skin_9999999_p (Galacta)_9999999_P.bak_repak"), b"legacy").unwrap();
+        assert!(check_orphan_copy(&src, &owner).unwrap_err().contains("earlier Galacta copy"));
+    }
+
+    #[test]
+    fn partial_iostore_output_is_rejected_even_on_success() {
+        let files = ["Marvel/Content/Mesh.uasset".to_string(), "Marvel/Content/Card.ubulk".to_string()];
+        let partial = json!({"file_paths":[files[0]], "errors":["failed Card.uasset"]});
+        assert!(verify_pack(&partial, files.clone()).is_err());
+        let missing = json!({"file_paths":[files[0]], "errors":null});
+        assert!(verify_pack(&missing, files.clone()).is_err());
+        let complete = json!({"file_paths":files, "errors":null});
+        verify_pack(&complete, files).unwrap();
+    }
+
+    #[test]
+    fn generated_card_uses_ui_texture_candidates_and_renames_the_actual_package() {
+        assert!(!game_card_path("/Game/UI/Materials/MI_1026001_SkinCard.uasset", "1026", "1026001"));
+        assert!(game_card_path("/Game/UI/Textures/T_1026001_SkinCard.uasset", "1026", "1026001"));
+        let mut asset = json!({"FolderName":"/Game/UI/T_Card","NameMap":[],
+            "Exports":[{"ObjectName":"T_Card","OuterIndex":0,"ClassIndex":-1}],
+            "Imports":[{"ObjectName":"Texture2D"}]});
+        assert!(exports_class(&asset, "Texture2D"));
+        assert!(!exports_class(&asset, "SkeletalMesh"));
+        rename_generated_card(&mut asset, "/Game/New/T_New").unwrap();
+        assert_eq!(asset["FolderName"], "/Game/New/T_New");
+        assert_eq!(asset["Exports"][0]["ObjectName"], "T_New");
+        asset["Exports"][0]["ObjectName"] = "Unrelated".into();
+        assert!(rename_generated_card(&mut asset, "/Game/New/T_Other").is_err());
+    }
+
+    #[test]
+    fn optional_slots_point_to_their_own_packages() {
+        let mut config: Value = serde_json::from_str(TEMPLATE).unwrap();
+        for (slot, path) in [("MeshToSwapLobby", "/Game/X/SK_Lobby"), ("CustomPortrait", "/Game/X/T_Card")] {
+            link_slot(&mut config, slot, path);
+            let prop = config["Exports"][0]["Data"].as_array().unwrap().iter().find(|p| p["Name"] == slot).unwrap();
+            assert_eq!(prop["$type"], "UAssetAPI.PropertyTypes.Objects.SoftObjectPropertyData, UAssetAPI");
+            assert_eq!(prop["Value"]["AssetPath"]["PackageName"], path);
+            assert_eq!(prop["Value"]["AssetPath"]["AssetName"], short(path));
+        }
+        assert!(portrait_path("/Game/UI/SkinIcon/T_1026001", "1026", "1026001"));
+        assert!(!portrait_path("/Game/UI/SkinIcon/1026/T_1026002", "1026", "1026001"));
+    }
+
+    #[test]
     fn the_config_template_points_at_the_new_mesh() {
         let mut c: Value = serde_json::from_str(TEMPLATE).unwrap();
         rename(&mut c, &HashMap::from([(TEMPLATE_DA.to_string(), "/Game/Marvel/ProjectGalacta/Meshes/1011/1011001/F/DA_F".to_string()), (TEMPLATE_SK.to_string(), "/Game/Marvel/ProjectGalacta/Meshes/1011/1011001/F/SK_1011_1011001_F".to_string())]));
@@ -800,6 +1606,496 @@ mod tests {
         let data = c["Exports"][0]["Data"].as_array().unwrap();
         assert!(data.iter().any(|p| p["Name"] == "TargetSkinID" && p["Value"] == 1011001));
         assert!(data.iter().any(|p| p["Name"] == "Author" && p["Value"] == AUTHOR));
+    }
+
+    fn with_test_store<R>(store: PathBuf, f: impl FnOnce() -> R) -> R {
+        struct Guard(Option<PathBuf>);
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                TEST_STORE.with(|s| *s.borrow_mut() = self.0.take());
+            }
+        }
+        let prev = TEST_STORE.with(|s| s.borrow_mut().replace(store));
+        let _guard = Guard(prev);
+        f()
+    }
+
+    fn with_commit_failure<R>(f: impl FnOnce() -> R) -> R {
+        struct Guard(bool);
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                FAIL_COMMIT.with(|flag| flag.set(self.0));
+            }
+        }
+        let prev = FAIL_COMMIT.with(|flag| flag.replace(true));
+        let _guard = Guard(prev);
+        f()
+    }
+
+    fn write_bundle(dir: &Path, stem: &str, main_ext: &str, tag: &str) -> Vec<PathBuf> {
+        let files = [
+            dir.join(format!("{stem}.{main_ext}")),
+            dir.join(format!("{stem}.utoc")),
+            dir.join(format!("{stem}.ucas")),
+        ];
+        for (i, path) in files.iter().enumerate() {
+            std::fs::write(path, format!("{tag}-{i}")).unwrap();
+        }
+        files.to_vec()
+    }
+
+    #[test]
+    fn a_copy_to_another_drive_and_back_keeps_the_galacta_link() {
+        // Recently deleted is on another drive than most Mods folders: a rollback or a Restore copies the UTOC (new file id)
+        let root = tempfile::tempdir().unwrap();
+        let mods = root.path().join("mods");
+        let trash = root.path().join("trash");
+        std::fs::create_dir_all(&mods).unwrap();
+        std::fs::create_dir_all(&trash).unwrap();
+        with_test_store(root.path().join("galacta-state.json"), || {
+            let files = write_bundle(&mods, "Skin_9999999_P", "bak_repak", "v1");
+            let owner = owner_id(&files[1]).unwrap();
+            write_bundle(&mods, &format!("Skin (Galacta {owner})_9999999_P"), "pak", "copy");
+            let mut prefs = PortraitPrefs::default();
+            prefs.overrides.insert(owner.clone(), false);
+            xtra_galacta_portraits_set(prefs).unwrap();
+            let away = trash.join("Skin_9999999_P.utoc");
+            crate::xtra_trash::move_file_if(&files[1], &away, false, &|| Ok(())).unwrap();
+            crate::xtra_trash::move_file_if(&away, &files[1], false, &|| Ok(())).unwrap();
+            assert_eq!(owner_id(&files[1]).unwrap(), owner, "the restored source keeps its copy");
+            assert_eq!(effective_portrait_mode(&owner, Some(&files[0])).unwrap(), PortraitMode::Off);
+            // a later replacement detaches the copy left in Recently deleted, so restoring that one never aliases the live owner
+            let live_raw = raw_owner_id(&files[1]).unwrap();
+            crate::xtra_trash::move_file_if(&files[1], &away, false, &|| Ok(())).unwrap();
+            let trashed_raw = raw_owner_id(&away).unwrap();
+            assert_eq!(owner_id(&away).unwrap(), owner, "the copy in Recently deleted is linked until the replacement commits");
+            let new_utoc = mods.join("Skin_9999999_P.utoc");
+            std::fs::write(&new_utoc, b"v2").unwrap();
+            let mut state = load_state(&store_path()).unwrap();
+            state.transfer_owner(&live_raw, "", &raw_owner_id(&new_utoc).unwrap());
+            assert!(is_detached_id(&state.resolve_owner(&trashed_raw)));
+            assert_eq!(state.resolve_owner(&raw_owner_id(&new_utoc).unwrap()), owner);
+        });
+    }
+
+    #[test]
+    fn a_source_is_followed_across_drives_after_its_copy_was_deleted_first() {
+        let root = tempfile::tempdir().unwrap();
+        let mods = root.path().join("mods");
+        let trash = root.path().join("trash");
+        std::fs::create_dir_all(&mods).unwrap();
+        std::fs::create_dir_all(&trash).unwrap();
+        with_test_store(root.path().join("galacta-state.json"), || {
+            let files = write_bundle(&mods, "Skin_9999999_P", "bak_repak", "v1");
+            let owner = owner_id(&files[1]).unwrap();
+            ensure_store(); // as after a conversion, default portrait settings
+            // the copy went to Recently deleted earlier: neither folder of the source's move has it
+            let away = trash.join("Skin_9999999_P.utoc");
+            crate::xtra_trash::move_file_if(&files[1], &away, false, &|| Ok(())).unwrap();
+            crate::xtra_trash::move_file_if(&away, &files[1], false, &|| Ok(())).unwrap();
+            assert_eq!(owner_id(&files[1]).unwrap(), owner);
+        });
+    }
+
+    #[test]
+    fn long_names_that_differ_late_are_two_mods_in_a_batch() {
+        let root = tempfile::tempdir().unwrap();
+        let mods = root.path().join("mods");
+        let staged = root.path().join("staged");
+        std::fs::create_dir_all(&mods).unwrap();
+        std::fs::create_dir_all(&staged).unwrap();
+        with_test_store(root.path().join("galacta-state.json"), || {
+            let long = "A".repeat(90);
+            let a = write_bundle(&mods, &format!("{long}x_9999999_P"), "bak_repak", "a1");
+            let owner = owner_id(&a[1]).unwrap();
+            write_bundle(&mods, &copy_stem(&a[0], &owner).unwrap(), "pak", "copy");
+            std::fs::write(staged.join(format!("{long}x_9999999_P.pak")), b"a2").unwrap();
+            let b = write_bundle(&staged, &format!("{long}y_9999999_P"), "pak", "b");
+            let to = |ext: &str| mods.join(format!("{long}y_9999999_P.{ext}"));
+            let moves = vec![
+                (staged.join(format!("{long}x_9999999_P.pak")), mods.join(format!("{long}x_9999999_P.pak"))),
+                (b[0].clone(), to("pak")), (b[1].clone(), to("utoc")), (b[2].clone(), to("ucas")),
+            ];
+            let old: Vec<&PathBuf> = a.iter().collect();
+            assert!(prepare_batch_replacement(&moves, &old).unwrap().transfers.is_empty());
+        });
+    }
+
+    #[test]
+    fn an_unrelated_mod_in_a_batch_never_takes_a_converted_ones_copy() {
+        // Quick Organize: converted A comes back as a PAK-only build and unrelated IoStore B is new, in one batch
+        let root = tempfile::tempdir().unwrap();
+        let mods = root.path().join("mods");
+        let staged = root.path().join("staged");
+        std::fs::create_dir_all(&mods).unwrap();
+        std::fs::create_dir_all(&staged).unwrap();
+        with_test_store(root.path().join("galacta-state.json"), || {
+            let a = write_bundle(&mods, "A_9999999_P", "bak_repak", "a1");
+            let owner = owner_id(&a[1]).unwrap();
+            write_bundle(&mods, &format!("A (Galacta {owner})_9999999_P"), "pak", "copy");
+            std::fs::write(staged.join("A_9999999_P.pak"), b"a2").unwrap();
+            let b = write_bundle(&staged, "B_9999999_P", "pak", "b");
+            let moves = vec![
+                (staged.join("A_9999999_P.pak"), mods.join("A_9999999_P.pak")),
+                (b[0].clone(), mods.join("B_9999999_P.pak")),
+                (b[1].clone(), mods.join("B_9999999_P.utoc")),
+                (b[2].clone(), mods.join("B_9999999_P.ucas")),
+            ];
+            let old: Vec<&PathBuf> = a.iter().collect();
+            let replacement = prepare_batch_replacement(&moves, &old).unwrap();
+            assert!(replacement.transfers.is_empty(), "{:?}", replacement.transfers);
+        });
+    }
+
+    #[test]
+    fn staged_mod_replacement_preserves_galacta_copy_and_portrait_override() {
+        let root = tempfile::tempdir().unwrap();
+        let mods = root.path().join("mods");
+        let sub = mods.join("Sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        let store = root.path().join("galacta-state.json");
+
+        with_test_store(store, || {
+            // Source mod v1 (disabled, as after Galacta conversion) + reprioritized Galacta copy.
+            let v1_files = write_bundle(&mods, "Skin_9999999_P", "bak_repak", "v1");
+            let v1_main = v1_files[0].clone();
+            let v1_utoc = v1_files[1].clone();
+            let v1_raw = raw_owner_id(&v1_utoc).unwrap();
+            let original_owner = owner_id(&v1_utoc).unwrap();
+            assert_eq!(original_owner, v1_raw);
+
+            let copy_name = format!("Skin (Galacta {original_owner})_99999999_P");
+            let copy_files = write_bundle(&mods, &copy_name, "pak", "galacta-copy");
+            assert_eq!(copy_stem(&v1_main, &original_owner).unwrap(), copy_name);
+            assert!(copy_exists(&mods, &copy_name));
+
+            // Unrelated mods with the same clean base name in another folder and a different mod in the same folder.
+            let unrelated_same_name = write_bundle(&sub, "Skin_9999999_P", "pak", "unrelated-sub");
+            let unrelated_sibling = write_bundle(&mods, "Other_9999999_P", "pak", "other");
+
+            // Save per-mod portrait override (Off) and pending flag against global mode On.
+            let mut prefs = PortraitPrefs { mode: PortraitMode::On, ..Default::default() };
+            prefs.overrides.insert(original_owner.clone(), false);
+            prefs.pending.insert(original_owner.clone(), true);
+            xtra_galacta_portraits_set(prefs).unwrap();
+
+            // 1. Same-name staged replacement (e.g. update_mod with preserve_name = true).
+            crate::install_mod::install_mod_logic::install_staged_as(
+                &mods,
+                "Skin_9999999_P",
+                root.path(),
+                &v1_files,
+                true,
+                |staging| {
+                    write_bundle(staging, "Skin_9999999_P", "pak", "v2");
+                    Ok(())
+                },
+            )
+            .unwrap();
+
+            let v2_main = mods.join("Skin_9999999_P.bak_repak");
+            let v2_utoc = mods.join("Skin_9999999_P.utoc");
+            let v2_raw = raw_owner_id(&v2_utoc).unwrap();
+            assert_ne!(v2_raw, v1_raw, "replacement wrote a new UTOC file");
+            assert_eq!(std::fs::read_to_string(&v2_utoc).unwrap(), "v2-1");
+            assert_eq!(owner_id(&v2_utoc).unwrap(), original_owner, "owner identity survives replacement");
+            assert_eq!(copy_stem(&v2_main, &original_owner).unwrap(), copy_name);
+            assert!(copy_exists(&mods, &copy_name));
+            assert_eq!(std::fs::read_to_string(&copy_files[0]).unwrap(), "galacta-copy-0");
+            check_orphan_copy(&v2_main, &original_owner).unwrap();
+            assert_eq!(effective_portrait_mode(&original_owner, Some(&v2_main)).unwrap(), PortraitMode::Off);
+            let stored = xtra_galacta_portraits_get().unwrap().unwrap();
+            assert_eq!(stored.overrides.get(&original_owner), Some(&false));
+            assert_eq!(stored.pending.get(&original_owner), Some(&true));
+
+            // Unrelated mods never inherit the Galacta copy or portrait override.
+            for unrelated in [&unrelated_same_name, &unrelated_sibling] {
+                let u_owner = owner_id(&unrelated[1]).unwrap();
+                assert_ne!(u_owner, original_owner);
+                let u_stem = copy_stem(&unrelated[0], &u_owner).unwrap();
+                assert!(!copy_exists(unrelated[0].parent().unwrap(), &u_stem));
+                assert_eq!(effective_portrait_mode(&u_owner, Some(&unrelated[0])).unwrap(), PortraitMode::On);
+            }
+
+            // 2. Renamed staged replacement (e.g. update_mod with preserve_name = false) chained on v2.
+            let v2_files = vec![v2_main.clone(), v2_utoc.clone(), mods.join("Skin_9999999_P.ucas")];
+            crate::install_mod::install_mod_logic::install_staged_as(
+                &mods,
+                "Skin_v3_9999999_P",
+                root.path(),
+                &v2_files,
+                true,
+                |staging| {
+                    write_bundle(staging, "Skin_v3_9999999_P", "pak", "v3");
+                    Ok(())
+                },
+            )
+            .unwrap();
+
+            let v3_main = mods.join("Skin_v3_9999999_P.bak_repak");
+            let v3_utoc = mods.join("Skin_v3_9999999_P.utoc");
+            assert!(!v2_main.exists() && !v2_utoc.exists());
+            assert_ne!(raw_owner_id(&v3_utoc).unwrap(), v2_raw);
+            assert_eq!(owner_id(&v3_utoc).unwrap(), original_owner);
+            assert_eq!(copy_stem(&v3_main, &original_owner).unwrap(), copy_name);
+            assert!(copy_exists(&mods, &copy_name));
+            check_orphan_copy(&v3_main, &original_owner).unwrap();
+            assert_eq!(effective_portrait_mode(&original_owner, Some(&v3_main)).unwrap(), PortraitMode::Off);
+
+            // 3. Legacy path-keyed portrait override migrates to stable logical owner on renamed replacement.
+            let legacy_files = write_bundle(&mods, "Legacy_9999999_P", "pak", "leg-v1");
+            let legacy_owner = owner_id(&legacy_files[1]).unwrap();
+            let mut prefs = xtra_galacta_portraits_get().unwrap().unwrap();
+            prefs.overrides.insert(legacy_portrait_key(&legacy_files[1]), false);
+            xtra_galacta_portraits_set(prefs).unwrap();
+
+            crate::install_mod::install_mod_logic::install_staged_as(
+                &mods,
+                "Legacy_v2_9999999_P",
+                root.path(),
+                &legacy_files,
+                false,
+                |staging| {
+                    write_bundle(staging, "Legacy_v2_9999999_P", "pak", "leg-v2");
+                    Ok(())
+                },
+            )
+            .unwrap();
+
+            let legacy_v2_main = mods.join("Legacy_v2_9999999_P.pak");
+            let legacy_v2_utoc = mods.join("Legacy_v2_9999999_P.utoc");
+            assert_eq!(owner_id(&legacy_v2_utoc).unwrap(), legacy_owner);
+            assert_eq!(effective_portrait_mode(&legacy_owner, Some(&legacy_v2_main)).unwrap(), PortraitMode::Off);
+        });
+    }
+
+    #[test]
+    fn failed_mod_replacement_rolls_back_source_copy_and_portrait_override() {
+        let root = tempfile::tempdir().unwrap();
+        let mods = root.path().join("mods");
+        std::fs::create_dir_all(&mods).unwrap();
+        let store = root.path().join("galacta-state.json");
+
+        with_test_store(store.clone(), || {
+            let v1_files = write_bundle(&mods, "Skin_9999999_P", "bak_repak", "v1");
+            let v1_main = v1_files[0].clone();
+            let v1_utoc = v1_files[1].clone();
+            let v1_raw = raw_owner_id(&v1_utoc).unwrap();
+            let original_owner = owner_id(&v1_utoc).unwrap();
+
+            let copy_name = format!("Skin (Galacta {original_owner})_9999999_P");
+            let copy_files = write_bundle(&mods, &copy_name, "pak", "galacta-copy");
+
+            let mut prefs = PortraitPrefs { mode: PortraitMode::On, ..Default::default() };
+            prefs.overrides.insert(original_owner.clone(), false);
+            xtra_galacta_portraits_set(prefs).unwrap();
+            let saved_before = std::fs::read(&store).unwrap();
+
+            // 1. Pre-swap build failure leaves everything untouched.
+            let build_err = crate::install_mod::install_mod_logic::install_staged_as(
+                &mods,
+                "Skin_9999999_P",
+                root.path(),
+                &v1_files,
+                true,
+                |_| Err("corrupt archive".into()),
+            );
+            assert!(build_err.is_err());
+            assert_eq!(std::fs::read_to_string(&v1_utoc).unwrap(), "v1-1");
+            assert_eq!(std::fs::read_to_string(&copy_files[0]).unwrap(), "galacta-copy-0");
+            assert_eq!(std::fs::read(&store).unwrap(), saved_before);
+
+            // 2. Swap-stage lock refusal leaves source, copy, and portrait override untouched.
+            {
+                use crate::xtra_lock::test::*;
+                let fake = Fake::new(&[
+                    "Skin_9999999_P.bak_repak",
+                    "Skin_9999999_P.utoc",
+                    "Skin_9999999_P.ucas",
+                ]);
+                let f_main = fake.p("Skin_9999999_P.bak_repak");
+                let f_utoc = fake.p("Skin_9999999_P.utoc");
+                let f_files = vec![f_main.clone(), f_utoc.clone(), fake.p("Skin_9999999_P.ucas")];
+                let f_owner = owner_id(&f_utoc).unwrap();
+                let f_copy = format!("Skin (Galacta {f_owner})_9999999_P");
+                write_bundle(&fake.mods, &f_copy, "pak", "locked-copy");
+                let mut f_prefs = xtra_galacta_portraits_get().unwrap().unwrap();
+                f_prefs.overrides.insert(f_owner.clone(), false);
+                xtra_galacta_portraits_set(f_prefs).unwrap();
+                let before_tree = fake.tree();
+                fake.loaded(&["Skin_9999999_P"]);
+                let lock_err = fake.run(|| {
+                    crate::install_mod::install_mod_logic::install_staged_as(
+                        &fake.mods,
+                        "Skin_v2_9999999_P",
+                        fake.dir.path(),
+                        &f_files,
+                        true,
+                        |staging| {
+                            write_bundle(staging, "Skin_v2_9999999_P", "pak", "v2");
+                            Ok(())
+                        },
+                    )
+                });
+                assert!(lock_err.is_err());
+                assert_eq!(fake.tree(), before_tree);
+                assert_eq!(owner_id(&f_utoc).unwrap(), f_owner);
+                assert_eq!(copy_stem(&f_main, &f_owner).unwrap(), f_copy);
+                assert_eq!(effective_portrait_mode(&f_owner, Some(&f_main)).unwrap(), PortraitMode::Off);
+            }
+            let saved_before = std::fs::read(&store).unwrap();
+
+            // 3. Post-swap Galacta state commit failure rolls back the entire file replacement cleanly.
+            let commit_err = with_commit_failure(|| {
+                crate::install_mod::install_mod_logic::install_staged_as(
+                    &mods,
+                    "Skin_v2_9999999_P",
+                    root.path(),
+                    &v1_files,
+                    true,
+                    |staging| {
+                        write_bundle(staging, "Skin_v2_9999999_P", "pak", "v2");
+                        Ok(())
+                    },
+                )
+            });
+            assert!(commit_err.is_err());
+            assert!(v1_main.is_file() && v1_utoc.is_file() && mods.join("Skin_9999999_P.ucas").is_file());
+            assert!(!mods.join("Skin_v2_9999999_P.bak_repak").exists());
+            assert!(!mods.join("Skin_v2_9999999_P.utoc").exists());
+            assert!(!mods.join("Skin_v2_9999999_P.ucas").exists());
+            assert_eq!(std::fs::read_to_string(&v1_main).unwrap(), "v1-0");
+            assert_eq!(std::fs::read_to_string(&v1_utoc).unwrap(), "v1-1");
+            assert_eq!(raw_owner_id(&v1_utoc).unwrap(), v1_raw);
+            assert_eq!(owner_id(&v1_utoc).unwrap(), original_owner);
+            assert_eq!(copy_stem(&v1_main, &original_owner).unwrap(), copy_name);
+            assert!(copy_exists(&mods, &copy_name));
+            assert_eq!(std::fs::read_to_string(&copy_files[0]).unwrap(), "galacta-copy-0");
+            assert_eq!(effective_portrait_mode(&original_owner, Some(&v1_main)).unwrap(), PortraitMode::Off);
+            assert_eq!(std::fs::read(&store).unwrap(), saved_before);
+        });
+    }
+
+    #[test]
+    fn mod_updater_place_preserves_galacta_ownership_and_rolls_back_on_failure() {
+        let root = tempfile::tempdir().unwrap();
+        let mods = root.path().join("mods");
+        let staged_dir = root.path().join("staged");
+        let trash = root.path().join("trash");
+        std::fs::create_dir_all(&mods).unwrap();
+        std::fs::create_dir_all(&staged_dir).unwrap();
+        std::fs::create_dir_all(&trash).unwrap();
+        let store = root.path().join("galacta-state.json");
+
+        with_test_store(store.clone(), || {
+            let v1_files = write_bundle(&mods, "Skin_9999999_P", "bak_repak", "v1");
+            let v1_main = v1_files[0].clone();
+            let v1_utoc = v1_files[1].clone();
+            let v1_raw = raw_owner_id(&v1_utoc).unwrap();
+            let original_owner = owner_id(&v1_utoc).unwrap();
+
+            let copy_name = format!("Skin (Galacta {original_owner})_9999999_P");
+            let copy_files = write_bundle(&mods, &copy_name, "pak", "galacta-copy");
+
+            let mut prefs = PortraitPrefs { mode: PortraitMode::On, ..Default::default() };
+            prefs.overrides.insert(original_owner.clone(), false);
+            xtra_galacta_portraits_set(prefs).unwrap();
+            let saved_before = std::fs::read(&store).unwrap();
+
+            // 1. Failed Mod Updater commit rolls back cleanly: original source, copy, and portrait override stay intact.
+            write_bundle(&staged_dir, "fixed-fail", "pak", "v2-fail");
+            let failed = with_commit_failure(|| {
+                crate::xtra_vfx::place(
+                    &v1_utoc,
+                    &staged_dir.join("fixed-fail"),
+                    true,
+                    true,
+                    false,
+                    false,
+                    &trash,
+                )
+            });
+            assert!(failed.is_err());
+            assert_eq!(std::fs::read_to_string(&v1_utoc).unwrap(), "v1-1");
+            assert!(!mods.join("Skin_BROKEN_9999999_P.utoc").exists());
+            assert_eq!(raw_owner_id(&v1_utoc).unwrap(), v1_raw);
+            assert_eq!(owner_id(&v1_utoc).unwrap(), original_owner);
+            assert_eq!(std::fs::read_to_string(&copy_files[0]).unwrap(), "galacta-copy-0");
+            assert_eq!(effective_portrait_mode(&original_owner, Some(&v1_main)).unwrap(), PortraitMode::Off);
+            assert_eq!(std::fs::read(&store).unwrap(), saved_before);
+
+            // 2. Successful Mod Updater full update (keep_name = true, keeping _BROKEN backup).
+            write_bundle(&staged_dir, "fixed-v2", "pak", "v2");
+            crate::xtra_vfx::place(
+                &v1_utoc,
+                &staged_dir.join("fixed-v2"),
+                true,
+                true,
+                false,
+                false,
+                &trash,
+            )
+            .unwrap();
+
+            let broken_utoc = mods.join("Skin_BROKEN_9999999_P.utoc");
+            let broken_main = mods.join("Skin_BROKEN_9999999_P.bak_repak");
+            assert!(broken_utoc.is_file());
+            assert_eq!(std::fs::read_to_string(&v1_utoc).unwrap(), "v2-1");
+            assert_ne!(raw_owner_id(&v1_utoc).unwrap(), v1_raw);
+            assert_eq!(owner_id(&v1_utoc).unwrap(), original_owner);
+            assert_eq!(copy_stem(&v1_main, &original_owner).unwrap(), copy_name);
+            assert!(copy_exists(&mods, &copy_name));
+            check_orphan_copy(&v1_main, &original_owner).unwrap();
+            assert_eq!(effective_portrait_mode(&original_owner, Some(&v1_main)).unwrap(), PortraitMode::Off);
+
+            // Kept _BROKEN backup is detached and never aliases the live Galacta copy or override.
+            let broken_owner = owner_id(&broken_utoc).unwrap();
+            assert_ne!(broken_owner, original_owner);
+            assert!(is_detached_id(&broken_owner));
+            let broken_copy_stem = copy_stem(&broken_main, &broken_owner).unwrap();
+            assert!(!copy_exists(&mods, &broken_copy_stem));
+            assert_eq!(effective_portrait_mode(&broken_owner, Some(&broken_main)).unwrap(), PortraitMode::On);
+
+            // 3. Partial update -> full update from _ORIGINAL superseding _PARTIAL keeps ownership through both hops.
+            write_bundle(&staged_dir, "fixed-partial", "pak", "v3-partial");
+            crate::xtra_vfx::place(
+                &v1_utoc,
+                &staged_dir.join("fixed-partial"),
+                true,
+                true,
+                false,
+                true,
+                &trash,
+            )
+            .unwrap();
+
+            let partial_utoc = mods.join("Skin_PARTIAL_9999999_P.utoc");
+            let partial_main = mods.join("Skin_PARTIAL_9999999_P.bak_repak");
+            let orig_utoc = mods.join("Skin_ORIGINAL_9999999_P.utoc");
+            assert_eq!(owner_id(&partial_utoc).unwrap(), original_owner);
+            assert_ne!(owner_id(&orig_utoc).unwrap(), original_owner);
+            assert_eq!(effective_portrait_mode(&original_owner, Some(&partial_main)).unwrap(), PortraitMode::Off);
+
+            write_bundle(&staged_dir, "fixed-full", "pak", "v4-full");
+            crate::xtra_vfx::place(
+                &orig_utoc,
+                &staged_dir.join("fixed-full"),
+                true,
+                true,
+                false,
+                false,
+                &trash,
+            )
+            .unwrap();
+
+            assert!(!partial_utoc.exists());
+            assert_eq!(std::fs::read_to_string(&v1_utoc).unwrap(), "v4-full-1");
+            assert_eq!(owner_id(&v1_utoc).unwrap(), original_owner);
+            assert_eq!(copy_stem(&v1_main, &original_owner).unwrap(), copy_name);
+            assert!(copy_exists(&mods, &copy_name));
+            check_orphan_copy(&v1_main, &original_owner).unwrap();
+            assert_eq!(effective_portrait_mode(&original_owner, Some(&v1_main)).unwrap(), PortraitMode::Off);
+        });
     }
 }
 

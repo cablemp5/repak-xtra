@@ -6,8 +6,10 @@ import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { emit, listen } from '@tauri-apps/api/event'
 import { AlertTriangle, ChevronRight, Info, Search, X } from 'lucide-react'
+import CustomDropdown from '../components/CustomDropdown'
 import TitleBar from '../components/TitleBar'
 import Checkbox from '../components/ui/Checkbox'
+import Switch from '../components/ui/Switch'
 import { useGlobalTooltips } from '../hooks/useGlobalTooltips'
 import { HeroFilter, heroOfName } from './heroFilter'
 import { heroMatches } from './heroAliases'
@@ -24,13 +26,68 @@ import GalactaWelcome, { welcomeOnOpen } from './GalactaWelcome'
 import './vfx/vfx.css'
 import './support.css'
 
-type Mod = { path: string; name: string; enabled: boolean; hero: string; modified: number; kind: 'mesh' | 'texture'; made: boolean }
+type Mod = { path: string; owner: string; name: string; enabled: boolean; hero: string; modified: number; kind: 'mesh' | 'texture'; made: boolean }
 type Listed = Omit<Mod, 'hero'> & { hero?: string | null }
-type Made = { path: string; skins: string[]; leftOut: number; note?: string | null }
-type Run = { status: 'waiting' | 'running' | 'done' | 'failed'; error?: string; made?: Made }
+type Made = { missingPortraits: number; path: string; skins: string[]; leftOut: number; note?: string | null }
+type Run = { status: 'waiting' | 'running' | 'done' | 'failed'; error?: string; made?: Made; refresh?: boolean }
 
 const FOLDED = 'repakxtra.galacta.folded'
 const norm = (p: string) => p.replace(/\//g, '\\').toLowerCase()
+
+type Mode = 'on' | 'own' | 'off'
+type Portraits = { mode: Mode; overrides: Record<string, boolean>; pending: Record<string, true> }
+const PORTRAITS = 'repakxtra.galacta.portraits'
+const legacyPortraitKey = (m: Mod) => norm(m.path).replace(/\.(pak_disabled|pak\.bak_repak|pak|bak_repak)$/i, '')
+const portraitKey = (m: Mod) => m.owner || legacyPortraitKey(m)
+const overrideOf = (m: Mod, prefs: Portraits) => prefs.overrides[portraitKey(m)] ?? prefs.overrides[legacyPortraitKey(m)]
+const isPending = (m: Mod, prefs: Portraits) => prefs.pending[portraitKey(m)] || prefs.pending[legacyPortraitKey(m)]
+function effective(m: Mod, prefs: Portraits): Mode {
+  const override = overrideOf(m, prefs)
+  if (override === undefined) return prefs.mode
+  return override ? 'on' : 'off'
+}
+function readPortraits(raw = localStorage.getItem(PORTRAITS)): Portraits {
+  try {
+    const p = JSON.parse(raw ?? 'null')
+    if (p && ['on', 'own', 'off'].includes(p.mode) && p.overrides && typeof p.overrides === 'object') {
+      const pending: Record<string, true> = {}
+      if (p.pending && typeof p.pending === 'object') {
+        for (const [key, value] of Object.entries(p.pending)) {
+          if (value) pending[key] = true
+        }
+      }
+      return { mode: p.mode, overrides: p.overrides, pending }
+    }
+  } catch { /* use defaults */ }
+  return { mode: 'on', overrides: {}, pending: {} }
+}
+
+function queuePortraitChanges(mods: Mod[], previous: Portraits, next: Portraits): Portraits {
+  const pending = { ...previous.pending }
+  for (const mod of mods) {
+    if (mod.made && effective(mod, previous) !== effective(mod, next)) pending[portraitKey(mod)] = true
+  }
+  return { ...next, pending }
+}
+
+function confirmPortrait(mod: Mod, prefs: Portraits, missing: number): Portraits {
+  const pending = { ...prefs.pending }
+  delete pending[legacyPortraitKey(mod)]
+  if (missing) pending[portraitKey(mod)] = true
+  else delete pending[portraitKey(mod)]
+  return { ...prefs, pending }
+}
+
+if (import.meta.env.DEV) {
+  const mod: Mod = { path: 'C:/Mods/Skin.pak', owner: 'GExample', name: 'Skin', enabled: true, hero: '', modified: 0, kind: 'mesh', made: true }
+  const defaults = readPortraits(null)
+  const queued = queuePortraitChanges([mod], defaults, { ...defaults, mode: 'off' })
+  const reopened = readPortraits(JSON.stringify(queued))
+  const offMod = { ...mod, path: 'C:/Mods/!Skin_2_P.pak_disabled' }
+  console.assert(reopened.pending[portraitKey(offMod)], 'A portrait update survives reopening, a priority change and toggling the mod')
+  console.assert(confirmPortrait(offMod, reopened, 1).pending[portraitKey(mod)], 'Missing art keeps the update pending')
+  console.assert(!confirmPortrait(offMod, reopened, 0).pending[portraitKey(mod)], 'A successful update clears its pending flag')
+}
 
 /** A group of mods that folds to its heading, with Select all and Clear: the Encrypt window's. */
 function Group({ title, count, open, onFold, all, none, busy, onPick, done, children }: {
@@ -58,6 +115,21 @@ function Group({ title, count, open, onFold, all, none, busy, onPick, done, chil
 }
 
 function GalactaPanel() {
+  const [portraits, setPortraits] = useState(() => readPortraits())
+  const portraitRef = useRef(portraits)
+  const portraitSeqRef = useRef(0)
+  const [portraitError, setPortraitError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const savingRef = useRef(false)
+  // resolves once the backend has the setting (conversions read it there), rejects when it could not be saved
+  const savePortraits = (next: Portraits, sync = true): Promise<void> => {
+    localStorage.setItem(PORTRAITS, JSON.stringify(next))
+    portraitRef.current = next
+    setPortraits(next)
+    if (!sync) return Promise.resolve()
+    portraitSeqRef.current += 1
+    return invoke('xtra_galacta_portraits_set', { prefs: next }).then(() => setPortraitError(null))
+  }
   const [mods, setMods] = useState<Mod[] | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [reload, setReload] = useState(0)
@@ -89,9 +161,19 @@ function GalactaPanel() {
     if (busy) return
     let live = true
     setLoadError(null)
-    invoke<Listed[]>('xtra_galacta_list')
-      .then(list => {
+    const seq = portraitSeqRef.current
+    const hasLocal = localStorage.getItem(PORTRAITS) !== null
+    Promise.all([
+      invoke<Listed[]>('xtra_galacta_list'),
+      invoke<Portraits | null>('xtra_galacta_portraits_get').catch(() => null),
+    ])
+      .then(([list, stored]) => {
         if (!live) return
+        if (stored && portraitSeqRef.current === seq) {
+          savePortraits(readPortraits(JSON.stringify(stored)), false)
+        } else if (stored === null && hasLocal && portraitSeqRef.current === seq) {
+          void invoke('xtra_galacta_portraits_set', { prefs: portraitRef.current }).catch(() => {})
+        }
         const fresh = list.map(m => ({ ...m, hero: heroOfName(m.hero ?? '') }))
         setMods(fresh)
         const now = new Set(fresh.map(m => norm(m.path)))
@@ -118,11 +200,14 @@ function GalactaPanel() {
   const inLoadouts = (m: Mod) => { const k = canonKey(modKey(m.path)); return loadouts.filter(l => l.on.some(x => canonKey(x) === k)).map(l => ({ id: l.id, name: l.name })) }
   const byKey = new Map(all.map(m => [norm(m.path), m]))
   const todo = [...picked].filter(k => byKey.has(k))
+  const pending = all.filter(m => m.made && isPending(m, portraits)).map(m => norm(m.path))
   const hiddenTicked = todo.filter(k => !shown.some(m => norm(m.path) === k)).length
 
   // one mod at a time, so each row shows its own state and Cancel stops after the one in flight
-  const run = async (keys = todo) => {
-    if (busy || !keys.length) return
+  const run = async (keys = todo, prefs = portraits, refresh = false, retry = false) => {
+    keys = keys.filter(key => byKey.has(key))
+    if (busyRef.current || !keys.length) return
+    busyRef.current = true
     stopRef.current = false
     setBatch(keys)
     setBusy(true)
@@ -130,28 +215,80 @@ function GalactaPanel() {
     let changed = false
     let usmap: string | null = null
     for (const k of keys) {
-      if (stopRef.current) { setRuns(r => { const n = { ...r }; keys.filter(x => n[x]?.status === 'waiting').forEach(x => delete n[x]); return n }); break }
+      if (stopRef.current) {
+        setRuns(r => {
+          const next = { ...r }
+          for (const key of keys.filter(key => next[key]?.status === 'waiting')) {
+            if (refresh || (retry && runs[key]?.refresh)) {
+              next[key] = { status: 'failed', error: 'Portrait update stopped. Try again to apply the setting.', refresh: true }
+            } else delete next[key]
+          }
+          return next
+        })
+        break
+      }
       setRuns(r => ({ ...r, [k]: { status: 'running' } }))
       try {
         usmap ??= await usmapPath()
         const m = byKey.get(k)!
-        const made = await invoke<Made>('xtra_galacta_make', { path: m.path, name: m.name, usmapPath: usmap, on: true })
-        changed = true // the backend turns the original off and the Galacta version on (xtra_galacta.rs)
+        const requested = effective(m, prefs)
+        const preserveActivation = m.made
+        const latestBefore = readPortraits()
+        if (effective(m, latestBefore) === requested) {
+          void savePortraits(confirmPortrait(m, latestBefore, 1)).catch(() => {})
+        }
+        const made = await invoke<Made>('xtra_galacta_make', {
+          path: m.path, name: m.name, usmapPath: usmap, on: !preserveActivation, portraits: requested,
+        })
+        changed = true
+        const latest = readPortraits()
+        if (effective(m, latest) === effective(m, prefs)) {
+          void savePortraits(confirmPortrait(m, latest, made.missingPortraits)).catch(() => {})
+        }
         setRuns(r => ({ ...r, [k]: { status: 'done', made } }))
         setPicked(p => { const n = new Set(p); n.delete(k); return n })
-      } catch (e) { setRuns(r => ({ ...r, [k]: { status: 'failed', error: String(e) } })) }
+      } catch (e) { setRuns(r => ({ ...r, [k]: { status: 'failed', error: String(e), refresh: refresh || (retry && runs[k]?.refresh) } })) }
     }
     if (changed) await emit('mods_dir_changed').catch(() => {})
     setCancelling(false)
+    busyRef.current = false
     setBusy(false)
+  }
+  const changePortraits = async (next: Portraits) => {
+    // one change at a time: a second one while this save is out would find the window busy and never rebuild its rows
+    if (savingRef.current) return
+    savingRef.current = true
+    setSaving(true)
+    try { await changeAndRebuild(next) } finally { savingRef.current = false; setSaving(false) }
+  }
+  const changeAndRebuild = async (next: Portraits) => {
+    const before = portraitRef.current
+    const updated = queuePortraitChanges(all, before, next)
+    const affected = all.filter(m => m.made && effective(m, updated) !== effective(m, before))
+    try {
+      await savePortraits(updated)
+    } catch (e) {
+      // nothing is rebuilt for a setting that did not stick: it would come back as the old one at the next look
+      void savePortraits(before, false)
+      setPortraitError(String(e))
+      return
+    }
+    void run(affected.map(m => norm(m.path)), updated, true)
+  }
+  const overridePortrait = (m: Mod, enabled?: boolean) => {
+    const overrides = { ...portraits.overrides }
+    delete overrides[legacyPortraitKey(m)]
+    if (enabled === undefined) delete overrides[portraitKey(m)]
+    else overrides[portraitKey(m)] = enabled
+    void changePortraits({ ...portraits, overrides })
   }
   const stop = () => { stopRef.current = true; setCancelling(true) }
 
   const runsNow = Object.entries(runs)
   const runningAt = batch.findIndex(k => runs[k]?.status === 'running')
   const running = runningAt >= 0 ? byKey.get(batch[runningAt]) : undefined
-  const done = runsNow.filter(([, r]) => r.status === 'done').length
-  const failed = runsNow.filter(([, r]) => r.status === 'failed').map(([k]) => k)
+  const done = batch.filter(k => runs[k]?.status === 'done').length
+  const failed = runsNow.filter(([k, r]) => r.status === 'failed' && byKey.has(k)).map(([k]) => k)
   const state = cancelling ? 'Stopping. The mod in progress finishes first.'
     : busy ? `Converting ${runningAt + 1} of ${batch.length}${running ? `: ${running.name}` : '…'}`
     : ''
@@ -169,6 +306,21 @@ function GalactaPanel() {
           <HeroFilter heroes={heroes} value={hero} onChange={setHero} always />
           <button type="button" className="su-link gal-about" onClick={() => setWelcome(true)} title="What Project Galacta is and what converting does"><Info size={14} aria-hidden="true" />About</button>
         </div>
+        <div className="gal-portrait-setting">
+          <span>Skin card portraits</span>
+          <CustomDropdown options={[
+            { value: 'on', label: 'On' },
+            { value: 'own', label: "Only the mod's own" },
+            { value: 'off', label: 'Off' },
+          ]} ariaLabel="Skin card portraits" disabled={busy || saving || !mods || !!loadError}
+            value={portraits.mode} onChange={value => void changePortraits({ ...portraits, mode: value as Mode })} />
+        </div>
+        {portraitError && (
+          <p className="vf-warn" role="alert">
+            <AlertTriangle size={14} aria-hidden="true" />
+            <span>The portrait setting could not be saved, so nothing was rebuilt. {portraitError.replace(/[.!]?\s*$/, '.')}</span>
+          </p>
+        )}
         {loadError && (
           <p className="vf-warn" role="alert">
             <AlertTriangle size={14} aria-hidden="true" />
@@ -196,14 +348,21 @@ function GalactaPanel() {
                               <span className={`vf-row-name${r?.status === 'running' ? ' t-shimmer' : ''}`} title={m.path}>{m.name}</span>
                               {m.enabled && <span className="on-dot" role="img" aria-label="On now" title="This mod is on now" />}
                             </Checkbox>
+                            <Switch size="sm" isDisabled={busy || saving}
+                              aria-label={`Skin card portrait for ${m.name}`} checked={effective(m, portraits) !== 'off'}
+                              onChange={enabled => overridePortrait(m, enabled)}>Portrait</Switch>
+                            {effective(m, portraits) === 'own' && <button type="button" className="vf-select" disabled={busy || saving}
+                              onClick={() => overridePortrait(m, true)} aria-label={`Generate a portrait for ${m.name}`}>Generate portrait</button>}
+                            {overrideOf(m, portraits) !== undefined && <button type="button" className="vf-select" disabled={busy || saving}
+                              onClick={() => overridePortrait(m)} aria-label={`Use the portrait setting for ${m.name}`}>Use setting</button>}
                             {lo.length > 0 && (
                               <InLoadouts className="vf-loadouts" held={lo} open={id => void openLoadoutInMain(id)} />
                             )}
                             {r?.status === 'running' && <span className="vf-pill is-running enc-pill">Converting</span>}
                             {r?.status === 'waiting' && <span className="vf-status">Queued</span>}
-                            {(r?.status === 'done' || (!r && m.made)) && <span className="vf-pill is-galacta enc-pill" title={`${m.name} (Galacta) is beside it in the Library`}>Converted</span>}
+                            {(r?.status === 'done' || (!r && m.made)) && <span className="vf-pill is-galacta enc-pill" title={`A Galacta copy of ${m.name} is beside it in the Library`}>Converted</span>}
                             {r?.made?.note && <p className="setting-warn vf-row-panel gal-note"><AlertTriangle size={14} aria-hidden="true" /><span>{r.made.note}</span></p>}
-                            {r?.made && r.made.leftOut > 0 && <p className="vf-note vf-row-panel enc-error">{plural(r.made.leftOut, 'file')} left out: Galacta swaps only the gameplay mesh, so lobby meshes, VFX, sounds, and UI stay in the original.</p>}
+                            {r?.made && r.made.leftOut > 0 && <p className="vf-note vf-row-panel enc-error">{plural(r.made.leftOut, 'file')} left in the original mod.</p>}
                             {r?.status === 'failed' && <>
                               <span className="vf-pill is-failed enc-pill"><AlertTriangle size={12} className="vf-pill-icon" aria-hidden="true" />Failed</span>
                               <p className="vf-note vf-row-panel enc-error">{r.error}</p>
@@ -219,13 +378,17 @@ function GalactaPanel() {
 
       <footer className="vf-foot">
         <p className="vf-state">
+          {!busy && pending.length > 0 && <>
+            {plural(pending.length, 'portrait update')} pending.{' '}
+            <button type="button" className="su-link" onClick={() => void run(pending, portraits, true)}>Apply portrait updates</button>{' '}
+          </>}
           {state || (runsNow.length && !busy
-            ? <>{done ? `${plural(done, 'mod')} converted. They are on and in Galacta’s skin list. Pick one in game with P on that skin.` : ''}{failed.length > 0 && <>{done ? ' ' : ''}{plural(failed.length, 'mod')} failed.{' '}
-                <button type="button" className="su-link" onClick={() => void run(failed)}>Try again</button></>}</>
+            ? <>{done ? `${plural(done, 'mod')} converted. Pick an enabled copy in Galacta’s skin list with P on that skin.` : ''}{failed.length > 0 && <>{done ? ' ' : ''}{plural(failed.length, 'mod')} failed.{' '}
+                <button type="button" className="su-link" onClick={() => void run(failed, portraits, false, true)}>Try again</button></>}</>
             : <>
                 {hiddenTicked > 0 && <span className="vf-hidden-line"><b className="vf-hidden-n">{hiddenTicked} ticked {hiddenTicked === 1 ? 'mod is' : 'mods are'} hidden by the filter.</b>{' '}
                   <button type="button" className="su-link" onClick={() => { setQ(''); setHero('') }}>Show {hiddenTicked === 1 ? 'it' : 'them'}</button></span>}
-                {'Each mod gets a copy, “<name> (Galacta)”, turned on in its place. The original is turned off, not changed.'}
+                {'A new Galacta copy turns on in place of the original. Rebuilding a copy keeps its current activation.'}
               </>)}
         </p>
         <span className="xtra-sr-only" aria-live="polite">{busy || cancelling ? state : ''}</span>

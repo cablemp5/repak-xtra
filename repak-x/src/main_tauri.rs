@@ -9658,6 +9658,8 @@ fn main() {
             xtra_encrypt::xtra_encrypt_staged,
             xtra_galacta::xtra_galacta_list, // repakxtra
             xtra_galacta::xtra_galacta_make,
+            xtra_galacta::xtra_galacta_portraits_get,
+            xtra_galacta::xtra_galacta_portraits_set,
             xtra_vfx::xtra_vfx_stale,
             xtra_vfx::xtra_vfx_source,
             xtra_niagara::xtra_vfx_niagara,
