@@ -413,18 +413,18 @@ pub(crate) fn prepare_batch_replacement(moves: &[(PathBuf, PathBuf)], old: &[&Pa
     // one mod coming in (an install over another name) may take any linked one's place; a batch matches by name, so an
     // unrelated mod in it never takes a converted one's copy
     let mut stems = moves.iter().filter(|(_, to)| !is_galacta_copy(to)).map(|(_, to)| crate::xtra_bundle::stem_of(to));
-    let one_mod = stems.next().is_some_and(|first| stems.all(|s| s == first));
+    let one_mod = stems.next().is_some_and(|first| stems.all(|s| s.eq_ignore_ascii_case(&first))); // file names: case-blind
     for &(staged, dest) in &incoming {
         let candidates: Vec<&Path> = if incoming.len() == 1 && one_mod {
             old_utocs.iter().copied().filter(|o| same_dir(o, dest)).collect()
         } else {
             // Quick Organize's own rule, the one it retired the old files by, case and all: Skin_1_P and Skin_2_P, or Skin_P
-            // and skin_P, are two mods. The whole
-            // name, never cut to a copy name's length: two long names that differ late are two mods
+            // and skin_P, are two mods. The whole name, never cut to a copy name's length: two long names that differ late
+            // are two mods
             let clean = |p: &Path| p.file_name().map(|n| crate::get_clean_base_name(&n.to_string_lossy()));
             let dest_clean = clean(dest).filter(|c| !c.is_empty()); // Quick Organize never matches an empty name either
             old_utocs.iter().copied()
-                .filter(|o| same_dir(o, dest) && (crate::xtra_bundle::same_name(o, dest) || dest_clean.is_some() && clean(o) == dest_clean))
+                .filter(|o| same_dir(o, dest) && dest_clean.is_some() && clean(o) == dest_clean)
                 .collect()
         };
         if let Some(transfer) = select_transfer(&candidates, staged, &state)? {
@@ -1804,6 +1804,45 @@ mod tests {
                 assert!(replacement.transfers.is_empty(), "{:?}", replacement.transfers);
             });
         }
+    }
+
+    #[test]
+    fn a_mod_named_like_a_converted_one_but_for_case_never_takes_its_copy() {
+        // Quick Organize: converted Skin_9999999_P comes back as PAK-only Skin_99999999_P, unrelated skin_9999999_P is new.
+        // Windows sees one name for the two UTOCs: only the retired file's own spelling says whose it was
+        let root = tempfile::tempdir().unwrap();
+        let mods = root.path().join("mods");
+        let (sa, sb) = (root.path().join("a"), root.path().join("b"));
+        for d in [&mods, &sa, &sb] { std::fs::create_dir_all(d).unwrap() }
+        with_test_store(root.path().join("galacta-state.json"), || {
+            let a = write_bundle(&mods, "Skin_9999999_P", "bak_repak", "a1");
+            let owner = owner_id(&a[1]).unwrap();
+            write_bundle(&mods, &copy_stem(&a[0], &owner).unwrap(), "pak", "copy");
+            std::fs::write(sa.join("Skin_99999999_P.pak"), b"a2").unwrap();
+            let b = write_bundle(&sb, "skin_9999999_P", "pak", "b");
+            let mut moves = vec![(sa.join("Skin_99999999_P.pak"), mods.join("Skin_99999999_P.pak"))];
+            moves.extend(b.iter().map(|f| (f.clone(), mods.join(f.file_name().unwrap()))));
+            crate::xtra_bundle::replace_all_retiring(&moves, &a).unwrap();
+            assert_ne!(owner_id(&mods.join("skin_9999999_P.utoc")).unwrap(), owner);
+        });
+    }
+
+    #[test]
+    fn a_converted_mod_in_a_batch_keeps_its_copy() {
+        // the intended case beside the unrelated ones: converted Skin comes back as Skin_P, next to an unrelated mod
+        let root = tempfile::tempdir().unwrap();
+        let (mods, staged) = (root.path().join("mods"), root.path().join("staged"));
+        std::fs::create_dir_all(&mods).unwrap();
+        std::fs::create_dir_all(&staged).unwrap();
+        with_test_store(root.path().join("galacta-state.json"), || {
+            let a = write_bundle(&mods, "Skin_9999999_P", "bak_repak", "a1");
+            let owner = owner_id(&a[1]).unwrap();
+            write_bundle(&mods, &copy_stem(&a[0], &owner).unwrap(), "pak", "copy");
+            let incoming = [write_bundle(&staged, "Skin_P", "pak", "a2"), write_bundle(&staged, "B_9999999_P", "pak", "b")].concat();
+            let moves: Vec<(PathBuf, PathBuf)> = incoming.iter().map(|f| (f.clone(), mods.join(f.file_name().unwrap()))).collect();
+            let old: Vec<&PathBuf> = a.iter().collect();
+            assert_eq!(prepare_batch_replacement(&moves, &old).unwrap().transfers.len(), 1);
+        });
     }
 
     #[test]

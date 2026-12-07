@@ -325,8 +325,13 @@ try {
 $pending = Join-Path $target ('.repakxtra-installing-' + $env:RX_EDITION + '-' + $expectedExe)
 $resume = Test-Path -LiteralPath $pending -PathType Leaf
 $keep = $inPlace -or (Test-Path -LiteralPath (Join-Path $target 'uninstall.exe'))
-# Logs: what a copy started from here wrote (a move undone, or an uninstalled copy), never in the way of a new install
-if (-not $inPlace -and (Test-Path -LiteralPath $target) -and @(Get-ChildItem -LiteralPath $target -Force | Where-Object { $_.Name -ne 'Logs' }).Count) {
+# Logs: what a copy started from here wrote (a move undone, or an uninstalled copy), and a cut-off repair's parts, never
+# in the way of a new install
+function Test-Leftover($item) {
+    if (-not $item.PSIsContainer) { return $item.Name.EndsWith('.repakxtra-part') }
+    -not @(Get-ChildItem -LiteralPath $item.FullName -Recurse -Force -File | Where-Object { -not $_.Name.EndsWith('.repakxtra-part') }).Count
+}
+if (-not $inPlace -and (Test-Path -LiteralPath $target) -and @(Get-ChildItem -LiteralPath $target -Force | Where-Object { $_.Name -ne 'Logs' -and -not (Test-Leftover $_) }).Count) {
     $priorEdition = try { (Get-Content -Raw -LiteralPath (Join-Path $target 'edition.json') | ConvertFrom-Json).edition } catch { $null }
     if ((($priorEdition -or $keep) -and $priorEdition -ne $env:RX_EDITION) -or (-not $keep -and -not $resume)) {
         Fail 'The install folder already contains other files. The current copy was kept.'
@@ -1283,6 +1288,9 @@ mod tests {
             let logs = temp.parent().unwrap().join("Programs").join("repakxtra").join("Logs");
             fs::create_dir_all(&logs).unwrap();
             fs::write(logs.join("startup.log"), b"from the start that was undone").unwrap();
+            // and a repair cut off before the uninstall
+            fs::create_dir_all(logs.parent().unwrap().join("data")).unwrap();
+            fs::write(logs.parent().unwrap().join("data").join("a.json.repakxtra-part"), b"half").unwrap();
         });
         assert_eq!(script.wait().unwrap().code(), Some(0));
         assert!(target.join("run.cmd").is_file(), "installed");
