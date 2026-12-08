@@ -126,7 +126,7 @@ export default function VfxNotice({ mods, reload }: { mods: Mod[]; reload: () =>
       {running
         ? <button type="button" className="btn-primary" onClick={() => void openVfxWindow()} title="The Mod Updater is updating mods: bring its window to the front">
             <ExternalLink size={14} aria-hidden="true" />Open Mod Updater</button>
-        : ready.length > 0 && <button type="button" className="btn-primary" onClick={() => fixInVfxWindow(ready.map(m => m.utoc_path || utocOf(m.path)), false)}
+        : ready.length > 0 && <button type="button" className="btn-primary" onClick={() => fixInVfxWindow(ready.map(m => m.utoc_path || utocOf(m.path)), false, true)}
             title="Open the Mod Updater with these mods ticked, ready to update">
             <RefreshCw size={14} aria-hidden="true" />{waiting ? `Update ${ready.length === 1 ? '1 mod' : `${ready.length} mods`}` : 'Update mods'}</button>}
     </div>

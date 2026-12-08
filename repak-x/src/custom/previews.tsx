@@ -803,7 +803,7 @@ export function usePreviewFailureToast(alert: ReturnType<typeof useAlert>) {
         const n = f.stale.length
         const id = alert.warning('Previews need updated mods', `${plural(n, 'mod')} ${n === 1 ? 'needs' : 'need'} an update before previews can generate. Update ${n === 1 ? 'it' : 'them'} first.${f.failed > n ? ` ${plural(f.failed - n, 'other preview')} failed too, the full error is in Logs.` : ''}`, {
           duration: 15000,
-          action: { label: 'Open Mod Updater', onClick: () => { alert.dismissAlert(id); void fixInVfxWindow(f.stale, false) } },
+          action: { label: 'Open Mod Updater', onClick: () => { alert.dismissAlert(id); void fixInVfxWindow(f.stale, false, true) } },
         })
         return
       }

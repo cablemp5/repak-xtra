@@ -202,7 +202,7 @@ export async function runChanges(p: LoadoutProps, l: Loadout, changes: Mod[], ve
     const broken = flagged.filter(v => v.kind === 'broken').map(v => nameKey(v.path))
     const vfx = flagged.filter(v => v.kind === 'vfx').map(v => nameKey(v.path))
     if (vfx.length) p.alert.warning('Made for the old game files', `${vfx.join(', ')} ${vfx.length === 1 ? 'is a VFX, UI, or material mod' : 'are VFX, UI, or material mods'} from before the last game update. The Mod Updater rebuilds ${vfx.length === 1 ? 'it' : 'them'}.`,
-      { duration: 15000, action: { label: 'Open Mod Updater', onClick: () => void fixInVfxWindow(flagged.filter(v => v.kind === 'vfx').map(v => v.path), false) } })
+      { duration: 15000, action: { label: 'Open Mod Updater', onClick: () => void fixInVfxWindow(flagged.filter(v => v.kind === 'vfx').map(v => v.path), false, true) } })
     if (risky.length) p.alert.warning('May crash the game', `${risky.join(', ')} ${risky.length === 1 ? 'is a Blueprint mod' : 'are Blueprint mods'} from before the last game update. If the game crashes, turn ${risky.length === 1 ? 'it' : 'them'} off and look for an updated version.`, { duration: 15000 })
     if (broken.length) p.alert.warning('Will not work in this game version', `${broken.join(', ')} ${broken.length === 1 ? 'replaces' : 'replace'} game files an update renamed or removed.`, { duration: 15000 })
     const mine = looksOf(after, details, l)

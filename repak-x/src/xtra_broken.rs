@@ -1019,11 +1019,9 @@ pub(crate) fn notice_stamp_in(path: &Path, game: &str, parts: &mut Parts) -> Str
     let folder = parts.folder(dir);
     let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     let at = |p: &Path| folder.files.get(&name(p)).cloned();
-    // every copy of the mod there (an on and an off one can sit side by side), by size and time in order, never by name:
-    // replacing either ends a dismissal, turning the mod on or off keeps it
-    let mut mains: Vec<String> = crate::xtra_bundle::mains(path).iter().filter_map(|p| at(p)).collect();
-    mains.sort();
-    let main = mains.join("+");
+    // this copy's own main file (an on and an off copy are two, each with its own dismissal), by size and time, never by
+    // name: the files of a copy turned on or off stamp the same
+    let main = if crate::xtra_bundle::is_main(path) { at(path) } else { crate::xtra_bundle::mains(path).iter().find_map(|p| at(p)) }.unwrap_or_default();
     let utoc = companion(path, "utoc");
     // each companion on its own, "-" for one that is not there: a .utoc still changes the stamp when its .ucas is missing.
     // Then every _s<n>.ucas part, gaps and all (one missing never hides the ones after it)
@@ -1045,14 +1043,23 @@ pub(crate) fn game_identity_now(containers: &[(PathBuf, u64, u64)]) -> Option<St
 /// in 16 hex digits (FNV-1a, stable across builds of the app). A container removed or replaced is another build, even
 /// when the newest date stays the same.
 pub(crate) fn game_identity(containers: &[(PathBuf, u64, u64)]) -> String {
-    // and each container's .ucas, by size and time: a payload replaced beside an untouched .utoc is another build too
-    // (build_key keeps the .utoc's settled time while the sizes stay, so it misses that)
-    // its size only: a verify or a copy rewrites the time with nothing changed, which settle_saved absorbs for the .utoc
+    // a payload replaced beside an untouched .utoc is another build too (build_key keeps the .utoc's settled time while the
+    // sizes stay, so it misses that). A same-size replacement with its time set back goes unseen: telling it apart would
+    // mean hashing the whole payload, tens of GB at every game update
     // and each container's payload by its size and its own write time (never the settled one): any change to it is another
     // build. A time-only touch (a verify) ends a dismissal too, which only ever shows a notice again
     let payloads: String = containers.iter().map(|(p, ..)| std::fs::metadata(p.with_extension("ucas")).ok().map_or("-".into(), |m| format!("{}.{}", m.len(), m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos())))).collect::<Vec<_>>().join(",");
     let hash = format!("{}#{payloads}", build_key(containers)).bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
     format!("{hash:016x}")
+}
+
+/// repakxtra: xtra_broken_mods' answer: the verdicts, and with `judged` asked, the mods it judged (never one it left out
+/// unread: a locked file, classes not read yet, the game's list unread, a pause).
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum Answer {
+    List(Vec<Shown>),
+    Judged { verdicts: Vec<Shown>, judged: Vec<String> },
 }
 
 /// repakxtra: what xtra_broken_mods hands the frontend: the verdict, and what a dismissal of it is made against
@@ -1531,14 +1538,16 @@ fn scan_forget(mod_paths: Vec<String>) -> usize {
 /// The mods (of `mod_paths`) that will not work, or may crash, in the installed game. Empty when the game's assets
 /// cannot be read (no game folder, a custom mods folder outside the game).
 #[tauri::command]
-pub async fn xtra_broken_mods(updater_list: Option<bool>, app: tauri::AppHandle, mod_paths: Vec<String>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Vec<Shown>, String> {
+pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, app: tauri::AppHandle, mod_paths: Vec<String>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Answer, String> {
+    // repakxtra: `judged` asks for the mods this check judged too (brokenMods.ts: only those end a dismissal on no verdict)
+    let answer = move |verdicts: Vec<Shown>, judged_paths: Vec<String>| if judged == Some(true) { Answer::Judged { verdicts, judged: judged_paths } } else { Answer::List(verdicts) };
     let paused = crate::xtra_vfx::list_stop();
     let stop = move || updater_list == Some(true) && paused();
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         if stop() { return Err(crate::xtra_vfx::LIST_PAUSED.into()); }
         let mods_dir = state.lock().unwrap().game_path.clone();
-        let Some(paks) = paks_dir(&mods_dir) else { return Ok(Vec::new()) };
+        let Some(paks) = paks_dir(&mods_dir) else { return Ok(answer(Vec::new(), Vec::new())) };
         let containers = game_containers(&paks);
         let Some(game) = game_assets_if(&paks, || !stop() && !crate::xtra_vfx::game_running()) else {
             if stop() { return Err(crate::xtra_vfx::LIST_PAUSED.into()); }
@@ -1552,7 +1561,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, app: tauri::AppHandle,
                 crate::xtra_vfx::note_stopped();
                 return Err(GAME_CHANGED.to_string());
             }
-            return Ok(Vec::new());
+            return Ok(answer(Vec::new(), Vec::new())); // the game's list unread: nothing judged
         };
         let game_updated = containers.iter().map(|c| c.2).max().unwrap_or(0);
         let build_id = game_identity_now(&containers); // repakxtra: what a dismissal holds for (notice_stamp), None unread
@@ -1622,10 +1631,11 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, app: tauri::AppHandle,
         // any other mod a stale package says nothing, and neither do its other marks: the Mod Updater would fail on the stale one
         let marks_of = |utoc: &Path, emote: bool| marked.get(utoc).filter(|&&(_, _, s)| emote || s == 0).copied().filter(|(damaged, moved, stale)| damaged + moved + stale > 0 && (emote || crate::xtra_uat_cli::saved(utoc, &paks).is_some())).unwrap_or_default();
         let is_emote = |path: &Path| crate::compute_mod_details(&path.to_path_buf(), &state).is_ok_and(|d| d.files.iter().any(|f| is_package(f) && is_animation(&match_key(f))));
+        let unjudged = std::cell::RefCell::new(Vec::<String>::new());
         let mut verdicts = mod_paths
             .iter()
             .filter_map(|p| {
-                if stop() { return None; }
+                if stop() { unjudged.borrow_mut().push(p.clone()); return None; } // not judged: says nothing about a dismissal
                 let path = PathBuf::from(p);
                 if crate::xtra_setup::is_managed_loader(&path) { return None; }
                 // repakxtra: another app's built-in is judged by the game build its app last built it for
@@ -1669,9 +1679,9 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, app: tauri::AppHandle,
                 }
                 // its classes are still to be read: no badge yet, never one that lacks what they say
                 let utoc = companion(&path, "utoc");
-                let details = crate::compute_mod_details(&path, &state).ok()?;
+                let Ok(details) = crate::compute_mod_details(&path, &state) else { unjudged.borrow_mut().push(p.clone()); return None }; // a locked file: not judged
                 let emote = details.files.iter().any(|f| is_package(f) && is_animation(&match_key(f)));
-                if emote && unread.contains(&utoc) { return None; }
+                if emote && unread.contains(&utoc) { unjudged.borrow_mut().push(p.clone()); return None; } // its classes unread: not judged
                 let marks = marks_of(&utoc, emote);
                 let vfx = details.category == "VFX";
                 let facts = Facts {
@@ -1777,7 +1787,9 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, app: tauri::AppHandle,
         }
         // repakxtra: each with what a dismissal of it is made against (a few file times)
         let mut parts = Parts::default();
-        Ok(verdicts.into_iter().map(|v| Shown { stamp: build_id.as_deref().map(|g| notice_stamp_in(Path::new(&v.path), g, &mut parts)), verdict: v }).collect())
+        let unjudged = unjudged.into_inner();
+        let judged_paths: Vec<String> = mod_paths.iter().filter(|p| !unjudged.contains(p)).cloned().collect();
+        Ok(answer(verdicts.into_iter().map(|v| Shown { stamp: build_id.as_deref().map(|g| notice_stamp_in(Path::new(&v.path), g, &mut parts)), verdict: v }).collect(), judged_paths))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1808,18 +1820,18 @@ mod tests {
     }
 
     #[test]
-    fn a_dismissal_stamp_follows_each_copy_of_the_mod() {
+    fn a_dismissal_stamp_is_each_copys_own() {
         let d = tempfile::tempdir().unwrap();
-        let pak = d.path().join("Glow_9999999_P.pak");
+        let (pak, off) = (d.path().join("Glow_9999999_P.pak"), d.path().join("Glow_9999999_P.bak_repak"));
         for (f, t) in [("Glow_9999999_P.pak", "on"), ("Glow_9999999_P.bak_repak", "off"), ("Glow_9999999_P.utoc", "toc"), ("Glow_9999999_P.ucas", "cas")] {
             std::fs::write(d.path().join(f), t).unwrap();
         }
-        let first = notice_stamp(&pak, "7");
-        // only the off copy replaced
-        let off = d.path().join("Glow_9999999_P.bak_repak");
+        let (on_first, off_first) = (notice_stamp(&pak, "7"), notice_stamp(&off, "7"));
+        // only the off copy replaced: its own stamp changes, the on copy's (its own dismissal) stays
         std::fs::write(&off, "a new off copy").unwrap();
         std::fs::File::options().write(true).open(&off).unwrap().set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5)).unwrap();
-        assert_ne!(notice_stamp(&pak, "7"), first);
+        assert_ne!(notice_stamp(&off, "7"), off_first, "the off copy's own");
+        assert_eq!(notice_stamp(&pak, "7"), on_first, "the on copy's");
     }
 
     #[test]

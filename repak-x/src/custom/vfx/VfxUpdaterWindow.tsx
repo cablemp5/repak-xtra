@@ -26,7 +26,7 @@ import { FIXED_EVENT, onHandoff, openLoadoutInMain, showModInMain, onReport, tak
 import { KEEP_ENCRYPTED, KEEP_NAME, ORIGINALS, REPAIR_POLICY, SAFE_OFF, claimRun, readKeepEncrypted, newRunToken, onRunChange, readNaming, readOriginals, readRepairPolicy, readSafety, releaseRun, retireUnsafe, runLock, type Naming, type Originals, type RepairPolicy, type RunLock, type Safety } from './prefs'
 import { plainReportError, STEPS, failedNext, fixVfxMod, refusal, repairOutcome, type AssetKind, type VfxReport } from './pipeline'
 import { leavesUpdater, live as dismissals } from '../updateDismiss'
-import { actionNeeds, afterDialog, allPicked, bulkPick, dismissedKeys, droppedOnReload, queueOf, riskyRowVerdicts, shownNeeds } from './queue'
+import { actionNeeds, afterDialog, allPicked, bulkPick, dismissedRows, droppedOnReload, handoffPicks, queueOf, riskyRowVerdicts, shownNeeds } from './queue'
 import { ENCRYPTED, VERDICTS_CHANGED, VERDICTS_RESCAN, isUnsupported, keptVerdict, rescanForced, skipsUpdater, unsupportedName, verdictsChanged } from '../brokenMods'
 import { sourceOf } from '../nexusSource'
 import { openNexusPage } from '../nexus'
@@ -436,7 +436,7 @@ export function VfxUpdaterPanel() {
   const [bumped, bump] = useState(0)
   const cancel = useRef(false)
   const seeded = useRef(false) // the mods that need an update are ticked once, when the list first arrives
-  const handed = useRef<{ paths: string[]; start: boolean } | null>(null) // mods the main window sent, ticked once the list is in
+  const handed = useRef<{ paths: string[]; start: boolean; banner?: boolean } | null>(null) // mods the main window sent, ticked once the list is in
   const autoRun = useRef<string[] | null>(null) // exactly the mods the Library's notice sent, updated as soon as possible
   const groupOf = useRef(new Map<string, string>()) // each shown mod's group, so a run can unfold where it works
   const progress = useRef<((message: string, final?: boolean) => void) | null>(null)
@@ -460,7 +460,8 @@ export function VfxUpdaterPanel() {
   const pick = (keys: string[], on: boolean) => setPicked(s => { const n = new Set(s); keys.forEach(k => (on ? n.add(k) : n.delete(k))); return n })
   const userPick = (keys: string[], on: boolean) => { pick(keys, on); setPickEdits(n => n + 1) }
   // the rows whose notice is dismissed now, by .utoc key: read from the saved dismissals, never a reload still on its way
-  const dismissedNow = () => dismissedKeys(verdictsRef.current, dismissals.read(), p => norm(utocOf(p)))
+  // matched to each row's own path: an on and an off copy share one .utoc key, each with its own dismissal
+  const dismissedNow = () => dismissedRows(modsRef.current ?? [], verdictsRef.current, dismissals.read(), norm, p => norm(utocOf(p)))
   // a tick by hand (a row, a mod sent here or chosen with Add .utoc): one on a dismissed row is the user's own choice
   const handPick = (keys: string[], on: boolean) => { const d = dismissedNow(); keys.forEach(k => { const at = on ? d.get(k) : undefined; if (at) byHand.current.set(k, at); else byHand.current.delete(k) }); userPick(keys, on) }
 
@@ -536,7 +537,7 @@ export function VfxUpdaterPanel() {
         const inList = new Set(listed.map(m => norm(m.path)))
         const files = new Map(all.map(m => [norm(m.path), m]))
         // a dismissed one keeps its row: Update turns it off as before, it is only not ticked (queue.ts riskyRowVerdicts)
-        const risky: Mod[] = riskyRowVerdicts(verdicts, inList, hidden, norm).filter(v => /\.pak$/i.test(v.path) && !skipsUpdater(v.path)).map(v => {
+        const risky: Mod[] = riskyRowVerdicts(verdicts, inList, norm).filter(v => /\.pak$/i.test(v.path) && !skipsUpdater(v.path)).map(v => {
           const m = files.get(norm(v.path))
           return { path: v.path, utoc: m?.utoc_path || utocOf(v.path), enabled: true, name: m?.custom_name?.trim() || modStem(fileName(v.path)).replace(/(_\d+)?_P$/i, ''),
             hero: m?.character_name ?? null, modified: m?.modified_date, risky: v.reason }
@@ -593,7 +594,7 @@ export function VfxUpdaterPanel() {
 
   // mods handed over by the main window: ticked (once the list is in), the Library's notice too: the user presses Update
   useEffect(() => {
-    const take = (h: { paths: string[]; start: boolean }) => { if (h.paths.length) handed.current = h }
+    const take = (h: { paths: string[]; start: boolean; banner?: boolean }) => { if (h.paths.length) handed.current = h }
     const h = takeHandoff()
     if (h) take(h)
     return onHandoff(h => { take(h); bump(n => n + 1) }) // a render, so the effect below sees it
@@ -610,7 +611,11 @@ export function VfxUpdaterPanel() {
     const fresh = [...want].filter(([k]) => !listed.has(k)).map(([, p]) => chosenMod(utocOf(p), /\.utoc$/i.test(p) ? undefined : p))
     if (fresh.length) { setAdded(a => [...a, ...fresh]); setMods(m => [...(m ?? []), ...fresh]) }
     const keys = [...want.keys()]
-    handPick(keys.filter(k => !waitsRef.current.has(k)), true) // a waiting one is shown, never ticked
+    // the banner's list is the app's: a mod dismissed since stays out, and none counts as ticked by hand (queue.ts)
+    const d = dismissedNow()
+    const { pick, byHand: mine } = handoffPicks(keys.filter(k => !waitsRef.current.has(k)), Boolean(h.banner), d) // a waiting one is shown, never ticked
+    mine.forEach(k => { const at = d.get(k); if (at) byHand.current.set(k, at) })
+    userPick(pick, true)
     if (h.start && keys.length) { autoRun.current = [...new Set([...(autoRun.current ?? []), ...keys])]; bump(n => n + 1) } // these, not whatever else is ticked
   })
 
@@ -894,8 +899,8 @@ export function VfxUpdaterPanel() {
   useEffect(() => {
     if (autoRun.current && mods && !lock && !busy) {
       // checked again as it starts: never a mod whose notice was dismissed since it was sent
-      const saved = dismissals.read()
-      const keys = autoRun.current.filter(k => !verdictsRef.current.some(v => norm(utocOf(v.path)) === k && leavesUpdater(saved, v)))
+      const d = dismissedNow()
+      const keys = autoRun.current.filter(k => !d.has(k))
       autoRun.current = null
       if (keys.length) void run(keys, undefined, true)
     }

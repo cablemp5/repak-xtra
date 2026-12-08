@@ -130,10 +130,11 @@ export function useBrokenWatch(mods: { path: string; modified_date?: number; fil
     const paths = mods.map(m => m.path).filter(p => !isModLoader(p)).sort((a, b) => Number(/\.bak_repak$/i.test(a)) - Number(/\.bak_repak$/i.test(b)))
     const check = () => {
       const turn = ++checkSeq
-      return Promise.all([invoke<Verdict[]>('xtra_broken_mods', { modPaths: paths }), invoke<{ path: string; partial: boolean; current: boolean }[]>('xtra_made_mods', { modPaths: paths }).catch(() => [])])
+      return Promise.all([invoke<{ verdicts: Verdict[]; judged: string[] }>('xtra_broken_mods', { modPaths: paths, judged: true }), invoke<{ path: string; partial: boolean; current: boolean }[]>('xtra_made_mods', { modPaths: paths }).catch(() => [])])
         // every verdict is kept: a dismissed one only stops showing (shown), what Update and Turn off may do reads it whole.
         // Dismissals made against another verdict (the mod's files or the game changed) end here
-        .then(([r, m]) => { if (live && turn === checkSeq) { dismissals.endStale(r, paths); verdicts = new Map(r.filter(keptVerdict).map(v => [norm(v.path), v])); made = new Map(m.map(x => [norm(x.path), x])); version++; listeners.forEach(l => l()) } return true })
+        // only the mods the check judged end a dismissal on no verdict: one it left out unread says nothing
+        .then(([answer, m]) => { const r = answer.verdicts; if (live && turn === checkSeq) { dismissals.endStale(r, checkedPaths(paths, answer)); verdicts = new Map(r.filter(keptVerdict).map(v => [norm(v.path), v])); made = new Map(m.map(x => [norm(x.path), x])); version++; listeners.forEach(l => l()) } return true })
         // the badges so far stay (the game runs and its file list is not read yet, or the call failed)
         .catch(e => { console.warn('[brokenMods] check failed', e); return false })
     }
@@ -268,6 +269,10 @@ export function useBrokenWatch(mods: { path: string; modified_date?: number; fil
   }, [key]) // eslint-disable-line react-hooks/exhaustive-deps
 }
 
+/** The mods a check judged (`answer.judged`: never one it left out unread, which says nothing about a dismissal). Old rule:
+ *  every mod asked. */
+export const checkedPaths = (_asked: string[], answer: { judged?: string[] }) => answer.judged ?? []
+
 /** The dismissals the verdicts are shown against (updateDismiss.ts): the saved ones, or a self-check's own. */
 let savedNow: () => Dismissals = dismissals.read
 // a dismissal made or ended in any window: every badge, count and filter shows it at once
@@ -345,6 +350,8 @@ if (import.meta.env.DEV) {
     console.assert(verdictOf(on) === undefined && verdictOf(off)?.kind === 'risky', 'the other copy keeps its badge')
     restore()
   }
+  // a mod the check left out unread (a locked file, classes not read yet) was not judged: its dismissal stays
+  console.assert(checkedPaths(['a', 'b'], { judged: ['a'] }).join() === 'a', 'only what the check judged is checked clean')
   // a change to the .utoc or .ucas only (the main file's date and size the same) is a changed mod: checked again
   const row = { path: 'C:/G/~mods/A_9999999_P.pak', modified_date: 1, file_size: 2 }
   console.assert(entry({ ...row, files_stamp: '|5.1|9.1' }) !== entry({ ...row, files_stamp: '|5.1|9.2' }), 'a companion-only rewrite changes what the watch sees')

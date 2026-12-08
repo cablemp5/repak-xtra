@@ -7,6 +7,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { BellOff, BellRing } from 'lucide-react'
 import ConfirmRow from './ConfirmRow'
 import { dismissible, dismissUpdateNotice, restoreUpdateNotice, useNotice } from './brokenMods'
+import { noticeKey } from './updateDismiss'
 
 /** The confirm's words for the notice it hides: what goes, what it means, and how it comes back. */
 export const dismissAsk = (kind?: string) => {
@@ -39,7 +40,8 @@ export function UpdateNoticeAction({ path, variant, onDone }: { path: string; va
   const item = useRef<HTMLElement | null>(null)
   const [back, setBack] = useState(false)
   useEffect(() => { if (back && !asking) { item.current?.focus({ preventScroll: true }); setBack(false) } }, [back, asking])
-  if (!dismissed && !dismissible(verdict)) return null
+  // only on the copy the verdict is about: an on and an off copy share one verdict entry, each with its own dismissal
+  if (!dismissed && (!dismissible(verdict) || noticeKey(verdict!.path) !== noticeKey(path))) return null
   const label = dismissed ? 'Show notices again' : 'Dismiss notice'
   const act = () => {
     if (dismissed) { restoreUpdateNotice(path); onDone?.(); return }
