@@ -263,7 +263,7 @@ function OnboardingTour({ isOpen, onClose }: OnboardingTourProps) {
 
                         <div className="onboarding-actions">
                             <button className="onboarding-skip-btn" onClick={onClose} style={{ opacity: '0.7' }}>
-                                Skip Tour
+                                Skip tour
                             </button>
                             {!isFirst && (
                                 <button
