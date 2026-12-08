@@ -148,3 +148,4 @@
 - Changed the header's view tabs to be a little wider
 - Changed the Galacta Converter button to show in the header by default, like the KO Editor, Sounds, and Mod Updater, keeping any choice made in Settings > Header buttons
 - Fixed emote previews playing no sound when reading the game's sound names timed out after a game update: a timed-out read is tried once more on its own, and a read that still fails shows an error instead of saving a wrong preview
+- Changed the Galacta Converter's portrait controls to one Always, Mod's own, or Off setting on top and a menu on each row that names the skin card the mod gets, so one mod can use a different choice
