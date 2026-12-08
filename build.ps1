@@ -162,7 +162,7 @@ if ($Release -or $Installer) {
     $exeStem = [IO.Path]::GetFileNameWithoutExtension($exeName)
     $overlay = [ordered]@{ productName = $product; mainBinaryName = $exeStem; version = $appVer; bundle = [ordered]@{
         licenseFile = $license; resources = $resources
-        windows = @{ nsis = [ordered]@{ headerImage = (Resolve-Path "$brand\header.bmp").Path; sidebarImage = (Resolve-Path "$brand\sidebar.bmp").Path; installerIcon = (Resolve-Path repak-x\icons\RepakIcon.ico).Path } } } }
+        windows = @{ nsis = [ordered]@{ sidebarImage = (Resolve-Path "$brand\sidebar.bmp").Path; installerIcon = (Resolve-Path repak-x\icons\RepakIcon.ico).Path } } } }
     $config = Join-Path $work.FullName 'tauri.installer.json'
     [IO.File]::WriteAllText($config, ($overlay | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding $false))
     # The bundler takes the exe under its shipped name from cargo's folder

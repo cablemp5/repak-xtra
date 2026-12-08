@@ -6,10 +6,18 @@
 
 use serde::Serialize;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+fn is_test_build() -> bool {
+    option_env!("REPAKXTRA_BUILD") == Some("test")
+}
 
 fn shortcut_name() -> &'static str {
-    if option_env!("REPAKXTRA_BUILD") == Some("test") { "repakxtratest.lnk" } else { "repakxtra.lnk" }
+    shortcut_name_for(is_test_build())
+}
+
+fn shortcut_name_for(test: bool) -> &'static str {
+    if test { "repakxtratest.lnk" } else { "repakxtra.lnk" }
 }
 const SCRIPT: &str = "$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:RX_LNK); $s.TargetPath = $env:RX_EXE; \
     $s.WorkingDirectory = $env:RX_DIR; $s.IconLocation = $env:RX_EXE + ',0'; $s.Description = $env:RX_NAME; $s.Save()";
@@ -19,20 +27,45 @@ fn shortcut() -> Option<PathBuf> {
     dirs::desktop_dir().map(|d| d.join(shortcut_name()))
 }
 
-/// Every name a desktop shortcut to this copy can have: the app's own, and for an installed copy (setup's
-/// uninstall.exe beside the exe) the `<product>.lnk` its setup's finish page makes. The product is the installer's
-/// (a test setup's is "<app> test"), so a zip copy, whose product is the template's, never counts it.
-fn shortcut_names(own: &str, product: &str, installed: bool) -> Vec<String> {
-    let mut names = vec![own.to_string()];
-    let setup = format!("{product}.lnk");
-    if installed && !product.is_empty() && !names.contains(&setup) {
-        names.push(setup);
-    }
-    names
+/// The product name build.ps1 gives this copy's setup (its `$product`: the app's name, "<app> test" for a test setup),
+/// so the `<product>.lnk` the setup's finish page makes. Never the app's package info: that is tauri.conf.json's
+/// productName, compiled in before build.ps1 writes the installer's own product name.
+fn setup_shortcut_name(test: bool) -> String {
+    let app = crate::xtra_edition::APP_NAME;
+    if test { format!("{app} test.lnk") } else { format!("{app}.lnk") }
 }
 
-fn any_on(desktop: &std::path::Path, names: &[String]) -> bool {
-    names.iter().any(|n| desktop.join(n).exists())
+/// Whether the desktop holds a shortcut to this copy: its own name (by name alone, as before: shortcut_create refuses
+/// that name whatever it points at), or for an installed copy (setup's uninstall.exe beside the exe) the setup's
+/// `<product>.lnk`, counted only when it opens this exe. A target that cannot be read or found counts, so a shortcut
+/// the check cannot see into never brings back a Create button.
+fn on_desktop(desktop: &Path, test: bool, exe: Option<&Path>, target_of: impl Fn(&Path) -> Option<PathBuf>) -> bool {
+    let own = desktop.join(shortcut_name_for(test));
+    if own.exists() {
+        return true;
+    }
+    let Some(exe) = exe else { return false };
+    let installed = exe.parent().is_some_and(|d| d.join("uninstall.exe").is_file());
+    let setup = desktop.join(setup_shortcut_name(test));
+    if !installed || setup == own || !setup.exists() {
+        return false;
+    }
+    match target_of(&setup).and_then(|t| std::fs::canonicalize(t).ok()) {
+        Some(target) => std::fs::canonicalize(exe).is_ok_and(|e| e == target),
+        None => true,
+    }
+}
+
+/// The target of a .lnk, read with WScript.Shell as xtra_migrate.rs does (the path only through the environment).
+fn lnk_target(lnk: &Path) -> Option<PathBuf> {
+    let out = crate::hidden_command("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", "(New-Object -ComObject WScript.Shell).CreateShortcut($env:RX_LNK).TargetPath"])
+        .env_remove("PSModulePath")
+        .env("RX_LNK", lnk)
+        .output()
+        .ok()?;
+    let said = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (out.status.success() && !said.is_empty()).then(|| PathBuf::from(said))
 }
 
 #[derive(Serialize)]
@@ -41,10 +74,9 @@ pub struct ShortcutStatus {
 }
 
 #[tauri::command(async)]
-pub fn shortcut_status(app: tauri::AppHandle) -> ShortcutStatus {
-    let installed = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("uninstall.exe").is_file())).unwrap_or(false);
-    let names = shortcut_names(shortcut_name(), &app.package_info().name, installed);
-    ShortcutStatus { exists: dirs::desktop_dir().is_some_and(|d| any_on(&d, &names)) }
+pub fn shortcut_status() -> ShortcutStatus {
+    let exe = std::env::current_exe().ok();
+    ShortcutStatus { exists: dirs::desktop_dir().is_some_and(|d| on_desktop(&d, is_test_build(), exe.as_deref(), lnk_target)) }
 }
 
 /// Puts repakxtra.lnk on the desktop, pointing at this repakxtra.exe (its icon, its folder as the start folder).
@@ -104,15 +136,72 @@ mod tests {
         assert_eq!(std::fs::read(&lnk).unwrap(), b"first");
     }
 
+    /// A desktop and an installed copy (setup's uninstall.exe beside its exe), as the setup leaves them.
+    fn installed_copy() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+        let root = tempfile::tempdir().unwrap();
+        let (desktop, dir) = (root.path().join("Desktop"), root.path().join("Programs"));
+        std::fs::create_dir_all(&desktop).unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("repakxtra.exe");
+        std::fs::write(&exe, b"exe").unwrap();
+        std::fs::write(dir.join("uninstall.exe"), b"exe").unwrap();
+        (root, desktop, exe)
+    }
+
     #[test]
     fn an_installed_copy_counts_the_shortcut_its_setup_made() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("repakxtra test.lnk"), b"lnk").unwrap();
-        // the test setup's finish page names it after its product, the app's own name has no space
-        assert!(super::any_on(dir.path(), &super::shortcut_names("repakxtratest.lnk", "repakxtra test", true)));
-        // a zip copy (no setup) never takes another app's shortcut for its own
-        assert!(!super::any_on(dir.path(), &super::shortcut_names("repakxtratest.lnk", "repakxtra test", false)));
-        assert_eq!(super::shortcut_names("repakxtra.lnk", "repakxtra", true), vec!["repakxtra.lnk".to_string()]);
+        let app = crate::xtra_edition::APP_NAME;
+        for (test, setup_lnk) in [(false, format!("{app}.lnk")), (true, format!("{app} test.lnk"))] {
+            let (_root, desktop, exe) = installed_copy();
+            let to_me = |_: &std::path::Path| Some(exe.clone());
+            assert!(!super::on_desktop(&desktop, test, Some(&exe), to_me), "an empty desktop (test {test})");
+            // a shortcut named after another app (the bundler template's product) is never this copy's
+            std::fs::write(desktop.join("RepakX.lnk"), b"lnk").unwrap();
+            assert!(!super::on_desktop(&desktop, test, Some(&exe), to_me), "RepakX.lnk (test {test})");
+            // the one build.ps1's setup makes: "repakxtra.lnk" for a stable copy, "repakxtra test.lnk" for a test copy
+            std::fs::write(desktop.join(&setup_lnk), b"lnk").unwrap();
+            assert!(super::on_desktop(&desktop, test, Some(&exe), to_me), "{setup_lnk} (test {test})");
+        }
+        // a zip copy (no setup beside it) never takes the test setup's shortcut for its own
+        let (_root, desktop, exe) = installed_copy();
+        std::fs::remove_file(exe.parent().unwrap().join("uninstall.exe")).unwrap();
+        std::fs::write(desktop.join(format!("{app} test.lnk")), b"lnk").unwrap();
+        assert!(!super::on_desktop(&desktop, true, Some(&exe), |_| Some(exe.clone())));
+    }
+
+    #[test]
+    fn the_setups_shortcut_counts_only_when_it_opens_this_copy() {
+        let (root, desktop, exe) = installed_copy();
+        let other = root.path().join("other.exe");
+        std::fs::write(&other, b"exe").unwrap();
+        std::fs::write(desktop.join(format!("{} test.lnk", crate::xtra_edition::APP_NAME)), b"lnk").unwrap();
+        assert!(!super::on_desktop(&desktop, true, Some(&exe), |_| Some(other.clone())), "another copy's shortcut");
+        // unreadable, or pointing at nothing that exists: counted, so the check never shows Create for a link it cannot read
+        assert!(super::on_desktop(&desktop, true, Some(&exe), |_| None));
+        assert!(super::on_desktop(&desktop, true, Some(&exe), |_| Some(root.path().join("gone.exe"))));
+        // the app's own name counts by name, as before (shortcut_create refuses that name whatever it points at)
+        std::fs::write(desktop.join("repakxtratest.lnk"), b"lnk").unwrap();
+        assert!(super::on_desktop(&desktop, true, Some(&exe), |_| Some(other.clone())));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn reads_a_shortcuts_target() {
+        let (_root, desktop, exe) = installed_copy();
+        let lnk = desktop.join("made.lnk");
+        let ok = crate::hidden_command("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", super::SCRIPT])
+            .env_remove("PSModulePath")
+            .env("RX_LNK", &lnk)
+            .env("RX_EXE", &exe)
+            .env("RX_DIR", exe.parent().unwrap())
+            .env("RX_NAME", "x")
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok);
+        let target = super::lnk_target(&lnk).unwrap();
+        assert_eq!(std::fs::canonicalize(target).unwrap(), std::fs::canonicalize(&exe).unwrap());
     }
 
     #[test]

@@ -64,7 +64,6 @@ ${StrLoc}
 !define LICENSE "{{license}}"
 !define INSTALLERICON "{{installer_icon}}"
 !define SIDEBARIMAGE "{{sidebar_image}}"
-!define HEADERIMAGE "{{header_image}}"
 !define MAINBINARYNAME "{{main_binary_name}}"
 !define MAINBINARYSRCPATH "{{main_binary_path}}"
 !define BUNDLEID "{{bundle_id}}"
@@ -439,12 +438,22 @@ Function RunMainBinary
   nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" ""
 FunctionEnd
 
-; repakxtra: the finish page's checkbox asked for it, so it is made even when the install ran with /NS
+; repakxtra: the finish page's checkbox asked for it, so it is made even when the install ran with /NS. An existing
+; <product>.lnk is kept as it is (its arguments, icon, and hotkey are the user's): only its target moves to this exe
+; when it points elsewhere. A new one is made only when none exists
 Function FinishDesktopShortcut
   ${If} $DesktopShortcutDone = 1
     Return
   ${EndIf}
   StrCpy $DesktopShortcutDone 1
+  ${If} ${FileExists} "$DESKTOP\${PRODUCTNAME}.lnk"
+    !insertmacro IsShortcutTarget "$DESKTOP\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
+    Pop $0
+    ${If} $0 = 0
+      !insertmacro SetShortcutTarget "$DESKTOP\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
+    ${EndIf}
+    Return
+  ${EndIf}
   CreateShortcut "$DESKTOP\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
   !insertmacro SetLnkAppUserModelId "$DESKTOP\${PRODUCTNAME}.lnk"
 FunctionEnd
@@ -778,6 +787,10 @@ Section Install
   ${If} $PassiveMode = 1
   ${OrIf} ${Silent}
     Call CreateOrUpdateDesktopShortcut
+  ${Else}
+    ; an interactive run makes it from the finish page's checkbox, but a shortcut to the old exe name still moves to
+    ; the new one whatever that box says (CreateOrUpdateDesktopShortcut's first step)
+    Call RetargetOldDesktopShortcut
   ${EndIf}
 
   !ifmacrodef NSIS_HOOK_POSTINSTALL
@@ -1002,6 +1015,15 @@ Function CreateOrUpdateStartMenuShortcut
     CreateShortcut "$SMPROGRAMS\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
     !insertmacro SetLnkAppUserModelId "$SMPROGRAMS\${PRODUCTNAME}.lnk"
   !endif
+FunctionEnd
+
+; repakxtra: CreateOrUpdateDesktopShortcut's migration step on its own, for an interactive install (Section Install)
+Function RetargetOldDesktopShortcut
+  !insertmacro IsShortcutTarget "$DESKTOP\${PRODUCTNAME}.lnk" "$INSTDIR\$OldMainBinaryName"
+  Pop $0
+  ${If} $0 = 1
+    !insertmacro SetShortcutTarget "$DESKTOP\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
+  ${EndIf}
 FunctionEnd
 
 Function CreateOrUpdateDesktopShortcut
