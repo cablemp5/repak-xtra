@@ -35,14 +35,18 @@ fn setup_shortcut_name(test: bool) -> String {
     if test { format!("{app} test.lnk") } else { format!("{app}.lnk") }
 }
 
-/// Whether the desktop holds a shortcut to this copy: its own name (by name alone, as before: shortcut_create refuses
-/// that name whatever it points at), or for an installed copy (setup's uninstall.exe beside the exe) the setup's
-/// `<product>.lnk`, counted only when it opens this exe. A link whose target cannot be read counts, so a shortcut the
-/// check cannot see into never brings back a Create button. A target read fine but gone does not count.
+/// Whether the desktop holds a shortcut to this copy: its own name unless it opens another exe that exists (a ZIP copy
+/// in another folder), or for an installed copy (setup's uninstall.exe beside the exe) the setup's `<product>.lnk`,
+/// counted only when it opens this exe. A link whose target cannot be read counts, so a shortcut the check cannot see
+/// into never brings back a Create button. A setup link read fine but gone does not count.
 fn on_desktop(desktop: &Path, test: bool, exe: Option<&Path>, target_of: impl Fn(&Path) -> Option<PathBuf>) -> bool {
     let own = desktop.join(shortcut_name_for(test));
+    let opens = |target: PathBuf, exe: &Path| std::fs::canonicalize(target).is_ok_and(|t| std::fs::canonicalize(exe).is_ok_and(|e| e == t));
     if own.exists() {
-        return true;
+        let elsewhere = exe.is_some_and(|exe| target_of(&own).is_some_and(|t| t.is_file() && !opens(t, exe)));
+        if !elsewhere {
+            return true;
+        }
     }
     let Some(exe) = exe else { return false };
     let installed = exe.parent().is_some_and(|d| d.join("uninstall.exe").is_file());
@@ -51,7 +55,7 @@ fn on_desktop(desktop: &Path, test: bool, exe: Option<&Path>, target_of: impl Fn
         return false;
     }
     match target_of(&setup) {
-        Some(target) => std::fs::canonicalize(target).is_ok_and(|t| std::fs::canonicalize(exe).is_ok_and(|e| e == t)),
+        Some(target) => opens(target, exe),
         None => true,
     }
 }
@@ -93,7 +97,9 @@ pub fn shortcut_status() -> ShortcutStatus {
 pub async fn shortcut_create() -> Result<(), String> {
     let lnk = shortcut().ok_or("Windows did not say where the desktop is.")?;
     if lnk.exists() {
-        return Err("A desktop shortcut for this copy already exists.".into());
+        // shortcut_status counts a link with this name unless it opens another copy, so that is why Create was offered
+        let name = shortcut_name().trim_end_matches(".lnk");
+        return Err(format!("A desktop shortcut named {name} already opens another copy. It stays as it is."));
     }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let dir = exe.parent().ok_or("repakxtra's folder is unknown.")?.to_path_buf();
@@ -189,9 +195,16 @@ mod tests {
         assert!(super::on_desktop(&desktop, true, Some(&exe), |_| None));
         // read fine but pointing at a file that is gone: not a shortcut to this copy
         assert!(!super::on_desktop(&desktop, true, Some(&exe), |_| Some(root.path().join("gone.exe"))));
-        // the app's own name counts by name, as before (shortcut_create refuses that name whatever it points at)
-        std::fs::write(desktop.join("repakxtratest.lnk"), b"lnk").unwrap();
-        assert!(super::on_desktop(&desktop, true, Some(&exe), |_| Some(other.clone())));
+        // the app's own name pointing at another copy that exists (a ZIP copy): not this copy's shortcut
+        let own = desktop.join("repakxtratest.lnk");
+        std::fs::write(&own, b"lnk").unwrap();
+        assert!(!super::on_desktop(&desktop, true, Some(&exe), |_| Some(other.clone())), "own name, another copy");
+        // the own name opening this copy, unreadable, or pointing at a file that is gone still counts
+        assert!(super::on_desktop(&desktop, true, Some(&exe), |l| Some(if l == own { exe.clone() } else { other.clone() })));
+        assert!(super::on_desktop(&desktop, true, Some(&exe), |l| if l == own { None } else { Some(other.clone()) }));
+        assert!(super::on_desktop(&desktop, true, Some(&exe), |l| Some(if l == own { root.path().join("gone.exe") } else { other.clone() })));
+        // the own name pointing elsewhere, but the setup's link opens this copy
+        assert!(super::on_desktop(&desktop, true, Some(&exe), |l| Some(if l == own { other.clone() } else { exe.clone() })));
     }
 
     #[cfg(windows)]

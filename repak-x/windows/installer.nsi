@@ -425,7 +425,19 @@ Var AppStartMenuFolder
 !define MUI_FINISHPAGE_SHOWREADME_TEXT "Create a desktop shortcut"
 !define MUI_FINISHPAGE_SHOWREADME_FUNCTION FinishDesktopShortcut
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW FinishShow
 !insertmacro MUI_PAGE_FINISH
+
+; repakxtra: /UPDATE or /NS (outside an MSI migration) makes no desktop shortcut, so the box shows unticked and greyed
+Function FinishShow
+  ${If} $WixMode = 0
+    ${If} $UpdateMode = 1
+    ${OrIf} $NoShortcutMode = 1
+      ${NSD_Uncheck} $mui.FinishPage.ShowReadme
+      EnableWindow $mui.FinishPage.ShowReadme 0
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
 
 ; repakxtra: Finish runs Open before the shortcut checkbox, so Open makes a ticked shortcut first: the app's setup step
 ; must already see it when the window loads
@@ -438,15 +450,22 @@ Function RunMainBinary
   nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" ""
 FunctionEnd
 
-; repakxtra: the finish page's checkbox asked for it. An existing <product>.lnk is kept as it is (its arguments, icon,
-; and hotkey are the user's): only its target moves to this exe when it points elsewhere. A new one is made only when
-; none exists, and, as stock CreateOrUpdateDesktopShortcut does, never in an update (/UPDATE) or with /NS unless the
-; install migrates from the MSI
+; repakxtra: the finish page's checkbox asked for it. As stock CreateOrUpdateDesktopShortcut does, nothing happens in an
+; update (/UPDATE) or with /NS unless the install migrates from the MSI (the finish page unticks and greys the box then,
+; FinishShow): an old link's move to the new exe is RetargetOldDesktopShortcut's job in the Install section. Otherwise an
+; existing <product>.lnk is kept as it is (its arguments, icon, and hotkey are the user's): only its target moves to this
+; exe when it points elsewhere. A new one is made only when none exists
 Function FinishDesktopShortcut
   ${If} $DesktopShortcutDone = 1
     Return
   ${EndIf}
   StrCpy $DesktopShortcutDone 1
+  ${If} $WixMode = 0
+    ${If} $UpdateMode = 1
+    ${OrIf} $NoShortcutMode = 1
+      Return
+    ${EndIf}
+  ${EndIf}
   ${If} ${FileExists} "$DESKTOP\${PRODUCTNAME}.lnk"
     !insertmacro IsShortcutTarget "$DESKTOP\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
     Pop $0
@@ -454,12 +473,6 @@ Function FinishDesktopShortcut
       !insertmacro SetShortcutTarget "$DESKTOP\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
     ${EndIf}
     Return
-  ${EndIf}
-  ${If} $WixMode = 0
-    ${If} $UpdateMode = 1
-    ${OrIf} $NoShortcutMode = 1
-      Return
-    ${EndIf}
   ${EndIf}
   CreateShortcut "$DESKTOP\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
   !insertmacro SetLnkAppUserModelId "$DESKTOP\${PRODUCTNAME}.lnk"
