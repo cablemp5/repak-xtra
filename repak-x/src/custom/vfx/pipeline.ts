@@ -605,7 +605,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
         // (the copy an earlier update damaged is never kept as the original: it goes to Recently deleted)
         const retainOriginal = missing > 0
         report.placed = await invoke<Placed>('xtra_vfx_place', { source: src, stagedBase: base, turnOffOriginal: retainOriginal || (o.turnOffOriginal ?? true), keepName: o.keepName ?? true, trashOriginal: !retainOriginal && (from !== src || (o.trashOriginal ?? false)), partial: report.counts.left > 0 })
-        if (kept && /\.bak_repak$/i.test(report.placed.fixed) && await invoke('toggle_mod', { modPath: report.placed.fixed }).then(() => true, () => false)) {
+        if (kept && /\.bak_repak$/i.test(report.placed.fixed) && await invoke('xtra_vfx_turn_on', { modPath: report.placed.fixed }).then(() => true, () => false)) { // its door (xtra_never_touch guarded)
           report.placed.fixed = flippedPath(report.placed.fixed)
           log('It was off because it could crash the game: the update is on.')
         }

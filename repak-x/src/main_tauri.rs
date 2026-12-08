@@ -9640,6 +9640,7 @@ fn main() {
             xtra_vfx::xtra_vfx_place,
             xtra_vfx::xtra_vfx_ready,
             xtra_vfx::xtra_vfx_turn_off, // repakxtra
+            xtra_vfx::xtra_vfx_turn_on, // repakxtra: the Mod Updater's own switch on, through its door
             xtra_safe_off::xtra_safe_off_allow, // repakxtra
             xtra_safe_off::xtra_safe_off_kept, // repakxtra
             xtra_usmap_diff::xtra_layout_moves, // repakxtra

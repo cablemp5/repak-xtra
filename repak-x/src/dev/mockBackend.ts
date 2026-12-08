@@ -616,6 +616,7 @@ function mockVfx(cmd: string, args: any): unknown {
     case 'xtra_vfx_stamp': return null
     case 'xtra_layout_moves': return { newest: { build: 3984769, from: 3962284, structs: ['MaterialInstanceBasePropertyOverrides', 'MassSummonedPawnBase'] }, notHandled: ['MassSummonedPawnBase'] }
     case 'xtra_safe_off_allow': return null
+    case 'xtra_vfx_turn_on': return String(args?.modPath ?? '').replace(/\.bak_repak$/i, '.pak')
     case 'xtra_vfx_turn_off': return /\.pak$/i.test(String(args?.modPath ?? '')) ? String(args.modPath).replace(/\.pak$/i, '.bak_repak') : null
     // repakxtra: materials in an older layout (xtra_mi_layout.rs): mock.relayout = 'rewrote', 'failed' or 'error'
     case 'xtra_vfx_relayout': {

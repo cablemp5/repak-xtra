@@ -91,9 +91,15 @@ fn decrypt_to(toc: &Path, out: &Path, work: &Path) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(test)]
+fn decrypt(mod_path: &Path) -> Result<PathBuf, String> {
+    decrypt_with(mod_path, &|_, _| Ok(()))
+}
+
 /// Decrypts the mod at `mod_path` (its .pak, .bak_repak or .utoc) in place. Its file time stays (an install's, so the
 /// date checks still know when it was made). Returns its .utoc. One refused for the moment says so (xtra_ops refused).
-fn decrypt(mod_path: &Path) -> Result<PathBuf, String> {
+/// `guard` is the Mod Updater's door (xtra_never_touch guarded), asked before it decrypts and again right before the swap.
+fn decrypt_with(mod_path: &Path, guard: &dyn Fn(&[PathBuf], &[PathBuf]) -> Result<(), String>) -> Result<PathBuf, String> {
     crate::xtra_identity::upstream_guard().map_err(crate::xtra_ops::refused)?;
     let (toc, cas) = (companion(mod_path, "utoc"), companion(mod_path, "ucas"));
     if !toc.is_file() || !cas.is_file() {
@@ -110,6 +116,8 @@ fn decrypt(mod_path: &Path) -> Result<PathBuf, String> {
         held.map_or(Ok(()), |e| Err(crate::xtra_ops::refusal(e)))
     };
     allowed()?;
+    let touched = || -> Vec<PathBuf> { [toc.clone(), cas.clone()].into_iter().chain(crate::xtra_bundle::mains(&toc).into_iter().filter(|p| p.is_file())).collect() };
+    guard(&touched(), &[])?; // repakxtra: read now, under the gate, before anything is decrypted
     let parent = toc.parent().ok_or("The mod has no folder")?;
     // a staging folder the start-up sweep removes if this is cut short (xtra_bundle::sweep_staging)
     let work = tempfile::Builder::new().prefix(".repakxtra-encrypt-").tempdir_in(parent).map_err(|e| e.to_string())?;
@@ -118,7 +126,8 @@ fn decrypt(mod_path: &Path) -> Result<PathBuf, String> {
     let out_cas = companion(&out, "ucas");
     crate::xtra_made::stamp(&[&out, &out_cas], crate::xtra_made::made_at(&toc));
     allowed()?; // the game may have started, or loaded it, while it was decrypted
-    crate::xtra_lock::strictly(|| crate::xtra_bundle::replace_all(&[(out, toc.clone()), (out_cas, cas)])).map_err(crate::xtra_ops::refusal)?;
+    guard(&touched(), &[])?; // repakxtra: and right before the swap: one swapped in meanwhile is read too
+    crate::xtra_lock::strictly(|| crate::xtra_bundle::replace_all(&[(out, toc.clone()), (out_cas, cas)])).map_err(crate::xtra_ops::refusal)?; // door: guarded above
     encrypted(&toc); // read again now: the decrypted one has the size and time of the one before it
     Ok(toc)
 }
@@ -132,7 +141,7 @@ pub fn xtra_mod_encrypted(mod_path: String) -> Result<bool, String> {
 /// pipeline.ts: decrypts the mod at `mod_path` in place (a decrypt-only update). Returns its .utoc.
 #[tauri::command]
 pub async fn xtra_decrypt_mod(mod_path: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || decrypt(Path::new(&mod_path)).map(|p| p.to_string_lossy().into_owned())).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || decrypt_with(Path::new(&mod_path), &crate::xtra_never_touch::guarded).map(|p| p.to_string_lossy().into_owned())).await.map_err(|e| e.to_string())?
 }
 
 /// pipeline.ts, Keep mods encrypted: the packed update at `utoc` (in the run's own folder, not the mods folder)
@@ -240,6 +249,27 @@ mod tests {
             let shown = no_key(&format!("bad request {k} and {k}"));
             assert_eq!(shown, "bad request (key) and (key)");
         }
+    }
+
+    #[test]
+    fn decrypt_asks_the_mod_updaters_door_before_it_changes_anything() {
+        // the bundle beside the encrypted .utoc is a screen shake or FOV slider mod (its .pak part says so): nothing is
+        // decrypted or swapped
+        use crate::xtra_lock::test::*;
+        let f = Fake::new(&["A_P.ucas"]);
+        std::fs::write(f.p("A_P.pak"), "../../../Marvel/Content/FOV/BP_Fov.uasset").unwrap();
+        let toc = f.p("A_P.utoc");
+        let mut head = b"-==--==--==--==-".to_vec();
+        head.resize(144, 0);
+        head[80] = 11;
+        std::fs::write(&toc, head).unwrap();
+        let before = f.tree();
+        let read = |p: &Path| -> Result<Vec<String>, String> { Ok(String::from_utf8_lossy(&std::fs::read(p).map_err(|e| e.to_string())?).lines().map(String::from).collect()) };
+        let asked = std::cell::Cell::new(0);
+        let guard = |t: &[PathBuf], d: &[PathBuf]| { asked.set(asked.get() + 1); crate::xtra_never_touch::guarded_with(t, d, &read) };
+        assert_eq!(decrypt_with(&toc, &guard), Err(crate::xtra_never_touch::refusal()));
+        assert_eq!(asked.get(), 1, "asked before decrypting");
+        assert_eq!(f.tree(), before, "nothing changed");
     }
 
     #[test]

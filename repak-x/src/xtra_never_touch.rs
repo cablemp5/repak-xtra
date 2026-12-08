@@ -3,10 +3,8 @@
 //! update from the updater's verdicts (xtra_broken hand_out), and the Mod Updater refuses it at its door, changing
 //! nothing on disk. A mod whose listing cannot be read is treated as today: no badge it cannot prove.
 
-use std::path::Path;
-use std::sync::{Arc, Mutex};
-
-use crate::AppState;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 /// What the Mod Updater says when it refuses one.
 pub(crate) const REFUSED: &str = "The Mod Updater never changes a screen shake or FOV slider mod, so it left this one as it is.";
@@ -61,73 +59,134 @@ pub(crate) fn refusal() -> String {
     crate::xtra_ops::refused(format!("[never] {REFUSED}"))
 }
 
-/// The Mod Updater's door: a refusal (marked refused, one plain sentence) for a never-touch mod.
-pub(crate) fn door(files: &[String]) -> Result<(), String> {
-    if never_touch(files) { Err(refusal()) } else { Ok(()) }
-}
+/// One index of a mod read as written: a .utoc's paths (mount root and all) or a main file's .pak listing. Err when it
+/// cannot be read. Passed in, so the tests run without the native reader.
+pub(crate) type Read<'a> = &'a dyn Fn(&Path) -> Result<Vec<String>, String>;
 
-/// The door for an update of a mod (`mod_files`) that starts from another file (`source_files`, its kept original): both
-/// are asked. Old rule: the mod only.
-pub(crate) fn door_from(mod_files: &[String], source_files: &[String]) -> Result<(), String> {
-    door(mod_files).and_then(|()| door(source_files))
-}
-
-/// door_from for the mod at `mod_path` and the file its update starts from (`source`), by the app's listings of both. One
-/// that cannot be read is let through, as today.
-pub(crate) fn door_at(mod_path: &Path, source: &Path, state: &Arc<Mutex<AppState>>) -> Result<(), String> {
-    let files = |p: &Path| crate::compute_mod_details(&listing_file(p), state).map(|d| d.files).unwrap_or_default();
-    door_from(&files(mod_path), &files(source))
-}
-
-/// The file whose listing says what the mod at `path` is: the exact copy asked about when it is a main file there (an off
-/// copy is never read through the on one beside it), else its first main file.
-fn listing_file(path: &Path) -> std::path::PathBuf {
-    if crate::xtra_bundle::is_main(path) && path.is_file() {
-        return path.to_path_buf();
-    }
-    crate::xtra_bundle::mains(path).into_iter().find(|p| p.is_file()).unwrap_or_else(|| path.to_path_buf())
-}
-
-/// The files of the mod at `path`, read now from its own files, never from a cached listing (a mod replaced since keeps
-/// no old answer): the .utoc's paths as written, mount root and all, else the .pak's. Err when they cannot be read.
-fn fresh_files(path: &Path) -> Result<Vec<String>, String> {
-    let main = listing_file(path);
-    let _reading = crate::xtra_parse_guard::reading(&main, &format!("{:?}", crate::mod_fingerprint(&main)))?;
-    let utoc = crate::xtra_bundle::companion(&main, "utoc");
-    let pak = main.to_str().ok_or("The mod's name cannot be read")?.to_string();
-    // a reader that cannot start (its library missing) panics: that is a listing not read, never a crash of the command
+/// The native reader, through the crash-loop guard, never a cached listing. A reader that cannot start (its library
+/// missing) panics: that is an index not read, never a crash of the command.
+pub(crate) fn native_read(index: &Path) -> Result<Vec<String>, String> {
+    let _reading = crate::xtra_parse_guard::reading(index, &format!("{:?}", crate::mod_fingerprint(index)))?;
+    let p = index.to_path_buf();
     std::panic::catch_unwind(move || {
-        if utoc.is_file() {
-            return crate::utoc_utils::list_raw(&utoc);
+        if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("utoc")) {
+            return crate::utoc_utils::list_raw(&p);
         }
-        uasset_toolkit::list_pak(&pak, Some(crate::install_mod::AES_KEY_HEX), None).map(|l| l.files.into_iter().map(|e| e.path).collect()).map_err(|e| e.to_string())
+        let s = p.to_str().ok_or("The mod's name cannot be read")?;
+        uasset_toolkit::list_pak(s, Some(crate::install_mod::AES_KEY_HEX), None).map(|l| l.files.into_iter().map(|e| e.path).collect()).map_err(|e| e.to_string())
     })
     .unwrap_or_else(|_| Err("The mod's files could not be read".into()))
 }
 
-/// What the Mod Updater says when it cannot read a mod's files at the moment it would change them.
+/// The mods `touched` belongs to, each once, with the indexes that say what it is: every main file under any of its
+/// names (on, off, .pak.bak_repak, .pak_disabled) and its .utoc, the ones that exist, all of them (the same set the
+/// Library's listing reads, the .pak of a hybrid too). A mod none of whose files exist is left out (nothing of it moves).
+/// One with files but no index (a lone .ucas) has none, so it cannot be told.
+fn bundles(touched: &[PathBuf]) -> Vec<Vec<PathBuf>> {
+    let mut seen: Vec<PathBuf> = Vec::new();
+    let mut out = Vec::new();
+    for f in touched {
+        let base = crate::xtra_bundle::base(f);
+        if seen.iter().any(|b| crate::xtra_bundle::same_name(b, &base)) {
+            continue;
+        }
+        seen.push(base);
+        let mut idx: Vec<PathBuf> = crate::xtra_bundle::mains(f).into_iter().filter(|p| p.is_file()).collect();
+        let utoc = crate::xtra_bundle::companion(f, "utoc");
+        if utoc.is_file() {
+            idx.push(utoc);
+        }
+        if !idx.is_empty() || f.exists() || crate::xtra_bundle::companion(f, "ucas").is_file() {
+            out.push(idx);
+        }
+    }
+    out
+}
+
+/// What one mod is by its indexes read now: Some(true) never-touch, Some(false) not, None when one cannot be read or it
+/// has none (unknown is never "no").
+fn classify(idx: &[PathBuf], read: Read) -> Option<bool> {
+    if idx.is_empty() {
+        return None;
+    }
+    let mut files = Vec::new();
+    for i in idx {
+        files.extend(read(i).ok()?);
+    }
+    Some(never_touch(&files))
+}
+
+/// What the Mod Updater says when it cannot read or tell a mod's files at the moment it would change them.
 pub(crate) const UNSURE: &str = "The Mod Updater could not read this mod's files to make sure it is no screen shake or FOV slider mod, so it left it as it is. Try again.";
+/// What it says when a file it would put in place would land on another file.
+pub(crate) const OCCUPIED: &str = "Another file is already where the Mod Updater would put this one, so it left both as they are. Move one of them, then try again.";
 
-/// What the door says from a listing read now: one that cannot be read is refused, never guessed.
-fn door_read(files: Result<Vec<String>, String>) -> Result<(), String> {
-    files.map_or_else(|_| Err(crate::xtra_ops::refused(UNSURE)), |f| door(&f))
+/// The one door every file change the Mod Updater makes goes through (placement, Recently deleted, decrypt's swap, and
+/// turning a mod off or on), called under the mutation gate right before the change. Every mod `touched` is read now,
+/// never from a cache. Refused: a never-touch mod (tagged [never]), one that cannot be read or told (UNSURE, Try again),
+/// and a destination in `dest_occupied` that is taken, whatever Allow mod overwrite says.
+pub(crate) fn guarded(touched: &[PathBuf], dest_occupied: &[PathBuf]) -> Result<(), String> {
+    guarded_with(touched, dest_occupied, &native_read)
 }
 
-/// The door at the moment a mod's files move, go to Recently deleted, or turn off: its listing read fresh.
-pub(crate) fn at_move(path: &Path) -> Result<(), String> {
-    door_read(fresh_files(path))
+/// `guarded` with its reader passed in.
+pub(crate) fn guarded_with(touched: &[PathBuf], dest_occupied: &[PathBuf], read: Read) -> Result<(), String> {
+    if dest_occupied.iter().any(|d| d.exists()) {
+        return Err(crate::xtra_ops::refused(OCCUPIED));
+    }
+    for idx in bundles(touched) {
+        match classify(&idx, read) {
+            Some(false) => {}
+            Some(true) => return Err(refusal()),
+            None => return Err(crate::xtra_ops::refused(UNSURE)),
+        }
+    }
+    Ok(())
 }
 
-/// Whether the mod at `path` is never-touch by the app's listing of it. False when it cannot be read (as today).
-pub(crate) fn never_touch_at(path: &Path, state: &Arc<Mutex<AppState>>) -> bool {
-    crate::compute_mod_details(&listing_file(path), state).is_ok_and(|d| never_touch(&d.files))
+/// The ones of `mod_paths` the Mod Updater never touches, each read now. One that cannot be read or told makes the whole
+/// answer a refusal (UNSURE), never a "no": the pipeline stops before it extracts anything (pipeline.ts neverTouch).
+fn answer_with(mod_paths: &[String], read: Read) -> Result<Vec<String>, String> {
+    let mut never = Vec::new();
+    for p in mod_paths {
+        let idx = bundles(&[PathBuf::from(p)]).into_iter().next().unwrap_or_default();
+        match classify(&idx, read) {
+            Some(true) => never.push(p.clone()),
+            Some(false) => {}
+            None => return Err(crate::xtra_ops::refused(UNSURE)),
+        }
+    }
+    Ok(never)
 }
 
-/// The ones of `mod_paths` the Mod Updater never touches: the window and the pipeline ask before anything changes.
+/// Whether the mod at `path` is never-touch, for its notice (xtra_broken hand_out): read from its own files with the
+/// mount root kept (the relink hash keeps its own reading, xtra_fingerprints.rs), and kept while its indexes keep their
+/// size and time. False when it cannot be read: no mark it cannot prove.
+pub(crate) fn never_touch_at(path: &Path) -> bool {
+    cached_with(path, &native_read)
+}
+
+fn cached_with(path: &Path, read: Read) -> bool {
+    type Seen = std::collections::HashMap<PathBuf, (String, bool)>;
+    static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
+    let idx = bundles(&[path.to_path_buf()]).into_iter().next().unwrap_or_default();
+    let id: String = idx.iter().map(|p| format!("{}|{:?};", p.display(), crate::xtra_broken::file_stamp(p))).collect();
+    let key = crate::xtra_bundle::base(path);
+    if let Some((was, never)) = SEEN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().get(&key) {
+        if *was == id {
+            return *never;
+        }
+    }
+    let Some(never) = classify(&idx, read) else { return false };
+    SEEN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().insert(key, (id, never));
+    never
+}
+
+/// The ones of `mod_paths` the Mod Updater never touches: the window and the pipeline ask before anything is read or
+/// changed. A refusal (UNSURE) when one cannot be told.
 #[tauri::command]
-pub async fn xtra_vfx_never_touch(mod_paths: Vec<String>, state: tauri::State<'_, Arc<Mutex<AppState>>>) -> Result<Vec<String>, String> {
-    let state = state.inner().clone();
-    crate::blocking(move || Ok(mod_paths.into_iter().filter(|p| never_touch_at(Path::new(p), &state)).collect())).await
+pub async fn xtra_vfx_never_touch(mod_paths: Vec<String>) -> Result<Vec<String>, String> {
+    crate::blocking(move || answer_with(&mod_paths, &native_read)).await
 }
 
 #[cfg(test)]
@@ -149,55 +208,94 @@ mod tests {
         assert!(!never_touch(&v(&["OtherProject/Content/FOV/BP_Test.uasset", "/Game/Marvel/Weapons/CameraShake_Recoil_1045.uasset"])), "another project, recoil");
     }
 
-    #[test]
-    fn an_update_from_a_protected_original_is_refused() {
-        // the mod itself is ordinary, the kept original it would start from is an FOV slider
-        assert!(door_from(&v(&["/Game/Marvel/VFX/MI_Glow.uasset"]), &v(&["/Game/FOV/BP_FovSettingsHandler.uasset"])).is_err());
-        assert!(door_from(&v(&["/Game/Marvel/VFX/MI_Glow.uasset"]), &v(&["/Game/Marvel/VFX/MI_Glow.uasset"])).is_ok());
+    /// A reader for fixtures: a file's text is its listing, one path a line, and "!" cannot be read.
+    fn fake(p: &Path) -> Result<Vec<String>, String> {
+        let t = std::fs::read_to_string(p).map_err(|e| e.to_string())?;
+        if t == "!" { Err("unreadable".into()) } else { Ok(t.lines().map(String::from).collect()) }
     }
+
+    fn put(d: &Path, name: &str, listing: &str) -> PathBuf {
+        let p = d.join(name);
+        std::fs::write(&p, listing).unwrap();
+        p
+    }
+
+    const FOV: &str = "../../../Marvel/Content/FOV/BP_FovSettingsHandler.uasset";
+    const SHAKE: &str = "Marvel/Content/Marvel/AbilitySystem/CameraShake_1.uasset";
+    const GLOW: &str = "../../../Marvel/Content/Marvel/VFX/MI_Glow.uasset";
 
     #[test]
     fn a_folder_under_no_mount_root_the_game_knows_is_not_the_games() {
         // a path with no game root (another project, or none) never counts as the game's FOV folder: unsure is no mark
-        for f in ["../../../FOV/BP_Test.uasset", "FOV/BP_Test.uasset", "Engine/Content/FOV/BP_Test.uasset", "Other/FOV/CameraShake_X.uasset"] {
+        for f in ["../../../FOV/BP_Test.uasset", "FOV/BP_Test.uasset", "Engine/Content/FOV/BP_Test.uasset", "Other/FOV/CameraShake_X.uasset", "../../../OtherProject/Content/FOV/BP_Test.uasset"] {
             assert!(!never_touch(&v(&[f])), "{f}");
         }
     }
 
     #[test]
-    fn the_exact_copy_asked_about_is_the_one_read() {
-        let d = tempfile::tempdir().unwrap();
-        for f in ["Glow_9999999_P.pak", "Glow_9999999_P.bak_repak"] {
-            std::fs::write(d.path().join(f), "x").unwrap();
+    fn a_lone_off_name_still_goes_through_the_door() {
+        // every main name a mod can have is read, not the first of a few: .pak_disabled and .pak.bak_repak alone too
+        for name in ["A_9999999_P.pak_disabled", "A_9999999_P.pak.bak_repak", "A_9999999_P.bak_repak"] {
+            let d = tempfile::tempdir().unwrap();
+            let f = put(d.path(), name, FOV);
+            assert_eq!(guarded_with(&[f], &[], &fake), Err(refusal()), "{name}");
         }
-        let off = d.path().join("Glow_9999999_P.bak_repak");
-        assert_eq!(listing_file(&off), off, "the off copy itself, never the .pak beside it");
     }
 
     #[test]
-    fn another_projects_fov_folder_is_no_mark_through_the_listing_reader() {
-        // the raw paths the door reads at the move (fresh_files): the mount root stays
-        assert!(!never_touch(&v(&["../../../OtherProject/Content/FOV/BP_Test.uasset"])));
-        assert!(never_touch(&v(&["../../../Marvel/Content/FOV/BP_Test.uasset"])));
-    }
-
-    #[test]
-    fn a_mod_whose_files_cannot_be_read_at_the_move_is_left_as_it_is() {
-        // unsure at the moment of a change is no change: refused, never guessed from an older listing
-        assert!(door_read(Err("unreadable".into())).is_err_and(|e| e.starts_with("[refused] ")));
+    fn a_hybrids_pak_part_is_read_as_well_as_its_utoc() {
         let d = tempfile::tempdir().unwrap();
-        let junk = d.path().join("Junk_9999999_P.pak");
-        std::fs::write(&junk, "not a pak").unwrap();
-        assert!(at_move(&junk).is_err(), "a file no reader understands");
-        assert!(door_read(Ok(v(&["/Game/Marvel/VFX/MI_Glow.uasset"]))).is_ok());
-        assert!(door_read(Ok(v(&["../../../Marvel/Content/FOV/BP_Fov.uasset"]))).is_err_and(|e| e == refusal()));
+        put(d.path(), "H_9999999_P.utoc", GLOW);
+        put(d.path(), "H_9999999_P.ucas", "");
+        let pak = put(d.path(), "H_9999999_P.pak", SHAKE);
+        assert_eq!(guarded_with(&[pak.clone()], &[], &fake), Err(refusal()), "the camera shake in its .pak");
+        std::fs::write(&pak, GLOW).unwrap();
+        assert_eq!(guarded_with(&[pak], &[], &fake), Ok(()));
+    }
+
+    #[test]
+    fn unsure_or_a_taken_destination_is_refused_at_the_change() {
+        let d = tempfile::tempdir().unwrap();
+        let unreadable = put(d.path(), "U_9999999_P.pak", "!");
+        assert_eq!(guarded_with(&[unreadable], &[], &fake), Err(crate::xtra_ops::refused(UNSURE)), "a listing that cannot be read now");
+        let lone = put(d.path(), "L_9999999_P.ucas", "");
+        assert_eq!(guarded_with(&[lone], &[], &fake), Err(crate::xtra_ops::refused(UNSURE)), "a lone .ucas cannot be told");
+        let ok = put(d.path(), "O_9999999_P.pak", GLOW);
+        let taken = put(d.path(), "O_9999999_P.bak_repak", GLOW);
+        assert_eq!(guarded_with(&[ok.clone()], &[taken], &fake), Err(crate::xtra_ops::refused(OCCUPIED)), "whatever Allow mod overwrite says");
+        assert_eq!(guarded_with(&[ok], &[d.path().join("Free_9999999_P.pak")], &fake), Ok(()));
+        assert_eq!(guarded_with(&[d.path().join("Gone_9999999_P.pak")], &[], &fake), Ok(()), "nothing of a mod that is not there moves");
+    }
+
+    #[test]
+    fn an_action_check_that_cannot_tell_says_so() {
+        let d = tempfile::tempdir().unwrap();
+        let s = |p: PathBuf| p.to_string_lossy().to_string();
+        let (fov, glow, junk) = (s(put(d.path(), "F_9999999_P.pak", FOV)), s(put(d.path(), "G_9999999_P.pak", GLOW)), s(put(d.path(), "J_9999999_P.pak", "!")));
+        assert_eq!(answer_with(&[fov.clone(), glow.clone()], &fake), Ok(vec![fov]));
+        assert_eq!(answer_with(&[glow, junk], &fake), Err(crate::xtra_ops::refused(UNSURE)), "unknown, never a no");
+    }
+
+    #[test]
+    fn the_notice_keeps_the_mount_root() {
+        // another project's FOV folder is no mark on the notice either, and the relink hash keeps its own reading
+        let d = tempfile::tempdir().unwrap();
+        put(d.path(), "P_9999999_P.utoc", "../../../OtherProject/Content/FOV/BP_Test.uasset");
+        let other = put(d.path(), "P_9999999_P.pak", "");
+        assert!(!cached_with(&other, &fake));
+        put(d.path(), "M_9999999_P.utoc", FOV);
+        let game = put(d.path(), "M_9999999_P.pak", "");
+        assert!(cached_with(&game, &fake));
+        assert!(!cached_with(&put(d.path(), "X_9999999_P.pak", "!"), &fake), "unreadable: no mark");
     }
 
     #[test]
     fn the_mod_updater_refuses_a_never_touch_mod_at_its_door() {
-        for files in [v(&["/Game/FOV/BP_FovSettingsHandler.uasset"]), v(&["/Game/Marvel/AbilitySystem/CameraShake_1.uasset", "/Game/Marvel/VFX/NS_Hit.uasset"])] {
-            assert!(door(&files).is_err_and(|e| e == format!("[refused] [never] {REFUSED}")), "{files:?}");
+        let d = tempfile::tempdir().unwrap();
+        for (name, listing) in [("F_9999999_P.pak", FOV.to_string()), ("S_9999999_P.pak", format!("{SHAKE}\n{GLOW}"))] {
+            let f = put(d.path(), name, &listing);
+            assert!(guarded_with(&[f], &[], &fake).is_err_and(|e| e == format!("[refused] [never] {REFUSED}")), "{name}");
         }
-        assert!(door(&v(&["/Game/Marvel/VFX/Materials/MI_Glow.uasset"])).is_ok());
+        assert!(guarded_with(&[put(d.path(), "G_9999999_P.pak", GLOW)], &[], &fake).is_ok());
     }
 }

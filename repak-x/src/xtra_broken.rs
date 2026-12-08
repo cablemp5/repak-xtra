@@ -1795,7 +1795,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
             let utoc = companion(Path::new(p), "utoc");
             outcomes.get(&checked_key(&utoc)).is_some_and(|o| o.status == "failed" && outcome_holds(o, mod_stamp(&utoc), game_updated, &usmap_now))
         };
-        apply_outcomes(&mut verdicts, &|p| crate::xtra_never_touch::never_touch_at(Path::new(p), &state), &failed);
+        apply_outcomes(&mut verdicts, &|p| crate::xtra_never_touch::never_touch_at(Path::new(p)), &failed);
         // a waiting one: its verdict waits (a May crash or Safety unknown keeps its badge, the Mod Updater keeps it out of
         // Update), and one with no verdict of its own (updated from All mods, or Add .utoc) gets a Waiting one
         for p in &mod_paths {
@@ -1833,7 +1833,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
         let shown = verdicts
             .into_iter()
             .filter_map(|v| {
-                let never = crate::xtra_never_touch::never_touch_at(Path::new(&v.path), &state);
+                let never = crate::xtra_never_touch::never_touch_at(Path::new(&v.path));
                 let stamp = build_id.as_deref().map(|g| notice_stamp_in(Path::new(&v.path), g, &mut parts));
                 hand_out(v, never, stamp)
             })
