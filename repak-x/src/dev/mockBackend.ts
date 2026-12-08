@@ -525,6 +525,15 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
         return { names: { ...long, ...(mock.__soundNames ?? {}) }, can_play_original: true }
       }
       case 'sounds_set': return null
+      // a slot's play: a short tone after a wait (window.__soundWait ms, default 700), so the icon's loader shows first
+      case 'sounds_get': case 'sounds_original': return new Promise(r => setTimeout(() => {
+        const rate = 48000, n = rate * (Number(mock.__soundSeconds) || 1.5), wav = new DataView(new ArrayBuffer(44 + n * 2))
+        const text = (o: number, t: string) => [...t].forEach((ch, i) => wav.setUint8(o + i, ch.charCodeAt(0)))
+        text(0, 'RIFF'); wav.setUint32(4, 36 + n * 2, true); text(8, 'WAVEfmt '); wav.setUint32(16, 16, true); wav.setUint16(20, 1, true); wav.setUint16(22, 1, true)
+        wav.setUint32(24, rate, true); wav.setUint32(28, rate * 2, true); wav.setUint16(32, 2, true); wav.setUint16(34, 16, true); text(36, 'data'); wav.setUint32(40, n * 2, true)
+        for (let i = 0; i < n; i++) wav.setInt16(44 + i * 2, Math.sin(i / rate * 2 * Math.PI * 660) * 3000 * (1 - i / n), true)
+        r(wav.buffer)
+      }, mock.__soundWait ?? 700))
       case 'sounds_clear': if (mock.__soundNames) delete mock.__soundNames[args.slot]; return null
       case 'sounds_folder': return []
       case 'sounds_make': return new Promise(r => setTimeout(() => r('C:\\Users\\you\\AppData\\Roaming\\repakxtra\\sounds\\out\\Sound_mod_9999999_P.pak'), 1500))
