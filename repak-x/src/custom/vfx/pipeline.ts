@@ -825,7 +825,8 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     // its kept outcome below). Only a run that proved the original crashes the game (every file matches the game, but in the old layout) takes
     // it out, as Safety says: off, never deleted, and its Needs update flag stays so the Library still says why
     if (report.status === 'nothing' && report.counts.relaid > 0 && o.safeOff !== false && !o.outputDir) {
-      const out = await retireUnsafe(o.mainPath ?? o.modPath, report.error ?? 'It was made for an older game build and can crash it.')
+      // the container, not the picked copy: the copy the game loads must go off even when the off copy was the one ticked
+      const out = await retireUnsafe(o.modPath, report.error ?? 'It was made for an older game build and can crash it.')
         .catch(e => {
           const why = refusal(e)
           if (why) { report.status = 'refused'; report.error = why } else report.offError = String(e)

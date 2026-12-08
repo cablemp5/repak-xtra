@@ -1,4 +1,3 @@
-- Fixed dismissing a notice on a mod's off copy also hiding the update for its on copy
 - Changed each Sounds slot to show Built in or Browse on its right, and its hero or speaker icon to play the selected sound: Play on hover, a loader until the sound starts, then Stop
 - Changed the built-in sounds to play equally loud and start at once, with no description beside each one
 - Changed the Sounds page to put search, the count, and Make mod in one toolbar row with no title row
@@ -155,7 +154,7 @@
 - Added Create a desktop shortcut to the installer's last page, next to Open, and the shortcut it makes counts as done in the app's setup
 - Fixed emote previews playing no sound when reading the game's sound names timed out after a game update: a timed-out read is tried once more on its own, and a read that still fails shows an error instead of saving a wrong preview
 - Changed the Galacta Converter's portrait controls to one Always, Mod's own, or Off setting on top and a menu on each row that names the skin card the mod gets, so one mod can use a different choice
-- Added Dismiss notice to a mod's right-click menu and details panel: after a confirm that says which notice it hides, every notice on the mod (Needs update, May crash, Broken, and Safety unknown) goes from its badge, the update banner, the Mod Updater's yellow dot, the Problems filter, and Needs an update until any of its files or the game version change or it gets a different notice, and Show notices again brings them back
+- Added Dismiss notice to a mod's right-click menu and details panel: after a confirm that says which notice it hides, every notice on that copy of the mod (Needs update, May crash, Broken, and Safety unknown) goes from its badge, the update banner, the Mod Updater's yellow dot, the Problems filter, and Needs an update until any of its files or the game version change or it gets a different notice, and Show notices again brings them back
 - Fixed Update VFX and Check for VFX update being offered on a Broken mod
 - Fixed a mod whose .utoc or .ucas alone changed keeping its old badges until the Library was refreshed
 - Added a tour step for the Mod Updater, KO Editor, Sounds, and Galacta Converter, and the welcome page now counts its steps from the setup it opens
