@@ -1082,6 +1082,26 @@ pub struct Shown {
     never_touch: bool,
 }
 
+/// repakxtra: the Mod Updater's saved failed updates over the verdicts: a Needs update of a mod whose update failed goes
+/// (until the mod, the game or the mappings change). `never`: whether a mod is one the updater never touches. A crash its
+/// files prove on such a mod becomes its May crash first, so no saved outcome can take it away.
+fn apply_outcomes(verdicts: &mut Vec<Verdict>, never: &dyn Fn(&str) -> bool, failed: &dyn Fn(&str) -> bool) {
+    for v in verdicts.iter_mut() {
+        if v.kind == "vfx" && v.crash && never(&v.path) {
+            *v = protected(std::mem::replace(v, Verdict { path: String::new(), kind: "", reason: String::new(), stale_niagara: 0, usmap_wait: 0, off_only: false, crash: false }));
+        }
+    }
+    verdicts.retain(|v| v.kind != "vfx" || !failed(&v.path));
+}
+
+/// A crash Needs update on a mod the Mod Updater never touches, as May crash with Turn off only.
+fn protected(v: Verdict) -> Verdict {
+    // what it says without the Mod Updater, which never touches it
+    let said: Vec<&str> = v.reason.split_inclusive(". ").map(str::trim).filter(|s| !s.is_empty() && !s.contains("Mod Updater")).collect();
+    let reason = format!("{} Turn it off if the game crashes, or get a newer version from its author.", said.join(" "));
+    Verdict { kind: "risky", reason, off_only: true, stale_niagara: 0, usmap_wait: 0, ..v }
+}
+
 /// One verdict as xtra_broken_mods hands it out, `never_touch` from the mod's listing: such a mod gets no Needs update
 /// (nothing would update it). One whose files prove a crash (`crash`, set where it is made) shows as May crash with Turn
 /// off only instead, never a mod with no badge. Its other verdicts stay as they are, marked.
@@ -1092,10 +1112,7 @@ fn hand_out(v: Verdict, never_touch: bool, stamp: Option<String>) -> Option<Show
     if !v.crash {
         return None;
     }
-    // what it says without the Mod Updater, which never touches it
-    let said: Vec<&str> = v.reason.split_inclusive(". ").map(str::trim).filter(|s| !s.is_empty() && !s.contains("Mod Updater")).collect();
-    let reason = format!("{} Turn it off if the game crashes, or get a newer version from its author.", said.join(" "));
-    Some(Shown { verdict: Verdict { kind: "risky", reason, off_only: true, stale_niagara: 0, usmap_wait: 0, ..v }, stamp, never_touch })
+    Some(Shown { verdict: protected(v), stamp, never_touch })
 }
 
 /// The verdict for one mod, or None when it looks fine. Pure: the facts come in, the words go out.
@@ -1774,11 +1791,11 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
         // the Mod Updater's last attempt, while it holds (Outcome): a failed one no longer needs an update, a waiting one
         // waits for the mappings whatever the per-file check above found. Broken, May crash and Safety unknown stay
         let (outcomes, usmap_now) = (load_outcomes(&outcome_store()), usmap_name());
-        verdicts.retain_mut(|v| {
-            if v.kind != "vfx" { return true; }
-            let utoc = companion(Path::new(&v.path), "utoc");
-            !outcomes.get(&checked_key(&utoc)).is_some_and(|o| o.status == "failed" && outcome_holds(o, mod_stamp(&utoc), game_updated, &usmap_now))
-        });
+        let failed = |p: &str| {
+            let utoc = companion(Path::new(p), "utoc");
+            outcomes.get(&checked_key(&utoc)).is_some_and(|o| o.status == "failed" && outcome_holds(o, mod_stamp(&utoc), game_updated, &usmap_now))
+        };
+        apply_outcomes(&mut verdicts, &|p| crate::xtra_never_touch::never_touch_at(Path::new(p), &state), &failed);
         // a waiting one: its verdict waits (a May crash or Safety unknown keeps its badge, the Mod Updater keeps it out of
         // Update), and one with no verdict of its own (updated from All mods, or Add .utoc) gets a Waiting one
         for p in &mod_paths {
@@ -1861,6 +1878,17 @@ mod tests {
         // as the frontend reads it: the mark that keeps it out of the banner count and the yellow dot
         let json = serde_json::to_value(&shown).unwrap();
         assert_eq!((json["kind"].as_str(), json["offOnly"].as_bool(), json["neverTouch"].as_bool()), (Some("risky"), Some(true), Some(true)), "{json}");
+    }
+
+    #[test]
+    fn a_saved_failed_update_never_takes_a_protected_crash_away() {
+        // a never-touch mod with a crash its files prove, and a saved failed update for it: May crash, Turn off only
+        let crash = Verdict { path: "fov.pak".into(), kind: "vfx", reason: "Its Niagara effects are in the layout of an older game build. The game can crash on them.".into(), stale_niagara: 1, usmap_wait: 0, off_only: false, crash: true };
+        let plain = Verdict { path: "glow.pak".into(), crash: false, ..crash.clone() };
+        let mut vs = vec![crash, plain];
+        apply_outcomes(&mut vs, &|p| p == "fov.pak", &|_| true);
+        let shown: Vec<_> = vs.into_iter().filter_map(|v| { let never = v.path == "fov.pak"; hand_out(v, never, None) }).map(|s| (s.verdict.path.clone(), s.verdict.kind, s.verdict.off_only)).collect();
+        assert_eq!(shown, vec![("fov.pak".to_string(), "risky", true)], "the crash stays, the failed one's Needs update goes");
     }
 
     #[test]

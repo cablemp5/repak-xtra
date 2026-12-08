@@ -55,9 +55,15 @@ pub(crate) fn never_touch(files: &[String]) -> bool {
     files.iter().filter_map(|f| package_key(&game_key(f)?)).any(|k| is_fov(&k) || is_shake(&k))
 }
 
+/// The refusal, marked refused and tagged [never] so the window tells it apart (no retry, the rest go on). The tag is never
+/// shown (pipeline.ts refusal).
+pub(crate) fn refusal() -> String {
+    crate::xtra_ops::refused(format!("[never] {REFUSED}"))
+}
+
 /// The Mod Updater's door: a refusal (marked refused, one plain sentence) for a never-touch mod.
 pub(crate) fn door(files: &[String]) -> Result<(), String> {
-    if never_touch(files) { Err(crate::xtra_ops::refused(REFUSED)) } else { Ok(()) }
+    if never_touch(files) { Err(refusal()) } else { Ok(()) }
 }
 
 /// The door for an update of a mod (`mod_files`) that starts from another file (`source_files`, its kept original): both
@@ -69,17 +75,22 @@ pub(crate) fn door_from(mod_files: &[String], source_files: &[String]) -> Result
 /// door_from for the mod at `mod_path` and the file its update starts from (`source`), by the app's listings of both. One
 /// that cannot be read is let through, as today.
 pub(crate) fn door_at(mod_path: &Path, source: &Path, state: &Arc<Mutex<AppState>>) -> Result<(), String> {
-    let files = |p: &Path| {
-        let main = crate::xtra_bundle::mains(p).into_iter().find(|m| m.is_file()).unwrap_or_else(|| p.to_path_buf());
-        crate::compute_mod_details(&main, state).map(|d| d.files).unwrap_or_default()
-    };
+    let files = |p: &Path| crate::compute_mod_details(&listing_file(p), state).map(|d| d.files).unwrap_or_default();
     door_from(&files(mod_path), &files(source))
+}
+
+/// The file whose listing says what the mod at `path` is: the exact copy asked about when it is a main file there (an off
+/// copy is never read through the on one beside it), else its first main file.
+fn listing_file(path: &Path) -> std::path::PathBuf {
+    if crate::xtra_bundle::is_main(path) && path.is_file() {
+        return path.to_path_buf();
+    }
+    crate::xtra_bundle::mains(path).into_iter().find(|p| p.is_file()).unwrap_or_else(|| path.to_path_buf())
 }
 
 /// Whether the mod at `path` is never-touch by the app's listing of it. False when it cannot be read (as today).
 pub(crate) fn never_touch_at(path: &Path, state: &Arc<Mutex<AppState>>) -> bool {
-    let main = crate::xtra_bundle::mains(path).into_iter().find(|p| p.is_file()).unwrap_or_else(|| path.to_path_buf());
-    crate::compute_mod_details(&main, state).is_ok_and(|d| never_touch(&d.files))
+    crate::compute_mod_details(&listing_file(path), state).is_ok_and(|d| never_touch(&d.files))
 }
 
 /// The ones of `mod_paths` the Mod Updater never touches: the window and the pipeline ask before anything changes.
@@ -124,9 +135,28 @@ mod tests {
     }
 
     #[test]
+    fn the_exact_copy_asked_about_is_the_one_read() {
+        let d = tempfile::tempdir().unwrap();
+        for f in ["Glow_9999999_P.pak", "Glow_9999999_P.bak_repak"] {
+            std::fs::write(d.path().join(f), "x").unwrap();
+        }
+        let off = d.path().join("Glow_9999999_P.bak_repak");
+        assert_eq!(listing_file(&off), off, "the off copy itself, never the .pak beside it");
+    }
+
+    #[test]
+    fn another_projects_fov_folder_is_no_mark_through_the_listing_reader() {
+        let norm = crate::utoc_utils::normalize_iostore_path;
+        assert!(!never_touch(&[norm("../../../OtherProject/Content/FOV/BP_Test.uasset")]));
+        assert!(never_touch(&[norm("../../../Marvel/Content/FOV/BP_Test.uasset")]));
+        // the game's own plugin content reads as it always did
+        assert_eq!(norm("../../../Marvel/Plugins/MarvelGAS/Content/Abilities/GA_X.uasset"), "/Game/Abilities/GA_X.uasset");
+    }
+
+    #[test]
     fn the_mod_updater_refuses_a_never_touch_mod_at_its_door() {
         for files in [v(&["/Game/FOV/BP_FovSettingsHandler.uasset"]), v(&["/Game/Marvel/AbilitySystem/CameraShake_1.uasset", "/Game/Marvel/VFX/NS_Hit.uasset"])] {
-            assert!(door(&files).is_err_and(|e| e.starts_with("[refused] ") && e.ends_with(REFUSED)), "{files:?}");
+            assert!(door(&files).is_err_and(|e| e == format!("[refused] [never] {REFUSED}")), "{files:?}");
         }
         assert!(door(&v(&["/Game/Marvel/VFX/Materials/MI_Glow.uasset"])).is_ok());
     }

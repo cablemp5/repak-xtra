@@ -86,7 +86,7 @@ export async function updateVfxModInPlace(mod: { path: string; utoc_path?: strin
     return
   }
   if (reserved) { busy(); return }
-  reserved = true // before the first await: a second click finds it taken
+  reserved = true // asked again after the door's await, and set before the next one: a second click finds it taken
   const token = newRunToken()
   let id: number | null = null
   const modPath = mod.utoc_path || utocOf(mod.path)
@@ -133,7 +133,7 @@ export async function updateVfxModInPlace(mod: { path: string; utoc_path?: strin
     changed = r.status !== 'cancelled'
     if (id !== null) alert.dismissAlert(id)
     id = null
-    if (r.status === 'refused') alert.showAlert({ color: 'warning', duration: 0, title: `${name} was not updated`, description: r.error, action: again })
+    if (r.status === 'refused') alert.showAlert({ color: 'warning', duration: 0, title: `${name} was not updated`, description: r.error, ...(r.never ? {} : { action: again }) })
     else resultToast(r, name, alert, mod.path)
   } finally {
     setUpdating(null)

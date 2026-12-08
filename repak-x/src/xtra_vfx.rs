@@ -1286,6 +1286,12 @@ pub async fn xtra_vfx_place(source: String, staged_base: String, turn_off_origin
 #[tauri::command]
 pub async fn xtra_vfx_turn_off(window: Window, mod_path: String, reason: Option<String>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Option<String>, String> {
     repairable(Path::new(&mod_path))?;
+    // repakxtra: the door on the exact file, here where it changes (a check the window made earlier can be stale): never a
+    // screen shake or FOV slider mod (xtra_never_touch.rs)
+    let (exact, st) = (mod_path.clone(), state.inner().clone());
+    if crate::blocking(move || Ok(crate::xtra_never_touch::never_touch_at(Path::new(&exact), &st))).await? {
+        return Err(crate::xtra_never_touch::refusal());
+    }
     let pak = crate::xtra_bundle::companion(Path::new(&mod_path), "pak");
     if pak.is_file() {
         crate::xtra_mutation::free().and_then(|()| crate::xtra_identity::upstream_guard()).map_err(crate::xtra_ops::refused)?;

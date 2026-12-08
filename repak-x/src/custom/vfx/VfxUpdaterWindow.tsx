@@ -24,7 +24,7 @@ import { InLoadouts } from '../LoadoutTag'
 import { modKey, useLoadouts } from '../loadoutStore'
 import { FIXED_EVENT, onHandoff, openLoadoutInMain, showModInMain, onReport, takeHandoff, takeReport, utocOf, type Fixed } from './handoff'
 import { KEEP_ENCRYPTED, KEEP_NAME, ORIGINALS, REPAIR_POLICY, SAFE_OFF, claimRun, readKeepEncrypted, newRunToken, onRunChange, readNaming, readOriginals, readRepairPolicy, readSafety, releaseRun, retireUnsafe, runLock, type Naming, type Originals, type RepairPolicy, type RunLock, type Safety } from './prefs'
-import { NEVER_TOUCH, plainReportError, STEPS, failedNext, fixVfxMod, refusal, repairOutcome, type AssetKind, type VfxReport } from './pipeline'
+import { NEVER_TOUCH, plainReportError, STEPS, failedNext, fixVfxMod, neverTouched, refusal, repairOutcome, type AssetKind, type VfxReport } from './pipeline'
 import { leavesUpdater, live as dismissals } from '../updateDismiss'
 import { actionNeeds, addRows, afterDialog, allPicked, bulkPick, dismissedRows, droppedOnReload, handoffPicks, queueOf, riskyRowVerdicts, shownNeeds } from './queue'
 import { ENCRYPTED, VERDICTS_CHANGED, VERDICTS_RESCAN, isUnsupported, keptVerdict, rescanForced, skipsUpdater, unsupportedName, verdictsChanged } from '../brokenMods'
@@ -139,7 +139,7 @@ const took = (ms: number) => {
 const bare = (path: string) => modStem(fileName(path)).replace(/(_\d+)?_P$/i, '') // a mod's name, no priority suffix
 const emptyCounts = () => ({ updated: 0, same: 0, added: 0, passed: 0, left: 0, ownGame: 0, unreadable: 0, changes: 0, relaid: 0 })
 /** A row whose change was refused for the moment: why, with Try again. Its Needs update stays. */
-const refusedReport = (mod: { utoc: string; name: string }, why: string): VfxReport => ({ mod: mod.utoc, name: mod.name, status: 'refused', error: why, assets: [], warnings: [], counts: emptyCounts(), ms: 0, steps: [] })
+const refusedReport = (mod: { utoc: string; name: string }, why: string, never = false): VfxReport => ({ mod: mod.utoc, name: mod.name, status: 'refused', error: why, assets: [], warnings: [], counts: emptyCounts(), ms: 0, steps: [], ...(never ? { never } : {}) })
 /** A Failed row with no report this session: its kept outcome, or the _UNSUPPORTED mark an older Mod Updater gave it. */
 export const savedFailure = (mod: { utoc: string; name: string; path: string }, o?: Outcome): VfxReport => ({ mod: mod.utoc, name: mod.name, status: 'failed', assets: [], warnings: [], counts: emptyCounts(), ms: 0, steps: [],
   error: o?.error || 'An older version of the Mod Updater could not update it and renamed it _UNSUPPORTED. Its name stays as it is.', strictOnly: o?.next === 'best', next: o?.next as VfxReport['next'] })
@@ -167,7 +167,7 @@ function Report({ r, path, on, onRetry, onRetryBest, onUsmap, busy }: { r: VfxRe
     {warnings.map((w, i) => <li key={i}>{w}</li>)}
     {r.warnings.length > 4 && <li className="vf-more"><button type="button" className="su-link" onClick={() => setAllWarnings(v => !v)}>{allWarnings ? 'Show fewer' : `Show all ${r.warnings.length}`}</button></li>}
   </ul>
-  const next = r.status === 'failed' ? failedNext(r) : r.status === 'cancelled' || r.status === 'refused' ? 'again' : null
+  const next = r.status === 'failed' ? failedNext(r) : r.status === 'cancelled' || (r.status === 'refused' && !r.never) ? 'again' : null
   const page = next === 'page' ? sourceOf(path) : undefined // by the mod's own file: Nexus sources are kept by its name
   const err = r.error && r.status !== 'cancelled' ? plainReportError(r.error) : null
   return (
@@ -791,7 +791,7 @@ export function VfxUpdaterPanel() {
       // the ones another try may pass
       if (r.status === 'failed') { failed++; broke.push(key); pick([key], false); if (failedNext(r) === 'again') retry.push(key) }
       if (r.status === 'cancelled') { stopped.push(key); retry.push(key) }
-      if (r.status === 'refused') { refused++; retry.push(key) }
+      if (r.status === 'refused') { refused++; if (!r.never) retry.push(key) } // never-touch: nothing to try again
       // it needs the game's new mappings first: waits under Waiting for game mappings, never a failure
       if (r.status === 'mappings') { waiting++; pick([key], false); setWaits(w => (w.has(key) ? w : new Map(w).set(key, 1))) }
       // the main window reloads and moves loadouts from the original to the update (a no-op when the update kept the name)
@@ -817,7 +817,7 @@ export function VfxUpdaterPanel() {
       }
       if (r.placed) moveTo(fixedFile!)
     }
-    const refuse = (key: string, why: string) => { patch(key, { status: 'refused', report: refusedReport(byKey.get(key)!, why) }); refused++; retry.push(key) }
+    const refuse = (key: string, why: string, never = false) => { patch(key, { status: 'refused', report: refusedReport(byKey.get(key)!, why, never) }); refused++; if (!never) retry.push(key) }
     // after a refusal, for the mods still to come: what refuses all of them (the game, Repak X, a backup) ends the run for them
     // at once. A loaded or held mod is refused alone. Rebuilds and decrypts are asked apart: Allow mod changes opens only the first
     const over = new Set<string>()
@@ -848,11 +848,11 @@ export function VfxUpdaterPanel() {
         // nothing here rebuilds it: off, as Safety says, so it cannot crash the game, and its May crash flag says why
         // repakxtra: asked again right before it: a mod that became a screen shake or FOV slider mod since the queue was built
         if (!(await withoutNeverTouch([mod.path])).length) { patch(key, { status: 'nothing' }); continue }
-        const off = await retireUnsafe(mod.path, `May crash: ${mod.risky}`).then(r => ({ ok: true, already: r === false, why: '', refused: false }), e => ({ ok: false, already: false, why: refusal(e) ?? String(e), refused: Boolean(refusal(e)) }))
+        const off = await retireUnsafe(mod.path, `May crash: ${mod.risky}`).then(r => ({ ok: true, already: r === false, why: '', refused: false, never: false }), e => ({ ok: false, already: false, why: refusal(e) ?? String(e), refused: Boolean(refusal(e)), never: neverTouched(e) }))
         if (off.refused) {
-          refuse(key, off.why)
+          refuse(key, off.why, off.never)
           addLog(`${mod.name}: ${off.why}`, 'warning')
-          await stopRest(key)
+          if (!off.never) await stopRest(key) // one the Mod Updater never touches is left out alone
           continue
         }
         const report: VfxReport = { mod: mod.utoc, name: mod.name, status: off.ok ? 'nothing' : 'failed', turnedOff: off.ok && !off.already,
