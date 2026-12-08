@@ -1965,7 +1965,8 @@ function App() {
       uiLog.error('Mods', `Could not load the mod list: ${error}`)
       setStatus('Error loading mods: ' + error)
       alert.error('Could not load mods', String(error)) // repakxtra: a toast, not only the log bar's status line
-      if (mine === loadModsSeq.current) setFiltersReadFor(modsRoot()) // repakxtra: no skeleton rows waiting on a list that will not come
+      // repakxtra: no skeleton rows waiting on a list that will not come, and no filters left from a list read before
+      if (mine === loadModsSeq.current) { setAvailableCharacters([]); setAvailableCategories([]); setFiltersReadFor(modsRoot()) }
       return []
     } finally {
       if (--loadsRunning.current === 0) { // repakxtra: not while another load is still at work

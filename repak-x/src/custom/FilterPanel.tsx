@@ -142,6 +142,9 @@ export default function FilterPanel(p: Props) {
   const skeleton = Boolean(p.loading)
   useView() // a render when the Library shows again: the measuring refs then see real heights, not a hidden panel's zero
   const root = modsRoot()
+  // another mods folder starts with Show all and the skins shut, the layout its saved shape describes
+  const [shownRoot, setShownRoot] = useState(root)
+  if (shownRoot !== root) { setShownRoot(root); setShowAllHeroes(false); setOpenHero(null) }
   // the Types rows drawn below, under the same condition that draws the section
   const typeRows = p.availableCategories.length === 0 ? 0 : p.availableCategories.filter(cat => cat !== GALACTA).length + (showNexus && nexusCount > 0 ? 1 : 0) + (p.availableCategories.includes(GALACTA) ? 1 : 0)
   const known = skeleton ? savedShapes()[root] ?? null : null
@@ -153,7 +156,7 @@ export default function FilterPanel(p: Props) {
   const spacer = (id: string) => kept?.[`${id}Slot`] ? <div className="fp-held" aria-hidden="true" style={{ height: kept[`${id}Slot`] }} /> : null
   const heroRows = Math.min(COLLAPSED_HEROES, heroes.length) + specials.length
   useEffect(() => {
-    if (skeleton || !root) return
+    if (skeleton || !root || heroRows + typeRows === 0) return // nothing drawn (an empty or unreadable folder): keep the last good shape
     try { localStorage.setItem(SHAPE_KEY, JSON.stringify({ ...savedShapes(), [root]: { h: heroRows, more: heroes.length > COLLAPSED_HEROES, t: typeRows } })) } catch { /* full: the next skeleton guesses */ }
   }, [skeleton, root, heroRows, heroes.length, typeRows])
 
