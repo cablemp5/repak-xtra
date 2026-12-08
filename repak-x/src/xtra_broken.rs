@@ -1005,7 +1005,9 @@ impl Parts {
                     }
                 }
             }
-            f.parts.values_mut().for_each(|v| v.sort());
+            // a name like a part's that is a mod of its own (its .utoc is there) is no part of another mod
+            let own: Vec<String> = f.files.keys().filter_map(|n| n.strip_suffix(".utoc").map(str::to_string)).collect();
+            f.parts.values_mut().for_each(|v| { v.retain(|(_, name)| !own.iter().any(|o| name.strip_suffix(".ucas") == Some(o.as_str()))); v.sort() });
             f
         })
     }
@@ -1033,23 +1035,10 @@ pub(crate) fn notice_stamp_in(path: &Path, game: &str, parts: &mut Parts) -> Str
     format!("{game}|{main}|{}", stamps.join(","))
 }
 
-/// A short hash of a game .ucas's bytes (its start, middle and end, 64 KB each, read at every check: a few MB over the
-/// game's containers): a payload replaced by other bytes of the same size is another build, a time-only touch (a verify)
-/// is the same one. Bytes that differ only outside those three parts go unseen.
-fn payload_id(ucas: &Path) -> String {
-    use std::io::{Read, Seek, SeekFrom};
-    let Ok(m) = std::fs::metadata(ucas) else { return "-".into() };
-    const PART: u64 = 64 * 1024;
-    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
-    if let Ok(mut f) = std::fs::File::open(ucas) {
-        let mut buf = vec![0u8; 64 * 1024]; // PART bytes
-        for at in [0, m.len().saturating_sub(PART) / 2, m.len().saturating_sub(PART)] {
-            if f.seek(SeekFrom::Start(at)).is_err() { break }
-            let n = f.read(&mut buf).unwrap_or(0);
-            hash = buf[..n].iter().fold(hash, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3));
-        }
-    }
-    format!("{}:{hash:016x}", m.len())
+/// game_identity, or None when a container's payload cannot be read now (then no verdict is stamped, and no dismissal
+/// ends on a passing read failure).
+pub(crate) fn game_identity_now(containers: &[(PathBuf, u64, u64)]) -> Option<String> {
+    containers.iter().all(|(p, ..)| std::fs::metadata(p.with_extension("ucas")).is_ok()).then(|| game_identity(containers))
 }
 
 /// The game build a dismissal holds for (notice_stamp): every container's name, size and date, as build_key reads it,
@@ -1059,8 +1048,9 @@ pub(crate) fn game_identity(containers: &[(PathBuf, u64, u64)]) -> String {
     // and each container's .ucas, by size and time: a payload replaced beside an untouched .utoc is another build too
     // (build_key keeps the .utoc's settled time while the sizes stay, so it misses that)
     // its size only: a verify or a copy rewrites the time with nothing changed, which settle_saved absorbs for the .utoc
-    // and by its bytes in part (payload_id): other bytes of the same size are another build too
-    let payloads: String = containers.iter().map(|(p, ..)| payload_id(&p.with_extension("ucas"))).collect::<Vec<_>>().join(",");
+    // and each container's payload by its size and its own write time (never the settled one): any change to it is another
+    // build. A time-only touch (a verify) ends a dismissal too, which only ever shows a notice again
+    let payloads: String = containers.iter().map(|(p, ..)| std::fs::metadata(p.with_extension("ucas")).ok().map_or("-".into(), |m| format!("{}.{}", m.len(), m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos())))).collect::<Vec<_>>().join(",");
     let hash = format!("{}#{payloads}", build_key(containers)).bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
     format!("{hash:016x}")
 }
@@ -1072,7 +1062,9 @@ pub(crate) fn game_identity(containers: &[(PathBuf, u64, u64)]) -> String {
 pub struct Shown {
     #[serde(flatten)]
     verdict: Verdict,
-    stamp: String,
+    /// None when the game's files could not be read now: the notice can be neither dismissed nor end a dismissal
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stamp: Option<String>,
 }
 
 /// The verdict for one mod, or None when it looks fine. Pure: the facts come in, the words go out.
@@ -1563,7 +1555,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, app: tauri::AppHandle,
             return Ok(Vec::new());
         };
         let game_updated = containers.iter().map(|c| c.2).max().unwrap_or(0);
-        let build_id = game_identity(&containers); // repakxtra: what a dismissal holds for (notice_stamp)
+        let build_id = game_identity_now(&containers); // repakxtra: what a dismissal holds for (notice_stamp), None unread
         let stamps = crate::xtra_stamp::load_all();
         let base = |p: &Path| crate::xtra_bundle::base(p).to_string_lossy().to_lowercase();
         let installed_mods: HashSet<String> = mod_paths.iter().map(|p| base(Path::new(p))).collect();
@@ -1785,7 +1777,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, app: tauri::AppHandle,
         }
         // repakxtra: each with what a dismissal of it is made against (a few file times)
         let mut parts = Parts::default();
-        Ok(verdicts.into_iter().map(|v| Shown { stamp: notice_stamp_in(Path::new(&v.path), &build_id, &mut parts), verdict: v }).collect())
+        Ok(verdicts.into_iter().map(|v| Shown { stamp: build_id.as_deref().map(|g| notice_stamp_in(Path::new(&v.path), g, &mut parts)), verdict: v }).collect())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1813,22 +1805,6 @@ mod tests {
             let stamps: Vec<String> = mods.iter().map(|m| notice_stamp_in(m, "", &mut parts)).collect();
             println!("round {round}: listing (one folder read): {} stamps in {:.1} ms", stamps.len(), t.elapsed().as_secs_f64() * 1000.0);
         }
-    }
-
-    #[test]
-    fn a_dismissal_ends_when_a_game_payload_is_replaced_with_the_same_size() {
-        let d = tempfile::tempdir().unwrap();
-        let utoc = d.path().join("pakchunk0-Windows.utoc");
-        let ucas = d.path().join("pakchunk0-Windows.ucas");
-        std::fs::write(&utoc, "toc").unwrap();
-        std::fs::write(&ucas, "cas").unwrap();
-        let at = std::fs::metadata(&ucas).unwrap().modified().unwrap();
-        let containers = [(utoc.clone(), 3, 5)];
-        let first = game_identity(&containers);
-        // other bytes of the same length, its time put back: another payload all the same
-        std::fs::write(&ucas, "CAS").unwrap();
-        std::fs::File::options().write(true).open(&ucas).unwrap().set_modified(at).unwrap();
-        assert_ne!(game_identity(&containers), first);
     }
 
     #[test]
@@ -1915,7 +1891,46 @@ mod tests {
     }
 
     #[test]
-    fn a_dismissal_holds_through_a_steam_verify() {
+    fn a_dismissal_ends_on_any_change_to_a_game_payload() {
+        let d = tempfile::tempdir().unwrap();
+        let utoc = d.path().join("pakchunk0-Windows.utoc");
+        let ucas = d.path().join("pakchunk0-Windows.ucas");
+        std::fs::write(&utoc, "toc").unwrap();
+        std::fs::write(&ucas, vec![1u8; 400 * 1024]).unwrap();
+        let containers = [(utoc.clone(), 3, 5)];
+        let first = game_identity(&containers);
+        // one byte changed away from any sample a hash could take, the size the same
+        let mut bytes = std::fs::read(&ucas).unwrap();
+        bytes[100 * 1024] = 2;
+        std::fs::write(&ucas, bytes).unwrap();
+        std::fs::File::options().write(true).open(&ucas).unwrap().set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(60)).unwrap();
+        assert_ne!(game_identity(&containers), first);
+    }
+
+    #[test]
+    fn a_game_payload_that_cannot_be_read_stamps_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let utoc = d.path().join("pakchunk0-Windows.utoc");
+        std::fs::write(&utoc, "toc").unwrap();
+        // its .ucas cannot be read: no identity, so no verdict stamped and no dismissal ended by it
+        assert_eq!(game_identity_now(&[(utoc, 3, 5)]), None);
+    }
+
+    #[test]
+    fn another_mod_named_like_a_part_is_no_part() {
+        let d = tempfile::tempdir().unwrap();
+        for (f, t) in [("Hero_9999999_P.pak", "p"), ("Hero_9999999_P.utoc", "toc"), ("Hero_9999999_P.ucas", "cas"), ("Hero_9999999_P_s2.pak", "q"), ("Hero_9999999_P_s2.utoc", "t2"), ("Hero_9999999_P_s2.ucas", "c2")] {
+            std::fs::write(d.path().join(f), t).unwrap();
+        }
+        let pak = d.path().join("Hero_9999999_P.pak");
+        let first = notice_stamp(&pak, "7");
+        // Hero_9999999_P_s2 is a mod of its own (it has its .utoc): a change to it is no change to Hero
+        std::fs::write(d.path().join("Hero_9999999_P_s2.ucas"), "c2, rewritten").unwrap();
+        assert_eq!(notice_stamp(&pak, "7"), first);
+    }
+
+    #[test]
+    fn a_steam_verify_ends_a_dismissal_on_the_safe_side() {
         let d = tempfile::tempdir().unwrap();
         let utoc = d.path().join("pakchunk0-Windows.utoc");
         let ucas = d.path().join("pakchunk0-Windows.ucas");
@@ -1923,9 +1938,9 @@ mod tests {
         std::fs::write(&ucas, "cas").unwrap();
         let containers = [(utoc.clone(), 3, 5)];
         let first = game_identity(&containers);
-        // the same payload with a new time only (a verify, a copy): the same build
+        // the same payload with a new time only (a verify, a copy): another build too, which only shows a notice again
         std::fs::File::options().write(true).open(&ucas).unwrap().set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(60)).unwrap();
-        assert_eq!(game_identity(&containers), first, "a time-only touch");
+        assert_ne!(game_identity(&containers), first, "a time-only touch ends it");
         std::fs::write(&ucas, "a longer payload").unwrap();
         assert_ne!(game_identity(&containers), first, "a payload of another size");
     }

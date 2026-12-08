@@ -31,6 +31,12 @@ export const afterDialog = (todo: string[], keyed: boolean, handoff: boolean, di
 export const droppedOnReload = (newlyHidden: string[], dismissed: Map<string, string>, byHand: Map<string, string>) =>
   newlyHidden.filter(k => byHand.get(k) === undefined || byHand.get(k) !== dismissed.get(k))
 
+/** The May crash verdicts the window makes rows of (mods it does not list otherwise), by `inList` (norm keys). A row is
+ *  what lets Update turn such a mod off, so a dismissed one keeps its row (a dismissal changes what is shown and ticked,
+ *  never what Update does). `_hidden` is the dismissed ones, which still get theirs. */
+export const riskyRowVerdicts = <V extends Notice>(verdicts: V[], inList: Set<string>, _hidden: Set<string>, norm: (p: string) => string) =>
+  verdicts.filter(v => v.kind === 'risky' && !inList.has(norm(v.path)))
+
 /** What Select all ticks in a group: never a mod whose notice is dismissed (a tick by hand still can). */
 export const bulkPick = (keys: string[], dismissed: { has: (k: string) => boolean }) => keys.filter(k => !dismissed.has(k))
 
@@ -46,6 +52,10 @@ if (import.meta.env.DEV) {
   console.assert(queueOf(['glow'], new Map([['glow', 'B']]), new Map([['glow', 'A']])).length === 0, 'a tick by hand holds for the one dismissal it was made under')
   console.assert(allPicked(['glow', 'mesh'], new Set(['mesh']), dismissed) && allPicked(['glow'], new Set(), dismissed), 'Select all is done once every row it would tick is ticked')
   console.assert(!allPicked(['glow', 'mesh'], new Set(), dismissed), 'Select all still has a row to tick')
+  // a dismissed May crash mod keeps its row: what Update does with it (turn it off) never changes with a dismissal
+  console.assert(riskyRowVerdicts([{ path: 'm', kind: 'risky', reason: 'x' }], new Set(), new Set(['m']), p => p).length === 1, 'a dismissal never changes what Update does')
+  // a banner handoff only ever loses a mod the user dismissed
+  console.assert(afterDialog(['glow', 'mesh'], true, true, new Map([['glow', 'A']]), none).join() === 'mesh', 'a handoff keeps every mod the user did not dismiss')
   // the Library's banner hands mods over by name: a notice dismissed while the dialog was up still leaves them. A mod's own
   // retry (also by name) stays as asked
   console.assert(afterDialog(['glow'], true, true, dismissed, none).length === 0 && afterDialog(['glow'], true, false, dismissed, none).length === 1, 'a banner handoff is checked again after the dialog')

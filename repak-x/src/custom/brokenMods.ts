@@ -7,7 +7,7 @@ import { emit, listen } from '@tauri-apps/api/event'
 import { isModLoader } from './loadoutStore'
 import { releaseScan, scanEnded, scanHeld, scanPlan, scanStage, scanStarted, unlessHeld } from './scanProgress'
 import { modBase, modStem } from './loadoutIdentity'
-import { dismissedIn, live as dismissals, reasonHash, type Dismissals } from './updateDismiss'
+import { dismissedIn, live as dismissals, noticeKey, reasonHash, type Dismissals } from './updateDismiss'
 
 /** usmapWait (Needs VFX update only): files it rebuilds that a patch newer than the saved USMAP changed. While it is not
  *  0 the update waits for that patch's USMAP (xtra_broken.rs changed_since_usmap). */
@@ -133,7 +133,7 @@ export function useBrokenWatch(mods: { path: string; modified_date?: number; fil
       return Promise.all([invoke<Verdict[]>('xtra_broken_mods', { modPaths: paths }), invoke<{ path: string; partial: boolean; current: boolean }[]>('xtra_made_mods', { modPaths: paths }).catch(() => [])])
         // every verdict is kept: a dismissed one only stops showing (shown), what Update and Turn off may do reads it whole.
         // Dismissals made against another verdict (the mod's files or the game changed) end here
-        .then(([r, m]) => { if (live && turn === checkSeq) { dismissals.endStale(r); verdicts = new Map(r.filter(keptVerdict).map(v => [norm(v.path), v])); made = new Map(m.map(x => [norm(x.path), x])); version++; listeners.forEach(l => l()) } return true })
+        .then(([r, m]) => { if (live && turn === checkSeq) { dismissals.endStale(r, paths); verdicts = new Map(r.filter(keptVerdict).map(v => [norm(v.path), v])); made = new Map(m.map(x => [norm(x.path), x])); version++; listeners.forEach(l => l()) } return true })
         // the badges so far stay (the game runs and its file list is not read yet, or the call failed)
         .catch(e => { console.warn('[brokenMods] check failed', e); return false })
     }
@@ -276,7 +276,8 @@ dismissals.subscribe(() => { version++; listeners.forEach(l => l()) })
  *  crash, Broken, or Safety unknown). Display only (badges, the strip and its count, the yellow dot, the Problems filter,
  *  the details panel, Needs an update, and what gets ticked): what Update, Turn off and the wait for mappings may do
  *  reads the verdict itself (rawVerdictOf). */
-const shown = (v?: Verdict) => (v && !dismissedIn(savedNow(), v) ? v : undefined)
+// `path`: the row asking (an on and an off copy of one mod are two rows, each with its own dismissal)
+const shown = (v?: Verdict, path = v?.path) => (v && !dismissedIn(savedNow(), { ...v, path: path ?? v.path }) ? v : undefined)
 /** Dismisses this mod's notices for the verdict it has now. False when there is none to dismiss. */
 export function dismissUpdateNotice(path: string) {
   const v = verdicts.get(norm(path))
@@ -294,17 +295,17 @@ export function restoreUpdateNotice(path: string) {
 export const dismissible = (v?: { kind: string; stamp?: string }) => Boolean(v && v.stamp)
 
 /** This mod's verdict, if it will not work or may crash, as shown (none while its notice is dismissed). */
-export const useVerdict = (path: string) => useSyncExternalStore(subscribe, () => shown(verdicts.get(norm(path))))
+export const useVerdict = (path: string) => useSyncExternalStore(subscribe, () => shown(verdicts.get(norm(path)), path))
 /** This mod's verdict whatever the user dismissed, and whether that notice is dismissed now. */
 export const useNotice = (path: string) => {
   const v = useSyncExternalStore(subscribe, () => verdicts.get(norm(path)))
-  const dismissed = useSyncExternalStore(subscribe, () => Boolean(v && dismissedIn(savedNow(), v)))
+  const dismissed = useSyncExternalStore(subscribe, () => Boolean(v && dismissedIn(savedNow(), { ...v, path })))
   return { verdict: v, dismissed }
 }
 /** Re-renders when the verdicts change. */
 export const useBrokenVersion = () => useSyncExternalStore(subscribe, () => version)
 /** As shown: none while its notice is dismissed. */
-export const verdictOf = (path: string) => shown(verdicts.get(norm(path)))
+export const verdictOf = (path: string) => shown(verdicts.get(norm(path)), path)
 /** The verdict itself, dismissed or not: for what Update, Turn off and the wait for mappings may do. */
 export const rawVerdictOf = (path: string) => verdicts.get(norm(path))
 
@@ -332,9 +333,16 @@ if (import.meta.env.DEV) {
   // a dismissed mod shows no notice of any kind, and every action guard still reads the verdict itself
   for (const kind of ['vfx', 'risky', 'broken', 'unknown'] as const) {
     const p = `C:/G/~mods/Dismissed_${kind}_9999999_P.pak`
-    const restore = devSeed!([{ path: p, kind, reason: 'x', stamp: 's' }], { [norm(p)]: { stamp: 's', kind, reason: reasonHash('x') } })
+    const restore = devSeed!([{ path: p, kind, reason: 'x', stamp: 's' }], { [noticeKey(p)]: { stamp: 's', kind, reason: reasonHash('x') } })
     console.assert(verdictOf(p) === undefined && flaggedCount() === 0 && dismissible(rawVerdictOf(p)), `a dismissed ${verdictLabel(kind)} mod shows nothing`)
     console.assert(rawVerdictOf(p)?.kind === kind, `rawVerdictOf keeps the ${verdictLabel(kind)} verdict`)
+    restore()
+  }
+  // an on and an off copy side by side: dismissing the on one never hides the off one's notice (each its own row)
+  {
+    const on = 'C:/G/~mods/Pair_9999999_P.pak', off = 'C:/G/~mods/Pair_9999999_P.bak_repak'
+    const restore = devSeed!([{ path: on, kind: 'risky', reason: 'x', stamp: 's' }], { [noticeKey(on)]: { stamp: 's', kind: 'risky', reason: reasonHash('x') } })
+    console.assert(verdictOf(on) === undefined && verdictOf(off)?.kind === 'risky', 'the other copy keeps its badge')
     restore()
   }
   // a change to the .utoc or .ucas only (the main file's date and size the same) is a changed mod: checked again

@@ -6,7 +6,6 @@
 // the mod and the game build it was judged on), so a changed mod or a game update brings the notice back, and the mod's
 // menu brings it back sooner (Show notices again). Saved in localStorage, which every window shares.
 import { useSyncExternalStore } from 'react'
-import { modBase } from './loadoutIdentity'
 
 export const KEY = 'repakxtra.updateNotice.dismissed'
 /** What the dismissal was made against: the stamp of the verdict it hid, its kind, and a hash of its reason (reasonHash).
@@ -32,8 +31,9 @@ export const reasonHash = (full: string) => {
  *  hand in the Mod Updater is bound to (vfx/queue.ts queueOf). */
 export const dismissalId = (d?: Dismissal) => (d ? `${d.stamp}|${d.kind ?? ''}|${d.reason ?? ''}|${d.at ?? ''}` : '')
 
-/** One key per mod: slashes, case, and on or off (.pak or .bak_repak) never make it another mod. */
-export const noticeKey = (path: string) => modBase(path.replace(/\//g, '\\').toLowerCase())
+/** One key per copy of a mod: slashes and case never make it another, but an on and an off copy (.pak and .bak_repak)
+ *  are two, each with its own dismissal. Turning a mod on or off is then a new copy, and its notice shows again. */
+export const noticeKey = (path: string) => path.replace(/\//g, '\\').toLowerCase()
 
 /** Pure: whether `v` is dismissed in `saved`. Only for the files and game build it was made against (the stamp), the
  *  kind it hid, and the words it said: a different notice on the same mod shows (Needs update that becomes Broken, or
@@ -82,11 +82,16 @@ export function dismissals(store: () => Store | undefined) {
     /** Drops the dismissals that ended: their mod's verdict now has another stamp (its files or the game changed), kind,
      *  or reason, and ones saved without a stamp, a kind, or a reason. A mod with no verdict in this check keeps its own
      *  (a check can leave a mod out for now), and it never holds for another verdict anyway. */
-    endStale: (verdicts: { path: string; kind: string; stamp?: string; reason?: string }[]) => {
+    endStale: (verdicts: { path: string; kind: string; stamp?: string; reason?: string }[], checked: string[] = []) => {
       const saved = read()
-      const now = new Map(verdicts.map(v => [noticeKey(v.path), v]))
+      // a verdict the check could not stamp (a game file it could not read) says nothing about a dismissal
+      const now = new Map(verdicts.filter(v => v.stamp).map(v => [noticeKey(v.path), v]))
+      const any = new Set(verdicts.map(v => noticeKey(v.path)))
+      // a mod checked with no verdict at all now is clean (a replaced copy): its dismissal ends, never to hold for the old
+      // files if they come back
+      const clean = new Set(checked.map(noticeKey).filter(k => !any.has(k)))
       const whole = (d?: Dismissal) => Boolean(d?.stamp && d.kind && d.reason)
-      const ended = Object.keys(saved).filter(k => !whole(saved[k]) || (now.has(k) && !dismissedIn(saved, now.get(k))))
+      const ended = Object.keys(saved).filter(k => !whole(saved[k]) || clean.has(k) || (now.has(k) && !dismissedIn(saved, now.get(k))))
       if (!ended.length) return
       const kept = { ...saved }
       ended.forEach(k => delete kept[k])
@@ -110,8 +115,18 @@ if (import.meta.env.DEV) {
   const p = 'C:/G/~mods/Glow_9999999_P.pak'
   const glow = { path: p, kind: 'vfx', stamp: '7|100.1|200.2', reason: 'Check for update found its materials still built for an earlier game version, so they may look wrong.' }
   d.dismiss(p, glow.stamp, glow.kind, glow.reason)
-  console.assert(dismissedIn(d.read(), glow) && dismissedIn(d.read(), { ...glow, path: p.replace('.pak', '.bak_repak') }), 'dismissed, and found from the mod turned off')
-  console.assert(noticeKey('C:/G/~mods/Glow_9999999_P.bak_repak') === noticeKey('c:\\g\\~MODS\\glow_9999999_p.pak'), 'on, off, slashes and case are one mod')
+  console.assert(dismissedIn(d.read(), glow), 'dismissed')
+  // an on and an off copy of one mod are two copies, each with its own notice: dismissing one never hides the other's
+  console.assert(!dismissedIn(d.read(), { ...glow, path: p.replace('.pak', '.bak_repak') }), 'an off copy beside it keeps its notice')
+  console.assert(noticeKey('C:/G/~mods/Glow_9999999_P.pak') === noticeKey('c:\\g\\~MODS\\glow_9999999_p.pak'), 'slashes and case are one file')
+  // a check that cannot stamp a verdict (a game file it could not read) ends nothing
+  d.endStale([{ ...glow, stamp: undefined }])
+  console.assert(d.saved(p), 'a verdict with no stamp ends no dismissal')
+  // a mod checked with no verdict now (replaced by a clean copy): its dismissal is over, and never comes back with the old files
+  d.dismiss(p, glow.stamp, glow.kind, glow.reason)
+  d.endStale([], [p])
+  console.assert(!d.saved(p), 'a clean check ends it')
+  d.dismiss(p, glow.stamp, glow.kind, glow.reason)
   console.assert(!dismissedIn(d.read(), { ...glow, path: 'C:/G/~mods/Other_9999999_P.pak' }), 'another mod keeps its notice')
   // every kind the notices show can be dismissed, and stays hidden while it is unchanged (owner decisions 2026-12-07)
   const one = (kind: string) => ({ [noticeKey(p)]: { stamp: glow.stamp, kind, reason: reasonHash(glow.reason) } })
