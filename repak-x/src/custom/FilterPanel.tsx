@@ -24,7 +24,18 @@ type Props = {
   setSelectedCategories: (next: Set<string>) => void
   modDetails: Record<string, Details>
   characterData: Character[]
+  /** The mods are still being read: the sections hold their place with skeleton rows */
+  loading?: boolean
 }
+
+/** A section's rows while the mods are read (skeletons.css .sk-row): a round lead like a portrait, then a name */
+const SKELETON_HEROES = [62, 48, 70, 54, 44, 58]
+const SKELETON_TYPES = [40, 56, 34, 48, 38]
+const skeletonRows = (widths: number[], round: boolean) => widths.map((w, i) => (
+  <div key={i} className="fp-row-wrap sk-row fp-sk-row" aria-hidden="true">
+    <span className="fp-row"><span className="fp-lead"><span className={`sk-box${round ? ' is-round' : ' is-dot'}`} /></span><span className="sk-line" style={{ width: `${w}%` }} /></span>
+  </div>
+))
 
 const COLLAPSED_HEROES = 6
 const CLOSED_KEY = 'repakxtra.filters.closed' // the sections folded shut, kept between runs
@@ -124,6 +135,13 @@ export default function FilterPanel(p: Props) {
           </button>
         )}
       </div>
+
+      {/* the mods are still being read: Heroes and Types hold their place, so nothing jumps when they arrive */}
+      {p.loading && heroes.length === 0 && specials.length === 0 && p.availableCategories.length === 0 && <>
+        <span className="xtra-sr-only" role="status">Reading your mods</span>
+        {section('heroes', 'Heroes', 0, <>{skeletonRows(SKELETON_HEROES, true)}<div className="fp-more sk-row fp-sk-more" aria-hidden="true"><span className="sk-line" /></div></>)}
+        {section('types', 'Types', 0, skeletonRows(SKELETON_TYPES, false))}
+      </>}
 
       {(heroes.length > 0 || specials.length > 0) && section('heroes', 'Heroes', p.selectedCharacters.size, <>
       {visibleHeroes.map(h => {

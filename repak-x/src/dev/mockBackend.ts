@@ -129,7 +129,12 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
         return part ? data.mods.filter((m: any) => m.path.includes(part)).map((m: any) => m.path) : []
       }
       case 'get_mod_details': return data.details[args?.modPath] ?? null
-      case 'get_cached_mod_details': return Object.fromEntries((args?.modPaths ?? []).filter((p: string) => data.details[p]).map((p: string) => [p, data.details[p]]))
+      case 'get_cached_mod_details': { // localStorage 'mock.slowDetails' = ms: the next read takes that long (the Library's loading states)
+        const found = Object.fromEntries((args?.modPaths ?? []).filter((p: string) => data.details[p]).map((p: string) => [p, data.details[p]]))
+        const ms = Number(localStorage.getItem('mock.slowDetails') || 0)
+        localStorage.removeItem('mock.slowDetails')
+        return ms ? new Promise(r => setTimeout(() => r(found), ms)) : found
+      }
       case 'plugin:webview|set_webview_zoom': // the browser has no webview zoom; CSS zoom stands in
         document.documentElement.style.zoom = String(args?.value ?? 1)
         return null

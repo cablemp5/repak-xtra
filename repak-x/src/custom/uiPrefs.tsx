@@ -18,7 +18,7 @@ const PREFS: { key: string; label: string; on?: boolean; group?: 'header' | 'mod
   { key: 'ko-tab', label: 'KO Editor tab (Shift+K)', on: true, group: 'header' },
   { key: 'sounds-tab', label: 'Sounds tab (Shift+U)', on: true, group: 'header' },
   { key: 'vfx-updater', label: 'Mod Updater (Shift+M)', on: true, group: 'header' },
-  { key: 'galacta', label: 'Galacta Converter (Shift+G)', group: 'header' }, // hidden by default, also in Tools
+  { key: 'galacta', label: 'Galacta Converter (Shift+G)', on: true, group: 'header' }, // also in Tools
   { key: 'tools', label: 'Tools (Shift+T)', group: 'header' },
   { key: 'header-icons', label: 'Icons only, without names (Shift+I)', group: 'header' }, // off by default: theme.css hides .hdr-label
   { key: 'mod-size', label: 'File size', group: 'mod' },
@@ -501,4 +501,12 @@ if (import.meta.env.DEV) {
   console.assert(resolveLite(null, 4) && resolveLite(null, 16, 4) && !resolveLite(null, 8, 8) && !resolveLite(null, 16), 'unset Lighter graphics follows the PC')
   console.assert(resolveLite('0', 2, 2) === false && resolveLite('1', 32, 8) === true, 'a saved 1 or 0 overrides the PC')
   console.assert([864, 1080, 1440, 2160].map(scaleFor).join() === '90,90,100,110', 'scaleFor: 1080p 90, 1440p 100, 4K 110')
+  // Galacta Converter, KO Editor, Sounds, and Mod Updater show by default, and a choice already saved stands
+  const shownByDefault = ['galacta', 'ko-tab', 'sounds-tab', 'vfx-updater']
+  const saved = shownByDefault.map(k => localStorage.getItem(storageKey(k)))
+  shownByDefault.forEach(k => localStorage.removeItem(storageKey(k)))
+  console.assert(shownByDefault.every(isOn), 'Galacta Converter, KO Editor, Sounds, and Mod Updater show by default')
+  shownByDefault.forEach(k => localStorage.setItem(storageKey(k), '0'))
+  console.assert(!shownByDefault.some(isOn), 'a saved choice to hide them stays hidden')
+  shownByDefault.forEach((k, i) => saved[i] === null ? localStorage.removeItem(storageKey(k)) : localStorage.setItem(storageKey(k), saved[i]!))
 }

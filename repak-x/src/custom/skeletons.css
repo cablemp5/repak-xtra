@@ -22,5 +22,13 @@ html[data-motion="off"] .is-skeleton *, html[data-motion="off"] .is-ghost::befor
 .sk-row .sk-box { flex: none; width: 16px; height: 16px; border-radius: 4px; }
 .sk-row .sk-line { height: 12px; border-radius: 4px; }
 .sk-row:nth-child(2n) :is(.sk-box, .sk-line) { animation-delay: 0.2s; }
+/* The Library's Filters while the mods are read (FilterPanel.tsx): a portrait or a type dot, then a name, in the rows'
+   own box so the real rows land in the same place */
+.fp-sk-row .fp-row { cursor: default; }
+.fp-sk-row .sk-box.is-round { width: 20px; height: 20px; border-radius: 50%; }
+.fp-sk-row .sk-box.is-dot { width: 7px; height: 7px; border-radius: 50%; }
+.fp-sk-row .sk-line { flex: none; }
+.fp-sk-more { display: flex; align-items: center; box-sizing: border-box; }   /* where Show all lands under the heroes */
+.fp-sk-more .sk-line { width: 52px; height: 10px; }
 /* Settings > Recently deleted (RecentlyDeleted.tsx): the two lines sit where a row's name and details will */
 .rd-row.sk-row .rd-text { gap: 8px; }

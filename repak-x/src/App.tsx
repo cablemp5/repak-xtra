@@ -427,6 +427,7 @@ function App() {
   const [selectedCategories, setSelectedCategories] = useState<Set<string>>(new Set()) // category strings
   const [availableCharacters, setAvailableCharacters] = useState<any[]>([])
   const [availableCategories, setAvailableCategories] = useState<string[]>([])
+  const [filtersRead, setFiltersRead] = useState(false) // repakxtra: the first details pass ended, so Filters stop showing skeleton rows
   const [showCharacterFilters, setShowCharacterFilters] = useState(false)
   const [showTypeFilters, setShowTypeFilters] = useState(false)
 
@@ -1963,6 +1964,7 @@ function App() {
       uiLog.error('Mods', `Could not load the mod list: ${error}`)
       setStatus('Error loading mods: ' + error)
       alert.error('Could not load mods', String(error)) // repakxtra: a toast, not only the log bar's status line
+      setFiltersRead(true) // repakxtra: no skeleton rows waiting on a list that will not come
       return []
     } finally {
       if (--loadsRunning.current === 0) { // repakxtra: not while another load is still at work
@@ -1989,6 +1991,7 @@ function App() {
     if (!Array.isArray(modList) || modList.length === 0) {
       setAvailableCharacters([])
       setAvailableCategories([])
+      setFiltersRead(true) // repakxtra
       return
     }
 
@@ -2079,6 +2082,7 @@ function App() {
       console.error('Failed to preload mod details:', e)
     } finally {
       setDetailsLoading(false)
+      if (newest()) setFiltersRead(true) // repakxtra
       void checkUnreadable(alert, path => stableDeleteMod(path)) // repakxtra: mods skipped because they closed the app
     }
   }
@@ -4328,6 +4332,7 @@ function App() {
                   setSelectedCategories={setSelectedCategories}
                   modDetails={modDetails}
                   characterData={characterData}
+                  loading={!filtersRead && (!gamePathLoaded || Boolean(gamePath)) /* repakxtra: skeleton rows until the first read */}
                 />
               </div>
               {/* Vertical Resize Handle */}
