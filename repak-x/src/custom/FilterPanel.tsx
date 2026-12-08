@@ -96,7 +96,7 @@ export default function FilterPanel(p: Props) {
           ref={el => {
             el?.toggleAttribute('inert', guessed)
             const held = reserved[modsRoot()], panel = el?.nextElementSibling
-            const slot = el && panel ? panel.getBoundingClientRect().bottom - el.getBoundingClientRect().top : 0
+            const slot = guessed && held && el && panel ? panel.getBoundingClientRect().bottom - el.getBoundingClientRect().top : 0
             if (guessed && held && slot > 0) held[`${id}Slot`] = slot // never a hidden Library's zero
           }}>
           {label}{!open && picked > 0 && <span className="fp-section-picked">{picked} on</span>}
@@ -105,7 +105,7 @@ export default function FilterPanel(p: Props) {
         <div className="t-acc-panel" data-open={open} ref={el => el?.toggleAttribute('inert', !open)}>
           {/* a first read's guessed rows: their height is measured, and the real rows keep it (scrolling inside when longer)
               for the rest of the visit, so nothing below moves when the details land */}
-          <div className="t-acc-panel-inner" ref={el => { const held = reserved[modsRoot()]; if (el?.offsetHeight && guessed && open && held) held[id] = el.offsetHeight }}
+          <div className="t-acc-panel-inner" ref={el => { const held = reserved[modsRoot()]; if (guessed && open && held && el?.offsetHeight) held[id] = el.offsetHeight }}
             style={!guessed && open && kept?.[id] ? { height: kept[id], overflowY: 'auto' } : undefined}>{body}</div>
         </div>
       </>
@@ -170,7 +170,7 @@ export default function FilterPanel(p: Props) {
   )
 
   return (
-    <div className="filter-panel" ref={el => { const held = reserved[root]; if (el?.offsetHeight && guessed && held) held.panel = el.offsetHeight }}
+    <div className="filter-panel" ref={el => { const held = reserved[root]; if (guessed && held && el?.offsetHeight) held.panel = el.offsetHeight }}
       style={!skeleton && kept?.panel ? { minHeight: kept.panel } : undefined}>{/* also held: a guessed section the library turns out not to have */}
       <div className="fp-head">
         <span className="fp-title">Filters</span>
