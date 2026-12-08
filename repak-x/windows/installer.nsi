@@ -438,9 +438,10 @@ Function RunMainBinary
   nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" ""
 FunctionEnd
 
-; repakxtra: the finish page's checkbox asked for it, so it is made even when the install ran with /NS. An existing
-; <product>.lnk is kept as it is (its arguments, icon, and hotkey are the user's): only its target moves to this exe
-; when it points elsewhere. A new one is made only when none exists
+; repakxtra: the finish page's checkbox asked for it. An existing <product>.lnk is kept as it is (its arguments, icon,
+; and hotkey are the user's): only its target moves to this exe when it points elsewhere. A new one is made only when
+; none exists, and, as stock CreateOrUpdateDesktopShortcut does, never in an update (/UPDATE) or with /NS unless the
+; install migrates from the MSI
 Function FinishDesktopShortcut
   ${If} $DesktopShortcutDone = 1
     Return
@@ -453,6 +454,12 @@ Function FinishDesktopShortcut
       !insertmacro SetShortcutTarget "$DESKTOP\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
     ${EndIf}
     Return
+  ${EndIf}
+  ${If} $WixMode = 0
+    ${If} $UpdateMode = 1
+    ${OrIf} $NoShortcutMode = 1
+      Return
+    ${EndIf}
   ${EndIf}
   CreateShortcut "$DESKTOP\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
   !insertmacro SetLnkAppUserModelId "$DESKTOP\${PRODUCTNAME}.lnk"

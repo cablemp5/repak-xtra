@@ -29,7 +29,7 @@ export function reflow(text) {
 }
 
 // Whether `arg` (process.argv[1]) names this script. Paths, not URLs, and on Windows without regard to case: a shell
-/// whose folder is spelled c:\users\... must still run it, or build.ps1 would ship the license unreflowed.
+// whose folder is spelled c:\users\... must still run it, or build.ps1 would ship the license unreflowed.
 export function isMain(arg, url = import.meta.url, platform = process.platform) {
   if (!arg) return false
   const norm = p => {

@@ -37,8 +37,8 @@ fn setup_shortcut_name(test: bool) -> String {
 
 /// Whether the desktop holds a shortcut to this copy: its own name (by name alone, as before: shortcut_create refuses
 /// that name whatever it points at), or for an installed copy (setup's uninstall.exe beside the exe) the setup's
-/// `<product>.lnk`, counted only when it opens this exe. A target that cannot be read or found counts, so a shortcut
-/// the check cannot see into never brings back a Create button.
+/// `<product>.lnk`, counted only when it opens this exe. A link whose target cannot be read counts, so a shortcut the
+/// check cannot see into never brings back a Create button. A target read fine but gone does not count.
 fn on_desktop(desktop: &Path, test: bool, exe: Option<&Path>, target_of: impl Fn(&Path) -> Option<PathBuf>) -> bool {
     let own = desktop.join(shortcut_name_for(test));
     if own.exists() {
@@ -50,21 +50,30 @@ fn on_desktop(desktop: &Path, test: bool, exe: Option<&Path>, target_of: impl Fn
     if !installed || setup == own || !setup.exists() {
         return false;
     }
-    match target_of(&setup).and_then(|t| std::fs::canonicalize(t).ok()) {
-        Some(target) => std::fs::canonicalize(exe).is_ok_and(|e| e == target),
+    match target_of(&setup) {
+        Some(target) => std::fs::canonicalize(target).is_ok_and(|t| std::fs::canonicalize(exe).is_ok_and(|e| e == t)),
         None => true,
     }
 }
 
 /// The target of a .lnk, read with WScript.Shell as xtra_migrate.rs does (the path only through the environment).
+/// Windows PowerShell writes redirected output in the OEM code page, so the script asks for UTF-8 first (5.1 writes no
+/// BOM then, one is trimmed anyway): a folder named Café must come back as Café.
 fn lnk_target(lnk: &Path) -> Option<PathBuf> {
     let out = crate::hidden_command("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", "(New-Object -ComObject WScript.Shell).CreateShortcut($env:RX_LNK).TargetPath"])
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            "[Console]::OutputEncoding = [Text.Encoding]::UTF8; (New-Object -ComObject WScript.Shell).CreateShortcut($env:RX_LNK).TargetPath",
+        ])
         .env_remove("PSModulePath")
         .env("RX_LNK", lnk)
         .output()
         .ok()?;
-    let said = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let said = String::from_utf8_lossy(&out.stdout).trim_start_matches('\u{feff}').trim().to_string();
     (out.status.success() && !said.is_empty()).then(|| PathBuf::from(said))
 }
 
@@ -176,9 +185,10 @@ mod tests {
         std::fs::write(&other, b"exe").unwrap();
         std::fs::write(desktop.join(format!("{} test.lnk", crate::xtra_edition::APP_NAME)), b"lnk").unwrap();
         assert!(!super::on_desktop(&desktop, true, Some(&exe), |_| Some(other.clone())), "another copy's shortcut");
-        // unreadable, or pointing at nothing that exists: counted, so the check never shows Create for a link it cannot read
+        // unreadable: counted, so the check never shows Create for a link it cannot read
         assert!(super::on_desktop(&desktop, true, Some(&exe), |_| None));
-        assert!(super::on_desktop(&desktop, true, Some(&exe), |_| Some(root.path().join("gone.exe"))));
+        // read fine but pointing at a file that is gone: not a shortcut to this copy
+        assert!(!super::on_desktop(&desktop, true, Some(&exe), |_| Some(root.path().join("gone.exe"))));
         // the app's own name counts by name, as before (shortcut_create refuses that name whatever it points at)
         std::fs::write(desktop.join("repakxtratest.lnk"), b"lnk").unwrap();
         assert!(super::on_desktop(&desktop, true, Some(&exe), |_| Some(other.clone())));
@@ -187,21 +197,32 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn reads_a_shortcuts_target() {
-        let (_root, desktop, exe) = installed_copy();
-        let lnk = desktop.join("made.lnk");
+        let (root, desktop, exe) = installed_copy();
+        assert_target_read(&desktop.join("made.lnk"), &exe);
+        // a folder name outside ASCII: Windows PowerShell's redirected output must still give back the same path
+        // (only characters the ANSI code page holds: WScript.Shell refuses a target outside it)
+        let dir = root.path().join("Caf\u{e9}");
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("repakxtra.exe");
+        std::fs::write(&exe, b"exe").unwrap();
+        assert_target_read(&desktop.join("accented.lnk"), &exe);
+    }
+
+    #[cfg(windows)]
+    fn assert_target_read(lnk: &std::path::Path, exe: &std::path::Path) {
         let ok = crate::hidden_command("powershell")
             .args(["-NoProfile", "-NonInteractive", "-Command", super::SCRIPT])
             .env_remove("PSModulePath")
-            .env("RX_LNK", &lnk)
-            .env("RX_EXE", &exe)
+            .env("RX_LNK", lnk)
+            .env("RX_EXE", exe)
             .env("RX_DIR", exe.parent().unwrap())
             .env("RX_NAME", "x")
             .status()
             .unwrap()
             .success();
         assert!(ok);
-        let target = super::lnk_target(&lnk).unwrap();
-        assert_eq!(std::fs::canonicalize(target).unwrap(), std::fs::canonicalize(&exe).unwrap());
+        let target = super::lnk_target(lnk).unwrap();
+        assert_eq!(std::fs::canonicalize(&target).ok(), std::fs::canonicalize(exe).ok(), "read {:?}", target);
     }
 
     #[test]
