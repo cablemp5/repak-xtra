@@ -77,6 +77,12 @@ if (!filter) {
     broken++
     console.error(`FAIL scripts/check-repair-policy.mjs: ${e?.message ?? e}`)
   }
+  try {
+    await import('./check-updater-door.mjs')
+  } catch (e) {
+    broken++
+    console.error(`FAIL scripts/check-updater-door.mjs: ${e?.message ?? e}`)
+  }
 }
 console.log(`${passed} self-checks passed, ${failed} failed, ${skipped} skipped, ${broken} files could not load (${files.length} files)`)
 process.exit(failed || broken ? 1 : 0)

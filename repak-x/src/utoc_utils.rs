@@ -20,6 +20,13 @@ pub fn read_utoc(utoc_path: &Path) -> Vec<UtocFileEntry> {
     }
 }
 
+/// repakxtra: the .utoc's paths as written (mount root and all), unnormalized.
+pub(crate) fn list_raw(utoc_path: &Path) -> Result<Vec<String>, String> {
+    uasset_toolkit::list_iostore_files(utoc_path.to_string_lossy().as_ref(), Some(crate::install_mod::AES_KEY_HEX))
+        .map(|r| r.files)
+        .map_err(|e| format!("Failed to read utoc: {}", e))
+}
+
 pub fn try_read_utoc(utoc_path: &Path) -> Result<Vec<UtocFileEntry>, String> {
     // Use UAssetTool via uasset_toolkit to list IoStore files
     // Pass the Marvel Rivals AES key explicitly so obfuscated (encrypted) containers can be read
@@ -47,7 +54,7 @@ pub fn try_read_utoc(utoc_path: &Path) -> Result<Vec<UtocFileEntry>, String> {
 }
 
 /// Normalize IoStore paths to remove /../ patterns and convert to clean /Game/ paths
-fn normalize_iostore_path(path: &str) -> String {
+pub(crate) fn normalize_iostore_path(path: &str) -> String {
     let mut result = path.to_string();
 
     // Handle paths like "../../../Marvel_New/Content/Marvel/Characters/..."

@@ -42,6 +42,10 @@ pub struct Verdict {
     /// off rather than rebuild its materials and call it safe
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     off_only: bool,
+    /// repakxtra: its own files prove the game can crash (an older layout, a class an update left out), set where the
+    /// verdict is made: on a mod the Mod Updater never touches it reads as May crash with Turn off only (hand_out)
+    #[serde(skip)]
+    crash: bool,
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -967,7 +971,7 @@ fn stale_verdict(path: &str, stale: usize) -> Verdict {
         reason: format!("Made for an older game version: {files} a game class the game no longer has. The game can crash when it loads {}. A newer version from its author fixes it.", if stale == 1 { "it" } else { "them" }),
         stale_niagara: 0,
         usmap_wait: 0,
-        off_only: true,
+        off_only: true, crash: false
     }
 }
 
@@ -1080,6 +1084,66 @@ pub struct Shown {
     /// None when the game's files could not be read now: the notice can be neither dismissed nor end a dismissal
     #[serde(skip_serializing_if = "Option::is_none")]
     stamp: Option<String>,
+    /// a screen shake or FOV slider mod (xtra_never_touch.rs): the Mod Updater never touches it, so the Library's notice
+    /// and the updater's lists leave it out (brokenMods.ts needsUpdater)
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    never_touch: bool,
+}
+
+/// repakxtra: the Mod Updater's saved failed updates over the verdicts: a Needs update of a mod whose update failed goes
+/// (until the mod, the game or the mappings change). `never`: whether a mod is one the updater never touches. A crash its
+/// files prove on such a mod becomes its May crash first, so no saved outcome can take it away.
+fn apply_outcomes(verdicts: &mut Vec<Verdict>, never: &dyn Fn(&str) -> bool, failed: &dyn Fn(&str) -> bool) {
+    for v in verdicts.iter_mut() {
+        if v.kind == "vfx" && v.crash && never(&v.path) {
+            *v = protected(std::mem::replace(v, Verdict { path: String::new(), kind: "", reason: String::new(), stale_niagara: 0, usmap_wait: 0, off_only: false, crash: false }));
+        }
+    }
+    verdicts.retain(|v| v.kind != "vfx" || !failed(&v.path));
+}
+
+/// A crash Needs update on a mod the Mod Updater never touches, as May crash with Turn off only.
+fn protected(v: Verdict) -> Verdict {
+    // what it says without the Mod Updater, which never touches it
+    let said: Vec<&str> = v.reason.split_inclusive(". ").map(str::trim).filter(|s| !s.is_empty() && !s.contains("Mod Updater")).collect();
+    let reason = format!("{} Turn it off if the game crashes, or get a newer version from its author.", said.join(" "));
+    Verdict { kind: "risky", reason, off_only: true, stale_niagara: 0, usmap_wait: 0, ..v }
+}
+
+/// The verdicts as xtra_broken_mods hands them out, with the mods it judged. `answer` is each mod's never-touch answer
+/// (xtra_never_touch.rs): never-touch, or not known now, is no Needs update it cannot prove safe. A mod whose answer is
+/// not known says nothing about a dismissal either: it leaves `judged`, so a passing unknown never ends one
+/// (updateDismiss.ts endStale).
+fn hand_out_all(verdicts: Vec<Verdict>, judged: Vec<String>, answer: &dyn Fn(&str) -> Option<bool>, stamp: &mut dyn FnMut(&str) -> Option<String>) -> (Vec<Shown>, Vec<String>) {
+    let mut unknown: Vec<PathBuf> = Vec::new();
+    let shown = verdicts
+        .into_iter()
+        .filter_map(|v| {
+            let a = answer(&v.path);
+            if a.is_none() {
+                unknown.push(crate::xtra_bundle::base(Path::new(&v.path)));
+            }
+            // no dismissal stamp while the answer is not known: a proven crash still shows, and a dismissal saved on the
+            // mod's other notice is neither matched nor ended by it (updateDismiss.ts skips an unstamped verdict)
+            let s = if a.is_some() { stamp(&v.path) } else { None };
+            hand_out(v, crate::xtra_never_touch::no_needs_update(a), s)
+        })
+        .collect();
+    let judged = judged.into_iter().filter(|p| !unknown.iter().any(|u| crate::xtra_bundle::same_name(u, &crate::xtra_bundle::base(Path::new(p))))).collect();
+    (shown, judged)
+}
+
+/// One verdict as xtra_broken_mods hands it out, `never_touch` from the mod's listing: such a mod gets no Needs update
+/// (nothing would update it). One whose files prove a crash (`crash`, set where it is made) shows as May crash with Turn
+/// off only instead, never a mod with no badge. Its other verdicts stay as they are, marked.
+fn hand_out(v: Verdict, never_touch: bool, stamp: Option<String>) -> Option<Shown> {
+    if !(never_touch && v.kind == "vfx") {
+        return Some(Shown { verdict: v, stamp, never_touch });
+    }
+    if !v.crash {
+        return None;
+    }
+    Some(Shown { verdict: protected(v), stamp, never_touch })
 }
 
 /// The verdict for one mod, or None when it looks fine. Pure: the facts come in, the words go out.
@@ -1102,7 +1166,7 @@ fn judge(path: &str, m: &Facts, game: &GameAssets) -> Option<Verdict> {
             ),
             stale_niagara: 0,
             usmap_wait: 0,
-        off_only: false,
+        off_only: false, crash: false
         });
     }
     // made before a game update that renamed or removed a game class it uses, where the game's own copy names one it has
@@ -1130,13 +1194,13 @@ fn judge(path: &str, m: &Facts, game: &GameAssets) -> Option<Verdict> {
             },
             stale_niagara: 0,
             usmap_wait: 0,
-            off_only: false,
+            off_only: false, crash: true
         });
     }
     // a mesh with more bones than the skeleton the game rebuilt since the mod was made (xtra_mesh.rs read both): first,
     // since rebuilding the mod's materials (any Needs update below) would leave the mesh as it is
     if let Some(reason) = m.mesh.as_ref().filter(|_| !m.fixed) {
-        return Some(Verdict { path: path.to_string(), kind: "risky", reason: reason.clone(), stale_niagara: 0, usmap_wait: 0, off_only: true });
+        return Some(Verdict { path: path.to_string(), kind: "risky", reason: reason.clone(), stale_niagara: 0, usmap_wait: 0, off_only: true, crash: false });
     }
     if m.vfx && !m.fixed && !m.cleared && m.old_layout {
         let niagara = packages.iter().filter(|k| is_niagara(k) && game.contains_key(*k)).count();
@@ -1146,11 +1210,11 @@ fn judge(path: &str, m: &Facts, game: &GameAssets) -> Option<Verdict> {
             reason: "Its Niagara effects are in the layout of an older game build, whatever the file's date says (an earlier update made with old game mappings, or an old mod installed again). The game can crash on them. The Mod Updater rebuilds them on the new game files.".into(),
             stale_niagara: niagara.max(1),
             usmap_wait: 0,
-        off_only: false,
+        off_only: false, crash: true
         });
     }
     // On or off: the warning matters most before a loadout switches it on
-    let risky = |reason: String| Some(Verdict { path: path.to_string(), kind: "risky", reason, stale_niagara: 0, usmap_wait: 0, off_only: false });
+    let risky = |reason: String| Some(Verdict { path: path.to_string(), kind: "risky", reason, stale_niagara: 0, usmap_wait: 0, off_only: false, crash: false });
     // animations and montages in the layout of before a game update that moved how they are stored (4042190 inserted two
     // AnimSequenceBase properties): the emote does not play and the game crashes a moment later. The Mod Updater rewrites
     // them in the new layout
@@ -1166,12 +1230,12 @@ fn judge(path: &str, m: &Facts, game: &GameAssets) -> Option<Verdict> {
             ),
             stale_niagara: 0,
             usmap_wait: 0,
-            off_only: false,
+            off_only: false, crash: true
         });
     }
     // a KO prompt mod: the Mod Updater rebuilds its widget on the game's new copy, so Needs update, not May crash
     let ko = m.materials && !m.fixed && !m.cleared && crate::xtra_ko::ko_only_files(m.files);
-    let needs = |reason: String| Some(Verdict { path: path.to_string(), kind: "vfx", reason, stale_niagara: 0, usmap_wait: 0, off_only: false });
+    let needs = |reason: String| Some(Verdict { path: path.to_string(), kind: "vfx", reason, stale_niagara: 0, usmap_wait: 0, off_only: false, crash: false });
     match &m.layout {
         _ if !m.has_blueprint => None,
         Some(Some(reason)) if ko => needs(format!("{reason} The Mod Updater rebuilds the KO prompt on the new game files.")),
@@ -1191,7 +1255,7 @@ fn judge_checked(path: &str, mut facts: Facts<'_>, game: &GameAssets, unknown: O
     facts.vfx = false;
     facts.materials = false;
     judge(path, &facts, game).or_else(|| Some(Verdict {
-        path: path.into(), kind: "unknown", reason: reason.into(), stale_niagara: 0, usmap_wait: 0, off_only: false,
+        path: path.into(), kind: "unknown", reason: reason.into(), stale_niagara: 0, usmap_wait: 0, off_only: false, crash: false
     }))
 }
 
@@ -1554,6 +1618,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         if stop() { return Err(crate::xtra_vfx::LIST_PAUSED.into()); }
+        crate::xtra_never_touch::new_scan(); // repakxtra: a never-touch answer not known last time is read again
         let mods_dir = state.lock().unwrap().game_path.clone();
         let Some(paks) = paks_dir(&mods_dir) else { return Ok(answer(Vec::new(), Vec::new())) };
         let containers = game_containers(&paks);
@@ -1649,7 +1714,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
                 // repakxtra: another app's built-in is judged by the game build its app last built it for
                 if crate::xtra_builtins::in_folder(&path) {
                     return crate::xtra_builtins::outdated_elsewhere(&path, &paks)
-                        .map(|reason| Verdict { path: p.clone(), kind: "risky", reason, stale_niagara: 0, usmap_wait: 0, off_only: false });
+                        .map(|reason| Verdict { path: p.clone(), kind: "risky", reason, stale_niagara: 0, usmap_wait: 0, off_only: false, crash: false });
                 }
                 // a class the game no longer has (stale): before any verdict that offers the Mod Updater, which would fail
                 // on it, and its saved failure would then hide every badge
@@ -1665,7 +1730,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
                         reason: "Updated without its Niagara effects while the game mappings were older than the game. They match it now, so the Mod Updater can try a full update from its kept original.".into(),
                         stale_niagara: 0,
                         usmap_wait: 0,
-                    off_only: false,
+                    off_only: false, crash: false
                     });
                 }
                 // a check found it built for an older game version: flagged whatever its date says
@@ -1682,7 +1747,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
                         },
                         stale_niagara: 0,
                         usmap_wait: 0,
-                    off_only: false,
+                    off_only: false, crash: record.is_some_and(|c| c.old_layout)
                     });
                 }
                 // its classes are still to be read: no badge yet, never one that lacks what they say
@@ -1717,7 +1782,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
                         reason: ENCRYPTED.into(),
                         stale_niagara: 0,
                         usmap_wait: 0,
-                        off_only: false,
+                        off_only: false, crash: false
                     }))
             })
             .collect::<Vec<Verdict>>();
@@ -1758,11 +1823,11 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
         // the Mod Updater's last attempt, while it holds (Outcome): a failed one no longer needs an update, a waiting one
         // waits for the mappings whatever the per-file check above found. Broken, May crash and Safety unknown stay
         let (outcomes, usmap_now) = (load_outcomes(&outcome_store()), usmap_name());
-        verdicts.retain_mut(|v| {
-            if v.kind != "vfx" { return true; }
-            let utoc = companion(Path::new(&v.path), "utoc");
-            !outcomes.get(&checked_key(&utoc)).is_some_and(|o| o.status == "failed" && outcome_holds(o, mod_stamp(&utoc), game_updated, &usmap_now))
-        });
+        let failed = |p: &str| {
+            let utoc = companion(Path::new(p), "utoc");
+            outcomes.get(&checked_key(&utoc)).is_some_and(|o| o.status == "failed" && outcome_holds(o, mod_stamp(&utoc), game_updated, &usmap_now))
+        };
+        apply_outcomes(&mut verdicts, &|p| crate::xtra_never_touch::no_needs_update(crate::xtra_never_touch::never_touch_at(Path::new(p))), &failed);
         // a waiting one: its verdict waits (a May crash or Safety unknown keeps its badge, the Mod Updater keeps it out of
         // Update), and one with no verdict of its own (updated from All mods, or Add .utoc) gets a Waiting one
         for p in &mod_paths {
@@ -1776,15 +1841,15 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
                     v.reason += " An update found it needs the game's new mappings before it can be rebuilt whole.";
                 }
             } else {
-                verdicts.push(Verdict { path: p.clone(), kind: "vfx", reason: "An update found it needs the game's new mappings before it can be rebuilt whole.".into(), stale_niagara: 0, usmap_wait: 1, off_only: false });
+                verdicts.push(Verdict { path: p.clone(), kind: "vfx", reason: "An update found it needs the game's new mappings before it can be rebuilt whole.".into(), stale_niagara: 0, usmap_wait: 1, off_only: false, crash: false });
             }
         }
         // textures the game cannot read, from the preview kit's texture check (xtra_viewer.rs): Broken, over a weaker verdict
         for (path, reason) in crate::xtra_viewer::texcheck_reasons(&mod_paths) {
             match verdicts.iter_mut().find(|v| v.path == path) {
                 Some(v) if v.kind == "broken" => {}
-                Some(v) => *v = Verdict { path, kind: "broken", reason, stale_niagara: 0, usmap_wait: 0, off_only: false },
-                None => verdicts.push(Verdict { path, kind: "broken", reason, stale_niagara: 0, usmap_wait: 0, off_only: false }),
+                Some(v) => *v = Verdict { path, kind: "broken", reason, stale_niagara: 0, usmap_wait: 0, off_only: false, crash: false },
+                None => verdicts.push(Verdict { path, kind: "broken", reason, stale_niagara: 0, usmap_wait: 0, off_only: false, crash: false }),
             }
         }
         if stop() { return Err(crate::xtra_vfx::LIST_PAUSED.into()); }
@@ -1795,8 +1860,13 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
         }
         // repakxtra: each with what a dismissal of it is made against (a few file times)
         let mut parts = Parts::default();
+        // main's judged list (mods it could not finish judging left out), then a mod whose never-touch answer is not known
+        // now leaves it too, with no Needs update (hand_out_all)
         let judged_paths = judged_paths(&mod_paths, &incomplete, &verdicts);
-        Ok(answer(verdicts.into_iter().map(|v| Shown { stamp: build_id.as_deref().map(|g| notice_stamp_in(Path::new(&v.path), g, &mut parts)), verdict: v }).collect(), judged_paths))
+        let (shown, judged_paths) = hand_out_all(verdicts, judged_paths, &|p| crate::xtra_never_touch::never_touch_at(Path::new(p)), &mut |p| {
+            build_id.as_deref().map(|g| notice_stamp_in(Path::new(p), g, &mut parts))
+        });
+        Ok(answer(shown, judged_paths))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1841,6 +1911,61 @@ mod tests {
             let stamps: Vec<String> = mods.iter().map(|m| notice_stamp_in(m, "", &mut parts)).collect();
             println!("round {round}: listing (one folder read): {} stamps in {:.1} ms", stamps.len(), t.elapsed().as_secs_f64() * 1000.0);
         }
+    }
+
+    #[test]
+    fn a_never_touch_mod_keeps_a_crash_its_files_prove() {
+        // an older layout, a class left out: the game can crash, so May crash with Turn off only, never a mod with no badge
+        let crash = Verdict { path: "m.pak".into(), kind: "vfx", reason: "Its Niagara effects are in the layout of an older game build. The game can crash on them. The Mod Updater rebuilds them on the new game files.".into(), stale_niagara: 3, usmap_wait: 0, off_only: false, crash: true };
+        let shown = hand_out(crash, true, Some("s".into())).expect("the crash stays");
+        assert_eq!((shown.verdict.kind, shown.verdict.off_only, shown.never_touch), ("risky", true, true));
+        assert!(!shown.verdict.reason.contains("Mod Updater"), "{}", shown.verdict.reason);
+        // as the frontend reads it: the mark that keeps it out of the banner count and the yellow dot
+        let json = serde_json::to_value(&shown).unwrap();
+        assert_eq!((json["kind"].as_str(), json["offOnly"].as_bool(), json["neverTouch"].as_bool()), (Some("risky"), Some(true), Some(true)), "{json}");
+    }
+
+    #[test]
+    fn a_proven_crash_shows_unstamped_while_the_answer_is_not_known() {
+        // its saved dismissal (on the Needs update it had) is neither matched nor ended by the May crash it shows now
+        let crash = Verdict { path: "fov_9999999_P.pak".into(), kind: "vfx", reason: "Its Niagara effects are in the layout of an older game build. The game can crash on them.".into(), stale_niagara: 1, usmap_wait: 0, off_only: false, crash: true };
+        let (shown, judged) = hand_out_all(vec![crash], vec!["fov_9999999_P.pak".into()], &|_| None, &mut |_| Some("stamp".into()));
+        assert_eq!(shown.iter().map(|s| (s.verdict.kind, s.stamp.clone())).collect::<Vec<_>>(), vec![("risky", None)], "shown, with no stamp");
+        assert!(judged.is_empty());
+        let (known, _) = hand_out_all(vec![Verdict { path: "glow_9999999_P.pak".into(), kind: "broken", reason: "x".into(), stale_niagara: 0, usmap_wait: 0, off_only: false, crash: false }], vec![], &|_| Some(false), &mut |_| Some("stamp".into()));
+        assert_eq!(known[0].stamp.as_deref(), Some("stamp"), "a known answer keeps its stamp");
+    }
+
+    #[test]
+    fn an_unknown_never_touch_answer_never_ends_a_dismissal() {
+        // a mod whose answer is not known now: no Needs update, and it leaves the judged list, so its dismissal stays
+        let v = |p: &str| Verdict { path: p.into(), kind: "vfx", reason: "Needs update.".into(), stale_niagara: 0, usmap_wait: 0, off_only: false, crash: false };
+        let answer = |p: &str| if p.starts_with("unknown") { None } else { Some(false) };
+        let (shown, judged) = hand_out_all(vec![v("unknown_9999999_P.pak"), v("glow_9999999_P.pak")], vec!["unknown_9999999_P.pak".into(), "glow_9999999_P.pak".into(), "clean_9999999_P.pak".into()], &answer, &mut |_| None);
+        assert_eq!(shown.iter().map(|s| s.verdict.path.as_str()).collect::<Vec<_>>(), vec!["glow_9999999_P.pak"]);
+        assert_eq!(judged, vec!["glow_9999999_P.pak".to_string(), "clean_9999999_P.pak".to_string()]);
+    }
+
+    #[test]
+    fn a_saved_failed_update_never_takes_a_protected_crash_away() {
+        // a never-touch mod with a crash its files prove, and a saved failed update for it: May crash, Turn off only
+        let crash = Verdict { path: "fov.pak".into(), kind: "vfx", reason: "Its Niagara effects are in the layout of an older game build. The game can crash on them.".into(), stale_niagara: 1, usmap_wait: 0, off_only: false, crash: true };
+        let plain = Verdict { path: "glow.pak".into(), crash: false, ..crash.clone() };
+        let mut vs = vec![crash, plain];
+        apply_outcomes(&mut vs, &|p| p == "fov.pak", &|_| true);
+        let shown: Vec<_> = vs.into_iter().filter_map(|v| { let never = v.path == "fov.pak"; hand_out(v, never, None) }).map(|s| (s.verdict.path.clone(), s.verdict.kind, s.verdict.off_only)).collect();
+        assert_eq!(shown, vec![("fov.pak".to_string(), "risky", true)], "the crash stays, the failed one's Needs update goes");
+    }
+
+    #[test]
+    fn a_never_touch_mod_gets_no_needs_update() {
+        let needs = Verdict { path: "m.pak".into(), kind: "vfx", reason: "x".into(), stale_niagara: 0, usmap_wait: 0, off_only: false, crash: false };
+        assert!(hand_out(needs.clone(), true, Some("s".into())).is_none(), "no Needs update on a screen shake or FOV slider mod");
+        // its other verdicts stay as they are, marked so the notice and the updater's lists leave it out
+        let crash = Verdict { kind: "risky", ..needs.clone() };
+        let shown = hand_out(crash.clone(), true, Some("s".into())).expect("May crash stays");
+        assert_eq!((shown.verdict, shown.never_touch), (crash, true));
+        assert!(hand_out(needs, false, Some("s".into())).is_some(), "any other mod as before");
     }
 
     #[test]

@@ -15,7 +15,7 @@ import { modKey, nameKey, renameModKey } from '../loadoutStore'
 import { renameSource } from '../nexusSource'
 import { readFilter } from './filter'
 import { fixInVfxWindow, openVfxWindow, sendReport, utocOf } from './handoff'
-import { plainToastError, STEPS, fixVfxMod, repairOutcome, type VfxReport } from './pipeline'
+import { NEVER_TOUCH, NEVER_UNSURE, plainToastError, STEPS, fixVfxMod, repairOutcome, type VfxReport } from './pipeline'
 import { claimRun, newRunToken, readKeepEncrypted, readNaming, readOriginals, readRepairPolicy, readSafety, releaseRun, runLock } from './prefs'
 import { modStem } from '../loadoutIdentity'
 import { RECENTLY_DELETED, openSettings } from '../showInLibrary'
@@ -79,7 +79,14 @@ export async function updateVfxModInPlace(mod: { path: string; utoc_path?: strin
   const open = { label: 'Open Mod Updater', onClick: () => { void openVfxWindow() } }
   const busy = (what?: string | null) => alert.warning(`${name} was not updated`, `${what ?? 'Another mod'} is updating. Try again when it is done.`, { action: open })
   if (reserved) { busy(); return }
-  reserved = true // before the first await: a second click finds it taken
+  // repakxtra: the door first, before the game open dialog or anything else: a screen shake or FOV slider mod is left as
+  // it is, said once, with nothing to try again (xtra_never_touch.rs)
+  const answer = await invoke<{ path: string; state: string }[]>('xtra_vfx_never_touch', { modPaths: [mod.path] }).catch(() => [])
+  const state = answer.find(a => a.path === mod.path)?.state ?? 'unknown' // one that cannot be told is no "no"
+  if (state === 'never') { alert.info(`${name} was not updated`, NEVER_TOUCH); return }
+  if (state !== 'ordinary') { alert.warning(`${name} was not updated`, NEVER_UNSURE, { action: { label: 'Try again', onClick: () => { void updateVfxModInPlace(mod, alert, reload) } } }); return }
+  if (reserved) { busy(); return }
+  reserved = true // asked again after the door's await, and set before the next one: a second click finds it taken
   const token = newRunToken()
   let id: number | null = null
   const modPath = mod.utoc_path || utocOf(mod.path)
@@ -126,7 +133,7 @@ export async function updateVfxModInPlace(mod: { path: string; utoc_path?: strin
     changed = r.status !== 'cancelled'
     if (id !== null) alert.dismissAlert(id)
     id = null
-    if (r.status === 'refused') alert.showAlert({ color: 'warning', duration: 0, title: `${name} was not updated`, description: r.error, action: again })
+    if (r.status === 'refused') alert.showAlert({ color: 'warning', duration: 0, title: `${name} was not updated`, description: r.error, ...(r.never ? {} : { action: again }) })
     else resultToast(r, name, alert, mod.path)
   } finally {
     setUpdating(null)

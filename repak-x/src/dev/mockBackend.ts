@@ -450,6 +450,7 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
       case 'check_mod_clashes': return JSON.parse(localStorage.getItem('mock.clashes') || '[]')
       // localStorage 'mock.broken' = '1' marks the first mod Broken and the second May crash (xtra_broken.rs reads the game's files)
       // 'mock.broken' = 'vfx' marks every mod with VFX in its name Needs VFX update instead (custom/vfx/VfxNotice.tsx shows)
+      case 'xtra_vfx_never_touch': return (args?.modPaths ?? []).map((path: string) => ({ path, state: 'ordinary' })) // repakxtra: the mock knows no mod's listing
       case 'xtra_broken_mods': { // repakxtra: with `judged`, the verdicts and every mod asked (the mock reads them all)
         const list = ((): unknown[] => {
         // with 'mock.vfxStale' some also have 6 Niagara files the update rewrote (a partial update, mockStale)
@@ -615,6 +616,7 @@ function mockVfx(cmd: string, args: any): unknown {
     case 'xtra_vfx_stamp': return null
     case 'xtra_layout_moves': return { newest: { build: 3984769, from: 3962284, structs: ['MaterialInstanceBasePropertyOverrides', 'MassSummonedPawnBase'] }, notHandled: ['MassSummonedPawnBase'] }
     case 'xtra_safe_off_allow': return null
+    case 'xtra_vfx_turn_on': return String(args?.modPath ?? '').replace(/\.bak_repak$/i, '.pak')
     case 'xtra_vfx_turn_off': return /\.pak$/i.test(String(args?.modPath ?? '')) ? String(args.modPath).replace(/\.pak$/i, '.bak_repak') : null
     // repakxtra: materials in an older layout (xtra_mi_layout.rs): mock.relayout = 'rewrote', 'failed' or 'error'
     case 'xtra_vfx_relayout': {

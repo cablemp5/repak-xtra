@@ -159,3 +159,4 @@
 - Fixed Update VFX and Check for VFX update being offered on a Broken mod
 - Fixed a mod whose .utoc or .ucas alone changed keeping its old badges until the Library was refreshed
 - Added a tour step for the Mod Updater, KO Editor, Sounds, and Galacta Converter, and the welcome page now counts its steps from the setup it opens
+- Fixed screen shake and FOV slider mods getting Needs update or being changed by the Mod Updater: it reads each mod's files right before any change, refuses one it cannot read with Try again, never overwrites a file, and never retires one it could not verify

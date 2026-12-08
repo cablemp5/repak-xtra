@@ -24,10 +24,10 @@ import { InLoadouts } from '../LoadoutTag'
 import { modKey, useLoadouts } from '../loadoutStore'
 import { FIXED_EVENT, onHandoff, openLoadoutInMain, showModInMain, onReport, takeHandoff, takeReport, utocOf, type Fixed } from './handoff'
 import { KEEP_ENCRYPTED, KEEP_NAME, ORIGINALS, REPAIR_POLICY, SAFE_OFF, claimRun, readKeepEncrypted, newRunToken, onRunChange, readNaming, readOriginals, readRepairPolicy, readSafety, releaseRun, retireUnsafe, runLock, type Naming, type Originals, type RepairPolicy, type RunLock, type Safety } from './prefs'
-import { plainReportError, STEPS, failedNext, fixVfxMod, refusal, repairOutcome, type AssetKind, type VfxReport } from './pipeline'
+import { NEVER_TOUCH, leftOut, neverStates, plainReportError, STEPS, failedNext, fixVfxMod, neverTouched, refusal, repairOutcome, type AssetKind, type VfxReport } from './pipeline'
 import { live as dismissals, noticeKey as norm, reasonHash, type Dismissals } from '../updateDismiss'
-import { actionNeeds, afterDialog, allPicked, bulkPick, dismissedKeys, droppedOnReload, handoffPicks, queueOf, riskyRowVerdicts, shownNeeds } from './queue'
-import { ENCRYPTED, VERDICTS_CHANGED, VERDICTS_RESCAN, isUnsupported, keptVerdict, rescanForced, skipsUpdater, unsupportedName, verdictsChanged } from '../brokenMods'
+import { actionNeeds, addRows, afterDialog, allPicked, bulkPick, dismissedKeys, droppedOnReload, handoffPicks, queueOf, riskyRowVerdicts, shownNeeds } from './queue'
+import { ENCRYPTED, VERDICTS_CHANGED, VERDICTS_RESCAN, isUnsupported, keptVerdict, rescanForced, skipsUpdater, verdictsChanged } from '../brokenMods'
 import { sourceOf } from '../nexusSource'
 import { openNexusPage } from '../nexus'
 import { OpDialogs, opKind, opText, runOp } from '../opDialogs'
@@ -45,7 +45,7 @@ type Mod = { path: string; utoc: string; enabled: boolean; name: string; hero?: 
   risky?: string }
 type ModList = { mods: Mod[]; problems: string[] }
 type PakFile = { path: string; utoc_path?: string | null; enabled: boolean; custom_name?: string | null; character_name?: string | null; modified_date?: number }
-type Verdict = { path: string; kind: string; reason: string; staleNiagara?: number; usmapWait?: number; offOnly?: boolean; stamp?: string }
+type Verdict = { path: string; kind: string; reason: string; staleNiagara?: number; usmapWait?: number; offOnly?: boolean; stamp?: string; neverTouch?: boolean }
 type Log = { time: string; text: string; type: string }
 /** xtra_broken.rs Outcome: the last attempt that left a mod as it was, while it holds */
 type Outcome = { status: string; error: string; next: string }
@@ -142,8 +142,6 @@ function runGroups(keys: string[], byKey: Map<string, Mod>, quick: (key: string)
 }
 
 const isDone = (s?: Status) => s === 'fixed' || s === 'nothing'
-/** rename_mod's mode for the Failed mark: any mode but replace or keep_both refuses a taken name (xtra_ops.rs place), even with mod overwrite on. */
-const REFUSE = 'refuse'
 
 /** A mod not marked as needing an update, on hover: what ticking it does */
 const NO_NEED = "Not marked as needing an update. Updating it rebuilds it on the game's current files anyway."
@@ -178,7 +176,7 @@ const took = (ms: number) => {
 const bare = (path: string) => modStem(fileName(path)).replace(/(_\d+)?_P$/i, '') // a mod's name, no priority suffix
 const emptyCounts = () => ({ updated: 0, same: 0, added: 0, passed: 0, left: 0, ownGame: 0, unreadable: 0, changes: 0, relaid: 0 })
 /** A row whose change was refused for the moment: why, with Try again. Its Needs update stays. */
-const refusedReport = (mod: { utoc: string; name: string }, why: string): VfxReport => ({ mod: mod.utoc, name: mod.name, status: 'refused', error: why, assets: [], warnings: [], counts: emptyCounts(), ms: 0, steps: [] })
+const refusedReport = (mod: { utoc: string; name: string }, why: string, never = false): VfxReport => ({ mod: mod.utoc, name: mod.name, status: 'refused', error: why, assets: [], warnings: [], counts: emptyCounts(), ms: 0, steps: [], ...(never ? { never } : {}) })
 /** A Failed row with no report this session: its kept outcome, or the _UNSUPPORTED mark an older Mod Updater gave it. */
 export const savedFailure = (mod: { utoc: string; name: string; path: string }, o?: Outcome): VfxReport => ({ mod: mod.utoc, name: mod.name, status: 'failed', assets: [], warnings: [], counts: emptyCounts(), ms: 0, steps: [],
   error: o?.error || 'An older version of the Mod Updater could not update it and renamed it _UNSUPPORTED. Its name stays as it is.', strictOnly: o?.next === 'best', next: o?.next as VfxReport['next'] })
@@ -206,7 +204,7 @@ function Report({ r, path, on, onRetry, onRetryBest, onUsmap, busy }: { r: VfxRe
     {warnings.map((w, i) => <li key={i}>{w}</li>)}
     {r.warnings.length > 4 && <li className="vf-more"><button type="button" className="su-link" onClick={() => setAllWarnings(v => !v)}>{allWarnings ? 'Show fewer' : `Show all ${r.warnings.length}`}</button></li>}
   </ul>
-  const next = r.status === 'failed' ? failedNext(r) : r.status === 'cancelled' || r.status === 'refused' ? 'again' : null
+  const next = r.status === 'failed' ? failedNext(r) : r.status === 'cancelled' || (r.status === 'refused' && !r.never) ? 'again' : null
   const page = next === 'page' ? sourceOf(path) : undefined // by the mod's own file: Nexus sources are kept by its name
   const err = r.error && r.status !== 'cancelled' ? plainReportError(r.error) : null
   return (
@@ -569,7 +567,8 @@ export function VfxUpdaterPanel() {
         const inList = new Set(listed.map(rowKey))
         const files = new Map(all.map(m => [norm(m.path), m]))
         // a dismissed one keeps its row: Update turns it off as before, it is only not ticked (queue.ts riskyRowVerdicts)
-        const risky: Mod[] = riskyRowVerdicts(verdicts, inList, norm).filter(v => /\.pak$/i.test(v.path) && !skipsUpdater(v.path)).map(v => {
+        // never a screen shake or FOV slider mod's (xtra_never_touch.rs): no row, so Update never turns it off either
+        const risky: Mod[] = riskyRowVerdicts(verdicts, inList, norm).filter(v => !v.neverTouch && /\.pak$/i.test(v.path) && !skipsUpdater(v.path)).map(v => {
           const m = files.get(norm(v.path))
           return { path: v.path, utoc: m?.utoc_path || utocOf(v.path), enabled: true, name: m?.custom_name?.trim() || modStem(fileName(v.path)).replace(/(_\d+)?_P$/i, ''),
             hero: m?.character_name ?? null, modified: m?.modified_date, risky: v.reason }
@@ -623,7 +622,7 @@ export function VfxUpdaterPanel() {
 
   const choosePaths = (paths: string[], banner: boolean) => {
     const { fresh, pick, byHand: mine } = filePicks(paths, modsRef.current ?? [], waitsRef.current, banner, verdictsRef.current, dismissals.read())
-    if (fresh.length) { setAdded(a => [...a, ...fresh]); setMods(m => [...(m ?? []), ...fresh]) }
+    if (fresh.length) { setAdded(a => addRows(a, fresh, rowKey)); setMods(m => addRows(m ?? [], fresh, rowKey)) } // never twice for one row: a handoff waits on the door, so two can overlap (queue.ts)
     for (const [key, dismissal] of mine) byHand.current.set(key, dismissal)
     userPick(pick, true)
     return pick
@@ -641,9 +640,21 @@ export function VfxUpdaterPanel() {
     if (!sent || !mods) return
     handed.current = null
     seeded.current = true // before the check below: the list's own first ticks never join these
-    const keys = choosePaths(sent.paths, Boolean(sent.banner))
-    if (sent.start && keys.length) setAutoRun(prev => [...new Set([...(prev ?? []), ...keys])])
+    // repakxtra: never a screen shake or FOV slider mod sent here (xtra_never_touch.rs): said once, never a row
+    void withoutNeverTouch(sent.paths).then(paths => {
+      const keys = choosePaths(paths, Boolean(sent.banner))
+      if (sent.start && keys.length) setAutoRun(prev => [...new Set([...(prev ?? []), ...keys])])
+    })
   })
+
+  // repakxtra: the Mod Updater's door (xtra_never_touch.rs): a screen shake or FOV slider mod is left out with one plain
+  // sentence in the log, and nothing of it changes. One the backend cannot answer for is let through (fixVfxMod asks again)
+  const withoutNeverTouch = async (paths: string[]) => {
+    if (!paths.length) return paths
+    const never = new Set(leftOut(paths, await neverStates(paths)).map(norm)) // one answer per mod: an unknown one hides no other
+    paths.filter(p => never.has(norm(p))).forEach(p => addLog(`${fileName(p).replace(/\.[^.]+$/, '').replace(/(_\d+)?_P$/i, '')}: ${NEVER_TOUCH}`, 'warning'))
+    return paths.filter(p => !never.has(norm(p)))
+  }
 
   // the run lock's holder: a right-click update in the main window makes Update wait (and say so), and its end frees it
   useEffect(() => { void runLock().then(setHeld); return onRunChange(setHeld) }, [])
@@ -715,7 +726,7 @@ export function VfxUpdaterPanel() {
   const addUtoc = async () => {
     const { open: choose } = await import('@tauri-apps/plugin-dialog')
     const p = await choose({ multiple: true, filters: [{ name: 'IoStore mod', extensions: ['utoc'] }] })
-    const paths = p ? (Array.isArray(p) ? p : [p]) : []
+    const paths = await withoutNeverTouch(p ? (Array.isArray(p) ? p : [p]) : [])
     if (!paths.length) return
     setQ('')
     choosePaths(paths, false)
@@ -740,6 +751,13 @@ export function VfxUpdaterPanel() {
     const skipped = asked.length - todo.length // their update waits for the USMAP of this game build
     if (skipped) addLog(`${plural(skipped, 'mod')} ${skipped === 1 ? 'is' : 'are'} waiting for game mappings and ${skipped === 1 ? 'was' : 'were'} skipped.`, 'warning')
     if (!todo.length || !usmap || !paks) return
+    // repakxtra: the door as the queue is built: a screen shake or FOV slider mod is left out, the rest go on
+    asking.current = true
+    try {
+      const ok = new Set((await withoutNeverTouch(todo.map(k => byKey.get(k)!.path))).map(norm))
+      todo = todo.filter(k => ok.has(norm(byKey.get(k)!.path)))
+    } finally { asking.current = false }
+    if (!todo.length) return
     // whether these can change now: the game open or a mod loaded asks and waits (opDialogs.tsx), anything else says why.
     // Not a mod Safety leaves on: nothing of it changes
     // `inRun`: before each mod, with its files
@@ -808,24 +826,20 @@ export function VfxUpdaterPanel() {
       // the ones another try may pass
       if (r.status === 'failed') { failed++; broke.push(key); pick([key], false); if (failedNext(r) === 'again') retry.push(key) }
       if (r.status === 'cancelled') { stopped.push(key); retry.push(key) }
-      if (r.status === 'refused') { refused++; retry.push(key) }
+      if (r.status === 'refused') { refused++; if (!r.never) retry.push(key) } // never-touch: nothing to try again
       // it needs the game's new mappings first: waits under Waiting for game mappings, never a failure
       if (r.status === 'mappings') { waiting++; pick([key], false); setWaits(w => (w.has(key) ? w : new Map(w).set(key, 1))) }
       // the main window reloads and moves loadouts from the original to the update (a no-op when the update kept the name)
       if (r.decrypted) await emit('mods_dir_changed').catch(() => {})
-      // a mod an older Mod Updater marked _UNSUPPORTED, updated after all: its update loses the mark (kept when that name is
-      // taken), said in the Log
-      let fixedFile = r.placed?.fixed
-      if (fixedFile && isUnsupported(fixedFile)) {
-        const from = fixedFile
-        fixedFile = await invoke<string>('rename_mod', { modPath: from, newName: unsupportedName(from, false), mode: REFUSE }).catch(e => { addLog(`Its update keeps the _UNSUPPORTED name: ${e}`, 'warning'); return from })
-        patch(key, { report: { ...r, placed: { ...r.placed!, fixed: fixedFile } } }) // Show in Library opens the renamed file
-      }
+      // a mod an older Mod Updater marked _UNSUPPORTED, updated after all: its update lost the mark as it was placed, behind
+      // the Mod Updater's door (xtra_vfx.rs place_with), unless that name was taken, which the Log says
+      const fixedFile = r.placed?.fixed
+      if (fixedFile && isUnsupported(fixedFile)) addLog('Its update keeps the _UNSUPPORTED name.', 'warning')
       if (r.placed) await emitTo('main', FIXED_EVENT, { from: r.placed.source, to: fixedFile!, swap: true, original: r.placed.original } satisfies Fixed).catch(e => addLog(`Loadouts may still point at the old copy. Re-add the updated mod to them: ${e}`, 'warning')) // repakxtra: said, not swallowed
       if (fixedFile) moveTo(key, fixedFile)
       else if (r.turnedOff) moveTo(key, r.mod)
     }
-    const refuse = (key: string, why: string) => { patch(key, { status: 'refused', report: refusedReport(byKey.get(key)!, why) }); refused++; retry.push(key) }
+    const refuse = (key: string, why: string, never = false) => { patch(key, { status: 'refused', report: refusedReport(byKey.get(key)!, why, never) }); refused++; if (!never) retry.push(key) }
     // after a refusal, for the mods still to come: what refuses all of them (the game, Repak X, a backup) ends the run for them
     // at once. A loaded or held mod is refused alone. Rebuilds and decrypts are asked apart: Allow mod changes opens only the first
     const over = new Set<string>()
@@ -854,11 +868,13 @@ export function VfxUpdaterPanel() {
       }
       if (mod.risky) {
         // nothing here rebuilds it: off, as Safety says, so it cannot crash the game, and its May crash flag says why
-        const off = await retireUnsafe(mod.path, `May crash: ${mod.risky}`).then(r => ({ ok: true, path: r, why: '', refused: false }), e => ({ ok: false, path: null, why: refusal(e) ?? String(e), refused: Boolean(refusal(e)) }))
+        // repakxtra: asked again right before it: a mod that became a screen shake or FOV slider mod since the queue was built
+        if (!(await withoutNeverTouch([mod.path])).length) { refuse(key, NEVER_TOUCH, true); continue } // said once in the log, nothing to try again
+        const off = await retireUnsafe(mod.path, `May crash: ${mod.risky}`).then(r => ({ ok: true, path: r, why: '', refused: false, never: false }), e => ({ ok: false, path: null, why: refusal(e) ?? String(e), refused: Boolean(refusal(e)), never: neverTouched(e) }))
         if (off.refused) {
-          refuse(key, off.why)
+          refuse(key, off.why, off.never)
           addLog(`${mod.name}: ${off.why}`, 'warning')
-          await stopRest(key)
+          if (!off.never) await stopRest(key) // one the Mod Updater never touches is left out alone
           continue
         }
         const report: VfxReport = { mod: off.path ?? mod.path, name: mod.name, status: off.ok ? 'nothing' : 'failed', turnedOff: Boolean(off.path),
@@ -906,7 +922,8 @@ export function VfxUpdaterPanel() {
       flushProgress()
       progress.current = null
       await finish(key, r)
-      if (r.status === 'refused') await stopRest(key)
+      // one the Mod Updater never touches is left out alone, any other refusal stops the rest
+      if (r.status === 'refused' && !r.never) await stopRest(key)
     }
     if (fixed || turnedOff) await emit('mods_dir_changed').catch(() => {})
     await releaseRun(token)

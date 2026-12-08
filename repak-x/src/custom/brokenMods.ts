@@ -11,8 +11,9 @@ import { dismissedIn, live as dismissals, noticeKey, reasonHash, type Dismissals
 
 /** usmapWait (Needs VFX update only): files it rebuilds that a patch newer than the saved USMAP changed. While it is not
  *  0 the update waits for that patch's USMAP (xtra_broken.rs changed_since_usmap). */
-/** stamp: what a dismissal of this verdict is made against (xtra_broken.rs notice_stamp). */
-export type Verdict = { path: string; kind: 'broken' | 'vfx' | 'risky' | 'unknown'; reason: string; usmapWait?: number; offOnly?: boolean; stamp?: string }
+/** stamp: what a dismissal of this verdict is made against (xtra_broken.rs notice_stamp). neverTouch: a screen shake or
+ *  FOV slider mod the Mod Updater never touches (xtra_never_touch.rs). */
+export type Verdict = { path: string; kind: 'broken' | 'vfx' | 'risky' | 'unknown'; reason: string; usmapWait?: number; offOnly?: boolean; stamp?: string; neverTouch?: boolean }
 /** A verdict's badge text. */
 /** The start of an encrypted mod's Needs update reason (xtra_broken.rs ENCRYPTED): dropped while Keep mods encrypted
  *  is on (vfx/prefs.ts KEEP_ENCRYPTED, read here without importing the Mod Updater's code). */
@@ -39,8 +40,8 @@ export const unsupportedName = (path: string, on: boolean) => {
 export const keptVerdict = (v: { path: string; kind: string; reason: string; usmapWait?: number }) => !keepsEncrypted(v) && !(v.kind === 'vfx' && isUnsupported(v.path) && !v.usmapWait)
 /** What the Library's notice and the Mod Updater's Needs an update both count: a mod that needs an update, or one that
  *  may crash and is on (Update turns it off), never one it skips. */
-export const needsUpdater = (path: string, v?: { kind: string }, on = !/\.bak_repak$/i.test(path)) =>
-  Boolean(v) && !skipsUpdater(path) && (v!.kind === 'vfx' || (v!.kind === 'risky' && on))
+export const needsUpdater = (path: string, v?: { kind: string; neverTouch?: boolean }, on = !/\.bak_repak$/i.test(path)) =>
+  Boolean(v) && !v!.neverTouch && !skipsUpdater(path) && (v!.kind === 'vfx' || (v!.kind === 'risky' && on))
 
 /** One spelling per mod: slashes and case may differ between the mod list and the backend, and turning a mod on or off
  *  renames .bak_repak to .pak (or back), so the badge stays put through a switch instead of waiting for the next check. */
@@ -346,6 +347,8 @@ if (import.meta.env.DEV) {
   console.assert(isUnsupported('C:/m/Cool_UNSUPPORTED_9999999_P.bak_repak') && isUnsupported('C:/m/Cool_UNSUPPORTED_UPDATED_9999999_P.pak') && !isUnsupported('C:/m/Unsupported Skin_9999999_P.pak'), 'the Failed mark')
   console.assert(unsupportedName('C:/m/Cool_9999999_P.pak', true) === 'Cool_UNSUPPORTED' && unsupportedName('C:/m/Cool_UNSUPPORTED_UPDATED_9999999_P.pak', false) === 'Cool_UPDATED', 'mark and unmark')
   console.assert(needsUpdater('a.pak', { kind: 'risky' }) && !needsUpdater('a.bak_repak', { kind: 'risky' }) && needsUpdater('a.bak_repak', { kind: 'vfx' }) && !needsUpdater('a.pak', { kind: 'broken' }), 'needs the updater')
+  // a screen shake or FOV slider mod's May crash stays as a badge, but no banner count or yellow dot: the updater refuses it
+  console.assert(!needsUpdater('a.pak', { kind: 'risky', neverTouch: true }), 'never a screen shake or FOV slider mod')
   // a dismissed mod shows no notice of any kind, and every action guard still reads the verdict itself
   for (const kind of ['vfx', 'risky', 'broken', 'unknown'] as const) {
     const p = `C:/G/~mods/Dismissed_${kind}_9999999_P.pak`

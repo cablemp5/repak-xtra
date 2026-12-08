@@ -32,7 +32,7 @@ export type VfxStatus = 'fixed' | 'nothing' | 'failed' | 'cancelled' | 'mappings
 
 /** Why a change was refused for the moment, in plain words: the game, Galacta Mode's lock, Repak X, a backup or cleanup,
  *  or a file in use (xtra_ops.rs refused marks it). Null for any other error. */
-export const refusal = (e: unknown) => String(e).match(/\[refused\] ([\s\S]*)/)?.[1] ?? null
+export const refusal = (e: unknown) => String(e).match(/\[refused\] (?:\[never\] )?([\s\S]*)/)?.[1] ?? null
 export const incompleteAssets = (r: Pick<VfxReport, 'counts' | 'assets'>) =>
   r.counts.left + r.counts.ownGame + r.counts.unreadable + r.assets.filter(a => a.kind === 'failed').length
 
@@ -85,6 +85,8 @@ export type VfxReport = {
   mod: string
   name: string
   status: VfxStatus
+  /** Refused because the Mod Updater never touches this mod (xtra_never_touch.rs): no retry, and the rest go on */
+  never?: boolean
   /** What went wrong, or why nothing was made */
   error?: string
   /** The fixed mod: its .pak or .bak_repak beside the original (or the .utoc packed into outputDir) */
@@ -202,9 +204,53 @@ async function mapLimit<T, R>(items: T[], limit: number, worker: (item: T, i: nu
 
 const plural = (n: number, word: string, many = `${word}s`) => `${n.toLocaleString()} ${n === 1 ? word : many}`
 
+/** Whether a refusal from the backend is the never-touch one (xtra_never_touch.rs, tagged [never]): no retry, the rest
+ *  go on. */
+export const neverTouched = (e: unknown) => /\[refused\] \[never\] /.test(String(e))
+
+if (import.meta.env.DEV) {
+  console.assert(neverTouched('[refused] [never] The Mod Updater never changes a screen shake or FOV slider mod, so it left this one as it is.') && !neverTouched('[refused] The game is running.'), 'the never-touch refusal is told apart by its tag')
+  console.assert(refusal('[refused] [never] Left as it is.') === 'Left as it is.', 'its tag is never shown')
+}
+
+/** What the Mod Updater says when it refuses a screen shake or FOV slider mod (xtra_never_touch.rs REFUSED). */
+export const NEVER_TOUCH = 'The Mod Updater never changes a screen shake or FOV slider mod, so it left this one as it is.'
+/** What it says when it could not check (xtra_never_touch.rs UNSURE): refused, with Try again. */
+export const NEVER_UNSURE = "The Mod Updater could not read this mod's files to make sure it is no screen shake or FOV slider mod, so it left it as it is. Try again."
+
+/** One mod as the Mod Updater sees it (xtra_never_touch.rs Answer): unknown when it cannot be told now. */
+export type NeverState = 'never' | 'ordinary' | 'unknown'
+/** Each of `paths`, one answer per path: a call that fails is unknown for every one, never a "no". */
+export const neverStates = async (paths: string[]): Promise<Map<string, NeverState>> => {
+  const answers = await invoke<{ path: string; state: NeverState }[]>('xtra_vfx_never_touch', { modPaths: paths }).catch(() => [])
+  return new Map(paths.map(p => [p, answers.find(a => a.path === p)?.state ?? 'unknown']))
+}
+/** The ones of `paths` to leave out, by their answers: the never-touch ones. Unknown ones go on, and the pipeline's own
+ *  door refuses each of them alone (Try again). Pure. */
+export const leftOut = (paths: string[], states: Map<string, NeverState>) => paths.filter(p => states.get(p) === 'never')
+
+if (import.meta.env.DEV) {
+  const s = new Map<string, NeverState>([['a', 'never'], ['b', 'unknown'], ['c', 'ordinary']])
+  console.assert(leftOut(['a', 'b', 'c'], s).join() === 'a', 'one mod that cannot be told never hides another one known to be never-touch')
+}
+
+/** Whether `path` is one the Mod Updater never touches: null when that could not be told, which changes nothing. */
+const neverTouch = async (path: string) => {
+  const state = (await neverStates([path])).get(path)
+  return state === 'never' ? true : state === 'ordinary' ? false : null
+}
+
 /** An encrypted mod the update found nothing else to do for: decrypted in place (Season 11's file check reports
  *  encrypted mods, and Project Galacta skips them), unless Keep mods encrypted is on. */
 export async function fixVfxMod(o: FixOptions): Promise<VfxReport> {
+  // repakxtra: the door, before anything is read or changed (a decrypt only too): never a screen shake or FOV slider mod
+  const never = await neverTouch(o.modPath)
+  if (never !== false) {
+    const why = never ? NEVER_TOUCH : NEVER_UNSURE
+    o.log?.(why, 'warning')
+    return { mod: o.modPath, name: stem(o.modPath).replace(/(_\d+)?_P$/i, ''), status: 'refused', ...(never ? { never } : {}), error: why, assets: [], warnings: [],
+      counts: { updated: 0, same: 0, added: 0, passed: 0, left: 0, ownGame: 0, unreadable: 0, changes: 0, relaid: 0 }, ms: 0, steps: [] }
+  }
   const direct = Boolean(o.decryptOnly) && !o.keepEncrypted && !o.outputDir
   const t0 = performance.now()
   const report: VfxReport = direct
@@ -238,7 +284,7 @@ export async function fixVfxMod(o: FixOptions): Promise<VfxReport> {
     await forget()
   } catch (e) {
     const why = refusal(e)
-    if (why) { report.status = 'refused'; report.error = why; log(why, 'warning'); return report }
+    if (why) { report.status = 'refused'; report.error = why; if (neverTouched(e)) report.never = true; log(why, 'warning'); return report }
     report.status = 'failed'
     report.error = `Not decrypted: ${String(e).replace(/[.!]?\s*$/, '')}. The mod was not changed. Try again later.`
     log(report.error, 'warning')
@@ -318,6 +364,15 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
       if (!sound) {
         // an original that is there but could not be checked: Try again, never "no longer in Recently deleted"
         report.error = unsure ? unsureText : `Not updated: an earlier update left ${plural(damaged, 'file')} without a game class, so the game crashes on it, and its original is no longer in Recently deleted. Install the mod again from where you got it.`
+        log(report.error, 'warning')
+        return report
+      }
+      // repakxtra: the door on the original it would start from, before it is read: never a screen shake or FOV slider
+      // mod (xtra_never_touch.rs), refused like the mod itself
+      const never = await neverTouch(sound)
+      if (never !== false) {
+        report.status = 'refused'; report.error = never ? NEVER_TOUCH : NEVER_UNSURE
+        if (never) report.never = true
         log(report.error, 'warning')
         return report
       }
@@ -571,7 +626,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
         // (the copy an earlier update damaged is never kept as the original: it goes to Recently deleted)
         const retainOriginal = missing > 0
         report.placed = await invoke<Placed>('xtra_vfx_place', { source: src, stagedBase: base, turnOffOriginal: retainOriginal || (o.turnOffOriginal ?? true), keepName: o.keepName ?? true, trashOriginal: !retainOriginal && (from !== src || (o.trashOriginal ?? false)), partial: report.counts.left > 0 })
-        if (kept && /\.bak_repak$/i.test(report.placed.fixed) && await invoke('toggle_mod', { modPath: report.placed.fixed }).then(() => true, () => false)) {
+        if (kept && /\.bak_repak$/i.test(report.placed.fixed) && await invoke('xtra_vfx_turn_on', { modPath: report.placed.fixed }).then(() => true, e => { log(`It stays off: ${refusal(e) ?? String(e)}`, 'warning'); return false })) { // its door (xtra_never_touch guarded)
           report.placed.fixed = flippedPath(report.placed.fixed)
           log('It was off because it could crash the game: the update is on.')
         }
@@ -790,7 +845,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
   } catch (e) {
     const refused = refusal(e)
     if (e instanceof Cancelled) { report.status = 'cancelled'; report.error = 'Cancelled.' }
-    else if (refused) { report.status = 'refused'; report.error = refused; log(refused, 'warning') }
+    else if (refused) { report.status = 'refused'; report.error = refused; if (neverTouched(e)) report.never = true; log(refused, 'warning') }
     else {
       // a tool's own message, said as what it is: the run stopped on it (the log keeps it word for word)
       const why = String(e instanceof Error ? e.message : e).replace(/^\[VFX\]\s*/, '').replace(/[.!]?\s*$/, '')
@@ -829,7 +884,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
       const out = await retireUnsafe(o.modPath, report.error ?? 'It was made for an older game build and can crash it.')
         .catch(e => {
           const why = refusal(e)
-          if (why) { report.status = 'refused'; report.error = why } else report.offError = String(e)
+          if (why) { report.status = 'refused'; report.error = why; if (neverTouched(e)) report.never = true } else report.offError = String(e)
           log(`Could not turn it off: ${why ?? e}`, 'warning')
           return false as const
         })

@@ -86,6 +86,12 @@ pub fn stamp(path: &Path) -> String {
     Facts::of(path).stamp()
 }
 
+/// One .utoc path as the relink hash reads it: every Content root as /Game, as Repak X always read them, so a saved hash
+/// keeps matching (Repak X's content_id).
+fn hash_path(raw: &str) -> String {
+    crate::utoc_utils::normalize_iostore_path(raw)
+}
+
 /// A hash of the mod's file list (IoStore: the .utoc's paths and the .ucas size, else the .pak's paths and sizes), as
 /// Repak X's content_id. A relink check, not an integrity check. None when it cannot be read.
 pub fn hash(path: &Path) -> Option<String> {
@@ -97,7 +103,7 @@ fn hash_if(path: &Path, free: &dyn Fn() -> bool) -> Option<String> {
     let _reading = crate::xtra_parse_guard::reading(path, &format!("{:?}", crate::mod_fingerprint(path))).ok().filter(|_| free())?;
     let mut lines: Vec<String> = if let Some((utoc, _)) = part(path, "utoc") {
         let ucas = part(path, "ucas").map_or(0, |(_, m)| m.len());
-        let mut l: Vec<String> = crate::utoc_utils::try_read_utoc(&utoc).ok()?.into_iter().map(|f| f.file_path.to_lowercase()).collect();
+        let mut l: Vec<String> = crate::utoc_utils::list_raw(&utoc).ok()?.iter().map(|f| hash_path(f).to_lowercase()).collect();
         l.push(format!("\0ucas\0{ucas}"));
         l
     } else {
@@ -507,6 +513,15 @@ fn fill_while(state: &Mutex<crate::AppState>, free: &dyn Fn() -> bool, hash: &dy
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_relink_hash_reads_a_mods_paths_as_it_always_did() {
+        // a saved hash was made with every Content root as /Game: one that read another project's root as its own would
+        // stop matching, and the mod would lose its tags and loadouts after a rename
+        assert_eq!(hash_path("../../../OtherProject/Content/FOV/BP_Test.uasset"), "/Game/FOV/BP_Test.uasset");
+        assert_eq!(hash_path("../../../Marvel/Content/Marvel/VFX/MI_A.uasset"), "/Game/Marvel/VFX/MI_A.uasset");
+        assert_eq!(hash_path("/Game/Marvel/VFX/MI_A.uasset"), "/Game/Marvel/VFX/MI_A.uasset");
+    }
 
     fn f(key: &str, stamp: &str) -> Found {
         Found { key: key.into(), path: format!("{key}.pak"), stamp: stamp.into() }

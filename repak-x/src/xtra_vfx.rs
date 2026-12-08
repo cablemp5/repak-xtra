@@ -918,11 +918,74 @@ pub struct Placed {
 /// back what moved and names any file it could not. A `partial` update (Niagara files left out) is always
 /// `<name>_PARTIAL` and its original always stays, off, as `<name>_ORIGINAL`, whatever the naming and originals choices,
 /// so a full update can start from it later. Returns the names tags should carry over to.
+#[cfg(test)]
 pub(crate) fn place(source: &Path, staged_base: &Path, turn_off_original: bool, keep_name: bool, trash_original: bool, partial: bool, trash_root: &Path) -> Result<(Placed, String, Vec<String>), String> {
+    place_with(source, staged_base, turn_off_original, keep_name, trash_original, partial, trash_root, &|_, _| Ok(crate::xtra_never_touch::pass_for_tests()))
+}
+
+/// The run's own temporary names in the mods folder (the game loads none of them).
+const TMP: &str = ".repakxtra-tmp";
+
+/// The update from the run's own folder into a temporary name: a rename, or a copy across drives. Only ever a temporary
+/// name: never a mod's file.
+/// Ok means this run made the file there, so it is this run's to remove: a name another program holds fails, untouched.
+fn own_in(from: &Path, to: &Path) -> std::io::Result<()> {
+    if !to.to_string_lossy().ends_with(TMP) {
+        return Err(std::io::Error::other("not a temporary name"));
+    }
+    match crate::xtra_bundle::move_new(from, to) {
+        Ok(()) => Ok(()),
+        Err(e) if to.exists() => Err(e),
+        Err(_) => crate::xtra_bundle::copy_new(from, to),
+    }
+}
+
+/// A temporary file of the run gone. Only ever a temporary name.
+fn own_out(p: &Path) {
+    if p.to_string_lossy().ends_with(TMP) {
+        let _ = std::fs::remove_file(p);
+    }
+}
+
+/// The update's file put back to its temporary name, never over a file there.
+fn own_back(placed: &Path, to: &Path) -> std::io::Result<()> {
+    if !to.to_string_lossy().ends_with(TMP) {
+        return Err(std::io::Error::other("not a temporary name"));
+    }
+    crate::xtra_bundle::move_new(placed, to)
+}
+
+/// A name with an older Mod Updater's _UNSUPPORTED mark taken off (any case, followed by _ or the end), None without one.
+#[allow(clippy::string_slice)] // offsets found in its ASCII-lowercased copy, which keeps every byte where it was
+fn without_unsupported(stem: &str) -> Option<String> {
+    let lower = stem.to_ascii_lowercase();
+    let mut out = String::new();
+    let mut i = 0;
+    let mut found = false;
+    while let Some(at) = lower[i..].find("_unsupported").map(|a| a + i) {
+        let after = at + "_unsupported".len();
+        if after == stem.len() || stem.as_bytes()[after] == b'_' {
+            out.push_str(&stem[i..at]);
+            found = true;
+        } else {
+            out.push_str(&stem[i..after]);
+        }
+        i = after;
+    }
+    out.push_str(&stem[i..]);
+    found.then_some(out)
+}
+
+/// `place`, every change in the mods folder through `guard` right before it (the Mod Updater's one door,
+/// xtra_never_touch guarded: the mods touched, and the destinations that must be free). A refusal changes nothing.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn place_with(source: &Path, staged_base: &Path, turn_off_original: bool, keep_name: bool, trash_original: bool, partial: bool, trash_root: &Path, guard: &dyn Fn(&[PathBuf], &[PathBuf]) -> Result<crate::xtra_never_touch::Pass, String>) -> Result<(Placed, String, Vec<String>), String> {
     let dir = source.parent().ok_or("The mod has no folder")?;
     let stem = source.file_stem().ok_or("The mod has no name")?.to_string_lossy().to_string();
     let at = |s: &str, x: &str| crate::xtra_bundle::companion(&dir.join(format!("{s}.pak")), x); // the one place that names a mod's files
-    let files = |s: &str| { let mut all: Vec<PathBuf> = MOD_EXTS.iter().map(|x| at(s, x)).collect(); all.dedup(); all.retain(|p| p.exists()); all };
+    // repakxtra: a mod's files by xtra_bundle::owner, the rule its door reads by: never another mod's file under one of its
+    // names (an older tool's X.pak.bak_repak beside X.pak.utoc is the mod X.pak's)
+    let files = |s: &str| crate::xtra_bundle::bundle_files(&dir.join(s));
     let was_on = dir.join(format!("{stem}.pak")).exists();
     // a full update made from the original a partial update kept: named as if made from the mod itself, and it takes
     // the partial update's place (on or off like it, the copy loadouts hold)
@@ -941,6 +1004,17 @@ pub(crate) fn place(source: &Path, staged_base: &Path, turn_off_original: bool, 
         (unbroken_stem(&base), broken_stem(&base))
     } else {
         (fixed_stem_among(&base, &stems_in(dir)), base.clone())
+    };
+    // repakxtra: a plain-named update is never taken for this marked original's own: nothing saved says which original it
+    // came from, so it is never retired. Known limit: updated again after its first update took the plain name, the new
+    // one goes in beside it under the marked name. And with a plain original there, the mark stays on the update too
+    let plain_original = without_unsupported(&stem).is_some_and(|o| !files(&o).is_empty());
+    // repakxtra: an update of a mod an older Mod Updater marked _UNSUPPORTED goes in without the mark (`dest`), behind the
+    // door, unless that name is taken (then it keeps it, and the window says so). `target` stays the name the update it
+    // replaces has, so that one still goes, on or off like it. Never for a partial update
+    let dest = match without_unsupported(&target) {
+        Some(t) if !partial && !plain_original && !target.eq_ignore_ascii_case(&kept) && !t.eq_ignore_ascii_case(&stem) && !t.eq_ignore_ascii_case(&kept) && files(&t).is_empty() && crate::xtra_bundle::foreign_files(&dir.join(&t)).is_empty() => t,
+        _ => target.clone(),
     };
     let trash_original = trash_original && !partial;
     // made again from the original: the update it replaces is on or off, and the new one follows it
@@ -962,29 +1036,27 @@ pub(crate) fn place(source: &Path, staged_base: &Path, turn_off_original: bool, 
 
     // every mod this touches: the original, the names the update and the original take, and the copies they replace.
     // Asked now, and again after the copy, right before the first rename
-    let touched: Vec<PathBuf> = [&stem, &target, &kept].into_iter().chain(superseded.as_ref()).map(|s| dir.join(format!("{s}.utoc"))).collect();
+    let touched: Vec<PathBuf> = [&stem, &target, &kept, &dest].into_iter().chain(superseded.as_ref()).map(|s| dir.join(format!("{s}.utoc"))).collect();
     crate::xtra_lock::change(&touched)?;
     crate::xtra_lock::output(&staged("utoc"))?; // the update itself comes from a run's own folder, never a library mod
 
     // 1. the update into the mods folder under temporary names (the game loads none of them): a copy that fails part way
     //    leaves only these, and they go
-    let tmp = |x: &str| dir.join(format!("{target}.{x}.repakxtra-tmp"));
+    let tmp = |x: &str| dir.join(format!("{dest}.{x}{TMP}"));
     let mut temps: Vec<PathBuf> = Vec::new();
     for x in ["utoc", "ucas", "pak"] {
         let to = tmp(x);
-        temps.push(to.clone()); // a partial copy goes too
-        if let Err(e) = std::fs::rename(staged(x), &to).or_else(|_| std::fs::copy(staged(x), &to).map(|_| ())) {
-            for t in &temps {
-                let _ = std::fs::remove_file(t);
-            }
+        if let Err(e) = own_in(&staged(x), &to) {
+            temps.iter().for_each(|t| own_out(t)); // only the ones this run made (own_in removes a partial copy itself)
             return Err(format!("Could not copy the update into the mods folder: {e}. Nothing in the mods folder changed."));
         }
+        temps.push(to); // this run's now
     }
-    let drop_temps = || {
-        for t in &temps {
-            let _ = std::fs::remove_file(t);
-        }
-    };
+    // a temporary name whose file went in under its final name is no longer this run's: it leaves the set, and comes back
+    // only when a rollback moved the file back to it
+    let published: std::cell::RefCell<Vec<PathBuf>> = std::cell::RefCell::new(Vec::new());
+    let drop_temps = || temps.iter().filter(|t| !published.borrow().contains(t)).for_each(|t| own_out(t));
+    let back = |done: &Path, t: &Path| own_back(done, t).inspect(|()| published.borrow_mut().retain(|p| p != t));
 
     // 2. what stands in the way: the names the fix and the original move to, unless the original is already there
     let mut existing = Vec::new();
@@ -1011,8 +1083,8 @@ pub(crate) fn place(source: &Path, staged_base: &Path, turn_off_original: bool, 
     // every change below, noted before the first one: a crash part way puts it all back at the next start, and the
     // note goes once the update is in or undone (xtra_journal.rs). Step 5 (the original to Recently deleted) is after
     // it: the update is in by then
-    let main = at(&target, if update_on { "pak" } else { "bak_repak" });
-    let finals = [(tmp("utoc"), dir.join(format!("{target}.utoc"))), (tmp("ucas"), dir.join(format!("{target}.ucas"))), (tmp("pak"), main.clone())];
+    let main = at(&dest, if update_on { "pak" } else { "bak_repak" });
+    let finals = [(tmp("utoc"), dir.join(format!("{dest}.utoc"))), (tmp("ucas"), dir.join(format!("{dest}.ucas"))), (tmp("pak"), main.clone())];
     let originals: Vec<(PathBuf, PathBuf)> = if replace { Vec::new() } else { files(&stem) }
         .into_iter()
         .map(|from| {
@@ -1032,7 +1104,7 @@ pub(crate) fn place(source: &Path, staged_base: &Path, turn_off_original: bool, 
             galacta_old.push(u);
         }
     }
-    let galacta = match crate::xtra_galacta::prepare_replacement(&galacta_old, &tmp("utoc"), &dir.join(format!("{target}.utoc"))) {
+    let galacta = match crate::xtra_galacta::prepare_replacement(&galacta_old, &tmp("utoc"), &dir.join(format!("{dest}.utoc"))) {
         Ok(g) => g,
         Err(e) => {
             drop_temps();
@@ -1056,16 +1128,17 @@ pub(crate) fn place(source: &Path, staged_base: &Path, turn_off_original: bool, 
     let mut trashed = Vec::new();
     let mut renamed: Vec<(PathBuf, PathBuf)> = Vec::new();
     // puts back what moved, and names what it could not
-    let undo = |trashed: &[PathBuf], renamed: &[(PathBuf, PathBuf)]| -> Vec<String> {
+    // (never over a file that took a name back meanwhile)
+    let undo = |pass: &crate::xtra_never_touch::Pass, trashed: &[PathBuf], renamed: &[(PathBuf, PathBuf)]| -> Vec<String> {
         let mut stuck = Vec::new();
         for (from, to) in renamed.iter().rev() {
-            if let Err(e) = std::fs::rename(to, from) {
+            if let Err(e) = pass.rename(to, from) {
                 stuck.push(format!("{} is still named {} ({e})", from.display(), to.display()));
             }
         }
         if let Some(t) = &trash {
             for p in trashed {
-                if let Err(e) = crate::xtra_trash::put_back(t, p) {
+                if let Err(e) = pass.put_back(t, p) {
                     stuck.push(format!("{} is in Settings > Recently deleted ({e})", p.display()));
                 }
             }
@@ -1084,57 +1157,86 @@ pub(crate) fn place(source: &Path, staged_base: &Path, turn_off_original: bool, 
             crate::xtra_lock::plain(format!("{msg} Some files could not be put back: {}.", stuck.join(". ")))
         }
     };
-    if let Err(e) = crate::xtra_lock::change(&touched) {
-        drop_temps();
-        undo(&trashed, &renamed); // nothing moved yet: lets the reserved deletion go
-        return Err(e);
-    }
-    for p in &existing {
-        if let Err(e) = crate::xtra_trash::discard(trash.as_ref().unwrap(), p) {
+    // repakxtra: the Mod Updater's one door (xtra_never_touch guarded) before the first change: the mod updated and every
+    // file that goes to Recently deleted, read now
+    let first: Vec<PathBuf> = files(&stem).into_iter().chain(existing.iter().cloned()).collect();
+    // a name this update moves a mod to or from that holds another mod's file, or one whose mod cannot be told: refused,
+    // nothing moved (the door would read the other mod, the move would take only part of it)
+    let foreign = || -> Result<(), String> {
+        let names: Vec<&String> = [&stem, &target, &kept, &dest].into_iter().chain(superseded.as_ref()).collect();
+        let foreign: Vec<PathBuf> = names.iter().flat_map(|s| crate::xtra_bundle::foreign_files(&dir.join(s))).collect();
+        if foreign.iter().any(|p| crate::xtra_bundle::owner(p).is_none()) {
+            Err(crate::xtra_ops::refused(crate::xtra_never_touch::UNSURE)) // whose it is cannot be told: Try again
+        } else if !foreign.is_empty() {
+            Err(crate::xtra_ops::refused(crate::xtra_never_touch::OCCUPIED))
+        } else {
+            Ok(())
+        }
+    };
+    let pass = match crate::xtra_lock::change(&touched).and_then(|()| foreign()).and_then(|()| guard(&first, &[])) {
+        Ok(p) => p,
+        Err(e) => {
             drop_temps();
-            return Err(fail(held(&e, format!("Could not move {} to Recently deleted: {e}.", p.display())), undo(&trashed, &renamed)));
+            if let Some(t) = &trash {
+                crate::xtra_trash::release_if_empty(t); // nothing moved yet: lets the reserved deletion go
+            }
+            return Err(e);
+        }
+    };
+    for p in &existing {
+        if let Err(e) = pass.discard(trash.as_ref().unwrap(), p) {
+            drop_temps();
+            return Err(fail(held(&e, format!("Could not move {} to Recently deleted: {e}.", p.display())), undo(&pass, &trashed, &renamed)));
         }
         trashed.push(p.clone());
     }
 
     // moving those to another drive takes a while. From here on only renames in one folder are left, so a refusal now has
     // only free names to fill again, and nothing after it is undone under a mod the game could have loaded meanwhile
-    if let Err(e) = crate::xtra_lock::change(&touched) {
-        drop_temps();
-        let stuck = undo(&trashed, &renamed);
-        return Err(if stuck.is_empty() { e } else { plan.keep(); crate::xtra_lock::stayed(e, "Some files could not be put back", &stuck) });
-    }
+    // the door again right before the renames: the original read now, and every name a rename fills free (one the original
+    // leaves is filled after it moves)
+    let froms: Vec<PathBuf> = originals.iter().map(|(f, _)| f.clone()).collect();
+    let tos: Vec<PathBuf> = originals.iter().map(|(_, t)| t.clone()).chain(finals.iter().map(|(_, t)| t.clone())).filter(|t| !froms.iter().any(|f| crate::xtra_bundle::same_name(f, t))).collect();
+    let renames = match crate::xtra_lock::change(&touched).and_then(|()| guard(&froms, &tos)) {
+        Ok(p) => p,
+        Err(e) => {
+            drop_temps();
+            let stuck = undo(&pass, &trashed, &renamed);
+            return Err(if stuck.is_empty() { e } else { plan.keep(); crate::xtra_lock::stayed(e, "Some files could not be put back", &stuck) });
+        }
+    };
 
     // 3. the original to its new name, and off
     for (from, to) in originals {
-        if let Err(e) = std::fs::rename(&from, &to) {
+        if let Err(e) = renames.rename(&from, &to) {
             drop_temps();
-            return Err(fail(held(&e, format!("Could not rename the original {}: {e}.", from.display())), undo(&trashed, &renamed)));
+            return Err(fail(held(&e, format!("Could not rename the original {}: {e}.", from.display())), undo(&pass, &trashed, &renamed)));
         }
         renamed.push((from, to));
     }
 
     // 4. the update to its own names: renames in one folder
     for (i, (from, to)) in finals.iter().enumerate() {
-        if let Err(e) = std::fs::rename(from, to) {
+        if let Err(e) = renames.rename(from, to) {
             // the update's files already moved go back to their temporary names (and then away); one that cannot is named
             let mut stuck: Vec<String> = finals[..i]
                 .iter()
-                .filter_map(|(t, done)| std::fs::rename(done, t).err().map(|re| format!("{} is still in the mods folder ({re})", done.display())))
+                .filter_map(|(t, done)| back(done, t).err().map(|re| format!("{} is still in the mods folder ({re})", done.display())))
                 .collect();
             drop_temps();
-            stuck.extend(undo(&trashed, &renamed));
+            stuck.extend(undo(&pass, &trashed, &renamed));
             return Err(fail(held(&e, format!("Could not put the update in place: {e}.")), stuck));
         }
+        published.borrow_mut().push(from.clone());
     }
     if let Err(e) = galacta.commit() {
         let mut stuck: Vec<String> = finals
             .iter()
             .rev()
-            .filter_map(|(t, done)| std::fs::rename(done, t).err().map(|re| format!("{} is still in the mods folder ({re})", done.display())))
+            .filter_map(|(t, done)| back(done, t).err().map(|re| format!("{} is still in the mods folder ({re})", done.display())))
             .collect();
         drop_temps();
-        stuck.extend(undo(&trashed, &renamed));
+        stuck.extend(undo(&pass, &trashed, &renamed));
         return Err(fail(e, stuck));
     }
 
@@ -1143,15 +1245,17 @@ pub(crate) fn place(source: &Path, staged_base: &Path, turn_off_original: bool, 
     // 5. the original to Recently deleted, as one deletion of its own. The update is in either way: a failure puts back
     //    what moved and says so, naming any file left in Recently deleted
     let mut warning = None;
-    let gone_word = |e: &str| format!("The original could not go to Recently deleted ({e}), so it stays in the mods folder, off.");
+    let gone_word = |e: &str| format!("The original could not go to Recently deleted ({}), so it stays in the mods folder, off.", e.trim_end_matches('.'));
     let trashed = trash_original && !replace && {
         let gone = files(&kept);
-        match crate::xtra_lock::change(&gone).map_err(crate::xtra_lock::plain).and_then(|()| crate::xtra_trash::reserve_in(trash_root, None)) {
-            Ok(t) => {
+        // the door right before it (the original read now): an original that was off already moved nowhere before this
+        let door = || guard(&gone, &[]).map_err(|e| e.trim_start_matches("[refused] ").trim_start_matches("[never] ").to_string());
+        match crate::xtra_lock::change(&gone).map_err(crate::xtra_lock::plain).and_then(|()| door()).and_then(|p| crate::xtra_trash::reserve_in(trash_root, None).map(|t| (p, t))) {
+            Ok((pass, t)) => {
                 let mut moved = Vec::new();
                 let mut err = None;
                 for f in &gone {
-                    match crate::xtra_trash::discard(&t, f) {
+                    match pass.discard(&t, f) {
                         Ok(_) => moved.push(f.clone()),
                         Err(e) => {
                             err = Some(format!("{}: {e}", f.display()));
@@ -1161,7 +1265,7 @@ pub(crate) fn place(source: &Path, staged_base: &Path, turn_off_original: bool, 
                 }
                 let ok = err.is_none();
                 if let Some(e) = err {
-                    let stuck: Vec<String> = moved.iter().filter_map(|f| crate::xtra_trash::put_back(&t, f).err().map(|pe| format!("{} ({pe})", f.display()))).collect();
+                    let stuck: Vec<String> = moved.iter().filter_map(|f| pass.put_back(&t, f).err().map(|pe| format!("{} ({pe})", f.display()))).collect();
                     warning = Some(if stuck.is_empty() {
                         gone_word(&e)
                     } else {
@@ -1182,7 +1286,7 @@ pub(crate) fn place(source: &Path, staged_base: &Path, turn_off_original: bool, 
     let (from, from_on) = superseded.map_or((stem, was_on), |s| (s, update_on));
     let source = at(&from, if from_on { "pak" } else { "bak_repak" });
     let placed = Placed { fixed: p(&main), source: p(&source), original: p(&original), turned_off: turn_off, replaced: !existing.is_empty(), trashed, warning };
-    Ok((placed, from, vec![target, kept]))
+    Ok((placed, from, vec![dest, kept]))
 }
 
 /// Whether the Mod Updater's run could change these mods now: `rebuild` as any mod change, `decrypt` the way Decrypt asks,
@@ -1264,7 +1368,7 @@ pub async fn xtra_vfx_place(source: String, staged_base: String, turn_off_origin
     crate::xtra_identity::upstream_guard().map_err(crate::xtra_ops::refused)?;
     // renaming or replacing containers the game has loaded: never, as every other mod change (place asks the lock)
     let trash_original = trash_original.unwrap_or(false);
-    let (placed, from, to) = place(Path::new(&source), Path::new(&staged_base), turn_off_original, keep_name.unwrap_or(true), trash_original, partial.unwrap_or(false), &crate::xtra_trash::trash_dir()).map_err(crate::xtra_ops::refusal)?;
+    let (placed, from, to) = place_with(Path::new(&source), Path::new(&staged_base), turn_off_original, keep_name.unwrap_or(true), trash_original, partial.unwrap_or(false), &crate::xtra_trash::trash_dir(), &crate::xtra_never_touch::guarded).map_err(crate::xtra_ops::refusal)?;
     let mut s = state.lock().unwrap();
     // the tags by folder + name, the old map mirrored (xtra_tags.rs)
     let dir = Path::new(&source).parent().unwrap_or(Path::new("")).to_path_buf();
@@ -1279,6 +1383,60 @@ pub async fn xtra_vfx_place(source: String, staged_base: String, turn_off_origin
     }).await
 }
 
+/// The door for switching the mod whose main file is `main` to its other name: the mod read now, and the names it could
+/// clash with free (its other name, and the off copy an older tool left), whatever Allow mod overwrite says
+/// (xtra_never_touch guarded).
+fn switch_door(main: &Path, guard: &dyn Fn(&[PathBuf], &[PathBuf]) -> Result<crate::xtra_never_touch::Pass, String>) -> Result<crate::xtra_never_touch::Pass, String> {
+    // the mod `main` is by xtra_bundle::owner, the rule the door reads by (an older tool's X.pak.bak_repak is the mod
+    // X.pak's): its own files, never another mod's under a like name. One whose mod cannot be told is unknown to the door
+    let mut touched: Vec<PathBuf> = crate::xtra_bundle::owner(main).map(|b| crate::xtra_bundle::bundle_files(&b)).unwrap_or_default();
+    if !touched.iter().any(|t| crate::xtra_bundle::same_name(t, main)) {
+        touched.push(main.to_path_buf());
+    }
+    let mut taken = vec![crate::xtra_bundle::flipped(main)];
+    let older = crate::xtra_bundle::companion(main, "pak.bak_repak");
+    if main.extension().is_some_and(|x| x == "pak") && !taken.contains(&older) {
+        taken.push(older);
+    }
+    guard(&touched, &taken)
+}
+
+/// The Mod Updater's switch of a mod on or off: under the mutation gate, its door right before the rename, which never
+/// replaces a file (one made after the door asked included). A mod kept off because it can crash the game stays off
+/// (xtra_safe_off.rs). Its new main file.
+fn switch(main: &Path, state: &Arc<Mutex<AppState>>) -> Result<PathBuf, String> {
+    let _mutation = crate::xtra_mutation::edit().map_err(crate::xtra_ops::refused)?;
+    crate::xtra_identity::upstream_guard().map_err(crate::xtra_ops::refused)?;
+    let on = main.extension().is_some_and(|x| x == "pak");
+    let mods_dir = state.lock().unwrap().game_path.clone();
+    if !on {
+        if let Some(why) = crate::xtra_safe_off::blocked(&mods_dir, main) {
+            return Err(format!("{}{why}", crate::xtra_safe_off::MARK));
+        }
+    }
+    let to = crate::xtra_bundle::flipped(main);
+    let pass = switch_door(main, &crate::xtra_never_touch::guarded)?;
+    crate::xtra_lock::change(&[main, &to]).map_err(crate::xtra_ops::refusal)?; // the last thing before the rename
+    pass.rename(main, &to).map_err(|e| crate::xtra_ops::refusal(crate::xtra_ops::io(&e).unwrap_or_else(|| format!("Could not switch it: {e}"))))?;
+    crate::move_details(&mut state.lock().unwrap(), main, &to); // its cached details follow, as a switch in the Library
+    crate::xtra_activity::record(if on { "disable" } else { "enable" }, &[main.to_string_lossy().to_string()], &[], "");
+    Ok(to)
+}
+
+/// pipeline.ts: turns the update the run just placed on (it was off because its original could crash the game), through
+/// the Mod Updater's door. Its main file now.
+#[tauri::command]
+pub async fn xtra_vfx_turn_on(mod_path: String, state: State<'_, Arc<Mutex<AppState>>>) -> Result<String, String> {
+    let pak = crate::xtra_bundle::companion(Path::new(&mod_path), "pak");
+    if pak.is_file() {
+        return Ok(pak.to_string_lossy().to_string());
+    }
+    let off = crate::xtra_bundle::mains(&pak).into_iter().find(|p| p.is_file()).ok_or("The mod is not in the mods folder")?;
+    crate::xtra_lock::change(&[&off]).map_err(crate::xtra_ops::refusal)?;
+    let st = state.inner().clone();
+    crate::blocking(move || switch(&off, &st)).await.map(|p| p.to_string_lossy().to_string())
+}
+
 fn enabled_for_turn_off(requested: &Path, pak: &Path) -> bool {
     (!crate::xtra_bundle::is_main(requested) || crate::xtra_bundle::same_name(requested, pak)) && pak.is_file()
 }
@@ -1288,20 +1446,17 @@ fn enabled_for_turn_off(requested: &Path, pak: &Path) -> bool {
 /// was off already. Not while the game runs, as every other mod change. `reason` keeps it off (xtra_safe_off.rs) until
 /// the mod or the game changes, or the user turns it on anyway. A refusal comes marked (xtra_ops refused) and notes nothing.
 #[tauri::command]
-pub async fn xtra_vfx_turn_off(window: Window, mod_path: String, reason: Option<String>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Option<String>, String> {
+pub async fn xtra_vfx_turn_off(mod_path: String, reason: Option<String>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Option<String>, String> {
     repairable(Path::new(&mod_path))?;
     let pak = crate::xtra_bundle::companion(Path::new(&mod_path), "pak");
+    // main: only the exact on copy asked about is turned off, never the one beside an off copy that was asked
     let on = enabled_for_turn_off(Path::new(&mod_path), &pak);
-    if on {
-        crate::xtra_mutation::free().and_then(|()| crate::xtra_identity::upstream_guard()).map_err(crate::xtra_ops::refused)?;
-        crate::xtra_lock::change(&[&pak]).map_err(crate::xtra_ops::refusal)?; // toggle_file asks again
-    }
-    let on = on && pak.is_file();
     let mods_dir = state.lock().unwrap().game_path.clone();
     if on {
-        crate::toggle_mod(pak.to_string_lossy().to_string(), window, state).await
-            // a backup or Repak X that started since the first ask has no tag of its own
-            .map_err(|e| if crate::xtra_mutation::free().and_then(|()| crate::xtra_identity::upstream_guard()).is_err() { crate::xtra_ops::refused(e) } else { crate::xtra_ops::refusal(e) })?;
+        crate::xtra_lock::change(&[&pak]).map_err(crate::xtra_ops::refusal)?; // toggle_file asks again
+        // repakxtra: through the Mod Updater's one door (xtra_never_touch guarded): one it cannot read stays on, with Try again
+        let (p, st) = (pak.clone(), state.inner().clone());
+        crate::blocking(move || switch(&p, &st)).await?;
     }
     if let Some(why) = reason.as_deref() {
         crate::xtra_safe_off::remember(&mods_dir, &pak, why); // off already too: it stays off (known by its .utoc, so by either name)
@@ -1662,13 +1817,22 @@ fn project_loader_is_refused_before_repair() {
     for ext in ["pak", "bak_repak", "utoc"] {
         let path = format!("{}.{ext}", crate::xtra_setup::GALACTA_STEM);
         assert!(repairable(Path::new(&path)).is_err());
-        assert!(xtra_vfx_source(path).is_err());
+        assert!(source_of_mod(path).is_err());
     }
     assert!(repairable(Path::new("OrdinaryMod.utoc")).is_ok());
 }
 
 #[tauri::command(async)]
 pub fn xtra_vfx_source(mod_path: String) -> Result<String, String> {
+    // repakxtra: the door, before any file is extracted: never a screen shake or FOV slider mod, nor the original an update
+    // of it would start from, and never one that cannot be told now (xtra_never_touch guarded)
+    let source = source_of_mod(mod_path.clone())?;
+    crate::xtra_never_touch::guarded(&[PathBuf::from(&mod_path), PathBuf::from(&source)], &[])?;
+    Ok(source)
+}
+
+/// The file an update of `mod_path` starts from (its kept original when it has one), refused for a mod no update may touch.
+fn source_of_mod(mod_path: String) -> Result<String, String> {
     repairable(Path::new(&mod_path))?;
     let source = source_of(Path::new(&mod_path));
     repairable(&source)?;
@@ -2179,6 +2343,312 @@ mod tests {
         assert!(ready(&a, &[], None).is_err_and(|e| !crate::xtra_ops::tagged(&e)), "a backup: said, no dialog waits for it");
     }
 
+    /// A reader for fixtures: a file's text is its listing ("!" cannot be read), through the Mod Updater's real door.
+    fn door_of(t: &[PathBuf], d: &[PathBuf]) -> Result<crate::xtra_never_touch::Pass, String> {
+        let read = |p: &Path| -> Result<crate::xtra_never_touch::Listing, String> {
+            let t = std::fs::read_to_string(p).map_err(|e| e.to_string())?;
+            if t == "!" { Err("unreadable".into()) } else { Ok(crate::xtra_never_touch::Listing { mount: String::new(), files: t.lines().map(String::from).collect() }) }
+        };
+        crate::xtra_never_touch::guarded_with(t, d, &read)
+    }
+    const FOV: &str = "../../../Marvel/Content/FOV/BP_FovSettingsHandler.uasset";
+
+    /// A mods folder with `files` (name, listing) and a staged update, in a fresh temp root.
+    fn folder(tag: &str, files: &[(&str, &str)]) -> (PathBuf, PathBuf) {
+        let root = std::env::temp_dir().join(format!("xvfx-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mods = root.join("mods");
+        for (f, listing) in files {
+            touch(&mods.join(f), listing);
+        }
+        for x in ["utoc", "ucas", "pak"] {
+            touch(&root.join(format!("stage/out.{x}")), "new");
+        }
+        (root, mods)
+    }
+
+    fn untouched(root: &Path, mods: &Path, files: &[(&str, &str)]) {
+        for (f, listing) in files {
+            assert_eq!(std::fs::read_to_string(mods.join(f)).ok().as_deref(), Some(*listing), "{f} left as it is");
+        }
+        assert!(!root.join("trash").exists() || std::fs::read_dir(root.join("trash")).unwrap().count() == 0, "nothing in Recently deleted");
+        assert!(std::fs::read_dir(mods).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().ends_with("repakxtra-tmp")), "no temporary files left");
+    }
+
+    #[test]
+    fn place_never_trashes_a_lone_off_copy_in_the_way_unread() {
+        // the copy the update would replace is a screen shake or FOV slider mod under a name of its own: .pak_disabled or
+        // .pak.bak_repak alone (the six names a mod can have, every one read)
+        for lone in ["A_UPDATED_9999999_P.pak_disabled", "A_UPDATED_9999999_P.pak.bak_repak", "A_UPDATED_9999999_P.ucas"] {
+            let files = [("A_9999999_P.pak", "ok"), ("A_9999999_P.utoc", "ok"), ("A_9999999_P.ucas", "ok"), (lone, FOV)];
+            let (root, mods) = folder("lone", &files);
+            let r = place_with(&mods.join("A_9999999_P.utoc"), &root.join("stage/out"), true, false, false, false, &root.join("trash"), &door_of);
+            assert!(r.is_err(), "{lone}: refused before anything moved");
+            untouched(&root, &mods, &files);
+            let _ = std::fs::remove_dir_all(&root);
+        }
+    }
+
+    #[test]
+    fn place_never_trashes_an_original_that_was_off_already_unread() {
+        // already off, Keep name off, Send the original to Recently deleted on: no rename, still the door
+        let files = [("A_9999999_P.bak_repak", FOV), ("A_9999999_P.utoc", FOV), ("A_9999999_P.ucas", "")];
+        let (root, mods) = folder("off", &files);
+        let r = place_with(&mods.join("A_9999999_P.utoc"), &root.join("stage/out"), true, false, true, false, &root.join("trash"), &door_of);
+        assert_eq!(r.err(), Some(crate::xtra_never_touch::refusal()));
+        untouched(&root, &mods, &files);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn place_still_works_through_the_door() {
+        let files = [("A_9999999_P.pak", "ok"), ("A_9999999_P.utoc", "ok"), ("A_9999999_P.ucas", "ok")];
+        let (root, mods) = folder("door-ok", &files);
+        let (placed, ..) = place_with(&mods.join("A_9999999_P.utoc"), &root.join("stage/out"), true, false, true, false, &root.join("trash"), &door_of).unwrap();
+        assert!(placed.trashed && mods.join("A_UPDATED_9999999_P.pak").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn place_never_trashes_part_of_another_mod_under_a_dotted_name() {
+        // Keep name off: the ordinary A_9999999_P beside an older tool's off copy A_UPDATED_9999999_P.pak.bak_repak, whose
+        // own container A_UPDATED_9999999_P.pak.utoc holds an FOV slider. Nothing moves, and switching that copy is refused
+        let files = [
+            ("A_9999999_P.pak", "ok"), ("A_9999999_P.utoc", "ok"), ("A_9999999_P.ucas", "ok"),
+            ("A_UPDATED_9999999_P.pak.bak_repak", "stub"), ("A_UPDATED_9999999_P.pak.utoc", FOV), ("A_UPDATED_9999999_P.pak.ucas", "x"),
+        ];
+        let (root, mods) = folder("dotted", &files);
+        let r = place_with(&mods.join("A_9999999_P.utoc"), &root.join("stage/out"), true, false, true, false, &root.join("trash"), &door_of);
+        assert!(r.is_err(), "refused: {r:?}");
+        untouched(&root, &mods, &files);
+        assert_eq!(switch_door(&mods.join("A_UPDATED_9999999_P.pak.bak_repak"), &door_of).err(), Some(crate::xtra_never_touch::refusal()));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_unsupported_update_replaces_the_marked_one_on_like_it() {
+        // Keep name off: the original off and marked, its marked update on, the plain name free. The marked update goes,
+        // and the new one takes the plain name, on like the one it replaces
+        let files = [
+            ("A_UNSUPPORTED_9999999_P.bak_repak", "ok"), ("A_UNSUPPORTED_9999999_P.utoc", "ok"), ("A_UNSUPPORTED_9999999_P.ucas", "ok"),
+            ("A_UNSUPPORTED_UPDATED_9999999_P.pak", "ok"), ("A_UNSUPPORTED_UPDATED_9999999_P.utoc", "ok"), ("A_UNSUPPORTED_UPDATED_9999999_P.ucas", "ok"),
+        ];
+        let (root, mods) = folder("unsup-on", &files);
+        let (placed, ..) = place_with(&mods.join("A_UNSUPPORTED_9999999_P.utoc"), &root.join("stage/out"), true, false, false, false, &root.join("trash"), &door_of).unwrap();
+        assert_eq!(Path::new(&placed.fixed).file_name().unwrap().to_string_lossy(), "A_UPDATED_9999999_P.pak", "on, without the mark");
+        assert!(placed.replaced && !mods.join("A_UNSUPPORTED_UPDATED_9999999_P.pak").exists(), "the marked update went");
+        // updated again (the known limit): nothing saved says the plain-named update is this original's, so it is never
+        // retired. The new one goes in beside it under the marked name
+        for x in ["utoc", "ucas", "pak"] {
+            touch(&root.join(format!("stage/out.{x}")), "newer");
+        }
+        let (again, ..) = place_with(&mods.join("A_UNSUPPORTED_9999999_P.utoc"), &root.join("stage/out"), true, false, false, false, &root.join("trash"), &door_of).unwrap();
+        assert_eq!(crate::xtra_bundle::stem_of(Path::new(&again.fixed)), "A_UNSUPPORTED_UPDATED_9999999_P", "beside it, marked (off, as its original is)");
+        assert_eq!(std::fs::read_to_string(mods.join("A_UPDATED_9999999_P.ucas")).unwrap(), "new", "the first update is left as it is");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_whole_plain_update_with_no_original_beside_it_is_never_retired() {
+        // the plain original deleted, its whole update A_UPDATED left: updating the marked A_UNSUPPORTED never takes it
+        let files = [
+            ("A_UNSUPPORTED_9999999_P.pak", "ok"), ("A_UNSUPPORTED_9999999_P.utoc", "ok"), ("A_UNSUPPORTED_9999999_P.ucas", "ok"),
+            ("A_UPDATED_9999999_P.pak", "its update"), ("A_UPDATED_9999999_P.utoc", "its update"), ("A_UPDATED_9999999_P.ucas", "its update"),
+        ];
+        let (root, mods) = folder("unsup-orphan", &files);
+        let (placed, ..) = place_with(&mods.join("A_UNSUPPORTED_9999999_P.utoc"), &root.join("stage/out"), true, false, false, false, &root.join("trash"), &door_of).unwrap();
+        assert!(placed.fixed.to_lowercase().contains("unsupported"), "{}", placed.fixed);
+        for (f, text) in &files[3..] {
+            assert_eq!(std::fs::read_to_string(mods.join(f)).unwrap(), *text, "{f} left as it is");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_marked_update_keeps_its_mark_twice_while_a_plain_original_is_there() {
+        // the plain A beside the marked A_UNSUPPORTED: both runs name the update A_UNSUPPORTED_UPDATED (no shared name
+        // with A's own updates), the second replaces the first, and A is never touched
+        let files = [
+            ("A_UNSUPPORTED_9999999_P.pak", "ok"), ("A_UNSUPPORTED_9999999_P.utoc", "ok"), ("A_UNSUPPORTED_9999999_P.ucas", "ok"),
+            ("A_9999999_P.pak", "plain"), ("A_9999999_P.utoc", "plain"), ("A_9999999_P.ucas", "plain"),
+        ];
+        let (root, mods) = folder("unsup-twice", &files);
+        for run in ["new", "newer"] {
+            for x in ["utoc", "ucas", "pak"] {
+                touch(&root.join(format!("stage/out.{x}")), run);
+            }
+            let (placed, ..) = place_with(&mods.join("A_UNSUPPORTED_9999999_P.utoc"), &root.join("stage/out"), true, false, false, false, &root.join("trash"), &door_of).unwrap();
+            assert_eq!(Path::new(&placed.fixed).file_name().unwrap().to_string_lossy(), "A_UNSUPPORTED_UPDATED_9999999_P.pak", "{run}");
+            assert_eq!(std::fs::read_to_string(mods.join("A_UNSUPPORTED_UPDATED_9999999_P.ucas")).unwrap(), run);
+        }
+        assert!(!mods.join("A_UPDATED_9999999_P.pak").exists() && !mods.join("A_UPDATED_9999999_P.bak_repak").exists());
+        for (f, text) in &files[3..] {
+            assert_eq!(std::fs::read_to_string(mods.join(f)).unwrap(), *text, "{f} left as it is");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_unsupported_update_never_takes_the_plain_originals_update() {
+        // the marked A_UNSUPPORTED beside the plain A and A's own update A_UPDATED (off): updating the marked one with
+        // Keep name off leaves A's update as it is, on or off, and keeps the mark on the new one
+        let files = [
+            ("A_UNSUPPORTED_9999999_P.pak", "ok"), ("A_UNSUPPORTED_9999999_P.utoc", "ok"), ("A_UNSUPPORTED_9999999_P.ucas", "ok"),
+            ("A_9999999_P.pak", "plain"), ("A_9999999_P.utoc", "plain"), ("A_9999999_P.ucas", "plain"),
+            ("A_UPDATED_9999999_P.bak_repak", "its update"), ("A_UPDATED_9999999_P.utoc", "its update"), ("A_UPDATED_9999999_P.ucas", "its update"),
+        ];
+        let (root, mods) = folder("unsup-plain", &files);
+        let (placed, ..) = place_with(&mods.join("A_UNSUPPORTED_9999999_P.utoc"), &root.join("stage/out"), true, false, false, false, &root.join("trash"), &door_of).unwrap();
+        assert!(placed.fixed.to_lowercase().contains("unsupported"), "{}", placed.fixed);
+        for (f, text) in &files[3..] {
+            assert_eq!(std::fs::read_to_string(mods.join(f)).unwrap(), *text, "{f} left as it is");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_unsupported_update_leaves_another_mods_plain_update_as_it_is() {
+        // a lone B_UPDATED_9999999_P.pak, no whole update this updater could have made: the mark stays, that file stays
+        let files = [("B_UNSUPPORTED_9999999_P.pak", "ok"), ("B_UNSUPPORTED_9999999_P.utoc", "ok"), ("B_UNSUPPORTED_9999999_P.ucas", "ok"), ("B_UPDATED_9999999_P.pak", "ok")];
+        let (root, mods) = folder("unsup-lone", &files);
+        let (placed, ..) = place_with(&mods.join("B_UNSUPPORTED_9999999_P.utoc"), &root.join("stage/out"), true, false, false, false, &root.join("trash"), &door_of).unwrap();
+        assert!(placed.fixed.to_lowercase().contains("unsupported"), "{}", placed.fixed);
+        assert_eq!(std::fs::read_to_string(mods.join("B_UPDATED_9999999_P.pak")).unwrap(), "ok", "the other mod is left as it is");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn place_refuses_when_a_main_could_be_either_mods() {
+        // A.utoc and the encrypted A.pak.utoc both beside an older tool's A.pak.bak_repak holding an FOV slider: updating
+        // either mod is refused with Try again, and nothing is touched
+        let files = [
+            ("A_9999999_P.pak", "ok"), ("A_9999999_P.utoc", "ok"), ("A_9999999_P.ucas", "ok"),
+            ("A_9999999_P.pak.utoc", "ok"), ("A_9999999_P.pak.ucas", "ok"), ("A_9999999_P.pak.bak_repak", FOV),
+        ];
+        for source in ["A_9999999_P.utoc", "A_9999999_P.pak.utoc"] {
+            let (root, mods) = folder("either", &files);
+            let r = place_with(&mods.join(source), &root.join("stage/out"), true, false, true, false, &root.join("trash"), &door_of);
+            assert_eq!(r.err(), Some(crate::xtra_ops::refused(crate::xtra_never_touch::UNSURE)), "{source}");
+            untouched(&root, &mods, &files);
+            let _ = std::fs::remove_dir_all(&root);
+        }
+    }
+
+    #[test]
+    fn place_never_removes_a_temporary_name_another_program_holds() {
+        // a file another program put under the update's temporary name right before it was taken: the update fails, and
+        // that file stays (only what this run made is cleaned up)
+        let files = [("A_9999999_P.pak", "ok"), ("A_9999999_P.utoc", "ok"), ("A_9999999_P.ucas", "ok")];
+        let (root, mods) = folder("tmp-race", &files);
+        let theirs = mods.join("A_UPDATED_9999999_P.ucas.repakxtra-tmp");
+        let _race = crate::xtra_bundle::tests::Race::on(vec![(theirs.clone(), "theirs")]);
+        assert!(place_with(&mods.join("A_9999999_P.utoc"), &root.join("stage/out"), true, false, false, false, &root.join("trash"), &door_of).is_err());
+        assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "theirs", "never removed");
+        assert!(!mods.join("A_UPDATED_9999999_P.utoc.repakxtra-tmp").exists(), "this run's own one is gone");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_switch_never_lands_on_a_taken_name() {
+        // Allow mod overwrite or not: turning an ordinary on copy off never replaces the off copy beside it
+        let d = tempfile::tempdir().unwrap();
+        let on = d.path().join("A_9999999_P.pak");
+        touch(&on, "ok");
+        touch(&d.path().join("A_9999999_P.bak_repak"), FOV);
+        assert_eq!(switch_door(&on, &door_of).err(), Some(crate::xtra_ops::refused(crate::xtra_never_touch::OCCUPIED)));
+        std::fs::remove_file(d.path().join("A_9999999_P.bak_repak")).unwrap();
+        assert!(switch_door(&on, &door_of).is_ok());
+        // a May crash mod whose files cannot be read stays on, with Try again
+        std::fs::write(&on, "!").unwrap();
+        assert_eq!(switch_door(&on, &door_of).err(), Some(crate::xtra_ops::refused(crate::xtra_never_touch::UNSURE)));
+    }
+
+    #[test]
+    fn a_name_taken_after_the_door_asked_is_never_replaced() {
+        // the door found the off name free, then another file took it: the rename fails, and both files stay as they are
+        let d = tempfile::tempdir().unwrap();
+        let on = d.path().join("A_9999999_P.pak");
+        touch(&on, "ok");
+        let pass = switch_door(&on, &door_of).unwrap();
+        let off = crate::xtra_bundle::flipped(&on);
+        touch(&off, "came later");
+        assert!(pass.rename(&on, &off).is_err(), "never a replacing rename");
+        assert_eq!((std::fs::read_to_string(&on).unwrap(), std::fs::read_to_string(&off).unwrap()), ("ok".to_string(), "came later".to_string()));
+        // a free name moves as before, and a name that only changes case is the same file
+        let free = d.path().join("B_9999999_P.bak_repak");
+        assert!(pass.rename(&on, &free).is_ok() && free.is_file() && !on.exists());
+    }
+
+    #[test]
+    fn an_update_of_an_unsupported_mod_loses_the_mark_behind_the_door() {
+        // what the window did through the Library's rename_mod before: the name is chosen where the update is placed
+        let files = [("A_UNSUPPORTED_9999999_P.pak", "ok"), ("A_UNSUPPORTED_9999999_P.utoc", "ok"), ("A_UNSUPPORTED_9999999_P.ucas", "ok")];
+        let (root, mods) = folder("unsup", &files);
+        let (placed, _, to) = place_with(&mods.join("A_UNSUPPORTED_9999999_P.utoc"), &root.join("stage/out"), true, false, false, false, &root.join("trash"), &door_of).unwrap();
+        assert!(!placed.fixed.to_lowercase().contains("unsupported") && Path::new(&placed.fixed).is_file(), "{}", placed.fixed);
+        assert!(!to[0].to_lowercase().contains("unsupported"), "tags carry over to the name it took");
+        let _ = std::fs::remove_dir_all(&root);
+        // that name holds another mod's file (an older tool's off copy with its own container): it keeps the mark (the
+        // window says so), and the other mod is left as it is
+        let files = [("B_UNSUPPORTED_9999999_P.pak", "ok"), ("B_UNSUPPORTED_9999999_P.utoc", "ok"), ("B_UNSUPPORTED_9999999_P.ucas", "ok"), ("B_UPDATED_9999999_P.pak.bak_repak", "ok"), ("B_UPDATED_9999999_P.pak.utoc", "ok")];
+        let (root, mods) = folder("unsup-taken", &files);
+        let (placed, ..) = place_with(&mods.join("B_UNSUPPORTED_9999999_P.utoc"), &root.join("stage/out"), true, false, false, false, &root.join("trash"), &door_of).unwrap();
+        assert!(placed.fixed.to_lowercase().contains("unsupported"), "{}", placed.fixed);
+        assert_eq!(std::fs::read_to_string(mods.join("B_UPDATED_9999999_P.pak.bak_repak")).unwrap(), "ok", "the other mod is left as it is");
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(without_unsupported("X_Unsupported_9999999_P").as_deref(), Some("X_9999999_P"));
+        assert_eq!(without_unsupported("X_UnsupportedSkin_9999999_P"), None);
+    }
+
+    /// Raw file changes in these files only touch the run's own folders and temporary names. A mod's files change only
+    /// through a Pass from xtra_never_touch::guarded, which no comment can stand in for, and every updater command that
+    /// changes files reaches it.
+    #[test]
+    fn every_change_the_mod_updater_makes_goes_through_its_door() {
+        const RAW: [&str; 13] = ["fs::rename(", "fs::remove_file(", "fs::copy(", "fs::write(", "fs::hard_link(", "xtra_trash::discard(", "xtra_trash::put_back(", "xtra_bundle::replace_all", "xtra_bundle::move_all(", "toggle_one(", "toggle_mod(", "remove_dir_all(", "move_new("];
+        // work folders, the run's staging, and its temporary names in the mods folder
+        const OWN: [&str; 15] = ["sweep_work_dirs", "retire_in", "run_work_dir", "sweep_in", "drop_work", "sweep_caches", "make_dirs", "xtra_vfx_warm", "run_done", "pak_half", "own_in", "own_out", "own_back", "decrypt_to", "xtra_encrypt_staged"];
+        let code = |src: &'static str| src.split("#[cfg(test)]\nmod tests").next().unwrap().split("#[cfg(test)]\r\nmod tests").next().unwrap();
+        let fn_name = |l: &str| -> Option<String> {
+            let t = l.trim_start();
+            let t = t.strip_prefix("pub(crate) ").or_else(|| t.strip_prefix("pub ")).unwrap_or(t);
+            let t = t.strip_prefix("async ").unwrap_or(t);
+            t.strip_prefix("fn ").map(|r| r.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect())
+        };
+        let (vfx, enc) = (code(include_str!("xtra_vfx.rs")), code(include_str!("xtra_encrypt.rs")));
+        for (file, src) in [("xtra_vfx.rs", vfx), ("xtra_encrypt.rs", enc)] {
+            let mut f = String::new();
+            for l in src.lines() {
+                if l.trim_start().starts_with("//") {
+                    continue;
+                }
+                let c = l.split(" //").next().unwrap_or(l); // what the line does, never what its comment says
+                if let Some(n) = fn_name(c) {
+                    f = n;
+                }
+                if RAW.iter().any(|r| c.contains(r)) {
+                    assert!(OWN.contains(&f.as_str()), "{file}: {f} changes a file outside the Mod Updater's door: {}", l.trim());
+                }
+            }
+        }
+        let body = |src: &str, f: &str| -> String {
+            let at = src.find(&format!("fn {f}(")).unwrap_or_else(|| panic!("{f} is gone"));
+            let end = ["\n}\n", "\n}\r\n"].iter().filter_map(|e| src[at..].find(e)).min().unwrap();
+            src[at..at + end].to_string()
+        };
+        // each command that changes mod files, and the door it reaches
+        for (src, f, door) in [
+            (vfx, "xtra_vfx_place", "&crate::xtra_never_touch::guarded"),
+            (vfx, "xtra_vfx_turn_off", "switch(&"),
+            (vfx, "xtra_vfx_turn_on", "switch(&"),
+            (vfx, "switch", "switch_door(main, &crate::xtra_never_touch::guarded)"),
+            (vfx, "xtra_vfx_source", "crate::xtra_never_touch::guarded("),
+            (enc, "xtra_decrypt_mod", "&crate::xtra_never_touch::guarded"),
+        ] {
+            assert!(body(src, f).lines().any(|l| l.split(" //").next().unwrap_or(l).contains(door)), "{f} never reaches its door");
+        }
+    }
+
     #[test]
     fn place_puts_the_fix_beside_the_original_and_turns_it_off() {
         let root = std::env::temp_dir().join(format!("xvfx-place-{}", std::process::id()));
@@ -2407,7 +2877,7 @@ mod tests {
             "xtra_vfx_warm" => json!(xtra_vfx_warm(s(a, "gamePaks")).await),
             "xtra_vfx_stale" => json!(stale(&s(a, "modPath"), &s(a, "gamePaks"), &list(a, "files"))?),
             "xtra_vfx_detect" =>json!(detect(&s(a, "usmapPath"), &list(a, "paths"), p).await?),
-            "xtra_vfx_source" => json!(xtra_vfx_source(s(a, "modPath"))?),
+            "xtra_vfx_source" => json!(source_of_mod(s(a, "modPath"))?),
             "xtra_skin_table_hero" => json!(crate::xtra_builtins::table_hero(&s(a, "modPath"), Path::new(&s(a, "gamePaks"))).await?),
             "xtra_vfx_old_layout" => json!(crate::xtra_niagara::xtra_vfx_old_layout(s(a, "modPath"), s(a, "gamePaks"), s(a, "usmapPath"), list(a, "files"), a.get("modExtract").and_then(Value::as_str).map(String::from)).await?),
             "xtra_vfx_relayout" => json!(crate::xtra_mi_layout::run(&s(a, "modPath"), &s(a, "gamePaks"), &s(a, "usmapPath"), &s(a, "modExtract"), &list(a, "files"), &s(a, "stageDir"), p).await?),
