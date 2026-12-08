@@ -188,7 +188,8 @@ def _shared_exporter(exe, text):
     config = WORK / "_game" / (hashlib.sha1(text.encode()).hexdigest()[:16] + ".json")
     config.parent.mkdir(parents=True, exist_ok=True)
     config.write_text(text, encoding="utf-8")
-    proc = kept([str(exe), "--serve", str(config)], merge=True)   # the one the last run left mounted, when there is one
+    # the one the last run left mounted, when there is one and the game has not changed since (a patched game: a new one)
+    proc = kept([str(exe), "--serve", str(config)], {"REPAKXTRA_GAME": str(game_stamp(json.loads(text)))}, merge=True)
     q = queue.Queue()
 
     def pump():

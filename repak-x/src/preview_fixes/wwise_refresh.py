@@ -1,10 +1,26 @@
 """After a game patch the first sound preview reads the game's Wwise event names, vanilla banks and English text again
 (wwise_names). The run's shared exporter can pass its 300 s on a loaded PC while the same export alone takes 10 s, so a
-failed try runs once more in an exporter of its own. Each try writes to a folder of its own, moved over the cache only
-when the export worked: a cut-off export never leaves a part-written file that counts as fresh. Both failing is an error
-(the mod shows it, nothing is cached), never a card made from the old files, and later sound mods of the run fail at
-once instead of waiting the timeout again."""
+failed try runs once more in an exporter of its own. Each try writes to a new, empty folder of its own, moved over the
+cache only when the export worked: a cut-off export never leaves a part-written file that counts as fresh. Both failing
+is an error (the mod shows it, a dance too, nothing is cached), never a card made from the old files, and later sound
+mods of the run fail at once instead of waiting the timeout again. The cache counts as fresh only with the marker this
+code writes last: one an older build wrote straight into the cache (and may have cut off) is read again once, whole."""
+import tempfile
+
+WWISE_MARK, WWISE_VERSION = "names.version", "1"
 _WWISE_FAILED = []
+
+
+class WwiseRefreshError(RuntimeError):
+    """The game's sound names could not be read: the mod's preview is an error, rendered again on the next run."""
+
+
+def wwise_trusted():
+    """The cache was written whole by this code (its marker): an older build's, or a cut-off publish, is not."""
+    try:
+        return (WWISE / WWISE_MARK).read_text(encoding="utf-8") == WWISE_VERSION
+    except OSError:
+        return False
 
 
 def wwise_staged(steps, live, stage):
@@ -13,69 +29,96 @@ def wwise_staged(steps, live, stage):
     return [{**s, **{k: moved(s[k]) for k in ("out", "raw_out") if k in s}} for s in steps]
 
 
-def wwise_alone(work, steps, out):
+def wwise_try_dir(work, n):
+    """A new, empty folder for one try's spec, result and files: an exporter an earlier try or run left writing keeps its own."""
+    work.mkdir(parents=True, exist_ok=True)
+    d = Path(tempfile.mkdtemp(dir=work, prefix=f"wwise_try{n}_"))
+    if any(d.iterdir()):
+        raise WwiseRefreshError(f"{d} was not empty")
+    return d
+
+
+def wwise_alone(d, steps, config):
     """The export in a Cue4Export run of its own, the game alone (game.json), not the run's shared exporter."""
-    spec, result = work / "wwise_alone.json", work / "wwise_alone.result.json"
-    spec.write_text(json.dumps({"out": str(out), "overwrite": True, "steps": steps}), encoding="utf-8")
-    result.unlink(missing_ok=True)
-    run([CUE, spec, work / "game.json"], 300)
+    spec, result = d / "wwise_alone.json", d / "wwise_alone.result.json"
+    spec.write_text(json.dumps({"out": str(d / "out"), "overwrite": True, "steps": steps}), encoding="utf-8")
+    run([CUE, spec, config], 300)
     if problems := result_problems(load_result(result)):
         raise RuntimeError("Cue4Export wwise: " + "; ".join(problems)[:1500])
 
 
+def wwise_publish(out):
+    """A try's files over the cache, the marker last. An untrusted cache is emptied first: files an older build may have
+    cut off must not stay beside the marker."""
+    try:
+        if not wwise_trusted() and WWISE.exists():
+            shutil.rmtree(WWISE)
+        for f in [f for f in out.rglob("*") if f.is_file()]:
+            (WWISE / f.relative_to(out)).parent.mkdir(parents=True, exist_ok=True)
+            os.replace(f, WWISE / f.relative_to(out))
+        (WWISE / WWISE_MARK).write_text(WWISE_VERSION, encoding="utf-8")
+    except OSError as e:
+        raise WwiseRefreshError(f"the game's sound names could not be saved: {e}") from e
+
+
 def wwise_export(work, steps):
     if _WWISE_FAILED:
-        raise RuntimeError(f"the game's sound names could not be read this run: {_WWISE_FAILED[0]}")
-    tries = [lambda s, o: export(work, s, name="wwise", out=o, config="game.json"), lambda s, o: wwise_alone(work, s, o)]
+        raise WwiseRefreshError(f"the game's sound names could not be read this run: {_WWISE_FAILED[0]}")
+    game = work / "game.json"
+    tries = [lambda d, s: export(d, s, name="wwise", out=d / "out", config=game), lambda d, s: wwise_alone(d, s, game)]
     for n, go in enumerate(tries, 1):
-        out = work / f"wwise_try{n}"   # its own folder: a timed-out exporter may still be writing the last one
-        shutil.rmtree(out, ignore_errors=True)
+        d = wwise_try_dir(work, n)
         try:
-            go(wwise_staged(steps, WWISE, out), out)
-            break
+            go(d, wwise_staged(steps, WWISE, d / "out"))
         except Exception as e:
+            shutil.rmtree(d, ignore_errors=True)
             if n == len(tries):
                 _WWISE_FAILED.append(e)
-                raise
+                raise WwiseRefreshError(f"the game's sound names could not be read: {e}") from e
             print(f"# wwise: the run's exporter failed ({e}), trying once in an exporter of its own", file=sys.stderr, flush=True)
-    for f in [f for f in out.rglob("*") if f.is_file()]:
-        (WWISE / f.relative_to(out)).parent.mkdir(parents=True, exist_ok=True)
-        os.replace(f, WWISE / f.relative_to(out))
+            continue
+        try:
+            wwise_publish(d / "out")
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+        return
 
 
 def _wwise_check():
-    """In memory: the exporters are stand-ins and every try fails or writes nothing, so no file is touched."""
+    """In memory: the exporters, the try folders and the publish are stand-ins, so no file is touched."""
     import contextlib
     import io
     g = globals()
-    real = g["export"], g["wwise_alone"]
-    work, calls = Path("<wwise check>"), []
+    real = g["export"], g["wwise_alone"], g["wwise_try_dir"], g["wwise_publish"]
+    work, calls, dirs, published = Path("<wwise check>"), [], [], []
     steps = [{"op": "files", "match": "e", "out": str(WWISE / "events.txt")}, {"op": "files", "match": "b", "raw_out": str(WWISE)}]
 
     def fake(ok):
-        def go(*a, **k):
-            s = a[1]
+        def go(d, s, *a, **k):
             calls.append(s)
-            assert all(work in Path(x[k]).parents for x in s for k in ("out", "raw_out") if k in x), s   # never the live cache
+            assert all(d / "out" in Path(x[k]).parents or Path(x[k]) == d / "out" for x in s for k in ("out", "raw_out") if k in x), s   # never the live cache
             if not ok:
                 raise RuntimeError("took longer than 300 s")
         return go
     # quiet: the app logs the generator's stderr, and this runs at every start
     with contextlib.redirect_stderr(io.StringIO()):
         try:
+            g["wwise_try_dir"] = lambda w, n: dirs.append(w / f"try{len(dirs)}") or dirs[-1]
+            g["wwise_publish"] = published.append
             g["export"], g["wwise_alone"] = fake(False), fake(True)   # the shared one stalls, the one of its own works
             wwise_export(work, steps)
-            assert len(calls) == 2 and not _WWISE_FAILED, calls
-            g["wwise_alone"] = fake(False)   # both fail: an error, remembered for the run
+            assert len(calls) == 2 and not _WWISE_FAILED and published == [dirs[1] / "out"], (calls, published)
+            assert len(set(dirs)) == 2, dirs   # every try its own new folder
+            g["wwise_alone"] = fake(False)   # both fail: an error, remembered for the run, nothing published
             try:
                 wwise_export(work, steps)
                 raise AssertionError("a failed refresh must stay an error")
-            except RuntimeError as e:
-                assert "300 s" in str(e) and len(_WWISE_FAILED) == 1, e
+            except WwiseRefreshError as e:
+                assert "300 s" in str(e) and len(_WWISE_FAILED) == 1 and len(published) == 1, e
             try:
                 wwise_export(work, steps)   # the next sound mod: no third wait
                 raise AssertionError("a refresh that failed this run must stay an error")
-            except RuntimeError as e:
+            except WwiseRefreshError as e:
                 assert "this run" in str(e) and len(calls) == 4, (e, calls)
             try:
                 wwise_staged([{"out": "C:/elsewhere/x.txt"}], WWISE, work)
@@ -83,7 +126,7 @@ def _wwise_check():
             except ValueError:
                 pass
         finally:
-            g["export"], g["wwise_alone"] = real
+            g["export"], g["wwise_alone"], g["wwise_try_dir"], g["wwise_publish"] = real
             _WWISE_FAILED.clear()
 
 

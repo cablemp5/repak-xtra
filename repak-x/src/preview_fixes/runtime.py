@@ -171,12 +171,19 @@ if "out_png, most=5, emote=None, own=()):" not in source:   # kit 18 and newer s
         raise RuntimeError("This preview kit does not support the app's preview fixes. Update it in Setup.")
     for old, new in kit_fixes:
         source = source.replace(old, new, 1)
-# The game's sound names after a patch: a stalled shared exporter is tried once more alone, written whole or not at all (wwise_refresh.py)
-wwise_export = '        export(work, steps, name="wwise", out=WWISE, config="game.json")\n'
-if source.count(wwise_export) != 1:
+# The game's sound names after a patch (wwise_refresh.py): a stalled shared exporter is tried once more alone, written whole
+# or not at all, cached names count only with this code's marker, and a dance whose names failed is an error, not silent
+wwise_hooks = [
+    ('        export(work, steps, name="wwise", out=WWISE, config="game.json")\n', '        wwise_export(work, steps)\n'),
+    ("    fresh = lambda f: f.exists() and f.stat().st_mtime > patched\n", "    fresh = lambda f: wwise_trusted() and f.exists() and f.stat().st_mtime > patched\n"),
+    ('                except Exception as e:\n                    print(f"# {key}: its emote sound failed: {e}"',
+     '                except WwiseRefreshError:\n                    raise\n                except Exception as e:\n                    print(f"# {key}: its emote sound failed: {e}"'),
+]
+if any(source.count(old) != 1 for old, _ in wwise_hooks):
     raise RuntimeError("This preview kit does not support the app's sound fixes. Update it in Setup.")
-source = source.replace(wwise_export, '        wwise_export(work, steps)\n', 1)
-source = source.replace(main_guard, (runtime / "wwise_refresh.py").read_text(encoding="utf-8") + "\n" + main_guard, 1)
+for old, new in wwise_hooks:
+    source = source.replace(old, new, 1)
+source = source.replace(main_guard,(runtime / "wwise_refresh.py").read_text(encoding="utf-8") + "\n" + main_guard, 1)
 # One animated preview per emote (emote_split.py): the run keeps and reports each emote's <key>@n.webp
 emote_hooks = [
     ("            seqs = [] if target else anim_sequences(pkgs)", "            target, seqs = emote_first(target, pkgs)"),
@@ -249,8 +256,10 @@ vfx_hooks = [
     ("(MARGIN + 4, y + bh + 24)", "(MARGIN + 4, y + bh + 16)"),
     ("(w - MARGIN - 4, y + bh + 24)", "(w - MARGIN - 4, y + bh + 16)"),
     ("font(84", "font(55"),
-    ("\nANIM = 7 ", "\nANIM = 14 "),   # 14 with REDO anim 14: cached animation previews render once more, at 60 frames a second
-    ('REDO = {"sound": 4, "anim": 6}', 'REDO = {"sound": 13, "anim": 14, "vfx": 8}'),
+    # 14 with REDO anim 14: cached animation previews render once more, at 60 frames a second. 15 with REDO sound 15: cached
+    # sound cards render once more, an older build may have made them from part-written sound names (wwise_refresh.py)
+    ("\nANIM = 7 ", "\nANIM = 15 "),
+    ('REDO = {"sound": 4, "anim": 6}', 'REDO = {"sound": 15, "anim": 14, "vfx": 8}'),
     # sound cards: the VFX labels' size (55 px, weight 560), the speaker icon and spacing scaled to match
     ("font(52, 520)", "font(55, 560)"),
     ("icon_image(VOLUME_ICON, 48,", "icon_image(VOLUME_ICON, 51,"),
