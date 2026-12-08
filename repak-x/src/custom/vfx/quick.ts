@@ -9,7 +9,8 @@ import { invoke } from '@tauri-apps/api/core'
 import { emit } from '@tauri-apps/api/event'
 import type { useAlert } from '../../components/AlertHandler'
 import { opText, runOp } from '../opDialogs'
-import { ENCRYPTED, verdictLabel, verdictOf, verdictsChanged } from '../brokenMods'
+import { ENCRYPTED, devSeed, rawVerdictOf, verdictLabel, verdictOf, verdictsChanged } from '../brokenMods'
+import { noticeKey, reasonHash } from '../updateDismiss'
 import { modKey, nameKey, renameModKey } from '../loadoutStore'
 import { renameSource } from '../nexusSource'
 import { readFilter } from './filter'
@@ -38,14 +39,30 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 /** Whether the VFX Updater can update a mod: VFX, or any mod with a material instance (MI_*.uasset) or a KO prompt
  *  (WBP_Battle_Kill_*.uasset), as xtra_vfx.rs `updatable` decides (a skin's glow or shine material sorts as Mesh or Texture).
  *  A Needs VFX update flag counts too: the backend finds material instances by class (a UI material named M_..._Inst). */
-// a mod that may crash for what no update rebuilds (a mesh with more bones than its skeleton) is never offered one
-export const canUpdateVfx = (d?: { category?: string; files?: string[] } | null, path?: string) => !(path !== undefined && verdictOf(path)?.offOnly) && (
-  d?.category === 'VFX' || Boolean(d?.files?.some(f => /^(mi_|wbp_battle_kill_).*\.uasset$/i.test(fileName(f)))) || (path !== undefined && verdictOf(path)?.kind === 'vfx'))
+// a mod that may crash for what no update rebuilds (a mesh with more bones than its skeleton) is never offered one, nor a
+// Broken one (none of what it replaces is in the game, or the game cannot read its textures: an update rebuilds neither).
+// Both read the verdict itself, whatever the user dismissed
+export const canUpdateVfx = (d?: { category?: string; files?: string[] } | null, path?: string) => {
+  const v = path !== undefined ? rawVerdictOf(path) : undefined
+  return !v?.offOnly && v?.kind !== 'broken' && (
+    d?.category === 'VFX' || Boolean(d?.files?.some(f => /^(mi_|wbp_battle_kill_).*\.uasset$/i.test(fileName(f)))) || v?.kind === 'vfx')
+}
 
 if (import.meta.env.DEV) {
   console.assert(canUpdateVfx({ category: 'VFX' }) && canUpdateVfx({ category: 'Texture', files: ['Marvel\\Content\\X\\mi_Body_Glow.uasset'] }), 'VFX or a material instance')
   console.assert(!canUpdateVfx({ category: 'Texture', files: ['a/T_Body.uasset', 'a/MI_Body.uexp', 'a/Mission_MI_01.bnk'] }) && !canUpdateVfx(undefined), 'no material instance')
   console.assert(canUpdateVfx({ category: 'UI', files: ['Marvel/Content/Marvel/UI/Blueprints/Battle/Custom/1026/WBP_Battle_Kill_1026_V3.uasset'] }), 'a KO prompt')
+  // a mod whose notice the user dismissed is offered no more than its verdict allows: the badge goes, Turn off only stays
+  if (devSeed) {
+    const vfx = ['Marvel/Content/Marvel/VFX/Particles/NS_Hit.uasset', 'Marvel/Content/Marvel/VFX/Materials/MI_Hit.uasset']
+    const p = 'C:/G/~mods/Mesh_9999999_P.pak', b = 'C:/G/~mods/Gone_9999999_P.pak'
+    const restore = devSeed([{ path: p, kind: 'risky', reason: 'x', offOnly: true, stamp: 's' }, { path: b, kind: 'broken', reason: 'x', stamp: 'u' }],
+      { [noticeKey(p)]: { stamp: 's', kind: 'risky', reason: reasonHash('x') }, [noticeKey(b)]: { stamp: 'u', kind: 'broken', reason: reasonHash('x') } })
+    console.assert(verdictOf(p) === undefined && rawVerdictOf(p)?.offOnly === true, 'dismissed: no badge, the verdict kept')
+    console.assert(!canUpdateVfx({ category: 'Mesh', files: ['Marvel/Content/Marvel/Characters/1026/MI_Body.uasset'] }, p), 'a dismissed off-only mesh mod is never offered Update')
+    console.assert(verdictOf(b) === undefined && rawVerdictOf(b)?.kind === 'broken' && !canUpdateVfx({ category: 'VFX', files: vfx }, b), 'nor a dismissed Broken one')
+    restore()
+  }
 }
 
 /** The USMAP in use: the one set in the VFX Updater, or the newest from rivals-depot when it has none yet. */
@@ -66,7 +83,7 @@ export async function updateVfxModInPlace(mod: { path: string; utoc_path?: strin
   const token = newRunToken()
   let id: number | null = null
   const modPath = mod.utoc_path || utocOf(mod.path)
-  const decryptOnly = verdictOf(mod.path)?.reason?.startsWith(ENCRYPTED)
+  const decryptOnly = rawVerdictOf(mod.path)?.reason?.startsWith(ENCRYPTED)
   const again = { label: 'Try again', onClick: () => { void updateVfxModInPlace(mod, alert, reload) } }
   let changed = false
   try {
@@ -93,7 +110,7 @@ export async function updateVfxModInPlace(mod: { path: string; utoc_path?: strin
     const r = await fixVfxMod({
       modPath, usmapPath: usmap, gamePaksPath: paks, filter: readFilter(), policy: readRepairPolicy(),
       keepName: naming === 'broken', turnOffOriginal: originals !== 'keep', trashOriginal: originals === 'trash',
-      safeOff: readSafety() !== 'on' && ['broken', 'vfx', 'risky'].includes(verdictOf(mod.path)?.kind ?? ''), keepEncrypted: readKeepEncrypted(),
+      safeOff: readSafety() !== 'on' && ['broken', 'vfx', 'risky'].includes(rawVerdictOf(mod.path)?.kind ?? ''), keepEncrypted: readKeepEncrypted(),
       decryptOnly,
       onStep: s => { if (id !== null) alert.updateToast(id, { description: `Step ${s.step} of ${STEPS.length}: ${s.title}`, progressValue: ((s.step - 0.5) / STEPS.length) * 100 }) },
     })
