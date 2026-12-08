@@ -277,6 +277,14 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
         : !mock.__mockLoaded ? { mode: 'all', keys: [], toggleKey: 'F7' }
         : { mode: 'loaded', toggleKey: mock.__mockToggleKey ?? 'F7', keys: data.mods.map((m: any) => m.path).filter((p: string) => mock.__mockLoaded.some((x: string) => p.includes(x))).map(lockKey) }
       case 'setup_needs_galacta': return Boolean(mock.__mockNeedsGalacta)
+      // Galacta Converter (xtra_galacta.rs): four sample mods, one shipping its own skin card (ownCard)
+      case 'xtra_galacta_list': return [
+        ['Gothic Hela', 'Hela', false, true], ['Classic Spider-Man Suit', 'Spider-Man', true, true],
+        ['Luna Snow Idol Recolor', 'Luna Snow', false, false], ['Psylocke Kunoichi Hood and Mask Retexture with Long Cape', 'Psylocke', false, false],
+      ].map(([name, hero, ownCard, enabled], i) => ({ path: `C:\\Game\\~mods\\${name}_9999999_P.pak`, owner: `GMock${i}`, name, enabled, hero,
+        modified: MOCK_GAME_UPDATED - i * 60, kind: 'mesh', made: false, ownCard }))
+      case 'xtra_galacta_portraits_get': return mock.__galactaPortraits ?? null
+      case 'xtra_galacta_portraits_set': mock.__galactaPortraits = args?.prefs; return null
       case 'xtra_toggle_mods': { // whole or not at all, as xtra_toggle.rs
         const paths = args?.modPaths as string[]
         const held = paths.filter(p => mock.__mockGameRunning && mock.__mockLoaded?.some((x: string) => p.includes(x)))

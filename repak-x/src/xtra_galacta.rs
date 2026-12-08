@@ -77,6 +77,18 @@ fn kind_of(files: &[String]) -> Option<&'static str> {
     kind
 }
 
+/// Whether the mod ships a skin card for a skin it changes: the file a conversion links as its portrait (portrait_path),
+/// read from the .utoc's file list, so the Galacta window can say which card a mod gets before it is converted.
+fn ships_card(files: &[String]) -> bool {
+    let paths: Vec<String> = files.iter().filter_map(|f| {
+        let f = f.replace('\\', "/");
+        let rest = f.get(f.find("Marvel/Content/")?..)?;
+        f.ends_with(".uasset").then(|| game_path(rest.trim_end_matches(".uasset")))
+    }).collect();
+    let skins: HashSet<(String, String)> = paths.iter().filter_map(|p| skin_of(p)).collect();
+    paths.iter().any(|p| skins.iter().any(|(hero, skin)| portrait_path(p, hero, skin)))
+}
+
 /// A name with only what a Windows file name can hold, for "<name> (Galacta)".
 fn file_safe(name: &str) -> String {
     let s: String = name.chars().filter(|c| !c.is_control() && !r#"<>:"/\|?*"#.contains(*c)).collect();
@@ -129,10 +141,24 @@ fn same_dir(a: &Path, b: &Path) -> bool {
 pub struct PortraitPrefs {
     #[serde(default)]
     pub mode: PortraitMode,
-    #[serde(default)]
-    pub overrides: BTreeMap<String, bool>,
+    /// A mod's own choice (Always, Mod's own, or Off) in place of `mode`
+    #[serde(default, deserialize_with = "saved_overrides")]
+    pub overrides: BTreeMap<String, PortraitMode>,
     #[serde(default)]
     pub pending: BTreeMap<String, bool>,
+}
+
+/// Overrides as saved: a mode, or the older on or off switch (true is Always, false is Off).
+fn saved_overrides<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<String, PortraitMode>, D::Error> {
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Saved { Switch(bool), Mode(PortraitMode) }
+    let saved: BTreeMap<String, Saved> = serde::Deserialize::deserialize(d)?;
+    Ok(saved.into_iter().map(|(key, value)| (key, match value {
+        Saved::Switch(true) => PortraitMode::On,
+        Saved::Switch(false) => PortraitMode::Off,
+        Saved::Mode(mode) => mode,
+    })).collect())
 }
 
 #[derive(Clone, Debug, Default, Serialize, serde::Deserialize, PartialEq)]
@@ -154,14 +180,9 @@ impl GalactaState {
     }
 
     fn effective_portrait_mode(&self, owner: &str, source: Option<&Path>) -> PortraitMode {
-        let override_val = self.portraits.overrides.get(owner).copied().or_else(|| {
+        self.portraits.overrides.get(owner).copied().or_else(|| {
             source.and_then(|p| self.portraits.overrides.get(&legacy_portrait_key(p)).copied())
-        });
-        match override_val {
-            Some(true) => PortraitMode::On,
-            Some(false) => PortraitMode::Off,
-            None => self.portraits.mode,
-        }
+        }).unwrap_or(self.portraits.mode)
     }
 
     fn has_portrait_state(&self, owner: &str, legacy_key: &str) -> bool {
@@ -1340,6 +1361,8 @@ pub struct Listed {
     kind: &'static str,
     /// Its Galacta version is already beside it
     made: bool,
+    /// It ships its own skin card (ships_card)
+    own_card: bool,
 }
 
 /// The Library's mods a Galacta version can be made from (a hero's gameplay mesh, or a skin's textures or materials),
@@ -1368,7 +1391,8 @@ pub async fn xtra_galacta_list(state: State<'_, Arc<Mutex<AppState>>>) -> Result
             // the mod list leaves the hero empty for most mods: it comes from their details, as in the Encrypt window
             let hero = m.character_name.clone().filter(|c| !c.is_empty())
                 .or_else(|| crate::compute_mod_details(&m.path, &state).ok().map(|d| d.character_name).filter(|c| !c.is_empty()));
-            Some(Listed { path: m.path.to_string_lossy().into_owned(), owner, name, enabled: m.enabled, hero, modified: m.modified_date, kind, made })
+            let own_card = ships_card(&files);
+            Some(Listed { path: m.path.to_string_lossy().into_owned(), owner, name, enabled: m.enabled, hero, modified: m.modified_date, kind, made, own_card })
         }).collect())
     }).await
 }
@@ -1721,7 +1745,7 @@ mod tests {
             let owner = owner_id(&files[1]).unwrap();
             write_bundle(&mods, &format!("Skin (Galacta {owner})_9999999_P"), "pak", "copy");
             let mut prefs = PortraitPrefs::default();
-            prefs.overrides.insert(owner.clone(), false);
+            prefs.overrides.insert(owner.clone(), PortraitMode::Off);
             xtra_galacta_portraits_set(prefs).unwrap();
             let away = trash.join("Skin_9999999_P.utoc");
             crate::xtra_trash::move_file_if(&files[1], &away, false, &|| Ok(())).unwrap();
@@ -1919,7 +1943,7 @@ mod tests {
 
             // Save per-mod portrait override (Off) and pending flag against global mode On.
             let mut prefs = PortraitPrefs { mode: PortraitMode::On, ..Default::default() };
-            prefs.overrides.insert(original_owner.clone(), false);
+            prefs.overrides.insert(original_owner.clone(), PortraitMode::Off);
             prefs.pending.insert(original_owner.clone(), true);
             xtra_galacta_portraits_set(prefs).unwrap();
 
@@ -1949,7 +1973,7 @@ mod tests {
             check_orphan_copy(&v2_main, &original_owner).unwrap();
             assert_eq!(effective_portrait_mode(&original_owner, Some(&v2_main)).unwrap(), PortraitMode::Off);
             let stored = xtra_galacta_portraits_get().unwrap().unwrap();
-            assert_eq!(stored.overrides.get(&original_owner), Some(&false));
+            assert_eq!(stored.overrides.get(&original_owner), Some(&PortraitMode::Off));
             assert_eq!(stored.pending.get(&original_owner), Some(&true));
 
             // Unrelated mods never inherit the Galacta copy or portrait override.
@@ -1990,7 +2014,7 @@ mod tests {
             let legacy_files = write_bundle(&mods, "Legacy_9999999_P", "pak", "leg-v1");
             let legacy_owner = owner_id(&legacy_files[1]).unwrap();
             let mut prefs = xtra_galacta_portraits_get().unwrap().unwrap();
-            prefs.overrides.insert(legacy_portrait_key(&legacy_files[1]), false);
+            prefs.overrides.insert(legacy_portrait_key(&legacy_files[1]), PortraitMode::Off);
             xtra_galacta_portraits_set(prefs).unwrap();
 
             crate::install_mod::install_mod_logic::install_staged_as(
@@ -2031,7 +2055,7 @@ mod tests {
             let copy_files = write_bundle(&mods, &copy_name, "pak", "galacta-copy");
 
             let mut prefs = PortraitPrefs { mode: PortraitMode::On, ..Default::default() };
-            prefs.overrides.insert(original_owner.clone(), false);
+            prefs.overrides.insert(original_owner.clone(), PortraitMode::Off);
             xtra_galacta_portraits_set(prefs).unwrap();
             let saved_before = std::fs::read(&store).unwrap();
 
@@ -2064,7 +2088,7 @@ mod tests {
                 let f_copy = format!("Skin (Galacta {f_owner})_9999999_P");
                 write_bundle(&fake.mods, &f_copy, "pak", "locked-copy");
                 let mut f_prefs = xtra_galacta_portraits_get().unwrap().unwrap();
-                f_prefs.overrides.insert(f_owner.clone(), false);
+                f_prefs.overrides.insert(f_owner.clone(), PortraitMode::Off);
                 xtra_galacta_portraits_set(f_prefs).unwrap();
                 let before_tree = fake.tree();
                 fake.loaded(&["Skin_9999999_P"]);
@@ -2142,7 +2166,7 @@ mod tests {
             let copy_files = write_bundle(&mods, &copy_name, "pak", "galacta-copy");
 
             let mut prefs = PortraitPrefs { mode: PortraitMode::On, ..Default::default() };
-            prefs.overrides.insert(original_owner.clone(), false);
+            prefs.overrides.insert(original_owner.clone(), PortraitMode::Off);
             xtra_galacta_portraits_set(prefs).unwrap();
             let saved_before = std::fs::read(&store).unwrap();
 
@@ -2240,6 +2264,34 @@ mod tests {
             check_orphan_copy(&v1_main, &original_owner).unwrap();
             assert_eq!(effective_portrait_mode(&original_owner, Some(&v1_main)).unwrap(), PortraitMode::Off);
         });
+    }
+
+    #[test]
+    fn the_list_says_whether_a_mod_ships_its_own_card() {
+        let v = |f: &[&str]| f.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let c = "../../../Marvel/Content/Marvel/Characters/1026/1026001";
+        let mesh = format!("{c}/Meshes/SK_1026_1026001.uasset");
+        assert!(ships_card(&v(&[&mesh, "../../../Marvel/Content/Marvel/UI/Textures/SkinIcon/T_1026001.uasset"])));
+        assert!(!ships_card(&v(&[&mesh])), "a mesh alone");
+        assert!(!ships_card(&v(&[&mesh, "../../../Marvel/Content/Marvel/UI/Textures/SkinIcon/T_1026002.uasset"])), "another skin's card");
+        assert!(!ships_card(&v(&[&mesh, "../../../Marvel/Content/Marvel/UI/Textures/SkinIcon/T_1026001.ubulk"])), "only a package counts");
+    }
+
+    #[test]
+    fn saved_portrait_switches_keep_working_as_modes() {
+        // the older window saved each mod's choice as a switch: true read as Always, false as Off
+        let old: PortraitPrefs = serde_json::from_str(r#"{"mode":"own","overrides":{"GA":true,"GB":false},"pending":{"GA":true}}"#).unwrap();
+        assert_eq!(old.mode, PortraitMode::Own);
+        assert_eq!(old.overrides.get("GA"), Some(&PortraitMode::On));
+        assert_eq!(old.overrides.get("GB"), Some(&PortraitMode::Off));
+        let new: PortraitPrefs = serde_json::from_str(r#"{"mode":"on","overrides":{"GA":"own","GB":true}}"#).unwrap();
+        assert_eq!(new.overrides.get("GA"), Some(&PortraitMode::Own), "a mod can be set to Mod's own by hand");
+        assert_eq!(new.overrides.get("GB"), Some(&PortraitMode::On), "both forms in one file");
+        let state = GalactaState { portraits: new.clone(), ..Default::default() };
+        assert_eq!(state.effective_portrait_mode("GA", None), PortraitMode::Own);
+        assert_eq!(state.effective_portrait_mode("GC", None), PortraitMode::On, "no choice of its own: the setting");
+        let again: PortraitPrefs = serde_json::from_str(&serde_json::to_string(&new).unwrap()).unwrap();
+        assert_eq!(again, new, "saved as modes, read back the same");
     }
 }
 
