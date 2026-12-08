@@ -60,7 +60,7 @@ pub fn legacy_moves(root: &Path, paths: &[PathBuf]) -> Vec<(String, String)> {
         .filter_map(|p| {
             let name = p.file_name()?.to_string_lossy().into_owned();
             let lower = name.to_ascii_lowercase();
-            let end = [".bak_repak", ".pak_disabled", ".pak"].iter().fold(name.len(), |end, ext| if lower[..end].ends_with(ext) { end - ext.len() } else { end });
+            let end = [".bak_repak", ".pak_disabled", ".pak"].iter().fold(lower.as_str(), |s, ext| s.strip_suffix(ext).unwrap_or(s)).len();
             let (now, old) = (key(root, p), key_as(root, p, &bare(&name, end)));
             (old != now).then_some((old, now))
         })
