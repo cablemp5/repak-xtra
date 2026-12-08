@@ -147,3 +147,4 @@
 - Fixed the Mod Updater listing, updating, decrypting, turning off, or moving screen shake and FOV slider mods, now recognized by the game assets they replace in both .pak and IoStore mods: Send to Mod Updater is not offered on one, a crash its files prove stays as a May crash to turn off, and it gets no other badge
 - Fixed a mod whose .utoc or .ucas alone changed keeping its old badges until the Library was refreshed
 - Fixed emote previews playing no sound when reading the game's sound names timed out after a game update: a timed-out read is tried once more on its own, and a read that still fails shows an error instead of saving a wrong preview
+- Changed the Galacta Converter's portrait controls to one Always, Mod's own, or Off setting on top and a menu on each row that names the skin card the mod gets, so one mod can use a different choice
