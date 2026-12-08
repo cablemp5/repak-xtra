@@ -431,6 +431,7 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
       case 'get_skip_launcher_status': return false
       // localStorage 'mock.clashes': a JSON list of { file_path, mod_paths } to show conflicts (custom/conflicts.ts)
       case 'check_mod_clashes': return JSON.parse(localStorage.getItem('mock.clashes') || '[]')
+      case 'xtra_vfx_guarded': return [] // repakxtra: the mock knows no mod's whole file list
       // localStorage 'mock.broken' = '1' marks the first mod Broken and the second May crash (xtra_broken.rs reads the game's files)
       // 'mock.broken' = 'vfx' marks every mod with VFX in its name Needs VFX update instead (custom/vfx/VfxNotice.tsx shows)
       case 'xtra_broken_mods':
@@ -439,9 +440,9 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
         // 'mock.vfxOutcomes' (the Mod Updater's xtra_vfx_outcome) clears its Needs update, as xtra_broken.rs does
         if (localStorage.getItem('mock.broken') === 'vfx') return (args?.modPaths ?? []).filter((p: string) => /vfx/i.test(p) && !/_UPDATED_|_PARTIAL_|_ORIGINAL_/i.test(p) && mockOutcomes()[stemKey(p)]?.status !== 'failed').map((path: string, i: number) => ({ path, kind: 'vfx',
           reason: 'A game update changed 381 of the game files this VFX mod replaces, so its effects may look wrong or crash the game. The Mod Updater rebuilds it on the new game files.',
-          ...(mockStale(path) ? { staleNiagara: 6 } : {}), ...(localStorage.getItem('mock.usmapBehind') === '1' && (/wait/i.test(path) || i % 4 === 0 || mockOutcomes()[stemKey(path)]?.status === 'waiting') ? { usmapWait: 3 } : {}) }))
+          stamp: `mock|${path}`, ...(mockStale(path) ? { staleNiagara: 6 } : {}), ...(localStorage.getItem('mock.usmapBehind') === '1' && (/wait/i.test(path) || i % 4 === 0 || mockOutcomes()[stemKey(path)]?.status === 'waiting') ? { usmapWait: 3 } : {}) }))
         return localStorage.getItem('mock.broken') ? (args?.modPaths ?? []).slice(0, 2).map((path: string, i: number) => ({ path,
-          kind: i ? 'risky' : 'broken', reason: i ? 'A Blueprint mod installed before the last game update.' : 'None of the 3 game files it replaces exist in this game version.' })) : []
+          kind: i ? 'risky' : 'broken', stamp: `mock|${path}`, reason: i ? 'A Blueprint mod installed before the last game update.' : 'None of the 3 game files it replaces exist in this game version.' })) : []
       // the VFX Updater's list: mods with VFX in their name stand in for the VFX type (no originals with an update beside them)
       // UI mods (ui in the name) stand in for the UI mods group
       case 'xtra_vfx_mods': return { problems: [], mods: data.mods.filter((m: any) => /vfx|(^|[^a-z])ui([^a-z]|$)/i.test(m.path) && !/_BROKEN(_\d+)?_P\./i.test(m.path)).map((m: any) => ({

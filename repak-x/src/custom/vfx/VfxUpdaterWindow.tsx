@@ -25,7 +25,7 @@ import { modKey, useLoadouts } from '../loadoutStore'
 import { FIXED_EVENT, onHandoff, openLoadoutInMain, showModInMain, onReport, takeHandoff, takeReport, utocOf, type Fixed } from './handoff'
 import { KEEP_ENCRYPTED, KEEP_NAME, ORIGINALS, REPAIR_POLICY, SAFE_OFF, claimRun, readKeepEncrypted, newRunToken, onRunChange, readNaming, readOriginals, readRepairPolicy, readSafety, releaseRun, retireUnsafe, runLock, type Naming, type Originals, type RepairPolicy, type RunLock, type Safety } from './prefs'
 import { plainReportError, STEPS, failedNext, fixVfxMod, refusal, repairOutcome, type AssetKind, type VfxReport } from './pipeline'
-import { filesStamp, noticeKey, withoutDismissed } from '../updateDismiss'
+import { dismissedIn, live as dismissals } from '../updateDismiss'
 import { ENCRYPTED, VERDICTS_CHANGED, VERDICTS_RESCAN, isUnsupported, keptVerdict, needsUpdater, rescanForced, skipsUpdater, unsupportedName, verdictsChanged } from '../brokenMods'
 import { sourceOf } from '../nexusSource'
 import { openNexusPage } from '../nexus'
@@ -43,8 +43,8 @@ type Mod = { path: string; utoc: string; enabled: boolean; name: string; hero?: 
   /** A May crash mod the updater cannot rebuild (not a VFX or material mod), with why: Update turns it off */
   risky?: string }
 type ModList = { mods: Mod[]; problems: string[] }
-type PakFile = { path: string; utoc_path?: string | null; enabled: boolean; custom_name?: string | null; character_name?: string | null; modified_date?: number; file_size?: number }
-type Verdict = { path: string; kind: string; reason: string; staleNiagara?: number; usmapWait?: number; offOnly?: boolean }
+type PakFile = { path: string; utoc_path?: string | null; enabled: boolean; custom_name?: string | null; character_name?: string | null; modified_date?: number }
+type Verdict = { path: string; kind: string; reason: string; staleNiagara?: number; usmapWait?: number; offOnly?: boolean; guarded?: boolean; stamp?: string }
 type Log = { time: string; text: string; type: string }
 /** xtra_broken.rs Outcome: the last attempt that left a mod as it was, while it holds */
 type Outcome = { status: string; error: string; next: string }
@@ -428,7 +428,7 @@ export function VfxUpdaterPanel() {
   const busyRef = useRef(false)
   const [uncertain, setUncertain] = useState(new Map<string, string>())
   const [checkError, setCheckError] = useState(false) // which mods need an update could not be checked
-  const [, bump] = useState(0)
+  const [bumped, bump] = useState(0)
   const cancel = useRef(false)
   const seeded = useRef(false) // the mods that need an update are ticked once, when the list first arrives
   const handed = useRef<{ paths: string[]; start: boolean } | null>(null) // mods the main window sent, ticked once the list is in
@@ -445,6 +445,8 @@ export function VfxUpdaterPanel() {
   // mods the list does not show (another type, or outside the mods folder), chosen by their .utoc: kept through reloads
   const [added, setAdded] = useState<Mod[]>([])
   const addedRef = useRef(added)
+  const verdictsRef = useRef<Verdict[]>([]) // the last load's verdicts, every one (dismissed too)
+  const hiddenRef = useRef(new Set<string>()) // the .utoc keys of listed mods whose notice is dismissed, at the last load
   addedRef.current = added
 
   useEffect(() => { if (!busy) return; const t = setInterval(() => tick(n => n + 1), 1000); return () => clearInterval(t) }, [busy])
@@ -495,10 +497,13 @@ export function VfxUpdaterPanel() {
         const all = await invoke<PakFile[]>('get_pak_files', { updaterList: true })
         if (!live) return
         let verdicts: Verdict[] = [], failed = false
-        // never a mod whose notice the user dismissed (updateDismiss.ts), while its files and the game are the same
-        const stamps = new Map(all.map(m => [noticeKey(m.path), filesStamp(m)]))
-        const game = await invoke<{ updated?: number } | null>('xtra_game_build').then(b => b?.updated || undefined, () => undefined)
-        try { verdicts = withoutDismissed((await invoke<Verdict[]>('xtra_broken_mods', { updaterList: true, modPaths: [...new Set([...listed, ...all].map(m => m.path))] })).filter(keptVerdict), p => stamps.get(noticeKey(p)), game) } catch (e) { if (String(e).startsWith('List paused.')) throw e; failed = true; addLog(`Could not check which mods need an update: ${e}`, 'warning') }
+        // never a screen shake or FOV slider mod (guarded, xtra_update_guard.rs): the Mod Updater lists none of it
+        try { verdicts = (await invoke<Verdict[]>('xtra_broken_mods', { updaterList: true, modPaths: [...new Set([...listed, ...all].map(m => m.path))] })).filter(v => keptVerdict(v) && !v.guarded) } catch (e) { if (String(e).startsWith('List paused.')) throw e; failed = true; addLog(`Could not check which mods need an update: ${e}`, 'warning') }
+        verdictsRef.current = verdicts
+        // a mod whose notice the user dismissed (updateDismiss.ts) leaves Needs an update and is never ticked for it. Display
+        // only: its off-only, May crash and mappings facts below read every verdict
+        const saved = dismissals.read()
+        const hidden = new Set(verdicts.filter(v => dismissedIn(saved, v)).map(v => norm(v.path)))
         // a row is a mod by its path or its .utoc: a copy turned on or off since the list was read is the same mod
         const same = (m: Mod, path: string) => norm(m.path) === norm(path) || norm(m.utoc) === norm(utocOf(path))
         // a mod the check just found a moved class in (its listing is saved now): listed for it in this load too
@@ -522,7 +527,7 @@ export function VfxUpdaterPanel() {
         listed = listed.filter(m => !m.markedOnly || [...failedAt].some(p => same(m, p)) || isUnsupported(m.path) || verdicts.some(v => same(m, v.path)))
         const inList = new Set(listed.map(m => norm(m.path)))
         const files = new Map(all.map(m => [norm(m.path), m]))
-        const risky: Mod[] = verdicts.filter(v => v.kind === 'risky' && !inList.has(norm(v.path)) && /\.pak$/i.test(v.path) && !skipsUpdater(v.path)).map(v => {
+        const risky: Mod[] = verdicts.filter(v => v.kind === 'risky' && !inList.has(norm(v.path)) && !hidden.has(norm(v.path)) && /\.pak$/i.test(v.path) && !skipsUpdater(v.path)).map(v => {
           const m = files.get(norm(v.path))
           return { path: v.path, utoc: m?.utoc_path || utocOf(v.path), enabled: true, name: m?.custom_name?.trim() || modStem(fileName(v.path)).replace(/(_\d+)?_P$/i, ''),
             hero: m?.character_name ?? null, modified: m?.modified_date, risky: v.reason }
@@ -538,7 +543,7 @@ export function VfxUpdaterPanel() {
         const list = [...listed.map(m => (offOnly.has(norm(m.path)) ? { ...m, risky: offOnly.get(norm(m.path)) } : m)), ...risky]
         // a VFX or material mod that may crash and is on is rebuilt like one that needs an update (its blueprints on the
         // game's): the same mods the Library's notice counts
-        const n = new Map(verdicts.filter(v => needsUpdater(v.path, v)).map(v => [norm(v.path), v.reason]))
+        const n = new Map(verdicts.filter(v => needsUpdater(v.path, v) && !hidden.has(norm(v.path))).map(v => [norm(v.path), v.reason]))
         const utocs = new Map(list.map(m => [norm(m.path), norm(m.utoc)]))
         setStale(new Map(verdicts.filter(v => v.kind === 'vfx' && v.staleNiagara && utocs.has(norm(v.path))).map(v => [utocs.get(norm(v.path))!, v.staleNiagara!])))
         // a May crash or Safety unknown mod waits too when an update found it needs mappings (its badge stays)
@@ -559,7 +564,11 @@ export function VfxUpdaterPanel() {
         setNeeds(n)
         setMade(new Map(ours.filter(x => x.current).map(x => [norm(x.path), x.partial])))
         const present = new Set(list.map(m => norm(m.utoc)))
-        setPicked(p => { const kept = [...p].filter(k => present.has(k) && !nowWaits.has(k)); return kept.length === p.size ? p : new Set(kept) }) // an update elsewhere can rename or remove one, and a waiting mod is never ticked
+        // a tick on a mod dismissed since the last load goes (one ticked again by hand after that stays)
+        const hiddenNow = new Set(list.filter(m => hidden.has(norm(m.path))).map(m => norm(m.utoc)))
+        const newlyHidden = [...hiddenNow].filter(k => !hiddenRef.current.has(k))
+        hiddenRef.current = hiddenNow
+        setPicked(p => { const kept = [...p].filter(k => present.has(k) && !nowWaits.has(k) && !newlyHidden.includes(k)); return kept.length === p.size ? p : new Set(kept) }) // an update elsewhere can rename or remove one, and a waiting mod is never ticked
         setCheckError(failed)
         if (!seeded.current && !failed) {
           seeded.current = true
@@ -579,18 +588,21 @@ export function VfxUpdaterPanel() {
     return onHandoff(h => { take(h); bump(n => n + 1) }) // a render, so the effect below sees it
   }, [])
   useEffect(() => {
-    const h = handed.current
-    if (!h || !mods) return
+    const sent = handed.current
+    if (!sent || !mods) return
     handed.current = null
-    const want = new Map(h.paths.map(p => [norm(utocOf(p)), p]))
-    const listed = new Set(mods.map(m => norm(m.utoc)))
-    // a mod the list does not show joins it under Chosen files, as one chosen with Add .utoc
-    const fresh = [...want].filter(([k]) => !listed.has(k)).map(([, p]) => chosenMod(utocOf(p), /\.utoc$/i.test(p) ? undefined : p))
-    if (fresh.length) { setAdded(a => [...a, ...fresh]); setMods(m => [...(m ?? []), ...fresh]) }
-    const keys = [...want.keys()]
-    seeded.current = true
-    userPick(keys.filter(k => !waitsRef.current.has(k)), true) // a waiting one is shown, never ticked
-    if (h.start && keys.length) autoRun.current = [...new Set([...(autoRun.current ?? []), ...keys])] // these, not whatever else is ticked
+    seeded.current = true // before the check below: the list's own first ticks never join these
+    void withoutGuarded(sent.paths).then(paths => {
+      const h = { ...sent, paths }
+      const want = new Map(h.paths.map(p => [norm(utocOf(p)), p]))
+      const listed = new Set(mods.map(m => norm(m.utoc)))
+      // a mod the list does not show joins it under Chosen files, as one chosen with Add .utoc
+      const fresh = [...want].filter(([k]) => !listed.has(k)).map(([, p]) => chosenMod(utocOf(p), /\.utoc$/i.test(p) ? undefined : p))
+      if (fresh.length) { setAdded(a => [...a, ...fresh]); setMods(m => [...(m ?? []), ...fresh]) }
+      const keys = [...want.keys()]
+      userPick(keys.filter(k => !waitsRef.current.has(k)), true) // a waiting one is shown, never ticked
+      if (h.start && keys.length) { autoRun.current = [...new Set([...(autoRun.current ?? []), ...keys])]; bump(n => n + 1) } // these, not whatever else is ticked
+    })
   })
 
   // the run lock's holder: a right-click update in the main window makes Update wait (and say so), and its end frees it
@@ -659,11 +671,22 @@ export function VfxUpdaterPanel() {
     setReload(n => n + 1); void verdictsChanged() // the same path, or a first one, can hold new mappings too
   }
 
+  // repakxtra: never a screen shake or FOV slider mod, chosen or sent here (xtra_update_guard.rs, from its whole file
+  // list): said in the log, never a row. One that cannot be read is let through: every change asks the backend again
+  const withoutGuarded = async (paths: string[]) => {
+    if (!paths.length) return paths
+    const guarded = new Set((await invoke<string[]>('xtra_vfx_guarded', { modPaths: paths }).catch(() => [] as string[])).map(norm))
+    const names = paths.filter(p => guarded.has(norm(p))).map(p => fileName(p).replace(/\.[^.]+$/, '').replace(/(_\d+)?_P$/i, ''))
+    if (names.length) addLog(`${names.join(', ')} ${names.length === 1 ? 'is a screen shake or FOV slider mod' : 'are screen shake or FOV slider mods'}. The Mod Updater never changes ${names.length === 1 ? 'one' : 'them'}.`, 'warning')
+    return paths.filter(p => !guarded.has(norm(p)))
+  }
+
   // any mod by its .utoc, ticked: one in the list is just ticked, any other joins it under Chosen files
   const addUtoc = async () => {
     const { open: choose } = await import('@tauri-apps/plugin-dialog')
     const p = await choose({ multiple: true, filters: [{ name: 'IoStore mod', extensions: ['utoc'] }] })
-    const paths = p ? (Array.isArray(p) ? p : [p]) : []
+    const chosen = p ? (Array.isArray(p) ? p : [p]) : []
+    const paths = await withoutGuarded(chosen)
     if (!paths.length) return
     const listed = new Set((modsRef.current ?? []).map(m => norm(m.utoc)))
     const fresh = [...new Map(paths.filter(u => !listed.has(norm(u))).map(u => [norm(u), chosenMod(u)])).values()]
@@ -866,8 +889,14 @@ export function VfxUpdaterPanel() {
   // the Library's notice updates exactly the mods it sent, as soon as the list and the USMAP are ready (after a run in
   // progress)
   useEffect(() => {
-    if (autoRun.current && mods && !lock && !busy) { const keys = autoRun.current; autoRun.current = null; void run(keys) }
-  }, [mods, lock, busy, run])
+    if (autoRun.current && mods && !lock && !busy) {
+      // checked again as it starts: never a mod whose notice was dismissed since it was sent
+      const saved = dismissals.read()
+      const keys = autoRun.current.filter(k => !verdictsRef.current.some(v => norm(utocOf(v.path)) === k && dismissedIn(saved, v)))
+      autoRun.current = null
+      if (keys.length) void run(keys)
+    }
+  }, [mods, lock, busy, run, bumped])
 
   const showAdvanced = (on: boolean) => {
     setAdvanced(on)

@@ -93,7 +93,8 @@ fn decrypt_to(toc: &Path, out: &Path, work: &Path) -> Result<(), String> {
 
 /// Decrypts the mod at `mod_path` (its .pak, .bak_repak or .utoc) in place. Its file time stays (an install's, so the
 /// date checks still know when it was made). Returns its .utoc. One refused for the moment says so (xtra_ops refused).
-fn decrypt(mod_path: &Path) -> Result<PathBuf, String> {
+/// `check`: the decrypted copy's .utoc, before it replaces anything (the Mod Updater's guard, xtra_update_guard.rs).
+fn decrypt(mod_path: &Path, check: impl Fn(&Path) -> Result<(), String>) -> Result<PathBuf, String> {
     crate::xtra_identity::upstream_guard().map_err(crate::xtra_ops::refused)?;
     let (toc, cas) = (companion(mod_path, "utoc"), companion(mod_path, "ucas"));
     if !toc.is_file() || !cas.is_file() {
@@ -115,6 +116,7 @@ fn decrypt(mod_path: &Path) -> Result<PathBuf, String> {
     let work = tempfile::Builder::new().prefix(".repakxtra-encrypt-").tempdir_in(parent).map_err(|e| e.to_string())?;
     let out = work.path().join(toc.file_name().ok_or("Invalid mod filename")?);
     decrypt_to(&toc, &out, work.path()).map_err(|e| format!("{}. The mod was not changed.", e.trim_end_matches('.')))?;
+    check(&out)?;
     let out_cas = companion(&out, "ucas");
     crate::xtra_made::stamp(&[&out, &out_cas], crate::xtra_made::made_at(&toc));
     allowed()?; // the game may have started, or loaded it, while it was decrypted
@@ -131,8 +133,20 @@ pub fn xtra_mod_encrypted(mod_path: String) -> Result<bool, String> {
 
 /// pipeline.ts: decrypts the mod at `mod_path` in place (a decrypt-only update). Returns its .utoc.
 #[tauri::command]
-pub async fn xtra_decrypt_mod(mod_path: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || decrypt(Path::new(&mod_path)).map(|p| p.to_string_lossy().into_owned())).await.map_err(|e| e.to_string())?
+pub async fn xtra_decrypt_mod(mod_path: String, state: tauri::State<'_, std::sync::Arc<std::sync::Mutex<crate::AppState>>>) -> Result<String, String> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        // repakxtra: never a screen shake or FOV slider mod. Its list as the Library read it first, and when that could not
+        // be read, the decrypted copy's own before it replaces anything (xtra_update_guard.rs)
+        let known = crate::xtra_update_guard::guard_of(Path::new(&mod_path), &state);
+        if known.is_some_and(crate::xtra_update_guard::Guard::guarded) {
+            return Err(crate::xtra_ops::refused(crate::xtra_update_guard::REFUSED));
+        }
+        let check = |copy: &Path| if known.is_none() { crate::xtra_update_guard::refuse_copy(copy) } else { Ok(()) };
+        decrypt(Path::new(&mod_path), check).map(|p| p.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// pipeline.ts, Keep mods encrypted: the packed update at `utoc` (in the run's own folder, not the mods folder)
@@ -254,23 +268,23 @@ mod tests {
         let before = f.tree();
         let marked = |r: Result<PathBuf, String>| r.unwrap_err().starts_with("[refused] ");
         f.state("");
-        f.run(|| assert!(marked(decrypt(&toc)), "the game runs"));
+        f.run(|| assert!(marked(decrypt(&toc, |_| Ok(()))), "the game runs"));
         f.loaded(&["A_P"]);
-        f.run(|| assert!(marked(decrypt(&toc)), "the game has it loaded"));
-        with(vec![Game { bypass: true, ..f.game.clone() }], || assert!(marked(decrypt(&toc)), "Allow mod changes never opens it for Decrypt"));
+        f.run(|| assert!(marked(decrypt(&toc, |_| Ok(()))), "the game has it loaded"));
+        with(vec![Game { bypass: true, ..f.game.clone() }], || assert!(marked(decrypt(&toc, |_| Ok(()))), "Allow mod changes never opens it for Decrypt"));
         let backup = crate::xtra_mutation::alone("a backup").unwrap();
-        assert!(marked(decrypt(&toc)), "a backup runs");
+        assert!(marked(decrypt(&toc, |_| Ok(()))), "a backup runs");
         drop(backup);
         let change = crate::xtra_mutation::edit().unwrap();
-        assert!(marked(decrypt(&toc)), "another mod change runs");
+        assert!(marked(decrypt(&toc, |_| Ok(()))), "another mod change runs");
         drop(change);
         #[cfg(windows)]
         for (p, share) in [("A_P.utoc", 3), ("A_P.ucas", 3), ("A_P.utoc", 0), ("A_P.ucas", 0)] {
             use std::os::windows::fs::OpenOptionsExt;
             let _held = std::fs::OpenOptions::new().read(true).share_mode(share).open(f.p(p)).unwrap();
-            assert!(marked(decrypt(&toc)), "another program has {p} open, and no game runs");
+            assert!(marked(decrypt(&toc, |_| Ok(()))), "another program has {p} open, and no game runs");
         }
-        assert!(!marked(decrypt(&toc)), "what is not a container is a failure");
+        assert!(!marked(decrypt(&toc, |_| Ok(()))), "what is not a container is a failure");
         assert_eq!(f.tree(), before, "nothing changed");
     }
 

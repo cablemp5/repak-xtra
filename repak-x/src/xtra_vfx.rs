@@ -747,23 +747,6 @@ pub(crate) fn updatable(category: &str, files: &[String]) -> bool {
         })
 }
 
-/// repakxtra: a mod the Mod Updater never touches, by the game assets it replaces (never by its file name): one that
-/// turns off screen shake (only camera shake assets, CameraShake_*, with or without the ability montages whose camera
-/// curves they zero, *_MT) or an FOV slider (its own Blueprints under the game's FOV folder, Marvel/Content/FOV/). Neither
-/// holds anything the updater rebuilds, so it is never listed, flagged as needing an update, or changed by Update all.
-pub(crate) fn never_updated(files: &[String]) -> bool {
-    let assets: Vec<String> = files
-        .iter()
-        .map(|f| f.replace('\\', "/").to_ascii_lowercase())
-        .filter(|f| f.ends_with(".uasset"))
-        .collect();
-    let name = |f: &str| f.rsplit('/').next().unwrap_or_default().trim_end_matches(".uasset").to_string();
-    let fov = assets.iter().any(|f| f.contains("marvel/content/fov/"));
-    let shake = |f: &String| name(f).starts_with("camerashake");
-    let montage = |f: &String| { let n = name(f); n.ends_with("_mt") || n.ends_with("_montage") };
-    fov || (assets.iter().any(shake) && assets.iter().all(|f| shake(f) || montage(f)))
-}
-
 /// A KO prompt widget, by its file or asset name (lowercase): WBP_Battle_Kill_1026_V3.
 pub(crate) fn is_ko_prompt(name: &str) -> bool {
     name.starts_with("wbp_battle_kill_")
@@ -1277,9 +1260,12 @@ pub async fn xtra_vfx_place(source: String, staged_base: String, turn_off_origin
     let state = state.inner().clone();
     crate::xtra_builtins::fixed_place(Path::new(&source))?; // its own app rebuilds it for the new game build
     crate::blocking(move || {
-    // a screen shake or FOV slider mod stays exactly as it is, whatever asked (never_updated)
-    if crate::compute_mod_details(&PathBuf::from(&source), &state).is_ok_and(|d| never_updated(&d.files)) {
-        return Err(crate::xtra_ops::refused("The Mod Updater never changes a screen shake or FOV slider mod.".to_string()));
+    // repakxtra: a screen shake or FOV slider mod stays exactly as it is, whatever asked (xtra_update_guard.rs). One whose
+    // files could not be listed is known by the copy made of it, before that copy replaces anything
+    match crate::xtra_update_guard::guard_of(Path::new(&source), &state) {
+        Some(g) if g.guarded() => return Err(crate::xtra_ops::refused(crate::xtra_update_guard::REFUSED)),
+        Some(_) => {}
+        None => crate::xtra_update_guard::refuse_copy(&crate::xtra_bundle::companion(&PathBuf::from(format!("{staged_base}.pak")), "utoc"))?,
     }
     let _mutation = crate::xtra_mutation::edit().map_err(crate::xtra_ops::refused)?;
     crate::xtra_identity::upstream_guard().map_err(crate::xtra_ops::refused)?;
@@ -1307,6 +1293,8 @@ pub async fn xtra_vfx_place(source: String, staged_base: String, turn_off_origin
 #[tauri::command]
 pub async fn xtra_vfx_turn_off(window: Window, mod_path: String, reason: Option<String>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Option<String>, String> {
     repairable(Path::new(&mod_path))?;
+    // repakxtra: never a screen shake or FOV slider mod (the user turns one off in the Library, xtra_update_guard.rs)
+    { let (path, st) = (PathBuf::from(&mod_path), state.inner().clone()); crate::blocking(move || crate::xtra_update_guard::refuse(&path, &st)).await?; }
     let pak = crate::xtra_bundle::companion(Path::new(&mod_path), "pak");
     if pak.is_file() {
         crate::xtra_mutation::free().and_then(|()| crate::xtra_identity::upstream_guard()).map_err(crate::xtra_ops::refused)?;
@@ -1412,7 +1400,7 @@ pub async fn xtra_vfx_mods(window: Window, state: State<'_, Arc<Mutex<AppState>>
                     }
                 };
                 // a screen shake or FOV slider mod: never listed, so never in an Update all run
-                if never_updated(&details.files) { return None; }
+                if crate::xtra_update_guard::guard(&details.files).guarded() { return None; }
                 // by class too: a UI material named M_..._Inst is no MI_ (xtra_broken::material_instances)
                 let listed = updatable(&details.category, &details.files)
                     // Season 11: emote animations it rewrites in the new layout, and encrypted mods it decrypts
@@ -1680,15 +1668,25 @@ fn project_loader_is_refused_before_repair() {
     for ext in ["pak", "bak_repak", "utoc"] {
         let path = format!("{}.{ext}", crate::xtra_setup::GALACTA_STEM);
         assert!(repairable(Path::new(&path)).is_err());
-        assert!(xtra_vfx_source(path).is_err());
+        assert!(source_any(&path).is_err());
     }
     assert!(repairable(Path::new("OrdinaryMod.utoc")).is_ok());
 }
 
 #[tauri::command(async)]
-pub fn xtra_vfx_source(mod_path: String) -> Result<String, String> {
-    repairable(Path::new(&mod_path))?;
-    let source = source_of(Path::new(&mod_path));
+pub fn xtra_vfx_source(mod_path: String, state: State<'_, Arc<Mutex<AppState>>>) -> Result<String, String> {
+    let source = source_any(&mod_path)?;
+    // repakxtra: the first thing an update asks, before any file is read: never a screen shake or FOV slider mod, nor
+    // the original it would start from (xtra_update_guard.rs)
+    for p in [Path::new(&mod_path), Path::new(&source)] {
+        crate::xtra_update_guard::refuse(p, state.inner())?;
+    }
+    Ok(source)
+}
+
+fn source_any(mod_path: &str) -> Result<String, String> {
+    repairable(Path::new(mod_path))?;
+    let source = source_of(Path::new(mod_path));
     repairable(&source)?;
     Ok(source.to_string_lossy().to_string())
 }
@@ -1755,22 +1753,6 @@ pub async fn xtra_vfx_stale(mod_path: String, game_paks: String, files: Vec<Stri
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn shake_and_fov_mods_are_never_updated() {
-        let v = |f: &[&str]| f.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        // a screen shake mod: camera shakes, with or without ability montages, named anything
-        assert!(never_updated(&v(&["Marvel/Content/Marvel/AbilitySystem/1039/103912/CameraShake_103912_Hit03.uasset", "Marvel/Content/Marvel/AbilitySystem/1039/103912/CameraShake_103912_Hit03.uexp"])));
-        assert!(never_updated(&v(&["Marvel\\Content\\Marvel\\AbilitySystem\\1027\\102761\\Camerashake_102761.uasset", "Marvel/Content/Marvel/Characters/1045/1045001/Animations/104531_01_MT.uasset"])));
-        // an FOV slider: its Blueprints under the game's FOV folder, beside the game tables it edits
-        assert!(never_updated(&v(&["Marvel/Content/FOV/BP_FovSettingsHandler.uasset", "Marvel/Content/Marvel/Data/DataTable/UI/Setting/SettingPageLayout/SettingPageLayoutTable.uasset"])));
-        // not by name, and never a mod that holds anything else
-        assert!(!never_updated(&v(&["Marvel/Content/Marvel/VFX/Materials/MI_NoShake_Glow.uasset"])));
-        assert!(!never_updated(&v(&["Marvel/Content/Marvel/AbilitySystem/1039/CameraShake_103912_Hit03.uasset", "Marvel/Content/Marvel/VFX/Particles/NS_Hit.uasset"])));
-        assert!(!never_updated(&v(&["Marvel/Content/Marvel/Characters/1045/1045001/Animations/104531_01_MT.uasset"])));
-        assert!(!never_updated(&v(&["Marvel/Content/Marvel/UI/FOVIcon/T_Fov.uasset"])));
-        assert!(!never_updated(&[]));
-    }
 
     #[test]
     fn any_file_of_a_mod_replaced_is_another_mod() {
@@ -2429,7 +2411,11 @@ mod tests {
             "xtra_vfx_warm" => json!(xtra_vfx_warm(s(a, "gamePaks")).await),
             "xtra_vfx_stale" => json!(stale(&s(a, "modPath"), &s(a, "gamePaks"), &list(a, "files"))?),
             "xtra_vfx_detect" =>json!(detect(&s(a, "usmapPath"), &list(a, "paths"), p).await?),
-            "xtra_vfx_source" => json!(xtra_vfx_source(s(a, "modPath"))?),
+            "xtra_vfx_source" => {
+                let m = s(a, "modPath");
+                crate::xtra_update_guard::refuse_copy(&crate::xtra_bundle::companion(Path::new(&m), "utoc"))?;
+                json!(source_any(&m)?)
+            }
             "xtra_skin_table_hero" => json!(crate::xtra_builtins::table_hero(&s(a, "modPath"), Path::new(&s(a, "gamePaks"))).await?),
             "xtra_vfx_old_layout" => json!(crate::xtra_niagara::xtra_vfx_old_layout(s(a, "modPath"), s(a, "gamePaks"), s(a, "usmapPath"), list(a, "files"), a.get("modExtract").and_then(Value::as_str).map(String::from)).await?),
             "xtra_vfx_relayout" => json!(crate::xtra_mi_layout::run(&s(a, "modPath"), &s(a, "gamePaks"), &s(a, "usmapPath"), &s(a, "modExtract"), &list(a, "files"), &s(a, "stageDir"), p).await?),

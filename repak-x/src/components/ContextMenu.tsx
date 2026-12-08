@@ -439,7 +439,7 @@ const ContextMenu = ({ x, y, mod, folder, onClose, onAssignTag, onNewTag, onMove
         </div>
       </div>
       {/* repakxtra: the update notice dismissed on this mod, or brought back (custom/UpdateNoticeAction.tsx) */}
-      {selectionCount <= 1 && <UpdateNoticeAction path={mod.path} variant="menu" onDone={onClose} />}
+      {selectionCount <= 1 && <UpdateNoticeAction key={mod.path} path={mod.path} variant="menu" onDone={onClose} />}
       {/* repakxtra: the file actions under the word every other app uses (Jakob's law), the mod makers' tools as its last
           group so players skip them as a block (Pareto principle), never a third level (no cascade to steer through) */}
       <div className="context-menu-item submenu-trigger" onMouseEnter={handleSubmenuEnter}>

@@ -64,6 +64,7 @@ mod xtra_extract; // repakxtra: unpacks only archives whose paths stay inside th
 mod xtra_library_files; // repakxtra: the part of a mod's file list the Library reads
 mod xtra_details_cache; // repakxtra: the mod details cache kept between launches
 mod xtra_vfx; // repakxtra: VFX fixing after game updates
+mod xtra_update_guard; // repakxtra: screen shake and FOV slider mods the Mod Updater never changes
 mod xtra_niagara; // repakxtra: the VFX Updater's Niagara step
 mod xtra_old_layout; // repakxtra: whether a package is stored in an older game build's layout
 mod xtra_anims; // repakxtra: animations in an older game build's layout
@@ -8299,6 +8300,10 @@ struct ModDetails {
     /// what is not there. Never in the cache, so the next ask reads it again
     #[serde(skip)]
     unlisted: bool,
+    /// repakxtra: a screen shake or FOV slider mod the Mod Updater never changes, from the whole file list
+    /// (xtra_update_guard.rs), so the frontend never judges the Library's shortened one. Worked out at every hand-out
+    #[serde(default)]
+    update_guarded: bool,
 }
 
 impl ModDetails {
@@ -8392,6 +8397,7 @@ fn library_copy(d: &mut ModDetails) -> Option<ModDetails> {
     let mut copy = d.clone(); // without its files, so only the small fields are copied
     d.files = files;
     copy.files = library;
+    copy.update_guarded = xtra_update_guard::guard(&d.files).guarded(); // repakxtra: from the whole list
     copy.files_partial = true;
     copy.library_files = None;
     Some(copy)
@@ -8426,7 +8432,8 @@ fn compute_mod_details(
             if *cached_fingerprint == fingerprint {
                 // Once per mod, and a hit is the uninteresting case
                 debug!("Cache hit for mod: {}", path.display());
-                return Ok(cached_details.clone());
+                let update_guarded = xtra_update_guard::guard(&cached_details.files).guarded(); // repakxtra
+                return Ok(ModDetails { update_guarded, ..cached_details.clone() });
             } else {
                 info!("Cache stale for mod: {} (files changed)", path.display());
             }
@@ -8591,7 +8598,9 @@ fn compute_mod_details(
         library_files: None,
         utoc_files: utoc_count,
         unlisted,
+        update_guarded: false,
     };
+    let details = ModDetails { update_guarded: xtra_update_guard::guard(&details.files).guarded(), ..details }; // repakxtra
     let details = ModDetails { library_files: Some(xtra_library_files::library_files(&details.files)), ..details }; // repakxtra
 
     // --- Cache store ---
@@ -9662,6 +9671,7 @@ fn main() {
             xtra_galacta::xtra_galacta_portraits_set,
             xtra_vfx::xtra_vfx_stale,
             xtra_vfx::xtra_vfx_source,
+            xtra_update_guard::xtra_vfx_guarded, // repakxtra: screen shake and FOV slider mods
             xtra_niagara::xtra_vfx_niagara,
             xtra_builtins::xtra_skin_table_hero,
             xtra_niagara::xtra_vfx_layout_scan,
