@@ -45,10 +45,10 @@ pub(crate) fn move_file_if(from: &Path, to: &Path, same_drive: bool, allowed: &d
     }
     let id = crate::xtra_galacta::id_before_copy(from);
     let part = part_of(to);
-    let _ = fs::remove_file(&part); // never into a leftover of that name, which could be a second name of a mod
     // whole on the disk before it has its name, and its name before the original goes, or a power loss could leave half a
-    // file there, or take both
-    let copied = fs::copy(from, &part).and_then(|_| sync(&part)).and_then(|()| allowed()).and_then(|()| name_copy(&part, to));
+    // file there, or take both. A file already under the part's name is never touched (repakxtra: not this run's)
+    crate::xtra_bundle::copy_new(from, &part)?;
+    let copied = sync(&part).and_then(|()| allowed()).and_then(|()| name_copy(&part, to));
     if let Err(e) = copied {
         let _ = fs::remove_file(&part); // a partial copy is not data: the original is still there
         return Err(e);
@@ -782,10 +782,10 @@ fn restore_whole(records: &[(PathBuf, PathBuf, PathBuf)], same_drive: bool) -> R
         if same_drive && fs::hard_link(trashed, &p).is_ok() {
             return fs::remove_file(&p).map_err(|e| format!("{}: {e}", p.display()));
         }
-        let _ = fs::remove_file(&p); // never into a leftover of that name, which could be a second name of a mod
-        let r = fs::copy(trashed, &p).and_then(|_| sync(&p)).map_err(|e| format!("{}: {e}", original.display()));
-        parts.insert(original, p);
-        r
+        // repakxtra: a new file only, never over one there (not this run's, so never removed either)
+        crate::xtra_bundle::copy_new(trashed, &p).map_err(|e| format!("{}: {e}", original.display()))?;
+        parts.insert(original, p.clone());
+        sync(&p).map_err(|e| format!("{}: {e}", original.display()))
     });
     let clean = |keep_folders: bool| {
         parts.values().for_each(|p| { let _ = fs::remove_file(p); });
@@ -910,6 +910,29 @@ mod tests {
     fn put(p: &Path, data: &[u8]) {
         fs::create_dir_all(p.parent().unwrap()).unwrap();
         fs::write(p, data).unwrap();
+    }
+
+    #[test]
+    fn a_copy_across_drives_never_lands_on_or_removes_a_file_another_program_holds() {
+        // its unfinished copy's name taken by another program right before the copy: the move fails, that file stays
+        let d = tempfile::tempdir().unwrap();
+        let (from, to) = (d.path().join("A_P.pak"), d.path().join("mods").join("A_P.pak"));
+        fs::create_dir_all(to.parent().unwrap()).unwrap();
+        fs::write(&from, "mine").unwrap();
+        let taken = std::sync::Arc::new(std::sync::Mutex::new(None::<PathBuf>));
+        let seen = taken.clone();
+        crate::xtra_bundle::RACE.with(|r| *r.borrow_mut() = Some(Box::new(move |p: &Path| {
+            if p.to_string_lossy().ends_with(".repakxtra-restoring") && !p.exists() {
+                fs::write(p, "theirs").unwrap();
+                *seen.lock().unwrap() = Some(p.to_path_buf());
+            }
+        })));
+        let r = move_file_if(&from, &to, false, &|| Ok(()));
+        crate::xtra_bundle::RACE.with(|r| *r.borrow_mut() = None);
+        assert!(r.is_err());
+        let part = taken.lock().unwrap().clone().expect("the copy went through copy_new");
+        assert_eq!(fs::read_to_string(&part).unwrap(), "theirs", "never removed or written over");
+        assert!(!to.exists() && fs::read_to_string(&from).unwrap() == "mine", "nothing moved");
     }
 
     #[test]

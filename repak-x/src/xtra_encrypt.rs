@@ -273,6 +273,25 @@ mod tests {
     }
 
     #[test]
+    fn decrypt_refuses_when_a_main_could_be_another_mods() {
+        // the encrypted A.pak.utoc beside A.pak.ucas, an ordinary A.utoc, and an older tool's A.pak.bak_repak holding an FOV
+        // slider: whose that off copy is cannot be told, so nothing is decrypted or swapped
+        use crate::xtra_lock::test::*;
+        let f = Fake::new(&["A_P.utoc", "A_P.ucas", "A_P.pak.ucas"]);
+        std::fs::write(f.p("A_P.pak.bak_repak"), "../../../Marvel/Content/FOV/BP_Fov.uasset").unwrap();
+        let toc = f.p("A_P.pak.utoc");
+        let mut head = b"-==--==--==--==-".to_vec();
+        head.resize(144, 0);
+        head[80] = 11;
+        std::fs::write(&toc, head).unwrap();
+        let before = f.tree();
+        let read = |p: &Path| -> Result<crate::xtra_never_touch::Listing, String> { Ok(crate::xtra_never_touch::Listing { mount: String::new(), files: vec![format!("x/{}", p.display())] }) };
+        let guard = |t: &[PathBuf], d: &[PathBuf]| crate::xtra_never_touch::guarded_with(t, d, &read);
+        assert_eq!(decrypt_with(&toc, &guard).err(), Some(crate::xtra_ops::refused(crate::xtra_never_touch::UNSURE)));
+        assert_eq!(f.tree(), before, "nothing changed");
+    }
+
+    #[test]
     fn a_decrypt_refused_for_the_moment_says_so() {
         use crate::xtra_lock::test::*;
         let f = Fake::new(&["A_P.pak", "A_P.ucas"]);

@@ -1587,6 +1587,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         if stop() { return Err(crate::xtra_vfx::LIST_PAUSED.into()); }
+        crate::xtra_never_touch::new_scan(); // repakxtra: a never-touch answer not known last time is read again
         let mods_dir = state.lock().unwrap().game_path.clone();
         let Some(paks) = paks_dir(&mods_dir) else { return Ok(answer(Vec::new(), Vec::new())) };
         let containers = game_containers(&paks);
@@ -1795,7 +1796,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
             let utoc = companion(Path::new(p), "utoc");
             outcomes.get(&checked_key(&utoc)).is_some_and(|o| o.status == "failed" && outcome_holds(o, mod_stamp(&utoc), game_updated, &usmap_now))
         };
-        apply_outcomes(&mut verdicts, &|p| crate::xtra_never_touch::never_touch_at(Path::new(p)), &failed);
+        apply_outcomes(&mut verdicts, &|p| crate::xtra_never_touch::no_needs_update(crate::xtra_never_touch::never_touch_at(Path::new(p))), &failed);
         // a waiting one: its verdict waits (a May crash or Safety unknown keeps its badge, the Mod Updater keeps it out of
         // Update), and one with no verdict of its own (updated from All mods, or Add .utoc) gets a Waiting one
         for p in &mod_paths {
@@ -1833,7 +1834,8 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
         let shown = verdicts
             .into_iter()
             .filter_map(|v| {
-                let never = crate::xtra_never_touch::never_touch_at(Path::new(&v.path));
+                // never-touch, or not known now: no Needs update it cannot prove safe (xtra_never_touch.rs)
+                let never = crate::xtra_never_touch::no_needs_update(crate::xtra_never_touch::never_touch_at(Path::new(&v.path)));
                 let stamp = build_id.as_deref().map(|g| notice_stamp_in(Path::new(&v.path), g, &mut parts));
                 hand_out(v, never, stamp)
             })

@@ -928,11 +928,16 @@ const TMP: &str = ".repakxtra-tmp";
 
 /// The update from the run's own folder into a temporary name: a rename, or a copy across drives. Only ever a temporary
 /// name: never a mod's file.
+/// Ok means this run made the file there, so it is this run's to remove: a name another program holds fails, untouched.
 fn own_in(from: &Path, to: &Path) -> std::io::Result<()> {
     if !to.to_string_lossy().ends_with(TMP) {
         return Err(std::io::Error::other("not a temporary name"));
     }
-    crate::xtra_bundle::move_new(from, to).or_else(|_| if to.exists() { Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists)) } else { std::fs::copy(from, to).map(|_| ()) })
+    match crate::xtra_bundle::move_new(from, to) {
+        Ok(()) => Ok(()),
+        Err(e) if to.exists() => Err(e),
+        Err(_) => crate::xtra_bundle::copy_new(from, to),
+    }
 }
 
 /// A temporary file of the run gone. Only ever a temporary name.
@@ -1000,6 +1005,12 @@ pub(crate) fn place_with(source: &Path, staged_base: &Path, turn_off_original: b
     } else {
         (fixed_stem_among(&base, &stems_in(dir)), base.clone())
     };
+    // repakxtra: updated again, a marked original's first update already has the plain name: that one is the update it
+    // replaces (read for on or off, then retired), never left beside the new one
+    let target = match without_unsupported(&target) {
+        Some(t) if !partial && is_update(&t) && !files(&t).is_empty() && crate::xtra_bundle::foreign_files(&dir.join(&t)).is_empty() && !t.eq_ignore_ascii_case(&stem) && !t.eq_ignore_ascii_case(&kept) => t,
+        _ => target,
+    };
     // repakxtra: an update of a mod an older Mod Updater marked _UNSUPPORTED goes in without the mark (`dest`), behind the
     // door, unless that name is taken (then it keeps it, and the window says so). `target` stays the name the update it
     // replaces has, so that one still goes, on or off like it. Never for a partial update
@@ -1037,11 +1048,11 @@ pub(crate) fn place_with(source: &Path, staged_base: &Path, turn_off_original: b
     let mut temps: Vec<PathBuf> = Vec::new();
     for x in ["utoc", "ucas", "pak"] {
         let to = tmp(x);
-        temps.push(to.clone()); // a partial copy goes too
         if let Err(e) = own_in(&staged(x), &to) {
-            temps.iter().for_each(|t| own_out(t));
+            temps.iter().for_each(|t| own_out(t)); // only the ones this run made (own_in removes a partial copy itself)
             return Err(format!("Could not copy the update into the mods folder: {e}. Nothing in the mods folder changed."));
         }
+        temps.push(to); // this run's now
     }
     let drop_temps = || temps.iter().for_each(|t| own_out(t));
 
@@ -1151,7 +1162,14 @@ pub(crate) fn place_with(source: &Path, staged_base: &Path, turn_off_original: b
     // nothing moved (the door would read the other mod, the move would take only part of it)
     let foreign = || -> Result<(), String> {
         let names: Vec<&String> = [&stem, &target, &kept, &dest].into_iter().chain(superseded.as_ref()).collect();
-        if names.iter().any(|s| !crate::xtra_bundle::foreign_files(&dir.join(s)).is_empty()) { Err(crate::xtra_ops::refused(crate::xtra_never_touch::OCCUPIED)) } else { Ok(()) }
+        let foreign: Vec<PathBuf> = names.iter().flat_map(|s| crate::xtra_bundle::foreign_files(&dir.join(s))).collect();
+        if foreign.iter().any(|p| crate::xtra_bundle::owner(p).is_none()) {
+            Err(crate::xtra_ops::refused(crate::xtra_never_touch::UNSURE)) // whose it is cannot be told: Try again
+        } else if !foreign.is_empty() {
+            Err(crate::xtra_ops::refused(crate::xtra_never_touch::OCCUPIED))
+        } else {
+            Ok(())
+        }
     };
     let pass = match crate::xtra_lock::change(&touched).and_then(|()| foreign()).and_then(|()| guard(&first, &[])) {
         Ok(p) => p,
@@ -2399,6 +2417,45 @@ mod tests {
         let (placed, ..) = place_with(&mods.join("A_UNSUPPORTED_9999999_P.utoc"), &root.join("stage/out"), true, false, false, false, &root.join("trash"), &door_of).unwrap();
         assert_eq!(Path::new(&placed.fixed).file_name().unwrap().to_string_lossy(), "A_UPDATED_9999999_P.pak", "on, without the mark");
         assert!(placed.replaced && !mods.join("A_UNSUPPORTED_UPDATED_9999999_P.pak").exists(), "the marked update went");
+        // updated again: the plain-named update is the one it replaces, on like it, never left beside the new one
+        for x in ["utoc", "ucas", "pak"] {
+            touch(&root.join(format!("stage/out.{x}")), "newer");
+        }
+        let (again, ..) = place_with(&mods.join("A_UNSUPPORTED_9999999_P.utoc"), &root.join("stage/out"), true, false, false, false, &root.join("trash"), &door_of).unwrap();
+        assert_eq!(Path::new(&again.fixed).file_name().unwrap().to_string_lossy(), "A_UPDATED_9999999_P.pak", "on, in its place");
+        assert_eq!(std::fs::read_to_string(mods.join("A_UPDATED_9999999_P.ucas")).unwrap(), "newer");
+        assert!(again.replaced && !mods.join("A_UPDATED_9999999_P.bak_repak").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn place_refuses_when_a_main_could_be_either_mods() {
+        // A.utoc and the encrypted A.pak.utoc both beside an older tool's A.pak.bak_repak holding an FOV slider: updating
+        // either mod is refused with Try again, and nothing is touched
+        let files = [
+            ("A_9999999_P.pak", "ok"), ("A_9999999_P.utoc", "ok"), ("A_9999999_P.ucas", "ok"),
+            ("A_9999999_P.pak.utoc", "ok"), ("A_9999999_P.pak.ucas", "ok"), ("A_9999999_P.pak.bak_repak", FOV),
+        ];
+        for source in ["A_9999999_P.utoc", "A_9999999_P.pak.utoc"] {
+            let (root, mods) = folder("either", &files);
+            let r = place_with(&mods.join(source), &root.join("stage/out"), true, false, true, false, &root.join("trash"), &door_of);
+            assert_eq!(r.err(), Some(crate::xtra_ops::refused(crate::xtra_never_touch::UNSURE)), "{source}");
+            untouched(&root, &mods, &files);
+            let _ = std::fs::remove_dir_all(&root);
+        }
+    }
+
+    #[test]
+    fn place_never_removes_a_temporary_name_another_program_holds() {
+        // a file another program put under the update's temporary name right before it was taken: the update fails, and
+        // that file stays (only what this run made is cleaned up)
+        let files = [("A_9999999_P.pak", "ok"), ("A_9999999_P.utoc", "ok"), ("A_9999999_P.ucas", "ok")];
+        let (root, mods) = folder("tmp-race", &files);
+        let theirs = mods.join("A_UPDATED_9999999_P.ucas.repakxtra-tmp");
+        let _race = crate::xtra_bundle::tests::Race::on(vec![(theirs.clone(), "theirs")]);
+        assert!(place_with(&mods.join("A_9999999_P.utoc"), &root.join("stage/out"), true, false, false, false, &root.join("trash"), &door_of).is_err());
+        assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "theirs", "never removed");
+        assert!(!mods.join("A_UPDATED_9999999_P.utoc.repakxtra-tmp").exists(), "this run's own one is gone");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -2442,12 +2499,13 @@ mod tests {
         assert!(!placed.fixed.to_lowercase().contains("unsupported") && Path::new(&placed.fixed).is_file(), "{}", placed.fixed);
         assert!(!to[0].to_lowercase().contains("unsupported"), "tags carry over to the name it took");
         let _ = std::fs::remove_dir_all(&root);
-        // that name taken: it keeps the mark (the window says so)
-        let files = [("B_UNSUPPORTED_9999999_P.pak", "ok"), ("B_UNSUPPORTED_9999999_P.utoc", "ok"), ("B_UNSUPPORTED_9999999_P.ucas", "ok"), ("B_UPDATED_9999999_P.pak", "ok")];
+        // that name holds another mod's file (an older tool's off copy with its own container): it keeps the mark (the
+        // window says so), and the other mod is left as it is
+        let files = [("B_UNSUPPORTED_9999999_P.pak", "ok"), ("B_UNSUPPORTED_9999999_P.utoc", "ok"), ("B_UNSUPPORTED_9999999_P.ucas", "ok"), ("B_UPDATED_9999999_P.pak.bak_repak", "ok"), ("B_UPDATED_9999999_P.pak.utoc", "ok")];
         let (root, mods) = folder("unsup-taken", &files);
         let (placed, ..) = place_with(&mods.join("B_UNSUPPORTED_9999999_P.utoc"), &root.join("stage/out"), true, false, false, false, &root.join("trash"), &door_of).unwrap();
         assert!(placed.fixed.to_lowercase().contains("unsupported"), "{}", placed.fixed);
-        assert_eq!(std::fs::read_to_string(mods.join("B_UPDATED_9999999_P.pak")).unwrap(), "ok", "the other mod is left as it is");
+        assert_eq!(std::fs::read_to_string(mods.join("B_UPDATED_9999999_P.pak.bak_repak")).unwrap(), "ok", "the other mod is left as it is");
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(without_unsupported("X_Unsupported_9999999_P").as_deref(), Some("X_9999999_P"));
         assert_eq!(without_unsupported("X_UnsupportedSkin_9999999_P"), None);

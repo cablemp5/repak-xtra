@@ -152,6 +152,26 @@ pub(crate) fn move_new(from: &Path, to: &Path) -> std::io::Result<()> {
     }
 }
 
+/// Copies `from` into a new file at `to`, never over one there: it fails when `to` exists, also one another program
+/// made after a check. The copy keeps the file's times and read-only mark, as a copy by Windows does. One cut short is
+/// removed, and only the file this made.
+pub(crate) fn copy_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(test)]
+    RACE.with(|r| if let Some(f) = &*r.borrow() { f(to) });
+    let mut src = fs::File::open(from)?;
+    let mut out = fs::OpenOptions::new().write(true).create_new(true).open(to)?;
+    let done = std::io::copy(&mut src, &mut out).and_then(|_| {
+        let m = src.metadata()?;
+        out.set_times(fs::FileTimes::new().set_modified(m.modified()?).set_accessed(m.accessed()?))?;
+        drop(out);
+        fs::set_permissions(to, m.permissions())
+    });
+    if done.is_err() {
+        let _ = fs::remove_file(to); // this one made it
+    }
+    done
+}
+
 /// The one replacing rename allowed among these files: a name that only changes case is the same file, which a move that
 /// never replaces may refuse.
 pub(crate) fn rename_case(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -456,7 +476,8 @@ pub(crate) mod tests {
                     f = n;
                 }
                 let watched = only.is_none_or(|o| o.contains(&f.as_str()));
-                if watched && c.contains("fs::rename(") && f != "rename_case" {
+                let banned = c.contains("fs::rename(") || c.contains("fs::copy(") || c.contains("use std::fs::rename");
+                if watched && banned && f != "rename_case" {
                     found.push(format!("{file}: {f}: {}", l.trim()));
                 }
             }

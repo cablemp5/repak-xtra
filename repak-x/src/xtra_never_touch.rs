@@ -119,6 +119,12 @@ fn bundles(touched: &[PathBuf]) -> Vec<Vec<PathBuf>> {
             continue;
         }
         seen.push(base.clone());
+        // a file under one of its names whose mod cannot be told (an older tool's X.pak.bak_repak with both X.utoc and
+        // X.pak.utoc beside it) could be this mod's: unknown, whichever of the two bases asks
+        if crate::xtra_bundle::foreign_files(&base).iter().any(|p| crate::xtra_bundle::owner(p).is_none()) {
+            out.push(Vec::new());
+            continue;
+        }
         let files = crate::xtra_bundle::bundle_files(&base);
         let idx: Vec<PathBuf> = files.iter().filter(|p| crate::xtra_bundle::is_main(p) || p.extension().is_some_and(|x| x.eq_ignore_ascii_case("utoc"))).cloned().collect();
         if !idx.is_empty() || !files.is_empty() || f.exists() {
@@ -229,28 +235,43 @@ fn answer_with(mod_paths: &[String], read: Read) -> Vec<Answer> {
         .collect()
 }
 
-/// Whether the mod at `path` is never-touch, for its notice (xtra_broken hand_out): read from its own files with the
-/// mount root kept (the relink hash keeps its own reading, xtra_fingerprints.rs), and kept while its indexes keep their
-/// size and time, an unreadable answer too (it is read again when a file changes). False when it cannot be told: no
-/// mark it cannot prove. One whose readable index proves it is never-touch, so it never shows Needs update.
-pub(crate) fn never_touch_at(path: &Path) -> bool {
+/// The scan a notice answer belongs to (xtra_broken_mods starts one each time).
+static SCAN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A new check of the Library: an answer that was not known is read again in it.
+pub(crate) fn new_scan() {
+    SCAN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The mod at `path` for its notice (xtra_broken hand_out): Some(true) never-touch, Some(false) ordinary, None when it
+/// cannot be told now. Read from its own files with the mount root kept (the relink hash keeps its own reading,
+/// xtra_fingerprints.rs). A known answer is kept while its indexes keep their size and time, an unknown one only for this
+/// scan, so the next check reads it again.
+pub(crate) fn never_touch_at(path: &Path) -> Option<bool> {
     cached_with(path, &native_read)
 }
 
-fn cached_with(path: &Path, read: Read) -> bool {
-    type Seen = std::collections::HashMap<PathBuf, (String, Option<bool>)>;
+/// Whether a notice answer keeps the mod from Needs update: never-touch, or not known (never a Needs update for a mod that
+/// may be a screen shake or FOV slider mod).
+pub(crate) fn no_needs_update(answer: Option<bool>) -> bool {
+    answer != Some(false)
+}
+
+fn cached_with(path: &Path, read: Read) -> Option<bool> {
+    type Seen = std::collections::HashMap<PathBuf, (String, Option<bool>, u64)>;
     static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
+    let scan = SCAN.load(std::sync::atomic::Ordering::Relaxed);
     let idx = bundles(&[path.to_path_buf()]).into_iter().next().unwrap_or_default();
     let id: String = idx.iter().map(|p| format!("{}|{:?};", p.display(), crate::xtra_broken::file_stamp(p))).collect();
     let key = crate::xtra_bundle::base(path);
-    if let Some((was, answer)) = SEEN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().get(&key) {
-        if *was == id {
-            return answer.unwrap_or(false);
+    if let Some((was, answer, seen)) = SEEN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().get(&key) {
+        if *was == id && (answer.is_some() || *seen == scan) {
+            return *answer;
         }
     }
     let answer = classify(&idx, read);
-    SEEN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().insert(key, (id, answer));
-    answer.unwrap_or(false)
+    SEEN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().insert(key, (id, answer, scan));
+    answer
 }
 
 /// Each of `mod_paths` as the Mod Updater sees it, read now: the window and the pipeline ask before anything is read or
@@ -365,7 +386,7 @@ mod tests {
         put(d.path(), "H_9999999_P.ucas", "");
         let pak = put(d.path(), "H_9999999_P.pak", "!");
         assert_eq!(guarded_with(&[pak.clone()], &[], &fake).err(), Some(refusal()));
-        assert!(cached_with(&pak, &fake), "the notice shows no Needs update for it");
+        assert_eq!(cached_with(&pak, &fake), Some(true), "the notice shows no Needs update for it");
         // nothing proves it and one cannot be read: unknown
         put(d.path(), "K_9999999_P.utoc", GLOW);
         let stub = put(d.path(), "K_9999999_P.pak", "!");
@@ -383,21 +404,32 @@ mod tests {
 
     #[test]
     fn the_notice_reads_each_mod_once_while_its_files_stay_the_same() {
-        // an unreadable mod too: read again only when one of its files changes
+        // a known answer is kept while its files stay the same. An unknown one is kept for this scan only, and it never
+        // gives a Needs update
         let d = tempfile::tempdir().unwrap();
         let junk = put(d.path(), "C_9999999_P.pak", "!");
+        let glow = put(d.path(), "G_9999999_P.pak", GLOW);
         let reads = std::cell::Cell::new(0);
         let counting = |p: &Path| {
             reads.set(reads.get() + 1);
             fake(p)
         };
-        assert!(!cached_with(&junk, &counting));
-        assert!(!cached_with(&junk, &counting));
-        assert_eq!(reads.get(), 1, "an unreadable answer is kept too");
+        new_scan();
+        assert_eq!(cached_with(&junk, &counting), None);
+        assert_eq!(cached_with(&junk, &counting), None);
+        assert_eq!(reads.get(), 1, "once in a scan");
+        assert!(no_needs_update(None) && no_needs_update(Some(true)) && !no_needs_update(Some(false)), "unknown never shows Needs update");
+        new_scan();
+        assert_eq!(cached_with(&junk, &counting), None);
+        assert_eq!(reads.get(), 2, "read again at the next scan");
+        assert_eq!(cached_with(&glow, &counting), Some(false));
+        new_scan();
+        assert_eq!(cached_with(&glow, &counting), Some(false));
+        assert_eq!(reads.get(), 3, "a known answer is kept over scans");
         std::fs::write(&junk, FOV).unwrap();
         let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
         std::fs::File::options().write(true).open(&junk).unwrap().set_modified(later).unwrap();
-        assert!(cached_with(&junk, &counting), "a changed file is read again");
+        assert_eq!(cached_with(&junk, &counting), Some(true), "a changed file is read again");
     }
 
     #[test]
@@ -406,11 +438,11 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         put(d.path(), "P_9999999_P.utoc", "../../../OtherProject/Content/FOV/BP_Test.uasset");
         let other = put(d.path(), "P_9999999_P.pak", "");
-        assert!(!cached_with(&other, &fake));
+        assert_eq!(cached_with(&other, &fake), Some(false));
         put(d.path(), "M_9999999_P.utoc", FOV);
         let game = put(d.path(), "M_9999999_P.pak", "");
-        assert!(cached_with(&game, &fake));
-        assert!(!cached_with(&put(d.path(), "X_9999999_P.pak", "!"), &fake), "unreadable: no mark");
+        assert_eq!(cached_with(&game, &fake), Some(true));
+        assert_eq!(cached_with(&put(d.path(), "X_9999999_P.pak", "!"), &fake), None, "unreadable: unknown, never a no");
     }
 
     #[test]
@@ -441,6 +473,21 @@ mod tests {
         assert_eq!(guarded_with(&[off.clone()], &[], &fake).err(), Some(refusal()));
         put(d.path(), "A_UPDATED_9999999_P.utoc", GLOW);
         assert_eq!(guarded_with(&[off], &[], &fake).err(), Some(crate::xtra_ops::refused(UNSURE)), "both containers there: whose it is cannot be told");
+    }
+
+    #[test]
+    fn a_main_whose_mod_cannot_be_told_is_unknown_for_either_mod() {
+        // A.utoc and A.pak.utoc both beside an older tool's A.pak.bak_repak, which holds an FOV slider: asked from A or
+        // from A.pak, the door cannot tell whose it is
+        let d = tempfile::tempdir().unwrap();
+        put(d.path(), "A_9999999_P.utoc", GLOW);
+        put(d.path(), "A_9999999_P.ucas", "");
+        let dotted = put(d.path(), "A_9999999_P.pak.utoc", GLOW);
+        put(d.path(), "A_9999999_P.pak.ucas", "");
+        put(d.path(), "A_9999999_P.pak.bak_repak", FOV);
+        for asked in [d.path().join("A_9999999_P.utoc"), dotted] {
+            assert_eq!(guarded_with(&[asked.clone()], &[], &fake).err(), Some(crate::xtra_ops::refused(UNSURE)), "{}", asked.display());
+        }
     }
 
     #[test]
