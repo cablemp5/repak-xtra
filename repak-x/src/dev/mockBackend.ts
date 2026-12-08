@@ -129,7 +129,12 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
         return part ? data.mods.filter((m: any) => m.path.includes(part)).map((m: any) => m.path) : []
       }
       case 'get_mod_details': return data.details[args?.modPath] ?? null
-      case 'get_cached_mod_details': return Object.fromEntries((args?.modPaths ?? []).filter((p: string) => data.details[p]).map((p: string) => [p, data.details[p]]))
+      case 'get_cached_mod_details': { // localStorage 'mock.slowDetails' = ms: the next read takes that long (the Library's loading states)
+        const found = Object.fromEntries((args?.modPaths ?? []).filter((p: string) => data.details[p]).map((p: string) => [p, data.details[p]]))
+        const ms = Number(localStorage.getItem('mock.slowDetails') || 0)
+        localStorage.removeItem('mock.slowDetails')
+        return ms ? new Promise(r => setTimeout(() => r(found), ms)) : found
+      }
       case 'plugin:webview|set_webview_zoom': // the browser has no webview zoom; CSS zoom stands in
         document.documentElement.style.zoom = String(args?.value ?? 1)
         return null
@@ -228,9 +233,12 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
       case 'preview_kit_check_file': { const m = localStorage.getItem('mock.kitMatch'); return { size: 116985301, published: m === 'offline' ? null : '13', matches: m === 'offline' ? null : m !== 'no' } }
       case 'preview_kit_remove': localStorage.setItem('mock.noPreviews', '1'); localStorage.removeItem('mock.kit'); return null
       case 'preview_kit_set_blender': return args?.path ?? null
-      // Desktop shortcut: localStorage 'mock.shortcut' = '1' once made (a fresh PC has none)
-      case 'shortcut_status': return { exists: localStorage.getItem('mock.shortcut') === '1' }
-      case 'shortcut_create': localStorage.setItem('mock.shortcut', '1'); return null
+      // Desktop shortcut: localStorage 'mock.shortcut' = '1' once made (a fresh PC has none), 'taken' for a link with the
+      // name that opens something else
+      case 'shortcut_status': { const m = localStorage.getItem('mock.shortcut'); return { state: m === '1' ? 'here' : m === 'taken' ? 'taken' : 'none', name: 'repakxtra' } }
+      case 'shortcut_create':
+        if (localStorage.getItem('mock.shortcut') === 'taken') throw 'A desktop shortcut named repakxtra already exists and was left as it is. Remove it to make a new one.'
+        localStorage.setItem('mock.shortcut', '1'); return null
       case 'preview_rim_get': return localStorage.getItem('mock.rim') === '1'
       case 'preview_rim_set': localStorage.setItem('mock.rim', args?.on ? '1' : '0'); return null
       case 'plugin:window|is_maximized': return false   // polled every second: answered, so the console stays readable
@@ -277,6 +285,15 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
         : !mock.__mockLoaded ? { mode: 'all', keys: [], toggleKey: 'F7' }
         : { mode: 'loaded', toggleKey: mock.__mockToggleKey ?? 'F7', keys: data.mods.map((m: any) => m.path).filter((p: string) => mock.__mockLoaded.some((x: string) => p.includes(x))).map(lockKey) }
       case 'setup_needs_galacta': return Boolean(mock.__mockNeedsGalacta)
+      // Galacta Converter (xtra_galacta.rs): four sample mods, one shipping its own skin card (ownCard), one changing
+      // several skins (oneSkin false: no card is made from the game's)
+      case 'xtra_galacta_list': return [
+        ['Gothic Hela', 'Hela', false, true, true], ['Classic Spider-Man Suit', 'Spider-Man', true, true, true],
+        ['Luna Snow Idol Recolor', 'Luna Snow', false, false, false], ['Psylocke Kunoichi Hood and Mask Retexture with Long Cape', 'Psylocke', false, false, true],
+      ].map(([name, hero, ownCard, enabled, oneSkin], i) => ({ path: `C:\\Game\\~mods\\${name}_9999999_P.pak`, owner: `GMock${i}`, name, enabled, hero,
+        modified: MOCK_GAME_UPDATED - i * 60, kind: 'mesh', made: false, ownCard, oneSkin }))
+      case 'xtra_galacta_portraits_get': return mock.__galactaPortraits ?? null
+      case 'xtra_galacta_portraits_set': mock.__galactaPortraits = args?.prefs; return null
       case 'xtra_toggle_mods': { // whole or not at all, as xtra_toggle.rs
         const paths = args?.modPaths as string[]
         const held = paths.filter(p => mock.__mockGameRunning && mock.__mockLoaded?.some((x: string) => p.includes(x)))

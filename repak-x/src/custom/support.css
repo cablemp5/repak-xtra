@@ -25,8 +25,27 @@
    a 20px bold title (a welcome, a step above Setup's 16px card titles), 13px body. Rhythm: the title and its lead sit tight, the picture and the steps form the middle,
    the warning closes it, and a bar under a hairline holds the choice and Got it, pinned while the middle scrolls */
 .gal-panel { position: relative; }
-.gal-portrait-setting { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.gal-portrait-setting .custom-dropdown-container { width: 180px; }
+/* Skin card portraits: the Library's segmented control, and a grey line under it saying what the picked mode does */
+.gal-portrait-setting { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; min-height: 32px; font-size: 13px; font-weight: 500; color: var(--text-primary); }
+.gal-portrait-seg { flex: none; }
+.gal-portrait-seg button { white-space: nowrap; }
+.gal-portrait-line { flex-basis: 100%; min-width: 0; font-size: 12.5px; font-weight: 400; color: var(--text-secondary); }
+/* each row's card in words with a chevron (the install card's quiet menu), one column at the row's right edge */
+.vf-row .gal-card-btn { order: 1; flex: none; width: 196px; display: inline-flex !important; align-items: center; justify-content: flex-start; gap: 8px; height: 28px !important; min-height: 0 !important;
+  padding: 0 8px 0 10px !important; border: none !important; border-radius: var(--quiet-radius) !important; background: transparent !important; cursor: pointer;
+  font-size: 13px !important; font-weight: 500 !important; color: var(--text-primary) !important; white-space: nowrap; transition: color 0.15s ease, background 0.15s ease; }
+.vf-row .vf-row-panel { order: 2; }
+.vf-row .gal-card-btn:hover:not(:disabled), .vf-row .gal-card-btn[aria-expanded="true"] { background: var(--quiet-active) !important; }
+.vf-row .gal-card-btn:disabled { cursor: default; opacity: 0.5; }
+.gal-card-btn svg.lucide { flex: none; }
+.gal-card-btn .gal-card-set { margin-right: -2px; color: var(--text-secondary); }   /* set for this mod, not by the setting */
+.gal-card-btn > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.gal-card-btn .gal-card-chev { margin-left: auto; color: var(--text-secondary); transition: transform 0.15s ease; }
+.gal-card-btn[aria-expanded="true"] .gal-card-chev { transform: rotate(180deg); }
+.xtra-menu.gal-card-menu { width: 220px; transform-origin: top left; z-index: 1000; }
+.gal-card-menu .xtra-item { justify-content: flex-start !important; gap: 8px; }
+.gal-card-menu .xtra-item .gal-card-check { margin-left: auto; }
+.gal-card-sep { height: 1px; margin: 4px 8px; background: var(--panel-border); }
 .gal-about { flex: none; align-self: center; display: inline-flex !important; align-items: center; gap: 4px !important; font-size: 13px; }
 .gal-about svg { position: relative; top: 1px; }   /* centered on the word's lowercase letters, not its cap height */
 .gal-welcome { position: absolute; inset: 0; z-index: 20; display: grid; place-items: center; padding: 24px; background: color-mix(in srgb, var(--bg-darkest), transparent 25%); backdrop-filter: blur(6px); animation: gal-fade .18s ease-out; }

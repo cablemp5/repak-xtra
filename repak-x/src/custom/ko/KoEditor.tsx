@@ -352,9 +352,8 @@ function Editor({ onInstall, onReplace, alert, blocked, shown }: KoEditorProps &
       </aside>
 
       <section className="ko-center" aria-label="Preview">
-        <header className="ko-center-head">
-          <h2 className="ko-title">{hero ? `${hero.name} KO prompt editor` : 'KO prompt editor'}</h2>
-        </header>
+        {/* no title row: the tab names the page and the Heroes list marks the hero (006 item 8) */}
+        <h2 className="xtra-sr-only">{hero ? `${hero.name} KO prompt editor` : 'KO prompt editor'}</h2>
         <div className="ko-stage">
         <div className="ko-preview-options">
           <div className="ob-seg" role="radiogroup" aria-label="Preview background">

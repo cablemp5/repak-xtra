@@ -427,6 +427,7 @@ function App() {
   const [selectedCategories, setSelectedCategories] = useState<Set<string>>(new Set()) // category strings
   const [availableCharacters, setAvailableCharacters] = useState<any[]>([])
   const [availableCategories, setAvailableCategories] = useState<string[]>([])
+  const [filtersReadFor, setFiltersReadFor] = useState<string | null>(null) // repakxtra: the mods folder whose first details pass ended, so Filters stop showing skeleton rows for it
   const [showCharacterFilters, setShowCharacterFilters] = useState(false)
   const [showTypeFilters, setShowTypeFilters] = useState(false)
 
@@ -1905,6 +1906,7 @@ function App() {
       return (shownList.current ?? first).length // repakxtra: the list on screen, when the folder changed during the reads
     } catch (error) {
       uiLog.error('Startup', `Startup failed partway through: ${error}`)
+      setFiltersReadFor(modsRoot()) // repakxtra: no skeleton rows left up when the list was never asked for
       return 0
     }
   }
@@ -1963,6 +1965,8 @@ function App() {
       uiLog.error('Mods', `Could not load the mod list: ${error}`)
       setStatus('Error loading mods: ' + error)
       alert.error('Could not load mods', String(error)) // repakxtra: a toast, not only the log bar's status line
+      // repakxtra: no skeleton rows waiting on a list that will not come, and no filters left from a list read before
+      if (mine === loadModsSeq.current) { setAvailableCharacters([]); setAvailableCategories([]); setFiltersReadFor(modsRoot()) }
       return []
     } finally {
       if (--loadsRunning.current === 0) { // repakxtra: not while another load is still at work
@@ -1981,14 +1985,19 @@ function App() {
   const detailsAsked = useRef(0)
   const preloadModDetails = (modList: ModRecord[]) => {
     const mine = ++detailsAsked.current
-    const turn = () => readModDetails(modList, () => mine === detailsAsked.current)
+    // repakxtra: the folder and load this list is of: a pass that ends after a folder switch, or while a newer listing of the
+    // folder is on its way, never ends the loading rows
+    const root = modsRoot(), seq = loadModsSeq.current
+    const markRead = () => { if (root === modsRoot() && seq === loadModsSeq.current) setFiltersReadFor(root) }
+    const turn = () => readModDetails(modList, () => mine === detailsAsked.current, markRead)
     return (detailsPass.current = detailsPass.current.then(turn, turn))
   }
-  const readModDetails = async (modList: ModRecord[], newest: () => boolean) => {
+  const readModDetails = async (modList: ModRecord[], newest: () => boolean, markRead: () => void) => {
     if (!newest()) return
     if (!Array.isArray(modList) || modList.length === 0) {
       setAvailableCharacters([])
       setAvailableCategories([])
+      markRead() // repakxtra
       return
     }
 
@@ -2079,6 +2088,7 @@ function App() {
       console.error('Failed to preload mod details:', e)
     } finally {
       setDetailsLoading(false)
+      if (newest()) markRead() // repakxtra
       void checkUnreadable(alert, path => stableDeleteMod(path)) // repakxtra: mods skipped because they closed the app
     }
   }
@@ -4328,6 +4338,8 @@ function App() {
                   setSelectedCategories={setSelectedCategories}
                   modDetails={modDetails}
                   characterData={characterData}
+                  loading={!gamePathLoaded || (Boolean(gamePath) && filtersReadFor !== modsRoot()) /* repakxtra: skeleton rows until this folder's first read */}
+                  loadingCount={mods.length}
                 />
               </div>
               {/* Vertical Resize Handle */}

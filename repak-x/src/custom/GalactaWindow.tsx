@@ -2,14 +2,13 @@
 // parts: search and hero filter over folding groups of ticked rows (newest first), and a footer with what the button does. Each
 // ticked mod gets a second copy, "<name> (Galacta)", that Project Galacta can swap in per skin (xtra_galacta.rs). The
 // copy goes beside the mod, on, and the original is turned off, not changed. The main window opens it (GalactaMods.tsx).
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { invoke } from '@tauri-apps/api/core'
 import { emit, listen } from '@tauri-apps/api/event'
-import { AlertTriangle, ChevronRight, Info, Search, X } from 'lucide-react'
-import CustomDropdown from '../components/CustomDropdown'
+import { AlertTriangle, Check, ChevronDown, ChevronRight, ImageOff, Info, RotateCcw, Search, SlidersHorizontal, SquareUser, WandSparkles, X } from 'lucide-react'
 import TitleBar from '../components/TitleBar'
 import Checkbox from '../components/ui/Checkbox'
-import Switch from '../components/ui/Switch'
 import { useGlobalTooltips } from '../hooks/useGlobalTooltips'
 import { HeroFilter, heroOfName } from './heroFilter'
 import { heroMatches } from './heroAliases'
@@ -26,7 +25,7 @@ import GalactaWelcome, { welcomeOnOpen } from './GalactaWelcome'
 import './vfx/vfx.css'
 import './support.css'
 
-type Mod = { path: string; owner: string; name: string; enabled: boolean; hero: string; modified: number; kind: 'mesh' | 'texture'; made: boolean }
+type Mod = { path: string; owner: string; name: string; enabled: boolean; hero: string; modified: number; kind: 'mesh' | 'texture'; made: boolean; ownCard?: boolean; oneSkin?: boolean }
 type Listed = Omit<Mod, 'hero'> & { hero?: string | null }
 type Made = { missingPortraits: number; path: string; skins: string[]; leftOut: number; note?: string | null }
 type Run = { status: 'waiting' | 'running' | 'done' | 'failed'; error?: string; made?: Made; refresh?: boolean }
@@ -35,28 +34,59 @@ const FOLDED = 'repakxtra.galacta.folded'
 const norm = (p: string) => p.replace(/\//g, '\\').toLowerCase()
 
 type Mode = 'on' | 'own' | 'off'
-type Portraits = { mode: Mode; overrides: Record<string, boolean>; pending: Record<string, true> }
+const MODES: Mode[] = ['on', 'own', 'off']
+const MODE_NAMES: Record<Mode, string> = { on: 'Always', own: "Mod's own", off: 'Off' }
+const MODE_LINES: Record<Mode, string> = {
+  on: "Uses the mod's own card, or makes one from the game's card.",
+  own: 'Uses a card only when the mod ships one.',
+  off: 'Leaves the skin card without a portrait.',
+}
+const MODE_ICONS = { on: WandSparkles, own: SquareUser, off: ImageOff }
+// overrides: one mod's own choice in place of the setting (in this window, Always, Mod's own, or Off)
+type Portraits = { mode: Mode; overrides: Record<string, Mode>; pending: Record<string, true> }
+// As saved, here and in the backend (xtra_galacta.rs PortraitPrefs): Always and Off stay the older window's true and
+// false switches, and Mod's own goes in a list beside them, so an older build still reads the settings
+type StoredPortraits = { mode: Mode; overrides: Record<string, boolean>; own?: string[]; pending: Record<string, true> }
+function toStored(p: Portraits): StoredPortraits {
+  const overrides: Record<string, boolean> = {}, own: string[] = []
+  for (const [key, mode] of Object.entries(p.overrides)) {
+    if (mode === 'own') own.push(key)
+    else overrides[key] = mode === 'on'
+  }
+  return { mode: p.mode, overrides, own, pending: p.pending }
+}
 const PORTRAITS = 'repakxtra.galacta.portraits'
 const legacyPortraitKey = (m: Mod) => norm(m.path).replace(/\.(pak_disabled|pak\.bak_repak|pak|bak_repak)$/i, '')
 const portraitKey = (m: Mod) => m.owner || legacyPortraitKey(m)
 const overrideOf = (m: Mod, prefs: Portraits) => prefs.overrides[portraitKey(m)] ?? prefs.overrides[legacyPortraitKey(m)]
 const isPending = (m: Mod, prefs: Portraits) => prefs.pending[portraitKey(m)] || prefs.pending[legacyPortraitKey(m)]
-function effective(m: Mod, prefs: Portraits): Mode {
-  const override = overrideOf(m, prefs)
-  if (override === undefined) return prefs.mode
-  return override ? 'on' : 'off'
+const effective = (m: Mod, prefs: Portraits): Mode => overrideOf(m, prefs) ?? prefs.mode
+
+/** The card a mod gets, in words: what its row's menu says. */
+function cardOf(m: Mod, mode: Mode) {
+  if (mode === 'off') return { label: 'No card', Icon: ImageOff, title: 'No portrait on the skin card' }
+  if (m.ownCard) return { label: "Mod's card", Icon: SquareUser, title: 'The card that ships in the mod' }
+  // a card is made from the game's only for a mod that changes one skin (xtra_galacta.rs build, single_skin)
+  if (mode === 'on' && !m.oneSkin) return { label: 'No card', Icon: ImageOff, title: "The mod changes several skins and ships no card, so none is made from the game's" }
+  if (mode === 'on') return { label: 'Generated card', Icon: WandSparkles, title: "The mod has no card, so one is made from the game's card" }
+  return { label: 'No card of its own', Icon: ImageOff, title: "Set to Mod's own, and the mod ships no card" }
 }
 function readPortraits(raw = localStorage.getItem(PORTRAITS)): Portraits {
   try {
     const p = JSON.parse(raw ?? 'null')
-    if (p && ['on', 'own', 'off'].includes(p.mode) && p.overrides && typeof p.overrides === 'object') {
+    if (p && MODES.includes(p.mode) && p.overrides && typeof p.overrides === 'object') {
+      const overrides: Record<string, Mode> = {}
+      for (const [key, value] of Object.entries(p.overrides)) {
+        if (value === true || value === false) overrides[key] = value ? 'on' : 'off'
+      }
+      if (Array.isArray(p.own)) for (const key of p.own) if (typeof key === 'string') overrides[key] = 'own'
       const pending: Record<string, true> = {}
       if (p.pending && typeof p.pending === 'object') {
         for (const [key, value] of Object.entries(p.pending)) {
           if (value) pending[key] = true
         }
       }
-      return { mode: p.mode, overrides: p.overrides, pending }
+      return { mode: p.mode, overrides, pending }
     }
   } catch { /* use defaults */ }
   return { mode: 'on', overrides: {}, pending: {} }
@@ -82,11 +112,96 @@ if (import.meta.env.DEV) {
   const mod: Mod = { path: 'C:/Mods/Skin.pak', owner: 'GExample', name: 'Skin', enabled: true, hero: '', modified: 0, kind: 'mesh', made: true }
   const defaults = readPortraits(null)
   const queued = queuePortraitChanges([mod], defaults, { ...defaults, mode: 'off' })
-  const reopened = readPortraits(JSON.stringify(queued))
+  const reopened = readPortraits(JSON.stringify(toStored(queued)))
   const offMod = { ...mod, path: 'C:/Mods/!Skin_2_P.pak_disabled' }
   console.assert(reopened.pending[portraitKey(offMod)], 'A portrait update survives reopening, a priority change and toggling the mod')
   console.assert(confirmPortrait(offMod, reopened, 1).pending[portraitKey(mod)], 'Missing art keeps the update pending')
   console.assert(!confirmPortrait(offMod, reopened, 0).pending[portraitKey(mod)], 'A successful update clears its pending flag')
+  const saved = readPortraits(JSON.stringify({ mode: 'own', overrides: { GOn: true, GOff: false, GBad: 'maybe' }, pending: {} }))
+  console.assert(saved.overrides.GOn === 'on' && saved.overrides.GOff === 'off' && !('GBad' in saved.overrides), "The older window's switches read as Always or Off")
+  const stored = toStored({ ...saved, overrides: { ...saved.overrides, GOwn: 'own' } })
+  // the older window kept overrides as they were and read each as on or off: it must never see a string there
+  console.assert(Object.values(stored.overrides).every(v => typeof v === 'boolean') && stored.overrides.GOff === false && stored.own?.[0] === 'GOwn', "Mod's own is saved beside the switches")
+  const reread = readPortraits(JSON.stringify(stored))
+  console.assert(reread.overrides.GOwn === 'own' && reread.overrides.GOff === 'off', 'Saved choices read back the same')
+  const own = { ...mod, owner: 'GOwn', made: false, oneSkin: true }
+  console.assert(cardOf({ ...own, ownCard: true }, effective(own, reread)).label === "Mod's card", "Mod's own with a card: the mod's card")
+  console.assert(cardOf(own, effective(own, reread)).label === 'No card of its own', "Mod's own without one: no card of its own")
+  console.assert(cardOf(own, 'on').label === 'Generated card' && cardOf({ ...own, ownCard: true }, 'off').label === 'No card', 'Always makes one, Off never shows one')
+  console.assert(cardOf({ ...own, oneSkin: false }, 'on').label === 'No card' && cardOf({ ...own, oneSkin: false, ownCard: true }, 'on').label === "Mod's card", 'Several skins and no card of its own: none is made')
+}
+
+/** A row's card, in words with a chevron (the install card's quiet menu): the setting's choice, or this mod's own.
+ *  The menu is fixed to the window so a folding group never clips it, and opens upward near the bottom. */
+function CardMenu({ mod, prefs, disabled, onPick }: { mod: Mod; prefs: Portraits; disabled: boolean; onPick: (mode?: Mode) => void }) {
+  const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null)
+  const menu = useRef<HTMLDivElement>(null)
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null)
+  const own = overrideOf(mod, prefs)
+  const mode = own ?? prefs.mode
+  const card = cardOf(mod, mode)
+  const close = (focus = true) => { setAnchor(null); setPos(null); if (focus) anchor?.focus({ preventScroll: true }) }
+  useLayoutEffect(() => {
+    if (!anchor || !menu.current) return
+    // a CSS zoom on the page (the browser preview's UI scale) scales the menu's own size and place, not the window's
+    const a = anchor.getBoundingClientRect(), el = menu.current, z = Number(getComputedStyle(document.documentElement).zoom) || 1
+    const h = el.offsetHeight * z, w = el.offsetWidth * z
+    const below = a.bottom + 4, fits = below + h <= innerHeight - 8
+    setPos({ top: Math.max(40, fits ? below : a.top - 4 - h) / z, left: Math.max(8, Math.min(a.left, innerWidth - 8 - w)) / z })
+    el.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus({ preventScroll: true })
+  }, [anchor])
+  useEffect(() => {
+    if (!anchor) return
+    const away = (e: Event) => { const t = e.target as Node; if (!menu.current?.contains(t) && !anchor.contains(t)) close(false) }
+    const shut = () => close(false)
+    const keys = (e: KeyboardEvent) => {
+      // Esc returns to the row's button. Tab goes back to it too and then moves on from it, as if the menu were in the row
+      if (e.key === 'Escape' || e.key === 'Tab') { e.stopPropagation(); if (e.key === 'Escape') e.preventDefault(); close(); return }
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+      e.preventDefault()
+      const all = [...(menu.current?.querySelectorAll<HTMLButtonElement>('.xtra-item') ?? [])]
+      const at = all.indexOf(document.activeElement as HTMLButtonElement)
+      all[(at + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length]?.focus()
+    }
+    window.addEventListener('pointerdown', away)
+    window.addEventListener('scroll', away, true) // the row moves away from the menu
+    window.addEventListener('resize', shut)
+    window.addEventListener('keydown', keys, true)
+    return () => { window.removeEventListener('pointerdown', away); window.removeEventListener('scroll', away, true); window.removeEventListener('resize', shut); window.removeEventListener('keydown', keys, true) }
+  }, [anchor]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (disabled && anchor) close(false) }, [disabled]) // eslint-disable-line react-hooks/exhaustive-deps
+  // a pick sets this mod's own choice, even the setting's mode, so the mod keeps it when the setting changes
+  const pick = (next?: Mode) => { close(); if (next !== own) onPick(next) }
+  return (
+    <>
+      <button type="button" className="gal-card-btn" aria-haspopup="menu" aria-expanded={Boolean(anchor)} disabled={disabled}
+        onClick={e => { const b = e.currentTarget; setAnchor(a => (a ? null : b)) }}
+        title={`${card.title}${own ? '. Set for this mod' : ''}`} aria-label={`Skin card for ${mod.name}: ${card.label}${own ? ', set for this mod' : ''}`}>
+        {own && <SlidersHorizontal size={12} className="gal-card-set" aria-hidden="true" />}
+        <card.Icon size={14} aria-hidden="true" />
+        <span key={card.label} className="t-text-in">{card.label}</span>
+        <ChevronDown size={14} className="gal-card-chev" aria-hidden="true" />
+      </button>
+      {anchor && createPortal(
+        <div ref={menu} className="xtra-menu gal-card-menu" role="menu" aria-label={`Skin card for ${mod.name}`}
+          style={{ position: 'fixed', right: 'auto', top: pos?.top ?? -9999, left: pos?.left ?? 0 }}>
+          {own && <>
+            <button type="button" role="menuitem" className="xtra-item" onClick={() => pick(undefined)}>
+              <RotateCcw size={14} aria-hidden="true" /><span>Use the setting ({MODE_NAMES[prefs.mode]})</span>
+            </button>
+            <div className="gal-card-sep" role="separator" />
+          </>}
+          {MODES.map(m => {
+            const Icon = MODE_ICONS[m]
+            return (
+              <button key={m} type="button" role="menuitemradio" aria-checked={mode === m} className="xtra-item" onClick={() => pick(m)}>
+                <Icon size={14} aria-hidden="true" /><span>{MODE_NAMES[m]}</span>{mode === m && <Check size={14} className="gal-card-check" aria-hidden="true" />}
+              </button>
+            )
+          })}
+        </div>, document.body)}
+    </>
+  )
 }
 
 /** A group of mods that folds to its heading, with Select all and Clear: the Encrypt window's. */
@@ -123,12 +238,12 @@ function GalactaPanel() {
   const savingRef = useRef(false)
   // resolves once the backend has the setting (conversions read it there), rejects when it could not be saved
   const savePortraits = (next: Portraits, sync = true): Promise<void> => {
-    localStorage.setItem(PORTRAITS, JSON.stringify(next))
+    localStorage.setItem(PORTRAITS, JSON.stringify(toStored(next)))
     portraitRef.current = next
     setPortraits(next)
     if (!sync) return Promise.resolve()
     portraitSeqRef.current += 1
-    return invoke('xtra_galacta_portraits_set', { prefs: next }).then(() => setPortraitError(null))
+    return invoke('xtra_galacta_portraits_set', { prefs: toStored(next) }).then(() => setPortraitError(null))
   }
   const [mods, setMods] = useState<Mod[] | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -165,14 +280,14 @@ function GalactaPanel() {
     const hasLocal = localStorage.getItem(PORTRAITS) !== null
     Promise.all([
       invoke<Listed[]>('xtra_galacta_list'),
-      invoke<Portraits | null>('xtra_galacta_portraits_get').catch(() => null),
+      invoke<StoredPortraits | null>('xtra_galacta_portraits_get').catch(() => null),
     ])
       .then(([list, stored]) => {
         if (!live) return
         if (stored && portraitSeqRef.current === seq) {
           savePortraits(readPortraits(JSON.stringify(stored)), false)
         } else if (stored === null && hasLocal && portraitSeqRef.current === seq) {
-          void invoke('xtra_galacta_portraits_set', { prefs: portraitRef.current }).catch(() => {})
+          void invoke('xtra_galacta_portraits_set', { prefs: toStored(portraitRef.current) }).catch(() => {})
         }
         const fresh = list.map(m => ({ ...m, hero: heroOfName(m.hero ?? '') }))
         setMods(fresh)
@@ -275,11 +390,11 @@ function GalactaPanel() {
     }
     void run(affected.map(m => norm(m.path)), updated, true)
   }
-  const overridePortrait = (m: Mod, enabled?: boolean) => {
+  const overridePortrait = (m: Mod, mode?: Mode) => {
     const overrides = { ...portraits.overrides }
     delete overrides[legacyPortraitKey(m)]
-    if (enabled === undefined) delete overrides[portraitKey(m)]
-    else overrides[portraitKey(m)] = enabled
+    if (mode === undefined) delete overrides[portraitKey(m)]
+    else overrides[portraitKey(m)] = mode
     void changePortraits({ ...portraits, overrides })
   }
   const stop = () => { stopRef.current = true; setCancelling(true) }
@@ -307,13 +422,14 @@ function GalactaPanel() {
           <button type="button" className="su-link gal-about" onClick={() => setWelcome(true)} title="What Project Galacta is and what converting does"><Info size={14} aria-hidden="true" />About</button>
         </div>
         <div className="gal-portrait-setting">
-          <span>Skin card portraits</span>
-          <CustomDropdown options={[
-            { value: 'on', label: 'On' },
-            { value: 'own', label: "Only the mod's own" },
-            { value: 'off', label: 'Off' },
-          ]} ariaLabel="Skin card portraits" disabled={busy || saving || !mods || !!loadError}
-            value={portraits.mode} onChange={value => void changePortraits({ ...portraits, mode: value as Mode })} />
+          <span id="gal-portraits-label">Skin card portraits</span>
+          <div className="mod-state-filter gal-portrait-seg" role="group" aria-labelledby="gal-portraits-label">
+            {MODES.map(m => (
+              <button key={m} type="button" aria-pressed={portraits.mode === m} disabled={busy || saving || !mods || !!loadError}
+                onClick={() => { if (portraits.mode !== m) void changePortraits({ ...portraits, mode: m }) }}>{MODE_NAMES[m]}</button>
+            ))}
+          </div>
+          <span key={portraits.mode} className="gal-portrait-line t-text-in">{MODE_LINES[portraits.mode]}</span>
         </div>
         {portraitError && (
           <p className="vf-warn" role="alert">
@@ -348,13 +464,7 @@ function GalactaPanel() {
                               <span className={`vf-row-name${r?.status === 'running' ? ' t-shimmer' : ''}`} title={m.path}>{m.name}</span>
                               {m.enabled && <span className="on-dot" role="img" aria-label="On now" title="This mod is on now" />}
                             </Checkbox>
-                            <Switch size="sm" isDisabled={busy || saving}
-                              aria-label={`Skin card portrait for ${m.name}`} checked={effective(m, portraits) !== 'off'}
-                              onChange={enabled => overridePortrait(m, enabled)}>Portrait</Switch>
-                            {effective(m, portraits) === 'own' && <button type="button" className="vf-select" disabled={busy || saving}
-                              onClick={() => overridePortrait(m, true)} aria-label={`Generate a portrait for ${m.name}`}>Generate portrait</button>}
-                            {overrideOf(m, portraits) !== undefined && <button type="button" className="vf-select" disabled={busy || saving}
-                              onClick={() => overridePortrait(m)} aria-label={`Use the portrait setting for ${m.name}`}>Use setting</button>}
+                            <CardMenu mod={m} prefs={portraits} disabled={busy || saving} onPick={mode => overridePortrait(m, mode)} />
                             {lo.length > 0 && (
                               <InLoadouts className="vf-loadouts" held={lo} open={id => void openLoadoutInMain(id)} />
                             )}
