@@ -236,6 +236,7 @@ static STATE_LOCK: Mutex<()> = Mutex::new(());
 thread_local! {
     static TEST_STORE: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
     static FAIL_COMMIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static BEFORE_FINISH: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
 }
 
 fn store_path() -> PathBuf {
@@ -1275,6 +1276,8 @@ impl Manifest {
         self.discard(&keep);
         msg
     }
+    /// A staged list that cannot be removed is harmless: the next run writes over it, and stage_manifest treats a
+    /// leftover skins.txt one as an interrupted publish only beside skins.txt's old copy and without a restore record.
     fn discard(self, keep: &[PathBuf]) {
         for (_, staged, copy, _) in &self.files {
             let _ = std::fs::remove_file(staged);
@@ -1344,7 +1347,10 @@ fn stage_manifest(content: &Path, lines: &[String], owner: &str, if_listed: bool
     let leftover = at(LISTS[1], "repakxtra-new");
     for name in LISTS { // an old copy without its staged list is the only good copy of a list a failed run could not put back
         let old = at(name, "repakxtra-old");
-        let interrupted = name == LISTS[0] && leftover.exists(); // stopped between the renames: finished or merged below
+        // stopped between the renames: finished or merged below. Only a run that closed there leaves skins.txt's old copy and
+        // no restore record: a failed roll_back drops the former and starts the latter, and its staged list can outlive it.
+        let interrupted = name == LISTS[0] && leftover.exists() && at(LISTS[1], "repakxtra-old").exists()
+            && !at(LISTS[0], "repakxtra-published").exists();
         if old.exists() && !at(name, "repakxtra-new").exists() && !interrupted {
             return Err(format!("A run that did not finish left the old text of Galacta's skin list in {}. Compare it with {}, then delete it.",
                 old.display(), dir.join(name).display()));
@@ -1355,9 +1361,17 @@ fn stage_manifest(content: &Path, lines: &[String], owner: &str, if_listed: bool
     if !at(LISTS[0], "repakxtra-new").exists() {
         if let (Ok(Some(new)), Ok(Some(live)), Ok(now)) = (read_list(&leftover), read_list(&galacta), read_list(&txt)) {
             if new == live && read_list(&at(LISTS[1], "repakxtra-old")).ok().as_ref() == Some(&now) {
-                if let Some(t) = &now { write_bak(&at(LISTS[1], "bak"), t).map_err(fail)?; }
-                std::fs::rename(&leftover, &txt).map_err(fail)?;
-                for name in LISTS { let _ = std::fs::remove_file(at(name, "repakxtra-old")); }
+                if let Some(t) = &now {
+                    write_bak(&at(LISTS[1], "bak"), t).map_err(|e| format!("Could not back up Galacta's skin list to {}, so {} was not changed ({e}).",
+                        at(LISTS[1], "bak").display(), txt.display()))?;
+                }
+                #[cfg(test)]
+                if let Some(f) = BEFORE_FINISH.with(|h| h.borrow_mut().take()) { f() }
+                // checked again after the slow backup: a change since is merged below instead (shortcut above: not atomic)
+                if read_list(&txt).ok().as_ref() == Some(&now) {
+                    std::fs::rename(&leftover, &txt).map_err(fail)?;
+                    for name in LISTS { let _ = std::fs::remove_file(at(name, "repakxtra-old")); }
+                }
             }
         }
     }
@@ -1370,6 +1384,13 @@ fn stage_manifest(content: &Path, lines: &[String], owner: &str, if_listed: bool
     let bom = olds.iter().flatten().next().is_some_and(|t| t.starts_with('\u{feff}')); // the list the game reads
     // skins.galacta wins, plus skins.txt's own lines (an older build wrote only there): neither list loses a line
     let [galacta, txt] = [&olds[0], &olds[1]].map(|o| { let t = o.as_deref().unwrap_or_default(); t.strip_prefix('\u{feff}').unwrap_or(t).lines().map(str::trim_end).collect::<Vec<_>>() });
+    // except after an unfinished publish: a row changed in skins.txt since that run read it beats its stale skins.galacta
+    let edited: HashSet<String> = if leftover.exists() {
+        let before = read_list(&at(LISTS[1], "repakxtra-old")).ok().flatten().unwrap_or_default();
+        let before: HashSet<&str> = before.strip_prefix('\u{feff}').unwrap_or(&before).lines().map(str::trim_end).collect();
+        txt.iter().filter(|l| !before.contains(*l)).map(|l| key(l)).collect()
+    } else { HashSet::new() };
+    let galacta: Vec<&str> = galacta.into_iter().filter(|l| !edited.contains(&key(l))).collect();
     let seen: HashSet<_> = galacta.iter().map(|l| key(l)).collect();
     let old: Vec<&str> = galacta.iter().copied().chain(txt.into_iter().filter(|l| !seen.contains(&key(l)))).collect();
     let ours: HashSet<_> = lines.iter().filter_map(|l| field(l, 2)).collect();
@@ -1884,6 +1905,87 @@ mod tests {
         assert!(e.contains("changed"), "{e}");
         assert_eq!(std::fs::read_to_string(dir.join("skins.galacta")).unwrap(), "old\r\n", "skins.galacta was never replaced");
         assert!(!dir.join("skins.galacta.repakxtra-restore").exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_staged_list_that_outlives_a_failed_roll_back_never_overwrites_the_only_old_copy() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (d, dir) = galacta_dir();
+        for list in LISTS { std::fs::write(dir.join(list), "old\r\n").unwrap() }
+        let staged = stage_manifest(d.path(), &["1|2|/Game/M.M|M|repakxtra|0||".into()], "G1", false).unwrap().unwrap();
+        // read sharing only: the second rename fails and the staged file cannot be removed, the old copy cannot be renamed back
+        let open = |p: PathBuf| std::fs::OpenOptions::new().read(true).share_mode(1).open(p).unwrap();
+        let held = [open(dir.join("skins.txt.repakxtra-new")), open(dir.join("skins.galacta.repakxtra-old"))];
+        std::fs::create_dir(dir.join("skins.galacta.repakxtra-restore-tmp")).unwrap(); // and the restore record cannot be written
+        let e = staged.commit().unwrap_err();
+        drop(held);
+        assert!(e.contains("skins.galacta.repakxtra-old"), "{e}");
+        assert!(dir.join("skins.txt.repakxtra-new").exists(), "the staged list outlived the run");
+        let e = stage_manifest(d.path(), &["1|2|/Game/N.N|N|repakxtra|0||".into()], "G2", false).err().expect("the next run stops");
+        assert!(e.contains("skins.galacta.repakxtra-old"), "{e}");
+        assert_eq!(std::fs::read_to_string(dir.join("skins.galacta.repakxtra-old")).unwrap(), "old\r\n", "the only good copy stays");
+        assert_eq!(std::fs::read_to_string(dir.join("skins.galacta.bak")).unwrap(), "old\r\n");
+    }
+
+    #[test]
+    fn a_stale_restore_tmp_file_is_overwritten_by_the_next_restore_record() {
+        let (_d, dir) = galacta_dir();
+        let file = dir.join("skins.galacta");
+        std::fs::write(side(&file, "repakxtra-restore-tmp"), "half written\r\n").unwrap(); // a run that closed mid-record
+        let restore = owe_restore(&file, "failed\r\n", "old\r\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&restore).unwrap(), "old\r\n");
+        assert!(!side(&file, "repakxtra-restore-tmp").exists());
+        // a folder in its place makes the record fail, so roll_back keeps the old copy instead (covered by the test above)
+        std::fs::create_dir(side(&file, "repakxtra-restore-tmp")).unwrap();
+        assert!(owe_restore(&file, "failed\r\n", "old\r\n").is_err());
+    }
+
+    /// The interrupted publish `a_run_that_stopped_between_the_two_renames_is_evened_out_by_the_next` finishes.
+    fn interrupted(dir: &Path, txt_now: &str) -> &'static str {
+        let published = "1|2|/Game/A.A|A|repakxtra|0||\r\n1|2|/Game/C.C|C|y|0\r\n";
+        std::fs::write(dir.join("skins.galacta"), published).unwrap();
+        std::fs::write(dir.join("skins.galacta.repakxtra-old"), "1|2|/Game/C.C|C|y|0\r\n").unwrap();
+        std::fs::write(dir.join("skins.txt"), txt_now).unwrap();
+        std::fs::write(dir.join("skins.txt.repakxtra-old"), "1|2|/Game/C.C|C|y|0\r\n").unwrap();
+        std::fs::write(dir.join("skins.txt.repakxtra-new"), published).unwrap();
+        published
+    }
+
+    #[test]
+    fn a_row_edited_in_skins_txt_after_an_interrupted_publish_wins_over_the_stale_copy() {
+        let (d, dir) = galacta_dir();
+        let edited = "1|2|/Game/C.C|C|y|0|/Game/L.L|/Game/P.P"; // its lobby mesh and portrait set since
+        interrupted(&dir, &format!("{edited}\r\n"));
+        stage_manifest(d.path(), &["1|2|/Game/M.M|M|repakxtra|0||".into()], "G1", false).unwrap().unwrap().commit().unwrap();
+        for list in LISTS {
+            let text = std::fs::read_to_string(dir.join(list)).unwrap();
+            assert!(text.contains(edited) && !text.contains("/Game/C.C|C|y|0\r\n"), "{list}: {text}");
+            assert!(text.contains("/Game/A.A"), "{list}: the interrupted run's own row stays");
+        }
+    }
+
+    #[test]
+    fn skins_txt_changed_right_before_the_recovery_rename_is_kept() {
+        let (d, dir) = galacta_dir();
+        interrupted(&dir, "1|2|/Game/C.C|C|y|0\r\n");
+        let path = dir.join("skins.txt");
+        BEFORE_FINISH.with(|h| *h.borrow_mut() = Some(Box::new(move || std::fs::write(path, "1|2|/Game/C.C|C|y|0\r\n1|2|/Game/R.R|R|y|0\r\n").unwrap())));
+        stage_manifest(d.path(), &["1|2|/Game/M.M|M|repakxtra|0||".into()], "G1", false).unwrap().unwrap().commit().unwrap();
+        BEFORE_FINISH.with(|h| h.borrow_mut().take());
+        for list in LISTS { assert!(std::fs::read_to_string(dir.join(list)).unwrap().contains("/Game/R.R"), "{list}") }
+    }
+
+    #[test]
+    fn a_failed_recovery_backup_names_the_file_and_changes_nothing() {
+        let (d, dir) = galacta_dir();
+        let published = interrupted(&dir, "1|2|/Game/C.C|C|y|0\r\n");
+        std::fs::create_dir(dir.join("skins.txt.bak")).unwrap(); // the backup cannot be written
+        let e = stage_manifest(d.path(), &["1|2|/Game/M.M|M|repakxtra|0||".into()], "G1", false).err().expect("the run stops");
+        let bak = d.path().join("Marvel").join("ProjectGalacta").join("skins.txt.bak");
+        assert!(e.contains(&bak.display().to_string()) && e.contains("not changed"), "{e}");
+        assert_eq!(std::fs::read_to_string(dir.join("skins.txt")).unwrap(), "1|2|/Game/C.C|C|y|0\r\n");
+        assert_eq!(std::fs::read_to_string(dir.join("skins.txt.repakxtra-new")).unwrap(), published);
     }
 
     #[test]
