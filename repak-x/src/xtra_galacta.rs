@@ -1435,7 +1435,8 @@ fn stage_manifest(content: &Path, lines: &[String], owner: &str, if_listed: bool
         let replaced = at(LISTS[1], "repakxtra-replaced");
         let kept = read_list(&replaced).map_err(|e| unreadable(&replaced, e))?.unwrap_or_default();
         let have: HashSet<&str> = kept.lines().map(str::trim_end).collect();
-        let add: String = lost.iter().filter(|l| !have.contains(*l)).map(|l| format!("{l}\r\n")).collect();
+        let mut add: String = lost.iter().filter(|l| !have.contains(*l)).map(|l| format!("{l}\r\n")).collect(); // whole lines only
+        if !add.is_empty() && !kept.is_empty() && !kept.ends_with('\n') { add.insert_str(0, "\r\n") } // after a write cut short
         if !add.is_empty() {
             use std::io::Write;
             std::fs::OpenOptions::new().create(true).append(true).open(&replaced).and_then(|mut f| f.write_all(add.as_bytes())).map_err(fail)?;
@@ -1908,8 +1909,21 @@ mod tests {
             stage_manifest(d.path(), &[format!("1|2|/Game/{mesh}.{mesh}|{mesh}|repakxtra|0||")], owner, false).unwrap().unwrap().commit().unwrap();
         }
         for list in LISTS { assert!(std::fs::read_to_string(dir.join(list)).unwrap().contains("1|2|/Game/C.C|C|y|0||\r\n"), "{list}: the game's list still wins") }
-        let kept = snapshot(&dir).into_iter().any(|(_, bytes)| String::from_utf8_lossy(&bytes).contains(edit));
-        assert!(kept, "the skins.txt row is still on disk: {:?}", snapshot(&dir).iter().map(|(n, _)| n.clone()).collect::<Vec<_>>());
+        let kept = snapshot(&dir).into_iter().any(|(_, bytes)| String::from_utf8_lossy(&bytes).lines().any(|l| l.trim_end() == edit));
+        assert!(kept, "the skins.txt row is still on disk as a whole line: {:?}", snapshot(&dir).iter().map(|(n, _)| n.clone()).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_row_is_kept_as_a_whole_line_after_an_archive_cut_short() {
+        let (d, dir) = galacta_dir();
+        let edit = "1|2|/Game/C.C|C|y|0||/Game/P.P";
+        std::fs::write(dir.join("skins.galacta"), "1|2|/Game/C.C|C|y|0||\r\n").unwrap();
+        std::fs::write(dir.join("skins.txt"), format!("{edit}\r\n")).unwrap();
+        std::fs::write(dir.join("skins.txt.repakxtra-replaced"), &edit[..20]).unwrap(); // a write cut short, no line end
+        stage_manifest(d.path(), &["1|2|/Game/M.M|M|repakxtra|0||".into()], "G1", false).unwrap().unwrap().commit().unwrap();
+        let archive = std::fs::read_to_string(dir.join("skins.txt.repakxtra-replaced")).unwrap();
+        assert!(archive.lines().any(|l| l == edit), "the row is a whole line: {archive:?}");
+        assert!(archive.lines().any(|l| l == &edit[..20]), "the cut line stays as it was: {archive:?}");
     }
 
     #[test]
