@@ -64,14 +64,16 @@ def wwise_publish(out):
 def wwise_export(work, steps):
     if _WWISE_FAILED:
         raise WwiseRefreshError(f"the game's sound names could not be read this run: {_WWISE_FAILED[0]}")
-    game = work / "game.json"
+    game = (work / "game.json").resolve()
     tries = [lambda d, s: export(d, s, name="wwise", out=d / "out", config=game), lambda d, s: wwise_alone(d, s, game)]
     for n, go in enumerate(tries, 1):
-        d = wwise_try_dir(work, n)
-        try:
+        d = None
+        try:   # the try folder too: a disk that cannot make it is a failed try, never an error a dance swallows
+            d = wwise_try_dir(work, n)
             go(d, wwise_staged(steps, WWISE, d / "out"))
         except Exception as e:
-            shutil.rmtree(d, ignore_errors=True)
+            if d:
+                shutil.rmtree(d, ignore_errors=True)
             if n == len(tries):
                 _WWISE_FAILED.append(e)
                 raise WwiseRefreshError(f"the game's sound names could not be read: {e}") from e
@@ -120,6 +122,13 @@ def _wwise_check():
                 raise AssertionError("a refresh that failed this run must stay an error")
             except WwiseRefreshError as e:
                 assert "this run" in str(e) and len(calls) == 4, (e, calls)
+            _WWISE_FAILED.clear()
+            g["wwise_try_dir"] = lambda w, n: dirs.append(n) or (_ for _ in ()).throw(PermissionError("mkdtemp: access denied"))
+            try:   # no try folder can be made (a full disk, no access): both tries fail, the same error as an export
+                wwise_export(work, steps)
+                raise AssertionError("a try folder that cannot be made must stay a refresh error")
+            except WwiseRefreshError as e:
+                assert "access denied" in str(e) and len(_WWISE_FAILED) == 1 and dirs[-2:] == [1, 2] and len(calls) == 4, (e, dirs)
             try:
                 wwise_staged([{"out": "C:/elsewhere/x.txt"}], WWISE, work)
                 raise AssertionError("an output outside the cache must not be moved")
