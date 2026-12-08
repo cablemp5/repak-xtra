@@ -617,6 +617,12 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
       const omitted = report.assets.filter(a => a.kind === 'left' || a.kind === 'same' && !stale.has(assetKey(rel(a.path)))).map(a => rel(a.path))
       try {
         const warning = await invoke<string | null>('xtra_vfx_check_bundle', { source: from, staged: utoc, omitted, gameBulk })
+        if (warning && !o.outputDir) {
+          report.status = 'refused'
+          report.error = 'Not updated: some files in the original mod have no names, so the updater could not check that it kept them. The mod was not changed. Export the update instead, or install the mod again from where you got it'
+          log(report.error, 'warning')
+          return
+        }
         if (warning) warn(warning)
       } catch (e) { report.error = `Not updated: ${e instanceof Error ? e.message : String(e)}`; log(report.error, 'warning'); return }
       const packedBuild = await invoke<{ updated: number }>('xtra_game_build').then(b => b.updated)

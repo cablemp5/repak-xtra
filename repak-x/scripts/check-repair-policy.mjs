@@ -124,6 +124,7 @@ async function repair(policy, sameParameters = false, scenario = {}) {
         assert.equal(a.staged, '/fixture/fixed.utoc')
         assert.deepEqual(Array.from(a.omitted), scenario.niagara && scenario.niagara !== 'rebuilt' ? ['NS_Fixture.uasset'] : [])
         assert.deepEqual(Array.from(a.gameBulk), scenario.niagara === 'rebuilt' ? ['NS_Fixture.uasset'] : [])
+        if (scenario.unnamed) return 'Some files in the original mod have no names and could not be compared with the update.'
         if (scenario.missingPackage) throw Error('The update is missing FX/NS_Spark.uasset.')
         return
       case 'xtra_safe_off_kept': return null
@@ -156,7 +157,7 @@ async function repair(policy, sameParameters = false, scenario = {}) {
   }
   const { fixVfxMod } = load(path.join(root, 'src/custom/vfx/pipeline.ts'))
   const report = await fixVfxMod({ modPath: 'Fixture.utoc', usmapPath: 'fixture.usmap', gamePaksPath: 'fixture', policy, safeOff: Boolean(scenario.safeOff),
-    trashOriginal: true, turnOffOriginal: false, decryptOnly: Boolean(scenario.decrypt), keepEncrypted: Boolean(scenario.keep),
+    outputDir: scenario.outputDir, trashOriginal: true, turnOffOriginal: false, decryptOnly: Boolean(scenario.decrypt), keepEncrypted: Boolean(scenario.keep),
     cancelled: () => Boolean(scenario.cancel) && calls.includes('xtra_mod_encrypted') })
   return { report, calls, placement, outcome, activity }
 }
@@ -194,6 +195,12 @@ for (const same of [false, true]) {
 // Best effort: a candidate that passes the checks goes in without asking, and clears the kept outcome
 assert.equal((await repair('bestEffort', false, { niagara: 'rebuilt' })).report.status, 'fixed')
 const accepted = await repair('bestEffort')
+const unnamed = await repair('bestEffort', false, { unnamed: true })
+assert.equal(unnamed.placement, undefined, 'unnamed source files prevent placement')
+assert.match(unnamed.report.error, /Export the update instead/)
+const unnamedExport = await repair('bestEffort', false, { unnamed: true, outputDir: '/export' })
+assert.equal(unnamedExport.report.status, 'fixed')
+assert.ok(unnamedExport.report.warnings.some(w => w.includes('no names')))
 const short = await repair('bestEffort', false, { missingPackage: true })
 assert.equal(short.placement, undefined, 'a short packed archive must never replace the original')
 assert.match(short.report.error, /missing FX\/NS_Spark/)

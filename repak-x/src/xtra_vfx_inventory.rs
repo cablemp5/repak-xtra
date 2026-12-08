@@ -61,8 +61,14 @@ fn inventory(main: &Path, read: impl FnOnce(&Path) -> Result<(Vec<String>, Strin
     let mounted = pak.into_iter().filter(|path| !matches!(key(path).as_str(), "chunknames" | "patched_files"))
         .map(|path| format!("{}/{}", mount.trim_end_matches('/'), path.trim_start_matches('/')))
         .map(|path| (key(&path), path));
-    Ok(io.into_iter().map(|path| (io_key(&path), path)).chain(mounted)
-        .filter(|(k, _)| Path::new(k).extension().is_none_or(|ext| ext != "uexp")).collect())
+    let mut files = Files::new();
+    for (key, path) in io.into_iter().map(|path| (io_key(&path), path)).chain(mounted) {
+        if Path::new(&key).extension().is_some_and(|ext| ext == "uexp") { continue; }
+        if let Some(first) = files.insert(key, path) {
+            return Err(format!("multiple archive entries share the path {first}"));
+        }
+    }
+    Ok(files)
 }
 
 fn check(source: &Path, staged: &Path, omitted: &[String], game_bulk: &[String], mut read: impl FnMut(&Path) -> Result<Files, String>) -> Result<(), String> {
@@ -145,6 +151,15 @@ mod tests {
         let after = inventory(Path::new("out"), |_| Ok((vec![], "../../../Marvel/Plugins/MarvelGAS/Content".into(), vec!["FX/A.uasset".into()]))).unwrap();
         assert!(before.keys().eq(after.keys()));
         assert!(!before.contains_key(&io_key("AnotherPlugin/FX/A.uasset")));
+    }
+
+    #[test]
+    fn a_hybrid_archive_must_not_collapse_two_packages_at_the_same_path() {
+        let listed = |name: &str| inventory(Path::new("mod"), |_| Ok((
+            vec!["Game/FX/Spark.uasset".into()], "../../../Marvel/Content".into(), vec![name.into()],
+        )));
+        assert!(listed("FX/SPARK.uasset").is_err());
+        assert_eq!(listed("Other/Spark.uasset").unwrap().len(), 2);
     }
 
     #[test]
