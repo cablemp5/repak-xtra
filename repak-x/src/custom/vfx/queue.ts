@@ -13,20 +13,9 @@ export const shownNeeds = (verdicts: Notice[], saved: Dismissals, norm: (p: stri
 export const actionNeeds = (verdicts: Notice[], _saved: Dismissals, norm: (p: string) => string = noticeKey) =>
   new Map(verdicts.filter(v => needsUpdater(v.path, v)).map(v => [norm(v.path), v.reason]))
 
-/** The rows whose notice is dismissed now, by `key` (a row's .utoc), each with the dismissal it is under. */
-export const dismissedKeys = (verdicts: Notice[], saved: Dismissals, key: (path: string) => string) =>
-  new Map(verdicts.filter(v => leavesUpdater(saved, v)).map(v => [key(v.path), dismissalId(saved[noticeKey(v.path)])]))
-
-/** The rows whose notice is dismissed now, by `key` (a row's .utoc), each with the dismissal it is under, matched to
- *  each row's own path (`rows`): an on and an off copy share one .utoc key. Old rule: by the verdicts' paths. */
-export const dismissedRows = (rows: { path: string }[], verdicts: Notice[], saved: Dismissals, same: (p: string) => string, key: (path: string) => string) => {
-  const out = new Map<string, string>()
-  for (const r of rows) {
-    const v = verdicts.find(x => same(x.path) === same(r.path))
-    if (v && leavesUpdater(saved, { ...v, path: r.path })) out.set(key(r.path), dismissalId(saved[noticeKey(r.path)]))
-  }
-  return out
-}
+/** Each dismissed main file and the dismissal its manual tick must match. */
+export const dismissedKeys = (verdicts: Notice[], saved: Dismissals) =>
+  new Map(verdicts.filter(v => leavesUpdater(saved, v)).map(v => [noticeKey(v.path), dismissalId(saved[noticeKey(v.path)])]))
 
 /** What a handoff ticks, and which of those count as ticked by hand (`byHand`). A Send by the user is their own choice,
  *  dismissed or not. The banner's list (`banner`) is the app's: a mod dismissed since it was listed stays out, and
@@ -75,13 +64,12 @@ if (import.meta.env.DEV) {
   console.assert(queueOf(['glow'], new Map([['glow', 'B']]), new Map([['glow', 'A']])).length === 0, 'a tick by hand holds for the one dismissal it was made under')
   console.assert(allPicked(['glow', 'mesh'], new Set(['mesh']), dismissed) && allPicked(['glow'], new Set(), dismissed), 'Select all is done once every row it would tick is ticked')
   console.assert(!allPicked(['glow', 'mesh'], new Set(), dismissed), 'Select all still has a row to tick')
-  // an off copy dismissed: the on copy beside it (one .utoc, one row key) keeps its notice and its ticks
   {
     const on = 'C:/m/Glow_9999999_P.pak', off = 'C:/m/Glow_9999999_P.bak_repak'
-    const saved = { [noticeKey(off)]: { stamp: 's', kind: 'vfx', reason: reasonHash('x') } }
-    const key = (p: string) => p.toLowerCase().replace(/\.(pak|bak_repak)$/, '.utoc')
-    const base = (p: string) => p.toLowerCase().replace(/\.(pak|bak_repak)$/, '')
-    console.assert(dismissedRows([{ path: on }], [{ path: off, kind: 'vfx', reason: 'x', stamp: 's' }], saved, base, key).size === 0, 'dismissing an off copy never takes the on copy out')
+    const rows = [on, off].map(path => ({ path, kind: 'vfx', reason: 'encrypted', stamp: 's' }))
+    const hidden = dismissedKeys(rows, { [noticeKey(off)]: { stamp: 's', kind: 'vfx', reason: reasonHash('encrypted') } })
+    const keys = rows.map(v => noticeKey(v.path))
+    console.assert(bulkPick(keys, hidden).join() === noticeKey(on) && queueOf(keys, hidden, none).join() === noticeKey(on), 'Select all and Update keep the on copy beside a dismissed off copy')
   }
   // the banner's handoff: a mod dismissed since the banner listed it stays out, and nothing counts as ticked by hand
   console.assert(JSON.stringify(handoffPicks(['glow', 'mesh'], true, new Map([['glow', 'A']]))) === JSON.stringify({ pick: ['mesh'], byHand: [] }), 'a banner handoff never ticks a dismissed mod')

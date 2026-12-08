@@ -211,6 +211,8 @@ for (const policy of ['bestEffort']) {
   assert.equal(result.outcome.status, 'failed')
 }
 // an unread asset blocks Best effort too, and leaves even a flagged mod as it was, on
+// a proven crash turns off the container the game loads, never just the picked copy (an off copy beside an on one sharing a .utoc)
+assert.match(source('src/custom/vfx/pipeline.ts'), /retireUnsafe\(o\.modPath, report\.error/, 'the proven-crash turn-off acts on the container')
 const unsafe = await repair('bestEffort', false, { unreadable: true, safeOff: true })
 assert.equal(unsafe.report.status, 'failed')
 assert.ok(!unsafe.calls.includes('xtra_vfx_place'), 'an unread asset blocks placement')

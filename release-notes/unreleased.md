@@ -3,6 +3,7 @@
 - Changed the Sounds page to put search, the count, and Make mod in one toolbar row with no title row
 - Added lobby meshes, skin card portraits, and per-mod portrait settings to the Galacta Converter
 - Fixed the Galacta Converter stopping after an interrupted write to its replaced-rows file
+- Fixed the Galacta Converter continuing after a failed skin list folder scan or losing a saved copy during cleanup
 - Fixed Galacta copies losing their source mod and portrait setting after an update, a failed update, or a Restore from Recently deleted
 - Added build status to each built-in before you turn it on, with a time estimate after its first measured build
 - Added a Sounds tab that replaces hit, kill, killstreak, healing, kill feed, alert, match, and announcer sounds with your own .wav, .mp3, or .ogg files or 16 built-in sounds, and makes them into a mod you install from the install card
@@ -154,8 +155,8 @@
 - Added Create a desktop shortcut to the installer's last page, next to Open, and the shortcut it makes counts as done in the app's setup
 - Fixed emote previews playing no sound when reading the game's sound names timed out after a game update: a timed-out read is tried once more on its own, and a read that still fails shows an error instead of saving a wrong preview
 - Changed the Galacta Converter's portrait controls to one Always, Mod's own, or Off setting on top and a menu on each row that names the skin card the mod gets, so one mod can use a different choice
-- Added Dismiss notice to a mod's right-click menu and details panel: after a confirm that says which notice it hides, every notice on the mod (Needs update, May crash, Broken, and Safety unknown) goes from its badge, the update banner, the Mod Updater's yellow dot, the Problems filter, and Needs an update until any of its files or the game version change or it gets a different notice, and Show notices again brings them back
+- Added Dismiss notice to a mod's right-click menu and details panel: after a confirm that says which notice it hides, every notice on that copy of the mod (Needs update, May crash, Broken, and Safety unknown) goes from its badge, the update banner, the Mod Updater's yellow dot, the Problems filter, and Needs an update until any of its files or the game version change or it gets a different notice, and Show notices again brings them back
 - Fixed Update VFX and Check for VFX update being offered on a Broken mod
 - Fixed a mod whose .utoc or .ucas alone changed keeping its old badges until the Library was refreshed
 - Added a tour step for the Mod Updater, KO Editor, Sounds, and Galacta Converter, and the welcome page now counts its steps from the setup it opens
-- Fixed screen shake and FOV slider mods getting Needs update and being changed by the Mod Updater: they are refused by the Mod Updater in one sentence and left as they are, and one whose files prove a crash shows May crash instead
+- Fixed screen shake and FOV slider mods getting Needs update or being changed by the Mod Updater: it reads each mod's files right before any change, refuses one it cannot read with Try again, and never replaces or removes a file it did not make
