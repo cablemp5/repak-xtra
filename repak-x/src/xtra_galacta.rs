@@ -8,7 +8,7 @@
 //! library re-encodes textures and mesh material slots a few bytes differently (measured 2026-11-01), and every .uexp
 //! is compared byte for byte with its source before packing. A skin may also link a lobby mesh and a skin card.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -77,6 +77,26 @@ fn kind_of(files: &[String]) -> Option<&'static str> {
     kind
 }
 
+/// What the Galacta window can say about a mod's skin card before it is converted, from the .utoc's file list:
+/// (it ships a card for a skin the conversion makes, it changes one skin). The skins are the ones build() makes (a
+/// gameplay mesh, a lobby mesh, or a skin's textures or materials), and a card counts only when it is a package at a
+/// path build() links (portrait_path). One skin is what build() needs to make a card from the game's.
+fn card_facts(files: &[String]) -> (bool, bool) {
+    let paths: Vec<String> = files.iter().filter_map(|f| {
+        let f = f.replace('\\', "/");
+        let rest = f.get(f.find("Marvel/Content/")?..)?;
+        f.ends_with(".uasset").then(|| game_path(rest.trim_end_matches(".uasset")))
+    }).collect();
+    let skins: HashSet<(String, String)> = paths.iter().filter_map(|path| {
+        let (hero, skin) = skin_of(path)?;
+        let lobby = path.to_ascii_lowercase().ends_with("_lobby") && short(path).to_ascii_lowercase().starts_with("sk_");
+        let parts = ["Textures/", "Materials/"].iter().any(|d| path.contains(&format!("/{skin}/{d}")));
+        (path.eq_ignore_ascii_case(&mesh_of(&hero, &skin)) || lobby || parts).then_some((hero, skin))
+    }).collect();
+    let own = paths.iter().any(|p| skins.iter().any(|(hero, skin)| portrait_path(p, hero, skin)));
+    (own, skins.len() == 1)
+}
+
 /// A name with only what a Windows file name can hold, for "<name> (Galacta)".
 fn file_safe(name: &str) -> String {
     let s: String = name.chars().filter(|c| !c.is_control() && !r#"<>:"/\|?*"#.contains(*c)).collect();
@@ -129,8 +149,13 @@ fn same_dir(a: &Path, b: &Path) -> bool {
 pub struct PortraitPrefs {
     #[serde(default)]
     pub mode: PortraitMode,
+    /// A mod's own choice in place of `mode`: true is Always, false is Off
     #[serde(default)]
     pub overrides: BTreeMap<String, bool>,
+    /// Mods set to Mod's own by hand. Beside `overrides`, never in it, so an older build (bool overrides only) still
+    /// reads the whole store and treats these mods as following the setting.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub own: BTreeSet<String>,
     #[serde(default)]
     pub pending: BTreeMap<String, bool>,
 }
@@ -154,6 +179,9 @@ impl GalactaState {
     }
 
     fn effective_portrait_mode(&self, owner: &str, source: Option<&Path>) -> PortraitMode {
+        if self.portraits.own.contains(owner) {
+            return PortraitMode::Own;
+        }
         let override_val = self.portraits.overrides.get(owner).copied().or_else(|| {
             source.and_then(|p| self.portraits.overrides.get(&legacy_portrait_key(p)).copied())
         });
@@ -166,6 +194,7 @@ impl GalactaState {
 
     fn has_portrait_state(&self, owner: &str, legacy_key: &str) -> bool {
         self.portraits.overrides.contains_key(owner)
+            || self.portraits.own.contains(owner)
             || self.portraits.pending.contains_key(owner)
             || self.portraits.overrides.contains_key(legacy_key)
             || self.portraits.pending.contains_key(legacy_key)
@@ -1340,6 +1369,10 @@ pub struct Listed {
     kind: &'static str,
     /// Its Galacta version is already beside it
     made: bool,
+    /// It ships its own skin card (card_facts)
+    own_card: bool,
+    /// It changes one skin, so a card can be made from the game's (card_facts)
+    one_skin: bool,
 }
 
 /// The Library's mods a Galacta version can be made from (a hero's gameplay mesh, or a skin's textures or materials),
@@ -1368,7 +1401,8 @@ pub async fn xtra_galacta_list(state: State<'_, Arc<Mutex<AppState>>>) -> Result
             // the mod list leaves the hero empty for most mods: it comes from their details, as in the Encrypt window
             let hero = m.character_name.clone().filter(|c| !c.is_empty())
                 .or_else(|| crate::compute_mod_details(&m.path, &state).ok().map(|d| d.character_name).filter(|c| !c.is_empty()));
-            Some(Listed { path: m.path.to_string_lossy().into_owned(), owner, name, enabled: m.enabled, hero, modified: m.modified_date, kind, made })
+            let (own_card, one_skin) = card_facts(&files);
+            Some(Listed { path: m.path.to_string_lossy().into_owned(), owner, name, enabled: m.enabled, hero, modified: m.modified_date, kind, made, own_card, one_skin })
         }).collect())
     }).await
 }
@@ -2240,6 +2274,51 @@ mod tests {
             check_orphan_copy(&v1_main, &original_owner).unwrap();
             assert_eq!(effective_portrait_mode(&original_owner, Some(&v1_main)).unwrap(), PortraitMode::Off);
         });
+    }
+
+    #[test]
+    fn the_list_says_whether_a_mod_ships_its_own_card() {
+        let v = |f: &[&str]| f.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let c = "../../../Marvel/Content/Marvel/Characters/1026";
+        let ui = "../../../Marvel/Content/Marvel/UI/Textures/SkinIcon";
+        let mesh = format!("{c}/1026001/Meshes/SK_1026_1026001.uasset");
+        let card = format!("{ui}/T_1026001.uasset");
+        assert_eq!(card_facts(&v(&[&mesh, &card])), (true, true));
+        assert_eq!(card_facts(&v(&[&mesh])), (false, true), "a mesh alone");
+        assert_eq!(card_facts(&v(&[&mesh, &format!("{ui}/T_1026002.uasset")])), (false, true), "another skin's card");
+        assert_eq!(card_facts(&v(&[&mesh, &format!("{ui}/T_1026001.ubulk")])), (false, true), "only a package counts");
+        // a skin the conversion never makes: only its physics asset is in the mod
+        let physics = format!("{c}/1026002/Meshes/PA_1026_1026002.uasset");
+        assert_eq!(card_facts(&v(&[&mesh, &physics, &format!("{ui}/T_1026002.uasset")])), (false, true), "a card for a skin it does not make");
+        // two skins: no card is made from the game's (build's single_skin), but a shipped card still counts
+        let second = format!("{c}/1026002/Textures/T_Body_D.uasset");
+        assert_eq!(card_facts(&v(&[&mesh, &second])), (false, false));
+        assert_eq!(card_facts(&v(&[&mesh, &second, &card])), (true, false));
+    }
+
+    #[test]
+    fn mods_own_by_hand_is_saved_where_an_older_build_still_reads_the_store() {
+        let mut prefs = PortraitPrefs { mode: PortraitMode::On, ..Default::default() };
+        prefs.overrides.insert("GOff".into(), false);
+        prefs.own.insert("GOwn".into());
+        let state = GalactaState { owners: [("GRaw".to_string(), "GOwn".to_string())].into(), next_id: 7, portraits_saved: true, portraits: prefs };
+        assert_eq!(state.effective_portrait_mode("GOwn", None), PortraitMode::Own);
+        assert_eq!(state.effective_portrait_mode("GOff", None), PortraitMode::Off);
+        assert_eq!(state.effective_portrait_mode("GNone", None), PortraitMode::On, "no choice of its own: the setting");
+        assert!(state.has_portrait_state("GOwn", "x"), "a replacement keeps a mod set to Mod's own");
+        let saved = serde_json::to_string(&state).unwrap();
+        assert_eq!(serde_json::from_str::<GalactaState>(&saved).unwrap(), state);
+        // the store as an older build reads it: overrides of bools only, unknown fields ignored
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct OldPrefs { #[allow(dead_code)] mode: PortraitMode, overrides: BTreeMap<String, bool> }
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct OldState { owners: BTreeMap<String, String>, next_id: u64, portraits: OldPrefs }
+        let old: OldState = serde_json::from_str(&saved).expect("an older build still reads the whole store");
+        assert_eq!((old.owners.len(), old.next_id), (1, 7));
+        assert_eq!(old.portraits.overrides.get("GOff"), Some(&false));
+        assert!(!old.portraits.overrides.contains_key("GOwn"), "the older build sees no choice for it and follows the setting");
     }
 }
 
