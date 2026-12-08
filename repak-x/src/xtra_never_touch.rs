@@ -34,6 +34,7 @@ fn package_key(key: &str) -> Option<String> {
 
 /// A camera shake of the game (CameraShake_*, 2206CameraShakeClass, camera_shake, and CS_ files in a CameraShake
 /// folder), never a recoil one, nor a picture, material, model or effect whose name holds the word.
+#[allow(clippy::case_sensitive_file_extension_comparisons)] // `key` is a game_key, lowercased already
 fn is_shake(key: &str) -> bool {
     let (folder, name) = key.rsplit_once('/').unwrap_or(("", key));
     if !name.ends_with(".uasset") || name.contains("recoil") || ["t_", "m_", "mi_", "mf_", "sk_", "sm_", "ns_", "ne_"].iter().any(|p| name.starts_with(p)) {
@@ -43,6 +44,7 @@ fn is_shake(key: &str) -> bool {
 }
 
 /// An FOV slider's own Blueprints: the game's FOV folder at the root of its content.
+#[allow(clippy::case_sensitive_file_extension_comparisons)] // `key` is a game_key, lowercased already
 fn is_fov(key: &str) -> bool {
     key.starts_with("fov/") && (key.ends_with(".uasset") || key.ends_with(".umap"))
 }
