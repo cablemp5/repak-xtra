@@ -568,6 +568,7 @@ function LoadoutsHome(p: LoadoutProps) {
       {hidden}
       {/* repakxtra: three parts that never collide: the title row and the view controls on top, the actions on their own
           row under the title (one line of nine buttons wrapped unevenly at most window widths) */}
+      <h2 className="xtra-sr-only">Loadouts</h2>{/* the page's heading for screen readers, outside the head's grid */}
       <header className="lo-screen-head is-untitled" ref={fitGrid}>{/* fit.ts: the actions take their own row when the one row would not fit */}
         <div className="lo-head-main">
           <div className="lo-title-row">

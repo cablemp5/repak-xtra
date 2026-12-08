@@ -12,6 +12,7 @@ import { firstRun, savedItem } from './storageCarryOver'
 import nexusLogo from './logos/nexus.png'
 import { RarityIcon } from './icons/rivals'
 import { skinRarity } from './skinRarity'
+import './skeletons.css' // the loading rows' look, here too: the other screens that bring it load later
 
 type Details = { character_name?: string; category?: string }
 type Character = { name: string; id: string; skinid?: string; skin_name?: string }
@@ -26,6 +27,8 @@ type Props = {
   characterData: Character[]
   /** The mods are still being read: the sections hold their place with skeleton rows */
   loading?: boolean
+  /** How many mods are listed: no more skeleton rows than that, so a small library's rows land where they will stay */
+  loadingCount?: number
 }
 
 /** A section's rows while the mods are read (skeletons.css .sk-row): a round lead like a portrait, then a name */
@@ -112,6 +115,8 @@ export default function FilterPanel(p: Props) {
   const specials = p.availableCharacters.filter(c => SPECIAL[c])
   const visibleHeroes = showAllHeroes ? heroes : heroes.slice(0, COLLAPSED_HEROES)
   const active = p.selectedCharacters.size + p.selectedCategories.size
+  const skeleton = Boolean(p.loading) && heroes.length === 0 && specials.length === 0 && p.availableCategories.length === 0
+  const shown = p.loadingCount ?? COLLAPSED_HEROES + 1
 
   const row = (key: string, label: string, count: number | undefined, pressed: boolean, onClick: () => void, lead: React.ReactNode, trail?: React.ReactNode) => (
     <div className="fp-row-wrap" key={key}>
@@ -136,14 +141,12 @@ export default function FilterPanel(p: Props) {
         )}
       </div>
 
-      {/* the mods are still being read: Heroes and Types hold their place, so nothing jumps when they arrive */}
-      {p.loading && heroes.length === 0 && specials.length === 0 && p.availableCategories.length === 0 && <>
-        <span className="xtra-sr-only" role="status">Reading your mods</span>
-        {section('heroes', 'Heroes', 0, <>{skeletonRows(SKELETON_HEROES, true)}<div className="fp-more sk-row fp-sk-more" aria-hidden="true"><span className="sk-line" /></div></>)}
-        {section('types', 'Types', 0, skeletonRows(SKELETON_TYPES, false))}
-      </>}
-
-      {(heroes.length > 0 || specials.length > 0) && section('heroes', 'Heroes', p.selectedCharacters.size, <>
+      {/* the mods are still being read: Heroes and Types hold their place with skeleton rows (as many as the mods listed
+          allow, a hero's Show all line past six), and the same heading buttons stay mounted, so focus and folds carry over */}
+      {(skeleton || heroes.length > 0 || specials.length > 0) && section('heroes', 'Heroes', p.selectedCharacters.size, skeleton
+        ? <>{skeletonRows(SKELETON_HEROES.slice(0, Math.min(COLLAPSED_HEROES, shown)), true)}
+            {shown > COLLAPSED_HEROES && <div className="fp-more sk-row fp-sk-more" aria-hidden="true"><span className="sk-line" /></div>}</>
+        : <>
       {visibleHeroes.map(h => {
         const ids = [h.name, ...h.skins]
         const pressed = ids.some(id => p.selectedCharacters.has(id))
@@ -182,7 +185,9 @@ export default function FilterPanel(p: Props) {
         () => p.setSelectedCharacters(toggled(p.selectedCharacters, [s])), <span className="fp-avatar fp-avatar-empty" />))}
       </>)}
 
-      {p.availableCategories.length > 0 && section('types', 'Types', p.selectedCategories.size, <>
+      {(skeleton || p.availableCategories.length > 0) && section('types', 'Types', p.selectedCategories.size, skeleton
+        ? skeletonRows(SKELETON_TYPES.slice(0, shown), false)
+        : <>
       {p.availableCategories.filter(cat => cat !== GALACTA).map(cat =>
         row(cat, cat, typeCounts[cat], p.selectedCategories.has(cat),
           () => p.setSelectedCategories(toggled(p.selectedCategories, [cat])),

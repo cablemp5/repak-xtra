@@ -63,7 +63,9 @@ export const PACK_ICON: Record<ThemeName, typeof Bell> = { default: Bell, mech: 
 const storageKey = (key: string) => `repakxtra.show.${key}`
 const listeners = new Set<() => void>()
 
-const isOn = (key: string) => { const v = savedItem(storageKey(key)); return v === null ? Boolean(PREFS.find(p => p.key === key)?.on) : v === '1' }
+/** A show/hide pref from what is saved: nothing saved is its default, else the saved '1' or '0'. */
+const resolvePref = (key: string, saved: string | null) => saved === null ? Boolean(PREFS.find(p => p.key === key)?.on) : saved === '1'
+const isOn = (key: string) => resolvePref(key, savedItem(storageKey(key)))
 const getScale = () => { const s = Number(savedItem(SCALE_KEY)); return SCALES.includes(s) ? s : 100 }
 const tagsHidden = () => savedItem(HIDE_TAGS_KEY) === '1'
 const soundOn = () => savedItem(SOUND_KEY) !== '0'
@@ -503,10 +505,6 @@ if (import.meta.env.DEV) {
   console.assert([864, 1080, 1440, 2160].map(scaleFor).join() === '90,90,100,110', 'scaleFor: 1080p 90, 1440p 100, 4K 110')
   // Galacta Converter, KO Editor, Sounds, and Mod Updater show by default, and a choice already saved stands
   const shownByDefault = ['galacta', 'ko-tab', 'sounds-tab', 'vfx-updater']
-  const saved = shownByDefault.map(k => localStorage.getItem(storageKey(k)))
-  shownByDefault.forEach(k => localStorage.removeItem(storageKey(k)))
-  console.assert(shownByDefault.every(isOn), 'Galacta Converter, KO Editor, Sounds, and Mod Updater show by default')
-  shownByDefault.forEach(k => localStorage.setItem(storageKey(k), '0'))
-  console.assert(!shownByDefault.some(isOn), 'a saved choice to hide them stays hidden')
-  shownByDefault.forEach((k, i) => saved[i] === null ? localStorage.removeItem(storageKey(k)) : localStorage.setItem(storageKey(k), saved[i]!))
+  console.assert(shownByDefault.every(k => resolvePref(k, null)), 'Galacta Converter, KO Editor, Sounds, and Mod Updater show by default')
+  console.assert(shownByDefault.every(k => !resolvePref(k, '0') && resolvePref(k, '1')), 'a saved choice stands')
 }

@@ -427,7 +427,7 @@ function App() {
   const [selectedCategories, setSelectedCategories] = useState<Set<string>>(new Set()) // category strings
   const [availableCharacters, setAvailableCharacters] = useState<any[]>([])
   const [availableCategories, setAvailableCategories] = useState<string[]>([])
-  const [filtersRead, setFiltersRead] = useState(false) // repakxtra: the first details pass ended, so Filters stop showing skeleton rows
+  const [filtersReadFor, setFiltersReadFor] = useState<string | null>(null) // repakxtra: the mods folder whose first details pass ended, so Filters stop showing skeleton rows for it
   const [showCharacterFilters, setShowCharacterFilters] = useState(false)
   const [showTypeFilters, setShowTypeFilters] = useState(false)
 
@@ -1906,6 +1906,7 @@ function App() {
       return (shownList.current ?? first).length // repakxtra: the list on screen, when the folder changed during the reads
     } catch (error) {
       uiLog.error('Startup', `Startup failed partway through: ${error}`)
+      setFiltersReadFor(modsRoot()) // repakxtra: no skeleton rows left up when the list was never asked for
       return 0
     }
   }
@@ -1964,7 +1965,7 @@ function App() {
       uiLog.error('Mods', `Could not load the mod list: ${error}`)
       setStatus('Error loading mods: ' + error)
       alert.error('Could not load mods', String(error)) // repakxtra: a toast, not only the log bar's status line
-      setFiltersRead(true) // repakxtra: no skeleton rows waiting on a list that will not come
+      setFiltersReadFor(modsRoot()) // repakxtra: no skeleton rows waiting on a list that will not come
       return []
     } finally {
       if (--loadsRunning.current === 0) { // repakxtra: not while another load is still at work
@@ -1991,7 +1992,7 @@ function App() {
     if (!Array.isArray(modList) || modList.length === 0) {
       setAvailableCharacters([])
       setAvailableCategories([])
-      setFiltersRead(true) // repakxtra
+      setFiltersReadFor(modsRoot()) // repakxtra
       return
     }
 
@@ -2082,7 +2083,7 @@ function App() {
       console.error('Failed to preload mod details:', e)
     } finally {
       setDetailsLoading(false)
-      if (newest()) setFiltersRead(true) // repakxtra
+      if (newest()) setFiltersReadFor(modsRoot()) // repakxtra
       void checkUnreadable(alert, path => stableDeleteMod(path)) // repakxtra: mods skipped because they closed the app
     }
   }
@@ -4332,7 +4333,8 @@ function App() {
                   setSelectedCategories={setSelectedCategories}
                   modDetails={modDetails}
                   characterData={characterData}
-                  loading={!filtersRead && (!gamePathLoaded || Boolean(gamePath)) /* repakxtra: skeleton rows until the first read */}
+                  loading={!gamePathLoaded || (Boolean(gamePath) && filtersReadFor !== modsRoot()) /* repakxtra: skeleton rows until this folder's first read */}
+                  loadingCount={mods.length}
                 />
               </div>
               {/* Vertical Resize Handle */}
