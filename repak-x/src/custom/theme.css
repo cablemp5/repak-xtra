@@ -1282,12 +1282,15 @@ section.snd-screen .snd-toolbar .snd-total { min-width: 0; overflow: hidden; tex
 .snd-icon:not([data-state="rest"]) .t-icon[data-icon="rest"] { opacity: 0; filter: blur(var(--icon-swap-blur)); transform: scale(var(--icon-swap-start-scale)); }
 .snd-icon[data-state="rest"]:is(:hover, :focus-visible):not(:disabled) .t-icon[data-icon="play"],
 .snd-icon[data-state="load"] .t-icon[data-icon="load"], .snd-icon[data-state="stop"] .t-icon[data-icon="stop"] { opacity: 1; filter: none; transform: none; }
-.snd-icon:is([data-state="load"], [data-state="stop"]), .snd-icon[data-state="rest"]:is(:hover, :focus-visible):not(:disabled) { color: var(--text-primary); }
-.snd-icon.has-portrait .t-matrix { color: #fff; }   /* the loader reads over a face */
+.snd-slot.is-set .snd-icon[data-state="rest"] { color: var(--accent-primary); }   /* a filled slot's speaker, at rest only: Play, the loader, and Stop take the text color */
+.snd-slot .snd-icon:is([data-state="load"], [data-state="stop"]), .snd-icon[data-state="rest"]:is(:hover, :focus-visible):not(:disabled) { color: var(--text-primary); }
+/* over a face's dark scrim Play, the loader, and Stop are white in every theme */
+.snd-slot .snd-icon.has-portrait:is([data-state="load"], [data-state="stop"]), .snd-icon.has-portrait[data-state="rest"]:is(:hover, :focus-visible):not(:disabled) { color: #fff; }
+.snd-icon.has-portrait .t-matrix { color: #fff; }   /* the loader too (it draws in the accent of its own) */
+.snd-icon:not([data-state="load"]) .t-matrix i { animation: none; }   /* an idle slot's loader runs nothing */
 .snd-icon.has-portrait::after { content: ""; position: absolute; inset: 0; background: rgba(0, 0, 0, 0.72); opacity: 0; transition: opacity var(--icon-swap-dur) var(--icon-swap-ease); }
 .snd-icon.has-portrait:is([data-state="load"], [data-state="stop"])::after, .snd-icon.has-portrait[data-state="rest"]:is(:hover, :focus-visible):not(:disabled)::after { opacity: 1; }
 html[data-motion="off"] .snd-icon.has-portrait::after { transition: none; }
-.snd-slot.is-set .snd-icon { color: var(--accent-primary); }
 .snd-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
 .snd-name { font-size: 13px; font-weight: 600; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .snd-in { font-weight: 400; color: var(--text-secondary); }
