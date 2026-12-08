@@ -107,7 +107,7 @@ fn begin_in(dir: &Path, plan: &Plan) -> Result<Open, String> {
     let noted = Plan { trash: plan.trash.clone(), trashed: plan.trashed.clone(), renames: plan.renames.clone(), strict: crate::xtra_lock::strict(), ids, prints };
     let text = serde_json::to_vec(&noted).map_err(|e| e.to_string())?;
     // whole before it gets its name, so a plan that does not parse is never one of a swap that started
-    let written = std::fs::File::create(&part).and_then(|mut f| f.write_all(&text).and_then(|()| f.sync_all())).and_then(|()| std::fs::rename(&part, &path));
+    let written = std::fs::File::create(&part).and_then(|mut f| f.write_all(&text).and_then(|()| f.sync_all())).and_then(|()| crate::xtra_bundle::move_new(&part, &path)); // a new name of its own
     if let Err(e) = written {
         let _ = std::fs::remove_file(&part);
         return Err(format!("Could not note the swap before it starts: {e}"));
@@ -282,7 +282,7 @@ fn recover_in(dir: &Path, mods_folder: &Path) -> (Vec<String>, bool) {
                 if originals_turn && stays.contains(&the_mod(from)) {
                     continue;
                 }
-                if let Err(e) = free(from, mods_folder).and_then(|free| if free { std::fs::rename(to, from) } else { Ok(()) }) {
+                if let Err(e) = free(from, mods_folder).and_then(|free| if free { crate::xtra_bundle::move_new(to, from) } else { Ok(()) }) {
                     stuck.push(format!("{} could not go back to {} ({e})", to.display(), from.display()));
                 }
             }
@@ -292,7 +292,7 @@ fn recover_in(dir: &Path, mods_folder: &Path) -> (Vec<String>, bool) {
         let mut rest: Vec<&(PathBuf, PathBuf)> = updates().filter(|i| !lost.is_empty() && same(*i, &plan.renames[*i].0)).map(|i| &plan.renames[i]).collect();
         rest.sort_by_key(|(_, to)| crate::xtra_bundle::is_main(to));
         for (from, to) in rest.iter().filter(|_| finish) {
-            if let Err(e) = free(to, mods_folder).and_then(|free| if free { std::fs::rename(from, to) } else { Ok(()) }) {
+            if let Err(e) = free(to, mods_folder).and_then(|free| if free { crate::xtra_bundle::move_new(from, to) } else { Ok(()) }) {
                 stuck.push(format!("{} could not go to {} ({e})", from.display(), to.display()));
             }
         }
@@ -356,7 +356,7 @@ fn recover_in(dir: &Path, mods_folder: &Path) -> (Vec<String>, bool) {
         } else if stuck.is_empty() {
             // set aside, so it is said once and not at every start
             let kept = dir.join("unrecovered");
-            if let Err(e) = std::fs::create_dir_all(&kept).and_then(|()| std::fs::rename(&path, kept.join(path.file_name().unwrap_or_default()))) {
+            if let Err(e) = std::fs::create_dir_all(&kept).and_then(|()| crate::xtra_bundle::move_new(&path, &kept.join(path.file_name().unwrap_or_default()))) {
                 log::warn!("[swap journal] {} could not be set aside: {e}", path.display());
             }
             all.push(format!("A change to mods was cut short, and these files are no longer where it left them: {}. {}", names(lost),
@@ -857,6 +857,28 @@ mod tests {
         assert_eq!(recover_in(&j, d.path()), (vec![], false));
         assert_eq!((std::fs::read_to_string(&a).unwrap().as_str(), std::fs::read_dir(&j).unwrap().count()), ("a", 0));
         assert!(!reachable(Path::new(r"Q:\no such drive\A_P.pak")) || Path::new(r"Q:\").exists());
+    }
+
+    #[test]
+    fn recovery_never_lands_on_a_name_another_program_filled_and_keeps_its_record() {
+        // cut short after the swap. At the next start the original goes back to its name, but another program took that
+        // name between the check and the move: that file stays, the original keeps its new name, and the plan stays to say so
+        let d = tempfile::tempdir().unwrap();
+        let (j, mods) = (d.path().join("journal"), d.path().join("mods"));
+        std::fs::create_dir_all(&mods).unwrap();
+        let (orig, broken, tmp) = (mods.join("A.utoc"), mods.join("A_BROKEN.utoc"), mods.join("A.utoc.repakxtra-tmp"));
+        std::fs::write(&orig, b"original").unwrap();
+        std::fs::write(&tmp, b"update").unwrap();
+        let plan = Plan { trash: None, trashed: vec![], renames: vec![(orig.clone(), broken.clone()), (tmp.clone(), orig.clone())], ..Default::default() };
+        std::mem::forget(begin_in(&j, &plan).unwrap());
+        std::fs::rename(&orig, &broken).unwrap();
+        std::fs::rename(&tmp, &orig).unwrap();
+        let _race = crate::xtra_bundle::tests::Race::on(vec![(orig.clone(), "came later")]);
+        let (said, _) = recover_in(&j, d.path());
+        assert!(!said.is_empty(), "said");
+        assert_eq!(std::fs::read(&orig).unwrap(), b"came later", "never replaced");
+        assert_eq!(std::fs::read(&broken).unwrap(), b"original", "the original keeps the name it had");
+        assert_eq!(std::fs::read_dir(&j).unwrap().filter(|e| e.as_ref().unwrap().path().is_file()).count(), 1, "the plan is kept for the next start");
     }
 
     #[test]

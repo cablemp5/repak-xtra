@@ -797,7 +797,7 @@ export function VfxUpdaterPanel() {
       // a mod an older Mod Updater marked _UNSUPPORTED, updated after all: its update lost the mark as it was placed, behind
       // the Mod Updater's door (xtra_vfx.rs place_with), unless that name was taken, which the Log says
       const fixedFile = r.placed?.fixed
-      if (fixedFile && isUnsupported(fixedFile)) addLog('Its update keeps the _UNSUPPORTED name: the name without it is taken.', 'warning')
+      if (fixedFile && isUnsupported(fixedFile)) addLog('Its update keeps the _UNSUPPORTED name.', 'warning')
       if (r.placed) await emitTo('main', FIXED_EVENT, { from: r.placed.source, to: fixedFile!, swap: true, original: r.placed.original } satisfies Fixed).catch(e => addLog(`Loadouts may still point at the old copy. Re-add the updated mod to them: ${e}`, 'warning')) // repakxtra: said, not swallowed
       // an update named _UPDATED is a new file and its original leaves the list: its result moves with it
       const moveTo = (file: string) => {

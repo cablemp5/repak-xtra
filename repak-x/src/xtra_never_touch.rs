@@ -103,23 +103,25 @@ pub(crate) fn native_read(index: &Path) -> Result<Listing, String> {
 
 /// The mods `touched` belongs to, each once, with the indexes that say what it is: every main file under any of its
 /// names (on, off, .pak.bak_repak, .pak_disabled) and its .utoc, the ones that exist, all of them (the same set the
-/// Library's listing reads, the .pak of a hybrid too). A mod none of whose files exist is left out (nothing of it moves).
-/// One with files but no index (a lone .ucas) has none, so it cannot be told.
+/// Library's listing reads, the .pak of a hybrid too). Which mod a file is comes from xtra_bundle::owner, the rule the
+/// placement moves by: an older tool's X.pak.bak_repak beside X.pak.utoc is the mod X.pak's. A mod none of whose files
+/// exist is left out (nothing of it moves). One with files but no index (a lone .ucas), or a file whose mod cannot be
+/// told, has none, so it cannot be told.
 fn bundles(touched: &[PathBuf]) -> Vec<Vec<PathBuf>> {
     let mut seen: Vec<PathBuf> = Vec::new();
     let mut out = Vec::new();
     for f in touched {
-        let base = crate::xtra_bundle::base(f);
+        let Some(base) = crate::xtra_bundle::owner(f) else {
+            out.push(Vec::new()); // whose it is cannot be told: unknown
+            continue;
+        };
         if seen.iter().any(|b| crate::xtra_bundle::same_name(b, &base)) {
             continue;
         }
-        seen.push(base);
-        let mut idx: Vec<PathBuf> = crate::xtra_bundle::mains(f).into_iter().filter(|p| p.is_file()).collect();
-        let utoc = crate::xtra_bundle::companion(f, "utoc");
-        if utoc.is_file() {
-            idx.push(utoc);
-        }
-        if !idx.is_empty() || f.exists() || crate::xtra_bundle::companion(f, "ucas").is_file() {
+        seen.push(base.clone());
+        let files = crate::xtra_bundle::bundle_files(&base);
+        let idx: Vec<PathBuf> = files.iter().filter(|p| crate::xtra_bundle::is_main(p) || p.extension().is_some_and(|x| x.eq_ignore_ascii_case("utoc"))).cloned().collect();
+        if !idx.is_empty() || !files.is_empty() || f.exists() {
             out.push(idx);
         }
     }
@@ -128,14 +130,22 @@ fn bundles(touched: &[PathBuf]) -> Vec<Vec<PathBuf>> {
 
 /// What one mod is by its indexes read now. A protected package in any index that reads wins (Some(true)), whatever
 /// the others say. Unknown (None) only when none proves it and one cannot be read, or the mod has no index. Else Some(false).
+fn is_utoc(i: &Path) -> bool {
+    i.extension().is_some_and(|x| x.eq_ignore_ascii_case("utoc"))
+}
+
 fn classify(idx: &[PathBuf], read: Read) -> Option<bool> {
     if idx.is_empty() {
         return None;
     }
     let mut unread = false;
+    let has_utoc = idx.iter().any(|i| is_utoc(i));
     for i in idx {
         match read(i) {
             Ok(l) if never_touch(&l.paths()) => return Some(true),
+            // an index that lists nothing proves nothing: a .utoc, or the .pak of a mod with no .utoc, is unread then. An
+            // IoStore stub beside a .utoc that reads lists nothing of its own, which is fine
+            Ok(l) if l.files.is_empty() && (is_utoc(i) || !has_utoc) => unread = true,
             Ok(_) => {}
             Err(_) => unread = true,
         }
@@ -148,37 +158,13 @@ pub(crate) const UNSURE: &str = "The Mod Updater could not read this mod's files
 /// What it says when a file it would put in place would land on another file.
 pub(crate) const OCCUPIED: &str = "Another file is already where the Mod Updater would put this one, so it left both as they are. Move one of them, then try again.";
 
-/// Renames `from` to `to`, never over a file there: it fails when `to` exists, also one made after a check (Windows
-/// MoveFileEx without replace, one step). A name that only changes case is the same file.
-pub(crate) fn move_new(from: &Path, to: &Path) -> std::io::Result<()> {
-    #[cfg(windows)]
-    {
-        use std::os::windows::ffi::OsStrExt;
-        #[link(name = "kernel32")]
-        extern "system" {
-            fn MoveFileExW(existing: *const u16, new: *const u16, flags: u32) -> i32;
-        }
-        let wide = |p: &Path| p.as_os_str().encode_wide().chain(Some(0)).collect::<Vec<u16>>();
-        let (a, b) = (wide(from), wide(to));
-        // SAFETY: two NUL-terminated wide strings that live across the call; flags 0 never replaces
-        if unsafe { MoveFileExW(a.as_ptr(), b.as_ptr(), 0) } != 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
-    }
-    #[cfg(not(windows))]
-    {
-        if to.exists() && !crate::xtra_bundle::same_name(from, to) {
-            return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, format!("{} already exists", to.display())));
-        }
-        std::fs::rename(from, to)
-    }
-}
-
 /// What the door gives: the only way the Mod Updater's code changes a mod's files (xtra_vfx place_with and switch,
 /// xtra_encrypt decrypt_with). Only `guarded` makes one, so no change can skip it. A rename never replaces.
 pub(crate) struct Pass(());
 
 impl Pass {
     pub(crate) fn rename(&self, from: &Path, to: &Path) -> std::io::Result<()> {
-        move_new(from, to)
+        crate::xtra_bundle::move_new(from, to)
     }
     pub(crate) fn discard(&self, trash: &Path, f: &Path) -> std::io::Result<()> {
         crate::xtra_trash::discard(trash, f)
@@ -425,6 +411,36 @@ mod tests {
         let game = put(d.path(), "M_9999999_P.pak", "");
         assert!(cached_with(&game, &fake));
         assert!(!cached_with(&put(d.path(), "X_9999999_P.pak", "!"), &fake), "unreadable: no mark");
+    }
+
+    #[test]
+    fn an_index_that_lists_nothing_proves_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let e = |r: Result<Pass, String>| r.err();
+        // an empty .utoc
+        put(d.path(), "E_9999999_P.utoc", "");
+        let pak = put(d.path(), "E_9999999_P.pak", GLOW);
+        assert_eq!(e(guarded_with(&[pak], &[], &fake)), Some(crate::xtra_ops::refused(UNSURE)));
+        // an empty .pak with no .utoc
+        let lone = put(d.path(), "P_9999999_P.pak", "");
+        assert_eq!(e(guarded_with(&[lone], &[], &fake)), Some(crate::xtra_ops::refused(UNSURE)));
+        // an IoStore stub listing nothing beside a .utoc that reads: fine
+        put(d.path(), "S_9999999_P.utoc", GLOW);
+        let stub = put(d.path(), "S_9999999_P.pak", "");
+        assert!(guarded_with(&[stub], &[], &fake).is_ok());
+    }
+
+    #[test]
+    fn an_older_tools_off_copy_is_read_with_its_own_container() {
+        // A_UPDATED_9999999_P.pak.bak_repak beside A_UPDATED_9999999_P.pak.utoc is the mod A_UPDATED_9999999_P.pak: its
+        // container is the one read, not a .utoc named for A_UPDATED_9999999_P
+        let d = tempfile::tempdir().unwrap();
+        let off = put(d.path(), "A_UPDATED_9999999_P.pak.bak_repak", GLOW);
+        put(d.path(), "A_UPDATED_9999999_P.pak.utoc", FOV);
+        put(d.path(), "A_UPDATED_9999999_P.pak.ucas", "");
+        assert_eq!(guarded_with(&[off.clone()], &[], &fake).err(), Some(refusal()));
+        put(d.path(), "A_UPDATED_9999999_P.utoc", GLOW);
+        assert_eq!(guarded_with(&[off], &[], &fake).err(), Some(crate::xtra_ops::refused(UNSURE)), "both containers there: whose it is cannot be told");
     }
 
     #[test]

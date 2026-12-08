@@ -40,7 +40,7 @@ pub(crate) fn move_file_if(from: &Path, to: &Path, same_drive: bool, allowed: &d
         // a rename would replace it, also in an undo: a file that took the name meanwhile is never lost
         return Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("{} is there again", to.display())));
     }
-    if same_drive && crate::xtra_never_touch::move_new(from, to).is_ok() { // repakxtra: never over a file that took the name since
+    if same_drive && crate::xtra_bundle::move_new(from, to).is_ok() { // repakxtra: never over a file that took the name since
         return Ok(());
     }
     let id = crate::xtra_galacta::id_before_copy(from);
@@ -459,8 +459,8 @@ fn adopt_flat(root: &Path) {
             let trashed = sidecar.with_extension("");
             let (Some(t), Some(s)) = (trashed.file_name(), sidecar.file_name()) else { continue };
             // the data first: a record never points at data that stayed behind
-            if fs::rename(&trashed, dir.join(t)).is_ok() && fs::rename(&sidecar, dir.join(s)).is_err() {
-                let _ = fs::rename(dir.join(t), &trashed); // put it back beside its record
+            if crate::xtra_bundle::move_new(&trashed, &dir.join(t)).is_ok() && crate::xtra_bundle::move_new(&sidecar, &dir.join(s)).is_err() {
+                let _ = crate::xtra_bundle::move_new(&dir.join(t), &trashed); // put it back beside its record
             }
         }
         release_if_empty(&dir);
@@ -741,7 +741,7 @@ fn name_copy(part: &Path, to: &Path) -> io::Result<()> {
             Ok(())
         }
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists || to.exists() => Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("{} is there again", to.display()))),
-        Err(_) => fs::rename(part, to), // a drive without hard links
+        Err(_) => crate::xtra_bundle::move_new(part, to), // a drive without hard links: never over a file that took the name
     }
 }
 
@@ -809,14 +809,14 @@ fn restore_whole(records: &[(PathBuf, PathBuf, PathBuf)], same_drive: bool) -> R
             // a copy has a new file id: its Galacta owner follows it once it is in place
             Some(part) => name_copy(part, &r.2).inspect(|()| crate::xtra_galacta::carry_owner(crate::xtra_galacta::id_before_copy(&r.1), &r.1, &r.2)),
             None if r.2.exists() => Err(io::Error::new(io::ErrorKind::AlreadyExists, "a file with this name is there again")),
-            None => fs::rename(&r.1, &r.2),
+            None => crate::xtra_bundle::move_new(&r.1, &r.2),
         };
         if let Err(e) = moved {
             // back to the trash, with its record, but never one the game could have by now: that one is out of the trash
             let mut stuck = Vec::new();
             for d in done.iter().rev() {
                 let held = crate::xtra_lock::is_mod_file(&d.2) && crate::xtra_lock::change(&[&d.2]).is_err();
-                let back = !held && if parts.contains_key(d.2.as_path()) { fs::remove_file(&d.2) } else { fs::rename(&d.2, &d.1) }.is_ok();
+                let back = !held && if parts.contains_key(d.2.as_path()) { fs::remove_file(&d.2) } else { crate::xtra_bundle::move_new(&d.2, &d.1) }.is_ok();
                 if back {
                     let _ = fs::write(&d.0, text.get(d.0.as_path()).cloned().unwrap_or_else(|| d.2.to_string_lossy().into_owned().into_bytes()));
                 } else if fs::remove_file(&d.1).is_ok() || !d.1.exists() {
@@ -910,6 +910,21 @@ mod tests {
     fn put(p: &Path, data: &[u8]) {
         fs::create_dir_all(p.parent().unwrap()).unwrap();
         fs::write(p, data).unwrap();
+    }
+
+    #[test]
+    fn a_file_put_back_never_lands_on_a_name_another_program_filled() {
+        let d = tempfile::tempdir().unwrap();
+        let (trash, mods) = (d.path().join("trash"), d.path().join("mods"));
+        fs::create_dir_all(&trash).unwrap();
+        fs::create_dir_all(&mods).unwrap();
+        let f = mods.join("A_P.pak");
+        fs::write(&f, "mine").unwrap();
+        discard(&trash, &f).unwrap();
+        let _race = crate::xtra_bundle::tests::Race::on(vec![(f.clone(), "came later")]);
+        assert!(put_back(&trash, &f).is_err());
+        assert_eq!(fs::read_to_string(&f).unwrap(), "came later", "never replaced");
+        assert_eq!(fs::read_to_string(trash.join("A_P.pak")).unwrap(), "mine", "it stays in Recently deleted");
     }
 
     #[test]
