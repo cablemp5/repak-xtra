@@ -847,7 +847,7 @@ export function VfxUpdaterPanel() {
       if (mod.risky) {
         // nothing here rebuilds it: off, as Safety says, so it cannot crash the game, and its May crash flag says why
         // repakxtra: asked again right before it: a mod that became a screen shake or FOV slider mod since the queue was built
-        if (!(await withoutNeverTouch([mod.path])).length) { patch(key, { status: 'nothing' }); continue }
+        if (!(await withoutNeverTouch([mod.path])).length) { refuse(key, NEVER_TOUCH, true); continue } // said once in the log, nothing to try again
         const off = await retireUnsafe(mod.path, `May crash: ${mod.risky}`).then(r => ({ ok: true, already: r === false, why: '', refused: false, never: false }), e => ({ ok: false, already: false, why: refusal(e) ?? String(e), refused: Boolean(refusal(e)), never: neverTouched(e) }))
         if (off.refused) {
           refuse(key, off.why, off.never)

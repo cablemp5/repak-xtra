@@ -88,6 +88,36 @@ fn listing_file(path: &Path) -> std::path::PathBuf {
     crate::xtra_bundle::mains(path).into_iter().find(|p| p.is_file()).unwrap_or_else(|| path.to_path_buf())
 }
 
+/// The files of the mod at `path`, read now from its own files, never from a cached listing (a mod replaced since keeps
+/// no old answer): the .utoc's paths as written, mount root and all, else the .pak's. Err when they cannot be read.
+fn fresh_files(path: &Path) -> Result<Vec<String>, String> {
+    let main = listing_file(path);
+    let _reading = crate::xtra_parse_guard::reading(&main, &format!("{:?}", crate::mod_fingerprint(&main)))?;
+    let utoc = crate::xtra_bundle::companion(&main, "utoc");
+    let pak = main.to_str().ok_or("The mod's name cannot be read")?.to_string();
+    // a reader that cannot start (its library missing) panics: that is a listing not read, never a crash of the command
+    std::panic::catch_unwind(move || {
+        if utoc.is_file() {
+            return crate::utoc_utils::list_raw(&utoc);
+        }
+        uasset_toolkit::list_pak(&pak, Some(crate::install_mod::AES_KEY_HEX), None).map(|l| l.files.into_iter().map(|e| e.path).collect()).map_err(|e| e.to_string())
+    })
+    .unwrap_or_else(|_| Err("The mod's files could not be read".into()))
+}
+
+/// What the Mod Updater says when it cannot read a mod's files at the moment it would change them.
+pub(crate) const UNSURE: &str = "The Mod Updater could not read this mod's files to make sure it is no screen shake or FOV slider mod, so it left it as it is. Try again.";
+
+/// What the door says from a listing read now: one that cannot be read is refused, never guessed.
+fn door_read(files: Result<Vec<String>, String>) -> Result<(), String> {
+    files.map_or_else(|_| Err(crate::xtra_ops::refused(UNSURE)), |f| door(&f))
+}
+
+/// The door at the moment a mod's files move, go to Recently deleted, or turn off: its listing read fresh.
+pub(crate) fn at_move(path: &Path) -> Result<(), String> {
+    door_read(fresh_files(path))
+}
+
 /// Whether the mod at `path` is never-touch by the app's listing of it. False when it cannot be read (as today).
 pub(crate) fn never_touch_at(path: &Path, state: &Arc<Mutex<AppState>>) -> bool {
     crate::compute_mod_details(&listing_file(path), state).is_ok_and(|d| never_touch(&d.files))
@@ -146,11 +176,21 @@ mod tests {
 
     #[test]
     fn another_projects_fov_folder_is_no_mark_through_the_listing_reader() {
-        let norm = crate::utoc_utils::normalize_iostore_path;
-        assert!(!never_touch(&[norm("../../../OtherProject/Content/FOV/BP_Test.uasset")]));
-        assert!(never_touch(&[norm("../../../Marvel/Content/FOV/BP_Test.uasset")]));
-        // the game's own plugin content reads as it always did
-        assert_eq!(norm("../../../Marvel/Plugins/MarvelGAS/Content/Abilities/GA_X.uasset"), "/Game/Abilities/GA_X.uasset");
+        // the raw paths the door reads at the move (fresh_files): the mount root stays
+        assert!(!never_touch(&v(&["../../../OtherProject/Content/FOV/BP_Test.uasset"])));
+        assert!(never_touch(&v(&["../../../Marvel/Content/FOV/BP_Test.uasset"])));
+    }
+
+    #[test]
+    fn a_mod_whose_files_cannot_be_read_at_the_move_is_left_as_it_is() {
+        // unsure at the moment of a change is no change: refused, never guessed from an older listing
+        assert!(door_read(Err("unreadable".into())).is_err_and(|e| e.starts_with("[refused] ")));
+        let d = tempfile::tempdir().unwrap();
+        let junk = d.path().join("Junk_9999999_P.pak");
+        std::fs::write(&junk, "not a pak").unwrap();
+        assert!(at_move(&junk).is_err(), "a file no reader understands");
+        assert!(door_read(Ok(v(&["/Game/Marvel/VFX/MI_Glow.uasset"]))).is_ok());
+        assert!(door_read(Ok(v(&["../../../Marvel/Content/FOV/BP_Fov.uasset"]))).is_err_and(|e| e == refusal()));
     }
 
     #[test]

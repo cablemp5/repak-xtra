@@ -20,6 +20,13 @@ pub fn read_utoc(utoc_path: &Path) -> Vec<UtocFileEntry> {
     }
 }
 
+/// repakxtra: the .utoc's paths as written (mount root and all), unnormalized.
+pub(crate) fn list_raw(utoc_path: &Path) -> Result<Vec<String>, String> {
+    uasset_toolkit::list_iostore_files(utoc_path.to_string_lossy().as_ref(), Some(crate::install_mod::AES_KEY_HEX))
+        .map(|r| r.files)
+        .map_err(|e| format!("Failed to read utoc: {}", e))
+}
+
 pub fn try_read_utoc(utoc_path: &Path) -> Result<Vec<UtocFileEntry>, String> {
     // Use UAssetTool via uasset_toolkit to list IoStore files
     // Pass the Marvel Rivals AES key explicitly so obfuscated (encrypted) containers can be read
@@ -65,13 +72,10 @@ pub(crate) fn normalize_iostore_path(path: &str) -> String {
             }
         }
 
-        let game_root = resolved.first().is_some_and(|r| r.eq_ignore_ascii_case("marvel") || r.eq_ignore_ascii_case("marvel_new"));
-        let joined = format!("/{}", resolved.join("/"));
-        result = joined;
+        result = format!("/{}", resolved.join("/"));
 
-        // Convert /Marvel_New/Content/... or /Marvel/Content/... to /Game/... (repakxtra: only the game's own mount roots,
-        // another project's keeps its root, so its Content/FOV folder never reads as the game's)
-        if let Some(content_idx) = result.find("/Content/").filter(|_| game_root) {
+        // Convert /Marvel_New/Content/... or /Marvel/Content/... to /Game/...
+        if let Some(content_idx) = result.find("/Content/") {
             result = format!("/Game{}", &result[content_idx + "/Content".len()..]);
         }
     }

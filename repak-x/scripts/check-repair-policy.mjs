@@ -93,7 +93,7 @@ async function repair(policy, sameParameters = false, scenario = {}) {
       // a damaged mod whose class-clean original in Recently deleted is a screen shake or FOV slider mod
       case 'xtra_vfx_class_marks': return scenario.protectedOriginal ? (a.modPath === 'Fixture.utoc' ? { 'Marvel/Content/X/MI_A': 'damaged' } : {}) : null
       case 'xtra_vfx_trashed_originals': return scenario.protectedOriginal ? ['Original.utoc'] : []
-      case 'xtra_vfx_never_touch': return scenario.protectedOriginal ? a.modPaths.filter(p => p.startsWith('Original')) : []
+      case 'xtra_vfx_never_touch': if (scenario.neverFails) throw new Error('the listing could not be read'); return scenario.protectedOriginal ? a.modPaths.filter(p => p.startsWith('Original')) : []
       case 'xtra_vfx_usmap_wait': return scenario.wait ? { usmap: 1, game: 2, changed: scenario.wait === 'late' ? 0 : 3 } : null
       case 'xtra_game_build': return { updated: scenario.buildMoves && calls.includes('vfx_pack_to_iostore') ? 200 : 100 }
       case 'xtra_vfx_dirs': return dirs
@@ -145,6 +145,12 @@ async function repair(policy, sameParameters = false, scenario = {}) {
     trashOriginal: true, turnOffOriginal: false, decryptOnly: Boolean(scenario.decrypt), keepEncrypted: Boolean(scenario.keep),
     cancelled: () => Boolean(scenario.cancel) && calls.includes('xtra_mod_encrypted') })
   return { report, calls, placement, outcome, activity }
+}
+
+// a never-touch check that cannot answer leaves the mod as it is, with Try again (never a guess that it is ordinary)
+{
+  const { report, calls } = await repair('bestEffort', false, { neverFails: true })
+  assert.deepEqual([report.status, Boolean(report.never), calls.includes('vfx_extract_mod_assets')], ['refused', false, false], 'a never-touch check that fails changes nothing')
 }
 
 // the fallback source an update would start from (an original in Recently deleted) is asked too, before it is extracted
