@@ -19,14 +19,32 @@ fn shortcut() -> Option<PathBuf> {
     dirs::desktop_dir().map(|d| d.join(shortcut_name()))
 }
 
+/// Every name a desktop shortcut to this copy can have: the app's own, and for an installed copy (setup's
+/// uninstall.exe beside the exe) the `<product>.lnk` its setup's finish page makes. The product is the installer's
+/// (a test setup's is "<app> test"), so a zip copy, whose product is the template's, never counts it.
+fn shortcut_names(own: &str, product: &str, installed: bool) -> Vec<String> {
+    let mut names = vec![own.to_string()];
+    let setup = format!("{product}.lnk");
+    if installed && !product.is_empty() && !names.contains(&setup) {
+        names.push(setup);
+    }
+    names
+}
+
+fn any_on(desktop: &std::path::Path, names: &[String]) -> bool {
+    names.iter().any(|n| desktop.join(n).exists())
+}
+
 #[derive(Serialize)]
 pub struct ShortcutStatus {
     exists: bool,
 }
 
 #[tauri::command(async)]
-pub fn shortcut_status() -> ShortcutStatus {
-    ShortcutStatus { exists: shortcut().is_some_and(|p| p.exists()) }
+pub fn shortcut_status(app: tauri::AppHandle) -> ShortcutStatus {
+    let installed = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("uninstall.exe").is_file())).unwrap_or(false);
+    let names = shortcut_names(shortcut_name(), &app.package_info().name, installed);
+    ShortcutStatus { exists: dirs::desktop_dir().is_some_and(|d| any_on(&d, &names)) }
 }
 
 /// Puts repakxtra.lnk on the desktop, pointing at this repakxtra.exe (its icon, its folder as the start folder).
@@ -84,6 +102,17 @@ mod tests {
         super::publish(&lnk, b"first").unwrap();
         assert!(super::publish(&lnk, b"second").is_err());
         assert_eq!(std::fs::read(&lnk).unwrap(), b"first");
+    }
+
+    #[test]
+    fn an_installed_copy_counts_the_shortcut_its_setup_made() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("repakxtra test.lnk"), b"lnk").unwrap();
+        // the test setup's finish page names it after its product, the app's own name has no space
+        assert!(super::any_on(dir.path(), &super::shortcut_names("repakxtratest.lnk", "repakxtra test", true)));
+        // a zip copy (no setup) never takes another app's shortcut for its own
+        assert!(!super::any_on(dir.path(), &super::shortcut_names("repakxtratest.lnk", "repakxtra test", false)));
+        assert_eq!(super::shortcut_names("repakxtra.lnk", "repakxtra", true), vec!["repakxtra.lnk".to_string()]);
     }
 
     #[test]

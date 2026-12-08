@@ -152,6 +152,9 @@ if ($Release -or $Installer) {
     $license = Join-Path $work.FullName 'license.txt'
     $text = if (Test-Path "$brand\license.txt") { Get-Content -Raw "$brand\license.txt" } else { (Get-Content -Raw "$brand\notice.txt") + (Get-Content -Raw LICENSE) }
     [IO.File]::WriteAllText($license, $text, (New-Object Text.UTF8Encoding $true)) # NSIS reads a BOM as UTF-8
+    # One line per paragraph: the license box wraps lines itself, so hard breaks would end lines mid-sentence there
+    node repak-x\scripts\reflow-license.mjs $license
+    if ($LASTEXITCODE) { throw 'Could not reflow the installer license text.' }
     $staged = (Resolve-Path $out).Path
     $resources = [ordered]@{}
     Get-ChildItem -LiteralPath $staged -Recurse -File | Where-Object { $_.FullName -ne (Join-Path $staged $exeName) } |
