@@ -41,6 +41,9 @@ const savedShapes = (): Record<string, Shape> => { try { return JSON.parse(local
 export const skeletonShape = (saved: Shape | null, mods: number) =>
   saved ?? { h: Math.min(COLLAPSED_HEROES, mods), more: mods > COLLAPSED_HEROES, t: Math.min(5, mods) }
 
+/** The heights a folder's first read guessed (each open section's rows, and the whole panel), held for this visit */
+const reserved: Record<string, Record<string, number>> = {} // by mods folder: heroes, types, panel
+
 /** A section's rows while the mods are read (skeletons.css .sk-row): a round lead like a portrait, then a name */
 const SKELETON_WIDTHS = [62, 48, 70, 54, 44, 58, 40, 56]
 const skeletonRows = (n: number, round: boolean) => Array.from({ length: n }, (_, i) => (
@@ -76,6 +79,7 @@ export default function FilterPanel(p: Props) {
   const [openHero, setOpenHero] = useState<string | null>(null)
   const [closed, setClosed] = useState<Set<string>>(() => { try { return new Set(JSON.parse(savedItem(CLOSED_KEY) || '[]')) } catch { return new Set() } })
   const fold = (id: string) => setClosed(prev => {
+    delete reserved[modsRoot()] // a fold moves the rows on purpose: the first read's held heights end here
     const next = new Set(prev)
     if (!next.delete(id)) next.add(id)
     localStorage.setItem(CLOSED_KEY, JSON.stringify([...next]))
@@ -93,7 +97,10 @@ export default function FilterPanel(p: Props) {
           <ChevronRight size={14} className="fp-section-caret" aria-hidden="true" />
         </button>
         <div className="t-acc-panel" data-open={open} ref={el => el?.toggleAttribute('inert', !open)}>
-          <div className="t-acc-panel-inner">{body}</div>
+          {/* a first read's guessed rows: their height is measured, and the real rows keep it (scrolling inside when longer)
+              for the rest of the visit, so nothing below moves when the details land */}
+          <div className="t-acc-panel-inner" ref={el => { const held = reserved[modsRoot()]; if (el && guessed && open && held) held[id] = el.offsetHeight }}
+            style={!guessed && open && kept?.[id] ? { height: kept[id], overflowY: 'auto' } : undefined}>{body}</div>
         </div>
       </>
     )
@@ -128,10 +135,12 @@ export default function FilterPanel(p: Props) {
   // while this folder is read, never the last folder's rows: they would say nothing about the mods listed now
   const skeleton = Boolean(p.loading)
   const root = modsRoot()
-  const typeRows = p.availableCategories.filter(cat => cat !== GALACTA).length + (showNexus && nexusCount > 0 ? 1 : 0) + (p.availableCategories.includes(GALACTA) ? 1 : 0)
+  // the Types rows drawn below, under the same condition that draws the section
+  const typeRows = p.availableCategories.length === 0 ? 0 : p.availableCategories.filter(cat => cat !== GALACTA).length + (showNexus && nexusCount > 0 ? 1 : 0) + (p.availableCategories.includes(GALACTA) ? 1 : 0)
   const known = skeleton ? savedShapes()[root] ?? null : null
   const shape = skeleton ? skeletonShape(known, p.loadingCount ?? 0) : null
   const guessed = skeleton && !known
+  const kept = guessed ? (reserved[root] = {}) : skeleton ? null : reserved[root] ?? null
   const heroRows = Math.min(COLLAPSED_HEROES, heroes.length) + specials.length
   useEffect(() => {
     if (skeleton || !root) return
@@ -151,7 +160,8 @@ export default function FilterPanel(p: Props) {
   )
 
   return (
-    <div className="filter-panel">
+    <div className="filter-panel" ref={el => { if (el && guessed && reserved[root]) reserved[root].panel = el.offsetHeight }}
+      style={!skeleton && kept?.panel ? { minHeight: kept.panel } : undefined}>{/* also held: a guessed section the library turns out not to have */}
       <div className="fp-head">
         <span className="fp-title">Filters</span>
         {active > 0 && (

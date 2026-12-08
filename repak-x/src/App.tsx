@@ -1984,16 +1984,19 @@ function App() {
   const detailsAsked = useRef(0)
   const preloadModDetails = (modList: ModRecord[]) => {
     const mine = ++detailsAsked.current
-    const root = modsRoot() // repakxtra: the folder this list is of, so a pass that ends after a folder switch never marks the new one read
-    const turn = () => readModDetails(modList, () => mine === detailsAsked.current, root)
+    // repakxtra: the folder and load this list is of: a pass that ends after a folder switch, or while a newer listing of the
+    // folder is on its way, never ends the loading rows
+    const root = modsRoot(), seq = loadModsSeq.current
+    const markRead = () => { if (root === modsRoot() && seq === loadModsSeq.current) setFiltersReadFor(root) }
+    const turn = () => readModDetails(modList, () => mine === detailsAsked.current, markRead)
     return (detailsPass.current = detailsPass.current.then(turn, turn))
   }
-  const readModDetails = async (modList: ModRecord[], newest: () => boolean, root = modsRoot()) => {
+  const readModDetails = async (modList: ModRecord[], newest: () => boolean, markRead: () => void) => {
     if (!newest()) return
     if (!Array.isArray(modList) || modList.length === 0) {
       setAvailableCharacters([])
       setAvailableCategories([])
-      if (root === modsRoot()) setFiltersReadFor(root) // repakxtra
+      markRead() // repakxtra
       return
     }
 
@@ -2084,7 +2087,7 @@ function App() {
       console.error('Failed to preload mod details:', e)
     } finally {
       setDetailsLoading(false)
-      if (newest() && root === modsRoot()) setFiltersReadFor(root) // repakxtra
+      if (newest()) markRead() // repakxtra
       void checkUnreadable(alert, path => stableDeleteMod(path)) // repakxtra: mods skipped because they closed the app
     }
   }
