@@ -61,16 +61,23 @@ def wwise_publish(out):
         raise WwiseRefreshError(f"the game's sound names could not be saved: {e}") from e
 
 
-def wwise_export(work, steps):
+def wwise_game(work, cfg):
+    """game.json, the game alone (no extra_paks), the config both tries read."""
+    game = (work / "game.json").resolve()
+    game.write_text(json.dumps(cfg), encoding="utf-8")
+    return game
+
+
+def wwise_export(work, steps, cfg):
     if _WWISE_FAILED:
         raise WwiseRefreshError(f"the game's sound names could not be read this run: {_WWISE_FAILED[0]}")
-    game = (work / "game.json").resolve()
-    tries = [lambda d, s: export(d, s, name="wwise", out=d / "out", config=game), lambda d, s: wwise_alone(d, s, game)]
+    tries = [lambda d, s, game: export(d, s, name="wwise", out=d / "out", config=game), wwise_alone]
     for n, go in enumerate(tries, 1):
         d = None
-        try:   # the try folder too: a disk that cannot make it is a failed try, never an error a dance swallows
+        try:   # its config and try folder too: a disk that cannot write them is a failed try, never an error a dance swallows
+            game = wwise_game(work, cfg)
             d = wwise_try_dir(work, n)
-            go(d, wwise_staged(steps, WWISE, d / "out"))
+            go(d, wwise_staged(steps, WWISE, d / "out"), game)
         except Exception as e:
             if d:
                 shutil.rmtree(d, ignore_errors=True)
@@ -87,11 +94,11 @@ def wwise_export(work, steps):
 
 
 def _wwise_check():
-    """In memory: the exporters, the try folders and the publish are stand-ins, so no file is touched."""
+    """In memory: the exporters, the config, the try folders and the publish are stand-ins, so no file is touched."""
     import contextlib
     import io
     g = globals()
-    real = g["export"], g["wwise_alone"], g["wwise_try_dir"], g["wwise_publish"]
+    real = g["export"], g["wwise_alone"], g["wwise_try_dir"], g["wwise_publish"], g["wwise_game"]
     work, calls, dirs, published = Path("<wwise check>"), [], [], []
     steps = [{"op": "files", "match": "e", "out": str(WWISE / "events.txt")}, {"op": "files", "match": "b", "raw_out": str(WWISE)}]
 
@@ -107,35 +114,43 @@ def _wwise_check():
         try:
             g["wwise_try_dir"] = lambda w, n: dirs.append(w / f"try{len(dirs)}") or dirs[-1]
             g["wwise_publish"] = published.append
+            g["wwise_game"] = lambda w, cfg: w / "game.json"
             g["export"], g["wwise_alone"] = fake(False), fake(True)   # the shared one stalls, the one of its own works
-            wwise_export(work, steps)
+            wwise_export(work, steps, {})
             assert len(calls) == 2 and not _WWISE_FAILED and published == [dirs[1] / "out"], (calls, published)
             assert len(set(dirs)) == 2, dirs   # every try its own new folder
             g["wwise_alone"] = fake(False)   # both fail: an error, remembered for the run, nothing published
             try:
-                wwise_export(work, steps)
+                wwise_export(work, steps, {})
                 raise AssertionError("a failed refresh must stay an error")
             except WwiseRefreshError as e:
                 assert "300 s" in str(e) and len(_WWISE_FAILED) == 1 and len(published) == 1, e
             try:
-                wwise_export(work, steps)   # the next sound mod: no third wait
+                wwise_export(work, steps, {})   # the next sound mod: no third wait
                 raise AssertionError("a refresh that failed this run must stay an error")
             except WwiseRefreshError as e:
                 assert "this run" in str(e) and len(calls) == 4, (e, calls)
             _WWISE_FAILED.clear()
             g["wwise_try_dir"] = lambda w, n: dirs.append(n) or (_ for _ in ()).throw(PermissionError("mkdtemp: access denied"))
             try:   # no try folder can be made (a full disk, no access): both tries fail, the same error as an export
-                wwise_export(work, steps)
+                wwise_export(work, steps, {})
                 raise AssertionError("a try folder that cannot be made must stay a refresh error")
             except WwiseRefreshError as e:
                 assert "access denied" in str(e) and len(_WWISE_FAILED) == 1 and dirs[-2:] == [1, 2] and len(calls) == 4, (e, dirs)
+            _WWISE_FAILED.clear()
+            g["wwise_game"] = lambda w, cfg: (_ for _ in ()).throw(PermissionError("game.json: access denied"))
+            try:   # its config cannot be written: the same refresh error, before any try folder or export
+                wwise_export(work, steps, {})
+                raise AssertionError("a config that cannot be written must stay a refresh error")
+            except WwiseRefreshError as e:
+                assert "game.json" in str(e) and len(_WWISE_FAILED) == 1 and dirs[-2:] == [1, 2] and len(calls) == 4, (e, dirs)
             try:
                 wwise_staged([{"out": "C:/elsewhere/x.txt"}], WWISE, work)
                 raise AssertionError("an output outside the cache must not be moved")
             except ValueError:
                 pass
         finally:
-            g["export"], g["wwise_alone"], g["wwise_try_dir"], g["wwise_publish"] = real
+            g["export"], g["wwise_alone"], g["wwise_try_dir"], g["wwise_publish"], g["wwise_game"] = real
             _WWISE_FAILED.clear()
 
 

@@ -174,7 +174,8 @@ if "out_png, most=5, emote=None, own=()):" not in source:   # kit 18 and newer s
 # The game's sound names after a patch (wwise_refresh.py): a stalled shared exporter is tried once more alone, written whole
 # or not at all, cached names count only with this code's marker, and a dance whose names failed is an error, not silent
 wwise_hooks = [
-    ('        export(work, steps, name="wwise", out=WWISE, config="game.json")\n', '        wwise_export(work, steps)\n'),
+    ('        (work / "game.json").write_text(json.dumps(cfg), encoding="utf-8")\n        export(work, steps, name="wwise", out=WWISE, config="game.json")\n',
+     '        wwise_export(work, steps, cfg)\n'),
     ("    fresh = lambda f: f.exists() and f.stat().st_mtime > patched\n", "    fresh = lambda f: wwise_trusted() and f.exists() and f.stat().st_mtime > patched\n"),
     ('                except Exception as e:\n                    print(f"# {key}: its emote sound failed: {e}"',
      '                except WwiseRefreshError:\n                    raise\n                except Exception as e:\n                    print(f"# {key}: its emote sound failed: {e}"'),

@@ -849,8 +849,8 @@ mod tests {
     fn sound_name_refresh_ships_with_its_hook() {
         // runtime.py reads wwise_refresh.py from the runtime folder: one without the other fails every generator start
         let hook = include_str!("preview_fixes/runtime.py");
-        assert!(hook.contains("'        wwise_export(work, steps)\\n'") && hook.contains("(runtime / \"wwise_refresh.py\")"));
-        assert!(include_str!("preview_fixes/wwise_refresh.py").contains("def wwise_export(work, steps):"));
+        assert!(hook.contains("'        wwise_export(work, steps, cfg)\\n'") && hook.contains("(runtime / \"wwise_refresh.py\")"));
+        assert!(include_str!("preview_fixes/wwise_refresh.py").contains("def wwise_export(work, steps, cfg):"));
         assert!(include_str!("xtra_previews.rs").contains(&format!("(\"wwise_refresh.py\", include_str!(\"preview_fixes/{}.py\"))", "wwise_refresh")));
     }
 
