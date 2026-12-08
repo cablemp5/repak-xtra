@@ -6,6 +6,8 @@
 // game's own (that one needs the preview kit's decoder).
 // Make mod is a maker, not one mod's switch: each build is a new pak handed to the install card (as the KO Editor's)
 // Built-in on a slot offers the app's own sounds (soundPresets.ts): play one, or pick it for the slot.
+// A slot's icon is its play button: hovered it shows Play, clicked a loader until the audio starts, then Stop (iconPhase).
+// The page has no title row: search, the count, and Make mod share one toolbar row, as the Library's and Loadouts' do.
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type React from 'react'
 import { createPortal } from 'react-dom'
@@ -20,7 +22,7 @@ import type { LoadoutProps } from './Loadouts'
 import { useView } from './loadoutStore'
 import { modalOpen } from './dialogFocus'
 import { cue } from './sounds'
-import { Num } from './motion'
+import { MatrixLoader, Num } from './motion'
 import { useMenuKeys } from './menuKeys'
 import { PRESETS, renderPreset, type Preset } from './soundPresets'
 import ConfirmRow from './ConfirmRow'
@@ -87,6 +89,30 @@ async function toWav(bytes: ArrayBuffer): Promise<{ wav: Uint8Array; cut: boolea
   return { wav: encodeWav(await off.startRendering()), cut }
 }
 
+/** The play under way: which `${slot}:yours` or `${slot}:game` it is, and whether its audio has started. */
+export type Playing = { key: string; started: boolean }
+/** The next play for a click on `key`, its audio starting, or it ending (or Stop). A click on the one loading or playing
+ *  stops it, a click on another starts that one. A start that comes back for a play already replaced changes nothing. Pure. */
+export function nextPlay(now: Playing | null, e: { t: 'click' | 'started'; key: string } | { t: 'ended' }): Playing | null {
+  if (e.t === 'ended') return null
+  if (e.t === 'started') return now?.key === e.key ? { key: e.key, started: true } : now
+  return now?.key === e.key ? null : { key: e.key, started: false }
+}
+/** What a slot's icon shows: its picture (Play on hover), the loader until its audio starts, then Stop. Pure. */
+export const iconPhase = (now: Playing | null, key: string): 'rest' | 'load' | 'stop' => now?.key !== key ? 'rest' : now.started ? 'stop' : 'load'
+if (import.meta.env?.DEV) {
+  const a = 'head-hit:yours', b = 'head-hit:game'
+  const clicked = nextPlay(null, { t: 'click', key: a })
+  console.assert(iconPhase(null, a) === 'rest' && iconPhase(clicked, a) === 'load' && iconPhase(clicked, b) === 'rest', 'a click shows the loader on that icon only')
+  const on = nextPlay(clicked, { t: 'started', key: a })
+  console.assert(iconPhase(on, a) === 'stop', 'Stop once the audio starts')
+  console.assert(nextPlay(on, { t: 'click', key: a }) === null && nextPlay(clicked, { t: 'click', key: a }) === null, 'a click on the loading or playing one stops it')
+  const other = nextPlay(clicked, { t: 'click', key: b })
+  console.assert(iconPhase(other, b) === 'load' && iconPhase(other, a) === 'rest', 'another slot takes over')
+  console.assert(nextPlay(other, { t: 'started', key: a }) === other, 'a replaced play starting late changes nothing')
+  console.assert(nextPlay(on, { t: 'ended' }) === null, 'back to rest when it ends')
+}
+
 /** Where a menu of height `h` goes beside a button (`top` and `bottom`), with its gap from the button and from the room's
  *  ends taken off: below it, else above it, else in the larger of the two, cut to what is there (it scrolls). Pure. */
 export function menuPlace(b: { top: number; bottom: number }, room: { top: number; bottom: number }, h: number): { top: number; height: number } {
@@ -108,7 +134,7 @@ if (import.meta.env?.DEV) {
 /** A slot's Built-in menu: each of the app's own sounds, with a play button to hear it and its name to pick it. In a
  *  portal under the button (fixed, or over it near the window's foot), so the scrolling slot list never clips it, and kept
  *  between the title bar and the log bar. Left and Right go between a row's play and its name. */
-function PresetMenu({ anchor, onPick, onClose }: { anchor: HTMLElement; onPick: (p: Preset) => void; onClose: () => void }) {
+function PresetMenu({ anchor, onPick, onHear, onClose }: { anchor: HTMLElement; onPick: (p: Preset) => void; onHear: (p: Preset) => void; onClose: () => void }) {
   const menu = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState<{ top: number; right: number; height: number } | null>(null)
   useLayoutEffect(() => {
@@ -147,24 +173,15 @@ function PresetMenu({ anchor, onPick, onClose }: { anchor: HTMLElement; onPick: 
     const r = e.target.getBoundingClientRect(), m = e.currentTarget.getBoundingClientRect()
     e.currentTarget.scrollTop += Math.min(0, r.top - m.top - 5) || Math.max(0, r.bottom - m.bottom + 5)
   }
-  const ctx = useRef<AudioContext | null>(null)
-  useEffect(() => () => void ctx.current?.close(), [])
-  const hear = async (p: Preset) => {
-    ctx.current ??= new AudioContext()
-    const src = ctx.current.createBufferSource()
-    src.buffer = await renderPreset(p)
-    src.connect(ctx.current.destination)
-    src.start()
-  }
   return createPortal(
     <div ref={menu} className="xtra-menu snd-preset-menu" role="menu" aria-label="Built-in sounds" onKeyDown={onKeyDown}
       onFocus={show}
       style={{ position: 'fixed', top: pos?.top ?? -9999, right: pos?.right ?? 0, maxHeight: pos?.height }}>
       {PRESETS.map(p => (
         <div key={p.id} className="snd-preset-row" role="none">
-          <button type="button" role="menuitem" tabIndex={-1} className="lo-icon" title={`Play ${p.name}`} aria-label={`Play ${p.name}`} onClick={() => void hear(p)}><Play size={14} /></button>
+          <button type="button" role="menuitem" tabIndex={-1} className="lo-icon" title={`Play ${p.name}`} aria-label={`Play ${p.name}`} onClick={() => onHear(p)}><Play size={14} /></button>
           <button type="button" role="menuitem" className="xtra-item" onClick={() => onPick(p)} title={`Use ${p.name} for this slot`}>
-            <span className="snd-preset-name">{p.name}</span><small>{p.hint}</small>
+            <span className="snd-preset-name">{p.name}</span>
           </button>
         </div>
       ))}
@@ -184,8 +201,8 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
   const previewKitHelpId = useId()
   const [reading, setReading] = useState<Record<string, { name: string; n: number }>>({}) // slot -> the newest file being read, and how many are
   const [over, setOver] = useState<string | null>(null) // the slot (or 'folder') a drag is over
-  const [playing, setPlaying] = useState<string | null>(null) // `${slot}:yours` or `${slot}:game`
-  const playingNow = useRef<string | null>(null) // the same, for the drop listener (bound once per view, so its state is stale)
+  const [playing, setPlaying] = useState<Playing | null>(null)
+  const playingNow = useRef<Playing | null>(null) // the same, for the drop listener and a play's end (bound once, so their state is stale)
   playingNow.current = playing
   const [making, setMaking] = useState<string | null>(null)
   const audio = useRef<{ el: HTMLAudioElement; url: string } | null>(null)
@@ -199,21 +216,50 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
   const inOrder = <T,>(run: () => Promise<T>): Promise<T> => { const p = writes.current.then(run); writes.current = p.catch(() => undefined); return p }
 
   const asked = useRef(0) // only the newest state read lands: a slower, older one never overwrites it
+  const lastRead = useRef<Promise<void>>(Promise.resolve()) // the newest state read
   // repakxtra: a failed read says so once (slots would look empty, as if nothing was saved)
-  const refresh = () => { const n = ++asked.current; return invoke<State>('sounds_state').then(v => { if (n === asked.current) setSt(v) }).catch(e => { if (n === asked.current) alert.warning('Could not read your sounds', `The slots may look empty. ${String(e)}`, { action: { label: 'Try again', onClick: () => { void refresh() } } }) }) }
+  const refresh = () => { const n = ++asked.current; return lastRead.current = invoke<State>('sounds_state').then(v => { if (n === asked.current) setSt(v) }).catch(e => { if (n === asked.current) alert.warning('Could not read your sounds', `The slots may look empty. ${String(e)}`, { action: { label: 'Try again', onClick: () => { void refresh() } } }) }) }
+  /** Settles when the newest state read has (a read started meanwhile is waited for too): only then is the state on screen read back. */
+  const readBack = async () => { let p; do { p = lastRead.current; await p } while (p !== lastRead.current) }
   useEffect(() => { if (shown) void refresh() }, [shown])
   useEffect(() => { // the preview kit installed in Setup turns the Game buttons on
     window.addEventListener('preview-kit-changed', refresh)
     return () => window.removeEventListener('preview-kit-changed', refresh)
   }, [])
 
+  const heard = useRef<{ ctx: AudioContext | null; src: AudioBufferSourceNode | null; token: number }>({ ctx: null, src: null, token: 0 }) // a Built-in menu preview
+  /** Ends a Built-in menu preview, and one still rendering never starts. */
+  const hush = () => {
+    heard.current.token++
+    try { heard.current.src?.stop() } catch { /* already ended */ }
+    heard.current.src = null
+  }
+  useEffect(() => () => void heard.current.ctx?.close(), [])
+  useEffect(hush, [menuFor?.slot.id]) // a menu closed (or opened on another slot) takes its preview with it, as before
   const stop = () => {
     playToken.current++
+    hush() // one sound at a time: a slot's play and a menu preview never overlap
     if (audio.current) { audio.current.el.pause(); URL.revokeObjectURL(audio.current.url) }
     audio.current = null
+    playingNow.current = null
     setPlaying(null)
   }
   useEffect(() => { if (!shown) { stop(); setMenuFor(null) } }, [shown]) // a menu left open never comes back with the tab
+
+  /** A Built-in menu preview: whatever plays stops first, and a preview replaced while it rendered never starts. */
+  const hear = async (p: Preset) => {
+    stop()
+    const token = heard.current.token
+    const buf = await renderPreset(p)
+    if (token !== heard.current.token) return
+    const ctx = heard.current.ctx ??= new AudioContext()
+    const src = ctx.createBufferSource()
+    src.buffer = buf
+    src.connect(ctx.destination)
+    src.onended = () => { if (heard.current.src === src) heard.current.src = null }
+    heard.current.src = src
+    src.start()
+  }
 
   /** A dropped or browsed file into a slot. True when the slot got its sound. */
   const assign = (slot: Slot, path: string, seq = ++dropSeq.current) => put(slot, fileName(path), async () => {
@@ -236,7 +282,7 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
   }, [reading])
   const put = async (slot: Slot, name: string, load: () => Promise<{ wav: Uint8Array; cut: boolean }>, seq: number): Promise<boolean> => {
     if (clearingRef.current || seq < (newest.current[slot.id] ?? 0)) return false // clearing, or a later drop already filled this slot
-    if (playingNow.current?.startsWith(`${slot.id}:`)) stop()
+    if (playingNow.current?.key.startsWith(`${slot.id}:`)) stop()
     newest.current[slot.id] = seq
     setReading(r => ({ ...r, [slot.id]: { name, n: (r[slot.id]?.n ?? 0) + 1 } }))
     try {
@@ -327,12 +373,19 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
     const path = await pick({ directory: true })
     if (typeof path === 'string' && !clearingRef.current) await fillByName([path])
   }
+  const [unsetting, setUnsetting] = useState<Record<string, number>>({}) // slot -> clears not yet saved and read back: no play until then, it would read the old sound
   const clear = async (slot: Slot) => {
     if (clearingRef.current) return
     newest.current[slot.id] = ++dropSeq.current // a folder import still running never fills it again
-    if (playing?.startsWith(`${slot.id}:`)) stop()
-    await inOrder(() => invoke('sounds_clear', { slot: slot.id })).catch(e => alert.warning(slot.name, String(e)))
-    await refresh()
+    if (playing?.key.startsWith(`${slot.id}:`)) stop()
+    setUnsetting(u => ({ ...u, [slot.id]: (u[slot.id] ?? 0) + 1 }))
+    try {
+      await inOrder(() => invoke('sounds_clear', { slot: slot.id })).catch(e => alert.warning(slot.name, String(e)))
+      void refresh()
+      await readBack() // a newer read still pending writes the state, not this one: the slot stays held until it lands
+    } finally {
+      setUnsetting(u => { const { [slot.id]: n = 1, ...rest } = u; return n > 1 ? { ...u, [slot.id]: n - 1 } : rest })
+    }
   }
   const [askClear, setAskClear] = useState(false) // Clear all's in-place confirm
   const [clearing, setClearing] = useState(false)
@@ -361,10 +414,11 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
   }
   const play = async (slot: Slot, kind: 'yours' | 'game') => {
     const key = `${slot.id}:${kind}`
-    if (playing === key) { stop(); return }
+    const next = nextPlay(playingNow.current, { t: 'click', key })
     stop()
+    if (!next) return
     const token = playToken.current
-    setPlaying(key)
+    setPlaying(playingNow.current = next)
     try {
       const wav = await invoke<ArrayBuffer>(kind === 'yours' ? 'sounds_get' : 'sounds_original', { slot: slot.id })
       if (token !== playToken.current) return // stopped, or another sound started, while this one loaded
@@ -372,10 +426,11 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
       const el = new Audio(url)
       audio.current = { el, url }
       el.onended = () => { if (audio.current?.el === el) stop() }
-      await el.play()
+      await el.play() // resolves once the audio starts: the loader gives way to Stop
+      if (token === playToken.current) setPlaying(p => (playingNow.current = nextPlay(p, { t: 'started', key })))
     } catch (e) {
       if (token !== playToken.current) return
-      setPlaying(null)
+      stop() // its audio and blob URL go too, not just the loader
       cue('warning'); alert.warning(slot.name, e instanceof Error ? e.message : String(e))
     }
   }
@@ -403,18 +458,15 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
 
   return (
     <section className="lo-screen snd-screen" hidden={!shown} aria-label="Sounds">
-      {/* the Loadouts and Nexus Mods pages' head: the title, then the page's one action */}
-      <header className="lo-screen-head">
-        <div className="lo-head-main"><div className="lo-title-row">
-          <h2>Sounds</h2>
-          <label className="lp-search lo-search">
-            <Search size={14} aria-hidden="true" />
-            <input value={query} placeholder="Search sounds" aria-label="Search sounds in every group"
-              aria-describedby={previewKitMissing ? previewKitHelpId : undefined} onChange={e => setQuery(e.target.value)}
-              onKeyDown={e => { e.stopPropagation(); if (e.key === 'Escape') setQuery('') }} />
-            {query && <button type="button" className="lo-icon" aria-label="Clear search" title="Clear search" onClick={() => setQuery('')}><X size={13} /></button>}
-          </label>
-        </div></div>
+      {/* no title row: the search, the count, and Make mod in one toolbar row, the Library's and Loadouts' row */}
+      <header className="lo-screen-head snd-toolbar">
+        <label className="lp-search lo-search">
+          <Search size={14} aria-hidden="true" />
+          <input value={query} placeholder="Search sounds" aria-label="Search sounds in every group"
+            aria-describedby={previewKitMissing ? previewKitHelpId : undefined} onChange={e => setQuery(e.target.value)}
+            onKeyDown={e => { e.stopPropagation(); if (e.key === 'Escape') setQuery('') }} />
+          {query && <button type="button" className="lo-icon" aria-label="Clear search" title="Clear search" onClick={() => setQuery('')}><X size={13} /></button>}
+        </label>
         <div className="lo-head-tools">
           {askClear && count ? <ConfirmRow busy={clearing || importing || Boolean(making)} yes={clearing ? 'Clearing…' : 'Clear all'} onYes={() => void clearAll()} onNo={() => setAskClear(false)}
             text={count === 1 ? "Clear your sound? Its slot plays the game's own again." : `Clear all ${count} sounds? Their slots play the game's own again.`} />
@@ -466,44 +518,52 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
             const name = st.names[s.id]
             const portrait = getHeroImageById(/^ult-(\d+)-/.exec(s.id)?.[1])
             const kind = name ? 'yours' : 'game'
-            const isPlaying = playing === `${s.id}:${kind}`
-            const isGamePlaying = playing === `${s.id}:game`
+            const phase = iconPhase(playing, `${s.id}:${kind}`)
+            const gamePhase = name ? iconPhase(playing, `${s.id}:game`) : 'rest'
+            const isGamePlaying = gamePhase !== 'rest'
             const slotLabel = s.group === 'ult-team' || s.group === 'ult-enemy' ? `${s.name}, ${groupOf(s)}` : s.name
-            const previewLabel = `${isPlaying ? 'Stop' : 'Play'} ${slotLabel}: ${name ?? "game sound"}`
+            const previewLabel = `${phase === 'rest' ? 'Play' : 'Stop'} ${slotLabel}: ${name ?? "game sound"}`
             const needsKit = !name && !st.can_play_original
             const busy = reading[s.id]?.name
+            const held = Boolean(busy) || Boolean(unsetting[s.id]) // reading a file, or clearing: nothing to play yet
             return (
               <li key={s.id} data-snd-slot={s.id} className={`snd-slot${name ? ' is-set' : ''}${over === s.id ? ' is-over' : ''}`}
                 onClick={e => { if (!(e.target as HTMLElement).closest('button') && !busy && !clearing) void browse(s) }}>
-                <button type="button" className="snd-icon" onClick={() => void play(s, kind)} disabled={needsKit || Boolean(busy) || clearing}
-                  aria-label={previewLabel} title={needsKit ? PREVIEW_KIT_HELP : previewLabel}>
-                  {isPlaying ? <Square size={14} aria-hidden /> : portrait ? <img src={portrait} alt="" /> : <Volume2 size={16} aria-hidden />}
+                {/* transitions.dev: Icon swap. The picture, Play on hover, the loader, and Stop share one slot */}
+                <button type="button" className={`snd-icon t-icon-swap${portrait ? ' has-portrait' : ''}`} data-state={phase} onClick={() => void play(s, kind)}
+                  disabled={needsKit || held || clearing} aria-busy={phase === 'load'} aria-label={previewLabel} title={needsKit ? PREVIEW_KIT_HELP : previewLabel}>
+                  {portrait ? <img src={portrait} alt="" /> : <Volume2 size={16} className="t-icon" data-icon="rest" aria-hidden />}
+                  <Play size={14} className="t-icon" data-icon="play" aria-hidden />
+                  <span className="t-icon" data-icon="load"><MatrixLoader size={12} /></span>
+                  <Square size={12} className="t-icon" data-icon="stop" aria-hidden />
                 </button>
                 <span className="snd-text">
                   <span className="snd-name">{s.name}{q && <span className="snd-in"> · {groupOf(s)}</span>}</span>
-                  <span className="snd-hint">{busy ? <span className="t-shimmer">Reading {busy}</span>
-                    : <span>{name ?? 'Drop an audio file or click to browse'}</span>}</span>
+                  {(busy || name) && <span className="snd-hint">{busy ? <span className="t-shimmer">Reading {busy}</span> : <span>{name}</span>}</span>}
                 </span>
                 <span className="snd-tools">
+                  {name && <>
+                    <button type="button" className="snd-play" disabled={!st.can_play_original || held || clearing} onClick={() => void play(s, 'game')}
+                      title={st.can_play_original ? (isGamePlaying ? 'Stop' : "Compare with the game's sound") : PREVIEW_KIT_HELP}
+                      aria-label={`Game: ${isGamePlaying ? 'Stop' : 'Play'} original for ${slotLabel}`}>
+                      {gamePhase === 'load' ? <MatrixLoader size={10} /> : isGamePlaying ? <Square size={12} aria-hidden /> : <Play size={12} aria-hidden />}Game
+                    </button>
+                    <button type="button" className="lo-icon" disabled={Boolean(busy) || clearing || Boolean(making)} onClick={() => void clear(s)} title="Back to the game's sound" aria-label={`Remove your ${slotLabel}`}><X size={14} /></button>
+                    <span className="snd-sep" aria-hidden />
+                  </>}
                   <button type="button" className="lo-text-btn snd-browse" aria-label={`Built in for ${slotLabel}`} aria-haspopup="menu" aria-expanded={menuFor?.slot.id === s.id} disabled={Boolean(busy) || clearing}
                     onClick={e => { const anchor = e.currentTarget; setMenuFor(m => m?.slot.id === s.id ? null : { slot: s, anchor }) }} title="Pick one of the app's own sounds">
                     Built in<ChevronDown size={14} aria-hidden />
                   </button>
-                  <button type="button" className="lo-text-btn snd-browse" aria-label={`Browse for ${slotLabel}`} disabled={Boolean(busy) || clearing} onClick={() => void browse(s)}>Browse</button>
-                  {name && <>
-                    <button type="button" className="snd-play" disabled={!st.can_play_original || Boolean(busy) || clearing} onClick={() => void play(s, 'game')}
-                      title={st.can_play_original ? (isGamePlaying ? 'Stop' : "Compare with the game's sound") : PREVIEW_KIT_HELP}
-                      aria-label={`Game: ${isGamePlaying ? 'Stop' : 'Play'} original for ${slotLabel}`}>
-                      {isGamePlaying ? <Square size={12} aria-hidden /> : <Play size={12} aria-hidden />}Game
-                    </button>
-                    <button type="button" className="lo-icon" disabled={Boolean(busy) || clearing || Boolean(making)} onClick={() => void clear(s)} title="Back to the game's sound" aria-label={`Remove your ${slotLabel}`}><X size={14} /></button>
-                  </>}
+                  <span className="snd-or" aria-hidden>or</span>
+                  <button type="button" className="lo-text-btn snd-browse" aria-label={`Browse for ${slotLabel}`} disabled={Boolean(busy) || clearing} onClick={() => void browse(s)}
+                    title="Pick an audio file, or drop one on the row">Browse</button>
                 </span>
               </li>
             )
           })}
         </ul>
-        {menuFor && <PresetMenu key={menuFor.slot.id} anchor={menuFor.anchor} onPick={p => pickPreset(menuFor.slot, menuFor.anchor, p)} onClose={closeMenu} />}
+        {menuFor && <PresetMenu key={menuFor.slot.id} anchor={menuFor.anchor} onPick={p => pickPreset(menuFor.slot, menuFor.anchor, p)} onHear={p => void hear(p)} onClose={closeMenu} />}
       </div>
       </div>
     </section>
