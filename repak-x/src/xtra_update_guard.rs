@@ -3,7 +3,7 @@
 //! Update all, a decrypt, a turn-off, and placing a rebuilt copy. A user turning a mod on or off in the Library is not
 //! the updater and is never asked.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use crate::AppState;
@@ -75,14 +75,19 @@ fn is_fov(key: &str) -> bool {
     key.starts_with("fov/") && is_asset(key)
 }
 
-/// Whether every Blueprint of a mod (BP_, WBP_, ABP_ by name) is an FOV slider's, with at least one: a difference the
-/// class check finds on such a mod is the slider's own, never another Blueprint's.
-pub(crate) fn only_fov_blueprints(files: &[String]) -> bool {
-    let bps: Vec<String> = files.iter().filter_map(|f| package_key(&game_key(f))).filter(|k| {
-        let name = k.rsplit('/').next().unwrap_or(k);
-        ["bp_", "wbp_", "abp_"].iter().any(|p| name.starts_with(p))
-    }).collect();
-    !bps.is_empty() && bps.iter().all(|k| is_fov(k))
+/// Whether a file or package (any mount root, with or without its extension) is one of an FOV slider's own: what the
+/// class check finds on it is the slider's own edit, never a crash it proves (xtra_layout mod_reason).
+pub(crate) fn is_fov_package(file: &str) -> bool {
+    let k = game_key(file);
+    let k = if k.contains('.') { k } else { format!("{k}.uasset") };
+    package_key(&k).is_some_and(|k| is_fov(&k))
+}
+
+/// Every main file of the mod at `path` that is there now (.pak, .bak_repak, .pak.bak_repak, .pak_disabled), else its
+/// .utoc: what a change to the mod moves, each read on its own (an ordinary .pak can sit beside a protected off copy).
+pub(crate) fn mains_of(path: &Path) -> Vec<PathBuf> {
+    let mains: Vec<PathBuf> = crate::xtra_bundle::mains(path).into_iter().filter(|p| p.is_file()).collect();
+    if mains.is_empty() { [crate::xtra_bundle::companion(path, "utoc")].into_iter().filter(|p| p.is_file()).collect() } else { mains }
 }
 
 /// An ability montage, whose camera curves a no-shake mod zeroes beside its camera shakes.
@@ -137,19 +142,33 @@ pub(crate) fn listed_with(main: Option<&Path>, utoc: Option<&Path>, read_utoc: R
     Some(files)
 }
 
+// Each read through the crash guard (xtra_parse_guard): a mod that closed the app when it was read is unread here
 fn raw_utoc(utoc: &Path) -> Option<Vec<String>> {
+    let _reading = crate::xtra_parse_guard::reading(utoc, &format!("{:?}", crate::mod_fingerprint(utoc))).ok()?;
     uasset_toolkit::list_iostore_files(&utoc.to_string_lossy(), Some(crate::install_mod::AES_KEY_HEX)).ok().map(|r| r.files)
 }
 
 fn raw_pak(pak: &Path) -> Option<Vec<String>> {
+    let _reading = crate::xtra_parse_guard::reading(pak, &format!("{:?}", crate::mod_fingerprint(pak))).ok()?;
     uasset_toolkit::list_pak_files(&pak.to_string_lossy(), Some(crate::install_mod::AES_KEY_HEX)).ok()
 }
 
 /// The guard of the mod at `path` from its files read now: what a door that changes, moves, encrypts, or turns off a mod
 /// asks (a cached listing can outlive a same-size, same-time replacement). None when it cannot be read whole.
 pub(crate) fn guard_fresh(path: &Path) -> Option<Guard> {
-    let main = crate::xtra_bundle::mains(path).into_iter().find(|p| p.is_file());
-    listed_with(main.as_deref(), Some(&crate::xtra_bundle::companion(path, "utoc")), &raw_utoc, &raw_pak).map(|f| guard(&f))
+    // every main file on its own: guarded when one is, unknown when one cannot be read
+    let mains = mains_of(path);
+    if mains.is_empty() {
+        return None;
+    }
+    let mut found = Guard::None;
+    for m in mains {
+        let g = guard_file_fresh(&m)?;
+        if g.guarded() {
+            found = g;
+        }
+    }
+    Some(found)
 }
 
 /// The guard of one exact file of a mod read now: a main file (an on and an off copy can sit side by side, each its own
@@ -177,8 +196,7 @@ pub(crate) fn guard_of(path: &Path, state: &Arc<Mutex<AppState>>) -> Option<Guar
 }
 
 /// Refuses (marked) a guarded mod. One whose files cannot be read passes here: the caller checks its own copy.
-pub(crate) fn refuse(path: &Path, state: &Arc<Mutex<AppState>>) -> Result<(), String> {
-    let _ = state;
+pub(crate) fn refuse(path: &Path) -> Result<(), String> {
     if guard_fresh(path).is_some_and(Guard::guarded) { Err(skip(REFUSED)) } else { Ok(()) }
 }
 
@@ -225,18 +243,25 @@ pub(crate) fn update_blocked(files: &[String], unlisted: bool) -> bool {
 
 /// Whether placing an update may go on: `source` the guard of the mod it was made from, `staged` the update's files.
 pub(crate) fn placement_check(source: Option<Guard>, staged: Option<Vec<String>>) -> Result<(), String> {
-    // the update's own files always: it can come from an original in Recently deleted, not the mod `source` names
-    if source.is_some_and(Guard::guarded) {
-        return Err(skip(REFUSED));
+    // the update's own files always: it can come from an original in Recently deleted, not the mod `source` names. And
+    // the installed mod it replaces must be known: never turned off and trashed unread
+    match source {
+        Some(g) if g.guarded() => return Err(skip(REFUSED)),
+        None => return Err(skip(UNREAD)),
+        Some(_) => {}
     }
     refuse_files(&staged.ok_or_else(|| skip(UNREAD))?)
 }
 
 /// Whether the Mod Updater may turn this mod off (`on`: it is on now, `g`: its guard read now).
-pub(crate) fn turn_off_check(on: bool, g: Option<Guard>) -> Result<(), String> {
+pub(crate) fn turn_off_check(on: bool, off_in_way: bool, g: Option<Guard>) -> Result<(), String> {
     // off already: no file changes, only the note that keeps it off
     if !on {
         return Ok(());
+    }
+    // never over another copy, whatever the Library's overwrite setting: the off name is taken
+    if off_in_way {
+        return Err(skip("An off copy of this mod is already in the mods folder, so the Mod Updater left it on."));
     }
     match g {
         Some(g) if !g.guarded() => Ok(()),
@@ -266,6 +291,9 @@ pub struct Blocked {
     path: String,
     unread: bool,
 }
+
+/// The sentence a crash warning ends with on a mod whose files cannot be read now, in place of an update.
+pub(crate) const UNREAD_TURN_OFF: &str = "The Mod Updater could not read its files now, so turn it off or get a newer version from its author.";
 
 /// The sentence a guarded mod's warning ends with, in place of what the Mod Updater would do.
 pub(crate) const TURN_OFF: &str = "The Mod Updater never changes screen shake or FOV slider mods, so turn it off or get a newer version from its author.";
@@ -357,24 +385,16 @@ mod tests {
     #[test]
     fn an_off_mod_the_updater_cannot_read_still_gets_its_safety_record() {
         // already off: nothing of it changes, only the note that keeps it off (xtra_safe_off.rs)
-        assert!(turn_off_check(false, None).is_ok());
-        assert!(turn_off_check(false, Some(Guard::Whole)).is_ok());
+        assert!(turn_off_check(false, false, None).is_ok());
+        assert!(turn_off_check(false, false, Some(Guard::Whole)).is_ok());
         // on: never turned off by the updater unless it is known to be ordinary
-        assert!(turn_off_check(true, None).is_err() && turn_off_check(true, Some(Guard::Mixed)).is_err() && turn_off_check(true, Some(Guard::None)).is_ok());
-    }
-
-    #[test]
-    fn another_projects_fov_folder_is_no_guard_after_the_listing_is_normalized() {
-        let norm = crate::utoc_utils::normalize_iostore_path;
-        assert_eq!(guard(&[norm("../../../OtherProject/Content/FOV/BP_Test.uasset")]), Guard::None);
-        assert_eq!(guard(&[norm("../../../Marvel/Content/FOV/BP_Test.uasset")]), Guard::Whole);
-        assert_eq!(guard(&[norm("../../../Marvel_New/Content/FOV/BP_Test.uasset")]), Guard::Whole);
+        assert!(turn_off_check(true, false, None).is_err() && turn_off_check(true, false, Some(Guard::Mixed)).is_err() && turn_off_check(true, false, Some(Guard::None)).is_ok());
     }
 
     #[test]
     fn a_mod_the_updater_never_changes_is_refused_as_that_mod_only() {
         // a typed refusal: the batch goes on without it (pipeline.ts skipsMod), any other refusal stops the rest
-        for e in [refuse_files(&v(&["Marvel/Content/FOV/BP_Fov.uasset"])).unwrap_err(), placement_check(Some(Guard::None), None).unwrap_err(), turn_off_check(true, None).unwrap_err()] {
+        for e in [refuse_files(&v(&["Marvel/Content/FOV/BP_Fov.uasset"])).unwrap_err(), placement_check(Some(Guard::None), None).unwrap_err(), turn_off_check(true, false, None).unwrap_err()] {
             assert!(e.starts_with("[refused] [skip] "), "{e}");
         }
     }
@@ -385,6 +405,32 @@ mod tests {
         assert!(update_blocked(&plain, true), "half read: unknown, not eligible");
         assert!(!update_blocked(&plain, false));
         assert!(update_blocked(&v(&["/Game/FOV/BP_Fov.uasset"]), false));
+    }
+
+    #[test]
+    fn the_updaters_turn_off_never_overwrites_an_off_copy() {
+        // an off copy in the way (a protected one, say): left on, as this mod only, whatever the Library's overwrite setting
+        assert!(turn_off_check(true, true, Some(Guard::None)).is_err_and(|e| e.starts_with("[refused] [skip] ")));
+        assert!(turn_off_check(true, false, Some(Guard::None)).is_ok());
+    }
+
+    #[test]
+    fn an_update_from_a_source_that_cannot_be_read_now_is_refused() {
+        // made from an archived original: the installed mod it replaces must be known, never turned off and trashed unread
+        assert!(placement_check(None, Some(v(&["Marvel/Content/Marvel/VFX/MI_Glow.uasset"]))).is_err());
+    }
+
+    #[test]
+    fn the_listing_reader_keeps_its_old_mapping_and_never_panics() {
+        let norm = crate::utoc_utils::normalize_iostore_path;
+        // its other readers (file tables, the type sort, relink hashes) keep what they had: plugin content as before
+        assert_eq!(norm("../../../Marvel/Plugins/MarvelGAS/Content/Abilities/GA_X.uasset"), "/Game/Abilities/GA_X.uasset");
+        assert_eq!(norm("../../../Marvel/Content/FOV/BP_Test.uasset"), "/Game/FOV/BP_Test.uasset");
+        // a root with a letter of two bytes where the cut would fall
+        let _ = norm("../../../12345678901234\u{e9}/Content/FOV/BP_Test.uasset");
+        let _ = norm("../../../1234567890123\u{e9}/Content/FOV/BP_Test.uasset");
+        // the guard reads raw listings (guard_fresh): another project's FOV folder is not the game's
+        assert_eq!(guard(&v(&["../../../OtherProject/Content/FOV/BP_Test.uasset"])), Guard::None);
     }
 
     #[test]

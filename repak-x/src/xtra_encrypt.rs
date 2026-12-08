@@ -133,12 +133,10 @@ pub fn xtra_mod_encrypted(mod_path: String) -> Result<bool, String> {
 
 /// pipeline.ts: decrypts the mod at `mod_path` in place (a decrypt-only update). Returns its .utoc.
 #[tauri::command]
-pub async fn xtra_decrypt_mod(mod_path: String, state: tauri::State<'_, std::sync::Arc<std::sync::Mutex<crate::AppState>>>) -> Result<String, String> {
-    let state = state.inner().clone();
+pub async fn xtra_decrypt_mod(mod_path: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         // repakxtra: never a screen shake or FOV slider mod, read now (xtra_update_guard.rs). And always the decrypted copy
         // before it replaces anything, read with the installed .pak half (the copy is a .utoc and a .ucas only)
-        let _ = &state;
         if crate::xtra_update_guard::guard_fresh(Path::new(&mod_path)).is_some_and(crate::xtra_update_guard::Guard::guarded) {
             return Err(crate::xtra_update_guard::skip(crate::xtra_update_guard::REFUSED));
         }

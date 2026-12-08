@@ -51,10 +51,11 @@ export const canUpdateVfx = (d?: { category?: string; files?: string[]; update_g
 
 /** Whether the Library offers Send to Mod Updater for a mod: never a screen shake or FOV slider mod, by the backend's
  *  answer from its whole file list (the Mod Updater would refuse it). */
-export const canSendToUpdater = (d?: { update_guarded?: boolean } | null) => !d?.update_guarded
+export const canSendToUpdater = (d?: { update_guarded?: boolean } | null) => Boolean(d) && !d!.update_guarded // details not read yet: not offered
 
 if (import.meta.env.DEV) {
-  console.assert(!canSendToUpdater({ update_guarded: true }) && canSendToUpdater({ update_guarded: false }) && canSendToUpdater(undefined), 'Send to Mod Updater is never offered on a screen shake or FOV slider mod')
+  console.assert(!canSendToUpdater({ update_guarded: true }) && canSendToUpdater({ update_guarded: false }), 'Send to Mod Updater is never offered on a screen shake or FOV slider mod')
+  console.assert(!canSendToUpdater(undefined) && !canSendToUpdater(null), 'nor before its details are read (not known to be neither)')
   console.assert(canUpdateVfx({ category: 'VFX' }) && canUpdateVfx({ category: 'Texture', files: ['Marvel\\Content\\X\\mi_Body_Glow.uasset'] }), 'VFX or a material instance')
   console.assert(!canUpdateVfx({ category: 'Texture', files: ['a/T_Body.uasset', 'a/MI_Body.uexp', 'a/Mission_MI_01.bnk'] }) && !canUpdateVfx(undefined), 'no material instance')
   console.assert(canUpdateVfx({ category: 'UI', files: ['Marvel/Content/Marvel/UI/Blueprints/Battle/Custom/1026/WBP_Battle_Kill_1026_V3.uasset'] }), 'a KO prompt')

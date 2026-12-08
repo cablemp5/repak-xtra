@@ -373,9 +373,17 @@ pub(crate) fn reason(found: &[(String, Vec<Finding>)], before_update: bool) -> O
     Some(text)
 }
 
+/// The May crash reason of a mod from what the check found in each of its packages.
+/// repakxtra: per package, never per mod. What it finds on an FOV slider's own packages is dropped (their author edits
+/// them on purpose, and the Mod Updater never changes them), every other package is judged as on any mod.
+pub(crate) fn mod_reason(found: Vec<(String, Vec<Finding>)>, before_update: bool) -> Option<String> {
+    let judged: Vec<(String, Vec<Finding>)> = found.into_iter().filter(|(package, _)| !crate::xtra_update_guard::is_fov_package(package)).collect();
+    reason(&judged, before_update)
+}
+
 /// A Blueprint, Widget, DataTable or StringTable package, by its path in the mod (the JSON says for sure, this picks
 /// what to read).
-fn is_layout_package(file: &str) -> bool {
+pub(crate) fn is_layout_package(file: &str) -> bool {
     let f = file.replace('\\', "/").to_ascii_lowercase();
     let Some(stem) = f.rsplit('/').next().and_then(|n| n.strip_suffix(".uasset")) else { return false };
     // textures, materials, meshes and effects sit in Blueprints folders too (Environment/Common/Blueprints/.../T_Noise)
@@ -431,7 +439,7 @@ pub(crate) async fn check_mod(paks: &Path, usmap: &str, utoc: &Path, files: &[St
     }
     let game_updated = crate::xtra_broken::game_containers(paks).iter().map(|c| c.2).max().unwrap_or(0);
     let before_update = crate::xtra_broken::file_stamp(utoc).is_some_and(|(_, modified)| modified < game_updated);
-    let reason = reason(&found, before_update);
+    let reason = mod_reason(found, before_update);
     if let Some(e) = failed.filter(|_| reason.is_none()) {
         return Err(e);
     }
@@ -528,6 +536,9 @@ pub(crate) struct Done {
     /// the decoder (xtra_vfx parser_id): with it a record carries over a game update that left the mod's classes alone
     #[serde(default)]
     parser: String,
+    /// repakxtra: made by the rule that drops what the check finds on an FOV slider's own packages (mod_reason)
+    #[serde(default)]
+    fov_rule: bool,
 }
 
 pub(crate) fn store() -> PathBuf {
@@ -577,6 +588,17 @@ fn earlier(all: &HashMap<String, Done>, utoc: &Path) -> Option<Done> {
 /// What the check found about the mod at `utoc` as the file it is now, in this game, under this USMAP (`usmap_id`):
 /// Some(None) its copies match the game's (or it replaces none of the game's classes), Some(Some(reason)) they lack what
 /// the game's have, None not checked (or only partly, with nothing found).
+/// Whether the scan reads the mod with these `files` again although its record is current: a finding made before the
+/// FOV rule on a mod with an FOV slider may be the slider's own.
+pub(crate) fn again_for(all: &HashMap<String, Done>, utoc: &Path, game_updated: u64, usmap: &str, files: &[String]) -> bool {
+    current(all, utoc, game_updated, usmap).is_some_and(|d| d.reason.is_some() && !d.fov_rule) && files.iter().any(|f| crate::xtra_update_guard::is_fov_package(f))
+}
+
+/// found_now for the mod with these `files`: nothing said while its finding waits to be read again (again_for).
+pub(crate) fn found_now_for(all: &HashMap<String, Done>, utoc: &Path, game_updated: u64, usmap: &str, files: &[String]) -> Option<Option<String>> {
+    if again_for(all, utoc, game_updated, usmap, files) { None } else { found_now(all, utoc, game_updated, usmap) }
+}
+
 pub(crate) fn found_now(all: &HashMap<String, Done>, utoc: &Path, game_updated: u64, usmap: &str) -> Option<Option<String>> {
     current(all, utoc, game_updated, usmap).filter(|d| d.reason.is_some() || !d.partial).map(|d| d.reason.clone())
 }
@@ -632,13 +654,17 @@ pub async fn xtra_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>, sta
         let utoc = crate::xtra_bundle::companion(&path, "utoc");
         // the file as it is before it is read: a mod replaced meanwhile is not given this one's result
         let Some((size, modified)) = crate::xtra_broken::file_stamp(&utoc) else { continue };
-        if current(&all, &utoc, game, &usmap_id).is_some_and(|d| !again(d, &crate::xtra_broken::decoder_key(&utoc, &usmap_id))) {
+        // a finding made before the FOV rule is looked at again below, once its file list says whether it holds a slider
+        if current(&all, &utoc, game, &usmap_id).is_some_and(|d| !again(d, &crate::xtra_broken::decoder_key(&utoc, &usmap_id)) && (d.fov_rule || d.reason.is_none())) {
             continue;
         }
         let (st, pc) = (state.clone(), path.clone());
         let Some(details) = crate::xtra_vfx::unless_held(tauri::async_runtime::spawn_blocking(move || crate::compute_mod_details(&pc, &st).ok())).await.and_then(|r| r.ok().flatten()) else { continue };
         // not kept: a file list that failed to read looks like no Blueprint, and would stay cleared once it reads
         if !details.has_blueprint || details.unread() {
+            continue;
+        }
+        if current(&all, &utoc, game, &usmap_id).is_some_and(|d| !again(d, &crate::xtra_broken::decoder_key(&utoc, &usmap_id))) && !again_for(&all, &utoc, game, &usmap_id, &details.files) {
             continue;
         }
         let (pk, files, before) = (paks.clone(), details.files.clone(), earlier(&all, &utoc).filter(|_| !details.unlisted));
@@ -682,7 +708,7 @@ pub async fn xtra_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>, sta
                 if crate::xtra_broken::file_stamp(&utoc) == Some((size, modified)) {
                     checked += 1;
                     PARTLY.lock().unwrap_or_else(|e| e.into_inner()).push(crate::xtra_broken::decoder_key(&utoc, &usmap_id));
-                    remember(&store, &mut all, &utoc, Done { size, modified, game, usmap: usmap_id.clone(), partial: !(o.complete && whole), reason: o.reason, parser: crate::xtra_vfx::parser_id().to_string() });
+                    remember(&store, &mut all, &utoc, Done { size, modified, game, usmap: usmap_id.clone(), partial: !(o.complete && whole), reason: o.reason, parser: crate::xtra_vfx::parser_id().to_string(), fov_rule: true });
                 }
             }
             Err(e) => log::warn!("[layout] {p}: {e}"), // tried again by the next scan
@@ -886,12 +912,31 @@ mod tests {
     }
 
     #[test]
+    fn a_finding_made_before_the_fov_rule_is_not_shown_on_an_fov_mod() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, utoc) = (dir.path().join("layout.json"), dir.path().join("Fov_9999999_P.utoc"));
+        std::fs::write(&utoc, b"toc").unwrap();
+        let (size, modified) = crate::xtra_broken::file_stamp(&utoc).unwrap();
+        let old = Done { size, modified, game: 200, usmap: "u1".into(), reason: Some("why".into()), partial: false, parser: String::new(), fov_rule: false };
+        let mut all = HashMap::new();
+        remember(&store, &mut all, &utoc, old);
+        let fov = vec!["Marvel/Content/FOV/BP_FovSettingsHandler.uasset".to_string()];
+        let plain = vec!["Marvel/Content/Marvel/UI/WBP_Hud.uasset".to_string()];
+        // its finding may be the slider's own: not shown until the check reads it again by the new rule
+        assert_eq!(found_now_for(&load(&store), &utoc, 200, "u1", &fov), None);
+        assert!(again_for(&load(&store), &utoc, 200, "u1", &fov), "and the scan reads it again");
+        // a mod with no FOV slider keeps what it found, and is not read again for this
+        assert_eq!(found_now_for(&load(&store), &utoc, 200, "u1", &plain), Some(Some("why".into())));
+        assert!(!again_for(&load(&store), &utoc, 200, "u1", &plain));
+    }
+
+    #[test]
     fn a_check_holds_until_the_mod_the_game_or_the_usmap_changes() {
         let dir = tempfile::tempdir().unwrap();
         let (store, utoc) = (dir.path().join("layout.json"), dir.path().join("Bp_9999999_P.utoc"));
         std::fs::write(&utoc, b"toc").unwrap();
         let (size, modified) = crate::xtra_broken::file_stamp(&utoc).unwrap();
-        let done = |reason: Option<&str>, partial| Done { size, modified, game: 200, usmap: "u1".into(), reason: reason.map(Into::into), partial, parser: String::new() };
+        let done = |reason: Option<&str>, partial| Done { size, modified, game: 200, usmap: "u1".into(), reason: reason.map(Into::into), partial, parser: String::new(), fov_rule: false };
         let mut all = HashMap::new();
         assert_eq!(found_now(&all, &utoc, 200, "u1"), None, "never checked");
         remember(&store, &mut all, &utoc, done(Some("why"), false));

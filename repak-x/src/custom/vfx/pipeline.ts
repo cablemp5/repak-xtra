@@ -318,14 +318,21 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     const damaged = damagedIn(marks)
     if (damaged) {
       let sound: string | undefined, unsure = false
-      for (const original of await invoke<string[]>('xtra_vfx_trashed_originals', { modPath: o.modPath }).catch(() => [] as string[])) {
+      // the ones it may start from, and how many it left out (a screen shake or FOV slider mod, one it cannot read now)
+      const kept = await invoke<{ paths: string[]; guarded: number; unread: number }>('xtra_vfx_trashed_originals', { modPath: o.modPath }).catch(() => ({ paths: [] as string[], guarded: 0, unread: 0 }))
+      for (const original of kept.paths) {
         const m = await classMarks(original)
         unsure ||= Boolean(m && unsureIn(m))
         if (m && !damagedIn(m) && !unsureIn(m)) { sound = original; marks = m; break } // one that cannot be listed is not known to be sound
       }
       if (!sound) {
         // an original that is there but could not be checked: Try again, never "no longer in Recently deleted"
-        report.error = unsure ? unsureText : `Not updated: an earlier update left ${plural(damaged, 'file')} without a game class, so the game crashes on it, and its original is no longer in Recently deleted. Install the mod again from where you got it.`
+        const broke = `Not updated: an earlier update left ${plural(damaged, 'file')} without a game class, so the game crashes on it`
+        report.error = unsure ? unsureText
+          // there, but left out: said as what it is, never "no longer in Recently deleted"
+          : kept.guarded ? `${broke}, and its original in Recently deleted is a screen shake or FOV slider mod, which the Mod Updater never starts from. Install the mod again from where you got it.`
+          : kept.unread ? `${broke}, and its original in Recently deleted could not be read now. Try again later, or install the mod again from where you got it.`
+          : `${broke}, and its original is no longer in Recently deleted. Install the mod again from where you got it.`
         log(report.error, 'warning')
         return report
       }

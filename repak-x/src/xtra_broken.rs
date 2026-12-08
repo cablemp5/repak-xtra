@@ -1017,11 +1017,14 @@ pub(crate) fn notice_stamp(path: &Path, game: &str) -> String {
     // each companion on its own, "-" for one that is not there: a .utoc still changes the stamp when its .ucas is missing
     let stem = utoc.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
     let mut parts = vec![at(&utoc).unwrap_or("-".into()), at(&utoc.with_extension("ucas")).unwrap_or("-".into())];
-    for i in 1.. {
-        let part = utoc.with_file_name(format!("{stem}_s{i}.ucas"));
-        let Some(s) = at(&part) else { break };
-        parts.push(s);
-    }
+    // every _s<n>.ucas part there, gaps and all (one missing never hides the ones after it)
+    let prefix = format!("{}_s", stem.to_ascii_lowercase());
+    let mut numbered: Vec<(u32, PathBuf)> = utoc.parent().and_then(|d| std::fs::read_dir(d).ok()).into_iter().flatten().flatten().filter_map(|e| {
+        let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+        name.strip_prefix(&prefix)?.strip_suffix(".ucas")?.parse::<u32>().ok().map(|n| (n, e.path()))
+    }).collect();
+    numbered.sort();
+    parts.extend(numbered.iter().map(|(n, p)| format!("{n}:{}", at(p).unwrap_or_default())));
     let parts = parts.join(",");
     format!("{game}|{main}|{parts}")
 }
@@ -1032,7 +1035,8 @@ pub(crate) fn notice_stamp(path: &Path, game: &str) -> String {
 pub(crate) fn game_identity(containers: &[(PathBuf, u64, u64)]) -> String {
     // and each container's .ucas, by size and time: a payload replaced beside an untouched .utoc is another build too
     // (build_key keeps the .utoc's settled time while the sizes stay, so it misses that)
-    let payloads: String = containers.iter().map(|(p, ..)| std::fs::metadata(p.with_extension("ucas")).ok().map_or("-".into(), |m| format!("{}.{}", m.len(), m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos())))).collect::<Vec<_>>().join(",");
+    // its size only: a verify or a copy rewrites the time with nothing changed, which settle_saved absorbs for the .utoc
+    let payloads: String = containers.iter().map(|(p, ..)| std::fs::metadata(p.with_extension("ucas")).ok().map_or("-".into(), |m| m.len().to_string())).collect::<Vec<_>>().join(",");
     let hash = format!("{}#{payloads}", build_key(containers)).bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
     format!("{hash:016x}")
 }
@@ -1043,7 +1047,12 @@ pub(crate) fn game_identity(containers: &[(PathBuf, u64, u64)]) -> String {
 fn hand_out(v: Verdict, g: Option<crate::xtra_update_guard::Guard>, stamp: String) -> Option<Shown> {
     // a list that cannot be read now: not known to be updatable, so no Needs update the updater would act on. A crash its
     // files prove, and every other kind, stays as it is
-    let Some(g) = g else { return (v.kind != "vfx" || v.crash).then_some(Shown { stamp, guarded: false, verdict: v }) };
+    let Some(g) = g else {
+        // a crash its files prove: May crash with Turn off only, never an Update the updater would then refuse
+        if v.kind == "vfx" && !v.crash { return None; }
+        let v = if v.kind == "vfx" { Verdict { kind: "risky", reason: format!("{} {}", crate::xtra_update_guard::without_updater(&v.reason), crate::xtra_update_guard::UNREAD_TURN_OFF), off_only: true, stale_niagara: 0, usmap_wait: 0, ..v } } else { v };
+        return Some(Shown { stamp, guarded: false, verdict: v });
+    };
     let v = guard_verdict(v, g)?;
     Some(Shown { stamp, guarded: g.guarded(), verdict: v })
 }
@@ -1098,7 +1107,6 @@ fn judge(path: &str, m: &Facts, game: &GameAssets) -> Option<Verdict> {
     // repakxtra: on a screen shake or FOV slider mod the Blueprint check never outweighs confirmed class evidence, and it
     // is left out only where every Blueprint is the slider's own (or the mod is nothing but shake and FOV assets)
     let g = crate::xtra_update_guard::guard(m.files);
-    let skip_layout = g == crate::xtra_update_guard::Guard::Whole || g.guarded() && crate::xtra_update_guard::only_fov_blueprints(m.files);
     let other = !packages.iter().any(|k| is_animation(k)) && (m.mesh.is_some() || m.vfx && !m.cleared && m.old_layout || m.has_blueprint && !matches!(m.layout, Some(None)) && !g.guarded());
     if !m.fixed && damaged + moved > 0 && !other {
         let files = |n: usize| if n == 1 { "1 of its files".to_string() } else { format!("{n} of its files") };
@@ -1156,9 +1164,6 @@ fn judge(path: &str, m: &Facts, game: &GameAssets) -> Option<Verdict> {
     let needs = |reason: String| Some(Verdict { path: path.to_string(), kind: "vfx", reason, stale_niagara: 0, usmap_wait: 0, off_only: false, crash: false });
     match &m.layout {
         _ if !m.has_blueprint => None,
-        // repakxtra: an FOV slider's own Blueprint that differs from the game's proves no crash (its author may have
-        // changed it on purpose): no badge. Its proved crashes are above (guarded_crash), any other Blueprint is judged
-        _ if skip_layout => None,
         Some(Some(reason)) if ko => needs(format!("{reason} The Mod Updater rebuilds the KO prompt on the new game files.")),
         // what the update changed decides, whatever the date: one made after it from old files is caught too
         Some(Some(reason)) => risky(reason.clone()),
@@ -1689,7 +1694,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, app: tauri::AppHandle,
                     old_anims: crate::xtra_anims::found(&anims, &companion(&path, "utoc"), &anims_id),
                     listed: listed && !details.unlisted,
                     old_layout: details.category == "VFX" && crate::xtra_niagara::known_old_layout(&path, &niagara_layouts),
-                    layout: crate::xtra_layout::found_now(&layouts, &companion(&path, "utoc"), game_updated, &usmap_id).filter(|_| listed),
+                    layout: crate::xtra_layout::found_now_for(&layouts, &companion(&path, "utoc"), game_updated, &usmap_id, &details.files).filter(|_| listed),
                 };
                 judge_checked(p, facts, &game, record.and_then(|c| c.unknown.as_deref()))
                     // last: any other finding says more, and its update comes out unencrypted anyway
@@ -2328,7 +2333,8 @@ mod tests {
         let bundle = v(&[LIVE, "/Game/FOV/BP_FovSettingsHandler.uasset"]);
         for files in [&fov, &bundle] {
             // a Blueprint that differs from the game's (an unused private function removed): no proof of a crash, no badge
-            let differs = Facts { has_blueprint: true, layout: Some(Some("The game's BP_FovSettingsHandler has 1 function this copy lacks (OnA).".into())), ..facts(files) };
+            let found = vec![("Game/FOV/BP_FovSettingsHandler".to_string(), vec![crate::xtra_layout::Finding { kind: crate::xtra_layout::Kind::Function, what: "OnA".into(), changed: false }])];
+            let differs = Facts { has_blueprint: true, layout: Some(crate::xtra_layout::mod_reason(found, true)), ..facts(files) };
             assert_eq!(guarded("m.pak", &differs, &game()), None);
             // animations in the old layout: proved, May crash with Turn off only
             let found = guarded("m.pak", &Facts { old_anims: 1, ..facts(files) }, &game()).expect("the proved crash stays");
@@ -2357,8 +2363,10 @@ mod tests {
         // the updater's own notice waits until the mod can be read; crash evidence and other kinds stay
         let needs = Verdict { path: "m.pak".into(), kind: "vfx", reason: ENCRYPTED.into(), stale_niagara: 0, usmap_wait: 0, off_only: false, crash: false };
         assert!(hand_out(needs.clone(), None, "s".into()).is_none());
-        let crash = Verdict { reason: "Its Niagara effects are in the layout of an older game build.".into(), crash: true, ..needs.clone() };
-        assert_eq!(hand_out(crash.clone(), None, "s".into()).map(|s| s.verdict), Some(crash));
+        // a crash its files prove: May crash with Turn off only, never an Update the updater would refuse
+        let crash = Verdict { reason: "Its Niagara effects are in the layout of an older game build. The Mod Updater rebuilds them on the new game files.".into(), crash: true, ..needs.clone() };
+        let shown = hand_out(crash, None, "s".into()).map(|s| s.verdict).expect("the crash stays");
+        assert_eq!((shown.kind, shown.off_only, shown.reason.contains("rebuilds")), ("risky", true, false), "{}", shown.reason);
         let risky = Verdict { kind: "risky", reason: "x".into(), ..needs.clone() };
         assert_eq!(hand_out(risky.clone(), None, "s".into()).map(|s| s.verdict), Some(risky));
     }
@@ -2396,6 +2404,64 @@ mod tests {
         let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
         std::fs::File::options().write(true).open(&utoc).unwrap().set_modified(later).unwrap();
         assert_ne!(notice_stamp(&pak, "7"), first);
+    }
+
+    #[test]
+    fn what_the_class_check_finds_is_judged_per_package_on_a_guarded_mod() {
+        use crate::xtra_layout::{mod_reason, Finding, Kind};
+        let fov = "Marvel/Content/FOV/BP_FovSettingsHandler";
+        let diff = |p: &str| (p.to_string(), vec![Finding { kind: Kind::Function, what: "OnA".into(), changed: false }]);
+        let same = |p: &str| (p.to_string(), Vec::new());
+        let judged = |found: Vec<(String, Vec<Finding>)>| {
+            let files: Vec<String> = found.iter().map(|(p, _)| format!("{p}.uasset")).collect();
+            guarded("m.pak", &Facts { has_blueprint: true, layout: Some(mod_reason(found, true)), ..facts(&files) }, &game()).map(|v| (v.kind, v.off_only))
+        };
+        // (a) another table or Blueprint beside an FOV slider: what the check found on it warns, by every name the check reads
+        for other in ["Marvel/Content/Marvel/Data/DataTable/DT_X", "Marvel/Content/Marvel/UI/HUDOverlayBP", "Marvel/Content/Marvel/Abilities/Blueprints/GA_Ability"] {
+            assert_eq!(judged(vec![same(fov), diff(other)]), Some(("risky", true)), "{other}");
+        }
+        // (b) an FOV slider's own Blueprint edited on purpose beside a matching widget: no badge
+        assert_eq!(judged(vec![diff(fov), same("Marvel/Content/Marvel/UI/WBP_Hud")]), None, "the slider's own edit");
+        // an edited widget beside a matching FOV slider Blueprint: May crash, turn it off
+        assert_eq!(judged(vec![same(fov), diff("Marvel/Content/Marvel/UI/WBP_Hud")]), Some(("risky", true)), "the widget's");
+    }
+
+    #[test]
+    fn a_dismissal_holds_through_a_steam_verify() {
+        let d = tempfile::tempdir().unwrap();
+        let utoc = d.path().join("pakchunk0-Windows.utoc");
+        let ucas = d.path().join("pakchunk0-Windows.ucas");
+        std::fs::write(&utoc, "toc").unwrap();
+        std::fs::write(&ucas, "cas").unwrap();
+        let containers = [(utoc.clone(), 3, 5)];
+        let first = game_identity(&containers);
+        // the same payload with a new time only (a verify, a copy): the same build
+        std::fs::File::options().write(true).open(&ucas).unwrap().set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(60)).unwrap();
+        assert_eq!(game_identity(&containers), first, "a time-only touch");
+        std::fs::write(&ucas, "a longer payload").unwrap();
+        assert_ne!(game_identity(&containers), first, "a payload of another size");
+    }
+
+    #[test]
+    fn a_dismissal_stamp_follows_a_ucas_part_past_a_gap() {
+        let d = tempfile::tempdir().unwrap();
+        let pak = d.path().join("A_9999999_P.pak");
+        for (f, t) in [("A_9999999_P.pak", "p"), ("A_9999999_P.utoc", "toc"), ("A_9999999_P.ucas", "cas"), ("A_9999999_P_s2.ucas", "two")] {
+            std::fs::write(d.path().join(f), t).unwrap();
+        }
+        let first = notice_stamp(&pak, "7");
+        std::fs::write(d.path().join("A_9999999_P_s2.ucas"), "two, rewritten").unwrap();
+        assert_ne!(notice_stamp(&pak, "7"), first, "_s2 with no _s1 beside it");
+    }
+
+    #[test]
+    fn a_crash_flag_comes_from_where_the_verdict_is_made() {
+        // the old Niagara layout check, a real verdict site: its flag is set there
+        let files = v(&["Marvel/Content/Marvel/VFX/Particles/NS_Hit.uasset"]);
+        let mut game = game();
+        files.iter().for_each(|f| game.insert(match_key(f), u64::MAX));
+        let found = judge("m.pak", &Facts { vfx: true, old_layout: true, ..facts(&files) }, &game).expect("old layout");
+        assert!(found.crash && found.kind == "vfx");
     }
 
     #[test]

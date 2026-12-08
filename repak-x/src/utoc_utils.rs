@@ -67,13 +67,10 @@ pub(crate) fn normalize_iostore_path(path: &str) -> String {
 
         result = format!("/{}", resolved.join("/"));
 
-        // Convert /Marvel_New/Content/... or /Marvel/Content/... to /Game/... (repakxtra: only the game's own roots:
-        // another project's /OtherProject/Content/... is not the game's content and keeps its mount)
-        for root in ["/Marvel/Content/", "/Marvel_New/Content/"] {
-            if result.len() >= root.len() && result[..root.len()].eq_ignore_ascii_case(root) {
-                result = format!("/Game{}", &result[root.len() - 1..]);
-                break;
-            }
+        // Convert /Marvel_New/Content/... or /Marvel/Content/... to /Game/... (repakxtra: as it always did, for the file
+        // tables, the type sort and the relink hashes that read it. The Mod Updater's guard reads raw listings instead)
+        if let Some(content_idx) = result.find("/Content/") {
+            result = format!("/Game{}", &result[content_idx + "/Content".len()..]);
         }
     }
 

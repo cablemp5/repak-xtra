@@ -26,7 +26,7 @@ import { FIXED_EVENT, onHandoff, openLoadoutInMain, showModInMain, onReport, tak
 import { KEEP_ENCRYPTED, KEEP_NAME, ORIGINALS, REPAIR_POLICY, SAFE_OFF, claimRun, readKeepEncrypted, newRunToken, onRunChange, readNaming, readOriginals, readRepairPolicy, readSafety, releaseRun, retireUnsafe, runLock, type Naming, type Originals, type RepairPolicy, type RunLock, type Safety } from './prefs'
 import { plainReportError, STEPS, failedNext, fixVfxMod, refusal, repairOutcome, skipsMod, type AssetKind, type VfxReport } from './pipeline'
 import { leavesUpdater, live as dismissals } from '../updateDismiss'
-import { actionNeeds, allPicked, bulkPick, dismissedKeys, queueOf, shownNeeds, updaterVerdicts } from './queue'
+import { actionNeeds, afterDialog, allPicked, bulkPick, dismissedKeys, droppedOnReload, queueOf, shownNeeds, updaterVerdicts } from './queue'
 import { ENCRYPTED, VERDICTS_CHANGED, VERDICTS_RESCAN, isUnsupported, rescanForced, skipsUpdater, unsupportedName, verdictsChanged } from '../brokenMods'
 import { sourceOf } from '../nexusSource'
 import { openNexusPage } from '../nexus'
@@ -576,7 +576,8 @@ export function VfxUpdaterPanel() {
         const present = new Set(list.map(m => norm(m.utoc)))
         // a tick on a mod dismissed since the last load goes (one ticked again by hand after that stays)
         const hiddenNow = new Set(list.filter(m => hidden.has(norm(m.path))).map(m => norm(m.utoc)))
-        const newlyHidden = [...hiddenNow].filter(k => !hiddenRef.current.has(k))
+        // never a tick by hand made under the dismissal this reload sees (queue.ts)
+        const newlyHidden = droppedOnReload([...hiddenNow].filter(k => !hiddenRef.current.has(k)), dismissedNow(), byHand.current)
         hiddenRef.current = hiddenNow
         setPicked(p => { const kept = [...p].filter(k => present.has(k) && !nowWaits.has(k) && !newlyHidden.includes(k)); return kept.length === p.size ? p : new Set(kept) }) // an update elsewhere can rename or remove one, and a waiting mod is never ticked
         setCheckError(failed)
@@ -682,7 +683,7 @@ export function VfxUpdaterPanel() {
   }
 
   // repakxtra: never a screen shake or FOV slider mod, chosen or sent here (xtra_update_guard.rs, from its whole file
-  // list): said in the log, never a row. One that cannot be read is let through: every change asks the backend again
+  // list): said in the log, never a row. Nor one it cannot read now (not known to be neither), said apart
   const withoutGuarded = async (paths: string[]) => {
     if (!paths.length) return paths
     // a mod the backend could not read now is not known to be neither: left out too, said apart
@@ -713,7 +714,8 @@ export function VfxUpdaterPanel() {
   const lock = busy ? null : elsewhere ? `Updating ${elsewhere.name ?? 'a mod'} elsewhere. Update waits for it.` : checking ? 'Checking for newer game mappings…' : !usmap ? 'Choose a game mappings file first' : usmapOk === false ? 'The game mappings file is missing' : !paks ? 'Set the game folder in Setup first' : null
 
   const asking = useRef(false) // the game open dialog is up for a run
-  const run = useCallback(async (keys?: string[], policy?: RepairPolicy) => {
+  // `handoff`: `keys` came from the Library's banner, checked again for dismissals after the dialog (a retry is not)
+  const run = useCallback(async (keys?: string[], policy?: RepairPolicy, handoff = false) => {
     if (asking.current) return
     const byKey = new Map((modsRef.current ?? []).map(m => [norm(m.utoc), m]))
     const rank = new Map(orderRef.current.map((k, i) => [k, i]))
@@ -747,7 +749,7 @@ export function VfxUpdaterPanel() {
       if (left === undefined && todo.length && !(await runOp(`update ${todo.length === 1 ? 'this mod' : plural(todo.length, 'mod')}`, () => ready(todo, false), { modes: false }))) return
     } catch (e) { left = e } finally { asking.current = false }
     // a notice dismissed while that dialog was up: its tick from before never runs (queue.ts)
-    if (!keys) todo = queueOf(todo, dismissedNow(), byHand.current)
+    todo = afterDialog(todo, Boolean(keys), handoff, dismissedNow(), byHand.current)
     if (!todo.length && left === undefined) return
     if (left !== undefined) {
       addLog(opText(left), 'warning')
@@ -919,7 +921,7 @@ export function VfxUpdaterPanel() {
       const saved = dismissals.read()
       const keys = autoRun.current.filter(k => !verdictsRef.current.some(v => norm(utocOf(v.path)) === k && leavesUpdater(saved, v)))
       autoRun.current = null
-      if (keys.length) void run(keys)
+      if (keys.length) void run(keys, undefined, true)
     }
   }, [mods, lock, busy, run, bumped])
 

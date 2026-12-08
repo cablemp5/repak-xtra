@@ -26,6 +26,15 @@ export const updaterVerdicts = <V extends Notice & { usmapWait?: number }>(verdi
  *  (`byHand`: key -> the dismissal it was ticked under). */
 export const queueOf = (picked: string[], dismissed: Map<string, string>, byHand: Map<string, string>) => picked.filter(k => !dismissed.has(k) || byHand.get(k) === dismissed.get(k))
 
+/** The queue once the readiness dialog closes (a notice may have been dismissed while it was up): the ticks, and a
+ *  handoff from the Library's banner, are filtered again. A mod's own retry stays as asked. */
+export const afterDialog = (todo: string[], keyed: boolean, handoff: boolean, dismissed: Map<string, string>, byHand: Map<string, string>) =>
+  keyed && !handoff ? todo : queueOf(todo, dismissed, byHand)
+
+/** The ticks a reload drops for a dismissal made since the last one: never one ticked by hand under that dismissal. */
+export const droppedOnReload = (newlyHidden: string[], dismissed: Map<string, string>, byHand: Map<string, string>) =>
+  newlyHidden.filter(k => byHand.get(k) === undefined || byHand.get(k) !== dismissed.get(k))
+
 /** What Select all ticks in a group: never a mod whose notice is dismissed (a tick by hand still can). */
 export const bulkPick = (keys: string[], dismissed: { has: (k: string) => boolean }) => keys.filter(k => !dismissed.has(k))
 
@@ -41,6 +50,11 @@ if (import.meta.env.DEV) {
   console.assert(queueOf(['glow'], new Map([['glow', 'B']]), new Map([['glow', 'A']])).length === 0, 'a tick by hand holds for the one dismissal it was made under')
   console.assert(allPicked(['glow', 'mesh'], new Set(['mesh']), dismissed) && allPicked(['glow'], new Set(), dismissed), 'Select all is done once every row it would tick is ticked')
   console.assert(!allPicked(['glow', 'mesh'], new Set(), dismissed), 'Select all still has a row to tick')
+  // the Library's banner hands mods over by name: a notice dismissed while the dialog was up still leaves them. A mod's own
+  // retry (also by name) stays as asked
+  console.assert(afterDialog(['glow'], true, true, dismissed, none).length === 0 && afterDialog(['glow'], true, false, dismissed, none).length === 1, 'a banner handoff is checked again after the dialog')
+  // a reload keeps a tick by hand made under the dismissal it sees
+  console.assert(JSON.stringify(droppedOnReload(['glow', 'mesh'], new Map([['glow', 'A'], ['mesh', 'A']]), new Map([['glow', 'A']]))) === '["mesh"]', 'a reload keeps a tick by hand made under that dismissal')
   // a screen shake or FOV slider mod's May crash: no row, so nothing in the window can tick or run it
   console.assert(updaterVerdicts([{ path: 'C:/m/Fov_9999999_P.pak', kind: 'risky', reason: 'x', guarded: true }, { path: 'C:/m/Mesh_9999999_P.pak', kind: 'risky', reason: 'y' }]).map(v => v.path).join() === 'C:/m/Mesh_9999999_P.pak', 'no row for a guarded May crash')
   console.assert(JSON.stringify(bulkPick(['glow', 'mesh'], dismissed)) === '["mesh"]', 'Select all skips a dismissed mod')
