@@ -568,11 +568,12 @@ function LoadoutsHome(p: LoadoutProps) {
       {hidden}
       {/* repakxtra: three parts that never collide: the title row and the view controls on top, the actions on their own
           row under the title (one line of nine buttons wrapped unevenly at most window widths) */}
-      <header className="lo-screen-head" ref={fitGrid}>{/* fit.ts: the actions take their own row when the one row would not fit */}
+      <h2 className="xtra-sr-only">Loadouts</h2>{/* the page's heading for screen readers, outside the head's grid */}
+      <header className="lo-screen-head is-untitled" ref={fitGrid}>{/* fit.ts: the actions take their own row when the one row would not fit */}
         <div className="lo-head-main">
           <div className="lo-title-row">
-            <h2>Loadouts</h2>
-            {/* shown with no loadouts too, so every page has the same head (the Library's search and All / On / Off) */}
+            {/* no title: the Loadouts tab names the page (006 item 8). Shown with no loadouts too, so every page has the same
+                head (the Library's search and All / On / Off) */}
             <label className="lp-search lo-search">
                 <Search size={14} aria-hidden="true" />
                 <input ref={searchRef} value={query} placeholder="Search loadouts" aria-label={inside ? 'Search loadouts by name or by a mod in them' : 'Search loadouts by name'} onChange={e => search(e.target.value)}

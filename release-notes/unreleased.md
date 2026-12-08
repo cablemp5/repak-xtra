@@ -142,6 +142,11 @@
 - Fixed a mod whose name ends in .pak_disabled, or one turned off by an older Repak X, counting as a different mod when turned on or off, so its tags and duplicate check now follow it
 - Fixed Export as zip renaming a turned-off mod whose own name ends in .pak_disabled and leaving out its .utoc and .ucas
 - Fixed tags, loadouts, and the Nexus source of a mod an older Repak X turned off not showing after the update that keeps it one mod: they move to it on the first scan
+- Added loading rows to the Library's Filters while your mods are read, so the sidebar keeps its shape when they arrive
+- Removed the Streaming Mode tip under the built-in mods
+- Removed the Loadouts and KO Editor page titles and the KO Editor's column lines, so the Loadouts search, filters, and actions sit at the top
+- Changed the header's view tabs to be a little wider
+- Changed the Galacta Converter button to show in the header by default, like the KO Editor, Sounds, and Mod Updater, keeping any choice made in Settings > Header buttons
 - Changed the installer's license page to two choices, I accept the agreement and I do not accept the agreement, with Next only after accepting, and removed the image beside each page's title
 - Fixed the installer's license text breaking lines in the middle of sentences
 - Added Create a desktop shortcut to the installer's last page, next to Open, and the shortcut it makes counts as done in the app's setup
