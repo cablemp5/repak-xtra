@@ -520,6 +520,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     if (raw.length) await invoke('vfx_copy_uasset_files', { sourcePaths: raw, sourceBaseDir: dirs.modExtract, destBaseDir: dirs.finalUassets })
 
     // ---- 7 (after 6, or early when the mod changes only Niagara files): rebuild the stale Niagara files ----
+    const gameBulk: string[] = []
     let niagaraDone = 0, niagaraUpdated = 0 // carried, and of those the ones counted as updated (the rest match the game)
     // quiet: started early (below), its progress lines would take the place of the step the row shows
     const niagaraRun = (quiet: boolean) => invoke<NiagaraRun>('xtra_vfx_niagara', { gamePaks: o.gamePaksPath, usmapPath: o.usmapPath, modExtract: dirs.modExtract, files: staleFiles.map(rel),
@@ -537,6 +538,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
         // a reason that may pass keeps it left out, so the update is partial, its original stays, and it is tried again
         if (f.error && f.retry) { a.detail = `Made for an older game build. Not rebuilt this time (${f.error}), so it is left out and tried again on the next update.`; continue }
         if (f.error) { report.counts.left--; report.counts.ownGame++; a.detail = `Made for an older game build and could not be carried (${f.error}). Left out, so the game uses its own.`; continue }
+        gameBulk.push(rel(a.path))
         report.counts.left--; niagaraDone++
         if (f.edits) { a.kind = 'updated'; report.counts.updated++; niagaraUpdated++; report.counts.changes += f.edits; a.detail = `Rebuilt on the game's new file with ${plural(f.edits, 'edit')}.` }
         else { a.kind = 'same'; report.counts.same++; a.detail = "Matches the game: the game's own new file is used." }
@@ -613,8 +615,10 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
         return // failed: the mod stays as it was
       }
       const omitted = report.assets.filter(a => a.kind === 'left' || a.kind === 'same' && !stale.has(assetKey(rel(a.path)))).map(a => rel(a.path))
-      const mismatch = await invoke('xtra_vfx_check_bundle', { source: from, staged: utoc, omitted }).then(() => null, e => String(e))
-      if (mismatch) { report.error = `Not updated: ${mismatch}`; log(report.error, 'warning'); return }
+      try {
+        const warning = await invoke<string | null>('xtra_vfx_check_bundle', { source: from, staged: utoc, omitted, gameBulk })
+        if (warning) warn(warning)
+      } catch (e) { report.error = `Not updated: ${e instanceof Error ? e.message : String(e)}`; log(report.error, 'warning'); return }
       const packedBuild = await invoke<{ updated: number }>('xtra_game_build').then(b => b.updated)
       if (buildAt && packedBuild !== buildAt) { report.error = 'Not updated: the game updated while this ran, so the update was made from old game files. Update it again.'; log(report.error, 'warning'); return }
       if (o.outputDir) report.output = utoc

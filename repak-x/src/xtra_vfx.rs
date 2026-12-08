@@ -1037,6 +1037,7 @@ pub(crate) fn place_with(source: &Path, staged_base: &Path, turn_off_original: b
     // every mod this touches: the original, the names the update and the original take, and the copies they replace.
     // Asked now, and again after the copy, right before the first rename
     let touched: Vec<PathBuf> = [&stem, &target, &kept, &dest].into_iter().chain(superseded.as_ref()).map(|s| dir.join(format!("{s}.utoc"))).collect();
+    for toc in &touched { crate::xtra_vfx_inventory::can_move_archive(toc)?; }
     crate::xtra_lock::change(&touched)?;
     crate::xtra_lock::output(&staged("utoc"))?; // the update itself comes from a run's own folder, never a library mod
 
@@ -2137,6 +2138,32 @@ mod tests {
     }
 
     #[test]
+    fn multipart_source_refuses_placement_before_any_files_move() {
+        let root = tempfile::tempdir().unwrap();
+        let mods = root.path().join("mods");
+        let stage = root.path().join("stage/out");
+        for ext in ["pak", "ucas", "utoc"] {
+            touch(&stage.with_extension(ext), "update");
+            touch(&mods.join(format!("Example.{ext}")), "original");
+        }
+        let mut toc = vec![0; 144];
+        toc[..16].copy_from_slice(b"-==--==--==--==-");
+        toc[16] = 5;
+        toc[52] = 2;
+        std::fs::write(mods.join("Example.utoc"), &toc).unwrap();
+        touch(&mods.join("Example_s1.ucas"), "second part");
+        let trash = root.path().join("trash");
+        let result = place(&mods.join("Example.utoc"), &stage, true, true, true, false, &trash);
+        assert!(result.err().unwrap().contains("Export the update instead"));
+        assert_eq!(std::fs::read_dir(&mods).unwrap().count(), 4);
+        assert_eq!(std::fs::read(mods.join("Example.utoc")).unwrap(), toc);
+        for (name, bytes) in [("Example.pak", "original"), ("Example.ucas", "original"), ("Example_s1.ucas", "second part")] {
+            assert_eq!(std::fs::read(mods.join(name)).unwrap(), bytes.as_bytes());
+        }
+        assert!(!trash.exists());
+    }
+
+    #[test]
     fn place_leaves_the_mod_as_it_was_when_the_update_cannot_be_copied() {
         let root = std::env::temp_dir().join(format!("xvfx-fail-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -2889,7 +2916,7 @@ mod tests {
             }
             // repakxtra 0.39: the commands the pipeline gained
             "xtra_vfx_classes" => json!(xtra_vfx_classes(s(a, "modPath"), s(a, "gamePaks")).await),
-            "xtra_vfx_check_bundle" => json!(crate::xtra_vfx_inventory::xtra_vfx_check_bundle(s(a, "source"), s(a, "staged"), list(a, "omitted")).await?),
+            "xtra_vfx_check_bundle" => json!(crate::xtra_vfx_inventory::xtra_vfx_check_bundle(s(a, "source"), s(a, "staged"), list(a, "omitted"), list(a, "gameBulk")).await?),
             "xtra_vfx_class_marks" => json!(xtra_vfx_class_marks(s(a, "modPath"), s(a, "gamePaks")).await),
             // REPAKXTRA_TRASH: a bench's own Recently deleted folder
             "xtra_vfx_trashed_originals" => json!(trashed_originals(Path::new(&s(a, "modPath")), &std::env::var_os("REPAKXTRA_TRASH").map(PathBuf::from).unwrap_or_else(crate::xtra_trash::trash_dir))),

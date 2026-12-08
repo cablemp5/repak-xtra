@@ -1059,7 +1059,7 @@ pub(crate) fn game_identity(containers: &[(PathBuf, u64, u64)]) -> String {
 #[serde(untagged)]
 pub enum Answer {
     List(Vec<Shown>),
-    Judged { verdicts: Vec<Shown>, judged: Vec<String> },
+    Judged { verdicts: Vec<Shown>, judged: Vec<String>, material_rechecks: Vec<String> },
 }
 
 fn listed_details<'a>(path: &'a str, read: Result<crate::ModDetails, String>, incomplete: &mut HashSet<&'a str>) -> Option<crate::ModDetails> {
@@ -1276,12 +1276,12 @@ pub(crate) fn forget_uncertain(utoc: &Path) {
 /// Mods (checked_key) whose "not known" came from the check before 0.59, which counted shader-less materials and the
 /// modder's own as not known: the background scan looks at them once more.
 pub(crate) fn legacy_uncertain() -> HashSet<String> {
-    legacy_checks(&load_checked(&checked_store()))
+    legacy_checks(&load_checked(&checked_store()), true)
 }
 
-fn legacy_checks(records: &HashMap<String, Checked>) -> HashSet<String> {
+fn legacy_checks(records: &HashMap<String, Checked>, include_old_unknowns: bool) -> HashSet<String> {
     records.iter()
-        .filter(|(_, c)| c.needs_layout_check() || c.unknown.as_deref().is_some_and(|u| u.starts_with("The material layout was read, but custom shader data matches no known game version")))
+        .filter(|(_, c)| c.needs_layout_check() || include_old_unknowns && c.unknown.as_deref().is_some_and(|u| u.starts_with("The material layout was read, but custom shader data matches no known game version")))
         .map(|(k, _)| k.split('|').next().unwrap_or(k).to_string())
         .collect()
 }
@@ -1625,7 +1625,7 @@ fn scan_forget(mod_paths: Vec<String>) -> usize {
 #[tauri::command]
 pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, app: tauri::AppHandle, mod_paths: Vec<String>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Answer, String> {
     // repakxtra: `judged` asks for the mods this check judged too (brokenMods.ts: only those end a dismissal on no verdict)
-    let answer = move |verdicts: Vec<Shown>, judged_paths: Vec<String>| if judged == Some(true) { Answer::Judged { verdicts, judged: judged_paths } } else { Answer::List(verdicts) };
+    let answer = move |verdicts: Vec<Shown>, judged_paths: Vec<String>, material_rechecks: Vec<String>| if judged == Some(true) { Answer::Judged { verdicts, judged: judged_paths, material_rechecks } } else { Answer::List(verdicts) };
     let paused = crate::xtra_vfx::list_stop();
     let stop = move || updater_list == Some(true) && paused();
     let state = state.inner().clone();
@@ -1633,7 +1633,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
         if stop() { return Err(crate::xtra_vfx::LIST_PAUSED.into()); }
         crate::xtra_never_touch::new_scan(); // repakxtra: a never-touch answer not known last time is read again
         let mods_dir = state.lock().unwrap().game_path.clone();
-        let Some(paks) = paks_dir(&mods_dir) else { return Ok(answer(Vec::new(), Vec::new())) };
+        let Some(paks) = paks_dir(&mods_dir) else { return Ok(answer(Vec::new(), Vec::new(), Vec::new())) };
         let containers = game_containers(&paks);
         let Some(game) = game_assets_if(&paks, || !stop() && !crate::xtra_vfx::game_running()) else {
             if stop() { return Err(crate::xtra_vfx::LIST_PAUSED.into()); }
@@ -1647,7 +1647,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
                 crate::xtra_vfx::note_stopped();
                 return Err(GAME_CHANGED.to_string());
             }
-            return Ok(answer(Vec::new(), Vec::new())); // the game's list unread: nothing judged
+            return Ok(answer(Vec::new(), Vec::new(), Vec::new())); // the game's list unread: nothing judged
         };
         let game_updated = containers.iter().map(|c| c.2).max().unwrap_or(0);
         let build_id = game_identity_now(&containers); // repakxtra: what a dismissal holds for (notice_stamp), None unread
@@ -1879,7 +1879,12 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
         let (shown, judged_paths) = hand_out_all(verdicts, judged_paths, &|p| crate::xtra_never_touch::never_touch_at(Path::new(p)), &mut |p| {
             build_id.as_deref().map(|g| notice_stamp_in(Path::new(p), g, &mut parts))
         });
-        Ok(answer(shown, judged_paths))
+        let mut rechecks = Vec::new();
+        if judged == Some(true) {
+            let legacy = legacy_checks(&checked, false);
+            rechecks.extend(mod_paths.iter().filter(|p| legacy.contains(&checked_key(&companion(Path::new(p), "utoc")))).cloned());
+        }
+        Ok(answer(shown, judged_paths, rechecks))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1904,7 +1909,7 @@ mod tests {
         let shader = read(other);
         assert_eq!((shader.finding(), shader.needs_layout_check()), (Some(true), false));
         let records = HashMap::from([("old|parser".into(), old), ("confirmed|parser".into(), confirmed), ("shader|parser".into(), shader)]);
-        assert_eq!(legacy_checks(&records), HashSet::from(["old".into()]));
+        assert_eq!(legacy_checks(&records, false), HashSet::from(["old".into()]));
     }
 
     #[test]

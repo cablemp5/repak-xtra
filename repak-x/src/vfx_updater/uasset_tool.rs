@@ -763,6 +763,7 @@ pub(crate) fn to_package_path(relative_path: &str) -> String { // repakxtra: pub
 
 /// Comparison key for an asset: forward slashes, no extension, lowercased.
 fn asset_key(relative_path: &str) -> String {
+    let relative_path = relative_path.to_ascii_lowercase(); // stamp:skip pack manifest only
     let p = relative_path.replace('\\', "/");
     let p = p.strip_suffix(".uasset").unwrap_or(&p);
     p.trim_start_matches('/').to_lowercase()
@@ -771,6 +772,7 @@ fn asset_key(relative_path: &str) -> String {
 /// Stage only `allowed` into a fresh dir — the packer packs whatever directory it is given.
 /// Returns (stage dir, kept, dropped).
 fn stage_allowed_assets(input_dir: &Path, allowed: &[String]) -> Result<(PathBuf, usize, usize), String> {
+    use super::file_ops::find_pack_packages as find_uasset_paths; // stamp:skip packing only
     use std::collections::HashSet;
 
     let wanted: HashSet<String> = allowed.iter().map(|p| asset_key(p)).collect();
@@ -854,6 +856,7 @@ pub async fn pack_to_iostore(
     allowed_assets: Option<&[String]>,
     progress: &dyn VfxProgressSink,
 ) -> Result<String, String> {
+    use super::file_ops::find_pack_packages as find_uasset_paths; // stamp:skip packing only
     let output_base = output_base.strip_suffix(".pak").or_else(|| output_base.strip_suffix(".utoc")).unwrap_or(output_base).to_string();
 
     progress.emit(VfxPipelineProgress {
@@ -1239,6 +1242,17 @@ pub fn is_updatable_class(class_name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pack_stage_keeps_mixed_packages_and_map_sidecars() {
+        let dir = tempfile::tempdir().unwrap();
+        let keep = ["World.UMAP", "World.UEXP", "World.UBULK", "World.m.ubulk", "World.UPTNL", "Texture.UASSET"];
+        for f in keep.iter().chain(["Other.uasset"].iter()) { fs::write(dir.path().join(f), f).unwrap(); }
+        let (stage, count, dropped) = stage_allowed_assets(dir.path(), &["world.umap".into(), "texture.uasset".into()]).unwrap();
+        assert_eq!((count, dropped), (2, 1));
+        for f in keep { assert_eq!(fs::read(stage.join(f)).unwrap(), f.as_bytes()); }
+        assert!(!stage.join("Other.uasset").exists());
+    }
 
     #[test]
     fn a_package_naming_a_blueprint_class_or_user_struct_keeps_its_dependencies() {

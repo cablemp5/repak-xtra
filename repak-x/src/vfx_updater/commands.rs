@@ -282,11 +282,11 @@ pub async fn vfx_copy_uasset_files(
             .map_err(|e| format!("[VFX] Failed to copy {}: {}", source_path, e))?;
 
         // Copy companion files (.uexp, .ubulk, .uptnl) if they exist
-        for ext in &["uexp", "ubulk", "uptnl"] {
+        for ext in &["uexp", "ubulk", "m.ubulk", "uptnl"] {
             let companion = source.with_extension(ext); // repakxtra: one extension, so dots in the name stay
             if companion.exists() {
                 let dest_companion = Path::new(&dest_base_dir).join(rel_path.with_extension(ext));
-                std::fs::copy(&companion, &dest_companion).ok();
+                std::fs::copy(&companion, &dest_companion).map_err(|e| format!("Could not copy {}: {e}", companion.display()))?;
             }
         }
 

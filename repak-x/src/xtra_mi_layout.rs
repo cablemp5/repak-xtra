@@ -45,6 +45,12 @@ pub(crate) enum Age {
     Unknown,
 }
 
+impl Age {
+    pub(crate) fn for_scan(self) -> Self {
+        match self { Self::Older => Self::Unknown, a => a }
+    }
+}
+
 /// Where relayout finds the game's current copies, for files both layouts read whole.
 pub(crate) enum Game<'a> {
     None,
@@ -143,7 +149,7 @@ fn old_reading_right(today: &Value, then: &Value, game: Option<&Value>) -> Optio
     }
 }
 
-/// The existing updater's preference when both layouts decode. The scanner always passes Unknown.
+/// The existing updater's preference when both layouts decode. The scanner never supplies Older.
 fn repair_preference(age: Age) -> Option<bool> {
     match age { Age::Older => Some(true), Age::Newer => Some(false), Age::Unknown => None }
 }
@@ -603,6 +609,20 @@ mod tests {
         assert_eq!(old_reading_right(&old, &new, None), None);
         assert_eq!(old_reading_right(&old, &old, Some(&new)), None);
         assert_eq!([Older, Newer, Unknown].map(repair_preference), [Some(true), Some(false), None]);
+    }
+
+    #[tokio::test]
+    async fn current_own_material_needs_no_older_decode() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let today = root.join("today");
+        std::fs::create_dir(&today).unwrap();
+        std::fs::write(today.join("Own.json"), br#"{"Exports":[{"Data":[]}]}"#).unwrap();
+        let usmap = root.join("5.3.2-9999999+++depot_marvel+test.usmap");
+        assert_eq!(Age::Older.for_scan(), Age::Unknown);
+        let r = relayout(usmap.to_str().unwrap(), root, &["Own".into()], Age::Newer.for_scan(), 0,
+            Game::Json(&root.join("no-game-copy")), Some(&today), &root.join("work"), &NoOpProgressSink).await.unwrap();
+        assert!(r.complete && r.files.is_empty() && r.untold.is_empty());
     }
 
     /// The catboy eyes material (CatboyPantherBodyLights, cooked before 3984769): rewritten, it reads whole with today's
