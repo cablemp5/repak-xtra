@@ -216,8 +216,11 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
   const inOrder = <T,>(run: () => Promise<T>): Promise<T> => { const p = writes.current.then(run); writes.current = p.catch(() => undefined); return p }
 
   const asked = useRef(0) // only the newest state read lands: a slower, older one never overwrites it
+  const lastRead = useRef<Promise<void>>(Promise.resolve()) // the newest state read
   // repakxtra: a failed read says so once (slots would look empty, as if nothing was saved)
-  const refresh = () => { const n = ++asked.current; return invoke<State>('sounds_state').then(v => { if (n === asked.current) setSt(v) }).catch(e => { if (n === asked.current) alert.warning('Could not read your sounds', `The slots may look empty. ${String(e)}`, { action: { label: 'Try again', onClick: () => { void refresh() } } }) }) }
+  const refresh = () => { const n = ++asked.current; return lastRead.current = invoke<State>('sounds_state').then(v => { if (n === asked.current) setSt(v) }).catch(e => { if (n === asked.current) alert.warning('Could not read your sounds', `The slots may look empty. ${String(e)}`, { action: { label: 'Try again', onClick: () => { void refresh() } } }) }) }
+  /** Settles when the newest state read has (a read started meanwhile is waited for too): only then is the state on screen read back. */
+  const readBack = async () => { let p; do { p = lastRead.current; await p } while (p !== lastRead.current) }
   useEffect(() => { if (shown) void refresh() }, [shown])
   useEffect(() => { // the preview kit installed in Setup turns the Game buttons on
     window.addEventListener('preview-kit-changed', refresh)
@@ -378,7 +381,8 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
     setUnsetting(u => ({ ...u, [slot.id]: (u[slot.id] ?? 0) + 1 }))
     try {
       await inOrder(() => invoke('sounds_clear', { slot: slot.id })).catch(e => alert.warning(slot.name, String(e)))
-      await refresh()
+      void refresh()
+      await readBack() // a newer read still pending writes the state, not this one: the slot stays held until it lands
     } finally {
       setUnsetting(u => { const { [slot.id]: n = 1, ...rest } = u; return n > 1 ? { ...u, [slot.id]: n - 1 } : rest })
     }

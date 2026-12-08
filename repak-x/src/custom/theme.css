@@ -1286,7 +1286,7 @@ section.snd-screen .snd-toolbar .snd-total { min-width: 0; overflow: hidden; tex
 .snd-slot .snd-icon:is([data-state="load"], [data-state="stop"]), .snd-icon[data-state="rest"]:is(:hover, :focus-visible):not(:disabled) { color: var(--text-primary); }
 /* over a face's dark scrim Play, the loader, and Stop are white in every theme */
 .snd-slot .snd-icon.has-portrait:is([data-state="load"], [data-state="stop"]), .snd-icon.has-portrait[data-state="rest"]:is(:hover, :focus-visible):not(:disabled) { color: #fff; }
-.snd-icon.has-portrait .t-matrix { color: #fff; }   /* the loader too (it draws in the accent of its own) */
+.snd-icon .t-matrix { color: inherit; }   /* the loader too: the text color, white over a face (it draws in the accent of its own) */
 .snd-icon:not([data-state="load"]) .t-matrix i { animation: none; }   /* an idle slot's loader runs nothing */
 .snd-icon.has-portrait::after { content: ""; position: absolute; inset: 0; background: rgba(0, 0, 0, 0.72); opacity: 0; transition: opacity var(--icon-swap-dur) var(--icon-swap-ease); }
 .snd-icon.has-portrait:is([data-state="load"], [data-state="stop"])::after, .snd-icon.has-portrait[data-state="rest"]:is(:hover, :focus-visible):not(:disabled)::after { opacity: 1; }
