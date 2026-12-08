@@ -438,7 +438,7 @@ const ContextMenu = ({ x, y, mod, folder, onClose, onAssignTag, onNewTag, onMove
           {onCheckVfx && <div className="context-menu-item" onClick={() => { onCheckVfx(); onClose(); }}>Check for update</div>}
         </div>
       </div>
-      {/* repakxtra: the update notice dismissed on this mod, or brought back (custom/UpdateNoticeAction.tsx) */}
+      {/* repakxtra: this mod's notices dismissed, or shown again (custom/UpdateNoticeAction.tsx) */}
       {selectionCount <= 1 && <UpdateNoticeAction key={mod.path} path={mod.path} variant="menu" onDone={onClose} />}
       {/* repakxtra: the file actions under the word every other app uses (Jakob's law), the mod makers' tools as its last
           group so players skip them as a block (Pareto principle), never a third level (no cascade to steer through) */}

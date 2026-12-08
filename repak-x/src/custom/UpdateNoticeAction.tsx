@@ -1,16 +1,22 @@
-// repakxtra: Dismiss update notice on one mod (its right-click menu and its details panel), and the way back. It asks first
-// in the app's one in-place confirm (ConfirmRow, nothing is removed so no red), saying in plain words which warning goes
-// and what it means. Shown only while the mod has a notice to dismiss (Needs update or May crash) or one dismissed
+// repakxtra: Dismiss notice on one mod (its right-click menu and its details panel), and the way back (Show notices
+// again, in the same two places). It asks first in the app's one in-place confirm (ConfirmRow, nothing is removed so no
+// red), saying in plain words which warning goes and what it means. One dismissal hides every notice on the mod (Needs
+// update, May crash, Broken, and Safety unknown). Shown only while the mod has a notice or one dismissed
 // (updateDismiss.ts). Its callers key it by the mod's path, so a confirm left open never carries over to another mod.
 import { useState, type KeyboardEvent } from 'react'
 import { BellOff, BellRing } from 'lucide-react'
 import ConfirmRow from './ConfirmRow'
 import { dismissible, dismissUpdateNotice, restoreUpdateNotice, useNotice } from './brokenMods'
 
-/** The confirm's words for the warning it hides: what goes, what it means, and how it comes back. */
-export const dismissAsk = (kind?: string) => kind === 'risky'
-  ? 'Hide the May crash warning on this mod? The game can still crash with it on. The warning comes back when the mod or the game changes, or with Show update notice again.'
-  : 'Hide the Needs update notice on this mod? It leaves the update banner and Needs an update until the mod or the game changes. The mod is not changed, and Show update notice again brings it back.'
+/** The confirm's words for the notice it hides: what goes, what it means, and how it comes back. */
+export const dismissAsk = (kind?: string) => {
+  switch (kind) {
+    case 'risky': return "Hide the May crash warning on this mod? The game can still crash with it on. The warning comes back when the mod's files or the game change, or with Show notices again."
+    case 'broken': return "Hide the Broken notice on this mod? The mod may still not work. The notice comes back when the mod's files or the game change, or with Show notices again."
+    case 'unknown': return "Hide the Safety unknown notice on this mod? The mod may still not work, and the game may still crash with it on. The notice comes back when the mod's files or the game change, or with Show notices again."
+    default: return "Hide the Needs update notice on this mod? It leaves the update banner and Needs an update until the mod's files or the game change. The mod is not changed, and Show notices again brings it back."
+  }
+}
 
 /** Inside the right-click menu: its keys stay with the confirm (the menu's own take Enter and Space, and Tab closes it),
  *  so Tab and the arrows move between Cancel and Dismiss, and Enter or Space press the one in focus. Esc still closes. */
@@ -30,7 +36,7 @@ export function UpdateNoticeAction({ path, variant, onDone }: { path: string; va
   const { verdict, dismissed } = useNotice(path)
   const [asking, setAsking] = useState(false)
   if (!dismissed && !dismissible(verdict)) return null
-  const label = dismissed ? 'Show update notice again' : 'Dismiss update notice'
+  const label = dismissed ? 'Show notices again' : 'Dismiss notice'
   const act = () => {
     if (dismissed) { restoreUpdateNotice(path); onDone?.(); return }
     setAsking(true)

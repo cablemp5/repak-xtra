@@ -41,10 +41,11 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
  *  A Needs VFX update flag counts too: the backend finds material instances by class (a UI material named M_..._Inst). */
 // a mod that may crash for what no update rebuilds (a mesh with more bones than its skeleton) is never offered one, nor a
 // screen shake or FOV slider mod (update_guarded, which the backend works out from the mod's whole file list: the
-// Library's own list is shortened, xtra_library_files.rs). Both read the verdict itself, whatever the user dismissed
+// Library's own list is shortened, xtra_library_files.rs), nor a Broken one (none of what it replaces is in the game, or
+// the game cannot read its textures: an update rebuilds neither). All read the verdict itself, whatever the user dismissed
 export const canUpdateVfx = (d?: { category?: string; files?: string[]; update_guarded?: boolean } | null, path?: string) => {
   const v = path !== undefined ? rawVerdictOf(path) : undefined
-  return !d?.update_guarded && !v?.guarded && !v?.offOnly && (
+  return !d?.update_guarded && !v?.guarded && !v?.offOnly && v?.kind !== 'broken' && (
     d?.category === 'VFX' || Boolean(d?.files?.some(f => /^(mi_|wbp_battle_kill_).*\.uasset$/i.test(fileName(f)))) || v?.kind === 'vfx')
 }
 
@@ -58,12 +59,13 @@ if (import.meta.env.DEV) {
   console.assert(canUpdateVfx({ category: 'VFX', files: ['Marvel/Content/Marvel/VFX/noshake_glow/MI_Glow.uasset'] }), 'never by its name')
   // a mod whose notice the user dismissed is offered no more than its verdict allows: the badge goes, Turn off only stays
   if (devSeed) {
-    const p = 'C:/G/~mods/Mesh_9999999_P.pak', g = 'C:/G/~mods/Shake_9999999_P.pak'
-    const restore = devSeed([{ path: p, kind: 'risky', reason: 'x', offOnly: true, stamp: 's' }, { path: g, kind: 'vfx', reason: 'x', guarded: true, offOnly: true, stamp: 't' }],
-      { [noticeKey(p)]: { stamp: 's' }, [noticeKey(g)]: { stamp: 't' } })
+    const p = 'C:/G/~mods/Mesh_9999999_P.pak', g = 'C:/G/~mods/Shake_9999999_P.pak', b = 'C:/G/~mods/Gone_9999999_P.pak'
+    const restore = devSeed([{ path: p, kind: 'risky', reason: 'x', offOnly: true, stamp: 's' }, { path: g, kind: 'vfx', reason: 'x', guarded: true, offOnly: true, stamp: 't' }, { path: b, kind: 'broken', reason: 'x', stamp: 'u' }],
+      { [noticeKey(p)]: { stamp: 's' }, [noticeKey(g)]: { stamp: 't' }, [noticeKey(b)]: { stamp: 'u' } })
     console.assert(verdictOf(p) === undefined && rawVerdictOf(p)?.offOnly === true, 'dismissed: no badge, the verdict kept')
     console.assert(!canUpdateVfx({ category: 'Mesh', files: ['Marvel/Content/Marvel/Characters/1026/MI_Body.uasset'] }, p), 'a dismissed off-only mesh mod is never offered Update')
     console.assert(!canUpdateVfx({ category: 'VFX', files: shortList }, g), 'nor a dismissed guarded one')
+    console.assert(verdictOf(b) === undefined && rawVerdictOf(b)?.kind === 'broken' && !canUpdateVfx({ category: 'VFX', files: shortList }, b), 'nor a dismissed Broken one')
     restore()
   }
 }

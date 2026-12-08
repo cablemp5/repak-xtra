@@ -25,7 +25,7 @@ import { modKey, useLoadouts } from '../loadoutStore'
 import { FIXED_EVENT, onHandoff, openLoadoutInMain, showModInMain, onReport, takeHandoff, takeReport, utocOf, type Fixed } from './handoff'
 import { KEEP_ENCRYPTED, KEEP_NAME, ORIGINALS, REPAIR_POLICY, SAFE_OFF, claimRun, readKeepEncrypted, newRunToken, onRunChange, readNaming, readOriginals, readRepairPolicy, readSafety, releaseRun, retireUnsafe, runLock, type Naming, type Originals, type RepairPolicy, type RunLock, type Safety } from './prefs'
 import { plainReportError, STEPS, failedNext, fixVfxMod, refusal, repairOutcome, type AssetKind, type VfxReport } from './pipeline'
-import { dismissedIn, live as dismissals } from '../updateDismiss'
+import { leavesUpdater, live as dismissals } from '../updateDismiss'
 import { ENCRYPTED, VERDICTS_CHANGED, VERDICTS_RESCAN, isUnsupported, keptVerdict, needsUpdater, rescanForced, skipsUpdater, unsupportedName, verdictsChanged } from '../brokenMods'
 import { sourceOf } from '../nexusSource'
 import { openNexusPage } from '../nexus'
@@ -503,7 +503,7 @@ export function VfxUpdaterPanel() {
         // a mod whose notice the user dismissed (updateDismiss.ts) leaves Needs an update and is never ticked for it. Display
         // only: its off-only, May crash and mappings facts below read every verdict
         const saved = dismissals.read()
-        const hidden = new Set(verdicts.filter(v => dismissedIn(saved, v)).map(v => norm(v.path)))
+        const hidden = new Set(verdicts.filter(v => leavesUpdater(saved, v)).map(v => norm(v.path)))
         // a row is a mod by its path or its .utoc: a copy turned on or off since the list was read is the same mod
         const same = (m: Mod, path: string) => norm(m.path) === norm(path) || norm(m.utoc) === norm(utocOf(path))
         // a mod the check just found a moved class in (its listing is saved now): listed for it in this load too
@@ -892,7 +892,7 @@ export function VfxUpdaterPanel() {
     if (autoRun.current && mods && !lock && !busy) {
       // checked again as it starts: never a mod whose notice was dismissed since it was sent
       const saved = dismissals.read()
-      const keys = autoRun.current.filter(k => !verdictsRef.current.some(v => norm(utocOf(v.path)) === k && dismissedIn(saved, v)))
+      const keys = autoRun.current.filter(k => !verdictsRef.current.some(v => norm(utocOf(v.path)) === k && leavesUpdater(saved, v)))
       autoRun.current = null
       if (keys.length) void run(keys)
     }

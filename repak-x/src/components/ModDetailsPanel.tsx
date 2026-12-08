@@ -331,7 +331,7 @@ export default function ModDetailsPanel({ mod, initialDetails, onClose, characte
               <ModLinks path={mod.path} />{/* repakxtra: its loadouts and conflicts */}
               <NexusSourceLine path={mod.path} />{/* repakxtra: Nexus source */}
               <WhyButton path={mod.path} name={cleanName} />{/* repakxtra */}
-              <UpdateNoticeAction key={mod.path} path={mod.path} variant="panel" />{/* repakxtra: dismiss this mod's update notice */}
+              <UpdateNoticeAction key={mod.path} path={mod.path} variant="panel" />{/* repakxtra: dismiss this mod's notices, or show them again */}
             </div>
 
             {mod.custom_tags && mod.custom_tags.length > 0 && (

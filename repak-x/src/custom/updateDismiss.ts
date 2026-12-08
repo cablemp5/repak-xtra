@@ -1,9 +1,10 @@
-// repakxtra: dismissing the Mod Updater's notice for one mod (its Needs update or May crash badge, the Library's strip,
-// the header's yellow dot, the Problems filter, and the Mod Updater's Needs an update with its count). Display only: the
+// repakxtra: dismissing every notice on one mod (its Needs update, May crash, Broken, or Safety unknown badge, the
+// Library's strip, the header's yellow dot, the Problems filter, and the Mod Updater's Needs an update with its count:
+// a dismissed mod looks like a mod with no notice everywhere the notices are shown). Display only: the
 // mod is not changed, and what Update, Turn off, and the wait for mappings may do still reads the verdict itself
 // (brokenMods.ts rawVerdictOf). A dismissal holds for the verdict's stamp (xtra_broken.rs notice_stamp: every file of
 // the mod and the game build it was judged on), so a changed mod or a game update brings the notice back, and the mod's
-// menu brings it back sooner (Show update notice again). Saved in localStorage, which every window shares.
+// menu brings it back sooner (Show notices again). Saved in localStorage, which every window shares.
 import { useSyncExternalStore } from 'react'
 import { modBase } from './loadoutIdentity'
 
@@ -16,13 +17,15 @@ type Store = Pick<Storage, 'getItem' | 'setItem'>
 /** One key per mod: slashes, case, and on or off (.pak or .bak_repak) never make it another mod. */
 export const noticeKey = (path: string) => modBase(path.replace(/\//g, '\\').toLowerCase())
 
-/** The kinds a dismissal hides: the ones the Mod Updater's notice counts (brokenMods.ts needsUpdater). Broken and
- *  Safety unknown keep their badge. */
-export const hides = (kind: string) => kind === 'vfx' || kind === 'risky'
-
-/** Pure: whether `v` is dismissed in `saved`. Only for the very verdict it was made against: no stamp, no dismissal. */
+/** Pure: whether `v` is dismissed in `saved`, whatever its kind. Only for the files and game build it was made against
+ *  (the stamp): no stamp, no dismissal. */
 export const dismissedIn = (saved: Dismissals, v?: { path: string; kind: string; stamp?: string } | null) =>
-  Boolean(v && v.stamp && hides(v.kind) && saved[noticeKey(v.path)]?.stamp === v.stamp)
+  Boolean(v && v.stamp && saved[noticeKey(v.path)]?.stamp === v.stamp)
+
+/** Pure: whether the Mod Updater leaves `v` out of Needs an update and its ticks for a dismissal. Only the kinds it counts
+ *  (Needs update and May crash, brokenMods.ts needsUpdater): its other lists read the verdict as they always did. */
+export const leavesUpdater = (saved: Dismissals, v?: { path: string; kind: string; stamp?: string } | null) =>
+  Boolean(v && (v.kind === 'vfx' || v.kind === 'risky') && dismissedIn(saved, v))
 
 /** The dismissals kept in `store`, with what changes them. The app's own is `live` (localStorage). The self-checks below
  *  make their own on a store in memory: never the saved ones, which other copies of the app share (devStorage.ts). */
@@ -54,8 +57,8 @@ export function dismissals(store: () => Store | undefined) {
       delete saved[noticeKey(path)]
       write(saved)
     },
-    /** Drops the dismissals that ended: their mod's verdict now has another stamp (its files or the game changed) or
-     *  kind, and ones saved without a stamp. A mod with no verdict in this check keeps its own (a check can leave a mod
+    /** Drops the dismissals that ended: their mod's verdict now has another stamp (its files or the game changed), and
+     *  ones saved without a stamp. A mod with no verdict in this check keeps its own (a check can leave a mod
      *  out for now), and it never holds for another verdict anyway. */
     endStale: (verdicts: { path: string; kind: string; stamp?: string }[]) => {
       const saved = read()
@@ -87,7 +90,9 @@ if (import.meta.env.DEV) {
   console.assert(dismissedIn(d.read(), glow) && dismissedIn(d.read(), { ...glow, path: p.replace('.pak', '.bak_repak') }), 'dismissed, and found from the mod turned off')
   console.assert(noticeKey('C:/G/~mods/Glow_9999999_P.bak_repak') === noticeKey('c:\\g\\~MODS\\glow_9999999_p.pak'), 'on, off, slashes and case are one mod')
   console.assert(!dismissedIn(d.read(), { ...glow, path: 'C:/G/~mods/Other_9999999_P.pak' }), 'another mod keeps its notice')
-  console.assert(!dismissedIn(d.read(), { ...glow, kind: 'broken' }) && !dismissedIn(d.read(), { ...glow, kind: 'unknown' }), 'Broken and Safety unknown are never hidden')
+  // every kind the notices show is hidden by one dismissal (owner decision 2026-12-07)
+  for (const kind of ['vfx', 'risky', 'broken', 'unknown']) console.assert(dismissedIn(d.read(), { ...glow, kind }), `a dismissed ${kind} notice is hidden`)
+  console.assert(leavesUpdater(d.read(), glow) && leavesUpdater(d.read(), { ...glow, kind: 'risky' }) && !leavesUpdater(d.read(), { ...glow, kind: 'broken' }) && !leavesUpdater(d.read(), { ...glow, kind: 'unknown' }), 'the Mod Updater leaves out only what it counts')
   // the stamp holds every file of the mod and the game build (xtra_broken.rs notice_stamp): another one is another verdict
   console.assert(!dismissedIn(d.read(), { ...glow, stamp: '7|100.1|200.3' }), 'a rewritten .ucas or a replaced .utoc ends it')
   console.assert(!dismissedIn(d.read(), { ...glow, stamp: '8|100.1|200.2' }), 'a game update ends it')
@@ -98,7 +103,7 @@ if (import.meta.env.DEV) {
   d.endStale([])
   console.assert(d.saved(p), 'a check that left the mod out keeps it')
   d.showAgain(p)
-  console.assert(!d.saved(p), 'Show update notice again brings it back')
+  console.assert(!d.saved(p), 'Show notices again brings it back')
   // an entry saved before stamps (files and game only) never holds, and goes at the next check
   mem.set(KEY, JSON.stringify({ [noticeKey(p)]: { files: '100|5', game: 0 } }))
   d.changed()

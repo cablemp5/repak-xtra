@@ -1953,7 +1953,7 @@ html[data-motion="off"] .lo-skel, html[data-motion="off"] .lo-media.is-running .
   background: color-mix(in srgb, var(--accent-primary), transparent 88%); border: 1px solid color-mix(in srgb, var(--accent-primary), transparent 65%); }
 .su-confirm span { margin-right: auto; }
 .su-confirm .lo-text-btn { white-space: nowrap; flex-shrink: 0; } /* a two-word action never breaks over two lines */
-/* Dismiss update notice (UpdateNoticeAction.tsx): its two sentences above Cancel and Dismiss, in a menu as narrow as the
+/* Dismiss notice (UpdateNoticeAction.tsx): its sentences above Cancel and Dismiss, in a menu as narrow as the
    menu and in the details panel */
 .un-menu-confirm { padding: 2px 4px; width: 300px; }
 .su-confirm.un-confirm { flex-wrap: wrap; justify-content: flex-end; line-height: 1.45; }

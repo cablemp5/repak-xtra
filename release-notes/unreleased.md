@@ -140,5 +140,6 @@
 - Fixed a mod whose name ends in .pak_disabled, or one turned off by an older Repak X, counting as a different mod when turned on or off, so its tags and duplicate check now follow it
 - Fixed Export as zip renaming a turned-off mod whose own name ends in .pak_disabled and leaving out its .utoc and .ucas
 - Fixed tags, loadouts, and the Nexus source of a mod an older Repak X turned off not showing after the update that keeps it one mod: they move to it on the first scan
-- Added Dismiss update notice to a mod's right-click menu and details panel: after a confirm that says which warning it hides, the mod's badge goes and it leaves the update banner, the Mod Updater's yellow dot, the Problems filter, and its Needs an update list until any of its files or the game version change, and Show update notice again brings it back
+- Added Dismiss notice to a mod's right-click menu and details panel: after a confirm that says which notice it hides, every notice on the mod (Needs update, May crash, Broken, and Safety unknown) goes from its badge, the update banner, the Mod Updater's yellow dot, the Problems filter, and Needs an update until any of its files or the game version change, and Show notices again brings them back
+- Fixed Update VFX and Check for VFX update being offered on a Broken mod
 - Fixed the Mod Updater listing, updating, decrypting, or turning off screen shake and FOV slider mods, now recognized by the game assets they replace in both .pak and IoStore mods, while a crash warning on one stays as a May crash to turn off

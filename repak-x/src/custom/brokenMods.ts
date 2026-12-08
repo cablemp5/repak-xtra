@@ -7,7 +7,7 @@ import { emit, listen } from '@tauri-apps/api/event'
 import { isModLoader } from './loadoutStore'
 import { releaseScan, scanEnded, scanHeld, scanPlan, scanStage, scanStarted, unlessHeld } from './scanProgress'
 import { modBase, modStem } from './loadoutIdentity'
-import { dismissedIn, hides, live as dismissals, type Dismissals } from './updateDismiss'
+import { dismissedIn, live as dismissals, type Dismissals } from './updateDismiss'
 
 /** usmapWait (Needs VFX update only): files it rebuilds that a patch newer than the saved USMAP changed. While it is not
  *  0 the update waits for that patch's USMAP (xtra_broken.rs changed_since_usmap). */
@@ -273,11 +273,12 @@ export function useBrokenWatch(mods: { path: string; modified_date?: number; fil
 let savedNow: () => Dismissals = dismissals.read
 // a dismissal made or ended in any window: every badge, count and filter shows it at once
 dismissals.subscribe(() => { version++; listeners.forEach(l => l()) })
-/** A verdict as the app shows it: none while the user dismissed its notice. Display only (badges, the strip and its
- *  count, the yellow dot, the Problems filter, Needs an update, and what gets ticked): what Update, Turn off and the wait
- *  for mappings may do reads the verdict itself (rawVerdictOf). */
+/** A verdict as the app shows it: none while the user dismissed the mod's notices, whatever its kind (Needs update, May
+ *  crash, Broken, or Safety unknown). Display only (badges, the strip and its count, the yellow dot, the Problems filter,
+ *  the details panel, Needs an update, and what gets ticked): what Update, Turn off and the wait for mappings may do
+ *  reads the verdict itself (rawVerdictOf). */
 const shown = (v?: Verdict) => (v && !dismissedIn(savedNow(), v) ? v : undefined)
-/** Dismisses this mod's update notice for the verdict it has now. False when there is none to dismiss. */
+/** Dismisses this mod's notices for the verdict it has now. False when there is none to dismiss. */
 export function dismissUpdateNotice(path: string) {
   const v = verdicts.get(norm(path))
   if (!dismissible(v)) return false
@@ -285,13 +286,13 @@ export function dismissUpdateNotice(path: string) {
   void verdictsChanged()
   return true
 }
-/** Show update notice again: its badge is back at once. */
+/** Show notices again: its badge is back at once. */
 export function restoreUpdateNotice(path: string) {
   dismissals.showAgain(path)
   void verdictsChanged()
 }
-/** Whether a dismissal can hide this verdict: the kinds the Mod Updater's notice counts, judged with a stamp. */
-export const dismissible = (v?: { kind: string; stamp?: string }) => Boolean(v && v.stamp && hides(v.kind))
+/** Whether a dismissal can hide this verdict: any kind, judged with a stamp (the files and game build it ends with). */
+export const dismissible = (v?: { kind: string; stamp?: string }) => Boolean(v && v.stamp)
 
 /** This mod's verdict, if it will not work or may crash, as shown (none while its notice is dismissed). */
 export const useVerdict = (path: string) => useSyncExternalStore(subscribe, () => shown(verdicts.get(norm(path))))
@@ -329,4 +330,12 @@ if (import.meta.env.DEV) {
   console.assert(isUnsupported('C:/m/Cool_UNSUPPORTED_9999999_P.bak_repak') && isUnsupported('C:/m/Cool_UNSUPPORTED_UPDATED_9999999_P.pak') && !isUnsupported('C:/m/Unsupported Skin_9999999_P.pak'), 'the Failed mark')
   console.assert(unsupportedName('C:/m/Cool_9999999_P.pak', true) === 'Cool_UNSUPPORTED' && unsupportedName('C:/m/Cool_UNSUPPORTED_UPDATED_9999999_P.pak', false) === 'Cool_UPDATED', 'mark and unmark')
   console.assert(needsUpdater('a.pak', { kind: 'risky' }) && !needsUpdater('a.bak_repak', { kind: 'risky' }) && needsUpdater('a.bak_repak', { kind: 'vfx' }) && !needsUpdater('a.pak', { kind: 'broken' }), 'needs the updater')
+  // a dismissed mod shows no notice of any kind, and every action guard still reads the verdict itself
+  for (const kind of ['vfx', 'risky', 'broken', 'unknown'] as const) {
+    const p = `C:/G/~mods/Dismissed_${kind}_9999999_P.pak`
+    const restore = devSeed!([{ path: p, kind, reason: 'x', stamp: 's' }], { [norm(p)]: { stamp: 's' } })
+    console.assert(verdictOf(p) === undefined && flaggedCount() === 0 && dismissible(rawVerdictOf(p)), `a dismissed ${verdictLabel(kind)} mod shows nothing`)
+    console.assert(rawVerdictOf(p)?.kind === kind, `rawVerdictOf keeps the ${verdictLabel(kind)} verdict`)
+    restore()
+  }
 }

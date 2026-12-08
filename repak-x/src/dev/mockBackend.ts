@@ -441,6 +441,9 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
         if (localStorage.getItem('mock.broken') === 'vfx') return (args?.modPaths ?? []).filter((p: string) => /vfx/i.test(p) && !/_UPDATED_|_PARTIAL_|_ORIGINAL_/i.test(p) && mockOutcomes()[stemKey(p)]?.status !== 'failed').map((path: string, i: number) => ({ path, kind: 'vfx',
           reason: 'A game update changed 381 of the game files this VFX mod replaces, so its effects may look wrong or crash the game. The Mod Updater rebuilds it on the new game files.',
           stamp: `mock|${path}`, ...(mockStale(path) ? { staleNiagara: 6 } : {}), ...(localStorage.getItem('mock.usmapBehind') === '1' && (/wait/i.test(path) || i % 4 === 0 || mockOutcomes()[stemKey(path)]?.status === 'waiting') ? { usmapWait: 3 } : {}) }))
+        // 'mock.broken' = 'kinds': the first four mods Broken, May crash, Safety unknown, and Needs update, one of each
+        if (localStorage.getItem('mock.broken') === 'kinds') return (args?.modPaths ?? []).slice(0, 4).map((path: string, i: number) => ({ path, stamp: `mock|${path}`,
+          kind: (['broken', 'risky', 'unknown', 'vfx'] as const)[i], reason: ['None of the 3 game files it replaces exist in this game version.', 'A Blueprint mod installed before the last game update.', 'Part of it could not be checked against this game version.', 'A game update changed 12 of the game files this VFX mod replaces.'][i] }))
         return localStorage.getItem('mock.broken') ? (args?.modPaths ?? []).slice(0, 2).map((path: string, i: number) => ({ path,
           kind: i ? 'risky' : 'broken', stamp: `mock|${path}`, reason: i ? 'A Blueprint mod installed before the last game update.' : 'None of the 3 game files it replaces exist in this game version.' })) : []
       // the VFX Updater's list: mods with VFX in their name stand in for the VFX type (no originals with an update beside them)
