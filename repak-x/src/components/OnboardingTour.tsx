@@ -21,10 +21,15 @@ const PADDING = 8
 const TOOLTIP_GAP = 20
 const VIEWPORT_MARGIN = 12
 
-function getTargetRect(selector: string): DOMRect | null {
-    const el = document.querySelector<HTMLElement>(selector)
-    if (!el) return null
-    return el.getBoundingClientRect()
+function tourTargetRect<T extends Pick<DOMRect, 'width' | 'height'>>(rect?: T): T | null {
+    return rect && rect.width > 0 && rect.height > 0 ? rect : null
+}
+
+if (import.meta.env.DEV) {
+    const visible = { width: 32, height: 24 }
+    console.assert(tourTargetRect(visible) === visible, 'A visible tour target keeps its rectangle')
+    console.assert(tourTargetRect({ width: 0, height: 0 }) === null, 'A hidden tour target uses the centered tip')
+    console.assert(tourTargetRect({ width: 0, height: 24 }) === null && tourTargetRect({ width: 32, height: 0 }) === null, 'A collapsed tour target uses the centered tip')
 }
 
 function computeTooltipPosition(targetRect: DOMRect | null, placement: Placement, tooltipWidth: number, tooltipHeight: number): TooltipPosition {
@@ -115,10 +120,10 @@ function OnboardingTour({ isOpen, onClose }: OnboardingTourProps) {
     const updatePositions = useCallback(() => {
         if (!isOpen || !step) return
 
-        const rect = getTargetRect(step.target)
+        const el = document.querySelector<HTMLElement>(step.target)
+        const rect = tourTargetRect(el?.getBoundingClientRect())
         // repakxtra: unchanged boxes skip the render (the MutationObserver calls this on every DOM change)
         setTargetRect(prev => prev && rect && prev.x === rect.x && prev.y === rect.y && prev.width === rect.width && prev.height === rect.height ? prev : rect)
-        const el = document.querySelector<HTMLElement>(step.target) // repakxtra
         const r = el ? getComputedStyle(el).borderTopLeftRadius : ''
         if (rect) setRadius((r.endsWith('%') ? Math.min(rect.width, rect.height) * parseFloat(r) / 100 : parseFloat(r) || 0) + PADDING)
 
