@@ -42,6 +42,7 @@ mod xtra_datadir; // repakxtra: its own data folder, %APPDATA%\repakxtra
 mod xtra_crash; // repakxtra: crash facts for the setup report, crash suspects
 mod xtra_crash_log; // repakxtra: the game's engine log in a crash folder, decrypted for Settings > Crash reports
 mod xtra_broken; // repakxtra: mods that will not work in the installed game version
+mod xtra_never_touch; // repakxtra: screen shake and FOV slider mods the Mod Updater never touches
 mod xtra_layout; // repakxtra: May crash from the game classes an update changed
 mod xtra_nexus; // repakxtra: Nexus source from archive names
 mod xtra_offfiles; // repakxtra: .pak.off files install like .pak
@@ -9617,6 +9618,7 @@ fn main() {
             xtra_game::xtra_game_update_check, xtra_game::xtra_game_update_seen, // repakxtra: game update notice
             xtra_role::xtra_role_claim_start, xtra_role::xtra_role_ready, // repakxtra: Claim role
             xtra_broken::xtra_broken_mods, // repakxtra: broken mods
+            xtra_never_touch::xtra_vfx_never_touch, // repakxtra: screen shake and FOV slider mods the Mod Updater never touches
             xtra_broken::xtra_vfx_no_update, // repakxtra: Nothing to update stops the Needs VFX update flag
             xtra_activity::xtra_activity_record, // repakxtra: What changed?
             xtra_activity::xtra_crash_timeline,

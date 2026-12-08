@@ -1072,6 +1072,16 @@ pub struct Shown {
     /// None when the game's files could not be read now: the notice can be neither dismissed nor end a dismissal
     #[serde(skip_serializing_if = "Option::is_none")]
     stamp: Option<String>,
+    /// a screen shake or FOV slider mod (xtra_never_touch.rs): the Mod Updater never touches it, so the Library's notice
+    /// and the updater's lists leave it out (brokenMods.ts needsUpdater)
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    never_touch: bool,
+}
+
+/// One verdict as xtra_broken_mods hands it out, `never_touch` from the mod's listing: such a mod gets no Needs update
+/// (nothing would update it), and its other verdicts stay as they are, marked.
+fn hand_out(v: Verdict, never_touch: bool, stamp: Option<String>) -> Option<Shown> {
+    (!(never_touch && v.kind == "vfx")).then_some(Shown { verdict: v, stamp, never_touch })
 }
 
 /// The verdict for one mod, or None when it looks fine. Pure: the facts come in, the words go out.
@@ -1789,7 +1799,15 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
         let mut parts = Parts::default();
         let unjudged = unjudged.into_inner();
         let judged_paths: Vec<String> = mod_paths.iter().filter(|p| !unjudged.contains(p)).cloned().collect();
-        Ok(answer(verdicts.into_iter().map(|v| Shown { stamp: build_id.as_deref().map(|g| notice_stamp_in(Path::new(&v.path), g, &mut parts)), verdict: v }).collect(), judged_paths))
+        let shown = verdicts
+            .into_iter()
+            .filter_map(|v| {
+                let never = crate::xtra_never_touch::never_touch_at(Path::new(&v.path), &state);
+                let stamp = build_id.as_deref().map(|g| notice_stamp_in(Path::new(&v.path), g, &mut parts));
+                hand_out(v, never, stamp)
+            })
+            .collect();
+        Ok(answer(shown, judged_paths))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1817,6 +1835,17 @@ mod tests {
             let stamps: Vec<String> = mods.iter().map(|m| notice_stamp_in(m, "", &mut parts)).collect();
             println!("round {round}: listing (one folder read): {} stamps in {:.1} ms", stamps.len(), t.elapsed().as_secs_f64() * 1000.0);
         }
+    }
+
+    #[test]
+    fn a_never_touch_mod_gets_no_needs_update() {
+        let needs = Verdict { path: "m.pak".into(), kind: "vfx", reason: "x".into(), stale_niagara: 0, usmap_wait: 0, off_only: false };
+        assert!(hand_out(needs.clone(), true, Some("s".into())).is_none(), "no Needs update on a screen shake or FOV slider mod");
+        // its other verdicts stay as they are, marked so the notice and the updater's lists leave it out
+        let crash = Verdict { kind: "risky", ..needs.clone() };
+        let shown = hand_out(crash.clone(), true, Some("s".into())).expect("May crash stays");
+        assert_eq!((shown.verdict, shown.never_touch), (crash, true));
+        assert!(hand_out(needs, false, Some("s".into())).is_some(), "any other mod as before");
     }
 
     #[test]

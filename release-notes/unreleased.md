@@ -155,3 +155,4 @@
 - Added Dismiss notice to a mod's right-click menu and details panel: after a confirm that says which notice it hides, every notice on the mod (Needs update, May crash, Broken, and Safety unknown) goes from its badge, the update banner, the Mod Updater's yellow dot, the Problems filter, and Needs an update until any of its files or the game version change or it gets a different notice, and Show notices again brings them back
 - Fixed Update VFX and Check for VFX update being offered on a Broken mod
 - Fixed a mod whose .utoc or .ucas alone changed keeping its old badges until the Library was refreshed
+- Fixed screen shake and FOV slider mods getting Needs update and being offered to the Mod Updater: it now leaves them as they are and says so in one sentence

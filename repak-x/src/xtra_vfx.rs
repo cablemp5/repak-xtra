@@ -1657,13 +1657,22 @@ fn project_loader_is_refused_before_repair() {
     for ext in ["pak", "bak_repak", "utoc"] {
         let path = format!("{}.{ext}", crate::xtra_setup::GALACTA_STEM);
         assert!(repairable(Path::new(&path)).is_err());
-        assert!(xtra_vfx_source(path).is_err());
+        assert!(source_of_mod(path).is_err());
     }
     assert!(repairable(Path::new("OrdinaryMod.utoc")).is_ok());
 }
 
 #[tauri::command(async)]
-pub fn xtra_vfx_source(mod_path: String) -> Result<String, String> {
+pub fn xtra_vfx_source(mod_path: String, state: State<'_, Arc<Mutex<AppState>>>) -> Result<String, String> {
+    // repakxtra: the door, before any file is read: never a screen shake or FOV slider mod (xtra_never_touch.rs)
+    if crate::xtra_never_touch::never_touch_at(Path::new(&mod_path), state.inner()) {
+        return Err(crate::xtra_ops::refused(crate::xtra_never_touch::REFUSED));
+    }
+    source_of_mod(mod_path)
+}
+
+/// The file an update of `mod_path` starts from (its kept original when it has one), refused for a mod no update may touch.
+fn source_of_mod(mod_path: String) -> Result<String, String> {
     repairable(Path::new(&mod_path))?;
     let source = source_of(Path::new(&mod_path));
     repairable(&source)?;
@@ -2390,7 +2399,7 @@ mod tests {
             "xtra_vfx_warm" => json!(xtra_vfx_warm(s(a, "gamePaks")).await),
             "xtra_vfx_stale" => json!(stale(&s(a, "modPath"), &s(a, "gamePaks"), &list(a, "files"))?),
             "xtra_vfx_detect" =>json!(detect(&s(a, "usmapPath"), &list(a, "paths"), p).await?),
-            "xtra_vfx_source" => json!(xtra_vfx_source(s(a, "modPath"))?),
+            "xtra_vfx_source" => json!(source_of_mod(s(a, "modPath"))?),
             "xtra_skin_table_hero" => json!(crate::xtra_builtins::table_hero(&s(a, "modPath"), Path::new(&s(a, "gamePaks"))).await?),
             "xtra_vfx_old_layout" => json!(crate::xtra_niagara::xtra_vfx_old_layout(s(a, "modPath"), s(a, "gamePaks"), s(a, "usmapPath"), list(a, "files"), a.get("modExtract").and_then(Value::as_str).map(String::from)).await?),
             "xtra_vfx_relayout" => json!(crate::xtra_mi_layout::run(&s(a, "modPath"), &s(a, "gamePaks"), &s(a, "usmapPath"), &s(a, "modExtract"), &list(a, "files"), &s(a, "stageDir"), p).await?),

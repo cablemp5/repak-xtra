@@ -24,7 +24,7 @@ import { InLoadouts } from '../LoadoutTag'
 import { modKey, useLoadouts } from '../loadoutStore'
 import { FIXED_EVENT, onHandoff, openLoadoutInMain, showModInMain, onReport, takeHandoff, takeReport, utocOf, type Fixed } from './handoff'
 import { KEEP_ENCRYPTED, KEEP_NAME, ORIGINALS, REPAIR_POLICY, SAFE_OFF, claimRun, readKeepEncrypted, newRunToken, onRunChange, readNaming, readOriginals, readRepairPolicy, readSafety, releaseRun, retireUnsafe, runLock, type Naming, type Originals, type RepairPolicy, type RunLock, type Safety } from './prefs'
-import { plainReportError, STEPS, failedNext, fixVfxMod, refusal, repairOutcome, type AssetKind, type VfxReport } from './pipeline'
+import { NEVER_TOUCH, plainReportError, STEPS, failedNext, fixVfxMod, refusal, repairOutcome, type AssetKind, type VfxReport } from './pipeline'
 import { leavesUpdater, live as dismissals } from '../updateDismiss'
 import { actionNeeds, afterDialog, allPicked, bulkPick, dismissedRows, droppedOnReload, handoffPicks, queueOf, riskyRowVerdicts, shownNeeds } from './queue'
 import { ENCRYPTED, VERDICTS_CHANGED, VERDICTS_RESCAN, isUnsupported, keptVerdict, rescanForced, skipsUpdater, unsupportedName, verdictsChanged } from '../brokenMods'
@@ -604,20 +604,31 @@ export function VfxUpdaterPanel() {
     if (!sent || !mods) return
     handed.current = null
     seeded.current = true // before the check below: the list's own first ticks never join these
-    const h = sent
-    const want = new Map(h.paths.map(p => [norm(utocOf(p)), p]))
-    const listed = new Set(mods.map(m => norm(m.utoc)))
-    // a mod the list does not show joins it under Chosen files, as one chosen with Add .utoc
-    const fresh = [...want].filter(([k]) => !listed.has(k)).map(([, p]) => chosenMod(utocOf(p), /\.utoc$/i.test(p) ? undefined : p))
-    if (fresh.length) { setAdded(a => [...a, ...fresh]); setMods(m => [...(m ?? []), ...fresh]) }
-    const keys = [...want.keys()]
-    // the banner's list is the app's: a mod dismissed since stays out, and none counts as ticked by hand (queue.ts)
-    const d = dismissedNow()
-    const { pick, byHand: mine } = handoffPicks(keys.filter(k => !waitsRef.current.has(k)), Boolean(h.banner), d) // a waiting one is shown, never ticked
-    mine.forEach(k => { const at = d.get(k); if (at) byHand.current.set(k, at) })
-    userPick(pick, true)
-    if (h.start && keys.length) { autoRun.current = [...new Set([...(autoRun.current ?? []), ...keys])]; bump(n => n + 1) } // these, not whatever else is ticked
+    // repakxtra: never a screen shake or FOV slider mod sent here (xtra_never_touch.rs): said once, never a row
+    void withoutNeverTouch(sent.paths).then(paths => {
+      const want = new Map(paths.map(p => [norm(utocOf(p)), p]))
+      const listed = new Set(mods.map(m => norm(m.utoc)))
+      // a mod the list does not show joins it under Chosen files, as one chosen with Add .utoc
+      const fresh = [...want].filter(([k]) => !listed.has(k)).map(([, p]) => chosenMod(utocOf(p), /\.utoc$/i.test(p) ? undefined : p))
+      if (fresh.length) { setAdded(a => [...a, ...fresh]); setMods(m => [...(m ?? []), ...fresh]) }
+      const keys = [...want.keys()]
+      // the banner's list is the app's: a mod dismissed since stays out, and none counts as ticked by hand (queue.ts)
+      const d = dismissedNow()
+      const { pick, byHand: mine } = handoffPicks(keys.filter(k => !waitsRef.current.has(k)), Boolean(sent.banner), d) // a waiting one is shown, never ticked
+      mine.forEach(k => { const at = d.get(k); if (at) byHand.current.set(k, at) })
+      userPick(pick, true)
+      if (sent.start && keys.length) { autoRun.current = [...new Set([...(autoRun.current ?? []), ...keys])]; bump(n => n + 1) } // these, not whatever else is ticked
+    })
   })
+
+  // repakxtra: the Mod Updater's door (xtra_never_touch.rs): a screen shake or FOV slider mod is left out with one plain
+  // sentence in the log, and nothing of it changes. One the backend cannot answer for is let through (fixVfxMod asks again)
+  const withoutNeverTouch = async (paths: string[]) => {
+    if (!paths.length) return paths
+    const never = new Set((await invoke<string[]>('xtra_vfx_never_touch', { modPaths: paths }).catch(() => [] as string[])).map(norm))
+    paths.filter(p => never.has(norm(p))).forEach(p => addLog(`${fileName(p).replace(/\.[^.]+$/, '').replace(/(_\d+)?_P$/i, '')}: ${NEVER_TOUCH}`, 'warning'))
+    return paths.filter(p => !never.has(norm(p)))
+  }
 
   // the run lock's holder: a right-click update in the main window makes Update wait (and say so), and its end frees it
   useEffect(() => { void runLock().then(setHeld); return onRunChange(setHeld) }, [])
@@ -689,7 +700,7 @@ export function VfxUpdaterPanel() {
   const addUtoc = async () => {
     const { open: choose } = await import('@tauri-apps/plugin-dialog')
     const p = await choose({ multiple: true, filters: [{ name: 'IoStore mod', extensions: ['utoc'] }] })
-    const paths = p ? (Array.isArray(p) ? p : [p]) : []
+    const paths = await withoutNeverTouch(p ? (Array.isArray(p) ? p : [p]) : [])
     if (!paths.length) return
     const listed = new Set((modsRef.current ?? []).map(m => norm(m.utoc)))
     const fresh = [...new Map(paths.filter(u => !listed.has(norm(u))).map(u => [norm(u), chosenMod(u)])).values()]
@@ -717,6 +728,13 @@ export function VfxUpdaterPanel() {
     const skipped = asked.length - todo.length // their update waits for the USMAP of this game build
     if (skipped) addLog(`${plural(skipped, 'mod')} ${skipped === 1 ? 'is' : 'are'} waiting for game mappings and ${skipped === 1 ? 'was' : 'were'} skipped.`, 'warning')
     if (!todo.length || !usmap || !paks) return
+    // repakxtra: the door as the queue is built: a screen shake or FOV slider mod is left out, the rest go on
+    asking.current = true
+    try {
+      const ok = new Set((await withoutNeverTouch(todo.map(k => byKey.get(k)!.path))).map(norm))
+      todo = todo.filter(k => ok.has(norm(byKey.get(k)!.path)))
+    } finally { asking.current = false }
+    if (!todo.length) return
     // whether these can change now: the game open or a mod loaded asks and waits (opDialogs.tsx), anything else says why.
     // Not a mod Safety leaves on: nothing of it changes
     // `inRun`: before each mod, with its files
