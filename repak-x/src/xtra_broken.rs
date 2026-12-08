@@ -1042,7 +1042,7 @@ fn payload_id(ucas: &Path) -> String {
     const PART: u64 = 64 * 1024;
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
     if let Ok(mut f) = std::fs::File::open(ucas) {
-        let mut buf = vec![0u8; PART as usize];
+        let mut buf = vec![0u8; 64 * 1024]; // PART bytes
         for at in [0, m.len().saturating_sub(PART) / 2, m.len().saturating_sub(PART)] {
             if f.seek(SeekFrom::Start(at)).is_err() { break }
             let n = f.read(&mut buf).unwrap_or(0);
