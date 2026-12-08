@@ -145,3 +145,4 @@
 - Changed the installer's license page to two choices, I accept the agreement and I do not accept the agreement, with Next only after accepting, and removed the image beside each page's title
 - Fixed the installer's license text breaking lines in the middle of sentences
 - Added Create a desktop shortcut to the installer's last page, next to Open, and the shortcut it makes counts as done in the app's setup
+- Fixed emote previews playing no sound when reading the game's sound names timed out after a game update: a timed-out read is tried once more on its own, and a read that still fails shows an error instead of saving a wrong preview
