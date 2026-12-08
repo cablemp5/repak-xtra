@@ -1102,6 +1102,27 @@ fn protected(v: Verdict) -> Verdict {
     Verdict { kind: "risky", reason, off_only: true, stale_niagara: 0, usmap_wait: 0, ..v }
 }
 
+/// The verdicts as xtra_broken_mods hands them out, with the mods it judged. `answer` is each mod's never-touch answer
+/// (xtra_never_touch.rs): never-touch, or not known now, is no Needs update it cannot prove safe. A mod whose answer is
+/// not known says nothing about a dismissal either: it leaves `judged`, so a passing unknown never ends one
+/// (updateDismiss.ts endStale).
+fn hand_out_all(verdicts: Vec<Verdict>, judged: Vec<String>, answer: &dyn Fn(&str) -> Option<bool>, stamp: &mut dyn FnMut(&str) -> Option<String>) -> (Vec<Shown>, Vec<String>) {
+    let mut unknown: Vec<PathBuf> = Vec::new();
+    let shown = verdicts
+        .into_iter()
+        .filter_map(|v| {
+            let a = answer(&v.path);
+            if a.is_none() {
+                unknown.push(crate::xtra_bundle::base(Path::new(&v.path)));
+            }
+            let s = stamp(&v.path);
+            hand_out(v, crate::xtra_never_touch::no_needs_update(a), s)
+        })
+        .collect();
+    let judged = judged.into_iter().filter(|p| !unknown.iter().any(|u| crate::xtra_bundle::same_name(u, &crate::xtra_bundle::base(Path::new(p))))).collect();
+    (shown, judged)
+}
+
 /// One verdict as xtra_broken_mods hands it out, `never_touch` from the mod's listing: such a mod gets no Needs update
 /// (nothing would update it). One whose files prove a crash (`crash`, set where it is made) shows as May crash with Turn
 /// off only instead, never a mod with no badge. Its other verdicts stay as they are, marked.
@@ -1831,15 +1852,9 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
         let mut parts = Parts::default();
         let unjudged = unjudged.into_inner();
         let judged_paths: Vec<String> = mod_paths.iter().filter(|p| !unjudged.contains(p)).cloned().collect();
-        let shown = verdicts
-            .into_iter()
-            .filter_map(|v| {
-                // never-touch, or not known now: no Needs update it cannot prove safe (xtra_never_touch.rs)
-                let never = crate::xtra_never_touch::no_needs_update(crate::xtra_never_touch::never_touch_at(Path::new(&v.path)));
-                let stamp = build_id.as_deref().map(|g| notice_stamp_in(Path::new(&v.path), g, &mut parts));
-                hand_out(v, never, stamp)
-            })
-            .collect();
+        let (shown, judged_paths) = hand_out_all(verdicts, judged_paths, &|p| crate::xtra_never_touch::never_touch_at(Path::new(p)), &mut |p| {
+            build_id.as_deref().map(|g| notice_stamp_in(Path::new(p), g, &mut parts))
+        });
         Ok(answer(shown, judged_paths))
     })
     .await
@@ -1880,6 +1895,16 @@ mod tests {
         // as the frontend reads it: the mark that keeps it out of the banner count and the yellow dot
         let json = serde_json::to_value(&shown).unwrap();
         assert_eq!((json["kind"].as_str(), json["offOnly"].as_bool(), json["neverTouch"].as_bool()), (Some("risky"), Some(true), Some(true)), "{json}");
+    }
+
+    #[test]
+    fn an_unknown_never_touch_answer_never_ends_a_dismissal() {
+        // a mod whose answer is not known now: no Needs update, and it leaves the judged list, so its dismissal stays
+        let v = |p: &str| Verdict { path: p.into(), kind: "vfx", reason: "Needs update.".into(), stale_niagara: 0, usmap_wait: 0, off_only: false, crash: false };
+        let answer = |p: &str| if p.starts_with("unknown") { None } else { Some(false) };
+        let (shown, judged) = hand_out_all(vec![v("unknown_9999999_P.pak"), v("glow_9999999_P.pak")], vec!["unknown_9999999_P.pak".into(), "glow_9999999_P.pak".into(), "clean_9999999_P.pak".into()], &answer, &mut |_| None);
+        assert_eq!(shown.iter().map(|s| s.verdict.path.as_str()).collect::<Vec<_>>(), vec!["glow_9999999_P.pak"]);
+        assert_eq!(judged, vec!["glow_9999999_P.pak".to_string(), "clean_9999999_P.pak".to_string()]);
     }
 
     #[test]

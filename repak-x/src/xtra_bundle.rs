@@ -128,17 +128,10 @@ pub(crate) fn move_new(from: &Path, to: &Path) -> std::io::Result<()> {
     RACE.with(|r| if let Some(f) = &*r.borrow() { f(to) });
     #[cfg(windows)]
     {
-        use std::os::windows::ffi::OsStrExt;
         #[link(name = "kernel32")]
         extern "system" {
             fn MoveFileExW(existing: *const u16, new: *const u16, flags: u32) -> i32;
         }
-        // a long path in its verbatim form (a \\?\ prefix), as std's own rename does: the plain form stops at 260 characters
-        let wide = |p: &Path| {
-            let long = p.as_os_str().len() >= 248 && p.is_absolute();
-            let p = if long { p.parent().and_then(|d| std::fs::canonicalize(d).ok()).zip(p.file_name()).map_or_else(|| p.to_path_buf(), |(d, n)| d.join(n)) } else { p.to_path_buf() };
-            p.as_os_str().encode_wide().chain(Some(0)).collect::<Vec<u16>>()
-        };
         let (a, b) = (wide(from), wide(to));
         // SAFETY: two NUL-terminated wide strings that live across the call; flags 0 never replaces
         if unsafe { MoveFileExW(a.as_ptr(), b.as_ptr(), 0) } != 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
@@ -152,16 +145,55 @@ pub(crate) fn move_new(from: &Path, to: &Path) -> std::io::Result<()> {
     }
 }
 
+/// A path for a Windows call, NUL-terminated. A long one in its verbatim form (a \\?\ prefix), as std's own calls do:
+/// the plain form stops at 260 characters.
+#[cfg(windows)]
+fn wide(p: &Path) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    let long = p.as_os_str().len() >= 248 && p.is_absolute();
+    let p = if long { p.parent().and_then(|d| fs::canonicalize(d).ok()).zip(p.file_name()).map_or_else(|| p.to_path_buf(), |(d, n)| d.join(n)) } else { p.to_path_buf() };
+    p.as_os_str().encode_wide().chain(Some(0)).collect()
+}
+
 /// Copies `from` into a new file at `to`, never over one there: it fails when `to` exists, also one another program
-/// made after a check. The copy keeps the file's times and read-only mark, as a copy by Windows does. One cut short is
-/// removed, and only the file this made.
+/// made after a check. On Windows it is CopyFileEx with COPY_FILE_FAIL_IF_EXISTS, the copy Windows itself makes (alternate
+/// streams, attributes, and times kept, and fast on a large file). One cut short is removed, and only the file this made.
 pub(crate) fn copy_new(from: &Path, to: &Path) -> std::io::Result<()> {
     #[cfg(test)]
     RACE.with(|r| if let Some(f) = &*r.borrow() { f(to) });
-    let mut src = fs::File::open(from)?;
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn CopyFileExW(existing: *const u16, new: *const u16, progress: *const std::ffi::c_void, data: *const std::ffi::c_void, cancel: *const i32, flags: u32) -> i32;
+        }
+        const COPY_FILE_FAIL_IF_EXISTS: u32 = 0x1;
+        let (a, b) = (wide(from), wide(to));
+        // SAFETY: two NUL-terminated wide strings that live across the call, and no progress routine, data, or cancel flag
+        if unsafe { CopyFileExW(a.as_ptr(), b.as_ptr(), std::ptr::null(), std::ptr::null(), std::ptr::null(), COPY_FILE_FAIL_IF_EXISTS) } != 0 {
+            return Ok(());
+        }
+        let e = std::io::Error::last_os_error();
+        // 80 ERROR_FILE_EXISTS, 183 ERROR_ALREADY_EXISTS: another file, never touched. Anything else failed on a file this
+        // call made (the name was free), so it goes
+        if !matches!(e.raw_os_error(), Some(80 | 183)) {
+            let _ = fs::remove_file(to);
+        }
+        Err(e)
+    }
+    #[cfg(not(windows))]
+    {
+        copy_new_portable(from, to)
+    }
+}
+
+/// `copy_new` without CopyFileEx: a new file, 1 MiB at a time, times and read-only mark kept.
+#[cfg(not(windows))]
+fn copy_new_portable(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut src = std::io::BufReader::with_capacity(1 << 20, fs::File::open(from)?);
     let mut out = fs::OpenOptions::new().write(true).create_new(true).open(to)?;
     let done = std::io::copy(&mut src, &mut out).and_then(|_| {
-        let m = src.metadata()?;
+        let m = src.get_ref().metadata()?;
         out.set_times(fs::FileTimes::new().set_modified(m.modified()?).set_accessed(m.accessed()?))?;
         drop(out);
         fs::set_permissions(to, m.permissions())
@@ -402,6 +434,27 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_copy_keeps_what_a_windows_copy_keeps() {
+        // a named stream (Zone.Identifier, or one a tool wrote) and the file's time come along, and a name that is there
+        // is never written over
+        let d = tempfile::tempdir().unwrap();
+        let (from, to) = (d.path().join("A_P.pak"), d.path().join("B_P.pak"));
+        fs::write(&from, vec![7u8; 3 << 20]).unwrap();
+        #[cfg(windows)]
+        fs::write(format!("{}:extra", from.display()), "kept").unwrap();
+        let t = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+        fs::File::options().write(true).open(&from).unwrap().set_modified(t).unwrap();
+        copy_new(&from, &to).unwrap();
+        assert_eq!(fs::read(&to).unwrap().len(), 3 << 20);
+        #[cfg(windows)]
+        assert_eq!(fs::read_to_string(format!("{}:extra", to.display())).unwrap(), "kept", "the named stream came along");
+        assert_eq!(fs::metadata(&to).unwrap().modified().unwrap(), t);
+        fs::write(&from, "newer").unwrap();
+        assert!(copy_new(&from, &to).is_err());
+        assert_eq!(fs::read(&to).unwrap().len(), 3 << 20, "never over a file there");
+    }
+
+    #[test]
     fn a_move_never_lands_on_a_name_filled_after_its_check() {
         // the decrypt swap's move: the destination was free when asked, then another program took it
         let d = tempfile::tempdir().unwrap();
@@ -476,7 +529,9 @@ pub(crate) mod tests {
                     f = n;
                 }
                 let watched = only.is_none_or(|o| o.contains(&f.as_str()));
-                let banned = c.contains("fs::rename(") || c.contains("fs::copy(") || c.contains("use std::fs::rename");
+                // and any import of fs items by name or under another name (`use std::fs::{rename as mv}`), which a scan for
+                // fs::rename( would miss
+                let banned = c.contains("fs::rename(") || c.contains("fs::copy(") || (c.trim_start().starts_with("use std::fs::") && !c.contains("use std::fs::File;"));
                 if watched && banned && f != "rename_case" {
                     found.push(format!("{file}: {f}: {}", l.trim()));
                 }
