@@ -21,6 +21,13 @@ function declaration(file, name) {
   return found
 }
 
+const materialPaths = declaration('src/custom/brokenMods.ts', 'materialScanPaths')
+const selected = vm.runInNewContext(compile(`${materialPaths}; materialScanPaths(['ordinary'], ['ordinary', 'stamped', 'current'], new Set(['stamped']))`), { norm: p => p })
+assert.deepEqual(Array.from(selected), ['ordinary', 'stamped'])
+
+const scanCode = source('src/custom/brokenMods.ts')
+assert.match(scanCode, /scans\(v, m, materials,.*deep\(materials,/s)
+assert.match(scanCode, /'xtra_vfx_check_scan', \{ modPaths: materials, defer: true/)
 // Each render has a separate closure. Only changed dependencies replace the memoized callback.
 let cached
 const useCallback = (fn, deps) => {
@@ -102,7 +109,7 @@ async function repair(policy, sameParameters = false, scenario = {}) {
       case 'xtra_vfx_classes': return { [rel.toLowerCase()]: 'MaterialInstanceConstant' }
       case 'xtra_vfx_relayout': return { files: scenario.relayout ? [rel] : [], failed: [], unread: [], untold: [], complete: true }
       case 'xtra_vfx_stale': return ['NS_Fixture.uasset']
-      case 'xtra_vfx_niagara': return { ready: true, files: [{ file: 'NS_Fixture.uasset', error: 'Fixture omission', retry: scenario.niagara === 'retry' }] }
+      case 'xtra_vfx_niagara': return { ready: true, files: [{ file: 'NS_Fixture.uasset', error: scenario.niagara === 'rebuilt' ? undefined : 'Fixture omission', edits: 1, retry: scenario.niagara === 'retry' }] }
       case 'xtra_vfx_detect': return { [dirs.modExtract + '/' + rel + '.uasset']: { kind: 'material_instance', class: 'MaterialInstanceConstant' }, ...(scenario.unreadable ? { [dirs.modExtract + '/' + rel + 'B.uasset']: { kind: 'other', class: null, error: 'Fixture unreadable' } } : {}) }
       case 'vfx_copy_uasset_files': return []
       case 'vfx_write_json_file': files.set(a.path, a.content); return
@@ -112,6 +119,14 @@ async function repair(policy, sameParameters = false, scenario = {}) {
       case 'vfx_convert_json_to_uassets': return [dirs.finalUassets + '/' + rel + '.uasset']
       case 'xtra_vfx_verify': return scenario.unverified ? [rel] : []
       case 'vfx_pack_to_iostore': return '/fixture/fixed.utoc'
+      case 'xtra_vfx_check_bundle':
+        assert.equal(a.source, 'Fixture.utoc')
+        assert.equal(a.staged, '/fixture/fixed.utoc')
+        assert.deepEqual(Array.from(a.omitted), scenario.niagara && scenario.niagara !== 'rebuilt' ? ['NS_Fixture.uasset'] : [])
+        assert.deepEqual(Array.from(a.gameBulk), scenario.niagara === 'rebuilt' ? ['NS_Fixture.uasset'] : [])
+        if (scenario.unnamed) return 'Some files in the original mod have no names and could not be compared with the update.'
+        if (scenario.missingPackage) throw Error('The update is missing FX/NS_Spark.uasset.')
+        return
       case 'xtra_safe_off_kept': return null
       case 'xtra_vfx_place': if (scenario.refused) throw scenario.refused
         placement = a; return { fixed: 'Fixture.pak', source: 'Fixture.pak', original: 'Fixture.bak_repak' }
@@ -142,7 +157,7 @@ async function repair(policy, sameParameters = false, scenario = {}) {
   }
   const { fixVfxMod } = load(path.join(root, 'src/custom/vfx/pipeline.ts'))
   const report = await fixVfxMod({ modPath: 'Fixture.utoc', usmapPath: 'fixture.usmap', gamePaksPath: 'fixture', policy, safeOff: Boolean(scenario.safeOff),
-    trashOriginal: true, turnOffOriginal: false, decryptOnly: Boolean(scenario.decrypt), keepEncrypted: Boolean(scenario.keep),
+    outputDir: scenario.outputDir, trashOriginal: true, turnOffOriginal: false, decryptOnly: Boolean(scenario.decrypt), keepEncrypted: Boolean(scenario.keep),
     cancelled: () => Boolean(scenario.cancel) && calls.includes('xtra_mod_encrypted') })
   return { report, calls, placement, outcome, activity }
 }
@@ -178,7 +193,17 @@ for (const same of [false, true]) {
   assert.ok(!result.calls.some(c => c.startsWith('turn_off:')) && !result.calls.includes('rename_mod'), 'a failure never renames or turns off the mod')
 }
 // Best effort: a candidate that passes the checks goes in without asking, and clears the kept outcome
+assert.equal((await repair('bestEffort', false, { niagara: 'rebuilt' })).report.status, 'fixed')
 const accepted = await repair('bestEffort')
+const unnamed = await repair('bestEffort', false, { unnamed: true })
+assert.equal(unnamed.placement, undefined, 'unnamed source files prevent placement')
+assert.match(unnamed.report.error, /Export the update instead/)
+const unnamedExport = await repair('bestEffort', false, { unnamed: true, outputDir: '/export' })
+assert.equal(unnamedExport.report.status, 'fixed')
+assert.ok(unnamedExport.report.warnings.some(w => w.includes('no names')))
+const short = await repair('bestEffort', false, { missingPackage: true })
+assert.equal(short.placement, undefined, 'a short packed archive must never replace the original')
+assert.match(short.report.error, /missing FX\/NS_Spark/)
 assert.equal(accepted.report.status, 'fixed')
 assert.ok(accepted.calls.includes('xtra_vfx_place'), 'best effort places a verified candidate')
 assert.equal(accepted.placement.partial, false, 'whole materials must not request the Niagara retry marker')

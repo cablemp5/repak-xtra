@@ -109,6 +109,17 @@ fn list_json_files_recursive(dir: &Path, files: &mut Vec<String>) -> Result<(), 
     Ok(())
 }
 
+/// Package roots that the native packer accepts, including legacy maps.
+pub(super) fn find_pack_packages(dir: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
+    for entry in walkdir::WalkDir::new(dir) {
+        let entry = entry.map_err(|e| e.to_string())?;
+        if entry.file_type().is_file() && entry.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("uasset") || x.eq_ignore_ascii_case("umap")) {
+            files.push(entry.into_path());
+        }
+    }
+    Ok(())
+}
+
 /// Copy a file along with its companion files (.uexp, .ubulk, .uptnl)
 pub fn copy_uasset_with_companions(src: &Path, dst_dir: &Path) -> Result<(), String> {
     let stem = src

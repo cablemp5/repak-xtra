@@ -66,6 +66,10 @@ function indexVerdicts(paths: string[], findings: Verdict[]) {
 let verdicts = indexVerdicts([], [])
 /** Mods the Mod Updater made for the installed game (xtra_stamp.rs): their Updated or Partly updated tag. */
 let made = new Map<string, { partial: boolean; current: boolean }>()
+function materialScanPaths(regular: string[], scoped: string[], legacy: Set<string>) {
+  return [...new Set([...regular, ...scoped.filter(p => legacy.has(norm(p)))])]
+}
+let legacyMaterials = new Set<string>()
 let version = 0
 const listeners = new Set<() => void>()
 const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l) } }
@@ -143,11 +147,11 @@ export function useBrokenWatch(mods: { path: string; modified_date?: number; fil
     const paths = mods.map(m => m.path).filter(p => !isModLoader(p)).sort((a, b) => Number(/\.bak_repak$/i.test(a)) - Number(/\.bak_repak$/i.test(b)))
     const check = () => {
       const turn = ++checkSeq
-      return Promise.all([invoke<{ verdicts: Verdict[]; judged: string[] }>('xtra_broken_mods', { modPaths: paths, judged: true }), invoke<{ path: string; partial: boolean; current: boolean }[]>('xtra_made_mods', { modPaths: paths }).catch(() => [])])
+      return Promise.all([invoke<{ verdicts: Verdict[]; judged: string[]; material_rechecks?: string[] }>('xtra_broken_mods', { modPaths: paths, judged: true }), invoke<{ path: string; partial: boolean; current: boolean }[]>('xtra_made_mods', { modPaths: paths }).catch(() => [])])
         // every verdict is kept: a dismissed one only stops showing (shown), what Update and Turn off may do reads it whole.
         // Dismissals made against another verdict (the mod's files or the game changed) end here
         // only the mods the check judged end a dismissal on no verdict: one it left out unread says nothing
-        .then(([answer, m]) => { const r = answer.verdicts; if (live && turn === checkSeq) { dismissals.endStale(r, checkedPaths(answer)); verdicts = indexVerdicts(paths, r.filter(keptVerdict)); made = new Map(m.map(x => [norm(x.path), x])); version++; listeners.forEach(l => l()) } return true })
+        .then(([answer, m]) => { const r = answer.verdicts; if (live && turn === checkSeq) { legacyMaterials = new Set((answer.material_rechecks ?? []).map(norm)); dismissals.endStale(r, checkedPaths(answer)); verdicts = indexVerdicts(paths, r.filter(keptVerdict)); made = new Map(m.map(x => [norm(x.path), x])); version++; listeners.forEach(l => l()) } return true })
         // the badges so far stay (the game runs and its file list is not read yet, or the call failed)
         .catch(e => { console.warn('[brokenMods] check failed', e); return false })
     }
@@ -176,11 +180,11 @@ export function useBrokenWatch(mods: { path: string; modified_date?: number; fil
     // Pause and Cancel end the run here: each scan ends in the middle of its mod (xtra_vfx.rs unless_stopped), and none
     // after it starts
     const on = () => live && !scanHeld()
-    const scans = (vfx: string[], meshes: string[], at: number | null) => Promise.resolve()
+    const scans = (vfx: string[], meshes: string[], materials: string[], at: number | null) => Promise.resolve()
       .then(() => { step(at, 0); return on() ? invoke<number>('xtra_vfx_layout_scan', { modPaths: vfx }) : 0 })
       .then(found => (live && found ? unlessHeld(check()) : undefined))
       // materials that match no current game copy wait for the deep pass at the end (deep, below)
-      .then(() => { step(at, 1); return on() ? invoke<number>('xtra_vfx_check_scan', { modPaths: vfx, defer: true }) : 0 })
+      .then(() => { step(at, 1); return on() ? invoke<number>('xtra_vfx_check_scan', { modPaths: materials, defer: true }) : 0 })
       .then(found => (live && found ? unlessHeld(check()) : undefined))
       .then(() => { step(at, 2); return on() ? invoke<number>('xtra_layout_scan', { modPaths: vfx }) : 0 })
       .then(checked => (live && checked ? unlessHeld(check()) : undefined))
@@ -244,7 +248,10 @@ export function useBrokenWatch(mods: { path: string; modified_date?: number; fil
       // every mod for meshes: an update carries the original's meshes as they were, and nothing in the Mod Updater checks them
       // the passes planned above, each through every scan
       .then(() => {
-        return passes.reduce<Promise<unknown>>((r, [v, m], i) => r.then(() => scans(v, m, 1 + 5 * i)).then(() => deep(v, 1 + 5 * i)), Promise.resolve())
+        return passes.reduce<Promise<unknown>>((r, [v, m], i) => {
+          const materials = materialScanPaths(v, m, legacyMaterials)
+          return r.then(() => scans(v, m, materials, 1 + 5 * i)).then(() => deep(materials, 1 + 5 * i))
+        }, Promise.resolve())
       })
       .then(() => textures(list))
       // (nothing was left to read: it ended by itself, held or not)

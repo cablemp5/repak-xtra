@@ -1059,7 +1059,7 @@ pub(crate) fn game_identity(containers: &[(PathBuf, u64, u64)]) -> String {
 #[serde(untagged)]
 pub enum Answer {
     List(Vec<Shown>),
-    Judged { verdicts: Vec<Shown>, judged: Vec<String> },
+    Judged { verdicts: Vec<Shown>, judged: Vec<String>, material_rechecks: Vec<String> },
 }
 
 fn listed_details<'a>(path: &'a str, read: Result<crate::ModDetails, String>, incomplete: &mut HashSet<&'a str>) -> Option<crate::ModDetails> {
@@ -1265,7 +1265,7 @@ pub(crate) fn forget_uncertain(utoc: &Path) {
     let (store, key) = (checked_store(), checked_key(utoc));
     let mut all = load_checked(&store);
     let before = all.len();
-    all.retain(|k, c| c.unknown.is_none() || !k.strip_prefix(key.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with('|')));
+    all.retain(|k, c| (c.unknown.is_none() && !c.needs_layout_check()) || !k.strip_prefix(key.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with('|')));
     if all.len() != before {
         if let Err(e) = save_checked(&store, &all) {
             log::warn!("[vfx check] {}: {e}", utoc.display());
@@ -1276,9 +1276,12 @@ pub(crate) fn forget_uncertain(utoc: &Path) {
 /// Mods (checked_key) whose "not known" came from the check before 0.59, which counted shader-less materials and the
 /// modder's own as not known: the background scan looks at them once more.
 pub(crate) fn legacy_uncertain() -> HashSet<String> {
-    load_checked(&checked_store())
-        .iter()
-        .filter(|(_, c)| c.unknown.as_deref().is_some_and(|u| u.starts_with("The material layout was read, but custom shader data matches no known game version")))
+    legacy_checks(&load_checked(&checked_store()), true)
+}
+
+fn legacy_checks(records: &HashMap<String, Checked>, include_old_unknowns: bool) -> HashSet<String> {
+    records.iter()
+        .filter(|(_, c)| c.needs_layout_check() || include_old_unknowns && c.unknown.as_deref().is_some_and(|u| u.starts_with("The material layout was read, but custom shader data matches no known game version")))
         .map(|(k, _)| k.split('|').next().unwrap_or(k).to_string())
         .collect()
 }
@@ -1316,6 +1319,18 @@ struct Checked {
     /// rewrite: the date rule for animations made before the game update stops flagging it
     #[serde(default)]
     anims_told: bool,
+    #[serde(default)]
+    layout_evidence: bool,
+}
+
+impl Checked {
+    fn needs_layout_check(&self) -> bool {
+        self.old_layout && !self.layout_evidence
+    }
+
+    fn finding(&self) -> Option<bool> {
+        (self.unknown.is_none() && !self.needs_layout_check()).then_some(self.outdated)
+    }
 }
 
 fn checked_store() -> PathBuf {
@@ -1414,17 +1429,15 @@ fn remember_checked(store: &Path, utoc: &Path, of: Option<(u64, u64)>, game_upda
     }
     let mut all = load_checked(store);
     // An inconclusive scan cannot replace a verified repair or a confirmed fault in the same file and game.
-    if unknown.is_some() && checked_record(&all, utoc, game_updated).is_some_and(|c| c.unknown.is_none()) { return Ok(()); }
+    if unknown.is_some() && checked_record(&all, utoc, game_updated).and_then(Checked::finding).is_some() { return Ok(()); }
     // both writers read the material layout first (pipeline.ts relayout, xtra_vfx_check.rs): a "nothing" from them holds for it
     // Older apps do not understand unknown: retain their warning rather than granting a false clearance.
     let outdated = outdated || unknown.is_some();
     // a clearance holds for every decoder (as before records were kept per decoder): it replaces their findings too
-    if !outdated {
-        let key = checked_key(utoc);
-        all.retain(|k, _| !k.strip_prefix(key.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with('|')));
-    }
+    let key = checked_key(utoc);
+    all.retain(|k, c| (outdated && !c.needs_layout_check()) || !k.strip_prefix(key.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with('|')));
     let parser = crate::xtra_vfx::parser_id();
-    all.insert(decoder_key(utoc, parser), Checked { unknown, parser: parser.to_string(), size, modified, game: game_updated, outdated, material_layout: true, old_layout, anims_told: false });
+    all.insert(decoder_key(utoc, parser), Checked { unknown, parser: parser.to_string(), size, modified, game: game_updated, outdated, material_layout: true, old_layout, layout_evidence: true, anims_told: false });
     save_checked(store, &all)
 }
 
@@ -1612,7 +1625,7 @@ fn scan_forget(mod_paths: Vec<String>) -> usize {
 #[tauri::command]
 pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, app: tauri::AppHandle, mod_paths: Vec<String>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Answer, String> {
     // repakxtra: `judged` asks for the mods this check judged too (brokenMods.ts: only those end a dismissal on no verdict)
-    let answer = move |verdicts: Vec<Shown>, judged_paths: Vec<String>| if judged == Some(true) { Answer::Judged { verdicts, judged: judged_paths } } else { Answer::List(verdicts) };
+    let answer = move |verdicts: Vec<Shown>, judged_paths: Vec<String>, material_rechecks: Vec<String>| if judged == Some(true) { Answer::Judged { verdicts, judged: judged_paths, material_rechecks } } else { Answer::List(verdicts) };
     let paused = crate::xtra_vfx::list_stop();
     let stop = move || updater_list == Some(true) && paused();
     let state = state.inner().clone();
@@ -1620,7 +1633,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
         if stop() { return Err(crate::xtra_vfx::LIST_PAUSED.into()); }
         crate::xtra_never_touch::new_scan(); // repakxtra: a never-touch answer not known last time is read again
         let mods_dir = state.lock().unwrap().game_path.clone();
-        let Some(paks) = paks_dir(&mods_dir) else { return Ok(answer(Vec::new(), Vec::new())) };
+        let Some(paks) = paks_dir(&mods_dir) else { return Ok(answer(Vec::new(), Vec::new(), Vec::new())) };
         let containers = game_containers(&paks);
         let Some(game) = game_assets_if(&paks, || !stop() && !crate::xtra_vfx::game_running()) else {
             if stop() { return Err(crate::xtra_vfx::LIST_PAUSED.into()); }
@@ -1634,7 +1647,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
                 crate::xtra_vfx::note_stopped();
                 return Err(GAME_CHANGED.to_string());
             }
-            return Ok(answer(Vec::new(), Vec::new())); // the game's list unread: nothing judged
+            return Ok(answer(Vec::new(), Vec::new(), Vec::new())); // the game's list unread: nothing judged
         };
         let game_updated = containers.iter().map(|c| c.2).max().unwrap_or(0);
         let build_id = game_identity_now(&containers); // repakxtra: what a dismissal holds for (notice_stamp), None unread
@@ -1735,7 +1748,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
                 }
                 // a check found it built for an older game version: flagged whatever its date says
                 let record = checked_record(&checked, &companion(&path, "utoc"), game_updated);
-                let found = record.filter(|c| c.unknown.is_none()).map(|c| c.outdated);
+                let found = record.and_then(Checked::finding);
                 if found == Some(true) && !has_fix(&path) {
                     return Some(Verdict {
                         path: p.clone(),
@@ -1799,7 +1812,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
                 || v.reason == ENCRYPTED // an update kept encrypted (Keep mods encrypted) is still encrypted
                 || can_finish(p)
                 || crate::xtra_niagara::known_old_layout(p, &niagara_layouts)
-                || checked_record(&checked, &utoc, game_updated).is_some_and(|c| c.outdated && c.old_layout)
+                || checked_record(&checked, &utoc, game_updated).is_some_and(|c| c.finding() == Some(true) && c.old_layout)
                 // its animations read in an older layout only: whoever made it, they do not play
                 || crate::xtra_anims::found(&anims, &utoc, &anims_id) > 0
                 // or an earlier update left its files without a class (or naming a moved one): the game crashes on it
@@ -1866,7 +1879,12 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
         let (shown, judged_paths) = hand_out_all(verdicts, judged_paths, &|p| crate::xtra_never_touch::never_touch_at(Path::new(p)), &mut |p| {
             build_id.as_deref().map(|g| notice_stamp_in(Path::new(p), g, &mut parts))
         });
-        Ok(answer(shown, judged_paths))
+        let mut rechecks = Vec::new();
+        if judged == Some(true) {
+            let legacy = legacy_checks(&checked, false);
+            rechecks.extend(mod_paths.iter().filter(|p| legacy.contains(&checked_key(&companion(Path::new(p), "utoc")))).cloned());
+        }
+        Ok(answer(shown, judged_paths, rechecks))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1875,6 +1893,24 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_material_layout_requires_evidence_for_a_badge() {
+        let legacy = serde_json::json!({"size": 1, "modified": 2, "game": 3, "outdated": true, "old_layout": true});
+        let read = |value| serde_json::from_value::<Checked>(value).unwrap();
+        let old = read(legacy.clone());
+        assert_eq!((old.finding(), old.needs_layout_check()), (None, true));
+        let mut current = legacy.clone();
+        current["layout_evidence"] = true.into();
+        let confirmed = read(current);
+        assert_eq!((confirmed.finding(), confirmed.needs_layout_check()), (Some(true), false));
+        let mut other = legacy;
+        other["old_layout"] = false.into();
+        let shader = read(other);
+        assert_eq!((shader.finding(), shader.needs_layout_check()), (Some(true), false));
+        let records = HashMap::from([("old|parser".into(), old), ("confirmed|parser".into(), confirmed), ("shader|parser".into(), shader)]);
+        assert_eq!(legacy_checks(&records, false), HashSet::from(["old".into()]));
+    }
 
     #[test]
     fn partial_listings_need_a_verdict_to_end_a_dismissal() {

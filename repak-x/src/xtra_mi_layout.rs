@@ -45,6 +45,12 @@ pub(crate) enum Age {
     Unknown,
 }
 
+impl Age {
+    pub(crate) fn for_scan(self) -> Self {
+        match self { Self::Older => Self::Unknown, a => a }
+    }
+}
+
 /// Where relayout finds the game's current copies, for files both layouts read whole.
 pub(crate) enum Game<'a> {
     None,
@@ -134,14 +140,18 @@ fn overrides(j: &Value) -> Option<Vec<(&str, &Value)>> {
     Some(props.iter().map(|p| (p.get("Name").and_then(Value::as_str).unwrap_or_default(), p.get("Value").or_else(|| p.get("EnumValue")).unwrap_or(&Value::Null))).collect())
 }
 
-/// For a file both layouts read whole: whether the older layout's reading (`then`) is the right one. The one whose
-/// overrides match the game's copy is, else the date. None when that does not tell either.
-fn old_reading_right(today: &Value, then: &Value, game: Option<&Value>, age: Age) -> Option<bool> {
+/// Which reading matches the game's material overrides. Both the scanner and updater can use this evidence.
+fn old_reading_right(today: &Value, then: &Value, game: Option<&Value>) -> Option<bool> {
     match game.and_then(overrides) {
         Some(g) if overrides(today).as_ref() == Some(&g) => Some(false),
         Some(g) if overrides(then).as_ref() == Some(&g) => Some(true),
-        _ => match age { Age::Older => Some(true), Age::Newer => Some(false), Age::Unknown => None },
+        _ => None,
     }
+}
+
+/// The existing updater's preference when both layouts decode. The scanner never supplies Older.
+fn repair_preference(age: Age) -> Option<bool> {
+    match age { Age::Older => Some(true), Age::Newer => Some(false), Age::Unknown => None }
 }
 
 fn decode(dir: &Path, rel: &str) -> Option<Value> {
@@ -175,9 +185,8 @@ pub(crate) async fn relayout(usmap: &str, mod_extract: &Path, rels: &[String], a
     // of any other class reads the same in both
     let mut moved = crate::xtra_usmap_diff::moved_lately();
     let new_layout = crate::xtra_usmap_diff::layout(Path::new(usmap));
-    // A mod made before the game's last update, with no game copies to settle a file both layouts read: the older
-    // reading is the right one whatever today's says (old_reading_right), so today's decode of every file (14 s for
-    // 400 materials) is not made. Only the files no older USMAP reads are decoded with today's, at the end
+    // For an explicitly requested repair the older reading is tried first when the mod predates the game update.
+    // Each rewrite must still round-trip. Only the files no older USMAP reads need the second decode.
     let old_first = today.is_none() && age == Age::Older && matches!(game, Game::None);
     let now_json = match today {
         Some(d) => d.to_path_buf(),
@@ -290,7 +299,7 @@ pub(crate) async fn relayout(usmap: &str, mod_extract: &Path, rels: &[String], a
             if today.as_ref().and_then(|t| decoded(t, &moved)).is_some_and(|t| t == then) {
                 return Told::Settled; // the same in both layouts: nothing to rewrite
             }
-            match today.as_ref().map(|t| old_reading_right(t, &j, game.get(r), age)) {
+            match today.as_ref().map(|t| old_reading_right(t, &j, game.get(r)).or(repair_preference(age))) {
                 Some(Some(false)) => return Told::Settled, // both read whole and today's reading is the right one
                 Some(None) => return Told::Unread,         // nothing tells which is: it stays untold
                 _ => {}
@@ -595,15 +604,25 @@ mod tests {
             "Value": [{ "Name": "bOverride_TwoSided", "Value": true }, { "Name": "TwoSided", "Value": two_sided }] }] }] });
         let (new, old) = (mi(true), mi(false));
         use Age::{Newer, Older, Unknown};
-        for age in [Older, Newer, Unknown] {
-            assert_eq!(old_reading_right(&new, &old, Some(&new), age), Some(false), "matches the game's today: new layout, whatever the date");
-            assert_eq!(old_reading_right(&old, &new, Some(&new), age), Some(true), "the old reading matches the game's: old layout, whatever the date");
-        }
-        let other = mi(true);
-        for game in [None, Some(&other)] {
-            let tell = |age| old_reading_right(&old, &old, game, age);
-            assert_eq!((tell(Older), tell(Newer), tell(Unknown)), (Some(true), Some(false), None), "no game copy, or neither matches: the date, where it is known");
-        }
+        assert_eq!(old_reading_right(&new, &old, Some(&new)), Some(false));
+        assert_eq!(old_reading_right(&old, &new, Some(&new)), Some(true));
+        assert_eq!(old_reading_right(&old, &new, None), None);
+        assert_eq!(old_reading_right(&old, &old, Some(&new)), None);
+        assert_eq!([Older, Newer, Unknown].map(repair_preference), [Some(true), Some(false), None]);
+    }
+
+    #[tokio::test]
+    async fn current_own_material_needs_no_older_decode() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let today = root.join("today");
+        std::fs::create_dir(&today).unwrap();
+        std::fs::write(today.join("Own.json"), br#"{"Exports":[{"Data":[]}]}"#).unwrap();
+        let usmap = root.join("5.3.2-9999999+++depot_marvel+test.usmap");
+        assert_eq!(Age::Older.for_scan(), Age::Unknown);
+        let r = relayout(usmap.to_str().unwrap(), root, &["Own".into()], Age::Newer.for_scan(), 0,
+            Game::Json(&root.join("no-game-copy")), Some(&today), &root.join("work"), &NoOpProgressSink).await.unwrap();
+        assert!(r.complete && r.files.is_empty() && r.untold.is_empty());
     }
 
     /// The catboy eyes material (CatboyPantherBodyLights, cooked before 3984769): rewritten, it reads whole with today's

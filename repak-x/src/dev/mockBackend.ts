@@ -609,6 +609,7 @@ function mockVfx(cmd: string, args: any): unknown {
     case 'xtra_vfx_old_layout': return []
     // repakxtra: rebuilt files read back whole, and turning off says it did (the mock's files stay as they are)
     case 'xtra_vfx_verify': return []
+    case 'xtra_vfx_check_bundle': return null
     case 'xtra_safe_off_kept': return null
     case 'xtra_vfx_merge_tables': return (args?.files ?? []).map((file: string) => ({ file, carried: 2, added: 1, kept: 0 }))
     case 'xtra_vfx_classes': return null
