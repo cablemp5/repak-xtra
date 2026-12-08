@@ -681,7 +681,7 @@ export default function FirstRun({ alert, gamePath, mods: allMods, details, inst
         initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.18 }}>
         {at === 'welcome' ? <>
           <button className="modal-close fr-intro-close" onClick={close} aria-label="Close">×</button>
-          <WelcomeIntro onNext={() => { begin(); move(1) }} onSkip={close} />
+          <WelcomeIntro steps={RAIL.length} onNext={() => { begin(); move(1) }} onSkip={close} />
         </> : <>
         <button className="modal-close fr-intro-close" onClick={close} aria-label="Close">×</button>
         <div className="wi-head ob-head">

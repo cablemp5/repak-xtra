@@ -153,3 +153,4 @@
 - Added Create a desktop shortcut to the installer's last page, next to Open, and the shortcut it makes counts as done in the app's setup
 - Fixed emote previews playing no sound when reading the game's sound names timed out after a game update: a timed-out read is tried once more on its own, and a read that still fails shows an error instead of saving a wrong preview
 - Changed the Galacta Converter's portrait controls to one Always, Mod's own, or Off setting on top and a menu on each row that names the skin card the mod gets, so one mod can use a different choice
+- Added a tour step for the Mod Updater, KO Editor, Sounds, and Galacta Converter, and the welcome page now counts its steps from the setup it opens

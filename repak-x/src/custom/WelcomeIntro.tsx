@@ -23,7 +23,13 @@ export function MiniCard({ name, src, className = '', children }: { name: string
 
 const ROWS = [['Catboy Panther mesh', 'Mesh'], ['Body lights and trail', 'VFX'], ['Catboy icons and text', 'UI'], ['Blush texture', 'Texture']]
 
-export default function WelcomeIntro({ onNext, onSkip }: { onNext: () => void; onSkip: () => void }) {
+const COUNT = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight']
+/** The footer's promise, from the rail's real length (about half a minute a step), so another page never leaves it stale. */
+export const stepsLine = (steps: number) => `${COUNT[steps] ?? steps} short steps, about ${(COUNT[Math.ceil(steps / 2)] ?? '').toLowerCase()} minutes`
+
+if (import.meta.env.DEV) console.assert(stepsLine(4) === 'Four short steps, about two minutes' && stepsLine(6) === 'Six short steps, about three minutes', `stepsLine: ${stepsLine(4)} / ${stepsLine(6)}`)
+
+export default function WelcomeIntro({ steps, onNext, onSkip }: { steps: number; onNext: () => void; onSkip: () => void }) {
   return (
     <div className="wi">
       <div className="wi-head">
@@ -65,7 +71,7 @@ export default function WelcomeIntro({ onNext, onSkip }: { onNext: () => void; o
       <BetaNote className="wi-beta" />
 
       <div className="modal-footer fr-foot">
-        <span className="wi-time">Four short steps, about two minutes</span>
+        <span className="wi-time">{stepsLine(steps)}</span>
         <button type="button" className="lo-text-btn" onClick={onSkip}>Set up later</button>
         <button type="button" className="btn-primary wi-next" onClick={onNext}>Set up {APP_NAME} <ArrowRight size={15} /></button>
       </div>
