@@ -1363,7 +1363,7 @@ fn stage_manifest(content: &Path, lines: &[String], owner: &str, if_listed: bool
     }
     let mut olds = Vec::new();
     for name in LISTS {
-        olds.push(read_list(&dir.join(name)).map_err(|e| format!("Galacta's skin list could not be read, so it was left as it is: {e}"))?);
+        olds.push(read_list(&dir.join(name)).map_err(|e| format!("Galacta's skin list {} could not be read, so it was left as it is. It must be a UTF-8 text file ({e}).", dir.join(name).display()))?);
     }
     let field = |l: &str, n: usize| l.split('|').nth(n).map(str::to_ascii_lowercase);
     let key = |l: &str| field(l, 2).unwrap_or_else(|| l.to_ascii_lowercase());
@@ -1850,7 +1850,9 @@ mod tests {
         std::fs::write(dir.join("skins.txt"), b"\xff\xfe bad").unwrap();
         std::fs::write(dir.join("skins.txt.repakxtra-old"), b"\xff\xfe bad").unwrap();
         std::fs::write(dir.join("skins.txt.repakxtra-new"), published).unwrap();
-        assert!(stage_manifest(d.path(), &["1|2|/Game/M.M|M|repakxtra|0||".into()], "G1", false).is_err());
+        let e = stage_manifest(d.path(), &["1|2|/Game/M.M|M|repakxtra|0||".into()], "G1", false).err().expect("the run stops");
+        let list = d.path().join("Marvel").join("ProjectGalacta").join("skins.txt"); // joined as stage_manifest joins it
+        assert!(e.contains(&list.display().to_string()) && e.contains("UTF-8"), "the message names the list: {e}");
         assert_eq!(std::fs::read(dir.join("skins.txt")).unwrap(), b"\xff\xfe bad");
     }
 
