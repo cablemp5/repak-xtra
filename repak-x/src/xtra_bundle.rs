@@ -157,7 +157,7 @@ fn wide(p: &Path) -> Vec<u16> {
 
 /// Copies `from` into a new file at `to`, never over one there: it fails when `to` exists, also one another program
 /// made after a check. On Windows it is CopyFileEx with COPY_FILE_FAIL_IF_EXISTS, the copy Windows itself makes (alternate
-/// streams, attributes, and times kept, and fast on a large file). One cut short is removed, and only the file this made.
+/// streams, attributes, and times kept, and fast on a large file). One cut short is removed by CopyFileEx itself.
 pub(crate) fn copy_new(from: &Path, to: &Path) -> std::io::Result<()> {
     #[cfg(test)]
     RACE.with(|r| if let Some(f) = &*r.borrow() { f(to) });
@@ -173,13 +173,10 @@ pub(crate) fn copy_new(from: &Path, to: &Path) -> std::io::Result<()> {
         if unsafe { CopyFileExW(a.as_ptr(), b.as_ptr(), std::ptr::null(), std::ptr::null(), std::ptr::null(), COPY_FILE_FAIL_IF_EXISTS) } != 0 {
             return Ok(());
         }
-        let e = std::io::Error::last_os_error();
-        // 80 ERROR_FILE_EXISTS, 183 ERROR_ALREADY_EXISTS: another file, never touched. Anything else failed on a file this
-        // call made (the name was free), so it goes
-        if !matches!(e.raw_os_error(), Some(80 | 183)) {
-            let _ = fs::remove_file(to);
-        }
-        Err(e)
+        // nothing to clean up: CopyFileEx removes a destination it made and could not finish, and a failure before that
+        // (a source missing or held, a hidden or read-only file already there) never made one. Whatever is at `to` is not
+        // this call's to remove
+        Err(std::io::Error::last_os_error())
     }
     #[cfg(not(windows))]
     {
@@ -455,6 +452,33 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_failed_copy_never_removes_what_was_there() {
+        // a file already at the destination (a leftover, a hidden one too) and a source that is missing or held: the copy
+        // fails, and the file there stays exactly as it was
+        let d = tempfile::tempdir().unwrap();
+        let (src, to) = (d.path().join("A_P.pak"), d.path().join("B_P.pak"));
+        fs::write(&to, "already there").unwrap();
+        assert!(copy_new(&d.path().join("Missing_P.pak"), &to).is_err(), "a missing source");
+        assert_eq!(fs::read_to_string(&to).unwrap(), "already there");
+        fs::write(&src, "mine").unwrap();
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let held = fs::OpenOptions::new().read(true).share_mode(0).open(&src).unwrap();
+            assert!(copy_new(&src, &to).is_err(), "a held source");
+            assert_eq!(fs::read_to_string(&to).unwrap(), "already there");
+            drop(held);
+            let hidden = d.path().join("H_P.pak");
+            fs::OpenOptions::new().write(true).create_new(true).attributes(0x2).open(&hidden).unwrap();
+            fs::write(&hidden, "hidden").unwrap_or_else(|_| ());
+            assert!(copy_new(&src, &hidden).is_err(), "a hidden file there");
+            assert!(hidden.exists(), "a hidden file there stays");
+        }
+        assert!(copy_new(&src, &to).is_err(), "a file there");
+        assert_eq!(fs::read_to_string(&to).unwrap(), "already there");
+    }
+
+    #[test]
     fn a_move_never_lands_on_a_name_filled_after_its_check() {
         // the decrypt swap's move: the destination was free when asked, then another program took it
         let d = tempfile::tempdir().unwrap();
@@ -531,7 +555,8 @@ pub(crate) mod tests {
                 let watched = only.is_none_or(|o| o.contains(&f.as_str()));
                 // and any import of fs items by name or under another name (`use std::fs::{rename as mv}`), which a scan for
                 // fs::rename( would miss
-                let banned = c.contains("fs::rename(") || c.contains("fs::copy(") || (c.trim_start().starts_with("use std::fs::") && !c.contains("use std::fs::File;"));
+                let import = c.trim_start().starts_with("use ") && (c.contains("rename") || c.contains("copy"));
+                let banned = c.contains("fs::rename(") || c.contains("fs::copy(") || import;
                 if watched && banned && f != "rename_case" {
                     found.push(format!("{file}: {f}: {}", l.trim()));
                 }

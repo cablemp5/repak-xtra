@@ -1005,21 +1005,15 @@ pub(crate) fn place_with(source: &Path, staged_base: &Path, turn_off_original: b
     } else {
         (fixed_stem_among(&base, &stems_in(dir)), base.clone())
     };
-    // repakxtra: updated again, a marked original's first update already has the plain name: that one is the update it
-    // replaces (read for on or off, then retired), never left beside the new one. Only when it can be no other mod's: no
-    // plain original is there (that one's update has the same name), and it is a whole update as this updater writes
-    // one (a main file, its .utoc and .ucas). Else the marked name is kept and that file is left as it is
+    // repakxtra: a plain-named update is never taken for this marked original's own: nothing saved says which original it
+    // came from, so it is never retired. Known limit: updated again after its first update took the plain name, the new
+    // one goes in beside it under the marked name. And with a plain original there, the mark stays on the update too
     let plain_original = without_unsupported(&stem).is_some_and(|o| !files(&o).is_empty());
-    let whole = |t: &str| { let f = files(t); f.iter().any(|p| crate::xtra_bundle::is_main(p)) && ["utoc", "ucas"].iter().all(|x| f.iter().any(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case(x)))) };
-    let target = match without_unsupported(&target) {
-        Some(t) if !partial && !plain_original && is_update(&t) && whole(&t) && crate::xtra_bundle::foreign_files(&dir.join(&t)).is_empty() && !t.eq_ignore_ascii_case(&stem) && !t.eq_ignore_ascii_case(&kept) => t,
-        _ => target,
-    };
     // repakxtra: an update of a mod an older Mod Updater marked _UNSUPPORTED goes in without the mark (`dest`), behind the
     // door, unless that name is taken (then it keeps it, and the window says so). `target` stays the name the update it
     // replaces has, so that one still goes, on or off like it. Never for a partial update
     let dest = match without_unsupported(&target) {
-        Some(t) if !partial && !target.eq_ignore_ascii_case(&kept) && !t.eq_ignore_ascii_case(&stem) && !t.eq_ignore_ascii_case(&kept) && files(&t).is_empty() && crate::xtra_bundle::foreign_files(&dir.join(&t)).is_empty() => t,
+        Some(t) if !partial && !plain_original && !target.eq_ignore_ascii_case(&kept) && !t.eq_ignore_ascii_case(&stem) && !t.eq_ignore_ascii_case(&kept) && files(&t).is_empty() && crate::xtra_bundle::foreign_files(&dir.join(&t)).is_empty() => t,
         _ => target.clone(),
     };
     let trash_original = trash_original && !partial;
@@ -2443,14 +2437,54 @@ mod tests {
         let (placed, ..) = place_with(&mods.join("A_UNSUPPORTED_9999999_P.utoc"), &root.join("stage/out"), true, false, false, false, &root.join("trash"), &door_of).unwrap();
         assert_eq!(Path::new(&placed.fixed).file_name().unwrap().to_string_lossy(), "A_UPDATED_9999999_P.pak", "on, without the mark");
         assert!(placed.replaced && !mods.join("A_UNSUPPORTED_UPDATED_9999999_P.pak").exists(), "the marked update went");
-        // updated again: the plain-named update is the one it replaces, on like it, never left beside the new one
+        // updated again (the known limit): nothing saved says the plain-named update is this original's, so it is never
+        // retired. The new one goes in beside it under the marked name
         for x in ["utoc", "ucas", "pak"] {
             touch(&root.join(format!("stage/out.{x}")), "newer");
         }
         let (again, ..) = place_with(&mods.join("A_UNSUPPORTED_9999999_P.utoc"), &root.join("stage/out"), true, false, false, false, &root.join("trash"), &door_of).unwrap();
-        assert_eq!(Path::new(&again.fixed).file_name().unwrap().to_string_lossy(), "A_UPDATED_9999999_P.pak", "on, in its place");
-        assert_eq!(std::fs::read_to_string(mods.join("A_UPDATED_9999999_P.ucas")).unwrap(), "newer");
-        assert!(again.replaced && !mods.join("A_UPDATED_9999999_P.bak_repak").exists());
+        assert_eq!(crate::xtra_bundle::stem_of(Path::new(&again.fixed)), "A_UNSUPPORTED_UPDATED_9999999_P", "beside it, marked (off, as its original is)");
+        assert_eq!(std::fs::read_to_string(mods.join("A_UPDATED_9999999_P.ucas")).unwrap(), "new", "the first update is left as it is");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_whole_plain_update_with_no_original_beside_it_is_never_retired() {
+        // the plain original deleted, its whole update A_UPDATED left: updating the marked A_UNSUPPORTED never takes it
+        let files = [
+            ("A_UNSUPPORTED_9999999_P.pak", "ok"), ("A_UNSUPPORTED_9999999_P.utoc", "ok"), ("A_UNSUPPORTED_9999999_P.ucas", "ok"),
+            ("A_UPDATED_9999999_P.pak", "its update"), ("A_UPDATED_9999999_P.utoc", "its update"), ("A_UPDATED_9999999_P.ucas", "its update"),
+        ];
+        let (root, mods) = folder("unsup-orphan", &files);
+        let (placed, ..) = place_with(&mods.join("A_UNSUPPORTED_9999999_P.utoc"), &root.join("stage/out"), true, false, false, false, &root.join("trash"), &door_of).unwrap();
+        assert!(placed.fixed.to_lowercase().contains("unsupported"), "{}", placed.fixed);
+        for (f, text) in &files[3..] {
+            assert_eq!(std::fs::read_to_string(mods.join(f)).unwrap(), *text, "{f} left as it is");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_marked_update_keeps_its_mark_twice_while_a_plain_original_is_there() {
+        // the plain A beside the marked A_UNSUPPORTED: both runs name the update A_UNSUPPORTED_UPDATED (no shared name
+        // with A's own updates), the second replaces the first, and A is never touched
+        let files = [
+            ("A_UNSUPPORTED_9999999_P.pak", "ok"), ("A_UNSUPPORTED_9999999_P.utoc", "ok"), ("A_UNSUPPORTED_9999999_P.ucas", "ok"),
+            ("A_9999999_P.pak", "plain"), ("A_9999999_P.utoc", "plain"), ("A_9999999_P.ucas", "plain"),
+        ];
+        let (root, mods) = folder("unsup-twice", &files);
+        for run in ["new", "newer"] {
+            for x in ["utoc", "ucas", "pak"] {
+                touch(&root.join(format!("stage/out.{x}")), run);
+            }
+            let (placed, ..) = place_with(&mods.join("A_UNSUPPORTED_9999999_P.utoc"), &root.join("stage/out"), true, false, false, false, &root.join("trash"), &door_of).unwrap();
+            assert_eq!(Path::new(&placed.fixed).file_name().unwrap().to_string_lossy(), "A_UNSUPPORTED_UPDATED_9999999_P.pak", "{run}");
+            assert_eq!(std::fs::read_to_string(mods.join("A_UNSUPPORTED_UPDATED_9999999_P.ucas")).unwrap(), run);
+        }
+        assert!(!mods.join("A_UPDATED_9999999_P.pak").exists() && !mods.join("A_UPDATED_9999999_P.bak_repak").exists());
+        for (f, text) in &files[3..] {
+            assert_eq!(std::fs::read_to_string(mods.join(f)).unwrap(), *text, "{f} left as it is");
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 

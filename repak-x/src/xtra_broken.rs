@@ -1123,7 +1123,9 @@ fn hand_out_all(verdicts: Vec<Verdict>, judged: Vec<String>, answer: &dyn Fn(&st
             if a.is_none() {
                 unknown.push(crate::xtra_bundle::base(Path::new(&v.path)));
             }
-            let s = stamp(&v.path);
+            // no dismissal stamp while the answer is not known: a proven crash still shows, and a dismissal saved on the
+            // mod's other notice is neither matched nor ended by it (updateDismiss.ts skips an unstamped verdict)
+            let s = if a.is_some() { stamp(&v.path) } else { None };
             hand_out(v, crate::xtra_never_touch::no_needs_update(a), s)
         })
         .collect();
@@ -1921,6 +1923,17 @@ mod tests {
         // as the frontend reads it: the mark that keeps it out of the banner count and the yellow dot
         let json = serde_json::to_value(&shown).unwrap();
         assert_eq!((json["kind"].as_str(), json["offOnly"].as_bool(), json["neverTouch"].as_bool()), (Some("risky"), Some(true), Some(true)), "{json}");
+    }
+
+    #[test]
+    fn a_proven_crash_shows_unstamped_while_the_answer_is_not_known() {
+        // its saved dismissal (on the Needs update it had) is neither matched nor ended by the May crash it shows now
+        let crash = Verdict { path: "fov_9999999_P.pak".into(), kind: "vfx", reason: "Its Niagara effects are in the layout of an older game build. The game can crash on them.".into(), stale_niagara: 1, usmap_wait: 0, off_only: false, crash: true };
+        let (shown, judged) = hand_out_all(vec![crash], vec!["fov_9999999_P.pak".into()], &|_| None, &mut |_| Some("stamp".into()));
+        assert_eq!(shown.iter().map(|s| (s.verdict.kind, s.stamp.clone())).collect::<Vec<_>>(), vec![("risky", None)], "shown, with no stamp");
+        assert!(judged.is_empty());
+        let (known, _) = hand_out_all(vec![Verdict { path: "glow_9999999_P.pak".into(), kind: "broken", reason: "x".into(), stale_niagara: 0, usmap_wait: 0, off_only: false, crash: false }], vec![], &|_| Some(false), &mut |_| Some("stamp".into()));
+        assert_eq!(known[0].stamp.as_deref(), Some("stamp"), "a known answer keeps its stamp");
     }
 
     #[test]
