@@ -25,7 +25,7 @@ import GalactaWelcome, { welcomeOnOpen } from './GalactaWelcome'
 import './vfx/vfx.css'
 import './support.css'
 
-type Mod = { path: string; owner: string; name: string; enabled: boolean; hero: string; modified: number; kind: 'mesh' | 'texture'; made: boolean; ownCard?: boolean }
+type Mod = { path: string; owner: string; name: string; enabled: boolean; hero: string; modified: number; kind: 'mesh' | 'texture'; made: boolean; ownCard?: boolean; oneSkin?: boolean }
 type Listed = Omit<Mod, 'hero'> & { hero?: string | null }
 type Made = { missingPortraits: number; path: string; skins: string[]; leftOut: number; note?: string | null }
 type Run = { status: 'waiting' | 'running' | 'done' | 'failed'; error?: string; made?: Made; refresh?: boolean }
@@ -42,8 +42,19 @@ const MODE_LINES: Record<Mode, string> = {
   off: 'Leaves the skin card without a portrait.',
 }
 const MODE_ICONS = { on: WandSparkles, own: SquareUser, off: ImageOff }
-// overrides: one mod's own choice in place of the setting. The older window saved a switch there (true, false)
+// overrides: one mod's own choice in place of the setting (in this window, Always, Mod's own, or Off)
 type Portraits = { mode: Mode; overrides: Record<string, Mode>; pending: Record<string, true> }
+// As saved, here and in the backend (xtra_galacta.rs PortraitPrefs): Always and Off stay the older window's true and
+// false switches, and Mod's own goes in a list beside them, so an older build still reads the settings
+type StoredPortraits = { mode: Mode; overrides: Record<string, boolean>; own?: string[]; pending: Record<string, true> }
+function toStored(p: Portraits): StoredPortraits {
+  const overrides: Record<string, boolean> = {}, own: string[] = []
+  for (const [key, mode] of Object.entries(p.overrides)) {
+    if (mode === 'own') own.push(key)
+    else overrides[key] = mode === 'on'
+  }
+  return { mode: p.mode, overrides, own, pending: p.pending }
+}
 const PORTRAITS = 'repakxtra.galacta.portraits'
 const legacyPortraitKey = (m: Mod) => norm(m.path).replace(/\.(pak_disabled|pak\.bak_repak|pak|bak_repak)$/i, '')
 const portraitKey = (m: Mod) => m.owner || legacyPortraitKey(m)
@@ -55,6 +66,8 @@ const effective = (m: Mod, prefs: Portraits): Mode => overrideOf(m, prefs) ?? pr
 function cardOf(m: Mod, mode: Mode) {
   if (mode === 'off') return { label: 'No card', Icon: ImageOff, title: 'No portrait on the skin card' }
   if (m.ownCard) return { label: "Mod's card", Icon: SquareUser, title: 'The card that ships in the mod' }
+  // a card is made from the game's only for a mod that changes one skin (xtra_galacta.rs build, single_skin)
+  if (mode === 'on' && !m.oneSkin) return { label: 'No card', Icon: ImageOff, title: "The mod changes several skins and ships no card, so none is made from the game's" }
   if (mode === 'on') return { label: 'Generated card', Icon: WandSparkles, title: "The mod has no card, so one is made from the game's card" }
   return { label: 'No card of its own', Icon: ImageOff, title: "Set to Mod's own, and the mod ships no card" }
 }
@@ -64,9 +77,9 @@ function readPortraits(raw = localStorage.getItem(PORTRAITS)): Portraits {
     if (p && MODES.includes(p.mode) && p.overrides && typeof p.overrides === 'object') {
       const overrides: Record<string, Mode> = {}
       for (const [key, value] of Object.entries(p.overrides)) {
-        if (value === true || value === false) overrides[key] = value ? 'on' : 'off' // the older switch
-        else if (MODES.includes(value as Mode)) overrides[key] = value as Mode
+        if (value === true || value === false) overrides[key] = value ? 'on' : 'off'
       }
+      if (Array.isArray(p.own)) for (const key of p.own) if (typeof key === 'string') overrides[key] = 'own'
       const pending: Record<string, true> = {}
       if (p.pending && typeof p.pending === 'object') {
         for (const [key, value] of Object.entries(p.pending)) {
@@ -99,18 +112,23 @@ if (import.meta.env.DEV) {
   const mod: Mod = { path: 'C:/Mods/Skin.pak', owner: 'GExample', name: 'Skin', enabled: true, hero: '', modified: 0, kind: 'mesh', made: true }
   const defaults = readPortraits(null)
   const queued = queuePortraitChanges([mod], defaults, { ...defaults, mode: 'off' })
-  const reopened = readPortraits(JSON.stringify(queued))
+  const reopened = readPortraits(JSON.stringify(toStored(queued)))
   const offMod = { ...mod, path: 'C:/Mods/!Skin_2_P.pak_disabled' }
   console.assert(reopened.pending[portraitKey(offMod)], 'A portrait update survives reopening, a priority change and toggling the mod')
   console.assert(confirmPortrait(offMod, reopened, 1).pending[portraitKey(mod)], 'Missing art keeps the update pending')
   console.assert(!confirmPortrait(offMod, reopened, 0).pending[portraitKey(mod)], 'A successful update clears its pending flag')
-  const saved = readPortraits(JSON.stringify({ mode: 'own', overrides: { GOn: true, GOff: false, GOwn: 'own', GBad: 'maybe' }, pending: {} }))
-  console.assert(saved.overrides.GOn === 'on' && saved.overrides.GOff === 'off', 'A saved on or off switch reads as Always or Off')
-  console.assert(saved.overrides.GOwn === 'own' && !('GBad' in saved.overrides), "A mod set to Mod's own keeps it, an unknown value is dropped")
-  const own = { ...mod, owner: 'GOwn', made: false }
-  console.assert(cardOf({ ...own, ownCard: true }, effective(own, saved)).label === "Mod's card", "Mod's own with a card: the mod's card")
-  console.assert(cardOf(own, effective(own, saved)).label === 'No card of its own', "Mod's own without one: no card of its own")
+  const saved = readPortraits(JSON.stringify({ mode: 'own', overrides: { GOn: true, GOff: false, GBad: 'maybe' }, pending: {} }))
+  console.assert(saved.overrides.GOn === 'on' && saved.overrides.GOff === 'off' && !('GBad' in saved.overrides), "The older window's switches read as Always or Off")
+  const stored = toStored({ ...saved, overrides: { ...saved.overrides, GOwn: 'own' } })
+  // the older window kept overrides as they were and read each as on or off: it must never see a string there
+  console.assert(Object.values(stored.overrides).every(v => typeof v === 'boolean') && stored.overrides.GOff === false && stored.own?.[0] === 'GOwn', "Mod's own is saved beside the switches")
+  const reread = readPortraits(JSON.stringify(stored))
+  console.assert(reread.overrides.GOwn === 'own' && reread.overrides.GOff === 'off', 'Saved choices read back the same')
+  const own = { ...mod, owner: 'GOwn', made: false, oneSkin: true }
+  console.assert(cardOf({ ...own, ownCard: true }, effective(own, reread)).label === "Mod's card", "Mod's own with a card: the mod's card")
+  console.assert(cardOf(own, effective(own, reread)).label === 'No card of its own', "Mod's own without one: no card of its own")
   console.assert(cardOf(own, 'on').label === 'Generated card' && cardOf({ ...own, ownCard: true }, 'off').label === 'No card', 'Always makes one, Off never shows one')
+  console.assert(cardOf({ ...own, oneSkin: false }, 'on').label === 'No card' && cardOf({ ...own, oneSkin: false, ownCard: true }, 'on').label === "Mod's card", 'Several skins and no card of its own: none is made')
 }
 
 /** A row's card, in words with a chevron (the install card's quiet menu): the setting's choice, or this mod's own.
@@ -137,7 +155,8 @@ function CardMenu({ mod, prefs, disabled, onPick }: { mod: Mod; prefs: Portraits
     const away = (e: Event) => { const t = e.target as Node; if (!menu.current?.contains(t) && !anchor.contains(t)) close(false) }
     const shut = () => close(false)
     const keys = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' || e.key === 'Tab') { e.stopPropagation(); if (e.key === 'Escape') e.preventDefault(); close(e.key === 'Escape'); return }
+      // Esc returns to the row's button. Tab goes back to it too and then moves on from it, as if the menu were in the row
+      if (e.key === 'Escape' || e.key === 'Tab') { e.stopPropagation(); if (e.key === 'Escape') e.preventDefault(); close(); return }
       if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
       e.preventDefault()
       const all = [...(menu.current?.querySelectorAll<HTMLButtonElement>('.xtra-item') ?? [])]
@@ -151,8 +170,8 @@ function CardMenu({ mod, prefs, disabled, onPick }: { mod: Mod; prefs: Portraits
     return () => { window.removeEventListener('pointerdown', away); window.removeEventListener('scroll', away, true); window.removeEventListener('resize', shut); window.removeEventListener('keydown', keys, true) }
   }, [anchor]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (disabled && anchor) close(false) }, [disabled]) // eslint-disable-line react-hooks/exhaustive-deps
-  // picking what already applies changes nothing: a row that follows the setting keeps following it
-  const pick = (next?: Mode) => { close(); if (next !== own && !(own === undefined && next === prefs.mode)) onPick(next) }
+  // a pick sets this mod's own choice, even the setting's mode, so the mod keeps it when the setting changes
+  const pick = (next?: Mode) => { close(); if (next !== own) onPick(next) }
   return (
     <>
       <button type="button" className="gal-card-btn" aria-haspopup="menu" aria-expanded={Boolean(anchor)} disabled={disabled}
@@ -219,12 +238,12 @@ function GalactaPanel() {
   const savingRef = useRef(false)
   // resolves once the backend has the setting (conversions read it there), rejects when it could not be saved
   const savePortraits = (next: Portraits, sync = true): Promise<void> => {
-    localStorage.setItem(PORTRAITS, JSON.stringify(next))
+    localStorage.setItem(PORTRAITS, JSON.stringify(toStored(next)))
     portraitRef.current = next
     setPortraits(next)
     if (!sync) return Promise.resolve()
     portraitSeqRef.current += 1
-    return invoke('xtra_galacta_portraits_set', { prefs: next }).then(() => setPortraitError(null))
+    return invoke('xtra_galacta_portraits_set', { prefs: toStored(next) }).then(() => setPortraitError(null))
   }
   const [mods, setMods] = useState<Mod[] | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -261,14 +280,14 @@ function GalactaPanel() {
     const hasLocal = localStorage.getItem(PORTRAITS) !== null
     Promise.all([
       invoke<Listed[]>('xtra_galacta_list'),
-      invoke<Portraits | null>('xtra_galacta_portraits_get').catch(() => null),
+      invoke<StoredPortraits | null>('xtra_galacta_portraits_get').catch(() => null),
     ])
       .then(([list, stored]) => {
         if (!live) return
         if (stored && portraitSeqRef.current === seq) {
           savePortraits(readPortraits(JSON.stringify(stored)), false)
         } else if (stored === null && hasLocal && portraitSeqRef.current === seq) {
-          void invoke('xtra_galacta_portraits_set', { prefs: portraitRef.current }).catch(() => {})
+          void invoke('xtra_galacta_portraits_set', { prefs: toStored(portraitRef.current) }).catch(() => {})
         }
         const fresh = list.map(m => ({ ...m, hero: heroOfName(m.hero ?? '') }))
         setMods(fresh)
