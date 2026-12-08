@@ -417,8 +417,6 @@ function Pref({ stage, title, children, action }: { stage?: React.ReactNode; tit
 }
 /** Make it yours: four settings, each already in Settings (previews, Discord, the shortcut, the sound pack), all optional. */
 function Yours({ f }: { f: Flow }) {
-  // the flow stays mounted, so the shortcut's state is asked again each time this step shows (made or removed meanwhile)
-  useEffect(() => { f.shortcut.refresh() }, [])
   const kitReady = Boolean(f.kit.kit?.version && f.kit.kit?.blender)
   const size = f.kit.latest?.size ? `${Math.round(f.kit.latest.size / 1048576)} MB, plus Blender` : 'a download, plus Blender'
   // winget's installer has started ("Starting package install..."): the admin prompt shows now, not while winget looks
@@ -495,7 +493,7 @@ export default function FirstRun({ alert, gamePath, mods: allMods, details, inst
   const { finished, finish } = useFinished() // a step that just installed, said in it for a moment
   const galactaStep = useGalactaStep(busy === 'galacta')
   const kit = usePreviewKit(alert)
-  const shortcut = useShortcut()
+  const shortcut = useShortcut(open && at === 'yours') // the flow stays mounted: ask only while its step is on screen
   const detected = useRef(false)
   const [installs, findInstalls] = useInstalls(gamePath, open)
   const [picking, setPicking] = useState<string | null>(null)
