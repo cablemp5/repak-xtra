@@ -112,6 +112,11 @@ async function repair(policy, sameParameters = false, scenario = {}) {
       case 'vfx_convert_json_to_uassets': return [dirs.finalUassets + '/' + rel + '.uasset']
       case 'xtra_vfx_verify': return scenario.unverified ? [rel] : []
       case 'vfx_pack_to_iostore': return '/fixture/fixed.utoc'
+      case 'xtra_vfx_check_bundle':
+        assert.equal(a.source, 'Fixture.utoc')
+        assert.equal(a.staged, '/fixture/fixed.utoc')
+        if (scenario.missingPackage) throw Error('The update is missing FX/NS_Spark.uasset.')
+        return
       case 'xtra_safe_off_kept': return null
       case 'xtra_vfx_place': if (scenario.refused) throw scenario.refused
         placement = a; return { fixed: 'Fixture.pak', source: 'Fixture.pak', original: 'Fixture.bak_repak' }
@@ -179,6 +184,9 @@ for (const same of [false, true]) {
 }
 // Best effort: a candidate that passes the checks goes in without asking, and clears the kept outcome
 const accepted = await repair('bestEffort')
+const short = await repair('bestEffort', false, { missingPackage: true })
+assert.equal(short.placement, undefined, 'a short packed archive must never replace the original')
+assert.match(short.report.error, /missing FX\/NS_Spark/)
 assert.equal(accepted.report.status, 'fixed')
 assert.ok(accepted.calls.includes('xtra_vfx_place'), 'best effort places a verified candidate')
 assert.equal(accepted.placement.partial, false, 'whole materials must not request the Niagara retry marker')

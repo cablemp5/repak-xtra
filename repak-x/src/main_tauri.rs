@@ -65,6 +65,7 @@ mod xtra_extract; // repakxtra: unpacks only archives whose paths stay inside th
 mod xtra_library_files; // repakxtra: the part of a mod's file list the Library reads
 mod xtra_details_cache; // repakxtra: the mod details cache kept between launches
 mod xtra_vfx; // repakxtra: VFX fixing after game updates
+mod xtra_vfx_inventory;
 mod xtra_niagara; // repakxtra: the VFX Updater's Niagara step
 mod xtra_old_layout; // repakxtra: whether a package is stored in an older game build's layout
 mod xtra_anims; // repakxtra: animations in an older game build's layout
@@ -9652,6 +9653,7 @@ fn main() {
             xtra_stamp::xtra_vfx_stamp, // repakxtra
             xtra_stamp::xtra_made_mods, // repakxtra: the Updated tag
             xtra_mi_layout::xtra_vfx_verify, // repakxtra
+            xtra_vfx_inventory::xtra_vfx_check_bundle,
             xtra_vfx::xtra_game_build,
             xtra_vfx::xtra_vfx_mods,
             xtra_vfx::xtra_niagara_mods, // repakxtra: setup report

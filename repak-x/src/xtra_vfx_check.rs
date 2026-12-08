@@ -437,13 +437,12 @@ async fn finish(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, work
             Built::Empty => {}
         }
     }
-    // the layout, read as the VFX Updater reads it before an update. A date settles a file both layouts read whole only when it is
-    // older than the build that moved them, never by the game's own files (a reinstall gives them all new dates)
+    // The mod's date narrows the mapping search. Only its decoded contents can establish an outdated layout.
     let written = std::fs::metadata(&utoc).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
     let written = crate::xtra_stamp::made(&utoc, written);
-    let (age, settled) = crate::xtra_usmap_diff::age(&["MaterialInstanceBasePropertyOverrides", "MaterialInstance", "MaterialInstanceConstant"], written).await;
+    let (_, settled) = crate::xtra_usmap_diff::age(&["MaterialInstanceBasePropertyOverrides", "MaterialInstance", "MaterialInstanceConstant"], written).await;
     // today's decode is the one just made (mod_json): the relayout reads it rather than decoding the same files again
-    let layout = crate::xtra_mi_layout::relayout(usmap, &work.join("mod"), rels, age, written, crate::xtra_mi_layout::Game::Json(&game_json), Some(&work.join("mod_json")), &work.join("relayout"), &NoOpProgressSink).await;
+    let layout = crate::xtra_mi_layout::relayout(usmap, &work.join("mod"), rels, crate::xtra_mi_layout::Age::Unknown, written, crate::xtra_mi_layout::Game::Json(&game_json), Some(&work.join("mod_json")), &work.join("relayout"), &NoOpProgressSink).await;
     let layout_ok = layout.as_ref().is_ok_and(|r| r.complete);
     let t_all = t.elapsed().as_secs_f64();
     log::info!("[vfx check] {}: {} materials, decode {t_decode:.1}s, game copies {:.1}s, deep {:.1}s, relayout {:.1}s", mod_path.display(), rels.len(), t_game - t_decode, t_deep - t_game, t_all - t_deep);

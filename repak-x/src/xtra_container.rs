@@ -14,6 +14,45 @@ const CONTAINER_HEADER: u8 = 6;
 /// The name Unreal writes for the only compression the game's containers use.
 const OODLE: &str = "Oodle";
 
+/// Check the stored extent of every compression block, including the padding of encrypted blocks.
+/// The block table precedes the signatures, so signed and unsigned containers use the same reader here.
+pub(crate) fn check_payload(utoc: &Path, toc: &[u8]) -> Result<(), String> {
+    let invalid = "Invalid IoStore block or partition table";
+    if toc.len() < 144 || !toc.starts_with(b"-==--==--==--==-") { return Err(invalid.into()); }
+    let n = |at| u32::from_le_bytes(toc[at..at + 4].try_into().unwrap()) as u64;
+    let version = toc[16];
+    let partitions = if version < 3 { 1 } else { n(52) };
+    let span = if version < 3 { u64::MAX } else { u64::from_le_bytes(toc[88..96].try_into().unwrap()) };
+    if n(20) < 144 || n(32) != 12 || partitions == 0 || span == 0 { return Err(invalid.into()); }
+    let mut at = n(20) + n(24) * 22;
+    if version >= 4 { at += n(84) * 4; }
+    if version >= 5 { at += n(96) * 4; }
+    let start = usize::try_from(at).map_err(|_| invalid)?;
+    let end = usize::try_from(at + n(28) * 12).map_err(|_| invalid)?;
+    let table = toc.get(start..end).ok_or(invalid)?;
+    let mut sizes = Vec::new();
+    for i in 0..partitions {
+        let file = if i == 0 { utoc.with_extension("ucas") } else {
+            utoc.with_file_name(format!("{}_s{i}.ucas", utoc.file_stem().unwrap_or_default().to_string_lossy()))
+        };
+        let handle = File::open(&file).map_err(|e| format!("Could not read {}: {e}", file.display()))?;
+        let meta = handle.metadata().map_err(|e| e.to_string())?;
+        if !meta.is_file() { return Err(format!("Missing payload file {}", file.display())); }
+        sizes.push(meta.len());
+    }
+    for block in table.chunks_exact(12) {
+        let offset = u64::from_le_bytes([block[0], block[1], block[2], block[3], block[4], 0, 0, 0]);
+        let size = u32::from_le_bytes([block[5], block[6], block[7], 0]) as u64;
+        let stored = if toc[80] & ENCRYPTED != 0 { size.next_multiple_of(16) } else { size };
+        let part = usize::try_from(offset / span).map_err(|_| invalid)?;
+        let end = offset % span + stored;
+        if end > span || sizes.get(part).is_none_or(|len| end > *len) {
+            return Err(format!("A block in {} extends past .ucas partition {part}", utoc.display()));
+        }
+    }
+    Ok(())
+}
+
 /// One compression block: where it is in the .ucas, its size there, its size unpacked, and its method (0: not compressed).
 #[derive(Clone, Copy, Debug)]
 struct Block {
@@ -434,6 +473,24 @@ mod tests {
             std::fs::write(p, d).unwrap();
         }
         (src, out)
+    }
+
+    #[test]
+    fn round_two_blocks_must_fit_their_own_partition() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, toc) = make(dir.path(), 2, 2, |_| false);
+        let mut b = std::fs::read(&toc).unwrap();
+        let span = BLOCK + 16; // make() leaves a 16-byte gap after every block
+        b[88..96].copy_from_slice(&(span as u64).to_le_bytes());
+        let cas = toc.with_extension("ucas");
+        let second = toc.with_file_name("out_s1.ucas");
+        let data = std::fs::read(&cas).unwrap();
+        std::fs::write(&cas, &data[..span]).unwrap();
+        assert!(check_payload(&toc, &b).is_err());
+        std::fs::write(&second, &data[span..span + BLOCK]).unwrap();
+        check_payload(&toc, &b).unwrap();
+        std::fs::write(second, &data[span..span + BLOCK - 1]).unwrap();
+        assert!(check_payload(&toc, &b).unwrap_err().contains("partition 1"));
     }
 
     #[test]

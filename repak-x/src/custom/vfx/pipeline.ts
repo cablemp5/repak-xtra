@@ -591,7 +591,6 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
       }
       const base = o.outputDir ? `${slash(o.outputDir)}/${fixedName(o.modPath)}` : `${dirs.stage}/fixed`
       const utoc = await invoke<string>('vfx_pack_to_iostore', { usmapPath: o.usmapPath, inputDir: dirs.finalUassets, outputBase: base, allowedAssets: manifest })
-      report.output = utoc
       // a mod that had such files is listed again once packed: none may be left that the game cannot load, and a
       // listing that fails proves nothing
       const packed = Object.keys(marks).length ? await classMarks(utoc) : {}
@@ -613,6 +612,9 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
         log(report.error, 'warning')
         return // failed: the mod stays as it was
       }
+      const omitted = report.assets.filter(a => a.kind === 'left' || a.kind === 'same' && !stale.has(assetKey(rel(a.path)))).map(a => rel(a.path))
+      const mismatch = await invoke('xtra_vfx_check_bundle', { source: from, staged: utoc, omitted }).then(() => null, e => String(e))
+      if (mismatch) { report.error = `Not updated: ${mismatch}`; log(report.error, 'warning'); return }
       const packedBuild = await invoke<{ updated: number }>('xtra_game_build').then(b => b.updated)
       if (buildAt && packedBuild !== buildAt) { report.error = 'Not updated: the game updated while this ran, so the update was made from old game files. Update it again.'; log(report.error, 'warning'); return }
       if (o.outputDir) report.output = utoc
