@@ -963,12 +963,16 @@ pub(crate) fn place(source: &Path, staged_base: &Path, turn_off_original: bool, 
     // repakxtra: every other mod this would move (the names the update and the original take, and the copies they
     // replace) is asked first, by its whole file list (`known`, xtra_update_guard.rs guard_of): a screen shake or FOV
     // slider mod, or one whose files cannot be listed, is never moved. Refused before anything changes
+    // Each main file on its own (an ordinary .pak can sit beside a protected off copy), else the .utoc
     for s in if replace { vec![&target] } else { vec![&target, &kept] }.into_iter().chain(superseded.as_ref()).filter(|s| !eq(s, &stem)) {
-        let Some(f) = files(s).into_iter().next() else { continue };
-        match known(&f) {
-            Some(g) if !g.guarded() => {}
-            Some(_) => return Err(crate::xtra_ops::refused(format!("{s} is a screen shake or FOV slider mod and has the name this update needs, so nothing was changed. The Mod Updater never moves one. Rename it, then update again."))),
-            None => return Err(crate::xtra_ops::refused(format!("{s} has the name this update needs and its files could not be read, so nothing was changed. Rename it, then update again."))),
+        let all = files(s);
+        let mains: Vec<&PathBuf> = all.iter().filter(|p| crate::xtra_bundle::is_main(p)).collect();
+        for f in if mains.is_empty() { all.iter().take(1).collect() } else { mains } {
+            match known(f) {
+                Some(g) if !g.guarded() => {}
+                Some(_) => return Err(crate::xtra_update_guard::skip(format!("{s} is a screen shake or FOV slider mod and has the name this update needs, so nothing was changed. The Mod Updater never moves one. Rename it, then update again."))),
+                None => return Err(crate::xtra_update_guard::skip(format!("{s} has the name this update needs and its files could not be read, so nothing was changed. Rename it, then update again."))),
+            }
         }
     }
 
@@ -1274,16 +1278,15 @@ pub async fn xtra_vfx_place(source: String, staged_base: String, turn_off_origin
     crate::blocking(move || {
     // repakxtra: a screen shake or FOV slider mod stays exactly as it is, whatever asked (xtra_update_guard.rs). One whose
     // files could not be listed is known by the copy made of it, before that copy replaces anything
-    match crate::xtra_update_guard::guard_of(Path::new(&source), &state) {
-        Some(g) if g.guarded() => return Err(crate::xtra_ops::refused(crate::xtra_update_guard::REFUSED)),
-        Some(_) => {}
-        None => crate::xtra_update_guard::refuse_copy(&crate::xtra_bundle::companion(&PathBuf::from(format!("{staged_base}.pak")), "utoc"))?,
-    }
+    // Both read now, never a cached listing. The update's own files always: it can come from an original in Recently
+    // deleted rather than the mod `source` names
+    let staged = crate::xtra_bundle::companion(&PathBuf::from(format!("{staged_base}.pak")), "utoc");
+    crate::xtra_update_guard::placement_check(crate::xtra_update_guard::guard_fresh(Path::new(&source)), crate::xtra_update_guard::staged_files(&staged))?;
     let _mutation = crate::xtra_mutation::edit().map_err(crate::xtra_ops::refused)?;
     crate::xtra_identity::upstream_guard().map_err(crate::xtra_ops::refused)?;
     // renaming or replacing containers the game has loaded: never, as every other mod change (place asks the lock)
     let trash_original = trash_original.unwrap_or(false);
-    let (placed, from, to) = place(Path::new(&source), Path::new(&staged_base), turn_off_original, keep_name.unwrap_or(true), trash_original, partial.unwrap_or(false), &crate::xtra_trash::trash_dir(), &|p: &Path| crate::xtra_update_guard::guard_of(p, &state)).map_err(crate::xtra_ops::refusal)?;
+    let (placed, from, to) = place(Path::new(&source), Path::new(&staged_base), turn_off_original, keep_name.unwrap_or(true), trash_original, partial.unwrap_or(false), &crate::xtra_trash::trash_dir(), &crate::xtra_update_guard::guard_file_fresh).map_err(crate::xtra_ops::refusal)?;
     let mut s = state.lock().unwrap();
     // the tags by folder + name, the old map mirrored (xtra_tags.rs)
     let dir = Path::new(&source).parent().unwrap_or(Path::new("")).to_path_buf();
@@ -1307,8 +1310,9 @@ pub async fn xtra_vfx_turn_off(window: Window, mod_path: String, reason: Option<
     repairable(Path::new(&mod_path))?;
     // repakxtra: never a screen shake or FOV slider mod (the user turns one off in the Library, xtra_update_guard.rs), nor
     // one whose files cannot be read now: there is no copy to check first, so it is left on and the caller says so
-    { let (path, st) = (PathBuf::from(&mod_path), state.inner().clone()); crate::blocking(move || crate::xtra_update_guard::refuse_unknown(&path, &st)).await?; }
     let pak = crate::xtra_bundle::companion(Path::new(&mod_path), "pak");
+    // off already: only the note that keeps it off, nothing of it changes (turn_off_check)
+    { let (path, on) = (PathBuf::from(&mod_path), pak.is_file()); crate::blocking(move || crate::xtra_update_guard::turn_off_check(on, if on { crate::xtra_update_guard::guard_fresh(&path) } else { None })).await?; }
     if pak.is_file() {
         crate::xtra_mutation::free().and_then(|()| crate::xtra_identity::upstream_guard()).map_err(crate::xtra_ops::refused)?;
         crate::xtra_lock::change(&[&pak]).map_err(crate::xtra_ops::refusal)?; // toggle_file asks again
@@ -1753,9 +1757,15 @@ fn trashed_originals(mod_path: &Path, trash_root: &Path) -> Vec<PathBuf> {
     found.into_iter().rev().map(|(_, f)| f).collect()
 }
 
+/// The originals in Recently deleted an update may start from, `known` the guard of each read now. Old rule: all of them.
+pub(crate) fn sound_originals(all: Vec<PathBuf>, known: &dyn Fn(&Path) -> Option<crate::xtra_update_guard::Guard>) -> Vec<PathBuf> {
+    // never a screen shake or FOV slider mod, nor one whose files cannot be read now (not known to be neither)
+    all.into_iter().filter(|p| known(p) == Some(crate::xtra_update_guard::Guard::None)).collect()
+}
+
 #[tauri::command(async)]
 pub fn xtra_vfx_trashed_originals(mod_path: String) -> Vec<String> {
-    trashed_originals(Path::new(&mod_path), &crate::xtra_trash::trash_dir()).iter().map(|p| p.to_string_lossy().to_string()).collect()
+    sound_originals(trashed_originals(Path::new(&mod_path), &crate::xtra_trash::trash_dir()), &crate::xtra_update_guard::guard_fresh).iter().map(|p| p.to_string_lossy().to_string()).collect()
 }
 
 #[tauri::command]
@@ -2226,6 +2236,36 @@ mod tests {
             assert!(std::fs::read_dir(&trash).map_or(true, |mut d| d.next().is_none()), "{why}: nothing in Recently deleted");
             assert!(std::fs::read_dir(&mods).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().ends_with(".repakxtra-tmp")), "{why}: no temporary copy left");
         }
+    }
+
+    #[test]
+    fn placing_an_update_checks_every_copy_it_would_move() {
+        use crate::xtra_update_guard::Guard;
+        // an ordinary .pak and a protected off copy (or a legacy .pak_disabled one) under the name the kept original takes
+        for off in ["bak_repak", "pak_disabled"] {
+            let root = tempfile::tempdir().unwrap();
+            let (mods, trash) = (root.path().join("mods"), root.path().join("trash"));
+            for x in ["pak", "utoc", "ucas"] {
+                touch(&mods.join(format!("Glow_9999999_P.{x}")), "old");
+                touch(&root.path().join(format!("stage/out.{x}")), "new");
+            }
+            touch(&mods.join("Glow_BROKEN_9999999_P.pak"), "plain");
+            touch(&mods.join(format!("Glow_BROKEN_9999999_P.{off}")), "slider");
+            let known = |p: &Path| Some(if p.to_string_lossy().ends_with(off) { Guard::Whole } else { Guard::None });
+            let e = super::place(&mods.join("Glow_9999999_P.utoc"), &root.path().join("stage/out"), true, true, false, false, &trash, &known).unwrap_err();
+            assert!(e.starts_with("[refused]"), "{off}: {e}");
+            assert_eq!(std::fs::read_to_string(mods.join(format!("Glow_BROKEN_9999999_P.{off}"))).unwrap(), "slider", "{off}: the protected copy stays");
+            assert_eq!(std::fs::read_to_string(mods.join("Glow_BROKEN_9999999_P.pak")).unwrap(), "plain", "{off}: so does the other");
+            assert!(std::fs::read_dir(&trash).map_or(true, |mut d| d.next().is_none()), "{off}: nothing in Recently deleted");
+        }
+    }
+
+    #[test]
+    fn an_update_never_starts_from_an_original_that_is_guarded_or_unread() {
+        use crate::xtra_update_guard::Guard;
+        let all: Vec<PathBuf> = ["Fov_BROKEN_9999999_P.utoc", "Unread_BROKEN_9999999_P.utoc", "Glow_BROKEN_9999999_P.utoc"].iter().map(PathBuf::from).collect();
+        let known = |p: &Path| match p.to_string_lossy() { n if n.starts_with("Fov") => Some(Guard::Mixed), n if n.starts_with("Unread") => None, _ => Some(Guard::None) };
+        assert_eq!(sound_originals(all, &known), vec![PathBuf::from("Glow_BROKEN_9999999_P.utoc")]);
     }
 
     #[test]

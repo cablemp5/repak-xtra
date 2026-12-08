@@ -75,6 +75,16 @@ fn is_fov(key: &str) -> bool {
     key.starts_with("fov/") && is_asset(key)
 }
 
+/// Whether every Blueprint of a mod (BP_, WBP_, ABP_ by name) is an FOV slider's, with at least one: a difference the
+/// class check finds on such a mod is the slider's own, never another Blueprint's.
+pub(crate) fn only_fov_blueprints(files: &[String]) -> bool {
+    let bps: Vec<String> = files.iter().filter_map(|f| package_key(&game_key(f))).filter(|k| {
+        let name = k.rsplit('/').next().unwrap_or(k);
+        ["bp_", "wbp_", "abp_"].iter().any(|p| name.starts_with(p))
+    }).collect();
+    !bps.is_empty() && bps.iter().all(|k| is_fov(k))
+}
+
 /// An ability montage, whose camera curves a no-shake mod zeroes beside its camera shakes.
 fn is_montage(key: &str) -> bool {
     let name = key.rsplit('/').next().unwrap_or(key);
@@ -104,6 +114,52 @@ pub(crate) fn guard(files: &[String]) -> Guard {
 /// The said refusal, marked as one (xtra_ops refused: pipeline.ts counts no failure and keeps nothing).
 pub(crate) const REFUSED: &str = "The Mod Updater never changes a screen shake or FOV slider mod.";
 
+/// A refusal about this one mod (it is guarded, or cannot be read now): marked refused and skip, so a batch leaves out
+/// only this mod and goes on (pipeline.ts skipsMod). Any other refusal (the game open, a file held) stops the rest.
+pub(crate) fn skip(msg: impl std::fmt::Display) -> String {
+    crate::xtra_ops::refused(format!("[skip] {msg}"))
+}
+
+/// Every file of a mod or a copy read now, never a cached listing: its .utoc's and its main .pak's, the mount kept as the
+/// container has it. None when a half that is there cannot be read, or neither is there.
+pub(crate) fn listed_with(main: Option<&Path>, utoc: Option<&Path>, read_utoc: Reader, list_pak: Reader) -> Option<Vec<String>> {
+    let (main, utoc) = (main.filter(|p| p.is_file()), utoc.filter(|p| p.is_file()));
+    if main.is_none() && utoc.is_none() {
+        return None;
+    }
+    let mut files = Vec::new();
+    if let Some(u) = utoc {
+        files.extend(read_utoc(u)?);
+    }
+    if let Some(m) = main {
+        files.extend(list_pak(m)?);
+    }
+    Some(files)
+}
+
+fn raw_utoc(utoc: &Path) -> Option<Vec<String>> {
+    uasset_toolkit::list_iostore_files(&utoc.to_string_lossy(), Some(crate::install_mod::AES_KEY_HEX)).ok().map(|r| r.files)
+}
+
+fn raw_pak(pak: &Path) -> Option<Vec<String>> {
+    uasset_toolkit::list_pak_files(&pak.to_string_lossy(), Some(crate::install_mod::AES_KEY_HEX)).ok()
+}
+
+/// The guard of the mod at `path` from its files read now: what a door that changes, moves, encrypts, or turns off a mod
+/// asks (a cached listing can outlive a same-size, same-time replacement). None when it cannot be read whole.
+pub(crate) fn guard_fresh(path: &Path) -> Option<Guard> {
+    let main = crate::xtra_bundle::mains(path).into_iter().find(|p| p.is_file());
+    listed_with(main.as_deref(), Some(&crate::xtra_bundle::companion(path, "utoc")), &raw_utoc, &raw_pak).map(|f| guard(&f))
+}
+
+/// The guard of one exact file of a mod read now: a main file (an on and an off copy can sit side by side, each its own
+/// .pak) with the mod's .utoc, or the .utoc alone.
+pub(crate) fn guard_file_fresh(file: &Path) -> Option<Guard> {
+    let utoc = crate::xtra_bundle::companion(file, "utoc");
+    let main = crate::xtra_bundle::is_main(file).then_some(file);
+    listed_with(main, Some(&utoc), &raw_utoc, &raw_pak).map(|f| guard(&f))
+}
+
 /// The guard of the mod at `path` (its .pak, .bak_repak or .utoc) from its whole file list, or None when that list
 /// cannot be read now (then nothing is known, and the caller checks the copy it made before it replaces anything).
 pub(crate) fn guard_of(path: &Path, state: &Arc<Mutex<AppState>>) -> Option<Guard> {
@@ -122,53 +178,93 @@ pub(crate) fn guard_of(path: &Path, state: &Arc<Mutex<AppState>>) -> Option<Guar
 
 /// Refuses (marked) a guarded mod. One whose files cannot be read passes here: the caller checks its own copy.
 pub(crate) fn refuse(path: &Path, state: &Arc<Mutex<AppState>>) -> Result<(), String> {
-    if guard_of(path, state).is_some_and(Guard::guarded) { Err(crate::xtra_ops::refused(REFUSED)) } else { Ok(()) }
+    let _ = state;
+    if guard_fresh(path).is_some_and(Guard::guarded) { Err(skip(REFUSED)) } else { Ok(()) }
 }
 
 /// What the Mod Updater says when it leaves a mod alone because it could not read its files.
 pub(crate) const UNREAD: &str = "The Mod Updater could not read this mod's files, so it left it as it is.";
 
-/// Refuses (marked) a guarded mod, and one whose files cannot be read now: for a change with no copy to check first (the
-/// Mod Updater turning a mod off). A user turning a mod off in the Library never asks.
-pub(crate) fn refuse_unknown(path: &Path, state: &Arc<Mutex<AppState>>) -> Result<(), String> {
-    match guard_of(path, state) {
-        Some(g) if !g.guarded() => Ok(()),
-        Some(_) => Err(crate::xtra_ops::refused(REFUSED)),
-        None => Err(crate::xtra_ops::refused(UNREAD)),
-    }
-}
-
 /// Refuses (marked) a copy the updater made of a mod (a decrypted or rebuilt one, before it replaces anything) that
 /// turns out to be guarded, or that cannot be read whole: the check for a mod whose own files could not be listed.
 /// `utoc`: the copy's .utoc.
 pub(crate) fn refuse_copy(utoc: &Path) -> Result<(), String> {
-    let files = copy_files(utoc).ok_or_else(|| crate::xtra_ops::refused(UNREAD))?;
+    refuse_copy_with(utoc, None)
+}
+
+/// The files of a staged update (its .utoc and the .pak beside it), read now. None when it cannot be read whole.
+pub(crate) fn staged_files(utoc: &Path) -> Option<Vec<String>> {
+    copy_listing(utoc, None, &raw_utoc, &raw_pak)
+}
+
+/// refuse_copy with the .pak half to read beside the copy (a decrypted copy has none of its own).
+pub(crate) fn refuse_copy_with(utoc: &Path, half: Option<&Path>) -> Result<(), String> {
+    let files = copy_listing(utoc, half, &raw_utoc, &raw_pak).ok_or_else(|| skip(UNREAD))?;
     refuse_files(&files)
 }
 
-/// Every file of a copy: its .utoc's, and its .pak half's when it has one (a hybrid can keep a guarded asset there). None
-/// when either half cannot be read.
-fn copy_files(utoc: &Path) -> Option<Vec<String>> {
+/// Reads one container's file list, or None when it cannot.
+pub(crate) type Reader<'a> = &'a dyn Fn(&Path) -> Option<Vec<String>>;
+
+/// The files of a copy the updater made, with `half` the main .pak to read beside it. Old rule: the .pak beside the
+/// copy's .utoc only.
+pub(crate) fn copy_listing(utoc: &Path, half: Option<&Path>, read_utoc: Reader, list_pak: Reader) -> Option<Vec<String>> {
     if !utoc.is_file() {
         return None;
     }
-    let mut files: Vec<String> = crate::utoc_utils::try_read_utoc(utoc).ok()?.into_iter().map(|e| e.file_path).collect();
-    if let Some(pak) = crate::xtra_bundle::mains(utoc).into_iter().find(|p| p.is_file()) {
-        files.extend(uasset_toolkit::list_pak_files(&pak.to_string_lossy(), Some(crate::install_mod::AES_KEY_HEX)).ok()?);
+    // a decrypted copy is a .utoc and a .ucas only: its .pak half is the installed mod's, read as it is
+    let main = half.map(Path::to_path_buf).or_else(|| crate::xtra_bundle::mains(utoc).into_iter().find(|p| p.is_file()));
+    listed_with(main.as_deref(), Some(utoc), read_utoc, list_pak)
+}
+
+/// Whether the Library offers this mod to the Mod Updater at all (ModDetails update_guarded): `unlisted` when its file
+/// list could be read only in part.
+pub(crate) fn update_blocked(files: &[String], unlisted: bool) -> bool {
+    unlisted || guard(files).guarded()
+}
+
+/// Whether placing an update may go on: `source` the guard of the mod it was made from, `staged` the update's files.
+pub(crate) fn placement_check(source: Option<Guard>, staged: Option<Vec<String>>) -> Result<(), String> {
+    // the update's own files always: it can come from an original in Recently deleted, not the mod `source` names
+    if source.is_some_and(Guard::guarded) {
+        return Err(skip(REFUSED));
     }
-    Some(files)
+    refuse_files(&staged.ok_or_else(|| skip(UNREAD))?)
+}
+
+/// Whether the Mod Updater may turn this mod off (`on`: it is on now, `g`: its guard read now).
+pub(crate) fn turn_off_check(on: bool, g: Option<Guard>) -> Result<(), String> {
+    // off already: no file changes, only the note that keeps it off
+    if !on {
+        return Ok(());
+    }
+    match g {
+        Some(g) if !g.guarded() => Ok(()),
+        Some(_) => Err(skip(REFUSED)),
+        None => Err(skip(UNREAD)),
+    }
 }
 
 pub(crate) fn refuse_files(files: &[String]) -> Result<(), String> {
-    if guard(files).guarded() { Err(crate::xtra_ops::refused(REFUSED)) } else { Ok(()) }
+    if guard(files).guarded() { Err(skip(REFUSED)) } else { Ok(()) }
 }
 
 /// The Mod Updater window, before a mod chosen with Add .utoc or sent from the Library becomes a row: the ones of
-/// `mod_paths` it never changes. One that cannot be read now is not among them (every change asks again, refuse).
+/// `mod_paths` it never changes, and the ones it cannot read now, each read fresh.
 #[tauri::command]
-pub async fn xtra_vfx_guarded(mod_paths: Vec<String>, state: tauri::State<'_, Arc<Mutex<AppState>>>) -> Result<Vec<String>, String> {
-    let state = state.inner().clone();
-    crate::blocking(move || Ok(mod_paths.into_iter().filter(|p| guard_of(Path::new(p), &state).is_some_and(Guard::guarded)).collect())).await
+pub async fn xtra_vfx_guarded(mod_paths: Vec<String>) -> Result<Vec<Blocked>, String> {
+    crate::blocking(move || Ok(mod_paths.into_iter().filter_map(|p| match guard_fresh(Path::new(&p)) {
+        Some(g) if !g.guarded() => None,
+        g => Some(Blocked { path: p, unread: g.is_none() }),
+    }).collect())).await
+}
+
+/// A mod the Mod Updater window never makes a row for: a screen shake or FOV slider mod, or (`unread`) one whose files
+/// cannot be read now, so it is not known to be neither.
+#[derive(serde::Serialize)]
+pub struct Blocked {
+    path: String,
+    unread: bool,
 }
 
 /// The sentence a guarded mod's warning ends with, in place of what the Mod Updater would do.
@@ -231,6 +327,64 @@ mod tests {
         assert_eq!(guard(&v(&["OtherProject/Content/FOV/BP_Test.uasset"])), Guard::None);
         assert_eq!(guard(&v(&["../../../OtherProject/Content/FOV/BP_Test.uasset"])), Guard::None);
         assert_eq!(guard(&v(&["Engine/Content/FOV/BP_Test.uasset"])), Guard::None);
+    }
+
+    #[test]
+    fn a_decrypted_copy_is_checked_with_the_installed_pak_half() {
+        let d = tempfile::tempdir().unwrap();
+        // the decrypted copy is a .utoc and a .ucas only: its .pak half is the installed mod's
+        let copy = d.path().join("copy").join("Glow_9999999_P.utoc");
+        std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+        std::fs::write(&copy, "toc").unwrap();
+        let main = d.path().join("Glow_9999999_P.pak");
+        std::fs::write(&main, "pak").unwrap();
+        let utoc = |_: &Path| Some(v(&["../../../Marvel/Content/Marvel/VFX/Materials/MI_Glow.uasset"]));
+        let fov = |_: &Path| Some(v(&["Marvel/Content/FOV/BP_FovSettingsHandler.uasset"]));
+        let unread = |_: &Path| None;
+        assert_eq!(copy_listing(&copy, Some(&main), &utoc, &fov).map(|f| guard(&f)), Some(Guard::Mixed), "an FOV slider in the .pak half");
+        assert_eq!(copy_listing(&copy, Some(&main), &utoc, &unread), None, "a .pak half that cannot be read");
+    }
+
+    #[test]
+    fn the_update_itself_is_always_checked_before_it_is_placed() {
+        // made from a mod known to be ordinary (an archived original can stand in for it): the update's own files decide
+        assert!(placement_check(Some(Guard::None), Some(v(&["Marvel/Content/FOV/BP_Fov.uasset", "Marvel/Content/Marvel/VFX/MI_Glow.uasset"]))).is_err(), "a guarded update");
+        assert!(placement_check(Some(Guard::None), None).is_err(), "an update that cannot be read");
+        assert!(placement_check(Some(Guard::None), Some(v(&["Marvel/Content/Marvel/VFX/MI_Glow.uasset"]))).is_ok());
+        assert!(placement_check(Some(Guard::Whole), Some(v(&["Marvel/Content/Marvel/VFX/MI_Glow.uasset"]))).is_err(), "a guarded source");
+    }
+
+    #[test]
+    fn an_off_mod_the_updater_cannot_read_still_gets_its_safety_record() {
+        // already off: nothing of it changes, only the note that keeps it off (xtra_safe_off.rs)
+        assert!(turn_off_check(false, None).is_ok());
+        assert!(turn_off_check(false, Some(Guard::Whole)).is_ok());
+        // on: never turned off by the updater unless it is known to be ordinary
+        assert!(turn_off_check(true, None).is_err() && turn_off_check(true, Some(Guard::Mixed)).is_err() && turn_off_check(true, Some(Guard::None)).is_ok());
+    }
+
+    #[test]
+    fn another_projects_fov_folder_is_no_guard_after_the_listing_is_normalized() {
+        let norm = crate::utoc_utils::normalize_iostore_path;
+        assert_eq!(guard(&[norm("../../../OtherProject/Content/FOV/BP_Test.uasset")]), Guard::None);
+        assert_eq!(guard(&[norm("../../../Marvel/Content/FOV/BP_Test.uasset")]), Guard::Whole);
+        assert_eq!(guard(&[norm("../../../Marvel_New/Content/FOV/BP_Test.uasset")]), Guard::Whole);
+    }
+
+    #[test]
+    fn a_mod_the_updater_never_changes_is_refused_as_that_mod_only() {
+        // a typed refusal: the batch goes on without it (pipeline.ts skipsMod), any other refusal stops the rest
+        for e in [refuse_files(&v(&["Marvel/Content/FOV/BP_Fov.uasset"])).unwrap_err(), placement_check(Some(Guard::None), None).unwrap_err(), turn_off_check(true, None).unwrap_err()] {
+            assert!(e.starts_with("[refused] [skip] "), "{e}");
+        }
+    }
+
+    #[test]
+    fn a_mod_whose_list_is_read_in_part_is_not_offered_to_the_updater() {
+        let plain = v(&["Marvel/Content/Marvel/VFX/Materials/MI_Glow.uasset"]);
+        assert!(update_blocked(&plain, true), "half read: unknown, not eligible");
+        assert!(!update_blocked(&plain, false));
+        assert!(update_blocked(&v(&["/Game/FOV/BP_Fov.uasset"]), false));
     }
 
     #[test]

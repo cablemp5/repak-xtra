@@ -11,16 +11,26 @@ import { modBase } from './loadoutIdentity'
 export const KEY = 'repakxtra.updateNotice.dismissed'
 /** What the dismissal was made against: the stamp of the verdict it hid, its kind, and a hash of its reason (reasonHash).
  *  One without all three (only unreleased builds wrote those) hides nothing and goes at the next check. */
-export type Dismissal = { stamp: string; kind?: string; reason?: string }
+export type Dismissal = { stamp: string; kind?: string; reason?: string; at?: number }
 export type Dismissals = Record<string, Dismissal>
 type Store = Pick<Storage, 'getItem' | 'setItem'>
 
-/** A short hash of a notice's reason (FNV-1a, 8 hex digits): the same kind with other words is another notice. */
-export const reasonHash = (reason: string) => {
+/** The notes the Mod Updater adds to a reason about the game mappings it waits for (xtra_update_guard.rs
+ *  without_updater): they come and go with the mappings, the mod and the game unchanged, so they are no other notice. */
+const MAPPINGS_NOTES = ['It waits for the mappings', 'No patch newer than the saved game mappings', "An update found it needs the game's new mappings"]
+
+/** A short hash of a notice's reason (FNV-1a, 8 hex digits), without the mappings notes: the same kind with other words
+ *  is another notice. */
+export const reasonHash = (full: string) => {
+  const reason = full.split(/(?<=\.) /).filter(s => !MAPPINGS_NOTES.some(n => s.startsWith(n))).join(' ').trim()
   let h = 0x811c9dc5
   for (let i = 0; i < reason.length; i++) h = Math.imul(h ^ reason.charCodeAt(i), 0x01000193)
   return (h >>> 0).toString(16).padStart(8, '0')
 }
+
+/** One dismissal, told apart from an earlier one of the same notice (shown again, then dismissed again): what a tick by
+ *  hand in the Mod Updater is bound to (vfx/queue.ts queueOf). */
+export const dismissalId = (d?: Dismissal) => (d ? `${d.stamp}|${d.kind ?? ''}|${d.reason ?? ''}|${d.at ?? ''}` : '')
 
 /** One key per mod: slashes, case, and on or off (.pak or .bak_repak) never make it another mod. */
 export const noticeKey = (path: string) => modBase(path.replace(/\//g, '\\').toLowerCase())
@@ -42,6 +52,7 @@ export const leavesUpdater = (saved: Dismissals, v?: { path: string; kind: strin
  *  make their own on a store in memory: never the saved ones, which other copies of the app share (devStorage.ts). */
 export function dismissals(store: () => Store | undefined) {
   let cache: Dismissals | null = null
+  let at = 0 // each dismissal its own time, two in one millisecond too (dismissalId)
   let version = 0
   const listeners = new Set<() => void>()
   const read = (): Dismissals => {
@@ -61,7 +72,7 @@ export function dismissals(store: () => Store | undefined) {
     subscribe: (l: () => void) => { listeners.add(l); return () => { listeners.delete(l) } },
     /** Whether this mod has a dismissal saved (it may be for a verdict it no longer has: endStale drops those). */
     saved: (path: string) => noticeKey(path) in read(),
-    dismiss: (path: string, stamp: string, kind: string, reason: string) => write({ ...read(), [noticeKey(path)]: { stamp, kind, reason: reasonHash(reason) } }),
+    dismiss: (path: string, stamp: string, kind: string, reason: string) => { at = Math.max(Date.now(), at + 1); write({ ...read(), [noticeKey(path)]: { stamp, kind, reason: reasonHash(reason), at } }) },
     showAgain: (path: string) => {
       const saved = { ...read() }
       if (!(noticeKey(path) in saved)) return
@@ -110,6 +121,14 @@ if (import.meta.env.DEV) {
   console.assert(!dismissedIn(d.read(), { ...glow, kind: 'broken' }), 'a dismissed Needs update that becomes Broken shows Broken')
   d.endStale([{ ...glow, kind: 'broken' }])
   console.assert(!d.saved(p), 'and its dismissal ends')
+  // the note the Mod Updater adds about the mappings it waits for is no other notice
+  console.assert(reasonHash('Its materials may look wrong. It waits for the mappings of game build 7: the update changed 3 of the files it rebuilds.') === reasonHash('Its materials may look wrong.'), 'a mappings note added or dropped keeps the dismissal')
+  // shown again and dismissed again: another dismissal, even for the same notice
+  d.dismiss(p, glow.stamp, glow.kind, glow.reason)
+  const first = dismissalId(d.read()[noticeKey(p)])
+  d.showAgain(p)
+  d.dismiss(p, glow.stamp, glow.kind, glow.reason)
+  console.assert(first !== '' && dismissalId(d.read()[noticeKey(p)]) !== first, 'a second dismissal of the same notice is another one')
   // the same kind with other words is another notice: a milder one dismissed never hides a crash found later
   d.dismiss(p, glow.stamp, glow.kind, glow.reason)
   const crash = { ...glow, reason: "Its materials are stored in the layout of an older game build, whatever the file's date says, so the game can crash loading them." }

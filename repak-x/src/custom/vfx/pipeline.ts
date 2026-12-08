@@ -32,7 +32,15 @@ export type VfxStatus = 'fixed' | 'nothing' | 'failed' | 'cancelled' | 'mappings
 
 /** Why a change was refused for the moment, in plain words: the game, Galacta Mode's lock, Repak X, a backup or cleanup,
  *  or a file in use (xtra_ops.rs refused marks it). Null for any other error. */
-export const refusal = (e: unknown) => String(e).match(/\[refused\] ([\s\S]*)/)?.[1] ?? null
+export const refusal = (e: unknown) => String(e).match(/\[refused\] (?:\[skip\] )?([\s\S]*)/)?.[1] ?? null
+/** Whether a refusal is about this one mod (xtra_update_guard.rs skip: a screen shake or FOV slider mod, or one the
+ *  updater cannot read now): a batch leaves out only that mod and goes on. Any other refusal stops the rest. */
+export const skipsMod = (e: unknown) => /\[refused\] \[skip\] /.test(String(e))
+
+if (import.meta.env.DEV) {
+  console.assert(skipsMod('[refused] [skip] The Mod Updater never changes a screen shake or FOV slider mod.') && !skipsMod('[refused] The game is running.') && !skipsMod('Failed: x'), 'a refusal about one mod is told apart, by its tag')
+  console.assert(refusal('[refused] [skip] Never this one.') === 'Never this one.', 'the tag is never shown')
+}
 export const incompleteAssets = (r: Pick<VfxReport, 'counts' | 'assets'>) =>
   r.counts.left + r.counts.ownGame + r.counts.unreadable + r.assets.filter(a => a.kind === 'failed').length
 
@@ -85,6 +93,8 @@ export type VfxReport = {
   mod: string
   name: string
   status: VfxStatus
+  /** A refusal about this one mod (skipsMod): a batch leaves it out and goes on */
+  skip?: boolean
   /** What went wrong, or why nothing was made */
   error?: string
   /** The fixed mod: its .pak or .bak_repak beside the original (or the .utoc packed into outputDir) */
@@ -215,7 +225,7 @@ export async function fixVfxMod(o: FixOptions): Promise<VfxReport> {
   // not one Safety just turned off as made for an older game build: that one stays as it is now
   if (report.status !== 'nothing') return report
   if (report.turnedOff || o.keepEncrypted || o.outputDir) { await forget(); return report }
-  const encrypted = await invoke<boolean>('xtra_mod_encrypted', { modPath: o.modPath }).catch(e => refusal(e) ?? false)
+  const encrypted = await invoke<boolean>('xtra_mod_encrypted', { modPath: o.modPath }).catch(e => { report.skip ||= skipsMod(e); return refusal(e) ?? false })
   // cancelled meanwhile: one that is still encrypted has nothing done, it is not "Nothing to update"
   if (encrypted !== false && o.cancelled?.()) {
     if (encrypted === true) await forget()
@@ -236,7 +246,7 @@ export async function fixVfxMod(o: FixOptions): Promise<VfxReport> {
     await forget()
   } catch (e) {
     const why = refusal(e)
-    if (why) { report.status = 'refused'; report.error = why; log(why, 'warning'); return report }
+    if (why) { report.status = 'refused'; report.skip = skipsMod(e); report.error = why; log(why, 'warning'); return report }
     report.status = 'failed'
     report.error = `Not decrypted: ${String(e).replace(/[.!]?\s*$/, '')}. The mod was not changed. Try again later.`
     log(report.error, 'warning')
@@ -788,7 +798,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
   } catch (e) {
     const refused = refusal(e)
     if (e instanceof Cancelled) { report.status = 'cancelled'; report.error = 'Cancelled.' }
-    else if (refused) { report.status = 'refused'; report.error = refused; log(refused, 'warning') }
+    else if (refused) { report.status = 'refused'; report.skip = skipsMod(e); report.error = refused; log(refused, 'warning') }
     else {
       // a tool's own message, said as what it is: the run stopped on it (the log keeps it word for word)
       const why = String(e instanceof Error ? e.message : e).replace(/^\[VFX\]\s*/, '').replace(/[.!]?\s*$/, '')
@@ -813,8 +823,8 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     if (!sameBuild && report.status === 'fixed') { const w = 'The game updated while this update was installed, so it is flagged for the new game version. Update it again.'; report.warnings.push(w); log(w, 'warning') }
     for (const modPath of sameBuild ? repairedPaths(report) : []) { // installed during a patch: it stays flagged for the new build
       // the original: kept off by xtra_safe_off.rs first (Turn on anyway still works), so a later switch-on warns
-      // repakxtra: one the backend leaves on (it cannot read its files now, or never changes it) is said, never silent
-      if (modPath !== report.placed!.fixed && !await invoke('xtra_vfx_turn_off', { modPath, reason: 'Its update replaced it. It was made for an older game build and can crash the game.' }).then(() => true, e => { log(`The original stayed on: ${refusal(e) ?? e}`, 'warning'); return false })) continue
+      // repakxtra: one the backend leaves as it is (it cannot read its files now, or never changes it) is said, never silent
+      if (modPath !== report.placed!.fixed && !await invoke('xtra_vfx_turn_off', { modPath, reason: 'Its update replaced it. It was made for an older game build and can crash the game.' }).then(() => true, e => { log(`The original was left as it is: ${refusal(e) ?? e}`, 'warning'); return false })) continue
       await invoke('xtra_vfx_no_update', { modPath, game: buildAt || null }).catch(e => {
         const message = `The mod was updated, but its compatibility status could not be saved: ${e}. Recheck it in the Mod Updater.`
         report.warnings.push(message); log(message, 'warning')
@@ -827,7 +837,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
       const out = await retireUnsafe(o.modPath, report.error ?? 'It was made for an older game build and can crash it.')
         .catch(e => {
           const why = refusal(e)
-          if (why) { report.status = 'refused'; report.error = why } else report.offError = String(e)
+          if (why) { report.status = 'refused'; report.skip = skipsMod(e); report.error = why } else report.offError = String(e)
           log(`Could not turn it off: ${why ?? e}`, 'warning')
           return false as const
         })

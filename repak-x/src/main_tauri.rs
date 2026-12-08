@@ -8404,7 +8404,7 @@ fn library_copy(d: &mut ModDetails) -> Option<ModDetails> {
     let mut copy = d.clone(); // without its files, so only the small fields are copied
     d.files = files;
     copy.files = library;
-    copy.update_guarded = xtra_update_guard::guard(&d.files).guarded(); // repakxtra: from the whole list
+    copy.update_guarded = xtra_update_guard::update_blocked(&d.files, d.unlisted); // repakxtra: from the whole list, unknown too
     copy.files_partial = true;
     copy.library_files = None;
     Some(copy)
@@ -8439,7 +8439,7 @@ fn compute_mod_details(
             if *cached_fingerprint == fingerprint {
                 // Once per mod, and a hit is the uninteresting case
                 debug!("Cache hit for mod: {}", path.display());
-                let update_guarded = xtra_update_guard::guard(&cached_details.files).guarded(); // repakxtra
+                let update_guarded = xtra_update_guard::update_blocked(&cached_details.files, cached_details.unlisted); // repakxtra
                 return Ok(ModDetails { update_guarded, ..cached_details.clone() });
             } else {
                 info!("Cache stale for mod: {} (files changed)", path.display());
@@ -8607,7 +8607,7 @@ fn compute_mod_details(
         unlisted,
         update_guarded: false,
     };
-    let details = ModDetails { update_guarded: xtra_update_guard::guard(&details.files).guarded(), ..details }; // repakxtra
+    let details = ModDetails { update_guarded: xtra_update_guard::update_blocked(&details.files, details.unlisted), ..details }; // repakxtra
     let details = ModDetails { library_files: Some(xtra_library_files::library_files(&details.files)), ..details }; // repakxtra
 
     // --- Cache store ---

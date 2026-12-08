@@ -1,7 +1,7 @@
 // repakxtra: what the Mod Updater window lists, ticks, and runs, with the user's dismissed notices (updateDismiss.ts).
 // A dismissal changes what is shown and what gets ticked for the user, never the facts an update acts on.
-import { needsUpdater } from '../brokenMods'
-import { leavesUpdater, noticeKey, reasonHash, type Dismissals } from '../updateDismiss'
+import { keptVerdict, needsUpdater } from '../brokenMods'
+import { dismissalId, leavesUpdater, noticeKey, reasonHash, type Dismissals } from '../updateDismiss'
 
 type Notice = { path: string; kind: string; reason: string; stamp?: string; guarded?: boolean }
 
@@ -13,18 +13,36 @@ export const shownNeeds = (verdicts: Notice[], saved: Dismissals, norm: (p: stri
 export const actionNeeds = (verdicts: Notice[], _saved: Dismissals, norm: (p: string) => string = noticeKey) =>
   new Map(verdicts.filter(v => needsUpdater(v.path, v)).map(v => [norm(v.path), v.reason]))
 
-/** The ticked mods a run takes: never one whose notice is dismissed now (`dismissed`, read as the run starts, so a reload
- *  still on its way changes nothing), unless the user ticked it by hand after the dismissal (`byHand`). */
-export const queueOf = (picked: string[], dismissed: Set<string>, byHand: Set<string>) => picked.filter(k => !dismissed.has(k) || byHand.has(k))
+/** The rows whose notice is dismissed now, by `key` (a row's .utoc), each with the dismissal it is under. */
+export const dismissedKeys = (verdicts: Notice[], saved: Dismissals, key: (path: string) => string) =>
+  new Map(verdicts.filter(v => leavesUpdater(saved, v)).map(v => [key(v.path), dismissalId(saved[noticeKey(v.path)])]))
+
+/** The verdicts the window lists rows for: the ones the app shows, never a screen shake or FOV slider mod's (guarded),
+ *  whose May crash the Library shows but the Mod Updater never acts on. */
+export const updaterVerdicts = <V extends Notice & { usmapWait?: number }>(verdicts: V[]) => verdicts.filter(v => keptVerdict(v) && !v.guarded)
+
+/** The ticked mods a run takes: never one whose notice is dismissed now (`dismissed`: key -> that dismissal, read as the
+ *  run starts, so a reload still on its way changes nothing), unless the user ticked it by hand after the dismissal
+ *  (`byHand`: key -> the dismissal it was ticked under). */
+export const queueOf = (picked: string[], dismissed: Map<string, string>, byHand: Map<string, string>) => picked.filter(k => !dismissed.has(k) || byHand.get(k) === dismissed.get(k))
 
 /** What Select all ticks in a group: never a mod whose notice is dismissed (a tick by hand still can). */
-export const bulkPick = (keys: string[], dismissed: Set<string>) => keys.filter(k => !dismissed.has(k))
+export const bulkPick = (keys: string[], dismissed: { has: (k: string) => boolean }) => keys.filter(k => !dismissed.has(k))
+
+/** Whether a group has nothing left for Select all to tick (its Select all then shows done). */
+export const allPicked = (keys: string[], picked: Set<string>, dismissed: { has: (k: string) => boolean }) => keys.length > 0 && bulkPick(keys, dismissed).every(k => picked.has(k))
 
 if (import.meta.env.DEV) {
   // a tick from before the dismissal, and Update pressed while the reload that unticks it is still on its way
-  const dismissed = new Set(['glow']), none = new Set<string>()
+  const dismissed = new Map([['glow', 'A']]), none = new Map<string, string>()
   console.assert(JSON.stringify(queueOf(['glow', 'mesh'], dismissed, none)) === '["mesh"]', 'a tick inherited from before a dismissal never runs, even before the reload')
-  console.assert(queueOf(['glow'], dismissed, new Set(['glow'])).length === 1, 'a mod ticked by hand after its dismissal runs')
+  console.assert(queueOf(['glow'], dismissed, new Map([['glow', 'A']])).length === 1, 'a mod ticked by hand after its dismissal runs')
+  // ticked by hand under one dismissal, then shown again and dismissed again before any reload: that tick is not this one's
+  console.assert(queueOf(['glow'], new Map([['glow', 'B']]), new Map([['glow', 'A']])).length === 0, 'a tick by hand holds for the one dismissal it was made under')
+  console.assert(allPicked(['glow', 'mesh'], new Set(['mesh']), dismissed) && allPicked(['glow'], new Set(), dismissed), 'Select all is done once every row it would tick is ticked')
+  console.assert(!allPicked(['glow', 'mesh'], new Set(), dismissed), 'Select all still has a row to tick')
+  // a screen shake or FOV slider mod's May crash: no row, so nothing in the window can tick or run it
+  console.assert(updaterVerdicts([{ path: 'C:/m/Fov_9999999_P.pak', kind: 'risky', reason: 'x', guarded: true }, { path: 'C:/m/Mesh_9999999_P.pak', kind: 'risky', reason: 'y' }]).map(v => v.path).join() === 'C:/m/Mesh_9999999_P.pak', 'no row for a guarded May crash')
   console.assert(JSON.stringify(bulkPick(['glow', 'mesh'], dismissed)) === '["mesh"]', 'Select all skips a dismissed mod')
   // what a run does reads the verdict itself
   const glow = { path: 'C:/m/Glow_9999999_P.pak', kind: 'vfx', reason: 'Encrypted: x', stamp: 's' }

@@ -136,13 +136,14 @@ pub fn xtra_mod_encrypted(mod_path: String) -> Result<bool, String> {
 pub async fn xtra_decrypt_mod(mod_path: String, state: tauri::State<'_, std::sync::Arc<std::sync::Mutex<crate::AppState>>>) -> Result<String, String> {
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        // repakxtra: never a screen shake or FOV slider mod. Its list as the Library read it first, and when that could not
-        // be read, the decrypted copy's own before it replaces anything (xtra_update_guard.rs)
-        let known = crate::xtra_update_guard::guard_of(Path::new(&mod_path), &state);
-        if known.is_some_and(crate::xtra_update_guard::Guard::guarded) {
-            return Err(crate::xtra_ops::refused(crate::xtra_update_guard::REFUSED));
+        // repakxtra: never a screen shake or FOV slider mod, read now (xtra_update_guard.rs). And always the decrypted copy
+        // before it replaces anything, read with the installed .pak half (the copy is a .utoc and a .ucas only)
+        let _ = &state;
+        if crate::xtra_update_guard::guard_fresh(Path::new(&mod_path)).is_some_and(crate::xtra_update_guard::Guard::guarded) {
+            return Err(crate::xtra_update_guard::skip(crate::xtra_update_guard::REFUSED));
         }
-        let check = |copy: &Path| if known.is_none() { crate::xtra_update_guard::refuse_copy(copy) } else { Ok(()) };
+        let half = crate::xtra_bundle::mains(Path::new(&mod_path)).into_iter().find(|p| p.is_file());
+        let check = |copy: &Path| crate::xtra_update_guard::refuse_copy_with(copy, half.as_deref());
         decrypt(Path::new(&mod_path), check).map(|p| p.to_string_lossy().into_owned())
     })
     .await

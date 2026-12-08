@@ -42,6 +42,10 @@ pub struct Verdict {
     /// off rather than rebuild its materials and call it safe
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     off_only: bool,
+    /// repakxtra: its own files prove the game can crash (an older layout, a class an update left out), set where the
+    /// verdict is made: on a mod the Mod Updater never changes it reads as May crash with Turn off only (guard_verdict)
+    #[serde(skip)]
+    crash: bool,
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -967,7 +971,7 @@ fn stale_verdict(path: &str, stale: usize) -> Verdict {
         reason: format!("Made for an older game version: {files} a game class the game no longer has. The game can crash when it loads {}. A newer version from its author fixes it.", if stale == 1 { "it" } else { "them" }),
         stale_niagara: 0,
         usmap_wait: 0,
-        off_only: true,
+        off_only: true, crash: false
     }
 }
 
@@ -982,13 +986,6 @@ fn guarded_crash(m: &Facts, v: Verdict) -> Option<Verdict> {
     Some(Verdict { kind: "risky", reason, off_only: true, stale_niagara: 0, usmap_wait: 0, ..v })
 }
 
-/// repakxtra: a Needs update whose own files prove the game can crash (a layout of an older game build), not one that
-/// only says what the Mod Updater would do (encrypted, materials that may look wrong, mappings to wait for).
-fn proves_crash(reason: &str) -> bool {
-    let r = reason.to_ascii_lowercase();
-    r.contains("game can crash") || r.contains("game crashes")
-}
-
 /// repakxtra: a verdict on a mod the Mod Updater never changes (xtra_update_guard.rs `g`), or None when it goes. Such a
 /// mod never carries Needs update, since nothing would update it: one its files prove can crash reads as May crash with
 /// Turn off only, any other goes (unsure is no badge). Its other warnings stay, read as turn it off, and a note the
@@ -998,7 +995,8 @@ fn guard_verdict(v: Verdict, g: crate::xtra_update_guard::Guard) -> Option<Verdi
     if g == Guard::None || !matches!(v.kind, "vfx" | "risky") {
         return Some(v);
     }
-    if v.kind == "vfx" && !proves_crash(&v.reason) {
+    // `crash`: set where the verdict was made, when its files prove the game can crash (never read from its words)
+    if v.kind == "vfx" && !v.crash {
         return None;
     }
     let left = without_updater(&v.reason);
@@ -1016,7 +1014,15 @@ pub(crate) fn notice_stamp(path: &Path, game: &str) -> String {
     let at = |p: &Path| p.metadata().ok().map(|m| format!("{}.{}", m.len(), m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos())));
     let main = crate::xtra_bundle::mains(path).into_iter().find(|p| p.is_file()).and_then(|p| at(&p)).unwrap_or_default();
     let utoc = companion(path, "utoc");
-    let parts = crate::xtra_uat_cli::files_of(&utoc).map(|fs| fs.iter().map(|(_, len, t)| format!("{len}.{}", t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos()))).collect::<Vec<_>>().join(",")).unwrap_or_default();
+    // each companion on its own, "-" for one that is not there: a .utoc still changes the stamp when its .ucas is missing
+    let stem = utoc.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let mut parts = vec![at(&utoc).unwrap_or("-".into()), at(&utoc.with_extension("ucas")).unwrap_or("-".into())];
+    for i in 1.. {
+        let part = utoc.with_file_name(format!("{stem}_s{i}.ucas"));
+        let Some(s) = at(&part) else { break };
+        parts.push(s);
+    }
+    let parts = parts.join(",");
     format!("{game}|{main}|{parts}")
 }
 
@@ -1024,13 +1030,20 @@ pub(crate) fn notice_stamp(path: &Path, game: &str) -> String {
 /// in 16 hex digits (FNV-1a, stable across builds of the app). A container removed or replaced is another build, even
 /// when the newest date stays the same.
 pub(crate) fn game_identity(containers: &[(PathBuf, u64, u64)]) -> String {
-    let hash = build_key(containers).bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
+    // and each container's .ucas, by size and time: a payload replaced beside an untouched .utoc is another build too
+    // (build_key keeps the .utoc's settled time while the sizes stay, so it misses that)
+    let payloads: String = containers.iter().map(|(p, ..)| std::fs::metadata(p.with_extension("ucas")).ok().map_or("-".into(), |m| format!("{}.{}", m.len(), m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos())))).collect::<Vec<_>>().join(",");
+    let hash = format!("{}#{payloads}", build_key(containers)).bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
     format!("{hash:016x}")
 }
 
-/// One verdict as xtra_broken_mods hands it out: the Mod Updater's guard over it (`g`, from the mod's whole file list),
-/// what a dismissal of it is made against, and whether the updater never changes the mod. None when it goes.
-fn hand_out(v: Verdict, g: crate::xtra_update_guard::Guard, stamp: String) -> Option<Shown> {
+/// One verdict as xtra_broken_mods hands it out: the Mod Updater's guard over it (`g`, from the mod's whole file list,
+/// None when that list cannot be read now), what a dismissal of it is made against, and whether the updater never
+/// changes the mod. None when it goes.
+fn hand_out(v: Verdict, g: Option<crate::xtra_update_guard::Guard>, stamp: String) -> Option<Shown> {
+    // a list that cannot be read now: not known to be updatable, so no Needs update the updater would act on. A crash its
+    // files prove, and every other kind, stays as it is
+    let Some(g) = g else { return (v.kind != "vfx" || v.crash).then_some(Shown { stamp, guarded: false, verdict: v }) };
     let v = guard_verdict(v, g)?;
     Some(Shown { stamp, guarded: g.guarded(), verdict: v })
 }
@@ -1067,7 +1080,7 @@ fn judge(path: &str, m: &Facts, game: &GameAssets) -> Option<Verdict> {
             ),
             stale_niagara: 0,
             usmap_wait: 0,
-        off_only: false,
+        off_only: false, crash: false
         });
     }
     // made before a game update that renamed or removed a game class it uses, where the game's own copy names one it has
@@ -1082,7 +1095,11 @@ fn judge(path: &str, m: &Facts, game: &GameAssets) -> Option<Verdict> {
     // game update moved (Season 11: AnimNotifyState_SetComponentsInActorVisible). The Mod Updater repairs both
     // (a Blueprint mod whose classes differ, or are not compared yet, and a mesh its skeleton no longer fits: pointing it at the class's
     // new place would not make it work. Emotes are the Mod Updater's, whatever else is in them)
-    let other = !packages.iter().any(|k| is_animation(k)) && (m.mesh.is_some() || m.vfx && !m.cleared && m.old_layout || m.has_blueprint && !matches!(m.layout, Some(None)));
+    // repakxtra: on a screen shake or FOV slider mod the Blueprint check never outweighs confirmed class evidence, and it
+    // is left out only where every Blueprint is the slider's own (or the mod is nothing but shake and FOV assets)
+    let g = crate::xtra_update_guard::guard(m.files);
+    let skip_layout = g == crate::xtra_update_guard::Guard::Whole || g.guarded() && crate::xtra_update_guard::only_fov_blueprints(m.files);
+    let other = !packages.iter().any(|k| is_animation(k)) && (m.mesh.is_some() || m.vfx && !m.cleared && m.old_layout || m.has_blueprint && !matches!(m.layout, Some(None)) && !g.guarded());
     if !m.fixed && damaged + moved > 0 && !other {
         let files = |n: usize| if n == 1 { "1 of its files".to_string() } else { format!("{n} of its files") };
         return guarded_crash(m, Verdict {
@@ -1095,13 +1112,13 @@ fn judge(path: &str, m: &Facts, game: &GameAssets) -> Option<Verdict> {
             },
             stale_niagara: 0,
             usmap_wait: 0,
-            off_only: false,
+            off_only: false, crash: true
         });
     }
     // a mesh with more bones than the skeleton the game rebuilt since the mod was made (xtra_mesh.rs read both): first,
     // since rebuilding the mod's materials (any Needs update below) would leave the mesh as it is
     if let Some(reason) = m.mesh.as_ref().filter(|_| !m.fixed) {
-        return Some(Verdict { path: path.to_string(), kind: "risky", reason: reason.clone(), stale_niagara: 0, usmap_wait: 0, off_only: true });
+        return Some(Verdict { path: path.to_string(), kind: "risky", reason: reason.clone(), stale_niagara: 0, usmap_wait: 0, off_only: true, crash: false });
     }
     if m.vfx && !m.fixed && !m.cleared && m.old_layout {
         let niagara = packages.iter().filter(|k| is_niagara(k) && game.contains_key(*k)).count();
@@ -1111,11 +1128,11 @@ fn judge(path: &str, m: &Facts, game: &GameAssets) -> Option<Verdict> {
             reason: "Its Niagara effects are in the layout of an older game build, whatever the file's date says (an earlier update made with old game mappings, or an old mod installed again). The game can crash on them. The Mod Updater rebuilds them on the new game files.".into(),
             stale_niagara: niagara.max(1),
             usmap_wait: 0,
-        off_only: false,
+        off_only: false, crash: true
         });
     }
     // On or off: the warning matters most before a loadout switches it on
-    let risky = |reason: String| Some(Verdict { path: path.to_string(), kind: "risky", reason, stale_niagara: 0, usmap_wait: 0, off_only: false });
+    let risky = |reason: String| Some(Verdict { path: path.to_string(), kind: "risky", reason, stale_niagara: 0, usmap_wait: 0, off_only: false, crash: false });
     // animations and montages in the layout of before a game update that moved how they are stored (4042190 inserted two
     // AnimSequenceBase properties): the emote does not play and the game crashes a moment later. The Mod Updater rewrites
     // them in the new layout
@@ -1131,17 +1148,17 @@ fn judge(path: &str, m: &Facts, game: &GameAssets) -> Option<Verdict> {
             ),
             stale_niagara: 0,
             usmap_wait: 0,
-            off_only: false,
+            off_only: false, crash: true
         });
     }
     // a KO prompt mod: the Mod Updater rebuilds its widget on the game's new copy, so Needs update, not May crash
     let ko = m.materials && !m.fixed && !m.cleared && crate::xtra_ko::ko_only_files(m.files);
-    let needs = |reason: String| Some(Verdict { path: path.to_string(), kind: "vfx", reason, stale_niagara: 0, usmap_wait: 0, off_only: false });
+    let needs = |reason: String| Some(Verdict { path: path.to_string(), kind: "vfx", reason, stale_niagara: 0, usmap_wait: 0, off_only: false, crash: false });
     match &m.layout {
         _ if !m.has_blueprint => None,
-        // repakxtra: on a screen shake or FOV slider mod a Blueprint that differs from the game's proves no crash (its
-        // author may have changed it on purpose): no badge. Its proved crashes are above (guarded_crash)
-        _ if crate::xtra_update_guard::guard(m.files).guarded() => None,
+        // repakxtra: an FOV slider's own Blueprint that differs from the game's proves no crash (its author may have
+        // changed it on purpose): no badge. Its proved crashes are above (guarded_crash), any other Blueprint is judged
+        _ if skip_layout => None,
         Some(Some(reason)) if ko => needs(format!("{reason} The Mod Updater rebuilds the KO prompt on the new game files.")),
         // what the update changed decides, whatever the date: one made after it from old files is caught too
         Some(Some(reason)) => risky(reason.clone()),
@@ -1159,7 +1176,7 @@ fn judge_checked(path: &str, mut facts: Facts<'_>, game: &GameAssets, unknown: O
     facts.vfx = false;
     facts.materials = false;
     judge(path, &facts, game).or_else(|| Some(Verdict {
-        path: path.into(), kind: "unknown", reason: reason.into(), stale_niagara: 0, usmap_wait: 0, off_only: false,
+        path: path.into(), kind: "unknown", reason: reason.into(), stale_niagara: 0, usmap_wait: 0, off_only: false, crash: false
     }))
 }
 
@@ -1614,7 +1631,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, app: tauri::AppHandle,
                 // repakxtra: another app's built-in is judged by the game build its app last built it for
                 if crate::xtra_builtins::in_folder(&path) {
                     return crate::xtra_builtins::outdated_elsewhere(&path, &paks)
-                        .map(|reason| Verdict { path: p.clone(), kind: "risky", reason, stale_niagara: 0, usmap_wait: 0, off_only: false });
+                        .map(|reason| Verdict { path: p.clone(), kind: "risky", reason, stale_niagara: 0, usmap_wait: 0, off_only: false, crash: false });
                 }
                 // a class the game no longer has (stale): before any verdict that offers the Mod Updater, which would fail
                 // on it, and its saved failure would then hide every badge
@@ -1630,7 +1647,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, app: tauri::AppHandle,
                         reason: "Updated without its Niagara effects while the game mappings were older than the game. They match it now, so the Mod Updater can try a full update from its kept original.".into(),
                         stale_niagara: 0,
                         usmap_wait: 0,
-                    off_only: false,
+                    off_only: false, crash: false
                     });
                 }
                 // a check found it built for an older game version: flagged whatever its date says
@@ -1647,7 +1664,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, app: tauri::AppHandle,
                         },
                         stale_niagara: 0,
                         usmap_wait: 0,
-                    off_only: false,
+                    off_only: false, crash: record.is_some_and(|c| c.old_layout)
                     });
                 }
                 // its classes are still to be read: no badge yet, never one that lacks what they say
@@ -1682,7 +1699,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, app: tauri::AppHandle,
                         reason: ENCRYPTED.into(),
                         stale_niagara: 0,
                         usmap_wait: 0,
-                        off_only: false,
+                        off_only: false, crash: false
                     }))
             })
             .collect::<Vec<Verdict>>();
@@ -1741,15 +1758,15 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, app: tauri::AppHandle,
                     v.reason += " An update found it needs the game's new mappings before it can be rebuilt whole.";
                 }
             } else {
-                verdicts.push(Verdict { path: p.clone(), kind: "vfx", reason: "An update found it needs the game's new mappings before it can be rebuilt whole.".into(), stale_niagara: 0, usmap_wait: 1, off_only: false });
+                verdicts.push(Verdict { path: p.clone(), kind: "vfx", reason: "An update found it needs the game's new mappings before it can be rebuilt whole.".into(), stale_niagara: 0, usmap_wait: 1, off_only: false, crash: false });
             }
         }
         // textures the game cannot read, from the preview kit's texture check (xtra_viewer.rs): Broken, over a weaker verdict
         for (path, reason) in crate::xtra_viewer::texcheck_reasons(&mod_paths) {
             match verdicts.iter_mut().find(|v| v.path == path) {
                 Some(v) if v.kind == "broken" => {}
-                Some(v) => *v = Verdict { path, kind: "broken", reason, stale_niagara: 0, usmap_wait: 0, off_only: false },
-                None => verdicts.push(Verdict { path, kind: "broken", reason, stale_niagara: 0, usmap_wait: 0, off_only: false }),
+                Some(v) => *v = Verdict { path, kind: "broken", reason, stale_niagara: 0, usmap_wait: 0, off_only: false, crash: false },
+                None => verdicts.push(Verdict { path, kind: "broken", reason, stale_niagara: 0, usmap_wait: 0, off_only: false, crash: false }),
             }
         }
         if stop() { return Err(crate::xtra_vfx::LIST_PAUSED.into()); }
@@ -1763,7 +1780,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, app: tauri::AppHandle,
         Ok(verdicts
             .into_iter()
             .filter_map(|v| {
-                let g = crate::xtra_update_guard::guard_of(Path::new(&v.path), &state).unwrap_or(crate::xtra_update_guard::Guard::None);
+                let g = crate::xtra_update_guard::guard_of(Path::new(&v.path), &state);
                 let stamp = notice_stamp(Path::new(&v.path), &build_id);
                 hand_out(v, g, stamp)
             })
@@ -2272,26 +2289,26 @@ mod tests {
 
     /// repakxtra: judge, then the Mod Updater's guard over the same files, as xtra_broken_mods hands them out (hand_out).
     fn guarded(path: &str, m: &Facts, game: &GameAssets) -> Option<Verdict> {
-        judge(path, m, game).and_then(|v| hand_out(v, crate::xtra_update_guard::guard(m.files), String::new())).map(|s| s.verdict)
+        judge(path, m, game).and_then(|v| hand_out(v, Some(crate::xtra_update_guard::guard(m.files)), String::new())).map(|s| s.verdict)
     }
 
     /// repakxtra: a verdict as xtra_broken_mods hands it to the Library, as the frontend reads it.
     fn handed(v: Verdict, files: &[String]) -> Option<serde_json::Value> {
-        hand_out(v, crate::xtra_update_guard::guard(files), "s".into()).map(|s| serde_json::to_value(s).unwrap())
+        hand_out(v, Some(crate::xtra_update_guard::guard(files)), "s".into()).map(|s| serde_json::to_value(s).unwrap())
     }
 
     #[test]
     fn a_shake_or_fov_mod_never_shows_needs_update() {
         let bundle = v(&["Marvel/Content/Marvel/VFX/Materials/MI_Glow.uasset", "Marvel/Content/FOV/BP_FovSettingsHandler.uasset"]);
         let whole = v(&["/Game/FOV/BP_FovSettingsHandler.uasset"]);
-        let needs = |reason: &str| Verdict { path: "m.pak".into(), kind: "vfx", reason: reason.into(), stale_niagara: 0, usmap_wait: 0, off_only: false };
+        let needs = |reason: &str| Verdict { path: "m.pak".into(), kind: "vfx", reason: reason.into(), stale_niagara: 0, usmap_wait: 0, off_only: false, crash: false };
         for files in [&bundle, &whole] {
             // what only the Mod Updater would act on: no badge (encrypted alone, materials that may look wrong, mappings)
             for reason in [ENCRYPTED, "Check for update found its materials still built for an earlier game version, so they may look wrong. The Mod Updater rebuilds them on the new game files.", "An update found it needs the game's new mappings before it can be rebuilt whole."] {
                 assert_eq!(handed(needs(reason), files), None, "{reason}");
             }
             // a crash its files prove: May crash with Turn off only, never Update
-            let shown = handed(needs("Its materials are stored in the layout of an older game build, whatever the file's date says, so the game can crash loading them. The Mod Updater rewrites them in the new layout."), files).expect("the crash stays");
+            let shown = handed(Verdict { crash: true, ..needs("Its materials are stored in the layout of an older game build, whatever the file's date says, so the game can crash loading them. The Mod Updater rewrites them in the new layout.") }, files).expect("the crash stays");
             assert_eq!((shown["kind"].as_str(), shown["offOnly"].as_bool(), shown["guarded"].as_bool()), (Some("risky"), Some(true), Some(true)), "{shown}");
             assert!(!shown["reason"].as_str().unwrap().contains("rewrites"), "{shown}");
         }
@@ -2319,6 +2336,66 @@ mod tests {
         }
         // the same difference on any other mod still warns, as before
         assert_eq!(guarded("m.pak", &Facts { has_blueprint: true, layout: Some(Some("x".into())), ..facts(&v(&[LIVE])) }, &game()).map(|v| v.kind), Some("risky"));
+    }
+
+    #[test]
+    fn a_shake_or_fov_bundle_keeps_its_proved_crashes() {
+        // a class an update moved or left out, beside a Blueprint whose classes differ: the class evidence wins
+        let bundle = v(&[LIVE, "/Game/FOV/BP_FovSettingsHandler.uasset"]);
+        for marks in [(1, 0, 0), (0, 1, 0)] {
+            let found = guarded("m.pak", &Facts { class_marks: marks, has_blueprint: true, layout: Some(Some("The game's BP_FovSettingsHandler has 1 function this copy lacks (OnA).".into())), ..facts(&bundle) }, &game());
+            assert_eq!(found.map(|v| (v.kind, v.off_only)), Some(("risky", true)), "{marks:?}");
+        }
+        // its own widget Blueprint beside one FOV slider Blueprint: what the class check found on the widget still warns
+        let widgets = v(&[LIVE, "/Game/Marvel/UI/Widgets/WBP_OwnHud.uasset", "/Game/FOV/BP_FovSettingsHandler.uasset"]);
+        let found = guarded("m.pak", &Facts { has_blueprint: true, layout: Some(Some("The game's WBP_OwnHud has 2 functions this copy lacks (A, B).".into())), ..facts(&widgets) }, &game());
+        assert_eq!(found.map(|v| (v.kind, v.off_only)), Some(("risky", true)));
+    }
+
+    #[test]
+    fn a_mod_whose_files_cannot_be_read_gets_no_needs_update() {
+        // the updater's own notice waits until the mod can be read; crash evidence and other kinds stay
+        let needs = Verdict { path: "m.pak".into(), kind: "vfx", reason: ENCRYPTED.into(), stale_niagara: 0, usmap_wait: 0, off_only: false, crash: false };
+        assert!(hand_out(needs.clone(), None, "s".into()).is_none());
+        let crash = Verdict { reason: "Its Niagara effects are in the layout of an older game build.".into(), crash: true, ..needs.clone() };
+        assert_eq!(hand_out(crash.clone(), None, "s".into()).map(|s| s.verdict), Some(crash));
+        let risky = Verdict { kind: "risky", reason: "x".into(), ..needs.clone() };
+        assert_eq!(hand_out(risky.clone(), None, "s".into()).map(|s| s.verdict), Some(risky));
+    }
+
+    #[test]
+    fn a_crash_is_known_by_where_the_verdict_was_made_not_its_words() {
+        let fov = v(&["/Game/FOV/BP_FovSettingsHandler.uasset"]);
+        let base = Verdict { path: "m.pak".into(), kind: "vfx", reason: "Its materials are stored in an older layout.".into(), stale_niagara: 0, usmap_wait: 0, off_only: false, crash: true };
+        assert_eq!(handed(base.clone(), &fov).and_then(|s| s["kind"].as_str().map(String::from)).as_deref(), Some("risky"), "a crash in other words");
+        assert_eq!(handed(Verdict { reason: "So the game can crash, it says, but nothing proved it.".into(), crash: false, ..base }, &fov), None, "crash words, no proof");
+    }
+
+    #[test]
+    fn a_dismissal_holds_for_the_game_containers_payloads_too() {
+        let d = tempfile::tempdir().unwrap();
+        let utoc = d.path().join("pakchunk0-Windows.utoc");
+        std::fs::write(&utoc, "toc").unwrap();
+        std::fs::write(d.path().join("pakchunk0-Windows.ucas"), "cas").unwrap();
+        let containers = [(utoc.clone(), 3, 5)];
+        let first = game_identity(&containers);
+        // the .ucas replaced with another size, the .utoc untouched (its size and settled time the same)
+        std::fs::write(d.path().join("pakchunk0-Windows.ucas"), "a longer payload").unwrap();
+        assert_ne!(game_identity(&containers), first);
+    }
+
+    #[test]
+    fn a_dismissal_stamp_follows_a_utoc_whose_ucas_is_missing() {
+        let d = tempfile::tempdir().unwrap();
+        let pak = d.path().join("A_9999999_P.pak");
+        std::fs::write(&pak, "p").unwrap();
+        let utoc = d.path().join("A_9999999_P.utoc");
+        std::fs::write(&utoc, "toc").unwrap();
+        let first = notice_stamp(&pak, "7");
+        std::fs::write(&utoc, "a new toc").unwrap();
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+        std::fs::File::options().write(true).open(&utoc).unwrap().set_modified(later).unwrap();
+        assert_ne!(notice_stamp(&pak, "7"), first);
     }
 
     #[test]
@@ -2361,7 +2438,7 @@ mod tests {
         let found = guarded("m.pak", &Facts { mesh: Some("SK_1026_1026001 has 302 bones and the game's skeleton 242.".into()), ..facts(&files) }, &game()).expect("stays");
         assert_eq!((found.kind, found.off_only, found.reason.as_str()), ("risky", true, "SK_1026_1026001 has 302 bones and the game's skeleton 242."));
         // a Needs update the Mod Updater would act on: no badge, the updater never changes it (a_shake_or_fov_mod_never_shows_needs_update)
-        let needs = Verdict { path: "m.pak".into(), kind: "vfx", reason: "Check for update found its materials still built for an earlier game version, so they may look wrong. The Mod Updater rebuilds them on the new game files.".into(), stale_niagara: 0, usmap_wait: 2, off_only: false };
+        let needs = Verdict { path: "m.pak".into(), kind: "vfx", reason: "Check for update found its materials still built for an earlier game version, so they may look wrong. The Mod Updater rebuilds them on the new game files.".into(), stale_niagara: 0, usmap_wait: 2, off_only: false, crash: false };
         assert_eq!(guard_verdict(needs.clone(), crate::xtra_update_guard::guard(&files)), None);
         // on a mod of nothing but FOV assets the Mod Updater's own verdict goes, and a note it left about itself everywhere
         let fov = v(&["/Game/FOV/BP_FovSettingsHandler.uasset"]);

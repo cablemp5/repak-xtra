@@ -47,7 +47,7 @@ pub fn try_read_utoc(utoc_path: &Path) -> Result<Vec<UtocFileEntry>, String> {
 }
 
 /// Normalize IoStore paths to remove /../ patterns and convert to clean /Game/ paths
-fn normalize_iostore_path(path: &str) -> String {
+pub(crate) fn normalize_iostore_path(path: &str) -> String {
     let mut result = path.to_string();
 
     // Handle paths like "../../../Marvel_New/Content/Marvel/Characters/..."
@@ -67,9 +67,13 @@ fn normalize_iostore_path(path: &str) -> String {
 
         result = format!("/{}", resolved.join("/"));
 
-        // Convert /Marvel_New/Content/... or /Marvel/Content/... to /Game/...
-        if let Some(content_idx) = result.find("/Content/") {
-            result = format!("/Game{}", &result[content_idx + "/Content".len()..]);
+        // Convert /Marvel_New/Content/... or /Marvel/Content/... to /Game/... (repakxtra: only the game's own roots:
+        // another project's /OtherProject/Content/... is not the game's content and keeps its mount)
+        for root in ["/Marvel/Content/", "/Marvel_New/Content/"] {
+            if result.len() >= root.len() && result[..root.len()].eq_ignore_ascii_case(root) {
+                result = format!("/Game{}", &result[root.len() - 1..]);
+                break;
+            }
         }
     }
 
