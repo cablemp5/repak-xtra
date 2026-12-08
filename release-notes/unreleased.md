@@ -143,3 +143,4 @@
 - Fixed Export as zip renaming a turned-off mod whose own name ends in .pak_disabled and leaving out its .utoc and .ucas
 - Fixed tags, loadouts, and the Nexus source of a mod an older Repak X turned off not showing after the update that keeps it one mod: they move to it on the first scan
 - Fixed Galacta copies missing from Project Galacta 1.7's Skin Swapper and lobby: the converter now writes the lobby mesh and portrait fields and updates skins.galacta beside skins.txt
+- Fixed emote previews playing no sound when reading the game's sound names timed out after a game update: a timed-out read is tried once more on its own, and a read that still fails shows an error instead of saving a wrong preview
