@@ -1438,9 +1438,11 @@ fn stage_manifest(content: &Path, lines: &[String], owner: &str, if_listed: bool
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
             Err(e) => return Err(format!("Could not read Galacta's replaced rows from {}: {e}", replaced.display())),
         };
-        let rows = String::from_utf8_lossy(&kept);
-        let have: HashSet<&str> = rows.lines().map(str::trim_end).collect();
-        let mut add: String = lost.iter().filter(|l| !have.contains(*l)).map(|l| format!("{l}\r\n")).collect(); // whole lines only
+        let mut have: HashSet<&str> = kept.split(|&b| b == b'\n')
+            .filter_map(|line| std::str::from_utf8(line).ok())
+            .map(|line| line.strip_suffix('\r').unwrap_or(line))
+            .collect();
+        let mut add: String = lost.into_iter().filter(|line| have.insert(*line)).map(|line| format!("{line}\r\n")).collect();
         if !add.is_empty() {
             use std::io::Write;
             if !kept.is_empty() && !kept.ends_with(b"\n") { add.insert_str(0, "\r\n") } // after a write cut short
@@ -1935,8 +1937,8 @@ mod tests {
     #[test]
     fn a_row_is_archived_after_a_cut_inside_a_utf8_character() {
         let (d, dir) = galacta_dir();
-        let edit = "1|2|/Game/C.C|Café|y|0||/Game/P.P";
-        let cut = b"1|2|/Game/C.C|Caf\xc3";
+        let edit = "1|2|/Game/C.C|C|y|0||/Game/Caf\u{fffd}";
+        let cut = b"1|2|/Game/C.C|C|y|0||/Game/Caf\xc3";
         let archive = dir.join("skins.txt.repakxtra-replaced");
         std::fs::write(&archive, cut).unwrap();
         std::fs::write(dir.join("skins.galacta"), "1|2|/Game/C.C|C|y|0||\r\n").unwrap();
@@ -1945,6 +1947,16 @@ mod tests {
         stage_manifest(d.path(), &[next.into()], "G1", false).unwrap().unwrap().commit().unwrap();
         assert_eq!(std::fs::read(archive).unwrap(), [cut.as_slice(), b"\r\n", edit.as_bytes(), b"\r\n"].concat());
         for list in LISTS { assert!(std::fs::read_to_string(dir.join(list)).unwrap().lines().any(|l| l == next)) }
+    }
+
+    #[test]
+    fn identical_losing_rows_are_archived_once() {
+        let (d, dir) = galacta_dir();
+        let edit = "1|2|/Game/C.C|C|y|0||/Game/P.P";
+        std::fs::write(dir.join("skins.galacta"), "1|2|/Game/C.C|C|y|0||\r\n").unwrap();
+        std::fs::write(dir.join("skins.txt"), format!("{edit}\r\n{edit}\r\n")).unwrap();
+        stage_manifest(d.path(), &["1|2|/Game/M.M|M|repakxtra|0||".into()], "G1", false).unwrap().unwrap().commit().unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("skins.txt.repakxtra-replaced")).unwrap(), format!("{edit}\r\n"));
     }
 
     #[test]
