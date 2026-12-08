@@ -1,3 +1,4 @@
+- Fixed a folder scan that could accept a list read while a mod change was running
 - Changed each Sounds slot to show Built in or Browse on its right, and its hero or speaker icon to play the selected sound: Play on hover, a loader until the sound starts, then Stop
 - Changed the built-in sounds to play equally loud and start at once, with no description beside each one
 - Changed the Sounds page to put search, the count, and Make mod in one toolbar row with no title row
