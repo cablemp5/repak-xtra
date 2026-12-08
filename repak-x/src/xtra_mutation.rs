@@ -75,7 +75,8 @@ pub fn reading() -> Option<OwnedRwLockReadGuard<()>> {
 pub fn era() -> Option<u64> {
     counts(|c| {
         let started = c.started.load(SeqCst);
-        (c.running.load(SeqCst) == 0).then_some(started)
+        // started read again: a whole change between the first two reads leaves running at 0 and the first read stale
+        (c.running.load(SeqCst) == 0 && c.started.load(SeqCst) == started).then_some(started)
     })
 }
 
@@ -116,5 +117,18 @@ mod tests {
         assert!(free().is_err() && edit().is_err());
         drop(backup);
         assert_eq!((free(), era().is_some()), (Ok(()), true), "asking is no change");
+    }
+
+    /// Council J round 12: a change that starts and ends between era's read of started and its read of running never
+    /// gives the era from before it.
+    #[test]
+    fn a_change_run_whole_inside_eras_reads_never_gives_the_old_era() {
+        let started = counts(|c| c.started.load(SeqCst)); // era's first read
+        drop(edit().unwrap()); // a whole change, then its read of running finds 0
+        assert_ne!(era(), Some(started));
+        // no hook inside era (it stays as the public copy): its body is checked to read started again after running
+        let src = include_str!("xtra_mutation.rs");
+        let body = &src[src.find("pub fn era()").unwrap()..];
+        assert!(body[..body.find("\n}").unwrap()].contains("c.running.load(SeqCst) == 0 && c.started.load(SeqCst) == started"), "started is read again after running");
     }
 }
