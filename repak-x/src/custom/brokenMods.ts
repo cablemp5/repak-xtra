@@ -282,7 +282,7 @@ const shown = (v?: Verdict) => (v && !dismissedIn(savedNow(), v) ? v : undefined
 export function dismissUpdateNotice(path: string) {
   const v = verdicts.get(norm(path))
   if (!dismissible(v)) return false
-  dismissals.dismiss(path, v!.stamp!)
+  dismissals.dismiss(path, v!.stamp!, v!.kind)
   void verdictsChanged()
   return true
 }
@@ -333,7 +333,7 @@ if (import.meta.env.DEV) {
   // a dismissed mod shows no notice of any kind, and every action guard still reads the verdict itself
   for (const kind of ['vfx', 'risky', 'broken', 'unknown'] as const) {
     const p = `C:/G/~mods/Dismissed_${kind}_9999999_P.pak`
-    const restore = devSeed!([{ path: p, kind, reason: 'x', stamp: 's' }], { [norm(p)]: { stamp: 's' } })
+    const restore = devSeed!([{ path: p, kind, reason: 'x', stamp: 's' }], { [norm(p)]: { stamp: 's', kind } })
     console.assert(verdictOf(p) === undefined && flaggedCount() === 0 && dismissible(rawVerdictOf(p)), `a dismissed ${verdictLabel(kind)} mod shows nothing`)
     console.assert(rawVerdictOf(p)?.kind === kind, `rawVerdictOf keeps the ${verdictLabel(kind)} verdict`)
     restore()

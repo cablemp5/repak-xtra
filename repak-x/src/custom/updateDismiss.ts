@@ -9,18 +9,21 @@ import { useSyncExternalStore } from 'react'
 import { modBase } from './loadoutIdentity'
 
 export const KEY = 'repakxtra.updateNotice.dismissed'
-/** What the dismissal was made against: the stamp of the verdict it hid. */
-export type Dismissal = { stamp: string }
+/** What the dismissal was made against: the stamp of the verdict it hid, and its kind. `kind` is missing on one saved
+ *  before kinds were kept: it takes the mod's kind when next read (endStale), so nothing hidden then shows again. */
+export type Dismissal = { stamp: string; kind?: string }
 export type Dismissals = Record<string, Dismissal>
 type Store = Pick<Storage, 'getItem' | 'setItem'>
 
 /** One key per mod: slashes, case, and on or off (.pak or .bak_repak) never make it another mod. */
 export const noticeKey = (path: string) => modBase(path.replace(/\//g, '\\').toLowerCase())
 
-/** Pure: whether `v` is dismissed in `saved`, whatever its kind. Only for the files and game build it was made against
- *  (the stamp): no stamp, no dismissal. */
-export const dismissedIn = (saved: Dismissals, v?: { path: string; kind: string; stamp?: string } | null) =>
-  Boolean(v && v.stamp && saved[noticeKey(v.path)]?.stamp === v.stamp)
+/** Pure: whether `v` is dismissed in `saved`. Only for the files and game build it was made against (the stamp) and the
+ *  kind it hid: a different notice on the same mod shows (Needs update that becomes Broken). No stamp, no dismissal. */
+export const dismissedIn = (saved: Dismissals, v?: { path: string; kind: string; stamp?: string } | null) => {
+  const d = v && v.stamp ? saved[noticeKey(v.path)] : undefined
+  return Boolean(d && d.stamp === v!.stamp && (d.kind === undefined || d.kind === v!.kind))
+}
 
 /** Pure: whether the Mod Updater leaves `v` out of Needs an update and its ticks for a dismissal. Only the kinds it counts
  *  (Needs update and May crash, brokenMods.ts needsUpdater): its other lists read the verdict as they always did. */
@@ -50,23 +53,26 @@ export function dismissals(store: () => Store | undefined) {
     subscribe: (l: () => void) => { listeners.add(l); return () => { listeners.delete(l) } },
     /** Whether this mod has a dismissal saved (it may be for a verdict it no longer has: endStale drops those). */
     saved: (path: string) => noticeKey(path) in read(),
-    dismiss: (path: string, stamp: string) => write({ ...read(), [noticeKey(path)]: { stamp } }),
+    dismiss: (path: string, stamp: string, kind: string) => write({ ...read(), [noticeKey(path)]: { stamp, kind } }),
     showAgain: (path: string) => {
       const saved = { ...read() }
       if (!(noticeKey(path) in saved)) return
       delete saved[noticeKey(path)]
       write(saved)
     },
-    /** Drops the dismissals that ended: their mod's verdict now has another stamp (its files or the game changed), and
-     *  ones saved without a stamp. A mod with no verdict in this check keeps its own (a check can leave a mod
-     *  out for now), and it never holds for another verdict anyway. */
+    /** Drops the dismissals that ended: their mod's verdict now has another stamp (its files or the game changed) or
+     *  another kind, and ones saved without a stamp. One saved without a kind takes the kind its mod has now. A mod with
+     *  no verdict in this check keeps its own (a check can leave a mod out for now), and it never holds for another
+     *  verdict anyway. */
     endStale: (verdicts: { path: string; kind: string; stamp?: string }[]) => {
       const saved = read()
       const now = new Map(verdicts.map(v => [noticeKey(v.path), v]))
       const ended = Object.keys(saved).filter(k => !saved[k]?.stamp || (now.has(k) && !dismissedIn(saved, now.get(k))))
-      if (!ended.length) return
+      const kinded = Object.keys(saved).filter(k => !ended.includes(k) && now.has(k) && saved[k]!.kind === undefined)
+      if (!ended.length && !kinded.length) return
       const kept = { ...saved }
       ended.forEach(k => delete kept[k])
+      kinded.forEach(k => { kept[k] = { ...saved[k]!, kind: now.get(k)!.kind } })
       write(kept)
     },
   }
@@ -86,20 +92,33 @@ if (import.meta.env.DEV) {
   const d = dismissals(() => ({ getItem: k => mem.get(k) ?? null, setItem: (k, v) => { mem.set(k, v) } }))
   const p = 'C:/G/~mods/Glow_9999999_P.pak'
   const glow = { path: p, kind: 'vfx', stamp: '7|100.1|200.2' }
-  d.dismiss(p, glow.stamp)
+  d.dismiss(p, glow.stamp, glow.kind)
   console.assert(dismissedIn(d.read(), glow) && dismissedIn(d.read(), { ...glow, path: p.replace('.pak', '.bak_repak') }), 'dismissed, and found from the mod turned off')
   console.assert(noticeKey('C:/G/~mods/Glow_9999999_P.bak_repak') === noticeKey('c:\\g\\~MODS\\glow_9999999_p.pak'), 'on, off, slashes and case are one mod')
   console.assert(!dismissedIn(d.read(), { ...glow, path: 'C:/G/~mods/Other_9999999_P.pak' }), 'another mod keeps its notice')
-  // every kind the notices show is hidden by one dismissal (owner decision 2026-12-07)
-  for (const kind of ['vfx', 'risky', 'broken', 'unknown']) console.assert(dismissedIn(d.read(), { ...glow, kind }), `a dismissed ${kind} notice is hidden`)
-  console.assert(leavesUpdater(d.read(), glow) && leavesUpdater(d.read(), { ...glow, kind: 'risky' }) && !leavesUpdater(d.read(), { ...glow, kind: 'broken' }) && !leavesUpdater(d.read(), { ...glow, kind: 'unknown' }), 'the Mod Updater leaves out only what it counts')
+  // every kind the notices show can be dismissed, and stays hidden while it is unchanged (owner decisions 2026-12-07)
+  const one = (kind: string) => ({ [noticeKey(p)]: { stamp: glow.stamp, kind } })
+  for (const kind of ['vfx', 'risky', 'broken', 'unknown']) console.assert(dismissedIn(one(kind), { ...glow, kind }), `a dismissed ${kind} notice stays hidden while unchanged`)
+  console.assert(leavesUpdater(one('vfx'), glow) && leavesUpdater(one('risky'), { ...glow, kind: 'risky' }) && !leavesUpdater(one('broken'), { ...glow, kind: 'broken' }) && !leavesUpdater(one('unknown'), { ...glow, kind: 'unknown' }), 'the Mod Updater leaves out only what it counts')
+  // a different notice on the same files and game shows: the dismissal was for the kind it hid, and it ends
+  console.assert(!dismissedIn(d.read(), { ...glow, kind: 'broken' }), 'a dismissed Needs update that becomes Broken shows Broken')
+  d.endStale([{ ...glow, kind: 'broken' }])
+  console.assert(!d.saved(p), 'and its dismissal ends')
+  // one saved before kinds were kept: it hides whatever the mod has when first read, and keeps that kind from then on
+  mem.set(KEY, JSON.stringify({ [noticeKey(p)]: { stamp: glow.stamp } }))
+  d.changed()
+  console.assert(dismissedIn(d.read(), { ...glow, kind: 'broken' }), 'an old dismissal without a kind stays hidden')
+  d.endStale([{ ...glow, kind: 'broken' }])
+  console.assert(d.read()[noticeKey(p)]?.kind === 'broken' && dismissedIn(d.read(), { ...glow, kind: 'broken' }), 'and gains its kind')
+  console.assert(!dismissedIn(d.read(), glow), 'then another kind shows')
+  d.dismiss(p, glow.stamp, glow.kind)
   // the stamp holds every file of the mod and the game build (xtra_broken.rs notice_stamp): another one is another verdict
   console.assert(!dismissedIn(d.read(), { ...glow, stamp: '7|100.1|200.3' }), 'a rewritten .ucas or a replaced .utoc ends it')
   console.assert(!dismissedIn(d.read(), { ...glow, stamp: '8|100.1|200.2' }), 'a game update ends it')
   console.assert(!dismissedIn(d.read(), { ...glow, stamp: undefined }) && !dismissedIn({ [noticeKey(p)]: { stamp: '' } }, { ...glow, stamp: '' }), 'no stamp, no dismissal')
   d.endStale([{ ...glow, stamp: '8|100.1|200.2' }])
   console.assert(!d.saved(p), 'a game update ends it in storage too')
-  d.dismiss(p, glow.stamp)
+  d.dismiss(p, glow.stamp, glow.kind)
   d.endStale([])
   console.assert(d.saved(p), 'a check that left the mod out keeps it')
   d.showAgain(p)
