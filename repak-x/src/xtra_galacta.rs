@@ -1440,12 +1440,16 @@ fn stage_manifest(content: &Path, lines: &[String], owner: &str, if_listed: bool
         };
         let mut have: HashSet<&str> = kept.split(|&b| b == b'\n')
             .filter_map(|line| std::str::from_utf8(line).ok())
-            .map(|line| line.strip_suffix('\r').unwrap_or(line))
+            .map(|line| line.trim_end_matches('\r'))
             .collect();
         let mut add: String = lost.into_iter().filter(|line| have.insert(*line)).map(|line| format!("{line}\r\n")).collect();
         if !add.is_empty() {
             use std::io::Write;
-            if !kept.is_empty() && !kept.ends_with(b"\n") { add.insert_str(0, "\r\n") } // after a write cut short
+            match kept.last() {
+                Some(b'\r') => add.insert(0, '\n'),
+                Some(b'\n') | None => {}
+                Some(_) => add.insert_str(0, "\r\n"),
+            }
             std::fs::OpenOptions::new().create(true).append(true).open(&replaced).and_then(|mut f| f.write_all(add.as_bytes()))
                 .map_err(|e| format!("Could not append Galacta's replaced rows to {}: {e}", replaced.display()))?;
         }
@@ -1947,6 +1951,23 @@ mod tests {
         stage_manifest(d.path(), &[next.into()], "G1", false).unwrap().unwrap().commit().unwrap();
         assert_eq!(std::fs::read(archive).unwrap(), [cut.as_slice(), b"\r\n", edit.as_bytes(), b"\r\n"].concat());
         for list in LISTS { assert!(std::fs::read_to_string(dir.join(list)).unwrap().lines().any(|l| l == next)) }
+    }
+
+    #[test]
+    fn a_row_is_archived_once_across_retries_after_a_split_crlf() {
+        let a = "1|2|/Game/C.C|C|y|0||/Game/A.A";
+        let b = "1|2|/Game/C.C|C|y|0||/Game/B.B";
+        for (ending, completed) in [("\r", "\r\n"), ("\r\r\n", "\r\r\n")] {
+            let (d, dir) = galacta_dir();
+            let archive = dir.join("skins.txt.repakxtra-replaced");
+            std::fs::write(&archive, format!("{a}{ending}")).unwrap();
+            std::fs::write(dir.join("skins.galacta"), "1|2|/Game/C.C|C|y|0||\r\n").unwrap();
+            for rows in [format!("{a}\r\n{b}\r\n"), format!("{a}\r\n")] {
+                std::fs::write(dir.join("skins.txt"), rows).unwrap();
+                stage_manifest(d.path(), &["1|2|/Game/M.M|M|repakxtra|0||".into()], "G1", false).unwrap().unwrap().commit().unwrap();
+            }
+            assert_eq!(std::fs::read_to_string(archive).unwrap(), format!("{a}{completed}{b}\r\n"));
+        }
     }
 
     #[test]
