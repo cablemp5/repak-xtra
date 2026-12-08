@@ -15,7 +15,7 @@ import { renameSource } from '../nexusSource'
 import { useUiPref } from '../uiPrefs'
 import { useScanRun } from '../scanProgress'
 import { raiseWindow } from '../raiseWindow'
-import { FIXED_EVENT, OPEN_LOADOUT_EVENT, SHOW_MOD_EVENT, fixInVfxWindow, openVfxWindow, utocOf, type Fixed } from './handoff'
+import { FIXED_EVENT, OPEN_LOADOUT_EVENT, SHOW_MOD_EVENT, fixInVfxWindow, openVfxWindow, type Fixed } from './handoff'
 import { onRunChange, runLock } from './prefs'
 import { Num } from '../motion'
 import './vfx.css'
@@ -126,7 +126,7 @@ export default function VfxNotice({ mods, reload }: { mods: Mod[]; reload: () =>
       {running
         ? <button type="button" className="btn-primary" onClick={() => void openVfxWindow()} title="The Mod Updater is updating mods: bring its window to the front">
             <ExternalLink size={14} aria-hidden="true" />Open Mod Updater</button>
-        : ready.length > 0 && <button type="button" className="btn-primary" onClick={() => fixInVfxWindow(ready.map(m => m.utoc_path || utocOf(m.path)), false, true)}
+        : ready.length > 0 && <button type="button" className="btn-primary" onClick={() => fixInVfxWindow(ready.map(m => m.path), false, true)}
             title="Open the Mod Updater with these mods ticked, ready to update">
             <RefreshCw size={14} aria-hidden="true" />{waiting ? `Update ${ready.length === 1 ? '1 mod' : `${ready.length} mods`}` : 'Update mods'}</button>}
     </div>

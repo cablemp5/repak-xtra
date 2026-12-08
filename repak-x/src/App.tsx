@@ -622,8 +622,8 @@ function App() {
     window.addEventListener(VFX_WINDOW_FAILED, failed)
     return () => window.removeEventListener(VFX_WINDOW_FAILED, failed)
   }, [])
-  const openVfxUpdaterWindow = (modUtocPath?: string | null) =>
-    fixInVfxWindow(modUtocPath ? [modUtocPath] : [], false).catch(e => { console.error('[VFX] Window error:', e); alert.error('Mod Updater did not open', String(e), { action: { label: 'Try again', onClick: () => openVfxUpdaterWindow(modUtocPath) } }) }) // repakxtra: said, not only logged
+  const openVfxUpdaterWindow = (modPath?: string | null) =>
+    fixInVfxWindow(modPath ? [modPath] : [], false).catch(e => { console.error('[VFX] Window error:', e); alert.error('Mod Updater did not open', String(e), { action: { label: 'Try again', onClick: () => openVfxUpdaterWindow(modPath) } }) }) // repakxtra: said, not only logged
 
   const openAssetExplorerWindow = async () => {
     try {
@@ -690,7 +690,7 @@ function App() {
       return
     }
 
-    await openVfxUpdaterWindow(utocPath)
+    await openVfxUpdaterWindow(mod.path)
   }
 
   // Global tooltips - replaces native browser tooltips with styled ones

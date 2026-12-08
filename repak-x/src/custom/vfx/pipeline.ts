@@ -117,6 +117,8 @@ export type VfxReport = {
 
 export type FixOptions = {
   modPath: string
+  /** The selected main file when the caller knows it. Safety turns off this copy. */
+  mainPath?: string
   usmapPath: string
   gamePaksPath: string
   /** Pack into this folder and stop there (the benchmark). Without it the fix goes beside the original. */
@@ -206,7 +208,7 @@ export async function fixVfxMod(o: FixOptions): Promise<VfxReport> {
   const direct = Boolean(o.decryptOnly) && !o.keepEncrypted && !o.outputDir
   const t0 = performance.now()
   const report: VfxReport = direct
-    ? { mod: o.modPath, name: stem(o.modPath).replace(/(_\d+)?_P$/i, ''), status: 'nothing', assets: [], warnings: [],
+    ? { mod: o.mainPath ?? o.modPath, name: stem(o.modPath).replace(/(_\d+)?_P$/i, ''), status: 'nothing', assets: [], warnings: [],
         counts: { updated: 0, same: 0, added: 0, passed: 0, left: 0, ownGame: 0, unreadable: 0, changes: 0, relaid: 0 }, ms: 0, steps: [] }
     : await rebuild(o)
   // a rebuild that found nothing forgets the last outcome once it is known that a decrypt does not follow, or that it worked
@@ -252,7 +254,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
   const filter = o.filter ?? DEFAULT_FILTER
   const log = o.log ?? (() => {})
   const t0 = performance.now()
-  const report: VfxReport = { mod: o.modPath, name: stem(o.modPath).replace(/(_\d+)?_P$/i, ''), status: 'failed', assets: [], warnings: [],
+  const report: VfxReport = { mod: o.mainPath ?? o.modPath, name: stem(o.modPath).replace(/(_\d+)?_P$/i, ''), status: 'failed', assets: [], warnings: [],
     counts: { updated: 0, same: 0, added: 0, passed: 0, left: 0, ownGame: 0, unreadable: 0, changes: 0, relaid: 0 }, ms: 0, steps: [] }
   let step = 0, stepAt = t0
   let layoutsTold = false // the layout pass told every file it was given (animations too) and none is unreadable
@@ -823,13 +825,14 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     // its kept outcome below). Only a run that proved the original crashes the game (every file matches the game, but in the old layout) takes
     // it out, as Safety says: off, never deleted, and its Needs update flag stays so the Library still says why
     if (report.status === 'nothing' && report.counts.relaid > 0 && o.safeOff !== false && !o.outputDir) {
-      const out = await retireUnsafe(o.modPath, report.error ?? 'It was made for an older game build and can crash it.')
+      const out = await retireUnsafe(o.mainPath ?? o.modPath, report.error ?? 'It was made for an older game build and can crash it.')
         .catch(e => {
           const why = refusal(e)
           if (why) { report.status = 'refused'; report.error = why } else report.offError = String(e)
           log(`Could not turn it off: ${why ?? e}`, 'warning')
           return false as const
         })
+      if (out) report.mod = out
       report.turnedOff = Boolean(out)
       if (out) log(`Turned ${stem(o.modPath)} off, so it cannot crash the game. Turn it back on in the Library to use it anyway.`, 'warning')
     }
