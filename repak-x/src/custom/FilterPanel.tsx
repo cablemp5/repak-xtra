@@ -92,7 +92,12 @@ export default function FilterPanel(p: Props) {
     return (
       <>
         {/* a first read's guessed heading takes no focus or click: it may go away when the details land */}
-        <button type="button" className="fp-section-label fp-section-btn" aria-expanded={open} onClick={() => fold(id)} ref={el => el?.toggleAttribute('inert', guessed)}>
+        <button type="button" className="fp-section-label fp-section-btn" aria-expanded={open} onClick={() => fold(id)}
+          ref={el => {
+            el?.toggleAttribute('inert', guessed)
+            const held = reserved[modsRoot()], panel = el?.nextElementSibling
+            if (el && panel && guessed && held) held[`${id}Slot`] = panel.getBoundingClientRect().bottom - el.getBoundingClientRect().top
+          }}>
           {label}{!open && picked > 0 && <span className="fp-section-picked">{picked} on</span>}
           <ChevronRight size={14} className="fp-section-caret" aria-hidden="true" />
         </button>
@@ -140,7 +145,10 @@ export default function FilterPanel(p: Props) {
   const known = skeleton ? savedShapes()[root] ?? null : null
   const shape = skeleton ? skeletonShape(known, p.loadingCount ?? 0) : null
   const guessed = skeleton && !known
+  for (const k of Object.keys(reserved)) if (k !== root) delete reserved[k] // held for one visit of one folder only
   const kept = guessed ? (reserved[root] = {}) : skeleton ? null : reserved[root] ?? null
+  // a guessed section the library turns out not to have keeps its slot as blank space for the visit
+  const spacer = (id: string) => kept?.[`${id}Slot`] ? <div className="fp-held" aria-hidden="true" style={{ height: kept[`${id}Slot`] }} /> : null
   const heroRows = Math.min(COLLAPSED_HEROES, heroes.length) + specials.length
   useEffect(() => {
     if (skeleton || !root) return
@@ -173,7 +181,7 @@ export default function FilterPanel(p: Props) {
 
       {/* this folder is still being read: Heroes and Types hold their place with the rows they had after its last read,
           and the same heading buttons stay mounted, so focus and folds carry over */}
-      {(shape ? shape.h > 0 : heroes.length > 0 || specials.length > 0) && section('heroes', 'Heroes', p.selectedCharacters.size, shape
+      {(shape ? shape.h > 0 : heroes.length > 0 || specials.length > 0) ? section('heroes', 'Heroes', p.selectedCharacters.size, shape
         ? <>{skeletonRows(shape.h, true)}
             {shape.more && <div className="fp-more sk-row fp-sk-more" aria-hidden="true"><span className="sk-line" /></div>}</>
         : <>
@@ -213,9 +221,9 @@ export default function FilterPanel(p: Props) {
       )}
       {specials.map(s => row(s, SPECIAL[s], undefined, p.selectedCharacters.has(s),
         () => p.setSelectedCharacters(toggled(p.selectedCharacters, [s])), <span className="fp-avatar fp-avatar-empty" />))}
-      </>)}
+      </>) : spacer('heroes')}
 
-      {(shape ? shape.t > 0 : p.availableCategories.length > 0) && section('types', 'Types', p.selectedCategories.size, shape
+      {(shape ? shape.t > 0 : p.availableCategories.length > 0) ? section('types', 'Types', p.selectedCategories.size, shape
         ? skeletonRows(shape.t, false)
         : <>
       {p.availableCategories.filter(cat => cat !== GALACTA).map(cat =>
@@ -226,7 +234,7 @@ export default function FilterPanel(p: Props) {
         () => p.setSelectedCategories(toggled(p.selectedCategories, [NEXUS_TYPE])), <img src={nexusLogo} alt="" className="fp-logo" />)}
       {p.availableCategories.includes(GALACTA) && row(GALACTA, GALACTA, typeCounts[GALACTA], p.selectedCategories.has(GALACTA),
         () => p.setSelectedCategories(toggled(p.selectedCategories, [GALACTA])), <i className="fp-logo pg-logo" aria-hidden="true" />)}
-      </>)}
+      </>) : spacer('types')}
     </div>
   )
 }
