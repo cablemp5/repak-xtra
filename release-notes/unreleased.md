@@ -1,7 +1,9 @@
+- Changed each Sounds slot to show Built in or Browse on its right, and its hero or speaker icon to play the selected sound: Play on hover, a loader until the sound starts, then Stop
+- Changed the built-in sounds to play equally loud and start at once, with no description beside each one
+- Changed the Sounds page to put search, the count, and Make mod in one toolbar row with no title row
 - Added lobby meshes, skin card portraits, and per-mod portrait settings to the Galacta Converter
 - Fixed Galacta copies losing their source mod and portrait setting after an update, a failed update, or a Restore from Recently deleted
 - Added build status to each built-in before you turn it on, with a time estimate after its first measured build
-- Changed sound slot icons to play the selected sound, with Built in and Browse below each slot
 - Added a Sounds tab that replaces hit, kill, killstreak, healing, kill feed, alert, match, and announcer sounds with your own .wav, .mp3, or .ogg files or 16 built-in sounds, and makes them into a mod you install from the install card
 - Added the game's own log to Settings > Crash reports: where and as which hero it crashed, the last 10 seconds of game events, the errors near the end, which mods the game loaded, and Copy log and Save log with your user name, account ids, and login tokens taken out
 - Fixed the game crashing on a headshot or bodyshot hit when a Sounds tab mod replaced those sounds
@@ -140,4 +142,5 @@
 - Fixed a mod whose name ends in .pak_disabled, or one turned off by an older Repak X, counting as a different mod when turned on or off, so its tags and duplicate check now follow it
 - Fixed Export as zip renaming a turned-off mod whose own name ends in .pak_disabled and leaving out its .utoc and .ucas
 - Fixed tags, loadouts, and the Nexus source of a mod an older Repak X turned off not showing after the update that keeps it one mod: they move to it on the first scan
+- Fixed emote previews playing no sound when reading the game's sound names timed out after a game update: a timed-out read is tried once more on its own, and a read that still fails shows an error instead of saving a wrong preview
 - Changed the Galacta Converter's portrait controls to one Always, Mod's own, or Off setting on top and a menu on each row that names the skin card the mod gets, so one mod can use a different choice
