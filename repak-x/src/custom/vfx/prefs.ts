@@ -17,10 +17,10 @@ export type Safety = 'off' | 'on'
 /** What happens to a mod known to crash the game that the updater has nothing to rebuild: off (the default) or left on.
  *  Never deleted, and never applied to a failed update, which leaves the mod as it was. */
 export const readSafety = (): Safety => (localStorage.getItem(SAFE_OFF) === '0' ? 'on' : 'off')
-/** Turns the mod off (xtra_safe_off.rs keeps it off, with why). 'off', or false when it was already off. Throws when it
+/** Turns the mod off (xtra_safe_off.rs keeps it off, with why). Its new path, or null when it was already off. Throws when it
  *  could not be turned off. Its Needs update flag stays. */
-export async function retireUnsafe(modPath: string, reason: string): Promise<'off' | false> {
-  return (await invoke<string | null>('xtra_vfx_turn_off', { modPath, reason })) ? 'off' : false
+export async function retireUnsafe(modPath: string, reason: string): Promise<string | null> {
+  return invoke<string | null>('xtra_vfx_turn_off', { modPath, reason })
 }
 export const REPAIR_POLICY = 'repakxtra.vfx.repairPolicy'
 export type RepairPolicy = 'strict' | 'bestEffort'

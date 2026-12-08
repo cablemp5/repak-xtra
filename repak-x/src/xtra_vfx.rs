@@ -1279,6 +1279,10 @@ pub async fn xtra_vfx_place(source: String, staged_base: String, turn_off_origin
     }).await
 }
 
+fn enabled_for_turn_off(requested: &Path, pak: &Path) -> bool {
+    (!crate::xtra_bundle::is_main(requested) || crate::xtra_bundle::same_name(requested, pak)) && pak.is_file()
+}
+
 /// Turns the mod at `mod_path` (its .utoc, .pak or .bak_repak) off when it is on: what an update could not make safe,
 /// and a May crash mod the updater cannot rebuild, stay off rather than crash the game. Its off copy, or None when it
 /// was off already. Not while the game runs, as every other mod change. `reason` keeps it off (xtra_safe_off.rs) until
@@ -1287,11 +1291,12 @@ pub async fn xtra_vfx_place(source: String, staged_base: String, turn_off_origin
 pub async fn xtra_vfx_turn_off(window: Window, mod_path: String, reason: Option<String>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Option<String>, String> {
     repairable(Path::new(&mod_path))?;
     let pak = crate::xtra_bundle::companion(Path::new(&mod_path), "pak");
-    if pak.is_file() {
+    let on = enabled_for_turn_off(Path::new(&mod_path), &pak);
+    if on {
         crate::xtra_mutation::free().and_then(|()| crate::xtra_identity::upstream_guard()).map_err(crate::xtra_ops::refused)?;
         crate::xtra_lock::change(&[&pak]).map_err(crate::xtra_ops::refusal)?; // toggle_file asks again
     }
-    let on = pak.is_file();
+    let on = on && pak.is_file();
     let mods_dir = state.lock().unwrap().game_path.clone();
     if on {
         crate::toggle_mod(pak.to_string_lossy().to_string(), window, state).await
@@ -1732,6 +1737,18 @@ pub async fn xtra_vfx_stale(mod_path: String, game_paks: String, files: Vec<Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn turning_off_a_disabled_main_leaves_its_enabled_sibling_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let on = dir.path().join("Glow.pak");
+        let off = on.with_extension("bak_repak");
+        std::fs::write(&on, []).unwrap();
+        std::fs::write(&off, []).unwrap();
+        assert!(!enabled_for_turn_off(&off, &on));
+        assert!(enabled_for_turn_off(&on, &on));
+        assert!(enabled_for_turn_off(&on.with_extension("utoc"), &on));
+    }
 
     #[test]
     fn any_file_of_a_mod_replaced_is_another_mod() {

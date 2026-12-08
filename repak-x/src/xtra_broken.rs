@@ -1043,11 +1043,7 @@ pub(crate) fn game_identity_now(containers: &[(PathBuf, u64, u64)]) -> Option<St
 /// in 16 hex digits (FNV-1a, stable across builds of the app). A container removed or replaced is another build, even
 /// when the newest date stays the same.
 pub(crate) fn game_identity(containers: &[(PathBuf, u64, u64)]) -> String {
-    // a payload replaced beside an untouched .utoc is another build too (build_key keeps the .utoc's settled time while the
-    // sizes stay, so it misses that). A same-size replacement with its time set back goes unseen: telling it apart would
-    // mean hashing the whole payload, tens of GB at every game update
-    // and each container's payload by its size and its own write time (never the settled one): any change to it is another
-    // build. A time-only touch (a verify) ends a dismissal too, which only ever shows a notice again
+    // Payload size and write time miss a same-size replacement whose original timestamp was restored.
     let payloads: String = containers.iter().map(|(p, ..)| std::fs::metadata(p.with_extension("ucas")).ok().map_or("-".into(), |m| format!("{}.{}", m.len(), m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos())))).collect::<Vec<_>>().join(",");
     let hash = format!("{}#{payloads}", build_key(containers)).bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
     format!("{hash:016x}")
@@ -1060,6 +1056,18 @@ pub(crate) fn game_identity(containers: &[(PathBuf, u64, u64)]) -> String {
 pub enum Answer {
     List(Vec<Shown>),
     Judged { verdicts: Vec<Shown>, judged: Vec<String> },
+}
+
+fn listed_details<'a>(path: &'a str, read: Result<crate::ModDetails, String>, incomplete: &mut HashSet<&'a str>) -> Option<crate::ModDetails> {
+    let details = read.ok();
+    if details.as_ref().is_none_or(|d| d.unlisted) { incomplete.insert(path); }
+    details
+}
+
+// An incomplete listing can establish a verdict from the files it read, but cannot clear a notice.
+fn judged_paths(paths: &[String], incomplete: &HashSet<&str>, verdicts: &[Verdict]) -> Vec<String> {
+    let findings: HashSet<_> = verdicts.iter().map(|v| v.path.as_str()).collect();
+    paths.iter().filter(|p| !incomplete.contains(p.as_str()) || findings.contains(p.as_str())).cloned().collect()
 }
 
 /// repakxtra: what xtra_broken_mods hands the frontend: the verdict, and what a dismissal of it is made against
@@ -1631,11 +1639,11 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
         // any other mod a stale package says nothing, and neither do its other marks: the Mod Updater would fail on the stale one
         let marks_of = |utoc: &Path, emote: bool| marked.get(utoc).filter(|&&(_, _, s)| emote || s == 0).copied().filter(|(damaged, moved, stale)| damaged + moved + stale > 0 && (emote || crate::xtra_uat_cli::saved(utoc, &paks).is_some())).unwrap_or_default();
         let is_emote = |path: &Path| crate::compute_mod_details(&path.to_path_buf(), &state).is_ok_and(|d| d.files.iter().any(|f| is_package(f) && is_animation(&match_key(f))));
-        let unjudged = std::cell::RefCell::new(Vec::<String>::new());
+        let mut incomplete = HashSet::new();
         let mut verdicts = mod_paths
             .iter()
             .filter_map(|p| {
-                if stop() { unjudged.borrow_mut().push(p.clone()); return None; } // not judged: says nothing about a dismissal
+                if stop() { incomplete.insert(p.as_str()); return None; } // not judged: says nothing about a dismissal
                 let path = PathBuf::from(p);
                 if crate::xtra_setup::is_managed_loader(&path) { return None; }
                 // repakxtra: another app's built-in is judged by the game build its app last built it for
@@ -1679,9 +1687,9 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
                 }
                 // its classes are still to be read: no badge yet, never one that lacks what they say
                 let utoc = companion(&path, "utoc");
-                let Ok(details) = crate::compute_mod_details(&path, &state) else { unjudged.borrow_mut().push(p.clone()); return None }; // a locked file: not judged
+                let details = listed_details(p, crate::compute_mod_details(&path, &state), &mut incomplete)?;
                 let emote = details.files.iter().any(|f| is_package(f) && is_animation(&match_key(f)));
-                if emote && unread.contains(&utoc) { unjudged.borrow_mut().push(p.clone()); return None; } // its classes unread: not judged
+                if emote && unread.contains(&utoc) { incomplete.insert(p.as_str()); return None; } // its classes unread: not judged
                 let marks = marks_of(&utoc, emote);
                 let vfx = details.category == "VFX";
                 let facts = Facts {
@@ -1787,8 +1795,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
         }
         // repakxtra: each with what a dismissal of it is made against (a few file times)
         let mut parts = Parts::default();
-        let unjudged = unjudged.into_inner();
-        let judged_paths: Vec<String> = mod_paths.iter().filter(|p| !unjudged.contains(p)).cloned().collect();
+        let judged_paths = judged_paths(&mod_paths, &incomplete, &verdicts);
         Ok(answer(verdicts.into_iter().map(|v| Shown { stamp: build_id.as_deref().map(|g| notice_stamp_in(Path::new(&v.path), g, &mut parts)), verdict: v }).collect(), judged_paths))
     })
     .await
@@ -1798,6 +1805,23 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn partial_listings_need_a_verdict_to_end_a_dismissal() {
+        let paths = ["clean.pak", "partial.pak", "partial-with-finding.pak"].map(String::from);
+        let mut incomplete = HashSet::new();
+        for path in &paths {
+            let mut read: crate::ModDetails = serde_json::from_value(serde_json::json!({
+                "mod_name": "mod", "mod_type": "", "character_name": "", "category": "", "character_id": "",
+                "file_count": 0, "total_size": 0, "files": [], "is_iostore": true, "is_encrypted": false,
+                "has_blueprint": false, "is_hybrid": false
+            })).unwrap();
+            read.unlisted = path.starts_with("partial");
+            assert!(listed_details(path, Ok(read), &mut incomplete).is_some());
+        }
+        let verdicts = [stale_verdict("partial-with-finding.pak", 1)];
+        assert_eq!(judged_paths(&paths, &incomplete, &verdicts), ["clean.pak", "partial-with-finding.pak"]);
+    }
 
     /// What the Library's listing spends on the dismissal stamps of 400 IoStore mods in one folder (main_tauri get_mods):
     ///   cargo test -p repak-x --bin REPAK-X notice_stamp_cost_of_a_listing -- --ignored --nocapture
