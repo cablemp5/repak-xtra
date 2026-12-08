@@ -6,7 +6,7 @@ import { Check, ChevronRight } from 'lucide-react'
 import { resolveHeroImage, useHeroImages } from '../utils/heroImages'
 import { NEXUS_TYPE, sourceOf, useNexusVersion } from './nexusSource'
 import { useUiPref } from './uiPrefs'
-import { loadoutable, modKey } from './loadoutStore'
+import { loadoutable, modKey, useView } from './loadoutStore'
 import { modsRoot } from './loadoutIdentity'
 import { heroLabel } from './silhouettes'
 import { firstRun, savedItem } from './storageCarryOver'
@@ -96,7 +96,8 @@ export default function FilterPanel(p: Props) {
           ref={el => {
             el?.toggleAttribute('inert', guessed)
             const held = reserved[modsRoot()], panel = el?.nextElementSibling
-            if (el && panel && guessed && held) held[`${id}Slot`] = panel.getBoundingClientRect().bottom - el.getBoundingClientRect().top
+            const slot = el && panel ? panel.getBoundingClientRect().bottom - el.getBoundingClientRect().top : 0
+            if (guessed && held && slot > 0) held[`${id}Slot`] = slot // never a hidden Library's zero
           }}>
           {label}{!open && picked > 0 && <span className="fp-section-picked">{picked} on</span>}
           <ChevronRight size={14} className="fp-section-caret" aria-hidden="true" />
@@ -104,7 +105,7 @@ export default function FilterPanel(p: Props) {
         <div className="t-acc-panel" data-open={open} ref={el => el?.toggleAttribute('inert', !open)}>
           {/* a first read's guessed rows: their height is measured, and the real rows keep it (scrolling inside when longer)
               for the rest of the visit, so nothing below moves when the details land */}
-          <div className="t-acc-panel-inner" ref={el => { const held = reserved[modsRoot()]; if (el && guessed && open && held) held[id] = el.offsetHeight }}
+          <div className="t-acc-panel-inner" ref={el => { const held = reserved[modsRoot()]; if (el?.offsetHeight && guessed && open && held) held[id] = el.offsetHeight }}
             style={!guessed && open && kept?.[id] ? { height: kept[id], overflowY: 'auto' } : undefined}>{body}</div>
         </div>
       </>
@@ -139,6 +140,7 @@ export default function FilterPanel(p: Props) {
   const active = p.selectedCharacters.size + p.selectedCategories.size
   // while this folder is read, never the last folder's rows: they would say nothing about the mods listed now
   const skeleton = Boolean(p.loading)
+  useView() // a render when the Library shows again: the measuring refs then see real heights, not a hidden panel's zero
   const root = modsRoot()
   // the Types rows drawn below, under the same condition that draws the section
   const typeRows = p.availableCategories.length === 0 ? 0 : p.availableCategories.filter(cat => cat !== GALACTA).length + (showNexus && nexusCount > 0 ? 1 : 0) + (p.availableCategories.includes(GALACTA) ? 1 : 0)
@@ -146,7 +148,7 @@ export default function FilterPanel(p: Props) {
   const shape = skeleton ? skeletonShape(known, p.loadingCount ?? 0) : null
   const guessed = skeleton && !known
   for (const k of Object.keys(reserved)) if (k !== root) delete reserved[k] // held for one visit of one folder only
-  const kept = guessed ? (reserved[root] = {}) : skeleton ? null : reserved[root] ?? null
+  const kept = guessed ? (reserved[root] ??= {}) : skeleton ? null : reserved[root] ?? null
   // a guessed section the library turns out not to have keeps its slot as blank space for the visit
   const spacer = (id: string) => kept?.[`${id}Slot`] ? <div className="fp-held" aria-hidden="true" style={{ height: kept[`${id}Slot`] }} /> : null
   const heroRows = Math.min(COLLAPSED_HEROES, heroes.length) + specials.length
@@ -168,7 +170,7 @@ export default function FilterPanel(p: Props) {
   )
 
   return (
-    <div className="filter-panel" ref={el => { if (el && guessed && reserved[root]) reserved[root].panel = el.offsetHeight }}
+    <div className="filter-panel" ref={el => { const held = reserved[root]; if (el?.offsetHeight && guessed && held) held.panel = el.offsetHeight }}
       style={!skeleton && kept?.panel ? { minHeight: kept.panel } : undefined}>{/* also held: a guessed section the library turns out not to have */}
       <div className="fp-head">
         <span className="fp-title">Filters</span>
