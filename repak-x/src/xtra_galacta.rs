@@ -1290,7 +1290,7 @@ impl Manifest {
 }
 
 const LISTS: [&str; 2] = ["skins.galacta", "skins.txt"]; // the game's first choice first
-/// The kinds of <list>.repakxtra-<kind> this converter writes. Any other one stops a run (stage_manifest).
+/// Kinds recognized for both lists. The scan also passes skins.galacta.repakxtra-cleanup to the saved-copy check.
 const SIDE_FILES: [&str; 6] = ["new", "old", "published", "restore", "restore-tmp", "replaced"];
 
 fn side(file: &Path, ext: &str) -> PathBuf {
@@ -1358,35 +1358,60 @@ fn stage_manifest(content: &Path, lines: &[String], owner: &str, if_listed: bool
     let mut left: Vec<PathBuf> = LISTS.iter().flat_map(|name| ["repakxtra-new", "repakxtra-old", "repakxtra-published", "repakxtra-restore-tmp"].map(|ext| (name, ext)))
         .filter(|&(name, ext)| !(owed(name) && (ext == "repakxtra-old" || ext == "repakxtra-published")))
         .map(|(name, ext)| at(name, ext)).filter(|p| p.exists()).collect();
-    for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
-        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-        let kind = LISTS.iter().find_map(|list| name.strip_prefix(&format!("{list}.repakxtra-")));
-        if kind.is_some_and(|k| !SIDE_FILES.contains(&k)) { left.push(entry.path()) }
+    let scan_error = |e| format!("Could not scan {} for files left beside Galacta's skin lists ({e}). {}", dir.display(), now());
+    match std::fs::read_dir(&dir) {
+        Ok(entries) => for entry in entries {
+            let entry = entry.map_err(scan_error)?;
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            let kind = LISTS.iter().find_map(|list| name.strip_prefix(&format!("{list}.repakxtra-")));
+            if kind.is_some_and(|k| !SIDE_FILES.contains(&k)) { left.push(entry.path()) }
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound
+            && std::fs::symlink_metadata(&dir).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) => {}
+        Err(e) => return Err(scan_error(e)),
     }
     if !left.is_empty() {
         // Quiet cleanup: a run that closed before its first rename left only its staged lists and saved copies, and every
         // list still equals its saved copy byte for byte (or it and its copy are both missing: staging writes a copy of
-        // every list it finds before its staged list). Those copies go and the run goes on from a clean folder. It only
-        // deletes copies, never writes a list, and everything below reads both lists again.
-        let copies: Vec<PathBuf> = ["repakxtra-new", "repakxtra-old"].iter().flat_map(|ext| LISTS.map(|name| at(name, ext))).filter(|p| p.exists()).collect();
+        // every list it finds before its staged list). Those copies go and the run goes on from a clean folder. It
+        // touches only copies, never writes a list, and everything below reads both lists again.
+        let copies: Vec<PathBuf> = ["repakxtra-new", "repakxtra-old"].iter().flat_map(|ext| LISTS.map(|name| at(name, ext))).filter(|p| left.contains(p)).collect();
+        let pending = at(LISTS[0], "repakxtra-cleanup");
+        let pending_exists = left.contains(&pending);
+        let first_old = at(LISTS[0], "repakxtra-old");
         let missing = |r: &std::io::Result<Vec<u8>>| r.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
-        let untouched = LISTS.iter().all(|name| match (std::fs::read(dir.join(name)), std::fs::read(at(name, "repakxtra-old"))) {
-            (Ok(list), Ok(copy)) => list == copy,
-            (list, copy) => missing(&list) && missing(&copy),
+        let untouched = LISTS.iter().all(|&name| {
+            let list = std::fs::read(dir.join(name));
+            let copy = std::fs::read(at(name, "repakxtra-old"));
+            if name == LISTS[0] && pending_exists {
+                return list.as_ref().is_ok_and(|live| std::fs::read(&pending).is_ok_and(|saved| &saved == live)
+                    && (missing(&copy) || copy.as_ref().is_ok_and(|saved| saved == live)));
+            }
+            match (list, copy) {
+                (Ok(list), Ok(copy)) => list == copy,
+                (list, copy) => missing(&list) && missing(&copy),
+            }
         });
-        if copies.len() != left.len() || LISTS.iter().any(|name| owed(name)) || !untouched {
+        if copies.len() + usize::from(pending_exists) != left.len() || LISTS.iter().any(|name| owed(name)) || !untouched {
             let left: Vec<String> = left.iter().map(|p| p.display().to_string()).collect();
             return Err(format!("An earlier run left {} beside Galacta's skin lists. {} {advice}", listed(&left), now()));
         }
-        let mut gone = Vec::new(); // saved copies already deleted, put back if a later delete fails so a retry can compare again
+        // Keep the first snapshot on disk until the last one is gone. A failed delete never needs a write to undo it.
+        let keep_first = copies.contains(&first_old) && copies.contains(&at(LISTS[1], "repakxtra-old"));
         for copy in &copies { // staged lists first, saved copies last
-            let bytes = std::fs::read(copy);
+            if copy == &first_old && keep_first && !pending_exists {
+                let save = std::fs::File::open(copy).and_then(|mut src| {
+                    std::io::copy(&mut src, &mut std::fs::File::create_new(&pending)?)
+                });
+                save.map_err(|e| format!("Could not save {} in {} before cleanup ({e}). {}", copy.display(), pending.display(), now()))?;
+            }
             if let Err(e) = std::fs::remove_file(copy) {
-                for (back, bytes) in &gone { let _ = std::fs::write(back, bytes); }
                 return Err(format!("Could not delete {}, a copy an earlier run left beside Galacta's skin lists ({e}). {} Close whatever has it open and run the conversion again.",
                     copy.display(), now()));
             }
-            if let (true, Ok(bytes)) = (copy.to_string_lossy().ends_with("repakxtra-old"), bytes) { gone.push((copy, bytes)) }
+        }
+        if keep_first || pending_exists {
+            std::fs::remove_file(&pending).map_err(|e| format!("Could not delete {} after cleaning up the other copies ({e}). {} {advice}", pending.display(), now()))?;
         }
     }
     if LISTS.iter().any(|name| owed(name)) { // both lists must be readable before an owed restore replaces one
@@ -1885,6 +1910,69 @@ mod tests {
         assert!(e.contains("run the conversion again"), "{e}");
         for list in LISTS { assert_eq!(std::fs::read_to_string(dir.join(list)).unwrap(), "1|2|/Game/C.C|C|y|0\r\n", "{list}") }
         stage_manifest(d.path(), &["1|2|/Game/N.N|N|repakxtra|0||".into()], "G2", false).expect("the retry converts").unwrap().commit().unwrap();
+    }
+
+    #[test]
+    fn cleanup_interrupted_between_saved_copies_keeps_both_originals() {
+        let (d, dir) = galacta_dir();
+        let first = "1|2|/Game/A.A|First|x|0\r\n";
+        let second = "1|2|/Game/B.B|Second|y|0\r\n";
+        for (list, rows) in LISTS.into_iter().zip([first, second]) {
+            std::fs::write(dir.join(list), rows).unwrap();
+        }
+        let line = ["1|2|/Game/M.M|M|repakxtra|0||".to_string()];
+        drop(stage_manifest(d.path(), &line, "G1", false).unwrap().unwrap());
+        for list in LISTS { std::fs::remove_file(dir.join(format!("{list}.repakxtra-new"))).unwrap(); }
+        let old = dir.join("skins.galacta.repakxtra-old");
+        let marked = dir.join("skins.galacta.repakxtra-cleanup");
+        std::fs::rename(&old, &marked).unwrap();
+
+        std::fs::write(&old, "another saved copy").unwrap();
+        let before = snapshot(&dir);
+        let e = stage_manifest(d.path(), &line, "G1", false).err().expect("two saved copies");
+        assert_stop(&e, &dir, &["skins.galacta.repakxtra-old", "skins.galacta.repakxtra-cleanup", "skins.txt.repakxtra-old"]);
+        assert_eq!(snapshot(&dir), before);
+        std::fs::remove_file(old).unwrap();
+
+        stage_manifest(d.path(), &line, "G1", false).expect("the retry converts").unwrap().commit().unwrap();
+        for list in LISTS { assert_eq!(std::fs::read_to_string(dir.join(list)).unwrap(), format!("{first}{second}{}\r\n", line[0])); }
+        assert_eq!(std::fs::read_to_string(dir.join("skins.galacta.bak")).unwrap(), first);
+        assert_eq!(std::fs::read_to_string(dir.join("skins.txt.bak")).unwrap(), second);
+        assert!(!marked.exists());
+    }
+
+    #[test]
+    fn a_failed_folder_scan_names_the_folder_and_changes_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let parent = d.path().join("Marvel");
+        std::fs::create_dir(&parent).unwrap();
+        let dir = parent.join("ProjectGalacta");
+        std::fs::write(&dir, b"keep").unwrap();
+        let before = snapshot(&parent);
+        let e = stage_manifest(d.path(), &[], "G1", true).err().expect("the scan stops the run");
+        assert!(e.contains(&format!("Could not scan {}", dir.display())), "{e}");
+        assert_eq!(snapshot(&parent), before);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_failed_archive_append_names_the_file_and_keeps_both_rows() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (d, dir) = galacta_dir();
+        let archive = dir.join("skins.txt.repakxtra-replaced");
+        let archived = "1|2|/Game/C.C|Earlier|z|0\r\n";
+        let losing = "1|2|/Game/C.C|Custom|y|0\r\n";
+        std::fs::write(&archive, archived).unwrap();
+        std::fs::write(dir.join("skins.galacta"), "1|2|/Game/C.C|Game|x|0\r\n").unwrap();
+        std::fs::write(dir.join("skins.txt"), losing).unwrap();
+        let before = snapshot(&dir);
+        let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(&archive).unwrap();
+        let e = stage_manifest(d.path(), &[], "G1", false).err().expect("the append is blocked");
+        assert!(e.contains("append") && e.contains(&archive.display().to_string()), "{e}");
+        assert_eq!(snapshot(&dir), before);
+        drop(held);
+        stage_manifest(d.path(), &[], "G1", false).unwrap().unwrap().commit().unwrap();
+        assert_eq!(std::fs::read_to_string(archive).unwrap(), format!("{archived}{losing}"));
     }
 
     #[test]
