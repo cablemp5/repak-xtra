@@ -82,8 +82,9 @@ button, input, select, textarea, .MuiButton-root { font-family: inherit !importa
 }
 /* A dialog that takes focus itself (tabIndex -1, so keys reach it) gets no ring: a ring round the whole box reads as an error border */
 .app [role="dialog"][tabindex="-1"]:focus-visible, .vf-window .op-modal:focus-visible { outline: none !important; }
-/* Read by screen readers, never seen: dialog names, toast announcements (toastA11y.tsx), a mod's folder beside a twin name */
-.xtra-sr-only { position: absolute !important; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+/* Read by screen readers, never seen: dialog names, toast announcements (toastA11y.tsx), a mod's folder beside a twin name.
+   clip beside clip-path: the older form, which layout checks that skip hidden text still look for */
+.xtra-sr-only { position: absolute !important; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
 
 /* ---------- header ---------- */
 .titlebar, .header {
@@ -1218,7 +1219,7 @@ html:not([data-view="library"]) .container > :is(.vfx-notice, .gl-notice) { marg
 /* Home | Library tabs in the header */
 .view-tabs { display: inline-flex; padding: 2px; gap: 2px; margin-left: 20px; align-self: center;
   background: var(--bg-dark); border: 1px solid var(--panel-border); border-radius: var(--quiet-radius); }
-.view-tabs button { height: 32px !important; min-height: 0 !important; padding: 0 16px !important; border: none !important; border-radius: 6px !important;
+.view-tabs button { height: 32px !important; min-height: 0 !important; padding: 0 20px !important; border: none !important; border-radius: 6px !important;
   background: transparent !important; color: var(--text-secondary) !important; font-size: 13px !important; font-weight: 500 !important; }
 .view-tabs button:hover { color: var(--text-primary) !important; }
 .view-tabs button[aria-selected="true"] { background: var(--bg-lighter) !important; color: var(--text-primary) !important; }
@@ -1452,6 +1453,10 @@ html[data-motion="off"] .snd-icon.has-portrait::after { transition: none; }
 }
 .lo-screen-head[data-compact] { grid-template-columns: minmax(160px, 360px) auto minmax(0, 1fr) auto; grid-template-areas: "title title title title" "search show . view" "tools tools tools tools"; }
 .lo-screen-head[data-compact] .lo-head-tools { min-width: 0; justify-content: flex-start; }
+/* No title row (the Loadouts screen): the tab names the page, so the toolbar row is the head's first row */
+.lo-screen-head.is-untitled { grid-template-areas: "search show . tools view"; }
+@media (max-width: 1100px) { .lo-screen-head.is-untitled { grid-template-areas: "search show . view" "tools tools tools tools"; } }
+.lo-screen-head.is-untitled[data-compact] { grid-template-areas: "search show . view" "tools tools tools tools"; }
 .lo-search { width: 220px; padding-right: 4px; }
 .lo-search .lo-icon { width: 24px; height: 24px !important; }
 .lp-types { display: flex; flex-wrap: wrap; gap: 4px; }
@@ -1591,8 +1596,8 @@ html[data-view="library"] .container > .main-panels { animation: t-page-from-rig
 .view-tabs button[aria-selected="true"] { background: transparent !important; }
 /* each tab as wide as its label (custom/segSlide.ts measures the pill under the picked one), a little tighter in a
    narrow window so four tabs and the header buttons fit at the 1200x800 minimum */
-@media (max-width: 1100px) { .view-tabs button { padding: 0 12px !important; } }
-.view-tabs:has(> button:nth-child(5)) button { padding: 0 12px !important; }   /* five tabs: the same tighter fit at every width */
+@media (max-width: 1100px) { .view-tabs button { padding: 0 16px !important; } }
+.view-tabs:has(> button:nth-child(5)) button { padding: 0 14px !important; }   /* five tabs: a tighter fit at every width */
 /* The same pill on every segmented bar (custom/segSlide.ts measures the picked button into --seg-x/y/w/h) */
 .has-seg-pill { position: relative; isolation: isolate; }
 .has-seg-pill::before { content: ''; position: absolute; top: 0; left: 0; z-index: -1; width: var(--seg-w); height: var(--seg-h);
@@ -2886,7 +2891,8 @@ html.is-dragging-mods .folder-tree .node-content { transition: background-color 
 .header[data-compact] .version { display: none; }
 .header[data-compact] .wm { height: 18px !important; width: auto !important; }
 .header[data-compact] .view-tabs { margin-left: 10px !important; }
-.header[data-compact] .view-tabs button { padding-left: 8px !important; padding-right: 8px !important; font-size: 12.5px !important; }
+/* five tabs or more tighten here; four keep their width, the icon squares free the room */
+.header[data-compact] .view-tabs:has(> button:nth-child(5)) button { padding-left: 8px !important; padding-right: 8px !important; font-size: 12.5px !important; }
 .header[data-compact] .header-actions-right { gap: 4px; padding-left: 6px; }
 .header[data-compact] .header-actions-right .btn-settings[data-tour="launch-btn"] { padding: 0 9px !important; font-size: 12.5px !important; }
 .header[data-compact] .header-actions-right .btn-settings:not([data-tour="launch-btn"]) { font-size: 0 !important; gap: 0 !important; width: 36px; padding: 0 !important; justify-content: center; }
@@ -3190,7 +3196,6 @@ html[data-motion="off"] .setting-sub, html[data-motion="off"] .bulk-actions-tool
 .bi-section.is-folded .lo-group-head { margin-bottom: 0; }
 .bi-section.is-folded .lo-group-name { color: var(--text-secondary); }
 .bi-section .lo-group-name { cursor: pointer; }
-.bi-tip { margin: 8px 0; font-size: 12px; color: var(--text-secondary); }
 .bi-sub { min-width: 0; font-size: 12px; font-weight: 400; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bi-rows { overflow: hidden; }
 .bi-item + .bi-item { border-top: 1px solid var(--panel-border); }
