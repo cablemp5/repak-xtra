@@ -142,6 +142,7 @@
 - Fixed a mod whose name ends in .pak_disabled, or one turned off by an older Repak X, counting as a different mod when turned on or off, so its tags and duplicate check now follow it
 - Fixed Export as zip renaming a turned-off mod whose own name ends in .pak_disabled and leaving out its .utoc and .ucas
 - Fixed tags, loadouts, and the Nexus source of a mod an older Repak X turned off not showing after the update that keeps it one mod: they move to it on the first scan
+- Fixed Galacta copies missing from Project Galacta 1.7's Skin Swapper and lobby: the converter now writes the lobby mesh and portrait fields and updates skins.galacta beside skins.txt
 - Added loading rows to the Library's Filters while your mods are read, so the sidebar keeps its shape when they arrive
 - Removed the Streaming Mode tip under the built-in mods
 - Removed the Loadouts and KO Editor page titles and the KO Editor's column lines, so the Loadouts search, filters, and actions sit at the top
@@ -155,3 +156,4 @@
 - Added Dismiss notice to a mod's right-click menu and details panel: after a confirm that says which notice it hides, every notice on the mod (Needs update, May crash, Broken, and Safety unknown) goes from its badge, the update banner, the Mod Updater's yellow dot, the Problems filter, and Needs an update until any of its files or the game version change or it gets a different notice, and Show notices again brings them back
 - Fixed Update VFX and Check for VFX update being offered on a Broken mod
 - Fixed a mod whose .utoc or .ucas alone changed keeping its old badges until the Library was refreshed
+- Added a tour step for the Mod Updater, KO Editor, Sounds, and Galacta Converter, and the welcome page now counts its steps from the setup it opens
