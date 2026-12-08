@@ -15,8 +15,8 @@ export type Dismissal = { stamp: string; kind?: string; reason?: string; at?: nu
 export type Dismissals = Record<string, Dismissal>
 type Store = Pick<Storage, 'getItem' | 'setItem'>
 
-/** The notes the Mod Updater adds to a reason about the game mappings it waits for (xtra_update_guard.rs
- *  without_updater): they come and go with the mappings, the mod and the game unchanged, so they are no other notice. */
+/** The notes the backend adds to a reason about the game mappings the Mod Updater waits for (xtra_broken.rs, its
+ *  mappings notes): they come and go with the mappings, the mod and the game unchanged, so they are no other notice. */
 const MAPPINGS_NOTES = ['It waits for the mappings', 'No patch newer than the saved game mappings', "An update found it needs the game's new mappings"]
 
 /** A short hash of a notice's reason (FNV-1a, 8 hex digits), without the mappings notes: the same kind with other words
