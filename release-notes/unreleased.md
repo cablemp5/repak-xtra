@@ -147,5 +147,8 @@
 - Removed the Loadouts and KO Editor page titles and the KO Editor's column lines, so the Loadouts search, filters, and actions sit at the top
 - Changed the header's view tabs to be a little wider
 - Changed the Galacta Converter button to show in the header by default, like the KO Editor, Sounds, and Mod Updater, keeping any choice made in Settings > Header buttons
+- Changed the installer's license page to two choices, I accept the agreement and I do not accept the agreement, with Next only after accepting, and removed the image beside each page's title
+- Fixed the installer's license text breaking lines in the middle of sentences
+- Added Create a desktop shortcut to the installer's last page, next to Open, and the shortcut it makes counts as done in the app's setup
 - Fixed emote previews playing no sound when reading the game's sound names timed out after a game update: a timed-out read is tried once more on its own, and a read that still fails shows an error instead of saving a wrong preview
 - Changed the Galacta Converter's portrait controls to one Always, Mod's own, or Off setting on top and a menu on each row that names the skin card the mod gets, so one mod can use a different choice

@@ -493,7 +493,7 @@ export default function FirstRun({ alert, gamePath, mods: allMods, details, inst
   const { finished, finish } = useFinished() // a step that just installed, said in it for a moment
   const galactaStep = useGalactaStep(busy === 'galacta')
   const kit = usePreviewKit(alert)
-  const shortcut = useShortcut()
+  const shortcut = useShortcut(open && at === 'yours') // the flow stays mounted: ask only while its step is on screen
   const detected = useRef(false)
   const [installs, findInstalls] = useInstalls(gamePath, open)
   const [picking, setPicking] = useState<string | null>(null)

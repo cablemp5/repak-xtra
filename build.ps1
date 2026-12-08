@@ -152,6 +152,9 @@ if ($Release -or $Installer) {
     $license = Join-Path $work.FullName 'license.txt'
     $text = if (Test-Path "$brand\license.txt") { Get-Content -Raw "$brand\license.txt" } else { (Get-Content -Raw "$brand\notice.txt") + (Get-Content -Raw LICENSE) }
     [IO.File]::WriteAllText($license, $text, (New-Object Text.UTF8Encoding $true)) # NSIS reads a BOM as UTF-8
+    # One line per paragraph: the license box wraps lines itself, so hard breaks would end lines mid-sentence there
+    node repak-x\scripts\reflow-license.mjs $license
+    if ($LASTEXITCODE) { throw 'Could not reflow the installer license text.' }
     $staged = (Resolve-Path $out).Path
     $resources = [ordered]@{}
     Get-ChildItem -LiteralPath $staged -Recurse -File | Where-Object { $_.FullName -ne (Join-Path $staged $exeName) } |
@@ -159,7 +162,7 @@ if ($Release -or $Installer) {
     $exeStem = [IO.Path]::GetFileNameWithoutExtension($exeName)
     $overlay = [ordered]@{ productName = $product; mainBinaryName = $exeStem; version = $appVer; bundle = [ordered]@{
         licenseFile = $license; resources = $resources
-        windows = @{ nsis = [ordered]@{ headerImage = (Resolve-Path "$brand\header.bmp").Path; sidebarImage = (Resolve-Path "$brand\sidebar.bmp").Path; installerIcon = (Resolve-Path repak-x\icons\RepakIcon.ico).Path } } } }
+        windows = @{ nsis = [ordered]@{ sidebarImage = (Resolve-Path "$brand\sidebar.bmp").Path; installerIcon = (Resolve-Path repak-x\icons\RepakIcon.ico).Path } } } }
     $config = Join-Path $work.FullName 'tauri.installer.json'
     [IO.File]::WriteAllText($config, ($overlay | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding $false))
     # The bundler takes the exe under its shipped name from cargo's folder
