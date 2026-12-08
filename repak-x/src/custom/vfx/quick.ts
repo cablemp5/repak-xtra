@@ -38,14 +38,25 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 /** Whether the VFX Updater can update a mod: VFX, or any mod with a material instance (MI_*.uasset) or a KO prompt
  *  (WBP_Battle_Kill_*.uasset), as xtra_vfx.rs `updatable` decides (a skin's glow or shine material sorts as Mesh or Texture).
  *  A Needs VFX update flag counts too: the backend finds material instances by class (a UI material named M_..._Inst). */
+/** A screen shake or FOV slider mod, by the game assets it replaces (never its file name): the Mod Updater never touches
+ *  one (xtra_vfx.rs never_updated, which the backend applies to its list, its badges, and every update). Pure. */
+export const neverUpdated = (files?: string[]) => {
+  const assets = (files ?? []).map(f => f.replace(/\\/g, '/').toLowerCase()).filter(f => f.endsWith('.uasset'))
+  const name = (f: string) => fileName(f).replace(/\.uasset$/, '')
+  const shake = (f: string) => name(f).startsWith('camerashake')
+  return assets.some(f => f.includes('marvel/content/fov/')) || (assets.some(shake) && assets.every(f => shake(f) || /_(mt|montage)$/.test(name(f))))
+}
 // a mod that may crash for what no update rebuilds (a mesh with more bones than its skeleton) is never offered one
-export const canUpdateVfx = (d?: { category?: string; files?: string[] } | null, path?: string) => !(path !== undefined && verdictOf(path)?.offOnly) && (
+export const canUpdateVfx = (d?: { category?: string; files?: string[] } | null, path?: string) => !(path !== undefined && verdictOf(path)?.offOnly) && !neverUpdated(d?.files) && (
   d?.category === 'VFX' || Boolean(d?.files?.some(f => /^(mi_|wbp_battle_kill_).*\.uasset$/i.test(fileName(f)))) || (path !== undefined && verdictOf(path)?.kind === 'vfx'))
 
 if (import.meta.env.DEV) {
   console.assert(canUpdateVfx({ category: 'VFX' }) && canUpdateVfx({ category: 'Texture', files: ['Marvel\\Content\\X\\mi_Body_Glow.uasset'] }), 'VFX or a material instance')
   console.assert(!canUpdateVfx({ category: 'Texture', files: ['a/T_Body.uasset', 'a/MI_Body.uexp', 'a/Mission_MI_01.bnk'] }) && !canUpdateVfx(undefined), 'no material instance')
   console.assert(canUpdateVfx({ category: 'UI', files: ['Marvel/Content/Marvel/UI/Blueprints/Battle/Custom/1026/WBP_Battle_Kill_1026_V3.uasset'] }), 'a KO prompt')
+  console.assert(!canUpdateVfx({ category: 'VFX', files: ['Marvel/Content/Marvel/AbilitySystem/1039/103912/CameraShake_103912_Hit03.uasset', 'Marvel/Content/Marvel/Characters/1045/1045001/Animations/104531_01_MT.uasset'] }), 'a screen shake mod is never offered an update')
+  console.assert(!canUpdateVfx({ category: 'UI', files: ['Marvel\\Content\\FOV\\BP_FovSettingsHandler.uasset', 'Marvel/Content/Marvel/UI/Materials/MI_Slider.uasset'] }), 'an FOV slider is never offered an update')
+  console.assert(canUpdateVfx({ category: 'VFX', files: ['Marvel/Content/Marvel/AbilitySystem/1039/CameraShake_1039.uasset', 'Marvel/Content/Marvel/VFX/NS_Hit.uasset'] }) && canUpdateVfx({ category: 'VFX', files: ['Marvel/Content/Marvel/VFX/noshake_glow/MI_Glow.uasset'] }), 'by its assets, never its name')
 }
 
 /** The USMAP in use: the one set in the VFX Updater, or the newest from rivals-depot when it has none yet. */

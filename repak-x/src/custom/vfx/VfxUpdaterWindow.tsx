@@ -25,6 +25,7 @@ import { modKey, useLoadouts } from '../loadoutStore'
 import { FIXED_EVENT, onHandoff, openLoadoutInMain, showModInMain, onReport, takeHandoff, takeReport, utocOf, type Fixed } from './handoff'
 import { KEEP_ENCRYPTED, KEEP_NAME, ORIGINALS, REPAIR_POLICY, SAFE_OFF, claimRun, readKeepEncrypted, newRunToken, onRunChange, readNaming, readOriginals, readRepairPolicy, readSafety, releaseRun, retireUnsafe, runLock, type Naming, type Originals, type RepairPolicy, type RunLock, type Safety } from './prefs'
 import { plainReportError, STEPS, failedNext, fixVfxMod, refusal, repairOutcome, type AssetKind, type VfxReport } from './pipeline'
+import { filesStamp, noticeKey, withoutDismissed } from '../updateDismiss'
 import { ENCRYPTED, VERDICTS_CHANGED, VERDICTS_RESCAN, isUnsupported, keptVerdict, needsUpdater, rescanForced, skipsUpdater, unsupportedName, verdictsChanged } from '../brokenMods'
 import { sourceOf } from '../nexusSource'
 import { openNexusPage } from '../nexus'
@@ -42,7 +43,7 @@ type Mod = { path: string; utoc: string; enabled: boolean; name: string; hero?: 
   /** A May crash mod the updater cannot rebuild (not a VFX or material mod), with why: Update turns it off */
   risky?: string }
 type ModList = { mods: Mod[]; problems: string[] }
-type PakFile = { path: string; utoc_path?: string | null; enabled: boolean; custom_name?: string | null; character_name?: string | null; modified_date?: number }
+type PakFile = { path: string; utoc_path?: string | null; enabled: boolean; custom_name?: string | null; character_name?: string | null; modified_date?: number; file_size?: number }
 type Verdict = { path: string; kind: string; reason: string; staleNiagara?: number; usmapWait?: number; offOnly?: boolean }
 type Log = { time: string; text: string; type: string }
 /** xtra_broken.rs Outcome: the last attempt that left a mod as it was, while it holds */
@@ -494,7 +495,10 @@ export function VfxUpdaterPanel() {
         const all = await invoke<PakFile[]>('get_pak_files', { updaterList: true })
         if (!live) return
         let verdicts: Verdict[] = [], failed = false
-        try { verdicts = (await invoke<Verdict[]>('xtra_broken_mods', { updaterList: true, modPaths: [...new Set([...listed, ...all].map(m => m.path))] })).filter(keptVerdict) } catch (e) { if (String(e).startsWith('List paused.')) throw e; failed = true; addLog(`Could not check which mods need an update: ${e}`, 'warning') }
+        // never a mod whose notice the user dismissed (updateDismiss.ts), while its files and the game are the same
+        const stamps = new Map(all.map(m => [noticeKey(m.path), filesStamp(m)]))
+        const game = await invoke<{ updated?: number } | null>('xtra_game_build').then(b => b?.updated || undefined, () => undefined)
+        try { verdicts = withoutDismissed((await invoke<Verdict[]>('xtra_broken_mods', { updaterList: true, modPaths: [...new Set([...listed, ...all].map(m => m.path))] })).filter(keptVerdict), p => stamps.get(noticeKey(p)), game) } catch (e) { if (String(e).startsWith('List paused.')) throw e; failed = true; addLog(`Could not check which mods need an update: ${e}`, 'warning') }
         // a row is a mod by its path or its .utoc: a copy turned on or off since the list was read is the same mod
         const same = (m: Mod, path: string) => norm(m.path) === norm(path) || norm(m.utoc) === norm(utocOf(path))
         // a mod the check just found a moved class in (its listing is saved now): listed for it in this load too

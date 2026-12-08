@@ -7,6 +7,7 @@ import { emit, listen } from '@tauri-apps/api/event'
 import { isModLoader } from './loadoutStore'
 import { releaseScan, scanEnded, scanHeld, scanPlan, scanStage, scanStarted, unlessHeld } from './scanProgress'
 import { modBase, modStem } from './loadoutIdentity'
+import { dismissNotice, endStale, filesStamp, hides, showNoticeAgain, withoutDismissed } from './updateDismiss'
 
 /** usmapWait (Needs VFX update only): files it rebuilds that a patch newer than the saved USMAP changed. While it is not
  *  0 the update waits for that patch's USMAP (xtra_broken.rs changed_since_usmap). */
@@ -126,10 +127,15 @@ export function useBrokenWatch(mods: { path: string; modified_date?: number; fil
     seen = new Set(mods.map(entry))
     // the mods that are on first: their answers matter before a play session, the off ones can wait. Never a mod loader
     const paths = mods.map(m => m.path).filter(p => !isModLoader(p)).sort((a, b) => Number(/\.bak_repak$/i.test(a)) - Number(/\.bak_repak$/i.test(b)))
+    // each mod's files, for the update notices dismissed on one mod (updateDismiss.ts): they end when these change
+    const stamps = new Map(mods.map(m => [norm(m.path), filesStamp(m)]))
+    const filesOf = (p: string) => stamps.get(norm(p))
+    lastFiles = filesOf
     const check = () => {
       const turn = ++checkSeq
-      return Promise.all([invoke<Verdict[]>('xtra_broken_mods', { modPaths: paths }), invoke<{ path: string; partial: boolean; current: boolean }[]>('xtra_made_mods', { modPaths: paths }).catch(() => [])])
-        .then(([r, m]) => { if (live && turn === checkSeq) { verdicts = new Map(r.filter(keptVerdict).map(v => [norm(v.path), v])); made = new Map(m.map(x => [norm(x.path), x])); version++; listeners.forEach(l => l()) } return true })
+      return Promise.all([invoke<Verdict[]>('xtra_broken_mods', { modPaths: paths }), invoke<{ path: string; partial: boolean; current: boolean }[]>('xtra_made_mods', { modPaths: paths }).catch(() => []),
+        invoke<{ updated?: number } | null>('xtra_game_build').then(b => b?.updated || undefined, () => undefined)])
+        .then(([r, m, game]) => { if (live && turn === checkSeq) { lastGame = game; endStale(filesOf, game); verdicts = new Map(withoutDismissed(r.filter(keptVerdict), filesOf, game).map(v => [norm(v.path), v])); made = new Map(m.map(x => [norm(x.path), x])); version++; listeners.forEach(l => l()) } return true })
         // the badges so far stay (the game runs and its file list is not read yet, or the call failed)
         .catch(e => { console.warn('[brokenMods] check failed', e); return false })
     }
@@ -263,6 +269,24 @@ export function useBrokenWatch(mods: { path: string; modified_date?: number; fil
     return () => { live = false; window.removeEventListener('focus', resume); if (runFull === full) runFull = null; clearTimeout(t); void unlocked.then(f => f()); void again.then(f => f()); void rescan.then(f => f()) }
   }, [key]) // eslint-disable-line react-hooks/exhaustive-deps
 }
+
+/** What the last check saw: each mod's files and the game build, which a dismissal is made against (updateDismiss.ts). */
+let lastFiles: (path: string) => string | undefined = () => undefined
+let lastGame: number | undefined
+/** Dismisses this mod's update notice (its Needs update or May crash badge, the strip, the dot, and the Mod Updater's
+ *  Needs an update) at once here, and in every other window at its next check. */
+export function dismissUpdateNotice(path: string) {
+  dismissNotice(path, lastFiles(path), lastGame)
+  if (verdicts.delete(norm(path))) { version++; listeners.forEach(l => l()) }
+  void verdictsChanged()
+}
+/** Show update notice again: the next check brings its badge back. */
+export function restoreUpdateNotice(path: string) {
+  showNoticeAgain(path)
+  void verdictsChanged()
+}
+/** Whether a dismissal can hide this verdict: the kinds the Mod Updater's notice counts. */
+export const dismissible = (v?: { kind: string }) => Boolean(v) && hides(v!.kind)
 
 /** This mod's verdict, if it will not work or may crash. */
 export const useVerdict = (path: string) => useSyncExternalStore(subscribe, () => verdicts.get(norm(path)))

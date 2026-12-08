@@ -140,3 +140,5 @@
 - Fixed a mod whose name ends in .pak_disabled, or one turned off by an older Repak X, counting as a different mod when turned on or off, so its tags and duplicate check now follow it
 - Fixed Export as zip renaming a turned-off mod whose own name ends in .pak_disabled and leaving out its .utoc and .ucas
 - Fixed tags, loadouts, and the Nexus source of a mod an older Repak X turned off not showing after the update that keeps it one mod: they move to it on the first scan
+- Added Dismiss update notice to a mod's right-click menu and details panel: after a confirm the mod leaves the update banner, the Mod Updater's yellow dot, and its Needs an update list until its files or the game version change, and Show update notice again brings it back
+- Fixed the Mod Updater listing, flagging, or changing screen shake and FOV slider mods, now recognized by the game assets they replace

@@ -1664,6 +1664,9 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, app: tauri::AppHandle,
                 verdicts.push(Verdict { path: p.clone(), kind: "vfx", reason: "An update found it needs the game's new mappings before it can be rebuilt whole.".into(), stale_niagara: 0, usmap_wait: 1, off_only: false });
             }
         }
+        // repakxtra: a screen shake or FOV slider mod (xtra_vfx never_updated) never needs an update or gets one, so none
+        // of the Mod Updater's verdicts (Needs update, May crash, which Update turns off) is kept for it
+        verdicts.retain(|v| !matches!(v.kind, "vfx" | "risky") || !crate::compute_mod_details(&PathBuf::from(&v.path), &state).is_ok_and(|d| crate::xtra_vfx::never_updated(&d.files)));
         // textures the game cannot read, from the preview kit's texture check (xtra_viewer.rs): Broken, over a weaker verdict
         for (path, reason) in crate::xtra_viewer::texcheck_reasons(&mod_paths) {
             match verdicts.iter_mut().find(|v| v.path == path) {

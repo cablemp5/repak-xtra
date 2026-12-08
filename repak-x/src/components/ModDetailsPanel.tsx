@@ -15,6 +15,7 @@ import { NexusSourceLine } from '../custom/nexusSource' // repakxtra
 import { heroLabel } from '../custom/silhouettes' // repakxtra
 import { TypeHint, useTypeHint } from '../custom/typeHints' // repakxtra
 import { WhyButton } from '../custom/WhyNotWorking' // repakxtra
+import { UpdateNoticeAction } from '../custom/UpdateNoticeAction' // repakxtra
 import { ModLinks } from '../custom/ModLinks' // repakxtra
 import { modBase } from '../custom/loadoutIdentity' // repakxtra
 
@@ -330,6 +331,7 @@ export default function ModDetailsPanel({ mod, initialDetails, onClose, characte
               <ModLinks path={mod.path} />{/* repakxtra: its loadouts and conflicts */}
               <NexusSourceLine path={mod.path} />{/* repakxtra: Nexus source */}
               <WhyButton path={mod.path} name={cleanName} />{/* repakxtra */}
+              <UpdateNoticeAction path={mod.path} variant="panel" />{/* repakxtra: dismiss this mod's update notice */}
             </div>
 
             {mod.custom_tags && mod.custom_tags.length > 0 && (
