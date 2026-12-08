@@ -982,16 +982,23 @@ fn guarded_crash(m: &Facts, v: Verdict) -> Option<Verdict> {
     Some(Verdict { kind: "risky", reason, off_only: true, stale_niagara: 0, usmap_wait: 0, ..v })
 }
 
-/// repakxtra: a verdict on a mod the Mod Updater never changes (xtra_update_guard.rs `g`), or None when it goes. Only a
-/// verdict whose one action is the Mod Updater goes, and only on a mod of nothing but shake and FOV assets: every
-/// warning that says turn it off stays. On a bundle (Mixed) every warning stays but reads as turn it off, never Update,
-/// and a note the updater left about itself (mappings it waits for) goes with what it said.
+/// repakxtra: a Needs update whose own files prove the game can crash (a layout of an older game build), not one that
+/// only says what the Mod Updater would do (encrypted, materials that may look wrong, mappings to wait for).
+fn proves_crash(reason: &str) -> bool {
+    let r = reason.to_ascii_lowercase();
+    r.contains("game can crash") || r.contains("game crashes")
+}
+
+/// repakxtra: a verdict on a mod the Mod Updater never changes (xtra_update_guard.rs `g`), or None when it goes. Such a
+/// mod never carries Needs update, since nothing would update it: one its files prove can crash reads as May crash with
+/// Turn off only, any other goes (unsure is no badge). Its other warnings stay, read as turn it off, and a note the
+/// updater left about itself (mappings it waits for) goes with what it said. Broken and Safety unknown stay as they are.
 fn guard_verdict(v: Verdict, g: crate::xtra_update_guard::Guard) -> Option<Verdict> {
     use crate::xtra_update_guard::{without_updater, Guard, TURN_OFF};
     if g == Guard::None || !matches!(v.kind, "vfx" | "risky") {
         return Some(v);
     }
-    if v.kind == "vfx" && g == Guard::Whole {
+    if v.kind == "vfx" && !proves_crash(&v.reason) {
         return None;
     }
     let left = without_updater(&v.reason);
@@ -999,18 +1006,33 @@ fn guard_verdict(v: Verdict, g: crate::xtra_update_guard::Guard) -> Option<Verdi
         return None;
     }
     let reason = if left == v.reason.trim() { left } else { format!("{left} {TURN_OFF}") };
-    Some(Verdict { reason, off_only: true, stale_niagara: 0, usmap_wait: 0, ..v })
+    Some(Verdict { kind: "risky", reason, off_only: true, stale_niagara: 0, usmap_wait: 0, ..v })
 }
 
 /// repakxtra: what a dismissed update notice is made against (updateDismiss.ts): every file of the mod (its .pak under
 /// either name, its .utoc, its .ucas and each .ucas part, by size and modified time, never by name, so turning it on or
 /// off keeps it) and the game build the verdict was judged on. A file replaced or rewritten, or a game update, ends it.
-pub(crate) fn notice_stamp(path: &Path, game_updated: u64) -> String {
+pub(crate) fn notice_stamp(path: &Path, game: &str) -> String {
     let at = |p: &Path| p.metadata().ok().map(|m| format!("{}.{}", m.len(), m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos())));
     let main = crate::xtra_bundle::mains(path).into_iter().find(|p| p.is_file()).and_then(|p| at(&p)).unwrap_or_default();
     let utoc = companion(path, "utoc");
     let parts = crate::xtra_uat_cli::files_of(&utoc).map(|fs| fs.iter().map(|(_, len, t)| format!("{len}.{}", t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos()))).collect::<Vec<_>>().join(",")).unwrap_or_default();
-    format!("{game_updated}|{main}|{parts}")
+    format!("{game}|{main}|{parts}")
+}
+
+/// The game build a dismissal holds for (notice_stamp): every container's name, size and date, as build_key reads it,
+/// in 16 hex digits (FNV-1a, stable across builds of the app). A container removed or replaced is another build, even
+/// when the newest date stays the same.
+pub(crate) fn game_identity(containers: &[(PathBuf, u64, u64)]) -> String {
+    let hash = build_key(containers).bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
+    format!("{hash:016x}")
+}
+
+/// One verdict as xtra_broken_mods hands it out: the Mod Updater's guard over it (`g`, from the mod's whole file list),
+/// what a dismissal of it is made against, and whether the updater never changes the mod. None when it goes.
+fn hand_out(v: Verdict, g: crate::xtra_update_guard::Guard, stamp: String) -> Option<Shown> {
+    let v = guard_verdict(v, g)?;
+    Some(Shown { stamp, guarded: g.guarded(), verdict: v })
 }
 
 /// What xtra_broken_mods hands the frontend: the verdict, what a dismissal of it is made against, and whether the Mod
@@ -1083,7 +1105,7 @@ fn judge(path: &str, m: &Facts, game: &GameAssets) -> Option<Verdict> {
     }
     if m.vfx && !m.fixed && !m.cleared && m.old_layout {
         let niagara = packages.iter().filter(|k| is_niagara(k) && game.contains_key(*k)).count();
-        return Some(Verdict {
+        return guarded_crash(m, Verdict {
             path: path.to_string(),
             kind: "vfx",
             reason: "Its Niagara effects are in the layout of an older game build, whatever the file's date says (an earlier update made with old game mappings, or an old mod installed again). The game can crash on them. The Mod Updater rebuilds them on the new game files.".into(),
@@ -1117,6 +1139,9 @@ fn judge(path: &str, m: &Facts, game: &GameAssets) -> Option<Verdict> {
     let needs = |reason: String| Some(Verdict { path: path.to_string(), kind: "vfx", reason, stale_niagara: 0, usmap_wait: 0, off_only: false });
     match &m.layout {
         _ if !m.has_blueprint => None,
+        // repakxtra: on a screen shake or FOV slider mod a Blueprint that differs from the game's proves no crash (its
+        // author may have changed it on purpose): no badge. Its proved crashes are above (guarded_crash)
+        _ if crate::xtra_update_guard::guard(m.files).guarded() => None,
         Some(Some(reason)) if ko => needs(format!("{reason} The Mod Updater rebuilds the KO prompt on the new game files.")),
         // what the update changed decides, whatever the date: one made after it from old files is caught too
         Some(Some(reason)) => risky(reason.clone()),
@@ -1513,6 +1538,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, app: tauri::AppHandle,
             return Ok(Vec::new());
         };
         let game_updated = containers.iter().map(|c| c.2).max().unwrap_or(0);
+        let build_id = game_identity(&containers);
         let stamps = crate::xtra_stamp::load_all();
         let base = |p: &Path| crate::xtra_bundle::base(p).to_string_lossy().to_lowercase();
         let installed_mods: HashSet<String> = mod_paths.iter().map(|p| base(Path::new(p))).collect();
@@ -1738,8 +1764,8 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, app: tauri::AppHandle,
             .into_iter()
             .filter_map(|v| {
                 let g = crate::xtra_update_guard::guard_of(Path::new(&v.path), &state).unwrap_or(crate::xtra_update_guard::Guard::None);
-                let v = guard_verdict(v, g)?;
-                Some(Shown { stamp: notice_stamp(Path::new(&v.path), game_updated), guarded: g.guarded(), verdict: v })
+                let stamp = notice_stamp(Path::new(&v.path), &build_id);
+                hand_out(v, g, stamp)
             })
             .collect())
     })
@@ -2244,9 +2270,66 @@ mod tests {
         assert_eq!(judge("m.pak", &Facts { has_blueprint: true, layout: Some(Some("x".into())), ..facts(&files) }, &game).map(|v| v.kind), Some("risky"), "what the class check found");
     }
 
-    /// repakxtra: judge, then the Mod Updater's guard over the same files, as xtra_broken_mods hands them out.
+    /// repakxtra: judge, then the Mod Updater's guard over the same files, as xtra_broken_mods hands them out (hand_out).
     fn guarded(path: &str, m: &Facts, game: &GameAssets) -> Option<Verdict> {
-        judge(path, m, game).and_then(|v| guard_verdict(v, crate::xtra_update_guard::guard(m.files)))
+        judge(path, m, game).and_then(|v| hand_out(v, crate::xtra_update_guard::guard(m.files), String::new())).map(|s| s.verdict)
+    }
+
+    /// repakxtra: a verdict as xtra_broken_mods hands it to the Library, as the frontend reads it.
+    fn handed(v: Verdict, files: &[String]) -> Option<serde_json::Value> {
+        hand_out(v, crate::xtra_update_guard::guard(files), "s".into()).map(|s| serde_json::to_value(s).unwrap())
+    }
+
+    #[test]
+    fn a_shake_or_fov_mod_never_shows_needs_update() {
+        let bundle = v(&["Marvel/Content/Marvel/VFX/Materials/MI_Glow.uasset", "Marvel/Content/FOV/BP_FovSettingsHandler.uasset"]);
+        let whole = v(&["/Game/FOV/BP_FovSettingsHandler.uasset"]);
+        let needs = |reason: &str| Verdict { path: "m.pak".into(), kind: "vfx", reason: reason.into(), stale_niagara: 0, usmap_wait: 0, off_only: false };
+        for files in [&bundle, &whole] {
+            // what only the Mod Updater would act on: no badge (encrypted alone, materials that may look wrong, mappings)
+            for reason in [ENCRYPTED, "Check for update found its materials still built for an earlier game version, so they may look wrong. The Mod Updater rebuilds them on the new game files.", "An update found it needs the game's new mappings before it can be rebuilt whole."] {
+                assert_eq!(handed(needs(reason), files), None, "{reason}");
+            }
+            // a crash its files prove: May crash with Turn off only, never Update
+            let shown = handed(needs("Its materials are stored in the layout of an older game build, whatever the file's date says, so the game can crash loading them. The Mod Updater rewrites them in the new layout."), files).expect("the crash stays");
+            assert_eq!((shown["kind"].as_str(), shown["offOnly"].as_bool(), shown["guarded"].as_bool()), (Some("risky"), Some(true), Some(true)), "{shown}");
+            assert!(!shown["reason"].as_str().unwrap().contains("rewrites"), "{shown}");
+        }
+        // old Niagara through judge: the same
+        let vfx_bundle = v(&["Marvel/Content/Marvel/VFX/Particles/NS_Hit.uasset", "Marvel/Content/FOV/BP_FovSettingsHandler.uasset"]);
+        let mut game = game();
+        vfx_bundle.iter().for_each(|f| game.insert(match_key(f), u64::MAX));
+        let found = guarded("m.pak", &Facts { vfx: true, old_layout: true, ..facts(&vfx_bundle) }, &game).expect("the crash stays");
+        assert_eq!((found.kind, found.off_only), ("risky", true), "{}", found.reason);
+        // any other mod keeps its Needs update
+        assert_eq!(handed(needs(ENCRYPTED), &v(&[LIVE])).and_then(|s| s["kind"].as_str().map(String::from)).as_deref(), Some("vfx"));
+    }
+
+    #[test]
+    fn a_shake_or_fov_mod_shows_only_a_crash_its_files_prove() {
+        let fov = v(&["/Game/FOV/BP_FovSettingsHandler.uasset"]);
+        let bundle = v(&[LIVE, "/Game/FOV/BP_FovSettingsHandler.uasset"]);
+        for files in [&fov, &bundle] {
+            // a Blueprint that differs from the game's (an unused private function removed): no proof of a crash, no badge
+            let differs = Facts { has_blueprint: true, layout: Some(Some("The game's BP_FovSettingsHandler has 1 function this copy lacks (OnA).".into())), ..facts(files) };
+            assert_eq!(guarded("m.pak", &differs, &game()), None);
+            // animations in the old layout: proved, May crash with Turn off only
+            let found = guarded("m.pak", &Facts { old_anims: 1, ..facts(files) }, &game()).expect("the proved crash stays");
+            assert_eq!((found.kind, found.off_only), ("risky", true));
+        }
+        // the same difference on any other mod still warns, as before
+        assert_eq!(guarded("m.pak", &Facts { has_blueprint: true, layout: Some(Some("x".into())), ..facts(&v(&[LIVE])) }, &game()).map(|v| v.kind), Some("risky"));
+    }
+
+    #[test]
+    fn a_dismissal_holds_for_the_whole_game_build() {
+        let c = |n: &str, at: u64| (PathBuf::from(n), 10, at);
+        let all = [c("pakchunk0-Windows.utoc", 5), c("pakchunk1-Windows.utoc", 9)];
+        let first = game_identity(&all);
+        assert_eq!(game_identity(&all), first, "the same containers");
+        // a container that is not the newest removed or replaced: another build, with the newest time the same
+        assert_ne!(game_identity(&all[1..]), first, "one removed");
+        assert_ne!(game_identity(&[c("pakchunk0-Windows.utoc", 7), all[1].clone()]), first, "one replaced");
     }
 
     #[test]
@@ -2277,14 +2360,9 @@ mod tests {
         // a mesh its skeleton no longer fits: May crash, off only
         let found = guarded("m.pak", &Facts { mesh: Some("SK_1026_1026001 has 302 bones and the game's skeleton 242.".into()), ..facts(&files) }, &game()).expect("stays");
         assert_eq!((found.kind, found.off_only, found.reason.as_str()), ("risky", true, "SK_1026_1026001 has 302 bones and the game's skeleton 242."));
-        // what the class check found: May crash, now off only (the updater never turns it off)
-        let found = guarded("m.pak", &Facts { has_blueprint: true, layout: Some(Some("The game's WBP_X has 1 function this copy lacks (OnA).".into())), ..facts(&files) }, &game()).expect("stays");
-        assert_eq!((found.kind, found.off_only), ("risky", true));
-        // a Needs update kept, read as turn it off: never offered Update
+        // a Needs update the Mod Updater would act on: no badge, the updater never changes it (a_shake_or_fov_mod_never_shows_needs_update)
         let needs = Verdict { path: "m.pak".into(), kind: "vfx", reason: "Check for update found its materials still built for an earlier game version, so they may look wrong. The Mod Updater rebuilds them on the new game files.".into(), stale_niagara: 0, usmap_wait: 2, off_only: false };
-        let found = guard_verdict(needs.clone(), crate::xtra_update_guard::guard(&files)).expect("stays on a bundle");
-        assert_eq!((found.kind, found.off_only, found.usmap_wait), ("vfx", true, 0));
-        assert_eq!(found.reason, format!("Check for update found its materials still built for an earlier game version, so they may look wrong. {}", crate::xtra_update_guard::TURN_OFF));
+        assert_eq!(guard_verdict(needs.clone(), crate::xtra_update_guard::guard(&files)), None);
         // on a mod of nothing but FOV assets the Mod Updater's own verdict goes, and a note it left about itself everywhere
         let fov = v(&["/Game/FOV/BP_FovSettingsHandler.uasset"]);
         assert_eq!(guard_verdict(needs.clone(), crate::xtra_update_guard::guard(&fov)), None);
@@ -2304,12 +2382,12 @@ mod tests {
         for (f, text) in [("A_9999999_P.pak", "p"), ("A_9999999_P.utoc", "toc"), ("A_9999999_P.ucas", "cas")] {
             std::fs::write(d.path().join(f), text).unwrap();
         }
-        let first = notice_stamp(&pak, 7);
-        assert_eq!(notice_stamp(&pak, 7), first, "the same files and game");
-        assert_ne!(notice_stamp(&pak, 8), first, "a game update");
+        let first = notice_stamp(&pak, "7");
+        assert_eq!(notice_stamp(&pak, "7"), first, "the same files and game");
+        assert_ne!(notice_stamp(&pak, "8"), first, "a game update");
         // turned off: the same files by another name
         std::fs::rename(&pak, d.path().join("A_9999999_P.bak_repak")).unwrap();
-        assert_eq!(notice_stamp(&d.path().join("A_9999999_P.bak_repak"), 7), first, "on or off is the same mod");
+        assert_eq!(notice_stamp(&d.path().join("A_9999999_P.bak_repak"), "7"), first, "on or off is the same mod");
         std::fs::rename(d.path().join("A_9999999_P.bak_repak"), &pak).unwrap();
         // a .utoc replaced, a same-length .ucas rewritten, a .ucas part added: each ends it
         let bump = |f: &str, text: &str| {
@@ -2319,13 +2397,13 @@ mod tests {
             std::fs::File::options().write(true).open(&p).unwrap().set_modified(later).unwrap();
         };
         bump("A_9999999_P.ucas", "CAS");
-        let rewritten = notice_stamp(&pak, 7);
+        let rewritten = notice_stamp(&pak, "7");
         assert_ne!(rewritten, first, "a same-length .ucas rewritten");
         bump("A_9999999_P.utoc", "a new toc");
-        let replaced = notice_stamp(&pak, 7);
+        let replaced = notice_stamp(&pak, "7");
         assert_ne!(replaced, rewritten, "a .utoc replaced");
         std::fs::write(d.path().join("A_9999999_P_s1.ucas"), "part").unwrap();
-        assert_ne!(notice_stamp(&pak, 7), replaced, "a .ucas part");
+        assert_ne!(notice_stamp(&pak, "7"), replaced, "a .ucas part");
     }
 
     #[test]

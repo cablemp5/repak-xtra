@@ -918,7 +918,8 @@ pub struct Placed {
 /// back what moved and names any file it could not. A `partial` update (Niagara files left out) is always
 /// `<name>_PARTIAL` and its original always stays, off, as `<name>_ORIGINAL`, whatever the naming and originals choices,
 /// so a full update can start from it later. Returns the names tags should carry over to.
-pub(crate) fn place(source: &Path, staged_base: &Path, turn_off_original: bool, keep_name: bool, trash_original: bool, partial: bool, trash_root: &Path) -> Result<(Placed, String, Vec<String>), String> {
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn place(source: &Path, staged_base: &Path, turn_off_original: bool, keep_name: bool, trash_original: bool, partial: bool, trash_root: &Path, known: &dyn Fn(&Path) -> Option<crate::xtra_update_guard::Guard>) -> Result<(Placed, String, Vec<String>), String> {
     let dir = source.parent().ok_or("The mod has no folder")?;
     let stem = source.file_stem().ok_or("The mod has no name")?.to_string_lossy().to_string();
     let at = |s: &str, x: &str| crate::xtra_bundle::companion(&dir.join(format!("{s}.pak")), x); // the one place that names a mod's files
@@ -957,6 +958,17 @@ pub(crate) fn place(source: &Path, staged_base: &Path, turn_off_original: bool, 
     for x in ["utoc", "ucas", "pak"] {
         if !staged(x).exists() {
             return Err(format!("The fixed mod's .{x} is missing"));
+        }
+    }
+    // repakxtra: every other mod this would move (the names the update and the original take, and the copies they
+    // replace) is asked first, by its whole file list (`known`, xtra_update_guard.rs guard_of): a screen shake or FOV
+    // slider mod, or one whose files cannot be listed, is never moved. Refused before anything changes
+    for s in if replace { vec![&target] } else { vec![&target, &kept] }.into_iter().chain(superseded.as_ref()).filter(|s| !eq(s, &stem)) {
+        let Some(f) = files(s).into_iter().next() else { continue };
+        match known(&f) {
+            Some(g) if !g.guarded() => {}
+            Some(_) => return Err(crate::xtra_ops::refused(format!("{s} is a screen shake or FOV slider mod and has the name this update needs, so nothing was changed. The Mod Updater never moves one. Rename it, then update again."))),
+            None => return Err(crate::xtra_ops::refused(format!("{s} has the name this update needs and its files could not be read, so nothing was changed. Rename it, then update again."))),
         }
     }
 
@@ -1271,7 +1283,7 @@ pub async fn xtra_vfx_place(source: String, staged_base: String, turn_off_origin
     crate::xtra_identity::upstream_guard().map_err(crate::xtra_ops::refused)?;
     // renaming or replacing containers the game has loaded: never, as every other mod change (place asks the lock)
     let trash_original = trash_original.unwrap_or(false);
-    let (placed, from, to) = place(Path::new(&source), Path::new(&staged_base), turn_off_original, keep_name.unwrap_or(true), trash_original, partial.unwrap_or(false), &crate::xtra_trash::trash_dir()).map_err(crate::xtra_ops::refusal)?;
+    let (placed, from, to) = place(Path::new(&source), Path::new(&staged_base), turn_off_original, keep_name.unwrap_or(true), trash_original, partial.unwrap_or(false), &crate::xtra_trash::trash_dir(), &|p: &Path| crate::xtra_update_guard::guard_of(p, &state)).map_err(crate::xtra_ops::refusal)?;
     let mut s = state.lock().unwrap();
     // the tags by folder + name, the old map mirrored (xtra_tags.rs)
     let dir = Path::new(&source).parent().unwrap_or(Path::new("")).to_path_buf();
@@ -1293,8 +1305,9 @@ pub async fn xtra_vfx_place(source: String, staged_base: String, turn_off_origin
 #[tauri::command]
 pub async fn xtra_vfx_turn_off(window: Window, mod_path: String, reason: Option<String>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Option<String>, String> {
     repairable(Path::new(&mod_path))?;
-    // repakxtra: never a screen shake or FOV slider mod (the user turns one off in the Library, xtra_update_guard.rs)
-    { let (path, st) = (PathBuf::from(&mod_path), state.inner().clone()); crate::blocking(move || crate::xtra_update_guard::refuse(&path, &st)).await?; }
+    // repakxtra: never a screen shake or FOV slider mod (the user turns one off in the Library, xtra_update_guard.rs), nor
+    // one whose files cannot be read now: there is no copy to check first, so it is left on and the caller says so
+    { let (path, st) = (PathBuf::from(&mod_path), state.inner().clone()); crate::blocking(move || crate::xtra_update_guard::refuse_unknown(&path, &st)).await?; }
     let pak = crate::xtra_bundle::companion(Path::new(&mod_path), "pak");
     if pak.is_file() {
         crate::xtra_mutation::free().and_then(|()| crate::xtra_identity::upstream_guard()).map_err(crate::xtra_ops::refused)?;
@@ -1754,6 +1767,11 @@ pub async fn xtra_vfx_stale(mod_path: String, game_paks: String, files: Vec<Stri
 mod tests {
     use super::*;
 
+    /// place, with every mod it may move readable and no screen shake or FOV slider mod (the fixtures are not real mods)
+    fn place(source: &Path, staged_base: &Path, turn_off_original: bool, keep_name: bool, trash_original: bool, partial: bool, trash_root: &Path) -> Result<(Placed, String, Vec<String>), String> {
+        super::place(source, staged_base, turn_off_original, keep_name, trash_original, partial, trash_root, &|_| Some(crate::xtra_update_guard::Guard::None))
+    }
+
     #[test]
     fn any_file_of_a_mod_replaced_is_another_mod() {
         let dir = tempfile::tempdir().unwrap();
@@ -2181,6 +2199,33 @@ mod tests {
         });
         let _backup = crate::xtra_mutation::alone("a backup").unwrap();
         assert!(ready(&a, &[], None).is_err_and(|e| !crate::xtra_ops::tagged(&e)), "a backup: said, no dialog waits for it");
+    }
+
+    #[test]
+    fn placing_an_update_never_moves_a_screen_shake_or_fov_mod() {
+        use crate::xtra_update_guard::Guard;
+        let root = tempfile::tempdir().unwrap();
+        let (mods, trash) = (root.path().join("mods"), root.path().join("trash"));
+        for x in ["pak", "utoc", "ucas"] {
+            touch(&mods.join(format!("Glow_9999999_P.{x}")), "old");
+        }
+        // an unrelated FOV slider, a .pak only, that holds the name the kept original would take (Keep name)
+        touch(&mods.join("Glow_BROKEN_9999999_P.pak"), "slider");
+        let slider = |p: &Path| p.to_string_lossy().contains("BROKEN");
+        let whole = |p: &Path| Some(if slider(p) { Guard::Whole } else { Guard::None });
+        let unread = |p: &Path| (!slider(p)).then_some(Guard::None);
+        let cases: [(&dyn Fn(&Path) -> Option<Guard>, &str); 2] = [(&whole, "a slider"), (&unread, "a mod that cannot be listed")];
+        for (known, why) in cases {
+            for x in ["utoc", "ucas", "pak"] {
+                touch(&root.path().join(format!("stage/out.{x}")), "new");
+            }
+            let e = super::place(&mods.join("Glow_9999999_P.utoc"), &root.path().join("stage/out"), true, true, false, false, &trash, known).unwrap_err();
+            assert!(e.starts_with("[refused]"), "{why}: {e}");
+            assert_eq!(std::fs::read_to_string(mods.join("Glow_BROKEN_9999999_P.pak")).unwrap(), "slider", "{why}: the slider stays");
+            assert_eq!(std::fs::read_to_string(mods.join("Glow_9999999_P.pak")).unwrap(), "old", "{why}: the mod is as it was");
+            assert!(std::fs::read_dir(&trash).map_or(true, |mut d| d.next().is_none()), "{why}: nothing in Recently deleted");
+            assert!(std::fs::read_dir(&mods).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().ends_with(".repakxtra-tmp")), "{why}: no temporary copy left");
+        }
     }
 
     #[test]

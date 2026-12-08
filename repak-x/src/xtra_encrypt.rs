@@ -156,6 +156,9 @@ pub async fn xtra_encrypt_staged(utoc: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let toc = PathBuf::from(utoc);
         crate::xtra_lock::output(&toc).map_err(crate::xtra_ops::refusal)?;
+        // repakxtra: the copy as it is, before it is encrypted: never a screen shake or FOV slider mod, nor one that
+        // cannot be read whole (xtra_update_guard.rs)
+        crate::xtra_update_guard::refuse_copy(&toc)?;
         let dir = tempfile::Builder::new().prefix("encrypt-").tempdir_in(toc.parent().ok_or("No folder")?).map_err(|e| e.to_string())?;
         let out = dir.path().join(toc.file_name().ok_or("No file name")?);
         tool("encrypt_iostore", &toc, &out)?;

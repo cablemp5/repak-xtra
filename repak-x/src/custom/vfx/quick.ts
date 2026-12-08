@@ -10,7 +10,7 @@ import { emit } from '@tauri-apps/api/event'
 import type { useAlert } from '../../components/AlertHandler'
 import { opText, runOp } from '../opDialogs'
 import { ENCRYPTED, devSeed, rawVerdictOf, verdictLabel, verdictOf, verdictsChanged } from '../brokenMods'
-import { noticeKey } from '../updateDismiss'
+import { noticeKey, reasonHash } from '../updateDismiss'
 import { modKey, nameKey, renameModKey } from '../loadoutStore'
 import { renameSource } from '../nexusSource'
 import { readFilter } from './filter'
@@ -49,7 +49,12 @@ export const canUpdateVfx = (d?: { category?: string; files?: string[]; update_g
     d?.category === 'VFX' || Boolean(d?.files?.some(f => /^(mi_|wbp_battle_kill_).*\.uasset$/i.test(fileName(f)))) || v?.kind === 'vfx')
 }
 
+/** Whether the Library offers Send to Mod Updater for a mod: never a screen shake or FOV slider mod, by the backend's
+ *  answer from its whole file list (the Mod Updater would refuse it). */
+export const canSendToUpdater = (d?: { update_guarded?: boolean } | null) => !d?.update_guarded
+
 if (import.meta.env.DEV) {
+  console.assert(!canSendToUpdater({ update_guarded: true }) && canSendToUpdater({ update_guarded: false }) && canSendToUpdater(undefined), 'Send to Mod Updater is never offered on a screen shake or FOV slider mod')
   console.assert(canUpdateVfx({ category: 'VFX' }) && canUpdateVfx({ category: 'Texture', files: ['Marvel\\Content\\X\\mi_Body_Glow.uasset'] }), 'VFX or a material instance')
   console.assert(!canUpdateVfx({ category: 'Texture', files: ['a/T_Body.uasset', 'a/MI_Body.uexp', 'a/Mission_MI_01.bnk'] }) && !canUpdateVfx(undefined), 'no material instance')
   console.assert(canUpdateVfx({ category: 'UI', files: ['Marvel/Content/Marvel/UI/Blueprints/Battle/Custom/1026/WBP_Battle_Kill_1026_V3.uasset'] }), 'a KO prompt')
@@ -61,7 +66,7 @@ if (import.meta.env.DEV) {
   if (devSeed) {
     const p = 'C:/G/~mods/Mesh_9999999_P.pak', g = 'C:/G/~mods/Shake_9999999_P.pak', b = 'C:/G/~mods/Gone_9999999_P.pak'
     const restore = devSeed([{ path: p, kind: 'risky', reason: 'x', offOnly: true, stamp: 's' }, { path: g, kind: 'vfx', reason: 'x', guarded: true, offOnly: true, stamp: 't' }, { path: b, kind: 'broken', reason: 'x', stamp: 'u' }],
-      { [noticeKey(p)]: { stamp: 's' }, [noticeKey(g)]: { stamp: 't' }, [noticeKey(b)]: { stamp: 'u' } })
+      { [noticeKey(p)]: { stamp: 's', kind: 'risky', reason: reasonHash('x') }, [noticeKey(g)]: { stamp: 't', kind: 'vfx', reason: reasonHash('x') }, [noticeKey(b)]: { stamp: 'u', kind: 'broken', reason: reasonHash('x') } })
     console.assert(verdictOf(p) === undefined && rawVerdictOf(p)?.offOnly === true, 'dismissed: no badge, the verdict kept')
     console.assert(!canUpdateVfx({ category: 'Mesh', files: ['Marvel/Content/Marvel/Characters/1026/MI_Body.uasset'] }, p), 'a dismissed off-only mesh mod is never offered Update')
     console.assert(!canUpdateVfx({ category: 'VFX', files: shortList }, g), 'nor a dismissed guarded one')

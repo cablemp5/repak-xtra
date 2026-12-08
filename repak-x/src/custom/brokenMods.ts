@@ -7,7 +7,7 @@ import { emit, listen } from '@tauri-apps/api/event'
 import { isModLoader } from './loadoutStore'
 import { releaseScan, scanEnded, scanHeld, scanPlan, scanStage, scanStarted, unlessHeld } from './scanProgress'
 import { modBase, modStem } from './loadoutIdentity'
-import { dismissedIn, live as dismissals, type Dismissals } from './updateDismiss'
+import { dismissedIn, live as dismissals, reasonHash, type Dismissals } from './updateDismiss'
 
 /** usmapWait (Needs VFX update only): files it rebuilds that a patch newer than the saved USMAP changed. While it is not
  *  0 the update waits for that patch's USMAP (xtra_broken.rs changed_since_usmap). */
@@ -115,11 +115,11 @@ export const flaggedCount = () => [...verdicts.values()].filter(v => shown(v)).l
 export const waitingCount = () => [...verdicts.values()].filter(v => shown(v) && v.usmapWait).length
 
 /** One mod as the watch sees it: a new date or size is a changed mod. */
-const entry = (m: { path: string; modified_date?: number; file_size?: number }) => `${norm(m.path)}|${m.modified_date ?? ''}|${m.file_size ?? ''}`
+const entry = (m: { path: string; modified_date?: number; file_size?: number; files_stamp?: string }) => `${norm(m.path)}|${m.modified_date ?? ''}|${m.file_size ?? ''}|${m.files_stamp ?? ''}`
 
 /** Re-checks a moment after mods are added, removed or replaced, at every launch and on every Scan (the first run after a
  *  game update reads the game's asset list, which takes a while: the badges appear when it is done). */
-export function useBrokenWatch(mods: { path: string; modified_date?: number; file_size?: number }[]) {
+export function useBrokenWatch(mods: { path: string; modified_date?: number; file_size?: number; files_stamp?: string }[]) {
   const key = mods.map(entry).sort().join('\n')
   useEffect(() => {
     if (!key) { if (seen) seen = new Set(); return } // the last mod went: putting it back counts as new (not the empty list before the first)
@@ -282,7 +282,7 @@ const shown = (v?: Verdict) => (v && !dismissedIn(savedNow(), v) ? v : undefined
 export function dismissUpdateNotice(path: string) {
   const v = verdicts.get(norm(path))
   if (!dismissible(v)) return false
-  dismissals.dismiss(path, v!.stamp!, v!.kind)
+  dismissals.dismiss(path, v!.stamp!, v!.kind, v!.reason)
   void verdictsChanged()
   return true
 }
@@ -333,9 +333,12 @@ if (import.meta.env.DEV) {
   // a dismissed mod shows no notice of any kind, and every action guard still reads the verdict itself
   for (const kind of ['vfx', 'risky', 'broken', 'unknown'] as const) {
     const p = `C:/G/~mods/Dismissed_${kind}_9999999_P.pak`
-    const restore = devSeed!([{ path: p, kind, reason: 'x', stamp: 's' }], { [norm(p)]: { stamp: 's', kind } })
+    const restore = devSeed!([{ path: p, kind, reason: 'x', stamp: 's' }], { [norm(p)]: { stamp: 's', kind, reason: reasonHash('x') } })
     console.assert(verdictOf(p) === undefined && flaggedCount() === 0 && dismissible(rawVerdictOf(p)), `a dismissed ${verdictLabel(kind)} mod shows nothing`)
     console.assert(rawVerdictOf(p)?.kind === kind, `rawVerdictOf keeps the ${verdictLabel(kind)} verdict`)
     restore()
   }
+  // a change to the .utoc or .ucas only (the main file's date and size the same) is a changed mod: checked again
+  const row = { path: 'C:/G/~mods/A_9999999_P.pak', modified_date: 1, file_size: 2 }
+  console.assert(entry({ ...row, files_stamp: '|5.1|9.1' }) !== entry({ ...row, files_stamp: '|5.1|9.2' }), 'a companion-only rewrite changes what the watch sees')
 }

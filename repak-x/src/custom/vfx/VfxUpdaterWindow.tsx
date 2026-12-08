@@ -26,7 +26,8 @@ import { FIXED_EVENT, onHandoff, openLoadoutInMain, showModInMain, onReport, tak
 import { KEEP_ENCRYPTED, KEEP_NAME, ORIGINALS, REPAIR_POLICY, SAFE_OFF, claimRun, readKeepEncrypted, newRunToken, onRunChange, readNaming, readOriginals, readRepairPolicy, readSafety, releaseRun, retireUnsafe, runLock, type Naming, type Originals, type RepairPolicy, type RunLock, type Safety } from './prefs'
 import { plainReportError, STEPS, failedNext, fixVfxMod, refusal, repairOutcome, type AssetKind, type VfxReport } from './pipeline'
 import { leavesUpdater, live as dismissals } from '../updateDismiss'
-import { ENCRYPTED, VERDICTS_CHANGED, VERDICTS_RESCAN, isUnsupported, keptVerdict, needsUpdater, rescanForced, skipsUpdater, unsupportedName, verdictsChanged } from '../brokenMods'
+import { actionNeeds, bulkPick, queueOf, shownNeeds } from './queue'
+import { ENCRYPTED, VERDICTS_CHANGED, VERDICTS_RESCAN, isUnsupported, keptVerdict, rescanForced, skipsUpdater, unsupportedName, verdictsChanged } from '../brokenMods'
 import { sourceOf } from '../nexusSource'
 import { openNexusPage } from '../nexus'
 import { OpDialogs, opKind, opText, runOp } from '../opDialogs'
@@ -345,6 +346,10 @@ function ColorNames() {
 export function VfxUpdaterPanel() {
   const [mods, setMods] = useState<Mod[] | null>(null)
   const [needs, setNeeds] = useState<Map<string, string>>(new Map()) // a mod's main file (norm) -> why it needs an update
+  // the same facts for what a run does (Safety's turn-off, decrypt only), every one whatever the user dismissed (queue.ts)
+  const [actNeeds, setActNeeds] = useState<Map<string, string>>(new Map())
+  // rows the user ticked by hand while their notice was dismissed: a run takes them, never a tick from before (queue.ts)
+  const byHand = useRef(new Set<string>())
   const [made, setMade] = useState<Map<string, boolean>>(new Map()) // a mod's main file (norm) this updater made for this game -> partial
   const [repairPolicy, setRepairPolicy] = useState(readRepairPolicy)
   // a mod's main file (norm) -> the last attempt that left it as it was (Failed), kept through restarts (xtra_broken.rs)
@@ -454,6 +459,10 @@ export function VfxUpdaterPanel() {
   const patch = (key: string, p: Partial<Run>) => setRuns(r => ({ ...r, [key]: { ...(r[key] ?? { status: 'waiting' }), ...p } }))
   const pick = (keys: string[], on: boolean) => setPicked(s => { const n = new Set(s); keys.forEach(k => (on ? n.add(k) : n.delete(k))); return n })
   const userPick = (keys: string[], on: boolean) => { pick(keys, on); setPickEdits(n => n + 1) }
+  // the rows whose notice is dismissed now, by .utoc key: read from the saved dismissals, never a reload still on its way
+  const dismissedNow = () => { const saved = dismissals.read(); return new Set(verdictsRef.current.filter(v => leavesUpdater(saved, v)).map(v => norm(utocOf(v.path)))) }
+  // a tick by hand (a row, a mod sent here or chosen with Add .utoc): one on a dismissed row is the user's own choice
+  const handPick = (keys: string[], on: boolean) => { const d = dismissedNow(); keys.forEach(k => (on && d.has(k) ? byHand.current.add(k) : byHand.current.delete(k))); userPick(keys, on) }
 
   // where the game is, its build, the USMAP (checked against rivals-depot once, quietly)
   useEffect(() => {
@@ -543,7 +552,7 @@ export function VfxUpdaterPanel() {
         const list = [...listed.map(m => (offOnly.has(norm(m.path)) ? { ...m, risky: offOnly.get(norm(m.path)) } : m)), ...risky]
         // a VFX or material mod that may crash and is on is rebuilt like one that needs an update (its blueprints on the
         // game's): the same mods the Library's notice counts
-        const n = new Map(verdicts.filter(v => needsUpdater(v.path, v) && !hidden.has(norm(v.path))).map(v => [norm(v.path), v.reason]))
+        const n = shownNeeds(verdicts, saved, norm)
         const utocs = new Map(list.map(m => [norm(m.path), norm(m.utoc)]))
         setStale(new Map(verdicts.filter(v => v.kind === 'vfx' && v.staleNiagara && utocs.has(norm(v.path))).map(v => [utocs.get(norm(v.path))!, v.staleNiagara!])))
         // a May crash or Safety unknown mod waits too when an update found it needs mappings (its badge stays)
@@ -562,6 +571,7 @@ export function VfxUpdaterPanel() {
         setScanProblems(problems)
         setUncertain(new Map(verdicts.filter(v => v.kind === 'unknown').map(v => [norm(v.path), v.reason])))
         setNeeds(n)
+        setActNeeds(actionNeeds(verdicts, saved, norm))
         setMade(new Map(ours.filter(x => x.current).map(x => [norm(x.path), x.partial])))
         const present = new Set(list.map(m => norm(m.utoc)))
         // a tick on a mod dismissed since the last load goes (one ticked again by hand after that stays)
@@ -600,7 +610,7 @@ export function VfxUpdaterPanel() {
       const fresh = [...want].filter(([k]) => !listed.has(k)).map(([, p]) => chosenMod(utocOf(p), /\.utoc$/i.test(p) ? undefined : p))
       if (fresh.length) { setAdded(a => [...a, ...fresh]); setMods(m => [...(m ?? []), ...fresh]) }
       const keys = [...want.keys()]
-      userPick(keys.filter(k => !waitsRef.current.has(k)), true) // a waiting one is shown, never ticked
+      handPick(keys.filter(k => !waitsRef.current.has(k)), true) // a waiting one is shown, never ticked
       if (h.start && keys.length) { autoRun.current = [...new Set([...(autoRun.current ?? []), ...keys])]; bump(n => n + 1) } // these, not whatever else is ticked
     })
   })
@@ -692,7 +702,7 @@ export function VfxUpdaterPanel() {
     const fresh = [...new Map(paths.filter(u => !listed.has(norm(u))).map(u => [norm(u), chosenMod(u)])).values()]
     if (fresh.length) { setAdded(a => [...a, ...fresh]); setMods(m => [...(m ?? []), ...fresh]) }
     setQ('')
-    userPick(paths.map(norm).filter(k => !waitsRef.current.has(k)), true)
+    handPick(paths.map(norm).filter(k => !waitsRef.current.has(k)), true)
   }
 
   const elsewhere = busy || !held || held.token === myToken.current ? null : held
@@ -703,14 +713,17 @@ export function VfxUpdaterPanel() {
     if (asking.current) return
     const byKey = new Map((modsRef.current ?? []).map(m => [norm(m.utoc), m]))
     const rank = new Map(orderRef.current.map((k, i) => [k, i]))
-    const asked = (keys ?? [...picked].filter(k => !isDone(runsRef.current[k]?.status))).filter(k => byKey.has(k))
+    // ticks: never one inherited from before a dismissal, read now (queue.ts). `keys` were asked for by name (a retry, the Library)
+    const asked = (keys ?? queueOf([...picked], dismissedNow(), byHand.current).filter(k => !isDone(runsRef.current[k]?.status))).filter(k => byKey.has(k))
     // top of the list first, but the ones that only need decrypting before any rebuild: a second each, so most of an
     // encrypted library is done in the first minutes
-    const quick = (k: string) => !keepEncrypted && Boolean(needs.get(norm(byKey.get(k)!.path))?.startsWith(ENCRYPTED))
+    const quick = (k: string) => !keepEncrypted && Boolean(actNeeds.get(norm(byKey.get(k)!.path))?.startsWith(ENCRYPTED))
     let todo = asked.filter(k => !waitsRef.current.has(k))
       .sort((a, b) => Number(quick(b)) - Number(quick(a)) || (rank.get(a) ?? Infinity) - (rank.get(b) ?? Infinity))
     const skipped = asked.length - todo.length // their update waits for the USMAP of this game build
     if (skipped) addLog(`${plural(skipped, 'mod')} ${skipped === 1 ? 'is' : 'are'} waiting for game mappings and ${skipped === 1 ? 'was' : 'were'} skipped.`, 'warning')
+    // repakxtra: checked again as the queue is built: never a screen shake or FOV slider mod (said in the log)
+    if (todo.length) { const allowed = new Set((await withoutGuarded(todo.map(k => byKey.get(k)!.path))).map(norm)); todo = todo.filter(k => allowed.has(norm(byKey.get(k)!.path))) }
     if (!todo.length || !usmap || !paks) return
     // whether these can change now: the game open or a mod loaded asks and waits (opDialogs.tsx), anything else says why.
     // Not a mod Safety leaves on: nothing of it changes
@@ -860,8 +873,8 @@ export function VfxUpdaterPanel() {
         policy: policy ?? repairPolicy,
         // new mappings mid-run: the next mod reads them
         modPath: mod.utoc, usmapPath: usmapRef.current ?? usmap, gamePaksPath: paks, turnOffOriginal: originals !== 'keep', trashOriginal: originals === 'trash', keepName, filter,
-        safeOff: safeOff && needs.has(norm(mod.path)), // a flagged mod a run proves crashes the game: a failed run leaves every mod as it was
-        keepEncrypted, decryptOnly: needs.get(norm(mod.path))?.startsWith(ENCRYPTED),
+        safeOff: safeOff && actNeeds.has(norm(mod.path)), // a flagged mod a run proves crashes the game: a failed run leaves every mod as it was
+        keepEncrypted, decryptOnly: actNeeds.get(norm(mod.path))?.startsWith(ENCRYPTED),
         log: addLog, cancelled: () => cancel.current,
         onStep: s => { flushProgress(); patch(key, { step: s.step, sub: undefined }) },
         onProgress: (current, total, message) => progress.current?.(message, current === total),
@@ -869,7 +882,8 @@ export function VfxUpdaterPanel() {
       flushProgress()
       progress.current = null
       await finish(key, r)
-      if (r.status === 'refused') await stopRest(key)
+      // a mod the Mod Updater never changes (or could not read) is left out alone, any other refusal stops the rest
+      if (r.status === 'refused' && !/screen shake or FOV slider|could not read this mod's files|its files could not be read/.test(r.error ?? '')) await stopRest(key)
     }
     if (fixed || turnedOff) await emit('mods_dir_changed').catch(() => {})
     await releaseRun(token)
@@ -884,7 +898,7 @@ export function VfxUpdaterPanel() {
     setEnded({ text: `${parts.join(', ')}${parts.length > 1 ? ',' : ''} in ${took(performance.now() - startedAt)}.`, retry, edits: pickEditsRef.current })
     cue(failed || refused ? 'warning' : 'success', { emphasis: fixed > 1 ? undefined : 'subtle' }) // a problem is a warning, never an error sound
     setBusy(false); setCancelling(false)
-  }, [picked, usmap, paks, originals, keepName, safety, needs, repairPolicy, keepEncrypted, addLog])
+  }, [picked, usmap, paks, originals, keepName, safety, needs, actNeeds, repairPolicy, keepEncrypted, addLog])
 
   // the Library's notice updates exactly the mods it sent, as soon as the list and the USMAP are ready (after a run in
   // progress)
@@ -1087,13 +1101,13 @@ export function VfxUpdaterPanel() {
             : <div className="vf-groups">{groups.map(g => g.mods.length > 0 && (
               <Group key={g.id} title={g.title} count={g.count} tone={g.id === 'needs' ? 'needs' : g.id === 'failed' ? 'failed' : g.id === 'updating' ? 'busy' : g.id === 'updated' ? 'done' : g.id === 'waiting' ? 'waiting' : undefined} busy={busy} all={g.all} none={g.none}
                 about={g.id === 'waiting' ? MAPPINGS_NOTE : undefined} selectable={!['waiting', 'updating', 'updated'].includes(g.id)}
-                open={filtering ? !filterClosed.includes(g.id) : !foldedIds.includes(g.id)} onFold={() => toggleGroup(g.id)} onPick={on => userPick(g.keys, on)}>
+                open={filtering ? !filterClosed.includes(g.id) : !foldedIds.includes(g.id)} onFold={() => toggleGroup(g.id)} onPick={on => (on ? userPick(bulkPick(g.keys, dismissedNow()), true) : handPick(g.keys, false))}>
                 <ul className="mod-rows vf-rows">
                   {g.mods.map(m => {
                     const key = norm(m.utoc)
                     return (
                       <Row key={key} rowKey={key} mod={m} loadouts={inLoadouts(m)} run={runOf(m)} needs={needsOf(m) ?? uncertain.get(norm(m.path))} partial={behind ? stale.get(key) : undefined} waits={waits.get(key)} made={made.get(norm(m.path))} picked={picked.has(key)} open={open.has(key)} busy={busy}
-                        onPick={v => userPick([key], v)} onUsmap={openUsmap}
+                        onPick={v => handPick([key], v)} onUsmap={openUsmap}
                         onToggle={() => setOpen(o => { const n = new Set(o); n.has(key) ? n.delete(key) : n.add(key); return n })}
                         onRetry={() => void run([key])} onRetryBest={() => void run([key], 'bestEffort')} />
                     )

@@ -13,7 +13,8 @@ use crate::AppState;
 pub(crate) enum Guard {
     /// no screen shake or FOV slider asset: the updater may work on it
     None,
-    /// one or more beside other game assets (a bundle): never changed, its warnings stay and read as "turn it off"
+    /// an FOV slider's assets beside other game assets (a bundle): never changed, since rebuilding it can break the
+    /// slider. A crash its files prove reads as "turn it off". A camera shake beside other assets is no screen shake mod
     Mixed,
     /// nothing but camera shakes (with the ability montages a no-shake mod zeroes) and FOV slider assets
     Whole,
@@ -25,18 +26,31 @@ impl Guard {
     }
 }
 
+/// The game's own mount roots: their Content folder is the game's (/Game/ in an IoStore listing).
+const GAME_ROOTS: &[&str] = &["marvel", "marvel_new"];
+
 /// A file as the game knows it, lowercase, from its mount root on: "Marvel/Content/FOV/X.uasset" (a .pak's),
 /// "Marvel_New/Content/...", "/Game/FOV/X.uasset" (an IoStore mod's, utoc_utils normalize_iostore_path) and
-/// "../../../Marvel/Content/..." all become "fov/x.uasset". Only the root's own Content folder counts, so a folder named
-/// Content or FOV deeper in a mod's own tree is never taken for the game's.
+/// "../../../Marvel/Content/..." all become "fov/x.uasset". Only the game's own roots count, and only their own Content
+/// folder, so another project's Content, or a folder named Content or FOV deeper in a mod's own tree, is never the game's.
 fn game_key(file: &str) -> String {
     let k = file.replace('\\', "/").to_ascii_lowercase();
     let segs: Vec<&str> = k.split('/').filter(|s| !s.is_empty() && *s != "." && *s != "..").collect();
     match segs.as_slice() {
         ["game", rest @ ..] => rest.join("/"),
-        [_, "content", rest @ ..] => rest.join("/"),
+        [root, "content", rest @ ..] if GAME_ROOTS.contains(root) => rest.join("/"),
         all => all.join("/"),
     }
+}
+
+/// The package a file belongs to, by its .uasset: a mod can ship only a package's .uexp or .ubulk half, which is the
+/// same asset to the game. None for a file that is no package.
+#[allow(clippy::case_sensitive_file_extension_comparisons)] // `key` is a game_key, lowercased already
+fn package_key(key: &str) -> Option<String> {
+    if key.ends_with(".uasset") || key.ends_with(".umap") {
+        return Some(key.to_string());
+    }
+    [".uexp", ".ubulk", ".uptnl"].iter().find_map(|x| key.strip_suffix(x)).map(|stem| format!("{stem}.uasset"))
 }
 
 #[allow(clippy::case_sensitive_file_extension_comparisons)] // `key` is a game_key, lowercased already
@@ -68,13 +82,23 @@ fn is_montage(key: &str) -> bool {
     stem.ends_with("_mt") || stem.ends_with("_montage")
 }
 
-/// What a mod's files (its whole list, any mount root) say about the Mod Updater. Pure.
+/// What a mod's files (its whole list, any mount root) say about the Mod Updater. Pure. A screen shake mod is nothing but
+/// camera shakes (and montages): one camera shake in a skin's effects leaves it an ordinary mod. An FOV slider guards
+/// any mod it is in.
 pub(crate) fn guard(files: &[String]) -> Guard {
-    let keys: Vec<String> = files.iter().map(|f| game_key(f)).filter(|k| is_asset(k)).collect();
-    if !keys.iter().any(|k| is_shake(k) || is_fov(k)) {
-        return Guard::None;
+    let mut keys: Vec<String> = files.iter().filter_map(|f| package_key(&game_key(f))).collect();
+    keys.sort();
+    keys.dedup();
+    let (shake, fov) = (keys.iter().any(|k| is_shake(k)), keys.iter().any(|k| is_fov(k)));
+    if !shake && !fov {
+        Guard::None
+    } else if keys.iter().all(|k| is_shake(k) || is_fov(k) || is_montage(k)) {
+        Guard::Whole
+    } else if fov {
+        Guard::Mixed
+    } else {
+        Guard::None
     }
-    if keys.iter().all(|k| is_shake(k) || is_fov(k) || is_montage(k)) { Guard::Whole } else { Guard::Mixed }
 }
 
 /// The said refusal, marked as one (xtra_ops refused: pipeline.ts counts no failure and keeps nothing).
@@ -101,11 +125,38 @@ pub(crate) fn refuse(path: &Path, state: &Arc<Mutex<AppState>>) -> Result<(), St
     if guard_of(path, state).is_some_and(Guard::guarded) { Err(crate::xtra_ops::refused(REFUSED)) } else { Ok(()) }
 }
 
+/// What the Mod Updater says when it leaves a mod alone because it could not read its files.
+pub(crate) const UNREAD: &str = "The Mod Updater could not read this mod's files, so it left it as it is.";
+
+/// Refuses (marked) a guarded mod, and one whose files cannot be read now: for a change with no copy to check first (the
+/// Mod Updater turning a mod off). A user turning a mod off in the Library never asks.
+pub(crate) fn refuse_unknown(path: &Path, state: &Arc<Mutex<AppState>>) -> Result<(), String> {
+    match guard_of(path, state) {
+        Some(g) if !g.guarded() => Ok(()),
+        Some(_) => Err(crate::xtra_ops::refused(REFUSED)),
+        None => Err(crate::xtra_ops::refused(UNREAD)),
+    }
+}
+
 /// Refuses (marked) a copy the updater made of a mod (a decrypted or rebuilt one, before it replaces anything) that
-/// turns out to be guarded: the check for a mod whose own files could not be listed. `utoc`: the copy's .utoc.
+/// turns out to be guarded, or that cannot be read whole: the check for a mod whose own files could not be listed.
+/// `utoc`: the copy's .utoc.
 pub(crate) fn refuse_copy(utoc: &Path) -> Result<(), String> {
-    let files: Vec<String> = crate::utoc_utils::try_read_utoc(utoc).map(|l| l.into_iter().map(|e| e.file_path).collect()).unwrap_or_default();
+    let files = copy_files(utoc).ok_or_else(|| crate::xtra_ops::refused(UNREAD))?;
     refuse_files(&files)
+}
+
+/// Every file of a copy: its .utoc's, and its .pak half's when it has one (a hybrid can keep a guarded asset there). None
+/// when either half cannot be read.
+fn copy_files(utoc: &Path) -> Option<Vec<String>> {
+    if !utoc.is_file() {
+        return None;
+    }
+    let mut files: Vec<String> = crate::utoc_utils::try_read_utoc(utoc).ok()?.into_iter().map(|e| e.file_path).collect();
+    if let Some(pak) = crate::xtra_bundle::mains(utoc).into_iter().find(|p| p.is_file()) {
+        files.extend(uasset_toolkit::list_pak_files(&pak.to_string_lossy(), Some(crate::install_mod::AES_KEY_HEX)).ok()?);
+    }
+    Some(files)
 }
 
 pub(crate) fn refuse_files(files: &[String]) -> Result<(), String> {
@@ -158,9 +209,39 @@ mod tests {
         }
         // beside the game tables it edits: a bundle, guarded as a whole
         assert_eq!(guard(&v(&["/Game/FOV/BP_FovSettingsHandler.uasset", "/Game/Marvel/Data/DataTable/UI/Setting/SettingPageLayout/SettingPageLayoutTable.uasset"])), Guard::Mixed);
-        // a skin with one camera shake, or a mesh with an FOV slider: guarded too, but mixed
-        assert_eq!(guard(&v(&["Marvel/Content/Marvel/AbilitySystem/1039/CameraShake_103912_Hit03.uasset", "Marvel/Content/Marvel/VFX/Particles/NS_Hit.uasset"])), Guard::Mixed);
+        // a mesh with an FOV slider: guarded too, but mixed
         assert_eq!(guard(&v(&["/Game/Marvel/Characters/1045/Meshes/SK_1045.uasset", "/Game/FOV/BP_Fov.uasset"])), Guard::Mixed);
+        // only the halves a package can ship without its .uasset: still the same asset
+        assert_eq!(guard(&v(&["Marvel/Content/FOV/BP_FovSettingsHandler.uexp"])), Guard::Whole, "an FOV slider's .uexp alone");
+        assert_eq!(guard(&v(&["/Game/Marvel/AbilitySystem/1039/CameraShake_103912.uexp", "/Game/Marvel/AbilitySystem/1039/CameraShake_103912.ubulk"])), Guard::Whole, "a camera shake's .uexp and .ubulk");
+        // a Blueprint named for camera shake (an options Blueprint): unsure, so guarded. The Mod Updater never changes it
+        // and it gets no Needs update, never a badge it may not deserve
+        assert_eq!(guard(&v(&["/Game/Marvel/Settings/BP_CameraShakeOptions.uasset"])), Guard::Whole);
+    }
+
+    #[test]
+    fn a_vfx_mod_with_one_camera_shake_is_still_updated() {
+        // a skin's effects that also ship their ability's camera shake: no screen shake mod, so listed and updated as before
+        assert_eq!(guard(&v(&["Marvel/Content/Marvel/AbilitySystem/1039/CameraShake_103912_Hit03.uasset", "Marvel/Content/Marvel/VFX/Particles/NS_Hit.uasset"])), Guard::None);
+        assert_eq!(guard(&v(&["/Game/Marvel/AbilitySystem/CameraShake/CS_Hit.uasset", "/Game/Marvel/VFX/Materials/MI_Glow.uasset", "/Game/Marvel/VFX/Particles/NS_Glow.uasset"])), Guard::None);
+    }
+
+    #[test]
+    fn only_the_games_own_mount_roots_count() {
+        assert_eq!(guard(&v(&["OtherProject/Content/FOV/BP_Test.uasset"])), Guard::None);
+        assert_eq!(guard(&v(&["../../../OtherProject/Content/FOV/BP_Test.uasset"])), Guard::None);
+        assert_eq!(guard(&v(&["Engine/Content/FOV/BP_Test.uasset"])), Guard::None);
+    }
+
+    #[test]
+    fn a_copy_that_cannot_be_read_is_refused() {
+        let d = tempfile::tempdir().unwrap();
+        // no .utoc to read, by itself or beside its .pak half: nothing is known, so nothing is placed. (A .utoc the
+        // container tool cannot read takes the same path: it needs the native tool, which these tests run without)
+        let missing = d.path().join("Gone_9999999_P.utoc");
+        assert!(refuse_copy(&missing).is_err_and(|e| e.starts_with("[refused]")), "a missing .utoc");
+        std::fs::write(d.path().join("Half_9999999_P.pak"), "pak").unwrap();
+        assert!(refuse_copy(&d.path().join("Half_9999999_P.utoc")).is_err_and(|e| e.starts_with("[refused]")), "a .pak whose .utoc is gone");
     }
 
     #[test]

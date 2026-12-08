@@ -813,7 +813,8 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     if (!sameBuild && report.status === 'fixed') { const w = 'The game updated while this update was installed, so it is flagged for the new game version. Update it again.'; report.warnings.push(w); log(w, 'warning') }
     for (const modPath of sameBuild ? repairedPaths(report) : []) { // installed during a patch: it stays flagged for the new build
       // the original: kept off by xtra_safe_off.rs first (Turn on anyway still works), so a later switch-on warns
-      if (modPath !== report.placed!.fixed && !await invoke('xtra_vfx_turn_off', { modPath, reason: 'Its update replaced it. It was made for an older game build and can crash the game.' }).then(() => true, () => false)) continue
+      // repakxtra: one the backend leaves on (it cannot read its files now, or never changes it) is said, never silent
+      if (modPath !== report.placed!.fixed && !await invoke('xtra_vfx_turn_off', { modPath, reason: 'Its update replaced it. It was made for an older game build and can crash the game.' }).then(() => true, e => { log(`The original stayed on: ${refusal(e) ?? e}`, 'warning'); return false })) continue
       await invoke('xtra_vfx_no_update', { modPath, game: buildAt || null }).catch(e => {
         const message = `The mod was updated, but its compatibility status could not be saved: ${e}. Recheck it in the Mod Updater.`
         report.warnings.push(message); log(message, 'warning')

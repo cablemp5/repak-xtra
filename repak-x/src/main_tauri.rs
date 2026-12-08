@@ -396,6 +396,10 @@ struct ModEntry {
     /// so loadout members and its Nexus source follow it (loadoutStore.ts, nexusSource.tsx)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     relinked_from: Option<PathBuf>,
+    /// repakxtra: every file of the mod by size and time (xtra_broken.rs notice_stamp), so the Library checks it again when
+    /// only its .utoc or .ucas changed (brokenMods.ts useBrokenWatch)
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    files_stamp: String,
 }
 
 // ============================================================================
@@ -923,6 +927,7 @@ fn walk_mods(state: &Arc<Mutex<AppState>>, game_path: &PathBuf, since: Option<u6
                 skin_name: None,
                 relink_held: false,
                 relinked_from: None,
+                files_stamp: String::new(), // repakxtra: filled after the walk
             });
         }
     }
@@ -952,6 +957,7 @@ fn walk_mods(state: &Arc<Mutex<AppState>>, game_path: &PathBuf, since: Option<u6
         // date is the install, so Newest First puts a fresh install on top
         let at = pak.and_then(|m| m.modified().ok().map(|t| m.created().map_or(t, |c| c.max(t))));
         m.modified_date = at.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+        m.files_stamp = crate::xtra_broken::notice_stamp(&m.path, ""); // repakxtra
     }
     let unhashed = crate::xtra_fingerprints::unhashed;
     // a change running when the walk began (no era) never relinks, so nothing would come of another walk
@@ -1082,6 +1088,7 @@ async fn get_pak_files_in_folder(
                 skin_name: None,
                 relink_held: false,
                 relinked_from: None,
+                files_stamp: crate::xtra_broken::notice_stamp(path, ""), // repakxtra
             });
         }
     }

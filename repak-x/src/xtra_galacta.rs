@@ -2157,6 +2157,7 @@ mod tests {
                     false,
                     false,
                     &trash,
+                    &|_| Some(crate::xtra_update_guard::Guard::None),
                 )
             });
             assert!(failed.is_err());
@@ -2178,6 +2179,7 @@ mod tests {
                 false,
                 false,
                 &trash,
+                &|_| Some(crate::xtra_update_guard::Guard::None),
             )
             .unwrap();
 
@@ -2210,6 +2212,7 @@ mod tests {
                 false,
                 true,
                 &trash,
+                &|_| Some(crate::xtra_update_guard::Guard::None),
             )
             .unwrap();
 
@@ -2229,6 +2232,7 @@ mod tests {
                 false,
                 false,
                 &trash,
+                &|_| Some(crate::xtra_update_guard::Guard::None),
             )
             .unwrap();
 

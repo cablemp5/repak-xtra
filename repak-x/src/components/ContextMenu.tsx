@@ -470,9 +470,11 @@ const ContextMenu = ({ x, y, mod, folder, onClose, onAssignTag, onNewTag, onMove
             Replace file
           </div>
           <div className="context-menu-separator" />
-          <div className="context-menu-item" onClick={() => { if (onSendToVfxUpdater) onSendToVfxUpdater(mod); onClose(); }}>
-            Send to Mod Updater
-          </div>
+          {onSendToVfxUpdater && ( // repakxtra: never on a screen shake or FOV slider mod (App.tsx, quick.ts canSendToUpdater)
+            <div className="context-menu-item" onClick={() => { onSendToVfxUpdater(mod); onClose(); }}>
+              Send to Mod Updater
+            </div>
+          )}
           {onShowInAssetExplorer && (
             <div className="context-menu-item" onClick={() => { onShowInAssetExplorer(mod); onClose(); }}>
               {selectionCount > 1 ? `Show ${selectionCount} mods in Asset Explorer` : 'Show in Asset Explorer'}
