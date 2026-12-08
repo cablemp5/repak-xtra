@@ -64,7 +64,6 @@ ${StrLoc}
 !define LICENSE "{{license}}"
 !define INSTALLERICON "{{installer_icon}}"
 !define SIDEBARIMAGE "{{sidebar_image}}"
-!define HEADERIMAGE "{{header_image}}"
 !define MAINBINARYNAME "{{main_binary_name}}"
 !define MAINBINARYSRCPATH "{{main_binary_path}}"
 !define BUNDLEID "{{bundle_id}}"
@@ -153,11 +152,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
   !define MUI_WELCOMEFINISHPAGE_BITMAP "${SIDEBARIMAGE}"
 !endif
 
-; Installer header image
-!if "${HEADERIMAGE}" != ""
-  !define MUI_HEADERIMAGE
-  !define MUI_HEADERIMAGE_BITMAP  "${HEADERIMAGE}"
-!endif
+; repakxtra: no header image, the page header is its title and subtitle only (the sidebar image stays on the finish page)
 
 ; Define registry key to store installer language
 !define MUI_LANGDLL_REGISTRY_ROOT "HKCU"
@@ -173,6 +168,14 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 ; 2. License Page (if defined)
 !if "${LICENSE}" != ""
   !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
+  ; repakxtra: accept or decline as two choices, Next works only on accept. The texts wrap in their labels (no hard breaks)
+  !define MUI_PAGE_HEADER_TEXT "License agreement"
+  !define MUI_PAGE_HEADER_SUBTEXT "Read the terms before you install ${PRODUCTNAME}."
+  !define MUI_LICENSEPAGE_TEXT_TOP "Scroll down or press Page Down to read the whole agreement."
+  !define MUI_LICENSEPAGE_TEXT_BOTTOM "To install ${PRODUCTNAME}, accept the agreement."
+  !define MUI_LICENSEPAGE_RADIOBUTTONS
+  !define MUI_LICENSEPAGE_RADIOBUTTONS_TEXT_ACCEPT "I &accept the agreement"
+  !define MUI_LICENSEPAGE_RADIOBUTTONS_TEXT_DECLINE "I &do not accept the agreement"
   !insertmacro MUI_PAGE_LICENSE "${LICENSE}"
 !endif
 
@@ -402,6 +405,8 @@ Var AppStartMenuFolder
 !insertmacro MUI_PAGE_STARTMENU Application $AppStartMenuFolder
 
 ; 7. Installation page
+!define MUI_INSTFILESPAGE_FINISHHEADER_TEXT "Installation complete"
+!define MUI_INSTFILESPAGE_FINISHHEADER_SUBTEXT "${PRODUCTNAME} is installed. Click Next to finish."
 !insertmacro MUI_PAGE_INSTFILES
 
 ; 8. Finish page
@@ -409,15 +414,68 @@ Var AppStartMenuFolder
 ; Don't auto jump to finish page after installation page,
 ; because the installation page has useful info that can be used debug any issues with the installer.
 !define MUI_FINISHPAGE_NOAUTOCLOSE
-; repakxtra: no desktop shortcut checkbox, the Install section makes it (only the Launch checkbox stays)
-; Show run app after installation.
+; repakxtra: two choices, both on: open the app, and a desktop shortcut (the same <product>.lnk the app's setup step
+; counts, xtra_shortcut.rs). A passive or silent run never shows this page, so its Install section makes the shortcut
+!define MUI_FINISHPAGE_TITLE "${PRODUCTNAME} is ready"
+!define MUI_FINISHPAGE_TEXT "Setup installed ${PRODUCTNAME} on this PC. Choose what happens when you click Finish."
 !define MUI_FINISHPAGE_RUN
+!define MUI_FINISHPAGE_RUN_TEXT "Open ${PRODUCTNAME}"
 !define MUI_FINISHPAGE_RUN_FUNCTION RunMainBinary
+!define MUI_FINISHPAGE_SHOWREADME
+!define MUI_FINISHPAGE_SHOWREADME_TEXT "Create a desktop shortcut"
+!define MUI_FINISHPAGE_SHOWREADME_FUNCTION FinishDesktopShortcut
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW FinishShow
 !insertmacro MUI_PAGE_FINISH
 
+; repakxtra: /UPDATE or /NS (outside an MSI migration) makes no desktop shortcut, so the box shows unticked and greyed
+Function FinishShow
+  ${If} $WixMode = 0
+    ${If} $UpdateMode = 1
+    ${OrIf} $NoShortcutMode = 1
+      ${NSD_Uncheck} $mui.FinishPage.ShowReadme
+      EnableWindow $mui.FinishPage.ShowReadme 0
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+
+; repakxtra: Finish runs Open before the shortcut checkbox, so Open makes a ticked shortcut first: the app's setup step
+; must already see it when the window loads
+Var DesktopShortcutDone
 Function RunMainBinary
+  ${NSD_GetState} $mui.FinishPage.ShowReadme $0
+  ${If} $0 == ${BST_CHECKED}
+    Call FinishDesktopShortcut
+  ${EndIf}
   nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" ""
+FunctionEnd
+
+; repakxtra: the finish page's checkbox asked for it. As stock CreateOrUpdateDesktopShortcut does, nothing happens in an
+; update (/UPDATE) or with /NS unless the install migrates from the MSI (the finish page unticks and greys the box then,
+; FinishShow): an old link's move to the new exe is RetargetOldDesktopShortcut's job in the Install section. Otherwise an
+; existing <product>.lnk is kept as it is (its arguments, icon, and hotkey are the user's): only its target moves to this
+; exe when it points elsewhere. A new one is made only when none exists
+Function FinishDesktopShortcut
+  ${If} $DesktopShortcutDone = 1
+    Return
+  ${EndIf}
+  StrCpy $DesktopShortcutDone 1
+  ${If} $WixMode = 0
+    ${If} $UpdateMode = 1
+    ${OrIf} $NoShortcutMode = 1
+      Return
+    ${EndIf}
+  ${EndIf}
+  ${If} ${FileExists} "$DESKTOP\${PRODUCTNAME}.lnk"
+    !insertmacro IsShortcutTarget "$DESKTOP\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
+    Pop $0
+    ${If} $0 = 0
+      !insertmacro SetShortcutTarget "$DESKTOP\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
+    ${EndIf}
+    Return
+  ${EndIf}
+  CreateShortcut "$DESKTOP\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
+  !insertmacro SetLnkAppUserModelId "$DESKTOP\${PRODUCTNAME}.lnk"
 FunctionEnd
 
 ; Uninstaller Pages
@@ -744,8 +802,16 @@ Section Install
     Call CreateOrUpdateStartMenuShortcut
   !insertmacro MUI_STARTMENU_WRITE_END
 
-  ; repakxtra: the desktop shortcut on every install (it skips itself for /NS and /UPDATE)
-  Call CreateOrUpdateDesktopShortcut
+  ; repakxtra: a passive or silent run never shows the finish page and its shortcut checkbox, so it makes the desktop
+  ; shortcut here (it skips itself for /NS and /UPDATE)
+  ${If} $PassiveMode = 1
+  ${OrIf} ${Silent}
+    Call CreateOrUpdateDesktopShortcut
+  ${Else}
+    ; an interactive run makes it from the finish page's checkbox, but a shortcut to the old exe name still moves to
+    ; the new one whatever that box says (CreateOrUpdateDesktopShortcut's first step)
+    Call RetargetOldDesktopShortcut
+  ${EndIf}
 
   !ifmacrodef NSIS_HOOK_POSTINSTALL
     !insertmacro NSIS_HOOK_POSTINSTALL
@@ -969,6 +1035,15 @@ Function CreateOrUpdateStartMenuShortcut
     CreateShortcut "$SMPROGRAMS\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
     !insertmacro SetLnkAppUserModelId "$SMPROGRAMS\${PRODUCTNAME}.lnk"
   !endif
+FunctionEnd
+
+; repakxtra: CreateOrUpdateDesktopShortcut's migration step on its own, for an interactive install (Section Install)
+Function RetargetOldDesktopShortcut
+  !insertmacro IsShortcutTarget "$DESKTOP\${PRODUCTNAME}.lnk" "$INSTDIR\$OldMainBinaryName"
+  Pop $0
+  ${If} $0 = 1
+    !insertmacro SetShortcutTarget "$DESKTOP\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
+  ${EndIf}
 FunctionEnd
 
 Function CreateOrUpdateDesktopShortcut
