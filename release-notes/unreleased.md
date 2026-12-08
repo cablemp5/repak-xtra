@@ -2,6 +2,7 @@
 - Changed the built-in sounds to play equally loud and start at once, with no description beside each one
 - Changed the Sounds page to put search, the count, and Make mod in one toolbar row with no title row
 - Added lobby meshes, skin card portraits, and per-mod portrait settings to the Galacta Converter
+- Fixed the Galacta Converter stopping after an interrupted write to its replaced-rows file
 - Fixed Galacta copies losing their source mod and portrait setting after an update, a failed update, or a Restore from Recently deleted
 - Added build status to each built-in before you turn it on, with a time estimate after its first measured build
 - Added a Sounds tab that replaces hit, kill, killstreak, healing, kill feed, alert, match, and announcer sounds with your own .wav, .mp3, or .ogg files or 16 built-in sounds, and makes them into a mod you install from the install card

@@ -1433,13 +1433,25 @@ fn stage_manifest(content: &Path, lines: &[String], owner: &str, if_listed: bool
         .collect();
     if !lost.is_empty() {
         let replaced = at(LISTS[1], "repakxtra-replaced");
-        let kept = read_list(&replaced).map_err(|e| unreadable(&replaced, e))?.unwrap_or_default();
-        let have: HashSet<&str> = kept.lines().map(str::trim_end).collect();
-        let mut add: String = lost.iter().filter(|l| !have.contains(*l)).map(|l| format!("{l}\r\n")).collect(); // whole lines only
-        if !add.is_empty() && !kept.is_empty() && !kept.ends_with('\n') { add.insert_str(0, "\r\n") } // after a write cut short
+        let kept = match std::fs::read(&replaced) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => return Err(format!("Could not read Galacta's replaced rows from {}: {e}", replaced.display())),
+        };
+        let mut have: HashSet<&str> = kept.split(|&b| b == b'\n')
+            .filter_map(|line| std::str::from_utf8(line).ok())
+            .map(|line| line.trim_end_matches('\r'))
+            .collect();
+        let mut add: String = lost.into_iter().filter(|line| have.insert(*line)).map(|line| format!("{line}\r\n")).collect();
         if !add.is_empty() {
             use std::io::Write;
-            std::fs::OpenOptions::new().create(true).append(true).open(&replaced).and_then(|mut f| f.write_all(add.as_bytes())).map_err(fail)?;
+            match kept.last() {
+                Some(b'\r') => add.insert(0, '\n'),
+                Some(b'\n') | None => {}
+                Some(_) => add.insert_str(0, "\r\n"),
+            }
+            std::fs::OpenOptions::new().create(true).append(true).open(&replaced).and_then(|mut f| f.write_all(add.as_bytes()))
+                .map_err(|e| format!("Could not append Galacta's replaced rows to {}: {e}", replaced.display()))?;
         }
     }
     let text: String = (if bom { "\u{feff}" } else { "" }).to_string() + &all.iter().map(|l| format!("{l}\r\n")).collect::<String>();
@@ -1924,6 +1936,48 @@ mod tests {
         let archive = std::fs::read_to_string(dir.join("skins.txt.repakxtra-replaced")).unwrap();
         assert!(archive.lines().any(|l| l == edit), "the row is a whole line: {archive:?}");
         assert!(archive.lines().any(|l| l == &edit[..20]), "the cut line stays as it was: {archive:?}");
+    }
+
+    #[test]
+    fn a_row_is_archived_after_a_cut_inside_a_utf8_character() {
+        let (d, dir) = galacta_dir();
+        let edit = "1|2|/Game/C.C|C|y|0||/Game/Caf\u{fffd}";
+        let cut = b"1|2|/Game/C.C|C|y|0||/Game/Caf\xc3";
+        let archive = dir.join("skins.txt.repakxtra-replaced");
+        std::fs::write(&archive, cut).unwrap();
+        std::fs::write(dir.join("skins.galacta"), "1|2|/Game/C.C|C|y|0||\r\n").unwrap();
+        std::fs::write(dir.join("skins.txt"), format!("{edit}\r\n")).unwrap();
+        let next = "1|2|/Game/M.M|M|repakxtra|0||";
+        stage_manifest(d.path(), &[next.into()], "G1", false).unwrap().unwrap().commit().unwrap();
+        assert_eq!(std::fs::read(archive).unwrap(), [cut.as_slice(), b"\r\n", edit.as_bytes(), b"\r\n"].concat());
+        for list in LISTS { assert!(std::fs::read_to_string(dir.join(list)).unwrap().lines().any(|l| l == next)) }
+    }
+
+    #[test]
+    fn a_row_is_archived_once_across_retries_after_a_split_crlf() {
+        let a = "1|2|/Game/C.C|C|y|0||/Game/A.A";
+        let b = "1|2|/Game/C.C|C|y|0||/Game/B.B";
+        for (ending, completed) in [("\r", "\r\n"), ("\r\r\n", "\r\r\n")] {
+            let (d, dir) = galacta_dir();
+            let archive = dir.join("skins.txt.repakxtra-replaced");
+            std::fs::write(&archive, format!("{a}{ending}")).unwrap();
+            std::fs::write(dir.join("skins.galacta"), "1|2|/Game/C.C|C|y|0||\r\n").unwrap();
+            for rows in [format!("{a}\r\n{b}\r\n"), format!("{a}\r\n")] {
+                std::fs::write(dir.join("skins.txt"), rows).unwrap();
+                stage_manifest(d.path(), &["1|2|/Game/M.M|M|repakxtra|0||".into()], "G1", false).unwrap().unwrap().commit().unwrap();
+            }
+            assert_eq!(std::fs::read_to_string(archive).unwrap(), format!("{a}{completed}{b}\r\n"));
+        }
+    }
+
+    #[test]
+    fn identical_losing_rows_are_archived_once() {
+        let (d, dir) = galacta_dir();
+        let edit = "1|2|/Game/C.C|C|y|0||/Game/P.P";
+        std::fs::write(dir.join("skins.galacta"), "1|2|/Game/C.C|C|y|0||\r\n").unwrap();
+        std::fs::write(dir.join("skins.txt"), format!("{edit}\r\n{edit}\r\n")).unwrap();
+        stage_manifest(d.path(), &["1|2|/Game/M.M|M|repakxtra|0||".into()], "G1", false).unwrap().unwrap().commit().unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("skins.txt.repakxtra-replaced")).unwrap(), format!("{edit}\r\n"));
     }
 
     #[test]
