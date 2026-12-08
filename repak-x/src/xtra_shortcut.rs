@@ -113,8 +113,7 @@ pub async fn shortcut_create() -> Result<(), String> {
     let lnk = shortcut().ok_or("Windows did not say where the desktop is.")?;
     if lnk.exists() {
         // shortcut_status reports this name as taken, so the UI offers no Create: only a race gets here
-        let name = shortcut_name().trim_end_matches(".lnk");
-        return Err(format!("A desktop shortcut named {name} already exists and opens something else. It stays as it is."));
+        return Err(taken_message());
     }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let dir = exe.parent().ok_or("repakxtra's folder is unknown.")?.to_path_buf();
@@ -147,10 +146,16 @@ pub async fn shortcut_create() -> Result<(), String> {
     Ok(())
 }
 
+/// The one wording for a name a link already holds (shortcut.tsx shows the same sentence for a taken status).
+fn taken_message() -> String {
+    let name = shortcut_name().trim_end_matches(".lnk");
+    format!("A desktop shortcut named {name} already exists and was left as it is. Remove it to make a new one.")
+}
+
 /// Writes the shortcut under its name only if nothing holds that name yet (create_new fails on an existing file).
 fn publish(lnk: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
     let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(lnk).map_err(|e| {
-        if e.kind() == std::io::ErrorKind::AlreadyExists { "A desktop shortcut for this copy already exists.".to_string() } else { e.to_string() }
+        if e.kind() == std::io::ErrorKind::AlreadyExists { taken_message() } else { e.to_string() }
     })?;
     f.write_all(bytes).map_err(|e| e.to_string())
 }

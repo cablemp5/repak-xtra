@@ -417,6 +417,8 @@ function Pref({ stage, title, children, action }: { stage?: React.ReactNode; tit
 }
 /** Make it yours: four settings, each already in Settings (previews, Discord, the shortcut, the sound pack), all optional. */
 function Yours({ f }: { f: Flow }) {
+  // the flow stays mounted, so the shortcut's state is asked again each time this step shows (made or removed meanwhile)
+  useEffect(() => { f.shortcut.refresh() }, [])
   const kitReady = Boolean(f.kit.kit?.version && f.kit.kit?.blender)
   const size = f.kit.latest?.size ? `${Math.round(f.kit.latest.size / 1048576)} MB, plus Blender` : 'a download, plus Blender'
   // winget's installer has started ("Starting package install..."): the admin prompt shows now, not while winget looks
