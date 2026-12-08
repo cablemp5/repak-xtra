@@ -7,7 +7,8 @@ import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { CircleAlert, CircleCheck, CircleHelp, Info, LoaderCircle } from 'lucide-react'
 import type { useAlert } from '../components/AlertHandler'
-import { verdictLabel, verdictOf } from './brokenMods'
+import { devSeed, rawVerdictOf, verdictLabel, verdictOf } from './brokenMods'
+import { noticeKey, reasonHash } from './updateDismiss'
 import { riskOf } from './safetyScan'
 import { blockedReason } from './safeOff'
 import { GAME_RUNNING, modsBlocked } from './keepOne'
@@ -28,6 +29,16 @@ const EVENT = 'repakxtra-why'
 const ACTION_LABEL: Record<Action, string> = { turn_on: 'Turn on', turn_off: 'Turn off', setup: 'Open Setup', load_on_top: 'Load on top' }
 
 /** `name`: the name the Library shows, when the caller has it (the file name otherwise). */
+/** Whether the dialog may offer Turn on for this mod: never a Broken one, whatever the user dismissed. */
+export const offersTurnOn = (path: string) => rawVerdictOf(path)?.kind !== 'broken'
+
+if (import.meta.env.DEV && devSeed) {
+  const p = 'C:/G/~mods/Gone_9999999_P.bak_repak'
+  const restore = devSeed([{ path: p, kind: 'broken', reason: 'x', stamp: 's' }], { [noticeKey(p)]: { stamp: 's', kind: 'broken', reason: reasonHash('x') } })
+  console.assert(verdictOf(p) === undefined && rawVerdictOf(p)?.kind === 'broken' && !offersTurnOn(p), 'a dismissed Broken mod is never offered Turn on')
+  restore()
+}
+
 export const openWhy = (path: string, name?: string) => window.dispatchEvent(new CustomEvent<Target>(EVENT, { detail: { path, name } }))
 
 /** The details panel's entry: a quiet text button. */
@@ -80,7 +91,7 @@ export function WhyNotWorking({ alert, onSetPriority }: { alert: ReturnType<type
         ...(risk ? [{ level: 'info', title: 'Marked Ban risk', detail: risk.reason, action: isOff(path) ? undefined : 'turn_off' } as Finding] : []),
       ]
       // a Broken mod is not one to turn on again
-      setFound([...(v?.kind === 'broken' ? r.map(f => (f.action === 'turn_on' ? { ...f, action: undefined } : f)) : r), ...extra])
+      setFound([...(!offersTurnOn(path) ? r.map(f => (f.action === 'turn_on' ? { ...f, action: undefined } : f)) : r), ...extra])
     }).catch(e => live() && setError(String(e)))
     // a failed second pass says so: without it the mod is not known to be working
     if (skip) { setOthers([]); return () => { req.current++ } }

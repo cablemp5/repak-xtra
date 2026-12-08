@@ -8,11 +8,12 @@ import { raiseWindow } from '../raiseWindow'
 
 const KEY = 'repakxtra-vfx:queue'
 
-export type Handoff = { paths: string[]; start: boolean; at: number }
+/** `banner`: the app's own list (the update banner, a notice), never a Send by the user: a mod dismissed since stays out */
+export type Handoff = { paths: string[]; start: boolean; at: number; banner?: boolean }
 export type Fixed = { from: string; to: string; /** loadouts move from the original to the update (a no-op when the update kept the name) */ swap: boolean; /** where the original went (_BROKEN, _ORIGINAL, or kept) */ original?: string }
 export const FIXED_EVENT = 'repakxtra:vfx-fixed'
 
-export const sendToVfx = (paths: string[], start: boolean) => localStorage.setItem(KEY, JSON.stringify({ paths, start, at: Date.now() } satisfies Handoff))
+export const sendToVfx = (paths: string[], start: boolean, banner = false) => localStorage.setItem(KEY, JSON.stringify({ paths, start, at: Date.now(), banner } satisfies Handoff))
 
 /** The VFX window asks the main window to open a loadout's page (VfxNotice.tsx listens there), and brings it forward. */
 export const OPEN_LOADOUT_EVENT = 'repakxtra:open-loadout'
@@ -41,8 +42,8 @@ export async function openVfxWindow() {
 export const VFX_WINDOW_FAILED = 'repakxtra:vfx-window-failed'
 
 /** Hands mods to the VFX window and opens it: `start` updates them at once (the Update VFX mods notice). */
-export async function fixInVfxWindow(paths: string[], start: boolean) {
-  if (paths.length) sendToVfx(paths, start)
+export async function fixInVfxWindow(paths: string[], start: boolean, banner = false) {
+  if (paths.length) sendToVfx(paths, start, banner)
   await openVfxWindow()
 }
 
@@ -53,7 +54,7 @@ export function takeHandoff(): Handoff | null {
   localStorage.removeItem(KEY)
   try {
     const h = JSON.parse(raw)
-    return Array.isArray(h?.paths) ? { paths: h.paths.filter((p: unknown) => typeof p === 'string'), start: Boolean(h.start), at: Number(h.at) || 0 } : null
+    return Array.isArray(h?.paths) ? { paths: h.paths.filter((p: unknown) => typeof p === 'string'), start: Boolean(h.start), at: Number(h.at) || 0, banner: Boolean(h.banner) } : null
   } catch { return null }
 }
 

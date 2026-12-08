@@ -15,7 +15,8 @@ import { nameKey } from './loadoutStore'
 import { ModName, plural } from './modName'
 import { type CrashFacts, type Tier, type Tiered, best, crashPlace, grouped, picks, reasonFor } from './crashTiers'
 import { crashTimeline, whenText } from './crashTimeline'
-import { ENCRYPTED, keptVerdict, verdictLabel, verdictOf } from './brokenMods'
+import { ENCRYPTED, devSeed, keptVerdict, rawVerdictOf, verdictLabel } from './brokenMods'
+import { noticeKey, reasonHash } from './updateDismiss'
 import { modStem } from './loadoutIdentity'
 import { onKey } from './setupReport'
 import CrashLog, { type Summary } from './CrashLog'
@@ -99,8 +100,9 @@ export function changedMods(events: { t: number; kind: string; ok: string[] }[],
 }
 
 /** The mods (of `on`) whose scan badge says they can crash the game: Needs update or May crash, with the badge's reason. */
+// the verdict itself: a dismissed notice is the user's choice about a badge, never a reason to leave crash evidence out
 export const flaggedMods = (on: Mod[]) => on.flatMap(m => {
-  const v = verdictOf(m.path)
+  const v = rawVerdictOf(m.path)
   // an encrypted mod's Needs update is about the Mod Updater reading it, not about crashing the game
   return v && keptVerdict(v) && !v.reason.startsWith(ENCRYPTED) && (v.kind === 'vfx' || v.kind === 'risky') ? [{ path: m.path, why: shortWhy(verdictLabel(v.kind), v.reason), full: v.reason }] : []
 })
@@ -288,6 +290,14 @@ export default function CrashSuspects({ deps, mods, details, heroes }: {
       </motion.div>
     </div>
   </>)
+}
+
+if (import.meta.env.DEV && devSeed) {
+  // a dismissed notice is the user's choice about a badge, never crash evidence: crash suspects still name the mod
+  const p = 'C:/G/~mods/Crashy_9999999_P.pak'
+  const restore = devSeed([{ path: p, kind: 'risky', reason: 'A Blueprint mod installed before the last game update.', stamp: 's' }], { [noticeKey(p)]: { stamp: 's', kind: 'risky', reason: reasonHash('A Blueprint mod installed before the last game update.') } })
+  console.assert(flaggedMods([{ path: p } as Mod]).length === 1, 'a dismissed mod still counts as a crash suspect')
+  restore()
 }
 
 if (import.meta.env.DEV) {

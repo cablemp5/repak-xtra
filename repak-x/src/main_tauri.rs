@@ -395,6 +395,10 @@ struct ModEntry {
     /// so loadout members and its Nexus source follow it (loadoutStore.ts, nexusSource.tsx)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     relinked_from: Option<PathBuf>,
+    /// repakxtra: every file of the mod by size and time (xtra_broken.rs notice_stamp), so the Library checks it again when
+    /// only its .utoc or .ucas changed (brokenMods.ts useBrokenWatch)
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    files_stamp: String,
 }
 
 // ============================================================================
@@ -922,6 +926,7 @@ fn walk_mods(state: &Arc<Mutex<AppState>>, game_path: &PathBuf, since: Option<u6
                 skin_name: None,
                 relink_held: false,
                 relinked_from: None,
+                files_stamp: String::new(), // repakxtra: filled after the walk
             });
         }
     }
@@ -938,6 +943,7 @@ fn walk_mods(state: &Arc<Mutex<AppState>>, game_path: &PathBuf, since: Option<u6
     let facts = || facts.get_or_init(|| paths.iter().take_while(|_| !stop()).map(|p| crate::xtra_fingerprints::Facts::of(p)).collect::<Vec<_>>());
     let stamps = || facts().iter().map(|f| f.stamp()).collect();
     let relinked = !walk_failed && crate::xtra_respace::relink(game_path, &paths, &stamps, state, era, seen.clone(), stop);
+    let mut stamp_parts = crate::xtra_broken::Parts::default(); // repakxtra: notice_stamp_in, one read per folder
     for (m, f) in mods.iter_mut().zip(facts()) {
         if stop() { return Err(xtra_vfx::LIST_PAUSED.into()); }
         // of one switched, renamed, or moved since the walk, or right now (its container goes first): what the walk saw
@@ -951,6 +957,7 @@ fn walk_mods(state: &Arc<Mutex<AppState>>, game_path: &PathBuf, since: Option<u6
         // date is the install, so Newest First puts a fresh install on top
         let at = pak.and_then(|m| m.modified().ok().map(|t| m.created().map_or(t, |c| c.max(t))));
         m.modified_date = at.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+        m.files_stamp = crate::xtra_broken::notice_stamp_in(&m.path, "", &mut stamp_parts); // repakxtra: each folder read once
     }
     let unhashed = crate::xtra_fingerprints::unhashed;
     // a change running when the walk began (no era) never relinks, so nothing would come of another walk
@@ -1003,6 +1010,7 @@ async fn get_pak_files_in_folder(
     }
 
     let mut mods = Vec::new();
+    let mut stamp_parts = crate::xtra_broken::Parts::default(); // repakxtra: notice_stamp_in, one read per folder
 
     // Scan only the specified folder (non-recursive for performance)
     for entry in WalkDir::new(&folder)
@@ -1081,6 +1089,7 @@ async fn get_pak_files_in_folder(
                 skin_name: None,
                 relink_held: false,
                 relinked_from: None,
+                files_stamp: crate::xtra_broken::notice_stamp_in(path, "", &mut stamp_parts), // repakxtra
             });
         }
     }
