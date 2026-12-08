@@ -171,12 +171,12 @@ if "out_png, most=5, emote=None, own=()):" not in source:   # kit 18 and newer s
         raise RuntimeError("This preview kit does not support the app's preview fixes. Update it in Setup.")
     for old, new in kit_fixes:
         source = source.replace(old, new, 1)
-# A failed refresh of the game's sound names after a patch keeps the cached ones (wwise_fallback.py)
+# The game's sound names after a patch: a stalled shared exporter is tried once more alone, written whole or not at all (wwise_refresh.py)
 wwise_export = '        export(work, steps, name="wwise", out=WWISE, config="game.json")\n'
 if source.count(wwise_export) != 1:
     raise RuntimeError("This preview kit does not support the app's sound fixes. Update it in Setup.")
-source = source.replace(wwise_export, '        wwise_refresh(lambda: export(work, steps, name="wwise", out=WWISE, config="game.json"), events)\n', 1)
-source = source.replace(main_guard, (runtime / "wwise_fallback.py").read_text(encoding="utf-8") + "\n" + main_guard, 1)
+source = source.replace(wwise_export, '        wwise_export(work, steps)\n', 1)
+source = source.replace(main_guard, (runtime / "wwise_refresh.py").read_text(encoding="utf-8") + "\n" + main_guard, 1)
 # One animated preview per emote (emote_split.py): the run keeps and reports each emote's <key>@n.webp
 emote_hooks = [
     ("            seqs = [] if target else anim_sequences(pkgs)", "            target, seqs = emote_first(target, pkgs)"),

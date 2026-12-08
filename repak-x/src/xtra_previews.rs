@@ -727,7 +727,7 @@ pub(crate) fn generator_command(paks: Option<PathBuf>, need_blender: bool) -> Re
         ("speed.py", include_str!("preview_fixes/speed.py")),
         ("keeper.py", include_str!("preview_fixes/keeper.py")),
         ("viewer_lobby.py", include_str!("preview_fixes/viewer_lobby.py")),
-        ("wwise_fallback.py", include_str!("preview_fixes/wwise_fallback.py")),
+        ("wwise_refresh.py", include_str!("preview_fixes/wwise_refresh.py")),
     ] {
         let path = runtime.join(name);
         if std::fs::read_to_string(&path).ok().as_deref() != Some(contents) {
@@ -846,10 +846,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sound_name_fallback_ships_with_its_hook() {
-        // runtime.py reads wwise_fallback.py from the runtime folder: one without the other fails every generator start
-        assert!(include_str!("preview_fixes/runtime.py").contains("wwise_refresh(lambda: export("));
-        assert!(include_str!("xtra_previews.rs").contains(&format!("(\"wwise_fallback.py\", include_str!(\"preview_fixes/{}.py\"))", "wwise_fallback")));
+    fn sound_name_refresh_ships_with_its_hook() {
+        // runtime.py reads wwise_refresh.py from the runtime folder: one without the other fails every generator start
+        let hook = include_str!("preview_fixes/runtime.py");
+        assert!(hook.contains("'        wwise_export(work, steps)\\n'") && hook.contains("(runtime / \"wwise_refresh.py\")"));
+        assert!(include_str!("preview_fixes/wwise_refresh.py").contains("def wwise_export(work, steps):"));
+        assert!(include_str!("xtra_previews.rs").contains(&format!("(\"wwise_refresh.py\", include_str!(\"preview_fixes/{}.py\"))", "wwise_refresh")));
     }
 
     #[test]
