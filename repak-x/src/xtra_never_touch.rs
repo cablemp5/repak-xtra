@@ -12,14 +12,15 @@ use crate::AppState;
 pub(crate) const REFUSED: &str = "The Mod Updater never changes a screen shake or FOV slider mod, so it left this one as it is.";
 
 /// A file as the game knows it, lowercase, from its mount root on: "Marvel/Content/FOV/X.uasset", "Marvel_New/Content/...",
-/// "/Game/FOV/X.uasset" and "../../../Marvel/Content/..." all become "fov/x.uasset". Only the game's own roots count.
-fn game_key(file: &str) -> String {
+/// "/Game/FOV/X.uasset" and "../../../Marvel/Content/..." all become "fov/x.uasset". Only the game's own roots count:
+/// None for a path under any other root, or none (unsure is no mark).
+fn game_key(file: &str) -> Option<String> {
     let k = file.replace('\\', "/").to_ascii_lowercase();
     let segs: Vec<&str> = k.split('/').filter(|s| !s.is_empty() && *s != "." && *s != "..").collect();
     match segs.as_slice() {
-        ["game", rest @ ..] => rest.join("/"),
-        [root, "content", rest @ ..] if ["marvel", "marvel_new"].contains(root) => rest.join("/"),
-        all => all.join("/"),
+        ["game", rest @ ..] => Some(rest.join("/")),
+        [root, "content", rest @ ..] if ["marvel", "marvel_new"].contains(root) => Some(rest.join("/")),
+        _ => None,
     }
 }
 
@@ -51,12 +52,28 @@ fn is_fov(key: &str) -> bool {
 
 /// Whether a mod with these files (its listing) is one the Mod Updater never touches. Pure.
 pub(crate) fn never_touch(files: &[String]) -> bool {
-    files.iter().filter_map(|f| package_key(&game_key(f))).any(|k| is_fov(&k) || is_shake(&k))
+    files.iter().filter_map(|f| package_key(&game_key(f)?)).any(|k| is_fov(&k) || is_shake(&k))
 }
 
 /// The Mod Updater's door: a refusal (marked refused, one plain sentence) for a never-touch mod.
 pub(crate) fn door(files: &[String]) -> Result<(), String> {
     if never_touch(files) { Err(crate::xtra_ops::refused(REFUSED)) } else { Ok(()) }
+}
+
+/// The door for an update of a mod (`mod_files`) that starts from another file (`source_files`, its kept original): both
+/// are asked. Old rule: the mod only.
+pub(crate) fn door_from(mod_files: &[String], source_files: &[String]) -> Result<(), String> {
+    door(mod_files).and_then(|()| door(source_files))
+}
+
+/// door_from for the mod at `mod_path` and the file its update starts from (`source`), by the app's listings of both. One
+/// that cannot be read is let through, as today.
+pub(crate) fn door_at(mod_path: &Path, source: &Path, state: &Arc<Mutex<AppState>>) -> Result<(), String> {
+    let files = |p: &Path| {
+        let main = crate::xtra_bundle::mains(p).into_iter().find(|m| m.is_file()).unwrap_or_else(|| p.to_path_buf());
+        crate::compute_mod_details(&main, state).map(|d| d.files).unwrap_or_default()
+    };
+    door_from(&files(mod_path), &files(source))
 }
 
 /// Whether the mod at `path` is never-touch by the app's listing of it. False when it cannot be read (as today).
@@ -89,6 +106,21 @@ mod tests {
         assert!(never_touch(&v(&["Marvel/Content/FOV/BP_Fov.uexp"])), "an FOV slider's .uexp alone");
         assert!(!never_touch(&v(&["Marvel/Content/Marvel/VFX/Materials/MI_NoShake_Glow.uasset", "Marvel/Content/Marvel/UI/FOV/WBP_Fov.uasset"])), "by name or a deeper folder: no");
         assert!(!never_touch(&v(&["OtherProject/Content/FOV/BP_Test.uasset", "/Game/Marvel/Weapons/CameraShake_Recoil_1045.uasset"])), "another project, recoil");
+    }
+
+    #[test]
+    fn an_update_from_a_protected_original_is_refused() {
+        // the mod itself is ordinary, the kept original it would start from is an FOV slider
+        assert!(door_from(&v(&["/Game/Marvel/VFX/MI_Glow.uasset"]), &v(&["/Game/FOV/BP_FovSettingsHandler.uasset"])).is_err());
+        assert!(door_from(&v(&["/Game/Marvel/VFX/MI_Glow.uasset"]), &v(&["/Game/Marvel/VFX/MI_Glow.uasset"])).is_ok());
+    }
+
+    #[test]
+    fn a_folder_under_no_mount_root_the_game_knows_is_not_the_games() {
+        // a path with no game root (another project, or none) never counts as the game's FOV folder: unsure is no mark
+        for f in ["../../../FOV/BP_Test.uasset", "FOV/BP_Test.uasset", "Engine/Content/FOV/BP_Test.uasset", "Other/FOV/CameraShake_X.uasset"] {
+            assert!(!never_touch(&v(&[f])), "{f}");
+        }
     }
 
     #[test]

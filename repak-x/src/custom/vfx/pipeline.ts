@@ -85,6 +85,8 @@ export type VfxReport = {
   mod: string
   name: string
   status: VfxStatus
+  /** Refused because the Mod Updater never touches this mod (xtra_never_touch.rs): no retry, and the rest go on */
+  never?: boolean
   /** What went wrong, or why nothing was made */
   error?: string
   /** The fixed mod: its .pak or .bak_repak beside the original (or the .utoc packed into outputDir) */
@@ -200,16 +202,17 @@ async function mapLimit<T, R>(items: T[], limit: number, worker: (item: T, i: nu
 
 const plural = (n: number, word: string, many = `${word}s`) => `${n.toLocaleString()} ${n === 1 ? word : many}`
 
-/** An encrypted mod the update found nothing else to do for: decrypted in place (Season 11's file check reports
- *  encrypted mods, and Project Galacta skips them), unless Keep mods encrypted is on. */
 /** What the Mod Updater says when it refuses a screen shake or FOV slider mod (xtra_never_touch.rs REFUSED). */
 export const NEVER_TOUCH = 'The Mod Updater never changes a screen shake or FOV slider mod, so it left this one as it is.'
+
+/** An encrypted mod the update found nothing else to do for: decrypted in place (Season 11's file check reports
+ *  encrypted mods, and Project Galacta skips them), unless Keep mods encrypted is on. */
 
 export async function fixVfxMod(o: FixOptions): Promise<VfxReport> {
   // repakxtra: the door, before anything is read or changed (a decrypt only too): never a screen shake or FOV slider mod
   if ((await invoke<string[]>('xtra_vfx_never_touch', { modPaths: [o.modPath] }).catch(() => [] as string[])).length) {
     o.log?.(NEVER_TOUCH, 'warning')
-    return { mod: o.modPath, name: stem(o.modPath).replace(/(_\d+)?_P$/i, ''), status: 'refused', error: NEVER_TOUCH, assets: [], warnings: [],
+    return { mod: o.modPath, name: stem(o.modPath).replace(/(_\d+)?_P$/i, ''), status: 'refused', never: true, error: NEVER_TOUCH, assets: [], warnings: [],
       counts: { updated: 0, same: 0, added: 0, passed: 0, left: 0, ownGame: 0, unreadable: 0, changes: 0, relaid: 0 }, ms: 0, steps: [] }
   }
   const direct = Boolean(o.decryptOnly) && !o.keepEncrypted && !o.outputDir

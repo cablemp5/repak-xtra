@@ -26,7 +26,7 @@ import { FIXED_EVENT, onHandoff, openLoadoutInMain, showModInMain, onReport, tak
 import { KEEP_ENCRYPTED, KEEP_NAME, ORIGINALS, REPAIR_POLICY, SAFE_OFF, claimRun, readKeepEncrypted, newRunToken, onRunChange, readNaming, readOriginals, readRepairPolicy, readSafety, releaseRun, retireUnsafe, runLock, type Naming, type Originals, type RepairPolicy, type RunLock, type Safety } from './prefs'
 import { NEVER_TOUCH, plainReportError, STEPS, failedNext, fixVfxMod, refusal, repairOutcome, type AssetKind, type VfxReport } from './pipeline'
 import { leavesUpdater, live as dismissals } from '../updateDismiss'
-import { actionNeeds, afterDialog, allPicked, bulkPick, dismissedRows, droppedOnReload, handoffPicks, queueOf, riskyRowVerdicts, shownNeeds } from './queue'
+import { actionNeeds, addRows, afterDialog, allPicked, bulkPick, dismissedRows, droppedOnReload, handoffPicks, queueOf, riskyRowVerdicts, shownNeeds } from './queue'
 import { ENCRYPTED, VERDICTS_CHANGED, VERDICTS_RESCAN, isUnsupported, keptVerdict, rescanForced, skipsUpdater, unsupportedName, verdictsChanged } from '../brokenMods'
 import { sourceOf } from '../nexusSource'
 import { openNexusPage } from '../nexus'
@@ -45,7 +45,7 @@ type Mod = { path: string; utoc: string; enabled: boolean; name: string; hero?: 
   risky?: string }
 type ModList = { mods: Mod[]; problems: string[] }
 type PakFile = { path: string; utoc_path?: string | null; enabled: boolean; custom_name?: string | null; character_name?: string | null; modified_date?: number }
-type Verdict = { path: string; kind: string; reason: string; staleNiagara?: number; usmapWait?: number; offOnly?: boolean; stamp?: string }
+type Verdict = { path: string; kind: string; reason: string; staleNiagara?: number; usmapWait?: number; offOnly?: boolean; stamp?: string; neverTouch?: boolean }
 type Log = { time: string; text: string; type: string }
 /** xtra_broken.rs Outcome: the last attempt that left a mod as it was, while it holds */
 type Outcome = { status: string; error: string; next: string }
@@ -537,7 +537,8 @@ export function VfxUpdaterPanel() {
         const inList = new Set(listed.map(m => norm(m.path)))
         const files = new Map(all.map(m => [norm(m.path), m]))
         // a dismissed one keeps its row: Update turns it off as before, it is only not ticked (queue.ts riskyRowVerdicts)
-        const risky: Mod[] = riskyRowVerdicts(verdicts, inList, norm).filter(v => /\.pak$/i.test(v.path) && !skipsUpdater(v.path)).map(v => {
+        // never a screen shake or FOV slider mod's (xtra_never_touch.rs): no row, so Update never turns it off either
+        const risky: Mod[] = riskyRowVerdicts(verdicts, inList, norm).filter(v => !v.neverTouch && /\.pak$/i.test(v.path) && !skipsUpdater(v.path)).map(v => {
           const m = files.get(norm(v.path))
           return { path: v.path, utoc: m?.utoc_path || utocOf(v.path), enabled: true, name: m?.custom_name?.trim() || modStem(fileName(v.path)).replace(/(_\d+)?_P$/i, ''),
             hero: m?.character_name ?? null, modified: m?.modified_date, risky: v.reason }
@@ -610,7 +611,7 @@ export function VfxUpdaterPanel() {
       const listed = new Set(mods.map(m => norm(m.utoc)))
       // a mod the list does not show joins it under Chosen files, as one chosen with Add .utoc
       const fresh = [...want].filter(([k]) => !listed.has(k)).map(([, p]) => chosenMod(utocOf(p), /\.utoc$/i.test(p) ? undefined : p))
-      if (fresh.length) { setAdded(a => [...a, ...fresh]); setMods(m => [...(m ?? []), ...fresh]) }
+      if (fresh.length) { setAdded(a => addRows(a, fresh, norm)); setMods(m => addRows(m ?? [], fresh, norm)) } // never twice for one .utoc (queue.ts)
       const keys = [...want.keys()]
       // the banner's list is the app's: a mod dismissed since stays out, and none counts as ticked by hand (queue.ts)
       const d = dismissedNow()
@@ -704,7 +705,7 @@ export function VfxUpdaterPanel() {
     if (!paths.length) return
     const listed = new Set((modsRef.current ?? []).map(m => norm(m.utoc)))
     const fresh = [...new Map(paths.filter(u => !listed.has(norm(u))).map(u => [norm(u), chosenMod(u)])).values()]
-    if (fresh.length) { setAdded(a => [...a, ...fresh]); setMods(m => [...(m ?? []), ...fresh]) }
+    if (fresh.length) { setAdded(a => addRows(a, fresh, norm)); setMods(m => addRows(m ?? [], fresh, norm)) } // never twice for one .utoc (queue.ts)
     setQ('')
     handPick(paths.map(norm).filter(k => !waitsRef.current.has(k)), true)
   }
@@ -845,6 +846,8 @@ export function VfxUpdaterPanel() {
       }
       if (mod.risky) {
         // nothing here rebuilds it: off, as Safety says, so it cannot crash the game, and its May crash flag says why
+        // repakxtra: asked again right before it: a mod that became a screen shake or FOV slider mod since the queue was built
+        if (!(await withoutNeverTouch([mod.path])).length) { patch(key, { status: 'nothing' }); continue }
         const off = await retireUnsafe(mod.path, `May crash: ${mod.risky}`).then(r => ({ ok: true, already: r === false, why: '', refused: false }), e => ({ ok: false, already: false, why: refusal(e) ?? String(e), refused: Boolean(refusal(e)) }))
         if (off.refused) {
           refuse(key, off.why)
@@ -895,7 +898,8 @@ export function VfxUpdaterPanel() {
       flushProgress()
       progress.current = null
       await finish(key, r)
-      if (r.status === 'refused') await stopRest(key)
+      // one the Mod Updater never touches is left out alone, any other refusal stops the rest
+      if (r.status === 'refused' && !r.never) await stopRest(key)
     }
     if (fixed || turnedOff) await emit('mods_dir_changed').catch(() => {})
     await releaseRun(token)

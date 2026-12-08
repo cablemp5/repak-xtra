@@ -43,11 +43,28 @@ for (const kind of [undefined, 'unknown', 'broken', 'vfx', 'risky']) {
     runLock: async () => null, opText: String, claimRun: async () => true, setUpdating() {}, readOriginals: () => 'off', readNaming: () => 'broken', readSafeOff: () => true, readSafety: () => 'trash', readKeepEncrypted: () => false, readRepairPolicy: () => 'bestEffort',
     readFilter: () => ({}), verdictOf: () => kind ? { kind } : undefined, rawVerdictOf: () => kind ? { kind } : undefined, utocOf: p => p + '.utoc', STEPS: ['Read'],
     fixVfxMod: async o => { options = o; return { status: 'failed' } }, resultToast() {}, releaseRun: async () => {}, verdictsChanged: async () => {},
-    invoke: async () => 'C:/Fixture/Paks/~mods',
+    invoke: async cmd => (cmd === 'xtra_vfx_never_touch' ? [] : 'C:/Fixture/Paks/~mods'),
   }
   vm.runInNewContext(compile(`globalThis.update = (${quick})`), scope)
-  await scope.update({ path: 'Fixture.pak' }, { warning() {}, showAlert: () => 1, dismissAlert() {} }, () => {})
+  await scope.update({ path: 'Fixture.pak' }, { warning() {}, info() {}, showAlert: () => 1, dismissAlert() {} }, () => {})
   assert.equal(options.safeOff, ['broken', 'vfx', 'risky'].includes(kind), `${kind}: only actionable warnings authorize disabling`)
+}
+
+// a screen shake or FOV slider mod: refused before the readiness check (the game open dialog) or anything else runs
+{
+  const asked = []
+  let fixed = false
+  const scope = {
+    runOp: async (what, op) => { asked.push(what); return { value: await op() } }, ENCRYPTED: 'Encrypted: ',
+    reserved: false, nameOf: () => 'Fixture', newRunToken: () => 'fixture', findUsmap: async () => 'fixture.usmap',
+    runLock: async () => null, opText: String, claimRun: async () => true, setUpdating() {}, readOriginals: () => 'off', readNaming: () => 'broken', readSafeOff: () => true, readSafety: () => 'trash', readKeepEncrypted: () => false, readRepairPolicy: () => 'bestEffort',
+    readFilter: () => ({}), verdictOf: () => undefined, rawVerdictOf: () => undefined, utocOf: p => p + '.utoc', STEPS: ['Read'], NEVER_TOUCH: 'never',
+    fixVfxMod: async () => { fixed = true; return { status: 'failed' } }, resultToast() {}, releaseRun: async () => {}, verdictsChanged: async () => {},
+    invoke: async (cmd, a) => (cmd === 'xtra_vfx_never_touch' ? a.modPaths : 'C:/Fixture/Paks/~mods'),
+  }
+  vm.runInNewContext(compile(`globalThis.update = (${quick})`), scope)
+  await scope.update({ path: 'Fixture.pak' }, { warning() {}, info() {}, showAlert: () => 1, dismissAlert() {} }, () => {})
+  assert.deepEqual([asked, fixed], [[], false], 'a never-touch mod is refused first: no readiness check, no update')
 }
 
 const rel = 'Marvel/Content/X/MI_A'

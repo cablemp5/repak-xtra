@@ -54,6 +54,12 @@ export const droppedOnReload = (newlyHidden: string[], dismissed: Map<string, st
 export const riskyRowVerdicts = <V extends Notice>(verdicts: V[], inList: Set<string>, norm: (p: string) => string) =>
   verdicts.filter(v => v.kind === 'risky' && !inList.has(norm(v.path)))
 
+/** Rows added to the list (a handoff, Add .utoc), never twice for one .utoc. Old rule: all of them. */
+export const addRows = <M extends { utoc: string }>(rows: M[], fresh: M[], norm: (p: string) => string) => {
+  const seen = new Set(rows.map(r => norm(r.utoc)))
+  return [...rows, ...fresh.filter(f => !seen.has(norm(f.utoc)) && seen.add(norm(f.utoc)))]
+}
+
 /** What Select all ticks in a group: never a mod whose notice is dismissed (a tick by hand still can). */
 export const bulkPick = (keys: string[], dismissed: { has: (k: string) => boolean }) => keys.filter(k => !dismissed.has(k))
 
@@ -80,6 +86,8 @@ if (import.meta.env.DEV) {
   // the banner's handoff: a mod dismissed since the banner listed it stays out, and nothing counts as ticked by hand
   console.assert(JSON.stringify(handoffPicks(['glow', 'mesh'], true, new Map([['glow', 'A']]))) === JSON.stringify({ pick: ['mesh'], byHand: [] }), 'a banner handoff never ticks a dismissed mod')
   console.assert(handoffPicks(['glow'], false, new Map([['glow', 'A']])).byHand.length === 1, 'a Send by the user does')
+  // two handoffs in a row (the second before the first's rows were in): one row a mod
+  console.assert(addRows([{ utoc: 'A.utoc' }], [{ utoc: 'a.UTOC' }, { utoc: 'B.utoc' }], p => p.toLowerCase()).length === 2, 'a mod sent twice is one row')
   // a dismissed May crash mod keeps its row: what Update does with it (turn it off) never changes with a dismissal
   console.assert(riskyRowVerdicts([{ path: 'm', kind: 'risky', reason: 'x' }], new Set(), p => p).length === 1, 'a dismissal never changes what Update does')
   // a banner handoff only ever loses a mod the user dismissed

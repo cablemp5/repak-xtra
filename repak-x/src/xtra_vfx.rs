@@ -1664,11 +1664,11 @@ fn project_loader_is_refused_before_repair() {
 
 #[tauri::command(async)]
 pub fn xtra_vfx_source(mod_path: String, state: State<'_, Arc<Mutex<AppState>>>) -> Result<String, String> {
-    // repakxtra: the door, before any file is read: never a screen shake or FOV slider mod (xtra_never_touch.rs)
-    if crate::xtra_never_touch::never_touch_at(Path::new(&mod_path), state.inner()) {
-        return Err(crate::xtra_ops::refused(crate::xtra_never_touch::REFUSED));
-    }
-    source_of_mod(mod_path)
+    // repakxtra: the door, before any file is read: never a screen shake or FOV slider mod, nor the original an update of
+    // it would start from (xtra_never_touch.rs)
+    let source = source_of_mod(mod_path.clone())?;
+    crate::xtra_never_touch::door_at(Path::new(&mod_path), Path::new(&source), state.inner())?;
+    Ok(source)
 }
 
 /// The file an update of `mod_path` starts from (its kept original when it has one), refused for a mod no update may touch.

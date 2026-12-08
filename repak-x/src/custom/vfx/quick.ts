@@ -15,7 +15,7 @@ import { modKey, nameKey, renameModKey } from '../loadoutStore'
 import { renameSource } from '../nexusSource'
 import { readFilter } from './filter'
 import { fixInVfxWindow, openVfxWindow, sendReport, utocOf } from './handoff'
-import { plainToastError, STEPS, fixVfxMod, repairOutcome, type VfxReport } from './pipeline'
+import { NEVER_TOUCH, plainToastError, STEPS, fixVfxMod, repairOutcome, type VfxReport } from './pipeline'
 import { claimRun, newRunToken, readKeepEncrypted, readNaming, readOriginals, readRepairPolicy, readSafety, releaseRun, runLock } from './prefs'
 import { modStem } from '../loadoutIdentity'
 import { RECENTLY_DELETED, openSettings } from '../showInLibrary'
@@ -78,6 +78,13 @@ export async function updateVfxModInPlace(mod: { path: string; utoc_path?: strin
   const name = nameOf(mod.path)
   const open = { label: 'Open Mod Updater', onClick: () => { void openVfxWindow() } }
   const busy = (what?: string | null) => alert.warning(`${name} was not updated`, `${what ?? 'Another mod'} is updating. Try again when it is done.`, { action: open })
+  if (reserved) { busy(); return }
+  // repakxtra: the door first, before the game open dialog or anything else: a screen shake or FOV slider mod is left as
+  // it is, said once, with nothing to try again (xtra_never_touch.rs)
+  if ((await invoke<string[]>('xtra_vfx_never_touch', { modPaths: [mod.path] }).catch(() => [] as string[])).length) {
+    alert.info(`${name} was not updated`, NEVER_TOUCH)
+    return
+  }
   if (reserved) { busy(); return }
   reserved = true // before the first await: a second click finds it taken
   const token = newRunToken()
