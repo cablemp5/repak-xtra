@@ -21,6 +21,7 @@ const PADDING = 8
 const TOOLTIP_GAP = 20
 const VIEWPORT_MARGIN = 12
 
+// repakxtra: a zero-size target counts as missing, so the tip centers
 function tourTargetRect<T extends Pick<DOMRect, 'width' | 'height'>>(rect?: T): T | null {
     return rect && rect.width > 0 && rect.height > 0 ? rect : null
 }
