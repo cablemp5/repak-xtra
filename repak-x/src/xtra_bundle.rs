@@ -555,7 +555,7 @@ pub(crate) mod tests {
                 let watched = only.is_none_or(|o| o.contains(&f.as_str()));
                 // and any import of fs items by name or under another name (`use std::fs::{rename as mv}`), which a scan for
                 // fs::rename( would miss
-                let import = c.trim_start().starts_with("use ") && (c.contains("rename") || c.contains("copy"));
+                let import = c.trim_start().starts_with("use ") && (c.contains("rename") || c.contains("copy") || c.contains("std::fs::*") || c.contains("fs as "));
                 let banned = c.contains("fs::rename(") || c.contains("fs::copy(") || import;
                 if watched && banned && f != "rename_case" {
                     found.push(format!("{file}: {f}: {}", l.trim()));

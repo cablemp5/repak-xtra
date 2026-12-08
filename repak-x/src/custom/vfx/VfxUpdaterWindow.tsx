@@ -26,7 +26,7 @@ import { FIXED_EVENT, onHandoff, openLoadoutInMain, showModInMain, onReport, tak
 import { KEEP_ENCRYPTED, KEEP_NAME, ORIGINALS, REPAIR_POLICY, SAFE_OFF, claimRun, readKeepEncrypted, newRunToken, onRunChange, readNaming, readOriginals, readRepairPolicy, readSafety, releaseRun, retireUnsafe, runLock, type Naming, type Originals, type RepairPolicy, type RunLock, type Safety } from './prefs'
 import { NEVER_TOUCH, leftOut, neverStates, plainReportError, STEPS, failedNext, fixVfxMod, neverTouched, refusal, repairOutcome, type AssetKind, type VfxReport } from './pipeline'
 import { live as dismissals, noticeKey as norm, reasonHash, type Dismissals } from '../updateDismiss'
-import { actionNeeds, afterDialog, allPicked, bulkPick, dismissedKeys, droppedOnReload, handoffPicks, queueOf, riskyRowVerdicts, shownNeeds } from './queue'
+import { actionNeeds, addRows, afterDialog, allPicked, bulkPick, dismissedKeys, droppedOnReload, handoffPicks, queueOf, riskyRowVerdicts, shownNeeds } from './queue'
 import { ENCRYPTED, VERDICTS_CHANGED, VERDICTS_RESCAN, isUnsupported, keptVerdict, rescanForced, skipsUpdater, verdictsChanged } from '../brokenMods'
 import { sourceOf } from '../nexusSource'
 import { openNexusPage } from '../nexus'
@@ -622,7 +622,7 @@ export function VfxUpdaterPanel() {
 
   const choosePaths = (paths: string[], banner: boolean) => {
     const { fresh, pick, byHand: mine } = filePicks(paths, modsRef.current ?? [], waitsRef.current, banner, verdictsRef.current, dismissals.read())
-    if (fresh.length) { setAdded(a => [...a, ...fresh]); setMods(m => [...(m ?? []), ...fresh]) }
+    if (fresh.length) { setAdded(a => addRows(a, fresh, rowKey)); setMods(m => addRows(m ?? [], fresh, rowKey)) } // never twice for one row: a handoff waits on the door, so two can overlap (queue.ts)
     for (const [key, dismissal] of mine) byHand.current.set(key, dismissal)
     userPick(pick, true)
     return pick
