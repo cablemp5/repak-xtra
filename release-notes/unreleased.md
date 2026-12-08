@@ -1,3 +1,6 @@
+- Changed each Sounds slot to show Built in or Browse on its right, and its hero or speaker icon to show Play on hover, a loader until the sound starts, then Stop
+- Changed the built-in sounds to play equally loud and start at once, with no description beside each one
+- Changed the Sounds page to put search, the count, and Make mod in one toolbar row with no title row
 - Added lobby meshes, skin card portraits, and per-mod portrait settings to the Galacta Converter
 - Fixed Galacta copies losing their source mod and portrait setting after an update, a failed update, or a Restore from Recently deleted
 - Added build status to each built-in before you turn it on, with a time estimate after its first measured build

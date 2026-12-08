@@ -1,12 +1,14 @@
-// repakxtra: the Sounds tab's built-in sounds. The recordings live in assets/builtin-sounds. The rest are made here from oscillators and noise (WebAudio, offline at 48 kHz).
-// A slot's Built-in menu plays one or puts it in the slot, rendered to WAV like a dropped file.
-import xpOrb from '../assets/builtin-sounds/minecraft-xp-orb.mp3'
-import pickUp from '../assets/builtin-sounds/minecraft-pick-up.mp3'
-import successChime from '../assets/builtin-sounds/success-chime.mp3'
-import osuHit from '../assets/builtin-sounds/osu-hit.mp3'
-
-import elimination from '../assets/builtin-sounds/blizzard-elimination.mp3'
-import pvzKill from '../assets/builtin-sounds/pvz-kill.mp3'
+// repakxtra: the Sounds tab's built-in sounds. The recordings live in assets/builtin-sounds, already leveled in the files
+// themselves: 48 kHz FLAC, the silence before the first sound cut (2 ms kept), each brought to the loudest one's integrated
+// loudness (-16.8 LUFS, pvz-kill) through a -1 dBFS limiter. The rest are made here from oscillators and noise (WebAudio,
+// offline at 48 kHz) and brought to the recordings' level as they render. A slot's Built-in menu plays one or puts it in
+// the slot, rendered to WAV like a dropped file.
+import xpOrb from '../assets/builtin-sounds/minecraft-xp-orb.flac'
+import pickUp from '../assets/builtin-sounds/minecraft-pick-up.flac'
+import successChime from '../assets/builtin-sounds/success-chime.flac'
+import osuHit from '../assets/builtin-sounds/osu-hit.flac'
+import elimination from '../assets/builtin-sounds/blizzard-elimination.flac'
+import pvzKill from '../assets/builtin-sounds/pvz-kill.flac'
 
 type Ctx = OfflineAudioContext
 type Osc = { type?: OscillatorType; f: number; to?: number; at?: number; dur: number; gain?: number; attack?: number; sweep?: number }
@@ -49,49 +51,37 @@ function bell(c: Ctx, f: number, dur: number, at = 0, gain = 0.45) {
 }
 
 /** A built-in sound: a recording (`file`, a bundled URL) or a recipe (`make`, rendered for `seconds`). */
-export type Preset = { id: string; name: string; hint: string } & ({ file: string } | { seconds: number; make: (c: Ctx) => void })
+export type Preset = { id: string; name: string } & ({ file: string } | { seconds: number; make: (c: Ctx) => void })
 
 export const PRESETS: Preset[] = [
-  { id: 'xp-orb', name: 'Minecraft XP Orb', hint: 'Glassy plink', file: xpOrb },
-  { id: 'pick-up', name: 'Minecraft Pick up', hint: 'Quick item pop', file: pickUp },
-  { id: 'success', name: 'Success chime', hint: 'Bright point chime', file: successChime },
-  { id: 'osu-hit', name: 'Osu Hit', hint: 'Crisp rhythm-game hit', file: osuHit },
-  { id: 'overwatch-elimination', name: 'Overwatch Elimination', hint: 'Elimination cue', file: elimination },
-  { id: 'pvz-kill', name: 'PVZ Kill', hint: 'Cartoon kill pop', file: pvzKill },
-  { id: 'bubble', name: 'Bubble pop', hint: 'Short clean pop', seconds: 0.15, make: c => {
+  { id: 'xp-orb', name: 'Minecraft XP Orb', file: xpOrb },
+  { id: 'pick-up', name: 'Minecraft Pick up', file: pickUp },
+  { id: 'success', name: 'Success chime', file: successChime },
+  { id: 'osu-hit', name: 'Osu Hit', file: osuHit },
+  { id: 'overwatch-elimination', name: 'Overwatch Elimination', file: elimination },
+  { id: 'pvz-kill', name: 'PVZ Kill', file: pvzKill },
+  { id: 'bubble', name: 'Bubble pop', seconds: 0.15, make: c => {
     tone(c, { f: 320, to: 1500, sweep: 0.035, dur: 0.07, gain: 0.7, attack: 0.001 }); noise(c, { dur: 0.004, filter: 'highpass', f: 3000, gain: 0.25 }) } },
-  { id: 'tap', name: 'Rhythm tap', hint: 'Crisp drum-pad hit', seconds: 0.15, make: c => {
+  { id: 'tap', name: 'Rhythm tap', seconds: 0.15, make: c => {
     noise(c, { dur: 0.018, filter: 'bandpass', f: 2600, q: 1.2, gain: 0.9 }); tone(c, { f: 190, to: 90, sweep: 0.05, dur: 0.07, gain: 0.55, attack: 0.001 }) } },
-  { id: 'chime', name: 'Glass chime', hint: 'Three quick high notes', seconds: 1, make: c => {
+  { id: 'chime', name: 'Glass chime', seconds: 1, make: c => {
     [1568, 1976, 2349].forEach((f, i) => tone(c, { f, at: i * 0.06, dur: 0.8, gain: 0.3 })) } },
-  { id: 'levelup', name: 'Level up', hint: 'Rising four-note arpeggio', seconds: 0.9, make: c => {
+  { id: 'levelup', name: 'Level up', seconds: 0.9, make: c => {
     [523, 659, 784, 1047].forEach((f, i) => tone(c, { type: 'triangle', f, at: i * 0.07, dur: i === 3 ? 0.6 : 0.18, gain: 0.4 })) } },
-  { id: 'tick', name: 'Soft tick', hint: 'Tiny dry click', seconds: 0.05, make: c => {
+  { id: 'tick', name: 'Soft tick', seconds: 0.05, make: c => {
     noise(c, { dur: 0.005, filter: 'highpass', f: 4000, gain: 0.6 }); tone(c, { f: 2400, dur: 0.012, gain: 0.25, attack: 0.001 }) } },
-  { id: 'marimba', name: 'Marimba knock', hint: 'Warm wooden note', seconds: 0.4, make: c => {
+  { id: 'marimba', name: 'Marimba knock', seconds: 0.4, make: c => {
     tone(c, { f: 523, dur: 0.3, gain: 0.55, attack: 0.001 }); tone(c, { f: 2093, dur: 0.06, gain: 0.15, attack: 0.001 }) } },
-  { id: 'zap', name: 'Laser zap', hint: 'Falling sci-fi blast', seconds: 0.25, make: c => {
+  { id: 'zap', name: 'Laser zap', seconds: 0.25, make: c => {
     const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 4000; lp.connect(c.destination)
     tone(c, { type: 'sawtooth', f: 1800, to: 150, dur: 0.2, gain: 0.3, attack: 0.001 }, lp) } },
-  { id: 'thunk', name: 'Heavy thunk', hint: 'Deep punchy impact', seconds: 0.3, make: c => {
+  { id: 'thunk', name: 'Heavy thunk', seconds: 0.3, make: c => {
     tone(c, { f: 140, to: 50, sweep: 0.18, dur: 0.25, gain: 0.8, attack: 0.001 }); noise(c, { dur: 0.025, filter: 'lowpass', f: 900, gain: 0.6 }) } },
-  { id: 'ping', name: 'Sonar ping', hint: 'Soft long ping', seconds: 1.3, make: c => {
+  { id: 'ping', name: 'Sonar ping', seconds: 1.3, make: c => {
     tone(c, { f: 1318.5, dur: 1.2, gain: 0.45, attack: 0.012 }) } },
-  { id: 'crit', name: 'Critical ding', hint: 'Sharp headshot ding', seconds: 0.5, make: c => {
+  { id: 'crit', name: 'Critical ding', seconds: 0.5, make: c => {
     noise(c, { dur: 0.006, filter: 'highpass', f: 3000, gain: 0.4 }); tone(c, { type: 'square', f: 1319, dur: 0.05, gain: 0.12, attack: 0.001 }); tone(c, { f: 2637, at: 0.01, dur: 0.4, gain: 0.4, attack: 0.001 }) } },
 ]
-
-/** The silence before a recording's first sound cut away (2 ms kept), so it plays the moment the game asks. */
-function trimStart(b: AudioBuffer): AudioBuffer {
-  const chans = Array.from({ length: b.numberOfChannels }, (_, c) => b.getChannelData(c))
-  let at = 0
-  while (at < b.length && chans.every(d => Math.abs(d[at]) < 0.003)) at++ // -50 dBFS
-  at = Math.max(0, at - Math.round(b.sampleRate * 0.002))
-  if (at === 0 || at >= b.length) return b
-  const out = new AudioBuffer({ numberOfChannels: b.numberOfChannels, length: b.length - at, sampleRate: b.sampleRate })
-  chans.forEach((d, c) => out.copyToChannel(d.subarray(at), c))
-  return out
-}
 
 /** How loud it sounds: the RMS of its loudest 50 ms (all channels), so a short hit and a long tone compare fairly. */
 export function loudness(b: AudioBuffer): number {
@@ -154,24 +144,24 @@ function match(b: AudioBuffer, target: number): AudioBuffer {
   return best.out
 }
 
-/** A preset as it was made: a recording from its first sound on, a recipe rendered in mono. */
-async function raw(p: Preset): Promise<AudioBuffer> {
-  if ('file' in p) {
-    const bytes = await (await fetch(p.file)).arrayBuffer()
-    const ctx = new AudioContext({ sampleRate: 48000 })
-    return trimStart(await ctx.decodeAudioData(bytes).finally(() => void ctx.close()))
-  }
-  const c = new OfflineAudioContext(1, Math.ceil(p.seconds * 48000), 48000)
-  p.make(c)
-  return c.startRendering()
+/** A recording as its file holds it, decoded at 48 kHz. */
+async function decode(file: string): Promise<AudioBuffer> {
+  const bytes = await (await fetch(file)).arrayBuffer()
+  const ctx = new AudioContext({ sampleRate: 48000 })
+  return ctx.decodeAudioData(bytes).finally(() => void ctx.close())
 }
 
-/** The loudest built-in sound's loudness, which every other one is brought to (read once). */
-let loudest: Promise<number> | null = null
-const target = () => loudest ??= Promise.all(PRESETS.map(async p => loudness(await raw(p)))).then(l => Math.min(Math.max(...l), CEILING))
+/** The recordings' loudness, which a recipe is brought to (read once). */
+let level: Promise<number> | null = null
+const target = () => level ??= Promise.all(PRESETS.flatMap(p => 'file' in p ? [decode(p.file).then(loudness)] : []))
+  .then(l => Math.min(Math.max(...l), CEILING))
 
-/** A preset as audio at 48 kHz, as loud as the loudest built-in sound. */
+/** A preset as audio at 48 kHz: a recording exactly as its file holds it, a recipe rendered in mono and brought to the
+ *  recordings' level. */
 export async function renderPreset(p: Preset): Promise<AudioBuffer> {
-  const [b, t] = await Promise.all([raw(p), target()])
+  if ('file' in p) return decode(p.file)
+  const c = new OfflineAudioContext(1, Math.ceil(p.seconds * 48000), 48000)
+  p.make(c)
+  const [b, t] = await Promise.all([c.startRendering(), target()])
   return match(b, t)
 }
