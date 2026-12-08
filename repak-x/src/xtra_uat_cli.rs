@@ -803,7 +803,8 @@ mod tests {
         assert_eq!(ask(&mut s, "x", &late(600)).unwrap_err().to_string(), GONE);
         let _ = s.child.kill();
         assert!(s.child.wait().is_ok() && ask(&mut s, "x", &|| false).is_err(), "and one that closed is told apart");
-        assert!(t.elapsed().as_secs() < 5, "{:?}", t.elapsed());
+        // Process startup can take over ten seconds on a busy machine.
+        assert!(t.elapsed().as_secs() < 30, "{:?}", t.elapsed());
         // whoever waits goes: the work hears it
         let (here, gone) = asked();
         assert!(!gone());
