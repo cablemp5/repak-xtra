@@ -180,6 +180,13 @@ def warm_exporter(cfg):
 _WARMING = []   # warm_exporter's threads: joined before the run hands its exporters back (close_shared_exporters)
 
 
+def paks_stamp(cfg):
+    """The newest file in Paks, read the way the kit's sound-name freshness check reads it (wwise_names): a .pak-only patch
+    changes it, game_stamp (.utoc files only) would not, and a kept exporter would serve the old names as new."""
+    paks = Path(cfg.get("paks") or "")
+    return max((f.stat().st_mtime for f in paks.iterdir() if f.is_file()), default=0) if paks.is_dir() else 0
+
+
 def _shared_exporter(exe, text):
     key = (str(exe), text)
     s = _SHARED.get(key)
@@ -188,7 +195,8 @@ def _shared_exporter(exe, text):
     config = WORK / "_game" / (hashlib.sha1(text.encode()).hexdigest()[:16] + ".json")
     config.parent.mkdir(parents=True, exist_ok=True)
     config.write_text(text, encoding="utf-8")
-    proc = kept([str(exe), "--serve", str(config)], merge=True)   # the one the last run left mounted, when there is one
+    # the one the last run left mounted, when there is one and the game has not changed since (a patched game: a new one)
+    proc = kept([str(exe), "--serve", str(config)], {"REPAKXTRA_GAME": str(paks_stamp(json.loads(text)))}, merge=True)
     q = queue.Queue()
 
     def pump():

@@ -147,3 +147,4 @@
 - Removed the Loadouts and KO Editor page titles and the KO Editor's column lines, so the Loadouts search, filters, and actions sit at the top
 - Changed the header's view tabs to be a little wider
 - Changed the Galacta Converter button to show in the header by default, like the KO Editor, Sounds, and Mod Updater, keeping any choice made in Settings > Header buttons
+- Fixed emote previews playing no sound when reading the game's sound names timed out after a game update: a timed-out read is tried once more on its own, and a read that still fails shows an error instead of saving a wrong preview
