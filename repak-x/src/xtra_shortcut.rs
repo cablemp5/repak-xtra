@@ -35,28 +35,40 @@ fn setup_shortcut_name(test: bool) -> String {
     if test { format!("{app} test.lnk") } else { format!("{app}.lnk") }
 }
 
-/// Whether the desktop holds a shortcut to this copy: its own name unless it opens another exe that exists (a ZIP copy
-/// in another folder), or for an installed copy (setup's uninstall.exe beside the exe) the setup's `<product>.lnk`,
-/// counted only when it opens this exe. A link whose target cannot be read counts, so a shortcut the check cannot see
-/// into never brings back a Create button. A setup link read fine but gone does not count.
-fn on_desktop(desktop: &Path, test: bool, exe: Option<&Path>, target_of: impl Fn(&Path) -> Option<PathBuf>) -> bool {
+/// What the desktop holds for this copy. `Taken`: a link with this copy's own name exists but opens something else
+/// (another copy, or a target that is gone), so shortcut_create cannot make one and the UI says so instead.
+#[derive(Serialize, Debug, PartialEq, Eq, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+enum Desktop {
+    Here,
+    None,
+    Taken,
+}
+
+/// Whether the desktop holds a shortcut to this copy: its own name when it opens this exe, or for an installed copy
+/// (setup's uninstall.exe beside the exe) the setup's `<product>.lnk` when it opens this exe. A link whose target cannot
+/// be read counts, so a shortcut the check cannot see into never brings back a Create button. An own-name link that
+/// opens something else, with no other link to this copy, is `Taken`.
+fn on_desktop(desktop: &Path, test: bool, exe: Option<&Path>, target_of: impl Fn(&Path) -> Option<PathBuf>) -> Desktop {
     let own = desktop.join(shortcut_name_for(test));
     let opens = |target: PathBuf, exe: &Path| std::fs::canonicalize(target).is_ok_and(|t| std::fs::canonicalize(exe).is_ok_and(|e| e == t));
+    let mut found = Desktop::None;
     if own.exists() {
-        let elsewhere = exe.is_some_and(|exe| target_of(&own).is_some_and(|t| t.is_file() && !opens(t, exe)));
+        let elsewhere = exe.is_some_and(|exe| target_of(&own).is_some_and(|t| !opens(t, exe)));
         if !elsewhere {
-            return true;
+            return Desktop::Here;
         }
+        found = Desktop::Taken;
     }
-    let Some(exe) = exe else { return false };
+    let Some(exe) = exe else { return found };
     let installed = exe.parent().is_some_and(|d| d.join("uninstall.exe").is_file());
     let setup = desktop.join(setup_shortcut_name(test));
     if !installed || setup == own || !setup.exists() {
-        return false;
+        return found;
     }
     match target_of(&setup) {
-        Some(target) => opens(target, exe),
-        None => true,
+        Some(target) => if opens(target, exe) { Desktop::Here } else { found },
+        None => Desktop::Here,
     }
 }
 
@@ -83,13 +95,16 @@ fn lnk_target(lnk: &Path) -> Option<PathBuf> {
 
 #[derive(Serialize)]
 pub struct ShortcutStatus {
-    exists: bool,
+    state: Desktop,
+    /// The own link's name without .lnk, for the UI's note on a `Taken` name
+    name: &'static str,
 }
 
 #[tauri::command(async)]
 pub fn shortcut_status() -> ShortcutStatus {
     let exe = std::env::current_exe().ok();
-    ShortcutStatus { exists: dirs::desktop_dir().is_some_and(|d| on_desktop(&d, is_test_build(), exe.as_deref(), lnk_target)) }
+    let state = dirs::desktop_dir().map_or(Desktop::None, |d| on_desktop(&d, is_test_build(), exe.as_deref(), lnk_target));
+    ShortcutStatus { state, name: shortcut_name().trim_end_matches(".lnk") }
 }
 
 /// Puts repakxtra.lnk on the desktop, pointing at this repakxtra.exe (its icon, its folder as the start folder).
@@ -97,9 +112,9 @@ pub fn shortcut_status() -> ShortcutStatus {
 pub async fn shortcut_create() -> Result<(), String> {
     let lnk = shortcut().ok_or("Windows did not say where the desktop is.")?;
     if lnk.exists() {
-        // shortcut_status counts a link with this name unless it opens another copy, so that is why Create was offered
+        // shortcut_status reports this name as taken, so the UI offers no Create: only a race gets here
         let name = shortcut_name().trim_end_matches(".lnk");
-        return Err(format!("A desktop shortcut named {name} already opens another copy. It stays as it is."));
+        return Err(format!("A desktop shortcut named {name} already exists and opens something else. It stays as it is."));
     }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let dir = exe.parent().ok_or("repakxtra's folder is unknown.")?.to_path_buf();
@@ -169,42 +184,50 @@ mod tests {
         for (test, setup_lnk) in [(false, format!("{app}.lnk")), (true, format!("{app} test.lnk"))] {
             let (_root, desktop, exe) = installed_copy();
             let to_me = |_: &std::path::Path| Some(exe.clone());
-            assert!(!super::on_desktop(&desktop, test, Some(&exe), to_me), "an empty desktop (test {test})");
+            assert_ne!(super::Desktop::Here, super::on_desktop(&desktop, test, Some(&exe), to_me), "an empty desktop (test {test})");
             // a shortcut named after another app (the bundler template's product) is never this copy's
             std::fs::write(desktop.join("RepakX.lnk"), b"lnk").unwrap();
-            assert!(!super::on_desktop(&desktop, test, Some(&exe), to_me), "RepakX.lnk (test {test})");
+            assert_ne!(super::Desktop::Here, super::on_desktop(&desktop, test, Some(&exe), to_me), "RepakX.lnk (test {test})");
             // the one build.ps1's setup makes: "repakxtra.lnk" for a stable copy, "repakxtra test.lnk" for a test copy
             std::fs::write(desktop.join(&setup_lnk), b"lnk").unwrap();
-            assert!(super::on_desktop(&desktop, test, Some(&exe), to_me), "{setup_lnk} (test {test})");
+            assert_eq!(super::Desktop::Here, super::on_desktop(&desktop, test, Some(&exe), to_me), "{setup_lnk} (test {test})");
         }
         // a zip copy (no setup beside it) never takes the test setup's shortcut for its own
         let (_root, desktop, exe) = installed_copy();
         std::fs::remove_file(exe.parent().unwrap().join("uninstall.exe")).unwrap();
         std::fs::write(desktop.join(format!("{app} test.lnk")), b"lnk").unwrap();
-        assert!(!super::on_desktop(&desktop, true, Some(&exe), |_| Some(exe.clone())));
+        assert_ne!(super::Desktop::Here, super::on_desktop(&desktop, true, Some(&exe), |_| Some(exe.clone())));
     }
 
     #[test]
     fn the_setups_shortcut_counts_only_when_it_opens_this_copy() {
+        use super::Desktop::{Here, None as Nothing, Taken};
         let (root, desktop, exe) = installed_copy();
         let other = root.path().join("other.exe");
         std::fs::write(&other, b"exe").unwrap();
-        std::fs::write(desktop.join(format!("{} test.lnk", crate::xtra_edition::APP_NAME)), b"lnk").unwrap();
-        assert!(!super::on_desktop(&desktop, true, Some(&exe), |_| Some(other.clone())), "another copy's shortcut");
-        // unreadable: counted, so the check never shows Create for a link it cannot read
-        assert!(super::on_desktop(&desktop, true, Some(&exe), |_| None));
-        // read fine but pointing at a file that is gone: not a shortcut to this copy
-        assert!(!super::on_desktop(&desktop, true, Some(&exe), |_| Some(root.path().join("gone.exe"))));
-        // the app's own name pointing at another copy that exists (a ZIP copy): not this copy's shortcut
+        let gone = root.path().join("gone.exe");
+        let state = |target: &dyn Fn(&std::path::Path) -> Option<std::path::PathBuf>| super::on_desktop(&desktop, true, Some(&exe), target);
+        assert_eq!(Nothing, state(&|_| Some(exe.clone())), "no link");
+        // the test setup's "<app> test.lnk": counted only when it opens this copy (or cannot be read)
+        let setup = desktop.join(format!("{} test.lnk", crate::xtra_edition::APP_NAME));
+        std::fs::write(&setup, b"lnk").unwrap();
+        assert_eq!(Nothing, state(&|_| Some(other.clone())), "setup link, another copy");
+        assert_eq!(Here, state(&|_| None), "setup link, unreadable");
+        assert_eq!(Nothing, state(&|_| Some(gone.clone())), "setup link, gone target");
+        // the app's own name: this copy's, unless it opens something else (shortcut_create cannot use the name then)
         let own = desktop.join("repakxtratest.lnk");
         std::fs::write(&own, b"lnk").unwrap();
-        assert!(!super::on_desktop(&desktop, true, Some(&exe), |_| Some(other.clone())), "own name, another copy");
-        // the own name opening this copy, unreadable, or pointing at a file that is gone still counts
-        assert!(super::on_desktop(&desktop, true, Some(&exe), |l| Some(if l == own { exe.clone() } else { other.clone() })));
-        assert!(super::on_desktop(&desktop, true, Some(&exe), |l| if l == own { None } else { Some(other.clone()) }));
-        assert!(super::on_desktop(&desktop, true, Some(&exe), |l| Some(if l == own { root.path().join("gone.exe") } else { other.clone() })));
-        // the own name pointing elsewhere, but the setup's link opens this copy
-        assert!(super::on_desktop(&desktop, true, Some(&exe), |l| Some(if l == own { other.clone() } else { exe.clone() })));
+        assert_eq!(Taken, state(&|_| Some(other.clone())), "own name, another copy");
+        assert_eq!(Taken, state(&|_| Some(gone.clone())), "own name, gone target");
+        assert_eq!(Here, state(&|l| Some(if l == own { exe.clone() } else { other.clone() })), "own name, this copy");
+        assert_eq!(Here, state(&|l| if l == own { None } else { Some(other.clone()) }), "own name, unreadable");
+        // the own name opening something else, but the setup's link opens this copy
+        assert_eq!(Here, state(&|l| Some(if l == own { other.clone() } else { exe.clone() })), "setup link opens this copy");
+        // a stable install: the setup's link and the own name are one file, a gone target is taken, not here
+        std::fs::remove_file(&own).unwrap();
+        std::fs::remove_file(&setup).unwrap();
+        std::fs::write(desktop.join("repakxtra.lnk"), b"lnk").unwrap();
+        assert_eq!(Taken, super::on_desktop(&desktop, false, Some(&exe), |_| Some(gone.clone())), "stable, gone target");
     }
 
     #[cfg(windows)]

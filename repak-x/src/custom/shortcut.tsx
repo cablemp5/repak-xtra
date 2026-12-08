@@ -6,12 +6,19 @@ import { Check, Monitor } from 'lucide-react'
 import { useAlert } from '../components/AlertHandler'
 import { APP_NAME } from './edition'
 
-/** Whether repakxtra.lnk is on the desktop (null while asking), and the button that makes it. */
+/** shortcut_status: 'taken' is a desktop link with this copy's own name that opens something else (it stays). */
+type Status = { state: 'here' | 'none' | 'taken'; name: string }
+const status = () => invoke<Status>('shortcut_status')
+
+/** Whether repakxtra.lnk is on the desktop (null while asking), the name a link that opens something else holds
+ *  (no Create then: the name is taken), and the button that makes it. */
 export function useShortcut() {
   const alert = useAlert()
   const [exists, setExists] = useState<boolean | null>(null)
+  const [taken, setTaken] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  useEffect(() => { invoke<{ exists: boolean }>('shortcut_status').then(s => setExists(s.exists)).catch(() => setExists(false)) }, [])
+  const show = (s: Status) => { setExists(s.state === 'here'); setTaken(s.state === 'taken' ? s.name : null) }
+  useEffect(() => { status().then(show).catch(() => setExists(false)) }, [])
   const create = async () => {
     setBusy(true)
     try {
@@ -20,19 +27,21 @@ export function useShortcut() {
       alert.success('Desktop shortcut', `${APP_NAME} is on your desktop.`)
     } catch (e) {
       alert.warning('Shortcut not made', String(e))
-      invoke<{ exists: boolean }>('shortcut_status').then(s => setExists(s.exists)).catch(() => undefined)
+      status().then(show).catch(() => undefined)
     } finally {
       setBusy(false)
     }
   }
-  return { exists, busy, create }
+  return { exists, taken, busy, create }
 }
 
-/** The button: Create desktop shortcut, or a quiet "On the desktop" once there is one. `s` is the caller's useShortcut,
- *  so a step that shows it done updates when the shortcut is made. */
+/** The button: Create desktop shortcut, a quiet "On the desktop" once there is one, or a note when the name is taken by
+ *  a link that opens something else. `s` is the caller's useShortcut, so a step that shows it done updates when the
+ *  shortcut is made. */
 export function ShortcutButton({ s, className = 'lo-text-btn' }: { s: ReturnType<typeof useShortcut>; className?: string }) {
   return s.exists
     ? <span className="shortcut-done"><Check size={14} /> On the desktop</span>
+    : s.taken ? <span className="shortcut-done">A desktop shortcut named {s.taken} already exists and opens something else. It stays as it is.</span>
     : <button type="button" className={`${className}${s.busy ? ' is-working' : ''}`} disabled={s.exists === null || s.busy} onClick={s.create} aria-busy={s.busy}
         title={`Puts a ${APP_NAME} shortcut on your desktop (an existing one is never replaced)`}>
         {s.busy ? <span className="t-shimmer">Creating</span> : 'Create desktop shortcut'}
