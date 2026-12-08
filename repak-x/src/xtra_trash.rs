@@ -40,7 +40,7 @@ pub(crate) fn move_file_if(from: &Path, to: &Path, same_drive: bool, allowed: &d
         // a rename would replace it, also in an undo: a file that took the name meanwhile is never lost
         return Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("{} is there again", to.display())));
     }
-    if same_drive && fs::rename(from, to).is_ok() {
+    if same_drive && crate::xtra_never_touch::move_new(from, to).is_ok() { // repakxtra: never over a file that took the name since
         return Ok(());
     }
     let id = crate::xtra_galacta::id_before_copy(from);

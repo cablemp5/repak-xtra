@@ -216,8 +216,27 @@ export const NEVER_TOUCH = 'The Mod Updater never changes a screen shake or FOV 
 /** What it says when it could not check (xtra_never_touch.rs UNSURE): refused, with Try again. */
 export const NEVER_UNSURE = "The Mod Updater could not read this mod's files to make sure it is no screen shake or FOV slider mod, so it left it as it is. Try again."
 
-/** Whether `path` is one the Mod Updater never touches: null when that could not be checked, which changes nothing. */
-const neverTouch = (path: string) => invoke<string[]>('xtra_vfx_never_touch', { modPaths: [path] }).then(n => n.length > 0, () => null)
+/** One mod as the Mod Updater sees it (xtra_never_touch.rs Answer): unknown when it cannot be told now. */
+export type NeverState = 'never' | 'ordinary' | 'unknown'
+/** Each of `paths`, one answer per path: a call that fails is unknown for every one, never a "no". */
+export const neverStates = async (paths: string[]): Promise<Map<string, NeverState>> => {
+  const answers = await invoke<{ path: string; state: NeverState }[]>('xtra_vfx_never_touch', { modPaths: paths }).catch(() => [])
+  return new Map(paths.map(p => [p, answers.find(a => a.path === p)?.state ?? 'unknown']))
+}
+/** The ones of `paths` to leave out, by their answers: the never-touch ones. Unknown ones go on, and the pipeline's own
+ *  door refuses each of them alone (Try again). Pure. */
+export const leftOut = (paths: string[], states: Map<string, NeverState>) => paths.filter(p => states.get(p) === 'never')
+
+if (import.meta.env.DEV) {
+  const s = new Map<string, NeverState>([['a', 'never'], ['b', 'unknown'], ['c', 'ordinary']])
+  console.assert(leftOut(['a', 'b', 'c'], s).join() === 'a', 'one mod that cannot be told never hides another one known to be never-touch')
+}
+
+/** Whether `path` is one the Mod Updater never touches: null when that could not be told, which changes nothing. */
+const neverTouch = async (path: string) => {
+  const state = (await neverStates([path])).get(path)
+  return state === 'never' ? true : state === 'ordinary' ? false : null
+}
 
 /** An encrypted mod the update found nothing else to do for: decrypted in place (Season 11's file check reports
  *  encrypted mods, and Project Galacta skips them), unless Keep mods encrypted is on. */
@@ -605,7 +624,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
         // (the copy an earlier update damaged is never kept as the original: it goes to Recently deleted)
         const retainOriginal = missing > 0
         report.placed = await invoke<Placed>('xtra_vfx_place', { source: src, stagedBase: base, turnOffOriginal: retainOriginal || (o.turnOffOriginal ?? true), keepName: o.keepName ?? true, trashOriginal: !retainOriginal && (from !== src || (o.trashOriginal ?? false)), partial: report.counts.left > 0 })
-        if (kept && /\.bak_repak$/i.test(report.placed.fixed) && await invoke('xtra_vfx_turn_on', { modPath: report.placed.fixed }).then(() => true, () => false)) { // its door (xtra_never_touch guarded)
+        if (kept && /\.bak_repak$/i.test(report.placed.fixed) && await invoke('xtra_vfx_turn_on', { modPath: report.placed.fixed }).then(() => true, e => { log(`It stays off: ${refusal(e) ?? String(e)}`, 'warning'); return false })) { // its door (xtra_never_touch guarded)
           report.placed.fixed = flippedPath(report.placed.fixed)
           log('It was off because it could crash the game: the update is on.')
         }

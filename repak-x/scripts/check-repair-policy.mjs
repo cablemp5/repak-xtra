@@ -43,7 +43,7 @@ for (const kind of [undefined, 'unknown', 'broken', 'vfx', 'risky']) {
     runLock: async () => null, opText: String, claimRun: async () => true, setUpdating() {}, readOriginals: () => 'off', readNaming: () => 'broken', readSafeOff: () => true, readSafety: () => 'trash', readKeepEncrypted: () => false, readRepairPolicy: () => 'bestEffort',
     readFilter: () => ({}), verdictOf: () => kind ? { kind } : undefined, rawVerdictOf: () => kind ? { kind } : undefined, utocOf: p => p + '.utoc', STEPS: ['Read'],
     fixVfxMod: async o => { options = o; return { status: 'failed' } }, resultToast() {}, releaseRun: async () => {}, verdictsChanged: async () => {},
-    invoke: async cmd => (cmd === 'xtra_vfx_never_touch' ? [] : 'C:/Fixture/Paks/~mods'),
+    invoke: async (cmd, a) => (cmd === 'xtra_vfx_never_touch' ? a.modPaths.map(path => ({ path, state: 'ordinary' })) : 'C:/Fixture/Paks/~mods'),
   }
   vm.runInNewContext(compile(`globalThis.update = (${quick})`), scope)
   await scope.update({ path: 'Fixture.pak' }, { warning() {}, info() {}, showAlert: () => 1, dismissAlert() {} }, () => {})
@@ -58,9 +58,9 @@ for (const kind of [undefined, 'unknown', 'broken', 'vfx', 'risky']) {
     runOp: async (what, op) => { asked.push(what); return { value: await op() } }, ENCRYPTED: 'Encrypted: ',
     reserved: false, nameOf: () => 'Fixture', newRunToken: () => 'fixture', findUsmap: async () => 'fixture.usmap',
     runLock: async () => null, opText: String, claimRun: async () => true, setUpdating() {}, readOriginals: () => 'off', readNaming: () => 'broken', readSafeOff: () => true, readSafety: () => 'trash', readKeepEncrypted: () => false, readRepairPolicy: () => 'bestEffort',
-    readFilter: () => ({}), verdictOf: () => undefined, rawVerdictOf: () => undefined, utocOf: p => p + '.utoc', STEPS: ['Read'], NEVER_TOUCH: 'never',
+    readFilter: () => ({}), verdictOf: () => undefined, rawVerdictOf: () => undefined, utocOf: p => p + '.utoc', STEPS: ['Read'], NEVER_TOUCH: 'never', NEVER_UNSURE: 'unsure',
     fixVfxMod: async () => { fixed = true; return { status: 'failed' } }, resultToast() {}, releaseRun: async () => {}, verdictsChanged: async () => {},
-    invoke: async (cmd, a) => (cmd === 'xtra_vfx_never_touch' ? a.modPaths : 'C:/Fixture/Paks/~mods'),
+    invoke: async (cmd, a) => (cmd === 'xtra_vfx_never_touch' ? a.modPaths.map(path => ({ path, state: 'never' })) : 'C:/Fixture/Paks/~mods'),
   }
   vm.runInNewContext(compile(`globalThis.update = (${quick})`), scope)
   await scope.update({ path: 'Fixture.pak' }, { warning() {}, info() {}, showAlert: () => 1, dismissAlert() {} }, () => {})
@@ -93,7 +93,7 @@ async function repair(policy, sameParameters = false, scenario = {}) {
       // a damaged mod whose class-clean original in Recently deleted is a screen shake or FOV slider mod
       case 'xtra_vfx_class_marks': return scenario.protectedOriginal ? (a.modPath === 'Fixture.utoc' ? { 'Marvel/Content/X/MI_A': 'damaged' } : {}) : null
       case 'xtra_vfx_trashed_originals': return scenario.protectedOriginal ? ['Original.utoc'] : []
-      case 'xtra_vfx_never_touch': if (scenario.neverFails) throw new Error('the listing could not be read'); return scenario.protectedOriginal ? a.modPaths.filter(p => p.startsWith('Original')) : []
+      case 'xtra_vfx_never_touch': if (scenario.neverFails) throw new Error('the listing could not be read'); return a.modPaths.map(path => ({ path, state: scenario.neverUnknown ? 'unknown' : scenario.protectedOriginal && path.startsWith('Original') ? 'never' : 'ordinary' }))
       case 'xtra_vfx_usmap_wait': return scenario.wait ? { usmap: 1, game: 2, changed: scenario.wait === 'late' ? 0 : 3 } : null
       case 'xtra_game_build': return { updated: scenario.buildMoves && calls.includes('vfx_pack_to_iostore') ? 200 : 100 }
       case 'xtra_vfx_dirs': return dirs
@@ -145,6 +145,12 @@ async function repair(policy, sameParameters = false, scenario = {}) {
     trashOriginal: true, turnOffOriginal: false, decryptOnly: Boolean(scenario.decrypt), keepEncrypted: Boolean(scenario.keep),
     cancelled: () => Boolean(scenario.cancel) && calls.includes('xtra_mod_encrypted') })
   return { report, calls, placement, outcome, activity }
+}
+
+// one the check cannot tell (unknown, the call itself fine) leaves the mod as it is, with Try again
+{
+  const { report, calls } = await repair('bestEffort', false, { neverUnknown: true })
+  assert.deepEqual([report.status, Boolean(report.never), calls.includes('vfx_extract_mod_assets')], ['refused', false, false], 'an unknown answer changes nothing')
 }
 
 // a never-touch check that cannot answer leaves the mod as it is, with Try again (never a guess that it is ordinary)

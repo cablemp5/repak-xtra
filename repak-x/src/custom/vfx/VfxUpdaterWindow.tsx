@@ -24,10 +24,10 @@ import { InLoadouts } from '../LoadoutTag'
 import { modKey, useLoadouts } from '../loadoutStore'
 import { FIXED_EVENT, onHandoff, openLoadoutInMain, showModInMain, onReport, takeHandoff, takeReport, utocOf, type Fixed } from './handoff'
 import { KEEP_ENCRYPTED, KEEP_NAME, ORIGINALS, REPAIR_POLICY, SAFE_OFF, claimRun, readKeepEncrypted, newRunToken, onRunChange, readNaming, readOriginals, readRepairPolicy, readSafety, releaseRun, retireUnsafe, runLock, type Naming, type Originals, type RepairPolicy, type RunLock, type Safety } from './prefs'
-import { NEVER_TOUCH, plainReportError, STEPS, failedNext, fixVfxMod, neverTouched, refusal, repairOutcome, type AssetKind, type VfxReport } from './pipeline'
+import { NEVER_TOUCH, leftOut, neverStates, plainReportError, STEPS, failedNext, fixVfxMod, neverTouched, refusal, repairOutcome, type AssetKind, type VfxReport } from './pipeline'
 import { leavesUpdater, live as dismissals } from '../updateDismiss'
 import { actionNeeds, addRows, afterDialog, allPicked, bulkPick, dismissedRows, droppedOnReload, handoffPicks, queueOf, riskyRowVerdicts, shownNeeds } from './queue'
-import { ENCRYPTED, VERDICTS_CHANGED, VERDICTS_RESCAN, isUnsupported, keptVerdict, rescanForced, skipsUpdater, unsupportedName, verdictsChanged } from '../brokenMods'
+import { ENCRYPTED, VERDICTS_CHANGED, VERDICTS_RESCAN, isUnsupported, keptVerdict, rescanForced, skipsUpdater, verdictsChanged } from '../brokenMods'
 import { sourceOf } from '../nexusSource'
 import { openNexusPage } from '../nexus'
 import { OpDialogs, opKind, opText, runOp } from '../opDialogs'
@@ -103,8 +103,6 @@ const norm = (p: string) => p.replace(/\//g, '\\').toLowerCase()
 const chosenMod = (utoc: string, path = utoc.replace(/\.utoc$/i, '.pak')): Mod =>
   ({ path, utoc, enabled: !/\.bak_repak$/i.test(path), name: fileName(utoc).replace(/\.[^.]+$/, '').replace(/(_\d+)?_P$/i, '') })
 const isDone = (s?: Status) => s === 'fixed' || s === 'nothing'
-/** rename_mod's mode for the Failed mark: any mode but replace or keep_both refuses a taken name (xtra_ops.rs place), even with mod overwrite on. */
-const REFUSE = 'refuse'
 
 /** A mod not marked as needing an update, on hover: what ticking it does */
 const NO_NEED = "Not marked as needing an update. Updating it rebuilds it on the game's current files anyway."
@@ -626,7 +624,7 @@ export function VfxUpdaterPanel() {
   // sentence in the log, and nothing of it changes. One the backend cannot answer for is let through (fixVfxMod asks again)
   const withoutNeverTouch = async (paths: string[]) => {
     if (!paths.length) return paths
-    const never = new Set((await invoke<string[]>('xtra_vfx_never_touch', { modPaths: paths }).catch(() => [] as string[])).map(norm))
+    const never = new Set(leftOut(paths, await neverStates(paths)).map(norm)) // one answer per mod: an unknown one hides no other
     paths.filter(p => never.has(norm(p))).forEach(p => addLog(`${fileName(p).replace(/\.[^.]+$/, '').replace(/(_\d+)?_P$/i, '')}: ${NEVER_TOUCH}`, 'warning'))
     return paths.filter(p => !never.has(norm(p)))
   }
@@ -796,14 +794,10 @@ export function VfxUpdaterPanel() {
       if (r.status === 'mappings') { waiting++; pick([key], false); setWaits(w => (w.has(key) ? w : new Map(w).set(key, 1))) }
       // the main window reloads and moves loadouts from the original to the update (a no-op when the update kept the name)
       if (r.decrypted) await emit('mods_dir_changed').catch(() => {})
-      // a mod an older Mod Updater marked _UNSUPPORTED, updated after all: its update loses the mark (kept when that name is
-      // taken), said in the Log
-      let fixedFile = r.placed?.fixed
-      if (fixedFile && isUnsupported(fixedFile)) {
-        const from = fixedFile
-        fixedFile = await invoke<string>('rename_mod', { modPath: from, newName: unsupportedName(from, false), mode: REFUSE }).catch(e => { addLog(`Its update keeps the _UNSUPPORTED name: ${e}`, 'warning'); return from })
-        patch(key, { report: { ...r, placed: { ...r.placed!, fixed: fixedFile } } }) // Show in Library opens the renamed file
-      }
+      // a mod an older Mod Updater marked _UNSUPPORTED, updated after all: its update lost the mark as it was placed, behind
+      // the Mod Updater's door (xtra_vfx.rs place_with), unless that name was taken, which the Log says
+      const fixedFile = r.placed?.fixed
+      if (fixedFile && isUnsupported(fixedFile)) addLog('Its update keeps the _UNSUPPORTED name: the name without it is taken.', 'warning')
       if (r.placed) await emitTo('main', FIXED_EVENT, { from: r.placed.source, to: fixedFile!, swap: true, original: r.placed.original } satisfies Fixed).catch(e => addLog(`Loadouts may still point at the old copy. Re-add the updated mod to them: ${e}`, 'warning')) // repakxtra: said, not swallowed
       // an update named _UPDATED is a new file and its original leaves the list: its result moves with it
       const moveTo = (file: string) => {

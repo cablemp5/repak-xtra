@@ -920,13 +920,61 @@ pub struct Placed {
 /// so a full update can start from it later. Returns the names tags should carry over to.
 #[cfg(test)]
 pub(crate) fn place(source: &Path, staged_base: &Path, turn_off_original: bool, keep_name: bool, trash_original: bool, partial: bool, trash_root: &Path) -> Result<(Placed, String, Vec<String>), String> {
-    place_with(source, staged_base, turn_off_original, keep_name, trash_original, partial, trash_root, &|_, _| Ok(()))
+    place_with(source, staged_base, turn_off_original, keep_name, trash_original, partial, trash_root, &|_, _| Ok(crate::xtra_never_touch::pass_for_tests()))
+}
+
+/// The run's own temporary names in the mods folder (the game loads none of them).
+const TMP: &str = ".repakxtra-tmp";
+
+/// The update from the run's own folder into a temporary name: a rename, or a copy across drives. Only ever a temporary
+/// name: never a mod's file.
+fn own_in(from: &Path, to: &Path) -> std::io::Result<()> {
+    if !to.to_string_lossy().ends_with(TMP) {
+        return Err(std::io::Error::other("not a temporary name"));
+    }
+    std::fs::rename(from, to).or_else(|_| std::fs::copy(from, to).map(|_| ()))
+}
+
+/// A temporary file of the run gone. Only ever a temporary name.
+fn own_out(p: &Path) {
+    if p.to_string_lossy().ends_with(TMP) {
+        let _ = std::fs::remove_file(p);
+    }
+}
+
+/// The update's file put back to its temporary name, never over a file there.
+fn own_back(placed: &Path, to: &Path) -> std::io::Result<()> {
+    if !to.to_string_lossy().ends_with(TMP) {
+        return Err(std::io::Error::other("not a temporary name"));
+    }
+    crate::xtra_never_touch::move_new(placed, to)
+}
+
+/// A name with an older Mod Updater's _UNSUPPORTED mark taken off (any case, followed by _ or the end), None without one.
+#[allow(clippy::string_slice)] // offsets found in its ASCII-lowercased copy, which keeps every byte where it was
+fn without_unsupported(stem: &str) -> Option<String> {
+    let lower = stem.to_ascii_lowercase();
+    let mut out = String::new();
+    let mut i = 0;
+    let mut found = false;
+    while let Some(at) = lower[i..].find("_unsupported").map(|a| a + i) {
+        let after = at + "_unsupported".len();
+        if after == stem.len() || stem.as_bytes()[after] == b'_' {
+            out.push_str(&stem[i..at]);
+            found = true;
+        } else {
+            out.push_str(&stem[i..after]);
+        }
+        i = after;
+    }
+    out.push_str(&stem[i..]);
+    found.then_some(out)
 }
 
 /// `place`, every change in the mods folder through `guard` right before it (the Mod Updater's one door,
 /// xtra_never_touch guarded: the mods touched, and the destinations that must be free). A refusal changes nothing.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn place_with(source: &Path, staged_base: &Path, turn_off_original: bool, keep_name: bool, trash_original: bool, partial: bool, trash_root: &Path, guard: &dyn Fn(&[PathBuf], &[PathBuf]) -> Result<(), String>) -> Result<(Placed, String, Vec<String>), String> {
+pub(crate) fn place_with(source: &Path, staged_base: &Path, turn_off_original: bool, keep_name: bool, trash_original: bool, partial: bool, trash_root: &Path, guard: &dyn Fn(&[PathBuf], &[PathBuf]) -> Result<crate::xtra_never_touch::Pass, String>) -> Result<(Placed, String, Vec<String>), String> {
     let dir = source.parent().ok_or("The mod has no folder")?;
     let stem = source.file_stem().ok_or("The mod has no name")?.to_string_lossy().to_string();
     let at = |s: &str, x: &str| crate::xtra_bundle::companion(&dir.join(format!("{s}.pak")), x); // the one place that names a mod's files
@@ -949,6 +997,12 @@ pub(crate) fn place_with(source: &Path, staged_base: &Path, turn_off_original: b
         (unbroken_stem(&base), broken_stem(&base))
     } else {
         (fixed_stem_among(&base, &stems_in(dir)), base.clone())
+    };
+    // repakxtra: an update of a mod an older Mod Updater marked _UNSUPPORTED loses the mark here, behind the door, unless
+    // that name is taken (then it keeps it, and the window says so)
+    let target = match without_unsupported(&target) {
+        Some(t) if !target.eq_ignore_ascii_case(&kept) && !t.eq_ignore_ascii_case(&stem) && !t.eq_ignore_ascii_case(&kept) && files(&t).is_empty() => t,
+        _ => target,
     };
     let trash_original = trash_original && !partial;
     // made again from the original: the update it replaces is on or off, and the new one follows it
@@ -976,23 +1030,17 @@ pub(crate) fn place_with(source: &Path, staged_base: &Path, turn_off_original: b
 
     // 1. the update into the mods folder under temporary names (the game loads none of them): a copy that fails part way
     //    leaves only these, and they go
-    let tmp = |x: &str| dir.join(format!("{target}.{x}.repakxtra-tmp"));
+    let tmp = |x: &str| dir.join(format!("{target}.{x}{TMP}"));
     let mut temps: Vec<PathBuf> = Vec::new();
     for x in ["utoc", "ucas", "pak"] {
         let to = tmp(x);
         temps.push(to.clone()); // a partial copy goes too
-        if let Err(e) = std::fs::rename(staged(x), &to).or_else(|_| std::fs::copy(staged(x), &to).map(|_| ())) { // own: the update into temporary names
-            for t in &temps {
-                let _ = std::fs::remove_file(t); // own: its temporary files
-            }
+        if let Err(e) = own_in(&staged(x), &to) {
+            temps.iter().for_each(|t| own_out(t));
             return Err(format!("Could not copy the update into the mods folder: {e}. Nothing in the mods folder changed."));
         }
     }
-    let drop_temps = || {
-        for t in &temps {
-            let _ = std::fs::remove_file(t); // own: its temporary files
-        }
-    };
+    let drop_temps = || temps.iter().for_each(|t| own_out(t));
 
     // 2. what stands in the way: the names the fix and the original move to, unless the original is already there
     let mut existing = Vec::new();
@@ -1064,16 +1112,17 @@ pub(crate) fn place_with(source: &Path, staged_base: &Path, turn_off_original: b
     let mut trashed = Vec::new();
     let mut renamed: Vec<(PathBuf, PathBuf)> = Vec::new();
     // puts back what moved, and names what it could not
-    let undo = |trashed: &[PathBuf], renamed: &[(PathBuf, PathBuf)]| -> Vec<String> {
+    // (never over a file that took a name back meanwhile)
+    let undo = |pass: &crate::xtra_never_touch::Pass, trashed: &[PathBuf], renamed: &[(PathBuf, PathBuf)]| -> Vec<String> {
         let mut stuck = Vec::new();
         for (from, to) in renamed.iter().rev() {
-            if let Err(e) = std::fs::rename(to, from) { // own: puts back what moved
+            if let Err(e) = pass.rename(to, from) {
                 stuck.push(format!("{} is still named {} ({e})", from.display(), to.display()));
             }
         }
         if let Some(t) = &trash {
             for p in trashed {
-                if let Err(e) = crate::xtra_trash::put_back(t, p) { // own: puts back what moved
+                if let Err(e) = pass.put_back(t, p) {
                     stuck.push(format!("{} is in Settings > Recently deleted ({e})", p.display()));
                 }
             }
@@ -1095,15 +1144,20 @@ pub(crate) fn place_with(source: &Path, staged_base: &Path, turn_off_original: b
     // repakxtra: the Mod Updater's one door (xtra_never_touch guarded) before the first change: the mod updated and every
     // file that goes to Recently deleted, read now
     let first: Vec<PathBuf> = files(&stem).into_iter().chain(existing.iter().cloned()).collect();
-    if let Err(e) = crate::xtra_lock::change(&touched).and_then(|()| guard(&first, &[])) {
-        drop_temps();
-        undo(&trashed, &renamed); // nothing moved yet: lets the reserved deletion go
-        return Err(e);
-    }
-    for p in &existing {
-        if let Err(e) = crate::xtra_trash::discard(trash.as_ref().unwrap(), p) { // door: guarded above
+    let pass = match crate::xtra_lock::change(&touched).and_then(|()| guard(&first, &[])) {
+        Ok(p) => p,
+        Err(e) => {
             drop_temps();
-            return Err(fail(held(&e, format!("Could not move {} to Recently deleted: {e}.", p.display())), undo(&trashed, &renamed)));
+            if let Some(t) = &trash {
+                crate::xtra_trash::release_if_empty(t); // nothing moved yet: lets the reserved deletion go
+            }
+            return Err(e);
+        }
+    };
+    for p in &existing {
+        if let Err(e) = pass.discard(trash.as_ref().unwrap(), p) {
+            drop_temps();
+            return Err(fail(held(&e, format!("Could not move {} to Recently deleted: {e}.", p.display())), undo(&pass, &trashed, &renamed)));
         }
         trashed.push(p.clone());
     }
@@ -1114,42 +1168,45 @@ pub(crate) fn place_with(source: &Path, staged_base: &Path, turn_off_original: b
     // leaves is filled after it moves)
     let froms: Vec<PathBuf> = originals.iter().map(|(f, _)| f.clone()).collect();
     let tos: Vec<PathBuf> = originals.iter().map(|(_, t)| t.clone()).chain(finals.iter().map(|(_, t)| t.clone())).filter(|t| !froms.iter().any(|f| crate::xtra_bundle::same_name(f, t))).collect();
-    if let Err(e) = crate::xtra_lock::change(&touched).and_then(|()| guard(&froms, &tos)) {
-        drop_temps();
-        let stuck = undo(&trashed, &renamed);
-        return Err(if stuck.is_empty() { e } else { plan.keep(); crate::xtra_lock::stayed(e, "Some files could not be put back", &stuck) });
-    }
+    let renames = match crate::xtra_lock::change(&touched).and_then(|()| guard(&froms, &tos)) {
+        Ok(p) => p,
+        Err(e) => {
+            drop_temps();
+            let stuck = undo(&pass, &trashed, &renamed);
+            return Err(if stuck.is_empty() { e } else { plan.keep(); crate::xtra_lock::stayed(e, "Some files could not be put back", &stuck) });
+        }
+    };
 
     // 3. the original to its new name, and off
     for (from, to) in originals {
-        if let Err(e) = std::fs::rename(&from, &to) { // door: guarded above
+        if let Err(e) = renames.rename(&from, &to) {
             drop_temps();
-            return Err(fail(held(&e, format!("Could not rename the original {}: {e}.", from.display())), undo(&trashed, &renamed)));
+            return Err(fail(held(&e, format!("Could not rename the original {}: {e}.", from.display())), undo(&pass, &trashed, &renamed)));
         }
         renamed.push((from, to));
     }
 
     // 4. the update to its own names: renames in one folder
     for (i, (from, to)) in finals.iter().enumerate() {
-        if let Err(e) = std::fs::rename(from, to) { // door: guarded above
+        if let Err(e) = renames.rename(from, to) {
             // the update's files already moved go back to their temporary names (and then away); one that cannot is named
             let mut stuck: Vec<String> = finals[..i]
                 .iter()
-                .filter_map(|(t, done)| std::fs::rename(done, t).err().map(|re| format!("{} is still in the mods folder ({re})", done.display()))) // own: puts back what moved
+                .filter_map(|(t, done)| own_back(done, t).err().map(|re| format!("{} is still in the mods folder ({re})", done.display())))
                 .collect();
             drop_temps();
-            stuck.extend(undo(&trashed, &renamed));
+            stuck.extend(undo(&pass, &trashed, &renamed));
             return Err(fail(held(&e, format!("Could not put the update in place: {e}.")), stuck));
         }
     }
-    if let Err(e) = galacta.commit() { // door: guarded above
+    if let Err(e) = galacta.commit() {
         let mut stuck: Vec<String> = finals
             .iter()
             .rev()
-            .filter_map(|(t, done)| std::fs::rename(done, t).err().map(|re| format!("{} is still in the mods folder ({re})", done.display()))) // own: puts back what moved
+            .filter_map(|(t, done)| own_back(done, t).err().map(|re| format!("{} is still in the mods folder ({re})", done.display())))
             .collect();
         drop_temps();
-        stuck.extend(undo(&trashed, &renamed));
+        stuck.extend(undo(&pass, &trashed, &renamed));
         return Err(fail(e, stuck));
     }
 
@@ -1163,12 +1220,12 @@ pub(crate) fn place_with(source: &Path, staged_base: &Path, turn_off_original: b
         let gone = files(&kept);
         // the door right before it (the original read now): an original that was off already moved nowhere before this
         let door = || guard(&gone, &[]).map_err(|e| e.trim_start_matches("[refused] ").trim_start_matches("[never] ").to_string());
-        match crate::xtra_lock::change(&gone).map_err(crate::xtra_lock::plain).and_then(|()| door()).and_then(|()| crate::xtra_trash::reserve_in(trash_root, None)) {
-            Ok(t) => {
+        match crate::xtra_lock::change(&gone).map_err(crate::xtra_lock::plain).and_then(|()| door()).and_then(|p| crate::xtra_trash::reserve_in(trash_root, None).map(|t| (p, t))) {
+            Ok((pass, t)) => {
                 let mut moved = Vec::new();
                 let mut err = None;
                 for f in &gone {
-                    match crate::xtra_trash::discard(&t, f) { // door: guarded above
+                    match pass.discard(&t, f) {
                         Ok(_) => moved.push(f.clone()),
                         Err(e) => {
                             err = Some(format!("{}: {e}", f.display()));
@@ -1178,7 +1235,7 @@ pub(crate) fn place_with(source: &Path, staged_base: &Path, turn_off_original: b
                 }
                 let ok = err.is_none();
                 if let Some(e) = err {
-                    let stuck: Vec<String> = moved.iter().filter_map(|f| crate::xtra_trash::put_back(&t, f).err().map(|pe| format!("{} ({pe})", f.display()))).collect(); // own: puts back what moved
+                    let stuck: Vec<String> = moved.iter().filter_map(|f| pass.put_back(&t, f).err().map(|pe| format!("{} ({pe})", f.display()))).collect();
                     warning = Some(if stuck.is_empty() {
                         gone_word(&e)
                     } else {
@@ -1296,26 +1353,45 @@ pub async fn xtra_vfx_place(source: String, staged_base: String, turn_off_origin
     }).await
 }
 
-/// The door for switching the mod whose main file is `main` to its other name: the mod read now, and the name it takes
-/// free, whatever Allow mod overwrite says (xtra_never_touch guarded).
-fn switch_door(main: &Path, guard: &dyn Fn(&[PathBuf], &[PathBuf]) -> Result<(), String>) -> Result<(), String> {
+/// The door for switching the mod whose main file is `main` to its other name: the mod read now, and the names it could
+/// clash with free (its other name, and the off copy an older tool left), whatever Allow mod overwrite says
+/// (xtra_never_touch guarded).
+fn switch_door(main: &Path, guard: &dyn Fn(&[PathBuf], &[PathBuf]) -> Result<crate::xtra_never_touch::Pass, String>) -> Result<crate::xtra_never_touch::Pass, String> {
     let touched: Vec<PathBuf> = std::iter::once(main.to_path_buf()).chain(crate::xtra_bundle::existing_companions(main)).collect();
-    guard(&touched, &[crate::xtra_bundle::flipped(main)])
+    let mut taken = vec![crate::xtra_bundle::flipped(main)];
+    let older = crate::xtra_bundle::companion(main, "pak.bak_repak");
+    if main.extension().is_some_and(|x| x == "pak") && !taken.contains(&older) {
+        taken.push(older);
+    }
+    guard(&touched, &taken)
 }
 
-/// The Mod Updater's switch of a mod on or off: under the mutation gate, its door right before the rename. Its new main file.
-fn switch(main: &Path, window: &Window, state: &Arc<Mutex<AppState>>) -> Result<PathBuf, String> {
+/// The Mod Updater's switch of a mod on or off: under the mutation gate, its door right before the rename, which never
+/// replaces a file (one made after the door asked included). A mod kept off because it can crash the game stays off
+/// (xtra_safe_off.rs). Its new main file.
+fn switch(main: &Path, state: &Arc<Mutex<AppState>>) -> Result<PathBuf, String> {
     let _mutation = crate::xtra_mutation::edit().map_err(crate::xtra_ops::refused)?;
     crate::xtra_identity::upstream_guard().map_err(crate::xtra_ops::refused)?;
-    switch_door(main, &crate::xtra_never_touch::guarded)?;
-    crate::toggle_one(main.to_string_lossy().to_string(), window, state).map_err(crate::xtra_ops::refusal)?; // door: switch_door above
-    Ok(crate::xtra_bundle::flipped(main))
+    let on = main.extension().is_some_and(|x| x == "pak");
+    let mods_dir = state.lock().unwrap().game_path.clone();
+    if !on {
+        if let Some(why) = crate::xtra_safe_off::blocked(&mods_dir, main) {
+            return Err(format!("{}{why}", crate::xtra_safe_off::MARK));
+        }
+    }
+    let to = crate::xtra_bundle::flipped(main);
+    let pass = switch_door(main, &crate::xtra_never_touch::guarded)?;
+    crate::xtra_lock::change(&[main, &to]).map_err(crate::xtra_ops::refusal)?; // the last thing before the rename
+    pass.rename(main, &to).map_err(|e| crate::xtra_ops::refusal(crate::xtra_ops::io(&e).unwrap_or_else(|| format!("Could not switch it: {e}"))))?;
+    crate::move_details(&mut state.lock().unwrap(), main, &to); // its cached details follow, as a switch in the Library
+    crate::xtra_activity::record(if on { "disable" } else { "enable" }, &[main.to_string_lossy().to_string()], &[], "");
+    Ok(to)
 }
 
 /// pipeline.ts: turns the update the run just placed on (it was off because its original could crash the game), through
 /// the Mod Updater's door. Its main file now.
 #[tauri::command]
-pub async fn xtra_vfx_turn_on(window: Window, mod_path: String, state: State<'_, Arc<Mutex<AppState>>>) -> Result<String, String> {
+pub async fn xtra_vfx_turn_on(mod_path: String, state: State<'_, Arc<Mutex<AppState>>>) -> Result<String, String> {
     let pak = crate::xtra_bundle::companion(Path::new(&mod_path), "pak");
     if pak.is_file() {
         return Ok(pak.to_string_lossy().to_string());
@@ -1323,7 +1399,7 @@ pub async fn xtra_vfx_turn_on(window: Window, mod_path: String, state: State<'_,
     let off = crate::xtra_bundle::mains(&pak).into_iter().find(|p| p.is_file()).ok_or("The mod is not in the mods folder")?;
     crate::xtra_lock::change(&[&off]).map_err(crate::xtra_ops::refusal)?;
     let st = state.inner().clone();
-    crate::blocking(move || switch(&off, &window, &st)).await.map(|p| p.to_string_lossy().to_string())
+    crate::blocking(move || switch(&off, &st)).await.map(|p| p.to_string_lossy().to_string())
 }
 
 /// Turns the mod at `mod_path` (its .utoc, .pak or .bak_repak) off when it is on: what an update could not make safe,
@@ -1331,7 +1407,7 @@ pub async fn xtra_vfx_turn_on(window: Window, mod_path: String, state: State<'_,
 /// was off already. Not while the game runs, as every other mod change. `reason` keeps it off (xtra_safe_off.rs) until
 /// the mod or the game changes, or the user turns it on anyway. A refusal comes marked (xtra_ops refused) and notes nothing.
 #[tauri::command]
-pub async fn xtra_vfx_turn_off(window: Window, mod_path: String, reason: Option<String>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Option<String>, String> {
+pub async fn xtra_vfx_turn_off(mod_path: String, reason: Option<String>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Option<String>, String> {
     repairable(Path::new(&mod_path))?;
     let pak = crate::xtra_bundle::companion(Path::new(&mod_path), "pak");
     let on = pak.is_file();
@@ -1340,7 +1416,7 @@ pub async fn xtra_vfx_turn_off(window: Window, mod_path: String, reason: Option<
         crate::xtra_lock::change(&[&pak]).map_err(crate::xtra_ops::refusal)?; // toggle_file asks again
         // repakxtra: through the Mod Updater's one door (xtra_never_touch guarded): one it cannot read stays on, with Try again
         let (p, st) = (pak.clone(), state.inner().clone());
-        crate::blocking(move || switch(&p, &window, &st)).await?;
+        crate::blocking(move || switch(&p, &st)).await?;
     }
     if let Some(why) = reason.as_deref() {
         crate::xtra_safe_off::remember(&mods_dir, &pak, why); // off already too: it stays off (known by its .utoc, so by either name)
@@ -2216,10 +2292,10 @@ mod tests {
     }
 
     /// A reader for fixtures: a file's text is its listing ("!" cannot be read), through the Mod Updater's real door.
-    fn door_of(t: &[PathBuf], d: &[PathBuf]) -> Result<(), String> {
-        let read = |p: &Path| -> Result<Vec<String>, String> {
+    fn door_of(t: &[PathBuf], d: &[PathBuf]) -> Result<crate::xtra_never_touch::Pass, String> {
+        let read = |p: &Path| -> Result<crate::xtra_never_touch::Listing, String> {
             let t = std::fs::read_to_string(p).map_err(|e| e.to_string())?;
-            if t == "!" { Err("unreadable".into()) } else { Ok(t.lines().map(String::from).collect()) }
+            if t == "!" { Err("unreadable".into()) } else { Ok(crate::xtra_never_touch::Listing { mount: String::new(), files: t.lines().map(String::from).collect() }) }
         };
         crate::xtra_never_touch::guarded_with(t, d, &read)
     }
@@ -2288,40 +2364,97 @@ mod tests {
         let on = d.path().join("A_9999999_P.pak");
         touch(&on, "ok");
         touch(&d.path().join("A_9999999_P.bak_repak"), FOV);
-        assert_eq!(switch_door(&on, &door_of), Err(crate::xtra_ops::refused(crate::xtra_never_touch::OCCUPIED)));
+        assert_eq!(switch_door(&on, &door_of).err(), Some(crate::xtra_ops::refused(crate::xtra_never_touch::OCCUPIED)));
         std::fs::remove_file(d.path().join("A_9999999_P.bak_repak")).unwrap();
-        assert_eq!(switch_door(&on, &door_of), Ok(()));
+        assert!(switch_door(&on, &door_of).is_ok());
         // a May crash mod whose files cannot be read stays on, with Try again
         std::fs::write(&on, "!").unwrap();
-        assert_eq!(switch_door(&on, &door_of), Err(crate::xtra_ops::refused(crate::xtra_never_touch::UNSURE)));
+        assert_eq!(switch_door(&on, &door_of).err(), Some(crate::xtra_ops::refused(crate::xtra_never_touch::UNSURE)));
     }
 
-    /// The Mod Updater's file changes, each through its door: a change on a line with no `// door:` (asked right before)
-    /// or `// own:` (the run's own files, or putting back what it moved) fails here, so a new unguarded one cannot slip in.
+    #[test]
+    fn a_name_taken_after_the_door_asked_is_never_replaced() {
+        // the door found the off name free, then another file took it: the rename fails, and both files stay as they are
+        let d = tempfile::tempdir().unwrap();
+        let on = d.path().join("A_9999999_P.pak");
+        touch(&on, "ok");
+        let pass = switch_door(&on, &door_of).unwrap();
+        let off = crate::xtra_bundle::flipped(&on);
+        touch(&off, "came later");
+        assert!(pass.rename(&on, &off).is_err(), "never a replacing rename");
+        assert_eq!((std::fs::read_to_string(&on).unwrap(), std::fs::read_to_string(&off).unwrap()), ("ok".to_string(), "came later".to_string()));
+        // a free name moves as before, and a name that only changes case is the same file
+        let free = d.path().join("B_9999999_P.bak_repak");
+        assert!(pass.rename(&on, &free).is_ok() && free.is_file() && !on.exists());
+    }
+
+    #[test]
+    fn an_update_of_an_unsupported_mod_loses_the_mark_behind_the_door() {
+        // what the window did through the Library's rename_mod before: the name is chosen where the update is placed
+        let files = [("A_UNSUPPORTED_9999999_P.pak", "ok"), ("A_UNSUPPORTED_9999999_P.utoc", "ok"), ("A_UNSUPPORTED_9999999_P.ucas", "ok")];
+        let (root, mods) = folder("unsup", &files);
+        let (placed, _, to) = place_with(&mods.join("A_UNSUPPORTED_9999999_P.utoc"), &root.join("stage/out"), true, false, false, false, &root.join("trash"), &door_of).unwrap();
+        assert!(!placed.fixed.to_lowercase().contains("unsupported") && Path::new(&placed.fixed).is_file(), "{}", placed.fixed);
+        assert!(!to[0].to_lowercase().contains("unsupported"), "tags carry over to the name it took");
+        let _ = std::fs::remove_dir_all(&root);
+        // that name taken: it keeps the mark (the window says so)
+        let files = [("B_UNSUPPORTED_9999999_P.pak", "ok"), ("B_UNSUPPORTED_9999999_P.utoc", "ok"), ("B_UNSUPPORTED_9999999_P.ucas", "ok"), ("B_UPDATED_9999999_P.pak", "ok")];
+        let (root, mods) = folder("unsup-taken", &files);
+        let (placed, ..) = place_with(&mods.join("B_UNSUPPORTED_9999999_P.utoc"), &root.join("stage/out"), true, false, false, false, &root.join("trash"), &door_of).unwrap();
+        assert!(placed.fixed.to_lowercase().contains("unsupported"), "{}", placed.fixed);
+        assert_eq!(std::fs::read_to_string(mods.join("B_UPDATED_9999999_P.pak")).unwrap(), "ok", "the other mod is left as it is");
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(without_unsupported("X_Unsupported_9999999_P").as_deref(), Some("X_9999999_P"));
+        assert_eq!(without_unsupported("X_UnsupportedSkin_9999999_P"), None);
+    }
+
+    /// Raw file changes in these files only touch the run's own folders and temporary names. A mod's files change only
+    /// through a Pass from xtra_never_touch::guarded, which no comment can stand in for, and every updater command that
+    /// changes files reaches it.
     #[test]
     fn every_change_the_mod_updater_makes_goes_through_its_door() {
-        fn body<'a>(src: &'a str, f: &str) -> &'a str {
-            let at = src.find(&format!("fn {f}(")).unwrap_or_else(|| panic!("{f} is gone"));
-            let end = ["\n}\n", "\n}\r\n"].iter().filter_map(|e| src[at..].find(e)).min().unwrap_or_else(|| panic!("{f} has no end"));
-            &src[at..at + end]
-        }
-        let (vfx, enc) = (include_str!("xtra_vfx.rs"), include_str!("xtra_encrypt.rs"));
-        let change = |l: &str| ["fs::rename(", "fs::remove_file(", "fs::copy(", "fs::write(", "xtra_trash::discard(", "replace_all(", "move_all(", "toggle_one(", "toggle_mod(", "galacta.commit("].iter().any(|t| l.contains(t));
-        // the functions that change mod files, and the door each asks
-        for (src, f, door) in [(vfx, "place_with", "guard(&"), (vfx, "switch", "switch_door("), (enc, "decrypt_with", "guard(&")] {
-            let b = body(src, f);
-            assert!(b.contains(door), "{f} never asks its door");
-            for l in b.lines().filter(|l| change(l) && !l.trim_start().starts_with("//")) {
-                assert!(l.contains("// door:") || l.contains("// own:"), "{f}: a change with no door: {}", l.trim());
+        const RAW: [&str; 13] = ["fs::rename(", "fs::remove_file(", "fs::copy(", "fs::write(", "fs::hard_link(", "xtra_trash::discard(", "xtra_trash::put_back(", "xtra_bundle::replace_all", "xtra_bundle::move_all(", "toggle_one(", "toggle_mod(", "remove_dir_all(", "move_new("];
+        // work folders, the run's staging, and its temporary names in the mods folder
+        const OWN: [&str; 15] = ["sweep_work_dirs", "retire_in", "run_work_dir", "sweep_in", "drop_work", "sweep_caches", "make_dirs", "xtra_vfx_warm", "run_done", "pak_half", "own_in", "own_out", "own_back", "decrypt_to", "xtra_encrypt_staged"];
+        let code = |src: &'static str| src.split("#[cfg(test)]\nmod tests").next().unwrap().split("#[cfg(test)]\r\nmod tests").next().unwrap();
+        let fn_name = |l: &str| -> Option<String> {
+            let t = l.trim_start();
+            let t = t.strip_prefix("pub(crate) ").or_else(|| t.strip_prefix("pub ")).unwrap_or(t);
+            let t = t.strip_prefix("async ").unwrap_or(t);
+            t.strip_prefix("fn ").map(|r| r.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect())
+        };
+        let (vfx, enc) = (code(include_str!("xtra_vfx.rs")), code(include_str!("xtra_encrypt.rs")));
+        for (file, src) in [("xtra_vfx.rs", vfx), ("xtra_encrypt.rs", enc)] {
+            let mut f = String::new();
+            for l in src.lines() {
+                if l.trim_start().starts_with("//") {
+                    continue;
+                }
+                let c = l.split(" //").next().unwrap_or(l); // what the line does, never what its comment says
+                if let Some(n) = fn_name(c) {
+                    f = n;
+                }
+                if RAW.iter().any(|r| c.contains(r)) {
+                    assert!(OWN.contains(&f.as_str()), "{file}: {f} changes a file outside the Mod Updater's door: {}", l.trim());
+                }
             }
         }
-        // anywhere else in these files, a mod file change goes through one of those
-        let gated = |src: &str, fs: &[&str]| -> usize { fs.iter().map(|f| body(src, f).lines().filter(|l| change(l)).count()).sum() };
-        let anywhere = |src: &str| src.lines().filter(|l| ["xtra_trash::discard(", "replace_all(", "move_all(", "toggle_one(", "toggle_mod("].iter().any(|t| l.contains(t)) && !l.trim_start().starts_with("//") && !l.contains("assert") && !l.contains("].iter().any(|t|")).count();
-        let in_gated = |src: &str, fs: &[&str]| -> usize { fs.iter().map(|f| body(src, f).lines().filter(|l| ["xtra_trash::discard(", "replace_all(", "move_all(", "toggle_one(", "toggle_mod("].iter().any(|t| l.contains(t)) && !l.trim_start().starts_with("//")).count()).sum() };
-        assert!(gated(vfx, &["place_with", "switch"]) > 0);
-        assert_eq!(anywhere(vfx), in_gated(vfx, &["place_with", "switch"]), "xtra_vfx.rs changes a mod file outside its door");
-        assert_eq!(anywhere(enc), in_gated(enc, &["decrypt_with"]), "xtra_encrypt.rs changes a mod file outside its door");
+        let body = |src: &str, f: &str| -> String {
+            let at = src.find(&format!("fn {f}(")).unwrap_or_else(|| panic!("{f} is gone"));
+            let end = ["\n}\n", "\n}\r\n"].iter().filter_map(|e| src[at..].find(e)).min().unwrap();
+            src[at..at + end].to_string()
+        };
+        // each command that changes mod files, and the door it reaches
+        for (src, f, door) in [
+            (vfx, "xtra_vfx_place", "&crate::xtra_never_touch::guarded"),
+            (vfx, "xtra_vfx_turn_off", "switch(&"),
+            (vfx, "xtra_vfx_turn_on", "switch(&"),
+            (vfx, "switch", "switch_door(main, &crate::xtra_never_touch::guarded)"),
+            (vfx, "xtra_vfx_source", "crate::xtra_never_touch::guarded("),
+            (enc, "xtra_decrypt_mod", "&crate::xtra_never_touch::guarded"),
+        ] {
+            assert!(body(src, f).lines().any(|l| l.split(" //").next().unwrap_or(l).contains(door)), "{f} never reaches its door");
+        }
     }
 
     #[test]

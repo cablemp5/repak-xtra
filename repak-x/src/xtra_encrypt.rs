@@ -93,13 +93,13 @@ fn decrypt_to(toc: &Path, out: &Path, work: &Path) -> Result<(), String> {
 
 #[cfg(test)]
 fn decrypt(mod_path: &Path) -> Result<PathBuf, String> {
-    decrypt_with(mod_path, &|_, _| Ok(()))
+    decrypt_with(mod_path, &|_, _| Ok(crate::xtra_never_touch::pass_for_tests()))
 }
 
 /// Decrypts the mod at `mod_path` (its .pak, .bak_repak or .utoc) in place. Its file time stays (an install's, so the
 /// date checks still know when it was made). Returns its .utoc. One refused for the moment says so (xtra_ops refused).
 /// `guard` is the Mod Updater's door (xtra_never_touch guarded), asked before it decrypts and again right before the swap.
-fn decrypt_with(mod_path: &Path, guard: &dyn Fn(&[PathBuf], &[PathBuf]) -> Result<(), String>) -> Result<PathBuf, String> {
+fn decrypt_with(mod_path: &Path, guard: &dyn Fn(&[PathBuf], &[PathBuf]) -> Result<crate::xtra_never_touch::Pass, String>) -> Result<PathBuf, String> {
     crate::xtra_identity::upstream_guard().map_err(crate::xtra_ops::refused)?;
     let (toc, cas) = (companion(mod_path, "utoc"), companion(mod_path, "ucas"));
     if !toc.is_file() || !cas.is_file() {
@@ -126,8 +126,8 @@ fn decrypt_with(mod_path: &Path, guard: &dyn Fn(&[PathBuf], &[PathBuf]) -> Resul
     let out_cas = companion(&out, "ucas");
     crate::xtra_made::stamp(&[&out, &out_cas], crate::xtra_made::made_at(&toc));
     allowed()?; // the game may have started, or loaded it, while it was decrypted
-    guard(&touched(), &[])?; // repakxtra: and right before the swap: one swapped in meanwhile is read too
-    crate::xtra_lock::strictly(|| crate::xtra_bundle::replace_all(&[(out, toc.clone()), (out_cas, cas)])).map_err(crate::xtra_ops::refusal)?; // door: guarded above
+    let pass = guard(&touched(), &[])?; // repakxtra: and right before the swap: one swapped in meanwhile is read too
+    crate::xtra_lock::strictly(|| pass.replace_all(&[(out, toc.clone()), (out_cas, cas)])).map_err(crate::xtra_ops::refusal)?;
     encrypted(&toc); // read again now: the decrypted one has the size and time of the one before it
     Ok(toc)
 }
@@ -264,10 +264,10 @@ mod tests {
         head[80] = 11;
         std::fs::write(&toc, head).unwrap();
         let before = f.tree();
-        let read = |p: &Path| -> Result<Vec<String>, String> { Ok(String::from_utf8_lossy(&std::fs::read(p).map_err(|e| e.to_string())?).lines().map(String::from).collect()) };
+        let read = |p: &Path| -> Result<crate::xtra_never_touch::Listing, String> { Ok(crate::xtra_never_touch::Listing { mount: String::new(), files: String::from_utf8_lossy(&std::fs::read(p).map_err(|e| e.to_string())?).lines().map(String::from).collect() }) };
         let asked = std::cell::Cell::new(0);
         let guard = |t: &[PathBuf], d: &[PathBuf]| { asked.set(asked.get() + 1); crate::xtra_never_touch::guarded_with(t, d, &read) };
-        assert_eq!(decrypt_with(&toc, &guard), Err(crate::xtra_never_touch::refusal()));
+        assert_eq!(decrypt_with(&toc, &guard).err(), Some(crate::xtra_never_touch::refusal()));
         assert_eq!(asked.get(), 1, "asked before decrypting");
         assert_eq!(f.tree(), before, "nothing changed");
     }
