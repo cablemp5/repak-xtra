@@ -1,12 +1,13 @@
 // repakxtra: sidebar filters as T3-style rows. Heroes with portrait and count (skins expand under
 // their hero), types with a color dot and count, then Nexus (installed from Nexus Mods, nexusSource.tsx) and Project
 // Galacta with their logos. Everything is multi-select; one Clear resets them all.
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Check, ChevronRight } from 'lucide-react'
 import { resolveHeroImage, useHeroImages } from '../utils/heroImages'
 import { NEXUS_TYPE, sourceOf, useNexusVersion } from './nexusSource'
 import { useUiPref } from './uiPrefs'
 import { loadoutable, modKey } from './loadoutStore'
+import { modsRoot } from './loadoutIdentity'
 import { heroLabel } from './silhouettes'
 import { firstRun, savedItem } from './storageCarryOver'
 import nexusLogo from './logos/nexus.png'
@@ -25,18 +26,26 @@ type Props = {
   setSelectedCategories: (next: Set<string>) => void
   modDetails: Record<string, Details>
   characterData: Character[]
-  /** The mods are still being read: the sections hold their place with skeleton rows */
+  /** This mods folder's details are still being read: the sections hold their place with skeleton rows */
   loading?: boolean
-  /** How many mods are listed: no more skeleton rows than that, so a small library's rows land where they will stay */
+  /** How many mods are listed: the first read's guess at the rows, before any read of this folder was seen */
   loadingCount?: number
 }
 
+/** The rows each section showed after this folder's last read: the skeleton draws the same, so nothing moves when the
+ *  details land unless the library changed. h: hero rows (with Multiple heroes and No Hero), more: a Show all line, t: type rows */
+type Shape = { root: string; h: number; more: boolean; t: number }
+const SHAPE_KEY = 'repakxtra.filters.shape'
+const savedShape = (root: string): Shape | null => { try { const s = JSON.parse(localStorage.getItem(SHAPE_KEY) || 'null'); return s?.root === root ? s : null } catch { return null } }
+/** The skeleton's rows: the folder's last shape, else a guess from the mods listed (a first read) */
+export const skeletonShape = (saved: Shape | null, mods: number) =>
+  saved ?? { h: Math.min(COLLAPSED_HEROES, mods), more: mods > COLLAPSED_HEROES, t: Math.min(5, mods) }
+
 /** A section's rows while the mods are read (skeletons.css .sk-row): a round lead like a portrait, then a name */
-const SKELETON_HEROES = [62, 48, 70, 54, 44, 58]
-const SKELETON_TYPES = [40, 56, 34, 48, 38]
-const skeletonRows = (widths: number[], round: boolean) => widths.map((w, i) => (
+const SKELETON_WIDTHS = [62, 48, 70, 54, 44, 58, 40, 56]
+const skeletonRows = (n: number, round: boolean) => Array.from({ length: n }, (_, i) => (
   <div key={i} className="fp-row-wrap sk-row fp-sk-row" aria-hidden="true">
-    <span className="fp-row"><span className="fp-lead"><span className={`sk-box${round ? ' is-round' : ' is-dot'}`} /></span><span className="sk-line" style={{ width: `${w}%` }} /></span>
+    <span className="fp-row"><span className="fp-lead"><span className={`sk-box${round ? ' is-round' : ' is-dot'}`} /></span><span className="sk-line" style={{ width: `${SKELETON_WIDTHS[i % SKELETON_WIDTHS.length]}%` }} /></span>
   </div>
 ))
 
@@ -115,8 +124,16 @@ export default function FilterPanel(p: Props) {
   const specials = p.availableCharacters.filter(c => SPECIAL[c])
   const visibleHeroes = showAllHeroes ? heroes : heroes.slice(0, COLLAPSED_HEROES)
   const active = p.selectedCharacters.size + p.selectedCategories.size
-  const skeleton = Boolean(p.loading) && heroes.length === 0 && specials.length === 0 && p.availableCategories.length === 0
-  const shown = p.loadingCount ?? COLLAPSED_HEROES + 1
+  // while this folder is read, never the last folder's rows: they would say nothing about the mods listed now
+  const skeleton = Boolean(p.loading)
+  const root = modsRoot()
+  const typeRows = p.availableCategories.filter(cat => cat !== GALACTA).length + (showNexus && nexusCount > 0 ? 1 : 0) + (p.availableCategories.includes(GALACTA) ? 1 : 0)
+  const shape = skeleton ? skeletonShape(savedShape(root), p.loadingCount ?? 0) : null
+  const heroRows = Math.min(COLLAPSED_HEROES, heroes.length) + specials.length
+  useEffect(() => {
+    if (skeleton || !root) return
+    try { localStorage.setItem(SHAPE_KEY, JSON.stringify({ root, h: heroRows, more: heroes.length > COLLAPSED_HEROES, t: typeRows })) } catch { /* full: the next skeleton guesses */ }
+  }, [skeleton, root, heroRows, heroes.length, typeRows])
 
   const row = (key: string, label: string, count: number | undefined, pressed: boolean, onClick: () => void, lead: React.ReactNode, trail?: React.ReactNode) => (
     <div className="fp-row-wrap" key={key}>
@@ -141,11 +158,11 @@ export default function FilterPanel(p: Props) {
         )}
       </div>
 
-      {/* the mods are still being read: Heroes and Types hold their place with skeleton rows (as many as the mods listed
-          allow, a hero's Show all line past six), and the same heading buttons stay mounted, so focus and folds carry over */}
-      {(skeleton || heroes.length > 0 || specials.length > 0) && section('heroes', 'Heroes', p.selectedCharacters.size, skeleton
-        ? <>{skeletonRows(SKELETON_HEROES.slice(0, Math.min(COLLAPSED_HEROES, shown)), true)}
-            {shown > COLLAPSED_HEROES && <div className="fp-more sk-row fp-sk-more" aria-hidden="true"><span className="sk-line" /></div>}</>
+      {/* this folder is still being read: Heroes and Types hold their place with the rows they had after its last read,
+          and the same heading buttons stay mounted, so focus and folds carry over */}
+      {(shape ? shape.h > 0 : heroes.length > 0 || specials.length > 0) && section('heroes', 'Heroes', p.selectedCharacters.size, shape
+        ? <>{skeletonRows(shape.h, true)}
+            {shape.more && <div className="fp-more sk-row fp-sk-more" aria-hidden="true"><span className="sk-line" /></div>}</>
         : <>
       {visibleHeroes.map(h => {
         const ids = [h.name, ...h.skins]
@@ -185,8 +202,8 @@ export default function FilterPanel(p: Props) {
         () => p.setSelectedCharacters(toggled(p.selectedCharacters, [s])), <span className="fp-avatar fp-avatar-empty" />))}
       </>)}
 
-      {(skeleton || p.availableCategories.length > 0) && section('types', 'Types', p.selectedCategories.size, skeleton
-        ? skeletonRows(SKELETON_TYPES.slice(0, shown), false)
+      {(shape ? shape.t > 0 : p.availableCategories.length > 0) && section('types', 'Types', p.selectedCategories.size, shape
+        ? skeletonRows(shape.t, false)
         : <>
       {p.availableCategories.filter(cat => cat !== GALACTA).map(cat =>
         row(cat, cat, typeCounts[cat], p.selectedCategories.has(cat),
@@ -199,4 +216,11 @@ export default function FilterPanel(p: Props) {
       </>)}
     </div>
   )
+}
+
+if (import.meta.env.DEV) {
+  const last = { root: 'c:/mods', h: 1, more: false, t: 2 }
+  console.assert(skeletonShape(last, 40) === last, 'the skeleton redraws the folder\'s last rows, whatever the mod count')
+  const one = skeletonShape(null, 1), many = skeletonShape(null, 40)
+  console.assert(one.h === 1 && !one.more && one.t === 1 && many.h === 6 && many.more && many.t === 5, 'a first read guesses no more rows than mods listed')
 }
