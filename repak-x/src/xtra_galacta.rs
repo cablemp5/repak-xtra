@@ -1197,28 +1197,37 @@ fn install(base: &Path, dir: &Path, stem: &str, on: bool) -> Result<(PathBuf, Un
 /// a hero with one form), which older app versions left out, so a kept line without it gets "|0".
 /// Replace entries for the exact mesh object so mods with the same display name remain distinct. Written beside each list
 /// first: `commit` puts both in place, so a failure before then leaves both as they were, and a failed second rename puts
-/// the first list back by renaming a copy of its old text over it. Each old list is kept as its .bak, as the app does,
-/// and a list that cannot be read (not just missing) stops the run instead of being rewritten without its lines.
-/// No recovery pass at startup: a run that ended between the two renames is evened out by the next one, which merges both.
+/// the first list back by renaming a copy of its old text over it. A list that cannot be put back gets its old text in
+/// <list>.repakxtra-restore, which no later run overwrites: the next run puts it back before reading. Each old list is
+/// kept as its .bak, as the app does, and a list that cannot be read (not just missing) stops the run instead of being
+/// rewritten without its lines. A leading BOM is read past, and kept when the list the game reads had one.
+/// No recovery pass at startup: a run that ended between the two renames is finished or evened out by the next one.
 /// shortcut: a copy turned off or deleted later keeps its line until the Companion App rescans.
+/// shortcut: a list changed in the moment between its check and its rename is still replaced, a lock would need the Companion App's help.
 struct Manifest { files: Vec<(PathBuf, PathBuf, PathBuf, Option<String>)> } // (list, staged, copy of its old text, its old text)
 impl Manifest {
     fn commit(self) -> Result<(), String> {
-        // the Companion App may have rewritten a list since it was read: publishing now would drop its change
-        if self.files.iter().any(|(file, _, _, old)| read_list(file).ok().as_ref() != Some(old)) {
-            self.discard(&[]);
-            return Err("Galacta's skin list changed while the copy was made, so it was left as it is. Try again.".into());
+        let mut failed = None;
+        for (i, (file, staged, _, old)) in self.files.iter().enumerate() {
+            // the Companion App may have rewritten this list since it was read: publishing now would drop its change
+            let err = if read_list(file).ok().as_ref() != Some(old) {
+                Some("Galacta's skin list changed while the copy was made, so it was left as it is. Try again.".to_string())
+            } else {
+                std::fs::rename(staged, file).err().map(|e| format!("Could not write Galacta's skin list: {e}"))
+            };
+            if let Some(e) = err { failed = Some((i, e)); break }
         }
-        let failed = self.files.iter().enumerate().find_map(|(i, (file, staged, ..))| std::fs::rename(staged, file).err().map(|e| (i, e)));
-        let Some((done, e)) = failed else { self.discard(&[]); return Ok(()) };
-        let mut msg = format!("Could not write Galacta's skin list: {e}");
+        let Some((done, mut msg)) = failed else { self.discard(&[]); return Ok(()) };
         let mut keep = Vec::new();
         for (file, _, copy, old) in &self.files[..done] { // so both lists still agree
             let put = if old.is_some() { std::fs::rename(copy, file) } else { std::fs::remove_file(file) };
             if let Err(e) = put {
                 msg += &format!(" {} could not be put back ({e}).", file.display());
-                if old.is_some() { msg += &format!(" Its old text is in {}.", copy.display()) }
-                keep.push(copy.clone());
+                if let Some(text) = old {
+                    let restore = side(file, "repakxtra-restore");
+                    let kept = if std::fs::write(&restore, text).is_ok() { restore } else { keep.push(copy.clone()); copy.clone() };
+                    msg += &format!(" Its old text is in {}.", kept.display());
+                }
             }
         }
         self.discard(&keep);
@@ -1233,6 +1242,12 @@ impl Manifest {
 }
 
 const LISTS: [&str; 2] = ["skins.galacta", "skins.txt"]; // the game's first choice first
+
+fn side(file: &Path, ext: &str) -> PathBuf {
+    let mut s = file.as_os_str().to_owned();
+    s.push(format!(".{ext}"));
+    s.into()
+}
 
 fn read_list(file: &Path) -> std::io::Result<Option<String>> {
     match std::fs::read_to_string(file) {
@@ -1261,14 +1276,26 @@ fn write_bak(bak: &Path, text: &str) -> std::io::Result<()> {
 fn stage_manifest(content: &Path, lines: &[String], owner: &str, if_listed: bool) -> Result<Option<Manifest>, String> {
     let fail = |e: std::io::Error| format!("Could not write Galacta's skin list: {e}");
     let dir = content.join("Marvel").join("ProjectGalacta");
+    for name in LISTS { // a list an earlier run could not put back
+        let (file, restore) = (dir.join(name), dir.join(format!("{name}.repakxtra-restore")));
+        if restore.exists() {
+            std::fs::rename(&restore, &file).map_err(|e| format!("Galacta's skin list still has to be put back from {}, and that failed: {e}", restore.display()))?;
+        }
+    }
+    // a run that stopped after the first rename: finish it, so lines it dropped on purpose are not merged back
+    let leftover = dir.join(format!("{}.repakxtra-new", LISTS[1]));
+    if let (Ok(Some(new)), Ok(Some(live))) = (read_list(&leftover), read_list(&dir.join(LISTS[0]))) {
+        if new == live { std::fs::rename(&leftover, dir.join(LISTS[1])).map_err(fail)?; }
+    }
     let mut olds = Vec::new();
     for name in LISTS {
         olds.push(read_list(&dir.join(name)).map_err(|e| format!("Galacta's skin list could not be read, so it was left as it is: {e}"))?);
     }
     let field = |l: &str, n: usize| l.split('|').nth(n).map(str::to_ascii_lowercase);
     let key = |l: &str| field(l, 2).unwrap_or_else(|| l.to_ascii_lowercase());
+    let bom = olds.iter().flatten().next().is_some_and(|t| t.starts_with('\u{feff}')); // the list the game reads
     // skins.galacta wins, plus skins.txt's own lines (an older build wrote only there): neither list loses a line
-    let [galacta, txt] = [&olds[0], &olds[1]].map(|o| o.as_deref().unwrap_or_default().lines().map(str::trim_end).collect::<Vec<_>>());
+    let [galacta, txt] = [&olds[0], &olds[1]].map(|o| { let t = o.as_deref().unwrap_or_default(); t.strip_prefix('\u{feff}').unwrap_or(t).lines().map(str::trim_end).collect::<Vec<_>>() });
     let seen: HashSet<_> = galacta.iter().map(|l| key(l)).collect();
     let old: Vec<&str> = galacta.iter().copied().chain(txt.into_iter().filter(|l| !seen.contains(&key(l)))).collect();
     let ours: HashSet<_> = lines.iter().filter_map(|l| field(l, 2)).collect();
@@ -1280,7 +1307,7 @@ fn stage_manifest(content: &Path, lines: &[String], owner: &str, if_listed: bool
         .collect();
     all.extend(lines.iter().cloned());
     std::fs::create_dir_all(&dir).map_err(fail)?;
-    let text: String = all.iter().map(|l| format!("{l}\r\n")).collect();
+    let text: String = (if bom { "\u{feff}" } else { "" }).to_string() + &all.iter().map(|l| format!("{l}\r\n")).collect::<String>();
     let mut manifest = Manifest { files: Vec::new() };
     for (name, old) in LISTS.into_iter().zip(olds) {
         let (file, staged, copy) = (dir.join(name), dir.join(format!("{name}.repakxtra-new")), dir.join(format!("{name}.repakxtra-old")));
@@ -1565,6 +1592,7 @@ mod tests {
         let start = format!("1026|1026001|{mesh}.SK_1026_1026001_G1|A b|{AUTHOR}|0|");
         assert_eq!(line(Some(&lobby), Some(&card)), format!("{start}{lobby}.SK_1026_1026001_Lobby_G1|{card}.T_Card_G1"));
         assert_eq!(line(Some(&lobby), None), format!("{start}{lobby}.SK_1026_1026001_Lobby_G1|"), "a lobby mesh only");
+        assert_eq!(line(None, Some(&card)), format!("{start}|{card}.T_Card_G1"), "a portrait only");
         assert_eq!(line(None, None), format!("{start}|"), "neither");
         for (l, c) in [(Some(lobby.as_str()), Some(card.as_str())), (Some(&lobby), None), (None, None)] {
             assert_eq!(line(l, c).split('|').count(), 8, "Galacta 1.7's eight fields");
@@ -1625,17 +1653,43 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let dir = d.path().join("Marvel/ProjectGalacta");
         std::fs::create_dir_all(&dir).unwrap();
-        // the first list was renamed, then the app closed: the lists differ and the second staged file is left over
-        std::fs::write(dir.join("skins.galacta"), "1|2|/Game/A.A|A|repakxtra|0||\r\n1|2|/Game/C.C|C|y|0\r\n").unwrap();
-        std::fs::write(dir.join("skins.txt"), "1|2|/Game/C.C|C|y|0\r\n1|2|/Game/T.T|T|y|0\r\n").unwrap();
-        std::fs::write(dir.join("skins.txt.repakxtra-new"), "1|2|/Game/A.A|A|repakxtra|0||\r\n1|2|/Game/C.C|C|y|0\r\n").unwrap();
+        // the first list was renamed, then the app closed: the lists differ and the second staged file is left over.
+        // The interrupted rebuild dropped T on purpose, so T must not come back from the old skins.txt.
+        let published = "1|2|/Game/A.A|A|repakxtra|0||\r\n1|2|/Game/C.C|C|y|0\r\n";
+        std::fs::write(dir.join("skins.galacta"), published).unwrap();
+        std::fs::write(dir.join("skins.txt"), "1|2|/Game/C.C|C|y|0\r\n1|2|/Game/T.T|T|repakxtra|0\r\n").unwrap();
+        std::fs::write(dir.join("skins.txt.repakxtra-new"), published).unwrap();
         std::fs::write(dir.join("skins.galacta.repakxtra-old"), "1|2|/Game/C.C|C|y|0\r\n").unwrap();
         stage_manifest(d.path(), &["1|2|/Game/M.M|M|repakxtra|0||".into()], "G1", false).unwrap().unwrap().commit().unwrap();
-        let want = "1|2|/Game/A.A|A|repakxtra|0||\r\n1|2|/Game/C.C|C|y|0\r\n1|2|/Game/T.T|T|y|0\r\n1|2|/Game/M.M|M|repakxtra|0||\r\n";
+        let want = "1|2|/Game/A.A|A|repakxtra|0||\r\n1|2|/Game/C.C|C|y|0\r\n1|2|/Game/M.M|M|repakxtra|0||\r\n";
         for list in LISTS {
             assert_eq!(std::fs::read_to_string(dir.join(list)).unwrap(), want, "{list}");
             assert!(!dir.join(format!("{list}.repakxtra-new")).exists() && !dir.join(format!("{list}.repakxtra-old")).exists());
         }
+        // any other leftover (the Companion App rewrote skins.galacta since): both lists are merged as usual
+        std::fs::write(dir.join("skins.txt"), "1|2|/Game/T.T|T|y|0\r\n").unwrap();
+        std::fs::write(dir.join("skins.txt.repakxtra-new"), "1|2|/Game/Z.Z|Z|y|0\r\n").unwrap();
+        stage_manifest(d.path(), &["1|2|/Game/M.M|M|repakxtra|0||".into()], "G1", false).unwrap().unwrap().commit().unwrap();
+        let want = "1|2|/Game/A.A|A|repakxtra|0||\r\n1|2|/Game/C.C|C|y|0\r\n1|2|/Game/T.T|T|y|0\r\n1|2|/Game/M.M|M|repakxtra|0||\r\n";
+        for list in LISTS { assert_eq!(std::fs::read_to_string(dir.join(list)).unwrap(), want, "{list}") }
+    }
+
+    #[test]
+    fn a_skin_list_with_a_bom_is_read_past_it() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("Marvel/ProjectGalacta");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("skins.txt"), "\u{feff}1|2|/Game/T.T|T|y|0\r\n").unwrap();
+        std::fs::write(dir.join("skins.galacta"), "1|2|/Game/G.G|G|y|0\r\n").unwrap();
+        stage_manifest(d.path(), &["1|2|/Game/M.M|M|repakxtra|0||".into()], "G1", false).unwrap().unwrap().commit().unwrap();
+        let want = "1|2|/Game/G.G|G|y|0\r\n1|2|/Game/T.T|T|y|0\r\n1|2|/Game/M.M|M|repakxtra|0||\r\n";
+        for list in LISTS { assert_eq!(std::fs::read_to_string(dir.join(list)).unwrap(), want, "{list}: no BOM, the game's list had none") }
+        // the list the game reads had one: it keeps exactly one, and a BOM-led line still matches its mesh
+        std::fs::write(dir.join("skins.galacta"), "\u{feff}1|2|/Game/G.G|G|y|0\r\n").unwrap();
+        std::fs::write(dir.join("skins.txt"), "\u{feff}1|2|/Game/G.G|Old G|y|0\r\n").unwrap();
+        stage_manifest(d.path(), &["1|2|/Game/M.M|M|repakxtra|0||".into()], "G1", false).unwrap().unwrap().commit().unwrap();
+        let want = "\u{feff}1|2|/Game/G.G|G|y|0\r\n1|2|/Game/M.M|M|repakxtra|0||\r\n";
+        for list in LISTS { assert_eq!(std::fs::read_to_string(dir.join(list)).unwrap(), want, "{list}") }
     }
 
     #[test]
@@ -1709,8 +1763,13 @@ mod tests {
             let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(&copy).unwrap(); // read sharing only: it cannot be renamed
             let e = staged.commit().unwrap_err();
             drop(held);
-            assert!(e.contains("could not be put back") && e.contains("skins.galacta.repakxtra-old"), "{e}");
-            assert_eq!(std::fs::read_to_string(&copy).unwrap(), "old\r\n", "the recovery copy is kept");
+            let restore = dir.join("skins.galacta.repakxtra-restore");
+            assert!(e.contains("could not be put back") && e.contains("skins.galacta.repakxtra-restore"), "{e}");
+            assert_eq!(std::fs::read_to_string(&restore).unwrap(), "old\r\n", "the old text has a name later runs never overwrite");
+            // the next conversion, for another copy, puts that list back first: the failed rebuild's line is gone
+            stage_manifest(d.path(), &["1|2|/Game/N.N|N|repakxtra|0||".into()], "G2", false).unwrap().unwrap().commit().unwrap();
+            for list in LISTS { assert_eq!(std::fs::read_to_string(dir.join(list)).unwrap(), "old\r\n1|2|/Game/N.N|N|repakxtra|0||\r\n", "{list}") }
+            assert!(!restore.exists());
         }
         // a list made new by the failed run goes again
         let d = tempfile::tempdir().unwrap();
