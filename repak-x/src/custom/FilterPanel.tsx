@@ -34,9 +34,9 @@ type Props = {
 
 /** The rows each section showed after this folder's last read: the skeleton draws the same, so nothing moves when the
  *  details land unless the library changed. h: hero rows (with Multiple heroes and No Hero), more: a Show all line, t: type rows */
-type Shape = { root: string; h: number; more: boolean; t: number }
-const SHAPE_KEY = 'repakxtra.filters.shape'
-const savedShape = (root: string): Shape | null => { try { const s = JSON.parse(localStorage.getItem(SHAPE_KEY) || 'null'); return s?.root === root ? s : null } catch { return null } }
+type Shape = { h: number; more: boolean; t: number }
+const SHAPE_KEY = 'repakxtra.filters.shapes' // by mods folder
+const savedShapes = (): Record<string, Shape> => { try { return JSON.parse(localStorage.getItem(SHAPE_KEY) || '{}') ?? {} } catch { return {} } }
 /** The skeleton's rows: the folder's last shape, else a guess from the mods listed (a first read) */
 export const skeletonShape = (saved: Shape | null, mods: number) =>
   saved ?? { h: Math.min(COLLAPSED_HEROES, mods), more: mods > COLLAPSED_HEROES, t: Math.min(5, mods) }
@@ -87,7 +87,8 @@ export default function FilterPanel(p: Props) {
     const open = !closed.has(id)
     return (
       <>
-        <button type="button" className="fp-section-label fp-section-btn" aria-expanded={open} onClick={() => fold(id)}>
+        {/* a first read's guessed heading takes no focus or click: it may go away when the details land */}
+        <button type="button" className="fp-section-label fp-section-btn" aria-expanded={open} onClick={() => fold(id)} ref={el => el?.toggleAttribute('inert', guessed)}>
           {label}{!open && picked > 0 && <span className="fp-section-picked">{picked} on</span>}
           <ChevronRight size={14} className="fp-section-caret" aria-hidden="true" />
         </button>
@@ -128,11 +129,13 @@ export default function FilterPanel(p: Props) {
   const skeleton = Boolean(p.loading)
   const root = modsRoot()
   const typeRows = p.availableCategories.filter(cat => cat !== GALACTA).length + (showNexus && nexusCount > 0 ? 1 : 0) + (p.availableCategories.includes(GALACTA) ? 1 : 0)
-  const shape = skeleton ? skeletonShape(savedShape(root), p.loadingCount ?? 0) : null
+  const known = skeleton ? savedShapes()[root] ?? null : null
+  const shape = skeleton ? skeletonShape(known, p.loadingCount ?? 0) : null
+  const guessed = skeleton && !known
   const heroRows = Math.min(COLLAPSED_HEROES, heroes.length) + specials.length
   useEffect(() => {
     if (skeleton || !root) return
-    try { localStorage.setItem(SHAPE_KEY, JSON.stringify({ root, h: heroRows, more: heroes.length > COLLAPSED_HEROES, t: typeRows })) } catch { /* full: the next skeleton guesses */ }
+    try { localStorage.setItem(SHAPE_KEY, JSON.stringify({ ...savedShapes(), [root]: { h: heroRows, more: heroes.length > COLLAPSED_HEROES, t: typeRows } })) } catch { /* full: the next skeleton guesses */ }
   }, [skeleton, root, heroRows, heroes.length, typeRows])
 
   const row = (key: string, label: string, count: number | undefined, pressed: boolean, onClick: () => void, lead: React.ReactNode, trail?: React.ReactNode) => (
@@ -219,7 +222,7 @@ export default function FilterPanel(p: Props) {
 }
 
 if (import.meta.env.DEV) {
-  const last = { root: 'c:/mods', h: 1, more: false, t: 2 }
+  const last = { h: 1, more: false, t: 2 }
   console.assert(skeletonShape(last, 40) === last, 'the skeleton redraws the folder\'s last rows, whatever the mod count')
   const one = skeletonShape(null, 1), many = skeletonShape(null, 40)
   console.assert(one.h === 1 && !one.more && one.t === 1 && many.h === 6 && many.more && many.t === 5, 'a first read guesses no more rows than mods listed')

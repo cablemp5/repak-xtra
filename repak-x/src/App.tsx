@@ -1965,7 +1965,7 @@ function App() {
       uiLog.error('Mods', `Could not load the mod list: ${error}`)
       setStatus('Error loading mods: ' + error)
       alert.error('Could not load mods', String(error)) // repakxtra: a toast, not only the log bar's status line
-      setFiltersReadFor(modsRoot()) // repakxtra: no skeleton rows waiting on a list that will not come
+      if (mine === loadModsSeq.current) setFiltersReadFor(modsRoot()) // repakxtra: no skeleton rows waiting on a list that will not come
       return []
     } finally {
       if (--loadsRunning.current === 0) { // repakxtra: not while another load is still at work
@@ -1984,15 +1984,16 @@ function App() {
   const detailsAsked = useRef(0)
   const preloadModDetails = (modList: ModRecord[]) => {
     const mine = ++detailsAsked.current
-    const turn = () => readModDetails(modList, () => mine === detailsAsked.current)
+    const root = modsRoot() // repakxtra: the folder this list is of, so a pass that ends after a folder switch never marks the new one read
+    const turn = () => readModDetails(modList, () => mine === detailsAsked.current, root)
     return (detailsPass.current = detailsPass.current.then(turn, turn))
   }
-  const readModDetails = async (modList: ModRecord[], newest: () => boolean) => {
+  const readModDetails = async (modList: ModRecord[], newest: () => boolean, root = modsRoot()) => {
     if (!newest()) return
     if (!Array.isArray(modList) || modList.length === 0) {
       setAvailableCharacters([])
       setAvailableCategories([])
-      setFiltersReadFor(modsRoot()) // repakxtra
+      if (root === modsRoot()) setFiltersReadFor(root) // repakxtra
       return
     }
 
@@ -2083,7 +2084,7 @@ function App() {
       console.error('Failed to preload mod details:', e)
     } finally {
       setDetailsLoading(false)
-      if (newest()) setFiltersReadFor(modsRoot()) // repakxtra
+      if (newest() && root === modsRoot()) setFiltersReadFor(root) // repakxtra
       void checkUnreadable(alert, path => stableDeleteMod(path)) // repakxtra: mods skipped because they closed the app
     }
   }
