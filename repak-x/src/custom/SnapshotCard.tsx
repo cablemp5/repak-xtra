@@ -97,7 +97,7 @@ export function SnapshotCard({ alert, primary = true }: { alert: Alert; primary?
               <button type="button" className="su-link" disabled={locked} onClick={() => setAsking(s.id)}>{busy === `delete:${s.id}` ? 'Deleting…' : 'Delete'}</button>
             </span>
             {/* asks in its own row, naming it, like Setup's other removes (Law of Proximity) */}
-            {asking === s.id && <ConfirmRow className="su-row-confirm" text={`Delete the ${when(s.created)} backup (${size(s.bytes)})? Your mods stay.`}
+            {asking === s.id && <ConfirmRow text={`Delete the ${when(s.created)} backup (${size(s.bytes)})? Your mods stay.`}
               yes="Delete" onYes={() => remove(s.id)} onNo={() => setAsking(null)} />}
           </li>
         ))}

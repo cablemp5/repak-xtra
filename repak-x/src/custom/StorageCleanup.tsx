@@ -96,10 +96,7 @@ export default function StorageCleanup({ alert }: { alert: ReturnType<typeof use
             return rows.length > 0 && <Fragment key={g.title}><span className="xs-storage-group">{g.title}</span>{rows.map(row)}</Fragment>
           })}
         </div>}
-        {asking && chosen.length > 0 ? (
-          // the same one-line question and plain buttons as Setup's removes (Jakob's Law: one confirm look in the app)
-          <ConfirmRow className="xs-storage-confirm" text={question} yes={busy ? 'Deleting…' : 'Delete'} busy={busy} onYes={() => void clear()} onNo={() => setAsking(false)} />
-        ) : shown.length > 0 && (
+        {shown.length > 0 && (
           <div className="xs-buttons xs-storage-actions">
             <button type="button" className="action-btn settings-reset-btn" disabled={!chosen.length || busy} onClick={() => setAsking(true)}
               title={chosen.length ? 'Asks once more before anything is deleted' : 'Tick what to delete first'}>
@@ -107,6 +104,7 @@ export default function StorageCleanup({ alert }: { alert: ReturnType<typeof use
             </button>
           </div>
         )}
+        {asking && chosen.length > 0 && <ConfirmRow text={question} yes={busy ? 'Deleting…' : 'Delete'} busy={busy} onYes={() => void clear()} onNo={() => setAsking(false)} />}
       </div>
     </div>
   )

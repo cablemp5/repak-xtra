@@ -8,6 +8,7 @@ import { RotateCcw, Trash2 } from 'lucide-react'
 import { useAlert } from '../components/AlertHandler'
 import { formatFileSize } from '../utils/format'
 import { type DeletedLoadout, forgetDeleted, nameKey, restoreLoadout, useDeletedLoadouts } from './loadoutStore'
+import ConfirmRow from './ConfirmRow'
 import { ModName, plural } from './modName'
 import { runOp } from './opDialogs'
 import { showLoadout } from './showInLibrary'
@@ -97,38 +98,26 @@ export default function RecentlyDeleted() {
                         Deleted {relative(t.deleted)} · {formatFileSize(t.size)}{t.paths.length > 1 ? ` · ${plural(t.paths.length, 'file')}` : ''} · gone {relative(t.expires)}
                       </span>
                     </div>
-                    {asking === t.id
-                      ? <>
-                          <span className="rd-ask" role="alert">Delete for good?</span>
-                          <button type="button" className="lo-text-btn" onClick={() => setAsking(null)}>Keep</button>
-                          <button type="button" className="lo-text-btn" disabled={Boolean(busy)} onClick={() => remove([t.id])}>Delete</button>
-                        </>
-                      : <>
-                          <button type="button" className="lo-text-btn" disabled={Boolean(busy)} onClick={() => restore(t)}>
-                            <RotateCcw size={14} /> {busy === t.id ? 'Restoring…' : 'Restore'}
-                          </button>
-                          <button type="button" className="lo-icon" disabled={Boolean(busy)} onClick={() => setAsking(t.id)}
-                            title={`Delete ${name(t)} for good`} aria-label={`Delete ${name(t)} for good`}>
-                            <Trash2 size={14} />
-                          </button>
-                        </>}
+                    <button type="button" className="lo-text-btn" disabled={Boolean(busy)} onClick={() => restore(t)}>
+                      <RotateCcw size={14} /> {busy === t.id ? 'Restoring…' : 'Restore'}
+                    </button>
+                    <button type="button" className="lo-icon" disabled={Boolean(busy)} onClick={() => setAsking(t.id)}
+                      title={`Delete ${name(t)} for good`} aria-label={`Delete ${name(t)} for good`}>
+                      <Trash2 size={14} />
+                    </button>
+                    {asking === t.id && <ConfirmRow text={`Delete ${name(t)} for good?`} why="This cannot be undone." yes="Delete" no="Keep"
+                      onYes={() => void remove([t.id])} onNo={() => setAsking(null)} />}
                   </li>
                 ))}
               </ul>
             )}
-        {items && items.length > 0 && (
-          confirm
-            ? (
-              <div className="rd-confirm" role="alert">
-                <span>Delete all {plural(items.length, 'mod')} in the trash for good? This cannot be undone.</span>
-                <button type="button" className="lo-text-btn" onClick={() => setConfirm(false)}>Keep them</button>
-                <button type="button" className="lo-text-btn" onClick={() => remove(items.map(t => t.id))}>Delete all</button>
-              </div>
-            )
-            : <button type="button" className="lo-text-btn rd-empty-btn" disabled={Boolean(busy)} onClick={() => setConfirm(true)}>
-                {busy === 'all' ? 'Emptying…' : 'Empty trash'}
-              </button>
-        )}
+        {items && items.length > 0 && <>
+          <button type="button" className="lo-text-btn rd-empty-btn" disabled={Boolean(busy)} onClick={() => setConfirm(true)}>
+            {busy === 'all' ? 'Emptying…' : 'Empty trash'}
+          </button>
+          {confirm && <ConfirmRow text={`Delete all ${plural(items.length, 'mod')} in the trash for good? This cannot be undone.`} yes="Delete all" no="Keep them"
+            onYes={() => void remove(items.map(t => t.id))} onNo={() => setConfirm(false)} />}
+        </>}
       </div>
       <DeletedLoadouts loading={items === null} />
     </div>
@@ -181,21 +170,15 @@ function DeletedLoadouts({ loading }: { loading: boolean }) {
                         Deleted {relative(r.deleted / 1000)} · {plural(r.loadout.on.length, 'mod')} · gone {relative(r.expires / 1000)}
                       </span>
                     </div>
-                    {asking === r.loadout.id
-                      ? <>
-                          <span className="rd-ask" role="alert">Delete for good?</span>
-                          <button type="button" className="lo-text-btn" onClick={() => setAsking(null)}>Keep</button>
-                          <button type="button" className="lo-text-btn" onClick={() => forget(r)}>Delete</button>
-                        </>
-                      : <>
-                          <button type="button" className="lo-text-btn" onClick={() => restore(r)}>
-                            <RotateCcw size={14} /> Restore
-                          </button>
-                          <button type="button" className="lo-icon" onClick={() => setAsking(r.loadout.id)}
-                            title={`Delete ${r.loadout.name} for good`} aria-label={`Delete ${r.loadout.name} for good`}>
-                            <Trash2 size={14} />
-                          </button>
-                        </>}
+                    <button type="button" className="lo-text-btn" onClick={() => restore(r)}>
+                      <RotateCcw size={14} /> Restore
+                    </button>
+                    <button type="button" className="lo-icon" onClick={() => setAsking(r.loadout.id)}
+                      title={`Delete ${r.loadout.name} for good`} aria-label={`Delete ${r.loadout.name} for good`}>
+                      <Trash2 size={14} />
+                    </button>
+                    {asking === r.loadout.id && <ConfirmRow text={`Delete ${r.loadout.name} for good?`} why="This cannot be undone." yes="Delete" no="Keep"
+                      onYes={() => forget(r)} onNo={() => setAsking(null)} />}
                   </li>
                 ))}
               </ul>

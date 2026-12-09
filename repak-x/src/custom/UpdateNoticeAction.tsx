@@ -20,10 +20,12 @@ export const dismissAsk = (kind?: string) => {
 }
 
 /** Inside the right-click menu: its keys stay with the confirm (the menu's own take Enter and Space, and Tab closes it),
- *  so Tab and the arrows move between Cancel and Dismiss, and Enter or Space press the one in focus. Esc still closes. */
+ *  so Tab (the confirm's own) and the arrows move between Cancel and Dismiss, and Enter or Space press the one in focus.
+ *  Esc closes only the confirm. */
 const confirmKeys = (e: KeyboardEvent<HTMLDivElement>) => {
   if (e.key === 'Escape') return
   e.stopPropagation()
+  if (e.defaultPrevented) return
   const back = e.shiftKey || e.key === 'ArrowLeft' || e.key === 'ArrowUp'
   if (!['Tab', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return
   e.preventDefault()
@@ -48,21 +50,21 @@ export function UpdateNoticeAction({ path, variant, onDone }: { path: string; va
     setAsking(true)
   }
   const confirm = asking && !dismissed && (
-    <ConfirmRow className="un-confirm" danger={false} text={dismissAsk(verdict?.kind)} yes="Dismiss"
+    <ConfirmRow danger={false} text={dismissAsk(verdict?.kind)} yes="Dismiss"
       onYes={() => { dismissUpdateNotice(path); setAsking(false); onDone?.() }} onNo={() => { setAsking(false); setBack(true) }} />
   )
   if (variant === 'menu') {
     return (
       <>
-        {!asking && <div ref={el => { item.current = el }} role="menuitem" tabIndex={-1} className="context-menu-item" onClick={e => { e.stopPropagation(); act() }}>{label}</div>}
-        {confirm && <div className="un-menu-confirm" onClick={e => e.stopPropagation()} onKeyDown={confirmKeys}>{confirm}</div>}
+        <div ref={el => { item.current = el }} role="menuitem" tabIndex={-1} className="context-menu-item" onClick={e => { e.stopPropagation(); act() }}>{label}</div>
+        {confirm && <div onClick={e => e.stopPropagation()} onKeyDown={confirmKeys}>{confirm}</div>}
       </>
     )
   }
   const Icon = dismissed ? BellRing : BellOff
   return (
     <>
-      {!asking && <button ref={el => { item.current = el }} type="button" className="lo-text-btn why-btn" onClick={act}><Icon size={14} aria-hidden="true" /> {label}</button>}
+      <button ref={el => { item.current = el }} type="button" className="lo-text-btn why-btn" onClick={act}><Icon size={14} aria-hidden="true" /> {label}</button>
       {confirm}
     </>
   )

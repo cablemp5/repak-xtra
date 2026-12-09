@@ -11,6 +11,7 @@ import { MotionGlobalConfig } from 'framer-motion'
 import Checkbox from '../components/ui/Checkbox'
 import { SOUND_PACKS, type ThemeName, cue, setSoundOn, setSoundPack, soundPackOf, unlockSound } from './sounds'
 import { savedItem } from './storageCarryOver'
+import ConfirmRow from './ConfirmRow'
 
 // `on`: shown until switched off (the rest start hidden). Stored as '1' or '0' once changed.
 // `group`: the Settings section it is drawn in (Header buttons, On each mod), or its own place elsewhere.
@@ -230,7 +231,7 @@ function TagsToggleButton({ tags, mods, onChanged, alert }: {
   useEffect(() => {
     if (!menu) return
     const close = (e: MouseEvent) => { if (!wrap.current?.contains(e.target as Node)) { setMenu(false); setConfirm(false) } }
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setMenu(false); setConfirm(false) } }
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape' && !(e.target as Element).closest?.('.confirm-pop')) { e.stopPropagation(); setMenu(false); setConfirm(false) } }
     document.addEventListener('mousedown', close)
     window.addEventListener('keydown', esc, true)
     return () => { document.removeEventListener('mousedown', close); window.removeEventListener('keydown', esc, true) }
@@ -251,20 +252,12 @@ function TagsToggleButton({ tags, mods, onChanged, alert }: {
       </button>
       {menu && (
         <div className="xtra-menu tags-menu" role="menu">
-          {!confirm ? (
-            <button type="button" role="menuitem" className="xtra-item" disabled={every.length === 0} onClick={() => setConfirm(true)}>
-              <span><Trash2 size={14} /> Delete all tags</span><small>{every.length}</small>
-            </button>
-          ) : (
-            <div className="tags-confirm">
-              <p>Delete all {every.length} tags and take them off {tagged} mod{tagged === 1 ? '' : 's'}? Undo stays up for a few seconds.</p>
-              <div>
-                <button type="button" className="lo-text-btn" onClick={() => setConfirm(false)}>Cancel</button>
-                <button type="button" className="lo-text-btn tags-confirm-go"
-                  onClick={() => { setMenu(false); setConfirm(false); deleteAllTags(every, mods, onChanged, alert) }}>Delete all</button>
-              </div>
-            </div>
-          )}
+          <button type="button" role="menuitem" className="xtra-item" disabled={every.length === 0} onClick={() => setConfirm(true)}>
+            <span><Trash2 size={14} /> Delete all tags</span><small>{every.length}</small>
+          </button>
+          {confirm && <ConfirmRow yes="Delete all" onNo={() => setConfirm(false)}
+            text={`Delete all ${every.length} tags and take them off ${tagged} mod${tagged === 1 ? '' : 's'}? Undo stays up for a few seconds.`}
+            onYes={() => { setMenu(false); setConfirm(false); deleteAllTags(every, mods, onChanged, alert) }} />}
         </div>
       )}
     </div>

@@ -16,6 +16,7 @@ import TitleBar from '../../components/TitleBar'
 import { useGlobalTooltips } from '../../hooks/useGlobalTooltips'
 import Checkbox from '../../components/ui/Checkbox'
 import { SwapText } from '../motion'
+import ConfirmRow from '../ConfirmRow'
 import { GlideFill } from '../GlideFill'
 import { cue } from '../sounds'
 import { DEFAULT_FILTER, parseWords, readFilter, resetFilter, writeFilter, type ColorFilter } from './filter'
@@ -322,22 +323,18 @@ function Group({ title, count, tone, open, onFold, all, none, busy, onPick, abou
   )
 }
 
-/** Failed's own action: the ticked mods go to Recently deleted. Two presses (the second says where they go), then it asks. */
+/** Failed's own action: the ticked mods go to Recently deleted, after it asks. */
 function DeleteTicked({ count, busy, onDelete }: { count: number; busy: boolean; onDelete: () => void }) {
-  const [sure, setSure] = useState(false)
-  useEffect(() => {
-    if (!sure) return
-    // oxlint-disable-next-line no-restricted-globals -- a real delay: the second click to confirm expires
-    const t = setTimeout(() => setSure(false), 6000)
-    return () => clearTimeout(t)
-  }, [sure])
-  useEffect(() => { if (!count) setSure(false) }, [count])
+  const [asking, setAsking] = useState(false)
+  useEffect(() => { if (!count) setAsking(false) }, [count])
   if (!count) return null
   return (
-    <button type="button" className="vf-select" disabled={busy} title="Delete the ticked mods that could not be updated. Settings > Recently deleted keeps them for 7 days."
-      onClick={() => { if (sure) { setSure(false); onDelete() } else setSure(true) }}>
-      {sure ? `Move ${plural(count, 'mod')} to Recently deleted` : `Delete ${count}`}
-    </button>
+    <>
+      <button type="button" className="vf-select" disabled={busy} title="Delete the ticked mods that could not be updated. Settings > Recently deleted keeps them for 7 days."
+        onClick={() => setAsking(true)}>Delete {count}</button>
+      {asking && <ConfirmRow text={`Delete ${plural(count, 'mod')}?`} why="They move to Recently deleted for 7 days." yes={`Delete ${count}`}
+        onYes={() => { setAsking(false); onDelete() }} onNo={() => setAsking(false)} />}
+    </>
   )
 }
 
