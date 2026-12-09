@@ -718,7 +718,7 @@ fn cli(args: &[&std::ffi::OsStr]) -> Option<String> {
     let out = cmd.output().ok()?;
     if !out.status.success() {
         if args.first().is_some_and(|arg| *arg == "extract_iostore") { return None }
-        crate::ui_log::warn("Galacta", format!("UAssetTool {} failed ({}): {}",
+        crate::ui_log::warn("Skin copy", format!("UAssetTool {} failed ({}): {}",
             args.first()?.to_string_lossy(), out.status, String::from_utf8_lossy(&out.stderr).trim()));
         return None;
     }
@@ -882,7 +882,7 @@ async fn build(utoc: &Path, original: &Path, name: &str, paks: &Path, usmap: &st
     // what each part took, in the app's log and (REPAKXTRA_TIMING set) on the console
     let mut clock = std::time::Instant::now();
     let mut lap = |what: &str| {
-        let line = format!("[galacta timing] {what}: {:.2} s", clock.elapsed().as_secs_f32());
+        let line = format!("[skin copy timing] {what}: {:.2} s", clock.elapsed().as_secs_f32());
         log::info!("{line}");
         if std::env::var_os("REPAKXTRA_TIMING").is_some() {
             eprintln!("{line}");
@@ -907,7 +907,7 @@ async fn build(utoc: &Path, original: &Path, name: &str, paks: &Path, usmap: &st
         }
     }
     if skins.is_empty() {
-        return Err("This mod changes no hero's mesh, textures or materials, so Project Galacta has nothing to swap.".into());
+        return Err("This mod changes no hero's mesh, textures, or materials, so it has no skin to swap.".into());
     }
     let mut theirs = Assets::new();
     let need: Vec<String> = skins.iter().filter(|(_, own)| !**own).map(|((h, s), _)| rel_path(&mesh_of(h, s))).collect();
@@ -1116,7 +1116,7 @@ async fn build(utoc: &Path, original: &Path, name: &str, paks: &Path, usmap: &st
         made.push(manifest_line(&hero, &skin, &map[&mesh_path], &name, lobby_pkg.as_deref(), portrait_pkg.as_deref()));
     }
     if made.is_empty() {
-        return Err("None of this mod's files are on a hero's gameplay mesh, so Project Galacta has nothing to swap.".into());
+        return Err("None of this mod's files are on a hero's gameplay mesh, so it has no skin to swap.".into());
     }
 
     lap("game materials and renaming");
@@ -1130,7 +1130,7 @@ async fn build(utoc: &Path, original: &Path, name: &str, paks: &Path, usmap: &st
         paths.push(p.to_string_lossy().to_string());
     }
     lap(&format!("write {} JSON files", out_json.len()));
-    uat(VfxUatRequest { action: "batch_from_json", file_paths: Some(paths), usmap_path: Some(usmap), output_path: Some(pack.to_string_lossy().to_string()), base_path: Some(jdir.to_string_lossy().to_string()), ..Default::default() }, "Writing the Galacta files").await?;
+    uat(VfxUatRequest { action: "batch_from_json", file_paths: Some(paths), usmap_path: Some(usmap), output_path: Some(pack.to_string_lossy().to_string()), base_path: Some(jdir.to_string_lossy().to_string()), ..Default::default() }, "Writing the skin copy").await?;
     lap("JSON back to assets");
     for (from, to) in &checks {
         if !std::fs::read(from).ok().zip(std::fs::read(to).ok()).is_some_and(|(from, to)| from == to) {

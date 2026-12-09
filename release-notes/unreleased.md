@@ -1,3 +1,4 @@
+- Fixed a loadout card's preview covering its type label while it slides in
 - Fixed a folder scan that could accept a list read while a mod change was running
 - Fixed the Mod Updater accepting archives with missing or overlapping files
 - Kept original mods in place when they had multiple parts or files the updater could not identify
