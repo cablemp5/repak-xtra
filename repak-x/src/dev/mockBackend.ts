@@ -551,7 +551,15 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
       }
       case 'sounds_set': return null
       // a slot's play: a short tone after a wait (window.__soundWait ms, default 700), so the icon's loader shows first
-      case 'sounds_get': case 'sounds_original': return new Promise(r => setTimeout(() => {
+      // Merge sounds (xtra_soundmerge.rs): the plan has three banks, one streamed sound, and a sound the last of three or more mods leaves alone
+      case 'sound_merge_plan': {
+        const mods = (args?.paths ?? []) as string[]
+        const bank = (key: string, n: number, stream = -1) => ({ key, sounds: Array.from({ length: n }, (_, k) => ({
+          id: 330000 + k * 17 + key.length, has: mods.map((_m, i) => i).filter(i => !(k % 4 === 3 && i === mods.length - 1 && mods.length > 2)), pick: 0, stream: k === stream ? key.replace('.bnk', '.wem') : null })) }) // every 4th sound is not changed by the last mod (three or more mods)
+        return { mods, banks: [bank('Marvel/Content/WwiseAudio/Media/1011001.bnk', 5, 1), bank('Marvel/Content/WwiseAudio/Media/1033002.bnk', 3), bank('Marvel/Content/WwiseAudio/Media/Common.bnk', 2)], only_one: 4, skipped: [], notes: [], shared_files: 3 }
+      }
+      case 'sound_merge_make': return new Promise(r => setTimeout(() => r({ path: 'C:\\mods\\Merged_9999999_P.pak', turn_off: [] }), 1200))
+      case 'sound_merge_play': case 'sounds_get': case 'sounds_original': return new Promise(r => setTimeout(() => {
         const rate = 48000, n = rate * (Number(mock.__soundSeconds) || 1.5), wav = new DataView(new ArrayBuffer(44 + n * 2))
         const text = (o: number, t: string) => [...t].forEach((ch, i) => wav.setUint8(o + i, ch.charCodeAt(0)))
         text(0, 'RIFF'); wav.setUint32(4, 36 + n * 2, true); text(8, 'WAVEfmt '); wav.setUint32(16, 16, true); wav.setUint16(20, 1, true); wav.setUint16(22, 1, true)
