@@ -3,9 +3,9 @@
 - Fixed the Mod Updater accepting archives with missing or overlapping files
 - Kept original mods in place when they had multiple parts or files the updater could not identify
 - Fixed materials showing Needs update from their date alone, including findings saved by older versions
-- Changed each Sounds slot to show Built in or Browse on its right, and its hero or speaker icon to play the selected sound: Play on hover, a loader until the sound starts, then Stop
+- Changed each Sounds slot to show Built in or Browse on its right, and its hero or speaker icon to play the selected sound: Play on hover, then Stop
 - Changed the built-in sounds to play equally loud and start at once, with no description beside each one
-- Changed the Sounds page to put search, the count, and Make mod in one toolbar row with no title row
+- Changed the Sounds page to put search and the count in one toolbar row with no title row, and Make mod at the bottom right as the KO Editor's Install is
 - Added lobby meshes, skin card portraits, and per-mod portrait settings to the Galacta Converter
 - Fixed the Galacta Converter stopping after an interrupted write to its replaced-rows file
 - Fixed the Galacta Converter continuing after a failed skin list folder scan or losing a saved copy during cleanup
@@ -175,3 +175,8 @@
 - Changed every confirm ask to open as a card at its button, with the question, one line on what happens, Cancel, and the action
 - Changed the KO Editor hero list to be wider so names and picks fit on one line
 - Fixed a KO prompt built in the KO Editor offering a preview on the install card
+- Removed the Sounds page's divider lines and the dot loader beside its play buttons: a clicked play button shows Stop at once
+- Changed filled Sounds rows to a solid accent edge with no gradient
+- Changed a filled Sounds slot's Game button to Compare with game and its x to a revert arrow
+- Changed Sounds hero icons and speaker backdrops to circles
+- Changed the default name of a Sounds mod from Sound_mod to Custom sounds
