@@ -140,6 +140,7 @@
 - Fixed Broken on add-ons that replace nothing, on mods whose sound bank works, and while a part of the game could not be read
 - Changed labels, toasts, and notes across the app to sentence case with plainer wording
 - Changed the default blue in tooltips, badges, focus rings, and selected rows to follow the chosen accent
+- Added a click sound to right-click menu items, with a stronger close on Delete
 - Fixed old emotes that lost Needs update with the next game update, and old effects past a mod's first three that never got it
 - Fixed an update stopped by a game file another program held counting as failed: the mod keeps Needs update and its row offers Try again
 - Fixed a mod being cleared or marked from a file list that could only be read in part
@@ -196,4 +197,3 @@
 - Changed the Sounds page to follow the Library's layout: a rail of group names, rows with a hairline between them, and an Add folder button in the toolbar in place of the Drop a folder box
 - Changed Built in and Browse on each Sounds slot into one joined control, and the Sounds page now says how to drop files until something is replaced
 - Changed Merge sounds to start ready: each mod's column shows how many sounds it plays, a pick shows Plays only where chosen, and the banks are plain lists under each hero
-- Added a click sound to right-click menu items, with a stronger close on Delete
