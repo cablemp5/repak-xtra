@@ -1225,15 +1225,15 @@ html:not([data-view="library"]) .container > :is(.vfx-notice, .gl-notice) { marg
    and an accent icon. A drag over a row lights its edge in the accent (Fitts: the whole row is the target) */
 .snd-screen { display: flex; flex-direction: column; min-height: 0; animation: t-page-from-right var(--page-slide-dur) var(--page-slide-ease) backwards !important; }
 .snd-screen[hidden] { display: none !important; }
-.snd-screen .lo-screen-head .snd-make { height: 36px !important; }   /* the Loadouts head's New: one height for the head's action */
-/* no title row: the search on the left, the count and Make mod on the right, one row at every width (the Library's and
+.snd-screen .snd-make { height: 36px !important; }   /* the KO Editor's Install height: one height for the page's action */
+/* no title row: the search on the left, the count and Clear all on the right, one row at every width (the Library's and
    Loadouts' toolbar row). Scoped to this page, so the shared head grid's title row and its narrow-window rows never apply */
 section.snd-screen .lo-screen-head.snd-toolbar { grid-template-columns: minmax(160px, 360px) minmax(0, 1fr); grid-template-areas: "search tools"; }
 section.snd-screen .snd-toolbar .lo-head-tools { justify-content: flex-end; min-width: 0; }
 section.snd-screen .snd-toolbar .snd-total { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .snd { flex: 1; min-height: 0; display: grid; grid-template-columns: 250px minmax(0, 1fr); }
 @media (max-width: 1000px) { .snd { grid-template-columns: 200px minmax(0, 1fr); } }
-.snd-side { display: flex; flex-direction: column; gap: 16px; padding: 0 16px 16px 0; border-right: 1px solid var(--panel-border); min-height: 0; overflow-y: auto;   /* one scroll for the groups and Drop a folder, or a short window shows one group */
+.snd-side { display: flex; flex-direction: column; gap: 16px; padding: 0 16px 16px 0; min-height: 0; overflow-y: auto;   /* one scroll for the groups and Drop a folder, or a short window shows one group */
   scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.12) transparent; }
 .snd-groups { display: flex; flex-direction: column; gap: 2px; flex: 1 0 auto; }
 .snd-groups .snd-group { flex: none; }
@@ -1258,7 +1258,10 @@ section.snd-screen .snd-toolbar .snd-total { min-width: 0; overflow: hidden; tex
 .snd-title { display: flex; align-items: baseline; gap: 10px; min-width: 0; margin: 0 auto 0 0; font-size: 14px; font-weight: 600; color: var(--text-primary); white-space: nowrap; }
 .snd-meta, .snd-total { font-size: 12px; font-weight: 400; color: var(--text-secondary); white-space: nowrap; }
 .snd-make { flex: none; }
-.snd-screen .lo-head-tools .snd-total { margin-right: 8px; }   /* 16px from Make mod: the count is a note, not part of the button */
+.snd-screen .lo-head-tools .snd-total { margin-right: 8px; }   /* 16px from Clear all: the count is a note, not part of the button */
+.snd-main > .snd-slots { flex: 1 1 auto; }   /* the list takes the room, so the footer sits at the page's bottom even with few rows */
+.snd-foot { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 16px; padding: 12px 0 16px; }   /* Make mod at the bottom right, the KO Editor's Install place */
+.snd-note { margin: 0; min-width: 0; font-size: 12px; line-height: 1.5; color: var(--text-secondary); }
 .snd-btn-in { display: inline-flex; align-items: center; gap: 8px; line-height: 1; }   /* the KO Editor's Install: icon and words on one center line */
 .snd-btn-in svg { flex: none; display: block; }
 .snd-slots { list-style: none; margin: 0; padding: 0 0 24px; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; min-height: 0;
@@ -1266,25 +1269,22 @@ section.snd-screen .snd-toolbar .snd-total { min-width: 0; overflow: hidden; tex
 .snd-slot { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; min-height: 56px; padding: 8px 12px 8px 12px; box-sizing: border-box; flex: none;
   border: 1px dashed var(--panel-border); border-radius: 10px; cursor: pointer; transition: border-color 150ms ease, background-color 150ms ease; }
 .snd-slot:hover { border-color: rgba(255, 255, 255, 0.14); background: var(--quiet-hover); }
-.snd-slot.is-set { border-style: solid; }
+.snd-slot.is-set { border-style: solid; border-color: var(--accent-primary); background-image: none; }   /* a filled row: one solid accent edge, no gradient */
 .snd-slot.is-over, .snd-folder.is-over { border-color: var(--accent-primary) !important; background: var(--quiet-active) !important; }
-.snd-slot .snd-icon { position: relative; overflow: hidden; min-height: 0; padding: 0; border: none; cursor: pointer; display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 8px; background: var(--bg-light); color: var(--text-secondary); }   /* the old page's tile, no edge */
+.snd-slot .snd-icon { position: relative; overflow: hidden; min-height: 0; padding: 0; border: none; cursor: pointer; display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 50%; background: var(--bg-light); color: var(--text-secondary); }   /* a circle, the hero's picture and the speaker's backdrop alike, no edge */
 .snd-slot .snd-icon:disabled { opacity: 0.45; cursor: not-allowed; }
 .snd-icon img { grid-area: 1 / 1; width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
-/* transitions.dev: Icon swap. The picture or speaker at rest, Play on hover or focus, the loader until the audio starts,
-   Stop while it plays. Over a hero's picture a dark scrim comes up under the glyph */
+/* transitions.dev: Icon swap. The picture or speaker at rest, Play on hover or focus, Stop from the click on (until the audio
+   starts too: there is no loader, a click on Stop cancels the load). Over a hero's picture a dark scrim comes up under the glyph */
 .snd-icon .t-icon { position: relative; z-index: 1; display: grid; place-items: center; }
 .snd-icon[data-state] .t-icon:not([data-icon="rest"]),
 .snd-icon[data-state="rest"]:is(:hover, :focus-visible):not(:disabled) .t-icon[data-icon="rest"],
 .snd-icon:not([data-state="rest"]) .t-icon[data-icon="rest"] { opacity: 0; filter: blur(var(--icon-swap-blur)); transform: scale(var(--icon-swap-start-scale)); }
 .snd-icon[data-state="rest"]:is(:hover, :focus-visible):not(:disabled) .t-icon[data-icon="play"],
-.snd-icon[data-state="load"] .t-icon[data-icon="load"], .snd-icon[data-state="stop"] .t-icon[data-icon="stop"] { opacity: 1; filter: none; transform: none; }
-.snd-slot.is-set .snd-icon[data-state="rest"] { color: var(--accent-primary); }   /* a filled slot's speaker, at rest only: Play, the loader, and Stop take the text color */
+.snd-icon:is([data-state="load"], [data-state="stop"]) .t-icon[data-icon="stop"] { opacity: 1; filter: none; transform: none; }
 .snd-slot .snd-icon:is([data-state="load"], [data-state="stop"]), .snd-icon[data-state="rest"]:is(:hover, :focus-visible):not(:disabled) { color: var(--text-primary); }
-/* over a face's dark scrim Play, the loader, and Stop are white in every theme */
+/* over a face's dark scrim Play and Stop are white in every theme */
 .snd-slot .snd-icon.has-portrait:is([data-state="load"], [data-state="stop"]), .snd-icon.has-portrait[data-state="rest"]:is(:hover, :focus-visible):not(:disabled) { color: #fff; }
-.snd-icon .t-matrix { color: inherit; }   /* the loader too: the text color, white over a face (it draws in the accent of its own) */
-.snd-icon:not([data-state="load"]) .t-matrix i { animation: none; }   /* an idle slot's loader runs nothing */
 .snd-icon.has-portrait::after { content: ""; position: absolute; inset: 0; background: rgba(0, 0, 0, 0.72); opacity: 0; transition: opacity var(--icon-swap-dur) var(--icon-swap-ease); }
 .snd-icon.has-portrait:is([data-state="load"], [data-state="stop"])::after, .snd-icon.has-portrait[data-state="rest"]:is(:hover, :focus-visible):not(:disabled)::after { opacity: 1; }
 html[data-motion="off"] .snd-icon.has-portrait::after { transition: none; }
@@ -1293,9 +1293,8 @@ html[data-motion="off"] .snd-icon.has-portrait::after { transition: none; }
 .snd-in { font-weight: 400; color: var(--text-secondary); }
 .snd-none { padding: 24px 4px; font-size: 13px; color: var(--text-secondary); list-style: none; }
 .snd-hint { font-size: 12px; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.snd-tools { display: flex; align-items: center; justify-content: flex-end; gap: 4px; flex: none; }   /* on the row's right: Built in or Browse, after Game and the clear x on a filled slot */
+.snd-tools { display: flex; align-items: center; justify-content: flex-end; gap: 4px; flex: none; }   /* on the row's right: Built in or Browse, after Compare with game and the revert arrow on a filled slot */
 .snd-or { padding: 0 4px; font-size: 12px; color: var(--text-secondary); }
-.snd-sep { flex: none; width: 1px; height: 16px; margin: 0 8px 0 4px; background: var(--panel-border); }   /* Game and the clear x, apart from Built in or Browse */
 .snd-tools .lo-icon { width: 28px; height: 28px !important; display: grid; place-items: center; }
 .snd-tools .lo-icon:disabled { opacity: 0.35; cursor: not-allowed; background: transparent !important; }
 .snd-play { display: inline-flex !important; align-items: center; gap: 6px; height: 28px !important; min-height: 0 !important; padding: 0 8px !important;
@@ -1303,7 +1302,7 @@ html[data-motion="off"] .snd-icon.has-portrait::after { transition: none; }
   font: inherit; font-size: 12px !important; font-weight: 500 !important; cursor: pointer; transition: background-color 150ms ease, color 150ms ease; }
 .snd-play:hover:not(:disabled) { background: var(--quiet-active) !important; color: var(--text-primary) !important; }
 .snd-play:disabled { opacity: 0.45; cursor: not-allowed; }
-.snd-screen .lo-head-tools .snd-clear-all { height: 36px !important; min-height: 0 !important; }   /* the head's row height, like Make mod */
+.snd-screen .lo-head-tools .snd-clear-all { height: 32px !important; min-height: 0 !important; }   /* the page's quiet button height, as Built in and Browse */
 .snd-preset-menu { width: 240px; max-height: min(420px, 70vh); overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.12) transparent; animation: t-dropdown-open var(--dropdown-open-dur) var(--dropdown-ease) backwards; }
 .snd-preset-row { display: flex; align-items: center; gap: 2px; }
 .snd-preset-row .lo-icon { width: 28px; height: 28px !important; display: grid; place-items: center; flex: none; }

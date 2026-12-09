@@ -22,7 +22,7 @@ use crate::install_mod::AES_KEY_HEX;
 use crate::xtra_soundmerge::{alignment, decode_wem, extract, game_files, media, paks_of, sections, write_entry};
 
 static SLOTS: &str = include_str!("data/sound_slots.json");
-const MOD_STEM: &str = "Sound_mod_9999999_P"; // the install card renames it
+const MOD_STEM: &str = "Custom sounds_9999999_P"; // the install card suggests this name (no underscore shows), and the user renames it there
 
 #[derive(serde::Deserialize)]
 struct Slot { id: String, banks: Vec<String>, sounds: Vec<u32>, #[serde(default)] silence: Vec<u32> }

@@ -2,19 +2,20 @@
 // Match, Announcer, and each hero's ult line as their team and their enemies hear it) with how many of their slots have a sound, the picked group's slots on the right. Drop an audio
 // file on a slot (or click it to browse), drop several files or a folder anywhere and files named like a slot fill
 // it. The page decodes each file (WebView2 reads .wav, .mp3, .ogg, .flac, and .m4a) to 48 kHz 16-bit WAV and the app
-// keeps it per slot. Make mod builds a mod from every filled slot and opens the install card. Play compares yours with the
-// game's own (that one needs the preview kit's decoder).
+// keeps it per slot. Make mod builds a mod from every filled slot and opens the install card. Compare with game plays the
+// game's own sound (that one needs the preview kit's decoder), the revert arrow puts the game's sound back.
 // Make mod is a maker, not one mod's switch: each build is a new pak handed to the install card (as the KO Editor's)
 // Built-in on a slot offers the app's own sounds (soundPresets.ts): play one, or pick it for the slot.
-// A slot's icon is its play button: hovered it shows Play, clicked a loader until the audio starts, then Stop (iconPhase).
-// The page has no title row: search, the count, and Make mod share one toolbar row, as the Library's and Loadouts' do.
+// A slot's icon is its play button: hovered it shows Play, clicked it shows Stop at once (a load has no loader of its own, a
+// click on it cancels it), iconPhase says which. The page has no title row: search, the count, and Clear all share one toolbar row,
+// as the Library's and Loadouts' do, and Make mod sits at the bottom right where the KO Editor's Install does.
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type React from 'react'
 import { createPortal } from 'react-dom'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { open as pick } from '@tauri-apps/plugin-dialog'
-import { Box, ChevronDown, FolderOpen, Lock, Play, Search, Square, Volume2, X } from 'lucide-react'
+import { Box, ChevronDown, FolderOpen, Lock, Play, RotateCcw, Search, Square, Volume2, X } from 'lucide-react'
 import { getHeroImageById, useHeroImages } from '../utils/heroImages'
 import data from '../data/sound_slots.json'
 import { oldNames } from './heroAliases'
@@ -22,7 +23,7 @@ import type { LoadoutProps } from './Loadouts'
 import { useView } from './loadoutStore'
 import { modalOpen } from './dialogFocus'
 import { cue } from './sounds'
-import { MatrixLoader, Num } from './motion'
+import { Num } from './motion'
 import { useMenuKeys } from './menuKeys'
 import { PRESETS, renderPreset, type Preset } from './soundPresets'
 import ConfirmRow from './ConfirmRow'
@@ -98,12 +99,12 @@ export function nextPlay(now: Playing | null, e: { t: 'click' | 'started'; key: 
   if (e.t === 'started') return now?.key === e.key ? { key: e.key, started: true } : now
   return now?.key === e.key ? null : { key: e.key, started: false }
 }
-/** What a slot's icon shows: its picture (Play on hover), the loader until its audio starts, then Stop. Pure. */
+/** What a slot's icon shows: its picture (Play on hover), then Stop from the click on (`load` is the time before the audio starts, drawn as Stop too). Pure. */
 export const iconPhase = (now: Playing | null, key: string): 'rest' | 'load' | 'stop' => now?.key !== key ? 'rest' : now.started ? 'stop' : 'load'
 if (import.meta.env?.DEV) {
   const a = 'head-hit:yours', b = 'head-hit:game'
   const clicked = nextPlay(null, { t: 'click', key: a })
-  console.assert(iconPhase(null, a) === 'rest' && iconPhase(clicked, a) === 'load' && iconPhase(clicked, b) === 'rest', 'a click shows the loader on that icon only')
+  console.assert(iconPhase(null, a) === 'rest' && iconPhase(clicked, a) === 'load' && iconPhase(clicked, b) === 'rest', 'a click shows Stop (the load phase) on that icon only')
   const on = nextPlay(clicked, { t: 'started', key: a })
   console.assert(iconPhase(on, a) === 'stop', 'Stop once the audio starts')
   console.assert(nextPlay(on, { t: 'click', key: a }) === null && nextPlay(clicked, { t: 'click', key: a }) === null, 'a click on the loading or playing one stops it')
@@ -199,6 +200,7 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
   const st = soundState ?? EMPTY_STATE
   const previewKitMissing = soundState?.can_play_original === false
   const previewKitHelpId = useId()
+  const makeWhyId = useId()
   const [reading, setReading] = useState<Record<string, { name: string; n: number }>>({}) // slot -> the newest file being read, and how many are
   const [over, setOver] = useState<string | null>(null) // the slot (or 'folder') a drag is over
   const [playing, setPlaying] = useState<Playing | null>(null)
@@ -458,7 +460,7 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
 
   return (
     <section className="lo-screen snd-screen" hidden={!shown} aria-label="Sounds">
-      {/* no title row: the search, the count, and Make mod in one toolbar row, the Library's and Loadouts' row */}
+      {/* no title row: the search, the count, and Clear all in one toolbar row, the Library's and Loadouts' row. Make mod is the footer below the slots */}
       <header className="lo-screen-head snd-toolbar">
         <label className="lp-search lo-search">
           <Search size={14} aria-hidden="true" />
@@ -473,12 +475,6 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
             title={making ? 'Wait for the mod being made' : importing ? 'Wait for the sounds being read' : "Put every slot back to the game's sound"}>Clear all</button>}
           {askClear && count > 0 && <ConfirmRow busy={clearing || importing || Boolean(making)} yes={clearing ? 'Clearing…' : 'Clear all'} onYes={() => void clearAll()} onNo={() => setAskClear(false)}
             text={count === 1 ? "Clear your sound? Its slot plays the game's own again." : `Clear all ${count} sounds? Their slots play the game's own again.`} />}
-          <button type="button" className={`lo-text-btn snd-make${making ? ' is-working' : why ? ' is-locked' : ' is-primary'}`}
-            onClick={() => { if (!making && !why) void make() }} disabled={Boolean(making) || Boolean(why)} aria-busy={Boolean(making)}
-            aria-disabled={!making && Boolean(why)} title={why ?? 'Build a mod with every sound you added, then choose how to install it'}>
-            {making ? <span className="t-text-in"><span className="t-shimmer">{making}</span></span>
-              : <span className="snd-btn-in">{why ? <Lock size={16} aria-hidden /> : <Box size={16} aria-hidden />}Make mod</span>}
-          </button>
         </div>
       </header>
       <div className="lo-body snd">
@@ -527,12 +523,11 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
             return (
               <li key={s.id} data-snd-slot={s.id} className={`snd-slot${name ? ' is-set' : ''}${over === s.id ? ' is-over' : ''}`}
                 onClick={e => { if (!(e.target as HTMLElement).closest('button') && !busy && !clearing) void browse(s) }}>
-                {/* transitions.dev: Icon swap. The picture, Play on hover, the loader, and Stop share one slot */}
+                {/* transitions.dev: Icon swap. The picture, Play on hover, and Stop share one slot */}
                 <button type="button" className={`snd-icon t-icon-swap${portrait ? ' has-portrait' : ''}`} data-state={phase} onClick={() => void play(s, kind)}
                   disabled={needsKit || held || clearing} aria-busy={phase === 'load'} aria-label={previewLabel} title={needsKit ? PREVIEW_KIT_HELP : previewLabel}>
                   {portrait ? <img src={portrait} alt="" /> : <Volume2 size={16} className="t-icon" data-icon="rest" aria-hidden />}
                   <Play size={14} className="t-icon" data-icon="play" aria-hidden />
-                  <span className="t-icon" data-icon="load"><MatrixLoader size={12} /></span>
                   <Square size={12} className="t-icon" data-icon="stop" aria-hidden />
                 </button>
                 <span className="snd-text">
@@ -543,11 +538,10 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
                   {name && <>
                     <button type="button" className="snd-play" disabled={!st.can_play_original || held || clearing} onClick={() => void play(s, 'game')}
                       title={st.can_play_original ? (isGamePlaying ? 'Stop' : "Compare with the game's sound") : PREVIEW_KIT_HELP}
-                      aria-label={`Game: ${isGamePlaying ? 'Stop' : 'Play'} original for ${slotLabel}`}>
-                      {gamePhase === 'load' ? <MatrixLoader size={10} /> : isGamePlaying ? <Square size={12} aria-hidden /> : <Play size={12} aria-hidden />}Game
+                      aria-label={`Compare with game for ${slotLabel}`} aria-pressed={isGamePlaying}>
+                      {isGamePlaying ? <Square size={12} aria-hidden /> : <Play size={12} aria-hidden />}Compare with game
                     </button>
-                    <button type="button" className="lo-icon" disabled={Boolean(busy) || clearing || Boolean(making)} onClick={() => void clear(s)} title="Back to the game's sound" aria-label={`Remove your ${slotLabel}`}><X size={14} /></button>
-                    <span className="snd-sep" aria-hidden />
+                    <button type="button" className="lo-icon snd-revert" disabled={Boolean(busy) || clearing || Boolean(making)} onClick={() => void clear(s)} title="Back to the game's sound" aria-label={`Revert ${slotLabel} to the game's sound`}><RotateCcw size={14} /></button>
                   </>}
                   <button type="button" className="lo-text-btn snd-browse" aria-label={`Built in for ${slotLabel}`} aria-haspopup="menu" aria-expanded={menuFor?.slot.id === s.id} disabled={Boolean(busy) || clearing}
                     onClick={e => { const anchor = e.currentTarget; setMenuFor(m => m?.slot.id === s.id ? null : { slot: s, anchor }) }} title="Pick one of the app's own sounds">
@@ -561,6 +555,15 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
             )
           })}
         </ul>
+        <footer className="snd-foot">
+          {why && !making && <p className="snd-note" id={makeWhyId}>{why}.</p>}
+          <button type="button" className={`lo-text-btn snd-make${making ? ' is-working' : why ? ' is-locked' : ' is-primary'}`}
+            onClick={() => { if (!making && !why) void make() }} disabled={Boolean(making) || Boolean(why)} aria-busy={Boolean(making)}
+            aria-disabled={!making && Boolean(why)} aria-describedby={why && !making ? makeWhyId : undefined} title={why ?? 'Build a mod with every sound you added, then choose how to install it'}>
+            {making ? <span className="t-text-in"><span className="t-shimmer">{making}</span></span>
+              : <span className="snd-btn-in">{why ? <Lock size={16} aria-hidden /> : <Box size={16} aria-hidden />}Make mod</span>}
+          </button>
+        </footer>
         {menuFor && <PresetMenu key={menuFor.slot.id} anchor={menuFor.anchor} onPick={p => pickPreset(menuFor.slot, menuFor.anchor, p)} onHear={p => void hear(p)} onClose={closeMenu} />}
       </div>
       </div>
