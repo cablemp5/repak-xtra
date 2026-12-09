@@ -6,7 +6,7 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    /* position: fixed; removed to allow flex flow */
+    /* no position: fixed, so the title bar takes part in flex flow */
     width: 100%;
     flex-shrink: 0;
     /* Prevent shrinking */

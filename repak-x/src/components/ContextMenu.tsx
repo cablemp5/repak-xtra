@@ -373,7 +373,7 @@ const ContextMenu = ({ x, y, mod, folder, onClose, onAssignTag, onNewTag, onMove
       <div className="context-menu-item submenu-trigger" onMouseEnter={handleSubmenuEnter}>
         {selectionCount > 1 ? `Move ${selectionCount} mods to` : 'Move to'}
         {/* Same order as the folder submenu above: root first, then New Folder,
-            then the list. It used to trail the root entry after the list. */}
+            then the list. */}
         <div className="submenu">
           <div className="context-menu-item" onClick={() => { onMoveTo(null); onClose(); }}>
             Root ({folders.find(f => f.is_root)?.name || '~mods'})

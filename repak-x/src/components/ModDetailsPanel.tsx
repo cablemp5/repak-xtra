@@ -152,7 +152,7 @@ export default function ModDetailsPanel({ mod, initialDetails, onClose, characte
       }
     }
 
-    // 3. Explicit check from backend flag (fixing issue where it might be missing from string)
+    // 3. Explicit check from backend flag, which may be missing from the string
     if (details.has_blueprint && details.category !== 'Blueprint') {
       badges.add('Blueprint')
     }
