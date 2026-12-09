@@ -63,7 +63,7 @@
 
 .credits-section-title {
     font-size: 0.8rem;
-    text-transform: uppercase;
+    text-transform: none;
     letter-spacing: 0.08em;
     color: var(--accent-primary);
     margin: 0;
@@ -239,7 +239,7 @@
     color: white;
     font-size: 0.65rem;
     font-weight: 600;
-    text-transform: uppercase;
+    text-transform: none;
     letter-spacing: 0.05em;
     border-radius: 4px;
 }
@@ -301,7 +301,7 @@
 
 .credits-subsection-title {
     font-size: 0.75rem;
-    text-transform: uppercase;
+    text-transform: none;
     letter-spacing: 0.06em;
     color: var(--accent-secondary);
     margin: 0.5rem 0 0 0;

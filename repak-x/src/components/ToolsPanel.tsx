@@ -168,7 +168,7 @@ export default function ToolsPanel({ onClose, onOpenAssetExplorer, projectGalact
         setCharUpdateStatus('Updating...');
         try {
             const count = await invoke('update_character_data_from_github') as any;
-            setCharUpdateStatus(`Successfully updated! ${count} new skins added.`);
+            setCharUpdateStatus(`Updated. ${count} new skins added.`);
         } catch (error) {
             // The backend already logs its own failure detail; this covers the
             // case where the invoke itself never reached it.
@@ -227,7 +227,7 @@ export default function ToolsPanel({ onClose, onOpenAssetExplorer, projectGalact
             const result = await invoke('recompress_mods') as any;
             setRecompressResult(result);
             if (result.recompressed > 0) {
-                setRecompressStatus(`Recompressed ${result.recompressed} ${result.recompressed === 1 ? 'mod' : 'mods'}! (${result.already_oodle} already compressed)` /* repakxtra */);
+                setRecompressStatus(`Recompressed ${result.recompressed} ${result.recompressed === 1 ? 'mod' : 'mods'}. ${result.already_oodle} were already compressed.` /* repakxtra */);
             } else if (result.already_oodle === result.total_scanned) {
                 setRecompressStatus('All mods already use Oodle compression');
             } else if (result.total_scanned === 0) {

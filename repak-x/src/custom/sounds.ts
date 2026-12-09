@@ -50,8 +50,8 @@ type Cue = [SoundName, PlayOptions?]
 
 /** Which cue a click on this element plays, or null for silence (plain rows, text, disabled controls). */
 export function cueFor(target: Element): Cue | null {
-  const el = target.closest('button, a[href], [role="button"], [role="tab"], [role="switch"], [role="checkbox"], [role="option"], .custom-dropdown-item, input[type="checkbox"]')
-  if (!el || el.matches(':disabled, [aria-disabled="true"]')) return null
+  const el = target.closest('button, a[href], [role="button"], [role="tab"], [role="switch"], [role="checkbox"], [role="option"], .custom-dropdown-item, .context-menu-item, input[type="checkbox"]')
+  if (!el || el.matches(':disabled, [aria-disabled="true"], .context-menu-item.is-disabled')) return null
   if (el.closest('.sound-pack')) return null // the pack picker plays its own cue, in the pack just picked
   const on = el.getAttribute('aria-checked') === 'true' || (el as HTMLInputElement).checked === true
   if (el.matches('[role="switch"], [role="checkbox"], input[type="checkbox"]')) return ['toggle', { direction: on ? 'back' : 'forward' }]
@@ -65,7 +65,8 @@ export function cueFor(target: Element): Cue | null {
   if (el.matches('.custom-dropdown-trigger')) return el.classList.contains('open') ? ['close', { emphasis: 'subtle' }] : ['open']
   // any other menu button (Install's arrow, All/On/Off, the view menu, More): open and close like the dropdowns
   if (el.matches('[aria-haspopup]')) return el.getAttribute('aria-expanded') === 'true' ? ['close', { emphasis: 'subtle' }] : ['open']
-  if (el.matches('[role="tab"], [role="option"], [role="menuitemradio"], .custom-dropdown-item') || el.closest('.mod-state-filter')) return ['select']
+  if (el.matches('.context-menu-item.danger')) return ['close', { emphasis: 'strong' }] // Library right-click Delete
+  if (el.matches('[role="tab"], [role="option"], [role="menuitemradio"], .custom-dropdown-item, .context-menu-item') || el.closest('.mod-state-filter')) return ['select']
   if (el.matches('.bulk-delete')) return ['close', { emphasis: 'strong' }] // its title says "Click to delete", not "Delete"
   const label = `${el.getAttribute('title') ?? ''} ${el.getAttribute('aria-label') ?? ''}`.trim()
   if (/^(delete|remove)\b/i.test(label)) return ['close', { emphasis: 'strong' }]
@@ -141,6 +142,12 @@ if (import.meta.env.DEV) {
   console.assert(cueFor(r)?.[0] === 'toggle' && cueFor(r)?.[1]?.direction === 'forward', 'a role button keeping its heroes toggles forward')
   const s = document.createElement('span')
   console.assert(cueFor(s) === null, 'plain text is silent')
+  const m = document.createElement('div'); m.className = 'context-menu-item'
+  console.assert(cueFor(m)?.[0] === 'select', 'a right-click menu item selects')
+  m.classList.add('danger')
+  console.assert(cueFor(m)?.[1]?.emphasis === 'strong', 'a danger menu item plays a strong close')
+  m.classList.add('is-disabled')
+  console.assert(cueFor(m) === null, 'a disabled menu item is silent')
   recent = []
   console.assert(admits('tap', 1000, false) && admits('success', 1010, false) && !admits('error', 1020, false) && !admits('tap', 1030, true),
     'two different cues together, not a third, none while hidden')

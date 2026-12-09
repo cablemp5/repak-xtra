@@ -51,7 +51,7 @@
   align-items: center;
   justify-content: center;
   gap: 8px;
-  text-transform: uppercase;
+  text-transform: none;
   letter-spacing: 2px;
 }
 
@@ -84,7 +84,7 @@
   font-size: 13px;
   font-weight: 600;
   color: var(--text-secondary, #999);
-  text-transform: uppercase;
+  text-transform: none;
   letter-spacing: 0.5px;
 }
 
@@ -148,7 +148,7 @@
   font-weight: 800;
   letter-spacing: 2px;
   cursor: pointer;
-  text-transform: uppercase;
+  text-transform: none;
   transition: all 0.3s ease;
   position: relative;
   overflow: hidden;

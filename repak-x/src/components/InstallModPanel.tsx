@@ -383,8 +383,8 @@ export default function InstallModPanel({ mods, allTags, folders = [], currentFo
           {mods.length > 1 && mods.some(m => m.contains_uassets !== false) && mods.some(m => m.contains_raw_assets && m.contains_uassets === false) && (
             <div className="install-hybrid-merge-banner" style={{ background: 'rgba(76, 175, 80, 0.1)', border: '1px solid #4CAF50', padding: '12px 16px', borderRadius: '8px', marginBottom: '16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <div className="hybrid-merge-text" style={{ display: 'flex', flexDirection: 'column' }}>
-                <span className="hybrid-merge-title" style={{ color: '#4CAF50', fontWeight: 'bold' }}>Hybrid Match Detected</span>
-                <span className="hybrid-merge-desc" style={{ fontSize: '0.9em', opacity: 0.8 }}>You dropped both cooked assets and raw assets. Would you like to merge them into a single Hybrid mod?</span>
+                <span className="hybrid-merge-title" style={{ color: '#4CAF50', fontWeight: 'bold' }}>Hybrid match detected</span>
+                <span className="hybrid-merge-desc" style={{ fontSize: '0.9em', opacity: 0.8 }}>You dropped both cooked and raw assets. Merge them into one hybrid mod?</span>
               </div>
               <button className="btn-hybrid" onClick={() => {
                 const uassetMod = mods.find(m => m.contains_uassets !== false)
@@ -402,8 +402,8 @@ export default function InstallModPanel({ mods, allTags, folders = [], currentFo
               {mods.map((mod, idx) => {
                 const repakLocked = isRepakLocked(mod)
                 const repakTitle = repakLocked
-                  ? (mod.is_dir ? 'Folder drops cannot be repaked' : 'Detected loose assets; repak handled automatically')
-                  : 'Direct PAK - can repak if needed'
+                  ? (mod.is_dir ? 'Folder drops cannot be repaked' : 'Loose assets found, they are repacked automatically')
+                  : 'Direct PAK, repacked if needed'
                 const { character, category, additional } = parseModType(mod.mod_type)
                 const modLabel = mod.is_dir ? 'Folder Drop' : 'PAK File'
                 return (
@@ -459,8 +459,8 @@ export default function InstallModPanel({ mods, allTags, folders = [], currentFo
                           </span>
                         ))}
                         {mod.contains_uassets === false && (
-                          <span className="no-uassets-badge" title="This mod contains Raw Assets (no UAsset files)">
-                            Raw Assets
+                          <span className="no-uassets-badge" title="This mod has raw assets and no UAsset files">
+                            Raw assets
                           </span>
                         )}
                       </div>
@@ -537,7 +537,7 @@ export default function InstallModPanel({ mods, allTags, folders = [], currentFo
                                   ? 'Unavailable for Hybrid mods'
                                   : (modSettings[idx]?.forceLegacy
                                     ? 'Skipping IoStore conversion'
-                                    : 'Use for Audio/Config mods (Raw Assets)'))}
+                                    : 'Use for audio and config mods with raw assets'))}
                             </span>
                           </div>
                         </Switch>

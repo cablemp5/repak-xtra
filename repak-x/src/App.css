@@ -129,7 +129,7 @@ body {
   font-family: 'JetBrains Mono', monospace;
   font-weight: 700;
   letter-spacing: 0.04em;
-  text-transform: uppercase;
+  text-transform: none;
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-primary), transparent 78%) inset,
     0 6px 18px color-mix(in srgb, var(--accent-primary), transparent 82%);
   cursor: pointer;
@@ -2393,7 +2393,7 @@ input[type="text"]:focus {
 .running-text {
   color: #ff4444;
   font-weight: 800;
-  text-transform: uppercase;
+  text-transform: none;
   font-size: 0.85rem;
   letter-spacing: 0.5px;
   text-shadow: 0 0 8px rgba(255, 0, 0, 0.3);

@@ -810,7 +810,7 @@
 .ae-detail-header h3 {
     margin: 0;
     font-size: 0.78rem;
-    text-transform: uppercase;
+    text-transform: none;
     letter-spacing: 0.06em;
     color: var(--text-secondary);
 }
@@ -818,7 +818,7 @@
 .ae-detail-section h4 {
     margin: 0 0 0.35rem;
     font-size: 0.75rem;
-    text-transform: uppercase;
+    text-transform: none;
     letter-spacing: 0.05em;
     color: var(--text-secondary);
 }

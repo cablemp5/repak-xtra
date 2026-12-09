@@ -81,7 +81,7 @@ const ClashPanel = ({ clashes, mods = [], onSetPriority, onToggleMod, onClose }:
                     {clashes.length === 0 ? (
                         <div className="no-clashes">
                             <CheckCircleOutline className="no-clashes-icon" />
-                            <p>No conflicts found! Your mods are clean.</p>
+                            <p>No conflicts found.</p>
                         </div>
                     ) : (
                         <div className="clash-list">

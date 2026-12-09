@@ -29,9 +29,9 @@
 }
 
 .category-badge {
-  background: #4a9eff20;
+  background: color-mix(in srgb, var(--accent-primary) 13%, transparent);
   color: var(--accent-primary, #4a9eff);
-  border: 1px solid rgba(74, 158, 255, 0.35);
+  border: 1px solid color-mix(in srgb, var(--accent-primary) 35%, transparent);
 }
 
 /* Specific Category Colors */
@@ -144,7 +144,7 @@
 /* Darker, more saturated for readability   */
 /* ========================================= */
 [data-theme="light"] .category-badge {
-  background: rgba(74, 158, 255, 0.18);
+  background: color-mix(in srgb, var(--accent-primary) 18%, transparent);
   color: #2563eb;
   border-color: rgba(37, 99, 235, 0.4);
 }
