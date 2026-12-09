@@ -1,3 +1,4 @@
+$L
 - Fixed a loadout card's preview covering its type label while it slides in
 - Fixed a folder scan that could accept a list read while a mod change was running
 - Fixed the Mod Updater accepting archives with missing or overlapping files
@@ -188,7 +189,6 @@
 - Changed the info toast and the on dot in the Galacta Converter to use the accent color
 - Fixed the Galacta Converter's busy message in Settings > Storage naming a step instead of the mod it is converting
 - Added an icon to the Other group of heroes in the KO Editor
-- Changed the Loadouts page to the Library and Nexus Mods page scale: 18 point collection titles with a quiet count, taller segmented controls, and 36 pixel buttons and tools
 - Added Group by loadout to the Library's view menu, next to Grid, Compact grid, and List, and a Select all on each loadout heading that checks every mod in that loadout, folded or not
 - Changed the Sounds page to follow the Library's layout: a rail of group names, rows with a hairline between them, and an Add folder button in the toolbar in place of the Drop a folder box
 - Changed Built in and Browse on each Sounds slot into one joined control, and the Sounds page now says how to drop files until something is replaced
