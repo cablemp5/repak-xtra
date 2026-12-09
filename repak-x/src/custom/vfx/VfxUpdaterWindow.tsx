@@ -22,7 +22,8 @@ import { DEFAULT_FILTER, parseWords, readFilter, resetFilter, writeFilter, type 
 import { canonKey } from '../loadoutIdentity'
 import { InLoadouts } from '../LoadoutTag'
 import { modKey, useLoadouts } from '../loadoutStore'
-import { FIXED_EVENT, onHandoff, openLoadoutInMain, showModInMain, onReport, takeHandoff, takeReport, utocOf, type Fixed } from './handoff'
+import { BATCH_DONE_EVENT, DELETED_EVENT, DELETE_EVENT, FIXED_EVENT, onHandoff, openLoadoutInMain, showModInMain, onReport, takeHandoff, takeReport, utocOf, type BatchDone, type Deleted, type Fixed } from './handoff'
+import { batchProblem, batchText, plural, readResult, readingText, took } from './updaterText'
 import { KEEP_ENCRYPTED, KEEP_NAME, ORIGINALS, REPAIR_POLICY, SAFE_OFF, claimRun, readKeepEncrypted, newRunToken, onRunChange, readNaming, readOriginals, readRepairPolicy, readSafety, releaseRun, retireUnsafe, runLock, type Naming, type Originals, type RepairPolicy, type RunLock, type Safety } from './prefs'
 import { NEVER_TOUCH, leftOut, neverStates, plainReportError, STEPS, failedNext, fixVfxMod, neverTouched, refusal, repairOutcome, type AssetKind, type VfxReport } from './pipeline'
 import { live as dismissals, noticeKey as norm, reasonHash, type Dismissals } from '../updateDismiss'
@@ -94,7 +95,6 @@ const usmapRelease = (name?: string | null) => name?.match(/\+([^+]+?)-Marvel\.u
 const GROUP_IDS = ['added', 'needs', 'waiting', 'failed', 'all', 'updating', 'updated']
 const START_FOLDED = GROUP_IDS.filter(id => id !== 'needs' && id !== 'failed')
 const fileName = (p: string) => p.replace(/\\/g, '/').split('/').pop() ?? p
-const plural = (n: number, word: string, many = `${word}s`) => `${n.toLocaleString()} ${n === 1 ? word : many}`
 /** A folded panel's content: out of reach of Tab and screen readers (the React 18 types this app uses lack inert). */
 const folded = (hidden: boolean) => (hidden ? { inert: true } : {}) as object
 const usmapCl = (name?: string | null) => Number(name?.match(/-(\d{6,})\+/)?.[1]) || null
@@ -167,12 +167,6 @@ const statusText = (r: VfxReport) => (isPartial(r) ? 'Partially updated'
 const leftText = (r: VfxReport) => `Left out ${plural(r.counts.left, 'effect file')} made for an older game build, so the game uses its own and ${r.counts.left === 1 ? 'that effect shows' : 'those effects show'} their usual colors.`
 /** Niagara files the update could not carry with today's USMAP: the game's own effect, for good (a partial repair). */
 const ownText = (r: VfxReport) => (r.counts.ownGame ? `${plural(r.counts.ownGame, 'asset')} could not be carried, so ${r.counts.ownGame === 1 ? 'that effect shows' : 'those effects show'} the game's own colors.` : '')
-/** A run's length, read at a glance: 42 s, 1 min 24 s */
-const took = (ms: number) => {
-  const sec = Math.max(1, Math.round(ms / 1000)), min = Math.floor(sec / 60), rest = sec % 60
-  const unit = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
-  return min ? `${unit(min, 'minute')}${rest ? ` ${unit(rest, 'second')}` : ''}` : unit(sec, 'second')
-}
 const bare = (path: string) => modStem(fileName(path)).replace(/(_\d+)?_P$/i, '') // a mod's name, no priority suffix
 const emptyCounts = () => ({ updated: 0, same: 0, added: 0, passed: 0, left: 0, ownGame: 0, unreadable: 0, changes: 0, relaid: 0 })
 /** A row whose change was refused for the moment: why, with Try again. Its Needs update stays. */
@@ -257,8 +251,8 @@ function Row({ mod, rowKey, loadouts, run, needs, partial, waits, made, picked, 
   return (
     <li className={`mod-row vf-row${status ? ` is-${status}` : ''}${picked ? ' is-picked' : ''}`} title={needs ?? (run ? undefined : NO_NEED)} data-key={rowKey}>
       <Checkbox size="sm" className="vf-pick" checked={picked && !waits} isDisabled={busy || Boolean(waits)} disabled={busy || Boolean(waits)} onChange={onPick} aria-describedby={needs ? whyId : undefined}>
-        <span className={`vf-row-name${running ? ' t-shimmer' : ''}`} title={mod.path}>{mod.name}</span>
-        {mod.enabled && <span className="on-dot" role="img" aria-label="On now" title="This mod is on now" />}
+        {/* on is bold white, off is gray: no dot */}
+        <span className={`vf-row-name${mod.enabled ? '' : ' is-off'}`} title={mod.enabled ? mod.path : `${mod.path} (off)`}>{mod.name}</span>
       </Checkbox>
       {/* the badges take focus, so their explanation (a tooltip, useGlobalTooltips) reaches the keyboard too */}
       {/* why it needs an update, read with its tick (the row's tooltip says it on hover) */}
@@ -288,7 +282,7 @@ function Row({ mod, rowKey, loadouts, run, needs, partial, waits, made, picked, 
             <GlideFill pct={((step - 1) / STEPS.length) * 100} next={(step / STEPS.length) * 100} />{/* a step counts nothing itself: the fill moves on through its part */}
           </div>
           {/* one line: what the step is doing now once it reports it, else its name. The footer announces the step: one live region, not two */}
-          <p className="vf-step">{run?.sub ? <span className="vf-step-sub">{run.sub}</span>/* plain: it changes many times a second, faster than a swap-in finishes */ : <SwapText text={STEPS[step - 1]} />}</p>
+          <p className="vf-step"><span className="vf-step-text t-shimmer">{run?.sub ? <span className="vf-step-sub">{run.sub}</span>/* plain: it changes many times a second, faster than a swap-in finishes */ : <SwapText text={STEPS[step - 1]} />}</span></p>
         </div>
       ) : null}
       {run?.report && <div className="t-acc-panel vf-row-panel" data-open={open}><div className="t-acc-panel-inner" {...folded(!open)}><Report r={run.report} path={mod.path} on={mod.enabled} onRetry={onRetry} onRetryBest={onRetryBest} onUsmap={onUsmap} busy={busy} /></div></div>}
@@ -298,10 +292,12 @@ function Row({ mod, rowKey, loadouts, run, needs, partial, waits, made, picked, 
 
 /** A group of mods that folds away to its heading, as a collection does on the Loadouts screen. Its heading holds the
  *  fold, the name and count, and Select all / Clear for the group. */
-function Group({ title, count, tone, open, onFold, all, none, busy, onPick, about, selectable = true, children }: {
+function Group({ title, count, tone, open, onFold, all, none, busy, onPick, about, extra, selectable = true, children }: {
   title: string; count: number; tone?: 'needs' | 'failed' | 'busy' | 'done' | 'waiting'; open: boolean; onFold: () => void; all: boolean; none: boolean; busy: boolean; onPick: (on: boolean) => void
   /** one line under the heading, folded with the rows */
   about?: string
+  /** a group's own action, beside Select all and Clear (Failed: delete the ticked ones) */
+  extra?: React.ReactNode
   /** false: nothing to tick there (its mods wait, update now, or are done), so no Select all / Clear */
   selectable?: boolean; children: React.ReactNode
 }) {
@@ -318,10 +314,30 @@ function Group({ title, count, tone, open, onFold, all, none, busy, onPick, abou
         {selectable && <span className="vf-selects">
           <button type="button" className="vf-select" disabled={busy || all} onClick={() => onPick(true)}>Select all</button>
           <button type="button" className="vf-select" disabled={busy || none} onClick={() => onPick(false)}>Clear</button>
+          {extra}
         </span>}
       </div>
       <div className="t-acc-panel" data-open={open}><div className="t-acc-panel-inner" {...folded(!open)}>{about && <p className="vf-grp-note">{about}</p>}{children}</div></div>
     </section>
+  )
+}
+
+/** Failed's own action: the ticked mods go to Recently deleted. Two presses (the second says where they go), then it asks. */
+function DeleteTicked({ count, busy, onDelete }: { count: number; busy: boolean; onDelete: () => void }) {
+  const [sure, setSure] = useState(false)
+  useEffect(() => {
+    if (!sure) return
+    // oxlint-disable-next-line no-restricted-globals -- a real delay: the second click to confirm expires
+    const t = setTimeout(() => setSure(false), 6000)
+    return () => clearTimeout(t)
+  }, [sure])
+  useEffect(() => { if (!count) setSure(false) }, [count])
+  if (!count) return null
+  return (
+    <button type="button" className="vf-select" disabled={busy} title="Delete the ticked mods that could not be updated. Settings > Recently deleted keeps them for 7 days."
+      onClick={() => { if (sure) { setSure(false); onDelete() } else setSure(true) }}>
+      {sure ? `Move ${plural(count, 'mod')} to Recently deleted` : `Delete ${count}`}
+    </button>
   )
 }
 
@@ -445,6 +461,22 @@ export function VfxUpdaterPanel() {
   const pickEditsRef = useRef(0)
   pickEditsRef.current = pickEdits
   const [reload, setReload] = useState(0)
+  // Try again: reading the mods folder again shows how far it is and then what it found, also when nothing changed
+  const [again, setAgain] = useState<{ phase: 'reading'; done: number; total: number } | { phase: 'done'; problems: number } | null>(null)
+  const tryAgain = () => { cue('select'); setAgain({ phase: 'reading', done: 0, total: 0 }); setReload(n => n + 1) }
+  useEffect(() => {
+    const un = listen<{ done: number; total: number }>('vfx_mods_progress', e => setAgain(a => (a?.phase === 'reading' ? { ...a, ...e.payload } : a)))
+    return () => { void un.then(f => f()) }
+  }, [])
+  // an update starting ends a read that was still going (the load below stops), so "Reading…" never stays up through the batch
+  useEffect(() => { if (busy) setAgain(a => (a?.phase === 'reading' ? null : a)) }, [busy])
+  useEffect(() => {
+    if (again?.phase !== 'done') return
+    if (again.problems === 0) cue('success', { emphasis: 'subtle' })
+    // oxlint-disable-next-line no-restricted-globals -- a real delay: the result stays a moment, a problem stays in its warning below
+    const t = setTimeout(() => setAgain(null), 8000)
+    return () => clearTimeout(t)
+  }, [again])
   // a newer USMAP (Check for updates, the automatic check, or a chosen file) can let waiting mods update: the list and
   // its flags are read again. Not on the first one, which the first read already uses
   const lastUsmap = useRef<string | null>(null)
@@ -468,6 +500,8 @@ export function VfxUpdaterPanel() {
   const [held, setHeld] = useState<RunLock | null>(null) // who holds the run lock (prefs.ts), this window or another
   const myToken = useRef<string | null>(null) // this window's run, while it holds the lock
   const busyRef = useRef(false)
+  const [deleting, setDeleting] = useState(false) // Failed's Delete is with the Library (its game-open dialog can hold it): Update and a second Delete wait
+  const deletingRef = useRef(false)
   const [uncertain, setUncertain] = useState(new Map<string, string>())
   const [checkError, setCheckError] = useState(false) // which mods need an update could not be checked
   const [, bump] = useState(0)
@@ -598,6 +632,7 @@ export function VfxUpdaterPanel() {
         setRuns(rs => { const gone = list.filter(m => (rs[norm(m.path)]?.status === 'failed' && (rs[norm(m.path)]?.report?.kept || was.has(norm(m.path))) && !failedNow.has(norm(m.path))) || (rs[norm(m.path)]?.status === 'mappings' && !nowWaits.has(norm(m.path)))).map(rowKey); if (!gone.length) return rs; const n = { ...rs }; gone.forEach(k => delete n[k]); return n })
         setMods(list)
         setScanProblems(problems)
+        setAgain(a => (a?.phase === 'reading' ? { phase: 'done', problems: problems.length } : a)) // only the read Try again asked for, not a later one
         setUncertain(new Map(verdicts.filter(v => v.kind === 'unknown').map(v => [norm(v.path), v.reason])))
         setNeeds(n)
         setActNeeds(actionNeeds(verdicts, saved, norm))
@@ -616,7 +651,7 @@ export function VfxUpdaterPanel() {
           pick(list.filter(m => n.has(norm(m.path)) && !nowWaits.has(norm(m.path)) && !failedNow.has(norm(m.path))).map(rowKey), true)
         }
       })
-      .catch(e => { if (live) { setLoadError(String(e)); setMods(m => m ?? []); addLog(`Could not read the mods folder: ${e}`, 'error') } })
+      .catch(e => { if (live) { setLoadError(String(e)); setAgain(null); setMods(m => m ?? []); addLog(`Could not read the mods folder: ${e}`, 'error') } })
     return () => { live = false }
   }, [busy, reload, addLog])
 
@@ -738,7 +773,7 @@ export function VfxUpdaterPanel() {
   const asking = useRef(false) // the game open dialog is up for a run
   // `handoff`: `keys` came from the Library's banner, checked again for dismissals after the dialog (a retry is not)
   const run = useCallback(async (keys?: string[], policy?: RepairPolicy, handoff = false) => {
-    if (asking.current) return
+    if (asking.current || deletingRef.current) return // every way in (Ctrl+Enter, a row's Try again, the Library's handoff) waits for a delete in the Library
     const byKey = new Map((modsRef.current ?? []).map(m => [rowKey(m), m]))
     const rank = new Map(orderRef.current.map((k, i) => [k, i]))
     // ticks: never one inherited from before a dismissal, read now (queue.ts). `keys` were asked for by name (a retry, the Library)
@@ -931,11 +966,11 @@ export function VfxUpdaterPanel() {
     // after the lock (a mod whose classes are still to be read waits while it is held): the Library reads the flags again (a failure clears Needs update)
     if (cleared || fixed || turnedOff || failed || waiting || refused) await verdictsChanged()
     setLastTook(performance.now() - startedAt)
-    const parts = [
-      `${fixed === todo.length ? plural(fixed, 'mod') : `${fixed} of ${plural(todo.length, 'mod')}`} updated${partial ? ` (${partial === fixed ? (fixed === 1 ? 'partially' : 'all partially') : `${partial} partially`})` : ''}`,
-      broke.length ? `${broke.length} failed` : '', refused ? `${refused} not updated` : '', waiting ? `${waiting} waiting for game mappings` : '', turnedOff ? `${turnedOff} taken out of the game so ${turnedOff === 1 ? 'it' : 'they'} cannot crash it` : '', stopped.length ? `${stopped.length} cancelled` : '',
-    ].filter(Boolean)
-    setEnded({ text: `${parts.join(', ')}${parts.length > 1 ? ',' : ''} in ${took(performance.now() - startedAt)}.`, retry, edits: pickEditsRef.current })
+    const counts = { total: todo.length, fixed, partial, failed: broke.length, refused, waiting, turnedOff, cancelled: stopped.length, nothing: cleared }
+    const text = batchText(counts, performance.now() - startedAt)
+    setEnded({ text, retry, edits: pickEditsRef.current })
+    // the main window says it in a toast: this window is often behind the game or the Library by now
+    void emitTo('main', BATCH_DONE_EVENT, { text, problem: batchProblem(counts) } satisfies BatchDone).catch(() => {})
     cue(failed || refused ? 'warning' : 'success', { emphasis: fixed > 1 ? undefined : 'subtle' }) // a problem is a warning, never an error sound
     setBusy(false); setCancelling(false)
   }, [picked, usmap, paks, originals, keepName, safety, needs, actNeeds, repairPolicy, keepEncrypted, addLog])
@@ -956,6 +991,31 @@ export function VfxUpdaterPanel() {
     setAdvanced(on)
     if (on) setTimeout(() => document.querySelector('.vf-adv')?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 60)
   }
+
+  // Failed's Delete: the ticked mods that could not be updated (an older updater's _UNSUPPORTED ones too) go to Recently deleted.
+  // The Library deletes them (its game-open dialog and Undo toast) and answers with the ones that went: this window never
+  // invokes a delete itself (scripts/check-updater-door.mjs)
+  const deleteFailed = async (keys: string[]) => {
+    const rows = keys.map(k => (modsRef.current ?? []).find(m => rowKey(m) === k)).filter((m): m is Mod => Boolean(m))
+    if (!rows.length || busyRef.current || deletingRef.current) return
+    deletingRef.current = true; setDeleting(true)
+    setEnded({ text: `Deleting ${plural(rows.length, 'mod')}…`, retry: [], edits: pickEditsRef.current })
+    await emitTo('main', DELETE_EVENT, { paths: rows.map(m => m.path) }).catch(e => { addLog(`The Library did not hear the delete: ${e}`, 'error'); setEnded(null); deletingRef.current = false; setDeleting(false) })
+  }
+  useEffect(() => {
+    const un = listen<Deleted>(DELETED_EVENT, e => {
+      const { paths, of } = e.payload
+      deletingRef.current = false; setDeleting(false)
+      // the reload below keeps the old list while part of the folder cannot be read: the deleted rows leave it here
+      const gone = new Set(paths.map(norm))
+      if (gone.size) { setMods(ms => (ms ? ms.filter(m => !gone.has(norm(m.path))) : ms)); setAdded(a => a.filter(m => !gone.has(norm(m.path)))) } // handed-over rows come back on every reload otherwise
+      if (paths.length) { pick(paths.map(norm), false); addLog(`Deleted ${plural(paths.length, 'mod')}. Settings > Recently deleted keeps ${paths.length === 1 ? 'it' : 'them'} for 7 days.`, 'success') }
+      setEnded({ text: paths.length ? `Deleted ${plural(paths.length, 'mod')}${paths.length < of ? `, ${of - paths.length} not deleted` : ''}. Settings > Recently deleted keeps ${paths.length === 1 ? 'it' : 'them'} for 7 days.` : 'Nothing was deleted.', retry: [], edits: pickEditsRef.current })
+      cue(paths.length ? 'success' : 'warning', { emphasis: 'subtle' })
+      setReload(n => n + 1) // the list without them (the folder watcher says it too)
+    })
+    return () => { void un.then(f => f()) }
+  }, [])
 
   const stop = (source: 'Cancel button' | 'Escape') => { cancel.current = true; setCancelling(true); addLog(`Cancellation requested by ${source}. Stopping after the current step.`, 'warning') }
 
@@ -1103,25 +1163,35 @@ export function VfxUpdaterPanel() {
           <button type="button" className="lo-text-btn vf-add" disabled={busy || mods === null} onClick={() => void addUtoc()}
             title="Update a mod this list does not show: choose its .utoc file"><FilePlus size={14} aria-hidden="true" /> Add .utoc</button>
         </div>
-        {loadError && (
+        {/* Try again: the progress while the folder is read, then what the read found (it stays in the warning when a place still cannot be read) */}
+        {again?.phase === 'reading' && (
+          <p className="vf-warn" role="status">
+            <RefreshCw size={14} className="vf-spin" aria-hidden="true" />
+            <span className="t-shimmer">{readingText(again)}</span>
+          </p>
+        )}
+        {again?.phase === 'done' && !loadError && !checkError && scanProblems.length === 0 && (
+          <p className="vf-note-ok" role="status"><Check size={14} strokeWidth={2.5} aria-hidden="true" />{readResult(0)}</p>
+        )}
+        {again?.phase !== 'reading' && loadError && (
           <p className="vf-warn" role="alert">
             <AlertTriangle size={14} aria-hidden="true" />
             <span>{loadError.startsWith('List paused.') ? loadError : `The mods folder could not be read${mods?.length ? ', so this is the list from before' : ''}. ${loadError.replace(/[.!]?\s*$/, '.')}`}{' '}
-              <button type="button" className="su-link" disabled={busy} onClick={() => setReload(n => n + 1)}>Try again</button></span>
+              <button type="button" className="su-link" disabled={busy} onClick={tryAgain}>Try again</button></span>
           </p>
         )}
-        {scanProblems.length > 0 && !loadError && (
+        {again?.phase !== 'reading' && scanProblems.length > 0 && !loadError && (
           <p className="vf-warn" role="alert">
             <AlertTriangle size={14} aria-hidden="true" />
-            <span>Part of the mods folder could not be read, so some mods may be missing here. The Log names {scanProblems.length === 1 ? 'it' : `all ${scanProblems.length}`}.{' '}
-              <button type="button" className="su-link" disabled={busy} onClick={() => setReload(n => n + 1)}>Try again</button></span>
+            <span>{again?.phase === 'done' ? `${readResult(scanProblems.length)} ` : <>Part of the mods folder could not be read, so some mods may be missing here. The Log names {scanProblems.length === 1 ? 'it' : `all ${scanProblems.length}`}.{' '}</>}
+              <button type="button" className="su-link" disabled={busy} onClick={tryAgain}>Try again</button></span>
           </p>
         )}
-        {checkError && !loadError && (
+        {again?.phase !== 'reading' && checkError && !loadError && (
           <p className="vf-warn" role="alert">
             <AlertTriangle size={14} aria-hidden="true" />
             <span>Which mods need an update could not be checked, so none are marked.{' '}
-              <button type="button" className="su-link" disabled={busy} onClick={() => setReload(n => n + 1)}>Try again</button></span>
+              <button type="button" className="su-link" disabled={busy} onClick={tryAgain}>Try again</button></span>
           </p>
         )}
         {behind && !usmapMissing && (
@@ -1142,6 +1212,7 @@ export function VfxUpdaterPanel() {
             : <div className="vf-groups">{groups.map(g => g.mods.length > 0 && (
               <Group key={g.id} title={g.title} count={g.count} tone={g.id === 'needs' ? 'needs' : g.id === 'failed' ? 'failed' : g.id === 'updating' ? 'busy' : g.id === 'updated' ? 'done' : g.id === 'waiting' ? 'waiting' : undefined} busy={busy} all={g.all} none={g.none}
                 about={g.id === 'waiting' ? MAPPINGS_NOTE : undefined} selectable={!['waiting', 'updating', 'updated'].includes(g.id)}
+                extra={g.id === 'failed' ? <DeleteTicked count={g.keys.filter(k => picked.has(k)).length} busy={busy || deleting} onDelete={() => void deleteFailed(g.keys.filter(k => picked.has(k)))} /> : undefined}
                 open={filtering ? !filterClosed.includes(g.id) : !foldedIds.includes(g.id)} onFold={() => toggleGroup(g.id)} onPick={on => (on ? userPick(bulkPick(g.keys, dismissedNow()), true) : handPick(g.keys, false))}>
                 <ul className="mod-rows vf-rows">
                   {g.mods.map(m => {
@@ -1286,7 +1357,7 @@ export function VfxUpdaterPanel() {
               </div>
             )}
           </div>}
-          <button type="button" className="btn-primary" disabled={busy || Boolean(lock) || !todo} title={busy ? undefined : 'Ctrl+Enter'}
+          <button type="button" className={`btn-primary${!busy && !todo ? ' is-quiet' : ''}`} disabled={busy || deleting || Boolean(lock) || !todo} title={busy || !todo ? undefined : 'Ctrl+Enter'}
             ref={el => { if (el && !busy) updateWidth.current = el.offsetWidth }} style={busy ? { minWidth: updateWidth.current } : undefined} onClick={() => run()}>
             <RefreshCw size={14} aria-hidden="true" className={busy ? 'vf-spin' : undefined} />{busy ? 'Updating' : todo ? `Update ${todo} ${todo === 1 ? 'mod' : 'mods'}` : 'Update'}
           </button>

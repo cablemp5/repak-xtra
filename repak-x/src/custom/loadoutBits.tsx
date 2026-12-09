@@ -420,7 +420,6 @@ export function ModRow({ p, k: key, mod, onToggle, onRename, unsure, children }:
             onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') { cancelled.current = true; e.currentTarget.blur() } }} />
         : <span className="mod-row-main">
             <span className="mod-row-name" onDoubleClick={canRename ? begin : undefined}>{vfxUpdating ? <span className="t-shimmer"><ModName name={k} /></span> : <ModName name={k} />}</span>
-            {!onToggle && mod?.enabled && <span className="on-dot" role="img" aria-label="On now" title="This mod is on now" />}
             {mod && (
               <button type="button" className="lo-icon row-rename" title="Show in Library" aria-label={`Show ${k} in the Library`} onClick={() => showInLibrary([mod.path])}>
                 <Library size={13} />

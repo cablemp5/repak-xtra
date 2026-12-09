@@ -32,6 +32,16 @@ export const commitInstallLoadout = () => {
   before = invoke<Mod[]>('get_pak_files').then(l => new Set(l.map(m => modKey(m.path))), () => null)
 }
 
+/** What one pressed install asked for. App takes it the moment Install is pressed, so a second install pressed while
+ *  the first still waits or runs never replaces the first one's loadout. */
+export type InstallTicket = { job: Options | null; before: Promise<Set<string> | null> | null }
+export const takeInstallLoadout = (): InstallTicket => {
+  const ticket = { job: pending, before }
+  pending = null
+  before = null
+  return ticket
+}
+
 /** The install dialog's choice (custom/InstallPanel.tsx), or null to install without a loadout. */
 export const setInstallDraft = (next: Options | null) => setDraft(next)
 
@@ -164,9 +174,8 @@ export const startingLoadouts = () => { const id = openLoadoutId(); return id &&
 /** After a successful install: add the mods now on disk to the loadouts picked for them, make the new loadout, then
  *  queue its previews. `kept`: the mods the install left out as already installed, by their copy in the Library, which
  *  join the same loadouts. `listed`: the mods folder as listed after the install, the one listing App's reload shows too. */
-export async function finishInstallLoadout(installed: Installed[], alert: ReturnType<typeof useAlert>, kept: { path: string; loadouts?: string[] }[], listed: Promise<Mod[]>) {
-  const job = pending
-  pending = null
+export async function finishInstallLoadout(installed: Installed[], alert: ReturnType<typeof useAlert>, kept: { path: string; loadouts?: string[] }[], listed: Promise<Mod[]>, ticket: InstallTicket) {
+  const { job, before } = ticket
   const joining = [...installed, ...kept].filter(m => m.loadouts?.length)
   if (!job && joining.length === 0) return
   const [all, paks, had] = await Promise.all([
@@ -174,7 +183,6 @@ export async function finishInstallLoadout(installed: Installed[], alert: Return
     invoke<string[][]>('xtra_install_paks', { paths: installed.map(m => m.path ?? '') }).catch(() => [] as string[][]),
     before ?? Promise.resolve(null),
   ])
-  before = null
   const here = new Set(all.map(m => modKey(m.path)))
   const fresh = had ? [...here].filter(k => !had.has(k)) : [] // files the install added, whatever their names
   const landed = [...installed.map((m, i) => ({ keys: resolveLanded(landedKeys(m, paks[i]), here, installed.length === 1 ? fresh : []), loadouts: m.loadouts })),
