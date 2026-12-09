@@ -768,7 +768,7 @@ function App() {
             await quickInstall({ paths: pathsCopy, targetFolder: folderName })
             await loadMods()
             await loadFolders()
-            setStatus(`Installed ${plural(pathCount, 'item')} to ${folderName}!`)
+            setStatus(`Installed ${plural(pathCount, 'item')} to ${folderName}`)
 
             // Show warning after success if game is running
             if (gameRunningRef.current) {
@@ -2553,7 +2553,7 @@ function App() {
             await quickInstall({ paths: pathsCopy, targetFolder: folderName })
             await loadMods()
             await loadFolders()
-            setStatus(`Installed ${plural(pathCount, 'item')} to "${folderName}"!`)
+            setStatus(`Installed ${plural(pathCount, 'item')} to "${folderName}"`)
 
             return { count: countModsInPaths(pathsCopy), folder: folderName, isInstall: true, isMove: false }
           } else {
@@ -2789,7 +2789,7 @@ function App() {
         if (!(await moveMod(modPath, effectiveFolderId, 'move mods', gone))) break // repakxtra: game open, file in use, or name taken asks
         moved++
       }
-      setStatus(moved === selectedFiles.size ? `Moved ${plural(moved, 'mod')} to folder!` : `Moved ${moved} of ${plural(selectedFiles.size, 'mod')}. The rest stayed where they were.`)
+      setStatus(moved === selectedFiles.size ? `Moved ${plural(moved, 'mod')} to the folder` : `Moved ${moved} of ${plural(selectedFiles.size, 'mod')}. The rest stayed where they were.`)
       setSelectedMods(new Set())
       await loadMods()
       await loadFolders()
@@ -4136,7 +4136,7 @@ function App() {
             data-tour="launch-btn"
             data-hotkey="Ctrl+G"
             data-launch={gameRunning ? 'running' : launchSuccess ? 'done' : 'idle'}
-            title={gameRunning ? "Game is currently running" : "Launch Rivals"}
+            title={gameRunning ? "The game is running" : "Launch Rivals"}
             style={{
               background: gameRunning
                 ? 'rgba(255, 152, 0, 0.15)'
@@ -4326,7 +4326,7 @@ function App() {
               options={[{ value: '', label: 'View all' }, ...allTags]}
               value={filterTag}
               onChange={setFilterTag}
-              placeholder="All Tags"
+              placeholder="All tags"
               icon={<Tag size="1em" style={{ fontSize: '1.2rem', opacity: 1, color: 'var(--accent-primary)' }} />}
               onAddNew={() => setNewTagPrompt({
                 callback: async (tag) => {
@@ -4417,7 +4417,7 @@ function App() {
                   <h2>
                     <span className="header-title-name">
                       {selectedFolderId === 'all' ? 'All mods' :
-                        folders.find(f => f.id === selectedFolderId)?.name || 'Unknown Folder'}
+                        folders.find(f => f.id === selectedFolderId)?.name || 'Unknown folder'}
                     </span>
                     {/* repakxtra: say which filters narrow the list */}
                     {(selectedCharacters.size > 0 || selectedCategories.size > 0) && (
@@ -4474,7 +4474,7 @@ function App() {
                     onClick={toggleRightPanel}
                     className={`btn-ghost btn-square ${isRightPanelOpen ? 'active' : ''}`} /* repakxtra: lit while the details panel is open */
                     aria-pressed={isRightPanelOpen}
-                    title={isRightPanelOpen ? "Collapse Details" : "Expand Details"}
+                    title={isRightPanelOpen ? "Collapse details" : "Expand details"}
                   >
                     <PanelRight size={20} style={{ transform: isRightPanelOpen ? 'none' : 'rotate(180deg)' }} />
                   </button>

@@ -38,7 +38,7 @@ export const SHORTCUT_GROUPS: { title: string; items: Shortcut[] }[] = [
     title: 'Mods',
     items: [
       { keys: ['↑ ↓ ← →'], action: 'Move through the list' },
-      { keys: ['Space'], action: 'Turn the selected mod on/off (or Ctrl+E)' },
+      { keys: ['Space'], action: 'Turn the selected mod on or off (or Ctrl+E)' },
       { keys: ['Enter'], action: 'Open mod details' },
       { keys: ['F2'], action: 'Rename mod' },
       { keys: ['Del'], action: 'Delete selected mods (Undo for 10 s)' },
@@ -77,7 +77,7 @@ export const SHORTCUT_GROUPS: { title: string; items: Shortcut[] }[] = [
     title: 'Loadouts',
     items: [
       { keys: ['L'], action: 'Switch between Loadouts and Library' },
-      { keys: ['Ctrl', '1–9'], action: 'Turn the loadout pinned to 1–9 on/off (its page: More > Hotkey)' },
+      { keys: ['Ctrl', '1-9'], action: 'Turn the loadout pinned to that number on or off (its page: More > Hotkey)' },
       { keys: ['F2'], action: 'Rename the focused loadout card' },
       { keys: ['Ctrl', 'V'], action: 'Paste an image onto the card under the mouse' },
       { keys: ['Ctrl', 'Scroll'], action: 'Change the card size on Loadouts' },

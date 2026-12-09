@@ -33,7 +33,7 @@ type Props = {
 }
 
 /** The rows each section showed after this folder's last read: the skeleton draws the same, so nothing moves when the
- *  details land unless the library changed. h: hero rows (with Multiple heroes and No Hero), more: a Show all line, t: type rows */
+ *  details land unless the library changed. h: hero rows (with Multiple heroes and No hero), more: a Show all line, t: type rows */
 type Shape = { h: number; more: boolean; t: number }
 const SHAPE_KEY = 'repakxtra.filters.shapes' // by mods folder
 const savedShapes = (): Record<string, Shape> => { try { return JSON.parse(localStorage.getItem(SHAPE_KEY) || '{}') ?? {} } catch { return {} } }
@@ -58,7 +58,7 @@ const CLOSED_KEY = 'repakxtra.filters.closed' // the sections folded shut, kept 
 // open, also with nothing saved here
 if (firstRun && savedItem(CLOSED_KEY) === null) try { localStorage.setItem(CLOSED_KEY, '["heroes","types"]') } catch { /* full: they start open */ }
 const GALACTA = 'Project Galacta'   // an additional category the classifier appends ("Skin [Project Galacta]")
-const SPECIAL: Record<string, string> = { __multi: 'Multiple heroes', __generic: 'No Hero' }
+const SPECIAL: Record<string, string> = { __multi: 'Multiple heroes', __generic: 'No hero' }
 /** The Library title's filter line: a hero picked whole reads as just the hero; skins show only when picked one by one */
 export const filterScope = (chars: Set<string>, cats: Set<string>) =>
   [...[...chars].filter(c => !(c.includes(' - ') && chars.has(c.split(' - ')[0]))).map(c => SPECIAL[c] ?? heroLabel(c)), ...cats].join(', ')
