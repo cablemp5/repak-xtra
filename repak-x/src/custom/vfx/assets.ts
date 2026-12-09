@@ -119,7 +119,7 @@ const versioned = (entry: Json) => entry?.OriginalStructHeader != null && entry.
 
 /** The game's entry carrying the mod's value. A versioned entry copied whole into the game's unversioned file made
  *  UAssetTool's write fail ("Object reference not set to an instance of an object": a header without fragments,
- *  bp-invisible-vfx and RemovePantherPassive on the S10.5 mappings, 2026-10-29). Its header is dropped so UAssetAPI
+ *  bp-invisible-vfx and RemovePantherPassive on the S10.5 mappings). Its header is dropped so UAssetAPI
  *  rebuilds it from the values (the value may turn zero or nonzero). */
 function carryValue(game: Json, mod: Json): Json {
   const out = structuredClone(game)
@@ -206,8 +206,8 @@ export type Step = string | number | { name: string; nth: number }
 export type Rgba = { R: number; G: number; B: number; A: number }
 export type ColorProp = { label: string; path: Step[]; rgba: Rgba; name: string; structType: string }
 
-// TintColor and SelectedBackgroundColor: a widget's image brushes, 15 of a KO prompt's colors (WBP_Battle_Kill_1026_V3,
-// 2026-10-25). BrushColor and FillColorAndOpacity: borders and progress bars
+// TintColor and SelectedBackgroundColor: a widget's image brushes, 15 of a KO prompt's colors (WBP_Battle_Kill_1026_V3).
+// BrushColor and FillColorAndOpacity: borders and progress bars
 const COLOR_NAMES = new Set(['ColorAndOpacity', 'SpecifiedColor', 'BaseColor', 'HighlightColor', 'FontTopColor', 'FontButtomColor', 'VectorParameter',
   'ShadowColor', 'ContentColor', 'OutlineColor', 'Color', 'TextColor', 'BackgroundColor', 'Emissive', 'ParameterValue',
   'TintColor', 'SelectedBackgroundColor', 'BrushColor', 'FillColorAndOpacity'])

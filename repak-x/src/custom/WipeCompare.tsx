@@ -1,8 +1,8 @@
 // repakxtra: before and after on a loadout's page. A character render comes with <key>.vanilla.png from the preview kit
 // (the hero as the game ships it, framed the same way, rendered after the mod's own preview); this lays it over the
-// modded picture, cut at a line. Hover-scrub (option C, cable's pick 2026-11-01): the line follows the pointer with no
+// modded picture, cut at a line. Hover-scrub: the line follows the pointer with no
 // click, and leaving the card eases it back so the cover shows the mod again. The rows the picture's own buttons sit in
-// (the preview arrows across the middle, Regenerate previews at the bottom, cable 2026-11-01) reset it: there the line
+// (the preview arrows across the middle, Regenerate previews at the bottom) reset it: there the line
 // eases back to the edge, so the picture is plain while you reach for them. Elsewhere it stays right under the pointer.
 // It starts only once the pointer rests in one spot for 250 ms with no button held, so dragging across the card leaves it plain.
 // The pointer is read on the whole card, since the buttons sit over the picture. No tooltip: one would sit over the
@@ -14,7 +14,7 @@ import { usePreviewUrl } from './previews'
 const clamp = (n: number) => Math.min(100, Math.max(0, n))
 /** How far above and below a button its row reaches, in px. */
 const ROW_PAD = 10
-/** The pointer rests this long, within DWELL_PX, before the line starts (cable 2026-11-01): a drag across never starts it. */
+/** The pointer rests this long, within DWELL_PX, before the line starts: a drag across never starts it. */
 const DWELL_MS = 250
 const DWELL_PX = 8
 

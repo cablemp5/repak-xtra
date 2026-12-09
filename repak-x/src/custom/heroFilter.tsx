@@ -27,7 +27,7 @@ const spellings = (hero: string): string[] => {
   const n = spaced(hero)
   return [...new Set([...oldNames(hero).flatMap(spellings), n, n.replace(/ /g, ''), n.replace(/^the /, ''), n.split(' the ')[0], n.replace(/^doctor /, 'dr '), ...(NICKNAMES[n] ?? [])])]
 }
-/** Heroes titles often name by one word (cable, 2026-10-30: "Luna" or "Snow" is a Luna Snow mod) */
+/** Heroes titles often name by one word ("Luna" or "Snow" is a Luna Snow mod) */
 const NICKNAMES: Record<string, string[]> = { 'luna snow': ['luna', 'snow'] }
 /** The hero a mod's title names ("Vegeta as Iron Man" -> Iron Man), or '' for none. With two heroes and "replace" in
  *  it ("Venom replaces Hulk"), the second. */

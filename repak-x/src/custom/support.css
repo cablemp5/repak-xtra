@@ -62,7 +62,7 @@
 .gal-welcome-steps b { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--text-primary); }
 /* the step's place in the order, a quiet numbered disc so the three read left to right */
 .gal-step-n { flex: none; display: grid; place-items: center; width: 20px; height: 20px; border: 1px solid var(--panel-border); border-radius: 50%; font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text-secondary);
-  line-height: 1; padding-top: 1px; }   /* Geist's figures sit high in their line: centered by eye, measured 2026-11-01 */
+  line-height: 1; padding-top: 1px; }   /* Geist's figures sit high in their line: centered by eye */
 .gal-welcome-note.setting-warn { margin: 20px 0 0; grid-template-columns: 14px 1fr; }
 .gal-welcome-foot { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 24px; border-top: 1px solid var(--panel-border); }
 .gal-welcome-foot .repakx-checkbox { flex: none; white-space: nowrap; }

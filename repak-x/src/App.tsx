@@ -4720,9 +4720,7 @@ function App() {
             onMoveTo={(folderId) => {
               if (!contextMenu.mod) return
               // Right-clicking a mod that is part of the current selection acts
-              // on the whole selection, matching the bulk toolbar. Previously it
-              // moved only the clicked mod and left the rest selected, pointing
-              // at paths that no longer existed.
+              // on the whole selection, matching the bulk toolbar.
               if (menuSelection.has(contextMenu.mod.path)) {
                 handleAssignToFolder(folderId)
               } else {

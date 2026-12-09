@@ -148,7 +148,7 @@ export function captureTarget(p: LoadoutProps, l: Loadout) {
 }
 
 /** note (an empty card): a line on where the picture comes from or that the game must be open first, with a Game open
- *  pill over it once the game runs (no pill while it is closed, cable 2026-10-21). While it is closed the button shows a
+ *  pill over it once the game runs (no pill while it is closed). While it is closed the button shows a
  *  lock and reads as unavailable. */
 export function CaptureButton({ p, l, onUse, className = 'lo-text-btn', label = 'Capture preview in game', note = false }: {
   p: LoadoutProps; l: Loadout; onUse: (blob: Blob) => Promise<boolean>; className?: string; label?: string; note?: boolean

@@ -271,7 +271,7 @@ html[data-motion="off"] .vfx-notice { animation: none; }
 .vf-hidden-line { display: block; margin-bottom: 2px; } /* the Galacta Converter's filter warning, its own line */
 /* ticked mods a filter hides: a line of its own above the estimate */
 
-/* Hierarchy (2026-10-30): the mod groups are the job, so they keep the strongest heading (14px 600). Advanced is settings,
+/* Hierarchy: the mod groups are the job, so they keep the strongest heading (14px 600). Advanced is settings,
    so its label steps down to a quiet 13px 500 and its parts indent under it, aligned with its text (nesting by position,
    no box). In each part: the title, its description, then the control, and the note about the pick 12px and fainter,
    close under the control it explains (Law of Proximity). Switches fit their labels instead of stretching */

@@ -673,7 +673,7 @@ function LoadoutsHome(p: LoadoutProps) {
           </div>
         )}
 
-        {/* nothing matches the search or On only: a quiet centered note, not the first-run box (cable, 2026-10-30) */}
+        {/* nothing matches the search or On only: a quiet centered note, not the first-run box */}
         {filtered && loadouts.length > 0 && groups.length === 0 && (
           <div className="lo-no-match" role="status">
             <p>{q ? `No ${show === 'enabled' ? 'loadouts that are on' : show === 'disabled' ? 'loadouts that are off' : 'loadouts'} match “${q}”` : show === 'enabled' ? 'No loadouts are on' : 'Every loadout is on'}</p>

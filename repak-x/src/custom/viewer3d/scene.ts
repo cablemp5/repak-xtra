@@ -439,7 +439,7 @@ async function dress(root: InstanceType<typeof THREE.Object3D>, matOf: (name: st
   const meshes: InstanceType<typeof THREE.Mesh>[] = []
   root.traverse((o: InstanceType<typeof THREE.Mesh>) => { if (o.isMesh) meshes.push(o) })
   // every mesh at once: one after another, a mesh's textures were asked for only when the one before had all of its
-  // own (a model with many parts opened about a fifth slower: 9 loads each way, 2026-11-11)
+  // own (a model with many parts opened about a fifth slower: 9 loads each way)
   // (allSettled: a mesh that fails must not end the wait while the others still load, or what they made after the
   // viewer was disposed would never be freed)
   const done = await Promise.allSettled(meshes.map(async mesh => {
