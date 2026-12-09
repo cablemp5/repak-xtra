@@ -124,6 +124,7 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
   const [showSubfolderMods, setShowSubfolderMods] = useState(settings.showSubfolderMods !== false);
   const [bypassGameRunningLock, setBypassGameRunningLock] = useState(settings.bypassGameRunningLock || false);
   const [galactaMode, setGalactaMode] = useState(settings.galactaMode || false); // repakxtra
+  const detectRef = useRef<HTMLButtonElement>(null) // repakxtra: the found-install ask points at it
   const needsGalacta = useNeedsGalacta(galactaMode, gamePath) // repakxtra
   const [allowModOverwrite, setAllowModOverwrite] = useState(settings.allowModOverwrite || false);
   const [enableDrp, setEnableDrp] = useState(settings.enableDrp !== false);
@@ -253,6 +254,7 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
                       />
                       <div className="input-actions">
                         <button
+                          ref={detectRef}
                           onClick={onAutoDetectGamePath}
                           disabled={isGamePathLoading}
                           className="action-btn"
@@ -275,8 +277,9 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
                         </button>
                       </div>
                     </div>
-                    {foundGamePath && <ConfirmRow danger={false} yes="Use it" busy={isGamePathLoading} onYes={() => onUseFoundGamePath?.()} onNo={() => onKeepGamePath?.()}
-                      text={<>Found another install at <code title={foundGamePath}>{'…\\' + foundGamePath.replace(/[\\/]MarvelGame[\\/].*$/i, '').split(/[\\/]/).filter(Boolean).slice(-2).join('\\')}</code>. Use its mods folder instead of this one?</>} />}{/* repakxtra */}
+                    {foundGamePath && <ConfirmRow danger={false} yes="Use it" busy={isGamePathLoading} onYes={() => onUseFoundGamePath?.()} onNo={() => onKeepGamePath?.()} anchor={detectRef}
+                      text="Found another install. Use its mods folder instead?"
+                      why={<>It is at <code title={foundGamePath}>{'…\\' + foundGamePath.replace(/[\\/]MarvelGame[\\/].*$/i, '').split(/[\\/]/).filter(Boolean).slice(-2).join('\\')}</code>.</>} />}{/* repakxtra */}
                   </div>
                 </div>
 
@@ -614,9 +617,8 @@ function ResetInterface({ onReset }: { onReset: () => void }) {
       <h3 className="setting-icon-label"><RotateCcw size={18} aria-hidden="true" />Reset</h3>
       <div className="setting-group">
         <p className="setting-hint">Puts every setting on the Interface and Library pages back to how {APP_NAME} starts. Your mods folder, launcher, loadouts, and mods stay as they are.</p>
-        {sure
-          ? <ConfirmRow text="Reset every Interface and Library setting?" yes="Reset" onYes={() => { onReset(); close() }} onNo={close} />
-          : <div><button ref={btnRef} type="button" className="action-btn settings-reset-btn" onClick={() => setSure(true)}><RotateCcw size={15} aria-hidden="true" /> Reset Interface and Library to defaults</button></div>}
+        <div><button ref={btnRef} type="button" className="action-btn settings-reset-btn" onClick={() => setSure(true)}><RotateCcw size={15} aria-hidden="true" /> Reset Interface and Library to defaults</button></div>
+        {sure && <ConfirmRow text="Reset every Interface and Library setting?" yes="Reset" onYes={() => { onReset(); close() }} onNo={close} />}
       </div>
     </div>
   )

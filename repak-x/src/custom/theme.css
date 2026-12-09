@@ -1072,10 +1072,6 @@ html[data-motion="off"] .lo-screen { animation: none; }
 .tags-menu { right: 0; left: auto; top: calc(100% + 6px); min-width: 250px; z-index: 40; }
 .tags-menu .xtra-item span { display: inline-flex; align-items: center; gap: 8px; }
 .tags-menu .xtra-item small { margin-left: auto; color: var(--text-secondary); }
-.tags-confirm { padding: 8px; display: flex; flex-direction: column; gap: 12px; }
-.tags-confirm p { margin: 0; font-size: 13px; line-height: 1.45; color: var(--text-primary); }
-.tags-confirm > div { display: flex; justify-content: flex-end; gap: 8px; }
-.tags-confirm-go { border-color: color-mix(in srgb, var(--accent-primary), transparent 40%) !important; }
 html[data-hide-tags] .mod-tags-row > .tag:not(.hero-tag) { display: none !important; }
 
 /* ---------- loadout card: remove and add mods ---------- */
@@ -1308,8 +1304,6 @@ html[data-motion="off"] .snd-icon.has-portrait::after { transition: none; }
 .snd-play:hover:not(:disabled) { background: var(--quiet-active) !important; color: var(--text-primary) !important; }
 .snd-play:disabled { opacity: 0.45; cursor: not-allowed; }
 .snd-screen .lo-head-tools .snd-clear-all { height: 36px !important; min-height: 0 !important; }   /* the head's row height, like Make mod */
-.snd-screen .lo-head-tools .su-confirm { height: 36px; box-sizing: border-box; padding: 0 4px 0 12px; white-space: nowrap; }
-.snd-screen .lo-head-tools .su-confirm .lo-text-btn { height: 28px !important; min-height: 0 !important; }
 .snd-preset-menu { width: 240px; max-height: min(420px, 70vh); overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.12) transparent; animation: t-dropdown-open var(--dropdown-open-dur) var(--dropdown-ease) backwards; }
 .snd-preset-row { display: flex; align-items: center; gap: 2px; }
 .snd-preset-row .lo-icon { width: 28px; height: 28px !important; display: grid; place-items: center; flex: none; }
@@ -1748,7 +1742,8 @@ html[data-motion="off"] .t-shimmer-all { animation: none !important; -webkit-mas
 .xtra-fps { position: fixed; right: 8px; bottom: 52px; z-index: 99999; padding: 4px 8px; border-radius: 6px; pointer-events: none;
   font: 600 11px var(--font-mono); white-space: pre; color: var(--text-secondary); background: rgba(6, 7, 9, 0.8); }
 .xtra-fps.is-slow { color: #f2b155; }
-html[data-motion="off"] .t-num-pop, html[data-motion="off"] .t-text-in, html[data-motion="off"] .xtra-menu, html[data-motion="off"] .lp-more-view { animation: none !important; }
+html[data-motion="off"] .t-num-pop, html[data-motion="off"] .t-text-in, html[data-motion="off"] .xtra-menu, html[data-motion="off"] .lp-more-view, html[data-motion="off"] .confirm-pop { animation: none !important; }
+@media (prefers-reduced-motion: reduce) { .confirm-pop { animation: none !important; } }
 html[data-motion="off"] .t-acc-panel, html[data-motion="off"] .t-acc-panel-inner, html[data-motion="off"] .t-icon-swap .t-icon, html[data-motion="off"] .lo-card-image img, html[data-motion="off"] .mod-preview-frame img { transition: none !important; }
 
 /* Install panel: Save as a loadout (2+ mods), left of Cancel / Install */
@@ -1976,18 +1971,29 @@ html[data-motion="off"] .lo-skel, html[data-motion="off"] .lo-media.is-running .
 .su-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .su-actions .btn-primary { width: auto !important; flex: none; }
 .su-main { min-width: 96px; }
-.su-confirm { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 8px; font-size: 13px; color: var(--text-primary);
-  background: color-mix(in srgb, var(--accent-primary), transparent 88%); border: 1px solid color-mix(in srgb, var(--accent-primary), transparent 65%); }
-.su-confirm span { margin-right: auto; }
-.su-confirm .lo-text-btn { white-space: nowrap; flex-shrink: 0; } /* a two-word action never breaks over two lines */
-/* Dismiss notice (UpdateNoticeAction.tsx): its sentences above Cancel and Dismiss, in a menu as narrow as the
-   menu and in the details panel */
-.un-menu-confirm { padding: 2px 4px; width: 300px; }
-.su-confirm.un-confirm { flex-wrap: wrap; justify-content: flex-end; line-height: 1.45; }
-.su-confirm.un-confirm span { flex-basis: 100%; margin-right: 0; }
+/* ConfirmRow.tsx: every ask, a raised card at the button that was pressed (the Small menu's surface, hairline, and shadow).
+   It paints in the top layer, so nothing clips it. The open recipe plays backwards to close. */
+.confirm-pop { --pop-bg: var(--bg-dark); --pop-edge: rgba(255, 255, 255, 0.09);
+  position: fixed; inset: auto; margin: 0; width: min(280px, calc(100vw - 16px)); padding: 12px; overflow: visible; box-sizing: border-box;
+  background: var(--pop-bg); color: var(--text-primary); border: 1px solid var(--pop-edge); border-radius: 10px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55); font-size: 13px; text-align: left; transform-origin: top right;
+  animation: t-dropdown-open var(--dropdown-open-dur) var(--dropdown-ease) backwards; }
+.confirm-pop[data-side="top"] { transform-origin: bottom right; }
+/* the open recipe's end state, played out (the same animation name would only re-time the finished one) */
+@keyframes t-confirm-out { to { opacity: 0; transform: scale(var(--dropdown-pre-scale)); } }
+.confirm-pop.is-leaving { animation: t-confirm-out calc(var(--dropdown-open-dur) * 0.6) var(--dropdown-ease) forwards; }
+.confirm-pop::before { content: ''; position: absolute; width: 8px; height: 8px; right: var(--caret-r, 22px); transform: rotate(45deg); background: var(--pop-bg); }
+.confirm-pop:not([data-side="top"])::before { top: -5px; border-left: 1px solid var(--pop-edge); border-top: 1px solid var(--pop-edge); }
+.confirm-pop[data-side="top"]::before { bottom: -5px; border-right: 1px solid var(--pop-edge); border-bottom: 1px solid var(--pop-edge); }
+.confirm-text { margin-bottom: 12px; }
+.confirm-q { font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.confirm-why { margin-top: 4px; font-size: 12px; line-height: 1.5; color: var(--text-secondary); overflow-wrap: anywhere; }
+.confirm-why code { font: 12px var(--font-mono); color: var(--text-primary); }
+.confirm-acts { display: flex; justify-content: flex-end; gap: 8px; }
+.confirm-pop .lo-text-btn { height: 28px !important; padding: 0 10px !important; font-size: 12px !important; white-space: nowrap; flex-shrink: 0; }
 /* the confirm's action (ConfirmRow.tsx): red text, a red tint, a red outline, a little stronger on hover */
-.su-confirm .lo-text-btn.su-confirm-danger { color: #f2555a !important; background: color-mix(in srgb, #f2555a, transparent 88%) !important; border-color: color-mix(in srgb, #f2555a, transparent 55%) !important; }
-.su-confirm .lo-text-btn.su-confirm-danger:hover:not(:disabled) { background: color-mix(in srgb, #f2555a, transparent 80%) !important; border-color: color-mix(in srgb, #f2555a, transparent 35%) !important; }
+.confirm-pop .lo-text-btn.su-confirm-danger { color: #f2555a !important; background: color-mix(in srgb, #f2555a, transparent 88%) !important; border-color: color-mix(in srgb, #f2555a, transparent 55%) !important; }
+.confirm-pop .lo-text-btn.su-confirm-danger:hover:not(:disabled) { background: color-mix(in srgb, #f2555a, transparent 80%) !important; border-color: color-mix(in srgb, #f2555a, transparent 35%) !important; }
 .su-facts { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
 .su-facts li { font-size: 13px; line-height: 1.5; color: var(--text-secondary); padding-left: 16px; position: relative; }
 .su-facts li::before { content: ''; position: absolute; left: 2px; top: 8px; width: 4px; height: 4px; border-radius: 50%; background: var(--text-primary); }
@@ -2539,9 +2545,6 @@ html[data-motion="off"] .lp-saved { animation: none !important; opacity: 1 !impo
 .rd-name { font-size: 13px; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rd-meta { font-size: 13px; color: var(--text-secondary); }
 .rd-empty-btn { align-self: flex-start; margin-top: 4px; }
-.rd-confirm { display: flex; align-items: center; gap: 8px; margin-top: 4px; padding: 8px 12px; border-radius: 8px; font-size: 13px; color: var(--text-primary);
-  background: var(--quiet-hover); border: 1px solid var(--panel-border); }
-.rd-confirm span { margin-right: auto; }
 /* Settings > Crash reports (custom/CrashReports.tsx): its folder button on the title's row, rows as Recently deleted */
 .crs-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }   /* the section's 12px gap is the space to the list */
 .crs-row { align-items: flex-start; padding-block: 12px; }
@@ -2605,8 +2608,6 @@ html[data-motion="off"] .lp-saved { animation: none !important; opacity: 1 !impo
 input[data-clipped] { -webkit-mask-image: linear-gradient(to right, transparent 6px, #000 36px); mask-image: linear-gradient(to right, transparent 6px, #000 36px); }
 /* Install panel: a switch's keyboard ring in its tile's color, close to the switch */
 .app .install-mod-card .install-toggle :focus-visible { outline: 2px solid color-mix(in srgb, var(--tile, #888), white 25%) !important; outline-offset: 2px !important; }
-/* Recently deleted: the row's own yes/no before deleting one mod for good */
-.rd-ask { font-size: 13px; color: var(--text-primary); white-space: nowrap; }
 
 /* ---------- batch 2, review round ---------- */
 /* Conflicts: a group whose mods no longer clash says "Resolved" in green and settles back */
@@ -3544,9 +3545,6 @@ body:has(:is(.modal-overlay, .install-mod-overlay, .input-prompt-overlay, .quick
 .su-part.is-banned .su-risk-icon, .su-part.is-banned b { color: #f05252; }
 .su-part.is-unknown .su-risk-icon { color: #f5d342; }
 .su-part:is(.is-bundled, .is-clean) .su-risk-icon { color: #3ecf8e; }
-/* a Remove or Delete that asks in its own row: the question drops under the row, full width */
-.su-part:has(.su-row-confirm) { flex-wrap: wrap; }
-.su-row-confirm { flex-basis: 100%; }
 /* Setup's Advanced group: a quiet fold over Snapshots and Ban risk, spaced like the cards (16px each side) */
 .su-body > .su-group { align-self: flex-start; display: inline-flex; align-items: center; gap: 8px; margin: 0; padding: 2px 0; background: none; border: 0;
   font: inherit; font-size: 14px; font-weight: 600; color: var(--text-secondary); cursor: pointer; }
@@ -3557,7 +3555,7 @@ body:has(:is(.modal-overlay, .install-mod-overlay, .input-prompt-overlay, .quick
 .su-group-inner { display: flex; flex-direction: column; gap: 16px; }
 /* the one that does it reads stronger than Cancel, without red (Von Restorff) */
 /* a snapshot's Delete: red like Storage's (cable's choice) */
-.su-confirm .su-confirm-yes { font-weight: 600 !important; color: var(--text-primary) !important; background: color-mix(in srgb, var(--text-primary), transparent 86%) !important; }
+.confirm-pop .su-confirm-yes { font-weight: 600 !important; color: var(--text-primary) !important; background: color-mix(in srgb, var(--text-primary), transparent 86%) !important; }
 /* the section's lead lines up with its list, not indented like a checkbox note */
 .settings-content .xs-storage > .setting-group > p.setting-subtext { margin-left: 0 !important; padding-left: 0 !important; }
 
@@ -3603,10 +3601,6 @@ body:has(:is(.modal-overlay, .install-mod-overlay, .input-prompt-overlay, .quick
 .su-card-head p .ob-out { vertical-align: bottom; line-height: inherit; }
 .settings-content .xs-storage .settings-reset-btn:not(.is-confirm):hover:not(:disabled) { background: color-mix(in srgb, #f2555a, transparent 90%) !important; }
 .xs-storage-fail { color: #f5d342 !important; }
-/* the question: Setup's one-line confirm row, its text wraps before the buttons squeeze */
-.xs-storage-confirm { margin-top: 12px; }
-.xs-storage-confirm > span { flex: 1 1 auto; min-width: 0; line-height: 1.45; }
-.xs-storage-confirm .lo-text-btn { flex: none; }
 
 /* repakxtra: CrashScreen.tsx, shown in place of a blank window */
 .crash-screen { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px; background: var(--bg-darkest); color: var(--text-primary); text-align: center; }

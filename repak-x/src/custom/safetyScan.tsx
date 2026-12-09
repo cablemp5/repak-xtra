@@ -12,6 +12,7 @@ import { modsBlocked, turnOffWithUndo } from './keepOne'
 import { modBase, nameKey } from './loadoutIdentity'
 import { useUiPref } from './uiPrefs'
 import { APP_NAME } from './edition'
+import ConfirmRow from './ConfirmRow'
 
 type Alert = ReturnType<typeof useAlert>
 export type Risk = { path: string; short: string; reason: string }
@@ -198,11 +199,8 @@ export function SafetyCard({ alert }: { alert: Alert }) {
               <button type="button" className="su-link" disabled={Boolean(busy || asking)} onClick={() => setAsking(p)}
                 title="Moves it out of the game folder to %APPDATA%\repakxtra\removed-plugins">{busy === p.name ? 'Removing…' : 'Remove'}</button>
             </span>
-            {asking === p && <div className="su-confirm su-row-confirm" role="alert">
-              <span>Remove {p.name}? It moves to %APPDATA%\repakxtra\removed-plugins{p.kind === 'unknown' ? ', and whatever tool it belongs to stops working' : ''}.</span>
-              <button type="button" className="lo-text-btn" autoFocus onClick={() => setAsking(null)}>Cancel</button>
-              <button type="button" className="lo-text-btn su-confirm-yes" onClick={() => remove(p)}>Remove</button>
-            </div>}
+            {asking === p && <ConfirmRow yes="Remove" onYes={() => remove(p)} onNo={() => setAsking(null)}
+              text={`Remove ${p.name}? It moves to %APPDATA%\\repakxtra\\removed-plugins${p.kind === 'unknown' ? ', and whatever tool it belongs to stops working' : ''}.`} />}
           </li>
         ))}
       </ul>
