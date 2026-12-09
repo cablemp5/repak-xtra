@@ -127,7 +127,7 @@ function Folder({ f }: { f: Flow }) {
     ['dsound.dll', b === 'other' ? 'Your own bypass, kept' : 'The signature bypass, next to the game', f.busy === 'bypass' ? 'busy' : b === 'installed' ? 'done' : b === 'other' ? 'kept' : 'todo'],
     [LOADER_PAK, `${LOADER_NAME}, in ~mods`, f.busy === 'galacta' ? 'busy' : !f.galacta?.installed ? 'todo' : f.galacta.disabled ? 'off' : 'done'],
   ]
-  // Option 1, Windows Explorer's navigation pane (cable's pick, 2026-10-31): typed icons, a bar on the row going in
+  // Windows Explorer's navigation pane (option 1): typed icons, a bar on the row going in
   const row = ([name, note, state]: [string, string, Row], i: number) => (
     <li key={name} className={`is-${state}`} style={{ '--d': i } as React.CSSProperties}>
       {i ? (i === 1 ? <FileCode size={15} className="ob-dll" /> : <Package size={15} className="ob-pak" />)
@@ -211,7 +211,7 @@ const setup: Page = {
               <p>{f.galacta?.installed && !galactaOn ? `Installed but switched off. Turn it on in Setup, on the ${LOADER_NAME} card.` : galactaOn ? 'Installed.' : 'Most skin mods need it. It also lets you switch mods in game.'}</p>
             </Step>
           </ol>
-          {/* One click for the three steps, in order, each showing its own progress (cable, 2026-10-21: as frictionless as possible) */}
+          {/* One click for the three steps, in order, each showing its own progress, as frictionless as possible */}
           {!all && <StepButton className="btn-primary ob-all" disabled={Boolean(f.busy || f.picking) || (f.bypass === null && !f.bypassError) || mustPick} onClick={f.setUpAll} label="Set up all three"
             working={f.busy === 'find' ? 'Finding the game' : f.busy === 'bypass' ? 'Installing the bypass' : f.busy === 'galacta' ? `Installing ${LOADER_NAME}` : null}
             title={mustPick ? 'Pick the install first' : `Finds the game, installs the signature bypass and ${LOADER_NAME}, one after another`} />}
@@ -367,7 +367,7 @@ const loadout: Page = {
   ),
 }
 
-/** App sounds (option D, cable's pick 2026-11-01): the packs as a described list on the left, four keys on the right
+/** App sounds (option D): the packs as a described list on the left, four keys on the right
  *  that play the picked pack (Common Region: choose here, listen there). Off locks the keys. .sound-pack keeps the
  *  global click cue quiet so each key plays alone. */
 function Sounds() {

@@ -128,7 +128,7 @@ if (import.meta.env.DEV) {
   console.assert(!d.saved(p), 'a clean check ends it')
   d.dismiss(p, glow.stamp, glow.kind, glow.reason)
   console.assert(!dismissedIn(d.read(), { ...glow, path: 'C:/G/~mods/Other_9999999_P.pak' }), 'another mod keeps its notice')
-  // every kind the notices show can be dismissed, and stays hidden while it is unchanged (owner decisions 2026-12-07)
+  // every kind the notices show can be dismissed, and stays hidden while it is unchanged
   const one = (kind: string) => ({ [noticeKey(p)]: { stamp: glow.stamp, kind, reason: reasonHash(glow.reason) } })
   for (const kind of ['vfx', 'risky', 'broken', 'unknown']) console.assert(dismissedIn(one(kind), { ...glow, kind }), `a dismissed ${kind} notice stays hidden while unchanged`)
   console.assert(leavesUpdater(one('vfx'), glow) && leavesUpdater(one('risky'), { ...glow, kind: 'risky' }) && !leavesUpdater(one('broken'), { ...glow, kind: 'broken' }) && !leavesUpdater(one('unknown'), { ...glow, kind: 'unknown' }), 'the Mod Updater leaves out only what it counts')

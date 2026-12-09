@@ -22,7 +22,7 @@ export async function smallCopy(blob: Blob, width: number, animated: boolean, bo
 
 /** The color frame as I420, BT.601 video range: what the player assumes for a VP8 clip without color tags. Given as RGBX, the
  *  encoder converted it with another matrix, and the card showed darks 10 to 14 levels darker and greens squeezed (an
- *  Electric Violet glow deeper and more purple than on its loadout page, 2026-11-13). Chroma: each 2x2 block's mean. */
+ *  Electric Violet glow deeper and more purple than on its loadout page). Chroma: each 2x2 block's mean. */
 export function toI420(rgba: Uint8ClampedArray, w: number, h: number, out: Uint8Array) {
   // integer weights (x 65536): a clip is 240 frames of 226,000 pixels, in floats it took 3 s
   const u = w * h, v = u + (w >> 1) * (h >> 1), half = w >> 1

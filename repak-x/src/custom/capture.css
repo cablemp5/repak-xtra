@@ -14,7 +14,7 @@
 .cp-how .cp-example figcaption { grid-area: cap; }
 .cp-how .cp-steps { grid-area: steps; }
 /* The steps: each number in the shared ring (theme.css .nx-step-n), a thin line down to the next, the words beside it
-   on 22px lines (a keycap fits inside one), level with the ring (cable 2026-10-29, in place of the plain numbers) */
+   on 22px lines (a keycap fits inside one), level with the ring */
 .cp-steps { margin: 0; padding: 0; list-style: none; counter-reset: cp; display: flex; flex-direction: column; gap: 20px; }
 .cp-steps li { position: relative; counter-increment: cp; display: grid; grid-template-columns: 28px minmax(0, 1fr); column-gap: 12px; align-items: start;
   font-size: 13px; line-height: 22px; color: var(--text-primary); }

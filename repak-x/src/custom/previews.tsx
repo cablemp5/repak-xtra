@@ -441,7 +441,7 @@ const CLIPS_MOST = 300 // past this many, the 50 kept longest ago go
 /** How wide a card's clip is made: the card's own width on this screen, in steps of 32 px, to the stills' 400 at
  *  most (and 400 when no card is on screen to measure). Every clip in view is decoded on one thread of the WebView (measured: 20 playing got 36 frames a second each,
  *  40 got 20), and a 400 px clip on a 228 px card decoded three times the pixels shown, so a wide window's 17 clips
- *  each lost 10 of their 60 frames a second (2026-11-14).
+ *  each lost 10 of their 60 frames a second.
  *  shortcut: read when the clip is made, a card zoom changed later keeps its clips until the next launch makes them again. */
 const clipWidth = () => {
   const card = document.querySelector('.lo-card-image')?.clientWidth ?? 0
@@ -561,7 +561,7 @@ let leftPending: Left | null = null
 // A batch picked up at start meets the generator the closed session left running (a crash or a forced close does not end
 // it, and it holds the generator's lock, so every start is refused). It is told to stop (the job it was on starts again
 // here anyway), and the batch tries again every few seconds until it starts, without failure toasts. Starting again on
-// every refusal, with nothing to wait on, ran the batch through as failures in seconds (2026-11-13).
+// every refusal, with nothing to wait on, ran the batch through as failures in seconds.
 let resuming = false
 let retryAt = 0
 let tries = 0

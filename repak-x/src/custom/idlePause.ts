@@ -4,7 +4,7 @@
 // still going. A one-time animation always finishes, so nothing waiting on its end stalls. KO prompt videos
 // (previews.tsx BeatVideo) pause on their own, to rejoin their shared beat. Animated WebP previews (dances, animated
 // materials, a loadout's own GIF) cannot pause, so each shows a still of its current frame until focus returns: ten of them on Home cost
-// about 85% of a CPU core to keep playing, 3% as stills (.agent/perf/tree-cpu.ps1, 2026-11-04).
+// about 85% of a CPU core to keep playing, 3% as stills (.agent/perf/tree-cpu.ps1).
 const videos = new Set<HTMLVideoElement>()
 const loops = new Set<Animation>()
 /** Object URLs of animated previews (previews.tsx, loadoutBits.tsx add theirs) */
@@ -110,7 +110,7 @@ document.addEventListener('visibilitychange', update)
 document.addEventListener('load', e => { if (isIdle() && e.target instanceof HTMLImageElement) void freeze(e.target) }, true)
 // A looping video plays only while it is in view (or about to be). Every card of the Loadouts grid stays mounted, so
 // 29 of 31 animated covers played off screen: each a decoder and a layer redrawn 60 times a second, and a scroll of
-// the grid spent 6.5 ms of every 6.9 ms frame sorting layers (.agent/perf/layers.mjs, trace-summary.mjs, 2026-11-12)
+// the grid spent 6.5 ms of every 6.9 ms frame sorting layers (.agent/perf/layers.mjs, trace-summary.mjs)
 const away = new WeakSet<HTMLVideoElement>() // paused for being out of view: plays again when it comes into view
 // The observer watches a video's parent: a card's clip (loadoutBits.tsx LoopClip, data-poster) is never rendered
 // itself and has no box
@@ -155,12 +155,12 @@ window.addEventListener('scroll', () => settleIn(150), { capture: true, passive:
 // A card's clip plays unseen and its frames are drawn onto the canvas before it (loadoutBits.tsx LoopClip). A <video>
 // on the page cost a scroll its frames however it was handled: 31 of them made 62 layers (every repaint sorted 99), and
 // even two playing in view held the whole window at 72 frames a second of 144 while nothing else moved, so each scroll
-// began at that pace (2026-11-13). A canvas leaves the window at full rate.
+// began at that pace. A canvas leaves the window at full rate.
 // Every screen frame each playing clip's current frame is drawn again, whether or not it changed: a video that is not
 // rendered updates its frame only when asked for it (the draw asks), so nothing else says when a new one is there.
 // Keyed on currentTime the draw ran ahead of the frame and skipped some (a 60 a second clip reached its canvas at 50).
 // On requestVideoFrameCallback the frames came late whenever the page was busy: 229 of 2,984 skipped and gaps to
-// 167 ms in a 5 s scroll, 27 late ones at rest (2026-11-14)
+// 167 ms in a 5 s scroll, 27 late ones at rest
 const canvasOf = (v: HTMLVideoElement) => (v.previousElementSibling instanceof HTMLCanvasElement ? v.previousElementSibling : null)
 const paint = (v: HTMLVideoElement) => {
   const c = canvasOf(v)

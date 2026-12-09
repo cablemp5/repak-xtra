@@ -636,7 +636,7 @@ html:not([data-show-encrypted]) :is(.mod-lock, .encrypted-badge) { display: none
 /* mod details: the chip before the hidden Encrypted one gets back its round right corners */
 html:not([data-show-encrypted]) :is(.iostore-badge, .hybrid-badge):has(+ .encrypted-badge) { border-top-right-radius: 4px !important; border-bottom-right-radius: 4px !important; }
 /* an encrypted mod: a quiet lock after its name (mod details read the flag from the PAK index or the .utoc header) */
-/* the lock and the word, in the tags row after the Nexus tag, 22px like the In loadout tag. Violet (2026-10-28):
+/* the lock and the word, in the tags row after the Nexus tag, 22px like the In loadout tag. Violet:
    no other tag on a row uses it. Tinted like the Nexus and Galacta tags: a faint fill and hairline, the lock in full color */
 .mod-type-badge.mod-lock { --tag: #a78bfa; gap: 4px; height: 24px !important; min-height: 0 !important; padding: 0 8px !important; box-sizing: border-box;   /* the tags row's gap spaces it */
   background: color-mix(in srgb, var(--tag), transparent 92%) !important; border: 1px solid color-mix(in srgb, var(--tag), transparent 65%) !important;
@@ -835,7 +835,7 @@ html[data-motion="off"] .lo-screen { animation: none; }
 .lo-gen-status b { font-weight: 600; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lo-gen-stop { display: inline-flex; align-items: center; gap: 8px; }
 
-/* ---------- round 7 fixes ---------- */
+/* ---------- fixes ---------- */
 /* Scrollbars: thin thumb, no arrow buttons (scrollbar-width would bring the arrows back) */
 .app ::-webkit-scrollbar, .lo-screen ::-webkit-scrollbar { width: 8px; height: 8px; }
 .app ::-webkit-scrollbar-button, .lo-screen ::-webkit-scrollbar-button { display: none; height: 0; }
@@ -1142,7 +1142,7 @@ html[data-hide-tags] .mod-tags-row > .tag:not(.hero-tag) { display: none !import
 
 /* Add-a-mod matches: left aligned, one line each, long names cut with an ellipsis */
 
-/* ---------- critique 2026-10-14: readable off state, solid state color, no red, calm motion ---------- */
+/* ---------- readable off state, solid state color, no red, calm motion ---------- */
 /* Switches: off = visible track with a hairline and a gray thumb (was about 1.2:1); on = solid accent (upstream drew a gradient) */
 .repakx-switch-track { background: rgba(255, 255, 255, 0.14) !important; background-image: none !important; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22) !important; }
 .repakx-switch-thumb { background: #9a9a9a !important; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4) !important; }
@@ -1173,7 +1173,7 @@ html[data-hide-tags] .mod-tags-row > .tag:not(.hero-tag) { display: none !import
 .bulk-num { font-variant-numeric: tabular-nums; }
 .bulk-field .custom-dropdown-menu { min-width: 220px; }
 
-/* One breakpoint for every action (cable, 2026-10-21): above it all show their words, below it all are icons */
+/* One breakpoint for every action: above it all show their words, below it all are icons */
 @container bulkbar (max-width: 780px) {
   .bulk-field { flex: 0 0 36px !important; min-width: 0 !important; max-width: 36px !important; }
   .bulk-field .custom-dropdown-trigger { padding: 0 !important; justify-content: center !important; background-image: none !important; }
@@ -1444,7 +1444,7 @@ html[data-motion="off"] .snd-icon.has-portrait::after { transition: none; }
   .lo-screen-head .lo-head-tools { justify-content: flex-start; flex-wrap: wrap; }
 }
 /* The title on its own row, with search, All / On, the actions, and the view controls in one row under it, the Nexus Mods
-   screen's layout (2026-10-30). The title block and its row step aside (display: contents), so their parts are grid items */
+   screen's layout. The title block and its row step aside (display: contents), so their parts are grid items */
 .lo-screen-head .lo-head-main, .lo-screen-head .lo-title-row { display: contents; }
 .lo-screen-head { grid-template-columns: minmax(160px, 360px) auto minmax(0, 1fr) auto auto; grid-template-areas: "title title title title title" "search show . tools view"; align-items: center; row-gap: 16px; }
 .lo-screen-head h2 { grid-area: title; }
@@ -1555,7 +1555,7 @@ html[data-motion="off"] .snd-icon.has-portrait::after { transition: none; }
 }
 .lo-media-arrow.is-prev { left: 8px; }
 .lo-media-arrow.is-next { right: 8px; }
-/* Before and after on a loadout's page (WipeCompare.tsx), hover-scrub (option C, cable's pick 2026-11-01): the vanilla
+/* Before and after on a loadout's page (WipeCompare.tsx), hover-scrub: the vanilla
    render over the modded one, cut at a 1px line that follows the pointer. At rest the line is at the left edge, hidden, so
    the cover shows the mod. No grip, no dot, no glow */
 .wipe { position: absolute; inset: 0; cursor: ew-resize; touch-action: none; user-select: none; overflow: hidden; border-radius: inherit; }
@@ -1709,7 +1709,7 @@ html[data-motion="off"] .t-shimmer { animation: none !important; background-posi
 @keyframes t-shimmer-all { 0% { -webkit-mask-position: 100% 0; mask-position: 100% 0; } 100% { -webkit-mask-position: 0% 0; mask-position: 0% 0; } }
 html[data-motion="off"] .t-shimmer-all { animation: none !important; -webkit-mask-position: 50% 0; mask-position: 50% 0; }
 .lo-gen-label { display: inline-flex; align-items: center; gap: 8px; }
-.is-queued { color: var(--text-primary) !important; }   /* no accent outline on a queued card or its button (cable, 2026-10-17) */
+.is-queued { color: var(--text-primary) !important; }   /* no accent outline on a queued card or its button */
 
 /* ---------- more motion from transitions.dev (free library). html[data-motion="off"] stops all of it. ---------- */
 :root {
@@ -1779,12 +1779,11 @@ html[data-motion="off"] .t-acc-panel, html[data-motion="off"] .t-acc-panel-inner
 .install-loadout-menu .dropdown-item.is-empty { cursor: default; color: var(--text-secondary); }
 .install-loadout-menu .dropdown-item.is-empty:hover { background: none; color: var(--text-secondary); }
 
-/* ---------- critique fixes (2026-10-14) ---------- */
 /* Contrast: secondary text at full strength (the version line, group counts and Ctrl+N numbers fell under 4.5:1) */
 .header .version { color: var(--text-secondary) !important; opacity: 1 !important; }
 .lo-group-count { opacity: 1; }
 .lo-num { opacity: 0.9; }
-/* critique 2026-10-17: the Ctrl+N number drawn as a key, so it does not read as a mod count like the Filters' numbers */
+/* the Ctrl+N number drawn as a key, so it does not read as a mod count like the Filters' numbers */
 .lo-num:not(:empty) { width: auto; min-width: 16px; padding: 2px 4px; text-align: center; border: 1px solid color-mix(in srgb, currentColor 35%, transparent); border-bottom-width: 2px; border-radius: 4px; }
 .mn-ver { font-size: 11px; }
 .app input::placeholder, .app textarea::placeholder { color: var(--text-secondary); opacity: 1; }
@@ -2140,7 +2139,7 @@ html[data-motion="off"] .lo-skel, html[data-motion="off"] .lo-media.is-running .
 .su-modal .modal-header { align-items: center; gap: 12px; padding: 16px 24px 20px !important; }   /* 4px less on top: the title sits in the 32px button row, so the visible space above and below matches */
 .su-modal .modal-header h2 { margin: 0; }
 .su-modal .modal-close, .fr-modal .modal-close, .cp-modal .modal-close { display: grid; place-items: center; width: 32px; height: 32px; line-height: 1; flex: none; }
-/* Setup layout (2026-10-18): the subtitle on its own line under the title row; every card is its head, then a body between
+/* Setup layout: the subtitle on its own line under the title row; every card is its head, then a body between
    hairlines (Galacta's and the preview kit's parts, no box inside the card), then its actions from the left; the
    startup-check switch, which covers two cards, in a footer under all of them. All here is scoped
    to this window */
@@ -2287,7 +2286,7 @@ html[data-motion="off"] .lo-row .fp-lead.is-busy .lo-on-dot { animation: none; }
 .mod-preview-frame.has-forms img { width: 100%; min-width: 0; }
 
 /* ---------- Library: a quiet search (no blue box inside the field), file sizes only when asked for, conflicts in red
-   (cable asked: a dot on Check conflicts, a badge on each clashing mod that is on) ---------- */
+   (a dot on Check conflicts, a badge on each clashing mod that is on) ---------- */
 .app .main-search-input:focus-visible { outline: none !important; }
 .main-action-bar .search-wrapper { background: var(--field-bg) !important; border-color: var(--panel-border) !important; }
 .main-action-bar .search-wrapper > svg { width: 16px !important; height: 16px !important; color: var(--text-secondary) !important; opacity: 0.8; }
@@ -2383,7 +2382,7 @@ html[data-motion="off"] .lo-row .fp-lead.is-busy .lo-on-dot { animation: none; }
 /* Home: renaming a collection edits in a field its own size, lined up with the header */
 .lo-group-head .lo-group-rename { flex: none !important; width: 260px !important; margin: 0 !important; }
 
-/* ---------- batch 2, group 1: loadouts ---------- */
+/* ---------- loadouts ---------- */
 /* a mod that is on (the Galacta window): the accent dot, right after its name */
 .on-dot { flex: none; align-self: center; display: inline-block; width: 8px; height: 8px; margin-left: 8px; border-radius: 50%; background: var(--accent-primary); }
 .mod-row-main .on-dot { margin-left: 4px; }   /* + the row's 2px gap: 6px from the name, as in the VFX Updater */
@@ -2396,14 +2395,14 @@ html[data-motion="off"] .lo-row .fp-lead.is-busy .lo-on-dot { animation: none; }
 /* Capture dialog: the + between keys in the step text's color (the dialog's steps are one color) */
 .cp-modal .key-separator { color: var(--text-primary); }
 
-/* ---------- batch 2, group 2: Setup ---------- */
+/* ---------- Setup ---------- */
 /* A part's mark: a plain green check beside its name when present, an empty ring when not (no filled or dashed disc) */
 .su-part-mark { align-self: center; width: 16px !important; height: 16px !important; border: none !important; border-radius: 0 !important;
   background: none !important; display: grid; place-items: center; }
 .su-part-mark:not(.is-ok)::before { content: ""; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid rgba(255, 255, 255, 0.28); }
 .su-part-mark.is-ok { color: #3ecf6e; }
 .su-part { gap: 12px !important; }
-/* ---------- batch 2, group 2: install panel ---------- */
+/* ---------- install panel ---------- */
 /* The four options as a 2 x 2 grid of tiles, each tinted with its own color again (Obfuscation sky blue, Hybrid green,
    Legacy amber, Send to Repak the app's blue), on = a stronger tint and its switch in that color; the Library's small
    switch and room for the words */
@@ -2462,7 +2461,7 @@ html[data-motion="off"] .lo-row .fp-lead.is-busy .lo-on-dot { animation: none; }
 /* Setup card descriptions: no single word left alone on the last line */
 .su-card p { text-wrap: pretty; }
 
-/* ---------- batch 2, group 3: the conflicts screen (custom/ConflictsPanel.tsx), built like Setup ---------- */
+/* ---------- the conflicts screen (custom/ConflictsPanel.tsx), built like Setup ---------- */
 .cf-modal { width: min(720px, 92vw) !important; max-width: none !important; max-height: 86vh; display: flex; flex-direction: column; padding: 0 !important; }
 .cf-modal .modal-header { padding: 16px 20px !important; border-bottom: 1px solid var(--panel-border); align-items: flex-start; }
 .cf-modal .modal-header h2 { margin: 0; display: flex; align-items: center; gap: 8px; font-size: 16px !important; font-weight: 600; }
@@ -2511,7 +2510,7 @@ html[data-motion="off"] .lo-row .fp-lead.is-busy .lo-on-dot { animation: none; }
 .cf-modal .btn-primary { height: 32px !important; min-height: 0 !important; padding: 0 20px !important; font-size: 13px !important; width: auto !important; flex: none;
   border-radius: var(--quiet-radius) !important; }
 
-/* ---------- batch 2, group 3: Library, Recently deleted, Settings type scale, VFX Updater title ---------- */
+/* ---------- Library, Recently deleted, Settings type scale, VFX Updater title ---------- */
 /* File size: plain text at the type tag's 11px, just left of it */
 .mod-size-tag { flex: none; font-size: 11px; font-weight: 500; line-height: 1; color: var(--text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .mod-tags-row .mod-size-tag { margin-right: 8px; }   /* the size reads apart from the tags after it (12px in all) */
@@ -2607,7 +2606,6 @@ html[data-motion="off"] .lo-row .fp-lead.is-busy .lo-on-dot { animation: none; }
 .settings-content .setting-section > .setting-subtext.crs-note { margin-top: 4px !important; }   /* beats the -8px every section note gets */
 .cf-modal:focus { outline: none; }   /* the dialog itself takes focus when it opens; its controls show the ring */
 
-/* ---------- batch 2, last round ---------- */
 /* Settings footer: Cancel and Save at the scale's 13px and one height */
 .settings-modal .modal-footer button { font-size: 13px !important; height: 36px !important; min-height: 0 !important; padding: 0 16px !important; }
 /* The scale's last 12px stragglers in Settings: UI scale presets 13px like the other choices, notes and values 12.5px */
@@ -2620,7 +2618,6 @@ input[data-clipped] { -webkit-mask-image: linear-gradient(to right, transparent 
 /* Install panel: a switch's keyboard ring in its tile's color, close to the switch */
 .app .install-mod-card .install-toggle :focus-visible { outline: 2px solid color-mix(in srgb, var(--tile, #888), white 25%) !important; outline-offset: 2px !important; }
 
-/* ---------- batch 2, review round ---------- */
 /* Conflicts: a group whose mods no longer clash says "Resolved" in green and settles back */
 .cf-head { position: relative; }
 .cf-resolved { order: 2; margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px;
@@ -2652,7 +2649,7 @@ button.btn-icon, .view-switcher .btn-icon-small, .copy-paths-btn.icon-only { wid
 .settings-content .xs-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 44px; }
 /* Support and Star stand apart from the Discord servers above them: a group of their own (Common Region) */
 .settings-content .xs-row.xs-support-first { margin-top: 12px; }
-/* the Ko-fi heart red and the GitHub star yellow (cable's pick, over the gray every Settings button icon gets), a deeper yellow on the light theme */
+/* the Ko-fi heart red and the GitHub star yellow, over the gray every Settings button icon gets, a deeper yellow on the light theme */
 .settings-content .action-btn svg.xs-heart { color: #ef4444 !important; }
 .settings-content .action-btn svg.xs-star { color: #facc15 !important; }
 [data-theme="light"] .settings-content .action-btn svg.xs-star { color: #ca8a04 !important; }
@@ -2703,7 +2700,7 @@ button.btn-icon, .view-switcher .btn-icon-small, .copy-paths-btn.icon-only { wid
 .toast-action-btn.is-quiet:hover, :root:not([data-theme="light"]) .toast-action-btn.is-quiet:hover { background: rgba(255, 255, 255, 0.08); }
 [data-theme="light"] .toast-action-btn.is-quiet { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.18); }
 [data-theme="light"] .toast-action-btn.is-quiet:hover { background: rgba(0, 0, 0, 0.06); }
-/* The two buttons sit on the right of the text (cable 2026-11-04). The toast gets wider for them, and a long asset path
+/* The two buttons sit on the right of the text. The toast gets wider for them, and a long asset path
    breaks anywhere and stops at three lines instead of squeezing into a narrow column */
 .toast-container:has(.cs-toast-actions) { width: 560px; max-width: calc(100vw - 32px); }
 .toast-item:has(.cs-toast-actions) { align-items: center !important; }
@@ -2763,7 +2760,7 @@ button.btn-icon, .view-switcher .btn-icon-small, .copy-paths-btn.icon-only { wid
 /* ---------- Hold to delete (the holdToDelete setting): one fill for every hold control (bulk Delete, the Library
    right-click Delete and Delete Folder, a mod card's delete). Nothing on hover; pressing grows it from the left edge to
    the right, linear, over the same 2 s as the delete timer; letting go or leaving snaps it back in 150 ms. It is the
-   timer, so it shows with animations off too. Neutral white tint, red only in the right-click menu (cable's call). */
+   timer, so it shows with animations off too. Neutral white tint, red only in the right-click menu. */
 .btn-ghost.danger, .context-menu-item.danger, .hold-delete { position: relative; overflow: hidden; isolation: isolate; }
 .btn-ghost.danger .danger-bg, .context-menu-item.danger .danger-bg, .hold-delete::after {
   content: ''; position: absolute !important; inset: 0 !important; width: auto !important; height: auto !important;
@@ -2800,7 +2797,7 @@ html[data-motion] .hold-delete.holding::after { transition-duration: 2s !importa
 .lo-zoom-value:hover { background: var(--quiet-active); color: var(--text-primary); }
 .lo-zoom .lo-icon:disabled { opacity: 0.35; pointer-events: none; }
 
-/* Selection bar (cable, 2026-10-17): each control as wide as its words (no reserved chevron space beside the text),
+/* Selection bar: each control as wide as its words (no reserved chevron space beside the text),
    Delete red like the right-click menu's */
 @container bulkbar (min-width: 781px) {   /* narrower, the 780px rule above folds them to icons */
   .bulk-field { flex: 0 0 auto; min-width: 0; max-width: none; }
@@ -2811,8 +2808,8 @@ html[data-motion] .hold-delete.holding::after { transition-duration: 2s !importa
 .btn-ghost.danger.bulk-delete:hover { background: rgba(242, 85, 90, 0.1) !important; }
 .btn-ghost.danger.bulk-delete .danger-bg { background: rgba(242, 85, 90, 0.24) !important; }
 
-/* ---------- A focused text field looks exactly as it does at rest: the cursor is the only sign (cable, 2026-11-05; the
-   blue ring went 2026-10-17, the lighter hairline 2026-11-04). The app-wide ring (.app :focus-visible) is for buttons,
+/* ---------- A focused text field looks exactly as it does at rest: the cursor is the only sign. The app-wide ring
+   (.app :focus-visible) is for buttons,
    links and switches. Matched by element type in every window, so a new field needs no class of its own; boxes that hold
    a field (a search or rename box) do the same while the field inside has focus. Any focus color a stylesheet still sets
    (upstream's blue borders) is held off by a transition that never arrives: the field keeps its resting border, fill and
@@ -2825,11 +2822,10 @@ html[data-motion] .hold-delete.holding::after { transition-duration: 2s !importa
   border-color: var(--panel-border) !important;
   transition: border-color 1000000s step-end, background-color 1000000s step-end, color 1000000s step-end !important;
 }
-/* A loadout page's More menu: Delete in red, like the Library's right-click Delete (cable, 2026-10-17) */
+/* A loadout page's More menu: Delete in red, like the Library's right-click Delete */
 .lp-more-menu .xtra-item.is-danger { color: #f2555a !important; }
 .lp-more-menu .xtra-item.is-danger:hover, .lp-more-menu .xtra-item.is-danger:focus-visible { background: rgba(242, 85, 90, 0.1) !important; }
-/* A loadout's mod that was deleted: a red "Deleted" tag where its switch was, the On tag's shape without the dot
-   (cable, 2026-10-17) */
+/* A loadout's mod that was deleted: a red "Deleted" tag where its switch was, the On tag's shape without the dot */
 .mod-row .mod-type-badge.category-badge.deleted-badge { color: #f2555a !important; flex: none;
   background: color-mix(in srgb, #f2555a, transparent 90%) !important; border-color: color-mix(in srgb, #f2555a, transparent 62%) !important; }
 .mod-row .mod-type-badge.category-badge.deleted-badge::before { display: none !important; }
@@ -2839,7 +2835,7 @@ html[data-tags-off] .mod-tags-row > .tag:not(.hero-tag),
 html[data-tags-off] .mod-tags-row .extra-tags-badge,
 html[data-tags-off] .detail-section:has(> .tags-list),
 html[data-tags-off] .context-menu-item.tag-submenu { display: none !important; }
-/* Dragging loadout cards (custom/cardDrag.ts, cable 2026-10-17). The picked-up copy lifts with the Toggle overshoot
+/* Dragging loadout cards (custom/cardDrag.ts). The picked-up copy lifts with the Toggle overshoot
    (transitions.dev), follows the pointer, and glides into its slot on release with the Page slide ease; the cards it
    passes slide on the same ease. The card's slot is a quiet outline where it would land. A card never replays its
    entrance when it moves (data-in, set once it has played). */
@@ -2884,7 +2880,7 @@ html.is-dragging-mods .folder-tree .node-content { transition: background-color 
 /* F1: each key and the + after it share a span, so the + sat 3px after a key and 7px before the next; one even gap instead */
 .shortcut-keys, .shortcut-keys > span { display: inline-flex; align-items: center; gap: 4px; }
 .shortcuts-modal .shortcut-keys .key-separator { margin: 0; }
-/* test round 1: a long loadout name ends in an ellipsis on its page (until it is clicked to edit), a long collection name too */
+/* a long loadout name ends in an ellipsis on its page (until it is clicked to edit), a long collection name too */
 .lp-name { text-overflow: ellipsis; }
 .lo-group-head { min-width: 0; }
 .lo-group-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; }   /* a collection's name no smaller than its loadouts' names */
@@ -2948,7 +2944,7 @@ html.is-dragging-mods .folder-tree .node-content { transition: background-color 
 .lo-card-image.is-still { cursor: default; }
 
 /* Loadout page: the picture over its Cover switch, one column. The switch is what the card shows everywhere: four
-   sources as separate tiles (icon and word, cable's pick). Every tile is the same grey with a clear border (an empty
+   sources as separate tiles (icon and word). Every tile is the same grey with a clear border (an empty
    source is not unavailable, picking it adds one), and the picked one is lifted: filled, brighter border, white. */
 .lp-cover { width: 220px; flex: none; display: flex; flex-direction: column; gap: 12px; }
 .lp-cover .lp-media { width: 100% !important; }
@@ -2964,10 +2960,10 @@ html.is-dragging-mods .folder-tree .node-content { transition: background-color 
 [data-theme="light"] .cover-tab[aria-checked="true"] { border-color: rgba(0, 0, 0, 0.22) !important; }
 /* Redo and Edit text sit in the bottom left on hover (the page shows no type tag) */
 .lo-media-gen { position: absolute; bottom: 6px; left: 6px; right: 40px; z-index: 2; display: flex; opacity: 0; transition: opacity 0.15s ease; }
-/* No type tag on a loadout's page (cable, 2026-10-21), and none on any card while a new preview renders */
+/* No type tag on a loadout's page, and none on any card while a new preview renders */
 .lp-media .lo-media-label { display: none !important; }
 .lo-media.is-running .lo-media-label, .lo-media.is-queued .lo-media-label { display: none; }
-.lo-media:hover .lo-media-gen, .lo-media-gen:focus-within { opacity: 1; }   /* Stop too shows only on hover while a preview renders (cable, 2026-10-21) */
+.lo-media:hover .lo-media-gen, .lo-media-gen:focus-within { opacity: 1; }   /* Stop too shows only on hover while a preview renders */
 .lo-media-chip { display: inline-flex !important; align-items: center; gap: 8px; min-width: 0; height: 28px !important; min-height: 0 !important;
   padding: 0 12px !important; border-radius: 999px !important; font-size: 12px !important; font-weight: 500 !important; white-space: nowrap;
   background: rgba(10, 11, 14, 0.72) !important; border: 1px solid rgba(255, 255, 255, 0.12) !important; color: var(--text-primary) !important; }
@@ -2993,7 +2989,7 @@ html.is-dragging-mods .folder-tree .node-content { transition: background-color 
 .lo-caption-wrap { position: absolute; inset: 0; z-index: 3; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
   padding: 16px 16px 52px; box-sizing: border-box; border: none; border-radius: inherit; background: var(--bg-darkest); }   /* the page's black, not grey, and no second outline over the card's own */
 .lo-caption-wrap svg.lo-cap-icon { flex: none; width: 56px; height: 56px; color: var(--cap, var(--text-primary)); stroke-width: 1.75; }
-/* The words sit as they will show, the placeholder in the same type but dim, with no underline (cable, 2026-10-21) */
+/* The words sit as they will show, the placeholder in the same type but dim, with no underline */
 /* No side padding and even top and bottom (room for descenders): the words wrap and center as the card's do */
 .lo-caption-edit { field-sizing: content; width: auto; min-width: 4ch; max-width: 100%; max-height: 100%; resize: none; padding: 4px 0; box-sizing: border-box;
   text-wrap: balance; overflow-wrap: anywhere;
@@ -3099,7 +3095,7 @@ html[data-motion="off"] .vfx-dot { animation: none; }
 .fp-section-picked { --pill-h: 16px; padding-inline: 8px !important; }
 .fr-step .fr-num:not(:has(svg)) { width: 28px; height: 28px !important; padding: 0 !important; display: grid !important; text-box: normal; }   /* the shared ring (.nx-step-n) centers its digit itself */
 
-/* ---------- The Library's selection bar (rebuilt 2026-11-08 from the header's parts, a floating bar since 2026-10-30): it
+/* ---------- The Library's selection bar (rebuilt from the header's parts, a floating bar): it
    floats over the bottom of the list while mods are checked, and the header and the list never move. Every button is the
    header's quiet button without its outline (36px, 8px corners, 13px medium, its hover and timing), the groups are split by the
    header's short dividers, the count is the filter tabs' chip, and the surface is the menus' dark one. Delete keeps its red
@@ -3175,7 +3171,7 @@ html[data-motion="off"] .mod-list-grid.is-end-bounce { animation: none; }
    only when the header was narrow. The row of four buttons stays in the page unseen for the V key ---------- */
 .center-header .view-switcher-slot { display: none !important; }
 .center-header .view-menu { display: block !important; }
-/* Reset to defaults: the one destructive button in Settings, in the danger red (cable, 2026-10-21) */
+/* Reset to defaults: the one destructive button in Settings, in the danger red */
 .settings-reset-btn { color: #f2555a !important; border-color: color-mix(in srgb, #f2555a, transparent 60%) !important; }
 .settings-reset-btn:hover { background: color-mix(in srgb, #f2555a, transparent 90%) !important; }
 .settings-reset-btn.is-confirm { background: #f2555a !important; border-color: #f2555a !important; color: #fff !important; }
@@ -3287,7 +3283,7 @@ html[data-motion="off"] .upd-progress > span, html[data-motion="off"] .repakx-pr
 
 
 
-/* One marker for every numbered guide (the guided setup, the capture dialog, cable 2026-10-29): the
+/* One marker for every numbered guide (the guided setup, the capture dialog): the
    number in a 28px ring, a thin line down to the next one. The ring is an inset shadow, not a border, so the guided
    setup's centered-digit rule keeps its math */
 .nx-step-n, .fr-num, .cp-steps li::before { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; box-sizing: border-box;
@@ -3333,7 +3329,7 @@ html[data-motion="off"] .upd-progress > span, html[data-motion="off"] .repakx-pr
 .ct-chip.cap-bg-remove { width: 26px; padding: 0 !important; }
 html[data-motion="off"] .ct-pop, html[data-motion="off"] .ct-btn svg { animation: none; transition: none; }
 
-/* 4px grid (unslop audit, 2026-10-30): upstream sizes set in rem, and controls sized by line-height and padding, land
+/* 4px grid: upstream sizes set in rem, and controls sized by line-height and padding, land
    between grid steps. These give them px values on the grid. The count pills' fractional padding is optical centering
    (--pill-h above sets their height), so it stays */
 .btn-ghost { gap: 4px !important; padding: 8px 16px !important; }
@@ -3355,7 +3351,7 @@ html[data-motion="off"] .ct-pop, html[data-motion="off"] .ct-btn svg { animation
 .mod-list-grid:is(.view-list, .view-list-compact) .mod-main-row { min-width: min(45%, 240px); }   /* the name keeps room, the badges row yields and scrolls */
 .settings-nav-item, .mod-name-button, .mod-tags-row, .input-actions { gap: 8px !important; }
 
-/* Nested corners (unslop audit, 2026-10-30): an inner radius is the outer radius minus the gap between them, at least 4 */
+/* Nested corners: an inner radius is the outer radius minus the gap between them, at least 4 */
 .lo-card .lo-expand { border-radius: 4px !important; }
 .lp-media .lo-media-chip { border-radius: 6px !important; }
 .mod-rows > .mod-row:first-child { border-top-left-radius: 9px; border-top-right-radius: 9px; }
@@ -3380,10 +3376,10 @@ html[data-motion="off"] .ct-pop, html[data-motion="off"] .ct-btn svg { animation
 .ko-hero-group .ko-group-head { display: flex; align-items: center; gap: 6px; }
 
 /* The beta notice (custom/BetaNote.tsx) */
-/* a quiet hairline info strip: no tint and no red, grey words and mark (cable, 2026-11-24, was red since 2026-11-02) */
+/* a quiet hairline info strip: no tint and no red, grey words and mark */
 .beta-note { display: grid; grid-template-columns: 20px 1fr; column-gap: 12px; align-items: center; margin: 0; padding: 10px 14px; box-sizing: border-box;
   font-size: 13px; line-height: 1.5; color: var(--text-secondary); border: 1px solid var(--panel-border); border-radius: 10px; background: transparent; }
-.beta-note:has(> .beta-mark) { grid-template-columns: 32px 1fr; }   /* as tall as its words' two lines allow (cable, 2026-11-30) */
+.beta-note:has(> .beta-mark) { grid-template-columns: 32px 1fr; }   /* as tall as its words' two lines allow */
 /* the mark beside the note: its picture as a mask, in the note's grey */
 .beta-mark { display: block; width: 32px; height: 32px; background: currentColor; mask: center / contain no-repeat; -webkit-mask: center / contain no-repeat; }
 /* Galacta Mode (galactaLock.tsx): the strip is the Info strip, the row's lock a grey mark in the switch's line */
@@ -3465,7 +3461,7 @@ body:has(.bs-modal) .toast-container:not(.has-modal-toast) { z-index: 1999; }
    footer. One shown while it is open (.has-modal-toast, AlertHandler.tsx) is about it and stays in front */
 body:has(:is(.modal-overlay, .install-mod-overlay, .input-prompt-overlay, .quick-organize-overlay, .extension-overlay)) .toast-container:not(.has-modal-toast) { z-index: 980; }
 .bs-resumed { color: var(--text-secondary); }
-/* the two answers: red for a crash and green for no crash (cable 2026-11-04), icon and a quiet tint, white words */
+/* the two answers: red for a crash and green for no crash, icon and a quiet tint, white words */
 .bs-ans { display: inline-flex; align-items: center; gap: 6px; }
 .bs-ans.is-crash svg { color: #f06a6a; }
 .bs-ans.is-fine svg { color: #3ecf6e; }
@@ -3515,7 +3511,7 @@ body:has(:is(.modal-overlay, .install-mod-overlay, .input-prompt-overlay, .quick
 @media (prefers-reduced-motion: reduce) { .promise-transition-loader__card::before { animation-duration: 2s; } }
 
 /* repakxtra: Ban risk badges (custom/safetyScan.tsx), buttons that open Why isn't it working?. Orange: red only for the
-   plugins the anti-cheat notice names (cable's choice) */
+   plugins the anti-cheat notice names */
 .mod-type-badge.risk-badge { cursor: pointer; font-size: 11px !important; font-weight: 600 !important; background: transparent !important; font-family: inherit; }
 .mod-type-badge.risk-badge:hover { filter: brightness(1.25); }
 .mod-type-badge.risk-badge:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
@@ -3529,12 +3525,12 @@ body:has(:is(.modal-overlay, .install-mod-overlay, .input-prompt-overlay, .quick
 .su-risk-icon { flex: none; color: var(--text-secondary); }
 .su-part.is-risk .su-risk-icon { color: #f59a42; }   /* flagged mods on: the Library badge's orange */
 [data-theme="light"] .su-part.is-risk .su-risk-icon { color: #9a5200; }
-/* the flagged mods under Your mods: a tight sub-list on the card's left edge (cable's choice), one line each, a green dot
+/* the flagged mods under Your mods: a tight sub-list on the card's left edge, one line each, a green dot
    after the name of each mod that is on, the full reason in the title */
 .su-part.su-risk-summary { flex-wrap: wrap; row-gap: 0 !important; }   /* beats .su-part gap !important: the list brings its own top space, so a folded list adds none */
 /* the fold holds the list across the summary's full width */
 .su-risk-fold { flex: 0 0 100%; min-width: 0; }
-/* one grid for every row, so names share a column and every reason starts at the same x (cable's choice). The li and
+/* one grid for every row, so names share a column and every reason starts at the same x. The li and
    its line only group the cells */
 .su-risk-list { min-width: 0; margin: 0; padding: 6px 0 0; list-style: none; display: grid; align-items: center; column-gap: 10px;
   grid-template-columns: fit-content(40%) minmax(0, 1fr) auto; font-size: 12.5px; }
@@ -3565,7 +3561,7 @@ body:has(:is(.modal-overlay, .install-mod-overlay, .input-prompt-overlay, .quick
 .su-body > .su-group[aria-expanded="false"] + .t-acc-panel { margin-top: -16px; } /* closed: no gap under the fold */
 .su-group-inner { display: flex; flex-direction: column; gap: 16px; }
 /* the one that does it reads stronger than Cancel, without red (Von Restorff) */
-/* a snapshot's Delete: red like Storage's (cable's choice) */
+/* a snapshot's Delete: red like Storage's */
 .confirm-pop .su-confirm-yes { font-weight: 600 !important; color: var(--text-primary) !important; background: color-mix(in srgb, var(--text-primary), transparent 86%) !important; }
 /* the section's lead lines up with its list, not indented like a checkbox note */
 .settings-content .xs-storage > .setting-group > p.setting-subtext { margin-left: 0 !important; padding-left: 0 !important; }
@@ -3592,7 +3588,7 @@ body:has(:is(.modal-overlay, .install-mod-overlay, .input-prompt-overlay, .quick
 .why-item .why-act { flex: none; width: auto !important; align-self: center; }   /* Setup's blue button size (the rule above), one look per button kind */
 
 /* repakxtra: Settings > General > Storage (custom/StorageCleanup.tsx), its own section. Gray notes, a red Delete
-   (cable's choice, drawn like Reset to defaults) */
+   (drawn like Reset to defaults) */
 .xs-storage-list { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
 /* two groups, each under a small gray title, more room between groups than within (Law of Proximity) */
 /* the Settings row-text rule (.setting-group > div > span) is !important: these titles outrank it */
@@ -3639,7 +3635,7 @@ html[data-toasts-held] .toast-container { display: none; }   /* the welcome flow
   --stack-peek: 12px;
   --stack-spread-gap: 8px;
   --stack-depth-scale: 0.06;
-  --stack-depth-fade: 0;   /* repakxtra: the toasts behind stay solid and sharp (cable, 2026-11-13: was 0.4, 1px, 2px) */
+  --stack-depth-fade: 0;   /* repakxtra: the toasts behind stay solid and sharp */
   --stack-depth1-blur: 0px;
   --stack-depth2-blur: 0px;
   --stack-ease: cubic-bezier(0.22, 1, 0.36, 1);

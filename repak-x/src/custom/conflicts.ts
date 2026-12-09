@@ -1,7 +1,6 @@
 // repakxtra: which enabled mods clash with another enabled mod (same load priority, same files: the existing
 // check_mod_clashes), checked quietly in the background whenever the set of enabled mods changes. The Library's Check
-// conflicts button shows a red dot while any do, and each clashing mod's row a red Conflict badge (cable asked for red
-// here).
+// conflicts button shows a red dot while any do, and each clashing mod's row a red Conflict badge.
 import { useEffect, useSyncExternalStore } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 

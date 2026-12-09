@@ -89,12 +89,12 @@
 .ob-col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .ob-col .fr-steps { padding: 0 !important; }
 .ob-col .fr-step { padding: 12px 0; align-items: start; }
-/* number (or check) and button in the middle of their step, title and text together (cable, 2026-11-01): the line between
+/* number (or check) and button in the middle of their step, title and text together: the line between
    steps is theme.css's, drawn for a ring in the row's middle */
 .ob-col .fr-step :is(.fr-num, .fr-action) { align-self: center; }
 .ob-all { align-self: flex-start; width: auto !important; height: 36px !important; min-height: 0 !important; padding: 0 18px !important; }
 /* The game folder as a file tree: no card, the folder open (its caret down), the two files under it on a guide line */
-/* The game folder as Windows Explorer's navigation pane draws it (Option 1, cable's pick 2026-10-31): the folder open,
+/* The game folder as Windows Explorer's navigation pane draws it (option 1): the folder open,
    its files well indented with typed icons, a blue bar and wash on the row going in, the status in its own column */
 .ob-tree, .ob-tree ul { list-style: none; margin: 0; padding: 0; }
 .ob-tree { align-self: center; display: flex; flex-direction: column; gap: 2px; padding: 14px 12px; border: 1px solid var(--panel-border); border-radius: 12px; background: var(--bg-darker); }
@@ -199,7 +199,7 @@
 .ob-seg button[aria-checked="true"] { color: var(--text-primary); background: rgba(255, 255, 255, 0.07); font-weight: 600; }
 .app .ob-seg button:focus-visible { outline: none !important; color: var(--text-primary); }   /* no loud ring: focus reads like hover */
 
-/* App sounds (option D, cable's pick 2026-11-01): choose on the left, listen on the right, one card split by a rule
+/* App sounds (option D): choose on the left, listen on the right, one card split by a rule
    (Common Region). Each pack says what it sounds like, so picking needs no listening (Hick). In the app's own look: the
    text as in the cards above, rows like the app's list rows (the picked one lit, no radio dot), the keys its quiet
    buttons, on a picture strip's background */

@@ -75,7 +75,7 @@ function usePreviewSlides(p: LoadoutProps, l: Loadout) {
   return [all, mine] as [Slide[], string[]] // mine: the members' preview names (the emote sound looks them up)
 }
 
-/** A picture behind a Text cover's words (CaptionBackground.tsx, in the card's tools): hidden for now (cable, 2026-10-29),
+/** A picture behind a Text cover's words (CaptionBackground.tsx, in the card's tools): hidden for now,
  *  its controls and any saved picture, the code kept for later. */
 const CAPTION_BACKGROUND = false
 
@@ -263,7 +263,7 @@ export function CardMedia({ p, l, className = '', title, onClick, onRemoveImage,
         </>
       )}
       {slides.length === 1 && slide.older && <span className="lo-media-label">{slide.label}</span>}
-      {/* The page's empty source, one build for every option (cable, 2026-10-21): a line on what it does, then its one
+      {/* The page's empty source, one build for every option: a line on what it does, then its one
           button with an icon. An option that cannot work here says why, its button locked (as Capture is while the game
           is closed) */}
       {page && empty && !working && !editing && (

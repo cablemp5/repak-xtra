@@ -7,7 +7,7 @@
 export const EGG_MS = 2600
 
 /** What each of the generator's steps does, in its order for a skin. */
-// The words say what the step really does (2026-10-21: "mount" is a file copy, the game loads during export, and
+// The words say what the step really does ("mount" is a file copy, the game loads during export, and
 // "finish" sizes and saves the image). Keys a newer kit may print are here already, so it needs no app update.
 const STEPS: Record<string, string> = {
   read: 'Reading the mod files',

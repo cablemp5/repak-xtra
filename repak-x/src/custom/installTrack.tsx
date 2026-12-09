@@ -1,5 +1,5 @@
 // repakxtra: install progress for Setup and the guided setup (FirstRun.tsx), one look for every install: the signature
-// bypass, Project Galacta, the preview kit and Blender. The VFX Updater's look (cable's pick, 2026-10-25, in place of a
+// bypass, Project Galacta, the preview kit and Blender. The VFX Updater's look, in place of a
 // spinner): what is happening now in shimmer text (three words at most, longer is cut off in a card), how much has
 // downloaded ("38.0/108 MB"), and a thin bar under it, one for the whole install (GlideFill.tsx). A finished install says so for a moment
 // in green before the card's own state takes over.

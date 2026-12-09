@@ -28,7 +28,6 @@
   --btn-text: #ffffff;
   --overlay: rgba(0, 0, 0, 0.6);
 
-  /* Added for consistency */
   --card-surface: rgba(12, 14, 20, 0.9);
   --card-layer: rgba(18, 20, 28, 0.88);
   --border-color: rgba(255, 255, 255, 0.08);
@@ -81,7 +80,6 @@
   --btn-text: #1a1a1c;
   --overlay: rgba(0, 0, 0, 0.15);
 
-  /* Added for consistency */
   --card-surface: #f6f6f8;
   --card-layer: #fafafa;
   --border-color: rgba(0, 0, 0, 0.12);

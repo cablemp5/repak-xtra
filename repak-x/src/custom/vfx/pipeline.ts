@@ -447,7 +447,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     const maybe = new Map<string, string>()
     for (const p of extracted) {
       // a material rewritten in today's layout is still rebuilt on the game's copy below: it carries shader data cooked
-      // for the old game, which the game draws gray (2026-11-13: YellowColoredVFX kept as it was came out gray all over)
+      // for the old game, which the game draws gray (YellowColoredVFX kept as it was came out gray all over)
       const d = passes(p) ? undefined : types.get(assetKey(slash(p)))
       if (d && d.kind !== 'other') { editable.push(p); if (d.kind === 'maybe') maybe.set(assetKey(rel(p)), d.class ?? ''); continue }
       keep.push(p)
