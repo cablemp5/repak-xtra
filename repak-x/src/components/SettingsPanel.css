@@ -612,3 +612,19 @@
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
   border: 1px solid rgba(255, 255, 255, 0.05);
 }
+/* ---------- Settings on the page scale (DESIGN.md, Page scale): 18 / 600 titles, a 14 / 400 note under each section title,
+   32px rail rows with a 600 current row, 36px search and buttons, 24 between sections. Row controls are left as they are. ---------- */
+.settings-modal-split .modal-header h2 { font-size: 18px; letter-spacing: -0.005em; }
+.settings-modal-split .modal-close { width: 36px !important; height: 36px !important; border-radius: 8px; }
+.settings-modal-split .settings-content { gap: 24px; }
+.settings-modal-split .settings-content [data-page] + .setting-section:not([data-first-shown]) { padding-top: 24px; margin-top: 0; }
+.settings-modal-split .settings-content .setting-section h3 { font-size: 18px !important; letter-spacing: -0.005em !important; }
+.settings-modal-split .settings-content .setting-group > .setting-hint:first-child { font-size: 14px !important; }
+.settings-modal-split .settings-nav-item { height: 32px !important; min-height: 0 !important; font-size: 13px !important; font-weight: 400 !important; }
+.settings-modal-split .settings-nav-item.active { font-weight: 600 !important; }
+.settings-modal-split .settings-search { height: 36px; }
+.settings-modal-split .settings-content .action-btn { height: 36px !important; border-radius: 8px !important; font-weight: 500 !important; }
+.settings-modal-split .settings-content .action-btn.icon-only { width: 36px !important; }
+.settings-modal-split .settings-content :is(.mod-state-filter.ui-scale button, .segment-btn) { font-size: 12px !important; }   /* segmented controls are 12 / 500 everywhere */
+.settings-modal-split .settings-content .combined-input-group { height: 44px; }   /* holds the 36px buttons with its 3px padding */
+.settings-modal-split .settings-content .combined-input-group .action-btn { border-radius: 4px !important; }

@@ -290,21 +290,21 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
 
                     <div className="segmented-control" style={{ maxWidth: '520px' }}>
                       <button
-                        className={`segment-btn ${launcherType === 'steam' ? 'active' : ''}`}
+                        className={`segment-btn ${launcherType === 'steam' ? 'active' : ''}`} aria-pressed={launcherType === 'steam'}
                         onClick={() => live('launcherType', setLauncherType)('steam')}
                         title="Launch via Steam protocol"
                       >
                         <FaSteam size={18} /> Steam
                       </button>
                       <button
-                        className={`segment-btn ${launcherType === 'epic' ? 'active' : ''}`}
+                        className={`segment-btn ${launcherType === 'epic' ? 'active' : ''}`} aria-pressed={launcherType === 'epic'}
                         onClick={() => live('launcherType', setLauncherType)('epic')}
                         title="Launch via Epic Games executable"
                       >
                         <SiEpicgames size={16} /> Epic Games
                       </button>
                       <button
-                        className={`segment-btn ${launcherType === 'loadingbay' ? 'active' : ''}`}
+                        className={`segment-btn ${launcherType === 'loadingbay' ? 'active' : ''}`} aria-pressed={launcherType === 'loadingbay'}
                         onClick={() => live('launcherType', setLauncherType)('loadingbay')}
                         title="Launch the Loading Bay install with the game's own launcher"
                       >
