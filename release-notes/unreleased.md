@@ -188,3 +188,4 @@
 - Changed the info toast and the on dot in the Galacta Converter to use the accent color
 - Fixed the Galacta Converter's busy message in Settings > Storage naming a step instead of the mod it is converting
 - Added an icon to the Other group of heroes in the KO Editor
+- Changed the KO Editor to the Library page scale: 40 pixel color rows split by hairlines, 36 pixel buttons and fields, and a taller Grid and Scene switch
