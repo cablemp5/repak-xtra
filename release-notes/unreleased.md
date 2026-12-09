@@ -180,6 +180,7 @@
 - Changed a filled Sounds slot's Game button to Compare with game and its x to a revert arrow
 - Changed Sounds hero icons and speaker backdrops to circles
 - Changed the default name of a Sounds mod from Sound_mod to Custom sounds
+- Fixed a notice with its own button showing cut off during the first-run setup: it waits and shows whole once setup closes
 - Changed the accent color to follow the build: blue in a release copy and green in a test copy, in the wordmark, the toasts, and every highlighted control
 - Fixed the KO Editor's hero list and Colors scrollbars lying over their rows: they sit at the list's edge with the Library's scrollbar look
 - Fixed the Mod Updater's search row, paused notice, divider, and Advanced sitting at uneven distances
