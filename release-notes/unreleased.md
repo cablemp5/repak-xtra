@@ -188,3 +188,4 @@
 - Changed the info toast and the on dot in the Galacta Converter to use the accent color
 - Fixed the Galacta Converter's busy message in Settings > Storage naming a step instead of the mod it is converting
 - Added an icon to the Other group of heroes in the KO Editor
+- Added a Window opacity slider to Settings > Interface that makes the whole window see-through from 50% to 100% and keeps it across restarts
