@@ -567,8 +567,15 @@ export default function FirstRun({ alert, gamePath, mods: allMods, details, inst
   useEffect(() => { if (open && at !== 'welcome') title.current?.focus() }, [open, at]) // a screen reader hears the new page
   useEffect(() => {
     if (!open) return
-    holdToasts(t => { if (t.color === 'warning' || t.color === 'danger') setNote(String(t.description || t.title)) })
-    return () => holdToasts(null)
+    // a problem with its own button or link (a mod that could not be read) is not about setup: it shows whole after the
+    // flow, with the id its caller kept (AlertHandler). An everyday toast (an Undo) is dropped: its moment has passed
+    const later: Parameters<typeof alert.showAlert>[0][] = []
+    holdToasts(t => {
+      if (t.color !== 'warning' && t.color !== 'danger') return
+      if (t.action || t.link) later.push(t as Parameters<typeof alert.showAlert>[0])
+      else setNote(String(t.description || t.title))
+    })
+    return () => { holdToasts(null); later.forEach(t => alert.showAlert(t)) }
   }, [open])
   useEffect(() => setNote(null), [at])
   const checkStatus = () => {

@@ -180,3 +180,4 @@
 - Changed a filled Sounds slot's Game button to Compare with game and its x to a revert arrow
 - Changed Sounds hero icons and speaker backdrops to circles
 - Changed the default name of a Sounds mod from Sound_mod to Custom sounds
+- Fixed a notice with its own button showing cut off during the first-run setup: it waits and shows whole once setup closes

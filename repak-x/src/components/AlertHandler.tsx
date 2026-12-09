@@ -144,14 +144,15 @@ export function AlertProvider({ children, placement = DEFAULT_CONFIG.placement }
 
     // Add a new toast
     const showAlert = useCallback((alertConfig: AlertOptions) => {
-        if (quietToast(alertConfig)) return -1; // repakxtra: Minimal toasts skips everyday confirmations
+        // repakxtra: a held toast keeps its id, so its caller's dismiss and update reach it when it shows later (FirstRun)
+        const id = alertConfig.id ?? Date.now() + Math.random();
+        if (quietToast({ ...alertConfig, id })) return id; // repakxtra: Minimal toasts skips everyday confirmations
         // repakxtra: the same problem again in the same stack while its toast is up is one notice (never deduplicate a dialog error against one hidden behind it)
         const owner = topModal();
         const same = toastsNow.current.find(t => (t.color === 'danger' || t.color === 'warning') && t.color === alertConfig.color
             && t.title === alertConfig.title && (t.fullText ?? t.description) === alertConfig.description && !t.isLoading
             && (t.ownerModal ?? null) === (owner ?? null));
         if (same) return same.id;
-        const id = Date.now() + Math.random();
         const toast: Toast = {
             id,
             color: 'default',
