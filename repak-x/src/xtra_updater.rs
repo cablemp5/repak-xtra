@@ -566,6 +566,16 @@ pub fn recover_killed_update() -> Recovery {
     })
 }
 
+/// The record a script left: state.json, else the whole side file it was swapping in. [IO.File]::Replace is not one step on
+/// NTFS (the old file goes aside, then the new one takes its name), so a script cut off between the two leaves no state.json
+/// and a complete state.json.next. A side file cut off mid-write does not parse and is passed over.
+fn read_state(dir: &Path) -> Option<serde_json::Value> {
+    ["state.json", "state.json.next"].iter().find_map(|name| {
+        let text = std::fs::read_to_string(dir.join(name)).ok()?;
+        serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()
+    })
+}
+
 fn recover_in(dir: &Path, app: &Path, exe_name: &str, alive: impl Fn(u32, u64) -> bool) -> Recovery {
     recover_state(dir, app, exe_name, alive).unwrap_or(Recovery::Nothing)
 }
@@ -575,8 +585,7 @@ fn recover_state(dir: &Path, app: &Path, exe_name: &str, alive: impl Fn(u32, u64
     let mut aside = app.join(exe_name).into_os_string();
     aside.push(".repakxtra-old");
     let _ = std::fs::remove_file(PathBuf::from(aside));
-    let text = std::fs::read_to_string(dir.join("state.json")).ok()?;
-    let state: serde_json::Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
+    let state = read_state(dir)?;
     let same = |a: &Path, b: &Path| matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b);
     if !same(Path::new(state["app"].as_str()?), app) { return None } // another install's update
     let phase = state["phase"].as_str()?;
@@ -1035,6 +1044,29 @@ mod tests {
     }
 
     #[test]
+    fn a_script_cut_off_between_the_two_steps_of_the_swap_is_undone_from_its_side_file() {
+        // [IO.File]::Replace moved the old state.json aside and was cut off before the new one took its name
+        let (r, dir, app) = killed("swap-cut", "copying", &["a.dll", "added.dll"]);
+        fs::rename(dir.join("state.json"), dir.join("state.json.next")).unwrap();
+        let Recovery::Done(said) = recover_in(&dir, &app, "repakxtra.exe", |_, _| false) else { panic!("nothing done") };
+        assert!(said.contains("undone"), "{said}");
+        assert_eq!(fs::read(app.join("a.dll")).unwrap(), b"old a");
+        assert!(!app.join("added.dll").exists());
+        assert!(!dir.exists());
+        // a side file cut off while it was written is no record, and state.json (the one before it) is the one used
+        let (r2, dir2, app2) = killed("swap-half", "copying", &["a.dll"]);
+        fs::write(dir2.join("state.json.next"), b"{\"phase\":\"copy").unwrap();
+        assert!(matches!(recover_in(&dir2, &app2, "repakxtra.exe", |_, _| false), Recovery::Done(_)));
+        assert_eq!(fs::read(app2.join("a.dll")).unwrap(), b"old a");
+        // and with neither readable there is nothing to undo
+        let (r3, dir3, app3) = killed("swap-none", "copying", &["a.dll"]);
+        fs::remove_file(dir3.join("state.json")).unwrap();
+        fs::write(dir3.join("state.json.next"), b"{\"phase\":\"copy").unwrap();
+        assert_eq!(recover_in(&dir3, &app3, "repakxtra.exe", |_, _| false), Recovery::Nothing);
+        for r in [r, r2, r3] { let _ = fs::remove_dir_all(r.parent().unwrap()); }
+    }
+
+    #[test]
     fn cancelling_a_download_preserves_another_copys_recovery() {
         let (r, dir, app) = killed("cancel-journal", "restoring", &["a.dll"]);
         let asset = dir.join("update-setup.exe");
@@ -1148,7 +1180,8 @@ mod tests {
         }
         let _ = script.kill();
         let _ = script.wait();
-        assert!(fs::read_to_string(&state).is_ok_and(|t| t.contains("copying")), "killed while copying");
+        // (a kill between the two steps of the swap leaves the whole record in state.json.next)
+        assert!(read_state(&temp).is_some_and(|v| v["phase"] == "copying"), "killed while copying");
         assert_eq!(fs::read(app.join("repakxtra.exe")).unwrap(), b"old exe", "the exe goes last");
         let Recovery::Done(said) = recover_in(&temp, &app, "repakxtra.exe", |_, _| false) else { panic!("nothing done") };
         assert!(said.contains("undone"), "{said}");
@@ -1244,18 +1277,48 @@ mod tests {
     fn an_installed_copy_cut_off_mid_setup_is_put_back_at_the_next_start() {
         // setup has written the new files and is still running when the power goes (the script and setup both die)
         let (mut script, app, _) = install_start("inst-cut", b"new", crate::xtra_edition::NAME, "ping -n 60 127.0.0.1 >nul", true, &[]);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        // the signal is the file; the bound only ends a stuck run (the script starts PowerShell, hashes and backs up first)
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(240);
         while fs::read(app.join("run.cmd")).ok().as_deref() != Some(&b"new"[..]) && std::time::Instant::now() < deadline {
             assert!(script.try_wait().unwrap().is_none(), "setup exited before writing the new file");
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
         assert_eq!(fs::read(app.join("run.cmd")).unwrap(), b"new", "setup reached the file replacement");
-        let _ = crate::hidden_command("taskkill").args(["/F", "/T", "/PID", &script.id().to_string()]).output();
+        kill_with_children(&mut script);
         let temp = app.parent().unwrap().join("update");
         let recovery = recover_in(&temp, &app, "run.cmd", |_, _| false);
         assert!(matches!(&recovery, Recovery::Done(s) | Recovery::Restart(s) if s.contains("undone")), "{recovery:?}");
         assert_eq!(fs::read(app.join("run.cmd")).unwrap(), OLD_APP, "the previous version is back");
         let _ = fs::remove_dir_all(app.parent().unwrap().parent().unwrap());
+    }
+
+    /// A power cut: the script goes first, then what it started. `taskkill /T` ends the leaves first, and a script that is
+    /// still alive then sees setup end, rolls back, and removes the record the test is about to read.
+    fn kill_with_children(script: &mut std::process::Child) {
+        use sysinfo::{Pid, ProcessRefreshKind, RefreshKind, System};
+        let below = |family: &mut Vec<Pid>| {
+            let all = System::new_with_specifics(RefreshKind::new().with_processes(ProcessRefreshKind::new()));
+            let mut more = false;
+            for (pid, p) in all.processes() {
+                if !family.contains(pid) && p.parent().is_some_and(|parent| family.contains(&parent)) {
+                    family.push(*pid);
+                    more = true;
+                }
+            }
+            (more, all)
+        };
+        let mut family = vec![Pid::from_u32(script.id())];
+        while below(&mut family).0 {}
+        let _ = script.kill();
+        let _ = script.wait();
+        // what the script started goes with it, and so does a child it started in the moment between the two looks
+        loop {
+            let (more, all) = below(&mut family);
+            for pid in &family[1..] {
+                if let Some(p) = all.process(*pid) { p.kill(); }
+            }
+            if !more { break }
+        }
     }
 
     fn says_edition() -> Vec<u8> {
