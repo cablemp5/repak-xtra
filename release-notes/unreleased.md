@@ -1,4 +1,4 @@
-$L
+- Changed the Loadouts page to the Library and Nexus Mods page scale: 18 point collection titles with a quiet count, taller segmented controls, and 36 pixel buttons and tools
 - Fixed a loadout card's preview covering its type label while it slides in
 - Fixed a folder scan that could accept a list read while a mod change was running
 - Fixed the Mod Updater accepting archives with missing or overlapping files
