@@ -59,6 +59,7 @@
 - Changed Set up previews to install the kit and Blender at the same time on a new PC, each with its own progress line
 - Reduced the wait for the preview list, kit checks, and the first 3D view
 - Changed the header toolbar buttons to drop to icons with tooltips when the window gets narrow, keeping Launch labeled
+- Changed the KO Editor to the Library page scale: 40 pixel color rows split by hairlines, 36 pixel buttons and fields, and a taller Grid and Scene switch
 - Fixed dialogs and modals overlapping the top title bar
 - Added Clear all with an in-place confirmation to the Sounds tab, moved Built-in and Replace next to Clear with a divider, and shortened the drop hint
 - Changed toasts to wait underneath a dialog that opens over them, with their timers paused
