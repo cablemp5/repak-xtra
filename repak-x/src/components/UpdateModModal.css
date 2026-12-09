@@ -46,7 +46,7 @@
   font-weight: 700;
   letter-spacing: 0.5px;
   color: var(--text-dim);
-  text-transform: uppercase;
+  text-transform: none;
 }
 
 .info-name {

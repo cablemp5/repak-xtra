@@ -41,7 +41,7 @@ const getLinkIcon = (link?: string) => {
 const CONTRIBUTORS: Contributor[] = [
     {
         name: 'Xzant',
-        role: 'Backend Developer, Project Founder',
+        role: 'Backend developer, project founder',
         avatar: 'https://avatars.githubusercontent.com/u/186908189?v=4',
         link: 'https://github.com/XzantGaming',
         badge: 'developer'
@@ -195,7 +195,7 @@ export default function CreditsPanel({ onClose, version }: CreditsPanelProps) {
 
                         {/* Special Thanks */}
                         <div className="credits-section">
-                            <h3 className="credits-section-title">Who Made It Possible</h3>
+                            <h3 className="credits-section-title">Who made it possible</h3>
                             {SPECIAL_THANKS.map((contributor, index) => (
                                 <a
                                     key={index}
@@ -231,8 +231,8 @@ export default function CreditsPanel({ onClose, version }: CreditsPanelProps) {
 
                         {/* Early Access Testers */}
                         <div className="credits-section">
-                            <h3 className="credits-section-title">Early Access Testers</h3>
-                            <p className="credits-testers-thanks">Thanks to the following for participating in the early access phase of Repak X</p>
+                            <h3 className="credits-section-title">Early access testers</h3>
+                            <p className="credits-testers-thanks">Thanks to everyone who tested the early access phase of Repak X</p>
                             <div className="credits-testers-grid">
                                 {EARLY_ACCESS_TESTERS.map((name, index) => (
                                     <span key={index} className="credits-tester-chip">{name}</span>
@@ -252,8 +252,8 @@ export default function CreditsPanel({ onClose, version }: CreditsPanelProps) {
 
                         {/* Supporters */}
                         <div className="credits-section">
-                            <h3 className="credits-section-title">Above and Beyond</h3>
-                            <p className="credits-testers-thanks">To those whose generosity keeps Repak X moving forward</p>
+                            <h3 className="credits-section-title">Above and beyond</h3>
+                            <p className="credits-testers-thanks">Thanks to everyone whose support keeps Repak X going</p>
                             <div className="credits-testers-grid">
                                 {SUPPORTERS.map((name, index) => (
                                     <span key={index} className="credits-tester-chip special">{name}</span>

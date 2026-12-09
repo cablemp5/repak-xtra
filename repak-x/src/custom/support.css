@@ -50,7 +50,7 @@
 .gal-about svg { position: relative; top: 1px; }   /* centered on the word's lowercase letters, not its cap height */
 .gal-welcome { position: absolute; inset: 0; z-index: 20; display: grid; place-items: center; padding: 24px; background: color-mix(in srgb, var(--bg-darkest), transparent 25%); backdrop-filter: blur(6px); animation: gal-fade .18s ease-out; }
 .gal-welcome:focus { outline: none; }   /* holds focus while it shows, drawn without a ring */
-.gal-welcome-card { width: min(640px, 100%); max-height: 100%; display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--panel-border); border-radius: 12px; background: var(--bg-dark); box-shadow: 0 24px 60px rgb(0 0 0 / .45); animation: gal-rise .22s cubic-bezier(.2, .8, .2, 1); }
+.gal-welcome-card { width: min(640px, 100%); max-height: 100%; display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--panel-border); border-radius: 12px; background: var(--bg-dark); box-shadow: 0 24px 60px rgb(0 0 0 / .45); animation: t-dropdown-open var(--dropdown-open-dur) var(--dropdown-ease) backwards; }
 .gal-welcome-head { flex: none; display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 20px 24px 0; }
 .gal-welcome-head h2 { display: flex; align-items: center; gap: 10px; margin: 0 0 8px !important; font-size: 20px !important; font-weight: 700 !important; line-height: 1.25; letter-spacing: -0.01em; color: var(--text-primary); }  /* a welcome's title, a step above the 16px card titles */
 .gal-welcome-head .lo-icon { flex: none; margin: -4px -8px 0 0; }
@@ -71,6 +71,5 @@
   height: 32px !important; min-height: 0 !important; padding: 0 16px !important; font-size: 13px !important; border-radius: var(--quiet-radius) !important;
   flex: none; width: auto !important; min-width: 0; font-variant-numeric: tabular-nums; }
 @keyframes gal-fade { from { opacity: 0 } }
-@keyframes gal-rise { from { opacity: 0; transform: translateY(8px) scale(.98) } }
 @media (prefers-reduced-motion: reduce) { .gal-welcome, .gal-welcome-card { animation: none; } }
 @media (max-width: 620px) { .gal-welcome-steps { grid-template-columns: 1fr; gap: 12px; } }

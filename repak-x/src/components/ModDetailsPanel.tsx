@@ -207,7 +207,7 @@ export default function ModDetailsPanel({ mod, initialDetails, onClose, characte
           <div className="loading-state">Loading mod details...</div>
         ) : error ? (
           <div className="error-state">
-            <h3>Error Loading Details</h3>
+            <h3>Could not load details</h3>
             <p>{error}</p>
             <p className="error-path">Mod path: {mod.path}</p>
           </div>

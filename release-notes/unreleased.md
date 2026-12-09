@@ -194,3 +194,6 @@
 - Changed the Sounds page to follow the Library's layout: a rail of group names, rows with a hairline between them, and an Add folder button in the toolbar in place of the Drop a folder box
 - Changed Built in and Browse on each Sounds slot into one joined control, and the Sounds page now says how to drop files until something is replaced
 - Changed Merge sounds to start ready: each mod's column shows how many sounds it plays, a pick shows Plays only where chosen, and the banks are plain lists under each hero
+- Changed labels, toasts, and notes across the app to sentence case with plainer wording
+- Changed the default blue in tooltips, badges, focus rings, and selected rows to follow the chosen accent
+- Added a click sound to right-click menu items, with a stronger close on Delete

@@ -231,7 +231,7 @@ const QuickOrganizeOverlay = ({
                                 <BsFiletypeRaw />
                             </div>
                             <div className="qo-title">
-                                <h2>Quick Copy - No Processing Needed</h2>
+                                <h2>Quick copy, no processing needed</h2>
                                 <p className="file-info">
                                     {paths.length} PAK file{paths.length > 1 ? 's' : ''} (Audio/Config)
                                 </p>

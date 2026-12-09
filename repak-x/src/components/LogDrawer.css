@@ -427,7 +427,7 @@
   color: var(--text-secondary);
   font-size: 0.68rem;
   letter-spacing: 0.03em;
-  text-transform: uppercase;
+  text-transform: none;
   background: var(--field-bg);
   border-radius: 3px;
   padding: 1px 5px;

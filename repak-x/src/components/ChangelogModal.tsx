@@ -142,7 +142,7 @@ export default function ChangelogModal({
 
                     <div className="modal-footer">
                         <button className="btn-primary" onClick={onClose}>
-                            Got it!
+                            Got it
                         </button>
                     </div>
                 </motion.div>

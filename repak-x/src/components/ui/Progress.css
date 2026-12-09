@@ -50,7 +50,7 @@
 .repakx-progress.default { --progress-color: #3f3f46; }
 [data-theme="dark"] .repakx-progress.default { --progress-color: #a1a1aa; }
 
-.repakx-progress.primary { --progress-color: #006fee; }
+.repakx-progress.primary { --progress-color: var(--accent-primary); }
 .repakx-progress.secondary { --progress-color: #7828c8; }
 .repakx-progress.success { --progress-color: #17c964; }
 .repakx-progress.warning { --progress-color: #f5a524; }

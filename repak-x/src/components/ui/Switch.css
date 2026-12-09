@@ -23,7 +23,7 @@
 }
 
 .repakx-switch-control:focus-visible {
-  outline: 2px solid rgba(74, 158, 255, 0.8);
+  outline: 2px solid color-mix(in srgb, var(--accent-primary) 80%, transparent);
   outline-offset: 3px;
   border-radius: 999px;
 }
