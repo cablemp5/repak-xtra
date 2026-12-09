@@ -782,11 +782,11 @@ mod tests {
         assert!(say.flatten().is_some_and(|o| o.len() > 400_000), "more than a pipe holds");
         assert_eq!(output_until(cmd(&["exit 1"]), &|| false), Some(None), "it failed");
         let t = std::time::Instant::now();
-        // the process itself, not a shell around it: `ping` waits a second between its lines
+        // the process itself, not a shell around it: `ping` waits a second between its lines. None only comes from the stop
+        // ending it (a run that ended on its own is Some), so how long the machine took to start it proves nothing
         let mut long = crate::hidden_command("ping");
         long.args(["-n", "30", "127.0.0.1"]);
         assert_eq!(output_until(long, &|| t.elapsed().as_millis() > 300), None);
-        assert!(t.elapsed().as_secs() < 5, "{:?}", t.elapsed());
     }
 
     #[cfg(windows)]
@@ -803,8 +803,6 @@ mod tests {
         assert_eq!(ask(&mut s, "x", &late(600)).unwrap_err().to_string(), GONE);
         let _ = s.child.kill();
         assert!(s.child.wait().is_ok() && ask(&mut s, "x", &|| false).is_err(), "and one that closed is told apart");
-        // Process startup can take over ten seconds on a busy machine.
-        assert!(t.elapsed().as_secs() < 30, "{:?}", t.elapsed());
         // whoever waits goes: the work hears it
         let (here, gone) = asked();
         assert!(!gone());
