@@ -3,7 +3,7 @@
 .ko { flex: 1; min-height: 0; display: flex; margin-top: 24px; animation: t-page-from-right var(--page-slide-dur) var(--page-slide-ease) backwards; }
 .ko[hidden] { display: none; }
 
-.ko-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: 250px minmax(0, 1fr) 320px; }
+.ko-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: 300px minmax(0, 1fr) 320px; }
 /* a narrow window (the 1200px minimum at a 110% or 125% UI scale): slimmer side columns, so the stage keeps its room */
 @media (max-width: 1000px) { .ko-grid { grid-template-columns: 200px minmax(0, 1fr) 280px; } }
 .ko-h { margin: 0; font-size: 16px; font-weight: 600; color: var(--text-primary); }

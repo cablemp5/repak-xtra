@@ -449,6 +449,8 @@ function App() {
 
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set())
   const [modsToInstall, setModsToInstall] = useState<any[]>([])
+  const [koBuilt, setKoBuilt] = useState<string[]>([]) // repakxtra: the files the KO Editor just built (its install card does not offer a preview for them)
+  useEffect(() => { if (!panels.install) setKoBuilt([]) }, [panels.install]) // gone with the card, so a later drop of the same file ticks it again
   // Mirror of the log bus (see utils/uiLog.ts). The bus owns the entries so any
   // component can log without prop drilling; App only re-renders the drawer.
   const [modLoadingProgress, setModLoadingProgress] = useState(0) // 0-100 for progress, -1 for indeterminate
@@ -3903,6 +3905,7 @@ function App() {
         <InstallModPanel
           characterData={characterData} // repakxtra: hero portraits for heroes newer than the bundled list
           mods={modsToInstall}
+          koBuilt={koBuilt}
           allTags={allTags}
           folders={folders}
           currentFolderId={selectedFolderId}
@@ -4250,6 +4253,7 @@ function App() {
         <KoEditor alert={alert} blocked={gameLocked} onInstall={async path => {
           const parsed = await invoke<DroppedModParse[]>('parse_dropped_files', { paths: [path] })
           if (!parsed.length) throw new Error('The generated KO prompt could not be opened for installation.')
+          setKoBuilt(parsed.map(m => m.path))
           setModsToInstall(parsed)
           setPanel('install', true)
         }} onReplace={(oldPath, path) => handleConfirmUpdate(true, false, { mod: mods.find(m => m.path === oldPath) ?? { path: oldPath }, newSourcePath: path })} />{/* repakxtra: KO Editor view */}

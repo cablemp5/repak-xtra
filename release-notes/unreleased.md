@@ -173,3 +173,5 @@
 - Fixed screen shake and FOV slider mods getting Needs update or being changed by the Mod Updater: it reads each mod's files right before any change, refuses one it cannot read with Try again, never overwrites a file, and never retires one it could not verify
 - Changed installs and updates started while another runs to wait their turn, each with its own toast line
 - Changed every confirm ask to open as a card at its button, with the question, one line on what happens, Cancel, and the action
+- Changed the KO Editor hero list to be wider so names and picks fit on one line
+- Fixed a KO prompt built in the KO Editor offering a preview on the install card

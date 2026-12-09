@@ -51,6 +51,8 @@ type Props = {
   onNewFolder: (callback: (name: string) => void) => void
   onMergeHybrid?: (path1: string, path2: string) => void
   characterData?: CharacterDataEntry[]
+  /** Files the KO Editor just built: they are not offered a preview (the card leaves the box unticked). */
+  koBuilt?: string[]
 }
 
 /** The dropdown's value for the mods folder itself (an empty value reads as nothing picked). */
@@ -181,7 +183,7 @@ function Cover({ id, rev, image }: { id: string; rev?: number; image?: string })
   return url ? <img src={url} alt="" /> : null
 }
 
-export default function InstallPanel({ mods, folders = [], currentFolderId, onCreateFolder, onInstall, onCancel, onNewFolder, onMergeHybrid, characterData }: Props) {
+export default function InstallPanel({ mods, folders = [], currentFolderId, onCreateFolder, onInstall, onCancel, onNewFolder, onMergeHybrid, characterData, koBuilt }: Props) {
   useHeroImages()
   const heroes = characterData?.length ? characterData : (bundledHeroes as CharacterDataEntry[])
   const loadouts = useLoadouts()
@@ -196,7 +198,7 @@ export default function InstallPanel({ mods, folders = [], currentFolderId, onCr
   const titleRef = useRef<HTMLInputElement>(null)
   const [label, setLabel] = useState(OTHER)
   const [naming, setNaming] = useState(false) // the collection picker's + New collection: a name field in its place
-  const [previewPick, setPreviewPick] = useState<boolean | null>(null) // null: untouched, on unless every mod is raw (audio has nothing to render)
+  const [previewPick, setPreviewPick] = useState<boolean | null>(null) // null: untouched, on unless every mod is raw (audio has nothing to render) or built in the KO Editor
   const [open, setOpen] = useState<Set<string>>(new Set()) // mod rows showing their details, by row
   // A second drop while open adds to the list: rows already here keep what was typed or switched
   useEffect(() => {
@@ -227,7 +229,7 @@ export default function InstallPanel({ mods, folders = [], currentFolderId, onCr
   const koPortraits = useKoPortraits(koMods)
   const picked = mods.map((_, i) => i).filter(i => settings[i]?.enabled !== false)
   const count = picked.length
-  const preview = previewPick ?? (count === 0 || picked.some(i => mods[i].contains_uassets !== false))
+  const preview = previewPick ?? (count === 0 || picked.some(i => mods[i]?.contains_uassets !== false && !koBuilt?.includes(mods[i]?.path ?? '')))
   // A skin table mod names no hero in its files: its table is read for the one hero whose skins it changes
   // (xtra_skin_table_hero, a few seconds), and that hero's shape draws on the cover
   const [tableHero, setTableHero] = useState<Record<string, string | null>>({})
