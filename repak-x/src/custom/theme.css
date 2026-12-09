@@ -343,6 +343,8 @@ html[data-show-header-icons] .header-actions-right .btn-vfx svg { margin-right: 
 .xtra-menu.view-menu-list { right: 0; width: 200px; }
 .view-menu-item { display: inline-flex; align-items: center; gap: 12px; }
 .view-menu-item svg { color: var(--text-secondary); }
+/* Group by loadout is switched off by pressing it again, unlike a picked view */
+.view-menu-list .xtra-item[role="menuitemcheckbox"][aria-checked="true"] { cursor: pointer; }
 @container modheader (max-width: 800px) {
   .center-header .view-switcher { display: none; }
   .center-header .view-menu { display: block; }
@@ -423,6 +425,12 @@ html[data-show-header-icons] .header-actions-right .btn-vfx svg { margin-right: 
 .lib-head { grid-column: 1 / -1; flex: none !important; box-sizing: border-box; height: 40px; padding: 6px 12px 2px 14px; }
 .lib-head .vf-grp-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lib-head .vf-grp-count { flex: none; }
+/* Select all on a heading: Clear's quiet pill, at the end of the line */
+.lib-head { display: flex; align-items: center; gap: 8px; }
+.lib-head-pick { flex: none; height: 24px !important; min-height: 0 !important; padding: 0 8px !important; border: none !important; border-radius: 999px !important;
+  background: transparent !important; color: var(--text-secondary) !important; font-size: 12px !important; font-weight: 500 !important; line-height: 1 !important; white-space: nowrap; }
+.lib-head-pick:hover, .lib-head-pick[data-picked="true"] { color: var(--text-primary) !important; }
+.lib-head-pick:hover { background: var(--quiet-hover) !important; }
 /* Stands in for the rows a long list does not mount (custom/virtualRows.ts): a whole row of a grid */
 .mod-list-spacer { grid-column: 1 / -1; flex: none; pointer-events: none; }
 /* the browser's scroll anchoring would move the list each time a spacer above the rows changes height */
@@ -3837,3 +3845,21 @@ html[data-motion="off"] .ms-cell.is-picked .ms-check { animation: none; }
 .opacity-row input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; margin-top: -4px; border-radius: 50%; background: #fff;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.5); }
 .opacity-value { min-width: 3ch; text-align: right; font-variant-numeric: tabular-nums; color: var(--text-secondary); }
+/* ---------- Loadouts list on the page scale (DESIGN.md, Page scale): 18 / 600 section titles with a 14 / 400 note, 42 / 36
+   segmented controls, 36px tools, 24px gutter and gaps. Cards keep their pictures; only their type and tools move. ---------- */
+.lo-home .lo-body { padding: 24px 24px 32px; gap: 24px; }
+.lo-home .lo-group-head { align-items: center; min-height: 36px; font-size: 18px; font-weight: 600; letter-spacing: -0.005em; color: var(--text-primary); }
+.lo-home .lo-group-name { font-size: 18px; font-weight: 600; letter-spacing: -0.005em; line-height: 24px; }
+.lo-home .lo-group-head .lo-group-count { display: inline !important; min-width: 0; height: auto !important; padding: 0 !important; border-radius: 0; background: none;
+  font-size: 14px; font-weight: 400; line-height: 20px !important; color: var(--text-secondary); text-box: normal; }
+.lo-home .lo-group-head .lo-group-count > * { text-box: normal; }
+.lo-home .lo-screen-head .mod-state-filter { height: auto !important; align-items: stretch; }
+.lo-home .lo-screen-head .mod-state-filter button { height: 36px !important; }
+.lo-home .lo-zoom .lo-icon { width: 36px; height: 36px !important; border-radius: 8px !important; }
+.lo-home .lo-zoom-value { height: 36px; border-radius: 8px; font-size: 13px; font-weight: 500; }
+:is(.lo-home, .lo-drag-ghost-inner) .lo-card-tools .lo-icon, .lo-home .lo-group-head .lo-icon { width: 36px; height: 36px !important; border-radius: 8px !important; }
+.lo-home .lo-group-fold { width: 36px; height: 36px !important; margin: 0 -8px 0 -12px; border-radius: 8px !important; }
+:is(.lo-home, .lo-drag-ghost-inner) .lo-card-title :is(h3, .lo-rename) { font-size: 13px; }
+.lo-home .lo-group-rename { height: 36px; font: 600 18px/24px var(--font-primary); letter-spacing: -0.005em; }
+.lo-home .bi-sub { font-size: 14px; font-weight: 400; letter-spacing: 0; }
+:is(.lo-home, .lo-drag-ghost-inner) .lo-expand { height: 36px !important; border-radius: 8px !important; font-size: 13px !important; font-weight: 500; }

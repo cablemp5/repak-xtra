@@ -1,3 +1,4 @@
+- Changed the Loadouts page to the Library and Nexus Mods page scale: 18 point collection titles with a quiet count, taller segmented controls, and 36 pixel buttons and tools
 - Fixed a loadout card's preview covering its type label while it slides in
 - Fixed a folder scan that could accept a list read while a mod change was running
 - Fixed the Mod Updater accepting archives with missing or overlapping files
@@ -58,6 +59,7 @@
 - Changed Set up previews to install the kit and Blender at the same time on a new PC, each with its own progress line
 - Reduced the wait for the preview list, kit checks, and the first 3D view
 - Changed the header toolbar buttons to drop to icons with tooltips when the window gets narrow, keeping Launch labeled
+- Changed the KO Editor to the Library page scale: 40 pixel color rows split by hairlines, 36 pixel buttons and fields, and a taller Grid and Scene switch
 - Fixed dialogs and modals overlapping the top title bar
 - Added Clear all with an in-place confirmation to the Sounds tab, moved Built-in and Replace next to Clear with a divider, and shortened the drop hint
 - Changed toasts to wait underneath a dialog that opens over them, with their timers paused
@@ -189,6 +191,7 @@
 - Fixed the Galacta Converter's busy message in Settings > Storage naming a step instead of the mod it is converting
 - Added an icon to the Other group of heroes in the KO Editor
 - Added a Window opacity slider to Settings > Interface that makes the whole window see-through from 50% to 100% and keeps it across restarts
+- Added Group by loadout to the Library's view menu, next to Grid, Compact grid, and List, and a Select all on each loadout heading that checks every mod in that loadout, folded or not
 - Changed the Sounds page to follow the Library's layout: a rail of group names, rows with a hairline between them, and an Add folder button in the toolbar in place of the Drop a folder box
 - Changed Built in and Browse on each Sounds slot into one joined control, and the Sounds page now says how to drop files until something is replaced
 - Changed Merge sounds to start ready: each mod's column shows how many sounds it plays, a pick shows Plays only where chosen, and the banks are plain lists under each hero

@@ -171,7 +171,7 @@ const LoadoutCard = memo(function LoadoutCard({ p, l, groupBy, canGenerate, busy
           ) : (
             <span className="lo-card-name">
               <h3 title={`${l.name} (double-click or F2 to rename)`} onDoubleClick={() => onStartRename(l)}>{l.name}</h3>
-              <button type="button" className="lo-icon lo-card-pen" title="Rename" aria-label={`Rename ${l.name}`} onClick={() => onStartRename(l)}>
+              <button type="button" className="lo-card-pen lo-icon" title="Rename" aria-label={`Rename ${l.name}`} onClick={() => onStartRename(l)}>
                 <Pencil size={12} />
               </button>
             </span>
@@ -564,7 +564,7 @@ function LoadoutsHome(p: LoadoutProps) {
   }
 
   return (
-    <div className="lo-screen" aria-label="Loadouts" data-small={cardZoom < 0.8 || undefined} style={{ '--lo-card-zoom': cardZoom } as CSSProperties}>
+    <div className="lo-screen lo-home" aria-label="Loadouts" data-small={cardZoom < 0.8 || undefined} style={{ '--lo-card-zoom': cardZoom } as CSSProperties}>
       {hidden}
       {/* repakxtra: three parts that never collide: the title row and the view controls on top, the actions on their own
           row under the title (one line of nine buttons wrapped unevenly at most window widths) */}

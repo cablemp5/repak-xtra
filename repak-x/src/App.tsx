@@ -7,7 +7,7 @@ import { open } from '@tauri-apps/plugin-dialog'
 import { listen } from '@tauri-apps/api/event'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useDebouncedCallback } from 'use-debounce'
-import { ArrowUpDown, Atom, Check, FolderInput, FolderPlus, Grid3x3, Layers, LayoutGrid, List, PanelRight, Play, RefreshCw, Search, Settings, Tag, ToggleLeft, ToggleRight, Toolbox, Trash2, TriangleAlert, X } from 'lucide-react' // repakxtra: one icon set
+import { ArrowUpDown, Atom, Check, FolderInput, FolderPlus, Grid3x3, Layers, LayoutGrid, List, ListTree, PanelRight, Play, RefreshCw, Search, Settings, Tag, ToggleLeft, ToggleRight, Toolbox, Trash2, TriangleAlert, X } from 'lucide-react' // repakxtra: one icon set
 import Checkbox from './components/ui/Checkbox'
 import ModDetailsPanel from './components/ModDetailsPanel'
 import ModsList from './components/ModsList'
@@ -74,7 +74,7 @@ import VfxNotice, { VfxDot } from './custom/vfx/VfxNotice' // repakxtra: the gam
 import { blockedReason, showKeptOff } from './custom/safeOff' // repakxtra: mods turned off because they can crash stay off
 import { canUpdateVfx, checkVfxModInPlace, updateVfxModInPlace } from './custom/vfx/quick' // repakxtra: Update VFX in the right-click menu
 import { checkKoMod, forgetKoMods, knownKoMod, openInKoEditor } from './custom/ko/openMod' // repakxtra: Open in KO Editor in the right-click menu
-import { revealSection, setSection, useLibrarySections } from './custom/librarySections' // repakxtra: the Library's mods under their loadouts
+import { revealSection, setSection, toggleGroup, useLibrarySections } from './custom/librarySections' // repakxtra: the Library's mods under their loadouts
 import { PREF_TOGGLED, type PrefToggled, fewerPopups, liteOn, newDefaultsOnce, prefOn, setPref } from './custom/uiPrefs' // repakxtra
 import { reportSource } from './custom/setupReport' // repakxtra: Copy setup report reads the live list
 import { oneAtATime } from './custom/oneAtATime' // repakxtra
@@ -2746,6 +2746,8 @@ function App() {
     setSelectedMods(new Set(mods.map(m => m.path)))
   }
 
+  const selectGroup = useCallback((paths: string[]) => setSelectedMods(prev => toggleGroup(prev, paths)), []) // repakxtra: a loadout heading's Select all
+
   const handleDeselectAll = () => {
     setSelectedMods(new Set())
   }
@@ -4467,7 +4469,7 @@ function App() {
                     { id: 'grid', label: 'Grid', icon: <LayoutGrid size={20} /> },
                     { id: 'compact', label: 'Compact grid', icon: <Grid3x3 size={20} /> },
                     { id: 'list', label: 'List', icon: <List size={20} /> },
-                  ]} />
+                  ]} group={{ label: 'Group by loadout', icon: <ListTree size={20} />, on: sectioned, onToggle: () => setPref('library-sections', !sectioned) }} />
                   <button
                     onClick={toggleRightPanel}
                     className={`btn-ghost btn-square ${isRightPanelOpen ? 'active' : ''}`} /* repakxtra: lit while the details panel is open */
@@ -4605,6 +4607,7 @@ function App() {
               <ModsList
                 mods={shownMods}
                 sections={sections} // repakxtra
+                onSelectGroup={selectGroup}
                 viewMode={viewMode}
                 selectedMod={selectedMod}
                 selectedMods={selectedMods}

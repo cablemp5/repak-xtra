@@ -176,3 +176,22 @@ html[data-motion="off"] .ko-random-more .lo-new-chev { transition: none; }
 
 .ko-stage .ko-preview-options { position: absolute; z-index: 1; top: 12px; left: 12px; margin: 0; }
 .ko-stage .ko-preview-options .ob-seg { background: var(--bg-dark); border: 1px solid var(--panel-border); }
+
+/* ---------- the KO Editor on the page scale (DESIGN.md, Page scale): 14 / 600 group labels in a 32 row, 40px list rows split by
+   hairlines, 36px controls, a 42 / 36 segmented control. The column titles already match the Library's rail title (16 / 600). ---------- */
+.ko .ko-col-head { height: 48px; padding-bottom: 12px; }   /* a 36px row and 12 under the title, with or without Reset all */
+.ko .ko-group-head, .ko .ko-hero-group .ko-group-head, .ko .ko-hero-group:first-child .ko-group-head, .ko .ko-roles > .ko-group-head:first-child { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 8px; font-size: 14px; }
+.ko .ko-group-head { margin-top: 8px; }
+.ko .ko-hero-group:first-child .ko-group-head, .ko .ko-roles > .ko-group-head:first-child { margin-top: 0; }
+.ko .ko-roles { gap: 0; }
+.ko .ko-roles > .ko-role, .ko .ko-roles > .ko-role.is-ghost { min-height: 40px; border-radius: 0; border-bottom: 1px solid var(--panel-border); }
+.ko .ko-roles > .ko-role:last-child { border-bottom: 0; }   /* the Output block under the list has its own hairline */
+.ko .ko-role-name { font-weight: 400; }
+.ko .ko-hex { height: 36px; border-radius: 8px; }
+.ko .ko-reset { width: 36px; height: 36px; border-radius: 8px; }
+.ko .ko-random-control > .lo-text-btn { height: 36px !important; min-height: 0 !important; }
+.ko .ko-random-control > .ko-random-more { width: 36px; }
+.ko .ko-preview-options .ob-seg { padding: 2px; border-radius: 8px; }
+.ko .ko-preview-options .ob-seg button { height: 36px; font-weight: 500; }
+.ko .ko-colors .fp-clear { height: 36px !important; padding: 0 12px !important; border-radius: 8px !important; font-size: 13px !important; }
+.ko .ko-phases { top: 28px; }   /* clear of the 20px slider, which ends at 28px in the 36px row */
