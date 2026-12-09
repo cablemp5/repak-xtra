@@ -50,7 +50,7 @@ function FoldButton({ name, folded, onFold }: { name: string; folded: boolean; o
     </button>
   )
 }
-const NO_HERO = 'No Hero'
+const NO_HERO = 'No hero'
 
 /** The hero most of the given mods belong to, or undefined when none has a detected hero. */
 function topHero(keys: string[], byKey: Map<string, Mod>, details: LoadoutProps['modDetails']) {
@@ -70,7 +70,7 @@ function topHero(keys: string[], byKey: Map<string, Mod>, details: LoadoutProps[
 const heroOf = (l: Loadout, byKey: Map<string, Mod>, details: LoadoutProps['modDetails']) =>
   topHero(l.on, byKey, details) ?? topHero(l.scope, byKey, details) ?? NO_HERO
 
-/** Hero sections, A to Z with "No Hero" last. */
+/** Hero sections, A to Z with "No hero" last. */
 function byHero(list: Loadout[], heroOfL: (l: Loadout) => string) {
   const map = new Map<string, Loadout[]>()
   for (const l of list) map.set(heroOfL(l), [...(map.get(heroOfL(l)) ?? []), l])

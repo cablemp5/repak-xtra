@@ -341,7 +341,7 @@
 .setting-section h3 {
   margin: 0;
   font-size: 0.9rem;
-  text-transform: uppercase;
+  text-transform: none;
   letter-spacing: 0.05em;
   color: var(--accent-primary);
   opacity: 0.9;
