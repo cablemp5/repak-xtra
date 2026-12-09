@@ -6,7 +6,10 @@ import { Check, ChevronDown } from 'lucide-react'
 
 export type ViewMode = { id: string; label: string; icon: React.ReactNode }
 
-export default function ViewModeMenu({ modes, value, onChange }: { modes: ViewMode[]; value: string; onChange: (id: string) => void }) {
+/** `group`: a choice that goes with any view (rows grouped under their loadouts), checked on its own beneath the views. */
+export type ViewGroup = { label: string; icon: React.ReactNode; on: boolean; onToggle: () => void }
+
+export default function ViewModeMenu({ modes, value, onChange, group }: { modes: ViewMode[]; value: string; onChange: (id: string) => void; group?: ViewGroup }) {
   const [open, setOpen] = useState(false)
   const wrap = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -18,10 +21,11 @@ export default function ViewModeMenu({ modes, value, onChange }: { modes: ViewMo
     return () => { document.removeEventListener('mousedown', outside); window.removeEventListener('keydown', esc, true) }
   }, [open])
   const current = modes.find(m => m.id === value) ?? modes[0]
+  const label = `View: ${current?.label}${group?.on ? ', grouped by loadout' : ''}`
   return (
     <div className="view-menu" ref={wrap}>
       <button type="button" className="btn-ghost view-menu-btn" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(v => !v)}
-        aria-label={`View: ${current?.label}`} title={`View: ${current?.label}`}>
+        aria-label={label} title={label}>
         {current?.icon}<ChevronDown size={13} aria-hidden="true" />
       </button>
       {open && (
@@ -32,6 +36,13 @@ export default function ViewModeMenu({ modes, value, onChange }: { modes: ViewMo
               <span className="view-menu-item">{m.icon}{m.label}</span>{m.id === value && <Check size={14} aria-hidden="true" />}
             </button>
           ))}
+          {group && (<>
+            <div className="context-menu-separator" role="separator" />
+            <button type="button" role="menuitemcheckbox" aria-checked={group.on} className="xtra-item"
+              onClick={() => { group.onToggle(); setOpen(false) }}>
+              <span className="view-menu-item">{group.icon}{group.label}</span>{group.on && <Check size={14} aria-hidden="true" />}
+            </button>
+          </>)}
         </div>
       )}
     </div>
