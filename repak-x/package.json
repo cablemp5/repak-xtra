@@ -6,7 +6,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test:unit": "node scripts/run-asserts.mjs && node scripts/check-loadout-warnings.mjs && node scripts/check-preview-queue.mjs && node scripts/check-repair-policy.mjs && node scripts/reflow-license.mjs --self-test",
+    "test:unit": "node scripts/run-asserts.mjs && node scripts/check-loadout-warnings.mjs && node scripts/check-preview-queue.mjs && node scripts/check-mod-op-line.mjs && node scripts/check-repair-policy.mjs && node scripts/reflow-license.mjs --self-test",
     "test:release-notes": "node scripts/check-release-notes.mjs"
   },
   "dependencies": {

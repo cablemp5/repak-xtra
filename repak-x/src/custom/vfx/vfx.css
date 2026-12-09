@@ -70,10 +70,9 @@
 .vf-pick { flex: 1; min-width: 0; min-height: 40px; display: flex !important; align-items: center; gap: 12px !important; cursor: pointer; }
 .vf-pick .repakx-checkbox-label { min-width: 0; flex: 1; display: flex; }
 .vf-row-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; color: var(--text-primary); }
-.vf-row:not(.is-picked) .vf-row-name { font-weight: 400; color: var(--text-secondary); }
-.vf-row:not(.is-picked):hover .vf-row-name { color: var(--text-primary); }
-/* the mod being updated: its name shimmers (theme.css .t-shimmer), still cut with an ellipsis */
-.vf-row-name.t-shimmer { display: block; }
+/* on is the bold white name above, off is gray: the mod's state without a dot */
+.vf-row-name.is-off { font-weight: 400; color: var(--text-secondary); }
+.vf-row:hover .vf-row-name.is-off { color: var(--text-primary); }
 /* the loadouts holding it: a quiet tag the size of the Library's, the first name and how many more */
 /* will only partly update (old Niagara files left out): the Library's Needs VFX update badge look, so it reads as that kind
    of warning; the footer says it once more for the picked mods */
@@ -114,6 +113,8 @@ button.vf-pill.is-failed { color: #f59a42 !important; background: color-mix(in s
 /* a plain fill: it keeps moving through a long step by itself (GlideFill.tsx), so it still reads as working */
 .vf-bar i { display: block; height: 100%; background: var(--accent-primary); }
 .vf-step { margin: 8px 0 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 8px; font-size: 13px; color: var(--text-secondary); }
+/* the step's words shimmer (theme.css .t-shimmer) while it runs, the mod's name stays still; a long message cuts off with an ellipsis */
+.vf-step-text { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* a long message cuts off with an ellipsis, never past the row */
 .vf-step-sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
 
@@ -219,6 +220,12 @@ html[data-motion="off"] .vf-spin { animation: none; }
   display: inline-flex !important; align-items: center; gap: 4px; width: auto !important; flex: none;
 }
 .vf-foot .btn-primary svg { margin-right: 4px; }
+/* nothing ticked or left to update: Update goes quiet, the app's outlined look, until there is something to press */
+.vf-foot .btn-primary.is-quiet { background: transparent !important; border: 1px solid var(--panel-border) !important; color: var(--text-secondary) !important;
+  opacity: 1 !important; box-shadow: none !important; cursor: default; }
+.vf-note-ok { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; font-size: 13px; color: var(--text-secondary); }
+.vf-note-ok svg { flex: none; color: #3ecf6e; }
+[data-theme="light"] .vf-note-ok svg { color: #1d7a3f; }
 html[data-motion="off"] .vf-bar i, html[data-motion="off"] .vf-caret, html[data-motion="off"] .vf-grp-caret, html[data-motion="off"] .vf-assets-caret { transition: none; animation: none; }
 html[data-motion="off"] .vf-pill, html[data-motion="off"] .vf-status { animation: none; }
 

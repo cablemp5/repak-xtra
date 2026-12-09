@@ -15,7 +15,8 @@ import { renameSource } from '../nexusSource'
 import { useUiPref } from '../uiPrefs'
 import { useScanRun } from '../scanProgress'
 import { raiseWindow } from '../raiseWindow'
-import { FIXED_EVENT, OPEN_LOADOUT_EVENT, SHOW_MOD_EVENT, fixInVfxWindow, openVfxWindow, type Fixed } from './handoff'
+import { useAlert } from '../../components/AlertHandler'
+import { BATCH_DONE_EVENT, FIXED_EVENT, OPEN_LOADOUT_EVENT, SHOW_MOD_EVENT, fixInVfxWindow, openVfxWindow, type BatchDone, type Fixed } from './handoff'
 import { onRunChange, runLock } from './prefs'
 import { Num } from '../motion'
 import './vfx.css'
@@ -86,6 +87,21 @@ export default function VfxNotice({ mods, reload }: { mods: Mod[]; reload: () =>
         renameSource(nameKey(e.payload.from), nameKey(e.payload.to), nameKey(e.payload.original ?? e.payload.from)) // its Nexus source on both copies
       }
       reloadRef.current()
+    })
+    return () => { un.then(f => f()) }
+  }, [])
+
+  // the Mod Updater finished its batch: said here, since its window is often behind the game or the Library by then
+  const alert = useAlert()
+  const alertRef = useRef(alert)
+  alertRef.current = alert
+  useEffect(() => {
+    const un = listen<BatchDone>(BATCH_DONE_EVENT, e => {
+      if (!e.payload?.text) return
+      // the Open button also keeps it from being skipped with Minimal toasts: it is the answer to a run he started
+      const action = { label: 'Open', onClick: () => { void openVfxWindow() } }
+      if (e.payload.problem) alertRef.current.warning('Mod Updater finished', e.payload.text, { action })
+      else alertRef.current.success('Mod Updater finished', e.payload.text, { action })
     })
     return () => { un.then(f => f()) }
   }, [])

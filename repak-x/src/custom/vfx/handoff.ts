@@ -12,6 +12,14 @@ const KEY = 'repakxtra-vfx:queue'
 export type Handoff = { paths: string[]; start: boolean; at: number; banner?: boolean }
 export type Fixed = { from: string; to: string; /** loadouts move from the original to the update (a no-op when the update kept the name) */ swap: boolean; /** where the original went (_BROKEN, _ORIGINAL, or kept) */ original?: string }
 export const FIXED_EVENT = 'repakxtra:vfx-fixed'
+/** The Mod Updater's Failed Delete asks the Library to delete mods (its own delete: the game-open dialog, an Undo toast) and
+ *  hears which went. The updater never invokes a delete itself (scripts/check-updater-door.mjs). */
+export const DELETE_EVENT = 'repakxtra:vfx-delete'
+export const DELETED_EVENT = 'repakxtra:vfx-deleted'
+export type Deleted = { paths: string[]; of: number }
+/** The Mod Updater finished its batch: the main window says so in a toast, since the updater is a window of its own. */
+export type BatchDone = { text: string; problem: boolean }
+export const BATCH_DONE_EVENT = 'repakxtra:vfx-batch-done'
 
 export const sendToVfx = (paths: string[], start: boolean, banner = false) => localStorage.setItem(KEY, JSON.stringify({ paths, start, at: Date.now(), banner } satisfies Handoff))
 

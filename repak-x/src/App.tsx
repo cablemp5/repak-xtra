@@ -25,6 +25,7 @@ import { AuroraText } from './components/ui/AuroraText'
 import { AlertProvider, useAlert } from './components/AlertHandler'
 import { type SettingsPage, modId, showInLibrary, useScreenLinks } from './custom/showInLibrary' // repakxtra
 import { offerUndoDelete, type TrashedMod } from './custom/undoDelete'
+import { DELETE_EVENT, DELETED_EVENT, type Deleted } from './custom/vfx/handoff' // repakxtra: the Mod Updater's Failed Delete
 import { checkUnreadable } from './custom/unreadable' // repakxtra
 import { holdKeys } from './custom/holdKeys' // repakxtra
 import InstallButton from './custom/InstallButton' // repakxtra
@@ -77,7 +78,7 @@ import { revealSection, setSection, useLibrarySections } from './custom/libraryS
 import { PREF_TOGGLED, type PrefToggled, fewerPopups, liteOn, newDefaultsOnce, prefOn, setPref } from './custom/uiPrefs' // repakxtra
 import { reportSource } from './custom/setupReport' // repakxtra: Copy setup report reads the live list
 import { oneAtATime } from './custom/oneAtATime' // repakxtra
-import { finishInstallLoadout, sameRow, type SameMod } from './custom/installLoadout'
+import { finishInstallLoadout, sameRow, takeInstallLoadout, type InstallTicket, type SameMod } from './custom/installLoadout'
 import SetupButton from './custom/SetupPanel'
 import { openInstallSetup, type Install, type Launcher } from './custom/InstallPicker' // repakxtra
 import { REPAKXTRA_VERSION, latestRelease, versionTag } from './custom/version'
@@ -147,6 +148,7 @@ import CreditsPanel from './components/CreditsPanel'
 import ToolsPanel from './components/ToolsPanel'
 import Wordmark from './custom/Wordmark' // repakxtra: the logo
 import { plural } from './custom/modName' // repakxtra: "1 mod", "3 mods"
+import { inLine, takeTurn, whenIdle } from './custom/modOpLine' // repakxtra: installs and updates run one at a time
 import ConflictsPanel from './custom/ConflictsPanel' // repakxtra: in place of Repak X's ClashPanel (grouped, in words)
 import { namesMore } from './custom/crashTimeline' // repakxtra
 import { keepThisOne, setModsBlocked } from './custom/keepOne' // repakxtra: Use only this one
@@ -1454,6 +1456,10 @@ function App() {
     // Close modal first
     setUpdateModState(prev => ({ ...prev, isOpen: false }))
 
+    // repakxtra: an install or update still running: this one waits its turn, its own toast says so (custom/modOpLine.ts)
+    const waiting = inLine() > 0 ? alert.showAlert({ color: 'default', title: 'Updating mod', description: `${mod.custom_name || nameKey(mod.path)}, waiting for the one before`, isLoading: true, duration: 0 }) : -1
+    await takeTurn(async () => {
+    if (waiting >= 0) alert.dismissAlert(waiting)
     try {
       setStatus(`Updating ${mod.custom_name || 'mod'}...`)
       setModLoadingProgress(-1)
@@ -1488,9 +1494,9 @@ function App() {
       uiLog.error('Mods', `Could not update ${mod.custom_name || 'mod'}: ${e}`)
       alert.error('Update failed', String(e))
     } finally {
-      setIsModsLoading(false)
-      setModLoadingProgress(0)
+      whenIdle(() => { setIsModsLoading(false); setModLoadingProgress(0) }) // another one in line keeps the bar
     }
+    })
   }
 
   // Bridge the log drawer to the backend. Kept in its own effect and mounted
@@ -1553,8 +1559,7 @@ function App() {
     const unlistenComplete = listen('install_complete', (event: any) => {
       // repakxtra: install_complete also ends a failed install, so its own result toast says how it went
       if (!event.payload?.failed?.length && !event.payload?.all_failed) { uiLog.success('Install', 'Installation complete'); setStatus('Installation complete') }
-      setIsModsLoading(false)
-      setModLoadingProgress(0)
+      whenIdle(() => { setIsModsLoading(false); setModLoadingProgress(0) }) // repakxtra: the next one in line keeps the bar
       void showMods(listAfterInstall(event.payload?.request)) // repakxtra: the listing the install flow's own step reads too
     })
 
@@ -2346,6 +2351,33 @@ function App() {
       return false
     }
   }
+
+  // repakxtra: each path its own Recently deleted entry, one Undo for all (the Conflicts panel's duplicates, the Mod Updater's
+  // Failed Delete). Cancel in the game-open or file-in-use dialog stops the rest. Resolves to the paths that went.
+  const deleteMany = async (paths: string[], op: string, gameOp: string, label: (n: number) => string) => {
+    if (gameLocked && !(await gameClosed(gameOp))) return []
+    const done: TrashedMod[] = []
+    for (const path of paths) {
+      const trashId = crypto.randomUUID()
+      try { if (await runOp(op, () => invoke('delete_mod', { path, trashId }), { modes: false })) done.push({ id: trashId, path }); else break } catch (e) { alert.error('Mod not deleted', opText(e)); break }
+    }
+    offerUndoDelete(alert, done, loadMods, undoBlocked, done.length === 1 ? undefined : label(done.length))
+    await loadMods()
+    return done.map(d => d.path)
+  }
+  const stableDeleteMany = useStableCallback(deleteMany)
+  // the Mod Updater's Failed Delete comes here (the updater never deletes itself), and hears which went
+  useEffect(() => {
+    const un = listen<{ paths?: unknown }>(DELETE_EVENT, async e => {
+      const paths = Array.isArray(e.payload?.paths) ? e.payload.paths.filter((p): p is string => typeof p === 'string') : []
+      const { emitTo } = await import('@tauri-apps/api/event')
+      let gone: string[] = []
+      // the updater stays locked until it hears back, so the reply goes out even when the delete throws
+      try { if (paths.length) gone = await stableDeleteMany(paths, 'delete this mod', paths.length === 1 ? 'delete this mod' : 'delete these mods', n => `${n} mods`) }
+      finally { await emitTo('vfx-updater', DELETED_EVENT, { paths: gone, of: paths.length } satisfies Deleted).catch(() => {}) }
+    })
+    return () => { void un.then(f => f()) }
+  }, [])
 
   const togglingModsRef = useRef<Set<string>>(new Set())
   const handleToggleMod = async (modPath: string) => {
@@ -3435,7 +3467,7 @@ function App() {
 
   /** Cancel and Esc on the install panel: it closes and the drop's unpacked archives go (xtra_unpacked.rs). */
   function closeInstallPanel() { setPanel('install', false); invoke('forget_unpacked_archives').catch(() => undefined) }
-  const handleInstallMods = async (sent: InstallModPayload[]) => {
+  const handleInstallMods = async (sent: InstallModPayload[], ticket: InstallTicket = takeInstallLoadout()) => { // repakxtra: its loadout choice, taken as Install is pressed
     const modsWithSettings = sent.filter(m => m.enabled !== false) // repakxtra: left-out archive mods go to the backend only, to be skipped
     setPanel('install', false)
     window.dispatchEvent(new Event('repakxtra-install-started')) // repakxtra: Install was pressed, the first-run tour starts now (FirstRun.tsx)
@@ -3448,8 +3480,10 @@ function App() {
     invoke('discord_set_installing').catch(console.warn)
 
     const modCount = modsWithSettings.length
-    sameMods.current = [] // repakxtra
-    const sameOf = (m: InstallModPayload) => sameRow(sameMods.current, modsWithSettings, m) // repakxtra: left out as already installed
+    const waits = inLine() > 0 // repakxtra: another install or update runs, this one waits its turn (custom/modOpLine.ts)
+    let ownTurn = !waits // its turn has come: only then does a progress event belong to it
+    let sameSeen: SameMod[] | null = null // repakxtra: the left-out list as this install ended, before the next one clears the shared one
+    const sameOf = (m: InstallModPayload) => sameRow(sameSeen ?? sameMods.current, modsWithSettings, m) // repakxtra: left out as already installed
     const isNew = (m: InstallModPayload) => !sameOf(m)
 
     // Start progress bar (indeterminate until backend sends progress events)
@@ -3465,10 +3499,11 @@ function App() {
     let ended = false // a late percent never lands on the finished toast
     const unlistenToastProgress = listen('install_progress', (event: any) => {
       const pct = Math.max(0, Math.min(100, Math.round(Number(event.payload) || 0)))
-      if (installToast >= 0 && !ended) alert.updateToast(installToast, { progressValue: pct })
+      if (installToast >= 0 && !ended && ownTurn) alert.updateToast(installToast, { progressValue: pct })
     })
     const request = `${Date.now()}-${Math.random().toString(36).slice(2)}` // repakxtra: install_complete names it
-    const installed = (async () => {
+    const installed = takeTurn(async () => {
+        sameMods.current = [] // repakxtra
         // Create a promise that resolves when install_complete event fires
         type Outcome = { name: string; source: string; requested?: string; whole?: boolean } // repakxtra
         let stopWaiting = () => {}
@@ -3531,6 +3566,7 @@ function App() {
         // repakxtra: a failed mod is known by the file or archive it came from (its output name may have changed: a
         // priority suffix, a number for Keep both). One that matches no row is still counted and named.
         const { failed: failedList, done: doneList } = await installCompletePromise
+        sameSeen = [...sameMods.current]
         const pathKey = (p: string) => p.replace(/\\/g, '/').toLowerCase()
         const asked = (m: InstallModPayload) => m.customName || m.mod_name || ''
         const sameSource = (m: InstallModPayload) => modsWithSettings.filter(x => isNew(x) && pathKey(x.path) === pathKey(m.path))
@@ -3544,11 +3580,15 @@ function App() {
         const failedNames = [...failed.map(m => asked(m) || nameKey(m.path)),
           ...failedList.filter(f => !failed.some(m => pathKey(m.path) === pathKey(f.source))).map(f => f.requested || f.name)]
         return { count: Math.max(0, modsWithSettings.filter(isNew).length - failed.length), failed, failedNames } // repakxtra: without the ones already installed
-      })().finally(() => { ended = true; unlistenToastProgress.then(u => u()) })
+      }, () => { // its turn: the toast says what it does now, and the Library's bar follows it
+        ownTurn = true
+        setIsModsLoading(true); setModLoadingProgress(-1)
+        if (waits) alert.updateToast(installToast, { description: plural(modCount, 'mod') })
+      }).finally(() => { ended = true; unlistenToastProgress.then(u => u()) })
     installToast = alert.promise(installed, {
         loading: {
           title: 'Installing mods',
-          description: plural(modCount, 'mod'),
+          description: waits ? `${plural(modCount, 'mod')}, waiting for the one before` : plural(modCount, 'mod'),
           progressValue: 0,
         },
         success: (result) => result.failedNames.length ? { // repakxtra: a partial install is a warning that names what is missing
@@ -3608,7 +3648,7 @@ function App() {
         const kept = modsWithSettings.flatMap(m => { const s = sameOf(m); return s ? [{ path: s.path, loadouts: m.loadouts }] : [] })
         const listed = listAfterInstall(request, tagged) // repakxtra: one listing for the loadout step and the reload below
         if (tagged) void showMods(listed) // repakxtra: a listing made for the tags, which nothing has shown yet
-        if (fresh.length || kept.length) await finishInstallLoadout(fresh, alert, kept, listed)
+        if (fresh.length || kept.length) await finishInstallLoadout(fresh, alert, kept, listed, ticket)
         await recordSources(fresh) // repakxtra: Nexus source from the archive name
 
         // Reload in background so alert shows success immediately
@@ -3623,7 +3663,7 @@ function App() {
 
         // Reset DRP status to Idle (or effective mod count if we could easily get it)
         // For now, Idle is safe and functionally correct
-        invoke('discord_set_idle').catch(console.warn)
+        whenIdle(() => invoke('discord_set_idle').catch(console.warn))
 
         // Show warning after success if game is running
         if (gameRunning) {
@@ -3634,8 +3674,8 @@ function App() {
           )
         }
     }, e => { // the failure is the toast's. repakxtra: game open or file in use also asks, and Retry installs again
-      setIsModsLoading(false); setModLoadingProgress(0) // repakxtra: a refused install never sends install_complete, so the bar stops here
-      void retryAfter(e, 'install these mods').then(again => { if (again) void handleInstallMods(sent) })
+      whenIdle(() => { setIsModsLoading(false); setModLoadingProgress(0); invoke('discord_set_idle').catch(console.warn) }) // repakxtra: a refused install never sends install_complete, so the bar and the Discord status stop here
+      void retryAfter(e, 'install these mods').then(again => { if (again) void handleInstallMods(sent, ticket) })
     }).catch(e => console.error('[install] after the install', e))
   }
 
@@ -3887,17 +3927,7 @@ function App() {
           onSetPriority={handleSetPriority}
           onToggleMod={stableToggleMod}
           onKeep={(keep, others) => keepThisOne({ alert, isBlocked: undoBlocked, reload: loadMods }, keep, others)} /* repakxtra */
-          onRemoveDuplicates={async paths => { // repakxtra: Duplicates' copies, each its own Recently deleted entry, one Undo for all
-            if (gameLocked && !(await gameClosed('remove the copies'))) return
-            const done: TrashedMod[] = []
-            for (const path of paths) {
-              const trashId = crypto.randomUUID()
-              if (await runOp('remove this copy', () => invoke('delete_mod', { path, trashId }), { modes: false })) done.push({ id: trashId, path })
-              else break // Cancel stops the rest
-            }
-            offerUndoDelete(alert, done, loadMods, undoBlocked, done.length === 1 ? undefined : `${done.length} duplicate copies`)
-            await loadMods()
-          }}
+          onRemoveDuplicates={async paths => { await deleteMany(paths, 'remove this copy', 'remove the copies', n => `${n} duplicate copies`) }} /* repakxtra: Duplicates' copies, each its own Recently deleted entry, one Undo for all */
           onClose={() => setPanel('clash', false)}
         />
       )}

@@ -43,6 +43,12 @@
 - Fixed folders, the game check, and the folder watcher waiting for every mod's details at launch
 - Fixed an install listing the mods folder 5 times: it now lists it 3 times
 - Reduced repeated progress updates and work-folder cleanup delays in Mod Updater batches
+- Fixed Try again on the Mod Updater's "Part of the mods folder could not be read" doing nothing: it reads the folder again with progress and says what it found
+- Added Delete to the Mod Updater's Failed group: the ticked mods that could not be updated, including ones an older updater renamed _UNSUPPORTED, move to Recently deleted
+- Added a toast when the Mod Updater finishes a batch
+- Changed the Mod Updater's Update button to go quiet when no mod is ticked or left
+- Changed the Mod Updater to shimmer the step text of the mod it is updating instead of the mod's name
+- Changed a mod that is on to show as a bold white name and a mod that is off as gray, in the Mod Updater and in a loadout's mod list, in place of the green dot
 - Cached mod class listings across restarts and refreshed them when companion files changed
 - Deferred background texture checks until the Mod Updater finished its batch
 - Fixed Rotate in 3D waiting 4 to 6 seconds for the exporter on the first plain mod opened: it now starts while the details panel is open
@@ -164,3 +170,4 @@
 - Fixed a mod whose .utoc or .ucas alone changed keeping its old badges until the Library was refreshed
 - Added a tour step for the Mod Updater, KO Editor, Sounds, and Galacta Converter, and the welcome page now counts its steps from the setup it opens
 - Fixed screen shake and FOV slider mods getting Needs update or being changed by the Mod Updater: it reads each mod's files right before any change, refuses one it cannot read with Try again, never overwrites a file, and never retires one it could not verify
+- Changed installs and updates started while another runs to wait their turn, each with its own toast line
