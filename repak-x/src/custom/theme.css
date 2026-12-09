@@ -343,6 +343,8 @@ html[data-show-header-icons] .header-actions-right .btn-vfx svg { margin-right: 
 .xtra-menu.view-menu-list { right: 0; width: 200px; }
 .view-menu-item { display: inline-flex; align-items: center; gap: 12px; }
 .view-menu-item svg { color: var(--text-secondary); }
+/* Group by loadout is switched off by pressing it again, unlike a picked view */
+.view-menu-list .xtra-item[role="menuitemcheckbox"][aria-checked="true"] { cursor: pointer; }
 @container modheader (max-width: 800px) {
   .center-header .view-switcher { display: none; }
   .center-header .view-menu { display: block; }
@@ -423,6 +425,12 @@ html[data-show-header-icons] .header-actions-right .btn-vfx svg { margin-right: 
 .lib-head { grid-column: 1 / -1; flex: none !important; box-sizing: border-box; height: 40px; padding: 6px 12px 2px 14px; }
 .lib-head .vf-grp-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lib-head .vf-grp-count { flex: none; }
+/* Select all on a heading: Clear's quiet pill, at the end of the line */
+.lib-head { display: flex; align-items: center; gap: 8px; }
+.lib-head-pick { flex: none; height: 24px !important; min-height: 0 !important; padding: 0 8px !important; border: none !important; border-radius: 999px !important;
+  background: transparent !important; color: var(--text-secondary) !important; font-size: 12px !important; font-weight: 500 !important; line-height: 1 !important; white-space: nowrap; }
+.lib-head-pick:hover, .lib-head-pick[data-picked="true"] { color: var(--text-primary) !important; }
+.lib-head-pick:hover { background: var(--quiet-hover) !important; }
 /* Stands in for the rows a long list does not mount (custom/virtualRows.ts): a whole row of a grid */
 .mod-list-spacer { grid-column: 1 / -1; flex: none; pointer-events: none; }
 /* the browser's scroll anchoring would move the list each time a spacer above the rows changes height */

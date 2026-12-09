@@ -37,7 +37,7 @@ import { APP_NAME } from '../custom/edition' // repakxtra
 import { useModDrag } from '../custom/modDrag' // repakxtra: drag mods onto a folder in the folder tree
 import './ModDetailsPanel.css'
 import { modBase, rowName } from '../custom/loadoutIdentity' // repakxtra
-import { SectionHead, touchSection, useShowItem, type Sections } from '../custom/librarySections' // repakxtra
+import { SectionHead, allPicked, touchSection, useShowItem, type Sections } from '../custom/librarySections' // repakxtra
 
 type CharacterDataEntry = {
     name: string
@@ -106,6 +106,7 @@ type ModsListProps = {
     dragCount?: (modPath: string) => number // repakxtra: how many mods a drag from this one moves, 0 for none
     mods: ModRecord[]
     sections?: Sections<ModRecord> | null // repakxtra: `mods` under their loadouts (custom/librarySections.tsx)
+    onSelectGroup?: (paths: string[]) => void // repakxtra: a heading's Select all, which checks them or unchecks them when all are
     viewMode: ViewMode
     selectedMod: ModRecord | null
     selectedMods: Set<string>
@@ -612,7 +613,8 @@ export default function ModsList({
     emptyState,
     onDropToFolder,
     dragCount,
-    sections = null
+    sections = null,
+    onSelectGroup
 }: ModsListProps) {
     const lock = useLock() // repakxtra
     const drag = useModDrag((path, folderId) => onDropToFolder?.(path, folderId), path => (onDropToFolder ? dragCount?.(path) ?? 1 : 0)) // repakxtra
@@ -696,7 +698,7 @@ export default function ModsList({
                 ) : (<>
                     {win.top > 0 && <div className="mod-list-spacer" aria-hidden="true" style={{ height: win.top }} />}
                     {items ? items.slice(win.start, win.end).map((it, i) => (it.head
-                        ? <SectionHead key={keys[win.start + i]} head={it.head} onFold={sections!.fold} />
+                        ? <SectionHead key={keys[win.start + i]} head={it.head} picked={allPicked(sections!.members(it.head.id), selectedMods)} onFold={sections!.fold} onPick={id => onSelectGroup?.(sections!.members(id))} />
                         : row(it.mod, keys[win.start + i], it.section)))
                         : mods.slice(win.start, win.end).map((mod, i) => row(mod, keys[win.start + i]))}
                     {win.bottom > 0 && <div className="mod-list-spacer" aria-hidden="true" style={{ height: win.bottom }} />}
