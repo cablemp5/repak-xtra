@@ -119,7 +119,7 @@ mod tests {
         assert_eq!((free(), era().is_some()), (Ok(()), true), "asking is no change");
     }
 
-    /// Council J round 12: a change that starts and ends between era's read of started and its read of running never
+    /// A change that starts and ends between era's read of started and its read of running never
     /// gives the era from before it.
     #[test]
     fn a_change_run_whole_inside_eras_reads_never_gives_the_old_era() {

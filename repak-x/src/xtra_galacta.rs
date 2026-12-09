@@ -5,7 +5,7 @@
 //! For each skin the mod changes: its gameplay mesh (the mod's own, or the game's for a texture mod), every mod file
 //! that mesh reaches through its imports, and the game's own material instances of that mesh that use a mod file, all
 //! under new names in that folder. Only package headers change. Each export keeps its original bytes, because the
-//! library re-encodes textures and mesh material slots a few bytes differently (measured 2026-11-01), and every .uexp
+//! library re-encodes textures and mesh material slots a few bytes differently, and every .uexp
 //! is compared byte for byte with its source before packing. A skin may also link a lobby mesh and a skin card.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -727,7 +727,7 @@ fn cli(args: &[&std::ffi::OsStr]) -> Option<String> {
 
 /// A game package's streamed data (.ubulk) written to `to`. A game patch can ship a mesh's new header without its bulk
 /// data, which the game then keeps reading from the older container, so the extract has none: Black Panther's default
-/// mesh, measured 2026-11-01, has its 3.4 MB of LODs only in pakchunkCharacter. A renamed copy gets no such fallback,
+/// mesh has its 3.4 MB of LODs only in pakchunkCharacter. A renamed copy gets no such fallback,
 /// so it carries the bulk itself. Found by chunk id (the package's CityHash64, chunk type 2), newest container first,
 /// the way the game looks. Only meshes need it: material instances have no bulk data, the mod brings its textures.
 fn game_bulk(paks: &Path, package: &str, to: &Path) -> Result<(), String> {
@@ -1221,7 +1221,7 @@ fn install(base: &Path, dir: &Path, stem: &str, on: bool) -> Result<(PathBuf, Un
 /// Galacta's manifest, Content/Marvel/ProjectGalacta/skins.galacta, which the game reads when it exists, else skins.txt.
 /// Its Companion App writes both with the same text, so this does too. One line per mod skin, CRLF:
 /// hero|skin|mesh object|name|author|form|lobby mesh object|portrait object (1.7, compared with the app's own file and
-/// the game's GAL_SkinCatalog, 2026-12-07, the format is not documented). 1.6 wrote the first 6 fields and the game pads a
+/// the game's GAL_SkinCatalog, the format is not documented). 1.6 wrote the first 6 fields and the game pads a
 /// short line, so other tools' lines stay as they are. Galacta skips a line without the form number (TargetSculptID, 0 for
 /// a hero with one form), which older app versions left out, so a kept line without it gets "|0".
 /// Replace entries for the exact mesh object so mods with the same display name remain distinct. Written beside each list

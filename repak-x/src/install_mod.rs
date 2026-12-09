@@ -580,8 +580,7 @@ pub fn map_paths_to_mods(paths: &[PathBuf]) -> Vec<InstallableMod> {
 // Egui-specific function - stubbed out for Tauri
 #[allow(dead_code)]
 pub fn map_dropped_file_to_mods(_dropped_files: &[PathBuf]) -> Vec<InstallableMod> {
-    // This function signature is changed for Tauri compatibility
-    // Original egui version uses egui::DroppedFile
+    // Tauri has no egui::DroppedFile, so the signature differs from the egui version
     unimplemented!("This function is only available in the egui version")
 }
 
