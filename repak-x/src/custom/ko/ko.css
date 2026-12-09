@@ -38,7 +38,7 @@
 /* the transport sits at the window's bottom: its menu opens upward, grown from the trigger */
 .ko-speed .custom-dropdown-menu { top: auto !important; bottom: calc(100% + 4px) !important; transform-origin: bottom center; min-width: 0; }
 .ko-speed .custom-dropdown-trigger { height: 36px !important; min-height: 0 !important; font-size: 13px; font-variant-numeric: tabular-nums; }
-.ko-speed .custom-dropdown-text { flex: 1; text-align: left; }   /* left, like every other dropdown (cable, 2026-11-01) */
+.ko-speed .custom-dropdown-text { flex: 1; text-align: left; }   /* left, like every other dropdown */
 .ko-speed .custom-dropdown-item { justify-content: flex-start; font-variant-numeric: tabular-nums; }
 .ko-stage { position: relative; flex: 1; min-height: 220px; margin: 12px 16px 0; border: 1px solid var(--panel-border); border-radius: 12px; overflow: hidden; background: #0b0b0b; }
 .ko-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
@@ -61,7 +61,7 @@
 /* play and pause: the icon alone, swapping in place (transitions.dev icon swap) */
 .ko-play { display: inline-grid; place-items: center; width: 36px; height: 36px; flex: none; box-sizing: border-box; border: 1px solid rgba(255, 255, 255, 0.09); border-radius: var(--quiet-radius, 8px); background: transparent; color: var(--text-primary); cursor: pointer;
   transition: background-color 150ms ease, transform 150ms ease; }
-.ko-play:hover:not(:disabled) { background: var(--quiet-hover); border-color: rgba(255, 255, 255, 0.14); }   /* outlined like the app's quiet buttons (cable, 2026-11-01) */
+.ko-play:hover:not(:disabled) { background: var(--quiet-hover); border-color: rgba(255, 255, 255, 0.14); }   /* outlined like the app's quiet buttons */
 .ko-play:active:not(:disabled) { transform: scale(0.92); }
 .ko-play:disabled { opacity: 0.4; cursor: default; }
 .ko-play:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
@@ -77,7 +77,7 @@
 .ko-timeline input[type="range"]::-webkit-slider-runnable-track { height: 6px; border-radius: 3px;
   background: var(--ko-gaps, none), linear-gradient(90deg, var(--accent-primary) var(--ko-at, 0%), rgba(255, 255, 255, 0.12) var(--ko-at, 0%)); }
 .ko-timeline input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 3px; height: 18px; margin-top: -6px; border: 0; background: transparent;
-  box-shadow: none; }   /* no playhead mark (cable, 2026-11-01): the fill's edge shows where it is, the thumb stays for dragging */
+  box-shadow: none; }   /* no playhead mark: the fill's edge shows where it is, the thumb stays for dragging */
 .ko-timeline input[type="range"]:disabled { opacity: 0.4; cursor: default; }
 /* until a hero loads: the background toggle and the name field dim like the other disabled controls */
 .ko-preview-options .ob-seg button:disabled, .ko-input:disabled { opacity: 0.4; cursor: default; }
