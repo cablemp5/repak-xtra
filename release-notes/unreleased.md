@@ -188,3 +188,4 @@
 - Changed the info toast and the on dot in the Galacta Converter to use the accent color
 - Fixed the Galacta Converter's busy message in Settings > Storage naming a step instead of the mod it is converting
 - Added an icon to the Other group of heroes in the KO Editor
+- Added Group by loadout to the Library's view menu, next to Grid, Compact grid, and List, and a Select all on each loadout heading that checks every mod in that loadout, folded or not

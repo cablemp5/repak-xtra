@@ -12,6 +12,8 @@ import { focusHead, focusRow, rowKey, type Spot } from './libraryFocus'
 import { isBuiltin } from './builtinRows'
 import { savedItem } from './storageCarryOver'
 import { cue } from './sounds'
+import { SwapText } from './motion'
+import { plural } from './modName'
 import { prefOn, useUiPref } from './uiPrefs'
 
 type HasPath = { path: string }
@@ -46,6 +48,24 @@ export function sectionItems<M extends HasPath>(mods: M[], loadouts: Pick<Loadou
   loadouts.forEach((l, i) => add(l.id, l.name, l.label, under[i]))
   add(NONE, 'Not in a loadout', OTHER, none)
   return out
+}
+
+/** The paths of every mod under each section, folded or not: what a heading's Select all takes. Pure. */
+export function sectionMembers<M extends HasPath>(items: Item<M>[]): Map<string, string[]> {
+  const by = new Map<string, string[]>()
+  for (const it of items) if (it.mod) { const list = by.get(it.section); if (list) list.push(it.mod.path); else by.set(it.section, [it.mod.path]) }
+  return by
+}
+
+/** Every one of these is checked (a group of none is not). Pure. */
+export const allPicked = (paths: string[], picked: Set<string>) => paths.length > 0 && paths.every(p => picked.has(p))
+
+/** The checked set after a heading's Select all: they all become checked, or all unchecked when they all were. Pure. */
+export function toggleGroup(picked: Set<string>, paths: string[]): Set<string> {
+  const next = new Set(picked)
+  const off = allPicked(paths, picked)
+  for (const p of paths) { if (off) next.delete(p); else next.add(p) }
+  return next
 }
 
 /** Where an arrow key leads from line `i` (-1: nowhere yet): one line up or down, and in the grid views (cols > 1) one
@@ -121,6 +141,8 @@ export type Sections<M> = {
   /** The mod's row is wanted: a fold made in this search opens again, else its first section does (remembered). */
   reveal: (path: string) => void
   fold: (id: string) => void
+  /** The mods of a section, whether it is folded or not. */
+  members: (id: string) => string[]
   /** The section of this mod's one row that takes focus, a rename, and the scroll. */
   sectionOf: (path: string) => string | undefined
   /** This mod's row under that section among `rows`, -1 without one. */
@@ -146,6 +168,7 @@ export function useLibrarySections<M extends HasPath>(mods: M[], query: string):
   return useMemo(() => {
     if (!on) return null
     const items = sectionItems(mods, order, id => !shut.has(id))
+    const held = sectionMembers(sectionItems(mods, order, () => true))
     const rows: M[] = [], spots: Spot<M>[] = []
     const rowIndex = new Map<string, number>(), itemIndex = new Map<string, number>(), first = new Map<string, string>()
     items.forEach((it, i) => {
@@ -165,7 +188,7 @@ export function useLibrarySections<M extends HasPath>(mods: M[], query: string):
       if (!items.length) return
       const headId = document.activeElement?.closest<HTMLElement>('.lib-head')?.dataset.section
       const head = headId === undefined ? -1 : items.findIndex(it => it.head && it.section === headId)
-      if (head >= 0 && (key === 'arrowleft' || key === 'arrowright')) {
+      if (head >= 0 && document.activeElement?.closest('.vf-grp-fold') && (key === 'arrowleft' || key === 'arrowright')) { // from Select all, sideways does nothing
         if (items[head].head!.open === (key === 'arrowleft')) { cue('tap', { emphasis: 'subtle' }); fold(headId!) }
         return
       }
@@ -186,7 +209,7 @@ export function useLibrarySections<M extends HasPath>(mods: M[], query: string):
     const headOf = (path: string) => { if (isBuiltin(path)) return BUILTIN; const k = modKey(path); return order.find(l => l.on.some(x => canonKey(x) === k))?.id ?? NONE }
     const reveal = (path: string) => { if (first.has(path)) return; if (q) setInSearch({ q, closed: NO_FOLDS }); else revealSection(path) }
     const bring = (section: string, path?: string) => showItem(path === undefined ? items.findIndex(it => it.head && it.section === section) : itemIndex.get(asKey(section, path)) ?? -1)
-    return { items, heads, rows, spots, headOf, bring, reveal, fold, sectionOf, itemAt, rowAt: (path: string, section: string | undefined) => rowIndex.get(asKey(section ?? '', path)) ?? -1, step }
+    return { items, heads, rows, spots, headOf, bring, reveal, fold, members: (id: string) => held.get(id) ?? [], sectionOf, itemAt, rowAt: (path: string, section: string | undefined) => rowIndex.get(asKey(section ?? '', path)) ?? -1, step }
   }, [on, mods, order, shut, q])
 }
 
@@ -195,17 +218,21 @@ let showItem: (i: number) => void = () => undefined
 export const useShowItem = (show: (i: number) => void) => useLayoutEffect(() => { showItem = show }) // before App's own layout effects use it
 
 /** A section's heading: the Mod Updater's group heading (vfx.css .vf-grp-fold), as a line of the list. */
-export function SectionHead({ head, onFold }: { head: Head; onFold: (id: string) => void }) {
+export function SectionHead({ head, picked, onFold, onPick }: { head: Head; picked: boolean; onFold: (id: string) => void; onPick: (id: string) => void }) {
   const where = head.id === NONE || head.id === BUILTIN ? '' : `, in ${groupKey(head.label) === groupKey(OTHER) ? OTHER_LABEL : head.label.trim()}`
+  // its own keys: Enter and Space press the button, instead of opening or switching the mod on show
+  const own = (e: React.KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation() }
   return (
     <h3 className="lib-head vf-grp-title" data-section={head.id}>
-      <button type="button" className="vf-grp-fold" aria-expanded={head.open} onClick={() => onFold(head.id)}
-        // its own keys: Enter and Space press it, instead of opening or switching the mod on show
-        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation() }}
+      <button type="button" className="vf-grp-fold" aria-expanded={head.open} onClick={() => onFold(head.id)} onKeyDown={own}
         title={`${head.name}${where} (click to ${head.open ? 'collapse' : 'show'})`}>
         <ChevronRight size={15} className="vf-grp-caret" aria-hidden="true" />
         <span className="vf-grp-name">{head.name}</span>
         <span className="vf-grp-count">{head.count}</span>
+      </button>
+      <button type="button" className="lib-head-pick" data-picked={picked} aria-label={`${picked ? 'Deselect' : 'Select'} all mods in ${head.name}`} onClick={() => onPick(head.id)} onKeyDown={own}
+        title={picked ? `Uncheck the ${plural(head.count, 'mod')} in ${head.name}` : `Check all ${plural(head.count, 'mod')} in ${head.name}`}>
+        <SwapText text={picked ? 'Deselect all' : 'Select all'} />
       </button>
     </h3>
   )
@@ -222,6 +249,13 @@ if (import.meta.env.DEV) {
   const skip = { path: 'C:/g/~mods/.repakxtra-builtin/repakxtra-skip-intro-movies_9999999_P.pak' }
   console.assert(show(sectionItems([...mods, skip], all, () => true)).startsWith('[Built-in 1] '), `sections: the built-ins first, under their own heading: ${show(sectionItems([...mods, skip], all, () => true))}`)
   console.assert(show(sectionItems(mods, [], () => true)) === '[Not in a loadout 3] b a c' && sectionItems([], all, () => true).length === 0, 'sections: no loadouts, and no mods')
+  const held = sectionMembers(sectionItems(mods, all, () => false)) // folded: no mod rows, so nothing to take
+  const open = sectionMembers(sectionItems(mods, all, () => true))
+  console.assert(held.size === 0 && [...open].map(([id, p]) => `${id}:${p.map(x => x.slice(-5, -4)).join('')}`).join(' ') === 'x:ba z:a none:c', `sections: members by section: ${[...open].map(([id, p]) => `${id}:${p.length}`).join(' ')}`)
+  const sel = new Set(['C:/g/~mods/a.pak'])
+  const grp = ['C:/g/~mods/a.pak', 'C:/g/~mods/b.pak']
+  console.assert(toggleGroup(sel, grp).size === 2 && toggleGroup(toggleGroup(sel, grp), grp).size === 0 && toggleGroup(sel, []).size === 1, 'sections: Select all checks the group, then unchecks it, and an empty group changes nothing')
+  console.assert(toggleGroup(new Set(['z', ...grp]), grp).has('z') && !allPicked([], sel), 'sections: Deselect all keeps checked mods outside the group')
   const H = true, r = false
   const heads = [H, r, r, r, r, H, H, r] // a section of 4, one folded, one of 1
   const walk = (from: number[], key: string, cols: number) => from.map(i => stepItem(heads, i, key, cols)).join()

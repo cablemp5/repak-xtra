@@ -168,7 +168,7 @@ window.addEventListener('keydown', e => {
       break
     case 'g':
       e.preventDefault()
-      togglePref('library-sections', 'Loadout sections')
+      togglePref('library-sections', 'Group by loadout')
       break
     case 'p':
       e.preventDefault()
