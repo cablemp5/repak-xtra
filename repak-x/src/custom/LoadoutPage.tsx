@@ -1,6 +1,6 @@
 // repakxtra: one loadout as a page (Home > card). Its picture beside the name, collection, on/off and actions; below
 // them its mods (switch, rename, Remove with Undo), then every other mod, searchable, sortable and filterable by type,
-// to add. The two lists stack at every width. Every change saves at once; a quiet "Saved" beside the name says so.
+// to add. The two lists stack at every width. Every change saves at once.
 import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { save as pickSavePath } from '@tauri-apps/plugin-dialog'
@@ -27,14 +27,6 @@ import { Rotate3DButton, Viewer3DWindow, useLoadout3d, usePrepare3d } from './vi
 import { heroLabel, loadoutHero } from './silhouettes'
 
 const PAGE = 60
-
-/** "Saved" with a check, fading in and out after each change to the loadout (not on first paint). */
-function SavedNote({ sig }: { sig: string }) {
-  const last = useRef(sig)
-  const [n, setN] = useState(0)
-  useEffect(() => { if (sig !== last.current) { last.current = sig; setN(x => x + 1) } }, [sig])
-  return n ? <span key={n} className="lp-saved" role="status"><Check size={12} />Saved</span> : null
-}
 
 type MoreItem = { label: string; onClick: () => void; disabled?: boolean; danger?: boolean }
 
@@ -298,8 +290,6 @@ export default function LoadoutPage({ p, l, busy, onToggle, onBack, onPickMedia,
             <button type="button" className="lo-icon lp-pen" title="Rename loadout" aria-label="Rename loadout" onClick={() => { nameRef.current?.focus(); nameRef.current?.select() }}>
               <Pencil size={14} />
             </button>
-            {/* Beside the name, where a document says it saved; its mods switching counts too: every change here applies at once */}
-            <SavedNote sig={JSON.stringify([l.name, l.label, l.hotkey ?? null, l.on, l.mediaRev ?? null, Boolean(l.image), mine.map(k => (byKey.get(k)?.enabled ? 1 : 0)).join('')])} />
           </span>
           <div className="lp-group">
             <span>Collection</span>
