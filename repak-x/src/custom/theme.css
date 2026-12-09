@@ -1562,7 +1562,7 @@ html[data-motion="off"] :is(.wipe-line, .wipe-before, .lo-media.wipe-ease .lo-ca
 .lo-media-arrow svg.lucide { width: 16px !important; height: 16px !important; }
 /* The preview's type (bottom left): as tall as the speaker in the other corner (28px), the same 6px from the edges */
 .lo-media-label {
-  position: absolute; left: 6px; bottom: 6px; pointer-events: none; height: 28px; box-sizing: border-box;
+  position: absolute; left: 6px; bottom: 6px; z-index: 1; pointer-events: none; height: 28px; box-sizing: border-box;   /* over the sliding-in preview, which is z-index 1 while it turns */
   display: inline-flex; align-items: center; padding: 0 12px; border-radius: 999px; font-size: 12px; font-variant-numeric: tabular-nums;
   background: rgba(10, 11, 14, 0.62); color: #fff;   /* white on the dark pill, like the arrows and speaker icons */
   border: 1px solid rgba(255, 255, 255, 0.12);   /* the arrows' and speaker's outline */
