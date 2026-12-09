@@ -188,3 +188,4 @@
 - Changed the info toast and the on dot in the Galacta Converter to use the accent color
 - Fixed the Galacta Converter's busy message in Settings > Storage naming a step instead of the mod it is converting
 - Added an icon to the Other group of heroes in the KO Editor
+- Changed the Loadouts page to the Library and Nexus Mods page scale: 18 point collection titles with a quiet count, taller segmented controls, and 36 pixel buttons and tools

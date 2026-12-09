@@ -3818,3 +3818,22 @@ html[data-motion="off"] .ms-cell.is-picked .ms-check { animation: none; }
 .modal-overlay .ms-modal { max-height: min(88vh, calc(100vh - 80px)); }
 .modal-overlay .v3d-window { height: min(860px, 90vh, calc(100vh - 80px)); max-height: min(90vh, calc(100vh - 80px)); }
 .modal-overlay .settings-modal-split { height: min(85vh, calc(100vh - 80px)); }
+
+/* ---------- Loadouts list on the page scale (DESIGN.md, Page scale): 18 / 600 section titles with a 14 / 400 note, 42 / 36
+   segmented controls, 36px tools, 24px gutter and gaps. Cards keep their pictures; only their type and tools move. ---------- */
+.lo-home .lo-body { padding: 24px 24px 32px; gap: 24px; }
+.lo-home .lo-group-head { align-items: center; min-height: 36px; font-size: 18px; font-weight: 600; letter-spacing: -0.005em; color: var(--text-primary); }
+.lo-home .lo-group-name { font-size: 18px; font-weight: 600; letter-spacing: -0.005em; line-height: 24px; }
+.lo-home .lo-group-head .lo-group-count { display: inline !important; min-width: 0; height: auto !important; padding: 0 !important; border-radius: 0; background: none;
+  font-size: 14px; font-weight: 400; line-height: 20px !important; color: var(--text-secondary); text-box: normal; }
+.lo-home .lo-group-head .lo-group-count > * { text-box: normal; }
+.lo-home .lo-screen-head .mod-state-filter { height: auto !important; align-items: stretch; }
+.lo-home .lo-screen-head .mod-state-filter button { height: 36px !important; }
+.lo-home .lo-zoom .lo-icon { width: 36px; height: 36px !important; border-radius: 8px !important; }
+.lo-home .lo-zoom-value { height: 36px; border-radius: 8px; font-size: 13px; font-weight: 500; }
+:is(.lo-home, .lo-drag-ghost-inner) .lo-card-tools .lo-icon, .lo-home .lo-group-head .lo-icon { width: 36px; height: 36px !important; border-radius: 8px !important; }
+.lo-home .lo-group-fold { width: 36px; height: 36px !important; margin: 0 -8px 0 -12px; border-radius: 8px !important; }
+:is(.lo-home, .lo-drag-ghost-inner) .lo-card-title :is(h3, .lo-rename) { font-size: 13px; }
+.lo-home .lo-group-rename { height: 36px; font: 600 18px/24px var(--font-primary); letter-spacing: -0.005em; }
+.lo-home .bi-sub { font-size: 14px; font-weight: 400; letter-spacing: 0; }
+:is(.lo-home, .lo-drag-ghost-inner) .lo-expand { height: 36px !important; border-radius: 8px !important; font-size: 13px !important; font-weight: 500; }
