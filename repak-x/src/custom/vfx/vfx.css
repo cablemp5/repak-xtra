@@ -152,7 +152,8 @@ button.vf-assets-toggle:hover { color: var(--text-primary) !important; }
 
 /* Advanced: the install card's fold (.ia) under the lists. Its parts are Settings sections: an icon and heading, one
    line on what it is for, the control, a short note; a hairline between parts, the same rhythm in each */
-.vf-adv { margin-top: -8px; padding-top: 12px; }   /* the divider halfway: 12px above, 12px below */
+.vf-body > .vf-warn { margin-top: -4px; }   /* the body gap is 20px: the search row, the notice, the divider and Advanced sit 16px apart box to box */
+.vf-adv { margin-top: -4px; }
 .vf-adv-title { margin: 0; font: inherit; }
 .vf-adv-title > .ia-toggle { gap: 8px; height: 32px !important; margin-left: -2px; font-size: 14px !important; font-weight: 600 !important; color: var(--text-primary) !important; }   /* a heading like the groups' */
 .vf-adv-title > .ia-toggle .ia-caret { color: var(--text-secondary); }

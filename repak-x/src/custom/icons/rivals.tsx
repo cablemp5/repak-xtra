@@ -1,4 +1,5 @@
 // repakxtra: the game's role and rarity marks (KO Editor groups, Filters skins).
+import { Users } from 'lucide-react'
 import type { Rarity } from '../skinRarity'
 
 // The game's role and rarity marks, 1024 square (the artwork's own paths), filled with the text color or the rarity color.
@@ -19,9 +20,11 @@ const glyph = (d: string, size: number | string, cls: string) => (
     <path d={d} fill="currentColor" />
   </svg>
 )
-/** Vanguard, Duelist or Strategist, drawn in the text color. */
-export const RoleIcon = ({ role, size = 16, className = '' }: { role: string; size?: number | string; className?: string }) =>
-  role in ROLE_PATHS ? glyph(ROLE_PATHS[role as Role], size, `rv-role${className ? ` ${className}` : ''}`) : null
+/** Vanguard, Duelist or Strategist, drawn in the text color. Any other group (Other heroes) gets a neutral mark of the same size. */
+export const RoleIcon = ({ role, size = 16, className = '' }: { role: string; size?: number | string; className?: string }) => {
+  const cls = `rv-role${className ? ` ${className}` : ''}`
+  return role in ROLE_PATHS ? glyph(ROLE_PATHS[role as Role], size, cls) : <Users size={size} className={cls} aria-hidden="true" />
+}
 /** Rare, epic or legendary, drawn in its rarity color (theme.css --rarity-*). */
 export const RarityIcon = ({ rarity, size = 14, className = '' }: { rarity: Rarity; size?: number | string; className?: string }) =>
   glyph(RARITY_PATHS[rarity], size, `rv-rarity is-${rarity}${className ? ` ${className}` : ''}`)

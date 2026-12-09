@@ -1,6 +1,8 @@
 // repakxtra: the KO Editor's hero list groups heroes by role. The game files the editor reads have no role, so this is a
 // list by hero id, from the game's costume id list (2026-10-25). Deadpool (1057) has no role there, and a hero added
 // later shows under Other heroes until here, never missing.
+import characters from '../../data/character_data.json'
+
 export type HeroRole = 'Vanguard' | 'Duelist' | 'Strategist' | 'Other heroes'
 export const ROLE_ORDER: HeroRole[] = ['Vanguard', 'Duelist', 'Strategist', 'Other heroes']
 
@@ -16,4 +18,8 @@ export const heroRole = (id: string): HeroRole => BY_ID.get(id) ?? 'Other heroes
 if (import.meta.env?.DEV) {
   const all = Object.values(ROLES).flat()
   console.assert(new Set(all).size === all.length, 'a hero has one role')
+  // no role to look up: Deadpool, the heroes the modding notes' costume list does not carry yet (1069 to 1071, give them a role here once known), and the bots (4000 and up)
+  const NO_ROLE = new Set(['1057', '1069', '1070', '1071'])
+  const unplaced = [...new Set(characters.map(c => c.id))].filter(id => Number(id) < 4000 && !NO_ROLE.has(id) && heroRole(id) === 'Other heroes')
+  console.assert(unplaced.length === 0, 'every hero in character_data.json has a role', unplaced)
 }
