@@ -34,6 +34,7 @@ mod xtra_capture; // repakxtra: capture preview in game
 mod xtra_update; // repakxtra: updates from repakxtra's own releases
 mod xtra_storage; // repakxtra: saved loadouts and settings shared with the dev copy
 mod xtra_buildmark; // repakxtra: test and dev copies color their taskbar icon
+mod xtra_opacity; // repakxtra: Settings > Interface > Window opacity
 mod xtra_export; // repakxtra: export a loadout as a zip
 mod xtra_shortcut; // repakxtra: desktop shortcut
 mod xtra_trust; // repakxtra: Settings > Is it safe? (this exe's SHA-256)
@@ -220,6 +221,8 @@ struct AppState {
     launcher_type: String,
     #[serde(default = "default_true")]
     enable_animations: bool,
+    #[serde(default = "xtra_opacity::full")] // repakxtra
+    window_opacity: i32,
 
     custom_tag_catalog: Vec<String>,
     #[serde(default)]
@@ -329,6 +332,7 @@ impl Default for AppState {
             enable_drp: default_true(),
             launcher_type: default_launcher_type(),
             enable_animations: default_true(),
+            window_opacity: xtra_opacity::full(), // repakxtra
             custom_tag_catalog: Vec::new(),
             mod_tags: std::collections::HashMap::new(),
             mod_tags_by_key: Default::default(), // repakxtra
@@ -465,6 +469,8 @@ struct AppSettings {
     launcher_type: String,
     #[serde(default = "default_true")]
     enable_animations: bool,
+    #[serde(default = "xtra_opacity::full")] // repakxtra
+    window_opacity: i32,
 }
 
 #[tauri::command]
@@ -501,6 +507,7 @@ async fn get_app_settings(state: State<'_, Arc<Mutex<AppState>>>) -> Result<AppS
         enable_drp: state.enable_drp,
         launcher_type: state.launcher_type.clone(),
         enable_animations: state.enable_animations,
+        window_opacity: xtra_opacity::clamp(state.window_opacity), // repakxtra
     })
 }
 
@@ -537,6 +544,7 @@ async fn save_app_settings(
     state.enable_drp = settings.enable_drp;
     state.launcher_type = settings.launcher_type;
     state.enable_animations = settings.enable_animations;
+    state.window_opacity = xtra_opacity::clamp(settings.window_opacity); // repakxtra
 
     // Apply DRP immediately. The connect handshake can block for a while
     // (see discord_presence::connect), and this command's caller awaits the
@@ -562,6 +570,9 @@ async fn save_app_settings(
     }
 
     save_state(&state).map_err(|e| e.to_string())?;
+    let opacity = state.window_opacity; // repakxtra
+    drop(state); // the style change waits on the window's thread, which may be waiting for this lock
+    xtra_opacity::apply(window.app_handle(), opacity);
 
     // Emit settings changed event to all windows
     let _ = window.emit("settings_changed", &settings_clone);
@@ -9495,6 +9506,7 @@ fn main() {
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_deep_link::init())
         .setup(move |app| {
+            xtra_opacity::apply(app.handle(), app.state::<Arc<Mutex<AppState>>>().lock().unwrap().window_opacity); // repakxtra: before the window paints
             // Wire the drawer's log bus before anything else in setup runs, so
             // the startup checks below are captured instead of emitted into a
             // void. Entries land in a replay buffer until the webview mounts.
@@ -9599,6 +9611,7 @@ fn main() {
             xtra_storage::xtra_storage_snapshot_read,
             xtra_storage::xtra_storage_backup_write,
             xtra_buildmark::xtra_buildmark_tint,
+            xtra_opacity::xtra_window_opacity, // repakxtra: Window opacity, while the slider moves
             xtra_updater::xtra_started_ok, // repakxtra: an update keeps its rollback until this
             xtra_repair::xtra_check_app_files, // repakxtra: Settings > Check app files
             xtra_repair::xtra_repair_app_files,

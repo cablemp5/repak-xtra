@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { AnimatedThemeToggler } from './ui/AnimatedThemeToggler'
 import Checkbox from './ui/Checkbox'
+import { WindowOpacitySection } from '../custom/WindowOpacity' // repakxtra
 import { UiScaleSection, MotionSection, InstallingSection, HeaderButtonsSection, SearchSection, ModPrefs, WarningPrefs, NewStripPref, SectionsPref, BuiltinsPref, AutoUpdatePref, resetUiPrefs } from '../custom/uiPrefs' // repakxtra
 import RecentlyDeleted from '../custom/RecentlyDeleted' // repakxtra: Settings > Recently deleted
 import CrashReports from '../custom/CrashReports' // repakxtra: Settings > Crash reports
@@ -66,6 +67,7 @@ type SettingsPayload = {
   allowModOverwrite: boolean;
   launcherType: 'steam' | 'epic' | 'loadingbay';
   enableAnimations: boolean;
+  windowOpacity: number; // repakxtra: percent, 50 to 100
 };
 
 type SettingsPanelProps = {
@@ -130,6 +132,7 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
   const [enableDrp, setEnableDrp] = useState(settings.enableDrp !== false);
   const [launcherType, setLauncherType] = useState<'steam' | 'epic' | 'loadingbay'>(settings.launcherType || 'steam');
   const [enableAnimations, setEnableAnimations] = useState(settings.enableAnimations !== false);
+  const [windowOpacity, setWindowOpacity] = useState(settings.windowOpacity ?? 100); // repakxtra
   const [showRatMode, setShowRatMode] = useState(false);
 
   // Easter egg: briefly show "Rat Mode" when switching to light theme
@@ -151,7 +154,8 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
   const resetSection = <ResetInterface onReset={() => {
     resetUiPrefs()
     onSave({ hideSuffix: true, autoOpenDetails: false, showHeroIcons: true, showHeroBg: true, showModType: true,
-      showSubfolderMods: true, enableAnimations: true, holdToDelete: false, bypassGameRunningLock: false, galactaMode: false, allowModOverwrite: false })
+      showSubfolderMods: true, enableAnimations: true, holdToDelete: false, bypassGameRunningLock: false, galactaMode: false, allowModOverwrite: false, windowOpacity: 100 })
+    setWindowOpacity(100)
     setHideSuffix(true); setAutoOpenDetails(false); setShowHeroIcons(true); setShowHeroBg(true); setShowModType(true)
     setShowSubfolderMods(true); setEnableAnimations(true); setHoldToDelete(false); setBypassGameRunningLock(false); setGalactaMode(false); setAllowModOverwrite(false)
     void invoke('preview_rim_set', { on: false })
@@ -394,6 +398,7 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
               <>
                 {mark('interface')}
                 <UiScaleSection />
+                <WindowOpacitySection value={windowOpacity} onCommit={live('windowOpacity', setWindowOpacity)} />{/* repakxtra */}
                 <MotionSection extra={
                   <div className="setting-item">
                     <Checkbox

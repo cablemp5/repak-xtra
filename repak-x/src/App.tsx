@@ -294,6 +294,7 @@ type AppSettings = {
   allowModOverwrite: boolean
   launcherType: 'steam' | 'epic' | 'loadingbay'
   enableAnimations: boolean
+  windowOpacity: number // repakxtra
 }
 
 /** repakxtra: fades the static splash (index.html) out once, whichever comes first: the mod list or the 3 s fallback. */
@@ -334,6 +335,7 @@ function App() {
   const [allowModOverwrite, setAllowModOverwrite] = useState(false);
   const [launcherType, setLauncherType] = useState<'steam' | 'epic' | 'loadingbay'>('steam');
   const [enableAnimations, setEnableAnimations] = useState(true);
+  const [windowOpacity, setWindowOpacity] = useState(100); // repakxtra
   // CSS gates animations on [data-animations="off"]
   useEffect(() => {
     document.documentElement.setAttribute('data-animations', enableAnimations ? 'on' : 'off');
@@ -3704,6 +3706,7 @@ function App() {
     const newAllowModOverwrite = overrides.allowModOverwrite !== undefined ? overrides.allowModOverwrite : allowModOverwrite;
     const newLauncherType = overrides.launcherType !== undefined ? overrides.launcherType : launcherType;
     const newEnableAnimations = overrides.enableAnimations !== undefined ? overrides.enableAnimations : enableAnimations;
+    const newWindowOpacity = overrides.windowOpacity !== undefined ? overrides.windowOpacity : windowOpacity; // repakxtra
 
     // 2. Map newAccentColor from hex to the preset name if it is a hex value
     const accentName = Object.keys(ACCENT_COLORS_MAP).find(key => ACCENT_COLORS_MAP[key] === newAccentColor) || newAccentColor;
@@ -3729,6 +3732,7 @@ function App() {
       allowModOverwrite: newAllowModOverwrite,
       launcherType: newLauncherType,
       enableAnimations: newEnableAnimations,
+      windowOpacity: newWindowOpacity, // repakxtra
     };
 
     // 4. Save to backend
@@ -3769,6 +3773,7 @@ function App() {
     if (overrides.allowModOverwrite !== undefined) setAllowModOverwrite(newAllowModOverwrite);
     if (overrides.launcherType !== undefined) setLauncherType(newLauncherType);
     if (overrides.enableAnimations !== undefined) setEnableAnimations(newEnableAnimations);
+    if (overrides.windowOpacity !== undefined) setWindowOpacity(newWindowOpacity); // repakxtra
 
     // 6. Handle side effects (DRP connection, theme, etc.)
     if (newEnableDrp && !enableDrp) {
@@ -3848,6 +3853,7 @@ function App() {
         setEnableDrp(settings.enableDrp);
         if (settings.launcherType) setLauncherType(settings.launcherType);
         setEnableAnimations(settings.enableAnimations !== false);
+        setWindowOpacity(settings.windowOpacity ?? 100); // repakxtra
 
         // 5. Run auto update check if enabled
         // Applying the settings above is idempotent, so it is safe under a
@@ -3945,7 +3951,7 @@ function App() {
       {panels.settings && (
         <Suspense fallback={null}><SettingsPanel
           page={settingsPage} /* repakxtra */
-          settings={{ hideSuffix, autoOpenDetails, showHeroIcons, showHeroBg, showModType, showExperimental, enableDrp, parallelProcessing, autoCheckUpdates, holdToDelete, showSubfolderMods, bypassGameRunningLock, galactaMode, allowModOverwrite, launcherType, enableAnimations }}
+          settings={{ hideSuffix, autoOpenDetails, showHeroIcons, showHeroBg, showModType, showExperimental, enableDrp, parallelProcessing, autoCheckUpdates, holdToDelete, showSubfolderMods, bypassGameRunningLock, galactaMode, allowModOverwrite, launcherType, enableAnimations, windowOpacity }}
           onSave={handleSaveSettings}
           onClose={() => setPanel('settings', false)}
           theme={theme}

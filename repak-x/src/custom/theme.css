@@ -3837,6 +3837,14 @@ html[data-motion="off"] .ms-cell.is-picked .ms-check { animation: none; }
 .modal-overlay .v3d-window { height: min(860px, 90vh, calc(100vh - 80px)); max-height: min(90vh, calc(100vh - 80px)); }
 .modal-overlay .settings-modal-split { height: min(85vh, calc(100vh - 80px)); }
 
+/* Settings > Interface > Window opacity: the range look of the KO editor's hue slider, filled with the accent up to the thumb */
+.opacity-row { display: flex; align-items: center; gap: 12px; max-width: 360px; min-height: 32px; } /* 32px like a checkbox row, so the description pulls up into it the same */
+.opacity-row input[type="range"] { -webkit-appearance: none; appearance: none; flex: 1; min-width: 0; height: 18px; margin: 0; background: transparent; cursor: pointer; }
+.opacity-row input[type="range"]::-webkit-slider-runnable-track { height: 6px; border-radius: 3px;
+  background: linear-gradient(90deg, var(--accent-primary) var(--fill, 100%), var(--bg-lighter) var(--fill, 100%)); }
+.opacity-row input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; margin-top: -4px; border-radius: 50%; background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.5); }
+.opacity-value { min-width: 3ch; text-align: right; font-variant-numeric: tabular-nums; color: var(--text-secondary); }
 /* ---------- Loadouts list on the page scale (DESIGN.md, Page scale): 18 / 600 section titles with a 14 / 400 note, 42 / 36
    segmented controls, 36px tools, 24px gutter and gaps. Cards keep their pictures; only their type and tools move. ---------- */
 .lo-home .lo-body { padding: 24px 24px 32px; gap: 24px; }
