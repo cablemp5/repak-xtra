@@ -32,11 +32,14 @@
   --focus-ring: color-mix(in srgb, var(--accent-primary), white 25%);
   /* T3 Code primary (oklch 0.571 0.21 264). !important beats the accent the app sets inline from
      Settings, so no red anywhere; the accent picker no longer applies in dark mode. */
-  --accent-primary: #346bf1 !important;
-  --accent-secondary: #346bf1 !important;
-  --accent-gradient: #346bf1 !important;
+  --accent-primary: var(--accent-base) !important;
+  --accent-secondary: var(--accent-base) !important;
+  --accent-gradient: var(--accent-base) !important;
   --logo-x-color: #ededed;
 }
+/* The one accent token, set by the build (custom/version.ts BUILD): blue, green in a test build. The dev copy keeps blue. */
+:root { --accent-base: #346bf1; }
+:root[data-build="test"] { --accent-base: #12c85a; }
 
 /* Geist and Geist Mono (OFL, bundled in ./fonts, one variable file each covering 100-900): UI and code */
 @font-face {
@@ -603,7 +606,7 @@ html[data-show-header-icons] .header-actions-right .btn-vfx svg { margin-right: 
 .header .repak-icon { display: none !important; }
 /* The logo (custom/Wordmark.tsx): "repak" white (ink on the light theme), "xtra" solid in one color. The mesh gradient
    version is saved in wordmark-mesh.css */
-.wm { display: block; flex: none; overflow: visible; --wm-xtra: #346bf1; }
+.wm { display: block; flex: none; overflow: visible; --wm-xtra: var(--accent-base); }
 .wm-repak { fill: #ededed; }
 [data-theme="light"] .wm-repak { fill: #0a0a0a; }
 .wm-xtra { fill: var(--wm-xtra); }
@@ -1784,10 +1787,6 @@ html[data-motion="off"] .t-acc-panel, html[data-motion="off"] .t-acc-panel-inner
 .lp-pen { color: var(--text-secondary) !important; }
 .lp-name-wrap .lp-pen { width: 28px; height: 28px !important; }
 .lp-delete { margin-left: auto; }
-.lp-saved { display: inline-flex; align-items: center; gap: 4px; margin-left: 12px; font-size: 12px; color: var(--text-secondary);
-  animation: lp-saved 2.4s ease forwards; }
-.lp-saved svg.lucide { width: 12px !important; height: 12px !important; color: #3ecf6e; }
-@keyframes lp-saved { 0% { opacity: 0; } 10%, 70% { opacity: 1; } 100% { opacity: 0; } }
 .lp-sort { flex: none; }
 /* a loadout's Add mods row: the sort toggle as tall as the search and the hero filter beside it (32px; the app's 36px button
    floor made it 42). The VFX Updater's row is 42px throughout, so it keeps its own */
@@ -2231,9 +2230,7 @@ html[data-motion="off"] .lo-row .fp-lead.is-busy .lo-on-dot { animation: none; }
 /* Setup cards: the status line on the left, its buttons on the right, one row */
 .su-ok { color: #3ecf6e; }
 
-/* Test and dev copies (custom/version.ts BUILD): the logo's "xtra" is green for a test build (build.ps1 -Test) and
-   amber for the live dev copy (dev.ps1), instead of blue */
-:root[data-build="test"] .wm { --wm-xtra: #12c85a; }
+/* The logo's "xtra" follows the accent (green in a test build, build.ps1 -Test) and is amber for the live dev copy (dev.ps1) */
 :root[data-build="dev"] .wm { --wm-xtra: #ff7a00; }
 
 /* Setup > Mod previews: its two parts (the kit, Blender) as rows with a check when present, their links on the right;
@@ -2363,21 +2360,16 @@ html[data-motion="off"] .lo-row .fp-lead.is-busy .lo-on-dot { animation: none; }
 .vfx-header .title-x { color: var(--accent-primary) !important; }   /* over .vfx-header h1 span; test and dev colors still win */
 /* VFX Updater title: its first span is the "repak" + "xtra" word (white, like the main window); "VFX Updater" stays gray */
 .vfx-header h1 > span:first-child { color: var(--text-primary) !important; }   /* "VFX Updater" white, "(WIP)" gray */
-/* Animations off: the Saved note stays shown instead of fading (a 0 s fade ended invisible) */
-html[data-motion="off"] .lp-saved { animation: none !important; opacity: 1 !important; }
 /* Home: renaming a collection edits in a field its own size, lined up with the header */
 .lo-group-head .lo-group-rename { flex: none !important; width: 260px !important; margin: 0 !important; }
 
 /* ---------- batch 2, group 1: loadouts ---------- */
-/* a mod that is on (a loadout's Add mods list, the VFX Updater): the green dot the Loadouts screen and Library sidebar use
-   for on (.lo-on-dot), right after its name */
-.on-dot { flex: none; align-self: center; display: inline-block; width: 8px; height: 8px; margin-left: 8px; border-radius: 50%; background: #3ecf6e; }
+/* a mod that is on (the Galacta window): the accent dot, right after its name */
+.on-dot { flex: none; align-self: center; display: inline-block; width: 8px; height: 8px; margin-left: 8px; border-radius: 50%; background: var(--accent-primary); }
 .mod-row-main .on-dot { margin-left: 4px; }   /* + the row's 2px gap: 6px from the name, as in the VFX Updater */
 /* A preview's caption ("Mesh + Texture + Material · 1/4", "Older render") shows on hover, with the arrows */
 .lo-media-label { opacity: 0; transition: opacity 0.15s ease; }
 .lo-media:hover .lo-media-label, .lo-media:focus-within .lo-media-label { opacity: 1; }
-/* Saved: beside the loadout's name, on the name's line */
-.lp-name-wrap .lp-saved { margin-left: 8px; align-self: center; }
 /* A card's status line stays one line ("Black Panther · 0/9 · 1 not installed" ends in … when narrow), so every card,
    the New loadout card included, is one height */
 .lo-card-meta { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -2733,8 +2725,8 @@ button.btn-icon, .view-switcher .btn-icon-small, .copy-paths-btn.icon-only { wid
 .cs-place { margin: 0; padding: 10px 12px; font-size: 13px; line-height: 1.5; color: var(--text-secondary); border: 1px solid var(--panel-border); border-radius: 10px; }   /* the Info strip (DESIGN.md) */
 .cs-log { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
 .cs-log .crl-toggle { align-self: flex-start; margin-top: 4px; }
-/* the game update notice (gameUpdate.ts) uses the info color: the app's own blue */
-.toast-item.info { --toast-color: #346bf1; --toast-progress: #346bf1; }
+/* the game update notice (gameUpdate.ts) uses the info color: the build's accent */
+.toast-item:is(.info, .primary) { --toast-color: var(--accent-base); --toast-progress: var(--accent-base); }
 .toast-action-btn.is-short { white-space: nowrap; flex-shrink: 0; }
 .cs-footer { display: flex; justify-content: flex-end; align-items: center; gap: 8px; padding: 12px 20px !important; border-top: 1px solid var(--panel-border); }
 .cs-modal .btn-primary { height: 32px !important; min-height: 0 !important; padding: 0 20px !important; font-size: 13px !important; width: auto !important; flex: none;
@@ -2904,9 +2896,9 @@ html.is-dragging-mods .folder-tree .node-content { transition: background-color 
   .header[data-compact] .header-actions-right .btn-settings:not([data-tour="launch-btn"]),
   .header[data-compact] .scan-status { width: 32px; }
 }
-/* Light theme (no Settings entry now; an older settings.json can still pick it): the same blue accent, never the
+/* Light theme (no Settings entry now; an older settings.json can still pick it): the same accent, never the
    upstream red the app sets inline */
-:root[data-theme="light"] { --accent-primary: #346bf1 !important; --accent-secondary: #346bf1 !important; }
+:root[data-theme="light"] { --accent-primary: var(--accent-base) !important; --accent-secondary: var(--accent-base) !important; }
 :root[data-theme="light"] .repakx-switch:not(.checked) .repakx-switch-track { background: rgba(0, 0, 0, 0.1) !important; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.18) !important; }
 
 /* Loadout page picture card: empty, it says both ways to fill it ("Click to add an image, or paste one, or" over its

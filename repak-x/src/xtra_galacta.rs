@@ -1500,7 +1500,7 @@ fn stage_manifest(content: &Path, lines: &[String], owner: &str, if_listed: bool
 /// in Galacta's Skin Swapper. The copy's suffix identifies its source bundle.
 #[tauri::command]
 pub async fn xtra_galacta_make(window: tauri::Window, path: String, name: String, usmap_path: String, on: bool, portraits: Option<PortraitMode>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Made, String> {
-    let _one = ONE.try_lock().map_err(|_| "A Galacta version is already being made.")?;
+    let _one = ONE.try_lock().map_err(|_| "Another mod is already being converted. Try again when it is done.")?;
     let name = file_safe(&name);
     if name.is_empty() {
         return Err("The mod needs a name.".into());
@@ -1520,7 +1520,7 @@ pub async fn xtra_galacta_make(window: tauri::Window, path: String, name: String
     };
     let paks = crate::xtra_ko::paks(&state)?;
     let token = uuid::Uuid::new_v4().to_string();
-    if !crate::xtra_vfx::xtra_vfx_claim(window.clone(), token.clone(), Some("Making a Galacta version".into())) {
+    if !crate::xtra_vfx::xtra_vfx_claim(window.clone(), token.clone(), Some(name.clone())) {
         return Err("Wait for the Mod Updater to finish first.".into());
     }
     let work = std::env::temp_dir().join("repak-x").join("galacta").join(format!("{}-{token}", std::process::id())); // <pid>-: sweep_work_dirs clears it after a closed run

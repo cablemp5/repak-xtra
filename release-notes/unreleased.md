@@ -181,3 +181,10 @@
 - Changed Sounds hero icons and speaker backdrops to circles
 - Changed the default name of a Sounds mod from Sound_mod to Custom sounds
 - Fixed a notice with its own button showing cut off during the first-run setup: it waits and shows whole once setup closes
+- Changed the accent color to follow the build: blue in a release copy and green in a test copy, in the wordmark, the toasts, and every highlighted control
+- Fixed the KO Editor's hero list and Colors scrollbars lying over their rows: they sit at the list's edge with the Library's scrollbar look
+- Fixed the Mod Updater's search row, paused notice, divider, and Advanced sitting at uneven distances
+- Removed the small saved note beside a loadout's name
+- Changed the info toast and the on dot in the Galacta Converter to use the accent color
+- Fixed the Galacta Converter's busy message in Settings > Storage naming a step instead of the mod it is converting
+- Added an icon to the Other group of heroes in the KO Editor
