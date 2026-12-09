@@ -98,6 +98,7 @@
 - Fixed a mod copied into a folder while that folder was being deleted being lost
 - Fixed a folder delete stopping half way when a file was in use: it now puts everything back and offers Retry
 - Fixed the whole app waiting while a large folder was deleted, moved, or renamed
+- Fixed an app update cut off while it saved its progress not being undone at the next start
 - Fixed a VFX mod that could not be checked being decoded again at every launch
 - Reduced how much the materials check writes to disk
 - Fixed a mod turned off as .pak.bak_repak turning on as .pak.pak, which the game never loads
