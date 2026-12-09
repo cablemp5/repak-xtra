@@ -188,3 +188,6 @@
 - Changed the info toast and the on dot in the Galacta Converter to use the accent color
 - Fixed the Galacta Converter's busy message in Settings > Storage naming a step instead of the mod it is converting
 - Added an icon to the Other group of heroes in the KO Editor
+- Changed the Sounds page to follow the Library's layout: a rail of group names, rows with a hairline between them, and an Add folder button in the toolbar in place of the Drop a folder box
+- Changed Built in and Browse on each Sounds slot into one joined control, and the Sounds page now says how to drop files until something is replaced
+- Changed Merge sounds to start ready: each mod's column shows how many sounds it plays, a pick shows Plays only where chosen, and the banks are plain lists under each hero

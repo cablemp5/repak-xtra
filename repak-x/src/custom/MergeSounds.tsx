@@ -4,7 +4,7 @@
 // that wins today. A streamed sound is one row with its bank entry. Make merged pack writes it as a normal mod and
 // switches off the originals that hold only sounds. A merged pack's details say what it was made from, with Change
 // picks to open the window again.
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { motion } from 'framer-motion'
 import { invoke } from '@tauri-apps/api/core'
@@ -143,20 +143,19 @@ function MergeSoundsWindow({ open, onClose: close, onDone }: { open: Open; onClo
 
   const n = plan?.mods.length ?? 2
   // the sound column, then a column per mod; the window widens with the mods so six still fit side by side
-  const cols = `176px repeat(${n}, minmax(150px, 1fr))`
+  const cols = `140px repeat(${n}, minmax(170px, 1fr))`
   // Use all rests when that mod already plays every sound it has a version of
   const allPicked = (i: number) => (plan?.banks ?? []).every(b => b.sounds.every(s => !s.has.includes(i) || (picks[b.key]?.[s.id] ?? s.pick) === i))
   const [doneText, doneName] = done.split('|')
   return createPortal(
     <div className="modal-overlay" onClick={onClose}>
-      <motion.div ref={trap.ref} onKeyDown={trap.onKeyDown} tabIndex={-1} className="modal-content ms-modal" style={{ width: `min(${Math.max(920, 240 + n * 230)}px, 96vw)` }} role="dialog" aria-modal="true" aria-label="Merge sounds"
+      <motion.div ref={trap.ref} onKeyDown={trap.onKeyDown} tabIndex={-1} className="modal-content ms-modal" style={{ width: `min(${Math.max(920, 240 + n * 230)}px, 96vw)`, '--ms-cols': cols } as CSSProperties} role="dialog" aria-modal="true" aria-label="Merge sounds"
         onClick={e => e.stopPropagation()} initial={{ opacity: 0, scale: 0.97 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.15 }}>
         <div className="modal-header">
           <div className="ms-title">
             <h2>Merge sounds</h2>
             {plan && !done && shared > 0 && <p>
-              {shared === 1 ? '1 sound' : `${shared} sounds`} {n > 2 ? 'two or more of these mods change' : 'both mods change'}. Pick whose version plays: {list(plan.mods.map((m, i) => `${name(m)} keeps ${keeps[i]}`))}.
-              {plan.only_one > 0 && <> {plan.only_one === 1 ? '1 more sound, changed by one mod, comes' : `${plan.only_one} more sounds, each changed by one mod, come`} along.</>}
+              {shared === 1 ? '1 sound changes' : `${shared} sounds change`} in {n > 2 ? 'more than one of these mods' : 'both mods'}. Pick the version that plays{plan.only_one > 0 ? '. Sounds that only one mod changes are kept too' : ''}.
             </p>}
             {/* 8: a play that fails says so up here, in view, not under a long list */}
             {player.error && <p className="ms-error" role="alert">{player.error}</p>}
@@ -174,12 +173,15 @@ function MergeSoundsWindow({ open, onClose: close, onDone }: { open: Open; onClo
                 ? <Empty icon={<CircleCheck />} title="Nothing to merge" text="They ship the same sounds, so a merged pack would play exactly what plays today." />
                 : <Empty icon={<AudioLines />} title="Nothing to pick" text={`They change different sounds in the same bank, so only one of them plays today. The merged pack keeps all ${plan.only_one === 1 ? 'of their sounds' : `${plan.only_one} of their sounds`}.`} />)}
           {plan && !done && plan.banks.length > 0 && (
-            <div className="ms-colhead" style={{ gridTemplateColumns: cols }}>
+            <div className="ms-colhead">
               <div className="ms-head">Sound</div>
               {plan.mods.map((m, i) => (
                 <div key={m} className="ms-head">
-                  <span className="ms-head-name" title={name(m)}>{name(m)}</span>
-                  <button type="button" className="ms-all" onClick={() => pickAll(i)} disabled={allPicked(i)}>Use all</button>
+                  <span className="ms-head-text">
+                    <span className="ms-head-name" title={name(m)}>{name(m)}</span>
+                    <span className="ms-head-note">Plays {keeps[i]} of {shared}</span>
+                  </span>
+                  <button type="button" className="su-link ms-all" onClick={() => pickAll(i)} disabled={allPicked(i)}>Use all</button>
                 </div>
               ))}
             </div>
@@ -188,12 +190,11 @@ function MergeSoundsWindow({ open, onClose: close, onDone }: { open: Open; onClo
             const label = bankLabel(b.key)
             return (
               <section key={b.key} className="ms-bank">
-                <div className="ms-bank-head">
+                <div className="ms-bank-head" title={label.file}>
                   <span className="ms-bank-hero">{label.hero}</span>
-                  <span className="ms-bank-file" title={label.file}>{label.file}</span>
                   <span className="ms-bank-count">{b.sounds.length === 1 ? '1 sound' : `${b.sounds.length} sounds`}</span>
                 </div>
-                <div className="ms-grid" style={{ gridTemplateColumns: cols }}>
+                <div>
                   {b.sounds.map(s => (
                     <div key={s.id} className="ms-row" role="radiogroup" aria-label={`Sound ${s.id}`} onKeyDown={e => arrows(e, b.key, s)}>
                       <div className="ms-num"><span>{s.id}</span>{s.stream && !b.key.endsWith('.wem') && <span className="ms-tag">Streamed</span>}</div>
@@ -210,9 +211,9 @@ function MergeSoundsWindow({ open, onClose: close, onDone }: { open: Open; onClo
                                 : player.playing === id ? <Square fill="currentColor" strokeWidth={0} aria-hidden="true" />
                                 : <Play fill="currentColor" strokeWidth={0} aria-hidden="true" />}
                             </button>
-                            <span className="ms-choice" role="radio" aria-checked={on} tabIndex={on ? 0 : -1} data-mod={i} aria-label={`${name(m)}'s version`}
+                            <span className="ms-choice" role="radio" aria-checked={on} tabIndex={on ? 0 : -1} data-mod={i} aria-label={`${name(m)}'s version`} title={on ? undefined : 'Use this version'}
                               onKeyDown={e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); pick(b.key, s.id, i) } }}>
-                              <span className="ms-cell-label">{on ? 'Plays' : 'Use this'}</span>
+                              <span className="ms-cell-label">{on ? 'Plays' : ''}</span>
                               <span className="ms-check" aria-hidden="true"><Check strokeWidth={2.5} /></span>
                             </span>
                           </div>

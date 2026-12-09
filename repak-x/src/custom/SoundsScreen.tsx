@@ -7,8 +7,9 @@
 // Make mod is a maker, not one mod's switch: each build is a new pak handed to the install card (as the KO Editor's)
 // Built-in on a slot offers the app's own sounds (soundPresets.ts): play one, or pick it for the slot.
 // A slot's icon is its play button: hovered it shows Play, clicked it shows Stop at once (a load has no loader of its own, a
-// click on it cancels it), iconPhase says which. The page has no title row: search, the count, and Clear all share one toolbar row,
-// as the Library's and Loadouts' do, and Make mod sits at the bottom right where the KO Editor's Install does.
+// click on it cancels it), iconPhase says which. The page has no title row: search, the count, Add folder, and Clear all share one
+// toolbar row, as the Library's does, and Make mod sits at the bottom right where the KO Editor's Install does. The page follows
+// DESIGN.md's Page scale: a Library-style rail of group labels and rows, hairline slot rows, Built in and Browse as one joined control.
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type React from 'react'
 import { createPortal } from 'react-dom'
@@ -34,10 +35,16 @@ const GROUPS = data.groups as { id: string; name: string }[]
 const SLOTS = data.slots as Slot[]
 /** Names two groups had before: files named after those still find their slots. */
 const OLD_GROUPS: Record<string, string> = { 'ult-team': 'Ult lines: your team', 'ult-enemy': 'Ult lines: enemies' }
+/** The rail's two sections: the game's own sounds, then each hero's ult lines. */
+const RAIL = [
+  { label: 'Gameplay', groups: GROUPS.filter(g => !g.id.startsWith('ult-')) },
+  { label: 'Hero voice lines', groups: GROUPS.filter(g => g.id.startsWith('ult-')) },
+]
 const MAX_SECONDS = 30
 const AUDIO = ['wav', 'mp3', 'ogg', 'flac', 'm4a']
 const EMPTY_STATE: State = { names: {}, can_play_original: false }
 const PREVIEW_KIT_HELP = 'Install the preview kit in Setup to preview game sounds.'
+const DROP_HELP = 'Drop a file on a row, or a folder anywhere. A file named like its slot, for example Double kill.wav, fills it.'
 
 const norm = (s: string) => s.toLowerCase().replace(/\.[a-z0-9]+$/, '').replace(/[^a-z0-9]/g, '')
 const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p
@@ -471,6 +478,8 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
         </label>
         <div className="lo-head-tools">
           <span className="snd-total">{count ? `${count} of ${SLOTS.length} sounds replaced` : 'Nothing replaced yet'}</span>
+          <button type="button" data-snd-slot="folder" className={`lo-text-btn snd-add-folder${over === 'folder' ? ' is-over' : ''}`} disabled={clearing} onClick={() => void browseFolder()}
+            title="Pick a folder of sounds, or drop one anywhere. Files named like a slot fill it, for example Double kill.wav"><FolderOpen size={16} aria-hidden />Add folder</button>
           {count > 0 && <button type="button" className="lo-text-btn snd-clear-all" disabled={clearing || importing || Boolean(making)} onClick={() => setAskClear(true)}
             title={making ? 'Wait for the mod being made' : importing ? 'Wait for the sounds being read' : "Put every slot back to the game's sound"}>Clear all</button>}
           {askClear && count > 0 && <ConfirmRow busy={clearing || importing || Boolean(making)} yes={clearing ? 'Clearing…' : 'Clear all'} onYes={() => void clearAll()} onNo={() => setAskClear(false)}
@@ -479,29 +488,29 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
       </header>
       <div className="lo-body snd">
       <aside className="snd-side" aria-label="Sound groups">
-        <div className="snd-groups" role="tablist" aria-orientation="vertical">
-          {GROUPS.map(g => {
-            const all = SLOTS.filter(s => s.group === g.id)
-            const done = all.filter(s => st.names[s.id]).length
-            return (
-              <button key={g.id} type="button" role="tab" aria-selected={g.id === group && !q} className={`snd-group${g.id === group && !q ? ' is-active' : ''}`} onClick={() => { setGroup(g.id); setQuery('') }}>
-                <span className="snd-group-name">{g.name}</span>
-                <span className={`lo-group-count${done ? ' is-some' : ''}`}><Num id={`snd-${g.id}`} value={done} />/{all.length}</span>
-              </button>
-            )
-          })}
-        </div>
-        <button type="button" data-snd-slot="folder" className={`snd-folder${over === 'folder' ? ' is-over' : ''}`} disabled={clearing} onClick={() => void browseFolder()}
-          title="Pick a folder of sounds">
-          <span className="snd-folder-title"><FolderOpen size={16} aria-hidden />Drop a folder</span>
-          <span className="snd-folder-note">Files named like a slot fill it, for example Double kill.wav</span>
-        </button>
+        {RAIL.map(sec => (
+          <div key={sec.label} className="snd-rail-section">
+            <span className="snd-rail-label" id={`snd-rail-${sec.label.replace(/\W+/g, '-')}`}>{sec.label}</span>
+            <div className="snd-groups" role="tablist" aria-orientation="vertical" aria-labelledby={`snd-rail-${sec.label.replace(/\W+/g, '-')}`}>
+              {sec.groups.map(g => {
+                const all = SLOTS.filter(s => s.group === g.id)
+                const done = all.filter(s => st.names[s.id]).length
+                return (
+                  <button key={g.id} type="button" role="tab" aria-selected={g.id === group && !q} className={`snd-group${g.id === group && !q ? ' is-active' : ''}`} onClick={() => { setGroup(g.id); setQuery('') }}>
+                    <span className="snd-group-name">{g.name}</span>
+                    <span className={`lo-group-count${done ? ' is-some' : ''}`}><Num id={`snd-${g.id}`} value={done} />/{all.length}</span>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        ))}
       </aside>
 
       <div className="snd-main">
-        <p className="snd-folder-note" role="status" id={previewKitHelpId}>{previewKitMissing ? PREVIEW_KIT_HELP : null}</p>
+        <p className="snd-kit-note" role="status" id={previewKitHelpId}>{previewKitMissing ? PREVIEW_KIT_HELP : count === 0 ? DROP_HELP : null}</p>
         <div className="snd-head">
-          <h2 className="snd-title">{q ? `Matching “${query.trim()}”` : GROUPS.find(g => g.id === group)?.name}
+          <h2 className="snd-title"><span className="snd-title-name">{q ? `Matching “${query.trim()}”` : GROUPS.find(g => g.id === group)?.name}</span>
             <span className="snd-meta">{inGroup.length} {inGroup.length === 1 ? 'slot' : 'slots'} · {groupDone ? `${groupDone} replaced` : 'none replaced'}</span>
           </h2>
         </div>
@@ -543,13 +552,14 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
                     </button>
                     <button type="button" className="lo-icon snd-revert" disabled={Boolean(busy) || clearing || Boolean(making)} onClick={() => void clear(s)} title="Back to the game's sound" aria-label={`Revert ${slotLabel} to the game's sound`}><RotateCcw size={14} /></button>
                   </>}
-                  <button type="button" className="lo-text-btn snd-browse" aria-label={`Built in for ${slotLabel}`} aria-haspopup="menu" aria-expanded={menuFor?.slot.id === s.id} disabled={Boolean(busy) || clearing}
-                    onClick={e => { const anchor = e.currentTarget; setMenuFor(m => m?.slot.id === s.id ? null : { slot: s, anchor }) }} title="Pick one of the app's own sounds">
-                    Built in<ChevronDown size={14} aria-hidden />
-                  </button>
-                  <span className="snd-or" aria-hidden>or</span>
-                  <button type="button" className="lo-text-btn snd-browse" aria-label={`Browse for ${slotLabel}`} disabled={Boolean(busy) || clearing} onClick={() => void browse(s)}
-                    title="Pick an audio file, or drop one on the row">Browse</button>
+                  <span className="snd-pick" role="group" aria-label={`Choose a sound for ${slotLabel}`}>
+                    <button type="button" className="snd-pick-btn" aria-label={`Built in for ${slotLabel}`} aria-haspopup="menu" aria-expanded={menuFor?.slot.id === s.id} disabled={Boolean(busy) || clearing}
+                      onClick={e => { const anchor = e.currentTarget; setMenuFor(m => m?.slot.id === s.id ? null : { slot: s, anchor }) }} title="Pick one of the app's own sounds">
+                      Built in<ChevronDown size={14} aria-hidden="true" />
+                    </button>
+                    <button type="button" className="snd-pick-btn" aria-label={`Browse for ${slotLabel}`} disabled={Boolean(busy) || clearing} onClick={() => void browse(s)}
+                      title="Pick an audio file, or drop one on the row">Browse</button>
+                  </span>
                 </span>
               </li>
             )
