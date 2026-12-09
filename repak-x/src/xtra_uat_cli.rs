@@ -1,6 +1,6 @@
 //! repakxtra: IoStore extracts through UAssetTool's own command line, built from the same UAssetToolRivals source as the
 //! in-process library (build.ps1: uassettool-cli.exe, NativeAOT, no .NET install needed). The library's JSON request
-//! extracts packages one at a time; the command line extracts them in parallel. Measured 2026-10-24 on the 374 game
+//! extracts packages one at a time; the command line extracts them in parallel. Measured on the 374 game
 //! materials of a VFX mod with dependencies: 59.5 s through the library, 21.1 s through the command line, all 3,373
 //! files byte for byte the same. Everything else stays on the library. When the command line is missing (an old
 //! install, a dev build without it) or REPAKXTRA_UAT_CLI=off, the library extracts as before.
@@ -662,7 +662,7 @@ fn serve(exe: &Path, args: &[String], stop: &dyn Fn() -> bool) -> Option<(bool, 
 }
 
 /// Whether any of `written` (an extract's files) names a class as __ScriptImport_<hash>__: the converter could not name the
-/// game's classes. A good extract has none (0 of 1,421 files in a deep one, 2026-10-24). Only the .uasset headers hold
+/// game's classes. A good extract has none (0 of 1,421 files in a deep one). Only the .uasset headers hold
 /// the import names.
 fn unnamed(written: &[PathBuf]) -> bool {
     const MARK: &[u8] = b"__ScriptImport_";

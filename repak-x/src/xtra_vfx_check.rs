@@ -51,7 +51,7 @@ enum Built {
     Empty,
 }
 
-/// Shader data shorter than this is no evidence either way (a material instance without its own, 2026-10-24: 20 characters).
+/// Shader data shorter than this is no evidence either way (a material instance without its own: 20 characters).
 const MIN_SHADER_DATA: usize = 64;
 
 /// Each material instance's verdict: `current` holds the game's current shader data, `older` the fingerprints
@@ -91,7 +91,7 @@ fn packages(dir: &Path, names: &HashSet<String>) -> Vec<String> {
 }
 
 /// The shader data of each of `rels` (package paths) whose JSON is under `dir`, by its path (lowercase, no extension).
-/// Files side by side: read one after the other they were 3% of a scan (6.9 s of 212 s on the sample, 2026-12-02). Each is parsed
+/// Files side by side: read one after the other they were 3% of a scan (6.9 s of 212 s on the sample). Each is parsed
 /// whole, as before, so a document it rejects is rejected as before.
 fn shader_of(dir: &Path, rels: &[String]) -> HashMap<String, String> {
     use rayon::prelude::*;
@@ -179,7 +179,7 @@ async fn read(paks: &Path, mod_utoc: Option<&Path>, names: &[String], usmap: &st
 
 /// A folder holding only the game's global container (its script objects) and `container`, linked, not copied: under
 /// the first of `bases` where that works (hard links stay on one drive: the temp folder, else one beside the game's Paks).
-/// The tool cannot be pointed at one container (an empty folder with --global and --container extracts nothing, 2026-10-24).
+/// The tool cannot be pointed at one container (an empty folder with --global and --container extracts nothing).
 pub(crate) fn alone(container: &Path, bases: &[PathBuf], name: &str) -> Option<PathBuf> {
     let paks = container.parent()?;
     bases.iter().map(|b| b.join(name)).find(|dir| {

@@ -20,13 +20,12 @@ use crate::AppState;
 
 /// UAssetTool (in-process .NET) decodes a batch of files in parallel, and .NET's default workstation garbage collector
 /// makes those threads wait on each other. The server collector decodes the same 89 Niagara files in 50 s instead of 87,
-/// byte for byte the same JSON (2026-10-23). Read when the runtime starts, so this runs first thing in main, before any
+/// byte for byte the same JSON. Read when the runtime starts, so this runs first thing in main, before any
 /// other thread. A value the user set stays. The server collector holds more memory, so PCs under 16 GB keep the default
-/// (on a 16 GB PC with other apps open, a Niagara decode already fills the RAM either way, 2026-10-24).
+/// (on a 16 GB PC with other apps open, a Niagara decode already fills the RAM either way).
 ///
 /// The background (concurrent) collector is off as well: with it, the tool's threads spent most of a batch waiting, and
-/// turning 400 materials' JSON back into assets took 3.9 s instead of 2.3 s (30 thread-seconds of parsing for 100 MB,
-/// 2026-11-12). It only trades shorter pauses for throughput, and nothing waits on the tool's threads but the batch
+/// turning 400 materials' JSON back into assets took 3.9 s instead of 2.3 s (30 thread-seconds of parsing for 100 MB). It only trades shorter pauses for throughput, and nothing waits on the tool's threads but the batch
 /// itself: the window is another process. The same bytes come out. On every PC, whatever its memory.
 pub(crate) fn tune_dotnet_gc() {
     if std::env::var_os("DOTNET_gcConcurrent").is_none() {
@@ -44,7 +43,7 @@ pub(crate) fn tune_dotnet_gc() {
 }
 
 /// The background checks' work folders, one per app run (temp/repak-x/<kind>/<process id>): each check clears its own,
-/// but an app closed mid-check leaves it (49 of them, 42.8 GB, here on 2026-10-31). At start, those of runs no longer
+/// but an app closed mid-check leaves it (49 of them, 42.8 GB, here). At start, those of runs no longer
 /// alive go; another copy's (the stable app beside the dev copy) stays while it runs.
 pub(crate) fn sweep_work_dirs() {
     sweep_in(&std::env::temp_dir().join("repak-x"));
@@ -69,7 +68,7 @@ const RETIRED: &str = "retired-";
 /// In main(), before any command can run: the VFX updater's folders a closed app left are renamed out of use at once
 /// (a rename is instant, deleting GBs is not), so no check can pick one up while it is being deleted. Every finished
 /// run goes (the next run clears its own anyway), and the game's decoded files for earlier game builds or mappings (0.8
-/// to 1.4 GB each, 3 of them here on 2026-11-06). The newest cache stays, so the next check does not decode the game again.
+/// to 1.4 GB each, 3 of them here). The newest cache stays, so the next check does not decode the game again.
 pub(crate) fn retire_stale_vfx() {
     if !another_copy_runs() {
         retire_in(&base_dir());
@@ -533,7 +532,7 @@ pub(crate) const TOOL_SOURCE: &str = "UAssetTool.source";
 /// What the decoder tools are: the source they were built from (TOOL_SOURCE beside the first that has one), else their
 /// bytes. repakxtra: by source, because two builds of the same source differ byte for byte (.NET publish is not
 /// reproducible), so each rebuild, and each of the stable, test and dev copies, made the background checks read every
-/// mod again (216 mods, about an hour of CPU at each switch, 2026-11-04). A real change to the tools changes the source.
+/// mod again (216 mods, about an hour of CPU at each switch). A real change to the tools changes the source.
 fn tools_id(tools: &[PathBuf]) -> Result<String, String> {
     if let Some(stamp) = tools.iter().find_map(|t| std::fs::read_to_string(t.with_file_name(TOOL_SOURCE)).ok()).filter(|s| !s.trim().is_empty()) {
         // its last line: how the tools read files (apply.ps1 Get-UatReadId), the same for both editions of one version
@@ -608,7 +607,7 @@ fn make_dirs(game_paks: &str, run_id: &str, usmap: &str) -> Result<VfxDirs, Stri
     let vanilla = vanilla_dir(game_paks, usmap);
     // Other game builds or USMAPs go: a cache from another build or USMAP would hand out old or wrongly decoded game
     // files. Other runs stay: a batch goes on while a candidate waits for review, and its packed update is in its run
-    // folder (deleting them made only the batch's last mod repair, 2026-11-06). Each run removes its own (xtra_vfx_run_done),
+    // folder (deleting them made only the batch's last mod repair). Each run removes its own (xtra_vfx_run_done),
     // and retire_stale_vfx clears what a closed app left
     sweep_caches(&base, &vanilla);
     let _ = crate::vfx_updater::file_ops::cleanup_vfx_temp_directories(); // the upstream updater's rvfx_* leftovers
@@ -630,7 +629,7 @@ fn make_dirs(game_paks: &str, run_id: &str, usmap: &str) -> Result<VfxDirs, Stri
 }
 
 /// The VFX Updater opened: the long-lived command line loads the game's containers now (an extract that matches
-/// nothing), so the first mod's Reading the mod does not wait about 7 s for them (2026-11-06, a 375-file mod: 25.5 s
+/// nothing), so the first mod's Reading the mod does not wait about 7 s for them (a 375-file mod: 25.5 s
 /// cold, 18.7 s warm). It stays loaded 90 s after its last request (xtra_uat_cli.rs).
 #[tauri::command]
 pub async fn xtra_vfx_warm(game_paks: String) {

@@ -156,7 +156,7 @@ fn judge(files: &[String]) -> Option<(String, String)> {
     let find = |test: &dyn Fn(&str) -> bool| keys.iter().find(|k| test(k)).map(|k| name(k));
     let has = |k: &str, words: &[&str]| words.iter().any(|w| name(k).contains(w));
     let audio = |k: &str| k.contains("wwiseaudio/");
-    // shared sound banks are not flagged: most sound mods touch them, so the flag was noise (cable's choice)
+    // shared sound banks are not flagged: most sound mods touch them, so the flag was noise
     let rules: [(&str, &str, &dyn Fn(&str) -> bool); 3] = [
         ("Changes camera shake or recoil", "Changes camera shake or weapon recoil", &is_shake),
         ("Changes footstep sounds", "Changes footstep or movement sounds, which can make enemies easier to hear", &|k| audio(k) && has(k, &["footstep", "foot_step", "foley"])),

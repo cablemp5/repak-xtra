@@ -161,7 +161,7 @@ fn decode(dir: &Path, rel: &str) -> Option<Value> {
 }
 
 /// `rels` (packages inside `mod_extract`) in an older layout, rewritten there in the layout of `usmap`'s build. A file
-/// cooked from the game's files (unversioned) mostly reads whole in both layouts, just with other values (2026-10-31:
+/// cooked from the game's files (unversioned) mostly reads whole in both layouts, just with other values (
 /// MI_1026300_LobbyTrail_13_309 reads TwoSided true with today's USMAP, false with 3962284's). `game_json`: the game's
 /// current copies, where the reading whose overrides match the game's tells the layout. Without one, or when neither
 /// matches, `age` decides (a mod from before the move: the old one), and where it does not, the file stays untold. `made`: when the mod was
@@ -465,8 +465,8 @@ fn raw_count(p: &Path) -> Option<usize> {
 
 /// pipeline.ts, before packing: of `rels` (rebuilt packages under `dir`, no extension), those that do not read back
 /// with `usmap` as well as the JSON they were written from (under `json_dir`): no decode at all, or more exports the
-/// tool cannot read than that JSON had. The game's own files keep a few such exports (a KO prompt's widget: 6 of 562,
-/// 2026-10-31), so a rebuild is held to its source, not to none. A rebuild that reads worse would crash the game.
+/// tool cannot read than that JSON had. The game's own files keep a few such exports (a KO prompt's widget: 6 of 562),
+/// so a rebuild is held to its source, not to none. A rebuild that reads worse would crash the game.
 #[tauri::command]
 pub async fn xtra_vfx_verify(window: Window, usmap_path: String, dir: String, rels: Vec<String>, json_dir: String, stage_dir: String) -> Result<Vec<String>, String> {
     for p in [&json_dir, &stage_dir] { crate::xtra_lock::output(Path::new(p)).map_err(crate::xtra_lock::plain)? }
@@ -599,7 +599,7 @@ mod tests {
 
     #[test]
     fn the_reading_that_matches_the_games_overrides_tells_the_layout() {
-        // MI_1026300_LobbyTrail_13_309 (2026-10-31): today's USMAP reads TwoSided true, 3962284's false
+        // MI_1026300_LobbyTrail_13_309: today's USMAP reads TwoSided true, 3962284's false
         let mi = |two_sided: bool| json!({ "Exports": [{ "Data": [{ "Name": "BasePropertyOverrides", "StructType": "MaterialInstanceBasePropertyOverrides",
             "Value": [{ "Name": "bOverride_TwoSided", "Value": true }, { "Name": "TwoSided", "Value": two_sided }] }] }] });
         let (new, old) = (mi(true), mi(false));

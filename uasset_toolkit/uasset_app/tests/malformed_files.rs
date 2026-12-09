@@ -1,4 +1,4 @@
-//! The tool on damaged and crafted files (tests/fixtures/malformed, synthetic cases from the 2026-11-10 audit). Each case
+//! The tool on damaged and crafted files (tests/fixtures/malformed, synthetic cases). Each case
 //! runs in a child process (this test binary again), so a crash or a hang fails that one case instead of ending the run.
 //! Needs a built UAssetTool.dll (dev.ps1 or build.ps1 makes target\uassettool, UASSETTOOL_DLL picks another):
 //!   cargo test -p uasset_app --test malformed_files

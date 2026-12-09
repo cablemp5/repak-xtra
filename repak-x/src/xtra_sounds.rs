@@ -133,7 +133,7 @@ fn sound_objects(b: &[u8]) -> Result<HashMap<u32, SoundObj>, String> {
 /// The game's bank with `slots` (each: its Sound objects and the new file) put in. Returns the bank and the streamed
 /// files to write beside it (media id, bytes). Every file is replaced in place, also one the game shares with Sound
 /// objects no slot names (they play the new sound too): pointing a Sound object at a new file id crashed the game on
-/// that sound's first play (headshots, 2026-11-17), and in-place is what Rivals-Toolkit's sound mods do and the game
+/// that sound's first play (headshots), and in-place is what Rivals-Toolkit's sound mods do and the game
 /// plays. A file two entries replace keeps the first, so callers list real sounds before silences.
 fn put_sounds(game: &[u8], slots: &[(&[u32], &[u8])]) -> Result<(Vec<u8>, Vec<(u32, Vec<u8>)>), String> {
     let objs = sound_objects(game)?;
