@@ -480,8 +480,54 @@ pub(crate) async fn run(mod_path: &str, game_paks: &str, usmap_path: &str, mod_e
     let game = if written < updated { Game::None } else { Game::Fetch(game_paks) };
     let age = if written < updated { Age::Older } else { Age::Newer };
     let r = relayout(usmap_path, Path::new(mod_extract), files, age, written, game, None, &work, progress).await;
+    if let Ok(out) = &r {
+        keep_today(&work.join("now_json"), &Path::new(stage_dir).join(TODAY_JSON), files, out);
+    }
     let _ = std::fs::remove_dir_all(&work);
     r
+}
+
+/// Where relayout leaves its decode with today's USMAP for step 2 (mod_json), beside the list of files it may hand over.
+const TODAY_JSON: &str = "today_json";
+
+/// Keeps today's decode of the files relayout left as they are in the mod: a rewritten or failed one's JSON is of its old
+/// bytes, so it is never listed. Without the list nothing is handed over.
+fn keep_today(now_json: &Path, kept: &Path, files: &[String], out: &Relaid) {
+    let _ = std::fs::remove_dir_all(kept);
+    let changed: HashSet<&String> = out.files.iter().chain(&out.failed).collect();
+    let same: Vec<&str> = files.iter().filter(|f| !changed.contains(f)).map(String::as_str).collect();
+    if std::fs::rename(now_json, kept).is_ok() && std::fs::write(kept.join("same.txt"), same.join("\n")).is_err() {
+        let _ = std::fs::remove_dir_all(kept);
+    }
+}
+
+/// Step 2: the mod's listed files (uasset_list.txt) to JSON. A file relayout decoded with the same USMAP from the same bytes
+/// is handed over from its decode, and only the rest goes to the tool: the same call on the same folder as before.
+pub(crate) async fn mod_json(usmap_path: &str, mod_extract: &str, output_dir: &str, stage_dir: &str, progress: &dyn VfxProgressSink) -> Result<Vec<String>, String> {
+    let list_path = Path::new(mod_extract).join("uasset_list.txt");
+    let listed = std::fs::read_to_string(&list_path).map_err(|e| e.to_string())?;
+    let kept = Path::new(stage_dir).join(TODAY_JSON);
+    let same: HashSet<String> = std::fs::read_to_string(kept.join("same.txt")).map(|s| s.lines().map(str::to_string).collect()).unwrap_or_default();
+    let (mut done, mut rest) = (Vec::new(), Vec::new());
+    for r in listed.lines().map(str::trim).filter(|r| !r.is_empty()) {
+        let to = Path::new(output_dir).join(format!("{r}.json"));
+        let moved = same.contains(r) && std::fs::create_dir_all(to.parent().unwrap_or(Path::new(output_dir))).and_then(|_| std::fs::rename(kept.join(format!("{r}.json")), &to)).is_ok();
+        if moved { done.push(to.to_string_lossy().replace('\\', "/")) } else { rest.push(r) }
+    }
+    let _ = std::fs::remove_dir_all(&kept);
+    if !rest.is_empty() {
+        std::fs::write(&list_path, rest.join("\n")).map_err(|e| e.to_string())?;
+        let decoded = crate::vfx_updater::pipeline::step_convert_mod_to_json(Path::new(""), usmap_path, mod_extract, output_dir, progress).await;
+        std::fs::write(&list_path, listed).map_err(|e| e.to_string())?;
+        done.extend(decoded?);
+    }
+    Ok(done)
+}
+
+#[tauri::command]
+pub async fn xtra_vfx_mod_json(window: Window, usmap_path: String, mod_extract: String, output_dir: String, stage_dir: String) -> Result<Vec<String>, String> {
+    crate::xtra_lock::output(Path::new(&output_dir)).map_err(crate::xtra_lock::plain)?;
+    mod_json(&usmap_path, &mod_extract, &output_dir, &stage_dir, &TauriVfxProgressSink::new(&window)).await
 }
 
 /// How many of a decode's exports the tool kept as raw bytes (it could not read them).
@@ -720,5 +766,28 @@ mod tests {
         let again = relayout(&usmap, &x, std::slice::from_ref(&rel), Age::Newer, now, Game::None, None, &work.join("w2"), &NoOpProgressSink).await.unwrap();
         assert!(again.files.is_empty() && again.unread.is_empty() && again.failed.is_empty(), "{again:?}");
         let _ = std::fs::remove_dir_all(&work);
+    }
+
+    #[tokio::test]
+    async fn step_2_takes_only_what_relayout_left_as_it_was() {
+        let d = tempfile::tempdir().unwrap();
+        let (now, stage, x, out) = (d.path().join("now_json"), d.path().join("stage"), d.path().join("x"), d.path().join("out"));
+        for f in ["A/a", "A/b", "A/c"] {
+            std::fs::create_dir_all(now.join(f).parent().unwrap()).unwrap();
+            std::fs::write(now.join(format!("{f}.json")), f).unwrap();
+        }
+        std::fs::create_dir_all(&stage).unwrap();
+        let files: Vec<String> = ["A/a", "A/b", "A/c", "A/d"].map(String::from).to_vec();
+        let relaid = Relaid { files: vec!["A/b".into()], failed: vec!["A/c".into()], ..Default::default() };
+        keep_today(&now, &stage.join(TODAY_JSON), &files, &relaid);
+        assert_eq!(std::fs::read_to_string(stage.join(TODAY_JSON).join("same.txt")).unwrap(), "A/a\nA/d");
+        // the tool is never reached: every listed file is handed over
+        std::fs::create_dir_all(&x).unwrap();
+        std::fs::write(x.join("uasset_list.txt"), "A/a\n").unwrap();
+        let got = mod_json("", &x.to_string_lossy(), &out.to_string_lossy(), &stage.to_string_lossy(), &NoOpProgressSink).await.unwrap();
+        assert_eq!(got, vec![out.join("A/a.json").to_string_lossy().replace('\\', "/")]);
+        assert_eq!(std::fs::read_to_string(out.join("A/a.json")).unwrap(), "A/a");
+        assert_eq!(std::fs::read_to_string(x.join("uasset_list.txt")).unwrap(), "A/a\n");
+        assert!(!stage.join(TODAY_JSON).exists());
     }
 }

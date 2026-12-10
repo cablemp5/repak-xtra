@@ -114,6 +114,7 @@ async function repair(policy, sameParameters = false, scenario = {}) {
       case 'vfx_copy_uasset_files': return []
       // the raw body is the file's bytes and its path is a header, like the real commands
       case 'vfx_write_json_file': assert.ok(a instanceof Uint8Array, 'the JSON goes as the raw body'); files.set(decodeURIComponent(options.headers.path), new TextDecoder().decode(a)); return
+      case 'xtra_vfx_mod_json':
       case 'vfx_convert_uassets_to_json': return [a.outputDir + '/' + rel + '.json']
       case 'vfx_read_json_file': if (!files.has(a.path)) throw Error('Fixture file absent'); return new TextEncoder().encode(files.get(a.path)).buffer
       case 'vfx_extract_vanilla_assets': return [dirs.vanillaExtract + '/' + rel + '.uasset']

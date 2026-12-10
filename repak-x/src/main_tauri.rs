@@ -9676,6 +9676,7 @@ fn main() {
             xtra_stamp::xtra_vfx_stamp, // repakxtra
             xtra_stamp::xtra_made_mods, // repakxtra: the Updated tag
             xtra_mi_layout::xtra_vfx_verify, // repakxtra
+            xtra_mi_layout::xtra_vfx_mod_json, // repakxtra
             xtra_vfx_inventory::xtra_vfx_check_bundle,
             xtra_vfx::xtra_game_build,
             xtra_vfx::xtra_vfx_mods,

@@ -645,8 +645,9 @@ function mockVfx(cmd: string, args: any): unknown {
       }
       return new TextEncoder().encode(text()).buffer
     }
+    case 'xtra_vfx_mod_json':
     case 'vfx_convert_uassets_to_json': return vfxStep().then(() => {
-      const list = (vfxFiles.get(`${args.inputDir}/uasset_list.txt`) ?? '').split('\n').filter(Boolean)
+      const list = (vfxFiles.get(`${args.inputDir ?? args.modExtract}/uasset_list.txt`) ?? '').split('\n').filter(Boolean)
       const names = list.length ? list : vfxAssets('').map(p => p.slice(1).replace(/\.uasset$/, '')).filter(p => !/NS_|Broken|ModOwn/.test(p))
       return names.map(n => `${args.outputDir}/${n}.json`)
     })

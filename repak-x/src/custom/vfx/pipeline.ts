@@ -601,7 +601,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
 
     // ---- 2: the mod's editable assets to JSON ----
     enter(2)
-    const modJson = await invoke<string[]>('vfx_convert_uassets_to_json', { usmapPath: o.usmapPath, inputDir: dirs.modExtract, outputDir: dirs.modJson })
+    const modJson = await invoke<string[]>('xtra_vfx_mod_json', { usmapPath: o.usmapPath, modExtract: dirs.modExtract, outputDir: dirs.modJson, stageDir: dirs.stage })
     log(`Converted ${plural(modJson.length, 'material or blueprint', 'materials and blueprints')} to JSON.`)
 
     // the Niagara rebuild starts early, beside steps 3 to 6, since the tool takes one call at a time; not under Strict
