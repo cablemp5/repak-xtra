@@ -2768,6 +2768,7 @@ mod tests {
             "vfx_copy_uasset_files" => json!(c::vfx_copy_uasset_files(list(a, "sourcePaths"), s(a, "sourceBaseDir"), s(a, "destBaseDir")).await?),
             "vfx_convert_uassets_to_json" => json!(pipeline::step_convert_mod_to_json(&tool, &s(a, "usmapPath"), &s(a, "inputDir"), &s(a, "outputDir"), p).await?),
             "vfx_extract_vanilla_assets" => json!(pipeline::step_extract_vanilla_assets(&tool, &s(a, "gamePaks"), &s(a, "outputDir"), &list(a, "filterPatterns"), &list(a, "noDeps"), p).await?),
+            // the app's commands take and answer raw bytes: a headless driver sends {path, content} text here and reads text back
             "vfx_read_json_file" => json!(String::from_utf8(file_ops::read_json_file(&s(a, "path"))?).map_err(|e| e.to_string())?),
             "vfx_write_json_file" => json!(crate::xtra_json_bytes::write_checked(&s(a, "path"), s(a, "content").as_bytes())?),
             "vfx_convert_json_to_uassets" => json!(pipeline::step_convert_json_to_uassets(&tool, &s(a, "usmapPath"), &s(a, "inputDir"), &s(a, "outputDir"), p).await?),
