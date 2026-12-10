@@ -83,3 +83,23 @@
   padding-left: 10px;
   border-left: 1px solid var(--panel-border);
 }
+
+/* repakxtra: the rows of a long tree, windowed. They are laid out like the nested nodes above, which sit in .tree-node
+   (App.css: 4px 8px padding, 4px margin): a row is 32px, each node that closes after it adds a 4px band, a level
+   indents 33px, and each ancestor's .node-children border is a 1px guide line 22px into its level. */
+.tree-row-head,
+.tree-row-pad {
+  background-image: repeating-linear-gradient(to right, transparent 0 22px, var(--panel-border) 22px 23px, transparent 23px 33px);
+  background-size: calc(var(--lines, var(--depth, 0)) * 33px) 100%;
+  background-repeat: no-repeat;
+}
+
+.tree-row-head {
+  box-sizing: border-box;
+  height: 32px;
+  padding: 4px calc((var(--depth, 0) + 1) * 8px) 0 calc(var(--depth, 0) * 33px + 12px);
+}
+
+.tree-row-pad {
+  height: 4px;
+}
