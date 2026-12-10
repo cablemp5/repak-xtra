@@ -4,7 +4,8 @@ use std::path::Path;
 /// Stamps for the saved caches, fingerprints of the code that fills them, so a cache starts over when that code changes
 /// and not on every new build (an app update then no longer re-reads every mod or the game's asset list):
 /// - REPAKXTRA_DETAILS_LOGIC (xtra_details_cache.rs): what works out a mod's details.
-/// - REPAKXTRA_ASSETS_LOGIC (xtra_broken.rs, the saved game asset list): what reads and keys the game's packages.
+/// - REPAKXTRA_ASSETS_LOGIC (xtra_broken.rs, the saved game asset list): what reads and keys the game's packages (the
+///   containers' own lists, xtra_iostore_read.rs, and UAssetTool's for one it cannot read).
 /// - REPAKXTRA_DECODE_LOGIC (xtra_vfx.rs parser_id): what decodes and compares a mod's files for the VFX checks.
 /// All include the native reader UAssetTool (the Rust wrapper, this repo's patches and the submodule's commit), since
 /// a fix there can change the file lists any one saved.
@@ -37,6 +38,9 @@ pub fn cache_stamps() {
         part("src/xtra_broken.rs", "fn is_package("),
         part("src/xtra_broken.rs", "pub(crate) fn match_key("),
         part("src/xtra_broken.rs", "fn read_containers("),
+        part("src/xtra_broken.rs", "fn listed_of("),
+        part("src/xtra_broken.rs", "fn read_directly("),
+        no_tests("src/xtra_iostore_read.rs"),
         part("src/xtra_broken.rs", "fn bare_name("),
         part("src/xtra_broken.rs", "fn path_key("),
         part("src/xtra_crash.rs", "pub(crate) fn asset_key("),

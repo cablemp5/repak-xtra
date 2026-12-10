@@ -380,9 +380,9 @@ impl GameAssets {
     pub(crate) fn insert(&mut self, key: impl AsRef<str>, value: u64) {
         self.0.insert(fingerprint(key.as_ref()), value);
     }
-    /// Keeps the larger of the value stored for `key` and `value`.
-    fn raise(&mut self, key: &str, value: u64) {
-        let v = self.0.entry(fingerprint(key)).or_insert(0);
+    /// Keeps the larger of the value stored for the key of fingerprint `fp` and `value`.
+    fn raise_fp(&mut self, fp: u64, value: u64) {
+        let v = self.0.entry(fp).or_insert(0);
         *v = (*v).max(value);
     }
     /// Whether the game has the folder of `key`: kept as "<folder>/", which no package's key looks like.
@@ -424,7 +424,7 @@ pub(crate) fn game_assets(paks: &Path) -> Option<Arc<GameAssets>> {
 }
 
 /// game_assets, but reading the containers themselves (not the saved list) only when `may_read` says so: the background
-/// checks pass "the game is not running", so its frame rate never pays for the 7 s and few GB.
+/// checks pass "the game is not running", so its frame rate never pays for the read.
 pub(crate) fn game_assets_if(paks: &Path, may_read: impl Fn() -> bool) -> Option<Arc<GameAssets>> {
     let containers = game_containers(paks);
     if containers.is_empty() {
@@ -443,34 +443,40 @@ pub(crate) fn game_assets_if(paks: &Path, may_read: impl Fn() -> bool) -> Option
         return Some(set);
     }
     let t = std::time::Instant::now();
-    // the saved list is for these containers and this version of the code that reads them (build_xtra.rs)
-    let saved_key = format!("{key}|{}", env!("REPAKXTRA_ASSETS_LOGIC"));
-    // two slots: app copies whose reading code differs (a newer build beside an older one, another edition) each keep
-    // theirs, instead of evicting each other's and paying the full read on every launch after the other ran
-    let (file, prev) = (saved_assets(), saved_assets().with_extension("prev.bin"));
-    let (set, mut builds) = match load_saved(&file, &saved_key).or_else(|| load_saved(&prev, &saved_key)) {
-        Some(saved) => {
-            log::info!("[broken] game asset list loaded: {} packages in {:?}", saved.0.len(), t.elapsed());
-            saved
-        }
-        None if !may_read() => return None,
-        None => {
-            let (set, mut builds, complete) = read_containers(&containers);
-            let complete = complete && seen;
-            builds.complete = complete;
-            if set.0.is_empty() {
-                return None; // the tool failed on every container: no verdicts rather than every mod "broken"
-            }
-            // a container that could not be read is tried again next launch, not saved as missing
-            if complete {
-                if let Err(e) = save(&file, &saved_key, &set, &builds) {
-                    log::warn!("[broken] could not save the game asset list: {e}");
-                }
-            }
-            log::info!("[broken] game asset list read: {} packages in {:?}", set.0.len(), t.elapsed());
-            (set, builds)
-        }
+    // saved per container for this version of the code that reads them (build_xtra.rs): an update re-reads only the
+    // containers it wrote. Two slots: app copies whose reading code differs (a newer build beside an older one, another
+    // edition) each keep theirs, instead of evicting each other's and paying the full read on every launch after the other ran
+    let logic = env!("REPAKXTRA_ASSETS_LOGIC");
+    let (file, prev) = (saved_lists(), saved_lists().with_extension("prev.bin"));
+    let (in_file, saved) = match load_lists(&file, logic) {
+        Some(s) => (true, s),
+        None => (false, load_lists(&prev, logic).unwrap_or_default()),
     };
+    // every container saved as the file it is now (and none missing): the whole list, without reading a container
+    let all_saved = seen && containers.iter().all(|c| saved_for(&saved, c).is_some());
+    if !all_saved && !may_read() {
+        return None;
+    }
+    let (set, mut builds, complete, fresh) = read_containers(&containers, &saved, &read_directly, &read_by_tool);
+    let complete = complete && seen;
+    builds.complete = complete;
+    if set.0.is_empty() {
+        return None; // the tool failed on every container: no verdicts rather than every mod "broken"
+    }
+    let read_now = containers.iter().filter(|c| saved_for(&saved, c).is_none()).count();
+    // a container that could not be read has no record, so it is read again next launch, never saved as empty
+    if !fresh.is_empty() {
+        let mut all = saved;
+        if seen {
+            let now: HashSet<String> = containers.iter().map(|c| checked_key(&c.0)).collect();
+            all.retain(|k, _| now.contains(k)); // gone with an update
+        }
+        all.extend(fresh);
+        if let Err(e) = save_lists(&file, logic, &all, in_file) {
+            log::warn!("[broken] could not save the game asset list: {e}");
+        }
+    }
+    log::info!("[broken] game asset list: {} packages, {read_now} of {} containers read, in {:?}", set.0.len(), containers.len(), t.elapsed());
     let set = Arc::new(set);
     let mut slot = GAME_BUILDS.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((_, b, _)) = slot.as_ref().filter(|(k, b, _)| *k == key && b.lacks == builds.lacks) {
@@ -538,37 +544,140 @@ fn whole_toc(utoc: &Path) -> Result<(), String> {
     if &h[..16] != b"-==--==--==--==-" || len < needs { Err(format!("it is cut short ({len} of {needs} bytes)")) } else { Ok(()) }
 }
 
-/// The asset list from the containers themselves, and whether every one could be read.
-fn read_containers(containers: &[(PathBuf, u64, u64)]) -> (GameAssets, AssetBuilds, bool) {
+/// One container's part of the asset list, as its own file list gives it (fingerprints): it does not depend on the
+/// container's place among the others or its time, so it is saved per container and used while it is the same file.
+#[derive(Clone, Default, Debug, PartialEq)]
+struct Listed {
+    /// match_key of each package
+    packages: Vec<u64>,
+    /// each package's folder (has_folder)
+    folders: Vec<u64>,
+    /// (bare name, path_key) of each .uasset and of each name without an extension an extract may still match
+    names: Vec<(u64, u64)>,
+}
+
+/// Listed of a container's file list (paths as normalize_iostore_path leaves them).
+fn listed_of(files: &[String]) -> Listed {
+    let mut l = Listed::default();
+    // a name without an extension the extract may still match: its container is asked for it
+    for f in files.iter().filter(|f| !f.rsplit(['/', '\\']).next().unwrap_or(f).contains('.')) {
+        l.names.push((fingerprint(&bare_name(f)), path_key(&format!("{f}.uasset"))));
+    }
+    for f in files.iter().filter(|f| is_package(f)) {
+        let k = match_key(f);
+        l.packages.push(fingerprint(&k));
+        k.rfind('/').iter().for_each(|end| l.folders.push(fingerprint(&k[..=*end])));
+        if f.to_ascii_lowercase().ends_with(".uasset") {
+            l.names.push((fingerprint(&bare_name(f)), path_key(f)));
+        }
+    }
+    for v in [&mut l.packages, &mut l.folders] {
+        v.sort_unstable();
+        v.dedup();
+    }
+    l.names.sort_unstable();
+    l.names.dedup();
+    l
+}
+
+/// A saved container: the file it was listed from (its .utoc size and settled time as game_containers gives them, and
+/// its .ucas size), its own time in nanoseconds when it was listed (Names.of, 0: replaced while it was listed), and Listed.
+#[derive(Clone, Debug, PartialEq)]
+struct Saved {
+    stamp: (u64, u64, u64),
+    nanos: u64,
+    listed: Arc<Listed>,
+}
+
+fn stamp_of(c: &(PathBuf, u64, u64)) -> (u64, u64, u64) {
+    (c.1, c.2, std::fs::metadata(c.0.with_extension("ucas")).map_or(0, |m| m.len()))
+}
+
+/// The saved record of `c`, when it was saved from the file `c` is now.
+fn saved_for<'a>(saved: &'a HashMap<String, Saved>, c: &(PathBuf, u64, u64)) -> Option<&'a Saved> {
+    saved.get(&checked_key(&c.0)).filter(|s| s.stamp == stamp_of(c))
+}
+
+/// A container's file list from its own directory index (xtra_iostore_read.rs). None: the reader could not, ask the tool.
+fn read_directly(utoc: &Path) -> Option<Result<Vec<String>, String>> {
+    if let Err(e) = whole_toc(utoc) {
+        return Some(Err(e));
+    }
+    let c = crate::xtra_iostore_read::Container::open(utoc, &crate::xtra_iostore_read::aes_key()).ok()?;
+    Some(Ok(c.files()?.into_iter().map(|f| crate::utoc_utils::normalize_iostore_path(&f.raw)).collect()))
+}
+
+/// The same through UAssetTool, for a container the reader could not read.
+fn read_by_tool(utoc: &Path) -> Result<Vec<String>, String> {
+    whole_toc(utoc)?;
+    Ok(crate::utoc_utils::try_read_utoc(utoc)?.into_iter().map(|e| e.file_path).collect())
+}
+
+/// What a read gave, and the container's own time when it was read (0: replaced meanwhile, so the names told of it are of
+/// no file there is now, Names.bit).
+fn timed<T>(utoc: &Path, size: u64, read: impl FnOnce() -> T) -> (T, u64) {
+    let before = file_nanos(utoc);
+    let got = read();
+    (got, before.filter(|b| file_nanos(utoc) == Some(*b) && b.0 == size).map_or(0, |b| b.1))
+}
+
+type Direct<'a> = dyn Fn(&Path) -> Option<Result<Vec<String>, String>> + Sync + 'a;
+
+/// The asset list: each container from `saved` while it is the same file, else read (`direct`, in parallel, then `tool`
+/// for those it could not read). Also whether every one could be read, and the records of those read now.
+fn read_containers(containers: &[(PathBuf, u64, u64)], saved: &HashMap<String, Saved>, direct: &Direct<'_>, tool: &dyn Fn(&Path) -> Result<Vec<String>, String>) -> (GameAssets, AssetBuilds, bool, HashMap<String, Saved>) {
+    let mut got: Vec<Option<(Result<Arc<Listed>, String>, u64)>> = containers.iter().map(|c| saved_for(saved, c).map(|s| (Ok(s.listed.clone()), s.nanos))).collect();
+    let todo: Vec<usize> = (0..containers.len()).filter(|i| got[*i].is_none()).collect();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(8).min(todo.len());
+    let read: Vec<(usize, Option<(Result<Listed, String>, u64)>)> = std::thread::scope(|s| {
+        let work = || {
+            let mut out = Vec::new();
+            while let Some(&i) = todo.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                let (utoc, size, _) = &containers[i];
+                let (r, nanos) = timed(utoc, *size, || direct(utoc));
+                out.push((i, r.map(|r| (r.map(|f| listed_of(&f)), nanos))));
+            }
+            out
+        };
+        let handles: Vec<_> = (0..threads).map(|_| s.spawn(work)).collect();
+        handles.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
+    });
+    let mut fresh = HashMap::new();
+    for (i, r) in read {
+        let (utoc, size, _) = &containers[i];
+        // one at a time: the tool's own threads stay its own
+        let (r, nanos) = r.unwrap_or_else(|| {
+            let (r, nanos) = timed(utoc, *size, || tool(utoc));
+            (r.map(|f| listed_of(&f)), nanos)
+        });
+        let r = r.map(Arc::new);
+        if let Ok(l) = &r {
+            fresh.insert(checked_key(utoc), Saved { stamp: stamp_of(&containers[i]), nanos, listed: l.clone() });
+        }
+        got[i] = Some((r, nanos));
+    }
     let (mut set, mut builds, mut complete) = (GameAssets::default(), AssetBuilds::default(), true);
     let mut holds: HashMap<u64, u64> = HashMap::new();
     let mut at_path: HashMap<u64, (u64, u64)> = HashMap::new();
     let mut of = Vec::new();
-    for (bit, (utoc, size, at)) in containers.iter().enumerate() {
+    for (bit, ((utoc, size, at), g)) in containers.iter().zip(got).enumerate() {
         let cl = container_cl(utoc).unwrap_or(0); // a base chunk: older than every patch
-        let before = file_nanos(utoc);
-        let read = whole_toc(utoc).and_then(|()| crate::utoc_utils::try_read_utoc(utoc));
-        // 0: replaced while it was listed, so the names told of it are of no file there is now (Names.bit)
-        of.push((utoc.file_name().unwrap_or_default().to_string_lossy().to_string(), *size, before.filter(|b| file_nanos(utoc) == Some(*b) && b.0 == *size).map_or(0, |b| b.1)));
+        let (read, nanos) = g.unwrap_or_else(|| (Err("not read".into()), 0));
+        of.push((utoc.file_name().unwrap_or_default().to_string_lossy().to_string(), *size, nanos));
         match read {
-            Ok(entries) => {
-                // a name without an extension the extract may still match: its container is asked for it
-                for f in entries.iter().map(|e| &e.file_path).filter(|f| !f.rsplit(['/', '\\']).next().unwrap_or(f).contains('.')) {
-                    let (name, bit) = (fingerprint(&bare_name(f)), 1u64.checked_shl(bit as u32).unwrap_or(0));
-                    *holds.entry(name).or_default() |= bit;
-                    at_path.entry(path_key(&format!("{f}.uasset"))).or_insert((name, 0)).1 |= bit;
+            Ok(l) => {
+                // masks by the container's place now, never a saved one
+                let bit = 1u64.checked_shl(bit as u32).unwrap_or(0);
+                for (name, path) in &l.names {
+                    *holds.entry(*name).or_default() |= bit;
+                    at_path.entry(*path).or_insert((*name, 0)).1 |= bit;
                 }
-                for f in entries.iter().map(|e| &e.file_path).filter(|f| is_package(f)) {
-                    let k = match_key(f);
-                    set.raise(&k, *at);
-                    k.rfind('/').iter().for_each(|end| set.raise(&k[..=*end], *at)); // its folder (has_folder)
-                    builds.by_package.raise(&k, cl);
-                    if f.to_ascii_lowercase().ends_with(".uasset") {
-                        let (name, bit) = (fingerprint(&bare_name(f)), 1u64.checked_shl(bit as u32).unwrap_or(0));
-                        *holds.entry(name).or_default() |= bit;
-                        at_path.entry(path_key(f)).or_insert((name, 0)).1 |= bit;
-                    }
+                for k in &l.packages {
+                    set.raise_fp(*k, *at);
+                    builds.by_package.raise_fp(*k, cl);
                 }
+                l.folders.iter().for_each(|f| set.raise_fp(*f, *at));
             }
             Err(e) => {
                 log::warn!("[broken] could not read {}: {e}", utoc.display());
@@ -590,15 +699,16 @@ fn read_containers(containers: &[(PathBuf, u64, u64)]) -> (GameAssets, AssetBuil
         let (keys, masks) = pairs.into_iter().unzip();
         builds.names = Names { of, keys, masks };
     }
-    (set, builds, complete)
+    (set, builds, complete, fresh)
 }
 
-/// Where the game's asset list is saved between launches (one game build's, about 14 MB).
-fn saved_assets() -> PathBuf {
-    crate::app_dir().join("repakxtra-game-assets.bin")
+/// Where the game's containers' lists are saved between launches (one record per container, about 20 MB in all). A new
+/// name: the list before it (repakxtra-game-assets.bin) was one record for all containers.
+fn saved_lists() -> PathBuf {
+    crate::app_dir().join("repakxtra-game-lists.bin")
 }
 
-const SAVED_MAGIC: &[u8; 8] = b"RXGAMES2";
+const SAVED_MAGIC: &[u8; 8] = b"RXGLIST1";
 
 /// The next little-endian u64 of `r`, which moves past it.
 fn take_word(r: &mut &[u8]) -> Option<u64> {
@@ -607,11 +717,19 @@ fn take_word(r: &mut &[u8]) -> Option<u64> {
     Some(u64::from_le_bytes(*w))
 }
 
-/// The saved list, when it was saved for exactly this `key` (build_key plus the reading code's stamp). Layout,
-/// little-endian u64s after the magic: key length, key bytes, unread, count, then per package its fingerprint,
-/// GameAssets and AssetBuilds value. Then the names (Names): their count, per name its fingerprint and containers, and the containers' count,
-/// each one's name length, name, size, and time. Last the fingerprint of all of it.
-fn load_saved(file: &Path, key: &str) -> Option<(GameAssets, AssetBuilds)> {
+fn take_words(r: &mut &[u8]) -> Option<Vec<u64>> {
+    let n = usize::try_from(take_word(r)?).ok()?;
+    // that many words are left, checked before allocating: a damaged count is a reread, never a huge allocation
+    if n.checked_mul(8).is_none_or(|b| b > r.len()) {
+        return None;
+    }
+    (0..n).map(|_| take_word(r)).collect()
+}
+
+/// The saved containers, when they were saved by this reading code (`logic`). Layout, little-endian u64s after the magic:
+/// logic length and bytes, the record count, then per record its key's length and bytes (checked_key), the stamp (3),
+/// nanos, then packages, folders, and names (2 words each), each after its count. Last the fingerprint of all of it.
+fn load_lists(file: &Path, logic: &str) -> Option<HashMap<String, Saved>> {
     let bytes = std::fs::read(file).ok()?;
     let (body, sum) = bytes.split_last_chunk::<8>()?;
     if fnv(body) != u64::from_le_bytes(*sum) {
@@ -619,70 +737,66 @@ fn load_saved(file: &Path, key: &str) -> Option<(GameAssets, AssetBuilds)> {
     }
     let mut r = body.strip_prefix(SAVED_MAGIC.as_slice())?;
     let len = usize::try_from(take_word(&mut r)?).ok()?;
-    if r.get(..len)? != key.as_bytes() {
-        return None; // another game build's list, or one the reading code has changed since
+    if r.get(..len)? != logic.as_bytes() {
+        return None; // saved by reading code that has changed since
     }
     r = &r[len..];
-    let unread = take_word(&mut r)?;
     let count = usize::try_from(take_word(&mut r)?).ok()?;
-    // that many records are left, checked before allocating: a damaged count is a reread, never a huge allocation
-    if count == 0 || count.checked_mul(24).is_none_or(|n| n > r.len()) {
+    if count.checked_mul(64).is_none_or(|n| n > r.len()) {
         return None;
     }
-    let mut set = GameAssets(HashMap::with_capacity(count));
-    let mut builds = AssetBuilds { by_package: GameAssets(HashMap::with_capacity(count)), unread, complete: true, ..Default::default() };
+    let mut out = HashMap::with_capacity(count);
     for _ in 0..count {
-        let (fp, at, cl) = (take_word(&mut r)?, take_word(&mut r)?, take_word(&mut r)?);
-        set.0.insert(fp, at);
-        builds.by_package.0.insert(fp, cl);
-    }
-    let n = usize::try_from(take_word(&mut r)?).ok()?;
-    if n.checked_mul(16).is_none_or(|b| b > r.len()) {
-        return None;
-    }
-    let names = &mut builds.names;
-    for _ in 0..n {
-        names.keys.push(take_word(&mut r)?);
-        names.masks.push(take_word(&mut r)?);
-    }
-    for _ in 0..take_word(&mut r)? {
         let len = usize::try_from(take_word(&mut r)?).ok()?;
-        let name = std::str::from_utf8(r.get(..len)?).ok()?.to_string();
+        let key = std::str::from_utf8(r.get(..len)?).ok()?.to_string();
         r = &r[len..];
-        names.of.push((name, take_word(&mut r)?, take_word(&mut r)?));
+        let stamp = (take_word(&mut r)?, take_word(&mut r)?, take_word(&mut r)?);
+        let nanos = take_word(&mut r)?;
+        let (packages, folders, pairs) = (take_words(&mut r)?, take_words(&mut r)?, take_words(&mut r)?);
+        if pairs.len() % 2 != 0 {
+            return None;
+        }
+        let names = pairs.chunks_exact(2).map(|p| (p[0], p[1])).collect();
+        out.insert(key, Saved { stamp, nanos, listed: Arc::new(Listed { packages, folders, names }) });
     }
-    // sorted, as they are searched, and not a byte more
-    (r.is_empty() && names.of.len() <= 64 && names.keys.windows(2).all(|w| w[0] < w[1])).then_some((set, builds))
+    r.is_empty().then_some(out)
 }
 
-fn save(file: &Path, key: &str, set: &GameAssets, builds: &AssetBuilds) -> std::io::Result<()> {
-    let mut out = Vec::with_capacity(32 + key.len() + set.0.len() * 24);
+/// Writes `all`. `ours`: the file holds this reading code's records already, so it is replaced; else (another copy's,
+/// or none) it moves to the second slot first.
+fn save_lists(file: &Path, logic: &str, all: &HashMap<String, Saved>, ours: bool) -> std::io::Result<()> {
+    let words: usize = all.values().map(|s| 8 + s.listed.packages.len() + s.listed.folders.len() + 2 * s.listed.names.len()).sum();
+    let mut out = Vec::with_capacity(64 + logic.len() + words * 8 + all.keys().map(|k| k.len() + 8).sum::<usize>());
+    let word = |out: &mut Vec<u8>, w: u64| out.extend_from_slice(&w.to_le_bytes());
     out.extend_from_slice(SAVED_MAGIC);
-    out.extend_from_slice(&(key.len() as u64).to_le_bytes());
-    out.extend_from_slice(key.as_bytes());
-    for w in [builds.unread, set.0.len() as u64] {
-        out.extend_from_slice(&w.to_le_bytes());
-    }
-    for (fp, at) in &set.0 {
-        for w in [*fp, *at, builds.by_package.0.get(fp).copied().unwrap_or(0)] {
-            out.extend_from_slice(&w.to_le_bytes());
+    word(&mut out, logic.len() as u64);
+    out.extend_from_slice(logic.as_bytes());
+    word(&mut out, all.len() as u64);
+    let mut keys: Vec<&String> = all.keys().collect();
+    keys.sort();
+    for k in keys {
+        let s = &all[k];
+        word(&mut out, k.len() as u64);
+        out.extend_from_slice(k.as_bytes());
+        for w in [s.stamp.0, s.stamp.1, s.stamp.2, s.nanos] {
+            word(&mut out, w);
         }
-    }
-    let names = &builds.names;
-    let pairs = names.keys.iter().zip(&names.masks).flat_map(|(k, m)| [*k, *m]);
-    std::iter::once(names.keys.len() as u64).chain(pairs).chain([names.of.len() as u64]).for_each(|w| out.extend_from_slice(&w.to_le_bytes()));
-    for (name, size, at) in &names.of {
-        out.extend_from_slice(&(name.len() as u64).to_le_bytes());
-        out.extend_from_slice(name.as_bytes());
-        [size, at].iter().for_each(|w| out.extend_from_slice(&w.to_le_bytes()));
+        for v in [&s.listed.packages, &s.listed.folders] {
+            word(&mut out, v.len() as u64);
+            v.iter().for_each(|w| word(&mut out, *w));
+        }
+        word(&mut out, 2 * s.listed.names.len() as u64);
+        s.listed.names.iter().for_each(|(a, b)| [*a, *b].iter().for_each(|w| word(&mut out, *w)));
     }
     let sum = fnv(&out);
     out.extend_from_slice(&sum.to_le_bytes());
     // written beside it and swapped in, so a crash mid-write never leaves half a list that loads
     let tmp = file.with_extension("bin.tmp");
     std::fs::write(&tmp, &out)?;
-    // only once the new list is safely written: the list it replaces moves to the second slot (the older of two goes)
-    let _ = std::fs::rename(file, file.with_extension("prev.bin"));
+    if !ours {
+        // only once the new list is safely written: the list it replaces moves to the second slot (the older of two goes)
+        let _ = std::fs::rename(file, file.with_extension("prev.bin"));
+    }
     std::fs::rename(&tmp, file)
 }
 
@@ -764,13 +878,8 @@ pub(crate) fn names_of(paks: &Path) -> Option<Arc<AssetBuilds>> {
     GAME_BUILDS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|(k, b, _)| *k == key && b.complete).map(|(_, b, _)| b.clone())
 }
 
-/// A container's own time in nanoseconds, not the one that is kept while its sizes stay (settle): 0 when it cannot be had. Never
-/// whole seconds: a container replaced by one of the same size within the same second would be taken for the one listed.
-fn file_time(p: &Path) -> u64 {
-    file_nanos(p).map_or(0, |s| s.1)
-}
-
-/// A file's size and time in nanoseconds.
+/// A file's size and its own time in nanoseconds, not the one that is kept while its sizes stay (settle). Never whole
+/// seconds: a container replaced by one of the same size within the same second would be taken for the one listed.
 fn file_nanos(p: &Path) -> Option<(u64, u64)> {
     let m = std::fs::metadata(p).ok()?;
     Some((m.len(), u64::try_from(m.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_nanos()).ok()?))
@@ -2309,61 +2418,312 @@ mod tests {
         assert!(!decoded_by_vfx("x/T_Glow_D.uasset") && !decoded_by_vfx("x/SK_Body.uasset") && !decoded_by_vfx("x/MI_Glow.uexp"));
     }
 
+    /// Containers a, b and c in a temp folder (10 bytes each, as game_containers would give them) with these file lists.
+    fn lists(d: &Path, names: &[&str]) -> Vec<(PathBuf, u64, u64)> {
+        names.iter().map(|n| {
+            let p = d.join(format!("{n}.utoc"));
+            std::fs::write(&p, [0u8; 10]).unwrap();
+            (p, 10, 20)
+        }).collect()
+    }
+    fn files_of(utoc: &Path) -> Vec<String> {
+        match utoc.file_stem().unwrap().to_str().unwrap() {
+            "a" => v(&["../../../Marvel/Content/X/MI_A.uasset", "Marvel/Content/X/MI_B.uasset", "Marvel/Content/X/MI_E.uasset", "Marvel/Content/X/MI_E.uexp", "Marvel/Content/X/NoExt"]),
+            "b" => v(&["Marvel/Content/Y/MI_B.uasset", "Engine/Content/X/MI_E.uasset", "/Game/Marvel/Z/Level.umap"]),
+            _ => v(&["Marvel/Content/X/MI_A.uasset", "Marvel/Content/W/T_New.uasset"]),
+        }
+    }
+    type Built = (GameAssets, AssetBuilds, bool, HashMap<String, Saved>);
+    fn build(containers: &[(PathBuf, u64, u64)], saved: &HashMap<String, Saved>, reads: &std::sync::atomic::AtomicUsize) -> Built {
+        let direct = |p: &Path| -> Option<Result<Vec<String>, String>> {
+            reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Some(Ok(files_of(p)))
+        };
+        read_containers(containers, saved, &direct, &|_| panic!("the tool is asked only when the reader cannot"))
+    }
+    /// The same list: packages and their times, builds, names and their containers, and whether it is whole.
+    fn same(a: &Built, b: &Built) -> bool {
+        a.0 .0 == b.0 .0 && a.1.by_package.0 == b.1.by_package.0 && a.1.names.keys == b.1.names.keys && a.1.names.masks == b.1.names.masks
+            && a.1.names.of == b.1.names.of && a.1.unread == b.1.unread && a.1.complete == b.1.complete && a.2 == b.2
+    }
+
     #[test]
-    fn saved_asset_list_loads_back_only_for_the_same_game_build() {
+    fn a_containers_own_list_tells_its_packages_and_names() {
         let d = tempfile::tempdir().unwrap();
-        let file = d.path().join("assets.bin");
-        let (mut set, mut builds) = (GameAssets::default(), AssetBuilds { unread: 7, ..Default::default() });
-        for (i, f) in ["Marvel/Content/Marvel/A.uasset", "Marvel/Content/Marvel/B.uasset"].iter().enumerate() {
-            set.insert(match_key(f), 100 + i as u64);
-            builds.by_package.insert(match_key(f), 3962284 * i as u64);
-        }
-        let c = |n: &str| (d.path().join(format!("{n}.utoc")), 10, 20);
-        for n in ["a", "b", "c"] {
-            std::fs::write(c(n).0, [0u8; 10]).unwrap();
-        }
-        let of = |n: &str| (format!("{n}.utoc"), 10, file_time(&c(n).0));
-        builds.names = Names { of: vec![of("a"), of("b")], keys: vec![], masks: vec![] };
-        let path = |p: &str| path_key(&format!("{p}.uasset"));
-        let mut pairs = [(fingerprint("mi_a"), 0b01), (fingerprint("mi_b"), 0b11), (path("marvel/content/x/mi_b"), 0b01), (path("marvel/content/y/mi_b"), 0b10),
-            (fingerprint("mi_e"), 0b11), (path("marvel/content/x/mi_e"), 0b01), (path("engine/content/x/mi_e"), 0b10)];
-        pairs.sort();
-        (builds.names.keys, builds.names.masks) = pairs.into_iter().unzip();
-        save(&file, "pakchunk0:1:2", &set, &builds).unwrap();
-        let (got, got_builds) = load_saved(&file, "pakchunk0:1:2").expect("same build");
-        assert_eq!(got.len(), 2);
-        assert_eq!(got.get(&match_key("../../../Marvel/Content/Marvel/B.uasset")), Some(&101));
-        assert_eq!(got_builds.by_package.get(&match_key("Marvel/Content/Marvel/B.uasset")), Some(&3962284));
-        assert_eq!(got_builds.unread, 7);
-        let held = |n: &str, name: &str| got_builds.names.hold(&c(n), name);
-        assert_eq!([held("a", "mi_a"), held("b", "mi_a"), held("b", "mi_b"), held("a", "mi_c")], [Some(true), Some(false), Some(true), Some(false)]);
-        assert_eq!(held("c", "mi_a"), None, "a container that was not listed is asked");
-        assert_eq!(got_builds.names.hold(&(c("b").0, 11, 20), "mi_a"), None, "nor one that is another file by now");
-        let at = |n: &str, rel: &str| got_builds.names.hold_path(&c(n), rel);
-        assert_eq!([at("a", "marvel/content/x/mi_b"), at("a", "marvel/content/y/mi_b"), at("b", "marvel/content/y/mi_b")], [Some(true), Some(false), Some(true)], "a name at two paths");
-        assert_eq!([at("a", "marvel/content/x/mi_a"), at("b", "marvel/content/x/mi_a")], [Some(true), Some(false)], "a name at one path");
-        assert_eq!([at("a", "engine/content/x/mi_e"), at("b", "Engine/Content/X/MI_E"), at("a", "Marvel/Content/X/MI_E")], [Some(false), Some(true), Some(true)], "the same path under two roots is two");
-        std::fs::File::options().write(true).open(c("a").0).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(9_000)).unwrap();
-        assert_eq!(held("a", "mi_c"), None, "replaced by another of the same size: asked");
-        assert!(!got.contains_key(&match_key("Marvel/Content/Marvel/C.uasset")));
-        assert!(load_saved(&file, "pakchunk0:1:3").is_none(), "another game build's list is not used");
+        let mut cs = lists(d.path(), &["a", "b", "c"]);
+        cs[1].2 = 30;
+        let n = std::sync::atomic::AtomicUsize::new(0);
+        let (set, builds, complete, fresh) = build(&cs, &HashMap::new(), &n);
+        assert!(complete && fresh.len() == 3);
+        assert_eq!(set.get(&match_key("Marvel/Content/X/MI_A.uasset")), Some(&20));
+        assert_eq!(set.get(&match_key("Marvel/Content/Y/MI_B.uasset")), Some(&30), "b's time");
+        assert!(set.has_folder(&match_key("Marvel/Content/Y/Other.uasset")) && !set.has_folder(&match_key("Marvel/Content/V/Other.uasset")));
+        assert!(set.contains_key(&match_key("/Game/Marvel/Z/Level.umap")) && !set.contains_key(&match_key("Marvel/Content/X/NoExt")));
+        let held = |i: usize, name: &str| builds.names.hold(&cs[i], name);
+        assert_eq!([held(0, "mi_a"), held(1, "mi_a"), held(1, "mi_b"), held(0, "mi_c"), held(0, "noext")], [Some(true), Some(false), Some(true), Some(false), Some(true)]);
+        let at = |i: usize, rel: &str| builds.names.hold_path(&cs[i], rel);
+        assert_eq!([at(0, "marvel/content/x/mi_b"), at(0, "marvel/content/y/mi_b"), at(1, "marvel/content/y/mi_b")], [Some(true), Some(false), Some(true)], "a name at two paths");
+        assert_eq!([at(0, "engine/content/x/mi_e"), at(1, "Engine/Content/X/MI_E"), at(0, "Marvel/Content/X/MI_E")], [Some(false), Some(true), Some(true)], "the same path under two roots is two");
+        std::fs::File::options().write(true).open(&cs[0].0).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(9_000)).unwrap();
+        assert_eq!(held(0, "mi_c"), None, "replaced by another of the same size: asked");
+    }
+
+    #[test]
+    fn an_update_reads_only_the_containers_it_wrote() {
+        let d = tempfile::tempdir().unwrap();
+        let cs = lists(d.path(), &["a", "b", "c"]);
+        let n = std::sync::atomic::AtomicUsize::new(0);
+        let full = build(&cs, &HashMap::new(), &n);
+        assert_eq!(n.swap(0, std::sync::atomic::Ordering::Relaxed), 3);
+        // saved and loaded back, as the next launch does
+        let file = d.path().join("lists.bin");
+        save_lists(&file, "logic", &full.3, false).unwrap();
+        let saved = load_lists(&file, "logic").expect("saved by the same code");
+        assert_eq!(saved, full.3);
+        let again = build(&cs, &saved, &n);
+        assert_eq!(n.swap(0, std::sync::atomic::Ordering::Relaxed), 0, "nothing changed: nothing read");
+        assert!(same(&again, &full) && again.3.is_empty());
+        // one container stamped stale (an update wrote it): it alone is read, and the list is the same as a full read
+        let mut stale = saved.clone();
+        stale.get_mut(&checked_key(&cs[1].0)).unwrap().stamp.1 += 1;
+        let one = build(&cs, &stale, &n);
+        assert_eq!(n.swap(0, std::sync::atomic::Ordering::Relaxed), 1);
+        assert!(same(&one, &full) && one.3.len() == 1 && one.3.contains_key(&checked_key(&cs[1].0)));
+        // a new container before the others: every mask is numbered by the places now, never the saved ones
+        let mut more = lists(d.path(), &["0"]);
+        more.extend(cs.iter().cloned());
+        let shifted = build(&more, &saved, &n);
+        assert_eq!(n.swap(0, std::sync::atomic::Ordering::Relaxed), 1);
+        let shifted_full = build(&more, &HashMap::new(), &n);
+        n.swap(0, std::sync::atomic::Ordering::Relaxed);
+        assert!(same(&shifted, &shifted_full));
+        assert_eq!(shifted.1.names.hold(&more[1], "mi_b"), Some(true));
+        assert_eq!(shifted.1.names.hold(&more[0], "mi_b"), Some(false));
+        // a grown .ucas is another file too
+        std::fs::write(cs[2].0.with_extension("ucas"), [0u8; 4]).unwrap();
+        build(&cs, &saved, &n);
+        assert_eq!(n.swap(0, std::sync::atomic::Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn a_container_that_cannot_be_read_is_not_saved_and_the_list_has_a_gap() {
+        let d = tempfile::tempdir().unwrap();
+        let cs = lists(d.path(), &["a", "Patch_-Windows_1.1.3962284_P", "c"]);
+        let tool_asked = std::sync::atomic::AtomicUsize::new(0);
+        let direct = |p: &Path| -> Option<Result<Vec<String>, String>> { match p.file_stem().unwrap().to_str().unwrap() {
+            "a" => Some(Ok(files_of(p))),
+            "c" => None, // the reader cannot: the tool reads it
+            _ => Some(Err("it is cut short".to_string())),
+        } };
+        let tool = |p: &Path| -> Result<Vec<String>, String> {
+            tool_asked.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Ok(files_of(p))
+        };
+        let (set, builds, complete, fresh) = read_containers(&cs, &HashMap::new(), &direct, &tool);
+        assert!(!complete && !builds.complete);
+        assert_eq!(builds.lacks, vec![cs[1].0.clone()]);
+        assert_eq!(builds.unread, 3962284);
+        assert_eq!(tool_asked.load(std::sync::atomic::Ordering::Relaxed), 1);
+        assert!(set.contains_key(&match_key("Marvel/Content/W/T_New.uasset")), "c, by the tool");
+        assert_eq!(fresh.len(), 2);
+        assert!(!fresh.contains_key(&checked_key(&cs[1].0)), "never saved as a container without files");
+        // the next build still reads it
+        let n = std::sync::atomic::AtomicUsize::new(0);
+        let next = build(&cs, &fresh, &n);
+        assert_eq!(n.load(std::sync::atomic::Ordering::Relaxed), 1);
+        assert!(next.2 && next.3.contains_key(&checked_key(&cs[1].0)));
+        // nothing read at all: no list
+        let none = read_containers(&cs, &HashMap::new(), &|_| Some(Err("no".into())), &|_| unreachable!());
+        assert!(none.0 .0.is_empty() && !none.2 && none.3.is_empty());
+    }
+
+    #[test]
+    fn saved_lists_load_back_only_for_the_same_reading_code() {
+        let d = tempfile::tempdir().unwrap();
+        let cs = lists(d.path(), &["a", "b"]);
+        let n = std::sync::atomic::AtomicUsize::new(0);
+        let all = build(&cs, &HashMap::new(), &n).3;
+        let file = d.path().join("lists.bin");
+        save_lists(&file, "logic1", &all, false).unwrap();
+        assert_eq!(load_lists(&file, "logic1").as_ref(), Some(&all));
+        assert!(load_lists(&file, "logic2").is_none(), "other reading code's lists are not used");
+        // another copy's lists move to the second slot, our own are replaced in place
+        save_lists(&file, "logic2", &all, false).unwrap();
+        assert!(load_lists(&file.with_extension("prev.bin"), "logic1").is_some() && load_lists(&file, "logic2").is_some());
+        save_lists(&file, "logic2", &HashMap::new(), true).unwrap();
+        assert!(load_lists(&file.with_extension("prev.bin"), "logic1").is_some(), "kept");
+        save_lists(&file, "logic1", &all, false).unwrap();
         let bytes = std::fs::read(&file).unwrap();
         std::fs::write(&file, &bytes[..bytes.len() - 5]).unwrap();
-        assert!(load_saved(&file, "pakchunk0:1:2").is_none(), "a cut-off file is not used");
+        assert!(load_lists(&file, "logic1").is_none(), "a cut-off file is not used");
         for at in [9, bytes.len() / 2, bytes.len() - 20, bytes.len() - 1] {
             let mut one = bytes.clone();
             one[at] ^= 1;
             std::fs::write(&file, &one).unwrap();
-            assert!(load_saved(&file, "pakchunk0:1:2").is_none(), "one changed byte at {at}: read again");
+            assert!(load_lists(&file, "logic1").is_none(), "one changed byte at {at}: read again");
         }
-        // the count after magic, key length, key and unread: a damaged one is refused before anything is allocated
+        // the record count after magic, logic length and logic: a damaged one is refused before anything is allocated
         let mut damaged = bytes.clone();
-        let at = 8 + 8 + "pakchunk0:1:2".len() + 8;
+        let at = 8 + 8 + "logic1".len();
         damaged[at..at + 8].copy_from_slice(&u64::MAX.to_le_bytes());
+        let body = damaged.len() - 8;
+        let sum = fnv(&damaged[..body]);
+        damaged[body..].copy_from_slice(&sum.to_le_bytes());
         std::fs::write(&file, &damaged).unwrap();
-        assert!(load_saved(&file, "pakchunk0:1:2").is_none(), "a damaged count is not trusted");
+        assert!(load_lists(&file, "logic1").is_none(), "a damaged count is not trusted");
+        // the list before this one (one record for all containers) is another file, never read as this one
+        assert_ne!(saved_lists().file_name(), Some(std::ffi::OsStr::new("repakxtra-game-assets.bin")));
         assert_ne!(fingerprint("marvel/a"), fingerprint("marvel/b"));
         assert_eq!(fingerprint("a"), 0xaf63_dc4c_8601_ec8c, "FNV-1a's published value: the saved list reads the same in every build");
+    }
+
+    const GAME_PAKS: &str = r"C:\Program Files (x86)\Steam\steamapps\common\MarvelRivals\MarvelGame\Marvel\Content\Paks";
+
+    /// The asset list as it was read before the containers' own lists (origin/main's read_containers): UAssetTool on every container.
+    fn read_by_tool_before(containers: &[(PathBuf, u64, u64)]) -> (GameAssets, AssetBuilds, bool) {
+        let (mut set, mut builds, mut complete) = (GameAssets::default(), AssetBuilds::default(), true);
+        let mut holds: HashMap<u64, u64> = HashMap::new();
+        let mut at_path: HashMap<u64, (u64, u64)> = HashMap::new();
+        let mut of = Vec::new();
+        for (bit, (utoc, size, at)) in containers.iter().enumerate() {
+            let cl = container_cl(utoc).unwrap_or(0);
+            let before = file_nanos(utoc);
+            let read = whole_toc(utoc).and_then(|()| crate::utoc_utils::try_read_utoc(utoc));
+            of.push((utoc.file_name().unwrap_or_default().to_string_lossy().to_string(), *size, before.filter(|b| file_nanos(utoc) == Some(*b) && b.0 == *size).map_or(0, |b| b.1)));
+            match read {
+                Ok(entries) => {
+                    for f in entries.iter().map(|e| &e.file_path).filter(|f| !f.rsplit(['/', '\\']).next().unwrap_or(f).contains('.')) {
+                        let (name, bit) = (fingerprint(&bare_name(f)), 1u64.checked_shl(bit as u32).unwrap_or(0));
+                        *holds.entry(name).or_default() |= bit;
+                        at_path.entry(path_key(&format!("{f}.uasset"))).or_insert((name, 0)).1 |= bit;
+                    }
+                    for f in entries.iter().map(|e| &e.file_path).filter(|f| is_package(f)) {
+                        let k = match_key(f);
+                        set.raise_fp(fingerprint(&k), *at);
+                        k.rfind('/').iter().for_each(|end| set.raise_fp(fingerprint(&k[..=*end]), *at));
+                        builds.by_package.raise_fp(fingerprint(&k), cl);
+                        if f.to_ascii_lowercase().ends_with(".uasset") {
+                            let (name, bit) = (fingerprint(&bare_name(f)), 1u64.checked_shl(bit as u32).unwrap_or(0));
+                            *holds.entry(name).or_default() |= bit;
+                            at_path.entry(path_key(f)).or_insert((name, 0)).1 |= bit;
+                        }
+                    }
+                }
+                Err(_) => {
+                    builds.unread = builds.unread.max(cl);
+                    builds.lacks.push(utoc.clone());
+                    complete = false;
+                }
+            }
+        }
+        builds.complete = complete;
+        if containers.len() <= 64 {
+            let mut paths: HashMap<u64, usize> = HashMap::new();
+            at_path.values().for_each(|(name, _)| *paths.entry(*name).or_default() += 1);
+            holds.extend(at_path.iter().filter(|(_, (name, _))| paths[name] > 1).map(|(p, (_, mask))| (*p, *mask)));
+            let mut pairs: Vec<(u64, u64)> = holds.into_iter().collect();
+            pairs.sort_unstable();
+            let (keys, masks) = pairs.into_iter().unzip();
+            builds.names = Names { of, keys, masks };
+        }
+        (set, builds, complete)
+    }
+
+    /// The gate: every container's own list gives exactly the strings UAssetTool's gives (after normalize_iostore_path),
+    /// and the whole asset list, its builds and its names' masks are the same as the list read before.
+    #[test]
+    #[ignore = "reads the installed game, and UAssetTool"]
+    fn real_game_asset_list_is_the_same_as_uasset_tools() {
+        if !Path::new(GAME_PAKS).is_dir() {
+            return;
+        }
+        let containers = game_containers(Path::new(GAME_PAKS));
+        assert!(containers.len() >= 25, "{} containers", containers.len());
+        let mut differ = 0;
+        for (utoc, ..) in &containers {
+            let name = utoc.file_name().unwrap().to_string_lossy().to_string();
+            let mut ours = read_directly(utoc).expect("the reader reads every game container").expect("its list");
+            let mut theirs = read_by_tool(utoc).expect("the tool reads it");
+            let no_ext = theirs.iter().filter(|f| !f.rsplit(['/', '\\']).next().unwrap_or(f).contains('.')).count();
+            ours.sort();
+            theirs.sort();
+            let only_ours: Vec<&String> = ours.iter().filter(|f| theirs.binary_search(f).is_err()).collect();
+            let only_theirs: Vec<&String> = theirs.iter().filter(|f| ours.binary_search(f).is_err()).collect();
+            eprintln!("{name}: {} files ({no_ext} without an extension), {} only from the reader, {} only from the tool", theirs.len(), only_ours.len(), only_theirs.len());
+            if ours != theirs || listed_of(&ours) != listed_of(&theirs) {
+                differ += 1;
+                eprintln!("  reader only, first 50: {:?}", &only_ours[..only_ours.len().min(50)]);
+                eprintln!("  tool only, first 50: {:?}", &only_theirs[..only_theirs.len().min(50)]);
+                eprintln!("  same length {}, same multiset {}", ours.len() == theirs.len(), ours == theirs);
+            }
+        }
+        let before = read_by_tool_before(&containers);
+        let after = read_containers(&containers, &HashMap::new(), &read_directly, &|_| panic!("the reader read every container"));
+        eprintln!("packages {} / {}, builds {} / {}, names {} / {}", before.0.len(), after.0.len(), before.1.by_package.len(), after.1.by_package.len(), before.1.names.keys.len(), after.1.names.keys.len());
+        assert_eq!(differ, 0, "containers whose lists differ");
+        assert!(before.0 .0 == after.0 .0, "the asset list");
+        assert!(before.1.by_package.0 == after.1.by_package.0, "the builds");
+        assert_eq!(before.1.names.keys, after.1.names.keys, "the names");
+        assert_eq!(before.1.names.masks, after.1.names.masks, "the masks");
+        assert_eq!(before.1.names.of, after.1.names.of);
+        assert!(before.2 && after.2 && before.1.unread == after.1.unread);
+    }
+
+    /// One container stamped stale in a scratch copy of the store: it alone is read, and the list equals a full read.
+    #[test]
+    #[ignore = "reads the installed game"]
+    fn real_game_rereads_only_a_changed_container() {
+        if !Path::new(GAME_PAKS).is_dir() {
+            return;
+        }
+        let containers = game_containers(Path::new(GAME_PAKS));
+        let reads = std::sync::atomic::AtomicUsize::new(0);
+        let direct = |p: &Path| {
+            reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            read_directly(p)
+        };
+        let full = read_containers(&containers, &HashMap::new(), &direct, &read_by_tool);
+        assert!(full.2 && full.3.len() == containers.len());
+        assert_eq!(reads.swap(0, std::sync::atomic::Ordering::Relaxed), containers.len());
+        let d = tempfile::tempdir().unwrap();
+        let file = d.path().join("repakxtra-game-lists.bin");
+        save_lists(&file, "logic", &full.3, false).unwrap();
+        let mut saved = load_lists(&file, "logic").unwrap();
+        let changed = &containers[containers.len() - 1];
+        saved.get_mut(&checked_key(&changed.0)).unwrap().stamp.1 -= 1;
+        save_lists(&file, "logic", &saved, true).unwrap();
+        let one = read_containers(&containers, &load_lists(&file, "logic").unwrap(), &direct, &read_by_tool);
+        assert_eq!(reads.load(std::sync::atomic::Ordering::Relaxed), 1);
+        assert!(one.3.len() == 1 && one.3.contains_key(&checked_key(&changed.0)));
+        let as_built = |b: &(GameAssets, AssetBuilds, bool, HashMap<String, Saved>)| (b.0 .0.clone(), b.1.by_package.0.clone(), b.1.names.keys.clone(), b.1.names.masks.clone(), b.1.names.of.clone(), b.2);
+        assert!(as_built(&one) == as_built(&full));
+    }
+
+    /// For the speed run's bench: LANE6_MODE cold (no store) or warm (the store with one container stamped stale),
+    /// LANE6_STORE the store file. Prints one timing line.
+    #[test]
+    #[ignore = "a bench: reads the installed game"]
+    fn bench_asset_list() {
+        let (Ok(mode), Ok(store)) = (std::env::var("LANE6_MODE"), std::env::var("LANE6_STORE")) else { return };
+        let store = PathBuf::from(store);
+        let containers = game_containers(Path::new(GAME_PAKS));
+        let logic = env!("REPAKXTRA_ASSETS_LOGIC");
+        if mode == "cold" {
+            let _ = std::fs::remove_file(&store);
+        } else {
+            // untimed: a whole store, then the newest container stamped stale
+            let mut saved = load_lists(&store, logic).filter(|s| containers.iter().all(|c| s.contains_key(&checked_key(&c.0))))
+                .unwrap_or_else(|| read_containers(&containers, &HashMap::new(), &read_directly, &read_by_tool).3);
+            saved.get_mut(&checked_key(&containers[containers.len() - 1].0)).unwrap().stamp.1 = 1;
+            save_lists(&store, logic, &saved, true).unwrap();
+        }
+        let t = std::time::Instant::now();
+        let saved = load_lists(&store, logic).unwrap_or_default();
+        let (set, _, complete, fresh) = read_containers(&containers, &saved, &read_directly, &read_by_tool);
+        let mut all = saved;
+        all.extend(fresh);
+        save_lists(&store, logic, &all, true).unwrap();
+        println!("lane6 after {mode} ms={} packages={} complete={complete}", t.elapsed().as_millis(), set.len());
     }
 
     #[test]
