@@ -2798,8 +2798,8 @@ mod tests {
             // REPAKXTRA_TRASH: a bench's own Recently deleted folder
             "xtra_vfx_trashed_originals" => json!(trashed_originals(Path::new(&s(a, "modPath")), &std::env::var_os("REPAKXTRA_TRASH").map(PathBuf::from).unwrap_or_else(crate::xtra_trash::trash_dir))),
             "xtra_vfx_pak_half" => json!(pak_half(Path::new(&s(a, "modPath")), Path::new(&s(a, "modExtract")))?),
-            "xtra_vfx_mod_json" => json!(crate::xtra_mi_layout::mod_json(&s(a, "usmapPath"), &s(a, "modExtract"), &s(a, "outputDir"), &s(a, "stageDir"), p).await?),
-            "xtra_vfx_verify" =>json!(crate::xtra_mi_layout::verify(&s(a, "usmapPath"), &s(a, "dir"), &list(a, "rels"), &s(a, "jsonDir"), &s(a, "stageDir"), p).await?),
+            "xtra_vfx_mod_json" => json!(crate::xtra_mi_layout::mod_json(&s(a, "usmapPath"), &s(a, "modExtract"), &s(a, "outputDir"), &s(a, "stageDir"), a.get("handOver").and_then(Value::as_bool).unwrap_or(false), p).await?),
+            "xtra_vfx_verify" => json!(crate::xtra_mi_layout::verify(&s(a, "usmapPath"), &s(a, "dir"), &list(a, "rels"), &s(a, "jsonDir"), &s(a, "stageDir"), p).await?),
             "xtra_vfx_merge_tables" => json!(crate::xtra_tables::merge_tables(&s(a, "gamePaks"), &s(a, "usmapPath"), &s(a, "modExtract"), &list(a, "files"), &s(a, "out"), &s(a, "stageDir"), p).await?),
             "xtra_game_build" => json!(Path::new(&s(a, "gamePaks")).is_dir().then(|| game_build(Path::new(&s(a, "gamePaks")))).unwrap_or_else(|| game_build(Path::new(&format!("{}", std::env::var("REPAKXTRA_PAKS").unwrap_or_default()))))),
             "xtra_vfx_usmap_wait" => json!(crate::xtra_broken::xtra_vfx_usmap_wait(s(a, "modPath"), s(a, "gamePaks"), s(a, "usmapPath"))),

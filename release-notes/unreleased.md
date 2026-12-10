@@ -224,4 +224,4 @@
 - Changed switches, loadouts, renames, moves, priority, tags, bulk delete, and folder changes to show at once, going back with a message when the change fails
 - Fixed scans giving other badges from one run to the next and reading mods with the same older game mappings again and again, and a material two game layouts both read stays Safety unknown instead of passing as current
 - Made reading the game's own files faster: the file index opens about five times faster, and pictures and large files decode in parallel
-- Changed the Mod Updater to read each mod's materials once instead of twice
+- Made the Mod Updater faster on mods made after the last game update: it reads their materials once instead of twice
