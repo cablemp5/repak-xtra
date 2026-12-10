@@ -601,7 +601,12 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
 
     // ---- 2: the mod's editable assets to JSON ----
     enter(2)
-    const modJson = await invoke<string[]>('vfx_convert_uassets_to_json', { usmapPath: o.usmapPath, inputDir: dirs.modExtract, outputDir: dirs.modJson })
+    // the tool reads class and struct definitions from the mod's other files, so relayout's decode stands in only when
+    // every file its folder lacked, or that it rewrote, is of a class that defines none
+    const staged = new Set(older.map(assetKey))
+    const defineNone = (k: string) => /^(Texture|SkeletalMesh|StaticMesh|Niagara|CurveLinearColor|MaterialInstance)/i.test(classes?.[k] ?? '')
+    const handOver = extracted.map(p => assetKey(rel(p))).every(k => staged.has(k) && !relaid.has(k) || defineNone(k))
+    const modJson = await invoke<string[]>('xtra_vfx_mod_json', { usmapPath: o.usmapPath, modExtract: dirs.modExtract, outputDir: dirs.modJson, stageDir: dirs.stage, handOver })
     log(`Converted ${plural(modJson.length, 'material or blueprint', 'materials and blueprints')} to JSON.`)
 
     // the Niagara rebuild starts early, beside steps 3 to 6, since the tool takes one call at a time; not under Strict
