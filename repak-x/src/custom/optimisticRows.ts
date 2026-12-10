@@ -28,30 +28,55 @@ export function planRows(rows: readonly Row[], changes: RowChange[]): Applied[] 
   return out
 }
 
-/** the rows with each change made (the row still at its old path; one already moved is left as it is) */
+const isList = (v: unknown): v is unknown[] => Array.isArray(v)
+/** a list field (tags) changes by what it added and removed, so another change to the same list neither undoes it nor is undone by it */
+const listField = (a: Applied, k: string) => isList(a.set[k]) && isList(a.prev[k])
+const listDelta = (a: Applied, k: string) => {
+  const to = a.set[k] as unknown[], was = a.prev[k] as unknown[]
+  return { add: to.filter(x => !was.includes(x)), del: was.filter(x => !to.includes(x)) }
+}
+const patchList = (cur: unknown, drop: unknown[], put: unknown[]) => {
+  const have = isList(cur) ? cur : []
+  return [...have.filter(x => !drop.includes(x)), ...put.filter(x => !have.includes(x))].sort()
+}
+
+/** the rows with each change made (the row still at its old path; one already moved is left as it is, and a move onto a path another row has now is left out) */
 export function applyRows<T extends Row>(rows: T[], applied: readonly Applied[]): T[] {
   if (!applied.length) return rows
   const by = new Map(applied.map(a => [a.from, a]))
+  const taken = new Set(rows.filter(r => !by.has(r.path) || by.get(r.path)!.at.toLowerCase() === r.path.toLowerCase()).map(r => r.path.toLowerCase()))
   let changed = false
   const next = rows.map(r => {
     const a = by.get(r.path)
     if (!a) return r
+    const to = a.at.toLowerCase()
+    if (to !== r.path.toLowerCase()) {
+      if (taken.has(to)) return r
+      taken.add(to)
+    }
     changed = true
-    return { ...r, ...a.set }
+    const out: Row = { ...r, ...a.set }
+    for (const k of Object.keys(a.set)) if (listField(a, k)) { const d = listDelta(a, k); out[k] = patchList(r[k], d.del, d.add) }
+    return out as T
   })
   return changed ? next : rows
 }
 
-/** puts back each change whose row still shows it */
+/** puts back each change whose row still shows it (a list field gives back only its own part, a path another row has now is not taken back) */
 export function revertRows<T extends Row>(rows: T[], applied: readonly Applied[]): T[] {
   if (!applied.length) return rows
   const by = new Map(applied.map(a => [a.at, a]))
+  const has = new Set(rows.map(r => r.path.toLowerCase()))
   let changed = false
   const next = rows.map(r => {
     const a = by.get(r.path)
-    if (!a || !Object.keys(a.set).every(k => same(r[k], a.set[k]))) return r
+    if (!a || !Object.keys(a.set).every(k => (listField(a, k) ? isList(r[k]) : same(r[k], a.set[k])))) return r
+    const back = typeof a.prev.path === 'string' ? a.prev.path.toLowerCase() : null
+    if (back && back !== r.path.toLowerCase() && has.has(back)) return r
     changed = true
-    return { ...r, ...a.prev }
+    const out: Row = { ...r, ...a.prev }
+    for (const k of Object.keys(a.set)) if (listField(a, k)) { const d = listDelta(a, k); out[k] = patchList(r[k], d.add, d.del) }
+    return out as T
   })
   return changed ? next : rows
 }
@@ -163,6 +188,10 @@ export function withPending<T extends Row>(rows: T[], listing?: object): T[] {
 /** a change went through: the row at `at` takes the backend's path and `also`, and a row already there (Replace) goes */
 export function settleRow(at: string, path: string, also: Record<string, unknown> = {}) {
   if (at === path && !Object.keys(also).length) return
+  if (at !== path) for (const p of pending) for (const a of p.set ?? []) { // a list read later replays the real path, and a change made on the predicted one follows it
+    if (a.at === at) { a.at = path; if (typeof a.set.path === 'string') a.set = { ...a.set, path } }
+    if (a.from === at) a.from = path
+  }
   hooks?.rows(r => {
     const moving = r.find(x => x.path === at)
     if (!moving) return r
@@ -253,5 +282,42 @@ if (import.meta.env.DEV) {
     markListing(newer)
     console.assert(same(withPending([{ path: 'M\\T.pak', tags: [] }], older)[0]?.tags, ['n']), 'an older listing keeps a done change')
     console.assert(same(withPending([{ path: 'M\\T.pak', tags: ['n'] }], newer)[0]?.tags, ['n']) && same(withPending([{ path: 'M\\T.pak', tags: [] }], older)[0]?.tags, []), 'a newer listing ends it')
+  }
+  {
+    // two tags added in a row: the first fails, only its tag goes, and a list read later does not bring it back
+    const hx = changeRows([{ path: 'M\\O.pak', custom_tags: [] }], [{ path: 'M\\O.pak', set: { custom_tags: ['x'] } }])
+    const hy = changeRows([{ path: 'M\\O.pak', custom_tags: ['x'] }], [{ path: 'M\\O.pak', set: { custom_tags: ['x', 'y'] } }])
+    const shown = applyRows(applyRows([{ path: 'M\\O.pak', custom_tags: [] as string[] }], hx.applied), hy.applied)
+    const afterFail = revertRows(shown, hx.applied)
+    console.assert(same(afterFail[0]?.custom_tags, ['y']), 'a failed tag leaves the tag that went through')
+    hx.undo()
+    console.assert(same(withPending([{ path: 'M\\O.pak', custom_tags: [] }])[0]?.custom_tags, ['y']), 'a list read keeps the later tag only')
+    hy.undo()
+    console.assert(same(withPending([{ path: 'M\\O.pak', custom_tags: [] }])[0]?.custom_tags, []), 'both failed: nothing stays')
+    // out of order: the later tag is done first, the earlier one second
+    const early = {}
+    markListing(early)
+    const ox = changeRows([{ path: 'M\\Q.pak', custom_tags: [] }], [{ path: 'M\\Q.pak', set: { custom_tags: ['x'] } }])
+    const oy = changeRows([{ path: 'M\\Q.pak', custom_tags: ['x'] }], [{ path: 'M\\Q.pak', set: { custom_tags: ['x', 'y'] } }])
+    oy.done(); ox.done()
+    console.assert(same(withPending([{ path: 'M\\Q.pak', custom_tags: [] }], early)[0]?.custom_tags, ['x', 'y']), 'both tags stay for a list read before them')
+  }
+  {
+    // a move replayed over a list that has a different row at the destination adds no second row there
+    const h = changeRows([{ path: 'M\\D.pak' }], [{ path: 'M\\D.pak', set: { path: 'M\\E.pak' } }])
+    const fresh = withPending([{ path: 'M\\D.pak' }, { path: 'M\\E.pak' }])
+    console.assert(fresh.length === 2 && new Set(fresh.map(r => r.path)).size === 2, 'a replayed move does not duplicate the destination row')
+    const reused = revertRows([{ path: 'M\\E.pak' }, { path: 'M\\D.pak' }], h.applied)
+    console.assert(reused.filter(r => r.path === 'M\\D.pak').length === 1, 'a revert does not take a path another row has')
+    h.undo()
+  }
+  {
+    // a rename lands at another path than predicted: an older list read replays the real one, and a later change follows it
+    const early = {}
+    markListing(early)
+    const h = changeRows([{ path: 'M\\R.pak' }], [{ path: 'M\\R.pak', set: { path: 'M\\S.pak' } }])
+    settleRow('M\\S.pak', 'M\\S2.pak')
+    h.done()
+    console.assert(withPending([{ path: 'M\\R.pak' }], early)[0]?.path === 'M\\S2.pak', 'a list read before the rename shows the real path')
   }
 }
