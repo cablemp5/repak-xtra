@@ -115,12 +115,13 @@ fn heroes_listed(paks: &Path) -> Option<Vec<KoHero>> {
     for c in index.containers() {
         for f in c.files()? {
             let upper = f.raw.to_ascii_uppercase();
-            if upper.contains(&want) && upper.ends_with(".UASSET") {
-                found.insert(upper, f.raw[..f.raw.len() - ".uasset".len()].to_string());
+            let listed = upper.contains(&want) && upper.ends_with(".UASSET");
+            if let Some(stem) = f.raw.get(..f.raw.len().saturating_sub(".uasset".len())).filter(|_| listed) {
+                found.insert(upper, stem.to_string());
             }
         }
     }
-    let rels = found.into_values().map(|r| r.find("Marvel/Content/").map_or_else(|| r.clone(), |i| r[i..].to_string()));
+    let rels = found.into_values().map(|r| r.find("Marvel/Content/").and_then(|i| r.get(i..)).unwrap_or(&r).to_string());
     Some(sorted_heroes(heroes_from(rels)))
 }
 
