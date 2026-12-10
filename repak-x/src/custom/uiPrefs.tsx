@@ -1,6 +1,4 @@
-// repakxtra: UI scale and show/hide switches for optional UI, saved in localStorage and applied
-// instantly in every window. Show/hide prefs set a data-show-* attribute on <html>; theme.css hides
-// the element when it is absent. UI scale uses the webview zoom, like Ctrl + in a browser.
+// repakxtra: UI scale and show/hide switches, saved in localStorage and applied in every window through data attributes
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { currentMonitor } from '@tauri-apps/api/window'
@@ -13,8 +11,7 @@ import { SOUND_PACKS, type ThemeName, cue, setSoundOn, setSoundPack, soundPackOf
 import { savedItem } from './storageCarryOver'
 import ConfirmRow from './ConfirmRow'
 
-// `on`: shown until switched off (the rest start hidden). Stored as '1' or '0' once changed.
-// `group`: the Settings section it is drawn in (Header buttons, On each mod), or its own place elsewhere.
+// `on`: shown until switched off, since the rest start hidden; `group`: the Settings section it is drawn in
 const PREFS: { key: string; label: string; on?: boolean; group?: 'header' | 'mod' | 'warn' | 'search' }[] = [
   { key: 'ko-tab', label: 'KO Editor tab (Shift+K)', on: true, group: 'header' },
   { key: 'sounds-tab', label: 'Sounds tab (Shift+U)', on: true, group: 'header' },
@@ -40,16 +37,14 @@ const PREFS: { key: string; label: string; on?: boolean; group?: 'header' | 'mod
   { key: 'search-in-loadouts', label: 'Search inside loadouts', on: true, group: 'search' },
 ]
 
-// 100% draws the app at the webview's 120% (what was the old 125% step, a little smaller); the rest scale from there.
-// A new key: everyone starts at the new 100%, the old repakxtra.uiScale is no longer read.
+// 100% is the webview's 120%, the old 125% step made a little smaller; the key is new, so everyone starts at 100%
 const SCALES = [75, 90, 100, 110, 125]
 const BASE_ZOOM = 1.2
 const SCALE_KEY = 'repakxtra.uiScale2'
 const HIDE_TAGS_KEY = 'repakxtra.hideTags' // tags show by default, so this one stores the hidden state
 const SOUND_KEY = 'repakxtra.sound'   // on by default: '0' = off
 const SOUND_PACK_KEY = 'repakxtra.soundPack' // unset = mech
-// unset or 'system' = follow Windows (System), '1' = on, '0' = off. System is saved, not removed: storageCarryOver would
-// copy an old-prefix '0' back over a missing key at the next start.
+// 'system' is saved, not removed, since storageCarryOver would copy an old '0' back over a missing key
 const MOTION_KEY = 'repakxtra.motion'
 // unset = automatic (on for a PC with 4 CPU threads or fewer, or 4 GB of memory or less), '1' = on, '0' = off
 const LITE_KEY = 'repakxtra.lite'
@@ -71,13 +66,11 @@ const getScale = () => { const s = Number(savedItem(SCALE_KEY)); return SCALES.i
 const tagsHidden = () => savedItem(HIDE_TAGS_KEY) === '1'
 const soundOn = () => savedItem(SOUND_KEY) !== '0'
 const soundPack = () => soundPackOf(savedItem(SOUND_PACK_KEY))
-/** Animations on: a saved '1' or '0' is the user's choice, anything else follows the OS reduce motion setting.
- *  index.html repeats this for the splash, before any module runs. */
+/** a saved '1' or '0' wins; otherwise the OS reduce-motion setting decides; index.html repeats this for the splash */
 export const resolveMotion = (saved: string | null, osReduce: boolean) => saved === '1' ? true : saved === '0' ? false : !osReduce
 const reduceQuery = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null
 const motionOn = () => resolveMotion(savedItem(MOTION_KEY), !!reduceQuery?.matches)
-/** Lighter graphics on (blur and glass effects off, theme.css data-lite): a saved '1' or '0' is the user's choice,
- *  anything else turns it on for a weak PC. `memoryGb` is navigator.deviceMemory (in GB, WebView2 has it). */
+/** a saved '1' or '0' wins; otherwise a PC with 4 threads or fewer, or 4 GB of memory or less, gets lighter graphics */
 export const resolveLite = (saved: string | null, threads: number, memoryGb?: number) =>
   saved === '1' ? true : saved === '0' ? false : threads <= 4 || (memoryGb !== undefined && memoryGb <= 4)
 export const liteOn = () => resolveLite(savedItem(LITE_KEY), navigator.hardwareConcurrency || 8, (navigator as { deviceMemory?: number }).deviceMemory)
@@ -88,8 +81,7 @@ const tagsOff = () => savedItem(TAGS_OFF_KEY) !== '0'
 /** Settings > Install mods without a loadout: the install dialog opens on Install without a loadout. */
 export const installsPlain = () => savedItem(PLAIN_INSTALL_KEY) === '1'
 
-/** Settings that changed their default reach installs made before the change, once: opening the details panel on a
- *  click and hold to delete both start off (App applies this to the loaded settings and saves it). */
+/** settings whose default changed reach installs made before the change, once: applied to loaded settings, then saved */
 export function newDefaultsOnce<T extends { autoOpenDetails?: boolean; holdToDelete?: boolean }>(settings: T): T {
   if (localStorage.getItem(DEFAULTS_KEY)) return settings
   localStorage.setItem(DEFAULTS_KEY, '1')
@@ -98,13 +90,10 @@ export function newDefaultsOnce<T extends { autoOpenDetails?: boolean; holdToDel
   return next
 }
 
-/** Fewer pop-ups (stored as minimal toasts): an everyday confirmation (success or info with nothing to click, not a progress toast) is skipped.
- *  Errors, warnings, crash reports, update offers and deletions (they carry Undo) still show. */
-/** keep: a confirmation that also says what to do next, shown even with Minimal toasts */
+/** minimal toasts skip everyday confirmations, but errors, warnings, update offers and deletions still show; keep shows a next step */
 type ToastLike = { id?: number; color?: string; title?: unknown; description?: unknown; action?: unknown; link?: unknown; isLoading?: boolean; keep?: unknown }
 let held: ((t: ToastLike) => void) | null = null
-/** The welcome flow (FirstRun.tsx) holds every toast while it is open: none show, each goes to `to` instead, which says a
- *  warning on its own page. null lets them show again. */
+/** the welcome flow holds every toast while open; each goes to its page instead, which shows a warning on its own */
 export const holdToasts = (to: typeof held) => { held = to; document.documentElement.toggleAttribute('data-toasts-held', Boolean(to)) } // theme.css hides toasts already up
 export const quietToast = (t: ToastLike) => held ? (held(t), true) :
   minimalToasts() && (!t.color || t.color === 'success' || t.color === 'primary' || t.color === 'default') && !t.action && !t.isLoading && !t.keep
@@ -170,8 +159,7 @@ export const useUiPref = (key: string) => useSyncExternalStore(subscribe, () => 
 /** Broken mod warnings are on (Settings > On each mod): read where a hook cannot be (runChanges' toasts). */
 export const brokenShown = () => isOn('broken')
 
-/** Flips a show/hide pref (the Library's P, I, B and Shift+C) and says so: App shows the toast, whose Undo flips it
- *  back (setPref). */
+/** a show/hide flip says so in a toast, and that toast's Undo flips it back */
 export const PREF_TOGGLED = 'repakxtra-pref-toggled'
 export type PrefToggled = { key: string; name: string; on: boolean }
 export function togglePref(key: string, name: string) {
@@ -213,8 +201,7 @@ async function deleteAllTags(tags: string[], mods: TagMod[], onChanged: () => Pr
   })
 }
 
-/** Tags shown or hidden on mods, said in words (T toggles too); the arrow holds Delete all tags. */
-/** Tags off (Settings > On each mod > Tags, off by default): no tags on mods, no tag filter, Tags button or Assign Tag. */
+/** tags off hides every tag feature: tags on mods, the tag filter, the Tags button and Assign Tag */
 export const useTagsOff = () => useSyncExternalStore(subscribe, tagsOff)
 
 export function TagsToggle(props: Parameters<typeof TagsToggleButton>[0]) {
@@ -275,7 +262,6 @@ function PrefBox({ k, label }: { k: string; label: string }) {
 }
 const useAll = () => useSyncExternalStore(subscribe, () => PREFS.map(p => (isOn(p.key) ? 1 : 0)).join('') + '|' + getScale() + '|' + soundOn() + soundPack() + motionOn() + liteOn() +minimalToasts() + installsPlain() + tagsOff())
 
-/** Settings > Interface, top: UI scale. */
 export function UiScaleSection() {
   useAll()
   const scale = getScale()
@@ -338,7 +324,6 @@ export function MotionSection({ extra }: { extra?: React.ReactNode }) {
   )
 }
 
-/** Installing mods. */
 export function InstallingSection() {
   useAll()
   return (

@@ -25,8 +25,7 @@ export function SwapText({ text }: { text: string }) {
 
 /** transitions.dev: Skeleton reveal. Marks an image loaded so theme.css cross-fades it in from a blur. */
 export const revealOnLoad = (e: React.SyntheticEvent<HTMLImageElement>) => e.currentTarget.classList.add('is-loaded')
-/** A loaded picture decoded now, not when it first scrolls into view: a first scroll of the Loadouts grid loaded and
- *  decoded half its cards' pictures as they arrived (27 dropped frames in 6 s, 15 with them ready). */
+/** a loaded picture decodes now, not on first scroll, or a first grid scroll drops frames while decoding */
 export const predecode = (img: HTMLImageElement) => { void img.decode().catch(() => undefined) }
 
 // Each dot's start in the pulse, scattered so the grid twinkles in no visible order (fixed, so it never re-renders)

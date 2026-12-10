@@ -1,11 +1,4 @@
-// repakxtra: loadouts and settings shared between the stable/test copies and the dev copy (dev.ps1). They run from
-// different addresses (the app's own, and http://localhost:5180), so each has its own localStorage; every repakxtra.*
-// entry also lives in %APPDATA%\repakxtra\webview-storage.json (xtra_storage.rs), and the newest save wins.
-//   At start (once per session): a newer file replaces this copy's entries (the old ones go to webview-storage.backup.json
-//   first) and the window reloads once so every module reads them. While running: a change here is written to the file.
-//   A copy that starts empty with no file to load never writes, so it can't wipe another copy's loadouts.
-// The app runs one copy at a time, so two never write at once. Loadout pictures in IndexedDB (loadoutMedia.ts) are not
-// shared. Imported in main.tsx; it never throws.
+// repakxtra: shares loadouts and settings across the copies via webview-storage.json; the newest save wins, an empty copy never writes
 import { invoke } from '@tauri-apps/api/core'
 
 const PREFIX = 'repakxtra.'
@@ -31,8 +24,7 @@ export const parseSnap = (text: string | null | undefined): Snap | null => {
   return typeof v?.at === 'number' && v.data && typeof v.data === 'object' ? { at: v.at, data: v.data } : { at: 1, data: v }
 }
 
-/** What a copy does at start. import: take the file. write: this copy is newer (or the file is missing), save it.
- *  idle: already in sync. readonly: empty, with nothing to load, so it must not overwrite anyone. */
+/** start action: import the file, write this copy, idle when in sync, or readonly when empty with no file to load */
 export function plan(local: Entries, localAt: number, snap: Snap | null): 'import' | 'write' | 'idle' | 'readonly' {
   const empty = Object.keys(local).length === 0
   if (!snap) return empty ? 'readonly' : 'write'
@@ -69,8 +61,7 @@ async function start() {
   }
   if (mode !== 'rw') return
   let last = localStorage.getItem(AT) ? JSON.stringify(collect(localStorage)) : ''
-  // Only after a repakxtra.* change (here or in another window): reading and serializing every entry each second cost
-  // a slow PC time while nothing changed
+  // repakxtra: serializing every entry each second cost a slow PC time, so it runs only after a repakxtra.* change
   let dirty = true
   const touched = (key: string | null) => { if (key === null || key.startsWith(PREFIX)) dirty = true }
   for (const name of ['setItem', 'removeItem', 'clear'] as const) {

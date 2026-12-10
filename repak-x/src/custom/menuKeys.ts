@@ -1,10 +1,7 @@
 import { useEffect, type KeyboardEvent, type RefObject } from 'react'
 import { cue } from './sounds'
 
-// Keyboard use for the Library's right-click menu (components/ContextMenu.tsx): it opens with the first item focused,
-// arrows move, Right/Enter open a submenu, Left goes back, Enter or Space picks, Tab or Esc close, and focus returns
-// to where it was. Applied to the DOM so the menu's markup stays as upstream wrote it. A small menu (.xtra-menu) names its
-// own items, and the row that holds each when the row has a second control.
+// repakxtra: keyboard use for the right-click menu: opens on its first item, arrows move, Esc or Tab close, focus returns after
 
 const ITEM = '.context-menu-item'
 const LEVEL = '.context-menu, .submenu, .xtra-menu'
@@ -24,8 +21,7 @@ function mark(menu: HTMLElement, item: string) {
   }
 }
 
-/** Returns the onKeyDown for the menu's root element. `place` positions a submenu the way hovering does. `clicked`: opened by
- *  a button, whose click sounded already. */
+/** `place` positions a submenu as hovering does; `clicked` is set when a button opened it, whose click already sounded */
 export function useMenuKeys(ref: RefObject<HTMLElement | null>, onClose: () => void, place: (trigger: HTMLElement) => void = () => undefined,
   { item = ITEM, row, clicked = false }: { item?: string; row?: string; clicked?: boolean } = {}) {
   useEffect(() => {

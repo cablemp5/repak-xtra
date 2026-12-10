@@ -1,5 +1,4 @@
-// repakxtra: Settings search. While it has text, Settings shows its pages at once and hides every row and section whose
-// words do not match. Rows are found by their classes (.setting-item, .xs-row), so a new setting is searchable as is.
+// repakxtra: while Settings has text, it shows every page and hides rows and sections whose words do not match
 import { useLayoutEffect, useRef, type RefObject } from 'react'
 import { Search, X } from 'lucide-react'
 
@@ -9,9 +8,7 @@ export const matches = (text: string, query: string) => {
   return query.toLowerCase().split(/\s+/).filter(Boolean).every(w => t.includes(w))
 }
 
-/** Hides what does not match inside `root`: a section whose title matches shows whole, else only its matching rows (a
- *  section without rows matches on all its text). `.settings-search-empty` shows when nothing is left. `onPages` gets
- *  the pages with a match, in order: a `[data-page]` mark before a page's sections names it. */
+/** a section whose title matches shows whole, else only its matching rows; a section without rows matches on its text */
 export function useSettingsFilter(root: RefObject<HTMLElement | null>, query: string, onPages?: (pages: string[]) => void) {
   const report = useRef(onPages)
   report.current = onPages
@@ -37,16 +34,14 @@ export function useSettingsFilter(root: RefObject<HTMLElement | null>, query: st
       if (empty) empty.hidden = shown > 0
     }
     filter()
-    // Rows a setting adds later (a note that appears with a switch) are filtered too; the hidden flags set here are
-    // attribute changes, which this does not watch
+    // rows a setting adds later are filtered too; the hidden flags are attribute changes, which this does not watch
     const watch = new MutationObserver(filter)
     watch.observe(el, { childList: true, subtree: true })
     return () => watch.disconnect()
   }, [root, query])
 }
 
-/** The field at the top of Settings' page list. Escape clears it first, then closes Settings as before. Enter opens the
- *  first page with a match (`onEnter`). */
+/** Escape clears the field first, then closes Settings; Enter opens the first page with a match */
 export function SettingsSearch({ value, onChange, onEnter }: { value: string; onChange: (v: string) => void; onEnter?: () => void }) {
   return (
     <label className="lp-search settings-search">

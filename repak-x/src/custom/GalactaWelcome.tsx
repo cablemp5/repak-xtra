@@ -1,6 +1,4 @@
-// repakxtra: the Galacta Converter's welcome card (GalactaWindow.tsx): what Project Galacta is and what converting does.
-// It shows each time the window opens until "Don't show this again". The very first time it stays up 5 seconds before
-// it can be closed, so it gets read once. Its picture is Galacta's in-game Skin Swapper (a placeholder screenshot).
+// repakxtra: the Galacta Converter's welcome card, shown each time the window opens; the first close waits 5 s to be read
 import { useEffect, useState } from 'react'
 import { TriangleAlert, X } from 'lucide-react'
 import Checkbox from '../components/ui/Checkbox'

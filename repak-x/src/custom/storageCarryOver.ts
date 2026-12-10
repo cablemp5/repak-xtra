@@ -1,6 +1,4 @@
-// repakxtra: loadouts and UI settings saved by repakxtra 0.2 and older sit under an older key prefix. They are copied
-// once to their repakxtra.* names, only where nothing is saved under the new name yet, and the old entries stay so an
-// older build still finds its own. Imported first in main.tsx, before any module reads its settings; it never throws.
+// repakxtra: settings from the old key prefix are copied once to their new names, where nothing is saved yet; old entries stay
 const OWN = /^(?!repakxtra\.)[a-z]+\.(loadouts|groups|view|loadoutsHeight|loadoutGroupBy|setup\.autoCheck|setup\.galactaFolder|uiScale|hideTags|sound|motion|show\.[\w-]+)$/
 
 /** [new key, old key, value] for the old-prefix keys whose repakxtra.* name is not saved yet. Pure. */
@@ -13,9 +11,7 @@ export const carryOver = (saved: Record<string, string>) =>
 /** New key -> old key, for an entry that could not be carried over at all: read from the old one. */
 const fallback = new Map<string, string>()
 
-/** Copies, or when localStorage is too full for a second copy (old inline loadout images), moves the entry: the old
- *  copy's space makes room, and if even that fails the old entry is put back and read from (`fallback`). The value
- *  is in memory throughout, so nothing is lost. Exported for the self-check. */
+/** when the store is too full for a second copy, the entry moves: the old copy's room makes space, else it is read from the old key */
 export function carryOverInto(store: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>, entries: ReturnType<typeof carryOver>, missing = fallback) {
   for (const [k, old, v] of entries) {
     try {
@@ -39,8 +35,7 @@ try {
   console.warn('Settings were not carried over:', e)
 }
 
-/** Nothing of this app's was saved before this start, under any key: a new user's first run. Read here, before any module
- *  writes a key (devStorage.ts reloads the window when the settings come from another copy, and finds them saved then). */
+/** a new user's first run: nothing saved under any key before this start; read before any module writes a key */
 export const isFirstRun = (keys: string[], carriedOver: boolean) => !carriedOver && !keys.some(k => k.startsWith('repakxtra.'))
 export const firstRun = (() => { try { return isFirstRun(Object.keys(localStorage), fallback.size > 0) } catch { return false } })()
 

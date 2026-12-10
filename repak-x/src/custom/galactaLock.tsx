@@ -1,7 +1,4 @@
-// repakxtra: Galacta Mode's side of the window. The backend decides (xtra_lock.rs, right before each file moves). This is
-// the hint: which rows show a lock, what the toggle key is, and the quiet strip that says it. The state is read with the
-// app's own game check (every 5 s) and the moment Project Galacta rewrites its mod state.
-// Group instead of repeating badges (Von Restorff): one strip for what to do, a small grey lock on the rows it is about.
+// repakxtra: Galacta Mode's hint side: which rows show a lock and what the toggle key is; the backend decides the locks
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'

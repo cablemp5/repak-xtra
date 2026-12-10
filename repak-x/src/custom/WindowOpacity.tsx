@@ -1,5 +1,4 @@
-// repakxtra: Settings > Interface > Window opacity. Every window follows the slider while it moves (xtra_window_opacity,
-// nothing written), and the value is saved with the other settings once it is let go (onCommit).
+// repakxtra: every window follows the slider while it moves, and the value is saved once it is let go
 import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { Layers } from 'lucide-react'

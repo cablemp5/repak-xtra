@@ -1,11 +1,5 @@
 import { LOADER_NAME, LOADER_PAK, APP_NAME } from './edition'
-// repakxtra: the first-launch flow, one page at a time, shown once per user (repakxtra.onboarded2) and again from
-// Setup > Guided setup. PAGES is the one ordered list: what loadouts are (WelcomeIntro.tsx), "Got mods already?"
-// (always asked, the mods already installed named in it), then either the guided steps (game, bypass, loader) or a
-// background setup that installs only what is missing, then Make it yours (previews, Discord, the shortcut, sounds), then
-// the first loadout: from the mods already there, or a mod installed right there as one. Finish lands on Loadouts home. Mods dropped on the window hide the flow for the install,
-// and it comes back after, except on the first loadout page, where a drop or a picked mod ends the flow. The tour plays
-// once Install is pressed on the first mod or loadout after it.
+// repakxtra: the first-launch flow, one page at a time, shown once; PAGES is the one ordered list of pages
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
@@ -42,7 +36,6 @@ import { PACK_ICON, holdToasts, setSoundChoice, useSoundChoice } from './uiPrefs
 import './onboarding.css'
 
 type Alert = ReturnType<typeof useAlert>
-/** Off: turn it on. Older: update it in place. Anything else: install or repair. */
 const bypassAction = (s?: Bypass['state']) => s === 'disabled' ? 'enable' : s === 'outdated' ? 'update' : 'install'
 type Bypass = { state: 'installed' | 'disabled' | 'outdated' | 'partial' | 'other' | 'missing' }
 type Galacta = { installed: string | null; disabled: boolean; up_to_date?: boolean | null }
@@ -103,8 +96,7 @@ export function Choice({ stage, title, text, icon, onClick, disabled, hint }: { 
     </button>
   )
 }
-/** An install button: its step's words shimmer inside while it runs (no spinner, the Nexus Mods card's look), then a
- *  green Installed for a moment once it finished (`done`). */
+/** repakxtra: the button's working words shimmer inside while it runs, then a green Installed for a moment */
 function StepButton({ working, done, label, className = 'lo-text-btn', ...rest }: { working?: string | false | null; done?: boolean; label: string } & React.ButtonHTMLAttributes<HTMLButtonElement>) {
   // a status, not a button: the Make it yours page's green "ready" line
   if (done) return <span key="done" className="ob-ok t-text-in"><Check size={14} strokeWidth={2.75} aria-hidden="true" />Installed</span>
@@ -222,15 +214,13 @@ const setup: Page = {
   },
 }
 
-/** The "yes" path: what is missing goes in by itself with its progress, unless the game is open (wait) or not found
- *  (Find it and Browse). Another loader or bypass (state other) is left alone. */
+/** repakxtra: installs what is missing by itself; waits while the game is open, and leaves another loader or bypass alone */
 function AutoSetup({ f }: { f: Flow }) {
   const { auto: state, setAuto: setState } = f // in FirstRun: the footer's Next waits for it
   const [did, setDid] = useState<string[]>([])
   const [again, setAgain] = useState(0) // Check again, once the game is closed
   const looked = useRef(false) // one search for the game, then the Find it and Browse buttons
-  // `live`: only the newest run acts (Strict Mode's first mount, or the run from before the game was found, stops
-  // at its next check), so the installs run once
+  // repakxtra: only the newest run acts, so Strict Mode's double mount and an older run never install twice
   useEffect(() => {
     let live = true
     ;(async () => {
@@ -276,8 +266,7 @@ const auto: Page = { id: 'auto', title: 'Setting up mods', step: 'Setup', when: 
 
 /** Smart loadouts in miniature: loose mods, each dot the color of the look it belongs to, sorted into two loadouts. */
 const SMART_ROWS: [string, string, number][] = [['Catboy Mesh', 'Mesh', 0], ['Ultimate Suit', 'Mesh', 1], ['Catboy Trail', 'VFX', 0], ['Ultimate Icons', 'UI', 1]]
-/** Smart loadouts in miniature, from the person's own mods when there are groups to show: two of their mods from each
- *  of the first two loadouts it would make, then those loadouts as their heroes' silhouettes. */
+/** repakxtra: a miniature of the Smart loadouts card: two mods from each of the first two loadouts it would make */
 function Smart({ f }: { f: Flow }) {
   const two = pickTwo(f)
   if (!two.length) return <SampleSmart />
@@ -294,8 +283,7 @@ function Smart({ f }: { f: Flow }) {
     </span>
   )
 }
-/** One suggested loadout: its mod's preview once there is one, else the hero's silhouette, drawn like a loadout card's
- *  shape while its preview renders (.lo-skel-shape). */
+/** repakxtra: a suggested loadout shows its mod's preview, or the hero's silhouette while that preview renders */
 function SmartCard({ name, hero, path, g }: { name: string; hero: string; path?: string; g: number }) {
   const url = usePreviewUrl(path ? nameKey(path) : undefined)
   const shape = `url(${silhouetteOf(hero) ?? silhouette})`
@@ -310,10 +298,7 @@ function SmartCard({ name, hero, path, g }: { name: string; hero: string; path?:
 const pickTwo = (f: Pick<Flow, 'shots' | 'smart'>) => [...new Set([...f.shots.map(s => s.l), ...f.smart])].slice(0, 2)
 const VISUAL = ['Mesh', 'Static Mesh', 'Texture'] // what a preview can show (CapturePreview.tsx's list), best first
 type Details = { character_name?: string | null; category?: string | null; mod_type?: string; additional_categories?: string[] }
-/** The Smart loadouts card's two suggestions and the mod each one previews: a mod whose own type is a look a render can
- *  show, a mesh before a static mesh before a texture (a UI mod with textures among its extras is not one), from two
- *  loadouts on different heroes when there are. A mod that already has a preview wins within its loadout. Pure apart
- *  from the preview list. */
+/** repakxtra: picks the mod each suggestion previews: a mesh before a static mesh before a texture; a mod with a preview wins */
 export function smartShots(smart: Proposal[], mods: { path: string }[], details: Record<string, Details | undefined> | undefined) {
   const pathOf = new Map(mods.map(m => [modKey(m.path), m.path]))
   const rank = (path: string) => VISUAL.indexOf(details?.[path]?.category ?? '')
@@ -321,7 +306,7 @@ export function smartShots(smart: Proposal[], mods: { path: string }[], details:
   const picks = smart.flatMap(l => {
     const path = l.keys.flatMap(k => pathOf.get(k) ?? []).filter(p => rank(p) >= 0).sort((a, b) => seen(a) - seen(b) || rank(a) - rank(b))[0]
     return path ? [{ l, path }] : []
-  }).sort((a, b) => rank(a.path) - rank(b.path)) // loadouts with a mesh first
+  }).sort((a, b) => rank(a.path) - rank(b.path))
   const first = picks[0]
   const second = picks.find(x => x !== first && x.l.hero && x.l.hero !== first?.l.hero) ?? picks[1]
   return first ? second ? [first, second] : [first] : []
@@ -367,9 +352,7 @@ const loadout: Page = {
   ),
 }
 
-/** App sounds (option D): the packs as a described list on the left, four keys on the right
- *  that play the picked pack (Common Region: choose here, listen there). Off locks the keys. .sound-pack keeps the
- *  global click cue quiet so each key plays alone. */
+/** repakxtra: packs listed on the left, four keys on the right play the picked pack; .sound-pack keeps the global click quiet */
 function Sounds() {
   const choice = useSoundChoice()
   const off = choice === 'off'
@@ -403,8 +386,7 @@ function Sounds() {
 const PACK: Record<string, [string, string, typeof Bell]> = { off: ['Off', 'Quiet', VolumeX], default: ['Bell', 'Soft chimes', PACK_ICON.default], mech: ['Mech', 'Keyboard clicks', PACK_ICON.mech],
   bubble: ['Bubble', 'Round pops', PACK_ICON.bubble], press: ['Press', 'Instrumental hums', PACK_ICON.press] }
 const TRY: [SoundName, string, typeof Bell][] = [['tap', 'Click', MousePointerClick], ['toggle', 'Switch', ToggleRight], ['success', 'Done', Check], ['error', 'Oops', CircleAlert]]
-/** One Make it yours setting: a picture of what it does, its words, and its control. */
-/** The app's icon, the Geist x (scripts/make-icon.py draws the real one the same way). */
+/** repakxtra: the app's icon, the Geist x, drawn the same way scripts/make-icon.py draws the real one */
 const AppMark = () => <b className="ob-mark">x</b>
 function Pref({ stage, title, children, action }: { stage?: React.ReactNode; title: string; children: React.ReactNode; action?: React.ReactNode }) {
   return (
@@ -419,8 +401,7 @@ function Pref({ stage, title, children, action }: { stage?: React.ReactNode; tit
 function Yours({ f }: { f: Flow }) {
   const kitReady = Boolean(f.kit.kit?.version && f.kit.kit?.blender)
   const size = f.kit.latest?.size ? `${Math.round(f.kit.latest.size / 1048576)} MB, plus Blender` : 'a download, plus Blender'
-  // winget's installer has started ("Starting package install..."): the admin prompt shows now, not while winget looks
-  // Blender up or downloads it
+  // repakxtra: winget's install has started, so the admin prompt shows now, not while winget looks Blender up
   const bp = f.kit.beside ?? f.kit.progress // Blender's own track while it installs beside the kit
   const blenderWaits = bp?.stage === 'blender' && !bp.total && /package install/i.test(bp.text ?? '')
   return (
@@ -450,8 +431,7 @@ function Yours({ f }: { f: Flow }) {
 }
 const yours: Page = { id: 'yours', title: 'Make it yours', step: 'Make it yours', sub: () => 'All optional. Change these later in Setup and Settings.', body: f => <Yours f={f} /> }
 
-/** The flow, in order. Another edition's pages go on the line below yours, before the first loadout (always last: a
- *  pick there finishes the flow). */
+/** repakxtra: the flow in order; another edition's pages go before the first loadout, which always ends it */
 export const PAGES: Page[] = [
   welcome,
   ask,
@@ -460,13 +440,12 @@ export const PAGES: Page[] = [
   yours,
   loadout,
 ]
-/** The rail's steps by name, in order, the same four whatever the answers (a count that grew after a question read as
- *  the flow getting longer). A step a path skips shows as done once passed. */
+/** repakxtra: the rail's four step names stay fixed whatever the answers, so the flow never looks longer */
 const RAIL = [...new Set(PAGES.flatMap(p => p.step ? [p.step] : []))]
 
 export default function FirstRun({ alert, gamePath, mods: allMods, details, installing, enableDrp, onSetDrp, onAutoDetect, onPickInstall, onBrowse, onAddFiles, onTour }: {
   alert: Alert
-  onTour: () => void // plays the tour (App's OnboardingTour)
+  onTour: () => void
   installing: boolean // App's install panel is open
   gamePath: string
   mods: Mod[]
@@ -515,8 +494,7 @@ export default function FirstRun({ alert, gamePath, mods: allMods, details, inst
   const smart = useMemo(() => free.length ? propose(free, loadouts.map(l => l.name), smartRules()) : [], [free, loadouts])
   const previews = usePreviewVersion()
   const shots = useMemo(() => smartShots(smart, allMods, details), [smart, allMods, details, previews])
-  // With previews set up, before onboarding or from Make it yours, the Smart loadouts card's two mods render in the
-  // background while the flow is open, so their pictures are there by the last page. Each pair is asked for once
+  // repakxtra: with previews set up, the Smart card's two mods render in the background, each pair asked once
   const kitReady = Boolean(kit.kit?.version && kit.kit?.blender)
   const rendered = useRef('')
   useEffect(() => {
@@ -547,8 +525,7 @@ export default function FirstRun({ alert, gamePath, mods: allMods, details, inst
     window.addEventListener('repakxtra-install-started', done)
     return () => window.removeEventListener('repakxtra-install-started', done)
   }, [])
-  /** Out of the way for an install (App's drop handler shows its panel), back when the panel closes, installed or
-   *  cancelled. Not marked seen: a restart while hidden shows the flow again. */
+  /** repakxtra: hidden while the install panel is open and shown again after; not marked seen, so a restart shows it */
   const hide = () => { resume.current = { count: installed.length, seen: false }; setOpen(false) }
   useEffect(() => {
     const r = resume.current
@@ -567,8 +544,7 @@ export default function FirstRun({ alert, gamePath, mods: allMods, details, inst
   useEffect(() => { if (open && at !== 'welcome') title.current?.focus() }, [open, at]) // a screen reader hears the new page
   useEffect(() => {
     if (!open) return
-    // a problem with its own button or link (a mod that could not be read) is not about setup: it shows whole after the
-    // flow, with the id its caller kept (AlertHandler). An everyday toast (an Undo) is dropped: its moment has passed
+    // repakxtra: a toast with its own button shows after the flow; an everyday one (an Undo) is dropped, its moment passed
     const later: Parameters<typeof alert.showAlert>[0][] = []
     holdToasts(t => {
       if (t.color !== 'warning' && t.color !== 'danger') return
@@ -590,9 +566,7 @@ export default function FirstRun({ alert, gamePath, mods: allMods, details, inst
     checkStatus()
     kit.peek()
     if (!gamePath && !detected.current) { detected.current = true; onAutoDetect().catch(() => undefined) } // most installs are found, and their mods are known by the question
-    // Mods dropped on the window go to the install panel: this screen steps aside for it. A kit zip installs as the
-    // kit after its confirm (App's drop handler), so the screen stays and the previews row updates, except on the
-    // loadout page, which waits for mods (kitDrop)
+    // repakxtra: mods dropped on the window go to the install panel; a kit zip stays here, except on the loadout page
     const off = listen<{ paths?: string[] } | string[]>('tauri://drag-drop', e => {
       const paths = Array.isArray(e.payload) ? e.payload : e.payload?.paths ?? []
       // on the first loadout page a drop ends the flow: the install card shows, the tour follows the install
@@ -615,8 +589,7 @@ export default function FirstRun({ alert, gamePath, mods: allMods, details, inst
     window.dispatchEvent(new Event('bypass-changed')) // the Setup button's dot
   })
   const installGalacta = () => run('galacta', async () => { setGalacta(await invoke<Galacta>('setup_galacta_install', { folder: null })) })
-  /** The bypass and the loader, each only when missing, in order with its own progress. Names what went in. Another
-   *  loader or bypass (state other) is left alone: its row's Install is the one way to replace it. */
+  /** repakxtra: installs the bypass and loader only when missing; another loader is replaced only by its row's Install */
   const setUpMissing = async (): Promise<string[] | null> => {
     const did: string[] = []
     try {
@@ -631,8 +604,7 @@ export default function FirstRun({ alert, gamePath, mods: allMods, details, inst
         finish('bypass')
         did.push('the signature bypass')
       }
-      // online: an older copy already in ~mods is brought to the newest release too (offline, a missing one still installs).
-      // Busy meanwhile: the check downloads the release (cached, so the install after it downloads nothing)
+      // repakxtra: when online, an older loader copy in ~mods is updated too; the check's download is cached for the install
       setBusy('galacta')
       const g = await invoke<Galacta>('setup_galacta_status', { online: true })
         .catch(() => invoke<Galacta>('setup_galacta_status', { online: false }))

@@ -1,5 +1,4 @@
-// repakxtra: keyboard model for the Asset Explorer's virtualized rows (modules/asset-explorer/AssetTree.tsx). Rows are
-// read through accessors so a six-figure list is never copied per key press. Pure, checked at the bottom.
+// repakxtra: rows are read through accessors, so a six-figure list is never copied per key press
 
 /** The row list as the tree sees it: `depth` 0 is the top level, `folder` rows can be `open`. */
 export type KeyRows = {
@@ -20,8 +19,7 @@ export function parentOf(rows: KeyRows, i: number): number {
   return -1
 }
 
-/** Up/Down, Home/End, PageUp/PageDown (`page` rows), Right opens a folder or enters it, Left closes it or goes to its
- *  parent. Flat lists have no folders and no depth, so Left and Right do nothing there. */
+/** Up and Down, Home and End, PageUp and PageDown; Right opens or enters a folder, Left closes it or goes to its parent */
 export function treeKey(rows: KeyRows, at: number, key: string, page = 10): KeyMove {
   const last = rows.count - 1
   if (last < 0) return null
@@ -53,9 +51,7 @@ export function chainAt(rows: KeyRows, i: number): string[] {
   return out
 }
 
-/** Where the active row is now. The same row if it is still listed (checked at its old index first), else its
- *  nearest listed folder (an ancestor was closed or filtered), else the old index kept in range (a refresh or a
- *  removed row). */
+/** where the active row is now: the same row if still listed, else its nearest listed folder, else the old index in range */
 export function findActive(rows: KeyRows, active: { chain: string[]; index: number }): number {
   if (rows.count === 0) return -1
   const { chain, index } = active
@@ -71,10 +67,6 @@ export function findActive(rows: KeyRows, active: { chain: string[]; index: numb
 }
 
 if (import.meta.env.DEV) {
-  // a/        0 folder open
-  //   b/      1 folder closed
-  //   c.uasset  2
-  // d.uasset  3
   const list = [
     { key: 'a', depth: 0, folder: true, open: true },
     { key: 'a/b', depth: 1, folder: true, open: false },

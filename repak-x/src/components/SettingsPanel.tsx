@@ -584,7 +584,7 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
                       For help, bug reports, or ideas, join a Discord server: cable's for {APP_NAME}, or Repak X's for the app it is built on.
                     </p>
                     <RepakXDiscord />
-                    <CableDiscord />{/* repakxtra: cable's server */}
+                    <CableDiscord />{/* repakxtra: the second server card, beside the Repak X server */}
                     <Support onError={error => alert.warning('Could not open link', error)} />
                   </div>
                 </div>

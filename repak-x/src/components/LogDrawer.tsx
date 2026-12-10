@@ -147,8 +147,7 @@ export default function LogDrawer({
     if (problems > 0) setUnseenProblems(n => n + problems)
   }, [logs, isOpen])
 
-  // Auto-scroll to bottom when new logs arrive (repakxtra: not while a toast's line is marked, and not when the mark
-  // clears, so the drawer stays on that line)
+  // repakxtra: no auto-scroll to the bottom while a toast's line is marked, or when the mark clears, so it stays on that line
   const targetRef = useRef(target)
   targetRef.current = target
   useEffect(() => {

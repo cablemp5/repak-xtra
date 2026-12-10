@@ -1,12 +1,8 @@
-// repakxtra: data-compact on a row whose parts would not fit its width: the app header (App.tsx: the buttons keep only
-// their icons, Launch its name too) and the Loadouts head (LoadoutsScreen.tsx: the actions take their own row).
-// theme.css styles the compact state. Settings > Header buttons > Icons only stays its own switch (html[data-show-header-icons]).
-// Measured with the row in its full state every time, never the compact one, so it cannot flip between the two.
+// repakxtra: data-compact when a row's parts would not fit, measured in the full state so it cannot flip between two
 
 const SLACK = 8 // px of room past the fit before the full row comes back
 
-/** A ref callback (React 19 runs the cleanup it returns). `size`: the width the full row needs. 'max-content' for the
- *  header (the version line, which gives way first, is left out), 'min-content' for a grid whose tracks shrink to floors. */
+/** a ref callback; `size` is the width the full row needs: max-content for a header, min-content for a grid */
 const fitRow = (size: 'max-content' | 'min-content') => (row: HTMLElement | null) => {
   if (!row) return
   let frame = 0

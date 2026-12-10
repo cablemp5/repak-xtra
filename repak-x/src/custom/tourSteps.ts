@@ -1,7 +1,4 @@
-// repakxtra: the tour (components/OnboardingTour.tsx draws it), played once when Install is pressed on the first mod after
-// the welcome flow (FirstRun.tsx) and again from Settings. Written for someone new to modding: six steps, one short idea
-// each, in the order they use the app (loadouts, switching one on, getting more mods, the tools the header shows by
-// default, fixing a mod that does not show, playing). Each step shows the view its target lives in; a target that is missing gets the tip centered instead.
+// repakxtra: the tour: six steps for a newcomer, each showing the view its target lives in; a missing target centers the tip
 import { openLoadout, setView } from './loadoutStore'
 
 export type Placement = 'top' | 'bottom' | 'left' | 'right'

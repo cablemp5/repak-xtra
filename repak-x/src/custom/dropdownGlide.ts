@@ -7,8 +7,7 @@ const SELECTED = '[aria-selected="true"], [aria-checked="true"], .selected'
 const DISABLED = ':disabled, [aria-disabled="true"], .disabled, .is-disabled'
 const menus = new Map<HTMLElement, HTMLElement | null>()
 
-/** A row in a sticky footer (the install card's "+ New loadout"): its opaque backing would hide a highlight drawn
- *  under the rows, so the highlight goes over it, as for the add-new footer. */
+/** a sticky footer row has an opaque backing, so the highlight draws over it, as it does for the add-new footer */
 function pinned(menu: HTMLElement, row: HTMLElement) {
   for (let e: HTMLElement | null = row; e && e !== menu; e = e.parentElement) if (getComputedStyle(e).position === 'sticky') return true
   return false

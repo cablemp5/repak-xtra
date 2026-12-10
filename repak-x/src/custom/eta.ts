@@ -1,6 +1,4 @@
-// repakxtra: the time left for the mod scan (ScanStatus.tsx) and preview batches (previews.tsx), learned on this PC: the
-// last 20 times of each kind, their median once there are 3, blended with the run's own pace as it goes (the run's pace
-// takes over by a third of the way in). Laws of UX: a known wait feels shorter than an open one (Doherty Threshold).
+// repakxtra: the time left for a scan or preview batch, learned on this PC from the last 20 runs of each kind
 import { plural } from './modName'
 
 const KEY = 'repakxtra.eta.v1'
@@ -28,7 +26,6 @@ export const blend = (prior: number | undefined, live: number | undefined, share
   const w = Math.min(1, Math.max(0, share) / 0.3)
   return live * w + prior * (1 - w)
 }
-/** "About 4 minutes left". Pure. */
 export const leftText = (ms: number) => ms < 10_000 ? 'A few seconds left'
   : ms < 55_000 ? `About ${Math.round(ms / 10_000) * 10} seconds left`
   : ms < 90 * 60_000 ? `About ${plural(Math.max(1, Math.round(ms / 60_000)), 'minute')} left`

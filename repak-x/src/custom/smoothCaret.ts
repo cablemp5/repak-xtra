@@ -1,8 +1,4 @@
-// repakxtra: a smooth caret in every text field, in every window (main.tsx). The field's own caret is hidden
-// (theme.css .has-smooth-caret) and one bar glides to where it would be, blinking while it rests. Animations off
-// (html[data-motion="off"]): nothing is drawn and the field keeps its own caret. A selection shows the field's own
-// highlight. Where the bar goes comes from a hidden copy of the field (same font, padding, width, and alignment) holding
-// its text with a marker at the caret.
+// repakxtra: one glide bar as the caret in every text field, placed from a hidden copy of the field holding its text
 
 const caret = document.createElement('div')
 caret.className = 'smooth-caret'
@@ -45,8 +41,7 @@ function place() {
   const r = el.getBoundingClientRect()
   // CSS zoom on a parent (the Home card size): the mirror and the field's own lengths are unzoomed, its rect is not
   const k = el.currentCSSZoom ?? 1
-  // an input's clientLeft and clientWidth are its inner text box's in WebView2 (padding included in clientLeft, left out of
-  // clientWidth): counting its padding again put the caret a padding's width to the right. A textarea's are the usual ones
+  // an input's clientLeft and clientWidth in WebView2 already count its padding; counting it again moved the caret right
   const border = area ? el.clientLeft : parseFloat(cs.borderLeftWidth)
   const box = area ? el.clientWidth : r.width / k - border - parseFloat(cs.borderRightWidth) // its padding box, without the scrollbar
   for (const k of COPIED) mirror.style[k] = cs[k]
@@ -55,8 +50,7 @@ function place() {
   mirror.style.whiteSpace = area ? 'pre-wrap' : 'pre'
   mirror.style.overflowWrap = area ? cs.overflowWrap : 'normal'
   mirror.style.setProperty('text-wrap-style', cs.getPropertyValue('text-wrap-style'))
-  // the whole text, so a centered or balanced line sits where the field's does. Mid-text the caret is a collapsed range
-  // in that unbroken text (a marker there would add a line break the field does not have), at the end the marker
+  // the whole text is mirrored, so a centered line sits where the field's does; a marker mid-text would add a line break
   const text = el.type === 'password' ? String.fromCharCode(0x2022).repeat(el.value.length) : el.value
   const start = el.selectionStart
   mirror.textContent = text

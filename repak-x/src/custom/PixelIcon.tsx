@@ -1,16 +1,10 @@
-// repakxtra: the built-in mods' icons, drawn on the screen's own pixels. At display scales like 108% a 24-unit Lucide icon
-// lands between pixels and reads blurry. PixelIcon picks an even size in screen pixels, gives the drawing that pixel
-// grid (2 px lines centered on whole pixels, so straight edges fill whole pixels) and nudges itself onto the grid
-// whenever the layout moves it. Every built-in's icon is one of these: a new built-in adds a drawing below.
+// repakxtra: built-in icons snap to the screen's pixel grid, since at 108% a 24-unit icon lands between pixels and blurs
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 
-/** A drawing on an n by n pixel grid (n even). Lines are 2 px: put straight ones on whole numbers. `k` scales a
- *  Lucide shape (24 units) onto the grid, for parts that are not straight anyway. */
+/** a drawing on an even n by n pixel grid: 2 px lines sit on whole pixels, k scales a Lucide shape */
 type Draw = (n: number, k: number) => ReactNode
 
-// Every icon on screen, snapped together once a frame: all positions read first, then all offsets written, so a scroll
-// costs one layout. Snapping one icon at a time (clear its offset, read, write) forced a layout per icon per frame: a
-// Loadouts scroll ran at 20 fps.
+// all icons snap in one frame (read every position, then write), or a scroll forces a layout per icon
 const icons = new Map<SVGSVGElement, [number, number]>()
 let frame = 0
 function snapAll() {
@@ -29,9 +23,7 @@ function snapAll() {
   }
 }
 const later = () => { if (!frame && icons.size) frame = requestAnimationFrame(snapAll) }
-// again whenever the layout around them may have moved them by a fraction of a pixel: the list loading or resizing,
-// a zoom, a row's reveal animation ending, and a scroll once it rests. Snapped on every scrolled frame, each new
-// offset restyled and repainted the window 144 times a second (a moving icon shows no blur to snap away)
+// snap again only on resize, zoom, a reveal's end and a settled scroll: each scrolled frame repainted the window
 new ResizeObserver(later).observe(document.body)
 for (const e of ['resize', 'transitionend', 'animationend']) window.addEventListener(e, later, { capture: true, passive: true })
 let rest = 0
@@ -63,12 +55,10 @@ function PixelIcon({ size, draw }: { size?: number | string; draw: Draw }) {
 export type BuiltinIconComponent = (props: { size?: number | string }) => ReactNode
 const pixelIcon = (draw: Draw): BuiltinIconComponent => ({ size }) => <PixelIcon size={size} draw={draw} />
 
-/** Skip startup logos: Lucide's clapperboard. Both parts are fitted with one scale, so the clapper keeps its size against
- *  the board: Lucide's drawing (x 2 to 21, y 1.6 to 21) fills the grid's 1 px margin. The board's corners are then
- *  rounded onto whole pixels, the tilted clapper keeps Lucide's shape (a slant is never on whole pixels), its line 2 px. */
+/** the clapper keeps Lucide's shape and size against the board; the board's corners sit on whole pixels */
 export const ClapperboardIcon = pixelIcon(n => {
   const s = (n - 2) / 19.4 // the taller side of Lucide's drawing sets the scale
-  const ox = (n - 19 * s) / 2 - 2 * s, oy = 1 - 1.6 * s // centered across, top on the margin
+  const ox = (n - 19 * s) / 2 - 2 * s, oy = 1 - 1.6 * s
   const x = (v: number) => Math.round(ox + v * s), y = (v: number) => Math.round(oy + v * s)
   const [l, r, t, b] = [x(3), x(21), y(11), n - 1]
   const rad = Math.max(1, Math.round(2 * s))

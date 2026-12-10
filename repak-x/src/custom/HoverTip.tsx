@@ -1,6 +1,4 @@
-// repakxtra: a tooltip with rich content (hero icons, tag lists) in place of MUI's Tooltip. Nothing is mounted until the
-// pointer is over the child, then one fixed node in a portal. The Library rendered a MUI Tooltip (its own popper,
-// listeners and transitions) for every row. Plain text tooltips stay `title` (hooks/useGlobalTooltips.ts).
+// repakxtra: a rich tooltip in a portal, mounted only while hovered; MUI's per-row tooltip was slow in the Library
 import { cloneElement, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactElement, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 

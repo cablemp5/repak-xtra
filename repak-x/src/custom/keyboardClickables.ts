@@ -1,6 +1,4 @@
-// repakxtra: upstream renders some controls as clickable divs. Make them reachable with Tab and
-// activatable with Enter/Space without touching the upstream components.
-// Folder pickers in the install, extension, drop, and VFX dialogs: Enter picks the folder, Right and Left open and close it.
+// repakxtra: upstream's clickable divs get Tab focus and Enter or Space, without changing the upstream components
 const FOLDER_ROW = '.drop-folder-item, .ext-folder-item, .imp-folder-item'
 const SELECTOR = `.filter-section-header, .folder-tree .node-content, ${FOLDER_ROW}`
 
@@ -23,8 +21,7 @@ export function quietFocus(el: HTMLElement) {
   el.setAttribute('data-pointer-focus', '')
 }
 document.addEventListener('keydown', e => {
-  // Tab only: arrows, Space, Enter, and Escape are shortcuts here too (the mod list, a dialog), and each one put a ring on
-  // whatever was clicked last. Arrow keys inside a menu move focus to a new item, which shows its ring as before
+  // clear the pointer's focus ring on Tab only: arrows, Space, Enter and Esc are shortcuts too and would ring the last click
   if (e.key === 'Tab') clearPointerFocus()
 }, true)
 

@@ -1,5 +1,4 @@
-// repakxtra: F3 shows a frame rate counter in the corner: frames in the last second and the slowest frame in it (a long
-// frame is a hitch you feel even at 60 fps). Plain DOM on its own animation frame loop, so it never re-renders React.
+// repakxtra: F3 frame counter: frames in the last second and the slowest one, since one long frame is felt at any rate
 import { cue } from './sounds'
 const KEY = 'repakxtra.fps'
 let el: HTMLDivElement | null = null

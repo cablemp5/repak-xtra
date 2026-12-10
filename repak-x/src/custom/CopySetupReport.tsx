@@ -1,6 +1,4 @@
-// repakxtra: the Copy setup report button (Settings > Help & Community, and Setup). Text is built in setupReport.ts.
-// While it reads it takes the header's Scanning mods look: quiet, its icon and the pass (Reading setup, then Scanning
-// mods) shimmering together, shown only past 300 ms and then at least 400 ms.
+// repakxtra: while the report is read, the button takes the header's Scanning look, shown only past 300 ms
 import { useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { Check, ClipboardCopy } from 'lucide-react'

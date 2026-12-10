@@ -1,8 +1,5 @@
 import { APP_NAME, LOADER_NAME } from './edition'
-// repakxtra: Copy setup report (Settings > Help & Community, and Setup). Plain text a helper can read in Discord: what to
-// check next first, then why mods might not load (the setup), then what the newest crash shows, recent activity, and the
-// mods that are on, so the summary survives Discord's 2,000 character cut. The newest crash's redacted game log comes
-// last. No absolute path, user name, account id, or token (scrub.ts): mods are named from ~mods down.
+// repakxtra: plain text for Discord, next steps first and under its 2,000 character cut; no paths, user name or token
 import { invoke } from '@tauri-apps/api/core'
 import { REPAKXTRA_VERSION } from './version'
 import { groupConflicts } from './ConflictsPanel'
@@ -34,7 +31,7 @@ export const DISCORD_LIMIT = 2000
 export type ReportMod = { name: string; type: string; hero: string; date: string; extra?: string; notes?: string[]; why?: string }
 export type ReportInput = {
   version: string; repakx?: string; launcher: string; bypass: string; galacta: string; kit?: string
-  made?: string // when the report was made
+  made?: string
   next?: string[] // What to check next: one plain step each, from the checks below
   folder?: string; gameBuild?: string // the game folder's state and the installed game's build, now
   on: ReportMod[]; off: number; conflicts: string; crash: string
@@ -47,7 +44,7 @@ export type ReportInput = {
   dumpLines?: string[] // the assets in the crash dump, below the stack: the summary above must fit Discord's cut
   recent?: string[] // the newest five crashes, one line each
   changes?: string[] // recent activity: before the newest crash (crashTimeline.ts, the same rows as its What changed?), or the newest events
-  changesBefore?: boolean // `changes` are the ones before the newest crash
+  changesBefore?: boolean
   log?: { status?: string; lines?: string[] } // the newest crash's game log, redacted: its last lines, or why there are none
 }
 
@@ -135,8 +132,7 @@ const isOwnLoader = (path: string) =>
   new RegExp(String.raw`^!?projectgalacta(_\d+)?(_p)?(\.pak)?\.(pak|bak_repak)$`, 'i').test(path.split(/[\\/]/).pop() ?? '')
 
 export type ReportStage = 'setup' | 'mods'
-/** Reads everything the report needs; whatever cannot be read says "unknown". Two passes: the setup (versions, loaders,
- *  conflicts, crashes), then what the app knows about each mod that is on. `onStage` names the pass that is running. */
+/** reads everything the report needs, saying 'unknown' where it cannot; two passes, setup first, then each mod that is on */
 export async function gatherReport(onStage?: (stage: ReportStage) => void): Promise<string> {
   onStage?.('setup')
   const src = reportSource.get?.() ?? { mods: [], modDetails: {}, launcherType: '', gamePath: '' }
@@ -283,15 +279,11 @@ export async function gatherReport(onStage?: (stage: ReportStage) => void): Prom
   })
 }
 
-/** `onAt`: the mods that were on when it crashed (saved as the game started, xtra_crash.rs), or 'now' when that session was
- *  not saved and `held` lists the mods on now instead */
+/** the mods that were on when it crashed, saved as the game started; 'now' when that was not saved, and `held` lists them */
 export type RecentCrash = { id?: string; time: number; type: string; asset?: string; held?: string[]; onAt?: 'crash' | 'now' }
 /** A mod's key on or off (xtra_crash.rs on_key). Pure. */
 export const onKey = (path: string) => modStem(path.replace(/\\/g, '/').toLowerCase())
-/** The newest five crashes (xtra_recent_crashes): when, what kind, the asset each crashed loading (its name), and the
- *  installed mods (`modPaths`, on or off) that replace that asset and were on when it crashed (`onNow` when that is not
- *  known), undefined when the check failed. For the setup report and Settings > Crash reports. `listed` skips the backend
- *  call when the caller already has the crashes. */
+/** the newest five crashes, each with the installed mods that replace its asset; undefined when the check failed */
 export async function recentCrashes(modPaths: string[], onNow: string[], listed?: { id?: string; time: number; crash_type?: Opt; asset_path?: Opt }[]): Promise<RecentCrash[]> {
   const list = listed ?? await settled(invoke<{ id?: string; time: number; crash_type?: Opt; asset_path?: Opt }[]>('xtra_recent_crashes')) ?? []
   return Promise.all(list.map(async c => {
@@ -320,8 +312,7 @@ type Facts = {
   folder: 'unset' | 'no-game' | 'ok'; bypass?: string; galacta?: Galacta | null
   vfx: number; broken: number; mayCrash?: number; conflicts?: number; notLoaded: number; suspects: string[]; crashAsset?: string
 }
-/** What to check next, most likely blocker first, at most five, each one step in the app. Never asks to turn off
- *  antivirus or Windows protection. Pure. */
+/** what to check next, at most five, each one step in the app; never asks to turn off antivirus or Windows protection */
 export function nextSteps(f: Facts): string[] {
   const out: string[] = []
   if (f.folder === 'unset') out.push('No game folder is set. Choose it in Settings > Game folder.')

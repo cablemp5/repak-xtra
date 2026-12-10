@@ -1,8 +1,4 @@
-// repakxtra: keyboard focus and modality for dialogs. useDialogFocus moves focus into a dialog when it opens, keeps Tab
-// and Shift+Tab inside it, and gives focus back to its opener on close (or a sensible place when the opener is gone).
-// The dialog element needs tabIndex={-1} (theme.css draws no ring on it). Below it, one "a dialog is open" contract
-// for every overlay (MODAL): the Library's shortcuts pause, only the top dialog takes Esc, and everything behind it is
-// inert, so it can be neither clicked nor focused.
+// repakxtra: moves focus into a dialog, keeps Tab inside it and returns focus on close; the dialog needs tabIndex -1
 import { useEffect, useRef } from 'react'
 import type React from 'react'
 
@@ -11,12 +7,10 @@ const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), select:not(:disa
 export const MODAL = '[aria-modal="true"], .modal-overlay, .input-prompt-overlay, .quick-organize-overlay, .extension-overlay'
 /** Never inert behind a dialog: the window's own title bar, toasts and their announcements, menus a dialog put on <body>. */
 const KEEP = '.titlebar, .toast-container, .xtra-live, body > [role="menu"], body > [role="listbox"]'
-/** Where focus goes when a dialog closes and its opener is gone (a menu item, or a shortcut pressed with nothing focused):
- *  the viewed mod, else it stays on the page. Never the search box: typing there turns off every one-key shortcut. */
+/** where focus goes when a dialog closes and its opener is gone; never the search box, where typing turns off shortcuts */
 const FALLBACK = '.mod-card.viewing .mod-name-button'
 
-/** Pure: the top one of `found` (document order). The most recently opened wins, the later one on a tie (a dialog
- *  inside its own overlay, both new at once). */
+/** the most recently opened dialog is the top one; on a tie, the later one in document order */
 export function pickTop<T>(found: T[], order: (el: T) => number): T | null {
   let top: T | null = null
   let best = -Infinity
@@ -24,8 +18,7 @@ export function pickTop<T>(found: T[], order: (el: T) => number): T | null {
   return top
 }
 
-/** Pure: the branches to make inert so only `keep` stays usable. Never an ancestor of a kept element: those are
- *  walked into instead, and their other children go inert. */
+/** branches to make inert, never an ancestor of a kept element: those are walked into instead */
 export function background<T extends { children: ArrayLike<T>; contains(other: T): boolean }>(root: T, keep: T[]): T[] {
   const out: T[] = []
   const walk = (parent: T) => {
@@ -39,8 +32,7 @@ export function background<T extends { children: ArrayLike<T>; contains(other: T
   return out
 }
 
-/** Pure: where Tab goes in a dialog. `at` is the focused control's index (-1: the dialog itself or outside it).
- *  Returns the index to focus, -1 for the dialog itself (nothing to tab to), or null for the browser's own move. */
+/** where Tab goes inside a dialog: -1 for the dialog itself, null for the browser's own move */
 export function tabTarget(at: number, count: number, shift: boolean): number | null {
   if (count === 0) return -1
   if (shift) return at <= 0 ? count - 1 : null
@@ -49,7 +41,6 @@ export function tabTarget(at: number, count: number, shift: boolean): number | n
 
 const opened = new WeakMap<Element, number>()
 let seq = 0
-/** The dialog on top right now, or null when none is open. */
 export function topModal(): HTMLElement | null {
   const found = [...document.querySelectorAll<HTMLElement>(MODAL)]
   for (const el of found) if (!opened.has(el)) opened.set(el, ++seq)
@@ -74,8 +65,7 @@ export function focusInto(top: HTMLElement) {
 }
 
 let mine: Element[] = [] // the elements this module made inert (accordions set their own, which stay theirs)
-/** Makes everything behind the top dialog inert, and frees it once no dialog is open. With `rescue`, focus left on
- *  <body> (a dialog that does not move it, or the one above closed) goes into the top dialog. */
+/** makes everything behind the top dialog inert; with rescue, focus left on body moves into the top dialog */
 export function syncInert(rescue = true) {
   const top = topModal()
   const next = top
@@ -96,8 +86,7 @@ if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined') 
   }).observe(document.body, { childList: true, subtree: true })
 }
 
-/** `active`: for a component that stays mounted and shows its dialog only sometimes (FirstRun).
- *  `onEscape`: Esc closes it, for dialogs App's own Esc chain does not cover. */
+/** active is for a component that stays mounted and shows its dialog sometimes; onEscape for dialogs App's Esc chain misses */
 export function useDialogFocus<T extends HTMLElement = HTMLDivElement>(active = true, onEscape?: () => void) {
   const ref = useRef<T>(null)
   const opener = useRef<HTMLElement | null>(null)

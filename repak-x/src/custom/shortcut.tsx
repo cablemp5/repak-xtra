@@ -1,5 +1,4 @@
-// repakxtra: "Create desktop shortcut" (backend: xtra_shortcut.rs), offered on the first-launch setup and kept in
-// Settings > General. A shortcut already on the desktop is never replaced, so the button then says it is there.
+// repakxtra: Create desktop shortcut, offered in setup and Settings; a shortcut already on the desktop is never replaced
 import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { Check, Monitor } from 'lucide-react'
@@ -10,9 +9,7 @@ import { APP_NAME } from './edition'
 type Status = { state: 'here' | 'none' | 'taken'; name: string }
 const status = () => invoke<Status>('shortcut_status')
 
-/** While `active` (the shortcut's row is on screen): asks once now and again each time `target` (the window) gets focus
- *  back, so a shortcut made, removed, or renamed outside the app shows when the user returns. Inactive, it asks nothing
- *  (each ask can start a hidden PowerShell). Gives back the cleanup. */
+/** asks once while the row shows and again on each focus back, since each ask can start a hidden PowerShell */
 export function askOnFocus(target: EventTarget, active: boolean, ask: () => void): () => void {
   if (!active) return () => undefined
   ask()
@@ -36,8 +33,7 @@ if (import.meta.env.DEV) {
     `askOnFocus: inactive asks 0 times, active asks once and once per focus, cleanup stops it (${offAsked}, ${onAsked}, ${asked})`)
 }
 
-/** Status answers in order: each ticket (one per ask) and each drop (a shortcut just made) makes every earlier ticket
- *  stale, so a slow answer that lands late never undoes a newer answer or a Create that worked. */
+/** a slow answer that lands late never undoes a newer answer or a Create that worked */
 export function newestOnly() {
   let n = 0
   return { ticket: () => ++n, drop: () => { n++ }, fresh: (t: number) => t === n }
@@ -47,7 +43,7 @@ if (import.meta.env.DEV) {
   const l = newestOnly()
   let shown = 'none'
   const held = l.ticket() // a 'none' answer asked before Create
-  l.drop() // Create worked
+  l.drop()
   shown = 'here'
   if (l.fresh(held)) shown = 'none' // the held answer lands late
   const slow = l.ticket(), fast = l.ticket() // a slow ask (it read a link) and a later fast one
@@ -55,10 +51,7 @@ if (import.meta.env.DEV) {
     `newestOnly: a late answer never brings Create back or beats a newer one (shown ${shown}, slow fresh ${l.fresh(slow)})`)
 }
 
-/** Whether repakxtra.lnk is on the desktop (null while asking), the name a link that does not open this copy holds
- *  (no Create then: the name is taken), and the button that makes it. Asked only while `active` (its row on screen):
- *  once when it turns active and again when the window gets focus back. An answer older than the newest ask or a made
- *  shortcut is dropped. */
+/** asked only while the row is on screen; an answer older than the newest ask or a made shortcut is dropped */
 export function useShortcut(active = true) {
   const alert = useAlert()
   const [exists, setExists] = useState<boolean | null>(null)
@@ -88,9 +81,7 @@ export function useShortcut(active = true) {
   return { exists, taken, busy, create }
 }
 
-/** The button: Create desktop shortcut, a quiet "On the desktop" once there is one, or a note when the name is taken by
- *  a link that does not open this copy. `s` is the caller's useShortcut, so a step that shows it done updates when the
- *  shortcut is made. */
+/** `s` is the caller's useShortcut, so a step that shows the shortcut done updates when it is made */
 export function ShortcutButton({ s, className = 'lo-text-btn' }: { s: ReturnType<typeof useShortcut>; className?: string }) {
   return s.exists
     ? <span className="shortcut-done"><Check size={14} /> On the desktop</span>
