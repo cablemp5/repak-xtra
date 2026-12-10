@@ -448,16 +448,25 @@ pub(crate) fn game_assets_if(paks: &Path, may_read: impl Fn() -> bool) -> Option
     // edition) each keep theirs, instead of evicting each other's and paying the full read on every launch after the other ran
     let logic = env!("REPAKXTRA_ASSETS_LOGIC");
     let (file, prev) = (saved_lists(), saved_lists().with_extension("prev.bin"));
-    let (in_file, saved) = match load_lists(&file, logic) {
-        Some(s) => (true, s),
-        None => (false, load_lists(&prev, logic).unwrap_or_default()),
-    };
+    // the file holds this code's lists (even a damaged one): it is replaced in place, never moved over another copy's
+    let in_file = written_by(&file, logic);
+    let saved = load_lists(&file, logic).or_else(|| load_lists(&prev, logic)).unwrap_or_default();
     // every container saved as the file it is now (and none missing): the whole list, without reading a container
     let all_saved = seen && containers.iter().all(|c| saved_for(&saved, c).is_some());
-    if !all_saved && !may_read() {
+    let reading = may_read();
+    if !all_saved && !reading {
         return None;
     }
-    let (set, mut builds, complete, fresh) = read_containers(&containers, &saved, &read_directly, &read_by_tool);
+    let (set, mut builds, complete, fresh) = if reading {
+        // a container whose own time moved since it was listed (a Steam verify) is listed again, so Names tells of it
+        let current: HashMap<String, Saved> = containers.iter().filter_map(|c| {
+            saved_for(&saved, c).filter(|s| s.nanos != 0 && file_nanos(&c.0) == Some((c.1, s.nanos))).map(|s| (checked_key(&c.0), s.clone()))
+        }).collect();
+        read_containers(&containers, &current, &read_directly, &read_by_tool)
+    } else {
+        // never a read while it may not: one that changed since the check above is a gap
+        read_containers(&containers, &saved, &|_| Some(Err("not read now".into())), &|_| Err("not read now".into()))
+    };
     let complete = complete && seen;
     builds.complete = complete;
     if set.0.is_empty() {
@@ -760,6 +769,14 @@ fn load_lists(file: &Path, logic: &str) -> Option<HashMap<String, Saved>> {
         out.insert(key, Saved { stamp, nanos, listed: Arc::new(Listed { packages, folders, names }) });
     }
     r.is_empty().then_some(out)
+}
+
+/// Whether `file` was written by the reading code `logic` (its header, whatever the rest holds).
+fn written_by(file: &Path, logic: &str) -> bool {
+    use std::io::Read;
+    let mut head = vec![0u8; 16 + logic.len()];
+    std::fs::File::open(file).and_then(|mut f| f.read_exact(&mut head)).is_ok()
+        && head[..8] == SAVED_MAGIC[..] && head[8..16] == (logic.len() as u64).to_le_bytes() && head[16..] == *logic.as_bytes()
 }
 
 /// Writes `all`. `ours`: the file holds this reading code's records already, so it is replaced; else (another copy's,
@@ -2561,6 +2578,7 @@ mod tests {
             one[at] ^= 1;
             std::fs::write(&file, &one).unwrap();
             assert!(load_lists(&file, "logic1").is_none(), "one changed byte at {at}: read again");
+            assert_eq!(written_by(&file, "logic1"), at > 30, "a damaged list of this code is still its own slot");
         }
         // the record count after magic, logic length and logic: a damaged one is refused before anything is allocated
         let mut damaged = bytes.clone();
