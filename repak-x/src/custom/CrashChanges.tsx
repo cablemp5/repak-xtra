@@ -1,6 +1,4 @@
-// repakxtra: a crash's What changed? (Settings > Crash reports): the changes since the game launch before the one that
-// crashed, through that crash and never after it (crashTimeline.ts). The same fold and timeline look as the row's
-// Details from the game's log (CrashLog.tsx): newest first, the latest few, Show all for the rest.
+// repakxtra: the changes from the launch before the crash, through the crash and never after, newest first
 import { useState } from 'react'
 import { ChevronRight, History } from 'lucide-react'
 import { NOT_A_CAUSE, coverageText, crashTimeline, timelineRows, whenText, type Timeline } from './crashTimeline'

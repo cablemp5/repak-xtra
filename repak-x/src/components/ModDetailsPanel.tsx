@@ -83,8 +83,7 @@ export default function ModDetailsPanel({ mod, initialDetails, onClose, characte
         // a reload (a toggle, a rename) hands over the Library's partial copy: the whole list on show stays until the new one lands
         if (!initialDetails.files_partial || fullFor.current !== sameMod(mod.path)) setDetails(initialDetails)
         setLoading(false)
-        // repakxtra: the Library holds only part of the file list (xtra_library_files.rs): the whole one is fetched below,
-        // without the loading state, while the rest shows
+        // repakxtra: the Library holds only part of the file list, so the whole one is fetched below without the loading state
         if (!initialDetails.files_partial) return
       }
 

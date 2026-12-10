@@ -1,7 +1,4 @@
-// repakxtra: loadouts in the install panel (custom/InstallPanel.tsx): each mod can join existing loadouts (InstallToLoadouts)
-// and the whole install is saved as a new loadout unless unticked (InstallAsLoadout). The panel's options are a draft until Install
-// is pressed (commitInstallLoadout); App's install flow calls finishInstallLoadout once the files are in place, which
-// adds the mods that actually landed and, if asked, queues the new loadout's previews.
+// repakxtra: loadouts in the install panel: a mod can join existing loadouts, and the install saves as a new one unless unticked
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { invoke } from '@tauri-apps/api/core'
@@ -25,15 +22,13 @@ const setDraft = (next: Options | null) => {
   draftListeners.forEach(l => l())
 }
 
-/** Install pressed: the panel's choice applies to this install (Cancel never gets here, so it never leaks). The mods
- *  folder is listed now, before the files land, so what is new afterwards counts as installed whatever its name. */
+/** Install pressed: the panel's choice applies to this install only; the mods folder is listed before the files land */
 export const commitInstallLoadout = () => {
   pending = draft
   before = invoke<Mod[]>('get_pak_files').then(l => new Set(l.map(m => modKey(m.path))), () => null)
 }
 
-/** What one pressed install asked for. App takes it the moment Install is pressed, so a second install pressed while
- *  the first still waits or runs never replaces the first one's loadout. */
+/** what one pressed install asked for, taken at once, so a second install never replaces the first one's loadout */
 export type InstallTicket = { job: Options | null; before: Promise<Set<string> | null> | null }
 export const takeInstallLoadout = (): InstallTicket => {
   const ticket = { job: pending, before }
@@ -49,9 +44,7 @@ export const setInstallDraft = (next: Options | null) => setDraft(next)
 export const useInstallLoadoutDraft = () =>
   useSyncExternalStore(l => { draftListeners.add(l); return () => { draftListeners.delete(l) } }, () => draft)
 
-/** The install's outcome: save the mods as a new loadout and generate its preview, both on by default (off when
- *  installing from a loadout's page, whose loadout the mods join). The name field shows the suggested name until
- *  something is typed. */
+/** save as a loadout and make its preview, both on by default; the name shows the suggestion until something is typed */
 export function InstallAsLoadout({ count, suggested = 'New loadout', startOn = true }: { count: number; suggested?: string; startOn?: boolean }) {
   const [on, setOn] = useState(startOn)
   const [name, setName] = useState('')
@@ -124,35 +117,27 @@ export const installedKey = (m: { customName?: string; mod_name?: string }) =>
 
 type Installed = { path?: string; customName?: string; mod_name?: string; loadouts?: string[] }
 
-/** A mod the install left out as already installed (xtra_install_same): the name it came as, the copy in the Library,
- *  and the path that was dropped. */
+/** a mod the install left out as already installed: the name it came as, its Library copy, and the path dropped */
 export type SameMod = { name: string; path: string; source?: string }
 const samePath = (a = '', b = '') => a.replace(/\\/g, '/').toLowerCase() === b.replace(/\\/g, '/').toLowerCase()
-/** The left-out mod an install card row stands for: one dropped from the row's own path, and for a path with several rows
- *  (an archive of several paks) the one with the row's name (the one typed, or its own). A single-pak archive's only row
- *  is named after the archive, the mod after its pak. Pure. */
+/** the left-out mod an install row stands for: its own path, or for an archive of several paks, the row's name */
 export const sameRow = (same: SameMod[], rows: Installed[], row: Installed) => {
   const only = rows.filter(r => samePath(r.path, row.path)).length === 1
   return same.find(s => samePath(s.source, row.path) && (only || s.name === (row.customName || row.mod_name || '')))
 }
 type Landed = { keys: string[]; loadouts?: string[] }
 
-/** One spelling per name for matching: the backend keeps a name as typed ("mesh+matSwap", spaces) where
- *  normalizeModBaseName drops such characters, so only letters and digits count. */
+/** the backend keeps a name as typed (spaces, '+'), so matching compares letters and digits only */
 export const looseKey = (key: string) => key.toLowerCase().replace(/[^a-z0-9]/g, '')
 
-/** The keys an install source may land under: the name the panel showed, and each pak inside it (an archive or folder
- *  installs its paks under their own names, not the archive's). A row that is one pak of a multi-pak archive (its
- *  mod_name is that pak's) keeps only its own pak: the archive's others may have been left out. */
+/** an archive's paks land under their own names, so a multi-pak row keeps only its own pak: the others may be left out */
 const landedKeys = (m: Installed, paks: string[] = []) => {
   if (m.customName) return [installedKey(m)] // installed under the name typed on the card, never its paks' own names
   const own = paks.filter(p => looseKey(p) === looseKey(m.mod_name ?? ''))
   return [...new Set([installedKey(m), ...(own.length ? own : paks).map(p => installedKey({ mod_name: p }))])]
 }
 
-/** The on-disk member keys an install source landed under: its expected names matched loosely against the mods
- *  folder's (a file new since the install started wins a name two folders hold), or (one source installed, nothing
- *  matched) the files that are new since the install started. Pure. */
+/** a file new since the install started wins a name two folders hold; one source that matched nothing takes the new files */
 export const resolveLanded = (expected: string[], onDisk: Set<string>, fresh: string[]) => {
   const byLoose = new Map([...onDisk, ...fresh].map(k => [looseKey(memberName(k)), k]))
   const keys = [...new Set(expected.map(k => byLoose.get(looseKey(k))).filter((k): k is string => Boolean(k)))]
@@ -171,9 +156,7 @@ export const joinsByLoadout = (installed: Landed[], onDisk: Set<string>) => {
 /** A new install card joins the loadout whose page is open, so installing from a loadout adds to it. */
 export const startingLoadouts = () => { const id = openLoadoutId(); return id && readLoadouts().some(l => l.id === id) ? [id] : [] }
 
-/** After a successful install: add the mods now on disk to the loadouts picked for them, make the new loadout, then
- *  queue its previews. `kept`: the mods the install left out as already installed, by their copy in the Library, which
- *  join the same loadouts. `listed`: the mods folder as listed after the install, the one listing App's reload shows too. */
+/** `listed` is the folder list App's reload shows, so both read the same files */
 export async function finishInstallLoadout(installed: Installed[], alert: ReturnType<typeof useAlert>, kept: { path: string; loadouts?: string[] }[], listed: Promise<Mod[]>, ticket: InstallTicket) {
   const { job, before } = ticket
   const joining = [...installed, ...kept].filter(m => m.loadouts?.length)

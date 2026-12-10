@@ -1,17 +1,10 @@
-// repakxtra: the one confirm every ask uses. A raised card at the button that was pressed (the Small menu's surface, hairline,
-// and shadow, a caret to the button): the question in bold, one line of what happens, then a plain Cancel and the action
-// (red when it removes or deletes something). Same everywhere (Jakob's Law), next to the pointer (Fitts's Law), the red
-// action the only thing that stands out (Von Restorff Effect), one edge around the whole question (Common Region).
-// It paints in the top layer (popover="manual"), so no dialog, bar, or scroller clips it, yet it stays a DOM child of
-// where it is rendered: a dialog's focus trap and aria-modal still hold. Cancel takes focus, Tab stays between the two
-// buttons, Esc closes only the ask, and the card flips above or below to stay 8px inside the window.
+// repakxtra: the one confirm for every ask, drawn in the top layer so no dialog or scroller clips it
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 
 const GAP = 8
 const EDGE = 8
 
-// The control pressed or focused last: the one the card points at. A trigger its caller disables while it asks has lost
-// focus by the time the card opens, and one whose pointer-down is cancelled never had it.
+// the control pressed or focused last: the card points at it, even if its caller disabled it meanwhile
 let last: HTMLElement | null = null
 if (typeof document !== 'undefined') {
   const note = (el: EventTarget | null) => { if (el instanceof Element && !el.closest('.confirm-pop')) last = el.closest<HTMLElement>('button, a[href], [role="button"], [role="menuitem"], [tabindex], input, select, textarea') ?? last }
@@ -34,8 +27,7 @@ function zoomOf(el: Element) {
 
 /** Below the button when the card fits there (or there is more room below), else above. The caret stays on the button. */
 function place(card: HTMLElement, button: DOMRect) {
-  // rects are window pixels, left and top are the page's own (a zoomed page). The size comes from the layout, never the
-  // rect, which the open animation scales.
+  // rects are window pixels but left and top are page pixels (zoom), and the size comes from layout, not the animated rect
   const zoom = zoomOf(card)
   const width = card.offsetWidth * zoom
   const height = card.offsetHeight * zoom
@@ -50,11 +42,7 @@ function place(card: HTMLElement, button: DOMRect) {
   card.style.setProperty('--caret-r', `${Math.max(10, Math.min(width / zoom - 18, caret / zoom))}px`)
 }
 
-// danger={false}: an action that removes nothing (Settings' found mods folder) reads stronger than Cancel, without red.
-// no: the plain button's words ("Keep editing" where Cancel would read as cancelling the edits)
-// why: the line under the question, when `text` is not a string that holds both
-// anchor: the button the card points at, when the control pressed last is not it (a card that opens after a search ends).
-//   Otherwise it points at the control pressed last, else at the element it is rendered in.
+// danger={false} for actions that remove nothing; anchor is the button the card points at, else the last control pressed
 export default function ConfirmRow({ text, why, yes, no = 'Cancel', onYes, onNo, busy = false, className = '', danger = true, buttonLabels, anchor }:
   { text: React.ReactNode; why?: React.ReactNode; yes: string; no?: string; onYes: () => void; onNo: () => void; busy?: boolean; className?: string; danger?: boolean;
     buttonLabels?: { cancel: string; confirm: string }; anchor?: React.RefObject<HTMLElement | null> }) {

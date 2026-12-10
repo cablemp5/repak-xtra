@@ -150,8 +150,7 @@ function OnboardingTour({ isOpen, onClose }: OnboardingTourProps) {
             el.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
         }
 
-        // repakxtra: the view switch slides in (250ms) and the scroll is smooth, so the target moves for a while after
-        // this: follow it every frame until it settles, then on resize, scroll and its own size changes
+        // repakxtra: the view switch and smooth scroll keep the target moving, so follow it each frame until it settles
         let frame = 0
         const until = performance.now() + 900
         const follow = () => { updatePositions(); if (performance.now() < until) frame = requestAnimationFrame(follow) }

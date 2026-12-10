@@ -31,8 +31,7 @@ const say = (text: string) => {
 }
 type Grip = { id: number; startX: number; startY: number; from: number; width: number; scale: number; dragging: boolean; ready: boolean; samples: Sample[] }
 
-/** A deliberate full swipe uses the Library's recoverable delete. Controls inside the row keep their clicks.
- *  With Hold to delete on, a swipe only opens the drawer, and its Delete button deletes. */
+/** a full swipe uses the Library's recoverable delete; with Hold to delete on, a swipe only opens the drawer */
 export default function SwipeDelete({ children, disabled, animated, onDelete, label, hold }: {
   children: ReactNode; disabled: boolean; animated: boolean; onDelete: () => Promise<boolean>; label: string; hold: boolean
 }) {

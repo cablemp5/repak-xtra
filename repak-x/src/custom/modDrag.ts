@@ -1,10 +1,4 @@
-// repakxtra: drag Library mods onto a folder in the sidebar's folder tree to move them (upstream v2.4.0's
-// useModDragToFolder, in pointer events). The browser's own drag and drop cannot work here: Tauri keeps WebView2's file
-// drop for installs (cardDrag.ts says why). A press on a mod becomes a drag after a short move. In the list views only a
-// first move up or down starts it, because a sideways one is SwipeDelete's swipe to delete. A checked mod moves the
-// whole selection. A small copy with the name (or "N mods") lifts and follows the pointer, the mods that move dim, the
-// folder row under the pointer takes the drop look, and resting on a closed folder opens it. Esc cancels. Motion and
-// sounds are the loadout card drag's (theme.css, cardDrag.ts cues).
+// repakxtra: drag Library mods onto a sidebar folder with pointer events; WebView2's own drag and drop is taken by installs
 import type React from 'react'
 import { useEffect, useRef } from 'react'
 import { cue } from './sounds'
@@ -16,8 +10,7 @@ const OPEN_AFTER = 600 // ms resting on a closed folder before it opens
 // Controls on a row keep their own job (SwipeDelete's list, plus the Library's own fields and hold buttons)
 const NO_DRAG = 'input, textarea, select, a, [role="switch"], [role="checkbox"], button:not(.mod-name-button), [contenteditable="true"], .mod-checkbox-wrapper, .mod-switch-wrapper, .hold-delete, .number-input-container'
 
-/** Whether a press that has moved dx, dy px (absolute) is a drag now: true, not yet: false, never (it is a swipe): null.
- *  List rows follow SwipeDelete's rule: up or down past 10px first lets the swipe go, sideways past 10px first is the swipe. */
+/** true when a press is a drag, false not yet, null when it is a swipe: sideways past 10px first is SwipeDelete's */
 export const dragStart = (dx: number, dy: number, swipeRow: boolean): boolean | null =>
   swipeRow ? (dy > SWIPE && dy >= dx ? true : dx >= SWIPE ? null : false) : Math.hypot(dx, dy) >= START
 
@@ -52,8 +45,7 @@ export function useModDrag(onDrop: (path: string, folderId: string) => void, cou
     const name = card.querySelector('.mod-name-inner')?.textContent?.trim() || 'Mod'
     const under = () => document.elementFromPoint(x, y)?.closest<HTMLElement>('.folder-tree :is([data-folder-id], [data-can-open])') ?? null
 
-    // The folder row under the pointer: a real folder takes the drop, a closed one (a virtual group too) opens.
-    // data attributes, not classes: React rewrites className when a row or folder re-renders mid-drag
+    // a closed folder opens when the drag rests on it; data attributes, not classes, since React rewrites className mid-drag
     const setTarget = (el: HTMLElement | null) => {
       if (el === target) return
       target?.removeAttribute('data-drop')
@@ -72,8 +64,7 @@ export function useModDrag(onDrop: (path: string, folderId: string) => void, cou
       if (n > 1) { document.documentElement.dataset.dragSet = 'selection'; same().forEach(c => c.removeAttribute('data-drag-source')) }
       else { delete document.documentElement.dataset.dragSet; same().forEach(c => c.setAttribute('data-drag-source', '')) }
     }
-    // every frame, not only on a move: rows that shift under a still pointer (a list that scrolls or reloads) must never
-    // leave one folder highlighted while a release would drop on another
+    // checked every frame: rows that shift under a still pointer must not leave one folder highlighted
     const tick = () => {
       if (!ghost) return
       if (!list.getClientRects().length) { lost(); return } // another view took the list's place mid-drag (L, Ctrl+1)

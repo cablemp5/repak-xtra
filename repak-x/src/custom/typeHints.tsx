@@ -1,5 +1,4 @@
-// repakxtra: one quiet line per mod type for what makes working mods look broken: sounds tied to cooldowns in the
-// practice range. Shown in mod details and as the type badge's tooltip.
+// repakxtra: one quiet line per mod type about what makes working mods look broken, like sounds tied to cooldowns in the practice range
 
 export function typeHint(category: string | null | undefined) {
   if (category === 'Audio') return 'In the practice range, sounds tied to cooldowns (like dash resets) stay silent while no-cooldowns is on.'

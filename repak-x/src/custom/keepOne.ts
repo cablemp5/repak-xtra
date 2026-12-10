@@ -1,6 +1,4 @@
-// repakxtra: Use only this one (conflicts screen) and crash suspects' Turn off selected. Turns mods off all or none: when a
-// switch is refused (the game or Repak X is open) the ones already switched go back. The toast's Undo turns them on
-// again.
+// repakxtra: turns mods off all or none: a refused switch puts back the ones already switched, and the toast's Undo turns them on
 import { invoke } from '@tauri-apps/api/core'
 import type { useAlert } from '../components/AlertHandler'
 import { flipMods, nameKey } from './loadoutStore'
@@ -15,8 +13,7 @@ export const stem = (p: string) => modBase(p).toLowerCase()
 const name = nameKey
 export const GAME_RUNNING = ['Game running', 'Close the game, then try again. Mods cannot be switched while it is running.'] as const
 
-/** The Library's live game guard (the game runs and the bypass setting is off), for switches outside the Library: Setup's
- *  Ban risk card and Why isn't it working?. App sets it once. */
+/** the Library's game guard (game running and bypass off), for switches outside the Library */
 let blocked = () => false
 export const modsBlocked = () => blocked()
 export const setModsBlocked = (f: () => boolean) => { blocked = f }
@@ -37,8 +34,7 @@ export async function flipAll(mods: Mod[]) {
   return why
 }
 
-/** Turns these mods off (all or none) and shows `title` with an Undo that turns them on again. False when nothing
- *  changed (the game is running, or a switch was refused: both are said in a toast). */
+/** false when nothing changed: the game is running or a switch was refused, and a toast says which */
 export async function turnOffWithUndo(d: KeepDeps, mods: Mod[], title: string, text: string) {
   const off = mods.filter(m => m.enabled !== false)
   if (!off.length) return false

@@ -1,7 +1,4 @@
-// repakxtra: how close a mod is to a crash (xtra_crash.rs xtra_crash_tiers): it holds the crashed asset, changes the same
-// hero's same skin, or the same hero. The Crash suspects dialog adds two of its own for a crash that names no file: the
-// scan flagged the mod (Needs update, May crash), or it changed since the launch before the crash. The pure rules the
-// Crash suspects dialog and the setup report share.
+// repakxtra: how close a mod is to a crash: holds the crashed asset, the same hero's skin, or the same hero; the rules the dialog and report share
 
 export type Tier = 'asset' | 'flagged' | 'changed' | 'skin' | 'hero'
 /** `hero`: the hero the crash points at, as the backend resolved it (the asset's folders first, then the crash's id) */
@@ -12,8 +9,7 @@ const TIERS = Object.keys(RANK) as Tier[]
 /** Closest first: asset, flagged, changed, skin, then hero, keeping the given order within a tier. */
 export const ordered = <T extends { tier: Tier }>(rows: T[]): T[] => [...rows].sort((a, b) => RANK[a.tier] - RANK[b.tier])
 
-/** The heading over a group of suspects (one per tier, closest first). `hero` is the hero's name when known,
- *  `otherSkin` when the crash names a skin. Pure. */
+/** the heading over a group of suspects; hero is the name when known, otherSkin when the crash names a skin */
 export function reasonFor(tier: Tier, hero?: string, otherSkin = false): string {
   if (tier === 'asset') return 'Has the crashed file'
   if (tier === 'flagged') return 'Flagged by the scan'
@@ -32,9 +28,7 @@ export function grouped<T extends { reason: string }>(rows: T[]): { title: strin
   return out
 }
 
-/** Rows checked when the dialog opens: the closest tier that matched. A mod holding the crashed asset is the proven
- *  cause, so then only those (a default skin's folder is shared by many emote and swap mods: on a real crash the skin
- *  tier held 9 of 23 mods that were on). Else the flagged rows, the changed ones, the skin rows, then the hero rows. */
+/** pre-checks the closest tier only: a mod holding the crashed asset is the proven cause, since skin folders are shared by many mods */
 export function prechecked<T extends { tier: Tier }>(rows: T[]): T[] {
   for (const tier of TIERS) {
     const these = rows.filter(r => r.tier === tier)
@@ -51,10 +45,7 @@ export function best<T extends { tier: Tier; mod: { path: string } }>(rows: T[])
 
 /** The newest crash's report facts the dialog reads (xtra_crash.rs NewestCrash). */
 export type CrashFacts = { oom?: boolean; faulting_module?: string | null; faulting_class?: string | null; stack?: string[]; third_party?: string[] }
-/** Where the crash happened when that is not the game's own code: the graphics driver, Windows, another program loaded
- *  into the game, or out of memory. `notMods`: the graphics driver, another program, or out of memory (only a mod holding
- *  the crashed file stays pre-checked). Windows is not one: its frames (memcpy, a raised error) are often the game's own
- *  call going wrong. Null when it was the game's code or not known. Pure. */
+/** where a crash happened outside the game's code (driver, another program, out of memory): only a mod holding the crashed file is pre-checked */
 export function crashPlace(c: CrashFacts | null | undefined): { text: string; notMods: boolean } | null {
   const at = crashPlaceText(c)
   return at && { text: at.text, notMods: at.top }
@@ -66,8 +57,7 @@ function crashPlaceText(c: CrashFacts | null | undefined): { text: string; top: 
   const mod = c.faulting_module ?? 'a module'
   if (c.faulting_class === 'GPU driver') return top(`The crash was in the graphics driver (${mod}). Mods are less likely the cause. Updating the driver often fixes this.`)
   if (c.faulting_class === 'Windows') return { text: `The crash was inside Windows (${mod}), where the game called it. A mod can still be behind it.`, top: false }
-  // a program loaded into the game (an overlay, a recorder, a mod loader): its own list leaves out what the app installs
-  // the stack names a module by its stem, the list by its file name
+  // a program loaded into the game may be missing from its own list, so modules are matched by stem, not file name
   const stem = (n: string) => n.toLowerCase().replace(/\.(dll|asi|exe)$/, '')
   const other = (c.third_party ?? []).map(stem)
   if (c.faulting_class === 'third-party' && other.includes(stem(mod))) return top(`The crash was in ${mod}, which is not part of the game (an overlay, a recorder, or another program). Mods are less likely the cause.`)
@@ -77,9 +67,7 @@ function crashPlaceText(c: CrashFacts | null | undefined): { text: string; top: 
 
 /** More changed mods than this, such as a loadout switch, are listed but not pre-checked: a batch is no one suspect. */
 const MAX_CHANGED_PICKS = 3
-/** The rows checked when Crash suspects opens: the closest tier (prechecked), but not a big batch of changes, not hero
- *  matches when the hero came only from the game's log (`heroNamed` false: the crash report did not name it), and after
- *  a crash outside the game's code (`notMods`) only a mod that holds the crashed file. Pure. */
+/** rows checked on open: no big batches of changes, no hero-only matches from the game log, and only crashed-file mods when notMods */
 export function picks<T extends { tier: Tier }>(rows: T[], heroNamed: boolean, notMods = false): T[] {
   if (notMods) return rows.filter(r => r.tier === 'asset')
   const top = prechecked(rows)

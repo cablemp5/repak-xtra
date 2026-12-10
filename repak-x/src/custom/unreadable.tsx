@@ -1,6 +1,4 @@
-// repakxtra: mods whose details read closed the app the last time (xtra_parse_guard.rs). The backend skips them until
-// their files change. The Library shows them with a yellow "Could not be read" status tag (the Broken tag's look) and
-// offers once per start to move each to Recently deleted.
+// repakxtra: mods whose details read crashed the app are skipped until their files change; the Library shows a yellow Could not be read tag
 import { invoke } from '@tauri-apps/api/core'
 import { useSyncExternalStore } from 'react'
 import type { useAlert } from '../components/AlertHandler'

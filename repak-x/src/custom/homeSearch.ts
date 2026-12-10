@@ -1,7 +1,4 @@
-// repakxtra: Search on Home. A loadout matches when its name or (Search inside loadouts, Settings > Interface > Search)
-// one of its mods matches the search, as one name each: words split across a loadout's name and a mod's never match
-// together. The matcher is the Library's (smartSearch.ts). LoadoutsScreen filters with it before
-// grouping, so collections and hero groups keep their order and folding.
+// repakxtra: Home search matches a loadout by its name, or by its mods' names with Search inside loadouts, as one name each
 import { directMatch } from './smartSearch'
 
 /** The names a loadout is searched by: its own, and with Search inside loadouts (`inside`) each of its mods'. Pure. */

@@ -1,8 +1,4 @@
-// repakxtra: keyboard focus in the Library list. Arrow keys move focus with the viewed mod (App.tsx calls focusRow), so
-// Enter, Space and Shift+F10 act on the row on show and the ring shows where you are. When a list change takes the
-// focused row away (a filter, a sort, a delete, a view switch remounts the list) focus goes back to the same mod, else
-// to the next one still listed, else the empty state's button or the search. relink keeps checked and viewed mods
-// pointing at their files after an on/off switch or a change made from Home.
+// repakxtra: keyboard focus in the Library list: arrow keys move it with the viewed mod, and a list change hands it to a neighbor
 import { useLayoutEffect, useRef } from 'react'
 import { quietFocus } from './keyboardClickables'
 import { flippedPath, modBase } from './loadoutIdentity'
@@ -10,8 +6,7 @@ import { flippedPath, modBase } from './loadoutIdentity'
 /** A mod's identity across an on/off switch: the file is renamed, its stem stays (ModsList keys its cards the same way). */
 export const rowKey = modBase
 
-/** Pure: the mod to focus once `lost` may be gone: itself when still listed, else the next one after it in the old order
- *  that is still listed, else the nearest one before it, else null (nothing left: the search takes focus). */
+/** the mod to focus once `lost` may be gone: itself if still listed, else the next listed one after it, else the one before */
 export function survivor(prev: string[], next: string[], lost: string): string | null {
   const still = new Set(next)
   if (still.has(lost)) return lost
@@ -34,7 +29,7 @@ export function relink(paths: Iterable<string>, current: string[]): string[] | n
 
 /** A row of the sectioned list (librarySections.tsx): `key` is its section and its mod's rowKey. */
 export type Spot<M> = { key: string; section: string; mod: M }
-let focusedIn: string | undefined // the section of the focused row
+let focusedIn: string | undefined
 let focused: string | null = null // the row focus is in, or was in when it fell to the page (cleared once anything else takes it)
 let wanted: string | null = null // a row to focus as soon as it is in the page (a long list mounts it once scrolled to)
 let wantedIn: string | undefined // the section of the wanted row, where a mod has several (librarySections.tsx)
@@ -83,10 +78,7 @@ export function focusPending() {
   if (shown(button)) { wanted = null; if (quiet) quietFocus(button); else button.focus({ preventScroll: true }) }
 }
 
-/** Runs after every Library render. `view` makes the row that takes focus the viewed one when the viewed mod left.
- *  `sections`: the list is in sections, so it goes by rows: a mod that is still listed keeps the focus, on its own row, on
- *  another of its rows, or on the heading it is folded under, and only a mod that left hands it on: to the row after its own
- *  in that section, and when none is left there to a heading, never to a mod of another loadout (Delete pressed again). */
+/** a mod that left hands focus to the row after its own in its section, never to a mod of another loadout */
 export function useLibraryFocus<M extends { path: string }>(mods: M[], viewMode: string, viewed: string | null, view: (mod: M) => void,
   sections?: { spots: Spot<M>[]; headOf: (path: string) => string; bring: (section: string, path?: string) => void; setSection: (section: string) => void } | null) {
   const last = useRef<{ keys: string[]; mode: string }>({ keys: [], mode: viewMode })

@@ -1,6 +1,4 @@
-// repakxtra: what changed before a crash (xtra_activity.rs xtra_crash_timeline), in plain rows: one query and one
-// formatter for Settings > Crash reports' What changed? and Copy setup report. Rows say what changed, never what caused
-// the crash. A batch (a loadout switch, several mods turned on at once) is one row.
+// repakxtra: what changed before a crash, in plain rows that never claim the cause; a batch of switches is one row
 import { invoke } from '@tauri-apps/api/core'
 import { APP_NAME } from './edition'
 
@@ -46,8 +44,7 @@ function words(e: ActivityEvent): string {
   }
 }
 
-/** The rows, newest first: on and off switches a loadout made fold into its row, and switches of one kind within a minute
- *  of each other are one row. Pure. */
+/** rows newest first: loadout switches fold into one row, and same-kind switches within a minute are one row */
 export function timelineRows(t: Timeline): TimelineRow[] {
   const loadouts = t.events.filter(e => e.kind === 'loadout')
   // a loadout's own switches (recorded by each toggle) are its row, not rows of their own
@@ -92,8 +89,7 @@ export function coverageText(t: Timeline | null, rows: number): string | null {
 /** "Nov 21, 9:42 PM", with the year when it is not this year. */
 export const whenText = (secs: number) => { const d = new Date(secs * 1000); return d.toLocaleString(undefined, { month: 'short', day: 'numeric', ...(d.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}), hour: 'numeric', minute: '2-digit' }) }
 
-/** Copy setup report's lines: newest first, the note first, at most MAX_LINES rows so the report stays short. No names
- *  beyond mod names. Pure. */
+/** the report's lines, newest first and capped at 15 so the report stays short; mod names only */
 const MAX_LINES = 15
 export function timelineLines(t: Timeline | null): string[] {
   const rows = (t ? timelineRows(t) : []).filter((r, _, all) => r.text !== 'Started the game' || all.length > 1)

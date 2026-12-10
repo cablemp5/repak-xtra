@@ -1,6 +1,4 @@
-// repakxtra: the hero filter with portraits (a loadout's Add mods, the VFX Updater). Portraits are found by the hero's
-// name in the live character data (get_character_data), so heroes newer than the bundled list (Daredevil, Devil
-// Dinosaur) get theirs too, and a note in brackets ("Iron Fist (lin Lie)") never stops the match.
+// repakxtra: the hero filter with portraits, found by name in the live character data, so new heroes get theirs too
 import { useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { Users } from 'lucide-react'
@@ -16,21 +14,18 @@ const idsOf = (rows: Row[]) => new Map(rows.filter(r => /^10\d\d$/.test(r.id)).m
 let live: Map<string, string> | null = null
 let pending: Promise<Map<string, string>> | null = null
 
-/** The one hero a mod is for, from its character name ("Black Panther - Catboy" -> Black Panther), or '' for none or
- *  several. A note in brackets is not part of the name. */
+/** the one hero a mod is for, from its character name; a bracketed note is not part of the name, several heroes give none */
 export const heroOfName = (c?: string | null) => (c && !c.startsWith('Multiple') ? heroName(c.split(' - ')[0]).replace(/\s*\(.*\)$/, '').trim() : '')
 
 const spaced = (s: string) => s.toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim()
-/** The ways a title may write a hero: whole, run together ("Spiderman"), without "The", only the part before "the"
- *  ("Jeff" for Jeff the Landshark), or "Dr" for Doctor. */
+/** the ways a title may write a hero: whole, run together, without The, its part before the word the, or Dr for Doctor */
 const spellings = (hero: string): string[] => {
   const n = spaced(hero)
   return [...new Set([...oldNames(hero).flatMap(spellings), n, n.replace(/ /g, ''), n.replace(/^the /, ''), n.split(' the ')[0], n.replace(/^doctor /, 'dr '), ...(NICKNAMES[n] ?? [])])]
 }
 /** Heroes titles often name by one word ("Luna" or "Snow" is a Luna Snow mod) */
 const NICKNAMES: Record<string, string[]> = { 'luna snow': ['luna', 'snow'] }
-/** The hero a mod's title names ("Vegeta as Iron Man" -> Iron Man), or '' for none. With two heroes and "replace" in
- *  it ("Venom replaces Hulk"), the second. */
+/** the hero a mod title names, such as Vegeta as Iron Man; with replace in the title, the second hero counts */
 export function heroInTitle(title: string, heroes: string[]) {
   const words = ` ${spaced(title)} `
   const found = heroes
@@ -40,8 +35,7 @@ export function heroInTitle(title: string, heroes: string[]) {
   return (found.length > 1 && / replac/.test(words) ? found[1] : found[0])?.hero ?? ''
 }
 
-/** A hero's portrait by name (the placeholder when there is none, or nothing with `placeholder` false); re-renders when
- *  the character data and portraits land. */
+/** a hero portrait by name, re-rendered when the character data and portraits land */
 export function useHeroPortrait() {
   useHeroImages()
   const [ids, setIds] = useState(() => live ?? idsOf(bundled as Row[]))
@@ -65,8 +59,7 @@ export function useHeroNames() {
   return [...new Set(rows.filter(r => /^10\d\d$/.test(r.id) && !r.name.includes('*')).map(r => heroOfName(r.name)))].sort()
 }
 
-/** All heroes, or one: shown when the list holds two or more heroes. */
-/** always: shown even with fewer than two heroes (while a list loads, so the bar does not change when it lands) */
+/** shown when the list holds two or more heroes; always keeps it shown while a list loads, so the bar does not move */
 export function HeroFilter({ heroes, value, onChange, always }: { heroes: string[]; value: string; onChange: (hero: string) => void; always?: boolean }) {
   const portrait = useHeroPortrait()
   // a picked hero stays in the list while it still filters, even once its last mod is gone, so it can be cleared

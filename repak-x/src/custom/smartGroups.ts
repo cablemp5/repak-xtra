@@ -1,9 +1,4 @@
-// repakxtra: Smart loadouts' grouping (SmartLoadouts.tsx). Mods that share the words that name them become one loadout
-// ("CatboyPantherMesh", "CatboyPantherIcons", "CatboyPantherKOPrompt" -> Catboy), and a mod with words of its own gets a
-// loadout of its own. Words that only say what a file is (mesh, icons, vfx, v2, UPDATED) and the hero's own name are
-// ignored, and two heroes never share a loadout. The user's rules bend this (Rules): a word to ignore or to group by,
-// two looks merged, a look kept apart, heroes kept together, a mod moved by hand, a name. Every proposal says why it
-// formed (Why), so the page can show it. Pure.
+// repakxtra: Smart loadouts group mods by the words that name them, never across two heroes; the user's rules bend the grouping
 import { memberName } from './loadoutIdentity'
 import { heroName, savedName } from './heroAliases'
 
@@ -59,8 +54,7 @@ export function explain(name: string, hero = '', rules: Rules = NO_RULES): Word[
     return { text, word, kind }
   })
 }
-/** A mod's name cut into runs, each marked when it is a word that names its look (the page highlights them in place).
- *  Every character of the name is kept. */
+/** a mod's name cut into runs, each marked when it is a word naming its look; every character of the name is kept */
 export function marks(name: string, hero = '', rules: Rules = NO_RULES): { text: string; look: boolean }[] {
   const kinds = explain(name, hero, rules)
   const out: { text: string; look: boolean }[] = []
@@ -96,8 +90,7 @@ const absorb = (into: Bucket, b: Bucket, byRule: boolean) => {
   if (!into.why.together) into.hero ||= b.hero // a loadout kept across heroes never takes one hero from a look it takes in
 }
 
-/** The loadouts to propose for `mods` under `rules`, each with a name not in `taken` (names loadouts already use),
- *  sorted by hero then by size. */
+/** the loadouts to propose for `mods` under `rules`, each with a name not in `taken`, sorted by hero, then size */
 export function propose(mods: Candidate[], taken: string[] = [], rules: Rules = NO_RULES): Proposal[] {
   const buckets: Bucket[] = []
   const byWords = new Map<string, { hero: string; key: string; name: string }[]>()
@@ -109,8 +102,7 @@ export function propose(mods: Candidate[], taken: string[] = [], rules: Rules = 
     if (!w.length) { buckets.push(bucket([], m.hero, [m.key], [name], ownKey(m.key))); continue }
     byWords.set(w.join(' '), [...(byWords.get(w.join(' ')) ?? []), { hero: m.hero, key: m.key, name }])
   }
-  // the same words: one loadout per hero (or one for all with Heroes together), and a mod with no hero joins the
-  // biggest of them, else makes its own
+  // one loadout per hero for the same words (one for all with Heroes together); a mod with no hero joins the biggest, else its own
   for (const [key, list] of byWords) {
     const w = key.split(' ')
     if (rules.together.includes(key)) {
@@ -133,8 +125,7 @@ export function propose(mods: Candidate[], taken: string[] = [], rules: Rules = 
     }
     if (!heroed.size) buckets.push(bucket(w, '', homeless.map(x => x.key), homeless.map(x => x.name)))
   }
-  // "rainbow flow" and "rainbow lines" fold into "rainbow" when it is a loadout of the same hero (or of no hero yet),
-  // unless kept apart
+  // a shorter loadout's words fold into it when it is the same hero's or no hero's, unless kept apart
   buckets.sort((a, b) => a.words.length - b.words.length)
   let kept: Bucket[] = []
   for (const b of buckets) {
@@ -145,8 +136,7 @@ export function propose(mods: Candidate[], taken: string[] = [], rules: Rules = 
     if (into) absorb(into, b, false)
     else kept.push(b)
   }
-  // moves by hand, then merges the user asked for: a mod moved to a loadout of its own makes that loadout first, so it can
-  // be merged like any other (and a moved mod goes along with the loadout it was moved to)
+  // hand moves come first, so a mod moved to a loadout of its own can merge like any other, and goes along with it
   const find = (key: string) => kept.find(k => k.key === key || k.why.absorbed.some(a => a.key === key))
   for (const [mod, to] of Object.entries(rules.pins)) {
     const at = kept.find(k => k.keys.includes(mod))
@@ -187,8 +177,7 @@ export function propose(mods: Candidate[], taken: string[] = [], rules: Rules = 
     })
 }
 
-/** The name a loadout of these mods gets: the words they all share, or their one hero, not in `taken`. Null when neither
- *  is clear. Pure. */
+/** the name a loadout of these mods gets: the words they share or their one hero, not in `taken`; null when neither is clear */
 export function defaultName(mods: Candidate[], taken: string[] = []): string | null {
   if (!mods.length) return null
   const [first, ...rest] = mods.map(m => [...new Set(words(memberName(m.key), m.hero))])
@@ -201,8 +190,7 @@ export function defaultName(mods: Candidate[], taken: string[] = []): string | n
   return n
 }
 
-/** Rules saved under the look keys `moves` picks, saved under `to` instead (a loadout's key changed, as Join other
- *  heroes does): its name (`prefer`'s first), merges, a kept-apart look, and mods moved to it. Pure. */
+/** rules saved under the look keys `moves` picks, saved under `to` instead: name, merges, kept-apart looks, moved mods */
 export function rekey(rules: Rules, moves: (key: string) => boolean, to: string, prefer?: string): Rules {
   const m = (k: string) => (moves(k) ? to : k)
   const named = Object.keys(rules.names).filter(moves)
@@ -243,9 +231,7 @@ export function readRules(json: string | null): Rules {
   } catch { return NO_RULES }
 }
 
-/** Unticked loadouts after a regroup: a new loadout made only of an unticked one's mods stays unticked (a rule renamed it,
- *  split it, or kept one of its looks apart, whether or not the unticked one is still there). One merged into a loadout
- *  that was already shown follows that one. Returns the same set when nothing changed. Pure. */
+/** an unticked loadout's new loadout stays unticked when it is made only of its mods; one merged into a shown one follows it */
 export function carryOff(off: Set<string>, was: { id: string; keys: string[] }[], now: { id: string; keys: string[] }[]): Set<string> {
   const ids = new Set(now.map(x => x.id)), shown = new Set(was.map(x => x.id))
   const next = new Set([...off].filter(id => ids.has(id)))

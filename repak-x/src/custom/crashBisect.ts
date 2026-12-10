@@ -1,16 +1,4 @@
-// repakxtra: Find the crashing mod (guided bisect). Four kinds of test, each one game launch:
-//   baseline  every mod off: a crash then means the cause is not one of these mods, and the test stops
-//   halve     the mods proven fine (`ok`) and half of the suspects on, everything else off: a crash keeps that half,
-//             no crash proves it fine and keeps the other half. When the newest crash report names a file some suspects
-//             replace (`likely`), those alone are the half turned off: when they are the cause, only they are left
-//   confirm   the starting setup with only the last suspect (and any found before) off: proves it before it is named
-//   reproduce the last suspect back on with every mod proven fine, when the setup without it already played fine but no
-//             test with it on has crashed yet (every answer so far was No crash): a mod is named only once a test with it
-//             on crashed. When the last suspect was on in the crash just answered, nothing is left to test: it is named
-// When the confirm test still crashes, another mod crashes the game too: the suspect stays off (`found`) and the search
-// goes on among the mods not yet proven fine, so two or more mods that each crash it are all named. Only mods proven
-// fine stay on during a search: a second crashing mod left on would make every test crash. The run is saved before any
-// file changes and kept until the mods are back, so an app restart (or a crash of repakxtra itself) resumes it. The end and Stop put every mod back.
+// repakxtra: find the crashing mod by launch tests: baseline, halve, confirm, reproduce; each run is saved before any file changes
 import { invoke } from '@tauri-apps/api/core'
 import { type KeepDeps, flipAll, stem } from './keepOne'
 import { isModLoader, nameKey } from './loadoutStore'
@@ -18,9 +6,7 @@ import { APP_NAME, MOD_LOADERS } from './edition'
 
 type Mod = { path: string; enabled?: boolean }
 export type Phase = 'baseline' | 'halve' | 'confirm' | 'reproduce'
-/** `start`: the paths that were on at the start (stems match them after a switch). `off`: the suspects off in this test.
- *  `found`: mods that crash the game but are not the only cause, kept off in every later test. `tests`: answers so far.
- *  `prev`: the test before, for Undo last answer. */
+/** start: mods on at the start; off: suspects off this test; found: other crashing mods kept off; prev: the test before */
 export type Bisect = { start: string[]; candidates: string[]; off: string[]; phase: Phase; tests: number; found?: string[]; ok?: string[]; likely?: string[]; at?: number; prev?: Bisect }
 export type Outcome =
   | { kind: 'run'; run: Bisect }
@@ -70,8 +56,7 @@ export const estimate = (b: Bisect) => b.tests + (
   : b.phase === 'halve' ? 1 + Math.max(worst(b.candidates.filter(p => b.off.includes(p)), b.likely), worst(b.candidates.filter(p => !b.off.includes(p)), b.likely))
   : 1)
 
-/** The mods off in a test. Confirm: the suspect and the ones found. Otherwise: all but the proven fine and the suspects'
- *  half that is on (reproduce: its `off` is empty, so only the ones found stay off). */
+/** the mods off in a test: for confirm, the suspect and the found ones; otherwise all but the proven fine and the half on */
 export function testOff(b: Bisect) {
   if (b.phase === 'confirm') return [...b.candidates, ...(b.found ?? [])]
   const on = new Set([...(b.ok ?? []), ...b.candidates.filter(p => !b.off.includes(p))])
@@ -87,10 +72,7 @@ export function next(b: Bisect, crashed: boolean): Outcome {
   const ok = b.ok ?? []
   const run = (phase: Phase, candidates: string[], off: string[], f: string[], k: string[]): Outcome =>
     ({ kind: 'run', run: { start: b.start, candidates, off, phase, tests: b.tests + 1, found: f, ok: k, likely: b.likely, at: b.at, prev: b } })
-  // a search among `rest` (`hit`: they were on in the crash just answered): halving, or the last test when one is left.
-  // The setup with every other mod proven fine (or found, off) and that one off is the last no-crash test: the proven
-  // fine set only grows by a whole no-crash test. So confirm would repeat it: after a crash with it on it is named,
-  // else the reproduce test turns it back on to see the crash come back
+  // halve the rest, or test the last mod; a setup that already played fine is never repeated, so reproduce turns the last one on
   const search = (rest: string[], f: string[], k: string[], hit: boolean): Outcome => {
     if (rest.length > 1) return run('halve', rest, split(rest, b.likely), f, k)
     const [x] = rest
@@ -127,8 +109,7 @@ const save = (b: Bisect | null) => {
 /** The game process itself (not the app's game lock, which a setting can bypass). Throws when it cannot be checked. */
 export const gameRunning = () => invoke<boolean>('check_game_running').then(Boolean)
 
-/** What changed in the mod list since the start, in words, or null. Mods added or removed mid-test make the answers
- *  mean something else. */
+/** what changed in the mod list since the start, or null: added or removed mods make the answers mean something else */
 export function drift(now: Mod[], b: Bisect): string | null {
   const have = new Set(now.map(m => stem(m.path)))
   const start = new Set(b.start.map(stem))
@@ -139,8 +120,7 @@ export function drift(now: Mod[], b: Bisect): string | null {
     .filter(Boolean).join(' and ') + '.'
 }
 
-/** Mods with two files in the folder (an on copy and an off copy of the same name): a switch matches mods by name, so it
- *  could turn on the wrong copy or overwrite one. The test refuses them instead of guessing. */
+/** mods with two files in the folder (an on and an off copy of one name): the test refuses them rather than guess */
 export function duplicates(now: Mod[], start: string[]) {
   const want = new Set(start.map(stem))
   const count = new Map<string, number>()
@@ -164,10 +144,7 @@ export async function verify(b: Bisect) {
   return changed && `Your mods changed during this test: ${changed} Stop and restore mods, then start testing again.`
 }
 
-/** Switches the start mods so that exactly those not in `off` are on. Returns the refusal, or null. All or none.
- *  `strict`: refuse when the mod list changed since the start (tests), not when putting mods back. */
-/** Runs whole steps (check, switch, save) one at a time: an overlapping one (a double click, a remount, Stop while a
- *  resume runs) starts from what the last one left, so it never flips the same mods back or revives a stopped test. */
+/** switches mods so exactly those not in off are on, all or none; steps run one at a time so none starts from a stale state */
 let busy: Promise<unknown> = Promise.resolve()
 const serial = <A extends unknown[], R>(fn: (...a: A) => Promise<R>) => (...a: A): Promise<R> => {
   const run = busy.then(() => fn(...a))
@@ -197,8 +174,7 @@ export const gameOpen = async (d: KeepDeps) => {
   return running
 }
 
-/** Moves to `to`: saved first, so a restart mid-switch still knows how to put mods back. On a refusal the saved run goes
- *  back to `from` (null: none). */
+/** saves the move first, so a restart mid-switch knows how to put mods back; a refusal returns to the from test */
 async function goTo(d: KeepDeps, from: Bisect | null, to: Bisect) {
   if (!save(to)) { d.alert.warning('Nothing changed', 'The test could not be saved, so no mods were switched.'); return null }
   const refused = await apply(d, to, testOff(to), true)
@@ -211,8 +187,7 @@ async function goTo(d: KeepDeps, from: Bisect | null, to: Bisect) {
   return null
 }
 
-/** A saved test after a restart: finishes a switch the restart cut off. `changed`: files had to be switched, so any
- *  play before the restart was with other mods. */
+/** after a restart: finishes a cut-off switch; changed means files moved, so play before the restart was with other mods */
 export const resumeBisect = serial(async (d: KeepDeps, b: Bisect): Promise<{ refused?: string; changed: boolean }> => {
   if (!readBisect()) return { refused: 'This test was already stopped.', changed: false }
   if (!(await verify(b))) return { changed: false }
@@ -253,10 +228,9 @@ export const returnTo = serial(async (d: KeepDeps, from: Bisect | null, to: Bise
 
 /** When the last test ended (ms). The game poll can find a test's own crash only after the answer put every mod back. */
 let ended = 0
-let began = 0   // when that test started (ms), 0 for a run saved before this was kept
+let began = 0   // when that test started (ms); 0 for a run saved without it
 type Listed = { id?: string; time: number }
-/** Is this crash (its folder) one a test asked about: while a test runs, or made before the last one ended (told late,
- *  say after the app was minimized)? App keeps its toast quiet then, the test already asked whether it crashed. */
+/** whether a crash belongs to a test: while one runs, or made before the last one ended, so the toast stays quiet */
 export async function crashOfTest(folder?: string | null) {
   if (readBisect()) return true
   const end = ended, begin = began   // read before the wait: a test ending meanwhile says nothing about this crash

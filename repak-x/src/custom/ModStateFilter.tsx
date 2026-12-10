@@ -1,8 +1,4 @@
-// repakxtra: All / On / Off switch next to the list title, plus Problems (Broken and May crash) while any mod will not work in the
-// installed game version or may crash (custom/brokenMods.ts). When the tabs would not fit beside the title (a filter
-// lengthens it, or the sidebar or details panel narrows the header) they fold into one menu, like the view buttons, so
-// the header keeps to one row. The tabs stay in the page unseen then: the 1/2/3 keys still click them, and their width
-// says when they fit again.
+// repakxtra: All, On, Off and Problems, folding into one menu when the header is narrow so it stays on one row
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Check, ChevronDown } from 'lucide-react'
 import { useBrokenVersion, verdictOf } from './brokenMods'
@@ -34,16 +30,14 @@ function useFolded(tabs: React.RefObject<HTMLDivElement | null>) {
     const title = head.querySelector<HTMLElement>('.header-title h2')
     const actions = head.querySelector<HTMLElement>('.header-actions')
     let frame = 0
-    // The title reads narrower folded (73px) than unfolded (113px), more than the 24px of slack below: at some widths that
-    // flipped the tabs every frame. So its width is the widest it has measured for these words, the same in both states.
+    // the title's width is the widest measured for these words, so folding cannot flip the tabs every frame
     const seen = { text: '', width: 0 }
     const measure = () => {
       frame = 0
       const pad = parseFloat(getComputedStyle(head).paddingLeft) + parseFloat(getComputedStyle(head).paddingRight)
       if (title && title.textContent !== seen.text) { seen.text = title.textContent ?? ''; seen.width = 0 }
       seen.width = Math.max(seen.width, title?.scrollWidth ?? 0)
-      // title (its full text, not squeezed) + 14px gap + tabs + 12px before the buttons
-      // the view buttons opened by hover push the buttons wider for a moment: measure them as they rest (one view)
+      // view buttons are measured as they rest, since a hover-opened switcher is wider for a moment
       const sw = actions?.querySelector<HTMLElement>('.view-switcher-slot .view-switcher')
       const opened = sw && sw.matches(':hover, :focus-within') ? sw.offsetWidth - (sw.querySelector<HTMLElement>('.active')?.offsetWidth ?? sw.offsetWidth) - 4 : 0
       const room = head.clientWidth - pad - seen.width - 14 - ((actions?.offsetWidth ?? 0) - Math.max(0, opened)) - 12
@@ -87,8 +81,7 @@ export default function ModStateFilter({ value, onChange, mods, encrypted, searc
   const shown = useUiPref('broken') // Settings can hide the Problems tab and badges
   const broken = shown ? mods.filter(m => verdictOf(m.path)).length : 0
   const locked = useUiPref('encrypted') && encrypted ? mods.filter(m => encrypted(m.path)).length : 0 // Settings hides the lock and this tab
-  // the last broken (or encrypted) mod fixed or removed: back to every mod rather than an empty list
-  // (while a search is typed only when Settings hid the tab: an empty one is the search's doing)
+  // a filter left with no mods falls back to All, but not while a search is what empties it
   const lockedShown = useUiPref('encrypted') && Boolean(encrypted)
   useEffect(() => { if ((value === 'broken' && broken === 0 && (!searching || !shown)) || (value === 'encrypted' && locked === 0 && (!searching || !lockedShown))) onChange('all') }, [value, broken, locked, searching, shown, lockedShown]) // eslint-disable-line react-hooks/exhaustive-deps
   const options: [ModState, string, number][] = [

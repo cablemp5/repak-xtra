@@ -1,5 +1,4 @@
-// repakxtra: the ways one screen leads to another, as events App.tsx answers (useScreenLinks): a mod shown in the
-// Library, a loadout's page from under a dialog, and Check conflicts at one mod's groups.
+// repakxtra: the ways one screen leads to another, answered by App: a mod shown in the Library, a loadout's page, Check conflicts
 import { useEffect } from 'react'
 import { modBase } from './loadoutIdentity'
 import { openLoadout } from './loadoutStore'

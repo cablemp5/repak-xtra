@@ -1,9 +1,4 @@
-// repakxtra: the Library's and the Loadouts screen's search, one matcher for both. Each typed word must be in the
-// name (any case, any order, accents and punctuation ignored, "blackpanther" finds "Black Panther"). Exact match
-// (Settings > Interface > Search) wants the typed phrase in order instead. Only when nothing matches directly do close
-// matches count: one word of five letters or more may be one letter off (or two letters swapped), every other word must
-// match as typed. Short words never guess. A name written together counts by its CamelCase parts there too ("panthr" is
-// close to CatboyPantherTrail). The Library searches the name a row shows (loadoutIdentity.ts rowName).
+// repakxtra: one search for the Library and Loadouts: every typed word must be in the name; close matches only when nothing matches
 import { rowName } from './loadoutIdentity'
 
 /** Lowercase, no accents, punctuation as spaces, one space between words. Pure. */
@@ -12,8 +7,7 @@ export const normText = (s: string) => s.normalize('NFKD').replace(/\p{M}/gu, ''
 /** Exact match's own spelling: case and spaces only, the phrase's punctuation counts. Pure. */
 const exactText = (s: string) => s.toLowerCase().replace(/[\s_]+/g, ' ').trim() // each _ in a file name is a space
 
-/** Whether `name` matches `query` as typed: every word (in any order), or with `exact` the phrase in order, ignoring
- *  only case and extra spaces. A blank query matches everything, one of punctuation alone is matched as typed. Pure. */
+/** whether name matches query: every word in any order, or with `exact` the phrase in order; a blank query matches everything */
 export function directMatch(name: string, query: string, exact = false): boolean {
   if (!query.trim()) return true
   if (exact) { const e = exactText(query); return e ? exactText(name).includes(e) : name.toLowerCase().includes(query.trim().toLowerCase()) } // only _ typed: matched as typed
@@ -23,12 +17,10 @@ export function directMatch(name: string, query: string, exact = false): boolean
   return q.split(' ').every(t => h.includes(t) || joinedFrom(h.split(' '), t))
 }
 
-/** Whether `t` reads as words written together from the start of one of `words` ("blackpanther" in "black panther"),
- *  never a run across a word's middle ("thor" is not in "midnight horror"). Pure. */
+/** whether `t` reads as `words` written together from one word's start ("blackpanther"), never from mid-word ("thor" in "midnight horror") */
 const joinedFrom = (words: string[], t: string) => words.some((_, i) => words.slice(i).join('').startsWith(t))
 
-/** Whether `a` and `b` are at most one edit apart: one letter changed, added, or dropped, or two neighbors swapped.
- *  Linear, no table: the fallback checks every word of every name. Pure. */
+/** at most one edit apart (a letter changed, added, dropped, or two neighbors swapped), linear since the fallback checks every word of every name */
 function withinOne(a: string, b: string): boolean {
   if (a === b) return true
   if (Math.abs(a.length - b.length) > 1) return false
@@ -47,8 +39,7 @@ const wordsAndParts = (name: string) => {
 /** The shortest word that may be one letter off. */
 const MIN_FUZZY = 5
 
-/** 1 when one word of `query` needed a one-letter fix to match `name`, or null when it is not a close match (a short
- *  word that does not match as typed, a word two letters off, two words to fix, or nothing to fix). Pure. */
+/** 1 when one query word needed a one-letter fix to match `name`, null when it is not a close match */
 export function closeMatch(name: string, query: string): number | null {
   return closeNorm(name, normText(query))
 }
@@ -67,8 +58,7 @@ function closeNorm(name: string, q: string): number | null {
   return fixes || null
 }
 
-/** Close matches among `items`, at most `limit`: the ones whose first name matched (a loadout's own) before the ones
- *  matched by a later one (a mod inside it), then by name. Pure. */
+/** items matched by their first name (a loadout's own) come before those matched by a later one (a mod inside it) */
 export function closeMatches<T>(items: T[], names: (item: T) => string[], query: string, limit = 20): T[] {
   const q = normText(query)
   if (!q) return []

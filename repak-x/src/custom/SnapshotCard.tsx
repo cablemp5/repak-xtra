@@ -1,5 +1,4 @@
-// repakxtra: Setup's Snapshots card (backend: xtra_snapshot.rs). A full copy of ~mods and the bypass files, made before
-// a Steam Verify integrity of game files, a reinstall, or a game update. Restore puts back only what is gone.
+// repakxtra: Setup's snapshot card makes a full copy of ~mods and the bypass files before a Steam verify, reinstall or update
 import { useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { open as pickFile, save as pickSave } from '@tauri-apps/plugin-dialog'
@@ -74,7 +73,7 @@ export function SnapshotCard({ alert, primary = true }: { alert: Alert; primary?
       <div className="su-card-head">
         <div>
           <h3>Backups</h3>
-          {/* one lede: what it is, when to make one, what Restore does (was two stacked paragraphs) */}
+          {/* one lede: what it is, when to make one, and what Restore does */}
           <p>A full copy of your mods and the bypass files. Make one before you verify game files in Steam, reinstall, or move the game. Restore puts back only what went missing, so later changes stay.</p>
         </div>
         {/* optional, so None yet is the plain gray chip, not the blue one that means an install is needed */}

@@ -1,7 +1,4 @@
-// repakxtra: the install card's three switches (Hybrid IoStore, Legacy PAK Format, Send to Repak) behind an
-// Advanced row. It opens the way it was last left (repakxtra.install.advanced): whoever opened it on the last install
-// sees it open on the next one, whoever closed it does not. Only open or closed is remembered, never the switches.
-// Closed, the row names the options that are on (forced ones included), so nothing hidden goes unnoticed.
+// repakxtra: the three install switches behind Advanced: it opens as last left, and when closed it names the options that are on
 import { type ReactNode, useState } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { savedItem } from './storageCarryOver'

@@ -1,6 +1,4 @@
-// repakxtra: Home, the app's first view. Loadouts as cards (image, on/off switch), grouped by collection or hero, with
-// the "New this week" strip below them; a card opens its page (LoadoutPage.tsx). The full mod list is the Library
-// view (header tabs, or L). On = its mods on, Off = its mods off; other mods and loadouts are never touched.
+// repakxtra: Home: loadouts as cards, grouped, where a card's switch turns only its own mods on or off
 import { type CSSProperties, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useStableCallback } from '../hooks/useStableCallback'
 import { ChevronDown, ChevronRight, ChevronUp, FolderPlus, ListChecks, Pencil, Plus, Search, Shapes, Trash2, WandSparkles, X } from 'lucide-react'
@@ -77,9 +75,7 @@ function byHero(list: Loadout[], heroOfL: (l: Loadout) => string) {
   return [...map].sort(([a], [b]) => Number(a === NO_HERO) - Number(b === NO_HERO) || a.localeCompare(b))
 }
 
-/** A collection's header on Home (groups are called collections in the interface): its name with an always-visible
- *  pencil (or double-click) to rename, its count, and on hover or focus Move up, Move down and Delete (with Undo). Other
- *  is not a real collection, so it has none of these. */
+/** a collection's header: rename by pencil or double-click; Move and Delete show on hover; Other has none of these */
 function GroupHead({ p, name, count, at, total, editing, setEditing, folded, onFold }: {
   p: LoadoutProps; name: string; count: number; at: number; total: number; editing: boolean; setEditing: (g: string | null) => void
   folded: boolean; onFold: () => void
@@ -119,13 +115,11 @@ function GroupHead({ p, name, count, at, total, editing, setEditing, folded, onF
   )
 }
 
-/** Home | Library switch for the app header. Its own class, not .mod-state-filter (the Library's All / On / Off tabs). The
- *  Loadouts tab lands on the cards (not a loadout page left open). The Library tab and L keep the Library as it was
- *  (search, filters, folder, checked and viewed mods, scroll): its Show all button is the deliberate reset (App.tsx). */
+/** the Library tab keeps search, filters and scroll, and Show all is the deliberate reset; Home lands on the cards */
 export function ViewTabs() {
   const view = useView()
   const ko = useUiPref('ko-tab')
-  const sounds = useUiPref('sounds-tab') // repakxtra: Sounds tab (SoundsScreen.tsx)
+  const sounds = useUiPref('sounds-tab')
   useEffect(() => { if (view === 'nexus' || (!ko && view === 'ko') || (!sounds && view === 'sounds')) setView('library') }, [ko, sounds, view]) // a view another edition saved
   return (
     <div className="view-tabs" role="tablist" aria-label="View" data-tour="view-tabs">
@@ -200,8 +194,7 @@ const LoadoutCard = memo(function LoadoutCard({ p, l, groupBy, canGenerate, busy
   )
 })
 
-/** Home. Mounted on its first visit and then kept, hidden while another view shows: remounting made every switch back
- *  rebuild each card and decode its picture again (a pause before the cards appeared). */
+/** mounted on first visit and then kept hidden: remounting made each switch rebuild every card and its picture */
 export default function LoadoutsScreen(p: LoadoutProps) {
   const home = useView() === 'home'
   const [seen, setSeen] = useState(home)
@@ -218,16 +211,14 @@ function LoadoutsHome(p: LoadoutProps) {
   // Search: kept while a loadout's page is open, so Back returns to the same results
   const [query, setQuery] = useState('')
   const q = query.trim()
-  // On: loadouts with at least one installed mod on, fully or partly on (the card's dot is not gray)
-  // Off: none of its mods on. Saved as '1' (On) by older builds
+  // On: at least one installed mod on; Off: none on. Saved as '1' by older builds means On
   const [show, setShowState] = useState<OnOff>(() => { const v = savedItem(ONLY_ON_KEY); return v === '1' ? 'enabled' : readOnOff(v) })
   const setShow = (v: OnOff) => { localStorage.setItem(ONLY_ON_KEY, v); setShowState(v) }
   const enabledKeys = useMemo(() => new Set(p.mods.filter(m => m.enabled).map(m => modKey(m.path))), [p.mods])
   const isOn = (l: Loadout) => l.on.some(k => enabledKeys.has(displayName(k)))
   const onCount = useMemo(() => loadouts.filter(isOn).length, [loadouts, enabledKeys]) // eslint-disable-line react-hooks/exhaustive-deps
   const filtered = Boolean(q) || show !== 'all' // a narrowed view: groups without a match hide, and cards are not dragged
-  // Settings > Interface > Search: the phrase as typed, and whether a loadout's mods are searched too (by the names the
-  // Library shows: an installed mod's own name, else the name it was added under)
+  // search matches the phrase as typed, and a loadout's mods too when Settings allows, by the names the Library shows
   const exact = useUiPref('search-exact'), inside = useUiPref('search-in-loadouts')
   const customNames = useMemo(() => new Map(p.mods.map(m => [modKey(m.path), (m as { custom_name?: string | null }).custom_name || ''])), [p.mods])
   const modNames = (l: Loadout) => (inside ? l.on.map(k => customNames.get(displayName(k)) || memberName(k)) : [])
@@ -235,8 +226,7 @@ function LoadoutsHome(p: LoadoutProps) {
   const typed = useMemo(() => loadouts.filter(l => !q || matchesLoadout(l, q, { exact, modNames: modNames(l), inside })),
     [loadouts, q, exact, inside, p.mods]) // eslint-disable-line react-hooks/exhaustive-deps
   const direct = useMemo(() => typed.filter(passesShow), [typed, show, enabledKeys]) // eslint-disable-line react-hooks/exhaustive-deps
-  // nothing matches as typed, in any On / Off tab (a match one tab away is not a typo): close matches (a word one letter
-  // off), never below real ones, never with Exact match
+  // close matches only when nothing matches as typed in any tab, and never with Exact match on
   const close = useMemo(() => (!q || exact || typed.length ? [] : closeMatches(loadouts.filter(passesShow), l => loadoutNames(l, modNames(l), inside), q)),
     [q, exact, typed.length, loadouts, show, enabledKeys, inside, p.mods]) // eslint-disable-line react-hooks/exhaustive-deps
   const matching = close.length ? close : direct
@@ -271,7 +261,7 @@ function LoadoutsHome(p: LoadoutProps) {
   })
   const fileRef = useRef<HTMLInputElement>(null)
   const [genMenu, setGenMenu] = useState(false)
-  const [smart, setSmart] = useState(false) // repakxtra: the Smart loadouts dialog
+  const [smart, setSmart] = useState(false)
   // a loadout opened from elsewhere (an In loadout tag, a toast) shows its page, not the Smart page over it
   useEffect(() => { if (openId) setSmart(false) }, [openId])
   useEffect(() => { // the first-launch flow's "Automatically make loadouts from my mods" (FirstRun.tsx)
@@ -287,8 +277,7 @@ function LoadoutsHome(p: LoadoutProps) {
   const cardZoom = useCardZoom()
   const [cardsEl, setCardsEl] = useState<HTMLDivElement | null>(null)
   useWheelZoom(cardsEl)
-  // Dragging a card (custom/cardDrag.ts; in the Hero view only within its hero): `spot` is where it would land; the cards show that order
-  // live, sliding from where they were (flipFrom, taken just before each change)
+  // while a card is dragged, spot is where it would land, and the cards slide live to show that order
   const [spot, setSpot] = useState<Spot | null>(null)
   const flipFrom = useRef<Map<string, DOMRect> | null>(null)
   const drag = useCardDrag({
@@ -317,8 +306,7 @@ function LoadoutsHome(p: LoadoutProps) {
   openRef.current = openId
   const orderRef = useRef<string[]>([]) // the cards' order as shown, for Left and Right on a page
   const open = loadouts.find(l => l.id === openId)
-  // Leaving a loadout page puts focus back on its card's Edit mods (or on New loadout when it was deleted); only then,
-  // never on first paint or a Home/Library switch
+  // leaving a loadout page returns focus to its card, but only then, never on first paint or a view switch
   const newRef = useRef<HTMLButtonElement>(null)
   const closedId = useRef<string | null>(null)
   const shownPage = useRef(open?.id ?? null)
@@ -333,8 +321,7 @@ function LoadoutsHome(p: LoadoutProps) {
     ;(edit || newRef.current)?.focus()
   })
 
-  /** Stores the loadout's own picture, or its in-game capture (its own slot), and shows it on the card; false (with the
-   *  reason shown) when it could not be saved. */
+  /** stores the loadout's own picture or in-game capture on its card; false, with the reason shown, when it cannot be saved */
   const setMedia = async (id: string, file: Blob, as: 'image' | 'capture' = 'image') => {
     try {
       const { blob, type } = await prepareMedia(file)
@@ -349,10 +336,7 @@ function LoadoutsHome(p: LoadoutProps) {
 
   useEffect(sweepMediaOnce, []) // stored media of loadouts deleted in an earlier session
 
-  // The cards' handlers keep one identity, so a card re-renders only when its own data changes (a drag reorders the
-  // cards on every step; re-rendering all of them made it stutter)
-  // The cards' p changes only with what they show: App passes a new props object on every render of its own (the game
-  // lock, mod details, an inline menu handler), and each one re-rendered every card. Its functions read the live props
+  // handlers keep one identity and read props through a ref, so a card re-renders only when its own data changes
   const live = useRef(p)
   live.current = p
   const cardP = useMemo<LoadoutProps>(() => ({ ...live.current, reload: () => live.current.reload(), isBlocked: () => live.current.isBlocked(),
@@ -386,7 +370,7 @@ function LoadoutsHome(p: LoadoutProps) {
       if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && openRef.current && !e.ctrlKey && !e.altKey && !e.metaKey && !isTyping(e.target) && !modalOpen()
         && !(e.target as Element | null)?.closest?.('[role="slider"]') && !document.querySelector('[role="menu"], .custom-dropdown-menu, .ct-pop')) {
         const order = orderRef.current, at = order.indexOf(openRef.current)
-        const to = at < 0 ? undefined : order[at + (e.key === 'ArrowLeft' ? -1 : 1)] // a page the cards no longer show has no neighbor
+        const to = at < 0 ? undefined : order[at + (e.key === 'ArrowLeft' ? -1 : 1)] // a page the cards do not show has no neighbor
         if (!to) return
         e.stopPropagation(); e.preventDefault()
         cue('navigate', { direction: e.key === 'ArrowLeft' ? 'back' : 'forward', emphasis: 'subtle' })
@@ -415,8 +399,7 @@ function LoadoutsHome(p: LoadoutProps) {
     return () => { window.removeEventListener('keydown', onKey, true); window.removeEventListener('paste', onPaste) }
   }, [view])
 
-  // repakxtra: + New's menu opens on its first item, arrows move while focus is in it, an outside click, Tab or Esc closes
-  // it (Esc gives focus back)
+  // repakxtra: the New menu opens on its first item; arrows move in it, and an outside click, Tab or Esc closes it, Esc returning focus
   useEffect(() => {
     if (!newMenu) return
     newWrap.current?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')?.focus()
@@ -444,8 +427,7 @@ function LoadoutsHome(p: LoadoutProps) {
     window.addEventListener('keydown', esc, true)
     return () => { document.removeEventListener('mousedown', close); window.removeEventListener('keydown', esc, true) }
   }, [genMenu])
-  // A preview run lives in the Generate all previews button (its count, and Stop in its menu), not in a row of its own.
-  // Its menu closes when a run starts or ends, so it never shows the other menu's choices by surprise
+  // a preview run lives in the Generate all previews button, and its menu closes when a run starts or ends
   useEffect(() => { if (view !== 'home') { setNewMenu(false); setGenMenu(false) } }, [view])
   useEffect(() => setGenMenu(false), [Boolean(batch)]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (batch) runJobs.current = Math.max(runJobs.current, batch.jobs) }, [batch?.jobs]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -503,8 +485,7 @@ function LoadoutsHome(p: LoadoutProps) {
 
   const byKey = modsByKey(p.mods)
   const dragFrom = drag.dragId ? loadouts.find(l => l.id === drag.dragId)?.label : undefined
-  // Collection mode: every saved collection in its order (empty ones too, as drop targets), then Other for the rest
-  // (kept while its last card is dragged out, so it can go back)
+  // collection mode lists every saved collection, empty ones too as drop targets, then Other while its last card is dragged
   const keepOther = Boolean(drag.dragId) && !savedGroups.some(g => groupKey(g) === groupKey(dragFrom ?? ''))
   const grouped = (list: Loadout[]): [string, Loadout[]][] => {
     const ungrouped = list.filter(l => !savedGroups.some(g => inGroup(l, g)))
@@ -525,8 +506,7 @@ function LoadoutsHome(p: LoadoutProps) {
   const foldIdsOf = (group: string) => groupBy === 'group' ? [`group:${groupKey(group)}`] : everyName(group).map(n => `hero:${n}`) // its old name first, for older builds
   const isShut = (group: string) => foldIdsOf(group).some(id => folded.has(id)) && drag.dragId === null && !q // a drag or a search opens every group (the saved folding stays)
   orderRef.current = groups.flatMap(([group, list]) => (isShut(group) ? [] : list.map(l => l.id)))
-  // repakxtra: many cards mount only near the viewport, the rest are empty cards of their height (nearCards.ts)
-  // the card holding keyboard focus stays mounted too, so focus is never dropped by scrolling
+  // repakxtra: many cards mount only near the viewport, and the focused card always stays mounted so focus is not dropped
   const focused = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>('.lo-card[data-loadout]')?.dataset.loadout ?? null
   const near = useNearCards(cardsEl, groups.flatMap(([, list]) => list.map(l => l.id)), [renaming, drag.dragId, focused], `${[...folded].join()}|${cardZoom}|${q}|${drag.dragId}`)
   const search = (v: string) => {
@@ -544,9 +524,7 @@ function LoadoutsHome(p: LoadoutProps) {
     </>
   )
 
-  // repakxtra: Smart loadouts, a page of its own (Back or Esc returns to the cards)
-  // Hidden behind another view: a loadout page or Smart loadouts is not kept, nor an open menu (their window key
-  // handlers would keep taking keys in the Library). Only the cards stay, which is what makes coming back instant
+  // repakxtra: Smart loadouts is a page of its own; a hidden view keeps no open page or menu, so its keys do not take over the Library
   if (view !== 'home' && (open || smart)) return null
   if (smart) return <div className="lo-screen sl-screen" aria-label="Smart loadouts"><SmartLoadouts p={p} onBack={() => { setSmart(false); requestAnimationFrame(() => newRef.current?.focus()) }} /></div>
 
@@ -572,8 +550,7 @@ function LoadoutsHome(p: LoadoutProps) {
       <header className="lo-screen-head is-untitled" ref={fitGrid}>{/* fit.ts: the actions take their own row when the one row would not fit */}
         <div className="lo-head-main">
           <div className="lo-title-row">
-            {/* no title: the Loadouts tab names the page (006 item 8). Shown with no loadouts too, so every page has the same
-                head (the Library's search and All / On / Off) */}
+            {/* no title: the Loadouts tab names the page, and the head shows with no loadouts too so every page matches */}
             <label className="lp-search lo-search">
                 <Search size={14} aria-hidden="true" />
                 <input ref={searchRef} value={query} placeholder="Search loadouts" aria-label={inside ? 'Search loadouts by name or by a mod in them' : 'Search loadouts by name'} onChange={e => search(e.target.value)}

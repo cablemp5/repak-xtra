@@ -94,9 +94,7 @@ export default function AssetTree({
 
     const rowCount = flatRows ? flatRows.length : treeRows!.length
 
-    // Flat mode wraps only the rows it is asked for. Building a node per asset
-    // up front would allocate six figures of objects on every filter change to
-    // render the fifty that are visible.
+    // flat mode wraps only the rows it renders: a node per asset up front would allocate for every filter change
     const rowAt = useCallback((i: number): FlatRow => {
         if (!flatRows) return treeRows![i]
         const row = flatRows[i]
@@ -185,7 +183,6 @@ export default function AssetTree({
         )
     }
 
-    // ---- keyboard (repakxtra) ----------------------------------------------
 
     const activate = (i: number) => setActive({ chain: chainAt(keyRows, i), index: i })
 
@@ -385,7 +382,6 @@ type FolderRowProps = {
     index: number
     pos: number
     size: number
-    /** The keyboard's active row. */
     active: boolean
     /** Odd absolute row index — the zebra band. */
     alt: boolean
@@ -459,7 +455,6 @@ type FileRowProps = {
     index: number
     pos: number
     size: number
-    /** The keyboard's active row. */
     active: boolean
     /** Odd absolute row index — the zebra band. */
     alt: boolean

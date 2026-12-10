@@ -1,5 +1,4 @@
-// repakxtra: heroes whose shown name changed (Hulk is Bruce Banner). One map for both sides, data/hero_aliases.json
-// (xtra_heroes.rs reads it too): old names keep matching in saved rules, collections, titles, and searches.
+// repakxtra: heroes whose shown name changed (Hulk is Bruce Banner); one map for both sides, so old names still match saved data
 import aliases from '../data/hero_aliases.json'
 
 const key = (name: string) => name.trim().toLowerCase()

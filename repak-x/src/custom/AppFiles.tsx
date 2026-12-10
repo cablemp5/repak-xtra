@@ -1,5 +1,4 @@
-// repakxtra: Settings > Updates > App files. Check compares the installed files with this version's release zip
-// (xtra_repair.rs) and changes nothing. Repair copies only the missing or different ones, then restarts.
+// repakxtra: Check changes nothing, it compares installed files with the release zip; Repair restores only the ones that differ
 import { useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { FileCheck, Wrench } from 'lucide-react'

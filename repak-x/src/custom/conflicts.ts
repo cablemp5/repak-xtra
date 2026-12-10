@@ -1,6 +1,4 @@
-// repakxtra: which enabled mods clash with another enabled mod (same load priority, same files: the existing
-// check_mod_clashes), checked quietly in the background whenever the set of enabled mods changes. The Library's Check
-// conflicts button shows a red dot while any do, and each clashing mod's row a red Conflict badge.
+// repakxtra: enabled mods that clash (same priority, same files), checked in the background as the enabled set changes
 import { useEffect, useSyncExternalStore } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 
@@ -32,8 +30,7 @@ export function countGroups(clashes: Clash[]) {
   return new Set([...parent.keys()].map(root)).size
 }
 
-/** Who clashes with whom: the mods that share a file, both ways. Not the whole group: A with B and B with C leaves A and
- *  C apart. Pure. */
+/** who clashes with whom, both ways; not the whole group, so A and C stay apart when A clashes with B and B with C */
 export function clashPairs(clashes: Clash[]) {
   const pairs = new Map<string, Set<string>>()
   for (const c of clashes) {
@@ -47,8 +44,7 @@ export function clashPairs(clashes: Clash[]) {
   return pairs
 }
 
-/** Re-checks a moment after the enabled mods change, or one of them is replaced in place (its date or size changes); a
- *  loadout switch flips several at once: one check. */
+/** re-checks after enabled mods change or one is replaced; a loadout switch flips several at once, so one check */
 export function useConflictWatch(mods: { path: string; enabled?: boolean; modified_date?: number; file_size?: number }[]) {
   const key = mods.filter(m => m.enabled).map(m => `${norm(m.path)}|${m.modified_date ?? ''}|${m.file_size ?? ''}`).sort().join('\n')
   useEffect(() => {
@@ -63,7 +59,6 @@ export function useConflictWatch(mods: { path: string; enabled?: boolean; modifi
   }, [key])
 }
 
-/** How many groups of enabled mods clash right now (one per set of mods that clash with each other). */
 export const useConflictCount = () => { useSyncExternalStore(subscribe, () => version); return groups }
 /** Whether this mod clashes with another enabled one. */
 export const useIsConflicting = (path: string) => useSyncExternalStore(subscribe, () => clashing.has(norm(path)))

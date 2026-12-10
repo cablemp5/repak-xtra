@@ -1,6 +1,4 @@
-// repakxtra: saved loadouts, shared by the sidebar list (Loadouts.tsx) and the cards screen
-// (LoadoutsScreen.tsx). A loadout is a set of mods: On switches them on, Off switches them off, nothing else is touched.
-// It also remembers the mods shown when it was saved (its scope), unused for now. Stored in localStorage.
+// repakxtra: saved loadouts in localStorage, shared by the sidebar and the cards screen; On and Off switch only their own mods
 import { blockedReason } from './safeOff'
 import { useMemo, useSyncExternalStore } from 'react'
 import { invoke } from '@tauri-apps/api/core'
@@ -38,8 +36,7 @@ export type Loadout = {
   edited?: number         // when it was made or last changed by hand (ms), for "most recent first" lists; unset: before this existed
 }
 
-/** A card's picture sources. Each keeps its own slot, so making one never replaces another: the card shows the one
- *  picked (cover), or the first it has. */
+/** each picture source has its own slot so one never replaces another; the card shows the picked one, or the first it has */
 export type Cover = 'preview' | 'capture' | 'image' | 'text'
 export const COVERS: Cover[] = ['preview', 'capture', 'image', 'text']
 /** The media key of a loadout's in-game capture (its own image is under its id). */
@@ -48,8 +45,7 @@ export const captionBackgroundKey = (id: string) => `${id}#caption-background`
 /** Which sources hold something; `preview` comes from previews.tsx (previewMade). Pure. */
 export const coverFills = (l: Loadout, preview: boolean): Record<Cover, boolean> =>
   ({ preview, capture: Boolean(l.captureRev), image: Boolean(l.mediaRev || l.image), text: Boolean(l.caption?.trim() || l.captionIcon || l.captionBackgroundRev) })
-/** The source a card shows: the picked one while it holds something, else the first that does (own image first, as
- *  before covers existed), or null for an empty card. Pure. */
+/** the source a card shows: the picked one while it holds something, else the first that does, own image first */
 export const pickCover = (l: Loadout, fills: Record<Cover, boolean>): Cover | null =>
   l.cover && fills[l.cover] ? l.cover : (['image', 'capture', 'preview', 'text'] as Cover[]).find(c => fills[c]) ?? null
 
@@ -81,9 +77,7 @@ export const patchLoadout = (id: string, patch: Partial<Loadout>, byHand = true)
   writeLoadouts(readLoadouts().map(l => (l.id === id ? { ...l, ...patch, ...(byHand ? { edited: Date.now() } : {}) } : l)))
 /** Most recently made or changed first; ones from before stamps keep their order, after the stamped. Pure. */
 export const byRecent = (list: Loadout[]) => [...list].sort((a, b) => (b.edited ?? 0) - (a.edited ?? 0))
-/** A deleted loadout, kept 7 days like a deleted mod (Settings > Recently deleted): the whole loadout (its media stays
- *  in IndexedDB under its id), when it was deleted and goes for good (ms), and its place in the list. Stored as
- *  {v: 1, items} under DELETED, a repakxtra.* key, so the dev copy shares it (devStorage.ts). */
+/** a deleted loadout, kept 7 days like a deleted mod; its media stays in IndexedDB under its id until then */
 export type DeletedLoadout = { loadout: Loadout; deleted: number; expires: number; at: number }
 const DELETED = 'repakxtra.deletedLoadouts'
 export const KEEP_DELETED_MS = 7 * 24 * 3600 * 1000
@@ -100,8 +94,7 @@ export const parseDeleted = (json: string | null): DeletedLoadout[] => {
 }
 const putDeleted = (store: KV, items: DeletedLoadout[]) => store.setItem(DELETED, JSON.stringify({ v: 1, items }))
 
-/** Delete: the record is written before the loadout leaves the list. A failure before that keeps it live (the caller
- *  says so); a failure in between leaves both, and the live one wins (reconcileDeleted). Throws on failure. */
+/** the record is written before the loadout leaves the list, so a failure in between keeps the live one */
 export function moveToDeleted(store: KV, id: string, now = Date.now()) {
   const list = decode(store.getItem(STORAGE) || '[]'), items = parseDeleted(store.getItem(DELETED))
   const at = list.findIndex(l => l.id === id)
@@ -111,11 +104,9 @@ export function moveToDeleted(store: KV, id: string, now = Date.now()) {
   return true
 }
 
-/** What a restore did: unsorted (its collection is gone), lostHotkey (another loadout holds that Ctrl+N now), already
- *  (a live loadout has its id: kept as it is). */
+/** what a restore did: unsorted (its collection is gone), lostHotkey (another loadout holds that key now), already (a live loadout has its id) */
 export type Restored = { name: string; unsorted?: boolean; lostHotkey?: number; already?: boolean }
-/** Restore: the loadout is written back (at its old place, mods untouched, so missing ones stay missing) before its
- *  record goes, so a failure in between leaves both and the live one wins. Throws on failure; null when not found. */
+/** the loadout is written back at its old place before its record goes, so a failure in between leaves both and the live one wins */
 export function restoreFromDeleted(store: KV, id: string): Restored | null {
   const list = decode(store.getItem(STORAGE) || '[]'), items = parseDeleted(store.getItem(DELETED))
   const rec = items.find(r => r.loadout.id === id)
@@ -135,8 +126,7 @@ export function restoreFromDeleted(store: KV, id: string): Restored | null {
   return out
 }
 
-/** Drops expired records and copies of live loadouts (an interrupted delete or restore); returns the records kept.
- *  Writes only when something changed. Throws when unreadable. */
+/** drops expired records and copies of live loadouts left by an interrupted delete or restore; writes only when something changed */
 export function reconcileDeleted(store: KV, now = Date.now()) {
   const live = new Set(decode(store.getItem(STORAGE) || '[]').map(l => l.id)), items = parseDeleted(store.getItem(DELETED))
   const kept = items.filter(r => r.expires > now && !live.has(r.loadout.id))
@@ -144,8 +134,7 @@ export function reconcileDeleted(store: KV, now = Date.now()) {
   return kept
 }
 
-/** Removes the loadout, keeping it 7 days in Recently deleted; returns the Undo (the same restore). Throws, leaving
- *  the loadout as it was, when it cannot be kept (storage full, unreadable record list). */
+/** removes the loadout, keeping it 7 days in Recently deleted; throws, leaving it as it was, when it cannot be kept */
 export const deleteLoadout = (id: string) => {
   try { moveToDeleted(LIVE, id) } finally { notify() }
   return () => restoreLoadout(id)
@@ -170,8 +159,7 @@ export const useDeletedLoadouts = (): DeletedLoadout[] | null => {
   } catch { return null }
 }
 
-/** The list decoded once per save, and each loadout the same object while its own data stays the same: every card is a
- *  memo keyed on its loadout, so decoding on each render redrew all of them on every step of a card drag (20 fps). */
+/** decoded once per save, and each loadout keeps one object while its data is the same, so cards skip redraws during a drag */
 let shared: { json: string; list: Loadout[]; each: Map<string, [string, Loadout]> } | null = null
 const NO_LOADOUTS: Loadout[] = []
 /** `on` false: none, and nothing is read. */
@@ -206,10 +194,7 @@ export function useLoadoutsHolding(path: string) {
 }
 
 let swept = false
-/** Once per start, from Home (the main window only): deletes stored media whose loadout no longer exists, live or in
- *  Recently deleted (expired records go first). The ids are read before anything is awaited and the set stays live,
- *  so loadouts made or deleted meanwhile keep their media. Anything unreadable skips the cleanup rather than counting
- *  as "no loadouts". */
+/** once per start, from the main window: deletes media whose loadout is neither live nor in Recently deleted; unreadable lists skip it */
 export function sweepMediaOnce() {
   if (swept) return
   swept = true
@@ -232,14 +217,7 @@ const keptBoth = (): string[] => { try { const v = JSON.parse(localStorage.getIt
 let lastRoot = '' // the mods folder lastKeys is of
 const BACKUP = 'repakxtra.loadouts.backupV1'
 const hasLegacy = (l: Loadout) => [...l.on, ...l.scope].some(k => !isMemberKey(k))
-/** App calls this with each fresh mod list, before showing it. Saved members (live and deleted loadouts) follow mods
- *  moved to another folder since the last list, and legacy name-only members with exactly one installed match become
- *  member keys (loadoutIdentity.ts resolveKeys). Before the first legacy member changes, the list is copied once to
- *  BACKUP (without inline images, which stay in the list). Data from an older copy (devStorage.ts) is migrated again
- *  on its next list, and that write is the newest save. An empty list (a failed scan) changes nothing. `away`: the keys
- *  other installs of the game have (loadoutIdentity.ts setAway), null when they could not be read (nothing follows). The
- *  list of another mods folder than App's (it answered after a switch) changes nothing, and the first list after a
- *  switch is compared with none: the other install's mods did not move here. */
+/** follows moved mods in saved loadouts and turns legacy names into member keys; an empty list (a failed scan) changes nothing */
 export function syncLoadoutKeys(mods: Mod[], away: string[] | null = []) {
   const root = modsRoot()
   if (root && mods.some(m => !`${m.path.replace(/\\/g, '/').toLowerCase()}/`.startsWith(`${root}/`))) return
@@ -247,20 +225,16 @@ export function syncLoadoutKeys(mods: Mod[], away: string[] | null = []) {
   if (switched) { lastRoot = root; lastKeys = null }
   if (away || switched) setAway(away ?? []) // unread: what the last list of this folder knew still holds for in-app renames
   const keys = mods.map(m => modKey(m.path))
-  // a scan Rust could not relink from (a folder it could not read, a mod change during it) is no ground for loadouts
-  // either: no relink, no moves (compared with the last full scan instead), and legacy names wait for a full scan
+  // a scan Rust could not relink from is no ground for moves; legacy names wait for a full scan
   const held = !away || mods.some(m => (m as { relink_held?: boolean }).relink_held)
   const moved = lastKeys && !held ? movesBetween(lastKeys, keys) : new Map<string, string>()
-  // mods Rust found renamed or moved outside the app (xtra_fingerprints.rs: same files, the only match) beat a guess by
-  // name: a name move that ends at one of them, or starts at one of theirs, goes. Never from a held scan, nor while a mod
-  // has the old key again.
+  // mods Rust found renamed outside the app beat a guess by name; a held scan never gives one
   const installed = new Set(keys)
   const found = new Map<string, string>()
   const kept = keptBoth()
   for (const m of held ? [] : mods) {
     const from = (m as { relinked_from?: string }).relinked_from
-    // one old key two mods name (renamed twice within the 7 days): neither, and no name guess for it either ('')
-    // one another install still has is added once: later lists say it again, also after the user took it out again
+    // a key two mods name gets no guess; a key another install still has is added once, even after the user removed it
     if (from && isAway(modKey(from)) && !lastKeys?.includes(modKey(from)) && kept.includes(`${root}*${modKey(from)}>${modKey(m.path)}`)) continue
     if (from && !installed.has(modKey(from))) found.set(modKey(from), found.has(modKey(from)) ? '' : modKey(m.path))
   }
@@ -269,7 +243,7 @@ export function syncLoadoutKeys(mods: Mod[], away: string[] | null = []) {
   const unsure = [...found].filter(([, to]) => !to).map(([from]) => `${memberFolder(from)}|${respaced(memberName(from))}`)
   for (const [from, to] of [...moved]) if (ends.has(to) || found.has(from)) moved.delete(from)
   for (const [from, to] of found) if (to) moved.set(from, to)
-  // members saved under the key an older build gave a mod it turned off follow its key now, once
+  // members saved under the key an older build gave a turned-off mod follow its current key, once
   if (!held) for (const [from, to] of legacyMoves(mods.map(m => m.path))) if (!moved.has(from)) moved.set(from, to)
   if (!keys.length) return
   if (!held) lastKeys = keys
@@ -307,8 +281,7 @@ export function syncLoadoutKeys(mods: Mod[], away: string[] | null = []) {
 /** A stored key in its one spelling (loadoutIdentity.ts canonKey): what modKey gives for the same mod. */
 const normKey = canonKey
 
-/** The loadout member key of a mod path (loadoutIdentity.ts): its folder and name, the same through on/off and every
- *  priority. Display names and preview keys use nameKey. */
+/** a loadout member key of a mod path: its folder and name, the same through on/off and every priority */
 export const modKey = memberKey
 
 const byKeyCache = new WeakMap<Mod[], Map<string, Mod>>()
@@ -320,13 +293,12 @@ export const modsByKey = (mods: Mod[]) => {
 }
 
 const LOADER = new RegExp(String.raw`^!?(${MOD_LOADERS.join('|')})(_\d+)?(_p)?$`, 'i')
-/** Mods a loadout may hold: not a mod loader (edition.ts MOD_LOADERS), which every mod made for it needs on (a loadout
- *  switching it off would break all the others), and which Setup manages. An optional _digits and an optional _P, each on its own. */
+/** mods a loadout may hold: not a mod loader, which every mod made for it needs on; Setup manages those */
 export const loadoutable = (key: string) => !LOADER.test(memberName(key))
 /** The one loader check: the mod checker, Smart Loadouts and Find the crashing mod all skip these. */
 export const isModLoader = (path: string) => !loadoutable(modKey(path))
 
-/** Stored keys normalized, so loadouts saved before the suffix was dropped still match. */
+/** stored keys are normalized, so keys saved with a priority suffix still match */
 const keySet = (keys: string[]) => new Set(keys.map(normKey))
 
 export const snapshotLoadout = (base: Pick<Loadout, 'id' | 'name'> & Partial<Loadout>, scopeMods: Mod[], label = 'Other'): Loadout => ({
@@ -336,8 +308,7 @@ export const snapshotLoadout = (base: Pick<Loadout, 'id' | 'name'> & Partial<Loa
   on: scopeMods.filter(m => m.enabled).map(m => modKey(m.path)).filter(loadoutable),
 })
 
-/** Mods to switch so the loadout is on: its own mods that are off. Nothing else changes: other mods and other loadouts
- *  stay as they are (the scope is still saved, unused while loadouts are independent). */
+/** the mods to switch so the loadout is on: its own mods that are off; nothing else changes */
 export const changesToTurnOn = (l: Loadout, mods: Mod[]) => {
   const on = keySet(l.on)
   return mods.filter(m => on.has(modKey(m.path)) && loadoutable(modKey(m.path)) && !m.enabled)
@@ -349,8 +320,7 @@ export const changesToTurnOff = (l: Loadout, mods: Mod[]) => {
   return mods.filter(m => on.has(modKey(m.path)) && loadoutable(modKey(m.path)) && m.enabled)
 }
 
-/** On = every one of its installed mods is on (other mods may be on too). A loader saved in an older loadout does not
- *  count: switching the loadout never touches it. */
+/** on means every one of its installed mods is on (others may be on too); a loader saved in an older loadout does not count */
 export const isActive = (l: Loadout, mods: Mod[]) => {
   const on = keySet(l.on)
   const mine = mods.filter(m => on.has(modKey(m.path)) && loadoutable(modKey(m.path)))
@@ -367,8 +337,7 @@ export const withMods = (l: Pick<Loadout, 'on' | 'scope'>, keys: string[]) => {
 /** Adds a mod to the loadout's on list (and its scope, so the loadout manages it from now on). */
 export const addModToLoadout = (l: Loadout, key: string) => patchLoadout(l.id, withMods(l, [key]))
 
-/** Every loadout with oldKey (on and scope) now holding newKey instead, once. `keep`: newKey beside oldKey. A loadout
- *  without oldKey (or already done) comes back as the same object. Pure. */
+/** every loadout holding oldKey holds newKey instead, once; `keep` also keeps oldKey beside it */
 export const renameKeyIn = (list: Loadout[], oldKey: string, newKey: string, keep = false): Loadout[] => {
   const from = normKey(oldKey), to = normKey(newKey)
   const swap = (keys: string[]) => {
@@ -378,8 +347,7 @@ export const renameKeyIn = (list: Loadout[], oldKey: string, newKey: string, kee
   }
   return list.map(l => { const on = swap(l.on), scope = swap(l.scope); return on === l.on && scope === l.scope ? l : { ...l, on, scope } })
 }
-/** A renamed or moved mod stays in its loadouts. `keep`: its old key too while another install of the game has that mod.
- *  `both`: its old key too, another mod here still has it. Safe after a scan that followed the mod already: nothing holds the old key then, so nothing is written. */
+/** a renamed or moved mod stays in its loadouts; its old key is kept only while another install or another mod here still has it */
 export const renameModKey = (oldKey: string, newKey: string, keep = false, both = false) => {
   if (normKey(oldKey) === normKey(newKey)) return
   const to = (list: Loadout[]) => renameKeyIn(list, oldKey, newKey, both || (keep && isAway(normKey(oldKey))))
@@ -440,8 +408,7 @@ export const displayName = normKey
 /** The backend's refusal while Repak X is open (xtra_identity.rs upstream_guard), or null for any other error. */
 export const repakXOpen = (e: unknown) => (/^Repak X is open/.test(String(e)) ? String(e) : null)
 
-/** Switches these mods through the backend, as one: while the game has one of them locked, or Repak X is open, none of
- *  them is switched (`refused`, with the reason). Else returns the mods that could not be switched, each for its own. */
+/** switches these mods as one: while the game locks one or Repak X is open, none is switched */
 export const flipMods = async (changes: Mod[]) => {
   const failed: Mod[] & { reason?: string; refused?: boolean; keptOff?: { path: string; reason: string }[] } = []
   if (!changes.length) return failed
@@ -455,8 +422,7 @@ export const flipMods = async (changes: Mod[]) => {
   for (const { path, error } of bad) {
     const m = changes.find(c => c.path === path)
     if (!m) continue
-    // turned off because it can crash the game (custom/safeOff.ts): not switched, so a failure to every caller, its
-    // reason kept for Turn on anyway
+    // turned off because it can crash the game: not switched, so every caller gets a failure, with the reason kept for Turn on anyway
     const why = blockedReason(error)
     if (why) (failed.keptOff ??= []).push({ path, reason: why })
     failed.push(m)
@@ -476,8 +442,7 @@ export const duplicateLoadout = (l: Loadout) => {
 /** Groups match without regard to case or spaces, so "Panther looks" and "panther looks " are one group. */
 export const groupKey = (label: string) => (label || '').trim().toLowerCase()
 
-/** Loadout groups are their own ordered list (repakxtra.groups), so a group exists before it holds a loadout and keeps its
- *  place. A loadout's label names its group; OTHER means none and always shows last. */
+/** loadout groups are their own ordered list, so a group keeps its place before it holds a loadout; Other means none and shows last */
 export const OTHER = 'Other'
 /** What the interface calls OTHER, the loadouts in no collection. The stored value stays 'Other'. */
 export const OTHER_LABEL = 'Unsorted'
@@ -510,8 +475,7 @@ export const useScreenOrder = (on: boolean): Loadout[] => {
   return useMemo(() => (on ? screenOrder(list) : list), [on, list, groups])
 }
 
-/** A new empty group at the end ("New collection", "New collection 2", ...); returns its name. Groups are called
- *  collections in the interface. */
+/** a new empty group at the end, named New collection, New collection 2, and so on */
 export const addGroup = (name = 'New collection') => {
   const groups = listGroups()
   let n = name.trim() || 'New collection'
@@ -527,8 +491,7 @@ export const renameGroup = (from: string, to: string) => {
   writeGroupList([...new Map(groups.map(g => [groupKey(g), g])).values()])
   writeLoadouts(readLoadouts().map(l => (inGroup(l, from) ? { ...l, label: name } : l)))
 }
-/** Deletes a group; its loadouts move to Other. Returns an undo that puts the group back at its old place among the
- *  groups as they are by then, and its loadouts back in it unless they were given another group meanwhile. */
+/** deletes a group and moves its loadouts to Other; the undo puts it back at its old place among the groups as they are then */
 export const deleteGroup = (name: string) => {
   const order = listGroups()
   const at = order.findIndex(g => groupKey(g) === groupKey(name))
@@ -552,8 +515,7 @@ export const moveGroup = (name: string, by: -1 | 1) => {
   writeGroupList(groups)
 }
 export const setLoadoutGroup = (id: string, group: string) => patchLoadout(id, { label: group.trim() || OTHER })
-/** Drag and drop on Home: the list with the loadout moved into `group`, before or after another loadout (`beside`), or
- *  after the group's last one. Pure (placeLoadout writes it). */
+/** drag and drop on Home: the list with the loadout moved into the group, before or after another loadout */
 export const placed = (list: Loadout[], id: string, group: string, beside?: { id: string; after: boolean }) => {
   const from = list.findIndex(l => l.id === id)
   if (from < 0 || beside?.id === id) return list
@@ -588,8 +550,7 @@ export const placeLoadout = (id: string, group: string, beside?: { id: string; a
   writeLoadouts(moved ? next.map(l => (l.id === id ? { ...l, edited: Date.now() } : l)) : next)
 }
 
-/** Ctrl+1..9: each pinned number to its loadout. Only pins count, wherever the loadout sits. A number two loadouts hold
- *  (a deleted one put back by Undo after its slot was given away) goes to the first. Pure. */
+/** Ctrl+1..9: each pinned number goes to its loadout; a number two loadouts hold goes to the first */
 export const hotkeySlots = (list: Loadout[]) => {
   const out = new Map<number, Loadout>()
   for (const l of list) if (l.hotkey && !out.has(l.hotkey)) out.set(l.hotkey, l)
@@ -602,7 +563,7 @@ export const withHotkey = (list: Loadout[], id: string, n: number) =>
   list.map(l => (l.id === id ? { ...l, hotkey: n || undefined } : n && l.hotkey === n ? { ...l, hotkey: undefined } : l))
 export const pinHotkey = (id: string, n: number) => writeLoadouts(withHotkey(readLoadouts(), id, n))
 
-// Before pins, Ctrl+N toggled the Nth loadout in the list: once, the first nine keep those numbers as pins
+// one-time migration: the first nine loadouts in the list become pins, keeping the Ctrl+1..9 numbers they answered to
 if (!localStorage.getItem('repakxtra.hotkeysPinned')) {
   try {
     const list = readLoadouts()
@@ -613,8 +574,7 @@ if (!localStorage.getItem('repakxtra.hotkeysPinned')) {
   }
 }
 
-/** Which main view shows: Home (loadout cards) or Library (the full mod list). Remembered; Home on first start.
- *  Mirrored on <html data-view> so theme.css hides the other view (both stay mounted, keeping their state). */
+/** which main view shows, Home or Library, remembered; mirrored on html data-view so theme.css hides the other */
 export type View = 'home' | 'library' | 'nexus' | 'ko' | 'sounds'
 const savedView = savedItem('repakxtra.view')
 let view: View = savedView === 'library' || savedView === 'nexus' || savedView === 'ko' || savedView === 'sounds' ? savedView : 'home'
@@ -623,8 +583,7 @@ applyView()
 export const setView = (v: View) => { view = v; localStorage.setItem('repakxtra.view', v); applyView(); notify() }
 export const useView = () => useSyncExternalStore(subscribe, () => view)
 
-/** The loadout page open on Home (null = the cards). Shared so the Library sidebar can open one too. `fresh`: a loadout
- *  just made, whose page starts with its name selected for typing. */
+/** the loadout page open on Home, or null for the cards; `fresh` starts a new loadout's page with its name selected for typing */
 let openId: string | null = null
 let freshId: string | null = null
 export const openLoadout = (id: string | null, fresh = false) => {
@@ -638,8 +597,7 @@ export const useOpenLoadout = () => useSyncExternalStore(subscribe, () => openId
 /** The loadout page showing right now, or null (the cards, or the Library). */
 export const openLoadoutId = () => (view === 'home' ? openId : null)
 
-// L switches between Home and Library. This module also loads in the Asset Explorer and VFX Updater windows, which
-// have no Home: only the window showing the Home | Library tabs reacts
+// L switches Home and Library; this module also loads in windows with no Home, so only the window with the tabs reacts
 window.addEventListener('keydown', e => {
   if (e.key.toLowerCase() !== 'l' || e.ctrlKey || e.altKey || e.metaKey || isTyping(e.target)) return
   if (!document.querySelector('.view-tabs')) return
@@ -670,7 +628,7 @@ if (import.meta.env.DEV) {
     const list = [L('a', 'X'), L('b'), L('c', 'Y'), L('d')]
     console.assert(movedBeside(list, 'd', { id: 'b', after: false }).map(l => l.id).join() === 'a,d,b,c', 'hero drag: moves before its neighbour')
     console.assert(movedBeside(list, 'a', { id: 'd', after: true }).map(l => l.label).join() === 'Other,Y,Other,X', 'hero drag: collections kept') }
-  { // drag and drop on Home
+  {
     const L = (id: string, label: string) => ({ id, name: id, label, scope: [], on: [] }) as Loadout
     const order = (xs: Loadout[]) => xs.map(x => `${x.id}:${x.label}`).join()
     const base = [L('a', 'G'), L('b', 'G'), L('c', 'H'), L('d', 'G')]
@@ -679,12 +637,12 @@ if (import.meta.env.DEV) {
     console.assert(order(placed(base, 'c', 'G')) === 'a:G,b:G,d:G,c:G', 'dropped on a collection: after its last loadout')
     console.assert(placed(base, 'a', 'G', { id: 'a', after: true }) === base, 'dropped on itself: unchanged')
   }
-  { // the Loadouts screen's order
+  {
     const L = (id: string, label: string) => ({ id, name: id, label, scope: [], on: [] }) as Loadout
     const list = [L('a', 'Other'), L('b', 'H'), L('c', ' g '), L('d', 'H'), L('e', 'G')]
     console.assert(screenOrder(list, ['G', 'H']).map(l => l.id).join() === 'c,e,b,d,a', 'screen order: by collection, then the saved order, Unsorted last')
   }
-  { // hotkey pins
+  {
     const L = (id: string, hotkey?: number) => ({ id, name: id, label: OTHER, scope: [], on: [], hotkey }) as Loadout
     const pins = (xs: Loadout[]) => xs.map(x => `${x.id}${x.hotkey ?? '-'}`).join()
     const base = [L('a', 3), L('b'), L('c', 1)]
@@ -694,12 +652,11 @@ if (import.meta.env.DEV) {
     const twice = [L('a', 2), L('b', 2)]
     console.assert(hotkeyOf(twice[0], twice) === 2 && hotkeyOf(twice[1], twice) === undefined, 'a doubled number goes to the first')
   }
-  // The name rule behind every key, whatever state the file is in (mod_previews.py mod_key must agree with nameKey);
-  // the member key adds the folder (here the mods folder itself)
+  // the name rule behind every key, whatever the file's state; the Python preview key must agree with nameKey
   for (const [path, key] of [['C:/m/~mods/X_9999999_P.pak', 'X'], ['X_9999999_P.bak_repak', 'X'], ['X_9999999_P.pak.bak_repak', 'X'],
     ['X_9999999_P.pak_disabled', 'X'], ['X_disabled', 'X'], ['bp-lime-vfx_vfx_noPG_v2_9999999_P.pak', 'bp-lime-vfx_vfx_noPG_v2'], ['B_P.pak', 'B_P']])
     console.assert(nameKey(path) === key && modKey(path) === `|${key}`, `nameKey(${path}) = ${nameKey(path)}, modKey ${modKey(path)}, expected ${key}`)
-  { // a loadout saved before 52d028a7 kept Skin.pak, turned off by an older Repak X (Skin.pak.pak_disabled), as "|Skin"
+  { // a loadout saved when an older build turned Skin.pak off keeps its key as '|Skin'
     const saved = decode('[{"id":"l1","name":"Old","label":"Other","on":["|Skin","sub|Hat"],"scope":["|Skin","sub|Hat","|Both"]}]')
     const paths = ['C:/G/~mods/Skin.pak.pak_disabled', 'C:/G/~mods/Both.pak.pak_disabled', 'C:/G/~mods/Both.pak', 'C:/G/~mods/Sub/Hat.pak']
     const by = keysByName(paths.map(modKey)), fixed = saved.map(l => resolveKeys(l, by, legacyMoves(paths)))

@@ -1,5 +1,4 @@
-// repakxtra: the Library sidebar's mod count per folder in one pass over the mods, instead of filtering every mod for
-// every folder on each render. With subfolders shown, a mod also counts toward each folder above its own.
+// repakxtra: the sidebar's mod count per folder in one pass; with subfolders shown, a mod also counts in each folder above its own
 export function folderCounts(mods: { folder_id?: string | null }[], withSubfolders: boolean): Map<string, number> {
   const counts = new Map<string, number>()
   for (const m of mods) {

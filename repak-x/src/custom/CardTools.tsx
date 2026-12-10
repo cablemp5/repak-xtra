@@ -1,8 +1,4 @@
-// repakxtra: a Text cover's tools on its loadout page (loadoutBits.tsx CardMedia), behind one small arrow in a corner of
-// the card: the picture behind the words (the icon and color stay in the bar along the card's bottom while typing). An
-// Image cover has its own Change image button instead. The arrow sits bottom left, or top left while
-// typing, where the bar is not. A popover on the card, after its arrow so Tab goes from one into the other: Esc or a
-// click outside closes it.
+// repakxtra: a Text cover's tools sit behind one small arrow on the card, so the picture stays visible while typing
 import { useEffect, useRef, useState } from 'react'
 import { ChevronDown, ChevronUp } from 'lucide-react'
 import CaptionBackground from './CaptionBackground'

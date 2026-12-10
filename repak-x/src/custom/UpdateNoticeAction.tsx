@@ -1,8 +1,4 @@
-// repakxtra: Dismiss notice on one mod (its right-click menu and its details panel), and the way back (Show notices
-// again, in the same two places). It asks first in the app's one in-place confirm (ConfirmRow, nothing is removed so no
-// red), saying in plain words which warning goes and what it means. One dismissal hides every notice on the mod (Needs
-// update, May crash, Broken, and Safety unknown). Shown only while the mod has a notice or one dismissed
-// (updateDismiss.ts). Its callers key it by the mod's path, so a confirm left open never carries over to another mod.
+// repakxtra: dismisses every notice on one mod after an in-place confirm that names which warning goes
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { BellOff, BellRing } from 'lucide-react'
 import ConfirmRow from './ConfirmRow'
@@ -19,9 +15,7 @@ export const dismissAsk = (kind?: string) => {
   }
 }
 
-/** Inside the right-click menu: its keys stay with the confirm (the menu's own take Enter and Space, and Tab closes it),
- *  so Tab (the confirm's own) and the arrows move between Cancel and Dismiss, and Enter or Space press the one in focus.
- *  Esc closes only the confirm. */
+/** inside the menu, Tab and the arrows move between Cancel and Dismiss, and Esc closes only the confirm */
 const confirmKeys = (e: KeyboardEvent<HTMLDivElement>) => {
   if (e.key === 'Escape') return
   e.stopPropagation()

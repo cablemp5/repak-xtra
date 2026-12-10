@@ -1,7 +1,4 @@
-// repakxtra: Home's "Built-in" section (the Library lists them as rows too, custom/builtinRows.ts): the mods repakxtra makes itself from the game's own tables (xtra_builtins.rs),
-// Skip startup logos. Each row has the same switch as a loadout card. The app rebuilds them
-// after a game update on its own (refreshBuiltins at start, from App.tsx, and again here once the game closes), so the
-// rows only show where each one stands. The switch is the saved choice, the blue icon and the count mean a working build.
+// repakxtra: built-ins are rebuilt from the game's tables (xtra_builtins.rs), and the rows show where each stands
 import { memo, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { ChevronDown, ChevronRight, RotateCcw, TriangleAlert } from 'lucide-react'
@@ -59,9 +56,7 @@ export function revealBuiltin(id: string) {
 }
 const load = () => invoke<Builtin[]>('xtra_builtins_list').then(v => { list = v.filter(b => Boolean(ABOUT[b.id])); emit() }).catch(e => console.warn('[builtins]', e))
 
-/** Rebuild the ones that are on but not current (a game update). Skipped while the game runs (its files are locked): at
- *  start from App.tsx, and from the section once the game closes. A build that failed for this game in this run waits
- *  for Try again (gaveUp), not for the next focus. */
+/** rebuilds the on-but-stale ones after a game update, skipped while the game runs since its files are locked */
 export async function refreshBuiltins() {
   await load()
   const stale = list.filter(b => b.on && !b.current && !b.gaveUp).map(b => b.id)
@@ -72,9 +67,7 @@ export async function refreshBuiltins() {
 }
 
 let watching = false
-/** Keeps the built-ins on the installed game build while repakxtra is open: checked at start, whenever the window comes
- *  back into focus (a Steam update while it sat in the background) and once the game closes. Each check only reads file
- *  dates and sizes, and a rebuild runs only when the game changed. */
+/** checked at start, on focus (a Steam update may land in the background), and once the game closes */
 export function watchBuiltins() {
   void refreshBuiltins()
   if (watching) return
@@ -186,7 +179,7 @@ export default memo(function BuiltinMods({ blocked, alert }: { blocked: boolean;
     return () => clearTimeout(t)
   }, [list, busy])
   useEffect(() => { if (!list.length) load() }, [list.length])
-  useEffect(() => { if (!blocked && list.some(b => b.on && !b.current)) refreshBuiltins() }, [blocked]) // the game closed: catch up
+  useEffect(() => { if (!blocked && list.some(b => b.on && !b.current)) refreshBuiltins() }, [blocked])
   if (!list.length) return null
   const ready = list.filter(b => b.on && (b.active || b.current)).length
   const fold = () => { localStorage.setItem(foldKey, folded ? '0' : '1'); setFolded(!folded) }

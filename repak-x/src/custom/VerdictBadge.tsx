@@ -1,6 +1,4 @@
-// repakxtra: a mod's Broken, Needs VFX update or May crash badge (custom/brokenMods.ts). Needs VFX update is a button
-// that opens the VFX Updater with that mod ticked. A partial update the Mod Updater made reads Partly updated (the new
-// USMAP can finish it). Updated tags live in the Mod Updater's own list.
+// repakxtra: a mod's verdict badge: Needs VFX update opens the VFX Updater with that mod ticked; a partial update reads Partly updated
 import type { Verdict } from './brokenMods'
 import { useMade, verdictLabel } from './brokenMods'
 import { fixInVfxWindow } from './vfx/handoff'
@@ -14,8 +12,7 @@ export function VerdictBadge({ path, verdict }: { path: string; verdict: Verdict
 
 ${verdict.reason}` : verdict.reason
   if (verdict.kind !== 'vfx') return <button type="button" className={`${cls} is-action`} title={`${why} Click for what to do.`} onClick={e => { e.stopPropagation(); openWhy(path) }}>{verdictLabel(verdict.kind)}</button>
-  // waits for the USMAP of this game build: still opens the VFX Updater, which says why. A partial update reads Partly
-  // updated (the new USMAP can finish it), any other one Needs update like every mod
+  // a mod waiting for the game's new mappings still opens the VFX Updater, which says why
   const label = verdict.usmapWait ? 'Waiting for mappings' : made?.partial ? 'Partly updated' : verdictLabel(verdict.kind)
   return (
     <button type="button" className={`${cls} is-action${verdict.usmapWait ? ' is-waiting' : ''}`} title={`${verdict.reason} Click to open it in the Mod Updater.`}

@@ -1,5 +1,4 @@
-// repakxtra: delete_mod moves files to a trash folder (src/xtra_trash.rs), one folder per deletion named by
-// its trash id; this toast puts exactly those deletions back.
+// repakxtra: delete_mod moves files to a trash folder with one folder per deletion; this toast puts exactly those back
 import { invoke } from '@tauri-apps/api/core'
 import type { useAlert } from '../components/AlertHandler'
 import { isModLoader, nameKey as displayName } from './loadoutStore'
@@ -15,8 +14,7 @@ export function restored(alert: ReturnType<typeof useAlert>, what: string, from:
     ? { action: { label: paths.length === 1 ? 'Show it' : 'Show them', onClick: () => { alert.dismissAlert(id); showInLibrary(paths) } } } : undefined)
 }
 
-/** `blocked` is read on click, so a game start (or bypass change) after the delete still counts. `label` names what was
- *  deleted when it is not mods by path (a folder: its files' deletions, path unused). `stayed` says what did not go. */
+/** `blocked` is read on click, so a game start after the delete still counts; `label` names a folder's deletions; `stayed` says what did not go */
 export function offerUndoDelete(alert: ReturnType<typeof useAlert>, entries: TrashedMod[], reload: () => Promise<unknown>, blocked: () => boolean, label?: string, stayed?: string | null) {
   if (entries.length === 0) return
   const what = label ?? (entries.length === 1 ? displayName(entries[0].path) : `${entries.length} mods`)

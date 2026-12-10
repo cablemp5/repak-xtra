@@ -198,8 +198,7 @@ export function AlertProvider({ children, placement = DEFAULT_CONFIG.placement }
         if (updates.color && quietToast(updates)) { clocksRef.current.delete(id); setToasts(prev => prev.filter(toast => toast.id !== id)); return; }
         // repakxtra: a loading toast that ends as a problem lands in Logs once (outside the updater, which may run twice)
         const was = toastsNow.current.find(toast => toast.id === id);
-        // repakxtra: a loading toast that ends as the same problem another toast already shows goes away (an install's
-        // failure toast from the backend and the install's own result)
+        // repakxtra: a loading toast that ends as a problem another toast already shows is removed, not repeated
         const end = was && { ...was, ...updates };
         const owner = was?.ownerModal ?? null;
         if (end && updates.color && (end.color === 'danger' || end.color === 'warning') && toastsNow.current.some(t => t.id !== id && t.color === end.color
@@ -390,9 +389,7 @@ export function stackBack(index: number, ownH: number, frontH: number) {
 
 // Toast Container - renders all active toasts with card stacking
 function ToastContainer({ toasts, onDismiss, onDismissAll, placement, behindModal = false, overModal = false, clocks }: { toasts: Toast[]; onDismiss: (id: number) => void; onDismissAll: () => void; placement: string; behindModal?: boolean; overModal?: boolean; clocks: Map<number, ToastClock> }) {
-    // repakxtra: Banner stacking's spread is pointer geometry, not :hover. The pointer inside the collapsed stack spreads
-    // it, and it holds until the pointer leaves the taller spread column (the wrapper takes the pointer while spread, so
-    // the gaps between spread toasts count as inside)
+    // repakxtra: the spread follows pointer position, not :hover, so the gaps between spread toasts count as inside
     const [spreadOn, setSpread] = useState(false);
     const stackRef = useRef<HTMLDivElement>(null);
     const [hasFocus, setHasFocus] = useState(false); // repakxtra: keyboard focus fans the stack out too
@@ -406,8 +403,7 @@ function ToastContainer({ toasts, onDismiss, onDismissAll, placement, behindModa
     // Get the most recent toasts (reverse so newest is first)
     const recentToasts = [...toasts].reverse().slice(0, maxVisible);
 
-    // repakxtra: a focused toast that goes (Close, Undo, Clear all) hands focus to the toast now in its place, else back
-    // to where focus came from, else into the open dialog. Never when focus has moved on by itself
+    // repakxtra: when a focused toast goes, focus moves to the next toast, else its opener, else the dialog
     const focusedId = useRef<number | null>(null);
     const cameFrom = useRef<HTMLElement | null>(null);
     const order = useRef<number[]>([]);
@@ -433,8 +429,7 @@ function ToastContainer({ toasts, onDismiss, onDismissAll, placement, behindModa
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) cameFrom.current = e.relatedTarget as HTMLElement | null;
         setHasFocus((e.target as HTMLElement).matches(':focus-visible')); // keyboard focus spreads it, a click does not
     };
-    // A focused toast that is removed takes its focus without a blur event: once focus is outside, the stack collapses
-    // (and with no toasts left there is nothing to send pointerleave, so the pointer spread ends too)
+    // a removed focused toast fires no blur, so focus is checked here to collapse the stack
     useEffect(() => { if (!toasts.length) setSpread(false); }, [toasts.length]);
     useEffect(() => { if (!document.activeElement?.closest('.toast-container')) setHasFocus(false); }, [toasts]);
     const onBlur = (e: React.FocusEvent<HTMLDivElement>) => {
@@ -444,14 +439,11 @@ function ToastContainer({ toasts, onDismiss, onDismissAll, placement, behindModa
         setHasFocus(false);
     };
 
-    // repakxtra: fanned out on hover, each toast sits 8px past the real height of the ones in front of it (a fixed
-    // 100px step left big gaps under short toasts)
+    // repakxtra: the spread steps by each toast's real height, since a fixed step left gaps under short toasts
     const [heights, setHeights] = useState<Record<number, number>>({});
     const reportHeight = useCallback((id: number, h: number) => setHeights(prev => (prev[id] === h ? prev : { ...prev, [id]: h })), []);
     const spread = recentToasts.map((_, i) => recentToasts.slice(0, i).reduce((sum, t) => sum + (heights[t.id] ?? 72) + 8, 0));
-    // repakxtra: the stack's visible height (its toasts are absolute), so the footer below it never covers one
-    // repakxtra: not hovered, the older toasts sit behind the newest at its height, each peeking PEEK px above the one in
-    // front, so the stack is the front toast plus the peeks
+    // repakxtra: the stack's height is its visible extent, since its absolute toasts do not size it
     const frontH = recentToasts[0] ? heights[recentToasts[0].id] ?? 72 : 0;
     const extent = isHovered ? Math.max(0, ...recentToasts.map((t, i) => (heights[t.id] ?? 72) + spread[i])) : frontH + Math.max(0, recentToasts.length - 1) * PEEK;
 

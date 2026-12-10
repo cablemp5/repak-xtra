@@ -1,10 +1,4 @@
-// repakxtra: which installed mod a saved loadout member means. A member key (version 2) is "<folder>|<name>": the
-// mod's folder inside the mods folder (lowercase, "/" between parts, "" for the mods folder itself) and its file name
-// without the on/off extension, the _9999999_P priority suffix and the "!" priority-zero mark. So one mod keeps its key
-// through on/off, priority 1 -> 0 -> 1 and restarts, and same-named mods in two folders stay two mods. "|" cannot be
-// in a Windows file name, so a key without it is a legacy (version 1) bare name, which never matches a mod by itself:
-// resolveKeys turns it into a member key when exactly one installed mod fits. Preview cache keys stay name-based
-// (nameKey, mod_previews.py mod_key). Pure, apart from the mods folder set once by App.
+// repakxtra: a member key is folder|name, the same through on/off and priority; a key with no | is a legacy bare name
 const SEP = '|'
 const PRIORITY = /(_\d+_P)+$/i
 
@@ -13,15 +7,13 @@ let root = '' // the mods folder, lowercase with "/"; empty until App knows it
 export const setModsRoot = (path: string) => { root = (path || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase(); keyCache.clear() }
 /** The mods folder this module's keys are relative to ('' until App knows it). */
 export const modsRoot = () => root
-// the member keys (lowercase) other installs of the game have (xtra_fingerprints.rs elsewhere). Loadouts are the same for
-// every install, so a member another one still has is never replaced: a move seen here adds the new key beside it
+// other installs of the game share loadouts: a member another install still has is never replaced, a move adds the new key beside it
 let away = new Set<string>(), awayNames = new Set<string>()
 export const isAway = (key: string) => away.has(memberKey(key).toLowerCase())
 /** The names (lowercase) of the mods other installs have, for what is kept by name. */
 export const awayModNames = () => awayNames
 export const setAway = (keys: string[]) => { away = new Set(keys); awayNames = new Set(keys.map(k => k.slice(k.lastIndexOf(SEP) + 1))) }
-/** File name without on/off extension and priority suffix ("!" kept): the preview cache key, and the name a mod shows.
- *  A member key gives its name. */
+/** file name without on/off extension and priority suffix (! kept): the preview cache key and the name a mod shows */
 export const nameKey = (path: string) => path.includes(SEP)
   ? path.slice(path.lastIndexOf(SEP) + 1)
   : modBase(path.split(/[/\\]/).pop() || path).replace(/_disabled$/i, '').replace(PRIORITY, '') // one ending, as xtra_bundle.rs stem
@@ -33,15 +25,13 @@ export const modBase = (path: string) => path.replace(/\.(pak\.bak_repak|bak_rep
 export const modStem = (path: string) => path.replace(/\.(pak\.bak_repak|bak_repak|pak_disabled|pak|utoc|ucas)$/i, '')
 /** Where a switch puts a mod's main file (xtra_bundle.rs flipped). */
 export const flippedPath = (path: string) => `${modBase(path)}${!/\.pak$/.test(path) ? '.pak' : /\.pak$/i.test(modBase(path)) ? '.pak.bak_repak' : '.bak_repak'}`
-/** Where a switch put it: a mod X.pak.pak that v1.0.2 turned off (X.pak.bak_repak) came on under that name, when nothing
- *  had it before (xtra_bundle.rs flipped). `now`: the file is there after the switch. */
+/** where a switch puts a file: an older build's X.pak.pak off-name comes back under its own name when nothing else has it */
 export const switchedPath = (path: string, before: { path: string }[], now: (path: string) => boolean) => {
   const own = `${modBase(path)}.pak.pak`
   return /\.pak\.bak_repak$/i.test(path) && now(own) && !before.some(m => modBase(m.path).toLowerCase() === modBase(own).toLowerCase()) ? own : flippedPath(path)
 }
 
-/** The name a Library row shows for a mod, without its on or off ending and its priority, and the priority suffix it adds
- *  unless Settings hides it ("Hide the file suffix in mod names"). The search reads the same. Pure. */
+/** the name a Library row shows: no on or off ending, and the priority suffix only when Settings shows it */
 export const rowName = (mod: { path: string; custom_name?: string | null }) => {
   const whole = modBase(mod.custom_name || mod.path.split(/[/\\]/).pop() || mod.path)
   const suffixes = whole.match(PRIORITY)?.[0] ?? ''
@@ -50,8 +40,7 @@ export const rowName = (mod: { path: string; custom_name?: string | null }) => {
 
 const bare = (name: string) => name.replace(PRIORITY, '').replace(/^!+/, '')
 
-/** The folder inside the mods folder: from the known mods folder, else from the last "~mods" in the path; a mod outside
- *  it (the game's own Paks) keeps its whole folder. A bare file name is in the mods folder. */
+/** the folder inside the mods folder, from the last ~mods in the path; a mod outside it keeps its whole folder */
 const folderOf = (path: string) => {
   const dir = path.replace(/\\/g, '/').replace(/\/?[^/]*$/, '').toLowerCase()
   if (!dir || dir === root) return ''
@@ -62,8 +51,7 @@ const folderOf = (path: string) => {
 }
 
 export const isMemberKey = (key: string) => key.includes(SEP)
-/** A mod path's member key; a member key comes back in its one spelling. */
-// Keys by path, for this mods folder: every card and list asks for every mod's key on each render (a few regexes each)
+/** a mod path's member key, cached by path: every card asks for every mod's key on each render */
 const keyCache = new Map<string, string>()
 export const memberKey = (path: string) => {
   let k = keyCache.get(path)
@@ -83,12 +71,10 @@ export const memberName = (key: string) => (isMemberKey(key) ? key.slice(key.las
 /** A member key's folder ("" is the mods folder itself), or undefined for a legacy name. */
 export const memberFolder = (key: string) => (isMemberKey(key) ? key.slice(0, key.lastIndexOf(SEP)) : undefined)
 
-/** A mod an older Repak X turned off (X.pak.pak_disabled) under the name builds before 52d028a7 keyed it by (X.pak,
- *  so "X"), else undefined. Its key is "X.pak" now. */
+/** a mod an older build turned off (X.pak.pak_disabled) was keyed as X; its key is now X.pak */
 export const legacyPath = (path: string) => (/\.pak\.pak_disabled$/i.test(path) ? path.replace(/\.pak_disabled$/i, '') : undefined)
 
-/** (old key, key now) for members saved under legacyPath's key, as moves for resolveKeys (xtra_dupes.rs legacy_moves):
- *  never from a key an installed mod has, nor one two mods had. Pure. */
+/** old key and key now for members saved under legacyPath's key; never from a key an installed mod has, or one two mods had */
 export function legacyMoves(paths: string[]) {
   const installed = new Set(paths.map(memberKey)), out = new Map<string, string>()
   for (const p of paths) {
@@ -105,8 +91,7 @@ export const keysByName = (keys: Iterable<string>) => {
   return out
 }
 
-/** Mods that moved between two scans of the mods folder: a key that went and one that came with the same name, one
- *  each. A delete, a copy or two same-named moves at once are not moves. Pure. */
+/** mods that moved between two scans: a key that went and a same-named one that came, one each; a delete or copy is no move */
 export function movesBetween(before: string[], after: string[]) {
   const was = new Set(before), now = new Set(after)
   const gone = keysByName(before.filter(k => !now.has(k))), came = keysByName(after.filter(k => !was.has(k)))
@@ -115,9 +100,7 @@ export function movesBetween(before: string[], after: string[]) {
   return moved
 }
 
-/** The other installed mods a member might mean: for a legacy name every installed mod of that name (two or more:
- *  the user picks), for a member no longer installed the same name in other folders (moved while the app was closed).
- *  Pure. */
+/** the installed mods a member might mean: every mod of a legacy name (the user picks), or the same name in other folders */
 export const candidatesFor = (key: string, byName: Map<string, string[]>) => {
   const name = bare(memberName(key))
   // a legacy name Repak X renamed (its spaces as "_") is never relinked by itself, but can be picked
@@ -135,8 +118,7 @@ const renameTarget = (k: string, byName: Map<string, string[]>, moved: Map<strin
   const c = moved.get(memberKey(k)) ?? memberKey(k), to = `${memberFolder(c)}${SEP}${respaced(memberName(c))}`
   return to !== c && !installedIn(c, byName) && installedIn(to, byName) ? to : undefined
 }
-/** Targets two different gone members point at, across every loadout given: one file was one mod, so neither relinks.
- *  Pure. */
+/** targets two gone members point at: one file was one mod, so neither relinks */
 export function contestedTargets(loadouts: Members[], byName: Map<string, string[]>, moved = new Map<string, string>()) {
   const by = new Map<string, Set<string>>()
   for (const l of loadouts) {
@@ -149,14 +131,7 @@ export function contestedTargets(loadouts: Members[], byName: Map<string, string
 }
 
 type Members = { on: string[]; scope: string[] }
-/** One loadout's keys brought up to date: member keys normalized and moved ones followed, legacy names with exactly one
- *  installed match turned into its member key. A member key no installed mod has follows the one mod Repak X renamed
- *  it to (its spaces as "_", same folder; xtra_respace.rs does tags and previews), and that mod's name goes in
- *  `relinked` (no `relinked`, no relink). Legacy names never do: they match across folders, and a scan that missed one
- *  could pick the wrong mod. Two members that would become one mod relink neither, in one loadout or across all of
- *  them (`contested`, from contestedTargets). `legacy: false` (a scan Rust held back) leaves legacy names as they are.
- *  Ambiguous and missing ones stay as they are (shown, never dropped, never matched). Returns the same object when
- *  nothing changes, so a second run is a no-op. Pure, apart from filling `relinked`. */
+/** brings a loadout's keys up to date: a moved or renamed member follows its one mod, a legacy name only when exactly one fits */
 export function resolveKeys<T extends Members>(l: T, byName: Map<string, string[]>, moved = new Map<string, string>(),
   { relinked, contested, legacy = true }: { relinked?: Set<string>; contested?: Set<string>; legacy?: boolean } = {}): T {
   const current = (k: string) => moved.get(memberKey(k)) ?? memberKey(k)

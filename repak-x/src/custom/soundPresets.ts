@@ -1,8 +1,4 @@
-// repakxtra: the Sounds tab's built-in sounds. The recordings live in assets/builtin-sounds, already leveled in the files
-// themselves: 48 kHz FLAC, the silence before the first sound cut (2 ms kept), each brought to the loudest one's integrated
-// loudness (-16.8 LUFS, pvz-kill) through a -1 dBFS limiter. The rest are made here from oscillators and noise (WebAudio,
-// offline at 48 kHz) and brought to the recordings' level as they render. A slot's Built-in menu plays one or puts it in
-// the slot, rendered to WAV like a dropped file.
+// repakxtra: built-in sounds: recordings already leveled to -16.8 LUFS, the rest rendered from oscillators and noise to match
 import xpOrb from '../assets/builtin-sounds/minecraft-xp-orb.flac'
 import pickUp from '../assets/builtin-sounds/minecraft-pick-up.flac'
 import successChime from '../assets/builtin-sounds/success-chime.flac'
@@ -93,8 +89,7 @@ export function loudness(b: AudioBuffer): number {
 const CEILING = 0.89 // -1 dBFS
 const MAX_SQUASH = 0.25 // the limiter takes peaks down 12 dB at most: past that a click turns into a buzz (18 dB gained under 1 dB)
 
-/** `b` times `gain` through a peak limiter: 3 ms look-ahead, 60 ms release, never above the ceiling. Returns the copy and
- *  the deepest gain the limiter applied (1 when it did nothing). */
+/** gain through a peak limiter (3 ms look-ahead, 60 ms release), never above the ceiling; returns the deepest gain it applied */
 function boost(b: AudioBuffer, gain: number): { out: AudioBuffer; squash: number } {
   const n = b.length, sr = b.sampleRate, chans = Array.from({ length: b.numberOfChannels }, (_, c) => b.getChannelData(c))
   const need = new Float32Array(n)
@@ -122,8 +117,7 @@ function boost(b: AudioBuffer, gain: number): { out: AudioBuffer; squash: number
   return { out, squash }
 }
 
-/** `b` brought up (or down) to `target` loudness, peaks held at -1 dBFS. A sound that would need its peaks taken down
- *  more than 12 dB stops there, a little quieter than the target. */
+/** brings `b` up or down to `target` loudness with peaks held at -1 dBFS; a sound needing more than 12 dB of peak cut stops quieter */
 function match(b: AudioBuffer, target: number): AudioBuffer {
   const now = loudness(b)
   if (!now) return b
@@ -148,8 +142,7 @@ let level: Promise<number> | null = null
 const target = () => level ??= Promise.all(PRESETS.flatMap(p => 'file' in p ? [decode(p.file).then(loudness)] : []))
   .then(l => Math.min(Math.max(...l), CEILING))
 
-/** A preset as audio at 48 kHz: a recording exactly as its file holds it, a recipe rendered in mono and brought to the
- *  recordings' level. */
+/** a preset as 48 kHz audio: a recording as its file holds it, a recipe rendered in mono and brought to the recordings' level */
 export async function renderPreset(p: Preset): Promise<AudioBuffer> {
   if ('file' in p) return decode(p.file)
   const c = new OfflineAudioContext(1, Math.ceil(p.seconds * 48000), 48000)

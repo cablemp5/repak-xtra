@@ -1,6 +1,4 @@
-// repakxtra: the file-name class councils keep finding (Unicode, a newline, trailing dots and spaces, reserved device names,
-// very long names, names that end in a mod ending themselves), checked with generated names. The same strategy as
-// xtra_bundle.rs mod_names on the Rust side. A failure prints its smallest name and the seed that replays it.
+// repakxtra: generated file names that break Windows rules: Unicode, trailing dots, reserved device names, very long names
 import fc from 'fast-check'
 import { flippedPath, memberKey, modBase, modsRoot, modStem, nameKey, rowName, setModsRoot } from './loadoutIdentity'
 

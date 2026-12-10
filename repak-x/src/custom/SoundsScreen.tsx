@@ -1,15 +1,4 @@
-// repakxtra: the Sounds tab (xtra_sounds.rs). Groups on the left (Combat, Killstreaks, Healing, Kill feed, Alerts,
-// Match, Announcer, and each hero's ult line as their team and their enemies hear it) with how many of their slots have a sound, the picked group's slots on the right. Drop an audio
-// file on a slot (or click it to browse), drop several files or a folder anywhere and files named like a slot fill
-// it. The page decodes each file (WebView2 reads .wav, .mp3, .ogg, .flac, and .m4a) to 48 kHz 16-bit WAV and the app
-// keeps it per slot. Make mod builds a mod from every filled slot and opens the install card. Compare with game plays the
-// game's own sound (that one needs the preview kit's decoder), the revert arrow puts the game's sound back.
-// Make mod is a maker, not one mod's switch: each build is a new pak handed to the install card (as the KO Editor's)
-// Built-in on a slot offers the app's own sounds (soundPresets.ts): play one, or pick it for the slot.
-// A slot's icon is its play button: hovered it shows Play, clicked it shows Stop at once (a load has no loader of its own, a
-// click on it cancels it), iconPhase says which. The page has no title row: search, the count, Add folder, and Clear all share one
-// toolbar row, as the Library's does, and Make mod sits at the bottom right where the KO Editor's Install does. The page follows
-// DESIGN.md's Page scale: a Library-style rail of group labels and rows, hairline slot rows, Built in and Upload as one joined control.
+// repakxtra: the Sounds tab: drop audio on a slot or a folder, then Make mod builds one pak from the filled slots
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type React from 'react'
 import { createPortal } from 'react-dom'
@@ -48,8 +37,7 @@ const DROP_HELP = 'Drop a file on a row, or a folder anywhere. A file named like
 
 const norm = (s: string) => s.toLowerCase().replace(/\.[a-z0-9]+$/, '').replace(/[^a-z0-9]/g, '')
 const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p
-/** The slot a file's name stands for: group and name ("Announcer Victory.wav"), or the name alone when only one slot has
- *  it ("Double kill.wav", while a plain "Victory.wav" fills neither Match's nor the announcer's) */
+/** the slot a file's name stands for: its group and name, or its name alone when only one slot has it */
 const slotFor = (path: string) => {
   const n = norm(fileName(path))
   const called = (names: (s: Slot) => string[]) => {
@@ -99,8 +87,7 @@ async function toWav(bytes: ArrayBuffer): Promise<{ wav: Uint8Array; cut: boolea
 
 /** The play under way: which `${slot}:yours` or `${slot}:game` it is, and whether its audio has started. */
 export type Playing = { key: string; started: boolean }
-/** The next play for a click on `key`, its audio starting, or it ending (or Stop). A click on the one loading or playing
- *  stops it, a click on another starts that one. A start that comes back for a play already replaced changes nothing. Pure. */
+/** the next play for a click: a click on the one loading or playing stops it, and a click on another starts that one */
 export function nextPlay(now: Playing | null, e: { t: 'click' | 'started'; key: string } | { t: 'ended' }): Playing | null {
   if (e.t === 'ended') return null
   if (e.t === 'started') return now?.key === e.key ? { key: e.key, started: true } : now
@@ -121,8 +108,7 @@ if (import.meta.env?.DEV) {
   console.assert(nextPlay(on, { t: 'ended' }) === null, 'back to rest when it ends')
 }
 
-/** Where a menu of height `h` goes beside a button (`top` and `bottom`), with its gap from the button and from the room's
- *  ends taken off: below it, else above it, else in the larger of the two, cut to what is there (it scrolls). Pure. */
+/** where a menu of height h goes beside its button: below, else above, else the larger room, cut to fit */
 export function menuPlace(b: { top: number; bottom: number }, room: { top: number; bottom: number }, h: number): { top: number; height: number } {
   const lo = room.top + 8, hi = room.bottom - 8
   const under = Math.max(b.bottom + 6, lo), over = Math.min(b.top - 6, hi) // the button itself can be outside: a window made smaller
@@ -145,10 +131,7 @@ const PRESET_COLUMNS = [
 ]
 const presetKey = (p: Preset) => `preset:${p.id}`
 
-/** A slot's Built-in menu: the app's own sounds in two columns, each with a play button to hear it and its name to pick it.
- *  In a portal under the button (fixed, or over it near the window's foot), so the scrolling slot list never clips it, and
- *  kept between the title bar and the log bar. Left and Right walk a line's four stops (play and name, then the next
- *  column's), Up and Down stay in the column. */
+/** a slot's Built-in menu sits in a portal so the scrolling list never clips it */
 function PresetMenu({ anchor, current, playing, onPick, onHear, onClose }: { anchor: HTMLElement; current?: string; playing: Playing | null; onPick: (p: Preset) => void; onHear: (p: Preset) => void; onClose: () => void }) {
   const menu = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState<{ top: number; right: number; height: number } | null>(null)
@@ -253,7 +236,7 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
   const inOrder = <T,>(run: () => Promise<T>): Promise<T> => { const p = writes.current.then(run); writes.current = p.catch(() => undefined); return p }
 
   const asked = useRef(0) // only the newest state read lands: a slower, older one never overwrites it
-  const lastRead = useRef<Promise<void>>(Promise.resolve()) // the newest state read
+  const lastRead = useRef<Promise<void>>(Promise.resolve())
   // repakxtra: a failed read says so once (slots would look empty, as if nothing was saved)
   const refresh = () => { const n = ++asked.current; return lastRead.current = invoke<State>('sounds_state').then(v => { if (n === asked.current) setSt(v) }).catch(e => { if (n === asked.current) alert.warning('Could not read your sounds', `The slots may look empty. ${String(e)}`, { action: { label: 'Try again', onClick: () => { void refresh() } } }) }) }
   /** Settles when the newest state read has (a read started meanwhile is waited for too): only then is the state on screen read back. */
@@ -264,7 +247,7 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
     return () => window.removeEventListener('preview-kit-changed', refresh)
   }, [])
 
-  const heard = useRef<{ ctx: AudioContext | null; src: AudioBufferSourceNode | null; token: number }>({ ctx: null, src: null, token: 0 }) // a Built-in menu preview
+  const heard = useRef<{ ctx: AudioContext | null; src: AudioBufferSourceNode | null; token: number }>({ ctx: null, src: null, token: 0 })
   /** Ends a Built-in menu preview, and one still rendering never starts. */
   const hush = () => {
     heard.current.token++
@@ -272,7 +255,7 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
     heard.current.src = null
   }
   useEffect(() => () => void heard.current.ctx?.close(), [])
-  useEffect(() => { if (playingNow.current?.key.startsWith('preset:')) stop() }, [menuFor?.slot.id]) // a menu closed (or opened on another slot) takes its preview with it
+  useEffect(() => { if (playingNow.current?.key.startsWith('preset:')) stop() }, [menuFor?.slot.id]) // a menu closed, or opened on another slot, takes its preview with it
   const stop = () => {
     playToken.current++
     hush() // one sound at a time: a slot's play and a menu preview never overlap
@@ -378,8 +361,7 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
     if (added) { cue('success'); alert.success(`${added} ${added === 1 ? 'sound' : 'sounds'} added`, left ? `${left} ${left === 1 ? 'file was' : 'files were'} not used: no slot matched, or another file filled it.` : undefined) }
   }
 
-  // Files dropped on the window: on a slot they fill it, anywhere else they fill the slots their names match.
-  // App.tsx leaves drops alone while this view shows (no install panel)
+  // files dropped on the window fill the slot under them, or else the slots their names match
   const slotAt = (pos?: { x: number; y: number }) => {
     if (!pos) return null
     const el = document.elementFromPoint(pos.x / devicePixelRatio, pos.y / devicePixelRatio)
@@ -432,7 +414,7 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
       setUnsetting(u => { const { [slot.id]: n = 1, ...rest } = u; return n > 1 ? { ...u, [slot.id]: n - 1 } : rest })
     }
   }
-  const [askClear, setAskClear] = useState(false) // Clear all's in-place confirm
+  const [askClear, setAskClear] = useState(false)
   const [clearing, setClearing] = useState(false)
   const clearingRef = useRef(false)
   const importing = batches > 0 || Object.keys(reading).length > 0

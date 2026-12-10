@@ -1,6 +1,4 @@
-// repakxtra: the Library header's view buttons folded into one, for when the header is narrow (the details panel is
-// open). theme.css swaps it in for the row of view buttons with a container query on the header (modheader), so the
-// title, the state tabs and the buttons stay on one row.
+// repakxtra: the Library's view buttons fold into one menu when the header is narrow, so the title, tabs and buttons stay on one row
 import { useEffect, useRef, useState } from 'react'
 import { Check, ChevronDown } from 'lucide-react'
 

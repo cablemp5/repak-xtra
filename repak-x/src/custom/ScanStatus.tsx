@@ -1,9 +1,4 @@
-// repakxtra: the mod checks' progress in the header (scanProgress.ts), their only sign (no toast). Shown only while a run
-// reads mods, or after one stopped with mods left. Click: a menu like the
-// Loadouts screen's Generate previews one, with the check and mod it is on, Pause and Cancel (or Resume once paused), what
-// stopping risks, and how to run the checks again.
-// Laws of UX: the work in progress stays in view (Doherty Threshold), and the count shows how far along it is
-// (Goal-Gradient Effect). A paused run stays listed until it is done (Zeigarnik Effect).
+// repakxtra: the mod checks' progress in the header, with no toast, and its count shows how far along the run is
 import { useEffect, useRef, useState } from 'react'
 import { AlertTriangle, Eye } from 'lucide-react'
 import { resumeScan } from './brokenMods'

@@ -1,7 +1,4 @@
-// repakxtra: Settings > Recently deleted (backend: xtra_trash.rs). A deleted mod waits in repakxtra's trash for 7 days,
-// then goes for good; here it can be put back where it was, or deleted now. The delete toast's Undo does the same for
-// the last delete. Deleted loadouts wait 7 days too (loadoutStore.ts deleteLoadout), listed below the mods: a separate
-// kind of recovery, kept in storage (no files move).
+// repakxtra: deleted mods wait 7 days in Recently deleted and can be put back where they were; deleted loadouts wait too
 import { useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { RotateCcw, Trash2 } from 'lucide-react'
@@ -124,9 +121,7 @@ export default function RecentlyDeleted() {
   )
 }
 
-/** `loading`: the trash above is still read, so both lists land together and nothing here jumps as the mods come in.
- *  Deleted loadouts: Restore puts one back where it was (its mods are not switched), Delete for good drops it and its
- *  pictures now. */
+/** both lists land together; Restore puts a deleted loadout back without switching its mods */
 function DeletedLoadouts({ loading }: { loading: boolean }) {
   const alert = useAlert()
   const items = useDeletedLoadouts()

@@ -1,5 +1,4 @@
-// repakxtra: which install of the game mods go in, when there are several (Steam, Epic Games, Loading Bay). First run's
-// step 1 and Setup's first card show the same rows: the recommended one first (xtra_installs.rs), the one in use marked.
+// repakxtra: the install the mods go in when several exist: the recommended one first, and the one in use marked
 import { useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { Check } from 'lucide-react'

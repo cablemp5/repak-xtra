@@ -54,8 +54,7 @@ const CustomDropdown = ({
             }
         };
 
-        // repakxtra: Esc closes an open menu first (before a page or dialog takes it)
-        // and focus goes back to its button, so a keyboard user keeps their place
+        // repakxtra: Esc closes an open menu first, and focus returns to its button for keyboard users
         const handleEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.stopPropagation(); setIsOpen(false); dropdownRef.current?.querySelector<HTMLElement>('.custom-dropdown-trigger')?.focus(); } };
 
         if (isOpen) {
