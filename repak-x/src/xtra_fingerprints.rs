@@ -93,7 +93,11 @@ pub fn hash(path: &Path) -> Option<String> {
 
 /// `hash`, unless `free` says no once it is this file's turn to be read (another reader can hold it up).
 fn hash_if(path: &Path, free: &dyn Fn() -> bool) -> Option<String> {
-    let _reading = crate::xtra_parse_guard::reading(path, &format!("{:?}", crate::mod_fingerprint(path))).ok().filter(|_| free())?;
+    let reading = crate::xtra_parse_guard::reading(path, &format!("{:?}", crate::mod_fingerprint(path))).ok()?;
+    if !free() {
+        reading.skip();
+        return None;
+    }
     let mut lines: Vec<String> = if let Some((utoc, _)) = part(path, "utoc") {
         let ucas = part(path, "ucas").map_or(0, |(_, m)| m.len());
         let mut l: Vec<String> = crate::utoc_utils::list_raw(&utoc).ok()?.iter().map(|f| hash_path(f).to_lowercase()).collect();

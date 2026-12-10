@@ -60,11 +60,21 @@ fn lists() -> MutexGuard<'static, Option<(Marks, Marks)>> {
 }
 
 /// Clears the marker when the read ends, also when it returns early or panics, and clears a suspect that read through.
-pub struct Reading(#[allow(dead_code)] MutexGuard<'static, ()>, String);
+pub struct Reading(#[allow(dead_code)] MutexGuard<'static, ()>, String, bool);
+
+impl Reading {
+    /// ends the turn without reading, so a suspect stays a suspect
+    pub fn skip(mut self) {
+        self.2 = false;
+    }
+}
 
 impl Drop for Reading {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(dir().join("repakxtra-reading-mod.txt"));
+        if !self.2 {
+            return;
+        }
         let mut s = lists();
         let suspects = &mut s.as_mut().unwrap().1;
         if suspects.remove(&self.1).is_some() {
@@ -98,7 +108,7 @@ pub fn reading(path: &Path, fingerprint: &str) -> Result<Reading, String> {
     if std::env::var("REPAKXTRA_CRASH_READING").is_ok_and(|p| !p.is_empty() && path.to_string_lossy().contains(&p)) {
         std::process::abort();
     }
-    Ok(Reading(guard, key(path)))
+    Ok(Reading(guard, key(path), true))
 }
 
 /// The skipped mods that are still there, as their current paths (an on or off copy of the one that ended the run).

@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { currentMonitor } from '@tauri-apps/api/window'
 import { invoke } from '@tauri-apps/api/core'
-import { Bell, ChevronDown, Droplets, EyeOff, Keyboard, Music, Tags, Trash2, TriangleAlert } from 'lucide-react'
+import { Bell, ChevronDown, Droplets, EyeOff, Keyboard, Music, Tags, Trash2 } from 'lucide-react'
 import type { useAlert } from '../components/AlertHandler'
 import { MotionGlobalConfig } from 'framer-motion'
 import Checkbox from '../components/ui/Checkbox'
@@ -60,7 +60,11 @@ export const PACK_ICON: Record<ThemeName, typeof Bell> = { default: Bell, mech: 
 const storageKey = (key: string) => `repakxtra.show.${key}`
 const listeners = new Set<() => void>()
 // the Loadouts screen's old card style button saved its own key: a saved 'over' carries into the Settings switch
-if (savedItem('repakxtra.loadoutCardStyle') === 'over' && savedItem(storageKey('cards-over')) === null) localStorage.setItem(storageKey('cards-over'), '1')
+const oldCardStyle = savedItem('repakxtra.loadoutCardStyle')
+if (oldCardStyle !== null) {
+  if (oldCardStyle === 'over' && savedItem(storageKey('cards-over')) === null) localStorage.setItem(storageKey('cards-over'), '1')
+  localStorage.removeItem('repakxtra.loadoutCardStyle')
+}
 
 /** A show/hide pref from what is saved: nothing saved is its default, else the saved '1' or '0'. */
 const resolvePref = (key: string, saved: string | null) => saved === null ? Boolean(PREFS.find(p => p.key === key)?.on) : saved === '1'
