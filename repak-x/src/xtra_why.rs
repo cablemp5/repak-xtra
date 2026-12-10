@@ -1,11 +1,5 @@
-//! repakxtra: Why isn't this mod working? (custom/WhyNotWorking.tsx). Everything, from files alone, that keeps one mod
-//! from showing in game: switched off, a missing .utoc or .ucas, a name without the _P the game needs, a mods folder
-//! outside the game, the bypass or Project Galacta missing, and other enabled mods that replace the same files at a
-//! higher priority (the conflict check compares only mods at the same priority, so an overridden mod never shows there).
-//! The frontend adds what it already knows: Broken, May crash, and Ban risk badges.
-//! Two passes: xtra_why_mod reads only this mod and the game folder (instant), xtra_why_overrides reads every enabled
-//! mod's file list (slow on a big library), so the dialog shows the first answers while the second pass runs.
-//! xtra_load_order gives Check Conflicts every enabled mod a higher priority one covers, and all it cannot order.
+//! repakxtra: finds, from files alone, what keeps one mod from showing in game. The mod and game folder are checked first (instant), then every enabled
+//! mod's file list (slow) The frontend adds the Broken, May crash and Ban risk badges, so the dialog shows the first answers while the second pass runs
 
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -39,8 +33,8 @@ impl Finding {
     }
 }
 
-/// Load order rank: a leading ! (Special) and the nines run (more nines load later and win). Only two mods with the
-/// same ! state and both numbered have an order the app sets (xtra_conflicts::ordered).
+/// load order rank: a leading ! marks Special, then the run of nines, since more nines load later and win
+/// Only two mods with the same ! state, both numbered, have an order the app sets (xtra_conflicts::ordered)
 fn rank(path: &Path) -> crate::xtra_conflicts::Rank {
     crate::xtra_conflicts::rank_of(path)
 }
@@ -72,10 +66,8 @@ fn own_checks(path: &Path, mods_dir: &Path) -> Vec<Finding> {
     out
 }
 
-/// Enabled mods that replace files this one has at a higher or the same priority, or in an order the app does not set
-/// (a Special (!) mod against one without it, or an unranked one). `others`: (path, file keys) of every other enabled
-/// mod. Each problem carries Load on top: one priority above the highest mod that wins or ties, so one click fixes them
-/// all. It never adds or removes a ! (set_mod_priority keeps it).
+/// enabled mods that win, tie, or sit in an order the app does not set on a shared file, each with a Load on top fix
+/// Load on top is one priority above the highest mod that wins or ties, and it never adds or removes a ! (Special)
 fn overrides(path: &Path, mine: &HashSet<String>, others: &[(PathBuf, HashSet<String>)]) -> Vec<Finding> {
     use std::cmp::Ordering::*;
     let a = rank(path);
@@ -119,9 +111,7 @@ pub struct Hidden {
     files: Vec<String>,
 }
 
-/// Every pair where an enabled mod replaces files of another at a higher priority, so the lower one is hidden there.
-/// Only pairs whose order the app sets (xtra_conflicts::ordered): a ! mod against one without it, or an unranked one,
-/// is left out, as in `overrides`.
+/// every pair where a higher priority mod hides another, counting only pairs whose order the app sets
 fn hidden_pairs(mods: &[(PathBuf, Arc<Vec<String>>)]) -> Vec<Hidden> {
     let ranks: Vec<_> = mods.iter().map(|(p, _)| rank(p)).collect();
     let mut owners: HashMap<String, Vec<usize>> = HashMap::new();
@@ -239,8 +229,8 @@ pub struct LoadOrder {
     hidden: Vec<Hidden>,
     /// two enabled mods that share files at the same priority: a higher number orders them
     tied: Vec<(String, String)>,
-    /// two enabled mods that share a file in an order the app does not know: a ! mod against one without it, an unranked
-    /// one, one of the app's own files, or a file only a hybrid's .pak holds
+    /// two enabled mods sharing a file in an order the app cannot know: a ! mod against a plain one, an unranked one, or one of the app's own files
+    /// Also a file only a hybrid mod's .pak holds
     unsure: Vec<(String, String)>,
     /// what could not be read whole (a mod, or a folder): it may share anything
     unread: Vec<String>,
@@ -268,8 +258,8 @@ fn held(pak: &Path, container: impl Fn(&Path) -> Option<Arc<Vec<String>>>, pak_l
     Some(Held { path: pak.to_path_buf(), files, raw })
 }
 
-/// Every two mods that share a file, as (tied, unsure). A pair with a known order and nothing else between them is in
-/// `hidden_pairs` and in neither. `own`: a file the app manages, whose order is its own business.
+/// every two mods sharing a file, as (tied, unsure). A pair with a known order and nothing between them is in hidden_pairs and in neither
+/// own marks a file the app manages, whose order is the app's own business
 fn overlaps(mods: &[Held], own: impl Fn(&Path) -> bool) -> (Vec<(String, String)>, Vec<(String, String)>) {
     let mut owners: HashMap<&str, Vec<(usize, bool)>> = HashMap::new(); // key -> (mod, only in its .pak)
     for (i, m) in mods.iter().enumerate() {

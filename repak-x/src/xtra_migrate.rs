@@ -1,8 +1,5 @@
-//! repakxtra: the move from a zip copy to the installed one. The update (xtra_updater.rs RUN_INSTALLER) installs the app
-//! and starts the installed copy with REPAKXTRA_MOVED_FROM set to the old exe. Once that copy's window has loaded as the
-//! right edition (xtra_started_ok), it points the shortcuts that opened the old exe at itself, makes a Start menu entry
-//! when it has none, and leaves the old folder a note (MOVED.txt) and repakxtra-moved-to.json. A later start of the old exe opens the
-//! installed copy instead (moved_to). The old folder is kept: a later release deletes it.
+//! repakxtra: after an update's first start, shortcuts to the old exe point at the installed copy and the old folder gets a note
+//! Runs only once the window has loaded as the right edition; the old folder is kept until a later release deletes it
 
 use std::path::{Path, PathBuf};
 
@@ -43,9 +40,7 @@ fn moved_to_in(dir: &Path, me: &Path) -> Option<PathBuf> {
     (to.is_file() && !same_path(&to, me) && edition_of(to.parent()?).as_deref() == Some(crate::xtra_edition::NAME)).then_some(to)
 }
 
-/// Points every shortcut whose target is RX_OLD at RX_NEW (the desktop, the Start menu with its folders, and taskbar
-/// pins), then makes RX_MENU when it is missing. Paths only through the environment, as xtra_shortcut.rs does. Prints
-/// how many it moved.
+/// points shortcuts at the new exe, passing paths only through the environment so no path can break the script
 const MOVE_SHORTCUTS: &str = r#"
 $ErrorActionPreference = 'Stop'
 $shell = New-Object -ComObject WScript.Shell
@@ -65,8 +60,7 @@ if ($env:RX_MENU -and -not (Test-Path -LiteralPath $env:RX_MENU)) { Point ($shel
 "$moved"
 "#;
 
-/// Called once the window has loaded: finishes a move the update started (see the module notes). Once per move.
-/// `accepted`: waits until the update's script has kept this install (xtra_updater.rs started_ok_in).
+/// waits until the update's script has kept this install before finishing the move, which runs once
 pub fn after_start(accepted: impl FnOnce() -> bool + Send + 'static) {
     let Some(old) = std::env::var_os(MOVED_FROM).map(PathBuf::from) else { return };
     std::env::remove_var(MOVED_FROM); // never handed on to what this copy starts

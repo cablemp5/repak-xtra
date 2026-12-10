@@ -17,7 +17,6 @@ pub async fn merge_mods_for_hybrid(
 
     let _ = window.emit("install_log", "[Merge] Merge complete, parsing new folder...");
 
-    // Parse the merged directory
     let parse_result = crate::parse_dropped_files(
         vec![persisted_temp_path.to_string_lossy().to_string()],
         state,

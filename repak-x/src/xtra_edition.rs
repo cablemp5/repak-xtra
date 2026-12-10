@@ -7,7 +7,7 @@ pub fn asset_name(version: &semver::Version) -> String {
     format!("repak-xtra-{NAME}-v{version}-windows.zip")
 }
 
-/// The installer published beside that zip (build.ps1). Copies from before it only know the zip.
+/// the installer is published beside the zip (build.ps1); builds without it know only the zip
 pub fn setup_name(version: &semver::Version) -> String {
     format!("repak-xtra-{NAME}-v{version}-windows-setup.exe")
 }

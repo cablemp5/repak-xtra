@@ -1,7 +1,5 @@
-//! repakxtra: Rotate in 3D (custom/viewer3d) and the texture check, both made by the preview kit (kit 19 and newer):
-//! `--viewer` writes %APPDATA%\repakxtra\previews\<key>.3d\ (model.glb, Materials, tex, textures.json, idle.json and
-//! idle.bin, props.json), `--texcheck` writes previews\texcheck.json and prints a TEXCHECK line per mod. Both runs hold
-//! the same reservation as previews (xtra_previews.rs), so they never run beside a preview run or a kit install.
+//! repakxtra: Rotate in 3D and the texture check, both run by the preview kit (kit 19 and newer) under the same reservation as previews
+//! --viewer writes previews\\<key>.3d\\ (model.glb, Materials, tex, textures.json, idle.json, idle.bin, props.json). --texcheck writes previews\\texcheck.json
 
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -11,15 +9,13 @@ use tauri::{AppHandle, Emitter, State};
 
 use crate::xtra_previews::{app_usmap, busy_text, generator_command, log_generator, previews_dir, reserve, valid_key};
 
-/// A file of a viewer export, <key>.3d\<file>: `file` is a relative path of plain names (model.glb, tex/T_a.png,
-/// Materials/MI_a.json, props/SK_x/idle.bin), so it never leaves that folder.
+/// a file of a viewer export, a relative path of plain names, so it never leaves that folder
 fn viewer_path(key: &str, file: &str) -> Option<PathBuf> {
     let plain = |p: &str| !p.is_empty() && p != "." && p != ".." && p.chars().all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c));
     (valid_key(key) && file.split('/').all(plain)).then(|| previews_dir().join(format!("{key}.3d")).join(file.replace('/', "\\")))
 }
 
-/// Where a file of an export lives: its own folder, else (kit 20) the skin's shared part, previews\3d-base\<base>\, that
-/// texture and material mods on one mesh share (model.glb, idle.json, idle.bin), named by model.json's "base".
+/// a file lives in its own export folder, or in the shared 3d-base folder that mods on one mesh share
 fn viewer_file(key: &str, file: &str) -> Option<PathBuf> {
     let own = viewer_path(key, file)?;
     if own.is_file() || file == "model.json" {
@@ -29,9 +25,8 @@ fn viewer_file(key: &str, file: &str) -> Option<PathBuf> {
     Some(previews_dir().join("3d-base").join(base_of(&model)?).join(file.replace('/', "\\")))
 }
 
-/// model.json's "base" when it is a kit base key (16 hex digits), so it never names a path outside 3d-base.
-/// Whether a .glb's JSON chunk names a material "None": a slot whose material the export could not load.
-/// Reads the JSON chunk only (a few hundred KB), not the whole file (up to 30 MB of mesh and animation).
+/// model.json's base must be a kit base key (16 hex digits), so it never names a path outside 3d-base
+/// Whether a glb names a slot's material None (the export could not load it). It reads only the JSON chunk, a few hundred KB, not up to 30 MB
 fn glb_has_unnamed_slot(glb: &std::path::Path) -> bool {
     use std::io::Read;
     let Ok(mut f) = std::fs::File::open(glb) else { return false };
@@ -63,10 +58,8 @@ pub fn get_viewer_file(key: String, file: String) -> Result<tauri::ipc::Response
     std::fs::read(path).map(tauri::ipc::Response::new).map_err(|e| e.to_string())
 }
 
-/// How many 3D exports stay on disk, the ones opened last. One is 10 to 100 MB (the mesh and every texture as PNG), so
-/// without a cap the folder grew by that much per mod and loadout ever opened. An export past the cap is made again in
-/// 10 to 60 s when it is opened. The parts skins share (3d-base) stay while a kept export uses them. (12 was too few:
-/// going through 14 loadouts in turn made every one again.)
+/// the 24 most recently opened 3D exports stay on disk (one is 10 to 100 MB), since fewer made every loadout's export again
+/// An export past the cap is made again in 10 to 60 s when opened. The shared 3d-base parts stay while a kept export uses them
 const KEEP_EXPORTS: usize = 24;
 /// How many Default skin exports (default-<mesh>.3d) stay on disk beside them, the ones opened last.
 const KEEP_DEFAULTS: usize = 12;
@@ -77,8 +70,7 @@ fn past_keep(mut rows: Vec<(String, std::time::SystemTime)>, keep: usize) -> Vec
     rows.into_iter().skip(keep).map(|r| r.0).collect()
 }
 
-/// After an export is made: deletes the exports opened longest ago beyond KEEP_EXPORTS (never `current`, the one just
-/// made), then every shared base no export left names.
+/// after an export is made, deletes the exports opened longest ago beyond the cap (never the one just made), then the shared bases none uses
 fn prune_exports(current: &str) {
     let dir = previews_dir();
     let exports = || -> Vec<PathBuf> {
@@ -88,8 +80,7 @@ fn prune_exports(current: &str) {
         let used = std::fs::metadata(p.join("used")).or_else(|_| std::fs::metadata(p.join("model.json"))).and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
         (p.file_name().unwrap_or_default().to_string_lossy().to_string(), used)
     }).collect();
-    // the game's own skins (Default skin, made behind every open view) keep a cap of their own: counted with the mods,
-    // each view's default pushed a mod out and an evicted default was made again in the background
+    // the game's default skins get their own cap, so a default never pushes a mod out of the mods' cap
     let (defaults, mods): (Vec<_>, Vec<_>) = rows.into_iter().partition(|r| r.0.starts_with("default-"));
     for name in past_keep(mods, KEEP_EXPORTS - 1).into_iter().chain(past_keep(defaults, KEEP_DEFAULTS - 1)) {
         let _ = std::fs::remove_dir_all(dir.join(name));
@@ -105,11 +96,8 @@ fn prune_exports(current: &str) {
     }
 }
 
-/// Whether an export's physics.json is this version's (v 2: with the KawaiiPhysics chains). An older or missing one
-/// reads as not made, so the export is made again.
-/// A Spider-Man export whose idle is his Lobby_Stand_Idle hangs him upside down from his web. Kit 21 takes the first
-/// lobby idle that stands, so with that kit installed such an export is made again (never with an older kit, which
-/// would only make the same one on every open).
+/// made again when its physics.json is missing or older than v 2 (the KawaiiPhysics chains)
+/// A Spider-Man export whose idle hangs him upside down is made again with kit 21 or newer, which picks a standing idle. An older kit would make the same one
 fn hangs(model: &serde_json::Value) -> bool {
     crate::xtra_kit::installed_version().is_some_and(|v| v >= 21) && hangs_upside_down(model)
 }
@@ -121,9 +109,7 @@ fn physics_current(export: &Path) -> bool {
     std::fs::read(export.join("physics.json")).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()).is_some_and(|p| p["v"].as_u64().unwrap_or(0) >= 3)
 }
 
-/// The mod files an export was made from, as the app sees them: each path (lowercase), size and modified time. Written
-/// beside the export (stamp.json) when it is made, so a renamed mod (its priority changes with its name), an edited one,
-/// or a loadout that gained or lost a mod reads as stale and is made again.
+/// the mod files an export was made from, so a renamed, edited, or changed loadout reads as stale
 fn stamp_of(paths: &[String]) -> serde_json::Value {
     let mut rows: Vec<serde_json::Value> = paths.iter().map(|p| {
         let m = std::fs::metadata(p).ok();
@@ -135,10 +121,8 @@ fn stamp_of(paths: &[String]) -> serde_json::Value {
     serde_json::Value::Array(rows)
 }
 
-/// What Rotate in 3D finds for a key: "ready" (an export made from exactly these `paths`, the mod files it shows, as
-/// they are now; with no paths, any export), "stale" (they changed since), "overridden" (the last preview found the game's own mesh winning: the kit's index.json
-/// for a mod, a loadout's <key>.json), "none" (its last preview found no character: a VFX, UI, sound or animation mod),
-/// or "missing".
+/// ready (made from exactly these paths as they are now. With no paths, any export), stale (they changed since), or missing
+/// overridden (the game's own mesh wins: the kit's index.json or a loadout's <key>.json), none (no character: a VFX, UI, sound or animation mod)
 #[tauri::command(async)]
 pub fn viewer_state(key: String, paths: Vec<String>) -> &'static str {
     if !valid_key(&key) {
@@ -153,10 +137,8 @@ pub fn viewer_state(key: String, paths: Vec<String>) -> &'static str {
         let base_gone = base_of(&model).is_some_and(|b| !dir.join("3d-base").join(b).join("model.glb").is_file());
         // model.json v2: the export carries the lobby rig, the show rim and the master's defaults; older ones are made again
         let old = model["v"].as_u64().unwrap_or(1) < 2;
-        // a slot the glTF export could not load ("None", drew white): made again once the kit names such slots (slots.json)
-        // a lobby model made before the kit wrote its physics (hair and cloth swing, pose drivers): made again once
-        // (and once more for its v 2: the KawaiiPhysics chains that swing most hair and skirts, and the pose drivers' settings,
-        // and for its v 3: additive pose assets and how far a chain lags behind a turn)
+        // made again once when a glb slot is unnamed (the kit names such slots in slots.json), or when a lobby model predates the kit's physics
+        // Physics v 2 adds the KawaiiPhysics chains, v 3 adds additive pose assets and how far a chain lags a turn, and a model.json below v 2 is made again
         let no_physics = model["lobby"] == true && !physics_current(&export);
         let unnamed = || !export.join("slots.json").is_file() && glb_has_unnamed_slot(&export.join("model.glb")); // last: it reads the file
         return if !base_gone && !old && !no_physics && !hangs(&model) && !unnamed() && (paths.is_empty() || read(export.join("stamp.json")) == stamp_of(&paths)) { "ready" } else { "stale" };
@@ -180,10 +162,8 @@ pub fn viewer_state(key: String, paths: Vec<String>) -> &'static str {
     "missing"
 }
 
-/// The kit run with `extra` (--viewer or --texcheck) for these mods (`jobs` = [folder, mod key] pairs) and loadout
-/// (`set`): its stdout lines go to `line` as they come, its notes and errors to the app's Logs. Err: the reservation
-/// is taken (busy_text), the kit is missing, or it did not start.
-/// `wanted`: whether a texture check still is (asked until it has the kit).
+/// runs the kit (--viewer or --texcheck) for these mods, sending its output lines as they come, while its notes and errors go to the Logs
+/// Err when the reservation is taken, the kit is missing, or it did not start. wanted is asked until the texture check has the kit
 fn run_kit(who: &'static str, extra: &str, jobs: &[(String, String)], set: Option<&str>, more: &[&str], paks: Option<PathBuf>, wanted: &dyn Fn() -> bool, mut line: impl FnMut(&str)) -> Result<bool, String> {
     if let Some(bad) = jobs.iter().map(|(_, k)| k.as_str()).chain(set).find(|k| !valid_key(k)) {
         return Err(format!("Invalid preview key: {bad}"));
@@ -236,14 +216,10 @@ fn run_kit(who: &'static str, extra: &str, jobs: &[(String, String)], set: Optio
     Ok(ok)
 }
 
-/// The kit's reservation (xtra_previews.rs reserve), waiting out a background texture check (it runs 5 mods at a time)
-/// or a 3D export (up to 3 minutes, the default skin made behind an open view). A texture check's batches take
-/// seconds, so a click on Rotate in 3D or Generate preview meanwhile starts right after it instead of failing.
-/// Anything else holding it (a preview run, a kit install) is answered at once.
+/// waits out a background texture check or 3D export, so a click starts after it. Other holders are answered at once
 pub(crate) fn reserve_waiting(who: &'static str) -> Result<crate::xtra_previews::Hold, &'static str> {
     use std::sync::atomic::Ordering;
-    // the background prepare (prepare_mod_viewer): the kit now or not at all, never ahead of a click waiting for it and
-    // never stopping a texture check
+    // a background prepare gets the kit now or not at all: never ahead of a waiting click, never stopping a texture check
     if who == "prepare" {
         return if WAITERS.load(Ordering::SeqCst) > 0 { Err("prepare") } else { crate::xtra_previews::reserve(who) };
     }
@@ -272,8 +248,7 @@ pub(crate) fn reserve_waiting(who: &'static str) -> Result<crate::xtra_previews:
                 }
                 std::thread::sleep(std::time::Duration::from_millis(200))
             }
-            // the default skin exported in the background behind an open 3D view (Rotate3D.tsx): the click waits its
-            // turn instead of answering "The 3D model is being prepared"
+            // a click waits its turn behind the default skin's background export, instead of failing
             Err("viewer" | "prepare") if who != "texcheck" && std::time::Instant::now() < until => std::thread::sleep(std::time::Duration::from_millis(200)),
             other => {
                 if stopped {
@@ -285,8 +260,7 @@ pub(crate) fn reserve_waiting(who: &'static str) -> Result<crate::xtra_previews:
     }
 }
 
-/// The kit for a texture check: a paused one's kit still ends its current mod, so the resumed one waits for it, while it is
-/// `wanted` and no click waits (one that comes meanwhile goes first).
+/// a paused texture check's kit ends its current mod, and a click that comes meanwhile goes first
 fn reserve_texcheck(wanted: &dyn Fn() -> bool) -> Result<crate::xtra_previews::Hold, &'static str> {
     let until = std::time::Instant::now() + std::time::Duration::from_secs(180);
     loop {
@@ -307,9 +281,8 @@ fn paks_of(state: &State<'_, Arc<Mutex<crate::AppState>>>) -> Option<PathBuf> {
     state.lock().unwrap().game_path.parent().map(Path::to_path_buf)
 }
 
-/// Makes the 3D export for one mod (or a loadout's mods with `set`): "ready", "none" (nothing to show in 3D),
-/// "overridden" (the game's own mesh wins) or "failed" (the error is in Logs). The kit's steps come as
-/// `mod-viewer-stage` events (custom/previewStages.ts words) while it works. Err: busy or no kit, said plainly.
+/// makes the 3D export and returns ready, none (nothing to show in 3D), overridden (the game's own mesh wins) or failed (the error is in Logs)
+/// Its steps come as mod-viewer-stage events. Err when busy or without a kit, said plainly
 #[tauri::command]
 pub async fn generate_mod_viewer(app: AppHandle, paths: Vec<String>, set: Option<String>, state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<String, String> {
     let jobs = jobs_of(&paths);
@@ -349,10 +322,8 @@ pub async fn generate_mod_viewer(app: AppHandle, paths: Vec<String>, set: Option
     .map_err(|e| e.to_string())?
 }
 
-/// Gets a 3D view of these mods (or a loadout with `set`) ready before it is asked for: an encrypted mod in it unpacked and
-/// the exporter started (the kit's --viewer --prepare, preview_fixes/speed.py prepare_viewer). A loadout page or a mod's
-/// details call it while open, so a first Rotate in 3D of an encrypted mod skips the unpack (20 to 24 s with no helper
-/// open, 8 s after this). Quiet: when the kit is busy or missing, nothing is prepared and the click works as before.
+/// unpacks an encrypted mod and starts the exporter ahead of the click, so Rotate in 3D takes 8 s instead of 20 to 24
+/// Quiet: when the kit is busy or missing, nothing is prepared and the click works as before
 #[tauri::command]
 pub async fn prepare_mod_viewer(paths: Vec<String>, set: Option<String>, state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<(), String> {
     if crate::is_game_process_running() {
@@ -367,9 +338,7 @@ pub async fn prepare_mod_viewer(paths: Vec<String>, set: Option<String>, state: 
     .map_err(|e| e.to_string())
 }
 
-/// The game's own skin of a mesh, no mod mounted (the viewer's Default skin), exported once as default-<mesh>.3d
-/// (the kit's --viewer --target, preview_fixes/viewer_lobby.py). Returns its key; the kit's steps go out as
-/// mod-viewer-stage like a mod's export. An export from before model.json v2 is made again.
+/// exports the game's own skin of a mesh once, as default-<mesh>.3d; a model.json older than v2 is made again
 #[tauri::command]
 pub async fn generate_default_viewer(app: AppHandle, target: String, state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<String, String> {
     let name = target.rsplit('/').next().unwrap_or_default().to_string();
@@ -403,17 +372,14 @@ pub async fn generate_default_viewer(app: AppHandle, target: String, state: Stat
     .map_err(|e| e.to_string())?
 }
 
-/// Checks these mods' textures with the kit (`--texcheck`, cached by the mod's files in texcheck.json, so an
-/// unchanged mod costs nothing). Returns how many have textures the game cannot read. The Library calls it a few mods
-/// at a time, so the reservation is free again within seconds when Generate preview is clicked meanwhile.
+/// checks textures with the kit, cached per mod file in texcheck.json, a few mods at a time so a click is not held long
 #[tauri::command]
 pub async fn run_texcheck(app: AppHandle, paths: Vec<String>, state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<usize, String> {
     let paks = paks_of(&state);
     // Pause ends it here, the kit ends its current mod by itself (xtra_previews.rs pause_texture_check)
     let (asked, gone) = crate::xtra_uat_cli::asked();
     let answer = crate::xtra_vfx::unless_held(tauri::async_runtime::spawn_blocking(move || {
-        // mods the kit already answered (or could not check) for these files and this game build: no kit start for
-        // them, so most Library scans start none, and a game update asks again
+        // mods the kit already answered for these files and this game build get no kit start
         let game = paks.as_deref().map(|p| crate::xtra_broken::build_key(&crate::xtra_broken::game_containers(p))).unwrap_or_default();
         let seen_path = previews_dir().join("texcheck-seen.json");
         // a paused check's kit can still be ending beside a resumed one: each adds its own answers to what is there by then
@@ -474,8 +440,7 @@ fn jobs_of(paths: &[String]) -> Vec<(String, String)> {
     }).collect()
 }
 
-/// A mod's .utoc, as the kit pairs them (mod_previews.py installed): X.pak, X.bak_repak, X.pak_disabled and an older
-/// Repak's X.pak.bak_repak all belong with X.utoc.
+/// the kit pairs X.pak, X.bak_repak, X.pak_disabled and an older X.pak.bak_repak with X.utoc
 fn utoc_of(path: &Path) -> PathBuf {
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let lower = name.to_lowercase();
@@ -488,8 +453,7 @@ fn texcheck_store() -> serde_json::Value {
     std::fs::read_to_string(previews_dir().join("texcheck.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
 }
 
-/// The kit's texture check entry for a mod, when its .utoc size and time still match (the kit's signature fields 2 and
-/// 3), so an edited mod is never judged by its older files.
+/// the kit's texture check entry, used only while the .utoc size and time still match
 fn texcheck_entry<'a>(store: &'a serde_json::Value, path: &Path) -> Option<&'a serde_json::Value> {
     let entry = store.get(kit_key(&utoc_of(path)))?;
     let meta = std::fs::metadata(utoc_of(path)).ok()?;
@@ -515,9 +479,7 @@ fn kit_key(path: &Path) -> String {
     s
 }
 
-/// Broken reasons from the kit's texture check (texcheck.json) for these mods: (mod path, reason). Only a result whose
-/// .utoc size and time still match the mod (the kit's signature fields 2 and 3), so an edited mod is never judged by
-/// its older files.
+/// returns (mod path, reason) pairs from the kit's texture check, used only while the .utoc still matches the result
 pub(crate) fn texcheck_reasons(mod_paths: &[String]) -> Vec<(String, String)> {
     let store = texcheck_store();
     mod_paths.iter().filter_map(|p| {

@@ -1,12 +1,5 @@
-//! repakxtra: built-in mods, made by the app from the installed game's own data tables, so they follow every game update
-//! without a download. Skip startup logos turns off every region flag of MarvelLogoVideoTable: a same-size edit, the
-//! game's own .uasset header is kept, only the rebuilt .uexp changes, and every changed byte is checked before anything
-//! is packed (the same checks as the mod script it comes from, tools/bp/skip_logo_movies.py).
-//! The paks live in ~mods/.repakxtra-builtin: the library scan skips .repakxtra- folders (xtra_bundle::not_staging), so
-//! loadouts, bulk switches and Repak X never see or toggle them. Off sets the .pak aside as .bak_repak (the game skips
-//! it, as any mod turned off), and on puts it back when it still fits: made for this game build. Only a game update
-//! rebuilds. A build is stale when the game's containers change
-//! (xtra_broken::build_key), so the frontend's start-up refresh rebuilds it.
+//! repakxtra: built-ins are made from the game's data tables in ~mods/.repakxtra-builtin, which the library skips
+//! a build is stale when the game containers change (build_key); off moves the .pak to .bak_repak, on restores it if it fits this build
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -25,8 +18,7 @@ pub(crate) const FOLDER: &str = ".repakxtra-builtin";
 const SKIN: &str = "Marvel/Content/Marvel/Data/DataTable/MarvelHeroSkinTable";
 const LOGO: &str = "Marvel/Content/Marvel/Data/DataTable/UI/Login/MarvelLogoVideoTable";
 const LOGO_FLAGS: [&str; 4] = ["bUsedInCn", "bUsedInHkMoTw", "bUsedInJpKr", "bUsedInEnRegion"];
-/// The photosensitivity warning before the login screen: it moves on once its progress bar (Anim_ProgressBar, 4.75 s)
-/// has filled. Skip startup logos hides its root and shortens that animation to a tick.
+/// the warning moves on once its 4.75 s progress bar fills; the skip hides its root and shortens the bar to a tick
 const WARN: &str = "Marvel/Content/Marvel/UI/Blueprints/Login/WBP_Login_Panel_Warn";
 pub const SKIP_INTRO: &str = "skip-intro-movies";
 const IDS: [&str; 1] = [SKIP_INTRO];
@@ -45,21 +37,17 @@ async fn wait_for_build(id: &str) {
     }
 }
 
-/// Builds that failed in this run (`id|made_for`): the automatic checks (start, focus, the game closing) leave them
-/// alone until the game build or the app run change, so a failing build is not redone on every focus.
-/// The switch and Try again still build them.
+/// builds that failed this run are left alone by automatic checks until the game build or app run changes; the switch still retries
 static FAILED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
 /// What a build of `id` is made from: the game build (a kept build and a failed try are keyed on it).
 fn made_for(id: &str, build: &str) -> String {
-    // repakxtra: and the recipe and the saved USMAP, so a kept build from an older recipe or USMAP is made again, and a
-    // failure is tried again with a new USMAP
+    // repakxtra: keyed on the recipe and saved USMAP too, so an older one is rebuilt, and a failure retries with a new USMAP
     let usmap = crate::vfx_updater::commands::saved_usmap_path().map(|u| Path::new(&u).file_name().unwrap_or_default().to_string_lossy().to_string()).unwrap_or_default();
     format!("{build}|r{}|{usmap}", recipe(id))
 }
 
-/// repakxtra: the files a build in progress left out for want of a newer USMAP (that USMAP's file name and how many),
-/// saved with the build only once it is in the game (or kept for the next try), never before
+/// repakxtra: the files a build left out for want of a newer USMAP (its file name and count), saved with the build only once it is in the game
 static WAITED: std::sync::Mutex<Vec<(String, Option<String>, usize)>> = std::sync::Mutex::new(Vec::new());
 
 fn take_waited(id: &str) -> (Option<String>, usize) {
@@ -99,8 +87,7 @@ struct Saved {
     summary: Option<String>,
     #[serde(default)]
     error: Option<String>,
-    /// repakxtra: the last build left out game files a patch newer than this USMAP (its file name) rewrote. Once another
-    /// USMAP is saved the build is out of date, and the next refresh builds it with everything
+    /// repakxtra: the last build left out files a patch newer than this USMAP rewrote: a newer saved USMAP makes it stale
     #[serde(default)]
     waited_usmap: Option<String>,
     /// How many of its game files that build left out (waited_usmap)
@@ -114,8 +101,7 @@ struct Saved {
     other: serde_json::Map<String, Value>,
 }
 
-/// How a built-in is built, raised whenever an app update changes what its build makes, so that built-in rebuilds once
-/// after the update (and the others do not).
+/// bumped when an app update changes what a built-in makes, so it rebuilds once after the update and the others do not
 fn recipe(id: &str) -> u32 {
     match id {
         // 3: the warning widget hidden as well as shortened. 4: its texts, images, and bar blacked out and collapsed too
@@ -168,8 +154,7 @@ fn load() -> HashMap<String, Saved> {
     std::fs::read_to_string(store_path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
 }
 
-/// In the built-ins folder. Another app's built-ins there show in the Library as ordinary mods, but keep the name and
-/// place that app looks for them under.
+/// another app's built-ins here show as ordinary mods in the Library, under the name and place that app looks for
 pub(crate) fn in_folder(path: &Path) -> bool {
     path.parent().and_then(Path::file_name).is_some_and(|n| n == FOLDER)
 }
@@ -187,8 +172,7 @@ pub(crate) fn fixed_place(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Another app's built-in made for an older game build than the installed one, as that app saved it in the shared state:
-/// nothing here rebuilds it, and an old table edit can crash the game. The words for the Library's warning, or None.
+/// another app's built-in for an older game build is left alone (an old table edit can crash the game); returns the Library's warning text, or None
 pub(crate) fn outdated_elsewhere(path: &Path, paks: &Path) -> Option<String> {
     if !in_folder(path) || is_own(path) {
         return None;
@@ -224,8 +208,7 @@ fn update<R>(f: impl FnOnce(&mut HashMap<String, Saved>) -> R) -> Result<R, Stri
     Ok(r)
 }
 
-/// The other edition's older builds read every entry with these two lists (no serde defaults there): an entry made here
-/// gets them empty, so that app can still read the file.
+/// the other edition's older builds need these two lists on every entry, so they are written empty
 fn compat(all: &mut HashMap<String, Saved>) {
     for s in all.values_mut() {
         for k in ["excluded", "heroes"] {
@@ -268,8 +251,7 @@ fn parked(dir: &Path, id: &str) -> PathBuf {
     dir.join(format!("{}.bak_repak", stem(id)))
 }
 
-/// The files on disk were made for this game build. A newer recipe counts too: the other edition sharing this folder may
-/// build one, and rebuilding it back on every switch between the apps would take a minute each time.
+/// fits when made for this game build at this recipe or newer, so two editions sharing the folder do not rebuild on each switch
 fn fits(id: &str, s: &Saved, build: &str) -> bool {
     s.built_for.as_deref() == Some(build) && !usmap_moved(s) && s.built_recipe >= recipe(id)
 }
@@ -355,12 +337,8 @@ fn edit_logo_table(d: &mut Value) -> Result<usize, String> {
     Ok(flipped)
 }
 
-/// The warning's progress bar cut to one tick: every frame number at its end (the section, its curve key, the evaluation
-/// field and the cached times: the last frame, and the playback range's exclusive bound one past it) becomes 1 (and 2).
-/// Same-size, in place. The end is read from the decoded animation. Outside the animation's compiled copy (CompiledData,
-/// which the JSON shows only as raw bytes, and which the game plays from) the raw file must hold exactly as many of those
-/// values as the decoded one, so a changed layout stops the build. `header`: the .uasset's length (export offsets count
-/// from its start). Returns how many values changed.
+/// the progress bar's frame numbers become 1 or 2 in place, same size; the end comes from the decoded animation
+/// a changed CompiledData layout stops the build; header is the .uasset length (export offsets count from it); returns the count changed
 fn shorten_warning(doc: &Value, raw: &mut [u8], header: usize) -> Result<usize, String> {
     let range = doc["Exports"].as_array().into_iter().flatten()
         .filter(|e| e["ObjectName"] == "Anim_ProgressBar")
@@ -466,8 +444,7 @@ fn black(v: &mut Value) {
     }
 }
 
-/// The fallback if the game ever shows the warning anyway: every text, image, and bar is black and collapsed, except
-/// the black backdrop (an image already pure black), so the screen stays black. Returns the edited exports' indices.
+/// fallback if the game shows the warning anyway: everything is black and collapsed, so the screen stays black
 fn blacken_warning(doc: &mut Value) -> Result<Vec<usize>, String> {
     let imports = doc["Imports"].as_array().cloned().unwrap_or_default();
     let class = |e: &Value| e["ClassIndex"].as_i64().filter(|&c| c < 0).and_then(|c| imports.get((-c - 1) as usize)).and_then(|i| i["ObjectName"].as_str()).unwrap_or("").to_string();
@@ -505,8 +482,7 @@ fn blacken_warning(doc: &mut Value) -> Result<Vec<usize>, String> {
     Ok(edited)
 }
 
-/// Hide the whole widget tree while keeping its animation and completion callbacks alive, and black out its widgets
-/// (blacken_warning). Preserve every other export as bytes, including Blueprint bytecode and compiled animation data.
+/// hides the widget tree but keeps its callbacks alive and blackens its widgets; other exports are kept as bytes
 fn hide_warning(doc: &mut Value, raw: &[u8], header: usize) -> Result<Vec<usize>, String> {
     use base64::Engine;
     let blackened = blacken_warning(doc)?;
@@ -519,8 +495,7 @@ fn hide_warning(doc: &mut Value, raw: &[u8], header: usize) -> Result<Vec<usize>
     if root >= exports.len() { return Err("the warning root widget is out of range".into()); }
     for (i, export) in exports.iter_mut().enumerate() {
         if i == root {
-            // shortcut: this widget's shipped schema uses Slots=2 and RenderOpacity=28.
-            // Re-read the rebuilt asset below, and refuse new layouts until this recipe is updated.
+            // shortcut: the widget's shipped schema uses Slots=2 and RenderOpacity=28, so a new layout is refused until the recipe is updated
             if export["OriginalUnversionedHeader"]["Fragments"] != serde_json::json!([{
                 "$type": "UAssetAPI.Unversioned.FFragment, UAssetAPI", "SkipNum": 2,
                 "ValueNum": 1, "bIsLast": true, "FirstNum": 2, "bHasAnyZeroes": false, "LastNum": 2
@@ -563,8 +538,7 @@ fn check_flags(a: &[u8], b: &[u8], flipped: usize) -> Result<(), String> {
     Ok(())
 }
 
-/// repakxtra: once the saved USMAP is this game build's, the built-ins that waited for it are no longer given up on, so
-/// the next refresh builds them (in this run, not only at the next start). True when it is this game build's.
+/// repakxtra: once the saved USMAP is this game build's, built-ins that waited for it are retried in this run, not only at next start
 pub(crate) fn usmap_arrived(paks: &Path) -> bool {
     let here = crate::vfx_updater::commands::saved_usmap_path().is_some_and(|u| Path::new(&u).is_file() && crate::xtra_niagara::usmap_behind(&u, paks).is_none());
     if here {
@@ -614,9 +588,8 @@ async fn usmap() -> Result<String, String> {
     path(settings()).ok_or_else(|| "No game mappings yet: open the Mod Updater once to fetch them".to_string())
 }
 
-/// repakxtra: Err while a patch newer than `usmap` rewrote one of `inputs` (the game packages a built-in reads, as
-/// Marvel/Content/... paths). Only the USMAP of the installed build reads those right, and an older one misreads them
-/// without any error. A built-in whose files the patch left alone builds with the saved USMAP.
+/// repakxtra: Err when a newer patch rewrote one of the inputs: only the installed build's USMAP reads it right, an older one misreads silently
+/// an input the patch left alone builds with the saved USMAP
 pub(crate) fn usmap_ready(paks: &Path, usmap: &str, inputs: &[String]) -> Result<(), String> {
     let files: Vec<String> = inputs.iter().map(|p| if p.ends_with(".uasset") { p.clone() } else { format!("{p}.uasset") }).collect();
     let changed = crate::xtra_broken::changed_since_usmap(paks, usmap, &files);
@@ -813,7 +786,7 @@ async fn build(app: &tauri::AppHandle, id: &str, dir: &Path, paks: &Path) -> Res
 /// Keeps a finished build (its .pak, .utoc and .ucas) for the next try, with what it was made for.
 fn keep(from: &Path, pending: &Path, id: &str, made_for: &str, summary: &str, waited: &(Option<String>, usize)) -> Result<(), String> {
     if from.starts_with(pending) {
-        return Ok(()); // already the kept one
+        return Ok(());
     }
     clean(pending);
     std::fs::create_dir_all(pending).map_err(|e| e.to_string())?;
@@ -868,8 +841,7 @@ fn set_aside(targets: &[PathBuf]) -> Result<Vec<(PathBuf, PathBuf)>, String> {
     Ok(moved)
 }
 
-/// Swaps the new files in as one set: copied beside the old ones first, the old ones set aside, then renamed into
-/// place. Any failure leaves the old set as it was, so the game never sees half of each.
+/// swaps the new files in as one set: copy beside the old, set the old aside, then rename; any failure leaves the old set as it was
 fn place(out_base: &Path, dir: &Path, id: &str) -> Result<(), String> {
     let made = ["pak", "utoc", "ucas"].map(|e| out_base.with_extension(e));
     if !made.iter().all(|f| f.exists()) {
@@ -917,8 +889,7 @@ pub fn xtra_builtins_list(state: State<'_, Arc<Mutex<AppState>>>) -> Vec<Builtin
     views(&state)
 }
 
-/// Built-ins change files the game loads: not while it has any of them locked (xtra_lock.rs), as every other mod change.
-/// Each file change asks again for its own.
+/// built-ins change files the game loads, so they wait while any is locked, as every mod change does
 fn game_guard(state: &Arc<Mutex<AppState>>, ids: &[&str]) -> Result<(), String> {
     let Ok((dir, _)) = dirs_of(state) else { return Ok(()) }; // no mods folder: the caller says so
     crate::xtra_lock::change(&ids.iter().map(|id| files_of(&dir, id)[0].clone()).collect::<Vec<_>>()).map_err(crate::xtra_lock::plain)
@@ -1002,10 +973,8 @@ fn changed_heroes(game: &Value, modded: &Value) -> Vec<String> {
     out
 }
 
-/// The hero a skin table mod changes, when it changes exactly one (the install card draws that hero's silhouette under
-/// "Renders after install"). Its MarvelHeroSkinTable is decoded and compared with the game's, which is kept per game
-/// build. None for anything else: no skin table, several heroes, a legacy .pak, or mappings behind the game.
-/// shortcut: IoStore mods only (a legacy .pak would need unpacking first).
+/// the one hero a skin table mod changes, found against the game's table; None for no skin table, several heroes, a legacy .pak, or old mappings
+/// shortcut: IoStore mods only, a legacy .pak would need unpacking first
 #[tauri::command]
 pub async fn xtra_skin_table_hero(mod_path: String, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Option<String>, String> {
     let (_, paks) = dirs_of(state.inner())?;
@@ -1364,9 +1333,7 @@ mod tests {
         assert!(!view(SKIP_INTRO, &s, dir, "b1").gave_up, "switched on again (the error is cleared): it builds");
     }
 
-    /// Builds the built-ins from the installed game into a temp folder (UAssetTool.dll must sit beside the test binary):
-    ///   REPAKXTRA_PAKS=<game Paks folder> cargo test -p repak-x --bin REPAK-X builtins_real -- --ignored --nocapture
-    /// REPAKXTRA_BUILTIN=<id> builds just that one.
+    /// builds the built-ins from the installed game into temp: needs UAssetTool.dll beside the test binary and REPAKXTRA_PAKS set
     #[test]
     #[ignore]
     fn builtins_real() {

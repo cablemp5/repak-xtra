@@ -1,16 +1,10 @@
-//! repakxtra: Season 11's file check reads every mod container's file list, reports an encrypted one (it cannot read
-//! it), and Project Galacta skips it. The Mod Updater decrypts such a mod (`deobfuscate_iostore`, upstream's: each block
-//! decrypted where it sits, nothing repacked), staged beside it, every chunk read back here (xtra_container.rs), then
-//! swapped in with the old .utoc and .ucas going to Recently deleted (journaled, xtra_journal.rs). Two kinds keep the
-//! earlier engine (`decrypt_iostore`, uassettool-patches 0020, which checks its own output): a container in several
-//! parts, and one without a compressed block. Its .pak is left as it is. With Keep mods
-//! encrypted on (the Mod Updater's Advanced), an update of an encrypted mod is encrypted again before it goes in.
+//! repakxtra: decrypts encrypted mod containers for the Mod Updater: each block in place, every chunk read back before the swap
+//! a container in several parts, or with no compressed block, keeps the earlier engine; its .pak is never changed
 use std::path::{Path, PathBuf};
 
 use crate::xtra_bundle::companion;
 
-/// Whether the container at `utoc` is encrypted: its header's Encrypted flag (the game's check fails on these). One that
-/// another program keeps from being read now is what it was, as the same file.
+/// encrypted per the header flag, which the game's check fails on; a file held by another program keeps its earlier answer
 pub(crate) fn encrypted(utoc: &Path) -> bool {
     type Seen = std::collections::HashMap<PathBuf, (Option<(u64, u64)>, bool)>;
     static SEEN: std::sync::Mutex<Option<Seen>> = std::sync::Mutex::new(None);
@@ -41,8 +35,7 @@ fn encrypted_or_held(utoc: &Path) -> Result<bool, String> {
     }
 }
 
-/// One UAssetTool request that writes `from` into `to`. `encrypt_iostore` and `decrypt_iostore` then read it back and
-/// compare every chunk themselves. `deobfuscate_iostore` does not: decrypt_to does (xtra_container.rs).
+/// one UAssetTool request writing from to to; encrypt and decrypt then read back every chunk, deobfuscate does not (decrypt_to does)
 fn tool(action: &str, from: &Path, to: &Path) -> Result<(), String> {
     let mut request = serde_json::json!({ "action": action, "file_path": from, "output_path": to });
     if action != "encrypt_iostore" {
@@ -67,8 +60,7 @@ fn decrypt_to(toc: &Path, out: &Path, work: &Path) -> Result<(), String> {
     if crate::xtra_container::old_engine(toc)? {
         tool("decrypt_iostore", toc, out)?; // it reads every chunk back itself
     } else {
-        // the tool copies the .pak beside its source along: from links without one, so no complete set of three lies
-        // in the mods folder for the game to mount
+        // the tool copies the .pak beside its source, so the source sits in a work folder and never a complete set lands in ~mods
         let from = work.join("from");
         std::fs::create_dir(&from).map_err(|e| e.to_string())?;
         let src = from.join(toc.file_name().ok_or("Invalid mod filename")?);
@@ -96,9 +88,7 @@ fn decrypt(mod_path: &Path) -> Result<PathBuf, String> {
     decrypt_with(mod_path, &|_, _| Ok(crate::xtra_never_touch::pass_for_tests()))
 }
 
-/// Decrypts the mod at `mod_path` (its .pak, .bak_repak or .utoc) in place. Its file time stays (an install's, so the
-/// date checks still know when it was made). Returns its .utoc. One refused for the moment says so (xtra_ops refused).
-/// `guard` is the Mod Updater's door (xtra_never_touch guarded), asked before it decrypts and again right before the swap.
+/// decrypts the mod in place, keeping its file time so date checks still know when it was made; guard is asked before and at the swap
 fn decrypt_with(mod_path: &Path, guard: &dyn Fn(&[PathBuf], &[PathBuf]) -> Result<crate::xtra_never_touch::Pass, String>) -> Result<PathBuf, String> {
     crate::xtra_identity::upstream_guard().map_err(crate::xtra_ops::refused)?;
     let (toc, cas) = (companion(mod_path, "utoc"), companion(mod_path, "ucas"));
@@ -144,8 +134,7 @@ pub async fn xtra_decrypt_mod(mod_path: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || decrypt_with(Path::new(&mod_path), &crate::xtra_never_touch::guarded).map(|p| p.to_string_lossy().into_owned())).await.map_err(|e| e.to_string())?
 }
 
-/// pipeline.ts, Keep mods encrypted: the packed update at `utoc` (in the run's own folder, not the mods folder)
-/// encrypted again before it goes in, replacing the plain copy there.
+/// the packed update in the run's folder is encrypted again before it replaces the plain copy in the mods folder
 #[tauri::command]
 pub async fn xtra_encrypt_staged(utoc: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -168,8 +157,7 @@ pub async fn xtra_encrypt_staged(utoc: String) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    /// Compares the two engines on real encrypted mods, in a temp folder (nothing in the library is touched):
-    ///   REPAKXTRA_DECRYPT_DIR=<a folder of .utoc and .ucas copies> cargo test -p repak-x --bin REPAK-X both_engines -- --ignored --nocapture
+    /// compares the two engines on real encrypted mods in a temp folder, touching nothing in the library; needs REPAKXTRA_DECRYPT_DIR set
     #[test]
     #[ignore]
     fn both_engines_agree() {
@@ -253,8 +241,7 @@ mod tests {
 
     #[test]
     fn decrypt_asks_the_mod_updaters_door_before_it_changes_anything() {
-        // the bundle beside the encrypted .utoc is a screen shake or FOV slider mod (its .pak part says so): nothing is
-        // decrypted or swapped
+        // a screen shake or FOV slider mod beside the encrypted .utoc means nothing is decrypted or swapped
         use crate::xtra_lock::test::*;
         let f = Fake::new(&["A_P.ucas"]);
         std::fs::write(f.p("A_P.pak"), "../../../Marvel/Content/FOV/BP_Fov.uasset").unwrap();
@@ -274,8 +261,7 @@ mod tests {
 
     #[test]
     fn decrypt_refuses_when_a_main_could_be_another_mods() {
-        // the encrypted A.pak.utoc beside A.pak.ucas, an ordinary A.utoc, and an older tool's A.pak.bak_repak holding an FOV
-        // slider: whose that off copy is cannot be told, so nothing is decrypted or swapped
+        // a main file that could belong to another mod (an older tool's off copy beside an ordinary .utoc) stops the decrypt
         use crate::xtra_lock::test::*;
         let f = Fake::new(&["A_P.utoc", "A_P.ucas", "A_P.pak.ucas"]);
         std::fs::write(f.p("A_P.pak.bak_repak"), "../../../Marvel/Content/FOV/BP_Fov.uasset").unwrap();

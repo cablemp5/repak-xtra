@@ -51,8 +51,7 @@ pub fn extract_rar(rar_path: &str, output_dir: &str) -> Result<(), unrar::error:
     Ok(())
 }
 
-/// repakxtra: an archive entry name that stays inside `out` once joined (no "..", root, drive, reserved Windows
-/// name or stream colon) and does not go through a link already under `out`.
+/// repakxtra: an archive entry stays inside out: no .., root, drive, reserved Windows name, stream colon, or an existing link
 fn entry_ok(out: &Path, name: &str) -> bool {
     let name = name.replace('\\', "/");
     let name = name.trim_end_matches('/');

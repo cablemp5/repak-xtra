@@ -1,14 +1,10 @@
-//! repakxtra: the native asset tool (X-zant's UAssetToolRivals, left unchanged) joins each archive path to the output
-//! folder as it is, so a mod listing "../../x" could write outside it. Every unpack and install conversion here lists
-//! the archive first and refuses it when any path would leave the folder (a ".." part, a drive, a stream colon, a
-//! reserved Windows name) or would go through a folder link already in the output folder.
+//! repakxtra: the native asset tool joins archive paths to the output folder unchecked, so every unpack lists the archive and refuses an escape
+//! an escape is a .. part, a drive, a stream colon, a reserved Windows name, or a path through a folder link in the output
 
 use std::path::Path;
 
-/// Whether one archive path stays inside the output folder (PAK entries are relative to the mount point). A name that
-/// starts with "/" or "\" is refused before anything is trimmed: the tool joins it to the output folder as a rooted
-/// path ("/x/y" goes to the drive root, "//host/share/x" to a network share). The one exception is UE's root
-/// directory "/", which gives a root-level file the name "/name" (a companion PAK's chunknames).
+/// an archive path stays inside the output folder; a leading / or \ is refused before trimming, since the tool would join it as rooted
+/// the one exception is UE's root /, which gives a root-level file the name /name (a companion pak's chunknames)
 pub fn safe_entry(path: &str) -> bool {
     const RESERVED: [&str; 22] = [
         "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",
@@ -51,8 +47,7 @@ fn check(entries: impl IntoIterator<Item = String>, archive: &str, out: Option<&
     Ok(())
 }
 
-/// A folder (or the file) that already exists under `out` on the way to `entry` must not be a link (junction or
-/// symlink), which could point anywhere.
+/// a folder on the way to the entry must not be a junction or symlink, which could point anywhere
 pub(crate) fn through_link(out: &Path, entry: &str) -> Result<(), String> {
     let mut at = out.to_path_buf();
     for seg in entry.replace('\\', "/").trim_start_matches('/').split('/') {
@@ -137,8 +132,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// REPAKXTRA_MODS=<mods folder> cargo test -p repak-x --bin REPAK-X real_library -- --ignored --nocapture
-    /// (read-only: lists every mod, never unpacks; needs UAssetTool.dll beside the test exe)
+    /// lists every mod in REPAKXTRA_MODS and never unpacks; needs UAssetTool.dll beside the test exe
     #[test]
     #[ignore]
     fn a_real_library_has_no_refused_mods() {

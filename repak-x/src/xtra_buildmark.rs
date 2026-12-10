@@ -1,14 +1,11 @@
-//! repakxtra: test and dev copies mark their window (and so taskbar) icon in their color, like the "xtra" in the header
-//! (custom/version.ts): green for a test build (`build.ps1 -Test` sets REPAKXTRA_BUILD=test for the Rust build), amber for
-//! the dev copy (dev.ps1 runs a debug build).
-//! The icon is the app's own x with its blues turned to that color.
+//! repakxtra: test and dev copies tint the window icon, green for test and amber for dev, so they are not mistaken for stable
 
 /// How far this copy turns the icon's blues around the color wheel, in degrees, or None for the stable copy.
 fn mark() -> Option<f32> {
     if cfg!(debug_assertions) {
-        Some(170.0) // dev, amber
+        Some(170.0)
     } else if option_env!("REPAKXTRA_BUILD") == Some("test") {
-        Some(-80.0) // test, green
+        Some(-80.0)
     } else {
         None
     }
@@ -48,8 +45,7 @@ pub fn tint_window_icon(app: &tauri::App) {
     }
 }
 
-/// Each window asks for its own when it loads (custom/buildMark.ts), so the VFX Updater and Asset Explorer, opened
-/// later, get it too.
+/// each window asks for its tint when it loads, so windows opened later get it too
 #[tauri::command]
 pub fn xtra_buildmark_tint(window: tauri::WebviewWindow) {
     tint(&window);
@@ -78,9 +74,9 @@ mod tests {
     fn recolor_turns_hues_and_keeps_white_and_alpha() {
         let px = [0x03, 0x4E, 0xFE, 255, 255, 255, 255, 200, 255, 0, 0, 0];
         assert_eq!(recolor(&px, 0.0), px.to_vec());
-        assert_eq!(recolor(&px[8..], 120.0), vec![0, 255, 0, 0]); // red to green
+        assert_eq!(recolor(&px[8..], 120.0), vec![0, 255, 0, 0]);
         let out = recolor(&px, -80.0);
-        assert_eq!(&out[4..8], &[255, 255, 255, 200]); // white and its alpha untouched
+        assert_eq!(&out[4..8], &[255, 255, 255, 200]);
         assert!(out[1] > out[2] && out[1] > out[0], "the blue turned green: {:?}", &out[..3]);
     }
 

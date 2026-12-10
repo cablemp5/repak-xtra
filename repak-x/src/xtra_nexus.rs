@@ -1,7 +1,4 @@
-//! repakxtra: where a mod came from, read off the archive's name when it is a Nexus Mods download
-//! (see parse for its two name formats). Nothing is fetched; other names give nothing. Also lists the paks an install
-//! source holds (install_paks), and the Nexus downloads still in the Downloads folder, so mods installed before the
-//! source was recorded get theirs once (nexusSource.tsx scanDownloads).
+//! repakxtra: reads a mod's source from a Nexus Mods download's file name; nothing is fetched, and other names give nothing
 
 use regex_lite::Regex;
 use serde::Serialize;
@@ -19,18 +16,14 @@ pub struct NexusSource {
     paks: Vec<String>,
 }
 
-/// Both of Nexus's download names. The current one, matched from the timestamp backwards (the name part may hold digits
-/// and underscores of its own, "BP_9999999_P"), with underscores or spaces between the parts:
-///   "<name>_<id>_<version>_<YYYY-MM-DDTHH-MMZ>_<random>.zip"  and  "<name> <id> <version> <YYYY-MM-DDTHH-MMZ> <random>.zip"
-/// and the older one, with dashes and Unix seconds: "<name>-<id>-<version>-<seconds>.zip" (version "2-5" is 2.5).
+/// parses both Nexus name formats: the current one is matched from its timestamp backwards, since names can hold digits and underscores
 fn parse(file_name: &str) -> Option<NexusSource> {
     static NOW: OnceLock<Regex> = OnceLock::new();
     static OLD: OnceLock<Regex> = OnceLock::new();
     let now = NOW.get_or_init(|| {
         Regex::new(r"(?i)^(.+)[_ ](\d+)[_ ]([0-9A-Za-z.\-]+)[_ ](\d{4}-\d{2}-\d{2}T\d{2}-\d{2}Z)[_ ][0-9A-Za-z]+\.(zip|rar|7z)$").unwrap()
     });
-    // shortcut: the name is matched up to the first "-<digits>-" that fits, so a name ending in "-<number>" reads wrong
-    // (rare in practice); the newer format has no such ambiguity
+    // shortcut: the old format matches up to the first -digits- that fits, so a name ending in -number reads wrong
     let old = OLD.get_or_init(|| Regex::new(r"(?i)^(.+?)-(\d+)-([0-9A-Za-z]+(?:-[0-9A-Za-z]+)*)-(\d{9,11})\.(zip|rar|7z)$").unwrap());
     let name = file_name.rsplit(['/', '\\']).next().unwrap_or(file_name);
     let (caps, uploaded) = if let Some(c) = now.captures(name) {
@@ -109,9 +102,7 @@ pub async fn xtra_nexus_downloads() -> Result<Vec<NexusSource>, String> {
         .map_err(|e| e.to_string())
 }
 
-/// The pak names each install source puts in place (without .pak): an archive or folder installs every pak inside under
-/// the pak's own name, not the source's, so a loadout made at install looks the mods up by these (installLoadout.tsx).
-/// A lone .pak gives its own name.
+/// the pak names an install source puts in place: an archive installs each pak under its own name, so loadouts look mods up by these
 fn install_paks(path: &str) -> Vec<String> {
     let entries = if std::path::Path::new(path).is_dir() {
         walkdir::WalkDir::new(path).into_iter().filter_map(Result::ok).map(|e| e.path().to_string_lossy().into_owned()).collect()

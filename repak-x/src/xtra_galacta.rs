@@ -1,12 +1,5 @@
-//! repakxtra: the Project Galacta maker (custom/GalactaWindow.tsx). It makes a second copy of a mesh or texture mod that
-//! Project Galacta can swap in per skin instead of replacing the skin. Galacta picks up a mesh under
-//! /Game/Marvel/ProjectGalacta/Meshes/<hero>/<skin>/<folder>/ named by a GAL_ModSkinConfig beside it, and the copy must
-//! not hold anything at a game path, or it would replace the skin for everyone.
-//! For each skin the mod changes: its gameplay mesh (the mod's own, or the game's for a texture mod), every mod file
-//! that mesh reaches through its imports, and the game's own material instances of that mesh that use a mod file, all
-//! under new names in that folder. Only package headers change. Each export keeps its original bytes, because the
-//! library re-encodes textures and mesh material slots a few bytes differently, and every .uexp
-//! is compared byte for byte with its source before packing. A skin may also link a lobby mesh and a skin card.
+//! repakxtra: makes a Galacta copy of a mod per skin; the copy must hold nothing at a game path, or it replaces the skin for everyone
+//! only package headers change: each .uexp is checked byte for byte against its source before packing
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -77,10 +70,7 @@ fn kind_of(files: &[String]) -> Option<&'static str> {
     kind
 }
 
-/// What the Galacta window can say about a mod's skin card before it is converted, from the .utoc's file list:
-/// (it ships a card for a skin the conversion makes, it changes one skin). The skins are the ones build() makes (a
-/// gameplay mesh, a lobby mesh, or a skin's textures or materials), and a card counts only when it is a package at a
-/// path build() links (portrait_path). One skin is what build() needs to make a card from the game's.
+/// what the Galacta window can say about a skin card from the .utoc's file list: (ships a card, changes one skin); a card counts only at a path build() links
 fn card_facts(files: &[String]) -> (bool, bool) {
     let paths: Vec<String> = files.iter().filter_map(|f| {
         let f = f.replace('\\', "/");
@@ -152,8 +142,7 @@ pub struct PortraitPrefs {
     /// A mod's own choice in place of `mode`: true is Always, false is Off
     #[serde(default)]
     pub overrides: BTreeMap<String, bool>,
-    /// Mods set to Mod's own by hand. Beside `overrides`, never in it, so an older build (bool overrides only) still
-    /// reads the whole store and treats these mods as following the setting.
+    /// mods set to Mod's own by hand, kept beside overrides and not in it, so an older build still reads the store
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub own: BTreeSet<String>,
     #[serde(default)]
@@ -213,8 +202,7 @@ impl GalactaState {
         if old_raw_id == new_raw_id {
             return logical;
         }
-        // Detach the replaced file ID, and every copy of it in Recently deleted (carry_owner), so kept backups
-        // (_BROKEN/_ORIGINAL) or restored files never alias the live owner.
+        // detaches the replaced file ID and its copies in Recently deleted, so kept backups or restores never share the live owner
         self.next_id += 1;
         let detached = format!("Gx{:016x}", self.next_id);
         for (raw, owner) in self.owners.iter_mut() {
@@ -300,8 +288,7 @@ pub(crate) fn id_before_copy(utoc: &Path) -> Option<String> {
     utoc.extension().is_some_and(|e| e.eq_ignore_ascii_case("utoc")).then(|| raw_owner_id(utoc).ok()).flatten()
 }
 
-/// A copied UTOC has a new file id: its Galacta owner follows it (Recently deleted is on another drive than most Mods
-/// folders, so a rollback or a Restore copies the file twice). Never fails the move.
+/// a copied .utoc gets a new file id, so its Galacta owner follows it; never fails the move
 pub(crate) fn carry_owner(old_raw: Option<String>, from: &Path, to: &Path) {
     let Some(old_raw) = old_raw else { return };
     let Ok(new_raw) = raw_owner_id(to) else { return };
@@ -310,8 +297,7 @@ pub(crate) fn carry_owner(old_raw: Option<String>, from: &Path, to: &Path) {
     let path = store_path();
     let Ok(mut state) = load_state(&path) else { return };
     let logical = state.resolve_owner(&old_raw);
-    // anyone who has converted a mod has the settings file (xtra_galacta_make makes it): their sources are followed even
-    // when the copy is already in Recently deleted
+    // anyone who converted a mod has the settings file, so their sources are followed even when the copy is already in Recently deleted
     let has_copy = [from, to].iter().filter_map(|p| p.parent()).any(|d| has_existing_copy(d, &logical).unwrap_or(false));
     if !path.is_file() && !has_copy { return }
     state.owners.insert(new_raw, logical);
@@ -404,8 +390,7 @@ fn select_transfer(old_utocs: &[&Path], new_staged_utoc: &Path, state: &GalactaS
     Ok(Some(OwnerTransfer { logical, old_raw_id, old_legacy_key, new_raw_id }))
 }
 
-/// The state for a replacement, or None when it cannot be read: an install never fails over Galacta's settings file.
-/// The caller holds STATE_LOCK.
+/// the state for a replacement, or None when unreadable: an install never fails over Galacta's settings file; the caller holds STATE_LOCK
 fn readable_state() -> Option<GalactaState> {
     load_state(&store_path()).map_err(|e| crate::ui_log::warn("Galacta", format!("{e} The Galacta link is not carried over."))).ok()
 }
@@ -447,18 +432,14 @@ pub(crate) fn prepare_batch_replacement(moves: &[(PathBuf, PathBuf)], old: &[&Pa
     let Some(state) = readable_state() else { return Ok(Replacement { transfers: Vec::new() }) };
     let mut transfers = Vec::new();
     let mut claimed = HashSet::new();
-    // one mod coming in (an install over another name) may take any linked one's place; a batch matches by name, so an
-    // unrelated mod in it never takes a converted one's copy
-    // file names: case-blind, folded as Quick Organize's own clash key folds them (Éclair and éclair too)
+    // one incoming mod may take a linked one's place, but an unrelated mod in a batch never does; names compare case-blind, as Quick Organize does
     let mut stems = moves.iter().filter(|(_, to)| !is_galacta_copy(to)).map(|(_, to)| crate::xtra_bundle::stem_of(to).to_lowercase());
     let one_mod = stems.next().is_some_and(|first| stems.all(|s| s == first));
     for &(staged, dest) in &incoming {
         let candidates: Vec<&Path> = if incoming.len() == 1 && one_mod {
             old_utocs.iter().map(PathBuf::as_path).filter(|o| same_dir(o, dest)).collect()
         } else {
-            // Quick Organize's own rule, the one it retired the old files by, case and all: Skin_1_P and Skin_2_P, or Skin_P
-            // and skin_P, are two mods. The whole name, never cut to a copy name's length: two long names that differ late
-            // are two mods
+            // Quick Organize's rule, case included: Skin_1_P and Skin_2_P are two mods, and the whole name counts, not a cut-off one
             let clean = |p: &Path| p.file_name().map(|n| crate::get_clean_base_name(&n.to_string_lossy()));
             let dest_clean = clean(dest).filter(|c| !c.is_empty()); // Quick Organize never matches an empty name either
             old_utocs.iter().map(PathBuf::as_path)
@@ -525,8 +506,7 @@ fn copy_stem_in(in_dir: &[String], original: &Path, owner: &str) -> Result<Strin
     Ok(stems.into_values().next().unwrap_or_else(fallback))
 }
 
-/// An updated source can have a new file ID. Never create a second copy while a same-name
-/// copy remains in the folder with no source ID that proves it belongs to a different mod.
+/// an updated source can have a new file ID; never create a second copy while a same-name copy remains with no ID proving another mod
 fn check_orphan_copy(original: &Path, owner: &str) -> Result<(), String> {
     let dir = original.parent().ok_or("The mod has no folder.")?;
     let source = crate::xtra_bundle::stem_of(original);
@@ -537,8 +517,7 @@ fn check_orphan_copy(original: &Path, owner: &str) -> Result<(), String> {
     let mut copy_ids = HashSet::new();
     for file in sources.iter().filter(|p| crate::xtra_bundle::is_main(p) && p.is_file()) {
         let stem = crate::xtra_bundle::stem_of(file).to_ascii_lowercase();
-        // a copy from before owner ids (0.45.0): nothing proves whose it is, so it is never adopted or doubled. Its source
-        // part can still hold a priority that build did not strip ("Skin_9999999_p (Galacta)_9999999_P")
+        // a copy made before owner ids has no proof of whose it is, so it is never adopted or doubled; its source name may still keep a priority
         let legacy_of = bare(&stem).strip_suffix(" (galacta)").map(|name| file_safe(bare(name).trim_start_matches('!')).to_ascii_lowercase());
         if legacy_of.as_deref() == Some(source.as_str()) {
             return Err("An earlier Galacta copy of this mod is in the Mods folder. Move that copy out of the Mods folder before converting this source again.".into());
@@ -584,8 +563,7 @@ fn imports(asset: &Value) -> Vec<String> {
         .collect()
 }
 
-/// Gives the asset (UAssetAPI JSON) and the packages it imports new paths: `map` is old package path -> new. Names
-/// are only added to the name map, so every name index in the export bytes still reads the same.
+/// names are only added to the name map, so every name index in the export bytes still reads the same
 fn rename(asset: &mut Value, map: &HashMap<String, String>) {
     let mut renamed = HashMap::new();
     if let Some(list) = asset["Imports"].as_array_mut() {
@@ -623,8 +601,7 @@ fn rename(asset: &mut Value, map: &HashMap<String, String>) {
     }
 }
 
-/// Every export becomes a plain export holding its bytes from `uasset`'s .uexp, so writing the asset back changes
-/// only its header.
+/// every export becomes a plain export holding its .uexp bytes, so writing the asset back changes only its header
 fn keep_bytes(asset: &mut Value, uasset: &Path) -> Result<(), String> {
     use base64::Engine;
     let head = std::fs::metadata(uasset).map_err(|e| e.to_string())?.len();
@@ -685,8 +662,7 @@ pub enum PortraitMode { #[default] On, Own, Off }
 /// Assets read for one run, by lowercase package path: (package path, .uasset file, JSON).
 type Assets = HashMap<String, (String, PathBuf, Value)>;
 
-/// Reads `files` (under `dir`) to JSON into `json` and adds them to `out`. A file UAssetTool cannot read goes into
-/// `unread` (lowercase package path): fine while nothing the copy needs uses it, a stop when something does.
+/// a file UAssetTool cannot read goes into unread: fine while the copy does not use it, a stop when it does
 async fn read(dir: &Path, files: Vec<PathBuf>, json: &Path, usmap: &str, out: &mut Assets, unread: &mut HashSet<String>) -> Result<(), String> {
     if files.is_empty() {
         return Ok(());
@@ -725,11 +701,8 @@ fn cli(args: &[&std::ffi::OsStr]) -> Option<String> {
     Some(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// A game package's streamed data (.ubulk) written to `to`. A game patch can ship a mesh's new header without its bulk
-/// data, which the game then keeps reading from the older container, so the extract has none: Black Panther's default
-/// mesh has its 3.4 MB of LODs only in pakchunkCharacter. A renamed copy gets no such fallback,
-/// so it carries the bulk itself. Found by chunk id (the package's CityHash64, chunk type 2), newest container first,
-/// the way the game looks. Only meshes need it: material instances have no bulk data, the mod brings its textures.
+/// copies a package's streamed bulk data (its LODs): a patch can ship a mesh header without them, and the game reads them from an older container
+/// found by chunk id (CityHash64, type 2), newest container first, the order the game uses
 fn game_bulk(paks: &Path, package: &str, to: &Path) -> Result<(), String> {
     let missing = || format!("The game's mesh data for {} could not be read, so nothing was made.", short(package));
     let hash = cli(&["cityhash".as_ref(), package.as_ref()]).and_then(|o| u64::from_str_radix(o.trim().lines().last()?.trim(), 16).ok()).ok_or_else(missing)?;
@@ -874,8 +847,7 @@ fn card_cli(args: &[&std::ffi::OsStr], message: &str) -> Result<(), String> {
     cli(args).map(|_| ()).ok_or_else(|| message.to_owned())
 }
 
-/// Builds the copy into `work`: a packed <stem>.pak/.utoc/.ucas under work/out. Returns its base path, its lines for
-/// Galacta's manifest, the count of source files left out, and portrait warning state.
+/// builds the copy into work: a packed stem.pak, .utoc and .ucas under work/out, with its manifest lines and warning state
 async fn build(utoc: &Path, original: &Path, name: &str, paks: &Path, usmap: &str, work: &Path, stem: &str, owner: &str, portraits: PortraitMode) -> Result<(PathBuf, Vec<String>, usize, usize, bool), String> {
     let (ex, game, json, pack) = (work.join("mod"), work.join("game"), work.join("json"), work.join("pack"));
     std::fs::create_dir_all(&ex).map_err(|e| e.to_string())?;
@@ -1164,8 +1136,8 @@ fn verify_pack(packed: &Value, expected: impl IntoIterator<Item = String>) -> Re
     Ok(())
 }
 
-/// One skin's line in Galacta's manifest (see `Manifest`). Each object is Package.Name, a missing lobby mesh or portrait
-/// an empty field. The form is 0, the hero's only form.
+/// one skin's line in Galacta's manifest; each object is Package.Name, and a missing lobby mesh or portrait is an empty field
+/// the form is 0, the hero's only form
 fn manifest_line(hero: &str, skin: &str, mesh: &str, name: &str, lobby: Option<&str>, portrait: Option<&str>) -> String {
     let object = |pkg: &str| format!("{pkg}.{}", short(pkg));
     format!("{hero}|{skin}|{}|{}|{AUTHOR}|0|{}|{}", object(mesh), name.replace('|', " "),
@@ -1193,9 +1165,8 @@ impl Undo {
     }
 }
 
-/// Puts the packed copy beside the mod in one step (xtra_bundle::replace_all_retiring): an earlier copy, on or off, goes
-/// to Recently deleted, and comes back if any file cannot move. On when `on` says so or an earlier copy is on, else off
-/// (.bak_repak), never both. Returns the copy's .pak or .bak_repak and the undo for a later step that fails.
+/// puts the packed copy beside the mod in one step: an earlier copy goes to Recently deleted and comes back if any file cannot move
+/// on when asked or an earlier copy is on, else .bak_repak; returns the copy's path and the undo for a later step
 fn install(base: &Path, dir: &Path, stem: &str, on: bool) -> Result<(PathBuf, Undo), String> {
     let on = on || dir.join(format!("{stem}.pak")).is_file();
     let pak = dir.join(format!("{stem}.{}", if on { "pak" } else { "bak_repak" }));
@@ -1218,29 +1189,8 @@ fn install(base: &Path, dir: &Path, stem: &str, on: bool) -> Result<(PathBuf, Un
     Ok((pak, Undo { new: dests.to_vec(), old, trash }))
 }
 
-/// Galacta's manifest, Content/Marvel/ProjectGalacta/skins.galacta, which the game reads when it exists, else skins.txt.
-/// Its Companion App writes both with the same text, so this does too. One line per mod skin, CRLF:
-/// hero|skin|mesh object|name|author|form|lobby mesh object|portrait object (1.7, compared with the app's own file and
-/// the game's GAL_SkinCatalog, the format is not documented). 1.6 wrote the first 6 fields and the game pads a
-/// short line, so other tools' lines stay as they are. Galacta skips a line without the form number (TargetSculptID, 0 for
-/// a hero with one form), which older app versions left out, so a kept line without it gets "|0".
-/// Replace entries for the exact mesh object so mods with the same display name remain distinct. Written beside each list
-/// first: `commit` puts both in place, so a failure before then leaves both as they were, and a failed second rename puts
-/// the first list back by renaming a copy of its old text over it. Each old list is kept as its .bak, as the app does,
-/// and a list that cannot be read (not just missing) stops the run instead of being rewritten without its lines. A
-/// leading BOM is read past, and kept when the list the game reads had one.
-/// Recovery fails closed: a list is replaced or put back only while it still holds exactly what this converter last
-/// read or wrote. A list that cannot be put back keeps its old text in <list>.repakxtra-restore beside what the failed
-/// run wrote (<list>.repakxtra-published), and the next run puts it back only while the list still equals the latter.
-/// Any other file this converter leaves beside the lists (a staged list, an old copy, a published file without its
-/// restore file, a half written restore file, a side file of theirs it does not know) stops the next run before it reads
-/// or writes anything, names each one, and is never overwritten. The one exception is the quiet cleanup of a run that
-/// closed before its first rename (stage_manifest). A skins.txt row that loses to another row for the same mesh in
-/// skins.galacta is kept in skins.txt.repakxtra-replaced, which only grows.
-/// shortcut: a copy turned off or deleted later keeps its line until the Companion App rescans.
-/// shortcut: a list changed in the moment between its check and its rename is still replaced, a lock would need the Companion App's help.
-/// shortcut: a skins.galacta this run made and could not remove keeps the failed run's lines until the Companion App rescans.
-/// shortcut: an interrupted run always stops for a manual check, an automatic finish needs a lock shared with the Companion App.
+/// skins.galacta (else skins.txt), CRLF, one skin a line: hero|skin|mesh object|name|author|form|lobby mesh object|portrait object, no form gets "|0"
+/// fails closed: a list changes only while it holds what this run last wrote, unknown side files stop the next run. shortcut: no lock shared with the Companion App
 struct Manifest { text: String, files: Vec<(PathBuf, PathBuf, PathBuf, Option<String>)> } // what is published, (list, staged, copy of its old text, its old text)
 const CHANGED: &str = "Galacta's skin list changed while the copy was made, so it was left as it is. Try again.";
 impl Manifest {
@@ -1279,8 +1229,7 @@ impl Manifest {
         self.discard(&keep);
         msg
     }
-    /// A file it cannot remove is never reused: the next run stops and names it (stage_manifest). After a publish
-    /// that worked, only the .repakxtra-old copies can be left this way (the staged lists were renamed into place).
+    /// a file it cannot remove is never reused: the next run stops and names it; after a successful publish only the old copies can remain
     fn discard(self, keep: &[PathBuf]) {
         for (_, staged, copy, _) in &self.files {
             let _ = std::fs::remove_file(staged);
@@ -1299,8 +1248,7 @@ fn side(file: &Path, ext: &str) -> PathBuf {
     s.into()
 }
 
-/// The record a later run needs to put `file` back: what the failed run published, then the old text, renamed into
-/// place last so a restore file that exists is always whole.
+/// the record a later run needs to put a file back: the failed run's published text and the old text, renamed into place last
 fn owe_restore(file: &Path, published: &str, old: &str) -> std::io::Result<PathBuf> {
     std::fs::write(side(file, "repakxtra-published"), published)?;
     let (tmp, restore) = (side(file, "repakxtra-restore-tmp"), side(file, "repakxtra-restore"));
@@ -1340,9 +1288,7 @@ fn write_bak(bak: &Path, text: &str) -> std::io::Result<()> {
     })
 }
 
-/// `owner`: every line of this copy goes (its meshes live under .../<owner>/), so a skin the rebuilt copy dropped leaves too.
-/// `if_listed`: only when the list still names this copy (Galacta can drop an off copy's lines when it rescans), decided
-/// from the same read that is rewritten.
+/// removes every line of this copy's owner, so a dropped skin leaves too; with if_listed, only when the list still names the copy
 fn stage_manifest(content: &Path, lines: &[String], owner: &str, if_listed: bool) -> Result<Option<Manifest>, String> {
     let fail = |e: std::io::Error| format!("Could not write Galacta's skin list: {e}");
     let dir = content.join("Marvel").join("ProjectGalacta");
@@ -1351,9 +1297,7 @@ fn stage_manifest(content: &Path, lines: &[String], owner: &str, if_listed: bool
     let now = || format!("Both lists were left untouched, and Galacta uses {} and {} as they are now.", galacta.display(), txt.display());
     let advice = "Those files can be deleted once you are satisfied with the two lists.";
     let unreadable = |file: &Path, e: std::io::Error| format!("Galacta's skin list {} could not be read, so it was left as it is. It must be a UTF-8 text file ({e}).", file.display());
-    // every file this converter leaves beside the lists, and any side file of theirs it does not know (never read as skin
-    // rows). Any of them stops the run before it reads or writes anything, except an owed restore's own files (handled
-    // below) and the quiet cleanup.
+    // every file the converter leaves beside the lists, and any unknown side file, stops the run before it reads or writes anything
     let owed = |name: &str| at(name, "repakxtra-restore").exists();
     let mut left: Vec<PathBuf> = LISTS.iter().flat_map(|name| ["repakxtra-new", "repakxtra-old", "repakxtra-published", "repakxtra-restore-tmp"].map(|ext| (name, ext)))
         .filter(|&(name, ext)| !(owed(name) && (ext == "repakxtra-old" || ext == "repakxtra-published")))
@@ -1371,10 +1315,8 @@ fn stage_manifest(content: &Path, lines: &[String], owner: &str, if_listed: bool
         Err(e) => return Err(scan_error(e)),
     }
     if !left.is_empty() {
-        // Quiet cleanup: a run that closed before its first rename left only its staged lists and saved copies, and every
-        // list still equals its saved copy byte for byte (or it and its copy are both missing: staging writes a copy of
-        // every list it finds before its staged list). Those copies go and the run goes on from a clean folder. It
-        // touches only copies, never writes a list, and everything below reads both lists again.
+        // quiet cleanup: a run that closed before its first rename leaves only copies; they are deleted only when each list still equals its copy
+        // no list is ever written here
         let copies: Vec<PathBuf> = ["repakxtra-new", "repakxtra-old"].iter().flat_map(|ext| LISTS.map(|name| at(name, ext))).filter(|p| left.contains(p)).collect();
         let pending = at(LISTS[0], "repakxtra-cleanup");
         let pending_exists = left.contains(&pending);
@@ -1450,8 +1392,7 @@ fn stage_manifest(content: &Path, lines: &[String], owner: &str, if_listed: bool
         .collect();
     all.extend(lines.iter().cloned());
     std::fs::create_dir_all(&dir).map_err(fail)?;
-    // a skins.txt row that lost to skins.galacta's row for the same mesh would leave with the next .bak: it is added to
-    // skins.txt.repakxtra-replaced, which only ever grows, so it is never lost (shortcut: the user deletes that file)
+    // a skins.txt row that loses to skins.galacta's row for the same mesh is kept in a side file that only grows; shortcut: the user deletes it
     let winners: HashSet<&str> = galacta.iter().copied().collect();
     let lost: Vec<&str> = txt.iter().copied()
         .filter(|l| !l.is_empty() && seen.contains(&key(l)) && !winners.contains(l) && !field(l, 2).is_some_and(|m| ours.contains(&m) || m.contains(&folder)))
@@ -1494,10 +1435,8 @@ fn stage_manifest(content: &Path, lines: &[String], owner: &str, if_listed: bool
     Ok(Some(manifest))
 }
 
-/// Makes the Galacta copy of one mod (its .pak, .bak_repak or .utoc) and puts it beside the mod. With `on`: the copy is
-/// on, added to Galacta's skin list, and the original is turned off, all here, so closing the window midway still
-/// finishes the job. Without `on`, retain the existing copy's activation and refresh its manifest lines if it is on or still listed. `name` is the mod's name in the Library, shown
-/// in Galacta's Skin Swapper. The copy's suffix identifies its source bundle.
+/// makes the Galacta copy of one mod beside it; with on, it is listed and the original turned off in one go, so closing the window midway still finishes
+/// without on, the copy keeps its on or off state and its manifest lines are refreshed
 #[tauri::command]
 pub async fn xtra_galacta_make(window: tauri::Window, path: String, name: String, usmap_path: String, on: bool, portraits: Option<PortraitMode>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Made, String> {
     let _one = ONE.try_lock().map_err(|_| "Another mod is already being converted. Try again when it is done.")?;
@@ -1578,8 +1517,7 @@ pub async fn xtra_galacta_make(window: tauri::Window, path: String, name: String
     };
     let _ = std::fs::remove_dir_all(&work);
     let mut made = placed?;
-    // the copy is on and listed: the original goes off the way the Library's switch does it. If it cannot, the copy
-    // stays (it only adds Galacta files) and the row says so
+    // if the original cannot be turned off, the copy stays (it only adds Galacta files) and the row says so
     let original_on = original.extension().is_some_and(|x| x.eq_ignore_ascii_case("pak"));
     if on && original_on {
         if let Err(e) = crate::toggle_mod(path, window, state).await {
@@ -1610,8 +1548,7 @@ pub struct Listed {
     one_skin: bool,
 }
 
-/// The Library's mods a Galacta version can be made from (a hero's gameplay mesh, or a skin's textures or materials),
-/// read from their .utoc. Galacta mods themselves, and copies made here, are left out.
+/// the Library's mods a Galacta version can be made from, read from their .utoc; Galacta mods and copies made here are left out
 #[tauri::command]
 pub async fn xtra_galacta_list(state: State<'_, Arc<Mutex<AppState>>>) -> Result<Vec<Listed>, String> {
     let mods = crate::get_pak_files(None, state.clone()).await?;
@@ -1646,9 +1583,7 @@ pub async fn xtra_galacta_list(state: State<'_, Arc<Mutex<AppState>>>) -> Result
 mod tests {
     use super::*;
 
-    /// Times a Galacta conversion of a real mod into a temp folder (nothing is installed), and prints a hash of every
-    /// file it would pack, so two builds can be compared:
-    ///   REPAKXTRA_TIMING=1 REPAKXTRA_BENCH_MOD=<its .utoc> REPAKXTRA_BENCH_USMAP=<usmap> cargo test --release -p repak-x --bin REPAK-X galacta_bench -- --ignored --nocapture
+    /// times a Galacta conversion into temp and prints a hash of each packed file; needs REPAKXTRA_BENCH_MOD and REPAKXTRA_BENCH_USMAP
     #[test]
     #[ignore]
     fn galacta_bench() {
@@ -1781,8 +1716,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let dir = d.path().join("Marvel/ProjectGalacta");
         std::fs::create_dir_all(&dir).unwrap();
-        // the game reads skins.galacta when it exists: its lines win over an older skins.txt's line for the same mesh,
-        // and a line only skins.txt has is kept in both
+        // the game reads skins.galacta when it exists: its lines win over skins.txt for the same mesh, and a line only skins.txt has is kept
         std::fs::write(dir.join("skins.galacta"), "1|2|/Game/G.G|G|y|0|/Game/GL.GL|\r\n").unwrap();
         std::fs::write(dir.join("skins.txt"), "1|2|/Game/G.G|Old G|y|0\r\n1|2|/Game/T.T|T|y|0\r\n").unwrap();
         stage_manifest(d.path(), &["1|2|/Game/M.M|M|repakxtra|0||".into()], "G1", false).unwrap().unwrap().commit().unwrap();
@@ -1833,8 +1767,7 @@ mod tests {
         all
     }
 
-    /// The stop names exactly these leftovers (each holds skin rows), says both lists stay as Galacta uses them, picks no
-    /// winner, and never sends the user to a file without rows.
+    /// the stop names exactly these leftovers, says both lists stay as Galacta uses them, and picks no winner
     fn assert_stop(e: &str, dir: &Path, leftovers: &[&str]) {
         for name in leftovers { assert!(e.contains(&dir.join(name).display().to_string()), "names {name}: {e}") }
         let named = e.matches(&dir.display().to_string()).count();
@@ -2222,8 +2155,7 @@ mod tests {
         let (d, dir) = galacta_dir();
         for list in LISTS { std::fs::write(dir.join(list), "old\r\n").unwrap() }
         let staged = stage_manifest(d.path(), &["1|2|/Game/M.M|M|repakxtra|0||".into()], "G1", false).unwrap().unwrap();
-        // the second rename fails, the first list cannot be put back, its restore record cannot be written, and the
-        // staged list and both old copies outlive the run
+        // the second rename fails and the first list cannot be put back, so the staged list and both old copies outlive the run
         let published = dir.join("skins.galacta.repakxtra-published");
         std::fs::write(&published, "").unwrap();
         let open = |p: PathBuf, share: u32| std::fs::OpenOptions::new().read(true).share_mode(share).open(p).unwrap();
@@ -2755,8 +2687,7 @@ mod tests {
 
     #[test]
     fn an_unrelated_mod_in_a_batch_never_takes_a_converted_ones_copy() {
-        // Quick Organize: converted A comes back as a PAK-only build and unrelated IoStore B is new, in one batch
-        // and with B as UTOC/UCAS only, so the batch holds one PAK but two mods
+        // a converted A comes back as PAK-only in one batch with an unrelated IoStore B: the batch then holds one PAK but two mods
         for (a_name, b_name, b_pak) in [("A_9999999_P", "B_9999999_P", true), ("Skin_1_P", "Skin_2_P", true),
             ("Skin_9999999_P", "skin_999_P", true), ("A_9999999_P", "B_9999999_P", false)] {
             let root = tempfile::tempdir().unwrap();
@@ -2785,8 +2716,7 @@ mod tests {
 
     #[test]
     fn a_mod_named_like_a_converted_one_but_for_case_never_takes_its_copy() {
-        // Quick Organize: converted Skin_9999999_P comes back as PAK-only Skin_99999999_P, unrelated skin_9999999_P is new.
-        // Windows sees one name for the two UTOCs: only the retired file's own spelling says whose it was
+        // Windows sees one name for both UTOCs; only the retired file's own spelling says whose copy it was
         let root = tempfile::tempdir().unwrap();
         let mods = root.path().join("mods");
         let (sa, sb) = (root.path().join("a"), root.path().join("b"));
@@ -2806,8 +2736,7 @@ mod tests {
 
     #[test]
     fn a_mod_named_like_a_converted_one_but_for_case_never_takes_its_copy_when_nothing_retires_it() {
-        // Quick Organize retires nothing for an unrelated skin_9999999_P (case counts there), so the converted UTOC is noted
-        // under the incoming spelling: only the name on disk says whose it is
+        // nothing retires the unrelated skin_9999999_P, so the converted copy is noted under the incoming spelling; only the name on disk says whose it is
         let root = tempfile::tempdir().unwrap();
         let (mods, staged) = (root.path().join("mods"), root.path().join("staged"));
         for d in [&mods, &staged] { std::fs::create_dir_all(d).unwrap() }
@@ -2929,7 +2858,7 @@ mod tests {
                 assert_eq!(effective_portrait_mode(&u_owner, Some(&unrelated[0])).unwrap(), PortraitMode::On);
             }
 
-            // 2. Renamed staged replacement (e.g. update_mod with preserve_name = false) chained on v2.
+            // a renamed staged replacement (update_mod with preserve_name off), chained on v2
             let v2_files = vec![v2_main.clone(), v2_utoc.clone(), mods.join("Skin_9999999_P.ucas")];
             crate::install_mod::install_mod_logic::install_staged_as(
                 &mods,
@@ -2954,7 +2883,7 @@ mod tests {
             check_orphan_copy(&v3_main, &original_owner).unwrap();
             assert_eq!(effective_portrait_mode(&original_owner, Some(&v3_main)).unwrap(), PortraitMode::Off);
 
-            // 3. Legacy path-keyed portrait override migrates to stable logical owner on renamed replacement.
+            // a legacy path-keyed portrait override moves to the stable owner on a renamed replacement
             let legacy_files = write_bundle(&mods, "Legacy_9999999_P", "pak", "leg-v1");
             let legacy_owner = owner_id(&legacy_files[1]).unwrap();
             let mut prefs = xtra_galacta_portraits_get().unwrap().unwrap();

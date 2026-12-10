@@ -46,21 +46,18 @@ pub struct InstallableMod {
     /// companion PAK instead of dropping them. Set by the frontend; defaults off.
     #[serde(default)]
     pub hybrid: bool,
-    /// repakxtra: a mod already installed under this name stays, and this one is named `<name> (1)`, `(2)`... as
-    /// Windows does. The install from the Library sets it; updating a mod replaces on purpose and does not
+    /// repakxtra: an installed mod under this name stays and this one gets the (1) suffix, as Windows does; an update replaces instead
     #[serde(default)]
     pub keep_both: bool,
     /// repakxtra: keep mod_name as-is instead of running install_name (used by update_mod to preserve old priority/Special/Unranked)
     #[serde(default)]
     pub keep_exact_name: bool,
-    /// repakxtra: files of the mod this one replaces under another name (update_mod): they go to Recently deleted in the same
-    /// step the new ones come in. And whether it comes in off, as the mod it replaces was
+    /// repakxtra: the files of the mod it replaces go to Recently deleted in the same step, and it comes in off if that one was
     #[serde(skip)]
     pub replaces: Vec<PathBuf>,
     #[serde(skip)]
     pub install_off: bool,
-    /// repakxtra: the path that was dropped (an archive or folder for a mod unpacked from it), which the install card's
-    /// row carries: a single-pak archive's row is named after the archive, the mod after its pak
+    /// repakxtra: the dropped path: a single-pak archive's row is named after the archive, the mod after its pak
     #[serde(skip)]
     pub source: PathBuf,
 }
@@ -525,9 +522,7 @@ fn map_to_mods_internal(paths: &[PathBuf]) -> Vec<InstallableMod> {
 
             if is_archive {
                 modtype = "Archive".to_string();
-                // repakxtra: the drop's unpack when the archive is unchanged since (xtra_unpacked), else unpacked into
-                // temp/repak-x/archives/<pid>-*, which stays through the install and goes at the next start
-                // (xtra_vfx::sweep_work_dirs). A bad archive is skipped with a message, not a crash.
+                // repakxtra: unpacked into temp until the next start sweeps it; a bad archive is skipped with a message, never a crash
                 let tempdir = match crate::xtra_unpacked::take_or_unpack(path) {
                     Ok(d) => d.to_string_lossy().to_string(),
                     Err(e) => {
@@ -586,8 +581,7 @@ pub fn map_dropped_file_to_mods(_dropped_files: &[PathBuf]) -> Vec<InstallableMo
 
 #[cfg(test)]
 mod bench {
-    /// Times reading what a dropped file holds, then installing it into a temp folder (nothing touches ~mods):
-    ///   REPAKXTRA_BENCH_MOD=<a .zip, .pak or folder> cargo test --release -p repak-x --bin REPAK-X install_bench -- --ignored --nocapture
+    /// times reading and installing a drop into temp, never touching ~mods; run it with REPAKXTRA_BENCH_MOD set
     #[test]
     #[ignore]
     fn install_bench() {

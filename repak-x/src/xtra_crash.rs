@@ -1,14 +1,11 @@
-//! repakxtra: crash facts for the setup report (the newest crash, without its folder path), and which mods hold the
-//! asset a crash names (crash suspects, custom/CrashSuspects.tsx).
+//! repakxtra: crash facts for the setup report (newest crash, no folder path) and which mods hold the asset a crash names
 
 use crate::crash_monitor;
 use regex_lite::Regex;
 use serde::Serialize;
 use std::sync::OnceLock;
 
-// ---- which mods were on while the game ran: a crash report names only those ----
-// Saved when the game is seen starting (main_tauri.rs check_game_running, the app's 5 s poll): its start time and every
-// .pak in the mods folder then (on), as keys (on_key), and its end once it is seen gone. The newest 40 are kept.
+// saved when the game starts, with its start time and the mods on then; the newest 40 are kept
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Session {
@@ -18,8 +15,7 @@ struct Session {
     on: Vec<String>,
 }
 
-/// How long after the game is seen gone its crash folder may still be written, and how long a session the app never
-/// saw end may run (seconds).
+/// how long after the game is seen gone its crash folder may still be written, and how long an unseen session may run (seconds)
 const CRASH_WRITE_SECS: u64 = 120;
 const OPEN_SESSION_SECS: u64 = 6 * 3600;
 
@@ -36,8 +32,7 @@ pub(crate) fn on_key(path: &std::path::Path) -> String {
     crate::xtra_bundle::base(path).to_string_lossy().replace('\\', "/").to_lowercase()
 }
 
-/// main_tauri.rs: the game started (`start`, Unix seconds): which mods are on now. False when that launch was already
-/// saved (the app opened again during it).
+/// the game started: which mods are on now; false when that launch was already saved, as when the app reopened during it
 pub(crate) fn remember_on(mods_dir: &std::path::Path, start: u64) -> bool {
     let on: Vec<String> = walkdir::WalkDir::new(mods_dir)
         .into_iter()
@@ -69,8 +64,7 @@ pub(crate) fn remember_end(end: u64) {
     }
 }
 
-/// Ends the session that started at `start` (within 2 s) at `end`, when it is still open: a start whose save finished
-/// after its game ended (main_tauri.rs check_game_running) closes its own session, never a newer launch's.
+/// ends the session that started at start (within 2 s) if still open, so a late save closes only its own session, never a newer launch's
 pub(crate) fn end_session(start: u64, end: u64) {
     let mut all = read_sessions();
     if let Some(s) = all.iter_mut().find(|s| s.start.abs_diff(start) <= 2 && s.end.is_none()) {
@@ -79,8 +73,7 @@ pub(crate) fn end_session(start: u64, end: u64) {
     }
 }
 
-/// The on-set of the session a crash at `time` happened in: it started before the crash and had not ended long before it
-/// (a session the app never saw end counts for OPEN_SESSION_SECS). None for a crash outside every saved session.
+/// the on-set of the session a crash happened in: started before it and not ended long before (an unseen end counts OPEN_SESSION_SECS); None outside every session
 fn on_at(all: Vec<Session>, time: u64) -> Option<Vec<String>> {
     all.into_iter()
         .filter(|s| s.start <= time && time <= s.end.map_or(s.start + OPEN_SESSION_SECS, |e| e + CRASH_WRITE_SECS))
@@ -93,8 +86,7 @@ pub(crate) fn session_times() -> Vec<(u64, Option<u64>)> {
     read_sessions().iter().map(|s| (s.start, s.end)).collect()
 }
 
-/// setupReport.ts: the mods that were on in the game session a crash at `time` (Unix seconds) happened in, as keys
-/// (on_key). None when it matches no saved session (a crash from before they were kept, or one while the app was closed).
+/// the mods on in the session a crash happened in, as keys; None when it matches no saved session
 #[tauri::command]
 pub fn xtra_mods_on_at(time: u64) -> Option<Vec<String>> {
     on_at(read_sessions(), time)
@@ -141,8 +133,7 @@ pub struct NewestCrash {
     dump_assets: Vec<String>,
 }
 
-/// The newest crash the game left, if any. Reads only; the startup crash check keeps its own bookkeeping.
-/// Everything it returns has been through redact(). Off the main thread: it reads the crash file and module DLLs.
+/// the newest crash the game left; reads only, everything it returns passes redact(), and it runs off the main thread
 #[tauri::command]
 pub async fn xtra_newest_crash() -> Option<NewestCrash> {
     tauri::async_runtime::spawn_blocking(newest_crash).await.ok().flatten()
@@ -153,8 +144,7 @@ fn newest_crash() -> Option<NewestCrash> {
     crash_facts(id, folder, true)
 }
 
-/// One crash's facts by its report's id (the UECC folder's name, xtra_recent_crashes'), for Crash suspects: the toast it
-/// opens from may be an older crash than the newest. None for a name that is not a report folder there.
+/// one crash by its report id (the UECC folder's name), for Crash suspects; None for a name that is not a report folder there
 #[tauri::command]
 pub async fn xtra_crash_by_id(id: String) -> Option<NewestCrash> {
     if id.is_empty() || id.starts_with('.') || id.contains(['/', '\\', ':']) { return None; }
@@ -269,10 +259,7 @@ pub(crate) fn read_capped(path: &std::path::Path, max: usize) -> Vec<u8> {
     buf
 }
 
-/// Game asset paths ("/Game/Marvel/<folder>/<name>") a crash dump holds as text. The engine keeps them as UTF-16, in the
-/// order the dump has them. Left out: a path inside a file path ("D:/Game/Marvel/..."), one that is cut short (no
-/// terminator, a trailing slash, a last part with no "_" as every asset name has), a folder (the start of a longer
-/// path) and a second spelling of one asset.
+/// game asset paths a crash dump holds as UTF-16; left out: paths inside file paths, cut-short ones, folders, and second spellings
 fn dump_assets(dump: &[u8]) -> Vec<String> {
     const START: &[u8] = b"/\0G\0a\0m\0e\0/\0M\0a\0r\0v\0e\0l\0";
     let unit = |at: usize| dump.get(at..at + 2).map(|c| u16::from_le_bytes([c[0], c[1]]));
@@ -369,9 +356,7 @@ fn is_gpu_name(stem: &str) -> bool {
     GPU_PREFIXES.iter().any(|p| stem.starts_with(p))
 }
 
-/// Where a loaded module came from decides its class: a .asi plugin or a proxy DLL beside the exe is a mod loader,
-/// DriverStore is the GPU driver, the Windows folder is Windows, the rest of the game folder is the game's own, and
-/// anything else (overlays, injectors) is third-party. `root` is the crash's RootDir, normalized.
+/// a module's class comes from its path: a .asi or proxy DLL beside the exe is a mod loader; overlays and injectors are third-party
 fn class_of_path(path: &str, root: &str) -> ModuleClass {
     let p = norm(path);
     let stem = file_stem(&p);
@@ -417,9 +402,7 @@ pub(crate) fn user_names() -> Vec<String> {
     names
 }
 
-/// Takes out what could name the player or their PC: emails, keyed ids (uid=, token:, MachineId=, player name: ...),
-/// command-line flag values (the flag stays), Steam ids, IPv4 addresses and the Windows user name `users`.
-/// setupReport.ts scrub() still runs after this, on file paths.
+/// removes what could name the player or PC: emails, keyed ids, flag values (the flag stays), Steam ids, IPv4, the Windows user name
 pub(crate) fn redact(text: &str, users: &[String]) -> String {
     static RULES: OnceLock<[(Regex, &'static str); 4]> = OnceLock::new();
     static DOTTED: OnceLock<Regex> = OnceLock::new();
@@ -447,8 +430,7 @@ pub(crate) fn redact(text: &str, users: &[String]) -> String {
     out
 }
 
-/// `re`'s matches that stand as a whole word (no letter or digit right before or after) replaced by `with`, so the
-/// user "art" leaves "Particles" alone.
+/// replaces only matches that stand as whole words, so the user name art leaves Particles alone
 pub(crate) fn replace_words(text: &str, re: &Regex, with: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut last = 0;
@@ -465,8 +447,7 @@ pub(crate) fn replace_words(text: &str, re: &Regex, with: &str) -> String {
     out
 }
 
-/// The error's first line without what the report already says: the engine's source folders before the file name, the
-/// object hashes, and the crashed asset (on the Newest crash line), so what failed inside it fits in the 300 characters.
+/// the error's first line without what the report already says, so what failed fits in 300 characters
 fn short_message(error: &str, asset: Option<&str>) -> Option<String> {
     static SOURCE: OnceLock<Regex> = OnceLock::new();
     static HASH: OnceLock<Regex> = OnceLock::new();
@@ -490,9 +471,7 @@ fn first_line(text: &str) -> Option<String> {
     Some(line.chars().take(300).collect())
 }
 
-/// One spelling per game asset: the UE path (`Game/...`) without its extension or object name, lower case.
-/// "/Game/Marvel/X/SK_A.SK_A", "Marvel/Content/Marvel/X/SK_A.uasset" and "../../../Marvel/Content/Marvel/X/SK_A.uexp"
-/// all become "game/marvel/x/sk_a".
+/// one spelling per game asset: the UE path without extension or object name, lowercase; every spelling collapses to one key
 pub(crate) fn asset_key(raw: &str) -> String {
     let path = crate::asset_explorer::normalize_asset_path(raw.trim());
     let (dir, name) = path.rsplit_once('/').map(|(d, n)| (Some(d), n)).unwrap_or((None, path.as_str()));
@@ -599,8 +578,7 @@ fn tiers(asset_path: &str, hero_id: Option<&str>, mod_paths: &[String], read: im
     out
 }
 
-/// The mods (of `mod_paths`) that match a crash, best tier per mod, asset first, then skin, then hero. Mods that match
-/// nothing, or whose files cannot be read, are left out.
+/// the mods matching a crash, best tier per mod: asset first, then skin, then hero; unreadable mods are left out
 #[tauri::command]
 pub async fn xtra_crash_tiers(asset_path: String, hero_id: Option<String>, mod_paths: Vec<String>) -> Result<Vec<Tiered>, String> {
     tauri::async_runtime::spawn_blocking(move || tiers(&asset_path, hero_id.as_deref(), &mod_paths, listed)).await.map_err(|e| e.to_string())
@@ -608,9 +586,7 @@ pub async fn xtra_crash_tiers(asset_path: String, hero_id: Option<String>, mod_p
 
 // ---- the live crash toast: which crash folder is news (main_tauri.rs check_for_previous_crash, every 5 s) ----
 
-/// The newest crash folder against the last known one: `fresh` (not the known one), `older` (fresh but made no later
-/// than the known one: its newer folder was deleted, so it is no news), and the known time, dropped when it is ahead of
-/// `now` (saved while the clock ran ahead). Times in Unix milliseconds. Pure.
+/// fresh, older (no later than the known one), and the known time dropped when ahead of now, since the clock may have run ahead
 pub(crate) fn crash_news(last_known: Option<&str>, known_at: Option<u64>, newest: Option<&str>, created: Option<u64>, now: u64) -> (bool, bool, Option<u64>) {
     let known_at = known_at.filter(|k| *k <= now);
     let fresh = newest.is_some_and(|n| last_known != Some(n));
@@ -627,10 +603,8 @@ pub(crate) enum CrashSave {
     Time(u64),
 }
 
-/// What to save after the check: a fresh folder once told, once it is an older crash, or once watched 2 minutes with
-/// no report (`watched`: seconds, never written, or too old for the 24 hour check). Until then it stays unknown, so a
-/// report written late is still told. A time that cannot be read never replaces a good one, and a time ahead of `now`
-/// is never saved as the known folder's time (it would be dropped and saved again every call). Pure.
+/// saves a fresh crash folder once told, older, or watched 2 minutes; a time ahead of now is never saved, or it would be dropped each call
+/// a time that cannot be read never replaces a good one
 pub(crate) fn crash_save(fresh: bool, older: bool, told: bool, watched: Option<u64>, known_at: Option<u64>, created: Option<u64>, now: u64) -> CrashSave {
     if fresh && (told || older || watched.is_some_and(|s| s >= 120)) {
         return CrashSave::Known(if older { known_at } else { created.or(known_at) });
@@ -693,7 +667,6 @@ mod tests {
         assert_eq!(crash_save(true, false, true, None, Some(500), None, now), CrashSave::Known(Some(500)));
         // the known folder made while the clock ran ahead: its time is not saved until the clock passes it
         assert_eq!(crash_save(false, false, false, None, None, Some(99_999), now), CrashSave::Nothing);
-        // no crash folder at all
         assert_eq!(crash_news(Some("a"), Some(500), None, None, now), (false, false, Some(500)));
     }
 
@@ -717,8 +690,7 @@ mod tests {
             "pak and IoStore spellings both hold the asset, an unreadable list and other heroes are left out, a file name never counts");
     }
 
-    /// Real proof: REPAKXTRA_PAKS=<...\Content\Paks> cargo test -p repak-x --bin REPAK-X real_newest_crash -- --ignored
-    /// --nocapture. The newest crash against the mods that are on now: before (exact asset) and after (tiers).
+    /// runs the newest crash against the mods on now, before (exact asset) and after (tiers); needs REPAKXTRA_PAKS set
     #[test]
     #[ignore]
     fn real_newest_crash() {
@@ -947,8 +919,7 @@ second").as_deref(), Some("Fatal error: x"));
         assert_eq!(crash_monitor::extract_xml_tag(t, "CallStack").as_deref(), Some("b 0x1 + 3"));
     }
 
-    /// cargo test -p repak-x --bin REPAK-X newest_real_crash -- --ignored --nocapture
-    /// Prints what the setup report gets from the newest crash on this PC and checks the user name is not in it.
+    /// prints the setup report's newest-crash facts and checks that the user name is not among them
     #[test]
     #[ignore]
     fn newest_real_crash_has_no_user_name() {

@@ -1,7 +1,5 @@
-//! repakxtra: Settings > Check app files. Downloads the release zip of the version that is installed, checks it against
-//! its published checksum (xtra_update.rs) and compares every file in it with the installed one by SHA-256, changing
-//! nothing. Repair then copies only the missing or different files through the update script (xtra_updater.rs), so its
-//! rollback covers a repair too. User data is never in the zip, and files the zip lacks are left alone.
+//! repakxtra: the check compares installed files with the release zip by hash without changing anything; repair copies only the differing ones
+//! Files the zip lacks are left alone, user data is never in it, and repair copies through the update script so its rollback covers it
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -12,8 +10,7 @@ pub struct Diff {
     pub different: Vec<String>,
 }
 
-/// Which of the zip's files (relative path to SHA-256) are missing from the install or differ from it. `installed` holds
-/// the hash of each of those paths that exists on disk.
+/// the zip's files that are missing or differ from the install; installed holds the hash of each path that exists
 pub fn diff_files(zip: &BTreeMap<String, String>, installed: &HashMap<String, String>) -> Diff {
     let mut diff = Diff::default();
     for (rel, hash) in zip {

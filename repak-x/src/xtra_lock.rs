@@ -1,12 +1,5 @@
-//! repakxtra: the one lock every change to mod files asks, right before it moves the first file (the mutation gate,
-//! xtra_mutation.rs, is held by then). While the game runs everything is locked. Galacta Mode (a Settings switch, off by
-//! default) narrows that to the mods the game has loaded: Project Galacta writes them to Saved\Galacta_ModState.galacta
-//! ("mounted|<pak>|...|end" or "unmounted|end") after its login pass and after each press of its mod toggle key.
-//! It only narrows while that file is provably this session's and every path in it is understood. Anything else locks
-//! everything: no file, half a file, one older than the game process, a path that is not certainly a mod of this library
-//! (or a file outside it), a link or a short name that could be an alias, another mod loader that is on.
-//! A mod is every file of it: its key is the path under Paks without any mod extension, so .pak, .bak_repak, .utoc, and
-//! .ucas are one mod. The interface shows the same state as a hint (custom/galactaLock.ts). This file decides.
+//! repakxtra: every mod file change asks this lock first; while the game runs all is locked, unless Galacta's state file proves a mod unloaded
+//! That file (in the Saved folder) lists mounted or unmounted entries; any doubt (missing, half written, older than the game, an unknown path) locks everything
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
@@ -42,8 +35,7 @@ struct World {
 
 thread_local!(static STRICT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
 
-/// Runs `f` with every check in it (on this thread) blind to the Settings bypass: for what never followed it (Decrypt, a
-/// backup's restore), down to the check right before the rename.
+/// runs f with the Settings bypass ignored, for operations that never followed it, like Decrypt and a backup restore
 pub(crate) fn strictly<T>(f: impl FnOnce() -> T) -> T {
     struct Back(bool);
     impl Drop for Back {
@@ -64,8 +56,7 @@ fn world() -> World {
     World { bypass: BYPASS.load(SeqCst) && !STRICT.get(), galacta_mode: GALACTA.load(SeqCst), game: started(), saved: saved_dir() }
 }
 
-// Tests: no game runs unless the test says so (a real one must not change what they prove). A script of states answers
-// one check each, the last one staying, so a test can change the state between a first check and the replace.
+// tests run with no game unless they say so; a scripted state answers one check each, so a test can change it between check and replace
 #[cfg(test)]
 fn world() -> World {
     let w = test::next();
@@ -81,8 +72,7 @@ fn started() -> Option<u64> {
     if let Some(fake) = sandbox_game() {
         return fake;
     }
-    // listing every process takes about 5 ms, and a batch asks before each file: one answer serves 100 ms, far less than
-    // the game needs from its process to its first mounted mod. The state file is read fresh every time
+    // a process listing costs about 5 ms and a batch asks per file, so one answer serves 100 ms, well under the game's start-up time
     static LAST: Mutex<Option<(Instant, Option<u64>)>> = Mutex::new(None);
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((at, game)) = *last {
@@ -99,8 +89,8 @@ fn started() -> Option<u64> {
     game
 }
 
-/// dev.ps1 -Sandbox only (debug builds): the game "runs" while <sandbox>\game-running.txt is there, started when it was
-/// written, so Galacta Mode can be tried without the game. None: not the sandbox.
+/// dev.ps1 -Sandbox only: the game counts as running while game-running.txt is there, started at the time it was written
+/// None when this is not the sandbox
 #[cfg(debug_assertions)]
 pub(crate) fn sandbox_game() -> Option<Option<u64>> {
     std::env::var_os("REPAKXTRA_SANDBOX_GAME")?;
@@ -112,8 +102,7 @@ pub(crate) fn sandbox_game() -> Option<Option<u64>> {
     None
 }
 
-/// Unreal's SaveStringToFile: UTF-16 with a BOM when the text is not plain ANSI, else bytes (a UTF-8 BOM is accepted).
-/// None when it does not decode: a name that cannot be read cannot be matched.
+/// reads Unreal's SaveStringToFile output: UTF-16 with a BOM, or ANSI bytes (a UTF-8 BOM is accepted); a name that does not decode cannot be matched
 fn decode(bytes: &[u8]) -> Option<String> {
     if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
         if rest.len() % 2 != 0 {
@@ -145,8 +134,7 @@ fn read_state(saved: &Path, game: u64) -> Option<String> {
     let time = || std::fs::metadata(&file).and_then(|m| m.modified()).ok();
     let at = time()?;
     let secs = at.duration_since(UNIX_EPOCH).ok()?.as_secs();
-    // the start time is in whole seconds: a file of that same second could be older than the process. A file from the
-    // future (a clock that was set back) proves nothing either
+    // the start time has whole seconds, so a file in that same second could be older than the process; a future time proves nothing
     if game == 0 || secs <= game || at > SystemTime::now() + Duration::from_secs(5) {
         return None;
     }
@@ -158,8 +146,7 @@ fn low(s: &str) -> String {
     s.to_lowercase()
 }
 
-/// The folder a mods folder sits in, "...\Marvel\Content\Paks", and the path under it. None: not a game's Paks folder,
-/// or a path that is not plain (a "..").
+/// the Paks folder and the path under it; None when it is not a game's Paks folder or the path is not plain (a '..')
 fn under_paks(path: &Path) -> Option<(PathBuf, Vec<String>)> {
     if path.components().any(|c| matches!(c, Component::ParentDir | Component::CurDir)) {
         return None;
@@ -183,9 +170,7 @@ impl Disk {
                 .collect()
         })
     }
-    /// Every folder of `rest` under `paks` is there by its own name and is not a link, the mods folder itself aside (one
-    /// on another drive is linked in, and still has one name here). A name that only resolves (a short 8.3 name, a
-    /// trailing dot) is not in its folder's listing.
+    /// each folder must be there by its own listed name and not be a link; a short 8.3 name or trailing dot resolves but is not listed
     fn plain_folders(&mut self, paks: &Path, rest: &[String]) -> bool {
         let mut dir = paks.to_path_buf();
         for (i, name) in rest.iter().enumerate() {
@@ -265,15 +250,14 @@ struct Walked {
     /// The game session and Galacta's state file then
     game: Option<u64>,
     text: String,
-    /// Each folder with its modified time, which a file that comes, goes, or is renamed in it changes. None: it changed so
-    /// shortly before the walk that the walk can have missed it, or it could not be read whole
+    /// each folder's modified time, which changes when a file comes, goes, or is renamed in it
+    /// None when a folder changed so shortly before the walk that the walk may have missed it, or could not be read whole
     folders: Vec<(PathBuf, Option<SystemTime>)>,
     on: bool,
 }
 
-/// Another loader is on, as of a second ago: the walk over the whole library is too much for each file of a batch, and a
-/// loader put in while the game runs is only mounted at its next start. What the interface shows (`hint`, asked every 5 s
-/// while the game runs) is also as of the last walk while no folder changed since. A change to a mod never goes by that.
+/// answers for a second, since a full walk per file of a batch is too slow; a loader added while the game runs only mounts at next start
+/// A change to a mod never uses that answer; only the interface's hint (asked every 5 s) may reuse the last walk
 fn other_loader(mods: &Path, game: Option<u64>, text: &str, hint: bool) -> bool {
     static LAST: Mutex<Option<Walked>> = Mutex::new(None);
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
@@ -320,8 +304,7 @@ fn loader_name(stem: &str) -> bool {
     s.contains("projectgalacta") || s.contains("projectsigeon")
 }
 
-/// A mod loader itself: the toggle key never unloads it. By name, or by what is in it (a renamed one). One whose files
-/// cannot be listed could be it.
+/// the toggle key never unloads a loader; found by name or contents, and one whose files cannot be listed counts as one
 fn is_loader(dir: &Path, stem: &str, names: &HashMap<String, bool>) -> bool {
     let s = low(stem);
     if loader_name(&s) {
@@ -369,8 +352,7 @@ pub(crate) fn holds_loader(pak: &Path) -> bool {
 #[cfg(windows)]
 pub(crate) fn is_open(f: &Path) -> bool {
     use std::os::windows::fs::OpenOptionsExt;
-    // asked for the right to rename it, sharing everything: that meets any holder that does not allow a rename (the game).
-    // The app's own readers share everything too, so it stands in none's way. Tried again for a moment, an indexer or the app's own tool lets go at once
+    // asking for the rename right with full sharing meets any holder that denies renames, like the game, without blocking the app's own readers
     const DELETE: u32 = 0x0001_0000;
     let held = || std::fs::OpenOptions::new().access_mode(DELETE).share_mode(7).open(f).is_err_and(|e| matches!(e.raw_os_error(), Some(32 | 33)));
     (0..4).all(|i| {
@@ -452,8 +434,7 @@ fn decide(w: &World, paths: &[PathBuf]) -> Result<(), String> {
             if is_loader(&dir, stem, &names) {
                 return Err(closed(LOADER));
             }
-            // the list is written after the game has loaded or unloaded them, so it lags a key press. The files themselves do
-            // not: the game keeps every mod it mounts open
+            // the list lags a key press, but the game keeps every mod it mounts open, so the files show what is loaded
             if let Some(open) = PAKS.iter().chain(&[".utoc", ".ucas"]).filter(|x| names.contains_key(&format!("{}{x}", low(stem)))).map(|x| dir.join(format!("{stem}{x}"))).find(|f| is_open(f)) {
                 let name = crate::xtra_dupes::bare_name(&crate::xtra_bundle::companion(&open, "pak"));
                 return Err(crate::xtra_ops::locked(format!("{name} is open in the game or in another program. Try again in a moment, or close the game. Nothing was changed.")));
@@ -498,8 +479,7 @@ pub(crate) fn refused(e: &str) -> bool {
 }
 const UNCHANGED: &str = " Nothing was changed.";
 
-/// A refusal whose set could not all be put back says what stayed instead.
-/// Then it is no refusal to wait out and try again as it was: it comes without its tag.
+/// a refusal whose set could not all go back names what stayed; that is no refusal to retry, so it drops its tag
 pub(crate) fn stayed(e: String, word: &str, names: &[String]) -> String {
     if names.is_empty() { e } else { format!("{} {word}: {}.", plain(e.replace(UNCHANGED, "")).trim_end_matches('.').to_string() + ".", names.join(", ")) }
 }
@@ -517,8 +497,7 @@ fn in_library(p: &Path, mods: &Path) -> Option<PathBuf> {
     Some(mods.join(real.strip_prefix(std::fs::canonicalize(mods).ok()?).ok()?).join(rest))
 }
 
-/// Before a command writes to a path its caller gave it (work folders and exports, never the library): one that points at
-/// a library mod, or a folder of them, is asked as any other change.
+/// a command's output path that points at a library mod, or a folder of them, is checked like any other change
 pub(crate) fn output(p: &Path) -> Result<(), String> {
     output_in(p, MODS.lock().unwrap_or_else(|e| e.into_inner()).as_deref())
 }
@@ -557,8 +536,7 @@ fn name_is_used(p: &Path) -> bool {
     PAKS.iter().chain(&[".utoc", ".ucas"]).any(|x| p.with_file_name(format!("{stem}{x}")).exists())
 }
 
-/// The mods a set of renames touches: every one that moves, and every one whose name is taken. A new mod under a free
-/// name touches none, so installing one while the game runs stays possible, as before.
+/// a new mod under a free name touches no mod, so installing one while the game runs stays possible
 fn touched(moves: &[(PathBuf, PathBuf)], retire: &[PathBuf]) -> Vec<PathBuf> {
     let from = moves.iter().map(|m| &m.0).filter(|p| !staged(p));
     let to = moves.iter().map(|m| &m.1).filter(|p| !staged(p) && name_is_used(p));
@@ -602,8 +580,8 @@ pub(crate) fn plain(e: String) -> String {
     ["[game_running] ", "[loaded] ", "[locked] "].iter().fold(e, |e, t| e.replace(t, ""))
 }
 
-/// The key that loads and unloads Galacta's mods ("<option>|<key name>", F7 until it is changed), in words for a
-/// sentence. The file is the game's: only a plain key name is ever shown.
+/// the key Galacta's file names for loading and unloading mods, in words; F7 when the file cannot be read
+/// Only a plain key name is shown, since the file is the game's
 fn toggle_key(saved: &Path) -> String {
     let Ok(bytes) = std::fs::read(saved.join(TOGGLE)) else { return "F7".into() };
     let name = decode(&bytes).and_then(|t| t.trim().split_once('|').map(|(_, k)| k.trim().to_string()));
@@ -633,8 +611,7 @@ pub struct Status {
     toggle_key: String,
 }
 
-/// Those of `keys` that are a loader for certain. The interface asks every 5 s: the answer is kept for this list and game
-/// session, unless one could not be read (a program can hold it for a moment).
+/// the interface asks every 5 s, so the answer is kept per list and game session, unless a file could not be read
 fn loaders_of(paks: &Path, keys: &[String], game: Option<u64>) -> Vec<String> {
     type Last = (PathBuf, Vec<String>, Option<u64>, Vec<String>);
     static LAST: Mutex<Option<Last>> = Mutex::new(None);
@@ -673,8 +650,7 @@ pub async fn xtra_lock_status(app: tauri::AppHandle, state: State<'_, Arc<Mutex<
     }).await
 }
 
-/// Tells the interface when Galacta rewrites its state file. The Saved folder can be made after the app starts (the
-/// game's first run), so each status read tries again until it is watched.
+/// the Saved folder may not exist until the game's first run, so each status read retries the watch until it works
 fn watch(app: &tauri::AppHandle) {
     static WATCHER: Mutex<Option<RecommendedWatcher>> = Mutex::new(None);
     let mut slot = WATCHER.lock().unwrap_or_else(|e| e.into_inner());
@@ -889,13 +865,11 @@ mod tests {
         f.state(&one(&f.p("Sub/B_P.pak").to_string_lossy()));
         assert_eq!(free(), Ok(()));
         assert!(is_loaded(&f.run(|| change(&[f.p("Sub/B_P.pak")]))));
-        // no file
         std::fs::remove_file(f.game.saved.join(STATE)).unwrap();
         assert!(is_all(&free()));
         // the switch off, with a perfect file
         f.state("unmounted|end");
         with(vec![Game { galacta_mode: false, ..f.game.clone() }], || assert!(is_all(&change(&[f.p("Free_P.pak")]))));
-        // another loader on
         std::fs::write(f.p("!ProjectSigeon_9999999_P.utoc"), "x").unwrap();
         std::fs::write(f.p("!ProjectSigeon_9999999_P.pak"), "x").unwrap();
         assert!(is_all(&free()));

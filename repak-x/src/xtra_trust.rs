@@ -1,5 +1,4 @@
-//! repakxtra: Settings > Help & Community > Is it safe? (custom/TrustSection.tsx): the SHA-256 of the running exe, which
-//! names its VirusTotal page.
+//! repakxtra: the SHA-256 of the running exe, which names its VirusTotal page
 
 /// The exe is tens of MB: hashed off the main thread.
 #[tauri::command]

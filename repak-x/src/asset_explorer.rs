@@ -242,11 +242,8 @@ fn strip_one_priority_suffix(name: &str) -> String {
     name[..digits_start - 1].to_string()
 }
 
-/// Load priority for a mod, from its file stem: a `_999…_P` suffix of seven or
-/// more nines maps to a 1-based priority (the install default `_9999999_P` is
-/// 1, eight nines is 2), 0 when it has none (unranked). A leading `!` (Special)
-/// is read apart, by `xtra_conflicts::rank`, so this is the number every window
-/// shows.
+/// a run of seven or more nines in the file stem sets the priority: seven is 1, eight is 2, fewer than seven is 0 (unranked)
+/// a leading ! is read apart by xtra_conflicts::rank, not here
 pub fn mod_priority(file_stem: &str) -> usize {
     let base = crate::install_mod::install_mod_logic::BASE_MOD_NINES;
     match file_stem.strip_suffix("_P").and_then(|b| b.rsplit_once('_')) {
@@ -268,8 +265,7 @@ pub struct AssetExplorerMod {
     pub path: String,
     pub display_name: String,
     pub enabled: bool,
-    /// Load priority as the mods list computes it (the nines run, 0 =
-    /// unranked). Shown on conflicting assets so the fix is one number away.
+    /// the same number the mods list shows, 0 when unranked, so a conflict shows the fix in one number
     pub priority: usize,
     pub folder_id: Option<String>,
     pub category: String,

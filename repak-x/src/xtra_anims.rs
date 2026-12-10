@@ -1,9 +1,5 @@
-//! repakxtra: animations in an older game build's layout. A game update that inserts properties into AnimSequenceBase (4042190
-//! did) moves everything after them, so an emote cooked before it does not play and the game crashes a moment later.
-//! Whether a file is from before it is read from the file (xtra_old_layout.rs), never told from its date: a
-//! copied mod has a new one, a reinstalled game too, and an emote cooked in Unreal's editor reads in every layout. Which
-//! packages are animations comes from the container's classes: a skeleton, a texture, or a prop's mesh sits in the same
-//! folders. Each mod is read once per file, decoder, mappings, and game build, and kept in repakxtra-anim-checked.json.
+//! repakxtra: an emote cooked before a game update that inserts properties stops playing and crashes the game
+//! its layout is read from the file, not its date; each mod is read once per file, decoder, mappings and game build
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -46,9 +42,7 @@ fn save(all: &HashMap<String, Done>) {
     }
 }
 
-/// How many animations of the mod at `utoc`, as the files it is now, were found in an older layout. This decoder's answer for this
-/// game and these mappings (`id`: scan_id), else its newest one before, until the mod is read again: layouts only move forward.
-/// Another decoder's newest only until this one has read the mod itself. 0 when none was, or it was not read yet.
+/// this decoder's count for this game and mappings, else its newest older one: layouts only move forward
 pub(crate) fn found(all: &HashMap<String, Done>, utoc: &Path, id: &str) -> usize {
     let Some(files) = files_id(utoc) else { return 0 };
     let parser = crate::xtra_vfx::parser_id();
@@ -100,8 +94,7 @@ async fn check(paks: &Path, usmap: &str, utoc: &Path, anims: &[String], work: &P
     crate::xtra_old_layout::in_older_layout(&game, usmap, &x, &rels, &work.join("older"), &ANIMATIONS, false).await.map(|(old, untold)| (old.len(), untold))
 }
 
-/// Reads the animations of the mods among `mod_paths` not read yet as these files with these mappings, and returns how many mods
-/// it read. The end of xtra_mesh.rs xtra_mesh_scan, which holds the turn: `usmap` is the saved one and matches the game.
+/// reads the animations of mods not yet read and returns the count; usmap must match the game
 pub(crate) async fn scan(app: &tauri::AppHandle, mod_paths: &[String], paks: &Path, usmap: &str, state: &Arc<Mutex<AppState>>) -> Result<usize, String> {
     let (id, parser) = (scan_id(paks), crate::xtra_vfx::parser_id());
     let mut all = load_done();

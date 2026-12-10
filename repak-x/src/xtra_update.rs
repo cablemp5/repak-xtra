@@ -1,6 +1,4 @@
-//! repakxtra: the self-updater checks repakxtra's own releases (cablemp5/repak-xtra), not upstream Repak X's.
-//! App releases are published as GitHub's "Latest" now (older ones were pre-releases). The list is still read rather
-//! than releases/latest: preview kit releases share the repo, and newest() skips their tags.
+//! repakxtra: the self-updater reads the release list, not releases/latest, since preview kit releases share the repo
 
 const RELEASES: &str = "https://api.github.com/repos/cablemp5/repak-xtra/releases?per_page=30";
 
@@ -18,8 +16,7 @@ fn named<'a>(release: &'a serde_json::Value, name: &str) -> Option<&'a serde_jso
     release["assets"].as_array()?.iter().find(|a| a["name"].as_str() == Some(name) && a["browser_download_url"].as_str().is_some())
 }
 
-/// What this copy downloads from the release: its installer for a release copy, when the release has one, else the zip
-/// (every release keeps the zip, so copies from before the installer still update).
+/// a release copy downloads its installer when the release has one, else the zip, which every release keeps
 fn download<'a>(release: &'a serde_json::Value, version: &semver::Version, installs: bool) -> Option<&'a serde_json::Value> {
     installs.then(|| named(release, &crate::xtra_edition::setup_name(version))).flatten().or_else(|| asset(release, version))
 }
@@ -36,8 +33,7 @@ fn newest(list: &[serde_json::Value]) -> Option<(semver::Version, &serde_json::V
         .max_by(|a, b| a.0.cmp(&b.0))
 }
 
-/// A client for downloads: it gives up when GitHub stops answering (15 s to connect, 60 s with no data) instead of hanging
-/// with the progress bar frozen. No total limit, so a big file on a slow line still finishes.
+/// gives up after 15 s to connect or 60 s with no data, but has no total limit so big files still finish
 pub fn download_client() -> reqwest::Client {
     reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(15))
@@ -89,8 +85,7 @@ pub async fn check() -> Result<Option<crate::UpdateInfo>, String> {
     }))
 }
 
-/// A downloaded update must be a zip holding the app (an .exe at its root or in one top folder). Anything else would
-/// unpack to nothing, and the updater would only restart the old version (v0.5.0 first shipped a tar named .zip).
+/// must be a zip with the app at its root or in one top folder, else the updater only restarts the old version
 pub fn check_update_zip(path: &std::path::Path) -> Result<(), String> {
     const HELP: &str = "Nothing was changed: download the release from github.com/cablemp5/repak-xtra/releases instead.";
     let file = std::fs::File::open(path).map_err(|e| format!("Could not open the downloaded update: {e}"))?;
@@ -115,9 +110,8 @@ pub fn check_update_zip(path: &std::path::Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Releases since v0.5.0 (and preview kits) publish `<zip>.sha256` ("<hex>  <name>") beside the zip, and the download must
-/// match it. A release without one (404) is refused. The checksum comes from the same release as the zip: it catches a
-/// corrupted or swapped download, not a release someone else published.
+/// the download must match the release's <zip>.sha256 file ("<hex>  <name>"), published from v0.5.0 on, and a release without one (404) is refused
+/// The checksum comes from the same release, so it catches a corrupted or swapped download, not a release someone else published
 pub async fn verify_checksum(client: &reqwest::Client, asset_url: &str, path: &std::path::Path) -> Result<String, String> {
     let res = client.get(format!("{asset_url}.sha256")).header("User-Agent", "repakxtra").send().await
         .map_err(|e| format!("Could not download the checksum: {e}"))?;
@@ -146,8 +140,7 @@ pub fn sha256_file(path: &std::path::Path) -> Result<String, String> {
     Ok(format!("{:x}", hasher.finalize()))
 }
 
-/// The lowercase digest a .sha256 file gives for `file_name`. Takes a bare digest, sha256sum's "<hex>  name" (or
-/// " *name"), "name: <hex>" and BSD's "SHA256 (name) = <hex>", one file per line. A line naming another file is skipped.
+/// reads the digest for file_name from a .sha256 file in any common layout, skipping lines for other files
 pub fn parse_sha256(text: &str, file_name: &str) -> Result<String, String> {
     const UNREADABLE: &str = "The update's published checksum is unreadable. Nothing was changed.";
     let mut other = false;

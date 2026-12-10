@@ -1,14 +1,5 @@
-//! repakxtra: its own app identifier (tauri.conf.json, com.cablemp5.repakxtra; Repak X keeps com.xzantgaming.repakx),
-//! so the two can both be open: Tauri's one-copy-at-a-time lock is per identifier, and with a shared one, opening Repak X
-//! while repakxtra ran only brought repakxtra to the front. What the two share stays safe:
-//! - Browser storage: WebView2 keeps each identifier's in %LOCALAPPDATA%\<identifier>\EBWebView, so the first start
-//!   under the new one copies the saved settings, loadouts (Local Storage) and loadout pictures (IndexedDB) over from the
-//!   old folder before the window opens: staged, then moved into place whole, and only while nothing has the old folder
-//!   open (a copy of a live database could come out torn).
-//! - The mods folder: while Repak X is open, repakxtra changes no mods (upstream_guard), so the two never write the same
-//!   files at once.
-//! - Links: repakxtra has its own repakxtra:// scheme. repakx:// stays Repak X's (its browser extension).
-//! - Settings: repakxtra keeps its own repakxtra-state.json (main_tauri.rs save_state), first copied from state.json.
+//! repakxtra: its own app identifier, so both apps can run (Tauri's one-copy lock is per identifier); browser storage is copied over once
+//! mods stay untouched while Repak X is open, and repakxtra has its own repakxtra:// link scheme and state file
 
 use std::path::Path;
 
@@ -65,8 +56,7 @@ pub fn xtra_upstream_running() -> bool {
     upstream_running()
 }
 
-/// What carrying the old storage over says when it cannot finish now. Yes: start without it this time; No: quit.
-/// Either way the next start tries again.
+/// what carrying the old storage over says when it cannot finish: Yes starts without it, No quits; the next start tries again
 #[cfg(windows)]
 pub(crate) fn ask_continue(text: &str) -> bool {
     const MB_YESNO: u32 = 0x4;
@@ -125,8 +115,7 @@ fn in_use(old: &Path) -> bool {
     lock.exists() && std::fs::OpenOptions::new().read(true).write(true).share_mode(0).open(&lock).is_err()
 }
 
-/// Copies every part into a staging folder first (any failure stops it and removes the staging), then moves each part
-/// into the new profile, replacing what a session that could not carry over made there. Returns the files copied.
+/// copies every part into a staging folder first, then moves each into the new profile, replacing what a failed session left there
 fn carry_over(old: &Path, new: &Path) -> std::io::Result<usize> {
     let stage = new.with_extension("carry");
     let _ = std::fs::remove_dir_all(&stage);

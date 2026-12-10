@@ -1,9 +1,5 @@
-//! repakxtra: Settings > Storage (custom/StorageCleanup.tsx). Frees the disk space repakxtra uses in %APPDATA%\repakxtra,
-//! one section at a time, picked by the player and confirmed. Only what repakxtra itself writes is listed: Repak X keeps
-//! its own files in the same folder, and settings, loadouts, and check results that remember a choice (safe off,
-//! Nothing to update) are never part of it. Two sections live elsewhere and may be in use while the app runs (the VFX
-//! checks' decoded game files in %TEMP%, the window's browser caches in %LOCALAPPDATA%): picking them marks them, and
-//! the next start clears them before the window or any check can open them (on_start).
+//! repakxtra: frees space in %APPDATA%\repakxtra by picked section; sections in use (%TEMP%, the browser caches) are marked and cleared at the next start
+//! settings, loadouts and check results are never listed
 
 use serde::Serialize;
 use std::fs;
@@ -72,8 +68,7 @@ const WEB_CACHES: [&str; 9] = ["Default/Cache", "Default/Code Cache", "Default/G
     "Default/Service Worker/CacheStorage", "Default/Service Worker/ScriptCache", "GrShaderCache", "ShaderCache", "GraphiteDawnCache"];
 const RETIRED: &str = ".repakxtra-old";
 
-/// The marker is a file anyone can edit: only the exact folders a section clears (or their renamed copies) are honored.
-/// That is %TEMP%\repak-x\xvfx, and the WEB_CACHES folders of a com.cablemp5.* app's EBWebView in %LOCALAPPDATA%.
+/// only the exact folders a section clears are honored, since anyone can edit the marker file
 fn allowed(p: &Path) -> bool {
     let s = p.to_string_lossy();
     let p = PathBuf::from(s.strip_suffix(RETIRED).unwrap_or(&s));
@@ -87,10 +82,8 @@ fn allowed(p: &Path) -> bool {
     app.starts_with("com.cablemp5.") && !app.contains("..") && web == "EBWebView" && WEB_CACHES.contains(&tail.join("/").as_str())
 }
 
-/// In main(), before the window and any command: the marked folders are renamed out of use at once, then deleted in the
-/// background. Never while another copy runs (it may hold the caches, the marker is shared): the marker waits for a
-/// start when this copy is alone. A folder that cannot be renamed now (in use) stays marked for the next start, and the
-/// renamed ones stay marked until they are gone, so a quit midway finishes later.
+/// runs in main() before any command: marked folders are renamed out of use and deleted in the background, never while another copy runs
+/// a folder still in use stays marked for the next start
 pub(crate) fn on_start() {
     let list: Vec<PathBuf> = marked().into_iter().filter(|p| allowed(p)).collect();
     if list.is_empty() {
@@ -133,8 +126,7 @@ fn start_sections(local: &Path) -> Vec<Section> {
     }).collect()
 }
 
-/// Deletes the picked sections. Ids not in SECTIONS are refused, so nothing outside the list is ever touched. Returns
-/// the bytes freed; a file in use (a log the app is writing) is skipped, not an error.
+/// deletes only listed section ids, so nothing outside the list is touched; a file in use is skipped, not an error
 fn clear_at(root: &Path, ids: &[String]) -> Result<u64, String> {
     let picked: Vec<_> = ids.iter().map(|id| SECTIONS.iter().find(|s| s.0 == id).ok_or(format!("Unknown section {id}"))).collect::<Result<_, _>>()?;
     let mut freed = 0;

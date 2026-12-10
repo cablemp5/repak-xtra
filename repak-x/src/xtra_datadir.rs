@@ -1,15 +1,5 @@
-//! repakxtra: its own data folder, %APPDATA%\repakxtra. Every copy used to share %APPDATA%\Repak-X with the official
-//! Repak X, whose 2.4.0 empties every trash folder it cannot read and rewrites the files both apps keep there. The first
-//! start of a build with this module moves repakxtra's data out, in main() before anything reads it:
-//! - renamed (instant on one drive, one copy of the truth): every name that is not on KEEP or COPY
-//! - left in place: Repak X's own (KEEP)
-//! - copied: what both apps read (COPY), so Repak X keeps working with its copy
-//! - the trash entry by entry, each whole: repakxtra's (with .from records) move, Repak X's (meta.json) and unknown
-//!   ones stay
-//! The marker repakxtra-moved.json holds when the move started and the names still to move, written before the first
-//! one moves. A name that cannot move now (previews, while its generator idles after a close) stays listed and moves at
-//! a later start, merged into what this run made without replacing anything (the install history entry by entry). Files
-//! written to the old folder after the move started (an older build still in use) are never brought over.
+//! repakxtra: moves its data out of %APPDATA%\Repak-X, which official Repak X empties when it cannot read a folder
+//! repakxtra-moved.json resumes a cut-off move; names in use wait for a later start; files written after the move began are not brought over
 
 use std::fs;
 use std::io;
@@ -154,10 +144,8 @@ fn move_name(old: &Path, new: &Path, name: &str, since: Option<SystemTime>) -> b
     moved && rewritten
 }
 
-/// The install histories at `lists` into the one in use, entry by entry: the newest file's win. Then they go. True when
-/// they are gone. False when one could not be read or written now: then none is merged, so each still counts by its own
-/// date at a later start. None when the last one is not a list, and is left to its caller. A start cut off in between merges the same
-/// entries again, which changes nothing.
+/// merges install histories entry by entry, newest file wins: true when all are gone, false when one cannot be read now (none merged, so each list still counts by its own date at a later start)
+/// None when the last one is not a list (left to the caller); a start cut off midway merges the same entries again, harmlessly
 fn merge_sources(lists: &[PathBuf], to: &Path) -> Option<bool> {
     // one start at a time: two at the same moment would each publish without the other's
     let lock = to.with_extension("json.lock");
@@ -210,8 +198,7 @@ fn gone(p: &Path) -> bool {
     fs::symlink_metadata(p).is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
 }
 
-/// Only repakxtra's entries, each whole: folders with .from records and no meta.json (Repak X's), and the older flat
-/// `<name>` + `<name>.from` pairs, file before record. An entry part of which moved already (a run before) is ours too.
+/// moves only repakxtra's entries: folders with .from records and no meta.json, or older flat name pairs; a partly moved one is ours too
 fn move_trash(from: &Path, to: &Path, since: Option<SystemTime>) -> bool {
     let Ok(list) = fs::read_dir(from) else { return false };
     if fs::create_dir_all(to).is_err() {
@@ -246,8 +233,7 @@ fn move_trash(from: &Path, to: &Path, since: Option<SystemTime>) -> bool {
                     continue;
                 }
             };
-            // one an older build made after the move started stays. Else all of it moves, whatever its files' dates are: a
-            // deletion is never left split between the two folders
+            // a file an older build made after the move started stays; otherwise the whole entry moves, so a deletion is never split
             if !theirs && (has_record || dest.exists()) && !late(&meta, since) {
                 done &= move_entry(&path, &dest);
             }
@@ -268,8 +254,7 @@ fn move_trash(from: &Path, to: &Path, since: Option<SystemTime>) -> bool {
     done
 }
 
-/// A trash entry that is not an older build's (its caller looked): renamed whole, or merged into the part a run before
-/// moved.
+/// moves a trash entry that is not an older build's: renamed whole, or merged into the part a run before already moved
 fn move_entry(from: &Path, to: &Path) -> bool {
     if fs::symlink_metadata(to).is_ok() { move_over(from, to, None, false) } else { rename_whole(from, to) }
 }
@@ -280,9 +265,7 @@ fn late(meta: &fs::Metadata, since: Option<SystemTime>) -> bool {
     since.is_some_and(|s| at.is_ok_and(|t| t > s))
 }
 
-/// Renames `from` to `to`. On another drive it copies into a staging name first and puts it in place only once the
-/// whole copy is there (a half-copied trash entry or kit never shows), then deletes the original. False when it could
-/// not (in use).
+/// renames whole; across drives it copies to a staging name first so a half-copied entry never shows; false when in use
 fn rename_whole(from: &Path, to: &Path) -> bool {
     match fs::rename(from, to) {
         Ok(()) => true,
@@ -300,8 +283,7 @@ fn rename_whole(from: &Path, to: &Path) -> bool {
     }
 }
 
-/// Deletes the parts of `from` whose copy is in `to` (same size and time, fs::copy keeps the time), never a file
-/// written since the copy. True when `from` is gone.
+/// deletes the parts of from whose copy is in to (same size and time), never a file written since; true when from is gone
 fn remove_copied(from: &Path, to: &Path) -> bool {
     let Ok(meta) = fs::symlink_metadata(from) else { return true };
     if meta.is_dir() && !meta.file_type().is_symlink() {
@@ -341,11 +323,8 @@ fn remove_any(p: &Path) -> io::Result<()> {
     if fs::symlink_metadata(p)?.is_dir() { fs::remove_dir_all(p) } else { fs::remove_file(p) }
 }
 
-/// Moves `from` to `to`. A folder that cannot be renamed whole (a file in it is in use), or whose `to` exists already
-/// (a retry, after a run made it), merges file by file, never replacing a file `to` has: at the top level the old file
-/// is kept beside it as `<name>.from-Repak-X`, inside a folder the new one wins and the old is left. Links (junctions)
-/// are moved, never walked. Files written after the move started are an older build's and stay. True when nothing of
-/// `from` is left to move.
+/// a folder that cannot move whole (in use, or the target exists) merges file by file, never replacing; links are moved, not walked
+/// at the top level the old file is kept as name.from-Repak-X beside the new one; inside a folder the new one wins; true when nothing is left
 fn move_over(from: &Path, to: &Path, since: Option<SystemTime>, top: bool) -> bool {
     let meta = match fs::symlink_metadata(from) {
         Ok(meta) => meta,
@@ -381,8 +360,7 @@ fn move_over(from: &Path, to: &Path, since: Option<SystemTime>, top: bool) -> bo
     done
 }
 
-/// Copies `from` to `to`, skipping files `to` has. Each file lands under a temporary name first and is checked by size,
-/// so a cut-off copy never leaves a short file that a retry would skip.
+/// copies under a temporary name and checks the size, so a cut-off copy never leaves a short file that a retry would skip; files the target already has are skipped
 fn copy_over(from: &Path, to: &Path) -> io::Result<()> {
     if from.is_dir() {
         fs::create_dir_all(to)?;
@@ -405,8 +383,7 @@ fn copy_over(from: &Path, to: &Path) -> io::Result<()> {
     copied
 }
 
-/// Points the absolute paths a moved name stores at the new folder. False when a file could not be read or rewritten,
-/// so the name stays listed and the next start tries again.
+/// points the absolute paths a moved name stores at the new folder; false keeps the name listed for the next start
 fn rewrite_paths(old: &Path, new: &Path, name: &str) -> bool {
     let files: Vec<PathBuf> = match name {
         "vfx_settings.json" => vec![new.join(name)],
@@ -430,8 +407,7 @@ fn rewrite_paths(old: &Path, new: &Path, name: &str) -> bool {
                 continue;
             }
         };
-        // a swap journal names its trash entry, which recover() puts files back from: it points at the new folder once
-        // the entry is there, and until then keeps naming the old one
+        // a swap journal names its trash entry, which recover() restores from; it points at the new folder once the entry is there
         let entry = serde_json::from_str::<serde_json::Value>(&text).ok().and_then(|v| v.get("trash")?.as_str().map(str::to_string));
         if name == "swap-journal" && entry.is_some_and(|t| !gone(Path::new(&t)) && moved_to(&t, old, new).is_some_and(|n| !n.exists())) {
             done = false;
@@ -450,8 +426,7 @@ fn moved_to(path: &str, old: &Path, new: &Path) -> Option<PathBuf> {
     rest.strip_prefix(&['\\', '/'][..]).map(|r| new.join(r))
 }
 
-/// The old folder as JSON stores it (each backslash doubled) or written with forward slashes, in any case, only where a
-/// separator follows, so a longer name never matches.
+/// the old folder as JSON stores it (backslashes doubled) or with forward slashes, any case, and only before a separator
 fn rewrite(text: &str, old: &Path, new: &Path) -> String {
     let (o, n) = (old.to_string_lossy(), new.to_string_lossy());
     let escaped = |s: &str| s.replace('\\', r"\\");
@@ -708,8 +683,7 @@ mod tests {
     #[test]
     fn a_trash_entry_moves_whole_whatever_its_files_dates_are() {
         let (_t, old, new) = dirs();
-        // an earlier run moved part of each deletion. The files left are dated after the move started (a mod keeps its own
-        // date, and a clock can be ahead)
+        // an earlier run moved part of each deletion; the files left are dated after the move started, since a mod keeps its own date
         put(&old.join(r"trash\split\a.pak"), "mod");
         put(&old.join(r"trash\split\a.pak.from"), r"C:\mods\a.pak");
         put(&new.join(r"trash\split\a.ucas"), "mod");

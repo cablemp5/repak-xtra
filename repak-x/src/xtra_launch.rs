@@ -1,6 +1,5 @@
-//! repakxtra: launch_game sets launch_record to "0" and a background thread puts the old value back once the game
-//! starts (up to 30 s). Only one restore is pending at a time: a second launch keeps the first launch's old value
-//! (the file already says "0" by then), and a Skip Launcher toggle cancels the restore so it is not undone.
+//! repakxtra: launch_record is 0 while the game starts, then the old value is put back (up to 30 s); one restore is pending at a time
+//! A second launch keeps the first launch's old value, and a Skip Launcher toggle cancels the restore so it is not undone
 
 use std::sync::{Mutex, MutexGuard};
 

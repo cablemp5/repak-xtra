@@ -1,15 +1,11 @@
-//! repakxtra: repakxtra's saved webview data (its `repakxtra.*` localStorage keys: loadouts, groups, view settings),
-//! shared between the stable/test copies and the dev copy (dev.ps1) through %APPDATA%\repakxtra\webview-storage.json.
-//! They run from different addresses, so each has its own localStorage; the newest save wins (custom/devStorage.ts).
-//! The file is `{"at": <ms>, "data": {...}}`; the first version wrote the bare `data` object, which still reads (at 1).
-//! Before a copy's own entries are replaced, they are kept in webview-storage.backup.json.
+//! repakxtra: saved webview data (its repakxtra.* keys) is shared by the stable, test, and dev copies, and the newest save wins
+//! File %APPDATA%\repakxtra\webview-storage.json as {"at": ms, "data": {...}}, old bare data still reads. Entries are first kept in webview-storage.backup.json
 
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-/// One write at a time (these commands run off the window's thread, and every window saves), and the `at` of the newest
-/// snapshot written, so a save that arrives late never replaces a newer one.
+/// one write at a time, and a late save never replaces a newer snapshot
 static WRITING: Mutex<u64> = Mutex::new(0);
 
 const MAX_BYTES: usize = 32 * 1024 * 1024;

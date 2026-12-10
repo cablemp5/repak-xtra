@@ -1,8 +1,5 @@
-//! repakxtra: snapshots of the mods folder (Setup > Snapshots, custom/SnapshotCard.tsx). A snapshot is a full copy of
-//! ~mods and the Setup files in Binaries\Win64 (dsound.dll and plugins\) in %APPDATA%\repakxtra\snapshots\<unix secs>.
-//! A game update, a reinstall, or Steam's Verify integrity of game files can leave mods or the bypass missing. Restore
-//! puts back only what is gone and never overwrites or deletes a file that is there, so it cannot undo later changes.
-//! A mod counts as there under another priority (a rename) or switched off (.bak_repak), so restore never doubles one.
+//! repakxtra: snapshots copy ~mods and the Setup files; restore puts back only what is gone, never overwriting, so it cannot undo later changes
+//! A mod counts as there under another priority or switched off (.bak_repak), so restore never doubles one
 
 use serde::Serialize;
 use std::collections::HashSet;
@@ -121,14 +118,10 @@ fn same_bytes(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// `prev`: the same folder in the newest snapshot. A file it holds unchanged (same bytes, checked after size and time)
-/// becomes a hard link to that copy instead of a second copy, so snapshots of a library that barely changed take the
-/// space of one. Snapshot files are only ever read (restore copies them out) or deleted, so a link is never written
-/// through. A link that cannot be made (another drive, FAT) is a plain copy.
-/// shortcut: list sizes still count a linked file in every snapshot, upgrade if Storage must show the real disk use.
+/// an unchanged file (same bytes, compared after size and time) becomes a hard link to the newest snapshot's copy, which is never written through; a link
+/// that cannot be made is a plain copy shortcut: list sizes count a linked file in every snapshot; upgrade if Storage must show real disk use
 fn copy_all(list: &[(PathBuf, u64)], from: &Path, to: &Path, prev: Option<&Path>) -> std::io::Result<()> {
-    // size and time only rule a file out quickly: installs keep a download's time, so a replaced mod of the same size
-    // can carry the old one's time. A link needs the same bytes
+    // size and time only rule a file out, since installs keep a download's time; a link still needs the same bytes
     let same = |a: &Path, b: &Path| match (fs::metadata(a), fs::metadata(b)) {
         (Ok(x), Ok(y)) => x.len() == y.len() && x.modified().ok().is_some_and(|t| y.modified().ok() == Some(t)) && same_bytes(a, b),
         _ => false,
@@ -179,15 +172,12 @@ fn create_at(root: &Path, id: &str, mods: &Path, win64: &Path) -> Result<Snapsho
     all.into_iter().find(|x| x.id == id).ok_or_else(|| "The backup was not saved.".into())
 }
 
-/// The mod files an imported zip may bring: never a loader or plugin (a .dll or .asi from a file of unknown origin
-/// would run inside the game), only what goes in ~mods.
+/// an imported zip brings only what goes in ~mods, never a .dll or .asi that would run inside the game
 fn importable(rel: &Path) -> bool {
     rel.extension().and_then(|e| e.to_str()).is_some_and(|e| ["pak", "utoc", "ucas", "bak_repak"].contains(&e.to_ascii_lowercase().as_str()))
 }
 
-/// A snapshot from a .zip: either a snapshot's own layout (mods\ at the top, or inside one folder) or a zip of mod
-/// files. Unzipped under a name the list skips (entries that would leave it are skipped), only importable files kept
-/// under mods\, then renamed in as the newest snapshot. Nothing is pruned: making the next one does that as usual.
+/// unzips under a name the list skips, keeps only importable files, then renames it in as the newest snapshot; nothing is pruned here
 fn import_at(root: &Path, id: &str, zip: &Path) -> Result<Snapshot, String> {
     let staging = root.join(format!(".staging-import-{id}"));
     let raw = staging.join("raw");
@@ -221,9 +211,7 @@ fn import_at(root: &Path, id: &str, zip: &Path) -> Result<Snapshot, String> {
     out
 }
 
-/// A snapshot's mod files as a .zip at `to`, laid out as import_at reads it (mods\...). Stored, not compressed: paks
-/// barely shrink and stay fast to write. Written under a temporary name, then renamed, so a cut-short zip never looks done.
-/// The loader and plugins stay out: import never takes them either.
+/// stored, not compressed, since paks barely shrink; written under a temp name then renamed, so a cut-short zip never looks done
 fn export_at(snap: &Path, to: &Path) -> Result<u64, String> {
     use std::io::Write;
     let list = files(&snap.join("mods"));
@@ -258,15 +246,12 @@ fn list_at(root: &Path) -> Vec<Snapshot> {
     out
 }
 
-/// What the snapshot has that is gone now, as (path in the snapshot, where it goes back), for mod files and Setup files.
-/// A mod file whose bundle is still there under another priority or folder goes back beside it, under its name, so a
-/// restored .utoc or .ucas always matches the .pak that stayed.
+/// returns what the snapshot has that is gone now, as (path in the snapshot, where it goes back)
+/// A file whose bundle is still there goes back beside it under its own name, so a restored .utoc or .ucas matches the .pak
 fn missing_at(snap: &Path, mods: &Path, win64: &Path) -> (Vec<(PathBuf, PathBuf)>, Vec<(PathBuf, PathBuf)>) {
     let now = files(mods);
     let have_setup: HashSet<_> = setup_files(win64).iter().map(|f| setup_key(&f.0)).collect();
-    // each file still there stands for one snapshot file of its name: the very same one first, then in the same folder one of
-    // the same priority (switched), of a mod with the same files (a new priority), with some of them, or any, then in another
-    // folder (moved) one of a mod with the same files, with some of them, or of its own size. Two mods that share a name are two mods.
+    // each file still present matches one snapshot file of its name: same spot first, then same folder, then any folder; mods sharing a name stay two
     let folder = |p: &Path| p.parent().map(Path::to_path_buf).unwrap_or_default();
     let mut left: std::collections::HashMap<String, Vec<(PathBuf, u64, PathBuf)>> = std::collections::HashMap::new();
     for (p, n) in &now {
@@ -293,7 +278,7 @@ fn missing_at(snap: &Path, mods: &Path, win64: &Path) -> (Vec<(PathBuf, PathBuf)
     };
     // each snapshot bundle (its folder and name) found again: where it is now, without the extension ("Sub/Cool_99_P")
     let mut found: std::collections::HashMap<(PathBuf, String), PathBuf> = std::collections::HashMap::new();
-    let mut whose = std::collections::HashMap::new(); // and the other way round
+    let mut whose = std::collections::HashMap::new();
     let mut take = |p: &Path, n: u64, step: usize| {
         let Some(v) = left.get_mut(&mod_key(p)) else { return false };
         // a companion stands with its .pak, never in another bundle
@@ -361,8 +346,7 @@ fn restore_at(snap: &Path, mods: &Path, win64: &Path) -> Result<Restored, String
         crate::xtra_lock::change_always(&mods_plan.iter().map(|p| &p.2).collect::<Vec<_>>())
     };
     allowed()?;
-    // every copy first, under its temporary name: one cut short (a full disk) never counts as put back on the next
-    // restore, and a refusal after it leaves nothing behind
+    // copies go in under temp names first, so a cut-short copy never counts as restored and a refusal leaves nothing behind
     let all: Vec<_> = mods_plan.iter().chain(&setup_plan).collect();
     let drop_tmps = || mods_plan.iter().chain(&setup_plan).for_each(|p| { let _ = fs::remove_file(&p.1); });
     for (from, tmp, dest) in &all {
@@ -371,12 +355,10 @@ fn restore_at(snap: &Path, mods: &Path, win64: &Path) -> Result<Restored, String
             return Err(format!("Could not put back {}: {e}", dest.display()));
         }
     }
-    // Setup's files first, right after the lock was asked, then every .pak after its .utoc and .ucas, so the game never
-    // sees one without them
+    // Setup's files first, right after the lock was asked, then each .pak after its .utoc and .ucas, so the game never sees a pak without its index
     let mut all = all;
     all.sort_by_key(|p| (p.2.starts_with(mods), [".pak", ".bak_repak", ".pak_disabled"].iter().any(|x| p.2.to_string_lossy().to_lowercase().ends_with(x))));
-    // the copies took a while: asked again right before the first rename. From here on only renames in one folder are
-    // left, one step like every other swap. None of these names was there before, so taking them back is an undo
+    // the lock is asked again before the first rename; from there only same-folder renames remain, and none of the names was there before
     if let Err(e) = allowed() {
         drop_tmps();
         return Err(e);

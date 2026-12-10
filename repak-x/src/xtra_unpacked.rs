@@ -1,6 +1,4 @@
-//! repakxtra: a dropped archive is unpacked once. The drop's look unpacks it into temp/repak-x/archives/<pid>-* and keeps
-//! the folder, and Install takes that folder instead of unpacking it again (1.8 to 2 s for a 162 MB pack). Cancel and
-//! the end of an install delete what is still kept, and the next start sweeps the rest (xtra_vfx::sweep_work_dirs).
+//! repakxtra: a dropped archive is unpacked once and its folder kept for Install, saving a 2 s unpack
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -8,8 +6,7 @@ use std::sync::Mutex;
 /// (the archive's stamp when it was unpacked, its folder)
 static KEPT: Mutex<Vec<(String, PathBuf)>> = Mutex::new(Vec::new());
 
-/// The archive as it is now: its path and a SHA-256 of its bytes, so any change to it (also one that keeps its size and
-/// times) unpacks it again. About 0.15 s for 162 MB, against the 1.8 to 2 s unpack it saves.
+/// the archive's path and SHA-256, so a change that keeps size and times still unpacks it again
 fn stamp(archive: &Path) -> Option<String> {
     Some(format!("{}|{}", archive.display(), crate::xtra_update::sha256_file(archive).ok()?))
 }
@@ -33,8 +30,8 @@ pub fn unpack(archive: &Path) -> Result<PathBuf, String> {
     }
 }
 
-/// The drop's unpacked folder. It is kept for Install only when this is dropped, once the drop has finished reading it, so
-/// Cancel, an install, or another drop never deletes it mid-read. `keep` false (nothing in it to install) deletes it.
+/// kept for Install only once the drop has read it, so Cancel or another drop never deletes it mid-read
+/// keep false (nothing in it to install) deletes the folder
 pub struct Unpacked {
     pub dir: PathBuf,
     stamp: Option<String>,
@@ -59,15 +56,12 @@ impl Drop for Unpacked {
     }
 }
 
-/// The drop's unpack (see Unpacked).
 pub fn unpack_for_drop(archive: &Path) -> Result<Unpacked, String> {
-    // hashed before the unpack: an archive replaced in between leaves a folder newer than its stamp, which Install then
-    // fails to match and unpacks fresh, never older content under a newer stamp
+    // hash before the unpack: an archive replaced in between fails the match, never old content under a new stamp
     let stamp = stamp(archive);
     Ok(Unpacked { dir: unpack(archive)?, stamp, keep: std::cell::Cell::new(true) })
 }
 
-/// Install's folder for this archive: the kept one when the archive is unchanged since the drop, else a fresh unpack.
 pub fn take_or_unpack(archive: &Path) -> Result<PathBuf, String> {
     let path = format!("{}|", archive.display());
     let any = KEPT.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(k, _)| k.starts_with(&path));
@@ -79,7 +73,6 @@ pub fn take_or_unpack(archive: &Path) -> Result<PathBuf, String> {
     kept.map_or_else(|| unpack(archive), Ok)
 }
 
-/// Every kept folder deleted (Cancel, and the end of an install for rows that were left out).
 pub fn forget() {
     let gone: Vec<_> = std::mem::take(&mut *KEPT.lock().unwrap_or_else(|e| e.into_inner()));
     for (_, d) in gone {
@@ -137,7 +130,7 @@ mod tests {
         }
     }
 
-    /// Times one unpack, the one Install no longer repeats: REPAKXTRA_BENCH_MOD=<an archive> cargo test -p repak-x --bin REPAK-X unpack_bench -- --ignored --nocapture
+    /// times one unpack, which Install no longer repeats
     #[test]
     #[ignore]
     fn unpack_bench() {

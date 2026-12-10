@@ -1,7 +1,5 @@
-//! repakxtra: the four ways a change to the mods folder gets refused, in one shape, so every operation shows the same
-//! dialog for each (custom/opDialogs.tsx): the game is open (the dialog waits for it to close, then retries), another
-//! program holds a file (Retry), the name is taken (Replace, Keep both), or the game has the mod loaded (xtra_lock.rs). The tag leads the error text, as in
-//! "[locked] Another program is using this mod file...", and toast_events leaves tagged errors to that dialog.
+//! repakxtra: the four ways a change to the mods folder is refused share one shape, so every operation shows the same dialog
+//! The tag leads the error text, as in '[locked] ...', and toast_events leaves tagged errors to that dialog
 
 use std::path::{Path, PathBuf};
 
@@ -29,9 +27,7 @@ pub fn collision(msg: impl std::fmt::Display) -> String {
     format!("[collision] {msg}")
 }
 
-/// The Mod Updater's one mark for a change refused for the moment, over whatever refused it (the game, a Galacta Mode
-/// lock, Repak X, a backup or cleanup, a file in use), in plain words: pipeline.ts (refusal) reads the mark, never the
-/// sentence, and such a run is no failure.
+/// the mark the Mod Updater reads for a change refused for the moment; the pipeline reads the mark, not the words, and such a run is no failure
 pub fn refused(msg: impl std::fmt::Display) -> String {
     format!("[refused] {}", crate::xtra_lock::plain(msg.to_string()))
 }
@@ -48,8 +44,7 @@ pub fn io(e: &std::io::Error) -> Option<String> {
     Some(if crate::xtra_vfx::game_running() { game_running(m) } else { format!("[locked] {m}") })
 }
 
-/// Every one of `paths` that exists can be written now, so a change that moves several files never stops halfway
-/// (a delete that trashed the .pak and then met the game holding the .ucas left a broken mod behind).
+/// checks every existing path is writable before the first move, so a multi-file change never stops halfway
 pub fn all_free(paths: &[PathBuf]) -> Result<(), String> {
     for p in paths.iter().filter(|p| p.is_file()) {
         if let Err(e) = std::fs::OpenOptions::new().write(true).open(p) {
@@ -71,9 +66,7 @@ pub(crate) fn taken(dest: &Path, own: &Path) -> Vec<PathBuf> {
     all.into_iter().filter(|p| p.is_file() && !mine.contains(&low(p))).collect()
 }
 
-/// Where a mod moving to `dest` lands. A free name is used as is. A taken one: "replace" first moves the mod there to
-/// Recently deleted (never deleted for good), "keep_both" takes the next free "Name (1)" name, and no mode is a
-/// collision error for the dialog to ask about.
+/// a taken name is replaced (the old mod goes to Recently deleted, never deleted for good) or kept beside a 'Name (1)' copy
 pub fn place(dest: &Path, own: &Path, mode: Option<&str>) -> Result<(PathBuf, Aside), String> {
     let there = taken(dest, own);
     if there.is_empty() {

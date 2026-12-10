@@ -1,10 +1,5 @@
-//! repakxtra: what changed before a crash (Settings > Crash reports' What changed?, and Copy setup report). The mod
-//! operations the app saw finish (installs, replacements, Mod Updater results, on and off, deletes, loadout switches) and
-//! the app or game updates it noticed, each with when and how it ended. Local and bounded (the newest MAX_EVENTS, at most
-//! MAX_NAMES names each), mod names only: never a folder, a user name or an id. The game sessions xtra_crash.rs keeps say
-//! when the game started and ended.
-//! Kept in memory and saved by a background writer a moment after a change, so a loadout switch of a hundred mods does
-//! not rewrite the file a hundred times. A file that cannot be read (locked, damaged) is never replaced by an empty one.
+//! repakxtra: the mod operations and game or app updates seen finish before a crash, each with when and how it ended
+//! mod names only, bounded, saved in the background; a file that cannot be read is never replaced by an empty one
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -12,13 +7,10 @@ use std::sync::Mutex;
 
 const MAX_EVENTS: usize = 5000; // every mod a loadout switch turns on or off is its own event
 const MAX_NAMES: usize = 50;
-/// A loadout switch keeps every name it switched (up to this), so the timeline folds exactly its own toggles into it. So
-/// does a relink, so its Rust and loadout rows fold into one exact count (crashTimeline.ts).
+/// a loadout switch or relink keeps every name up to this cap, so the timeline folds them into one exact count
 const MAX_LOADOUT_NAMES: usize = 1000;
 
-/// One finished operation. `ok`: the mods it changed, `failed`: the ones it tried and could not (a partial batch has
-/// both), at most MAX_NAMES each, with `n_ok`/`n_failed` the full counts. `detail`: a loadout's name, a version, a game
-/// build. `from`: when a batch began (a loadout switch: its own toggles are between `from` and `t`).
+/// one finished operation: ok and failed names capped at MAX_NAMES, full counts kept, from is when its batch began
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 pub struct Event {
     pub t: u64,
@@ -83,8 +75,7 @@ fn with_store<T>(f: impl FnOnce(&mut Store) -> T) -> Option<T> {
 
 static DIRTY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Saves the store now, off the caller's thread, from one writer at a time: changes made while it writes are saved by
-/// its next pass, so a loadout switch costs a few writes, not one per mod, and nothing waits on a timer.
+/// saves off the caller's thread, one writer at a time: changes made during a write join its next pass, so a switch costs few writes
 fn save_soon() {
     use std::sync::atomic::Ordering::SeqCst; // a store then a load on two flags: only SeqCst orders them
     DIRTY.store(true, SeqCst);
@@ -111,8 +102,7 @@ fn write_now() {
     }
 }
 
-/// The app is closing (main_tauri.rs ExitRequested): the writer's pass finishes, and a change it has not taken yet is
-/// written here, so the last change made before closing is kept. Waits at most a second.
+/// on exit, writes any change the writer has not taken, so the last change before closing is kept; waits at most 1 s
 pub(crate) fn flush() {
     use std::sync::atomic::Ordering::SeqCst;
     for _ in 0..20 {
@@ -144,8 +134,7 @@ fn plain(text: &str) -> String {
     static DIRS: std::sync::OnceLock<Option<(regex_lite::Regex, regex_lite::Regex)>> = std::sync::OnceLock::new();
     let no_dirs = DIRS.get_or_init(|| Some((regex_lite::Regex::new(r"[\\/]{2}[^\\/\s][^\\/\r\n]*(?:[\\/][^\r\n]*)?").ok()?, regex_lite::Regex::new(r"[A-Za-z]:[\\/](?:[^\\/\r\n]*[\\/])*").ok()?))).as_ref()
         .map_or_else(|| text.to_string(), |(unc, drive)| drive.replace_all(&unc.replace_all(text, ""), "").into_owned());
-    // any other path: a backslash means one (names rarely hold one), and slashes count only before a file name with an
-    // extension, so "Tank/Support/DPS on" stays a name and "Private Client\Draft.pak" keeps only "Draft.pak"
+    // a backslash means a folder; a slash does only before a name with an extension, so Tank/Support/DPS on stays whole
     let no_dirs = match no_dirs.rfind('\\') {
         Some(i) => no_dirs[i + 1..].to_string(),
         None => match no_dirs.rfind('/') {
@@ -175,23 +164,20 @@ fn event(t: u64, kind: &str, ok: &[String], failed: &[String], detail: &str, fro
     Event { t, kind: kind.into(), ok: ok.iter().take(cap).cloned().collect(), failed: failed.iter().take(cap).cloned().collect(), n_ok: ok.len(), n_failed: failed.len(), detail: plain(detail), from }
 }
 
-/// Records an operation that finished: `ok` and `failed` are mod paths or names (kept as names only). Nothing when both
-/// are empty and there is no detail (nothing changed).
+/// records a finished operation as names only; nothing is kept when nothing changed
 pub(crate) fn record(kind: &str, ok: &[String], failed: &[String], detail: &str) {
     record_from(kind, ok, failed, detail, 0)
 }
 
 fn record_from(kind: &str, ok: &[String], failed: &[String], detail: &str, from: u64) {
     if ok.is_empty() && failed.is_empty() && detail.is_empty() { return; }
-    // a batch's outcome is known when it ends: placed then. Its own on and off events stay (each confirmed as it happened),
-    // so a crash during a loadout switch shows the switches made before it, and the timeline folds them into the batch
+    // a batch is recorded when it ends, but its own toggles stay as events, so a crash mid-switch still shows them
     let t = now();
     let e = event(t, kind, ok, failed, detail, from.min(t));
     if with_store(|s| push_into(s, e)).is_some() { save_soon(); }
 }
 
-/// The frontend's operations (a loadout switch, a Mod Updater result): only kinds it may send. `started`: when its batch
-/// began.
+/// only the frontend's operation kinds are accepted; started is when its batch began
 #[tauri::command(async)]
 pub fn xtra_activity_record(kind: String, ok: Vec<String>, failed: Vec<String>, detail: Option<String>, started: Option<u64>) -> Result<(), String> {
     if !["loadout", "update", "update_failed", "relink"].contains(&kind.as_str()) { return Err(format!("not an activity kind: {kind}")); }
@@ -199,9 +185,7 @@ pub fn xtra_activity_record(kind: String, ok: Vec<String>, failed: Vec<String>, 
     Ok(())
 }
 
-/// The game started at `start` (`fresh`: a new launch, not the app opening again during one): a game update since the
-/// last start is recorded just before it (a game only updates before it runs), an app update just before a new launch,
-/// or when it is noticed during one.
+/// updates are recorded just before the launch they came before, or when noticed during a run; fresh means a new launch
 pub(crate) fn note_versions(mods_dir: &Path, start: u64, fresh: bool) {
     let app = crate::xtra_update::version().to_string();
     let game = crate::xtra_broken::paks_dir(mods_dir).and_then(|p| crate::xtra_vfx::game_cl(&p)).map(|c| c.to_string()).unwrap_or_default();
@@ -222,9 +206,7 @@ pub(crate) fn note_versions(mods_dir: &Path, start: u64, fresh: bool) {
     if changed == Some(true) { save_soon(); }
 }
 
-/// What changed before one crash: from the previous observed game launch through the crash. `coverage`: "full" (the
-/// whole span was recorded and the crash fell in an observed session), "partial" (recording began inside the span, no
-/// earlier launch is known, or the app did not see the session it crashed in), "none" (nothing recorded before it).
+/// events from the previous observed launch through a crash; coverage says whether that span is full, partial or none
 #[derive(Serialize, Debug, PartialEq)]
 pub struct Timeline {
     pub crash: u64,
@@ -241,8 +223,7 @@ pub struct Timeline {
 fn timeline_of(crash: u64, starts: &[(u64, Option<u64>)], since: u64, events: &[Event]) -> Timeline {
     // the session it crashed in: started before it and not ended long before it (xtra_crash.rs on_at's rule)
     let matched = starts.iter().filter(|(s, e)| *s <= crash && crash <= e.map_or(s + 6 * 3600, |e| e + 120)).max_by_key(|(s, _)| *s);
-    // seen running when it crashed: a crash well after the session was seen ending may be an unseen relaunch, so that
-    // session is not its own (its span then runs from the newest launch before the crash)
+    // a crash well after a session was seen ending may be an unseen relaunch, so that session is not its own
     let seen = matched.is_some_and(|(_, e)| e.is_none_or(|e| crash <= e + 10));
     let session = matched.filter(|_| seen).map(|(s, _)| *s);
     let from = starts.iter().map(|(s, _)| *s).filter(|s| *s < session.unwrap_or(crash)).max();
@@ -253,8 +234,7 @@ fn timeline_of(crash: u64, starts: &[(u64, Option<u64>)], since: u64, events: &[
     Timeline { crash, from, started: session, coverage, events }
 }
 
-/// Copy setup report's Recent activity when there is no crash: the newest 30 events, oldest first, and `since` (0: nothing
-/// recorded yet), in a Timeline with no crash or session.
+/// recent activity with no crash: the newest 30 events, oldest first; since is 0 when nothing is recorded yet
 #[tauri::command(async)]
 pub fn xtra_recent_activity() -> Result<Timeline, String> {
     with_store(|s| {

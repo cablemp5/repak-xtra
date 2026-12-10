@@ -1,11 +1,5 @@
-//! repakxtra: the game's own engine log in each crash folder (<date>-<pid>.log), decrypted for Settings > Crash reports:
-//! where and as whom the game crashed, its last events, the errors near the end, and which mods it mounted.
-//!
-//! Format from oZanderr/Rivals-Toolkit (MIT or Apache-2.0, crates/rivals-core/src/game_logs/container.rs and decode.rs,
-//! notice in xtra_wem.NOTICE.md): "logversion000", then records framed as i32 LE size, payload, the same size again. Each
-//! payload is AES-128-CTR (the key and IV below, a big-endian 128-bit counter starting at the IV for every record) over
-//! zlib text, or raw text when compression failed. A plaintext <SHM_LOG_BEGIN> ... <SHM_LOG_END> trailer may follow.
-//! A crashed process can stop mid-record: what was read is kept.
+//! repakxtra: the game's engine log: records of i32 size, payload, size again; each payload is AES-128-CTR over zlib text, or raw text
+//! a plaintext SHM trailer may follow; a record cut off by a crash keeps the part read; format from Rivals-Toolkit
 
 use aes::cipher::{BlockEncrypt, KeyInit};
 use regex_lite::Regex;
@@ -87,8 +81,7 @@ pub(crate) fn decode(blob: &[u8]) -> Option<String> {
             rest = &body[size + 4..];
             continue;
         }
-        // the last record, cut off by the crash: up to its size or the trailer that follows the cut, whichever is first.
-        // The trailer is looked for a marker's length past the size too, so one that starts just before it is kept whole.
+        // the last record ends at its size or at the trailer, and the trailer is searched a marker past the size so none is cut
         let cut = body.len().min(size);
         let end = find(&body[..body.len().min(size + SHM_BEGIN.len())], SHM_BEGIN).map_or(cut, |at| at.min(cut));
         out.extend(record(&body[..end], room));
@@ -114,8 +107,7 @@ fn crash_dir(id: &str) -> Result<PathBuf, String> {
     if std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) { Ok(dir) } else { Err("That crash folder is gone".into()) }
 }
 
-/// Why a crash folder gave no log text, as a stable code (CrashLog.tsx and setupReport.ts say it in words): no .log file,
-/// one that could not be read (in use, too big), or one that read but did not decode.
+/// why a crash folder gave no log text, as a stable code: no .log file, unreadable (in use or too big), or undecodable
 fn log_status(dir: &Path) -> &'static str {
     let Ok(entries) = std::fs::read_dir(dir) else { return "log_unreadable" }; // the folder itself could not be listed
     let logs: Vec<PathBuf> = entries.flatten().map(|e| e.path())
@@ -135,7 +127,6 @@ fn read_log(dir: &Path) -> Option<String> {
         .find_map(|p| decode(&crate::xtra_crash::read_capped(&p, MAX_LOG)))
 }
 
-// ---- what a crash report shows ----
 
 #[derive(Serialize, Debug, PartialEq, Clone)]
 pub struct Event {
@@ -172,8 +163,7 @@ pub struct LogSummary {
     /// the ~mods paks the game mounted (paths under ~mods, without .pak), and which of them were IoStore
     mounted: Vec<String>,
     iostore: usize,
-    /// mods (on_key) that were on when the game started (xtra_crash sessions) but that the game did not mount.
-    /// None when that session was not saved.
+    /// mods that were on when the game started but were not mounted; None when that session was not saved
     not_mounted: Option<Vec<String>>,
 }
 
@@ -247,8 +237,7 @@ fn who(id: &str, names: &dyn Fn(&str) -> Option<String>) -> String {
     names(id).unwrap_or_else(|| if id.starts_with('4') { "a bot".into() } else { format!("hero {id}") })
 }
 
-/// What a crash report shows from the log's text. `on` is the session's mods (on_key), when saved. `clean` redacts an
-/// error line before it is cut and grouped, so lines that differ only by a hidden id are one group. Pure.
+/// groups error lines after redacting them, so lines that differ only by a hidden id count as one
 fn summarize(text: &str, on: Option<Vec<String>>, names: &dyn Fn(&str) -> Option<String>, clean: &dyn Fn(&str) -> String) -> LogSummary {
     let [world, browse, view, life, notify, cue, pak, io, hex] = rules();
     // the shared memory trailer repeats lines from before, with its own times: only the log itself counts
@@ -339,8 +328,7 @@ fn summarize(text: &str, on: Option<Vec<String>>, names: &dyn Fn(&str) -> Option
     s
 }
 
-/// The values the log keeps under id-like keys (uid=732639096, "transid":"D62A..."), 6 characters or more with a digit.
-/// The game also prints them bare (Saved/Config/732639096/, a dict key), so redact_log takes them out everywhere.
+/// id-like values the log keeps under keys (6 or more characters with a digit); the game also prints them bare, so they are removed everywhere
 fn learned_ids(text: &str) -> Vec<String> {
     static KEYED: OnceLock<Regex> = OnceLock::new();
     let re = KEYED.get_or_init(|| Regex::new(r#"(?i)\b(?:\w*(?:uid|udid|token|ticket|machine_?id|device_?id|account_?id|session_?id|transid|transaction_?id|client_?id|player_?id|user_?id|role_?id|open_?id)|aid|ci)\\?["']?\s*[:=]\s*\\?["']?([^\s"'&,;<>(){}\[\]\\]+)"#).unwrap());
@@ -353,17 +341,14 @@ fn learned_ids(text: &str) -> Vec<String> {
     ids
 }
 
-/// Takes out what the engine log holds about the player besides redact()'s rules: login tokens (JWTs, base64 JSON), platform
-/// handles ("name@steam"), NetEase account fields, and every `known` id (learned_ids of the whole log) wherever it stands.
-/// Fails rather than hand back text with ids left in it.
+/// removes login tokens, platform handles, NetEase account fields, and every learned id wherever it stands; fails rather than leak one
 fn redact_log(text: &str, users: &[String], known: &[String]) -> Result<String, String> {
     static NAMES: OnceLock<Regex> = OnceLock::new();
     static RULES: OnceLock<[(Regex, &'static str); 2]> = OnceLock::new();
     // names first and whole, quoted ones with their spaces ("nickname":"Jane Doe"), before redact() cuts them at a space
     let names = NAMES.get_or_init(|| Regex::new(r#"(?i)(\\?["']?\b(?:aid|nick_?name|role_?name|user_?name|player_?name|open_?id|login_?name|phone)\\?["']?\s*[:=]\s*)(?:\\"(?:\\\\\\"|[^"\n])*(?:\\")?|"(?:[^"\\\n]|\\.)*"?|'[^'\n]*'?|[^\s"'&,;<>)}\]\\]+)"#).unwrap());
     let rules = RULES.get_or_init(|| [
-        // base64 of '{"', '{ "', '{\n': JWTs and the login JSON the SDK logs encoded
-        // only at a word start: "GameFramework.cpp" holds "ewo" and stays
+        // base64 of the start of JSON: JWTs and login JSON; matched only at a word start, so GameFramework.cpp is not a hit
         (Regex::new(r"\b(?:eyJ|eyAi|eyAg|ewo[\w+/]|ew0K)[\w+/=.-]{6,}").unwrap(), "<token>"),
         (Regex::new(r"[\w.+-]+@[A-Za-z][\w-]*").unwrap(), "<handle>"),
     ]);
@@ -380,8 +365,7 @@ fn redact_log(text: &str, users: &[String], known: &[String]) -> Result<String, 
     Ok(out)
 }
 
-/// Every id of `ids` that stands as a whole word (no ASCII letter or digit next to it) replaced by "<id>". The edges are
-/// part of the pattern, so where a longer id fails its edge a shorter one at the same place still matches.
+/// replaces each whole-word id with <id>; the edges are part of the pattern, so a shorter id at the same spot still matches
 fn replace_ids(text: &str, ids: &[String]) -> Result<String, String> {
     let any = ids.iter().map(|v| regex_lite::escape(v)).collect::<Vec<_>>().join("|");
     let re = Regex::new(&format!("(?i)(?:^|[^A-Za-z0-9])({any})(?:[^A-Za-z0-9]|$)")).map_err(|e| format!("Could not take the ids out of the log: {e}"))?;
@@ -490,7 +474,7 @@ mod tests {
         log.extend(ring);
         assert_eq!(decode(&log).unwrap(), format!("0123456789abcdefghijklmnopqrst{TRAILER}ring"));
         // a size of 40 with the trailer after 20 or 35 bytes: those bytes, and the trailer whole
-        let payload: Vec<u8> = (b'a'..=b'z').chain(b'A'..=b'N').collect(); // 40 bytes
+        let payload: Vec<u8> = (b'a'..=b'z').chain(b'A'..=b'N').collect();
         for at in [20, 35] {
             let mut log = MAGIC.to_vec();
             let mut rec = framed(&payload);
@@ -657,8 +641,7 @@ LogPakFile: Warning: Invalid Pak file ../../../Marvel/Content/Paks/~mods/Cool_99
         }
     }
 
-    /// cargo test -p repak-x --bin REPAK-X real_crash_logs -- --ignored --nocapture
-    /// Every crash folder on this PC: the summary, and the shared text without the user name or a login secret.
+    /// prints the summary of every crash folder here, with the user name and login secrets kept out
     #[test]
     #[ignore]
     fn real_crash_logs() {

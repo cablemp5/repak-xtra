@@ -1,7 +1,4 @@
-//! repakxtra: the KO Editor's game files (custom/ko/). Every hero's KO prompt is a widget the game ships at
-//! UI/Blueprints/Battle/Custom/<hero>/WBP_Battle_Kill_<hero>_V<n>, with its flipbook materials and textures beside it.
-//! They are read from the installed game each time, cached per game build and USMAP, so a patch that changes a prompt
-//! changes the editor (and every mod it makes) too. Nothing here is a stored copy of a game file.
+//! repakxtra: KO prompt widgets are read from the installed game per build and USMAP, never stored copies, so a patch changes the editor too
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -25,9 +22,8 @@ pub(crate) fn paks(state: &State<'_, Arc<Mutex<AppState>>>) -> Result<PathBuf, S
     crate::xtra_broken::paks_dir(&mods).ok_or_else(|| "Set the game folder in Setup first.".to_string())
 }
 
-/// This game build's and USMAP's folder. Folders of other builds go: they would hand out old or wrongly read files.
-/// `kind` keeps the hero logos (read with the saved USMAP) apart from the editor's (the USMAP the editor passes), so
-/// two different USMAPs never purge each other's folder.
+/// the folder for this game build and USMAP: other builds' folders would hand out old or wrongly read files
+/// `kind` keeps the hero logos and the editor apart, so two USMAPs never purge each other's folder
 fn build_dir(paks: &Path, usmap: &str, kind: &str) -> PathBuf {
     let dir = root().join(format!("{kind}{}-{}", crate::xtra_vfx::build_hash(paks), crate::xtra_vfx::usmap_hash(usmap)));
     if let Ok(entries) = std::fs::read_dir(root()) {
@@ -114,8 +110,7 @@ fn version(widget: &str) -> u32 {
 #[tauri::command]
 pub async fn xtra_ko_heroes(usmap_path: String, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Vec<KoHero>, String> {
     let paks = paks(&state)?;
-    // The editor opened: the game's file index loads now, while a hero is picked, so the first hero's load does not
-    // wait about 6 s for it (a first load took 8 to 11 s, 5 s with the index ready)
+    // warms the file index while a hero is picked, so the first hero's load does not wait about 6 s for it
     tauri::async_runtime::spawn(crate::xtra_vfx::xtra_vfx_warm(paks.to_string_lossy().into_owned()));
     let dir = build_dir(&paks, &usmap_path, "").join("widgets");
     let done = dir.join(".done");
@@ -339,19 +334,15 @@ async fn hero_portrait(hero: String, state: &State<'_, Arc<Mutex<AppState>>>) ->
 pub struct KoMod {
     /// The hero's id, from the widget's folder
     hero: String,
-    /// The mod's widget as JSON
     widget_json: String,
-    /// The mod's material instances (JSON) and textures (PNG), with the game's ones its widget draws (another hero's KO
-    /// sheet, say), by package path: they replace the game's
+    /// the mod's materials and textures replace the game's at the same package path, since its widget draws them
     materials: Vec<(String, String)>,
     textures: Vec<(String, String)>,
     /// The mod ships its own textures or materials: the KO Editor, which colors the game's prompt, leaves them out
     own_parts: bool,
 }
 
-/// A KO prompt mod (one KO widget, maybe with the prompt's textures and materials, nothing else) read for a preview the
-/// KO Editor's renderer draws (custom/ko/koPreview.ts). None for any other mod, which the preview kit renders.
-/// `colors_only`: no texture PNGs (the KO Editor opening the mod reads only its widget's colors).
+/// None for any other mod, which the preview kit renders; colors_only skips the texture PNGs, which the KO Editor does not need
 #[tauri::command]
 pub async fn xtra_ko_mod(usmap_path: String, mod_path: String, colors_only: Option<bool>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Option<KoMod>, String> {
     let _one = ONE.lock().await;
@@ -360,8 +351,7 @@ pub async fn xtra_ko_mod(usmap_path: String, mod_path: String, colors_only: Opti
         return Ok(None);
     }
     let paks = paks(&state)?;
-    // inside this build's folder: xtra_ko_file reads only from there, and an older build's copy goes with it
-    // the editor's read has its own folder: a preview reading its files at the same time keeps them
+    // the editor's read has its own folder, so a preview reading its files at the same time keeps them
     let base = build_dir(&paks, &usmap_path, "").join(if colors_only == Some(true) { "mod-open" } else { "mod" });
     let _ = std::fs::remove_dir_all(&base);
     let (ex, json, png) = (base.join("extract"), base.join("json"), base.join("png"));
@@ -396,8 +386,7 @@ pub async fn xtra_ko_mod(usmap_path: String, mod_path: String, colors_only: Opti
     }))
 }
 
-/// Saves a KO prompt mod's preview (a WebM the KO renderer recorded) as the mod's own, then tells every window.
-/// The WebM comes as the raw body (no JSON array of a million numbers), its mod key in the `key` header.
+/// the WebM comes as the raw body, not a JSON array of numbers, with its mod key in the key header
 #[tauri::command]
 pub fn xtra_ko_save_preview(app: tauri::AppHandle, request: tauri::ipc::Request<'_>) -> Result<(), String> {
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err("Not a preview".into()) };
@@ -415,8 +404,7 @@ pub fn xtra_ko_save_preview(app: tauri::AppHandle, request: tauri::ipc::Request<
     Ok(())
 }
 
-/// The KO prompt mod's saved preview is newer than every file of the mod (its .pak, .utoc, .ucas): a Regenerate that
-/// is not forced keeps it instead of recording it again.
+/// a non-forced Regenerate keeps a preview newer than every file of the mod
 #[tauri::command]
 pub fn xtra_ko_preview_fresh(mod_path: String, key: String) -> bool {
     if key.is_empty() || key.contains(['/', '\\', ':']) || key.contains("..") { return false; }
@@ -431,9 +419,7 @@ pub fn xtra_ko_preview_fresh(mod_path: String, key: String) -> bool {
 mod tests {
     use super::*;
 
-    /// Times the three steps of a first KO prompt load (what xtra_ko_load does on a cold cache) into a temp folder:
-    ///   REPAKXTRA_BENCH_PAKS=<Paks folder> REPAKXTRA_BENCH_USMAP=<usmap> [REPAKXTRA_BENCH_WIDGET=<game path without extension>] [REPAKXTRA_BENCH_WARM=1]
-    ///   cargo test --release -p repak-x --bin REPAK-X ko_bench -- --ignored --nocapture
+    /// times a cold KO prompt load's three steps, run by hand with the REPAKXTRA_BENCH_PAKS and REPAKXTRA_BENCH_USMAP variables
     #[test]
     #[ignore]
     fn ko_bench() {

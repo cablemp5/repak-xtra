@@ -1,6 +1,4 @@
-//! repakxtra: the installs of the game on this PC (utils.rs find_marvel_rivals) and which one is likely played, from
-//! Repak X v2.4.0's utils.rs (recommend_install, pick_recommended, and the Epic manifest scan). First run and Setup
-//! offer the pick when there are several (custom/InstallPicker.tsx).
+//! repakxtra: the game's installs on this PC and which one is likely played; the first run and Setup offer a pick when there are several
 
 use serde::Serialize;
 use std::fs;
@@ -23,8 +21,7 @@ pub fn same(a: &Path, b: &Path) -> bool {
     text(a) == text(b) || matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 
-/// Epic's installs: each installed game has a JSON .item manifest with its InstallLocation. One that cannot be read, is
-/// no manifest, or names a folder that is gone is skipped.
+/// Epic installs: each game has a JSON .item manifest with its InstallLocation; unreadable, missing, or gone folders are skipped
 pub fn epic(manifests: &Path, found: &mut Vec<(PathBuf, &'static str)>) {
     for entry in fs::read_dir(manifests).into_iter().flatten().flatten() {
         let path = entry.path();
@@ -40,16 +37,14 @@ pub fn epic(manifests: &Path, found: &mut Vec<(PathBuf, &'static str)>) {
     }
 }
 
-/// Loading Bay's installs: "Loading Bay Games" on each drive.
-/// shortcut: a library folder under another name is not found (Browse still is), read its config if people use them
+/// Loading Bay installs sit under Loading Bay Games on each drive; shortcut: other library names are not found, so read its config if used
 pub fn loading_bay(roots: impl Iterator<Item = PathBuf>, found: &mut Vec<(PathBuf, &'static str)>) {
     for root in roots {
         add(found, root.join(r"Loading Bay Games\Marvel Rivals").join(PAKS), "loadingbay");
     }
 }
 
-/// Which of several installs the user most likely plays, with the reason, or None when the evidence doesn't single one
-/// out (better no hint than a wrong one).
+/// which install is likely played, with the reason; None when the evidence does not single one out
 pub fn recommend_install(installs: &[PathBuf]) -> Option<(usize, &'static str)> {
     let signals: Vec<(bool, Option<SystemTime>)> = installs
         .iter()
@@ -68,8 +63,7 @@ pub fn recommend_install(installs: &[PathBuf]) -> Option<(usize, &'static str)> 
     pick_recommended(&signals)
 }
 
-/// 1. the only install with mods; 2. among the tied, the only one whose game paks are over a day newer than the rest
-/// (it got the latest patch, the others went stale).
+/// rules: the only install with mods; else among ties, the only one whose game paks are over a day newer, since it got the latest patch
 fn pick_recommended(signals: &[(bool, Option<SystemTime>)]) -> Option<(usize, &'static str)> {
     let with_mods: Vec<usize> = (0..signals.len()).filter(|&i| signals[i].0).collect();
     if with_mods.len() == 1 {

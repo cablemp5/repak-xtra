@@ -459,8 +459,7 @@ async fn fetch_usmap_commit_date(client: &reqwest::Client, file_name: &str) -> O
     Some(date.split('T').next().unwrap_or(date).to_string())
 }
 
-/// repakxtra: a depot listing's file, by one plain .usmap file name (no folder, drive or ".."), so a listing can never
-/// write outside the usmap folder.
+/// repakxtra: a plain .usmap file name only, no folder, drive or .., so a depot listing cannot write outside the usmap folder
 fn usmap_file(name: &str) -> Result<PathBuf, String> {
     if !crate::xtra_updater::safe_file_name(name) || !name.to_ascii_lowercase().ends_with(".usmap") {
         return Err(format!("[VFX] Unexpected usmap name in the depot listing: {name}"));
@@ -515,9 +514,7 @@ fn is_in_managed_dir(path: &str) -> bool {
 pub async fn vfx_check_usmap_update(force: bool) -> Result<VfxUsmapUpdateResult, String> {
     let mut settings = read_vfx_settings_internal();
 
-    // repakxtra: an automatic check asks GitHub at most once an hour, every 5 minutes while the saved USMAP is older
-    // than the installed game (the new one is what updates wait for), and always when none is saved. Every caller
-    // shares it, and an offline PC waits out the timeout once per window, not on every mod check.
+    // repakxtra: automatic checks ask GitHub at most hourly, or every 5 minutes while the saved USMAP is older than the game
     static LAST_ASKED: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
     if !force && settings.usmap_path.as_deref().is_some_and(|p| Path::new(p).exists()) {
         let game = crate::xtra_vfx::LAST_GAME_CL.load(std::sync::atomic::Ordering::Relaxed);

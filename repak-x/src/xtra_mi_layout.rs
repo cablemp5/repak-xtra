@@ -1,11 +1,5 @@
-//! repakxtra: packages cooked in an older game build's property layout, rewritten in today's. Cooked assets store
-//! properties by their index in the class, so a patch that inserts properties moves every later one, and the game
-//! crashes loading an older file (3984769 moved the material overrides, 4042190 moved MaterialInstance and
-//! AnimSequenceBase, so every older material and emote animation). Today's USMAP cannot read such a file either.
-//! Each file is read with an older USMAP, the newest first that reads it whole, and written again with today's: the
-//! structs that moved between the two get new headers from the tool, each export's own header is carried over to the
-//! new indices (xtra_usmap_diff remap_headers), and only a file that reads back with the same values goes in
-//! (pipeline.ts runs it right after extracting the mod, so every later step sees the new layout).
+//! repakxtra: a patch that inserts properties shifts older cooked files and crashes the game, so they are rewritten in today's layout and read back
+//! Each file is read with the newest older USMAP that reads it whole; only a rewrite that reads back with the same values goes in
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -32,8 +26,7 @@ pub struct Relaid {
     pub(crate) complete: bool,
     /// Read whole today, but no older USMAP read them to tell whether they are in its layout
     untold: Vec<String>,
-    /// No older USMAP could be had to read them with (offline, or GitHub out of lookups): unread and untold ones may
-    /// be told on a later try
+    /// no older USMAP could be fetched, so unread and untold files may be told on a later try
     pub(crate) no_usmap: bool,
 }
 
@@ -66,9 +59,8 @@ fn class_of<'a>(json: &'a Value, e: &Value) -> Option<&'a str> {
     json.get("Imports")?.get((-i - 1) as usize)?.get("ObjectName")?.as_str()
 }
 
-/// Each export's values (its properties and its trailing native data), or None when the tool could not read one of a
-/// class whose layout moved (`moved`): it keeps such an export as raw bytes. A raw export of a class that did not move
-/// reads the same in both layouts, its bytes compared as they are (a montage's notify the tool has no schema for).
+/// None when the tool could not read an export of a class whose layout moved
+/// A raw export of a class that did not move reads the same in both layouts, so its bytes are compared as they are
 fn decoded<'a>(json: &'a Value, moved: &HashSet<String>) -> Option<Vec<(&'a Value, &'a Value)>> {
     json.get("Exports")?
         .as_array()?
@@ -80,8 +72,7 @@ fn decoded<'a>(json: &'a Value, moved: &HashSet<String>) -> Option<Vec<(&'a Valu
         .collect()
 }
 
-/// Without every header the tool keeps from the file it read: decodes are compared by their values alone, since a
-/// rewrite gives the moved structs new headers.
+/// decodes compare by values alone, since a rewrite gives moved structs new headers
 fn bare(v: &mut Value) {
     match v {
         Value::Object(m) => {
@@ -93,9 +84,7 @@ fn bare(v: &mut Value) {
     }
 }
 
-/// For a rewrite: without the header the tool keeps for each struct in `moved` (it holds the old layout's indices, so
-/// the tool writes a new one from the USMAP). The other headers stay: the tool's own new ones are wrong for some
-/// structs, ScalarParameterValue among them. True when any header went.
+/// moved structs lose their kept header so the tool writes a new one, since its own new ones are wrong for some structs
 fn bare_moved(v: &mut Value, moved: &HashSet<String>) -> bool {
     match v {
         Value::Object(m) => {
@@ -107,9 +96,7 @@ fn bare_moved(v: &mut Value, moved: &HashSet<String>) -> bool {
     }
 }
 
-/// The JSON with every name's base in its NameMap: the tool reads "/Game/.../M_StandardBasic_1026" as the name
-/// "/Game/.../M_StandardBasic" numbered 1026, as Unreal does, and cannot write it when only the whole string is listed
-/// (a mod's NameMap often is: "Attempt to serialize dummy FName").
+/// every name's base goes in the NameMap, since the tool cannot write a numbered name when only the whole string is listed
 pub(crate) fn to_tool_json(j: &mut Value) -> Vec<u8> {
     if let Some(names) = j.get_mut("NameMap").and_then(Value::as_array_mut) {
         let have: HashSet<String> = names.iter().filter_map(Value::as_str).map(String::from).collect();
@@ -125,8 +112,7 @@ pub(crate) fn to_tool_json(j: &mut Value) -> Vec<u8> {
     serde_json::to_vec(j).unwrap_or_default()
 }
 
-/// The material overrides a decode read, by property name: what tells two layouts' readings apart, since a mod
-/// recolors parameters and keeps the game's overrides.
+/// material overrides by property name tell two layouts' readings apart, since mods keep the game's overrides
 fn overrides(j: &Value) -> Option<Vec<(&str, &Value)>> {
     fn find(v: &Value) -> Option<&Value> {
         match v {
@@ -160,13 +146,8 @@ fn decode(dir: &Path, rel: &str) -> Option<Value> {
     Some(j)
 }
 
-/// `rels` (packages inside `mod_extract`) in an older layout, rewritten there in the layout of `usmap`'s build. A file
-/// cooked from the game's files (unversioned) mostly reads whole in both layouts, just with other values (
-/// MI_1026300_LobbyTrail_13_309 reads TwoSided true with today's USMAP, false with 3962284's). `game_json`: the game's
-/// current copies, where the reading whose overrides match the game's tells the layout. Without one, or when neither
-/// matches, `age` decides (a mod from before the move: the old one), and where it does not, the file stays untold. `made`: when the mod was
-/// written (Unix seconds, 0 when not known), so only USMAPs from before it are asked (xtra_niagara.rs older_usmaps).
-/// `today`: `rels` already decoded with `usmap` under this folder (the material check's own decode), else decoded here.
+/// rewrites older-layout packages into today's layout; a file is told by the game's copy when one reading matches its overrides, else by the newest older
+/// USMAP that reads it whole, else by the mod's age A file that none of these tells stays untold
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn relayout(usmap: &str, mod_extract: &Path, rels: &[String], age: Age, made: u64, game: Game<'_>, today: Option<&Path>, work: &Path, progress: &dyn VfxProgressSink) -> Result<Relaid, String> {
     let mut out = Relaid::default();
@@ -181,12 +162,11 @@ pub(crate) async fn relayout(usmap: &str, mod_extract: &Path, rels: &[String], a
         }
         clock = std::time::Instant::now();
     };
-    // the layouts the last game updates moved (and below, the ones between each older USMAP and today's): a raw export
-    // of any other class reads the same in both
+    // a raw export of a class no update moved reads the same in both layouts, so only moved classes are decoded twice
     let mut moved = crate::xtra_usmap_diff::moved_lately();
     let new_layout = crate::xtra_usmap_diff::layout(Path::new(usmap));
-    // For an explicitly requested repair the older reading is tried first when the mod predates the game update.
-    // Each rewrite must still round-trip. Only the files no older USMAP reads need the second decode.
+    // a requested repair tries the older reading first for a mod that predates the update; only files no older USMAP reads need a second decode
+    // Each rewrite must still read back the same
     let old_first = today.is_none() && age == Age::Older && matches!(game, Game::None);
     let now_json = match today {
         Some(d) => d.to_path_buf(),
@@ -200,9 +180,7 @@ pub(crate) async fn relayout(usmap: &str, mod_extract: &Path, rels: &[String], a
         }
     };
     lap("decode with today's mappings");
-    // today's reading of each file, where it read whole: parsed once (a mod's 400 materials are 100 MB of JSON, and
-    // each was read from disk for the question below, and again for the list after it)
-    // (several files at a time: reading 400 of them one after the other took over a second)
+    // today's reading is parsed once and several files at a time, since a mod's 400 materials are 100 MB of JSON
     use rayon::prelude::*;
     let mut whole: std::collections::HashMap<&String, Value> = rels.par_iter().filter_map(|r| Some((r, decode(&now_json, r).filter(|j| decoded(j, &moved).is_some())?))).collect();
     let mut asked: Vec<String> = Vec::new();
@@ -226,8 +204,7 @@ pub(crate) async fn relayout(usmap: &str, mod_extract: &Path, rels: &[String], a
         _ => fetched.as_deref(),
     };
     let game: std::collections::HashMap<&String, Value> = game_dir.map_or_else(Default::default, |g| rels.par_iter().filter_map(|r| Some((r, decode(g, r)?))).collect());
-    // not read is not "the game has none", for all of them or for one the game's whole list has (a path spelled another way than the
-    // game's own comes under no such name: there its date tells, as ever)
+    // a file that did not read is not 'the game has none'; a path spelled another way than the game's own gets no such check
     let missing: Vec<&String> = asked.iter().filter(|r| ["marvel/", "engine/"].iter().any(|root| r.to_ascii_lowercase().starts_with(root)) && !game.contains_key(r)).collect();
     if !missing.is_empty() {
         // one that was kept and does not parse (the power went as it was written) is fetched again by the next try
@@ -243,9 +220,7 @@ pub(crate) async fn relayout(usmap: &str, mod_extract: &Path, rels: &[String], a
         .filter_map(|r| {
             // (a path listed twice finds the map empty the second time and is read again, as each one used to be)
             let today = whole.remove(r).or_else(|| decode(&now_json, r).filter(|j| decoded(j, &moved).is_some()));
-            // Read whole today with the game's own overrides: today's layout is the right one whatever an older USMAP
-            // reads (old_reading_right's first case), so no older USMAP is asked about it. For a mod already in
-            // today's layout that is every file, and the older decode (5 s for 400 materials) does not run at all
+            // a file that reads whole today with the game's overrides is in today's layout, so no older USMAP is asked; that skips a 5 s decode
             if today.as_ref().is_some_and(|t| game.get(r).and_then(overrides).is_some_and(|g| overrides(t).as_ref() == Some(&g))) {
                 return None;
             }
@@ -284,8 +259,7 @@ pub(crate) async fn relayout(usmap: &str, mod_extract: &Path, rels: &[String], a
             continue;
         }
         lap("decode with older mappings");
-        // each file told on its own, several at a time (a mod's 400 materials are 100 MB of JSON read twice here, about
-        // a second one after the other), then taken in the list's order so the result is the same
+        // each file is told on its own, several at a time, then taken in list order so the result is the same
         enum Told {
             Unread,
             Settled,
@@ -344,8 +318,7 @@ pub(crate) async fn relayout(usmap: &str, mod_extract: &Path, rels: &[String], a
         pending = left;
         lap("compare with the older reading");
     }
-    // old_first: what no older USMAP read is read with today's after all (a file already in today's layout)
-    // (only when an older USMAP was had and did not read them: with none to ask, today's reading proves nothing)
+    // with an older USMAP that read nothing, a file that reads whole today counts as today's; with none to ask, that proves nothing
     if old_first && read_any && !pending.is_empty() {
         let names: Vec<String> = pending.iter().map(|(r, _)| r.clone()).collect();
         stage_links(mod_extract, &work.join("now"), &names)?;
@@ -360,8 +333,7 @@ pub(crate) async fn relayout(usmap: &str, mod_extract: &Path, rels: &[String], a
     if out.files.is_empty() {
         return Ok(out);
     }
-    // written with today's USMAP, then read back with it: only a file that reads whole with the same values (every
-    // export's properties and trailing native data) goes into the mod
+    // a rewrite is read back with today's USMAP, and only a file with the same values goes into the mod
     let (fixed, check) = (work.join("fixed"), work.join("check_json"));
     let _ = std::fs::remove_dir_all(&fixed);
     // one that cannot be written fails the batch but not the others: the check below keeps only what reads back right
@@ -407,8 +379,7 @@ pub(crate) async fn relayout(usmap: &str, mod_extract: &Path, rels: &[String], a
     Ok(out)
 }
 
-/// pipeline.ts: `files` (package paths inside the run's mod extract) rewritten in today's layout where they are in an
-/// older one. `mod_path`: the mod's .utoc, whose date says whether it predates the game's last update.
+/// rewrites files in today's layout where they are in an older one; mod_path's date says whether it predates the last game update
 #[tauri::command]
 pub async fn xtra_vfx_relayout(window: Window, mod_path: String, game_paks: String, usmap_path: String, mod_extract: String, files: Vec<String>, stage_dir: String) -> Result<Relaid, String> {
     for p in [&mod_extract, &stage_dir] { crate::xtra_lock::output(Path::new(p)).map_err(crate::xtra_lock::plain)? }
@@ -427,8 +398,7 @@ pub(crate) async fn run(mod_path: &str, game_paks: &str, usmap_path: &str, mod_e
     let written = crate::xtra_stamp::made(Path::new(mod_path), written);
     let updated = crate::xtra_broken::game_containers(Path::new(game_paks)).iter().map(|c| c.2).max().unwrap_or(0);
     let work = Path::new(stage_dir).join("relayout");
-    // newer than the update, its date cannot say a file both layouts read whole is old: the game's copies tell (an
-    // extract of only those, no dependencies, so only then)
+    // a file newer than the update cannot be dated as old, so the game's copies decide, fetched alone with no dependencies
     let game = if written < updated { Game::None } else { Game::Fetch(game_paks) };
     let age = if written < updated { Age::Older } else { Age::Newer };
     let r = relayout(usmap_path, Path::new(mod_extract), files, age, written, game, None, &work, progress).await;
@@ -441,9 +411,7 @@ fn raw_exports(j: &Value) -> usize {
     j.get("Exports").and_then(Value::as_array).map_or(0, |a| a.iter().filter(|e| e.get("$type").and_then(Value::as_str).unwrap_or_default().contains("RawExport")).count())
 }
 
-/// raw_exports of the JSON file at `p`, None when it cannot be read. Only the exports' types are kept while parsing (a
-/// material's JSON is 250 KB of which this reads one string per export), and a document that is not shaped as the
-/// tool writes them is read whole, as before.
+/// counts raw exports, keeping only their types while parsing; None when the file cannot be read, and an unexpected shape is read whole
 fn raw_count(p: &Path) -> Option<usize> {
     #[derive(serde::Deserialize)]
     struct Export {
@@ -463,10 +431,8 @@ fn raw_count(p: &Path) -> Option<usize> {
     }
 }
 
-/// pipeline.ts, before packing: of `rels` (rebuilt packages under `dir`, no extension), those that do not read back
-/// with `usmap` as well as the JSON they were written from (under `json_dir`): no decode at all, or more exports the
-/// tool cannot read than that JSON had. The game's own files keep a few such exports (a KO prompt's widget: 6 of 562),
-/// so a rebuild is held to its source, not to none. A rebuild that reads worse would crash the game.
+/// returns the rebuilt packages that read back worse than their JSON source (no decode, or more unreadable exports): the game's own files keep a few, so a
+/// rebuild is held to its source, not to zero A rebuild that reads worse would crash the game
 #[tauri::command]
 pub async fn xtra_vfx_verify(window: Window, usmap_path: String, dir: String, rels: Vec<String>, json_dir: String, stage_dir: String) -> Result<Vec<String>, String> {
     for p in [&json_dir, &stage_dir] { crate::xtra_lock::output(Path::new(p)).map_err(crate::xtra_lock::plain)? }
@@ -482,9 +448,8 @@ pub(crate) async fn verify(usmap_path: &str, dir: &str, rels: &[String], json_di
     let input = work.join("in");
     let r = async {
         stage_links(Path::new(dir), &input, rels)?;
-        // the tool loads each file as a decode to JSON does and answers with the counts alone (UAssetTool patch 0019):
-        // the JSON of 400 materials was 100 MB written and read back for one number each
-        // named as stage_links wrote them (the extension added, never swapped in: a name may hold a dot)
+        // the tool answers with counts alone, since writing and reading back 400 materials' JSON took 100 MB for one number each
+        // the .uasset is added to the name, never swapped in, since a name may hold a dot
         let path = |r: &str| input.join(format!("{r}.uasset")).to_string_lossy().to_string();
         let back = crate::xtra_old_layout::raw_counts(rels.iter().map(|r| path(r)).collect(), usmap_path).await.map_err(|e| format!("The rebuilt files could not be read back: {e}"))?;
         use rayon::prelude::*;
@@ -505,14 +470,8 @@ pub(crate) async fn verify(usmap_path: &str, dir: &str, rels: &[String], json_di
     r
 }
 
-/// The game's current copies of `rels` decoded with `usmap`, under `work`/game_json. None when they could not be read.
-/// `keep`: the copies are kept for this game build, USMAP and parser (inside vanilla_dir, which goes when any of them
-/// changes) and only the ones not yet there are fetched: the game's copy of a material is the same for every mod and
-/// every run, and fetching 400 of them took each run about 5 s. Only for the layout check, which reads nothing of a
-/// copy but its material overrides (a native struct, read by the USMAP alone). The table merger takes the whole
-/// document of a table, whose structs can be read from the files beside it, so it fetches its copies fresh (`keep`
-/// false), each run in its own folder as before. A file the extract did not give is never remembered: it is asked for
-/// again on the next run, since an extract can miss a file once.
+/// the game's copies are cached per build, USMAP and parser, and only missing ones are fetched; an extract's gaps are asked again next run
+/// keep false (the table merger) fetches fresh into its own folder each run, since its structs are read from the files beside them
 pub(crate) async fn game_copies(game_paks: &str, usmap: &str, rels: &[String], work: &Path, keep: bool) -> Result<std::path::PathBuf, &'static str> {
     let cache = crate::xtra_vfx::vanilla_dir(game_paks, usmap).join("layout_json");
     let ask: Vec<String> = rels.iter().filter(|r| !keep || !cache.join(format!("{r}.json")).is_file()).cloned().collect();
@@ -625,9 +584,7 @@ mod tests {
         assert!(r.complete && r.files.is_empty() && r.untold.is_empty());
     }
 
-    /// The catboy eyes material (CatboyPantherBodyLights, cooked before 3984769): rewritten, it reads whole with today's
-    /// USMAP. The installed copy was rewritten on 2026-10-30, so this reads a copy made before the update (the mods
-    /// project's 2026-10-22 build, or REPAKXTRA_OLD_LAYOUT_MOD). Run with --ignored on a PC with the game and that copy.
+    /// test over the catboy eyes material, cooked before the update; run with --ignored on a PC with the game and an old copy
     #[tokio::test]
     #[ignore]
     async fn the_catboy_eyes_material_moves_to_the_new_layout() {

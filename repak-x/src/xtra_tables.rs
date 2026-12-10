@@ -1,9 +1,5 @@
-//! repakxtra: DataTable and StringTable mods carried onto the game's current tables. A game update adds rows, keys and
-//! row fields, and a mod's old copy lacks them (the class check flags that May crash, xtra_layout.rs). Here the game's
-//! current table is the base and the mod's values go onto it: a StringTable's texts by key, a DataTable's row
-//! properties by row and property name, the mod's own rows and keys added. What a row points at by import (an object
-//! reference) cannot move between packages, so the game's value stays there and the report says so. Read with
-//! today's USMAP, written back and read again (pipeline.ts verifies every rebuilt file).
+//! repakxtra: DataTable and StringTable mods are carried onto the game's current tables, since an update adds rows and keys the mod's copy lacks
+//! Texts go by key, row properties by row and property name. An object reference stays the game's value, and the report says so
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -107,8 +103,7 @@ fn merge(game: &Value, ours: &Value) -> Result<(Value, Merged), String> {
     Ok((out, m))
 }
 
-/// pipeline.ts: `files` (DataTable and StringTable packages inside `mod_extract`, no extension) carried onto the game's
-/// current copies and written into `out` (the update's folder). Each file's result; one that failed is left as it was.
+/// carries each table file onto the game's current copy in out; a file that fails is left as it was
 #[tauri::command]
 pub async fn xtra_vfx_merge_tables(window: Window, game_paks: String, usmap_path: String, mod_extract: String, files: Vec<String>, out: String, stage_dir: String) -> Result<Vec<Merged>, String> {
     for p in [&out, &stage_dir] { crate::xtra_lock::output(Path::new(p)).map_err(crate::xtra_lock::plain)? }

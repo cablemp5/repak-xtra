@@ -1,8 +1,5 @@
-//! repakxtra: the file comparison behind check_mod_clashes. A PAK lists "Marvel/Content/Marvel/X.uasset" where an
-//! IoStore container says "/Game/Marvel/X.uasset", and casing differs between mods, so every path is compared by the
-//! Asset Explorer's normalized form, lowercased. Each priority builds one map from asset to owning mods instead of
-//! rebuilding two sets for every pair, and container file lists are cached by size and date, so toggling a mod or
-//! changing its priority (a rename) does not read every container again.
+//! repakxtra: a PAK and an IoStore name one asset with different paths, so every path is compared lowercased in the Asset Explorer's normalized form
+//! container file lists are cached by size and date, so a priority change reads no container again
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -15,9 +12,7 @@ pub struct Container {
     pub files: Arc<Vec<String>>,
 }
 
-/// A mod's load priority, read from its file stem: a leading ! (Special) and the priority of its `_9999999_P` suffix
-/// (0 is unranked). Two mods tie only when both parts match, so a ! mod and an unranked one are never counted as tied.
-/// Only mods with the same Special state and both numbered have an order the app sets (`ordered`).
+/// load priority from the file stem: a leading ! (Special) plus the nines run, 0 unranked; two mods tie only when both parts match
 pub type Rank = (bool, usize);
 
 pub fn rank(stem: &str) -> Rank {
@@ -29,8 +24,7 @@ pub fn rank_of(path: &Path) -> Rank {
     rank(crate::xtra_bundle::stem(path.file_name().and_then(|n| n.to_str()).unwrap_or("")))
 }
 
-/// How `a` loads against `b` when the app sets that order: both numbered with the same Special (!) state, more nines
-/// win. None otherwise: a ! mod against one without it, or an unranked one, loads in an order the app does not set.
+/// how a loads against b, when the app sets that order: both numbered with the same Special state, more nines win; None otherwise
 pub fn ordered(a: Rank, b: Rank) -> Option<std::cmp::Ordering> {
     (a.0 == b.0 && a.1 > 0 && b.1 > 0).then(|| a.1.cmp(&b.1))
 }
@@ -50,11 +44,8 @@ fn strip_rank_suffix(body: &str) -> Option<&str> {
     (!n.is_empty() && n.bytes().all(|c| c == b'9')).then_some(base)
 }
 
-/// The stem set_mod_priority renames a mod to. The number and Special (!) are independent: `special` Some sets or
-/// clears only the leading !, None keeps it, and a number change never adds or removes one. Priority N is N + 6
-/// nines, 0 is Unranked (no suffix). The same number keeps the rest of the name exactly as it was, so a Special
-/// toggle is a pure prefix change. A new number takes off every priority suffix (a name with two still ends up with
-/// one) and a bare `_P`, as an install does, and nothing else: `Skin_9` stays `Skin_9`.
+/// the stem a priority change renames to: number and Special are independent; priority N is N plus 6 nines, 0 is no suffix
+/// a new number takes off every priority suffix and a bare _P, as an install does, and nothing else
 pub fn priority_stem(stem: &str, priority: usize, special: Option<bool>) -> String {
     let bare = stem.trim_start_matches('!');
     let bang = if special.unwrap_or(stem.starts_with('!')) { "!" } else { "" };
@@ -87,8 +78,7 @@ fn is_metadata(path: &str) -> bool {
     path.ends_with("patched_files") || path.contains("/patched_files")
 }
 
-/// Every pair of containers at the same priority that share an asset, as (first index, second index, shared files in
-/// the first container's spelling), in the same order the old pairwise loop produced (by first, then second index).
+/// every pair of containers at one priority that shares an asset, as (first, second, shared files in the first's spelling), in pairwise-loop order
 pub fn find(mods: &[Container]) -> Vec<(usize, usize, Vec<String>)> {
     let mut by_priority: BTreeMap<Rank, Vec<usize>> = BTreeMap::new();
     for (i, m) in mods.iter().enumerate() {
@@ -138,8 +128,7 @@ fn fingerprint(pak: &Path, utoc: Option<&Path>) -> Option<Fingerprint> {
     Some((base, len, mtime, ulen, umtime))
 }
 
-/// The container's file list, read with `read` only when the PAK or its .utoc changed since the last read. Failed
-/// reads are not kept, so a file that was busy is read again next time.
+/// the container's file list, reread only when the PAK or its .utoc changed; failed reads are not kept, so a busy file is read again
 pub fn files_cached(
     pak: &Path,
     utoc: Option<&Path>,

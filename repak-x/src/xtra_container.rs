@@ -1,7 +1,5 @@
-//! repakxtra: checks a decrypted container against the encrypted one it came from, before anything is replaced
-//! (xtra_encrypt.rs). The tool's `deobfuscate_iostore` decrypts every block where it sits, so nothing but the encryption
-//! may differ: the tables are compared byte for byte, every block is decrypted here again and compared, and every block is
-//! unpacked, so every chunk reads back whole. Nothing here writes.
+//! repakxtra: checks a decrypted container against the encrypted one before anything is replaced: tables byte for byte, every block decrypted and unpacked
+//! nothing here writes; only the encryption may differ, since the tool decrypts each block where it sits
 use std::fs::File;
 use std::path::Path;
 
@@ -14,8 +12,7 @@ const CONTAINER_HEADER: u8 = 6;
 /// The name Unreal writes for the only compression the game's containers use.
 const OODLE: &str = "Oodle";
 
-/// Check the stored extent of every compression block, including the padding of encrypted blocks.
-/// The block table precedes the signatures, so signed and unsigned containers use the same reader here.
+/// checks the stored extent of every compression block, padding included; signed and unsigned containers read the same way
 pub(crate) fn check_payload(utoc: &Path, toc: &[u8]) -> Result<(), String> {
     let invalid = "Invalid IoStore block or partition table";
     if toc.len() < 144 || !toc.starts_with(b"-==--==--==--==-") { return Err(invalid.into()); }
@@ -141,8 +138,7 @@ pub(crate) fn plain_chunks(utoc: &Path, unpack: &dyn Fn(&[u8], usize) -> Option<
     Ok(out)
 }
 
-/// A plain container again, every block stored uncompressed, and encrypted in place (the kind only the old engine takes)
-/// or not (what Recompress is for).
+/// test helper: a container with uncompressed blocks, encrypted in place or not, since only the old engine takes the encrypted kind
 #[cfg(test)]
 pub(crate) fn store_raw(plain: &Path, to: &Path, key_hex: Option<&str>, unpack: &dyn Fn(&[u8], usize) -> Option<Vec<u8>>) {
     use aes::cipher::BlockEncrypt;
@@ -168,8 +164,7 @@ pub(crate) fn store_raw(plain: &Path, to: &Path, key_hex: Option<&str>, unpack: 
     std::fs::write(to.with_extension("ucas"), cas).unwrap();
 }
 
-/// What the new engine leaves to the old one (uassettool-patches 0020): a container in several parts, and one without a
-/// compressed block, where it has nothing to check the key on.
+/// what the new engine leaves to the old one: a container in several parts, or one with no compressed block to check the key on
 pub(crate) fn old_engine(utoc: &Path) -> Result<bool, String> {
     let t = Toc::read(utoc)?;
     Ok(t.partitions > 1 || !t.blocks.iter().any(|b| b.method != 0 && b.packed > 0))
@@ -188,8 +183,7 @@ fn plain_index(d: &[u8]) -> bool {
     text.ends_with(&[0]) && text[..text.len() - 1].iter().all(|c| (0x20..0x7f).contains(c))
 }
 
-/// The chunks (by number) a plain directory index names: after the mount point, its folders (16 bytes each), then its
-/// files (12 each, the chunk last).
+/// the chunks a plain directory index names: after the mount point, folders (16 bytes each), then files (12 each, the chunk last)
 fn named_chunks(d: &[u8]) -> Option<std::collections::HashSet<u32>> {
     let u32_at = |at: usize| d.get(at..at.checked_add(4)?).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
     let folders = 4 + u32_at(0)? as usize;
@@ -212,8 +206,7 @@ fn read_at(f: &mut File, at: u64, len: usize) -> Result<Vec<u8>, String> {
     Ok(buf)
 }
 
-/// Compares `out` (decrypted) with `src` (the encrypted container), each a .utoc with its .ucas. How many chunks read
-/// back, or what is wrong. `unpack` is Oodle: a block's bytes and the size they unpack to.
+/// compares decrypted out with encrypted src chunk by chunk: how many read back, or what is wrong; unpack is Oodle
 pub(crate) fn read_back(src: &Path, out: &Path, key_hex: &str, unpack: &dyn Fn(&[u8], usize) -> Option<Vec<u8>>) -> Result<usize, String> {
     let bad = |what: &str| format!("The decrypted copy failed its check ({what})");
     let key: Vec<u8> = (0..key_hex.len() / 2).filter_map(|i| u8::from_str_radix(key_hex.get(i * 2..i * 2 + 2)?, 16).ok()).collect();
@@ -305,8 +298,7 @@ pub(crate) fn read_back(src: &Path, out: &Path, key_hex: &str, unpack: &dyn Fn(&
     Ok(a.chunks.len())
 }
 
-/// Whether two containers hold the same chunks with the same bytes, whatever their compression: what Recompress must keep.
-/// One chunk of each is in memory at a time. A container in several parts is refused (its first .ucas is not all of it).
+/// two containers hold the same chunks with the same bytes, whatever their compression; a multi-part one is refused
 pub(crate) fn same_chunks(a: &Path, b: &Path, key_hex: &str, unpack: &dyn Fn(&[u8], usize) -> Option<Vec<u8>>) -> Result<usize, String> {
     let key: Vec<u8> = (0..key_hex.len() / 2).filter_map(|i| u8::from_str_radix(key_hex.get(i * 2..i * 2 + 2)?, 16).ok()).collect();
     let cipher = aes::Aes256::new_from_slice(&key).map_err(|_| "No key")?;
@@ -342,8 +334,8 @@ pub(crate) fn same_chunks(a: &Path, b: &Path, key_hex: &str, unpack: &dyn Fn(&[u
     if ia.is_empty() || ia.len() != ta.chunks.len() || ia.len() != ib.len() || ib.len() != tb.chunks.len() {
         return Err("The copy does not hold every file of the mod. The mod was not changed".into());
     }
-    // a file list names its files by their place among the chunks: another order with the same list gives a file another's
-    // bytes. The same order and the same list is the one case where each name still has its own chunk
+    // a file list names its files by their place among the chunks: another order with the same list gives a file another's bytes
+    // only the same order and the same list gives each name its own chunk
     let ids = |t: &Toc| t.bytes[t.header..t.header + t.chunks.len() * 12].to_vec();
     let list = |t: &Toc| {
         let mut l = t.bytes[t.directory.clone()].to_vec();
@@ -366,8 +358,7 @@ pub(crate) fn same_chunks(a: &Path, b: &Path, key_hex: &str, unpack: &dyn Fn(&[u
     Ok(ia.len())
 }
 
-/// Oodle, the copy UAssetTool already loaded into this process (it loads only builds whose hash it knows, patch 0016).
-/// None: it is not loaded, so nothing can be unpacked and the check fails.
+/// Oodle, the copy UAssetTool already loaded (it loads only builds whose hash it knows); None when not loaded, so the check fails
 #[cfg(windows)]
 pub(crate) fn oodle() -> Option<impl Fn(&[u8], usize) -> Option<Vec<u8>>> {
     type Decompress = unsafe extern "system" fn(*const u8, isize, *mut u8, isize, i32, i32, i32, usize, isize, usize, usize, usize, isize, i32) -> isize;

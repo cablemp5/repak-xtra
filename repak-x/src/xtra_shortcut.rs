@@ -1,8 +1,5 @@
-//! repakxtra: a desktop shortcut to the running repakxtra (the first-launch setup and Settings > General). Made with
-//! Windows' own WScript.Shell through PowerShell, so no new crates. The paths reach the fixed script as environment
-//! variables, never as script text (an apostrophe in a folder name cannot break or change it). The shortcut is written
-//! to a temp file first and then put on the desktop only under a name nobody holds: an existing repakxtra.lnk (one that
-//! points somewhere on purpose, like a build folder's junction) is never replaced, even by a racing writer.
+//! repakxtra: a desktop shortcut made through WScript.Shell, with paths passed as environment variables so a folder name cannot change the script
+//! Written to a temp file, then put on the desktop only under a name nobody holds, so an existing link (a build folder's junction) is never replaced
 
 use serde::Serialize;
 use std::io::Write;
@@ -27,16 +24,13 @@ fn shortcut() -> Option<PathBuf> {
     dirs::desktop_dir().map(|d| d.join(shortcut_name()))
 }
 
-/// The product name build.ps1 gives this copy's setup (its `$product`: the app's name, "<app> test" for a test setup),
-/// so the `<product>.lnk` the setup's finish page makes. Never the app's package info: that is tauri.conf.json's
-/// productName, compiled in before build.ps1 writes the installer's own product name.
+/// the setup's product name from build.ps1, not tauri.conf.json's productName, which is compiled in before the installer name is written
 fn setup_shortcut_name(test: bool) -> String {
     let app = crate::xtra_edition::APP_NAME;
     if test { format!("{app} test.lnk") } else { format!("{app}.lnk") }
 }
 
-/// What the desktop holds for this copy. `Taken`: a link with this copy's own name exists but opens something else
-/// (another copy, or a target that is gone), so shortcut_create cannot make one and the UI says so instead.
+/// Taken: a link with this copy's name opens something else, so creating one would fail and the UI says so instead
 #[derive(Serialize, Debug, PartialEq, Eq, Clone, Copy)]
 #[serde(rename_all = "lowercase")]
 enum Desktop {
@@ -45,10 +39,7 @@ enum Desktop {
     Taken,
 }
 
-/// Whether the desktop holds a shortcut to this copy: its own name when it opens this exe, or for an installed copy
-/// (setup's uninstall.exe beside the exe) the setup's `<product>.lnk` when it opens this exe. A link whose target cannot
-/// be read counts, so a shortcut the check cannot see into never brings back a Create button. An own-name link that
-/// opens something else, with no other link to this copy, is `Taken`.
+/// a link whose target cannot be read still counts, so the Create button never returns for a shortcut the check cannot see into
 fn on_desktop(desktop: &Path, test: bool, exe: Option<&Path>, target_of: impl Fn(&Path) -> Option<PathBuf>) -> Desktop {
     let own = desktop.join(shortcut_name_for(test));
     let opens = |target: PathBuf, exe: &Path| std::fs::canonicalize(target).is_ok_and(|t| std::fs::canonicalize(exe).is_ok_and(|e| e == t));
@@ -72,9 +63,7 @@ fn on_desktop(desktop: &Path, test: bool, exe: Option<&Path>, target_of: impl Fn
     }
 }
 
-/// The target of a .lnk, read with WScript.Shell as xtra_migrate.rs does (the path only through the environment).
-/// Windows PowerShell writes redirected output in the OEM code page, so the script asks for UTF-8 first (5.1 writes no
-/// BOM then, one is trimmed anyway): a folder named Café must come back as Café.
+/// reads a .lnk target through WScript.Shell, asking for UTF-8 first, since Windows PowerShell's output otherwise mangles a name like Café
 fn lnk_target(lnk: &Path) -> Option<PathBuf> {
     let out = crate::hidden_command("powershell")
         .args([
@@ -129,7 +118,7 @@ pub async fn shortcut_create() -> Result<(), String> {
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+            cmd.creation_flags(0x08000000);
         }
         cmd.output()
     })
@@ -240,8 +229,7 @@ mod tests {
     fn reads_a_shortcuts_target() {
         let (root, desktop, exe) = installed_copy();
         assert_target_read(&desktop.join("made.lnk"), &exe);
-        // a folder name outside ASCII: Windows PowerShell's redirected output must still give back the same path
-        // (only characters the ANSI code page holds: WScript.Shell refuses a target outside it)
+        // a non-ASCII folder name must come back intact; WScript.Shell only accepts characters the ANSI code page holds
         let dir = root.path().join("Caf\u{e9}");
         std::fs::create_dir_all(&dir).unwrap();
         let exe = dir.join("repakxtra.exe");
