@@ -1,6 +1,4 @@
-/* repakxtra: the install dialog (custom/InstallPanel.tsx), loadout first. The top is the loadout as its page shows it
-   (picture, big name, collection, preview), the body its contents (one row per mod, opening to its details), the
-   footer the action. Hero and type tags and the four colored switch tiles are the Library install card's own. */
+/* repakxtra: the loadout's header, its mod rows in the body, and the action in the footer, in that order */
 .ip-modal { position: relative; width: min(780px, 94vw) !important; max-width: none !important; max-height: 90vh; padding: 0 !important;
   background: var(--bg-darker) !important; border: 1px solid var(--panel-border); border-radius: 14px !important;
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.35); overflow: hidden; }
@@ -46,8 +44,7 @@
 .ip-target-menu .xtra-item { justify-content: flex-start !important; gap: 8px; }
 .ip-target-menu .xtra-item .ip-target-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
 .ip-target-menu .xtra-item svg.lucide { flex: none; }
-/* Like the Collection dropdown: names in the quiet color, the picked one brighter on a soft fill, no blue; + New
-   loadout muted at the foot under a line. Keyboard focus is the hover fill, not a ring */
+/* keyboard focus shows as the hover fill, not a ring, the same as the Collection dropdown */
 .ip-target-menu .xtra-item { color: var(--text-secondary) !important; }
 .ip-target-menu .xtra-item:hover:not(:disabled), .ip-target-menu .xtra-item:focus-visible { background: var(--quiet-hover) !important; color: var(--text-primary) !important; outline: none !important; }
 .ip-target-menu .xtra-item[aria-checked="true"] { color: var(--text-primary) !important; }
@@ -80,7 +77,6 @@
 .ip-back { margin-top: 8px; }
 .ip-plain-spacer { margin-right: auto; }
 
-/* Its contents */
 .ip-body { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 24px 16px; scrollbar-gutter: stable; }
 .ip-section { margin: 12px 0 8px !important; }
 .ip-empty { margin: 24px 0; color: var(--text-secondary); font-size: 13px; text-align: center; }

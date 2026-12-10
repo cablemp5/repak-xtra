@@ -1,5 +1,4 @@
-/* repakxtra: the KO Editor view (KoEditor.tsx). Heroes, the stage and the colors in flat columns like the Library's,
-   split by hairlines. The stage is the only colored region: the prompt's own colors on a dark field. */
+/* repakxtra: the stage is the only colored region, the prompt's own colors on a dark field */
 .ko { flex: 1; min-height: 0; display: flex; margin-top: 24px; animation: t-page-from-right var(--page-slide-dur) var(--page-slide-ease) backwards; }
 .ko[hidden] { display: none; }
 
@@ -18,7 +17,6 @@
 .ko-colors { padding: 12px 0 0 16px; }
 .ko-colors .ko-col-head { padding-right: 0; }
 
-/* heroes */
 .ko-search { display: flex; align-items: center; gap: 8px; height: 36px; margin: 0 0 8px; padding: 0 8px 0 10px; box-sizing: border-box; border: 1px solid var(--panel-border);
   border-radius: 8px; background: var(--field-bg); color: var(--text-secondary); transition: border-color 150ms ease; }
 .ko-search input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; color: var(--text-primary); font: inherit; font-size: 14px; }
@@ -45,7 +43,6 @@
 .ko-stage-msg { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px;
   text-align: center; color: var(--text-secondary); font-size: 13px; background: rgba(11, 11, 11, 0.72); }
 .ko-stage-msg strong { color: var(--text-primary); font-size: 16px; font-weight: 600; }
-/* first load: a bar that fills step by step, and the step now in a shimmer that sweeps while it runs */
 .ko-load { display: flex; flex-direction: column; align-items: center; gap: 12px; width: min(400px, 80%); }
 .ko-load .ko-note { text-wrap: balance; }
 .ko-load-bar { width: 100%; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
@@ -82,7 +79,6 @@
 /* until a hero loads: the background toggle and the name field dim like the other disabled controls */
 .ko-preview-options .ob-seg button:disabled, .ko-input:disabled { opacity: 0.4; cursor: default; }
 .ko-preview-options .ob-seg button:disabled:hover { color: var(--text-secondary); background: transparent; }
-/* while a prompt loads: an empty track with a light passing over it, no old fill and no playhead */
 .ko-timeline.is-loading input[type="range"]::-webkit-slider-runnable-track { background: rgba(255, 255, 255, 0.06); }
 .ko-timeline.is-loading input[type="range"]::-webkit-slider-thumb { opacity: 0; }
 .ko-track-wait { position: absolute; left: 0; right: 0; top: 50%; height: 6px; margin-top: -3px; border-radius: 3px; pointer-events: none;
@@ -90,8 +86,7 @@
   animation: ko-track-wait 1.6s cubic-bezier(0.45, 0, 0.55, 1) infinite; }
 @keyframes ko-track-wait { from { background-position: -70% 0; } to { background-position: 170% 0; } }
 
-/* colors */
-/* group headers: the hero roles, and the parts of the prompt the color rows color (hovering one shows only its part) */
+/* group headers name the hero roles and the prompt parts a color row sets, so hovering one shows only its part */
 .ko-group-head { padding: 12px 8px 4px; font-size: 13px; font-weight: 600; color: var(--text-secondary); list-style: none; }
 .ko-hero-group:first-child .ko-group-head, .ko-roles > .ko-group-head:first-child { padding-top: 4px; }
 .ko-roles > .ko-group-head { cursor: default; border-radius: 6px; transition: color 150ms ease; }
@@ -177,8 +172,7 @@ html[data-motion="off"] .ko-random-more .lo-new-chev { transition: none; }
 .ko-stage .ko-preview-options { position: absolute; z-index: 1; top: 12px; left: 12px; margin: 0; }
 .ko-stage .ko-preview-options .ob-seg { background: var(--bg-dark); border: 1px solid var(--panel-border); }
 
-/* ---------- the KO Editor on the page scale (DESIGN.md, Page scale): 14 / 600 group labels in a 32 row, 40px list rows split by
-   hairlines, 36px controls, a 42 / 36 segmented control. The column titles already match the Library's rail title (16 / 600). ---------- */
+/* the column titles match the Library rail title, so the column head keeps its 48px height */
 .ko .ko-col-head { height: 48px; padding-bottom: 12px; }   /* a 36px row and 12 under the title, with or without Reset all */
 .ko .ko-group-head, .ko .ko-hero-group .ko-group-head, .ko .ko-hero-group:first-child .ko-group-head, .ko .ko-roles > .ko-group-head:first-child { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 8px; font-size: 14px; }
 .ko .ko-group-head { margin-top: 8px; }

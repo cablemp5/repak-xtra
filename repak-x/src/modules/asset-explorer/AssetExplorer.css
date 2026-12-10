@@ -528,8 +528,7 @@
     padding: 4px 0;
 }
 
-/* repakxtra: the list is one Tab stop; the active row carries the focus ring
-   instead of the whole pane (U09) */
+/* repakxtra: the list is one Tab stop, and the active row carries the focus ring */
 .ae-tree-scroll:focus {
     outline: none;
 }

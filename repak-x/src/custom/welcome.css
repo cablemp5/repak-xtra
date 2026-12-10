@@ -1,5 +1,4 @@
-/* repakxtra: the welcome screen's first page (custom/WelcomeIntro.tsx). Three looping demos in CSS. Each element's own
-   style is its finished state, so with Animations off (theme.css zeroes every animation) each demo shows its result. */
+/* repakxtra: each element's own style is its finished state, so Animations off shows the result */
 .fr-modal { position: relative; }
 .fr-intro-close.modal-close { position: absolute; top: 14px; right: 14px; z-index: 2; }
 .wi { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; }
@@ -8,15 +7,14 @@
 .wi-title .wm { align-self: baseline; transform: translateY(18.5%); }
 .wi-lede { margin: 12px 0 0; max-width: 60ch; font-size: 14px; line-height: 1.55; color: var(--text-secondary); }
 
-.wi-demos { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 18px 26px 26px; }   /* room above the footer line now the table is gone */
+.wi-demos { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 18px 26px 26px; }   /* room above the footer line */
 .wi-demo { margin: 0; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .wi-stage { position: relative; height: 180px; display: grid; place-items: center; overflow: hidden; border-radius: 12px;
-  border: 1px solid var(--panel-border); background: var(--bg-dark); }   /* flat, no glow */
+  border: 1px solid var(--panel-border); background: var(--bg-dark); }
 .wi-demo figcaption { display: flex; flex-direction: column; gap: 3px; }
 .wi-demo figcaption b { font-size: 13.5px; font-weight: 700; color: var(--text-primary); }
 .wi-demo figcaption span { font-size: 12px; line-height: 1.45; color: var(--text-secondary); text-wrap: pretty; }
 
-/* A loadout card in miniature */
 .wi-card { display: block; width: 108px; border-radius: 9px; overflow: hidden; border: 1px solid var(--panel-border); background: var(--bg-darker); }
 .wi-card-img { display: block; position: relative; aspect-ratio: 1358 / 1920; background: var(--bg-dark); overflow: hidden; }
 .wi-shot { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
@@ -27,8 +25,7 @@
 .wi-switch { position: relative; flex: none; width: 24px; height: 16px; border-radius: 999px; background: var(--accent-primary); }
 .wi-switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: #fff; transform: translateX(10px); }
 
-/* 1. See the look first: the card renders (dark, a light band sweeping), then its picture fades in. The loop starts
-   on the finished picture (56% in), so the first thing a newcomer sees is a preview, not a dark "Rendering" box */
+/* the loop starts on the finished picture, so a newcomer first sees a preview, not a blank render */
 .wi-reveal .wi-shot { animation: wi-shot 6s ease-in-out -3.36s infinite; }
 .wi-render { position: absolute; inset: 0; display: grid; place-items: center; overflow: hidden; background: rgba(6, 7, 9, 0.7); opacity: 0;
   animation: wi-render 6s ease-in-out -3.36s infinite; }

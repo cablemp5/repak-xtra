@@ -6,8 +6,7 @@
 .lo-card-caption { position: relative; z-index: 1; }
 .lo-caption-wrap { z-index: 2; }
 
-/* The words being typed sit where the card shows them: the same size (the card's container units) and the same middle, so
-   nothing jumps between typing and showing. 14px at the sides, the card's own, so 14.4cqi is the same size */
+/* same size and middle as the card's words, so nothing jumps between typing and showing */
 .lo-caption-wrap { container-type: inline-size; padding: 52px 14px !important; gap: 0 !important; }
 /* the field's 4px top and bottom padding sits outside the words' box, so the icon and words stay where the card has them */
 .lo-caption-wrap .lo-caption-edit { margin: -4px 0; }
@@ -21,9 +20,7 @@
 .vf-row .enc-pill { padding: 0 8px !important; }
 .vf-row .enc-pill.is-failed { padding-left: 8px !important; }
 
-/* repakxtra: the Galacta Converter's welcome card (GalactaWelcome.tsx), over the window's list. Type as in Setup's cards:
-   a 20px bold title (a welcome, a step above Setup's 16px card titles), 13px body. Rhythm: the title and its lead sit tight, the picture and the steps form the middle,
-   the warning closes it, and a bar under a hairline holds the choice and Got it, pinned while the middle scrolls */
+/* repakxtra: the welcome card's bar holds the choice and Got it, pinned while the middle scrolls */
 .gal-panel { position: relative; }
 /* Skin card portraits: the Library's segmented control, and a grey line under it saying what the picked mode does */
 .gal-portrait-setting { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; min-height: 32px; font-size: 13px; font-weight: 500; color: var(--text-primary); }

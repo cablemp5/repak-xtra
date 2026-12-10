@@ -612,8 +612,6 @@
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
   border: 1px solid rgba(255, 255, 255, 0.05);
 }
-/* ---------- Settings on the page scale (DESIGN.md, Page scale): 18 / 600 titles, a 14 / 400 note under each section title,
-   32px rail rows with a 600 current row, 36px search and buttons, 24 between sections. Row controls are left as they are. ---------- */
 .settings-modal-split .modal-header h2 { font-size: 18px; letter-spacing: -0.005em; }
 .settings-modal-split .modal-close { width: 36px !important; height: 36px !important; border-radius: 8px; }
 .settings-modal-split .settings-content { gap: 24px; }

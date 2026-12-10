@@ -1,10 +1,7 @@
-/* repakxtra: the VFX Updater window (VfxUpdaterWindow.tsx), built from the app's parts: the Add mods list (mod-rows,
-   lp-search), folding groups like the Loadouts screen's collections, su-part rows with su-link actions, the install card's
-   Advanced fold. Styled here: the group headings, a row that ticks and wraps to show progress and a report, its result pill. */
+/* repakxtra: built from the app's parts, styled here only where the window differs */
 .vf-window { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
 .vf-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-/* one rhythm: 20px between the search, the groups and Advanced; folded groups stack 4px apart, an open one keeps 16px
-   below its list; every heading row is 32px, so the chevrons and names line up down the window */
+/* one 20px rhythm; headings are 32px tall, so the chevrons and names line up */
 .vf-body { flex: 1; min-height: 0; overflow-y: auto; padding: 24px 28px 32px; display: flex; flex-direction: column; gap: 20px; }
 .vf-groups { display: flex; flex-direction: column; gap: 4px; }
 .vf-grp:not(.is-folded) + .vf-grp { margin-top: 16px; }
@@ -51,8 +48,7 @@
 .vf-grp.is-done .vf-grp-count { color: #3ecf6e; background: color-mix(in srgb, #3ecf6e, transparent 88%); }
 .vf-grp.is-done .vf-grp-name { color: #3ecf6e; }
 [data-theme="light"] .vf-grp.is-done .vf-grp-count, [data-theme="light"] .vf-grp.is-done .vf-grp-name { color: #166236; }
-/* the Galacta Converter's Converted, the group heading and each row's badge: the
-   Library badge's color (theme.css .mod-lock, .pg-badge) */
+/* the same color as the Library's badge, so the Galacta tag matches it */
 :is(.vf-grp, .vf-pill).is-galacta { --grp-tone: #ec5fe0; }
 [data-theme="light"] :is(.vf-grp, .vf-pill).is-galacta { --grp-tone: #a3229a; }
 .vf-pill.is-galacta { color: var(--grp-tone) !important; background: color-mix(in srgb, var(--grp-tone), transparent 88%) !important; }
@@ -64,8 +60,7 @@
 .vf-select:hover:not(:disabled) { color: var(--text-primary) !important; background: var(--quiet-active) !important; }
 .vf-select:disabled { opacity: 0.4; cursor: default; }
 
-/* a mod's row, as compact as the Library's: the whole name ticks it, the loadouts holding it, its badges and state at the
-   right, then (full width) progress or report */
+/* as compact as the Library's rows, so the two lists read alike */
 .vf-rows > .vf-row { flex-wrap: wrap; min-height: 40px; padding: 0 12px; gap: 0 8px; color: var(--text-primary); }   /* no row gap: a closed report (a line of its own, 0 tall) left an Updated row 8px taller than the rest */
 .vf-pick { flex: 1; min-width: 0; min-height: 40px; display: flex !important; align-items: center; gap: 12px !important; cursor: pointer; }
 .vf-pick .repakx-checkbox-label { min-width: 0; flex: 1; display: flex; }
@@ -73,9 +68,7 @@
 /* on is the bold white name above, off is gray: the mod's state without a dot */
 .vf-row-name.is-off { font-weight: 400; color: var(--text-secondary); }
 .vf-row:hover .vf-row-name.is-off { color: var(--text-primary); }
-/* the loadouts holding it: a quiet tag the size of the Library's, the first name and how many more */
-/* will only partly update (old Niagara files left out): the Library's Needs VFX update badge look, so it reads as that kind
-   of warning; the footer says it once more for the picked mods */
+/* partial updates use the Library's warning look, so they read as that kind of warning */
 .vf-partial, .vf-needs { flex: none; height: 24px; display: inline-flex; align-items: center; padding: 0 8px; border-radius: 6px; font-size: 11px; font-weight: 600;
   color: #f5d342; border: 1px solid color-mix(in srgb, #f5d342, transparent 55%); cursor: help; white-space: nowrap; }
 [data-theme="light"] .vf-partial, [data-theme="light"] .vf-needs { color: #665400; }
@@ -83,8 +76,7 @@
 .vf-needs.is-waiting, [data-theme="light"] .vf-needs.is-waiting { color: var(--text-secondary); border-color: color-mix(in srgb, var(--text-secondary), transparent 60%); }
 .vf-loadouts {flex: 0 1 auto; min-width: 0; max-width: 34%; display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px;
   border: 1px solid var(--panel-border); border-radius: 6px; font-size: 12px; font-weight: 500; color: var(--text-secondary); }
-/* a button: opens that loadout's page in the main window */
-/* the tag's own size, not the app's 36px buttons, and a quiet hover: only the loadout's name brightens a little */
+/* opens the loadout's page; the tag keeps its own size, since 36px buttons would be too tall for it */
 .vf-loadouts span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vf-loadouts i { flex: none; font-style: normal; font-weight: 400; color: var(--text-secondary); }
 .vf-loadouts b { flex: none; margin-left: 2px; font-weight: 500; color: var(--text-secondary); white-space: pre; }
@@ -106,8 +98,7 @@ button.vf-pill.is-failed { color: #f59a42 !important; background: color-mix(in s
 .vf-caret { flex: none; opacity: 0.8; transition: transform var(--acc-chevron) var(--acc-ease); }
 .vf-pill[aria-expanded="true"] .vf-caret { transform: rotate(180deg); }
 
-/* running: the app's thin progress bar (the update dialog's), the step and what it is on */
-/* running: under the name (lined up with it, past the tick), the app's thin bar, then one line of what it is doing */
+/* under the name, past the tick, so the bar lines up with the row's text */
 .vf-progress { flex-basis: 100%; min-width: 0; padding: 0 0 12px 28px; }   /* close under the name: the tick row is 40px tall, the name sits in its middle */
 .vf-bar { height: 4px; border-radius: 999px; overflow: hidden; background: var(--bg-lighter); }
 /* a plain fill: it keeps moving through a long step by itself (GlideFill.tsx), so it still reads as working */
@@ -118,7 +109,6 @@ button.vf-pill.is-failed { color: #f59a42 !important; background: color-mix(in s
 /* a long message cuts off with an ellipsis, never past the row */
 .vf-step-sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
 
-/* a mod's report, under its row */
 .vf-row-panel { flex-basis: 100%; }
 .vf-report { padding: 10px 0 8px; display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
 .vf-note { margin: 0; font-size: 13px; line-height: 1.5; color: var(--text-secondary); overflow-wrap: anywhere; text-wrap: pretty; }
@@ -144,14 +134,12 @@ button.vf-assets-toggle:hover { color: var(--text-primary) !important; }
 .vf-asset { font: 12px var(--font-mono); color: var(--text-primary); overflow-wrap: anywhere; }
 .vf-detail { color: var(--text-secondary); overflow-wrap: anywhere; }
 
-/* Updates: each choice is a settings row, its label at the left, a compact segmented control at the right, and what the
-   picked one does right under the control (close to what it explains, apart from the next row) */
+/* the note sits under its control, close to what it explains */
 
 .vf-warn { margin: 12px 0 0; display: flex; align-items: flex-start; gap: 8px; font-size: 13px; line-height: 1.5; color: var(--text-secondary); text-wrap: pretty; }
 .vf-warn svg { flex: none; margin-top: 2px; color: #f5d342; }
 
-/* Advanced: the install card's fold (.ia) under the lists. Its parts are Settings sections: an icon and heading, one
-   line on what it is for, the control, a short note; a hairline between parts, the same rhythm in each */
+/* Advanced uses the install card's fold, so its parts follow the Settings rhythm */
 .vf-body > .vf-warn { margin-top: -4px; }   /* the body gap is 20px: the search row, the notice, the divider and Advanced sit 16px apart box to box */
 .vf-adv { margin-top: -4px; }
 .vf-adv-title { margin: 0; font: inherit; }
@@ -174,13 +162,12 @@ button.vf-assets-toggle:hover { color: var(--text-primary) !important; }
 .vf-usmap { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 8px 0; border-top: 1px solid var(--panel-border); border-bottom: 1px solid var(--panel-border); }
 .vf-usmap .su-part-text b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vf-set .vf-warn { margin-top: 12px; }
-/* the USMAP is older than the game: a yellow-edged note under it, the mismatch first, then what it means for updates */
+/* the mismatch comes first, then what it means for updates */
 .vf-behind { margin-top: 12px; padding: 12px 16px; border-radius: 10px; display: flex; flex-direction: column; gap: 8px;
   border: 1px solid color-mix(in srgb, #f5d342, transparent 70%); background: color-mix(in srgb, #f5d342, transparent 94%); }
 .vf-behind p { margin: 0; font-size: 13px; line-height: 1.5; color: var(--text-secondary); text-wrap: pretty; }
 .vf-behind b { font-weight: 600; color: #f5d342; }
-/* what the newest build moved: background facts, so a quiet grey card folded to one line, never the amber of the USMAP
-   mismatch above it (Von Restorff: only the card that changes what you can do stands out) */
+/* grey, not amber: only the USMAP mismatch above should draw the eye */
 .vf-moved { margin-top: 12px; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--panel-border); background: color-mix(in srgb, var(--text-secondary), transparent 95%); }
 .vf-moved summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; font-size: 12px; color: var(--text-secondary); }
 .vf-moved summary::-webkit-details-marker { display: none; }
@@ -194,7 +181,7 @@ button.vf-assets-toggle:hover { color: var(--text-primary) !important; }
 .su-part-mark.is-behind { color: #f5d342; }
 .su-part-mark.is-behind::before { display: none; } /* the warning icon takes the empty circle's place */
 [data-theme="light"] .vf-behind b, [data-theme="light"] .su-part-mark.is-behind { color: #665400; }
-.vf-names { display: flex; flex-direction: column; gap: 12px; }   /* Color names: two labelled fields */
+.vf-names { display: flex; flex-direction: column; gap: 12px; }
 .vf-names label { display: flex; flex-direction: column; gap: 8px; font-size: 13px; color: var(--text-primary); }
 .vf-names input {
   height: 36px; padding: 0 12px; font: 13px var(--font-mono); color: var(--text-primary);
@@ -271,10 +258,7 @@ html[data-motion="off"] .vfx-notice { animation: none; }
 .vf-hidden-line { display: block; margin-bottom: 2px; } /* the Galacta Converter's filter warning, its own line */
 /* ticked mods a filter hides: a line of its own above the estimate */
 
-/* Hierarchy: the mod groups are the job, so they keep the strongest heading (14px 600). Advanced is settings,
-   so its label steps down to a quiet 13px 500 and its parts indent under it, aligned with its text (nesting by position,
-   no box). In each part: the title, its description, then the control, and the note about the pick 12px and fainter,
-   close under the control it explains (Law of Proximity). Switches fit their labels instead of stretching */
+/* mod groups keep the strongest heading; Advanced steps down to 13px so it reads as settings */
 .vf-adv-title > .ia-toggle { font-size: 13px !important; font-weight: 500 !important; color: var(--text-secondary) !important; }
 .vf-adv-title > .ia-toggle:hover { color: var(--text-primary) !important; }
 .vf-adv-body { padding-left: 24px; }
