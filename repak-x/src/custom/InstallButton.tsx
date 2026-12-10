@@ -4,8 +4,7 @@ import { GrInstall } from 'react-icons/gr'
 import { ChevronDown, FolderPlus } from 'lucide-react'
 import { OFF_EXT } from './offFiles'
 
-/** The Library's install control, in place of upstream's PAK | Folder pair: Install picks mod files (Ctrl+O), the arrow
- *  beside it holds Install a folder for raw or uasset mods. Dropping files or folders on the window still works. */
+/** Install picks mod files (Ctrl+O), and the arrow beside it adds a folder of raw or uasset mods */
 export default function InstallButton({ onAddFiles, onAddFolder }: { onAddFiles: (files: string[]) => void; onAddFolder: (folders: string[]) => void }) {
   const [open, setOpen] = useState(false)
   const wrap = useRef<HTMLDivElement>(null)

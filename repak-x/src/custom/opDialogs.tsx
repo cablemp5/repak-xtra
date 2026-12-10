@@ -1,9 +1,4 @@
-// repakxtra: the four ways a change to the mods folder gets refused (xtra_ops.rs), one small dialog each, shared by every
-// change to mod files: install, delete, rename, on/off, priority, move, and restore. Game open waits for the game to
-// close and goes on by itself. A mod the game has loaded (Galacta Mode) is refused, with Retry once it is unloaded. File in use offers Retry. Name taken offers Keep both (the safe one, blue), Replace (the
-// mod there goes to Recently deleted), and Cancel. One blue action per dialog (Hick), Windows' own words for the same
-// situations (Jakob), and the words describe the PC, never the app. One dialog at a time: a second request waits.
-// The same dialog asks before a preview kit installs from a file (confirmKitFile): it holds programs the app runs.
+// repakxtra: the dialogs for the four refusals a mod-folder change can get: game open, mod loaded, file in use, name taken
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { motion } from 'framer-motion'
@@ -22,10 +17,7 @@ export const opKind = (e: unknown) => (String(e).match(TAG)?.[1] as OpKind | und
 /** A refusal's words without its tag (and whatever a caller put before it). */
 export const opText = (e: unknown) => { const s = String(e); const m = s.match(TAG); return m ? s.slice((m.index ?? 0) + m[0].length) : s }
 
-/** A refusal that comes back with no toast of its own (xtra_mutation.rs edit, xtra_identity.rs upstream_guard,
- *  xtra_builtins.rs fixed_place): the caller says it. Every other failed mod change already has the backend's toast.
- *  shortcut: matched by the start of their sentences, give the three guards a tag like [busy] (and strip it in opText)
- *  when another guard is added. */
+/** a refusal with no toast of its own, so the caller says it. shortcut: matched by sentence start, tag the guards like [busy] when one is added */
 export const silentRefusal = (e: unknown) => /^(A backup or a storage cleanup is running|Repak X is open too|This mod keeps the name and folder)/.test(opText(e))
 
 /** kit: the file's size and whether it is the newest published kit (matches null: GitHub could not be asked) */
@@ -38,9 +30,7 @@ const ask = (kind: Ask['kind'], what: string, text = '', modes = true, kit?: Kit
   new Promise<Answer>(resolve => { queue = [...queue, { kind, what, text, modes, kit, resolve }]; emit() })
 const answer = (a: Answer) => { const [first, ...rest] = queue; queue = rest; emit(); first?.resolve(a) }
 
-/** Runs a change to mod files. Refused for one of the four reasons, it asks and runs again with the answer (Replace or
- *  Keep both go in as `mode`). Resolves with { value } (the change's result), or null when cancelled. Other errors throw.
- *  `what` finishes "Close the game to ...": "rename this mod", "turn off 3 mods". */
+/** runs a change to mod files; a refusal asks, then runs again with Replace or Keep both as `mode`; null when cancelled */
 export async function runOp<T>(what: string, op: (mode?: OpMode) => Promise<T>, { modes = true } = {}): Promise<{ value: T } | null> {
   let mode: OpMode | undefined
   for (;;) {
@@ -71,8 +61,7 @@ export function OpDialogs() {
 function OpDialog({ a }: { a: Ask }) {
   const { ref, onKeyDown } = useDialogFocus(true, () => answer(null))
   useEffect(() => { cue(a.kind === 'game_running' ? 'open' : 'warning') }, [])
-  // Game open: checks every 1.5 s and goes on by itself once the game is gone. repakxtra: three failed checks in a row
-  // say so and offer Retry, instead of waiting for ever
+  // game open checks every 1.5 s and goes on by itself once the game is gone; three failed checks in a row offer Retry
   const [unsure, setUnsure] = useState(false)
   useEffect(() => {
     if (a.kind !== 'game_running') return
@@ -124,15 +113,13 @@ if (import.meta.env.DEV) {
   console.assert(silentRefusal('Repak X is open too. Close it.') && !silentRefusal('Mod file does not exist'), 'only the guards that send no toast')
 }
 
-/** For a change that already failed elsewhere (an install, which runs in the background): asks as runOp would, and is
- *  true when the change should run again. No Replace or Keep both: the caller cannot pass them on. */
+/** for a change that already failed elsewhere, such as an install in the background: asks as runOp does, without Replace or Keep both */
 export async function retryAfter(e: unknown, what: string) {
   const kind = opKind(e)
   return kind ? (await ask(kind, what, opText(e), false)) === 'retry' : false
 }
 
-/** The kit confirm: what installing it means, the file (name and size), and whether it is the published kit. Cancel
- *  first, Install last and blue (Serial position, Hick). The match line has an icon and words, never color alone. */
+/** the kit confirm: what installing it means, the file's name and size, and whether it is the published kit */
 function KitDialog({ a, k }: { a: Ask; k: KitInfo }) {
   const { ref, onKeyDown } = useDialogFocus(true, () => answer(null))
   useEffect(() => { cue('warning') }, [])

@@ -1,8 +1,4 @@
-// repakxtra: Home's "New this week" strip. Mods added or changed in the last 7 days that no loadout turns on, newest
-// first (older loose mods live in the Library), each with an on/off
-// switch and "Add to loadout" (or a new loadout holding just that mod, named after it). When a loadout holds an older version of the same mod (same name, lower _vN) the row
-// offers "Replace v10 in <loadout>": one click swaps it in that loadout (and turns the old file off and the new one on
-// when the old one was on), with Undo. The row stays while another loadout still holds an older version.
+// repakxtra: Home's strip of mods no loadout holds, offering Add to loadout or Replace vN for an older copy
 import { useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { ArrowRightLeft } from 'lucide-react'
@@ -44,8 +40,7 @@ export default function NewStrip(p: LoadoutProps) {
     const oldOn = Boolean(oldMod?.enabled), newOn = Boolean(mod.enabled)
     replaceInLoadout(l, oldKey, newKey)
     const after = readLoadouts().find(x => x.id === l.id) // Undo only puts this back while the mods are still as left here
-    // Keep the loadout's state: if the old version was on, the new one takes its place. The loadout keeps the new
-    // version even when a file could not be switched
+    // the new version takes the old one's place if the old was on, and the loadout keeps it even if a file did not switch
     const blocked = p.isBlocked()
     const swap = oldMod && oldOn && !blocked ? [oldMod, ...(newOn ? [] : [mod])] : []
     const failed = swap.length ? await flipMods(swap) : []
@@ -62,8 +57,7 @@ export default function NewStrip(p: LoadoutProps) {
     const id = (failed.length ? p.alert.warning : p.alert.info)(`${l.name}: ${oldV} → ${newV}`, text, {
       duration: 10000,
       action: {
-        // Undo can run after Home opened a loadout page (this strip unmounted): it reads the game lock and the files
-        // fresh, and leaves the toast up when it cannot act yet
+        // Undo may run after this strip unmounted, so it reads the game lock and files fresh, and keeps the toast if it cannot act
         label: 'Undo', onClick: async () => {
           const wait = () => p.alert.warning('Game running', 'Undo waits until the game is closed.')
           if (p.isBlocked()) return wait()

@@ -1,5 +1,4 @@
-// repakxtra: loadout pieces the Library uses (state lives in loadoutStore.ts): the selection bar's Add to loadout, the
-// right-click Add to loadout items, switching with its guards (runChanges), and Ctrl+N for a loadout pinned to N.
+// repakxtra: loadout pieces the Library uses: Add to loadout, switching with its guards (runChanges), and Ctrl+N hotkeys
 import { recordActivity } from './crashTimeline'
 import { cue } from './sounds'
 import { showKeptOff } from './safeOff'
@@ -86,7 +85,6 @@ export function AddToLoadoutField({ paths, alert, details }: { paths: string[]; 
   )
 }
 
-/** Added to <loadout>, with the way to its page. */
 export function addedTo(alert: LoadoutProps['alert'], l: Loadout, what: string) {
   const id = alert.success(`Added to ${l.name}`, what, { action: { label: 'Open', onClick: () => { alert.dismissAlert(id); openLoadout(l.id) } } })
 }
@@ -126,8 +124,7 @@ export function LoadoutMenuItems({ paths, alert, close, details }: { paths: stri
   )
 }
 
-/** Delete with a 10 s Undo, like deleting a mod: it waits 7 days in Settings > Recently deleted. False when it could
- *  not be kept there (then it is not deleted). */
+/** delete waits 10 s for Undo, then 7 days in Recently deleted; returns false when it cannot be kept there */
 export function deleteWithUndo(p: LoadoutProps, l: Loadout) {
   let restore: () => unknown
   try { restore = deleteLoadout(l.id) } catch (e) {
@@ -147,9 +144,7 @@ export function deleteWithUndo(p: LoadoutProps, l: Loadout) {
 
 let switching = '' // the loadout being switched: one at a time, whether from the sidebar, Ctrl+N, a card or a page
 
-/** Shared by the sidebar and the cards screen: apply a set of flips with the game-running guard. Loadouts stay
- *  independent, but it says when another loadout that is on also changes the same hero's look (the game shows only
- *  one), and which other loadouts went off because they shared mods with this one. */
+/** applies a set of flips behind the game-running guard, and says when another loadout that is on changes the same hero's look */
 export async function runChanges(p: LoadoutProps, l: Loadout, changes: Mod[], verb: 'on' | 'off') {
   if (p.blocked) {
     p.alert.warning(...GAME_RUNNING)
@@ -223,8 +218,7 @@ export async function runChanges(p: LoadoutProps, l: Loadout, changes: Mod[], ve
   }
 }
 
-/** Ctrl+1..9 toggles the loadout pinned to that number (an active loadout turns off, any other turns on). Mounted
- *  once by App, on every view; it draws nothing (the Library's sidebar list it lived in is gone). */
+/** Ctrl+1..9 toggles the loadout pinned to that number; mounted once by App and draws nothing */
 export default function LoadoutHotkeys(p: LoadoutProps) {
   const loadouts = useLoadouts()
   const busy = useRef(false)

@@ -1,9 +1,4 @@
-// repakxtra: the Library's loadout sections (Settings > Library, or G, off by default): the built-in mods first under
-// their own heading, then one heading per loadout that has a mod in the list, in the order of the Loadouts screen, and
-// "Not in a loadout" last. A heading folds and opens its rows,
-// remembered per loadout id. A mod in several loadouts has a row under each of them and is still one mod: everything
-// that acts goes by its path. What needs one row of them (focus, a rename, a range, the scroll to it) goes to the one
-// the user touched last (`at`), else to the first one shown. A search opens every heading for as long as it lasts.
+// repakxtra: Library loadout sections, built-in mods first and Not in a loadout last; a mod in several loadouts still acts by path
 import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { OTHER, OTHER_LABEL, groupKey, modKey, readLoadouts, screenOrder, useScreenOrder, type Loadout } from './loadoutStore'
@@ -68,8 +63,7 @@ export function toggleGroup(picked: Set<string>, paths: string[]): Set<string> {
   return next
 }
 
-/** Where an arrow key leads from line `i` (-1: nowhere yet): one line up or down, and in the grid views (cols > 1) one
- *  visual row, the headings being rows of their own. Pure. */
+/** an arrow key's target from line i: one line up or down, or one visual row in grid views, with headings counted as rows */
 export function stepItem(heads: boolean[], i: number, key: string, cols: number): number {
   const last = heads.length - 1
   if (i < 0) return 0
@@ -128,7 +122,6 @@ export const touchSection = (el: EventTarget | null) => {
 
 export type Sections<M> = {
   items: Item<M>[]
-  /** Which items are headings. */
   heads: boolean[]
   /** The mods of the rows shown, in order: a mod once per row of it. */
   rows: M[]

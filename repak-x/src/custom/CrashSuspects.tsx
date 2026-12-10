@@ -1,9 +1,4 @@
-// repakxtra: crash suspects. The crash toast's "See suspects" opens a small list of the mods that were on when it crashed
-// (saved as the game started, xtra_mods_on_at) and match the crash: the ones holding the asset that crashed
-// (xtra_crash.rs xtra_crash_tiers), the ones the scan flagged, the ones changed since the launch before it
-// (crashTimeline.ts), then the ones changing the same skin, then the same hero (the crash's, else the game log's). When
-// none match, the hero detection the Library uses (multi-hero mods). Checked ones turn off together, with Undo. Below
-// the list, the same game log line and What changed? as Settings > Crash reports.
+// repakxtra: the mods on at the crash that match it, ranked: holds the crashed asset, scan flag, recent change, skin, hero
 import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { motion } from 'framer-motion'
@@ -31,19 +26,14 @@ type Hero = { id: string; name: string }
 export type CrashPayload = { crash_type?: string | null; asset_path?: string | null; character_id?: string | null; crash_folder?: string | null }
 /** `why`: the row's own evidence under its name ("Needs update", "Turned on Nov 21, 9:42 PM") */
 export type Suspect = { mod: Mod; reason: string; tier: Tier; why?: string; full?: string }
-/** What the dialog knows beyond the toast: the hero from the game's log, the mods the scan flagged, and the mods changed
- *  before the crash, each with its row's evidence */
+/** what the dialog knows beyond the toast: the hero from the game's log, the scan's flagged mods, and mods changed before the crash */
 export type Evidence = { heroId?: string | null; flagged?: { path: string; why: string; full?: string }[]; changed?: { path: string; why: string }[] }
 
 const OPEN = 'repakxtra-crash-suspects'
-/** Crash folders the startup check reported (crashes from before the app started): their suspects are the mods on now,
- *  since the report does not say which were on then. Checked when See suspects is clicked, so the order in which the
- *  toast and the check's answer arrive does not matter. */
+/** crashes from before the app started: suspects are the mods on now, since the report does not say which were on then */
 export const previousCrashes = new Set<string>()
 
-/** The crash toast's buttons: upstream's own action, then See suspects. Short labels: they never break inside a word.
- *  See suspects closes the toast (`dismiss`), so it never sits over the dialog it opens. It is the light primary,
- *  Details the quiet one beside it. */
+/** short labels so they never break mid-word; See suspects closes the toast so it does not sit over its dialog */
 export function withSuspects(details: { label: string; onClick: () => void }, payload: CrashPayload, dismiss?: () => void): ReactNode {
   return (
     <span className="cs-toast-actions">
@@ -81,9 +71,7 @@ export async function findSuspects(p: CrashPayload, on: Mod[], details: Record<s
   return { rows: best(found), failed }
 }
 
-/** The mods (of `on`) a timeline says were installed, replaced, turned on, or updated before the crash, newest change
- *  each, as the row's evidence. A timeline keeps mod names (xtra_activity.rs mod_name): the file name without its
- *  priority suffix. Pure. */
+/** mods a timeline says changed before the crash, newest change each; timeline names are file names without priority */
 export function changedMods(events: { t: number; kind: string; ok: string[] }[], on: Mod[], onKeys?: string[]): { path: string; why: string }[] {
   const verb: Record<string, string> = { install: 'Installed', replace: 'Replaced with a new copy', enable: 'Turned on', update: 'Updated in the Mod Updater', loadout: 'Switched by a loadout' }
   // a saved key (on_key) has its suffix off already: only the priority suffix comes off it
@@ -92,15 +80,13 @@ export function changedMods(events: { t: number; kind: string; ok: string[] }[],
   const keyName = (key: string) => bare(key.split('/').pop()!)
   const latest = new Map<string, { t: number; kind: string }>()
   for (const e of events) if (verb[e.kind]) for (const n of e.ok) { const k = n.toLowerCase(); if ((latest.get(k)?.t ?? -1) <= e.t) latest.set(k, e) }
-  // a name two mods that were on share (one per folder) does not say which of them changed: neither. Counted over the
-  // saved session's keys when known, so one deleted since still counts
+  // a name two mods share does not say which changed: counted over the saved keys, so a deleted mod still counts
   const count = new Map<string, number>()
   for (const n of onKeys ? onKeys.map(keyName) : on.map(m => name(m.path))) count.set(n, (count.get(n) ?? 0) + 1)
   return on.flatMap(m => { const e = count.get(name(m.path)) === 1 && latest.get(name(m.path)); return e ? [{ path: m.path, why: `${verb[e.kind]} ${whenText(e.t)}` }] : [] })
 }
 
-/** The mods (of `on`) whose scan badge says they can crash the game: Needs update or May crash, with the badge's reason. */
-// the verdict itself: a dismissed notice is the user's choice about a badge, never a reason to leave crash evidence out
+/** a dismissed notice is the user's choice about a badge, not a reason to drop crash evidence, so the verdict is read whole */
 export const flaggedMods = (on: Mod[]) => on.flatMap(m => {
   const v = rawVerdictOf(m.path)
   // an encrypted mod's Needs update is about the Mod Updater reading it, not about crashing the game
@@ -113,9 +99,7 @@ export const heroNamed = (p: CrashPayload) => Boolean(p.character_id) || /(^|\/)
 /** The mod's file was written after the crash (seconds): a new copy, not the one the game had. */
 const replacedAfter = (m: Mod, crashTime?: number) => Boolean(crashTime && m.modified_date && m.modified_date > crashTime)
 
-/** A flagged row's evidence: the badge and the reason's opening words (the full reason is the row's tooltip). Pure. */
-// a comma ends the opening unless a count follows it: a list ("1 object, 1 variable, and 1 function") stays whole. No length
-// cap: the row's ellipsis cuts a long one, and the full reason is the tooltip
+/** a comma ends the reason's opening unless a count follows, so a list stays whole; the row's ellipsis cuts a long one */
 export const shortWhy = (label: string, reason: string) => { const head = reason.split(/[.:(]|, (?!(?:and )?\d)/)[0].trim(); return head ? `${label}. ${head}` : label }
 
 /** The UECC folder's name, the id the crash's history and log are read by. */
@@ -135,7 +119,7 @@ export default function CrashSuspects({ deps, mods, details, heroes }: {
   const [picked, setPicked] = useState<Set<string>>(new Set())
   const [busy, setBusy] = useState(false)
   const [showFile, setShowFile] = useState(false)
-  const [copied, setCopied] = useState(false) // Copy says Copied for 2 s
+  const [copied, setCopied] = useState(false)
   const copiedTimer = useRef<ReturnType<typeof setTimeout>>()
   const copySeq = useRef(0) // scopes clipboard completion and feedback to the open report
   useEffect(() => {
@@ -157,12 +141,10 @@ export default function CrashSuspects({ deps, mods, details, heroes }: {
     void (async () => {
       const id = crashId(crash.payload.crash_folder)
       const quiet = <T,>(p: Promise<T>) => p.catch(() => null)
-      // this crash's own report (the toast may be of an older one than the newest), read together, so the list waits for
-      // the slowest read only (Doherty)
+      // this crash's own report is read together with the others, so the list waits only for the slowest read
       const [facts, log, timeline] = await Promise.all([
         id ? quiet(invoke<(CrashFacts & { time: number }) | null>('xtra_crash_by_id', { id })) : null,
-        // the hero the report does not name: read once here and handed to the log line below (CrashLog). With the hero
-        // named, CrashLog reads it after the list shows
+        // the hero the report does not name is read here once and handed to the log line, which otherwise reads it later
         crash.payload.character_id || !id ? null : quiet(invoke<Summary>('xtra_crash_log_summary', { id })),
         id ? crashTimeline(id) : null,
       ])
@@ -177,9 +159,7 @@ export default function CrashSuspects({ deps, mods, details, heroes }: {
       setCtx({ atCrash: Boolean(keys), place: place?.text ?? null, time, log })
       setFailed(found.failed)
       setSuspects(s)
-      // a crash outside the game's code: only a mod holding the crashed file, the rest are less likely the cause. One
-      // turned off since: not again. One whose file changed after the crash (a fixed copy at the same path) is not the
-      // copy that crashed
+      // a crash outside the game's code pre-checks only mods holding the crashed file, skipping any turned off or replaced since
       setPicked(new Set(picks(s, heroNamed(crash.payload), place?.notMods).filter(x => x.mod.enabled && !replacedAfter(x.mod, time)).map(x => x.mod.path)))
     })()
     return () => { live = false }
@@ -237,8 +217,7 @@ export default function CrashSuspects({ deps, mods, details, heroes }: {
             ? <p className="cs-empty">Looking through the mods that are on…</p>
             : suspects.length === 0
               ? <p className="cs-empty">{failed ? 'The mods could not be checked just now. Open this again, or find the mod by testing the game.' : `${APP_NAME} can still find it by testing: it switches groups of mods off while you launch the game, and puts them all back at the end.`}</p>
-              // one group per match strength, closest first: a heading instead of the same reason on every row (common
-              // region, chunking), and a word when only hero matches came up (they are the weakest)
+              // one group per match strength, closest first: a heading beats repeating the reason on every row; hero-only matches are weakest
               : <>
                   {failed && <p className="cs-note">The mods that hold the crashed file or change its hero could not be checked just now. Open this again to check them.</p>}
                   {suspects.every(s => s.tier === 'hero') && <p className="cs-note">Only hero matches came up. These mods change the hero the crash names, which makes them less likely the cause.</p>}

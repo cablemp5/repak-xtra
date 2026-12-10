@@ -1,25 +1,16 @@
-// repakxtra: dismissing every notice on one mod (its Needs update, May crash, Broken, or Safety unknown badge, the
-// Library's strip, the header's yellow dot, the Problems filter, and the Mod Updater's Needs an update with its count:
-// a dismissed mod looks like a mod with no notice everywhere the notices are shown). Display only: the
-// mod is not changed, and what Update, Turn off, and the wait for mappings may do still reads the verdict itself
-// (brokenMods.ts rawVerdictOf). A dismissal holds for the verdict's stamp (xtra_broken.rs notice_stamp: every file of
-// the mod and the game build it was judged on), so a changed mod or a game update brings the notice back, and the mod's
-// menu brings it back sooner (Show notices again). Saved in localStorage, which every window shares.
+// repakxtra: dismissing a mod's notices hides them everywhere but changes nothing; a changed mod or game build brings them back
 import { useSyncExternalStore } from 'react'
 
 export const KEY = 'repakxtra.updateNotice.dismissed'
-/** What the dismissal was made against: the stamp of the verdict it hid, its kind, and a hash of its reason (reasonHash).
- *  One without all three (only unreleased builds wrote those) hides nothing and goes at the next check. */
+/** what the dismissal was made against: the verdict's stamp, kind and reason hash; one missing any of them hides nothing */
 export type Dismissal = { stamp: string; kind?: string; reason?: string; at?: number }
 export type Dismissals = Record<string, Dismissal>
 type Store = Pick<Storage, 'getItem' | 'setItem'>
 
-/** The notes the backend adds to a reason about the game mappings the Mod Updater waits for (xtra_broken.rs, its
- *  mappings notes): they come and go with the mappings, the mod and the game unchanged, so they are no other notice. */
+/** the notes about waiting for game mappings come and go with the mappings alone, so they are not a notice of their own */
 const MAPPINGS_NOTES = ['It waits for the mappings', 'No patch newer than the saved game mappings', "An update found it needs the game's new mappings"]
 
-/** A short hash of a notice's reason (FNV-1a, 8 hex digits), without the mappings notes: the same kind with other words
- *  is another notice. */
+/** a short hash (FNV-1a, 8 hex digits) of a notice's reason without the mappings notes: the same kind with other words is another notice */
 export const reasonHash = (full: string) => {
   const reason = full.split(/(?<=\.) /).filter(s => !MAPPINGS_NOTES.some(n => s.startsWith(n))).join(' ').trim()
   let h = 0x811c9dc5
@@ -27,29 +18,23 @@ export const reasonHash = (full: string) => {
   return (h >>> 0).toString(16).padStart(8, '0')
 }
 
-/** One dismissal, told apart from an earlier one of the same notice (shown again, then dismissed again): what a tick by
- *  hand in the Mod Updater is bound to (vfx/queue.ts queueOf). */
+/** one dismissal, told apart from an earlier one of the same notice; what a tick by hand in the Mod Updater is bound to */
 export const dismissalId = (d?: Dismissal) => (d ? `${d.stamp}|${d.kind ?? ''}|${d.reason ?? ''}|${d.at ?? ''}` : '')
 
-/** One key per copy of a mod: slashes and case never make it another, but an on and an off copy (.pak and .bak_repak)
- *  are two, each with its own dismissal. Turning a mod on or off is then a new copy, and its notice shows again. */
+/** one key per copy of a mod: slashes and case do not split it, but an on and an off copy are two, each with its own dismissal */
 export const noticeKey = (path: string) => path.replace(/\//g, '\\').toLowerCase()
 
-/** Pure: whether `v` is dismissed in `saved`. Only for the files and game build it was made against (the stamp), the
- *  kind it hid, and the words it said: a different notice on the same mod shows (Needs update that becomes Broken, or
- *  "may look wrong" that becomes "the game can crash"). No stamp, no dismissal. */
+/** whether `v` is dismissed: only for the files and game build it was made against, the kind it hid and its words; no stamp, no dismissal */
 export const dismissedIn = (saved: Dismissals, v?: { path: string; kind: string; stamp?: string; reason?: string } | null) => {
   const d = v && v.stamp ? saved[noticeKey(v.path)] : undefined
   return Boolean(d && d.stamp === v!.stamp && d.kind === v!.kind && d.reason !== undefined && d.reason === reasonHash(v!.reason ?? ''))
 }
 
-/** Pure: whether the Mod Updater leaves `v` out of Needs an update and its ticks for a dismissal. Only the kinds it counts
- *  (Needs update and May crash, brokenMods.ts needsUpdater): its other lists read the verdict as they always did. */
+/** whether the Mod Updater leaves `v` out of Needs an update and its ticks: only the kinds it counts, Needs update and May crash */
 export const leavesUpdater = (saved: Dismissals, v?: { path: string; kind: string; stamp?: string; reason?: string } | null) =>
   Boolean(v && (v.kind === 'vfx' || v.kind === 'risky') && dismissedIn(saved, v))
 
-/** The dismissals kept in `store`, with what changes them. The app's own is `live` (localStorage). The self-checks below
- *  make their own on a store in memory: never the saved ones, which other copies of the app share (devStorage.ts). */
+/** the dismissals kept in `store`; the app's own is localStorage, and the self-checks use their own store so the saved ones stay untouched */
 export function dismissals(store: () => Store | undefined) {
   let cache: Dismissals | null = null
   let at = 0 // each dismissal its own time, two in one millisecond too (dismissalId)
@@ -79,16 +64,13 @@ export function dismissals(store: () => Store | undefined) {
       delete saved[noticeKey(path)]
       write(saved)
     },
-    /** Drops the dismissals that ended: their mod's verdict now has another stamp (its files or the game changed), kind,
-     *  or reason, and ones saved without a stamp, a kind, or a reason. A mod with no verdict in this check keeps its own
-     *  (a check can leave a mod out for now), and it never holds for another verdict anyway. */
+    /** drops dismissals whose mod verdict now has another stamp, kind or reason, or none; a mod with no verdict in this check keeps its own */
     endStale: (verdicts: { path: string; kind: string; stamp?: string; reason?: string }[], checked: string[] = []) => {
       const saved = read()
       // a verdict the check could not stamp (a game file it could not read) says nothing about a dismissal
       const now = new Map(verdicts.filter(v => v.stamp).map(v => [noticeKey(v.path), v]))
       const any = new Set(verdicts.map(v => noticeKey(v.path)))
-      // a mod checked with no verdict at all now is clean (a replaced copy): its dismissal ends, never to hold for the old
-      // files if they come back
+      // a mod checked with no verdict is clean: its dismissal ends, never to hold for old files if they come back
       const clean = new Set(checked.map(noticeKey).filter(k => !any.has(k)))
       const whole = (d?: Dismissal) => Boolean(d?.stamp && d.kind && d.reason)
       const ended = Object.keys(saved).filter(k => !whole(saved[k]) || clean.has(k) || (now.has(k) && !dismissedIn(saved, now.get(k))))
@@ -170,7 +152,7 @@ if (import.meta.env.DEV) {
   console.assert(d.saved(p), 'a check that left the mod out keeps it')
   d.showAgain(p)
   console.assert(!d.saved(p), 'Show notices again brings it back')
-  // an entry saved before stamps (files and game only) never holds, and goes at the next check
+  // an entry with only files and game recorded never holds, and goes at the next check
   mem.set(KEY, JSON.stringify({ [noticeKey(p)]: { files: '100|5', game: 0 } }))
   d.changed()
   console.assert(!dismissedIn(d.read(), glow), 'an old entry hides nothing')

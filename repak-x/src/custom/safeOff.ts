@@ -1,5 +1,4 @@
-// repakxtra: a mod the Mod Updater turned off because it can crash the game stays off (xtra_safe_off.rs): toggle_mod
-// refuses to turn it on and says why. The Library, its bulk switch and loadouts show that with Turn on anyway.
+// repakxtra: a mod the Mod Updater turned off as a crash risk stays off: turning it on is refused and says why
 import { invoke } from '@tauri-apps/api/core'
 import type { useAlert } from '../components/AlertHandler'
 import { modStem } from './loadoutIdentity'

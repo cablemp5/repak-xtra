@@ -1,6 +1,4 @@
-// repakxtra: the Find the crashing mod panel (crashBisect.ts). One dialog: what will happen (nothing has changed yet),
-// the tests (launch, play, answer), and the outcome. Opened from Crash suspects when no mod matches, and again on start
-// while a test is saved, so a restart never strands mods off.
+// repakxtra: it reopens on start while a test is saved, so a restart never leaves mods switched off
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { motion } from 'framer-motion'
@@ -17,8 +15,7 @@ import { APP_NAME } from './edition'
 
 type Mod = { path: string; enabled?: boolean }
 type End = Exclude<Outcome, { kind: 'run' }>
-/** `resumed`: a saved test reopened (after a restart): its switch is checked and finished first, and the player may have
- *  played it while repakxtra was closed. */
+/** resumed: a saved test reopened after a restart, checked first since the game may have been played meanwhile */
 type View = { step: 'intro' } | { step: 'test'; run: Bisect; resumed?: boolean } | { step: 'end'; end: End; last: Bisect }
 /** The newest crash report: when, the file it names, and the mods on now that replace it (tested first). */
 type Hint = { time: number; asset: string; likely: string[] }
@@ -40,8 +37,7 @@ export default function BisectPanel({ deps, mods }: { deps: KeepDeps; mods: Mod[
     }
     return { ...deps, alert: { ...deps.alert, warning: say(deps.alert.warning), error: say(deps.alert.error) } }
   }, [deps])
-  // Esc closes it only where nothing is switched (before the start, and at the end with every mod back)
-  // mid-test Esc does nothing, but is still the dialog's: it never reaches Settings behind
+  // Esc closes only where nothing is switched: mid-test Esc does nothing and never reaches Settings behind
   const { ref, onKeyDown } = useDialogFocus(Boolean(view), view && view.step !== 'test' && !busy ? () => { cue('close'); setNote(null); setView(null) } : () => {})
   // undefined while the newest crash is read: Start waits for it, so the first split is the one the intro shows
   const [hint, setHint] = useState<Hint | null | undefined>(null)
@@ -165,15 +161,13 @@ export default function BisectPanel({ deps, mods }: { deps: KeepDeps; mods: Mod[
   )
 }
 
-/** One test: launch, play, answer. The answers open once the game was seen running and then closed (a crash closes it
- *  too), or when the player says they already tested (the app was closed while they played). */
+/** answers open once the game was seen running and then closed (a crash closes it too), or when the player says so */
 function Test({ run, resumed, busy, deps, loader, answer, undo, stop }: {
   run: Bisect; resumed: boolean; busy: boolean; deps: KeepDeps; loader: boolean; answer: (crashed: boolean) => void; undo: () => void; stop: () => void
 }) {
   const [running, setRunning] = useState(false)
   const [played, setPlayed] = useState(false)
-  // launched from here and still not seen 20 s later: a crash at startup can end before a check sees the game, so the
-  // player may say so (sooner, the game is usually still starting)
+  // a crash at startup can end before a check sees the game, so the player may say so after 20 s
   const [launched, setLaunched] = useState(false)
   // asked to launch, not seen running yet: the game takes a while to start, and mods must not switch under it
   const [starting, setStarting] = useState(false)
@@ -211,8 +205,7 @@ function Test({ run, resumed, busy, deps, loader, answer, undo, stop }: {
       const r = await gameRunning().catch(() => false)
       if (!live) return
       setRunning(r)
-      // a new run of the game (Launch again, or started outside the app) is a new try: its answer and crash report
-      // count, not the last one's. Seen up to 1.5 s after it started: 2 s back, never before the Launch click
+      // a new game run is a new try: its answer and crash report count, not the last one's
       if (r && !seen) { seen = true; setStarting(false); setPlayed(false); if (closed || since.current === null) since.current = Math.max(since.current ?? 0, Math.floor(Date.now() / 1000) - 2) }
       else if (!r && seen) { seen = false; closed = true; cue('ready'); setPlayed(true) }
     }
@@ -238,7 +231,7 @@ function Test({ run, resumed, busy, deps, loader, answer, undo, stop }: {
   }, [played, attempt])
   const launch = async () => {
     cue('tap')
-    // a new launch is a new try: the last one's answer no longer counts
+    // a new launch is a new try: the last one's answer does not count
     setPlayed(false)
     setLaunched(false)
     setStarting(true)
@@ -338,8 +331,7 @@ function End({ view, busy, close, loader, undo, turnOff }: {
   </>
 }
 
-/** Test N of up to M: a segment per test, filled once answered. The total can shrink as halves come out uneven, and
- *  grows (without "up to") once a second crashing mod turns up. */
+/** the total can shrink as halves come out uneven, and grows once a second crashing mod turns up */
 function Progress({ run }: { run: Bisect }) {
   const total = Math.max(estimate(run), run.tests + 1)
   return (

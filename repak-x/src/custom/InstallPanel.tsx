@@ -1,9 +1,4 @@
-// repakxtra: the install dialog (in place of components/InstallModPanel.tsx, same props and the same install settings
-// handed to App). Loadout first: what is being made is a loadout, so the dialog is that loadout, laid out like its page.
-// Its picture, its name (the dialog's title, ready to type), its collection and its preview on top. Below, the dropped
-// mods as its contents, each opening to its file name, folder and the four install switches. The loadout can also be
-// one that exists (the mods join it: the default when installing from its page). Installing without a loadout is a
-// quiet link in the footer, not a checkbox to find.
+// repakxtra: the dialog is laid out as the loadout it makes; installing without one is a quiet link in the footer
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { motion } from 'framer-motion'
@@ -24,8 +19,7 @@ import { useDialogFocus } from './dialogFocus'
 // Not for this dialog: the dropdown, switch tile and button styles other dialogs share (they loaded with InstallModPanel)
 import '../components/InstallModPanel.css'
 import './install.css'
-// Each hero's default skin as a shape (rendered once by the preview kit's renderer),
-// shown on the cover until the loadout's own preview exists
+// each hero's default skin as a shape, shown on the cover until the loadout's own preview exists
 
 type Folder = { id: string; name: string; is_root?: boolean }
 type ModInput = {
@@ -96,8 +90,7 @@ export const plainName = (name = '') => name.replace(/\.(pak|off|zip|rar|7z)$/i,
 
 /** Pure: a name field's value once Enter commits it: trimmed, and empty means the suggested name (null). */
 export const committedName = (v: string) => v.trim() || null
-/** Enter in a name field commits the name and leaves the field: it never installs (only the Install button does). An IME
- *  finishing a word with Enter is left alone. */
+/** Enter commits a name field but never installs; an IME finishing a word with Enter is left alone */
 const enterCommits = (commit: () => void) => (e: React.KeyboardEvent<HTMLInputElement>) => {
   if (e.key !== 'Enter' || e.nativeEvent.isComposing) return
   e.preventDefault()
@@ -106,8 +99,7 @@ const enterCommits = (commit: () => void) => (e: React.KeyboardEvent<HTMLInputEl
   e.currentTarget.blur()
 }
 
-/** The name of the archive at `path` (a .zip, .rar or .7z), without a Nexus download's id, version, upload time and
- *  random tail (xtra_nexus.rs parse has both formats). Pure. */
+/** archive name without a Nexus download's id, version, time and random tail (xtra_nexus.rs parses both formats) */
 export function archiveName(path: string) {
   const file = (path.split(/[\\/]/).pop() ?? path).replace(/\.(zip|rar|7z)$/i, '')
   const now = file.match(/^(.+)[_ ]\d+[_ ][0-9A-Za-z.-]+[_ ]\d{4}-\d{2}-\d{2}T\d{2}-\d{2}Z[_ ][0-9A-Za-z]+$/i)
@@ -131,9 +123,7 @@ export function suggestName(mods: { name: string; character: string | null }[]) 
   return heroes.size === 1 && hero && !hero.startsWith('Multiple') ? hero : 'New loadout'
 }
 
-/** New loadout or Add to one, said in words above the name with a small chevron (a quiet menu, not a boxed dropdown).
- *  The menu is drawn like the Collection dropdown: the loadouts to add to (long names cut short, the picked one a soft
- *  fill), then a line and + New loadout at the foot. Esc closes the menu, not the dialog. */
+/** a quiet menu drawn like the Collection dropdown; Esc closes the menu, not the dialog */
 function TargetPicker({ options, value, onChange }: { options: { value: string; label: string; name?: string }[]; value: string; onChange: (v: string) => void }) {
   const [open, setOpen] = useState(false)
   const wrap = useRef<HTMLDivElement>(null)
@@ -230,8 +220,7 @@ export default function InstallPanel({ mods, folders = [], currentFolderId, onCr
   const picked = mods.map((_, i) => i).filter(i => settings[i]?.enabled !== false)
   const count = picked.length
   const preview = previewPick ?? (count === 0 || picked.some(i => mods[i]?.contains_uassets !== false && !koBuilt?.includes(mods[i]?.path ?? '')))
-  // A skin table mod names no hero in its files: its table is read for the one hero whose skins it changes
-  // (xtra_skin_table_hero, a few seconds), and that hero's shape draws on the cover
+  // a skin table mod names no hero in its files, so its table is read for the one hero whose skins it changes
   const [tableHero, setTableHero] = useState<Record<string, string | null>>({})
   useEffect(() => {
     let live = true
@@ -279,8 +268,7 @@ export default function InstallPanel({ mods, folders = [], currentFolderId, onCr
           loadouts: asLoadout && into !== NEW ? [into] : [], // joining a loadout that exists: every mod joins it
         }
       })
-      // A mod left out of an archive that installs others still goes, switched off: the backend unpacks the whole
-      // archive and skips the switched-off ones by name (App drops them again before counting or saving loadouts)
+      // a mod left out of an archive still goes, switched off: the backend unpacks everything and skips it by name
       .filter(m => m.enabled !== false || keptPaths.has(m.path))
     commitInstallLoadout()
     onInstall(out)

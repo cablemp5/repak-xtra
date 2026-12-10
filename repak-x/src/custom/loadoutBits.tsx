@@ -32,10 +32,7 @@ const TYPE_ORDER = ['Animation', 'Mesh', 'Texture', 'Material', 'VFX', 'UI', 'Te
 const SHARED = ['Material', 'VFX'] // types whose previews go on one slide together
 const rank = (c?: string | null) => { const i = TYPE_ORDER.indexOf(c ?? ''); return i < 0 ? TYPE_ORDER.length : i }
 
-/** A loadout's generated previews: its animations first, then its combined character render, then its other mods' in type order, its
- *  Material previews together on one slide and its VFX swatches on another. The combined render hides only the mods it
- *  shows that the loadout still holds. It reads "Older render" when it was made for other installed mods than the
- *  loadout has now (or before that was recorded). */
+/** a loadout's generated previews in order: animations, combined render, other mods; Older render when made for other mods */
 type Slide = { key: string; label: string; older?: boolean; keys?: string[] }
 function usePreviewSlides(p: LoadoutProps, l: Loadout) {
   usePreviewVersion()
@@ -65,8 +62,7 @@ function usePreviewSlides(p: LoadoutProps, l: Loadout) {
     const after = slides.findIndex(s => categoryOf(s.key) !== 'Animation')
     slides.splice(after < 0 ? slides.length : after, 0, { key: set, label: older ? 'Older render' : kinds.join(' + ') || 'Character', older }) // e.g. "Mesh + Texture + Material"
   }
-  // A hero with forms (Magik and Darkchylde, Hulk's three), or a mod with several emotes: each other image follows its first; a shared slide
-  // (several Material mods) gets one more shared slide with their other forms
+  // a hero with forms, or a mod with several emotes: each other image follows its first; a shared slide gets one more for their forms
   const all = slides.flatMap((s): Slide[] => {
     if (!s.keys) return [s, ...formKeys(s.key).map((k, i) => ({ key: k, label: `${s.label} · ${s.label === 'Animation' ? 'emote' : 'form'} ${i + 2}`, older: s.older }))]
     const more = s.keys.flatMap(formKeys)
@@ -75,8 +71,7 @@ function usePreviewSlides(p: LoadoutProps, l: Loadout) {
   return [all, mine] as [Slide[], string[]] // mine: the members' preview names (the emote sound looks them up)
 }
 
-/** A picture behind a Text cover's words (CaptionBackground.tsx, in the card's tools): hidden for now,
- *  its controls and any saved picture, the code kept for later. */
+/** hidden for now: its controls and any saved picture stay, and the code is kept for later */
 const CAPTION_BACKGROUND = false
 
 /** What the card's Cover switch calls each source, and its icon. */
@@ -89,11 +84,7 @@ const COVER_WHAT: Record<Cover, string> = {
 /** The page's capture button and whether a capture fits this loadout (CapturePreview.tsx captureTarget). */
 export type CaptureSlot = { show: boolean; hero?: string; button: (className: string, label: string, note?: boolean) => React.ReactNode }
 
-/** A loadout's picture. It has four sources, each in its own slot so making one never replaces another: generated
- *  previews (paged with arrows, the slide named on hover), an in-game capture, its own image or video, and typed text
- *  (an icon above the words, in a picked color). The card shows the picked source (cover), or the first it has.
- *  With generate (the loadout page) a Cover switch under the card picks the source; an empty source holds its own way
- *  to fill it (Generate, Capture, choose a file, type), and a filled one keeps it in a corner with an X to remove it. */
+/** a loadout's picture has four sources, each in its own slot so one never replaces another; the cover switch picks the one shown */
 const slideAtById = new Map<string, number>() // the slide a card was turned to, kept while Loadouts unmounts it far from view
 export function CardMedia({ p, l, className = '', title, onClick, onRemoveImage, onRemoveCapture, emptyText = 'Click to add an image, or paste one', generate, capture }: {
   p: LoadoutProps; l: Loadout; className?: string; title: string; onClick: () => void; onRemoveImage?: () => void; onRemoveCapture?: () => void
@@ -129,14 +120,12 @@ export function CardMedia({ p, l, className = '', title, onClick, onRemoveImage,
   const src = cover === 'image' ? own : cover === 'capture' ? shot : cover === 'preview' ? generated : undefined
   const video = cover === 'image' && l.mediaType === 'video' ? ownUrl : undefined
   const [warm] = useState(src) // already cached when the card mounted: shown at once, without the blur-in
-  // the picture that has loaded, kept in state: the class revealOnLoad adds by hand is dropped by the next render that
-  // changes className (pv-kit once the boosted copy is known), which left loaded pictures invisible until a hover
+  // the loaded picture is kept in state: a render that changes className drops the class revealOnLoad adds by hand
   const [loaded, setLoaded] = useState<string | null>(null)
   const state = usePreviewState(previewSetKey(l.id))
   const working = state && (cover === 'preview' || cover === null) ? state : null // a card showing another source stays put
   const stage = usePreviewStage(working?.kind === 'running')
-  // While it renders the hero's shape sits behind the status, under the shimmer. A loadout that already has a picture
-  // keeps it, blurred under the shimmer, instead
+  // while it renders, the hero's shape sits behind the status; a loadout that already has a picture keeps it under the shimmer
   const shape = working && !src ? silhouetteOf(loadoutHero(l.on, p.mods, p.modDetails)) : undefined
   const caption = l.caption?.trim() || ''
   const [typing, setTyping] = useState(false)
@@ -144,8 +133,7 @@ export function CardMedia({ p, l, className = '', title, onClick, onRemoveImage,
   const editing = page && cover === 'text' && (typing || !fills.text)
   const empty = !src && !words
   const impossible = noPreviewPossible(l)
-  // Right after launch: the card's picture is known but not read yet, or the saved previews are not listed yet.
-  // shortcut: a picture that never reads (a deleted file still listed) keeps the skeleton, give it a failed state if that shows
+  // right after launch the picture or saved previews are not read yet. shortcut: a picture that never reads keeps the skeleton, give it a failed state
   const loading = !working && (cover ? cover !== 'text' && !src : !previewsListed())
   const saveCaption = (text: string) => { setTyping(false); if (text.trim() !== caption) patchLoadout(l.id, { caption: text.trim() || undefined }) }
   const clearCaption = () => { setTyping(false); patchLoadout(l.id, { caption: undefined, captionIcon: undefined, captionColor: undefined }) }
@@ -154,9 +142,7 @@ export function CardMedia({ p, l, className = '', title, onClick, onRemoveImage,
   useEffect(() => { if (typing) captionRef.current?.focus() }, [typing, cover])
   const pick = (c: Cover) => { setTyping(c === 'text'); setIndex(0); target.current = 0; slideAtById.delete(l.id); if (l.cover !== c) patchLoadout(l.id, { cover: c }) }
   const tint = l.captionColor ? { '--cap': l.captionColor } as React.CSSProperties : undefined
-  // An animation slide whose emote has a sound in this loadout: while hovered, the clip restarts (a fresh copy of its
-  // image) and the sound plays once the restarted clip is on screen (custom/emoteSound.ts). The restart belongs to the
-  // slide it was made for: paging ends it and its sound, and paging onto such a slide while hovered starts its own
+  // an emote with a sound: hover restarts the clip and plays the sound once it is on screen; paging ends both
   const slideKey = slide?.keys ? undefined : slide?.key || undefined
   const sound = useEmoteSound(slideKey, previewNames)
   // muted: the clip still plays, without its sound and its restart. While a new preview renders: no sound at all
@@ -189,8 +175,7 @@ export function CardMedia({ p, l, className = '', title, onClick, onRemoveImage,
     if (slides.length > 1) { void ready(index + 1); void ready(index - 1) } // the neighbors decode while the pointer is on its way to an arrow
   }
   const leave = () => { hovering.current = false; clearTimeout(hoverTimer.current); dropRestart() }
-  // focus leaving the app ends the hover (no mouseleave comes): the restarted copy and its sound stop, and the card's own
-  // preview goes back, which idlePause.ts holds still until focus returns
+  // focus leaving the app ends the hover, since no mouseleave comes: the restarted clip and its sound stop
   useEffect(() => {
     const blur = () => { if (hovering.current) leave() }
     window.addEventListener('blur', blur)
@@ -354,10 +339,7 @@ export function CardMedia({ p, l, className = '', title, onClick, onRemoveImage,
 /** How long the pointer rests on an animation card before its emote sound plays. */
 const HOVER_MS = 250
 
-/** A card's looping video (an animated preview's clip, or the loadout's own video): a canvas and the video, which is
- *  never rendered. idlePause.ts plays the video while the card is in view and draws its frames onto the canvas, so no
- *  video layer is on the page and a fast scroll holds its frame rate. Under a preview's clip sits its still (the first
- *  frame, with the preview boost as the clip has it drawn in), which is all an out-of-view card shows. */
+/** a looping clip draws onto a canvas and the video is never rendered, so a fast scroll keeps its frame rate */
 function LoopClip({ src }: { src: string }) {
   const still = clipStill(src)
   return <span className="lo-clip-box">{/* its own box: the canvas covers this clip only, also in a slide of several */}
@@ -372,7 +354,7 @@ function LoopClip({ src }: { src: string }) {
 function SlideImage({ k, thumb }: { k: string; thumb: boolean }) {
   const src = usePreviewUrl(k, thumb)
   const [warm] = useState(src)
-  const [loaded, setLoaded] = useState<string | null>(null) // as CardMedia's
+  const [loaded, setLoaded] = useState<string | null>(null)
   return !src ? <span /> : isLoopClip(src) ? <LoopClip src={src} /> : isVideoPreview(src) ? <BeatVideo src={src} beat={KO_BEAT} card />
     : <img src={src} alt="" className={`${isKoPreview(k) || isBoosted(src) ? '' : 'pv-kit'}${src === warm || isDecoded(src) || loaded === src ? ' is-loaded' : ''}`} onLoad={e => { revealOnLoad(e); setLoaded(src) }} crossOrigin="anonymous" />
 }
@@ -395,8 +377,7 @@ export async function toggleMod(p: LoadoutProps, mod: Mod) {
   await p.reload()
 }
 
-/** One mod row: name, type, then the optional on/off switch (on the right, like the Library) and any trailing actions.
- *  With onRename, the pencil (or a double-click on the name) renames the mod's files. */
+/** one mod row: name, type, the optional on/off switch on the right, and trailing actions; onRename adds the pencil and double-click */
 export function ModRow({ p, k: key, mod, onToggle, onRename, unsure, children }: {
   p: LoadoutProps; k: string; mod?: Mod; onToggle?: boolean; onRename?: (mod: Mod, name: string) => void; children?: React.ReactNode
   unsure?: boolean // not installed under its key, but installed mods could be it: the row offers them (LoadoutPage)

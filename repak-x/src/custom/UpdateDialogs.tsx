@@ -1,8 +1,4 @@
-// repakxtra: the app update dialog and the "What's new" dialog, replacing Repak X's UpdateAppModal and ChangelogModal
-// (App.tsx imports these instead; same props). Same build as Setup and Capture: hairline sections, 32px buttons, no emoji.
-// Release notes render GitHub-style markdown: headings, "-" or "*" bullets, **bold**, `code` and links. GitHub's generated
-// notes lose their "by @user in <PR link>" tails and the "Full Changelog" line, which read as noise in the app. A release's
-// Downloads section (its file table, build.ps1 -Release) and its "Changelog" heading stay on GitHub: the dialog shows the changes.
+// repakxtra: the app update and What's new dialogs; release notes render GitHub markdown without the auto-generated PR tails
 import type { ReactNode } from 'react'
 import { motion } from 'framer-motion'
 import { Check, Download, ExternalLink } from 'lucide-react'

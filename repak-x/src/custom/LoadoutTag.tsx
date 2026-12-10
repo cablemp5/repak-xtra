@@ -1,5 +1,4 @@
-// repakxtra: the In <loadout> tag on a Library row and a Conflicts row (Settings > On each mod, on by default), the VFX Updater's tag:
-// the first loadout that turns the mod on, and +N, whose menu lists the rest. A click opens that loadout's page.
+// repakxtra: the In loadout tag: the first loadout that turns the mod on, with +N listing the rest; a click opens its page
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { openLoadout, useLoadoutsHolding } from './loadoutStore'

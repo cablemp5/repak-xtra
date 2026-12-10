@@ -1,8 +1,4 @@
-// repakxtra: says once when the game updated (xtra_game.rs), checked 3 s after the mod list first loads and when the window
-// gets focus (at most once a minute), so an update that lands while repakxtra is open is noticed too. It runs every mod
-// check again first (brokenMods.ts), then one toast says how many mods the update left flagged, with a way to see them.
-// Laws of UX: one toast with the count, not a badge per mod (Von Restorff), a single action that opens the list it
-// counts (Hick), and it waits for the checks so the number it shows is the number in the Problems tab (Doherty).
+// repakxtra: says once when the game updated: runs every mod check again first, then one toast with the count of flagged mods
 import { createElement, useEffect, useRef, type ReactNode } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { flaggedCount, fullScan, waitingCount } from './brokenMods'
@@ -14,8 +10,7 @@ import { APP_NAME } from './edition'
 type GameUpdate = { updated: number; previous: number }
 type Alert = { info: (title: string, text?: string, options?: { color?: 'info'; duration?: number; action?: ReactNode }) => number }
 
-/** The toast's text. `updated` is unix seconds. `waiting`: of the flagged, the ones whose update waits for the game's
- *  new USMAP (the rest can be updated now). */
+/** the toast text; updated is unix seconds; waiting counts flagged mods whose update waits for the game's new mappings */
 export function updateText(updated: number, flagged: number, waiting = 0): string {
   const day = new Date(updated * 1000).toLocaleDateString(undefined, { month: 'long', day: 'numeric' })
   // the count, short: what each one needs is in the Problems view the action opens
@@ -31,8 +26,7 @@ const SCANNED = 'repakxtra.scannedVersion'
 export const appUpdateText = (flagged: number, waiting = 0) =>
   `This version checked every mod again. ${updateText(0, flagged, waiting).replace(/ after the .+? update\./, '.')}`
 
-/** Mounted once in App. `loading` and `count` are the mod list's: the check waits for the first load to finish, so a slow
- *  start never reads as an empty library. `showFlagged` opens the Library's Problems filter with every other filter off. */
+/** waits for the first mod load, so a slow start never reads as an empty library; showFlagged opens the Problems filter alone */
 export function useGameUpdateWatch(alert: Alert, loading: boolean, count: number, showFlagged: () => void) {
   const live = useRef({ alert, count, showFlagged })
   live.current = { alert, count, showFlagged }
@@ -57,14 +51,12 @@ export function useGameUpdateWatch(alert: Alert, loading: boolean, count: number
             // the library can change under a scan (a reload), so a scan that did not finish is run again, twice at most
             let done = false
             for (let i = 0; i < 3 && !done; i++) done = (await fullScan()) ?? true
-            // the checks failed or stopped with mods left (the game runs): no notice with an early count, and not marked
-            // seen, so a later focus tries again
+            // checks that failed or stopped leave no notice and no seen mark, so a later focus tries again
             if (!done) return
           }
           const flagged = flaggedCount()
           const { alert, showFlagged } = live.current
-          // the info color, not primary: Fewer pop-ups skips primary toasts without an action, and this one must show
-          // before it is marked seen
+          // info, not primary: Fewer pop-ups skips primary toasts without an action, and this one must show
           alert.info('Game updated', updateText(found.updated, flagged, waitingCount()), {
             color: 'info',
             duration: 15000,
@@ -80,8 +72,7 @@ export function useGameUpdateWatch(alert: Alert, loading: boolean, count: number
         busy = false
       }
     }
-    // the first start of a new repakxtra version checks every mod again, like a game update, since a new version can
-    // judge them differently, and says what it found (nothing on the very first start, or when nothing is flagged)
+    // a new version's first start rechecks every mod, since it can judge them differently
     const appUpdate = async () => {
       const seen = localStorage.getItem(SCANNED)
       if (seen === REPAKXTRA_VERSION) return

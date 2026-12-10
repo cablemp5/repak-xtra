@@ -1,5 +1,4 @@
-// repakxtra: loadout card media (image, GIF or video) stored in IndexedDB, which takes files far
-// larger than localStorage can. One blob per loadout id, and one for its in-game capture (captureKey).
+// repakxtra: loadout card media stored in IndexedDB, which takes files far larger than localStorage; one blob per loadout id
 import { useEffect, useState } from 'react'
 
 const MAX_BYTES = 300 * 1024 * 1024
@@ -21,8 +20,7 @@ function db(): Promise<IDBDatabase> {
   return dbPromise
 }
 
-/** Media stored by repakxtra 0.2 and older lives in a database under an older prefix ("<prefix>-loadout-media"): copied
- *  in one transaction (files already here win), then marked done. The old database stays for older builds. */
+/** copies media from the older database prefix once, in one transaction; files already here win */
 async function carryOverMedia(to: IDBDatabase) {
   if (localStorage.getItem(CARRIED)) return
   const old = (await indexedDB.databases()).find(d => d.name && d.name !== DB && /^[a-z]+-loadout-media$/.test(d.name))
@@ -70,8 +68,7 @@ export const getMedia = (id: string) => run<Blob | undefined>('readonly', s => s
 export const putMedia = (id: string, blob: Blob) => run('readwrite', s => s.put(blob, id)).then(r => { dropMedia(id); return r })
 export const deleteMedia = (id: string) => run('readwrite', s => s.delete(id)).then(() => dropMedia(id)).catch(() => undefined)
 
-// Images are cached by loadout and revision (mediaRev), shared by every card and page that shows them, so a remount
-// shows them at once; videos are read per use and their URL lives as long as the component (they can be huge).
+// images are cached by loadout and revision and shared by every card; videos are read per use, since they can be huge
 type MediaRead = { url: string } | { video: Blob } | undefined
 const mediaUrls = new Map<string, { rev: number; url: string }>()
 const mediaLoads = new Map<string, { rev: number; p: Promise<MediaRead> }>()
@@ -108,8 +105,7 @@ export const cachedMediaUrl = (id: string, rev?: number) => {
   return rev && c?.rev === rev ? c.url : undefined
 }
 
-/** Deletes every stored file whose id is not in `keep`, in one transaction. `keep` is read when the keys arrive, so ids
- *  added to it meanwhile still count. Resolves on commit; any error aborts the whole sweep. */
+/** deletes every stored file whose id is not in `keep`, in one transaction; any error aborts the whole sweep */
 export async function sweepOrphanMedia(keep: Set<string>): Promise<void> {
   const tx = (await db()).transaction('media', 'readwrite')
   const store = tx.objectStore('media')
@@ -140,8 +136,7 @@ export async function prepareMedia(file: Blob): Promise<{ blob: Blob; type: 'ima
   return { blob: blob ?? file, type: 'image' }
 }
 
-/** Object URL for a loadout's stored media; reloads when rev changes. Image URLs are shared (never revoked here);
- *  a video's is this component's own. */
+/** object URL for a loadout's media, reloaded when rev changes: image URLs are shared and never revoked, a video's is its component's */
 export function useMediaUrl(id: string, rev?: number): string | undefined {
   const cached = cachedMediaUrl(id, rev)
   const [shown, setShown] = useState<{ id: string; rev?: number; url?: string }>({ id, rev, url: cached })

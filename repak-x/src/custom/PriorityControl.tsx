@@ -1,6 +1,4 @@
-// repakxtra: a mod's load priority, one control in the Library, Conflicts, and the old clash list. The stepper is 1 to 7
-// (1 is _9999999_P, an install, each step one more nine), below 1 is Unranked (no suffix), and Special (!) is its own
-// switch: it adds or removes only the ! before the name.
+// repakxtra: a mod's load priority from 1 to 7 by stepper, Unranked below 1, and Special as its own switch for the leading !
 import NumberInput from '../components/ui/NumberInput'
 
 /** A leading ! in the file name: Special. */

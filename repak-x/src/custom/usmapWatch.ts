@@ -1,8 +1,4 @@
-// repakxtra: the USMAP for a new game build is often out days after the patch. Built-ins and VFX updates wait for it
-// (xtra_broken.rs changed_since_usmap), and so do the mod checks that read the game's files. A look for a newer one (an
-// ETag check) runs 5 s after start and on focus, every 10 minutes at most. Once one is saved, every mod check runs again
-// and the built-ins that waited build, in this run. The first look of a run also builds the ones that waited for a USMAP
-// which came out while repakxtra was closed.
+// repakxtra: a new game build's USMAP is often out for days, so built-ins and VFX updates wait for it; a look runs 5 s after start and on focus
 import { useEffect } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { rescanVerdicts } from './brokenMods'
@@ -26,9 +22,7 @@ export function useUsmapWatch() {
         // a USMAP saved by this check: the mod checks so far used the older one, so they run again
         if (r.fetched) rescanVerdicts()
         if (r.waiting) { waited = true; first = false; return }
-        // The first check of a run also catches a USMAP that came out while repakxtra was closed: the launch's mod
-        // checks may have fetched it first, so nothing here looks new, but a built-in that left files out for an older
-        // USMAP is out of date by its own record and builds now (a no-op for the rest)
+        // the first check of a run also catches a USMAP that came out while the app was closed: a built-in that left files out builds now
         if (!waited && !first && !r.fetched) return
         if (waited && !r.fetched) rescanVerdicts() // fetched elsewhere (the VFX Updater) while this one waited
         waited = false

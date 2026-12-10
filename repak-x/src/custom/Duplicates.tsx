@@ -1,7 +1,4 @@
-// repakxtra: Check Conflicts' Duplicates (xtra_dupes.rs): the same mod installed more than once, byte for byte or from the
-// same download. Shown only when there are real duplicates, folded like the hidden mods below a clash (Occam). In each
-// set one copy stays, picked for you (Hick): the one that is on, then the one in the most loadouts, then one with tags,
-// then the original name over a numbered copy, then the newest. The other copies come checked, and one button moves them to Recently deleted.
+// repakxtra: duplicates show only when real, and one copy per set stays: the one on, then most loadouts, tags, the plain name, then newest
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { ChevronRight, LoaderCircle } from 'lucide-react'
@@ -22,8 +19,7 @@ const inLoadouts = (path: string, loadouts: Loadout[]) => {
 }
 const tagged = (m: DupMod) => (Array.isArray(m.custom_tags) ? m.custom_tags.length > 0 : Boolean(m.custom_tags))
 
-/** The copy that stays: on, then in the most loadouts, then tagged, then the one without a copy number ("Name" over
- *  "Name (1)"), then the newest. Pure. */
+/** the copy that stays: on, then most loadouts, tagged, the name without a copy number, then newest */
 export function keeper(set: DupMod[], loadoutsOf: (path: string) => number) {
   const score = (m: DupMod) => [m.enabled ? 1 : 0, loadoutsOf(m.path), tagged(m) ? 1 : 0, / \(\d+\)$/.test(nameKey(m.path)) ? 0 : 1, m.modified_date ?? 0]
   return [...set].sort((a, b) => { const x = score(a), y = score(b); for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return y[i] - x[i]; return 0 })[0]

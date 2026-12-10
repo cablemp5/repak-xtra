@@ -628,8 +628,7 @@ export default function ModsList({
         seenStems.add(stem)
         return stem
     }
-    // repakxtra: keys over the whole list (a slice must not change them), and the mounted slice (custom/virtualRows.ts).
-    // A row being renamed or with a field in use (rename, priority) stays mounted while scrolled away.
+    // repakxtra: keys are set over the whole list so a slice never changes them, and a row being edited stays mounted
     const items = sections?.items
     const keys = items ? items.map(it => (it.head ? `head:${it.section}` : keyOf(it.mod.path, `${it.section}:`))) : mods.map(m => keyOf(m.path))
     const wrapRef = useRef<HTMLDivElement>(null)

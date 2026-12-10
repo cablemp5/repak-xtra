@@ -1,8 +1,4 @@
-// repakxtra: the conflicts screen (Check Conflicts, and a mod's own conflict check), in place of Repak X's ClashPanel.
-// Mods that are on and change the same game files are grouped by exactly which files they share, and each group says
-// in words what they replace ("Both replace Black Panther's materials"), with each mod's priority and switch below.
-// Below them, mods hidden by a higher priority mod (xtra_load_order), then Duplicates.tsx. Each mod has one action: Use
-// this one (a priority above the others) or, when no number settles it, Use only this one (the others go off).
+// repakxtra: the conflicts screen, where mods that change the same files are grouped and say in words what they replace
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
 import { invoke } from '@tauri-apps/api/core'
@@ -28,8 +24,7 @@ type Hero = { name: string; id: string; skinid?: string; skin_name?: string }
 export type ConflictGroup = { mods: string[]; files: string[]; key?: string } // key: the card's own, kept through renames
 /** xtra_why.rs Hidden: `winner` replaces `files` of `hidden` at a higher priority */
 type Hidden = { hidden: string; winner: string; files: string[]; key?: string }
-/** xtra_why.rs LoadOrder: enabled mods that share files. `tied`: the same priority, `unsure`: an order the app does not know,
- *  `unread`: what could not be listed */
+/** enabled mods that share files: tied (same priority), unsure (an order the app cannot know), unread (could not be listed) */
 export type Order = { hidden: Hidden[]; tied: [string, string][]; unsure: [string, string][]; unread: string[] }
 /** Any app's built-in keeps its name (xtra_builtins.rs fixed_place), so its priority cannot change. */
 const fixedName = (path: string) => /[\\/]\.repakxtra-builtin[\\/]/i.test(path)
@@ -49,8 +44,7 @@ const between = (list: [string, string][], a: Mod, b: Mod, find: Find) => list.s
 const beats = (o: Order, top: Mod, under: Mod, find: Find) => o.hidden.some(h => find(h.winner) === top && find(h.hidden) === under)
 const has = (list: [string, string][], m: Mod, find: Find) => list.some(p => p.some(x => find(x) === m))
 
-/** The mod that surely loads above the others in its group: the backend confirms each pair, everything could be read, and
- *  no other mod that shares a file with it beats it, ties with it, or loads in an order the app does not know. */
+/** the mod that surely loads above the rest: every pair confirmed, all read, and no other mod ties it or beats it */
 export function sureTop(g: ConflictGroup, o: Order | null, find: Find): Mod | undefined {
   if (!o || o.unread.length) return undefined
   const on = onIn(g, find)
@@ -76,9 +70,7 @@ export function loadsNow(g: ConflictGroup, o: Order | null, find: Find): string 
   return either ? `Load order not set. The game may use ${on.length === 2 ? 'either one' : 'any of them'}.` : 'Load order not set between these.'
 }
 
-/** The priority that surely puts `mod` above every mod it shares a file with. Null when none does or none can be sure: a
- *  built-in's fixed name, an order the app does not know, something unread, or a mod here that is not confirmed against it
- *  (the game skips one of them). */
+/** the priority that surely puts this mod above all it shares a file with, or null when none is certain */
 export function winAt(mod: Mod, others: Mod[], o: Order | null, find: Find): number | null {
   if (!o || o.unread.length || !renamable(mod.path) || has(o.unsure, mod, find)) return null
   const shares = [...o.tied, ...o.hidden.map(h => [h.hidden, h.winner] as [string, string])].filter(p => p.some(x => find(x) === mod))
@@ -87,9 +79,7 @@ export function winAt(mod: Mod, others: Mod[], o: Order | null, find: Find): num
   return Math.max(0, ...shares.map(c => c!.priority ?? 0)) + 1
 }
 
-/** The groups to show after a check: the ones shown before keep their place and key (the fresh copy when the check still
- *  has them, else as they were, to show as resolved), then the new ones, each with a new key. */
-/** A card's own key, given once: a file name can be used again, so no path may name a card. */
+/** groups keep their place and key across checks; a card key is its own counter, since a file name can come back */
 let cards = 0
 const cardKey = () => `card-${++cards}`
 export const groupId = (g: ConflictGroup) => g.mods.map(modId).sort().join('|')
@@ -99,9 +89,7 @@ export function keepSeen(before: ConflictGroup[], now: ConflictGroup[]): Conflic
   return [...before.map(g => ({ ...(fresh.get(groupId(g)) ?? g), key: g.key })), ...now.filter(g => !old.has(groupId(g))).map(g => ({ ...g, key: cardKey() }))]
 }
 
-/** Mods grouped by exactly the files they share: three mods that all change the same seven materials are one group, not
- *  three pairs. A record without files (a mod's own check, where file_path is the file) counts that one file. Files are
- *  counted per asset (a .uasset and its .uexp are one). */
+/** mods grouped by exactly the files they share, so three mods on the same files are one group, not three pairs */
 export function groupConflicts(clashes: Clash[]): ConflictGroup[] {
   const modsOf = new Map<string, Set<string>>() // asset -> mod paths
   const loose: ConflictGroup[] = []
@@ -126,8 +114,7 @@ export function groupConflicts(clashes: Clash[]): ConflictGroup[] {
   return [...groups.values(), ...loose].sort((a, b) => b.mods.length - a.mods.length || b.files.length - a.files.length)
 }
 
-/** What a game file is, in words, by its folder and name prefix (MI_ material, SK_ mesh, T_ texture...). Effects first:
- *  VFX keeps its own Materials and Textures folders. */
+/** what a game file is, by folder and name prefix; effects match first, since VFX has its own Materials folders */
 const KINDS: [RegExp, string][] = [
   [/\/(VFX|Effects?|Niagara|Particles?)\/|\/(NS|FX)_[^/]*$/i, 'effects'],
   [/\/(Wwise\w*|Audio|Sounds?)\/|\.(bnk|wem)$/i, 'sounds'],
@@ -144,8 +131,7 @@ export const kindOf = (file: string) => KINDS.find(([r]) => r.test(`/${file}`))?
 const list = (xs: string[]) => (xs.length < 3 ? xs.join(' and ') : `${xs.slice(0, -1).join(', ')}, and ${xs[xs.length - 1]}`)
 const possessive = (name: string) => (name.endsWith('s') ? `${name}'` : `${name}'s`)
 
-/** A group in words: "Both replace Black Panther's materials", "These 3 mods replace Magik's effects and sounds", "Both
- *  replace the same effects" (shared files, no hero), plus the skin when they all belong to one ("Default skin"). */
+/** a group in words, such as Both replace Black Panther's materials, with the skin when all belong to one */
 export function describe(g: ConflictGroup, heroes: Hero[]) {
   const ids = new Set<string>()
   const skins = new Set<string>()
@@ -265,17 +251,15 @@ export default function ConflictsPanel({ clashes, mods = [], characterData = [],
   clashes: Clash[]; mods?: Mod[]; characterData?: Hero[]; scope?: string | null; at?: string | null // the mod whose groups it opens at
   onSetPriority?: SetPriority; onToggleMod?: (path: string) => void
   onKeep?: (keep: string, others: Mod[]) => unknown; onClose: () => void
-  onRemoveDuplicates?: (paths: string[]) => Promise<unknown> // repakxtra: Duplicates' copies to Recently deleted
+  onRemoveDuplicates?: (paths: string[]) => Promise<unknown>
 }) {
   useHeroImages()
   const [target, setTarget] = useState(at ? modId(at) : null)
   const { ref: dialog, onKeyDown: trap } = useDialogFocus(true, onClose) // focus inside, Tab stays inside, Esc closes, back to the opener on close
-  // Every group seen since the screen opened stays, in its place: a priority change makes the app check again, and a
-  // group it fixed is no longer in the new list, so it would vanish instead of saying Resolved (as Use only this one does)
+  // groups seen since the screen opened stay in place, so a fixed one shows as Resolved instead of vanishing
   const seen = useRef<ConflictGroup[]>([])
   const seenHidden = useRef<Hidden[]>([])
-  // A priority change renames its file: the cards shown follow it by path at once. `moving` is each new path the mod list
-  // has not shown yet (another change can bring a new list before it): until it has, nothing is judged
+  // a priority change renames the file, so cards follow it by path; nothing is judged until the new list shows it
   const [moving, setMoving] = useState<string[]>([])
   const setPriority: SetPriority | undefined = onSetPriority && ((path, n, special) => onSetPriority(path, n, special, to => {
     seen.current = seen.current.map(g => ({ ...g, mods: renamed(g.mods, path, to) }))
@@ -291,8 +275,7 @@ export default function ConflictsPanel({ clashes, mods = [], characterData = [],
   const missing = (ids: string[], list: Mod[]) => { const there = new Set(list.map(m => modId(m.path))); return ids.filter(id => !there.has(id)) } // ids against ids: an id is no path to take another id from (Skin.pak.pak)
   const renaming = missing(moving, mods).length > 0
   useEffect(() => { setMoving(ps => { const left = missing(ps, mods); return left.length < ps.length ? left : ps }) }, [mods]) // seen once: a delete later is no rename
-  // The load order, read again whenever the mod list is (a switch, a rename, a file replaced in its folder). An answer
-  // counts only for the list it was read for. A pair fixed here keeps its card to say Resolved, as the groups above do.
+  // the load order is read again for each mod list, and an answer counts only for the list it was read for
   const [read, setRead] = useState<{ mods: Mod[]; order: Order | null } | null>(null) // order null: it could not be read
   const req = useRef(0)
   const [again, setAgain] = useState(0) // Check again, after a read that failed
@@ -423,7 +406,7 @@ if (import.meta.env.DEV) {
   console.assert(at(O([], [['A', 'B']])) === 2 && at(O([['A', 'B']]), live([P('A', 1), P('B', 3)])) === 4, 'one above the other')
   console.assert([O([]), null, O([], [['A', 'B']], [], ['x']), O([], [['A', 'B']], [['A', 'T']]), O([], [['A', 'B'], ['A', 'Gone']])].every(o => at(o) === null), 'unconfirmed, not read, unsure, or not in the list: no number')
   console.assert(at(O([['A', 'T']], [['A', 'B']]), live([P('A', 1), P('B', 1), P('T', 5)])) === 6, 'above an outside mod too')
-  // a priority change renames the mod and the new check no longer has the group
+  // a priority change renames the mod, so the next check lists the group under the new names
   const g1 = { mods: ['m/A_9999999_P.pak', 'm/B_9999999_P.pak'], files: [] }, g2 = { mods: ['m/C_P.pak', 'm/D_9999999_P.pak'], files: [] }
   const before = keepSeen([], [g1, g2]).map(g => ({ ...g, mods: renamed(g.mods, 'm/C_P.pak', 'm/C_99999999_P.pak') }))
   const after = keepSeen(before, [{ mods: ['m/C_99999999_P.pak', 'm/D_9999999_P.pak'], files: ['x'] }, { mods: ['m/E.pak', 'm/F.pak'], files: [] }])

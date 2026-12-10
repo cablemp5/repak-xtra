@@ -1,8 +1,4 @@
-// repakxtra: the ban risk check (backend: xtra_safety.rs). Marvel Rivals' anti-cheat notice names two .asi files
-// that trip the anti-cheat and mod kinds that give an edge. Mods get a Ban risk badge (Settings > Warnings can hide
-// it), a button that opens Why isn't it working? with the reason and a Turn off. Setup's Ban risk card lists
-// every flagged mod with its reason and Turn off (one or all, with Undo), and the plugins beside the game exe with
-// Remove for the flagged ones. Nothing is turned off by itself: the player decides.
+// repakxtra: the ban risk check; flagged mods get a badge and a Turn off, and nothing is turned off by itself
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { ChevronRight, ExternalLink, ShieldAlert, ShieldCheck } from 'lucide-react'
@@ -19,13 +15,12 @@ export type Risk = { path: string; short: string; reason: string }
 type Plugin = { name: string; place: string; kind: 'banned' | 'unknown' | 'bundled' }
 
 export const NOTICE = 'Marvel Rivals can ban accounts for mods that remove recoil, screen shake, or hit effects, change footsteps, change maps so players see differently, or enlarge enemies.'
-/** NetEase's "Use of Mods and Violation Management" announcement (Oct 15, 2026). */
+/** the game publisher's notice on mod use and violations */
 const NOTICE_URL = 'https://www.marvelrivals.com/20261015/41525_1316797.html'
 const openUrl = (url: string) => import('@tauri-apps/plugin-shell').then(m => m.open(url)).catch(() => window.open(url, '_blank'))
 
 const norm = (path: string) => modBase(path.replace(/\//g, '\\').toLowerCase())
-/** `state`: null before the first check finishes, 'failed' when it could not run, else 'done'. `unread`: mods it could
- *  not read, never counted as clean. `tries`: Try again bumps it, so the check runs again on an unchanged library. */
+/** null before the first check finishes, 'failed' when it could not run; `unread` mods never count as clean; `tries` reruns the check */
 let store: { risks: Map<string, Risk>; unread: string[]; state: null | 'done' | 'failed'; tries: number } = { risks: new Map(), unread: [], state: null, tries: 0 }
 const listeners = new Set<() => void>()
 const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l) } }
@@ -107,8 +102,7 @@ export function SafetyCard({ alert }: { alert: Alert }) {
   const turnOff = async (mods: typeof on, what: string) => {
     setBusy(what)
     try {
-      // the Library's own game guard (its bypass setting too), for the switch and the toast's Undo. The folder watcher
-      // reloads the Library and the next check re-keys the badges, so nothing to reload here
+      // the Library's game guard and bypass setting apply to this switch and its Undo; the folder watcher reloads the list
       await turnOffWithUndo({ alert, isBlocked: modsBlocked, reload: async () => {} }, mods, 'Ban risk mods off',
         `Turned off ${mods.length === 1 ? shownName(mods[0].path) : `${mods.length} mods`}. The game loads the change from the next launch.`)
     } finally { setBusy(null) }

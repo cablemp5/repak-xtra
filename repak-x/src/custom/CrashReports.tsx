@@ -1,8 +1,4 @@
-// repakxtra: Settings > Crash reports. The game's five newest crashes (xtra_crash.rs xtra_recent_crashes): when, the
-// file it crashed loading, and which installed mods replace that file and were on when it crashed (saved as the game
-// started), or are on now for a crash from before that was saved. Open
-// crash reports opens the folder the game writes them to, one UECC folder per crash. Each row also shows what the game's
-// own log says about it (CrashLog.tsx), and What changed? before it (CrashChanges.tsx).
+// repakxtra: the game's five newest crashes, the file each loaded, and the installed mods that replace it
 import { useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { FileWarning, FolderOpen, ListChecks } from 'lucide-react'

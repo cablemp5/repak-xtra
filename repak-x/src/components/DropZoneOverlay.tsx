@@ -339,8 +339,7 @@ const DropZoneOverlay = ({
         }
     };
 
-    // repakxtra: the listener below is added once per drag and reads these as they are now. Added again for each folder
-    // crossed, it stopped the edge scroll every time
+    // repakxtra: the drag listener is added once and reads these refs, since re-adding it per folder stopped edge scroll
     const now = useRef({ selectedFolderId, viewedFolder, rootFolder, onInstallDrop, onQuickOrganizeDrop, onNewFolderDrop });
     now.current = { selectedFolderId, viewedFolder, rootFolder, onInstallDrop, onQuickOrganizeDrop, onNewFolderDrop };
 

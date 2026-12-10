@@ -1,6 +1,4 @@
-// repakxtra: a render error anywhere shows this instead of a blank window: Reload, and Copy error details (the error,
-// where it happened, and the app version, without paths or ids) for a help message. The Logs drawer may be what broke,
-// so the details are copied from here. It promises nothing about saved data: it cannot know what the error interrupted.
+// repakxtra: a render error shows this, not a blank window; details are copied from here since the Logs drawer may be what broke
 import { Component, type ReactNode } from 'react'
 import { REPAKXTRA_VERSION } from './version'
 import { scrub } from './scrub'

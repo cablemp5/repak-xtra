@@ -1,8 +1,4 @@
-// repakxtra: Why isn't this mod working? (backend: xtra_why.rs). Opened from a mod's right-click menu, its details
-// panel, or a Ban risk badge: every reason the app can find, problems first, then what is worth knowing, with the
-// Broken, May crash, and Ban risk badges it already has. A finding with a fix carries its button (Turn on, Turn off,
-// Open Setup, Load on top) right beside it, so the answer is one click away (Fitts's Law). Two passes: this mod's own
-// checks show at once, the other mods that share its files follow (xtra_why_overrides reads every enabled mod).
+// repakxtra: why a mod does not work: every reason found, problems first, each with its fix button beside it
 import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { CircleAlert, CircleCheck, CircleHelp, Info, LoaderCircle } from 'lucide-react'
@@ -28,8 +24,7 @@ type Target = { path: string; name?: string }
 const EVENT = 'repakxtra-why'
 const ACTION_LABEL: Record<Action, string> = { turn_on: 'Turn on', turn_off: 'Turn off', setup: 'Open Setup', load_on_top: 'Load on top' }
 
-/** `name`: the name the Library shows, when the caller has it (the file name otherwise). */
-/** Whether the dialog may offer Turn on for this mod: never a Broken one, whatever the user dismissed. */
+/** name is the Library's name when given; Turn on is never offered for a Broken mod, whatever was dismissed */
 export const offersTurnOn = (path: string) => rawVerdictOf(path)?.kind !== 'broken'
 
 if (import.meta.env.DEV && devSeed) {
@@ -51,13 +46,11 @@ export const WhyButton = ({ path, name }: { path: string; name?: string }) => (
 const fileName = (path: string) => modBase(path.split(/[\\/]/).pop()!)
 const isOff = (path: string) => /\.(bak_repak|pak_disabled)$/i.test(path)
 
-/** Mounted once in App: listens for openWhy. */
-/** `onSetPriority`: the Library's priority change (App.handleSetPriority), which guards a running game, reloads the list,
- *  refreshes the selection a rename left stale, and says when it fails. */
+/** onSetPriority guards a running game, reloads the list, refreshes a stale selection and says when it fails */
 export function WhyNotWorking({ alert, onSetPriority }: { alert: ReturnType<typeof useAlert>; onSetPriority: (modPath: string, priority: number, special?: boolean) => Promise<void> }) {
   const [target, setTarget] = useState<Target | null>(null)
   const [found, setFound] = useState<Finding[] | null>(null)
-  const [others, setOthers] = useState<Finding[] | null>(null) // the second pass
+  const [others, setOthers] = useState<Finding[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [othersFailed, setOthersFailed] = useState(false) // the second pass could not run: never "should be working" then
   const [busy, setBusy] = useState(false)

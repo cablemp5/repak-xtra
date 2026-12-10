@@ -1,6 +1,4 @@
-// repakxtra: what the game's own engine log says about one crash (xtra_crash_log.rs), under its row in Settings > Crash
-// reports: one grey line (where, as whom, the last event), and a Details fold with the last 10 seconds, the errors near
-// the end, the mods the game loaded, and Copy log / Save log (the decrypted log with the player's ids taken out).
+// repakxtra: what the game's engine log says about one crash, with player ids taken out of copies (xtra_crash_log.rs)
 import { useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { Check, ChevronRight, CircleAlert, ClipboardCopy, Download, Package, Timer, TriangleAlert } from 'lucide-react'

@@ -1,8 +1,6 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react'
 
-/** Open or close row gaps with transforms, without animating heights that the virtual list measures. `fold`: the sections
- *  that are open (librarySections.tsx, null without sections): when one folds or opens, the lines under it slide to their
- *  new place and the ones it brings fade in, in every view. */
+/** row gaps move by transform, not height, which the virtual list measures: lines slide and the ones it brings fade in */
 export function useListReflow(wrap: RefObject<HTMLElement | null>, paths: string[], viewMode: string, animated: boolean, context = '', fold: string | null = null) {
   // a new search, filter, or folder hides rows without deleting them: it starts a fresh history instead of animating
   const mode = `${viewMode}|${context}`

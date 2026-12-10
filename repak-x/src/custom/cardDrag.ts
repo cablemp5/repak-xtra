@@ -10,8 +10,7 @@ import { useRef, useState } from 'react'
 import { cue } from './sounds'
 import { stopEmoteSound } from './emoteSound'
 
-/** Where a dragged card would land: a collection and its place among that collection's other cards (0 = first), or
- *  a new collection. One spot has one value, so moving within it changes nothing. */
+/** where a dragged card would land: a collection and its place among its cards, or a new collection */
 export type Spot = { group: string; index: number }
 
 const START = 6     // px the pointer moves before a press becomes a drag (less stays a click)
@@ -20,24 +19,19 @@ const SPEED = 16    // px per frame at the very edge (about 1000 px a second)
 const LAND = 260    // ms the copy takes to glide into its slot
 const FOLLOW = 0.4  // how much of the way to the pointer the copy moves per 60 Hz frame (1 = glued to it)
 const TILT = 6      // degrees the copy leans at most when moved sideways fast
-// ms between two reorders at most: each one lays the whole screen out again and slides every card, so a fast swipe
-// over many cards reordered on every frame and dropped frames. The spot where the pointer stops is still taken.
+// at most one reorder per 90 ms: each lays out the whole screen, so a fast swipe would drop frames; the final spot still counts
 const REORDER = 90
 
-/** What slides when the order changes: every card (by loadout id), each collection's title and the New loadout card
- *  (data-flip), so a collection that grows or shrinks moves the rest smoothly instead of making them jump. */
+/** what slides when the order changes: every card, each collection's title and the New loadout card, so groups move smoothly */
 const movers = (root: HTMLElement | null) => [...(root?.querySelectorAll<HTMLElement>('.lo-card[data-loadout], [data-flip]') ?? [])]
 const keyOf = (el: HTMLElement) => el.dataset.loadout ?? el.dataset.flip!
 
 /** Where everything that slides is on screen. */
 export const snapshotCards = (root: HTMLElement | null) => new Map(movers(root).map(el => [keyOf(el), el.getBoundingClientRect()]))
 
-/** FLIP: everything that moved since `before` starts where it was (mid-slide included) and slides to its new place.
- *  All positions are read first and written after, so the page is laid out once, not once per card. Inside the card
- *  grids, screen distances are divided by the cards' CSS zoom (custom/cardZoom.ts) to become the card's own units. */
+/** FLIP: moved cards start where they were and slide to their new place; positions are read first and written after, in one layout */
 export function playFlip(root: HTMLElement | null, before: Map<string, DOMRect>, zoom: number) {
-  // Slides still running from the last change (a fast drag) stop first, so each card's new place is measured where it
-  // rests; measured mid-slide, the old slide's offset would count twice and the card would jump
+  // slides still running stop first, so a card's new place is measured where it rests, not mid-slide
   const sliding = movers(root).filter(el => el.style.transition)
   for (const el of sliding) el.style.transition = 'none'
   const moves = movers(root).flatMap(el => {
@@ -61,8 +55,7 @@ export function playFlip(root: HTMLElement | null, before: Map<string, DOMRect>,
   }
 }
 
-/** A card's resting place on screen: where it is, minus the slide it may be in the middle of (playFlip), so a card
- *  passing under the pointer does not count as being there. */
+/** a card's resting place: where it is minus the slide it may be in, so a card passing under the pointer does not count */
 function restingRect(el: HTMLElement, zoom: number) {
   const r = el.getBoundingClientRect()
   const t = getComputedStyle(el).transform
@@ -71,11 +64,7 @@ function restingRect(el: HTMLElement, zoom: number) {
   return new DOMRect(r.left - m.m41 * zoom, r.top - m.m42 * zoom, r.width, r.height)
 }
 
-/** Where the card would land with the pointer here, the way sortable lists do it: in the collection under the pointer,
- *  the slot of the card nearest to it (gaps between cards belong to the nearest card, not to the collection's end).
- *  Within the card's own collection it takes that card's slot (the others shift by one); coming from another, it goes
- *  before or after that card by which half the pointer is on, or after the last one once past it. undefined: over its
- *  own slot or outside every collection, so the spot stays. */
+/** where a card would land: the slot of the card nearest the pointer, in the collection under the pointer */
 function spotAt(x: number, y: number, dragId: string, zoom: number, ownGroupOnly: boolean): Spot | undefined {
   let section: HTMLElement | null = null
   for (const el of document.elementsFromPoint(x, y)) {
@@ -108,8 +97,7 @@ function spotAt(x: number, y: number, dragId: string, zoom: number, ownGroupOnly
 const same = (a: Spot | null, b: Spot | null) => JSON.stringify(a) === JSON.stringify(b)
 const motionOff = () => document.documentElement.dataset.motion === 'off' // uiPrefs resolves System from the OS setting
 
-/** onMove: the spot changed (re-render the order); onDrop: released on a spot, or null when cancelled. ownGroupOnly:
- *  a card stays in its own group (the Hero view), reordered there only. */
+/** onMove when the spot changes, onDrop on release (null when cancelled); ownGroupOnly keeps a card in its own group */
 export function useCardDrag({ zoom, scroller, onMove, onDrop, ownGroupOnly = false }: {
   zoom: number; scroller: HTMLElement | null; onMove: (id: string, spot: Spot | null) => void; onDrop: (id: string, spot: Spot | null) => void
   ownGroupOnly?: boolean
@@ -125,8 +113,7 @@ export function useCardDrag({ zoom, scroller, onMove, onDrop, ownGroupOnly = fal
     const startX = e.clientX, startY = e.clientY
     let x = startX, y = startY, started = false, spot: Spot | null = null, frame = 0, dirty = false, moved = 0
     let ghost: HTMLDivElement | null = null, offX = 0, offY = 0
-    // The copy's own position and tilt: it eases toward the pointer each frame (FOLLOW of the way per 60 Hz frame,
-    // the same at any refresh rate) and leans into sideways movement, settling upright when the pointer rests
+    // the copy eases toward the pointer each frame at the same rate on any refresh rate, and leans into sideways movement
     let gx = 0, gy = 0, tilt = 0, then = 0
 
     const place = (now: number) => {
@@ -153,8 +140,7 @@ export function useCardDrag({ zoom, scroller, onMove, onDrop, ownGroupOnly = fal
       live.current.onMove(id, spot)
       return true
     }
-    // Once per frame: the copy follows the pointer, the landing spot is looked up, and near an edge the list scrolls
-    // (faster the closer to the edge)
+    // once per frame: the copy follows the pointer, the landing spot is found, and near an edge the list scrolls
     const tick = (now: number) => {
       const sc = live.current.scroller
       let step = 0
@@ -204,16 +190,14 @@ export function useCardDrag({ zoom, scroller, onMove, onDrop, ownGroupOnly = fal
         done = true
         document.documentElement.classList.remove('is-dragging-card')
         setDragId(null)
-        // The card shows again first and the copy over it goes once that is on screen: removed in the same frame, a
-        // quick drop showed neither for a frame (the flicker)
+        // the card shows again first and the copy is removed a frame later, or a quick drop flickers
         requestAnimationFrame(() => requestAnimationFrame(() => g?.remove()))
       }
       if (!g || motionOff()) { finish(); return }
       requestAnimationFrame(() => requestAnimationFrame(() => { // after the new order is on screen
         const slot = document.querySelector<HTMLElement>(`.lo-card[data-loadout="${CSS.escape(id)}"]`)
         if (!slot) { finish(); return }
-        // A quick drop finds the (hidden) slot still sliding to its place: it goes there at once, so the copy aims at
-        // where the card will rest, not at a point partway that the card would then jump from
+        // a quick drop goes to the slot at once, so the copy aims at the spot where the card will rest
         slot.style.transition = 'none'
         slot.style.transform = ''
         const r = slot.getBoundingClientRect()

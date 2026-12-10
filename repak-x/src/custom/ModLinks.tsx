@@ -1,5 +1,4 @@
-// repakxtra: the mod details panel's ways on: the loadouts the mod is in (each opens its page) and the mods it clashes
-// with (Check conflicts opens at its groups). Nothing is shown for a mod in none and clashing with none.
+// repakxtra: the loadouts a mod is in and the mods it clashes with; nothing shows for a mod in neither
 import { useClashesOf } from './conflicts'
 import { nameKey, openLoadout, useLoadoutsHolding } from './loadoutStore'
 import { showConflicts } from './showInLibrary'

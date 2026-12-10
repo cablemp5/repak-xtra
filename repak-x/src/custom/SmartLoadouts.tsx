@@ -1,10 +1,4 @@
-// repakxtra: Smart loadouts, a page on the Loadouts screen. The mods that are in no loadout, grouped by the words that
-// name them (smartGroups.ts): a list of proposed loadouts beside the one picked, which shows its name, one line on why its
-// mods are together, its tools in sight (merge, heroes, the looks it took in) and its mods with the words that grouped them
-// highlighted. A mod moves with Move to. Rules bend the grouping (a word to ignore or group by, a merge, a look kept apart,
-// heroes together), sit in their own bar and are saved with moves and names (repakxtra.smartRules); leaving out a loadout
-// or a mod is for this run only. Create makes the ticked loadouts, each in a collection named for its hero, and queues
-// their previews.
+// repakxtra: Smart loadouts groups the mods no loadout holds by the words in their names, and rules bend the grouping
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowLeft, Hand, Merge, Pencil, Plus, RotateCcw, Shapes, Split, Users, X } from 'lucide-react'
@@ -39,9 +33,7 @@ type MenuAt = { x: number; y: number; title?: string; items: MenuItem[]; anchor:
 /** A list this long gets a search field: with 60 loadouts, scrolling for one is slow (Hick's law) */
 const SEARCH_AT = 9
 
-/** A small menu on the page itself (inside a scrolling pane it would be cut off): Esc, an outside click or a pick closes
- *  it, arrow keys move through it. The button that opened it says it is open, and gets focus back on Esc or a pick (or,
- *  when a pick removed it, the picked loadout in the list does). */
+/** a small menu on the page itself, since a scrolling pane would cut it off; Esc or a pick closes it and returns focus */
 function Menu({ at, onClose }: { at: MenuAt; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null)
   const [q, setQ] = useState('')
@@ -99,8 +91,7 @@ function Menu({ at, onClose }: { at: MenuAt; onClose: () => void }) {
     </div>, document.body)
 }
 
-/** The mods no loadout holds (built-in mods and the loader are not here), each with the hero it is for: what Smart
- *  loadouts groups. The first-launch flow (FirstRun.tsx) previews the same groups. */
+/** mods no loadout holds, each with its hero: what Smart loadouts groups, and FirstRun previews the same groups */
 export function freeMods(mods: { path: string }[], details: Record<string, { character_name?: string | null } | undefined> | undefined, loadouts: { on: string[] }[]): Candidate[] {
   const held = new Set(loadouts.flatMap(l => l.on.map(canonKey)))
   const seen = new Set<string>()
@@ -120,8 +111,8 @@ export default function SmartLoadouts({ p, onBack }: { p: LoadoutProps; onBack: 
   const portrait = useHeroPortrait()
   const [rules, setRulesState] = useState<Rules>(() => readRules(localStorage.getItem(RULES)))
   const setRules = (fn: (r: Rules) => Rules) => setRulesState(r => { const next = fn(r); localStorage.setItem(RULES, writeRules(next)); return next })
-  const [off, setOff] = useState<Set<string>>(new Set())        // loadouts left out, this run
-  const [skipped, setSkipped] = useState<Set<string>>(new Set()) // mods left out, this run
+  const [off, setOff] = useState<Set<string>>(new Set())
+  const [skipped, setSkipped] = useState<Set<string>>(new Set())
   const [sel, setSel] = useState<string | null>(null)
   const [preview, setPreview] = useState(true)
   // Simple: the loadouts it found, a tick each, and Create. Advanced: the editor (moves, merges, word rules)
@@ -137,8 +128,7 @@ export default function SmartLoadouts({ p, onBack }: { p: LoadoutProps; onBack: 
   const free = useMemo(() => freeMods(p.mods, p.modDetails, loadouts), [p.mods, p.modDetails, loadouts])
   const heroOf = useMemo(() => new Map(free.map(c => [c.key, c.hero])), [free])
   const taken = useMemo(() => loadouts.map(l => l.name), [loadouts])
-  // The list keeps the order it first showed in: a move or a rule changes counts, and re-sorting by size would make the
-  // rows jump under the pointer. New loadouts go to the end
+  // the list keeps the order it first showed in, so a move or rule does not re-sort rows under the pointer
   const order = useRef(new Map<string, number>())
   const proposals = useMemo(() => {
     const list = propose(free, taken, rules)
@@ -154,8 +144,7 @@ export default function SmartLoadouts({ p, onBack }: { p: LoadoutProps; onBack: 
     setOff(o => carryOff(o, was, proposals))
   }, [proposals])
 
-  // Esc goes back to the cards, unless a menu or a field takes it first, a dialog is open over the page (Esc is its), or
-  // the page is out of sight (the Library is showing)
+  // Esc goes back to the cards, unless a menu, a field or a dialog takes it, or the page is out of sight
   const pageRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const esc = (e: KeyboardEvent) => {

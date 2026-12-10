@@ -1,11 +1,4 @@
-// repakxtra: the background mod checks' progress (brokenMods.ts runs them, each backend scan sends `mod-scan-progress`
-// for a mod it is about to read). After a game or app update they can read every mod for many minutes. The header
-// button (ScanStatus.tsx) is the only sign: it shows once work has gone on for a moment, says which check, which mod and
-// how far, and a run stopped with mods left says so until it picks up again. Never a toast. A run is a fixed list of
-// steps (brokenMods.ts says which one starts and what each weighs: reading the game's files, each scan for the mods that
-// are on, then for the ones that are off, the textures), each weighing about as much as the mods it reads, so its whole
-// progress is the steps done plus the share of the current step's mods read. It shows as one count over every mod the
-// run scans and one bar, never stepping back.
+// repakxtra: a background mod check's progress, shown once in the header: one count and one bar over every mod the run reads
 import { useEffect, useSyncExternalStore } from 'react'
 import { emit, listen } from '@tauri-apps/api/event'
 import { invoke } from '@tauri-apps/api/core'
@@ -25,17 +18,11 @@ export const modsDone = (pct: number, mods: number) => Math.min(mods, Math.max(1
 export const progressLine = (path: string, pct: number, mods: number) => `${modLabel(path)} (${modsDone(pct, mods)} of ${mods})`
 const SHOW_AFTER_MS = 1500
 
-/** `shown`: the run has read mods for a moment. `paused`: the last run stopped with mods left.
- *  `held`: the header's Pause or Cancel stopped them (xtra_vfx.rs HELD): they stay stopped until Resume or Refresh list. */
-/** `pct`: the whole run's progress as shown, which only rises in a run (a scan that counts again from 0 never lowers it). */
-/** `stage`: the step the run is on, of `weights` (what each step weighs). `mods`: how many mods it scans. `counting`:
- *  the mods read now belong to that step (false before the first, while a manual Check's mods go first). */
-/** `started`: when the run began (ms), for its time left (scanLeft). */
+/** `shown`: the run has read mods for a moment; `paused`: the last run stopped with mods left; `held`: Pause or Cancel stopped it until Resume */
 export type ScanRun = { running: boolean; shown: boolean; paused: boolean; last: ScanStep | null; read: number; held: 'paused' | 'cancelled' | null; stage: number; weights: number[]; mods: number; counting: boolean; pct: number; started: number }
 let run: ScanRun = { running: false, shown: false, paused: false, last: null, read: 0, held: null, stage: 0, weights: [1], mods: 0, counting: false, pct: 0, started: 0 }
 const units = (weights: number[]) => weights.reduce((a, w) => a + w, 0)
-/** The run's time left in ms: this PC's time per unit of work (a mod read by one step) from finished runs, and the run's
- *  own pace once it is 2% in. undefined when neither is known yet. */
+/** the run's time left in ms: this PC's time per unit of work from finished runs, else the run's own pace once 2% in */
 export const scanLeft = (r: ScanRun, now = Date.now()) => {
   if (r.mods <= 0) return undefined // the plan is not known yet (weights is a placeholder until scanPlan)
   const per = typical('scan-unit')
@@ -53,8 +40,7 @@ const set = (next: Partial<ScanRun>) => {
 const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l) } }
 export const useScanRun = () => useSyncExternalStore(subscribe, () => run)
 
-/** The whole run's progress, 0 to 100: the steps before this one, plus the share of this step's mods read, each step by
- *  its weight. Pure. */
+/** the run's progress, 0 to 100: the steps before this one plus this step's share, each step by its weight */
 export const runPercent = (stage: number, weights: number[], last: { at: number; total: number } | null) => {
   const all = weights.reduce((a, w) => a + w, 0)
   if (all <= 0) return 0
@@ -74,8 +60,7 @@ const showSoon = () => {
 export const scanStarted = () => { set({ running: true, last: null, read: 0, stage: 0, weights: [1], mods: 0, counting: false, pct: 0, started: Date.now() }); run.pct = 0; showSoon() }
 /** brokenMods.ts: what the run's steps weigh and how many mods it scans, known before its first step counts. */
 export const scanPlan = (weights: number[], mods: number) => set({ weights, mods })
-/** brokenMods.ts: step `stage` of `weights` starts (its mods are counted from 0), in a run that scans `mods` mods.
- *  `count`: textures, which the frontend counts itself. */
+/** a step of the run starts (its mods counted from 0); `count` is for textures, which the frontend counts itself */
 export const scanStage = (stage: number, weights: number[], mods: number, count?: { at: number; total: number; path: string }) => {
   set({ stage, weights, mods, counting: true, last: count ? { step: 'materials', ...count } : null })
   showSoon()
@@ -89,8 +74,7 @@ export const scanEnded = (finished: boolean, whole = finished) => {
   void emit(SCAN_DONE).catch(() => {}) // and the Mod Updater window, which follows the run (its Scan starts one)
 }
 
-/** The header's Pause or Cancel: the checks stop, in the middle of a mod too (that one is read again by the next run).
- *  Cancel also hides the header's status once they do. */
+/** Pause or Cancel: the checks stop even mid-mod, which the next run reads again; Cancel also hides the header status */
 export const holdScan = (kind: 'paused' | 'cancelled') => {
   set({ held: kind, ...(kind === 'cancelled' && !run.running ? { paused: false } : {}) })
   return invoke('xtra_scan_hold', { on: true }).catch(() => undefined)
@@ -102,8 +86,7 @@ export const releaseScan = () => {
 }
 /** The person stopped the checks: a focus does not start them again. */
 export const scanHeld = () => run.held !== null
-/** `work`, unless Pause or Cancel comes first: then this ends with an error, and `work` goes on alone (what it finds still
- *  shows). For the parts of a run that cannot end in the middle: reading the game's files, a download. */
+/** `work`, unless Pause or Cancel comes first: then it ends with an error. For parts that cannot stop midway, like a download */
 export const unlessHeld = <T>(work: Promise<T>, held = scanHeld, listen = subscribe) => new Promise<T>((ok, no) => {
   const look = () => { if (held()) { off(); no(new Error('paused')) } }
   const off = listen(look)
@@ -115,8 +98,7 @@ export const unlessHeld = <T>(work: Promise<T>, held = scanHeld, listen = subscr
 export function useScanProgress() {
   useEffect(() => {
     const off = listen<ScanStep>('mod-scan-progress', e => {
-      // a check outside a run lists a new mod's classes too, and nothing would end what this starts. Nor is it a count of
-      // the step a run is on
+      // outside a run the classes step would start with nothing to end it, and it is not a count of the run's step
       if (e.payload.step === 'classes' && (!run.running || run.counting)) return
       // a mod being read means a run is on, whatever the start and end calls said
       set({ last: e.payload, read: run.read + 1, running: true, paused: false })

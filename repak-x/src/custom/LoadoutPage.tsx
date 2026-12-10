@@ -1,6 +1,4 @@
-// repakxtra: one loadout as a page (Home > card). Its picture beside the name, collection, on/off and actions; below
-// them its mods (switch, rename, Remove with Undo), then every other mod, searchable, sortable and filterable by type,
-// to add. The two lists stack at every width. Every change saves at once.
+// repakxtra: one loadout as a page: its mods on top, then every other mod to add; every change saves at once
 import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { save as pickSavePath } from '@tauri-apps/plugin-dialog'
@@ -33,9 +31,7 @@ type MoreItem = { label: string; onClick: () => void; disabled?: boolean; danger
 /** Ctrl+N drawn as two key caps. */
 const Keys = ({ n }: { n: number }) => <span className="lp-keys"><kbd>Ctrl</kbd><span className="key-separator">+</span><kbd>{n}</kbd></span>
 
-/** The page's occasional actions in one menu of real buttons: Tab and arrow keys reach them, Esc closes the menu (not the
- *  page), an outside click closes it. Hotkey opens its choices in place of the actions (Esc or Left goes back): None or
- *  Ctrl+1..9, each naming the loadout that holds it now, which loses it when picked here. */
+/** the page's occasional actions in one menu of real buttons; Hotkey lists None or Ctrl+1..9, naming the loadout holding each */
 function MoreMenu({ items, danger, l, loadouts }: { items: MoreItem[]; danger: MoreItem; l: Loadout; loadouts: Loadout[] }) {
   const [open, setOpen] = useState(false)
   const [view, setView] = useState<'actions' | 'keys' | 'back'>('actions') // back: the actions again, after the keys
@@ -128,7 +124,7 @@ export default function LoadoutPage({ p, l, busy, onToggle, onBack, onPickMedia,
   const nameRef = useRef<HTMLInputElement>(null)
   const groups = useGroups()
   const loadouts = useLoadouts()
-  const [newGroup, setNewGroup] = useState<string | null>(null) // typing a new collection's name
+  const [newGroup, setNewGroup] = useState<string | null>(null)
   const [q, setQ] = useState('')
   const [type, setType] = useState<string | null>(null)
   const [hero, setHero] = useState('') // '' = every hero
@@ -148,7 +144,7 @@ export default function LoadoutPage({ p, l, busy, onToggle, onBack, onPickMedia,
   const byKey = modsByKey(p.mods)
   const byName = (a: string, b: string) => memberName(a).localeCompare(memberName(b)) || a.localeCompare(b)
   const mine = [...new Set(l.on.map(displayName))].sort(byName)
-  const rotate = mine.map(k => byKey.get(k)?.path).filter((x): x is string => Boolean(x)) // its installed mods' files
+  const rotate = mine.map(k => byKey.get(k)?.path).filter((x): x is string => Boolean(x))
   const can3d = useLoadout3d(previewSetKey(l.id), rotate.map(path => ({ path, categories: [p.modDetails?.[path]?.category, ...(p.modDetails?.[path]?.additional_categories ?? [])] })), nameKey, usePreviewVersion())
   usePrepare3d(can3d && rotate.length > 0, previewSetKey(l.id), rotate, previewSetKey(l.id))
   const inLoadout = new Set(mine)
@@ -156,8 +152,7 @@ export default function LoadoutPage({ p, l, busy, onToggle, onBack, onPickMedia,
   const age = (k: string) => byKey.get(k)?.modified_date ?? 0
   const others = [...byKey.keys()].filter(k => !inLoadout.has(k) && loadoutable(k))
     .sort((a, b) => (sort === 'newest' ? age(b) - age(a) : 0) || byName(a, b))
-  // A member with no installed mod: one to pick when installed mods could be it (a name saved before folders counted
-  // that two folders hold, or a mod moved while the app was closed), else missing
+  // a member with no installed mod offers the installed mods that could be it (a name saved before folders counted), else missing
   const installedByName = keysByName(byKey.keys())
   const choices = new Map(mine.filter(k => !byKey.has(k)).map(k => [k, candidatesFor(k, installedByName).filter(c => !inLoadout.has(c))]))
   const missing = mine.filter(k => !byKey.has(k) && !choices.get(k)?.length)
@@ -183,7 +178,6 @@ export default function LoadoutPage({ p, l, busy, onToggle, onBack, onPickMedia,
     const now = readLoadouts().find(x => x.id === l.id)
     if (now) addModToLoadout(now, k)
   })
-  /** Remove one mod, with Undo. */
   const removeWithUndo = (k: string) => {
     removeModFromLoadout(l, k)
     const id = p.alert.info(`Removed from ${l.name}`, memberName(k), {
@@ -249,8 +243,7 @@ export default function LoadoutPage({ p, l, busy, onToggle, onBack, onPickMedia,
     if (n && n !== l.name) patchLoadout(l.id, { name: n })
     else setName(l.name)
   }
-  /** Adding or removing a row's mod takes the row (and its focused button) away: focus goes to the same button on the
-   *  next row, or to Search mods to add when it was the last. */
+  /** adding or removing takes the row away, so focus moves to the same button on the next row, or to Search */
   const keepFocus = (e: React.MouseEvent<HTMLElement>, act: () => void) => {
     const button = e.currentTarget, row = button.closest('li')
     const next = (row?.nextElementSibling ?? row?.previousElementSibling)?.querySelector<HTMLElement>(`.${[...button.classList].join('.')}`)

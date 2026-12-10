@@ -1,6 +1,4 @@
-// repakxtra: installs and updates pressed while another one runs wait in line and run one at a time, in the order they
-// were pressed, so two never write the same files or read each other's progress. A failed one never holds the line.
-// Only the install itself is in line: its tags, loadout and source steps after it run beside the next one.
+// repakxtra: installs and updates pressed while another runs wait in line, one at a time; a failed one never holds the line
 let tail: Promise<void> = Promise.resolve()
 let ahead = 0
 
@@ -15,6 +13,5 @@ export function takeTurn<T>(run: () => Promise<T>, onTurn?: () => void): Promise
   return mine
 }
 
-/** Runs `f` once nothing runs or waits: after everything now in line has ended, so the next one's turn has begun and
- *  keeps what it set (the Library's bar, the Discord status). */
+/** runs `f` once nothing runs or waits, after the line ends: the next turn has begun and keeps what it set */
 export const whenIdle = (f: () => void) => { void tail.then(() => { if (!ahead) f() }) }

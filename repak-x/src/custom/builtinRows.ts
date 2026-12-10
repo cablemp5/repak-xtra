@@ -1,12 +1,9 @@
-// repakxtra: the built-in mods (xtra_builtins.rs, custom/BuiltinMods.tsx) as rows of the Library's list, with a blue
-// Built-in badge. Their switch turns the built-in on or off. They are not real library entries: never selected,
-// renamed, deleted, given a priority or put in loadouts, so App.tsx and ModsList.tsx check isBuiltin before those.
+// repakxtra: the built-in mods as Library rows: never selected, renamed, deleted, given a priority or put in loadouts
 import { useEffect, useMemo } from 'react'
 import { builtinAbout, loadBuiltins, useBuiltins } from './BuiltinMods'
 import { useUiPref } from './uiPrefs'
 
-/** One of this app's built-ins (its .pak under ~mods/.repakxtra-builtin), by path. Another app's built-ins in that
- *  folder are ordinary Library mods (xtra_builtins.rs is_own). */
+/** one of this app's built-ins by path; another app's built-ins in that folder are ordinary Library mods */
 export const isBuiltin = (path: string) => {
   const id = /[\\/]\.repakxtra-builtin[\\/]repakxtra-(.+?)_\d+_P\.[^.\\/]+$/i.exec(path)?.[1]
   return Boolean(id && builtinAbout(id))

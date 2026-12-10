@@ -1,7 +1,4 @@
-// repakxtra: a mod's Nexus Mods source, read off the archive name at install (xtra_nexus.rs) and kept in localStorage
-// under the mod's key (its name without on/off extension or priority suffix, like loadouts), so it survives switching,
-// priority changes and renames (App.tsx follows renames). Mods from anywhere else record nothing and show nothing.
-// Mods installed before that (or by another app) get theirs once, from the Nexus downloads still in Downloads.
+// repakxtra: a mod's Nexus source, read from the archive name at install and kept by mod name, so it survives on/off and renames
 import { useEffect, useSyncExternalStore } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { ExternalLink } from 'lucide-react'
@@ -19,10 +16,9 @@ type Store = Record<string, NexusSource>
 const STORAGE = 'repakxtra.nexusSources'
 const listeners = new Set<() => void>()
 const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l) } }
-// without the load priority: its _9999999_P suffix, and the ! that priority zero puts in front. Spaces and underscores
-// count as one: the Install dialog can turn an archive's casual_rogue into the mod casual rogue
+// the mod name without a leading ! or priority suffix, lowercase, with spaces and underscores counted as one
 const norm = (key: string) => key.replace(/^!+/, '').replace(/(_\d+_P)+$/i, '').toLowerCase().replace(/[\s_]+/g, '_')
-// keys saved before norm dropped the ! read as today's (a tiny object, so every read redoes it)
+// saved keys with a leading ! read as today's keys
 let parsed = { raw: '', store: {} as Store } // every Library row reads it: parsed once per change
 const read = (): Store => {
   const raw = savedItem(STORAGE) || '{}'
@@ -41,9 +37,7 @@ export const sourceOf = (path: string): NexusSource | undefined => read()[norm(n
 /** The saved sources as stored (a string, so it compares by value): changes whenever a source is recorded. */
 export const useNexusSources = () => useSyncExternalStore(subscribe, () => savedItem(STORAGE))
 
-/** After an install: each mod from a Nexus-named archive gets its source (an archive's paks all get the same one).
- *  Kept under the name the install panel showed and under each pak's own name: an archive holding one pak installs it
- *  under the pak's name, not the archive's. */
+/** after an install, each mod from a Nexus-named archive gets its source, kept under the panel's name and each pak's own name */
 export async function recordSources(installed: { path?: string; customName?: string; mod_name?: string }[]) {
   const fromArchive = installed.filter(m => m.path && /\.(zip|rar|7z)$/i.test(m.path))
   if (!fromArchive.length) return
@@ -60,9 +54,7 @@ export async function recordSources(installed: { path?: string; customName?: str
   if (changed) write(store)
 }
 
-/** The archive's source for exactly these installed mods (name keys): an update's mod, or the paks picked in the
- *  browser extension's installer under the names they got. Nothing else, so an archive's other paks keep theirs. A
- *  non-Nexus archive records nothing. */
+/** the source for exactly these installed mods, so an archive's other paks keep theirs; a non-Nexus archive records nothing */
 export async function recordSourceAs(archive: string, keys: string[]) {
   const [f] = await invoke<(Found | null)[]>('xtra_nexus_sources', { paths: [archive] }).catch(() => [])
   if (!f || !keys.length) return
@@ -75,9 +67,7 @@ export async function recordSourceAs(archive: string, keys: string[]) {
 const SCANNED = 'repakxtra.nexusScanned'
 let scanning = false
 
-/** Once (the first launch, or the first after an update brought this): each installed mod whose pak is in a Nexus
- *  download still in the Downloads folder gets that source, the newest upload when several hold it. A source already
- *  recorded at install is kept. */
+/** once per start or update: each mod whose pak is in a Nexus download still in Downloads gets that source, newest upload wins */
 export function useNexusScan(mods: { path: string }[]) {
   useEffect(() => {
     if (!mods.length || scanning || savedItem(SCANNED)) return
@@ -98,8 +88,7 @@ export function useNexusScan(mods: { path: string }[]) {
   }, [mods.length > 0]) // eslint-disable-line react-hooks/exhaustive-deps
 }
 
-/** A renamed mod keeps its source. */
-/** With several new keys each gets it (a VFX update and the original it kept). The old key goes unless it is one. */
+/** a renamed mod keeps its source; with several new keys each gets it, and the old key goes unless it is one of them */
 export function renameSource(oldKey: string, ...newKeys: string[]) {
   const store = read(), from = norm(oldKey), to = newKeys.map(norm)
   if (!store[from] || to.every(k => k === from)) return
@@ -109,8 +98,7 @@ export function renameSource(oldKey: string, ...newKeys: string[]) {
   write(store)
 }
 
-/** Sources follow mods Rust found renamed outside the app (xtra_fingerprints.rs, a mod's relinked_from), while no mod
- *  has the old name, one mod has the new one (sources are kept by name), and it has no source of its own. */
+/** sources follow mods Rust found renamed outside the app, when no mod has the old name and the new one has no source */
 export function followRelinks(mods: { path: string; relinked_from?: string; relink_held?: boolean }[], away: string[] | null = []) {
   if (!away || mods.some(m => m.relink_held)) return // a scan that may have missed a mod with the old name
   const count = new Map<string, number>()

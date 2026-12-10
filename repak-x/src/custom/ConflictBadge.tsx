@@ -1,6 +1,4 @@
-// repakxtra: the red Conflict badge of a Library row. Pointing at it, or reaching it with Tab, tints the rows of the
-// mods it clashes with (conflicts.ts, the pairs the background check already found: nothing is scanned here). Rows that
-// are not on screen change nothing. A click opens Check conflicts at its groups.
+// repakxtra: pointing at or tabbing to the badge tints the rows of the mods it clashes with, using the pairs already found
 import { useEffect, useState } from 'react'
 import { pointClash } from './conflicts'
 import { showConflicts } from './showInLibrary'

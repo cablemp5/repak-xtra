@@ -1,7 +1,4 @@
-// repakxtra: Replace file (a mod's update), in place of upstream's UpdateModModal (same props). The app's dialog: a title
-// naming the mod, the two files in one panel (now, then the new one), one choice for the name with what it changes, the
-// then Cancel and Replace. Never encrypted (Season 11's file check reports encrypted mods). Loadouts follow a new name (App.tsx
-// handleConfirmUpdate).
+// repakxtra: Replace file, the mod update dialog: both files side by side, one name choice, never for encrypted mods
 import { useState } from 'react'
 import { motion } from 'framer-motion'
 import { RefreshCw } from 'lucide-react'
@@ -21,8 +18,7 @@ type Props = {
 
 const fileOf = (path: string) => path.split(/[/\\]/).pop() || path
 
-/** The part of each name that differs (the rest is shared), widened to whole _ - . pieces so "v6" -> "v7" reads as such,
- *  not "6" -> "7". [start, end-from-the-right]. Pure. */
+/** the part of each name that differs, widened to whole _ - . pieces so v6 to v7 reads as such, not 6 to 7 */
 export function changed(a: string, b: string): [number, number] {
   if (a === b) return [a.length, 0]
   let p = 0

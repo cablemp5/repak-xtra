@@ -1,6 +1,4 @@
-// repakxtra: sidebar filters as T3-style rows. Heroes with portrait and count (skins expand under
-// their hero), types with a color dot and count, then Nexus (installed from Nexus Mods, nexusSource.tsx) and Project
-// Galacta with their logos. Everything is multi-select; one Clear resets them all.
+// repakxtra: sidebar filters as rows, all multi-select with one Clear; heroes, types, Nexus and Project Galacta
 import { useEffect, useMemo, useState } from 'react'
 import { Check, ChevronRight } from 'lucide-react'
 import { resolveHeroImage, useHeroImages } from '../utils/heroImages'
@@ -32,8 +30,7 @@ type Props = {
   loadingCount?: number
 }
 
-/** The rows each section showed after this folder's last read: the skeleton draws the same, so nothing moves when the
- *  details land unless the library changed. h: hero rows (with Multiple heroes and No hero), more: a Show all line, t: type rows */
+/** the rows each section showed after the folder's last read, so the skeleton matches and nothing moves when details land */
 type Shape = { h: number; more: boolean; t: number }
 const SHAPE_KEY = 'repakxtra.filters.shapes' // by mods folder
 const savedShapes = (): Record<string, Shape> => { try { return JSON.parse(localStorage.getItem(SHAPE_KEY) || '{}') ?? {} } catch { return {} } }
@@ -54,8 +51,7 @@ const skeletonRows = (n: number, round: boolean) => Array.from({ length: n }, (_
 
 const COLLAPSED_HEROES = 6
 const CLOSED_KEY = 'repakxtra.filters.closed' // the sections folded shut, kept between runs
-// A new user starts with every section shut, saved on the first run: anyone who used the app before keeps all of them
-// open, also with nothing saved here
+// new users start with every section shut, saved on first run; earlier users keep theirs open
 if (firstRun && savedItem(CLOSED_KEY) === null) try { localStorage.setItem(CLOSED_KEY, '["heroes","types"]') } catch { /* full: they start open */ }
 const GALACTA = 'Project Galacta'   // an additional category the classifier appends ("Skin [Project Galacta]")
 const SPECIAL: Record<string, string> = { __multi: 'Multiple heroes', __generic: 'No hero' }

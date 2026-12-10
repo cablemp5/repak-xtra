@@ -1,8 +1,4 @@
-// repakxtra: install progress for Setup and the guided setup (FirstRun.tsx), one look for every install: the signature
-// bypass, Project Galacta, the preview kit and Blender. The VFX Updater's look, in place of a
-// spinner): what is happening now in shimmer text (three words at most, longer is cut off in a card), how much has
-// downloaded ("38.0/108 MB"), and a thin bar under it, one for the whole install (GlideFill.tsx). A finished install says so for a moment
-// in green before the card's own state takes over.
+// repakxtra: one look for every install's progress: shimmer text (three words at most), the amount downloaded, one bar for the whole install
 import { useEffect, useRef, useState } from 'react'
 import { listen } from '@tauri-apps/api/event'
 import { Check } from 'lucide-react'
@@ -14,13 +10,11 @@ const DONE_MS = 2400
 const MB = (n: number) => (n >= 100 * 1048576 ? `${Math.round(n / 1048576)} MB` : `${(n / 1048576).toFixed(1)} MB`)
 const amountOf = (done: number, total: number) => (total ? `${MB(done).replace(' MB', '')}/${MB(total)}` : done ? MB(done) : undefined)
 
-/** An install's status line: what is happening (`text`), how far ("38.0/108 MB", `share` 0 to 1, the bar), which of the
- *  `steps` it is on (`at`, the bar while the size is unknown), or `done` (the finished line). */
+/** an install's status line: what is happening, how far (`share` 0 to 1 fills the bar), which step it is on, or the finished line */
 export function InstallTrack({ steps = [], at = 0, text, amount, share, done }: {
   steps?: string[]; at?: number; text: string; amount?: string; share: number | null; done?: string
 }) {
-  // one bar for the whole install: each step is an equal part of it, filled by its share when that is known. A step
-  // with no size to count starts at its part's beginning and the fill moves on toward its end by itself (GlideFill)
+  // one bar for the whole install: each step is an equal part, and a step with no size to count glides to the end of its part
   const parts = Math.max(steps.length, 1), part = Math.min(at, parts - 1)
   const pct = ((part + (share === null ? 0 : Math.min(1, Math.max(0, share)))) / parts) * 100
   return (

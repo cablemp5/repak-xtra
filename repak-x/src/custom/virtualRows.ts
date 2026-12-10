@@ -1,10 +1,4 @@
-// repakxtra: the Library list mounts only the rows near the viewport once it is long (ModsList.tsx). Measured at 2,000
-// mods every row mounted made a search or an on/off switch take 130 to 290 ms. The rest of the list is two spacers
-// whose heights stand in for the rows above and below, in the list's own flow (flex column or CSS grid), so the
-// cards keep their normal layout. Unlike the Asset Explorer (AssetTree.tsx) no row height is assumed: the step between
-// visual rows, the columns and the padding are read from the rows on screen after each render, and grid views count
-// visual rows (a whole row of cards at a time). Rows being renamed stay mounted, and the viewed mod is scrolled into
-// the mounted slice when it changes (arrow keys, a reveal from the Asset Explorer), so focus can land on it.
+// repakxtra: the Library list mounts only rows near the viewport once it is long; the rest is two spacers standing in for the rows above and below
 import { type RefObject, useLayoutEffect, useRef, useState } from 'react'
 import { focusPending } from './libraryFocus'
 
@@ -15,8 +9,7 @@ const FIRST = 60 // rows mounted before the first measurement
 
 export type Metrics = { cols: number; pitch: number; gap: number; offset: number; viewport: number }
 
-/** Pure: the mounted slice [start, end) of `count` items and the spacer heights above and below it. `pins` are item
- *  indices that must stay mounted (the slice grows to include them). */
+/** the slice grows to keep every index in `pins` mounted */
 export function rowWindow(count: number, m: Metrics, scrollTop: number, pins: number[] = []) {
   const rows = Math.ceil(count / m.cols)
   let first = Math.max(0, Math.floor((scrollTop - m.offset) / m.pitch) - OVERSCAN)
@@ -33,8 +26,7 @@ export function rowWindow(count: number, m: Metrics, scrollTop: number, pins: nu
   return { start: first * m.cols, end: Math.min(count, last * m.cols), top: space(first), bottom: space(rows - last) }
 }
 
-/** The sectioned list (librarySections.tsx): headings are visual rows of their own, and each section's cards start a new
- *  one. `row` and `head` are the steps of each kind, the gap included. */
+/** headings are rows of their own and each section starts a new row, `row` and `head` include the gap */
 export type SectionMetrics = { cols: number; row: number; head: number; gap: number; offset: number; viewport: number }
 /** Pure: the visual rows of a sectioned list: each one's first item, and its top (one past the last: the full height). */
 export function sectionLines(heads: boolean[], m: Pick<SectionMetrics, 'cols' | 'row' | 'head'>) {
@@ -82,8 +74,7 @@ export function scrollToShow(i: number, m: Metrics, scrollTop: number): number |
   return null
 }
 
-/** Reads the layout from the rows on screen: columns from the grid template, the step between visual rows from the
- *  first and last mounted card. Null while hidden (Home is showing) or with too few rows to tell. */
+/** reads the layout from the rows on screen: columns from the grid template, the row step from the first and last mounted card; null while hidden */
 function measure(el: HTMLElement): Metrics | null {
   if (!el.clientHeight) return null
   const cards = el.querySelectorAll<HTMLElement>(':scope > .mod-card, :scope > .mod-swipe')
@@ -97,8 +88,7 @@ function measure(el: HTMLElement): Metrics | null {
   return { cols, pitch, gap: parseFloat(cs.rowGap) || 0, offset: parseFloat(cs.paddingTop) || 0, viewport: el.clientHeight }
 }
 
-/** Reads a sectioned list's layout: every card of a view has one height, and so has every heading. Without a card on
- *  screen (all folded) the last row step stays. */
+/** reads a sectioned list's layout: every card of a view has one height, and so has every heading; a folded list keeps the last step */
 function measureSections(el: HTMLElement, was: SectionMetrics | null): SectionMetrics | null {
   if (!el.clientHeight) return null
   const cs = getComputedStyle(el)
@@ -118,9 +108,7 @@ const same = (a: Metrics | null, b: Metrics | null) =>
 const sameSections = (a: SectionMetrics | null, b: SectionMetrics | null) =>
   a === b || Boolean(a && b && a.cols === b.cols && Math.abs(a.row - b.row) < 0.5 && Math.abs(a.head - b.head) < 0.5 && a.gap === b.gap && a.offset === b.offset && a.viewport === b.viewport)
 
-/** The mounted slice for the list in `wrap` (its first child scrolls). The viewed mod (`viewedId`, at index `viewed`)
- *  is scrolled into the slice when it changes or the view switches, not when a filter or sort moves it. `pins` stay
- *  mounted. `heads` (which items are headings) makes it a sectioned list: `count` is its lines then. */
+/** the mounted slice for the list: the viewed mod is scrolled into it when it changes or the view switches, never when a filter moves it */
 export function useRowWindow(wrap: RefObject<HTMLElement | null>, count: number, mode: string, viewed: number, viewedId: string, pins: number[], heads: boolean[] | null = null) {
   const on = count >= WINDOW_FROM
   const [sections, setSections] = useState<SectionMetrics | null>(null)
@@ -156,8 +144,7 @@ export function useRowWindow(wrap: RefObject<HTMLElement | null>, count: number,
     ro.observe(el)
     return () => { el.removeEventListener('scroll', onScroll); ro.disconnect(); cancelAnimationFrame(queued) }
   }, [on, mode]) // the list element is remounted per view mode
-  // A newly viewed mod, or the viewed one after a view switch (the list starts at the top again), outside the slice:
-  // scroll to it, the next render mounts it. Measured here: the state may still hold the last view's layout.
+  // a viewed mod outside the slice is scrolled to here, measured now, since state may still hold the last view's layout
   useLayoutEffect(() => {
     const el = scroller()
     const key = `${mode}:${viewedId}`

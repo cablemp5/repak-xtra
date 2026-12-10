@@ -1,14 +1,10 @@
-// repakxtra: the Library's selection bar opens under the header when the first mod is checked and closes with the last,
-// pushing the list down or pulling it up by its own room. The list scrolls to make up for it, so the row you just
-// clicked stays under the cursor, but never so far that the row slides under the top of the list: near the top the
-// list scrolls only as much as keeps that row fully in view.
+// repakxtra: the selection bar opens under the header; the list scrolls to keep the clicked row under the cursor, never under the top edge
 
 let watched: HTMLElement | null = null
 let lastRoom = 0
 let lastShown = false // the Library was on screen at the last change: a view switch is not the bar opening
 let clicked: HTMLElement | null = null // the mod row the pointer last pressed (the click that opened or closed the bar)
-// The bar opened or closed since the Library was last hidden. Showing the Library again replays the bar's opening,
-// which is no checked change: the list kept its place (the Library tab and L keep the scroll) and must not move
+// showing the Library again replays the bar's opening, which is no checked change, so the list keeps its place
 let lastActive = false
 let toggled = false
 
@@ -21,7 +17,7 @@ const scale = (el: HTMLElement) => el.getBoundingClientRect().height / (el.offse
 const roomOf = (bar: HTMLElement) => {
   const h = bar.getBoundingClientRect().height
   const cs = getComputedStyle(bar)
-  if (!h || cs.position === 'absolute') return 0 // floating over the list (theme.css since 2026-10-30): nothing moves
+  if (!h || cs.position === 'absolute') return 0 // floating over the list (theme.css): nothing moves
   return h + (parseFloat(cs.marginTop) + parseFloat(cs.marginBottom)) * scale(bar)
 }
 

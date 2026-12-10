@@ -1,7 +1,4 @@
-// repakxtra: two sound mods that use the same sound bank cannot both play, the game loads one copy of a bank
-// (xtra_soundmerge.rs). Whenever a mod comes on (its switch, the selection bar, a loadout, an install), this checks it
-// against the mods that are on and says so in a toast, with Merge sounds one click away. Never for what was already on
-// when the app opened or the game folder changed, and not while Find the crashing mod switches mods.
+// repakxtra: two mods using one sound bank cannot both play, since the game loads one copy; checked whenever a mod comes on
 import { useEffect, useRef } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import type { useAlert } from '../components/AlertHandler'
@@ -24,9 +21,7 @@ const seen = (on: Mod[]): Seen => {
   for (const m of on) stamps.set(stamp(m), [...(stamps.get(stamp(m)) ?? []), base(m)])
   return { bases: new Set(on.map(base)), stamps }
 }
-/** The mods in `on` that no mod of `before` was: not the same file without its on or off ending, and not a mod that was
- *  on and is gone from the folder (`listed`, on or off) under its old name with the same size and date (a rename, a new
- *  priority, a move). Pure. */
+/** mods in `on` that no mod of `before` was: a renamed, re-prioritized or moved mod with the same size and date is not new */
 export const turnedOn = (before: Seen, on: Mod[], listed: Mod[] = on) => {
   const now = new Set(listed.map(base))
   return on.filter(m => !before.bases.has(base(m)) && !(before.stamps.get(stamp(m)) ?? []).some(b => !now.has(b)))
@@ -49,8 +44,7 @@ export function useSoundBankToast(mods: Mod[], folder: string, alert: ReturnType
   const current = useRef(new Set<string>()) // what is on now, for an answer that comes after the list changed again
   const folderNow = useRef(folder)
   folderNow.current = folder
-  /** Merge, asked again with what is on in the folder now (not the list on screen, which follows the folder a moment
-   *  later): a mod turned on since the toast can make the merge play over it. */
+  /** asked again with what is on in the folder now: a mod turned on since the toast can make the merge play over it */
   const merge = async (c: Clash) => {
     const failed = () => alert.warning('Merge not opened', 'The sound banks could not be checked. Try again in a moment.')
     const listed = await invoke<Mod[]>('get_pak_files').catch(() => null)
@@ -75,8 +69,7 @@ export function useSoundBankToast(mods: Mod[], folder: string, alert: ReturnType
     shown.current = shown.current.filter(s => { const still = s.mods.every(k => now.has(k)); if (!still) alert.dismissAlert(s.id); return still })
     if (readBisect()) return // its test switches mods back and forth: what it puts back was on before
     const was = known.current
-    // shortcut: an empty list is no start to compare with (it is empty while a folder loads), so the first mods installed
-    // into an empty folder are not checked against each other
+    // shortcut: an empty list is no baseline (a folder still loading), so mods installed into an empty folder are not checked against each other
     known.current = here.length ? { folder: root, on: seen(on) } : null
     if (!was || was.folder !== root) { fresh.current.clear(); return }
     for (const m of turnedOn(was.on, on, here)) fresh.current.add(modBase(norm(m.path)))
