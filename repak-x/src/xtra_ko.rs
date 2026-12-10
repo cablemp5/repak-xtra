@@ -22,8 +22,7 @@ pub(crate) fn paks(state: &State<'_, Arc<Mutex<AppState>>>) -> Result<PathBuf, S
     crate::xtra_broken::paks_dir(&mods).ok_or_else(|| "Set the game folder in Setup first.".to_string())
 }
 
-/// the folder for this game build and USMAP: other builds' folders would hand out old or wrongly read files
-/// `kind` keeps the hero logos and the editor apart, so two USMAPs never purge each other's folder
+/// per game build, USMAP and `kind`, so other builds never hand out stale files and two USMAPs never purge each other's folder
 fn build_dir(paks: &Path, usmap: &str, kind: &str) -> PathBuf {
     let dir = root().join(format!("{kind}{}-{}", crate::xtra_vfx::build_hash(paks), crate::xtra_vfx::usmap_hash(usmap)));
     if let Ok(entries) = std::fs::read_dir(root()) {
@@ -350,8 +349,7 @@ fn logo_png(paks: &Path, rel: &str) -> Option<Vec<u8>> {
     game_index(paks)?.png(rel, &crate::xtra_iostore_read::aes_key())
 }
 
-/// The reader's index of the game, None when Paks also holds containers the game did not ship (a mod or loader in it
-/// could win a path), so the caller uses UAssetTool, which reads only the game's own.
+/// None when Paks holds containers the game did not ship (a mod could win a path), so the caller falls back to UAssetTool
 fn game_index(paks: &Path) -> Option<Arc<crate::xtra_iostore_read::Index>> {
     let index = crate::xtra_iostore_read::Index::game(paks, &crate::xtra_iostore_read::aes_key()).ok()?;
     let own = index.containers().iter().all(|c| c.utoc().file_name().is_some_and(|n| crate::xtra_broken::is_game_container(&n.to_string_lossy())));
@@ -551,8 +549,7 @@ mod tests {
         (w, h, out)
     }
 
-    /// The reader against UAssetTool on the installed game: the same hero list and pixel-identical logos for every hero.
-    /// Run by hand with REPAKXTRA_BENCH_PAKS and REPAKXTRA_BENCH_USMAP set.
+    /// The reader matches UAssetTool's hero list and logos on the installed game (needs REPAKXTRA_BENCH_PAKS and REPAKXTRA_BENCH_USMAP)
     #[test]
     #[ignore = "reads the installed game, and UAssetTool"]
     fn ko_reader_matches_uasset_tool() {
