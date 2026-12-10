@@ -1,7 +1,7 @@
 // repakxtra: the app update and What's new dialogs; release notes render GitHub markdown without the auto-generated PR tails
 import type { ReactNode } from 'react'
 import { motion } from 'framer-motion'
-import { Check, Download, ExternalLink } from 'lucide-react'
+import { Download, ExternalLink } from 'lucide-react'
 import { REPAKXTRA_VERSION } from './version'
 import { GlideFill } from './GlideFill'
 import { useDialogFocus } from './dialogFocus'
@@ -92,7 +92,7 @@ export function UpdateModal({ isOpen, updateInfo, downloadProgress, downloadedPa
         </div>
         <div className="modal-body upd-body">
           {ready
-            ? <p className="upd-ready"><Check size={16} aria-hidden="true" />Downloaded. Install and restart closes {APP_NAME}, updates it, and opens v{updateInfo.latest}.</p>
+            ? <p className="upd-ready">Downloaded. Install and restart closes {APP_NAME}, updates it, and opens v{updateInfo.latest}.</p>
             : <ReleaseNotes text={updateInfo.changelog || ''} />}
         </div>
         {/* the notes stay to read while it downloads, the bar under them in view however far they scroll */}

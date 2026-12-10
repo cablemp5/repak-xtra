@@ -688,8 +688,11 @@ if (import.meta.env.DEV) {
     try { moveToDeleted(half, 'a') } catch { /* the second write failed */ }
     console.assert(ids(half) === 'a,b' && kept(half) === 'a' && reconcileDeleted(half).length === 0 && kept(half) === '', 'interrupted delete: the live one wins, its copy goes')
     const s = fake({ [STORAGE]: JSON.stringify([L2('a', { hotkey: 2, label: 'Gone' }), L2('b'), L2('c')]), [GROUPS]: '["Kept"]' })
+    const others = JSON.stringify([L2('b'), L2('c')]), groups = s.data[GROUPS]
     moveToDeleted(s, 'a', 1000)
     console.assert(ids(s) === 'b,c' && kept(s) === 'a', 'delete keeps a record')
+    console.assert(s.data[STORAGE] === others && s.data[GROUPS] === groups && Object.keys(s.data).sort().join() === [DELETED, GROUPS, STORAGE].sort().join(),
+      'deleting one loadout leaves the others, the collections, and every other saved key (mods are not in the store) as they were')
     s.setItem(STORAGE, JSON.stringify([L2('b', { hotkey: 2 }), L2('c')]))
     const r = restoreFromDeleted(s, 'a')
     const back = decode(s.getItem(STORAGE)!)

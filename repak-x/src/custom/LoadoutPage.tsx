@@ -2,8 +2,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { save as pickSavePath } from '@tauri-apps/plugin-dialog'
-import { ArrowLeft, Check, ChevronLeft, ChevronRight, Ellipsis, Pencil, Plus, Search, Trash2, X } from 'lucide-react'
+import { ArrowLeft, Check, ChevronLeft, ChevronRight, Ellipsis, Pencil, Plus, Search, X } from 'lucide-react'
 import Switch from '../components/ui/Switch'
+import ConfirmRow from './ConfirmRow'
 import { type LoadoutProps, deleteWithUndo } from './Loadouts'
 import { CardMedia, ModRow, typeClass } from './loadoutBits'
 import { deleteMedia } from './loadoutMedia'
@@ -36,8 +37,10 @@ const Keys = ({ n }: { n: number }) => <span className="lp-keys"><kbd>Ctrl</kbd>
 function MoreMenu({ items, danger, l, loadouts }: { items: MoreItem[]; danger: MoreItem; l: Loadout; loadouts: Loadout[] }) {
   const [open, setOpen] = useState(false)
   const [view, setView] = useState<'actions' | 'keys' | 'back'>('actions') // back: the actions again, after the keys
+  const [ask, setAsk] = useState(false) // Delete loadout asks first, pointing at the More button
   const keysView = view === 'keys'
   const wrap = useRef<HTMLDivElement>(null)
+  const moreBtn = useRef<HTMLButtonElement>(null)
   const slots = hotkeySlots(loadouts), mine = hotkeyOf(l, loadouts)
   const close = () => { setOpen(false); setView('actions'); wrap.current?.querySelector<HTMLButtonElement>('.lp-more-btn')?.focus() }
   useEffect(() => {
@@ -63,12 +66,11 @@ function MoreMenu({ items, danger, l, loadouts }: { items: MoreItem[]; danger: M
   const action = (it: MoreItem) => (
     <button key={it.label} type="button" role="menuitem" className={`xtra-item${it.danger ? ' is-danger' : ''}`} disabled={it.disabled} onClick={() => { close(); it.onClick() }}>
       {it.label}
-      {it.danger && <Trash2 size={14} className="context-menu-trash" aria-hidden="true" />}{/* the Library menu's Delete icon */}
     </button>
   )
   return (
     <div className="lp-more" ref={wrap}>
-      <button type="button" className="lo-text-btn lp-more-btn" aria-haspopup="menu" aria-expanded={open} onClick={() => { setOpen(v => !v); setView('actions') }} title="More actions">
+      <button type="button" ref={moreBtn} className="lo-text-btn lp-more-btn" aria-haspopup="menu" aria-expanded={open} onClick={() => { setOpen(v => !v); setView('actions') }} title="More actions">
         <Ellipsis size={15} /> More
       </button>
       {open && (
@@ -81,7 +83,7 @@ function MoreMenu({ items, danger, l, loadouts }: { items: MoreItem[]; danger: M
                 Hotkey
                 <span className="lp-more-value">{mine ? <Keys n={mine} /> : 'None'}<ChevronRight size={14} /></span>
               </button>
-              {action(danger)}
+              {action({ ...danger, onClick: () => setAsk(true) })}
             </div>
           ) : (
             <div className="lp-more-view is-keys" key="keys">
@@ -105,6 +107,8 @@ function MoreMenu({ items, danger, l, loadouts }: { items: MoreItem[]; danger: M
           )}
         </div>
       )}
+      {ask && <ConfirmRow text={`Delete ${l.name}?`} why="Its mods are not changed. It stays in Recently deleted for 7 days." yes="Delete" no="Keep"
+        anchor={moreBtn} onYes={() => { setAsk(false); danger.onClick() }} onNo={() => setAsk(false)} />}
     </div>
   )
 }
@@ -323,7 +327,7 @@ export default function LoadoutPage({ p, l, busy, onToggle, onBack, onPickMedia,
               { label: exporting ? 'Exporting…' : 'Export as zip', onClick: exportZip, disabled: exporting },
               ...(missing.length ? [{ label: `Remove ${plural(missing.length, 'missing mod')}`, onClick: dropMissing }] : []),
               ...(hasMedia ? [{ label: 'Remove image', onClick: removeImage }] : []),
-            ]} l={l} loadouts={loadouts} danger={{ label: 'Delete', danger: true, onClick: () => { if (deleteWithUndo(p, l)) onBack() } }} />
+            ]} l={l} loadouts={loadouts} danger={{ label: 'Delete loadout', danger: true, onClick: () => { if (deleteWithUndo(p, l)) onBack() } }} />
           </div>
         </div>
       </div>
