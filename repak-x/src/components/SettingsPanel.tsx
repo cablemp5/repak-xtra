@@ -5,7 +5,7 @@ import { WindowOpacitySection } from '../custom/WindowOpacity' // repakxtra
 import { UiScaleSection, MotionSection, InstallingSection, HeaderButtonsSection, SearchSection, ModPrefs, WarningPrefs, NewStripPref, SectionsPref, BuiltinsPref, AutoUpdatePref, resetUiPrefs } from '../custom/uiPrefs' // repakxtra
 import RecentlyDeleted from '../custom/RecentlyDeleted' // repakxtra: Settings > Recently deleted
 import CrashReports from '../custom/CrashReports' // repakxtra: Settings > Crash reports
-import { ArchiveRestore, BookOpen, Bug, ExternalLink, FileText, FolderOpen, FolderSearch, Gauge, GraduationCap, HardDrive, Keyboard, Library, LifeBuoy, List, Palette, RefreshCw, Rocket, RotateCcw, Settings, Settings2, SlidersHorizontal, Tags, TriangleAlert, Users, WandSparkles } from 'lucide-react' // repakxtra: one icon set, brand logos below stay
+import { ArchiveRestore, BookOpen, Bug, FileText, Folder, FolderOpen, GraduationCap, HardDrive, Keyboard, List, Palette, RefreshCw, RotateCcw, Settings, Settings2, TriangleAlert } from 'lucide-react' // repakxtra: one icon set, brand logos below stay
 import { useDialogFocus } from '../custom/dialogFocus' // repakxtra
 import { SettingsSearch, matches, useSettingsFilter } from '../custom/settingsSearch' // repakxtra: Settings search
 import { NeedsGalacta, useNeedsGalacta } from '../custom/galactaLock' // repakxtra
@@ -230,9 +230,9 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
           </nav>
 
           <div className="modal-body settings-content" key={searching ? 'search' : activeCategory} ref={contentRef}>
-            {searching && labelOnlyMatches.map(({ id, label, icon: Icon }) => (
+            {searching && labelOnlyMatches.map(({ id, label }) => (
               <div key={id} className="setting-section">
-                <h3 className="setting-icon-label"><Icon size={18} aria-hidden="true" />{label}</h3>
+                <h3>{label}</h3>
                 <div className="setting-group">
                   <div><button type="button" className="action-btn" onClick={() => openPage(id)}>Open {label}</button></div>
                 </div>
@@ -243,7 +243,7 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
               <>
                 {mark('general')}
                 <div className="setting-section">
-                  <h3 className="setting-icon-label"><FolderOpen size={18} aria-hidden="true" />Mods folder</h3>
+                  <h3>Mods folder</h3>
                   <div className="setting-group">
                     <p className="setting-hint">Your game's mods folder path.</p>
                     <div className="combined-input-group">
@@ -262,7 +262,6 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
                           className="action-btn"
                           title="Find the game's mods folder"
                         >
-                          <WandSparkles size={16} aria-hidden="true" />
                           {isGamePathLoading ? 'Detecting…' : 'Auto-detect'}
                         </button>
                         <button
@@ -270,12 +269,12 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
                           className="action-btn icon-only"
                           title="Browse for the folder" aria-label="Browse for the folder"
                         >
-                          <FolderSearch size={16} />
+                          <Folder size={16} />
                         </button>
                         <button type="button" className="action-btn icon-only" disabled={!gamePath}
                           title="Open selected mods folder" aria-label="Open selected mods folder"
                           onClick={() => void invoke('open_in_explorer', { path: gamePath }).catch(e => alert.warning('Could not open mods folder', String(e)))}>
-                          <ExternalLink size={16} />
+                          <FolderOpen size={16} />
                         </button>
                       </div>
                     </div>
@@ -286,7 +285,7 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
                 </div>
 
                 <div className="setting-section">
-                  <h3 className="setting-icon-label"><Rocket size={18} aria-hidden="true" />Launcher</h3>
+                  <h3>Launcher</h3>
                   <div className="setting-group">
                     <p className="setting-hint">Which launcher Launch uses.</p>
 
@@ -317,7 +316,7 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
                 </div>
 
                 <div className="setting-section">
-                  <h3 className="setting-icon-label"><Gauge size={18} aria-hidden="true" />Performance</h3>
+                  <h3>Performance</h3>
                   <div className="setting-group">
                     <div className="setting-item">
                       <Checkbox
@@ -354,7 +353,7 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
                 <ShortcutSetting />{/* repakxtra: desktop shortcut */}
 
                 <div className="setting-section">
-                  <h3 className="setting-icon-label"><RefreshCw size={18} aria-hidden="true" />Updates</h3>
+                  <h3>Updates</h3>
                   <div className="setting-group">
                     <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
                       <button
@@ -420,7 +419,7 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
                 {mark('library')}
                 <InstallingSection />
                 <div className="setting-section">{/* repakxtra: every badge and tag on a mod, in one place */}
-                  <h3 className="setting-icon-label"><Tags size={18} aria-hidden="true" />On each mod</h3>
+                  <h3>On each mod</h3>
                   <div className="setting-group">
                     <div className="setting-item">
                       <Checkbox checked={showHeroIcons} onChange={(checked: boolean) => live('showHeroIcons', setShowHeroIcons)(checked)}>
@@ -443,7 +442,7 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
                 <WarningPrefs />{/* repakxtra */}
 
                 <div className="setting-section">
-                  <h3 className="setting-icon-label"><Library size={18} aria-hidden="true" />Library</h3>
+                  <h3>Library</h3>
                   <div className="setting-group">
                     <div className="setting-item">
                       <Checkbox checked={hideSuffix} onChange={(checked: boolean) => live('hideSuffix', setHideSuffix)(checked)}>
@@ -469,7 +468,7 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
                 <PreviewRimSetting />{/* repakxtra: rim light on previews, with the other look-of-a-mod settings */}
 
                 <div className="setting-section">
-                  <h3 className="setting-icon-label"><SlidersHorizontal size={18} aria-hidden="true" />Advanced</h3>
+                  <h3>Advanced</h3>
                   <div className="setting-group">
                     <div className="setting-item">
                       <Checkbox
@@ -545,7 +544,7 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
               <>
                 {mark('help')}
                 <div className="setting-section">
-                  <h3 className="setting-icon-label"><LifeBuoy size={18} aria-hidden="true" />Help</h3>
+                  <h3>Help</h3>
                   <div className="setting-group">{/* repakxtra: a label, a gray note and a button per row, like the other sections */}
                     <div className="xs-row">
                       <div className="xs-text">
@@ -576,7 +575,7 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
                 </div>
 
                 <div className="setting-section">
-                  <h3 className="setting-icon-label"><Users size={18} aria-hidden="true" />Community</h3>
+                  <h3>Community</h3>
                   <div className="setting-group">
                     <p className="setting-subtext xs-note">{/* repakxtra: one gray note like the other sections */}
                       For help, bug reports, or ideas, join a Discord server: cable's for {APP_NAME}, or Repak X's for the app it is built on.
@@ -617,7 +616,7 @@ function ResetInterface({ onReset }: { onReset: () => void }) {
   const close = () => { restoreFocus.current = true; setSure(false) }
   return (
     <div className="setting-section">
-      <h3 className="setting-icon-label"><RotateCcw size={18} aria-hidden="true" />Reset</h3>
+      <h3>Reset</h3>
       <div className="setting-group">
         <p className="setting-hint">Puts every setting on the Interface and Library pages back to how {APP_NAME} starts. Your mods folder, launcher, loadouts, and mods stay as they are.</p>
         <div><button ref={btnRef} type="button" className="action-btn settings-reset-btn" onClick={() => setSure(true)}><RotateCcw size={15} aria-hidden="true" /> Reset Interface and Library to defaults</button></div>

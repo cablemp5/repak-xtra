@@ -10,7 +10,7 @@
 .su-modal .ins-rows .ins-row { padding: 8px !important; border-radius: 0 !important; }
 .ins-icon { flex: none; display: grid; place-items: center; width: 16px; color: var(--text-secondary); }
 .ins-row .su-part-text b { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.ins-row .su-part-text .ins-why { margin: 0; font-size: 12px; }
+.ins-row .su-part-text .ins-why { margin: 0; font-size: var(--fs-small); }
 .ins-row .su-part-text { overflow: hidden; }
 .ins-path { overflow: hidden; text-overflow: ellipsis; }
 .ins-use { color: color-mix(in srgb, var(--accent-primary), white 30%); }

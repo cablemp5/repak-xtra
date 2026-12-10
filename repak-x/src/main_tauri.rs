@@ -58,6 +58,7 @@ mod xtra_repair; // repakxtra: Settings > Check app files and Repair
 mod xtra_migrate; // repakxtra: a zip copy's move to the installed copy (shortcuts, the old folder's note)
 mod xtra_conflicts; // repakxtra: conflict comparison by normalized asset path, cached file lists
 mod xtra_container; // repakxtra: the check a decrypted mod passes before it goes in
+mod xtra_iostore_read; // repakxtra: IoStore containers read directly (file lists, chunks, imports, textures)
 mod xtra_installs; // repakxtra: the game installs found, and the recommended one
 mod xtra_heroes; // repakxtra: the hero and skin folder of an asset path
 mod xtra_game; // repakxtra: the game update notice
