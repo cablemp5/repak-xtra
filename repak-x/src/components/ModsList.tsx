@@ -17,7 +17,7 @@ import { VerdictBadge } from '../custom/VerdictBadge' // repakxtra
 import { UnreadableBadge, useUnreadable } from '../custom/unreadable' // repakxtra
 import { RiskBadge, useRisk } from '../custom/safetyScan' // repakxtra
 import { isBuiltin } from '../custom/builtinRows' // repakxtra
-import { BuiltinIcon, builtinReadiness, revealBuiltin, useBuiltins } from '../custom/BuiltinMods' // repakxtra
+import { BuiltinIcon, builtinReadiness, useBuiltins } from '../custom/BuiltinMods' // repakxtra
 import { NexusTag } from '../custom/nexusSource' // repakxtra
 import { LoadoutTag } from '../custom/LoadoutTag' // repakxtra
 import { useVfxUpdating } from '../custom/vfx/quick' // repakxtra
@@ -33,7 +33,6 @@ import { heroLabel } from '../custom/silhouettes' // repakxtra
 import { useRowWindow } from '../custom/virtualRows' // repakxtra: long lists mount only the rows near the viewport
 import SwipeDelete from '../custom/SwipeDelete' // repakxtra: list rows swipe left to delete
 import { useListReflow } from '../custom/listReflow' // repakxtra: slide rows into place after deletion or restoration
-import { APP_NAME } from '../custom/edition' // repakxtra
 import { useModDrag } from '../custom/modDrag' // repakxtra: drag mods onto a folder in the folder tree
 import './ModDetailsPanel.css'
 import { modBase, rowName } from '../custom/loadoutIdentity' // repakxtra
@@ -440,7 +439,7 @@ const ModItem = memo(function ModItem({
             </div>
 
             {/* Hero icon + Mod Type Badge + Tags row */}
-            {((heroImage && showHeroIcons && isCardView) || (showModType && category) || tags.length > 0 || conflicting || showSize || builtin || verdict || unreadable || modDetails?.is_encrypted /* repakxtra */) ? (
+            {((heroImage && showHeroIcons && isCardView) || (showModType && category) || tags.length > 0 || conflicting || showSize || builtinStatus || verdict || unreadable || modDetails?.is_encrypted /* repakxtra */) ? (
                 <div className="mod-tags-row">
                     {heroImage && showHeroIcons && isCardView && (
                         isMultiHero && heroesList.length > 0 ? (
@@ -515,10 +514,6 @@ const ModItem = memo(function ModItem({
                     {verdict && <VerdictBadge path={mod.path} verdict={verdict} />}
                     {unreadable && <UnreadableBadge path={mod.path} name={mod.custom_name} />}{/* repakxtra */}
                     {risk && <RiskBadge path={mod.path} risk={risk} name={mod.custom_name} />}
-                    {builtin && (
-                        <button type="button" className="mod-type-badge builtin-badge" title={`Made by ${APP_NAME} from your game files. Open it on Home to change it`}
-                            onClick={(e) => { e.stopPropagation(); revealBuiltin(mod.builtin) }}>Built-in</button>
-                    )}
                     {builtinStatus && <span className="bi-status" title={builtinStatus}><span>{builtinStatus}</span></span>}
                     <NexusTag path={mod.path} />{/* repakxtra: installed from Nexus Mods (custom/nexusSource.tsx), right of the file size */}
                     {modDetails?.is_encrypted && <span className="mod-type-badge mod-lock" title="Encrypted. The game's Season 11 check reports it, and Project Galacta skips it. The Mod Updater decrypts it."><Lock size={9} aria-hidden="true" />Encrypted</span>}{/* repakxtra: Settings > On each mod hides it */}

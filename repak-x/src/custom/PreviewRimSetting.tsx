@@ -1,12 +1,13 @@
 // repakxtra: rim light for preview renders (xtra_previews.rs), applied only to previews made after a change; also the 3D outline
 import { useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { Sun } from 'lucide-react'
 import Checkbox from '../components/ui/Checkbox'
 import { LOOK_SWITCHES, setViewerOutline, viewerOutlineOn } from './viewerOutline'
+import { setPref, useUiPref } from './uiPrefs'
 
 export function PreviewRimSetting() {
   const [on, setOn] = useState(false)
+  const cardsOver = useUiPref('cards-over')
   const [changed, setChanged] = useState(false)
   const [outline, setOutline] = useState(viewerOutlineOn)
   useEffect(() => {
@@ -21,12 +22,16 @@ export function PreviewRimSetting() {
   }
   return (
     <div className="setting-section">
-      <h3 className="setting-icon-label"><Sun size={18} aria-hidden="true" />Previews</h3>
+      <h3>Previews</h3>
       <div className="setting-group">
         <div className="setting-item">
           <Checkbox checked={on} onChange={change}><span>Rim lighting</span></Checkbox>
           <p className="setting-subtext">A bright edge light along the model's right side, like the in-game model viewer. It applies to previews made from now on.</p>
           {changed && <p className="setting-subtext" role="status">Saved. Regenerate your previews to see the change.</p>}
+        </div>
+        <div className="setting-item">
+          <Checkbox checked={cardsOver} onChange={(next: boolean) => setPref('cards-over', next)}><span>Cleaner loadout cards (N)</span></Checkbox>
+          <p className="setting-subtext">Loadout cards put their names on a fade at the bottom of the picture instead of under it.</p>
         </div>
         {LOOK_SWITCHES && <div className="setting-item">
           <Checkbox checked={outline} onChange={(next: boolean) => { setOutline(next); setViewerOutline(next) }}><span>Outline in 3D</span></Checkbox>

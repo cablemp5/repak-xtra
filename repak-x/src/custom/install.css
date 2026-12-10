@@ -18,11 +18,11 @@
 .ip-cover-shape.is-ko-logo { inset: 18% 8%; transform: scale(1.2); mask-size: contain; -webkit-mask-size: contain; }
 /* The note in the middle of the tile, straight on the shape */
 .ip-cover-note { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
-  padding: 0 12px; text-align: center; font-size: 12px; line-height: 1.35; color: var(--text-secondary); }
+  padding: 0 12px; text-align: center; font-size: var(--fs-small); line-height: 1.35; color: var(--text-secondary); }
 .ip-cover.is-preview .ip-cover-note { color: var(--text-primary); }
 /* A preview coming: the hero's shape, and a quiet centered note on it (icon, then Renders / after install) */
 .ip-cover-after { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
-  text-align: center; font-size: 12px; font-weight: 500; line-height: 1.3; color: var(--text-secondary); }
+  text-align: center; font-size: var(--fs-small); font-weight: 500; line-height: 1.3; color: var(--text-secondary); }
 .ip-cover-after svg.lucide { width: 16px !important; height: 16px !important; margin-bottom: 4px; color: var(--text-secondary); }
 /* No preview coming: the three other covers its page offers, as icons over one line */
 .ip-cover:not(.is-preview) .ip-cover-note { gap: 8px; color: var(--text-secondary); font-weight: 500; }
@@ -34,7 +34,7 @@
 .ip-target { position: relative; align-self: flex-start; margin-left: -8px; }
 .ip-target-btn { display: inline-flex !important; align-items: center; gap: 4px; height: 32px !important; min-height: 0 !important; padding: 0 8px !important;
   border: none !important; border-radius: 7px !important; background: transparent !important; cursor: pointer; max-width: 100%;
-  font-size: 14px !important; font-weight: 600 !important; letter-spacing: 0.01em; color: var(--text-secondary) !important;
+  font-size: var(--fs-group) !important; font-weight: 600 !important; letter-spacing: 0.01em; color: var(--text-secondary) !important;
   transition: color 0.15s ease, background 0.15s ease; }
 .ip-target-btn:hover, .ip-target-btn[aria-expanded="true"] { color: var(--text-primary) !important; background: var(--quiet-hover) !important; }
 .ip-target-btn svg.lucide { flex: none; width: 16px !important; height: 16px !important; opacity: 0.8; transition: transform 0.15s ease; }
@@ -53,10 +53,10 @@
 /* + New loadout and its line stay pinned at the foot while the loadouts scroll, like the Collection dropdown's + New collection */
 .ip-target-menu .ip-target-group:last-child:not(:first-child) { position: sticky; bottom: -4px; padding-bottom: 4px; margin-bottom: -4px; background: var(--bg-dark); }
 .ip-coll-name { height: 32px; width: 180px; padding: 0 12px; border-radius: var(--quiet-radius); border: 1px solid rgba(255, 255, 255, 0.16);
-  background: var(--field-bg); color: var(--text-primary); font: 500 13px var(--font-primary); outline: none; }
-.ip-modal .custom-dropdown-trigger { height: 32px !important; min-height: 0 !important; font-size: 13px !important; }
+  background: var(--field-bg); color: var(--text-primary); font: 500 var(--fs-body) var(--font-primary); outline: none; }
+.ip-modal .custom-dropdown-trigger { height: 32px !important; min-height: 0 !important; font-size: var(--fs-body) !important; }
 .ip-title-wrap { display: flex; align-items: center; gap: 4px; min-width: 0; }
-.ip-title { min-width: 0; margin: 0 -8px; padding: 2px 8px; font: 600 24px/1.2 var(--font-primary); letter-spacing: -0.02em; color: var(--text-primary);
+.ip-title { min-width: 0; margin: 0 -8px; padding: 2px 8px; font: 600 var(--fs-title)/1.2 var(--font-primary); letter-spacing: -0.02em; color: var(--text-primary);
   background: transparent; border: 1px solid transparent; border-radius: 8px; outline: none; }
 .ip-title-wrap .ip-title { flex: 0 1 auto; field-sizing: content; min-width: 4ch; max-width: 100%; }   /* as wide as the name: the pencil follows it */
 /* the name reads as a text box: the quiet outline always, brighter on hover (focused, it keeps its resting border, theme.css) */
@@ -66,11 +66,11 @@
 .ip-title.is-static { margin: 0; padding: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ip-pen { flex: none; margin-left: 8px; width: 28px; height: 28px !important; color: var(--text-secondary) !important; }
 .ip-pen:hover { color: var(--text-primary) !important; }
-.ip-meta { margin: 0; font-size: 13px; font-weight: 600; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ip-meta { margin: 0; font-size: var(--fs-body); font-weight: 600; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ip-settings { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-top: 4px; }
-.ip-setting { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-secondary); }
-.ip-check span { font-size: 13px; font-weight: 500; color: var(--text-primary); }
-.ip-setup { height: 32px !important; font-size: 13px !important; }
+.ip-setting { display: flex; align-items: center; gap: 8px; font-size: var(--fs-small); color: var(--text-secondary); }
+.ip-check span { font-size: var(--fs-body); font-weight: 500; color: var(--text-primary); }
+.ip-setup { height: 32px !important; font-size: var(--fs-body) !important; }
 
 /* No loadout: just the install, with the way back */
 .ip-plain-head { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 24px 56px 20px 24px; border-bottom: 1px solid var(--panel-border); }
@@ -79,11 +79,11 @@
 
 .ip-body { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 24px 16px; scrollbar-gutter: stable; }
 .ip-section { margin: 12px 0 8px !important; }
-.ip-empty { margin: 24px 0; color: var(--text-secondary); font-size: 13px; text-align: center; }
+.ip-empty { margin: 24px 0; color: var(--text-secondary); font-size: var(--fs-body); text-align: center; }
 .ip-note { display: flex; align-items: center; gap: 16px; margin: 12px 0 4px; padding: 12px 16px; border-radius: 10px; background: var(--quiet-hover); }
 .ip-note div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.ip-note strong { font-size: 13px; font-weight: 600; color: var(--text-primary); }
-.ip-note span { font-size: 13px; color: var(--text-secondary); line-height: 1.45; }
+.ip-note strong { font-size: var(--fs-body); font-weight: 600; color: var(--text-primary); }
+.ip-note span { font-size: var(--fs-body); color: var(--text-secondary); line-height: 1.45; }
 .ip-note .lo-text-btn { flex: none; }
 
 .ip-rows { list-style: none; margin: 0; padding: 0; border: 1px solid var(--panel-border); border-radius: 12px; overflow: hidden; }
@@ -95,18 +95,18 @@
   border: none !important; background: transparent !important; text-align: left; cursor: pointer; color: var(--text-primary) !important; }
 .ip-row-open:disabled { cursor: default; }
 .ip-row-hero { flex: none; width: 24px; height: 24px; border-radius: 50%; object-fit: cover; background: var(--bg-light); }
-.ip-row-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; }
+.ip-row-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-group); font-weight: 600; }
 .ip-leave { flex: none; width: 28px; height: 28px !important; color: var(--text-secondary) !important; }
 /* Advanced: the word and its chevron, right after the type tag */
 .ip-row-advanced { flex: none; display: inline-flex !important; align-items: center; gap: 4px; height: 28px !important; min-height: 0 !important;
   margin-left: 4px; padding: 0 8px 0 8px !important; border: none !important; border-radius: 6px !important; background: transparent !important;
-  font-size: 12px !important; font-weight: 500 !important; color: var(--text-secondary) !important; cursor: pointer; }
+  font-size: var(--fs-small) !important; font-weight: 500 !important; color: var(--text-secondary) !important; cursor: pointer; }
 .ip-row-advanced:hover:not(:disabled), .ip-row-advanced[aria-expanded="true"] { color: var(--text-primary) !important; background: var(--quiet-hover) !important; }
 .ip-row-advanced:disabled { visibility: hidden; }
 .ip-leave { opacity: 0; transition: opacity 0.15s ease; }
 .ip-row:hover .ip-leave, .ip-leave:focus-visible { opacity: 1; }
 .ip-leave:hover { color: var(--text-primary) !important; }
-.ip-add-back { height: 28px !important; padding: 0 12px !important; font-size: 12px !important; }
+.ip-add-back { height: 28px !important; padding: 0 12px !important; font-size: var(--fs-small) !important; }
 .ip-row-caret { transition: transform 0.2s var(--acc-ease, ease); }
 .ip-row.is-open .ip-row-caret { transform: rotate(180deg); }
 .ip-row.is-off .ip-row-hero, .ip-row.is-off .ip-row-name, .ip-row.is-off .ip-badges { opacity: 0.4; }
@@ -116,7 +116,7 @@
 .ip-row-main > .ip-leave, .ip-row-main > .ip-add-back { margin-right: 4px; }
 .ip-badges .character-badge, .ip-badges .category-badge, .ip-badges .additional-badge, .ip-badges .no-uassets-badge {
   flex: none; height: 24px; box-sizing: border-box; display: inline-flex !important; align-items: center; gap: 8px;
-  padding: 0 8px !important; border-radius: 6px !important; font-size: 12px !important; font-weight: 500 !important; line-height: 1 !important; white-space: nowrap; }
+  padding: 0 8px !important; border-radius: 6px !important; font-size: var(--fs-small) !important; font-weight: 500 !important; line-height: 1 !important; white-space: nowrap; }
 .ip-badges .character-badge img { width: 16px; height: 16px; border-radius: 4px; object-fit: cover; margin: 0 !important; }
 
 /* A row's details: file name and folder, then the four switches */
@@ -126,11 +126,11 @@
   border: 1px solid var(--panel-border); transition: border-color 0.15s ease; cursor: text; }
 .ip-name-wrap:hover { border-color: rgba(255, 255, 255, 0.12); }
 .ip-name { flex: 1; min-width: 0; height: 100%; padding: 0 0 0 12px !important; border: none !important; background: transparent !important;
-  font: 500 13px var(--font-primary) !important; color: var(--text-primary) !important; outline: none !important; box-shadow: none !important; }
+  font: 500 var(--fs-body) var(--font-primary) !important; color: var(--text-primary) !important; outline: none !important; box-shadow: none !important; }
 .ip-name::placeholder { color: var(--text-secondary); opacity: 1; }
-.ip-suffix { flex: none; padding: 0 12px 0 2px; font: 12px var(--font-mono); color: var(--text-secondary); opacity: 0.7; user-select: none; }
+.ip-suffix { flex: none; padding: 0 12px 0 2px; font: var(--fs-small) var(--font-mono); color: var(--text-secondary); opacity: 0.7; user-select: none; }
 .ip-field { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.ip-label { font-size: 12px; color: var(--text-secondary); flex: none; }
+.ip-label { font-size: var(--fs-small); color: var(--text-secondary); flex: none; }
 .ip-field .custom-dropdown-container { min-width: 160px; max-width: 260px; }
 
 /* The four switches, each in its own color as on the Library install card */
@@ -143,8 +143,8 @@
 .ip-switches .repak-toggle { --tile: var(--accent-primary); }
 .ip-switches .install-toggle:hover:not(.locked) { background: color-mix(in srgb, var(--tile, #888), transparent 91%) !important; border-color: color-mix(in srgb, var(--tile, #888), transparent 66%) !important; }
 .ip-switches .install-toggle.active { background: color-mix(in srgb, var(--tile, #888), transparent 87%) !important; border-color: color-mix(in srgb, var(--tile, #888), transparent 52%) !important; }
-.ip-switches .install-toggle .install-toggle__label { color: color-mix(in srgb, var(--tile, #888), white 30%) !important; font-size: 13px !important; line-height: 1.3; white-space: normal; }
-.ip-switches .install-toggle .install-toggle__hint { font-size: 12px !important; line-height: 1.4; }
+.ip-switches .install-toggle .install-toggle__label { color: color-mix(in srgb, var(--tile, #888), white 30%) !important; font-size: var(--fs-body) !important; line-height: 1.3; white-space: normal; }
+.ip-switches .install-toggle .install-toggle__hint { font-size: var(--fs-small) !important; line-height: 1.4; }
 .ip-switches .install-toggle__text { gap: 2px !important; }
 .ip-switches .install-toggle .repakx-switch-control { margin-right: 0 !important; }   /* the label's own gap (12px) is the only space after the switch: 12px each side */
 .ip-switches .install-toggle { gap: 12px !important; }
@@ -155,9 +155,9 @@
 .ip-foot { display: flex; align-items: center; gap: 12px; padding: 12px 24px !important; border-top: 1px solid var(--panel-border); }
 /* Install without a loadout: a real (quiet) button on the left, away from Cancel and Install */
 .lo-text-btn.ip-plain { margin-right: auto; }
-.ip-folder { font: 600 12px var(--font-mono); color: var(--text-primary); }
+.ip-folder { font: 600 var(--fs-small) var(--font-mono); color: var(--text-primary); }
 .ip-foot .btn-primary { width: auto !important; flex: none; min-width: 112px; height: 32px !important; min-height: 0 !important;
-  padding: 0 16px !important; font-size: 13px !important; font-weight: 600 !important; border-radius: 8px !important; }
+  padding: 0 16px !important; font-size: var(--fs-body) !important; font-weight: 600 !important; border-radius: 8px !important; }
 
 @media (max-width: 640px) {
   .ip-hero { flex-direction: column; padding-right: 24px; }

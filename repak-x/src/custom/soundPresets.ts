@@ -1,7 +1,6 @@
 // repakxtra: built-in sounds: recordings already leveled to -16.8 LUFS, the rest rendered from oscillators and noise to match
 import xpOrb from '../assets/builtin-sounds/minecraft-xp-orb.flac'
 import pickUp from '../assets/builtin-sounds/minecraft-pick-up.flac'
-import successChime from '../assets/builtin-sounds/success-chime.flac'
 import osuHit from '../assets/builtin-sounds/osu-hit.flac'
 import elimination from '../assets/builtin-sounds/blizzard-elimination.flac'
 import pvzKill from '../assets/builtin-sounds/pvz-kill.flac'
@@ -35,24 +34,12 @@ function noise(c: Ctx, o: { at?: number; dur: number; gain?: number; filter: Biq
   src.start(t)
 }
 
-/** An FM bell: a carrier whose brightness (the modulator's depth) dies away faster than its ring. */
-function bell(c: Ctx, f: number, dur: number, at = 0, gain = 0.45) {
-  const car = c.createOscillator(), mod = c.createOscillator(), depth = c.createGain(), g = c.createGain()
-  car.frequency.value = f; mod.frequency.value = f * 3.5
-  depth.gain.setValueAtTime(f * 1.2, at); depth.gain.exponentialRampToValueAtTime(1, at + dur * 0.6)
-  g.gain.setValueAtTime(0.0001, at); g.gain.exponentialRampToValueAtTime(gain, at + 0.004); g.gain.exponentialRampToValueAtTime(0.0001, at + dur)
-  mod.connect(depth).connect(car.frequency)
-  car.connect(g).connect(c.destination)
-  for (const o of [car, mod]) { o.start(at); o.stop(at + dur + 0.02) }
-}
-
 /** A built-in sound: a recording (`file`, a bundled URL) or a recipe (`make`, rendered for `seconds`). */
 export type Preset = { id: string; name: string } & ({ file: string } | { seconds: number; make: (c: Ctx) => void })
 
 export const PRESETS: Preset[] = [
   { id: 'xp-orb', name: 'Minecraft XP Orb', file: xpOrb },
   { id: 'pick-up', name: 'Minecraft Pick up', file: pickUp },
-  { id: 'success', name: 'Success chime', file: successChime },
   { id: 'osu-hit', name: 'Osu Hit', file: osuHit },
   { id: 'overwatch-elimination', name: 'Overwatch Elimination', file: elimination },
   { id: 'pvz-kill', name: 'PVZ Kill', file: pvzKill },
@@ -60,13 +47,15 @@ export const PRESETS: Preset[] = [
     tone(c, { f: 320, to: 1500, sweep: 0.035, dur: 0.07, gain: 0.7, attack: 0.001 }); noise(c, { dur: 0.004, filter: 'highpass', f: 3000, gain: 0.25 }) } },
   { id: 'chime', name: 'Glass chime', seconds: 1, make: c => {
     [1568, 1976, 2349].forEach((f, i) => tone(c, { f, at: i * 0.06, dur: 0.8, gain: 0.3 })) } },
-  { id: 'levelup', name: 'Level up', seconds: 0.9, make: c => {
-    [523, 659, 784, 1047].forEach((f, i) => tone(c, { type: 'triangle', f, at: i * 0.07, dur: i === 3 ? 0.6 : 0.18, gain: 0.4 })) } },
+  { id: 'tick', name: 'Soft tick', seconds: 0.05, make: c => {
+    noise(c, { dur: 0.005, filter: 'highpass', f: 4000, gain: 0.6 }); tone(c, { f: 2400, dur: 0.012, gain: 0.25, attack: 0.001 }) } },
   { id: 'marimba', name: 'Marimba knock', seconds: 0.4, make: c => {
     tone(c, { f: 523, dur: 0.3, gain: 0.55, attack: 0.001 }); tone(c, { f: 2093, dur: 0.06, gain: 0.15, attack: 0.001 }) } },
   { id: 'zap', name: 'Laser zap', seconds: 0.25, make: c => {
     const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 4000; lp.connect(c.destination)
     tone(c, { type: 'sawtooth', f: 1800, to: 150, dur: 0.2, gain: 0.3, attack: 0.001 }, lp) } },
+  { id: 'thunk', name: 'Heavy thunk', seconds: 0.3, make: c => {
+    tone(c, { f: 140, to: 50, sweep: 0.18, dur: 0.25, gain: 0.8, attack: 0.001 }); noise(c, { dur: 0.025, filter: 'lowpass', f: 900, gain: 0.6 }) } },
   { id: 'crit', name: 'Critical ding', seconds: 0.5, make: c => {
     noise(c, { dur: 0.006, filter: 'highpass', f: 3000, gain: 0.4 }); tone(c, { type: 'square', f: 1319, dur: 0.05, gain: 0.12, attack: 0.001 }); tone(c, { f: 2637, at: 0.01, dur: 0.4, gain: 0.4, attack: 0.001 }) } },
 ]
