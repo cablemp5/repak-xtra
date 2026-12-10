@@ -1,5 +1,4 @@
-/* repakxtra: the update and "What's new" dialogs (UpdateDialogs.tsx). Same build as Setup and Capture: hairline sections,
-   a 16px title with a quiet sub line, 32px buttons, blue only for the primary action. */
+/* repakxtra: same build as Setup and Capture, so the update dialogs match them */
 .upd-modal { width: min(520px, 92vw) !important; max-width: none !important; max-height: 86vh; display: flex; flex-direction: column; padding: 0 !important; }
 .upd-modal .modal-header { padding: 16px 20px !important; border-bottom: 1px solid var(--panel-border); align-items: flex-start; }
 .upd-modal .modal-header h2 { margin: 0; font-size: 16px !important; font-weight: 600; }

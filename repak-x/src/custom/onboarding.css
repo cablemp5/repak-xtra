@@ -1,6 +1,4 @@
-/* repakxtra: the first-launch flow's pages (custom/FirstRun.tsx). Every page wears the welcome page's look (welcome.css): its big title and lede, and
-   pictures on the same .wi-stage panels, so the flow reads as one piece. Animations off: theme.css zeroes every
-   animation, so each page and each folder row simply shows its finished state. */
+/* repakxtra: animations are off here because theme.css zeroes them, so each page shows its finished state */
 
 /* Room for a picture beside the steps; the welcome page shares the width */
 .modal-content.fr-modal { width: min(860px, 94vw) !important; }
@@ -36,8 +34,7 @@
 .ob-choices:has(> .ob-choice:only-of-type) > .ob-choice { width: min(100%, 308px); }
 .ob-choices:has(> .ob-choice:only-of-type) > .fr-hint { text-align: center; }
 
-/* Pictures for the cards: loadouts fanned out (no switches, they are pictures here), an empty card to fill, an empty
-   slot for downloads, and Smart loadouts sorting loose mods into two looks */
+/* pictures only: fanned loadouts have no switches */
 .ob-fan { display: flex; align-items: center; justify-content: center; }
 .ob-fan .wi-card { width: 86px; margin: 0 -12px; box-shadow: 0 8px 18px -10px rgba(0, 0, 0, 0.8); transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1); }
 .ob-fan .wi-card-body { display: none; }
@@ -89,13 +86,10 @@
 .ob-col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .ob-col .fr-steps { padding: 0 !important; }
 .ob-col .fr-step { padding: 12px 0; align-items: start; }
-/* number (or check) and button in the middle of their step, title and text together: the line between
-   steps is theme.css's, drawn for a ring in the row's middle */
+/* the number or check sits centered in its step, since theme.css draws the line through the row's middle */
 .ob-col .fr-step :is(.fr-num, .fr-action) { align-self: center; }
 .ob-all { align-self: flex-start; width: auto !important; height: 36px !important; min-height: 0 !important; padding: 0 18px !important; }
-/* The game folder as a file tree: no card, the folder open (its caret down), the two files under it on a guide line */
-/* The game folder as Windows Explorer's navigation pane draws it (option 1): the folder open,
-   its files well indented with typed icons, a blue bar and wash on the row going in, the status in its own column */
+/* the game folder reads like Windows Explorer's navigation pane: open folder, indented files, status column */
 .ob-tree, .ob-tree ul { list-style: none; margin: 0; padding: 0; }
 .ob-tree { align-self: center; display: flex; flex-direction: column; gap: 2px; padding: 14px 12px; border: 1px solid var(--panel-border); border-radius: 12px; background: var(--bg-darker); }
 .ob-tree-kids ul { display: flex; flex-direction: column; gap: 2px; }
@@ -131,7 +125,6 @@
 .ob-status .ob-done { gap: 12px; font-size: 18px; font-weight: 600; line-height: 1.4; letter-spacing: -0.01em; }   /* the page's whole result: said large */
 .ob-status .ob-done > svg.lucide { width: 22px !important; height: 22px !important; margin-top: 2px; }
 
-/* The first mod: one drop zone */
 .ob-drop { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 260px; box-sizing: border-box; margin-top: 8px; padding: 28px 24px 24px; text-align: center;
   border: 1.5px dashed var(--panel-border); border-radius: 16px; background: var(--bg-darker); }
 .modal-content.fr-modal .ob-drop .ob-drop-icon svg.lucide { width: 22px !important; height: 22px !important; }   /* past the app's 16px icon size */
@@ -148,8 +141,7 @@
 .ob-drop .ob-done { margin-top: 14px; font-size: 13px; }
 .ob-next { display: inline-flex !important; align-items: center; justify-content: center; gap: 7px; }
 
-/* Make it yours: settings as cards, each with a picture of what it does and its control at the foot, so the three line
-   up; sounds across the bottom */
+/* the controls sit at each card's foot, so the three line up across the row */
 .ob-prefs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding-top: 6px; }
 .ob-pref { display: flex; flex-direction: column; min-width: 0; overflow: hidden; border: 1px solid var(--panel-border); border-radius: 14px; background: var(--bg-darker); }
 .ob-pref .ob-stage { height: 110px; border: none; border-bottom: 1px solid var(--panel-border); border-radius: 0; }
@@ -164,11 +156,10 @@
 .ob-pref-action :is(.btn-primary, .lo-text-btn) { width: auto !important; height: 32px !important; min-height: 0 !important; padding: 0 14px !important; white-space: nowrap;
   box-sizing: border-box !important; border-width: 1px !important; border-radius: 8px !important; font: 600 13px/1 var(--font-primary) !important; }   /* one size for every card's button */
 .ob-pref-action .btn-primary:not(.is-working) { border-color: transparent !important; }
-/* the outlined button beside the blue one: its edge a little brighter, so it reads as the same 32px (the faint panel border
-   melted into the card and made it look shorter) */
+/* a brighter edge keeps the outlined button reading as the same 32px as the blue one beside it */
 .ob-pref-action .lo-text-btn:not(.is-working) { border-color: rgba(255, 255, 255, 0.14) !important; }
 .ob-ok { display: inline-flex; align-items: center; gap: 6px; height: 32px; font-size: 13px; font-weight: 600; color: #3ecf6e; }
-.ob-pref-text .fr-admin { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* one line */   /* the system prompt, said before it shows */
+.ob-pref-text .fr-admin { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fr-admin svg { flex: none; color: #f5a524; }   /* the app's warning amber: a heads-up, on the icon only */
 .ob-pref-text .fr-admin.is-waiting { color: #f5a524; }   /* Windows is asking now: the whole line */
 .ob-pref .su-track { margin: 4px 0 0; }
@@ -199,10 +190,7 @@
 .ob-seg button[aria-checked="true"] { color: var(--text-primary); background: rgba(255, 255, 255, 0.07); font-weight: 600; }
 .app .ob-seg button:focus-visible { outline: none !important; color: var(--text-primary); }   /* no loud ring: focus reads like hover */
 
-/* App sounds (option D): choose on the left, listen on the right, one card split by a rule
-   (Common Region). Each pack says what it sounds like, so picking needs no listening (Hick). In the app's own look: the
-   text as in the cards above, rows like the app's list rows (the picked one lit, no radio dot), the keys its quiet
-   buttons, on a picture strip's background */
+/* each pack says what it sounds like, so picking needs no listening */
 .ob-pref.ob-sound-band { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); grid-column: 1 / -1; }
 .ob-sound-pick { display: flex; flex-direction: column; gap: 6px; padding: 14px 16px 16px; border-right: 1px solid var(--panel-border); }
 .ob-sound-pick h3 { margin: 0; font-size: 15px; font-weight: 700; color: var(--text-primary); }
@@ -213,7 +201,7 @@
   transition: color 0.15s, background 0.15s; }
 .ob-sound-list button:hover { color: var(--text-primary); background: var(--quiet-hover); }
 .ob-sound-list button[aria-checked="true"] { color: var(--text-primary); background: rgba(255, 255, 255, 0.07); font-weight: 600; }
-.ob-sound-list button > span { display: inline-flex; align-items: center; gap: 9px; }   /* each pack's icon before its name */
+.ob-sound-list button > span { display: inline-flex; align-items: center; gap: 9px; }
 .ob-sound-list button svg { flex: none; color: var(--text-secondary); }
 .ob-sound-list button[aria-checked="true"] svg { color: var(--text-primary); }
 .ob-sound-list small { font-size: 12.5px; font-weight: 400; color: var(--text-secondary); }

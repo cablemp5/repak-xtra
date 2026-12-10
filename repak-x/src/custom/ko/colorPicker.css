@@ -1,5 +1,4 @@
-/* repakxtra: the color picker (ColorPicker.tsx), shared by the KO Editor and a loadout's typed card */
-/* the app's buttons carry a 36px floor and their own padding: the swatch and dots set theirs outright */
+/* repakxtra: the app's buttons have a 36px floor and their own padding, so the swatch sets its own size */
 .kcp-swatch { flex: none; width: 24px; height: 24px !important; min-height: 0 !important; padding: 0 !important; border: 0 !important; border-radius: 6px !important; background: none !important; cursor: pointer;
   transition: border-color var(--text-swap-dur) var(--text-swap-ease), transform 150ms var(--toggle-ease); }
 .kcp-swatch:hover:not(:disabled), .kcp-swatch[aria-expanded="true"] { transform: scale(1.08); }

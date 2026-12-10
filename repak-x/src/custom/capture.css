@@ -1,5 +1,4 @@
-/* repakxtra: "Capture preview in game" dialog (CapturePreview.tsx). Same build as Setup: hairline sections, 32px
-   buttons, blue only for state (the listening dot) and the primary action. */
+/* repakxtra: the capture dialog shares the Setup look, blue only for the listening state and the primary action */
 .cp-modal { width: min(640px, 92vw) !important; max-width: none !important; max-height: 90vh; display: flex; flex-direction: column; padding: 0 !important; }
 .cp-modal .modal-header { padding: 16px 20px !important; border-bottom: 1px solid var(--panel-border); align-items: flex-start; }
 .cp-modal .modal-header h2 { margin: 0; font-size: 16px !important; font-weight: 600; }
@@ -13,8 +12,7 @@
 .cp-how .cp-example-frame { grid-area: pic; }
 .cp-how .cp-example figcaption { grid-area: cap; }
 .cp-how .cp-steps { grid-area: steps; }
-/* The steps: each number in the shared ring (theme.css .nx-step-n), a thin line down to the next, the words beside it
-   on 22px lines (a keycap fits inside one), level with the ring */
+/* the step words sit on 22px lines, so a keycap fits inside one line */
 .cp-steps { margin: 0; padding: 0; list-style: none; counter-reset: cp; display: flex; flex-direction: column; gap: 20px; }
 .cp-steps li { position: relative; counter-increment: cp; display: grid; grid-template-columns: 28px minmax(0, 1fr); column-gap: 12px; align-items: start;
   font-size: 13px; line-height: 22px; color: var(--text-primary); }
@@ -22,8 +20,7 @@
 .cp-steps li > span { padding-top: 4px; }
 .cp-steps li:not(:last-child)::after { content: ''; position: absolute; left: 13.5px; top: 34px; bottom: -12px; width: 1px; background: var(--panel-border); }
 .cp-keys { display: inline-flex; align-items: center; margin: 0 2px; vertical-align: 1px; }
-/* Keycaps keep their own line height (the shortcuts screen's 21px), not the step's 22px lines, so a step with keys
-   stays the height of one without */
+/* keycaps keep their own line height, so a step with keys is no taller than one without */
 .cp-modal kbd { line-height: normal; }
 
 /* The listening line: on the footer's left, dot, words and keys on one line */

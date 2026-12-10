@@ -1,6 +1,4 @@
-/* repakxtra: the Smart loadouts page (custom/SmartLoadouts.tsx). A head with the action; in Advanced a rules bar, then two
-   panes: the proposed loadouts on the left, the picked one on the right (its name, one line on why, its tools, the looks it
-   took in, its mods). Quiet like the rest of the app: the accent marks only the words that group and the primary action. */
+/* repakxtra: accent only on the group words and the primary action, so the page stays quiet */
 .sl-screen { overflow: hidden; }
 .sl-page { container-type: inline-size; --sl-inset: 28px; --sl-gap: 20px; --sl-gap-md: 12px; --sl-gap-sm: 8px; --sl-ctl: 32px;   /* the page's one scale: outer inset, group gap, tight gap, control height */
   flex: 1; min-height: 0; display: flex; flex-direction: column; animation: t-page-from-right var(--page-slide-dur) var(--page-slide-ease) backwards; }
@@ -93,7 +91,7 @@
   font: 500 12px var(--font-primary) !important; color: var(--text-primary) !important; transition: border-color 150ms ease; }
 .sl-word:hover { border-color: color-mix(in srgb, var(--accent-primary), transparent 15%) !important; }
 .sl-link { height: auto !important; min-height: 0 !important; padding: 0 !important; border: none !important; background: transparent !important; cursor: pointer;
-  font: 500 13px var(--font-primary) !important; color: color-mix(in srgb, var(--text-secondary), var(--text-primary) 35%) !important; text-decoration: none; transition: color 150ms ease; }   /* plain words, brighter on hover */
+  font: 500 13px var(--font-primary) !important; color: color-mix(in srgb, var(--text-secondary), var(--text-primary) 35%) !important; text-decoration: none; transition: color 150ms ease; }
 .sl-link:hover:not(:disabled) { color: var(--text-primary) !important; }
 
 /* its mods, one line each: tick, the name with its grouping words marked, Move to on hover */
@@ -139,9 +137,7 @@
   .sl-panes { grid-template-columns: 220px minmax(0, 1fr); }
 }
 
-/* The simple view: the loadouts it found as one quiet list (a tick, the hero, the name, how many mods), in columns when there
-   is room. Rows on the page itself, no panel behind them; each row's hover fill shows its reach. The rows reach 10px past
-   the page's inset so their ticks line up with the count above */
+/* rows reach 10px past the page inset so their ticks line up with the count above */
 .sl-simple { flex: 1; min-height: 0; overflow-y: auto; padding: var(--sl-gap) var(--sl-inset) var(--sl-inset); }
 .sl-simple-head { padding: 0 0 var(--sl-gap-sm); }
 .sl-tiles { list-style: none; margin: 0 -12px; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); column-gap: 4px; row-gap: 0; }

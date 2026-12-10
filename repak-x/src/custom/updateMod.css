@@ -1,5 +1,4 @@
-/* repakxtra: the Update mod dialog (custom/UpdateModDialog.tsx), on the update dialog's frame (updates.css): 20px insets,
-   a ruled header and footer, 32px controls */
+/* repakxtra: on the update dialog's frame, so the two dialogs keep one look */
 .um-modal { width: min(520px, 92vw) !important; max-width: none !important; max-height: 86vh; display: flex; flex-direction: column; padding: 0 !important; }
 .um-modal .modal-header { padding: 16px 20px !important; border-bottom: 1px solid var(--panel-border); align-items: flex-start; }
 .um-head-text { min-width: 0; }

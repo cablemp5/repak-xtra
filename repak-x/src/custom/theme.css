@@ -1,7 +1,4 @@
-/* repakxtra: quiet "pro tool" theme modeled on T3 Code (neutral greys, hairline borders, no glow).
-   Loaded after every upstream stylesheet. The accent color only marks state: enabled, checked,
-   focus. Upstream files stay untouched so X-zant's updates merge cleanly. Dark theme only;
-   light theme keeps the upstream look. */
+/* repakxtra: loaded after every upstream stylesheet, and upstream files stay untouched so their updates merge */
 
 :root:not([data-theme="light"]) {
   --bg-darkest: #0a0a0a;
@@ -30,8 +27,7 @@
   --quiet-active: rgba(255, 255, 255, 0.07);
   --quiet-radius: 8px;
   --focus-ring: color-mix(in srgb, var(--accent-primary), white 25%);
-  /* T3 Code primary (oklch 0.571 0.21 264). !important beats the accent the app sets inline from
-     Settings, so no red anywhere; the accent picker no longer applies in dark mode. */
+  /* !important beats the accent the app sets inline, so no setting can bring red back */
   --accent-primary: var(--accent-base) !important;
   --accent-secondary: var(--accent-base) !important;
   --accent-gradient: var(--accent-base) !important;
@@ -63,7 +59,6 @@ body, .app { font-family: var(--font-primary); font-size: 14px; }
 .btn-vfx, .log-drawer-header, .log-drawer-header *, .vfx-updater, [class*="vfx-updater"] { font-family: var(--font-primary) !important; }
 .log-scroll, .log-line, .log-empty, .file-item, .file-tree, .path-input, .code-input, code, pre, kbd { font-family: var(--font-mono) !important; font-size: 12px; }
 
-/* ---------- browser surfaces ---------- */
 :root:not([data-theme="light"]) body { background: var(--bg-darkest); }
 button, input, select, textarea, .MuiButton-root { font-family: inherit !important; }
 ::selection { background: color-mix(in srgb, var(--accent-primary), transparent 60%); color: #fff; }
@@ -73,8 +68,7 @@ button, input, select, textarea, .MuiButton-root { font-family: inherit !importa
   outline-offset: 2px !important;
 }
 .app .mod-name-button:focus-visible { outline-offset: 0 !important; border-radius: 4px; }
-/* A checkbox: its button is the box itself (the 36px button floor made it a tall strip, and the ring a 20x40 rectangle round
-   a 16px box). Focus is a soft accent halo that follows the box's own corners, a dark gap first so it reads on any row */
+/* the box is the button itself, so focus is a halo that follows the box's own corners */
 .repakx-checkbox:not(.disabled):hover .repakx-checkbox-box { transform: none; } /* hover is the border color only (Checkbox.css also scales it) */
 .repakx-checkbox-control { min-height: 0 !important; height: auto !important; border-radius: 4px; }
 .app .repakx-checkbox-control:focus-visible, .vf-window .repakx-checkbox-control:focus-visible { outline: none !important; }
@@ -85,11 +79,9 @@ button, input, select, textarea, .MuiButton-root { font-family: inherit !importa
 }
 /* A dialog that takes focus itself (tabIndex -1, so keys reach it) gets no ring: a ring round the whole box reads as an error border */
 .app [role="dialog"][tabindex="-1"]:focus-visible, .vf-window .op-modal:focus-visible { outline: none !important; }
-/* Read by screen readers, never seen: dialog names, toast announcements (toastA11y.tsx), a mod's folder beside a twin name.
-   clip beside clip-path: the older form, which layout checks that skip hidden text still look for */
+/* clip sits beside clip-path, since layout checks skip hidden text by the older clip form */
 .xtra-sr-only { position: absolute !important; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
 
-/* ---------- header ---------- */
 .titlebar, .header {
   background: var(--bg-darkest) !important;
   border-bottom: 1px solid var(--panel-border) !important;
@@ -143,8 +135,7 @@ button, input, select, textarea, .MuiButton-root { font-family: inherit !importa
 /* Settings is icon only (its tooltip names it): square, the icon centered. Tools shows its name like the rest */
 .header-actions-right [data-tour="settings-btn"] { width: 36px; padding: 0 !important; justify-content: center; }   /* 36: the buttons' min-height */
 .header-actions-right .btn-vfx::before, .header-actions-right .btn-vfx::after { display: none !important; }
-/* Settings > Header buttons > Icons only (uiPrefs.tsx header-icons): every header button the same square as Tools, its
-   name gone (the tooltip says what it does), and the Library's Asset Explorer too */
+/* icons only: the labels go and the tooltips say what each button does */
 html[data-show-header-icons] :is(.header-actions-right .hdr-label, .btn-asset-explorer .btn-label) { display: none !important; }
 html[data-show-header-icons] .header-actions-right .btn-settings { width: 36px; padding: 0 !important; justify-content: center; }
 html[data-show-header-icons] .header-actions-right .btn-vfx svg { margin-right: 0 !important; }
@@ -155,13 +146,12 @@ html[data-show-header-icons] .header-actions-right .btn-vfx svg { margin-right: 
   color: #0a0a0a !important;
 }
 .header-actions-right .btn-settings[data-launch="idle"] svg { color: #0a0a0a; }
-/* Game running: the warning amber (it was grey with a red glow) */
+/* game running uses the warning amber, the app's heads-up color */
 .header-actions-right .btn-settings[data-launch="running"] .blink-icon { filter: none; }
 .header-actions-right .btn-settings[data-launch="running"] .blink-icon svg { color: #f5a524; }
 [data-theme="light"] .header-actions-right .btn-settings[data-launch="running"] .blink-icon svg { color: #9a5b00; }
 .header-actions-right .btn-settings[data-launch="idle"]:hover { background: #fff !important; }
 
-/* ---------- search, sort, tags, install ---------- */
 .main-action-bar { gap: 8px; height: 36px; align-items: center; }
 .main-action-bar .action-controls, .main-action-bar [aria-label="add mods button group"] { height: 36px; align-items: center; }
 .main-action-bar .search-wrapper { padding: 0 4px 0 8px !important; height: 36px; min-height: 0; box-sizing: border-box; }   /* 36px like the Loadouts and Nexus Mods rows */
@@ -181,8 +171,7 @@ html[data-show-header-icons] .header-actions-right .btn-vfx svg { margin-right: 
 .main-search-input { background: transparent !important; border: none !important; font-size: 14px; caret-color: var(--text-primary); }   /* white, not the accent blue, as every other field */
 .custom-dropdown-trigger { font-size: 13px !important; font-weight: 500 !important; }
 .custom-dropdown-trigger:hover { background: var(--bg-dark) !important; }
-/* The dropdown arrow upstream draws as a background image: the background shorthands above wiped it and left its 40px
-   of right padding empty (the Sort button's gap). Drawn again, in the secondary grey */
+/* the background shorthands above wipe the arrow upstream draws, so it is drawn again here */
 .custom-dropdown-trigger, .custom-dropdown-trigger:hover { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='%238f8f8f' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E") !important;
   background-repeat: no-repeat !important; background-position: right 12px center !important; background-size: 16px 16px !important; }
 .custom-dropdown-icon svg { color: var(--text-secondary) !important; }
@@ -206,9 +195,7 @@ html[data-show-header-icons] .header-actions-right .btn-vfx svg { margin-right: 
 [aria-label="add mods button group"] .MuiButton-root { justify-content: flex-start !important; gap: 8px; min-width: 0 !important; line-height: 1 !important; }
 [aria-label="add mods button group"] .MuiButton-root svg.lucide { width: 16px !important; height: 16px !important; margin: 0 !important; flex: none; }
 
-/* The Library's Install (custom/InstallButton.tsx): the page's one primary action, in the app's primary blue like Done
-   and Install elsewhere, at the action bar's 40px and radius. One control: the words pick mod files, the arrow end
-   (split by a faint line) opens Install a folder */
+/* one control: the words pick mod files, the arrow end opens Install a folder */
 .install-btn { position: relative; display: inline-flex; height: 40px; flex: none; border-radius: var(--quiet-radius); background: var(--accent-primary);
   box-sizing: border-box; transition: background 0.15s ease; }
 .install-btn:hover { background: color-mix(in srgb, var(--accent-primary), white 8%); }
@@ -223,7 +210,6 @@ html[data-show-header-icons] .header-actions-right .btn-vfx svg { margin-right: 
 .install-btn-menu .xtra-item { gap: 8px; }
 .install-btn-menu small { margin-left: auto; color: var(--text-secondary); }
 
-/* ---------- panels ---------- */
 .left-sidebar, .center-header {
   background: transparent !important;
   border: none !important;
@@ -241,10 +227,8 @@ html[data-show-header-icons] .header-actions-right .btn-vfx svg { margin-right: 
 .folder-tree .node-content.selected { background: var(--quiet-active); color: var(--text-primary); }
 .folder-tree .folder-icon { color: var(--text-secondary); }
 
-/* ---------- filter panel (custom/FilterPanel.tsx) ---------- */
 .sidebar-filters { padding: 12px 8px 8px !important; overflow-y: auto; }
-/* Until the divider is dragged, Filters takes the room it needs and Folders the rest (at least its first two rows). The old
-   35vh cap hid Types below the fold while Folders sat mostly empty */
+/* Filters takes what it needs and Folders the rest, so Types never hides below the fold */
 .sidebar-filters.auto ~ .folder-list { flex: 1 1 auto; min-height: 76px; }
 .filter-panel { display: flex; flex-direction: column; gap: 1px; }
 /* The head keeps one height (30px, room for Clear) with or without it, so picking a filter never moves the list under it */
@@ -256,10 +240,7 @@ html[data-show-header-icons] .header-actions-right .btn-vfx svg { margin-right: 
   color: var(--text-secondary) !important; font-size: 12px !important; font-weight: 500 !important; line-height: 1 !important; }
 .fp-clear:hover { color: var(--text-primary) !important; background: var(--quiet-hover) !important; }
 .fp-section-label { padding: 12px 8px 4px; font-size: 11px; font-weight: 500; color: var(--text-secondary); }
-/* Heroes and Types fold shut from their label: the whole line is the button, its chevron at the right edge in line with
-   the hero rows' skin chevrons, turned down while open */
-/* a little room between the Heroes heading and its first hero, only there. A margin inside the panel: a padding on it kept
-   its 4px while the section was shut, so the headings were not evenly spaced */
+/* the whole heading line folds the section, and the margin sits inside the panel so headings stay evenly spaced */
 .filter-panel > .fp-section-btn:first-of-type + .t-acc-panel > .t-acc-panel-inner > :first-child { margin-top: 4px; }
 .fp-section-btn { display: flex !important; align-items: center; gap: 8px; width: 100%; height: auto !important; min-height: 0 !important;
   margin: 0 !important; border: none !important; border-radius: 6px !important; background: transparent !important; cursor: pointer;
@@ -325,7 +306,6 @@ html[data-show-header-icons] .header-actions-right .btn-vfx svg { margin-right: 
 .folder-tree .node-content.selected { color: var(--text-primary); }
 .folder-count { font-size: 12px; color: var(--text-secondary) !important; opacity: 1 !important; }
 
-/* ---------- list header ---------- */
 .center-header { padding: 12px 16px !important; flex-wrap: wrap !important; row-gap: 12px !important; }
 /* Title + state filter never shrink; when the details panel narrows the header, actions wrap below */
 .center-header .header-title { display: flex; align-items: center; gap: 16px; min-width: 0; }
@@ -336,8 +316,7 @@ html[data-show-header-icons] .header-actions-right .btn-vfx svg { margin-right: 
 @container modheader (max-width: 960px) {
   .center-header .header-actions .btn-label { display: none; }
 }
-/* Narrower still (the details panel is open): the view buttons fold into one menu (custom/ViewModeMenu.tsx), so the
-   title, the state tabs and the buttons keep to one row */
+/* with the details panel open, the view buttons fold into one menu so the row fits */
 .view-menu { position: relative; display: none; }
 .center-header .view-menu-btn { gap: 2px !important; height: 36px !important; min-height: 0 !important; padding: 0 8px 0 8px !important; }
 .xtra-menu.view-menu-list { right: 0; width: 200px; }
@@ -349,24 +328,20 @@ html[data-show-header-icons] .header-actions-right .btn-vfx svg { margin-right: 
   .center-header .view-switcher { display: none; }
   .center-header .view-menu { display: block; }
 }
-/* Too narrow for one row even then: the title and the buttons share the top row (buttons stay top right), the state
-   tabs get the row under them, never the buttons wrapping alone */
+/* state tabs take the row under the title, so the buttons never wrap alone */
 @container modheader (max-width: 690px) {
   .center-header > .header-title { display: contents; }
   .center-header .header-title h2 { order: 0; flex: 1 1 0; min-width: 0; }
   .center-header > .header-actions { order: 1; }
   .center-header .header-title .mod-state { order: 2; flex: 0 0 auto; margin: 0; }
 }
-/* The state filter folded into its menu (custom/ModStateFilter.tsx folds it when the tabs would not fit): the title,
-   the menu and the buttons keep to one row while they fit, the title giving way. Past that the buttons take the row under
-   them, and only wrap among themselves when that row is too narrow too: nothing ever lies over anything */
+/* past the fold, the buttons take the row under the title and wrap only among themselves */
 .center-header:has(.mod-state.is-folded) { column-gap: 4px !important; }   /* the buttons' own gap: with the details panel open it is what keeps one row */
 .center-header:has(.mod-state.is-folded) > .header-title { display: flex !important; flex: 1 0 auto; min-width: 0; }
 .center-header:has(.mod-state.is-folded) .header-title h2 { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .center-header:has(.mod-state.is-folded) > .header-actions { flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; }
 .center-header:has(.mod-state.is-folded) .header-title-name { flex-shrink: 0; }   /* the folder name stays whole, the filter part shortens */
-/* too tight for both: the All/On/Off button leads, the sidebar shows the open folder. Out of the flow but still laid out,
-   so ModStateFilter's fold check keeps measuring the title's full width (display: none measured 0 and flipped it every frame) */
+/* still laid out but hidden, so the fold check keeps measuring the full title width */
 .center-header:has(.mod-state.is-folded) .header-title h2 { position: absolute; visibility: hidden; pointer-events: none; }
 .mod-state { position: relative; display: inline-flex; }
 .mod-state.is-folded .mod-state-filter { position: absolute; visibility: hidden; pointer-events: none; }   /* kept for its width and the 1/2/3 keys */
@@ -417,11 +392,9 @@ html[data-show-header-icons] .header-actions-right .btn-vfx svg { margin-right: 
 .mod-state-count { font-variant-numeric: tabular-nums; color: var(--text-secondary); }
 .mod-state-filter button[aria-pressed="true"] .mod-state-count { color: var(--text-primary); }
 
-/* ---------- mod rows ---------- */
 .mod-card .hold-delete { display: none; }
 .mod-list-grid.view-list { gap: 0 !important; }
-/* A loadout section's heading in the list (librarySections.tsx): the Mod Updater's group heading on a line of its own, its
-   caret in the checkbox column, more room above than under it */
+/* the heading spans the full row, so its caret lines up with the checkbox column */
 .lib-head { grid-column: 1 / -1; flex: none !important; box-sizing: border-box; height: 40px; padding: 6px 12px 2px 14px; }
 .lib-head .vf-grp-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lib-head .vf-grp-count { flex: none; }
@@ -435,8 +408,7 @@ html[data-show-header-icons] .header-actions-right .btn-vfx svg { margin-right: 
 .mod-list-spacer { grid-column: 1 / -1; flex: none; pointer-events: none; }
 /* the browser's scroll anchoring would move the list each time a spacer above the rows changes height */
 .mod-list-grid:has(> .mod-list-spacer) { overflow-anchor: none; }
-/* one height whatever the filter: the card view's 120px base made a short list (On, a search) stretch its rows while a
-   long one squeezed them to their 40px minimum, so rows are that size always (not shrunk, not grown) */
+/* rows stay one height whatever the filter, since a flexible base stretched short lists and squeezed long ones */
 .mod-list-grid.view-list .mod-card { flex: none !important; height: 40px !important; max-height: 40px !important; contain-intrinsic-size: auto 40px !important; }
 .mod-list-grid.view-list .mod-card {
   min-height: 40px !important;
@@ -450,9 +422,7 @@ html[data-show-header-icons] .header-actions-right .btn-vfx svg { margin-right: 
   box-shadow: none !important;
   transition: background 0.12s ease, box-shadow 0.2s ease !important;
 }
-/* A row whose mod clashes with the one whose Conflict badge is pointed at (ConflictBadge.tsx): that badge's red, as a low
-   tint and a hairline over whatever the row shows. Inset shadows, so a checked or viewed row keeps its own fill under it.
-   The one-class transition above stays under Settings > Animations' off rule */
+/* inset shadows, so a checked or viewed row keeps its own fill under the clash tint */
 .mod-card.is-clash { box-shadow: inset 0 0 0 1px color-mix(in srgb, #f2555a, transparent 55%), inset 0 0 0 100vmax color-mix(in srgb, #f2555a, transparent 88%) !important; }
 .mod-card:hover { background: var(--quiet-hover) !important; transform: none !important; border-color: var(--panel-border); }
 .mod-card.viewing, .mod-card.viewing:hover {
@@ -502,8 +472,7 @@ html[data-show-header-icons] .header-actions-right .btn-vfx svg { margin-right: 
   border-radius: 50%;
   background: var(--badge-dot, #8f8f8f);
 }
-/* Raw Assets (a mod with no UAssets: audio, config): one of the quiet type tags, not the old grey fill and bright edge that
-   read as a focused button. A hollow dot: there is no cooked type to color it */
+/* a quiet type tag, not a grey fill that reads as a focused button; hollow since there is no cooked type */
 .no-uassets-badge {
   background: transparent !important; border: 1px solid var(--panel-border) !important; color: var(--text-secondary) !important;
   box-shadow: none !important; font-size: 11px !important; font-weight: 500 !important; padding: 1px 8px 1px 8px !important;
@@ -528,7 +497,6 @@ html[data-show-header-icons] .header-actions-right .btn-vfx svg { margin-right: 
 /* Bulk toolbar only when something is checked */
 .bulk-actions-toolbar.inactive { display: none !important; }
 
-/* ---------- details panel, menus, modals ---------- */
 .right-panel { background: var(--panel-bg) !important; border-color: var(--panel-border) !important; }
 .detail-section h3 {
   color: var(--text-secondary) !important;
@@ -554,9 +522,8 @@ html[data-show-header-icons] .header-actions-right .btn-vfx svg { margin-right: 
   font-size: 13px;
 }
 .context-menu-item { border-radius: 6px; }
-/* Rows inset 4px on every side, as in the dropdowns (sort, view, collections, More): edge to edge, the 6px-cornered
-   hover tint ran into the 10px border and did not sit in the menu */
-.context-menu, .context-menu .submenu { padding: 4px !important; } .context-menu { min-width: 210px; }   /* the width it had with its 200px header, now that the header no longer sets it */
+/* 4px inset so the 6px hover tint sits inside the menu, not against its 10px border */
+.context-menu, .context-menu .submenu { padding: 4px !important; } .context-menu { min-width: 210px; }   /* the width its rows need */
 .context-menu .submenu { top: -5px; }   /* its first row level with the row that opened it: padding plus border */
 .context-menu-separator { margin: 4px -4px !important; }
 .context-menu-header { margin: 0 -4px 4px !important; padding: 6px 16px !important; max-width: none !important;
@@ -601,7 +568,6 @@ html[data-show-header-icons] .header-actions-right .btn-vfx svg { margin-right: 
 .tool-card-status.is-off { color: var(--text-secondary) !important; }
 .tool-card-status.is-off .tool-status-dot { background: var(--text-secondary) !important; box-shadow: none !important; }
 
-/* ---------- log bar ---------- */
 .log-drawer {
   background: var(--bg-darkest) !important;
   border-top: 1px solid var(--panel-border) !important;
@@ -610,10 +576,8 @@ html[data-show-header-icons] .header-actions-right .btn-vfx svg { margin-right: 
 }
 .log-drawer-status-text { font-size: 12px; color: var(--text-secondary); }
 
-/* ---------- title: repakxtra, no logo mark ---------- */
 .header .repak-icon { display: none !important; }
-/* The logo (custom/Wordmark.tsx): "repak" white (ink on the light theme), "xtra" solid in one color. The mesh gradient
-   version is saved in wordmark-mesh.css */
+/* repak white, xtra in one solid color; the mesh version lives in wordmark-mesh.css */
 .wm { display: block; flex: none; overflow: visible; --wm-xtra: var(--accent-base); }
 .wm-repak { fill: #ededed; }
 [data-theme="light"] .wm-repak { fill: #0a0a0a; }
@@ -635,9 +599,7 @@ html:not([data-show-nexus]) :is(.nexus-badge, .nexus-update-chip, .nexus-split) 
 html:not([data-show-encrypted]) :is(.mod-lock, .encrypted-badge) { display: none !important; }
 /* mod details: the chip before the hidden Encrypted one gets back its round right corners */
 html:not([data-show-encrypted]) :is(.iostore-badge, .hybrid-badge):has(+ .encrypted-badge) { border-top-right-radius: 4px !important; border-bottom-right-radius: 4px !important; }
-/* an encrypted mod: a quiet lock after its name (mod details read the flag from the PAK index or the .utoc header) */
-/* the lock and the word, in the tags row after the Nexus tag, 22px like the In loadout tag. Violet:
-   no other tag on a row uses it. Tinted like the Nexus and Galacta tags: a faint fill and hairline, the lock in full color */
+/* violet, since no other tag on a row uses it; tinted like the Nexus tag so it reads as a tag */
 .mod-type-badge.mod-lock { --tag: #a78bfa; gap: 4px; height: 24px !important; min-height: 0 !important; padding: 0 8px !important; box-sizing: border-box;   /* the tags row's gap spaces it */
   background: color-mix(in srgb, var(--tag), transparent 92%) !important; border: 1px solid color-mix(in srgb, var(--tag), transparent 65%) !important;
   color: color-mix(in srgb, var(--tag) 40%, var(--text-secondary)) !important;
@@ -648,12 +610,10 @@ html:not([data-show-encrypted]) :is(.iostore-badge, .hybrid-badge):has(+ .encryp
 html:not([data-show-broken]) .broken-badge { display: none !important; }
 /* Quick Organize off (the default): dragging files in shows only the Install panel, at a readable width */
 html:not([data-show-quick-organize]) .dropzone-card.organize-zone { display: none !important; }
-/* The scroll strips lie over the first and last folder rows, and a drop aimed at those rows missed them (the root row went to
-   the folder open in the Library). Scrolling goes by the pointer's place, so they take no hits */
+/* the scroll strips lie over the first and last folder rows, so they must take no pointer hits */
 .dropzone-overlay .scroll-zone { pointer-events: none; }
 html:not([data-show-quick-organize]) .dropzone-container { max-width: 720px; }
 
-/* ---------- icon sizes: one size per area ---------- */
 .app svg.lucide { flex: none; }
 .titlebar svg.lucide { width: 16px !important; height: 16px !important; }
 .header-actions-right svg.lucide,
@@ -672,7 +632,6 @@ html:not([data-show-quick-organize]) .dropzone-container { max-width: 720px; }
 /* Accent is locked to T3 blue in dark mode, so the picker would only mislead */
 :root:not([data-theme="light"]) .setting-group:has(.color-options) > label, :root:not([data-theme="light"]) .color-options { display: none !important; }
 
-/* ---------- loadouts (custom/Loadouts.tsx) ---------- */
 .loadouts { padding: 12px 8px 8px; border-bottom: 1px solid var(--panel-border); display: flex; flex-direction: column; gap: 1px; }
 .lo-icon {
   width: 24px; height: 24px !important; min-height: 0 !important; padding: 0 !important; flex: none;
@@ -692,7 +651,6 @@ html:not([data-show-quick-organize]) .dropzone-container { max-width: 720px; }
   border-radius: 6px !important; color: var(--text-primary); font-size: 13px;
 }
 
-/* ---------- credits: no gradients ---------- */
 .aurora-text, .aurora-text * {
   background: none !important;
   -webkit-text-fill-color: currentColor !important;
@@ -714,9 +672,7 @@ html:not([data-show-quick-organize]) .dropzone-container { max-width: 720px; }
 /* ---------- new mod types and the Galacta badge ---------- */
 .material-badge { --badge-dot: #e2b07a; }
 .data-badge { --badge-dot: #94a3b8; }
-/* The Nexus and Galacta tags: one step above the type tags, well below the mod name. The logo keeps its brand color
-   (Nexus orange, Galacta magenta, its white logo tinted by a mask); the words are the type tags' grey with a hint of that
-   color, on a faint tint and a tinted hairline. Hover brings the color up. */
+/* the logo keeps its brand color while the words stay the type tags' grey, so the tag stays quiet */
 .mod-type-badge.nexus-badge, .mod-type-badge.pg-badge { --tag: #f5913b; gap: 4px; padding: 1px 8px 1px 8px !important;
   background: color-mix(in srgb, var(--tag), transparent 94%) !important; border: 1px solid color-mix(in srgb, var(--tag), transparent 72%) !important;
   color: color-mix(in srgb, var(--tag) 30%, var(--text-secondary)) !important; font-size: 11px !important; font-weight: 500 !important; }
@@ -725,8 +681,7 @@ html:not([data-show-quick-organize]) .dropzone-container { max-width: 720px; }
 .mod-type-badge.nexus-badge:hover { background: color-mix(in srgb, var(--tag), transparent 86%) !important; color: color-mix(in srgb, var(--tag) 60%, var(--text-primary)) !important; }
 .mod-type-badge.nexus-badge .tag-logo, .mod-type-badge.pg-badge .tag-logo { color: var(--tag); }
 [data-theme="light"] .mod-type-badge.nexus-badge { --tag: #b85a0c; }
-/* In <loadout> (custom/LoadoutTag.tsx): the VFX Updater's quiet hairline tag, a name that ellipsizes, and a hover that
-   only brightens the name */
+/* a loadout's tag ellipsizes its name and gives way first, so the type tag after it stays on the row */
 .mod-type-badge.loadout-badge { display: inline-flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 56px; max-width: 180px; overflow: hidden; /* the one badge that gives way: the type after it stays on the row */ height: 24px !important; min-height: 0 !important;
   padding: 0 8px !important; background: none !important; border: 1px solid var(--panel-border) !important; color: var(--text-secondary) !important;
   font-size: 11px !important; font-weight: 500 !important; cursor: pointer; transition: none; }
@@ -766,7 +721,6 @@ button.ml-badge:hover { color: var(--text-primary) !important; background: var(-
 .vf-foot .btn-primary .gal-logo { margin-right: 4px; }  /* like the footer button's Lucide icons */
 .ui-scale button { font-variant-numeric: tabular-nums; }
 
-/* ---------- loadouts screen (custom/LoadoutsScreen.tsx) ---------- */
 .lo-head-actions { display: inline-flex; gap: 2px; }
 .lo-screen {
   position: fixed;
@@ -835,8 +789,7 @@ html[data-motion="off"] .lo-screen { animation: none; }
 .lo-gen-status b { font-weight: 600; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lo-gen-stop { display: inline-flex; align-items: center; gap: 8px; }
 
-/* ---------- fixes ---------- */
-/* Scrollbars: thin thumb, no arrow buttons (scrollbar-width would bring the arrows back) */
+/* no arrow buttons, since scrollbar-width would bring them back */
 .app ::-webkit-scrollbar, .lo-screen ::-webkit-scrollbar { width: 8px; height: 8px; }
 .app ::-webkit-scrollbar-button, .lo-screen ::-webkit-scrollbar-button { display: none; height: 0; }
 .app ::-webkit-scrollbar-track, .lo-screen ::-webkit-scrollbar-track { background: transparent; }
@@ -853,7 +806,6 @@ html[data-motion="off"] .lo-screen { animation: none; }
 .vertical-resizer:hover::before, .vertical-resizer.resizing::before { background: rgba(255, 255, 255, 0.14) !important; }
 .vertical-resizer:hover::after, .vertical-resizer.resizing::after { background: rgba(255, 255, 255, 0.35) !important; }
 
-/* Title: no hover glow */
 .header-branding:hover h1, .header-branding:hover h4 { text-shadow: none !important; }
 .header-branding:hover { background: transparent !important; }
 .header-branding:hover h1 { opacity: 0.85; }
@@ -872,8 +824,7 @@ html[data-motion="off"] .lo-screen { animation: none; }
   background: var(--quiet-active) !important; color: var(--text-primary) !important; font-weight: 400 !important;
 }
 .custom-dropdown-item.add-new { color: var(--text-secondary) !important; }
-/* "+ New ..." and its line stay pinned at the menu's foot, so a long list (a dozen loadouts) never scrolls them out of
-   sight. Both are opaque, and the line's shadow covers the gap around it, so the list scrolls cleanly under them */
+/* pinned at the menu's foot and opaque, so a long list scrolls cleanly under them */
 .custom-dropdown-separator:has(+ .custom-dropdown-item.add-new) { position: sticky; bottom: 37px; z-index: 1; opacity: 1; flex: none;   /* the menu is a flex column: a long list squeezed the line to 0px */
  
   background: linear-gradient(rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.08)), var(--bg-dark); box-shadow: 0 0 0 6px var(--bg-dark); }
@@ -896,14 +847,11 @@ html[data-motion="off"] .lo-screen { animation: none; }
 .sidebar-filters { padding: 12px 8px 8px !important; }
 .fp-head { padding: 0 8px 2px !important; min-height: 24px !important; }   /* tight under Filters, still the same height with or without Clear (22px) */
 
-/* Loadout cards: mods list, media, actions */
 .lo-sep { margin: 0 8px; opacity: 0.6; }
 .lo-card-image video { width: 100%; height: 100%; object-fit: cover; display: block; }
-/* a hovered emote card's restarted clip (loadoutBits.tsx live): over the card's clip until it has loaded, then alone,
-   with no blur-in, so a restart never shows an empty frame */
+/* the restarted clip shows over the card's clip until loaded, so a restart never shows an empty frame */
 .lo-card-image img.is-restart { position: absolute; inset: 0; transition: none !important; }
-/* a card's clip (loadoutBits.tsx LoopClip): the video is never rendered, its frames are drawn on the canvas over the still
-   (idlePause.ts). Out of view the canvas goes too and the still stays */
+/* the video is never rendered; its frames draw to a canvas, which goes away when out of view */
 .lo-card-image video[data-poster], .lo-card-image canvas.lo-clip.is-away { display: none; }
 .lo-clip-box { position: relative; display: block; width: 100%; height: 100%; min-width: 0; min-height: 0; }
 .lo-card-image canvas.lo-clip { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -1016,8 +964,7 @@ html[data-motion="off"] .lo-screen { animation: none; }
   margin: 0 0 8px; font-size: 13px; font-weight: 600;
   color: var(--text-secondary);
 }
-/* the inherited headings and field labels written in all caps (App, Settings, mod details, Install, credits, Asset
-   Explorer, the old VFX window): sentence case like every other heading here. Hex codes, pills, and buttons keep theirs */
+/* sentence case here: hex codes, pills and buttons keep their caps */
 :is(.setting-section h3, .detail-section h3, .field-label, .info-label, .credits-section-title, .credits-subsection-title,
   .ae-detail-header h3, .ae-detail-section h4, .vfx-header h1, .vfx-setting-row label) { text-transform: none !important; letter-spacing: normal !important; }
 .shortcut-row {
@@ -1052,7 +999,6 @@ html[data-motion="off"] .lo-screen { animation: none; }
   font-size: 13px; font-weight: 600; color: var(--text-secondary);
 }
 .lo-group-count { font-size: 12px; font-weight: 500; opacity: 0.7; font-variant-numeric: tabular-nums; }
-/* The chevron before a group's name folds its cards away; a folded group is just its heading */
 .lo-group-fold { flex: none; align-self: center; width: 24px; height: 24px !important; min-height: 0 !important; padding: 0 !important; margin: 0 -4px 0 -8px;
   display: inline-grid !important; place-items: center; color: var(--text-secondary) !important; }
 .lo-group-fold:hover { color: var(--text-primary) !important; }
@@ -1085,7 +1031,6 @@ html[data-motion="off"] .lo-screen { animation: none; }
 .tags-menu .xtra-item small { margin-left: auto; color: var(--text-secondary); }
 html[data-hide-tags] .mod-tags-row > .tag:not(.hero-tag) { display: none !important; }
 
-/* ---------- loadout card: remove and add mods ---------- */
 
 .lo-mod-add { position: relative; margin-top: 8px; }
 .lo-mod-add input {
@@ -1094,7 +1039,6 @@ html[data-hide-tags] .mod-tags-row > .tag:not(.hero-tag) { display: none !import
   background: var(--bg-dark); border: 1px solid var(--panel-border); border-radius: 6px; outline: none;
 }
 
-/* ---------- generated mod previews (custom/previews.tsx) ---------- */
 .mod-preview-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 8px; }
 .mod-preview .mod-preview-bar:first-child { margin-top: 0; }
 .mod-preview-btn {
@@ -1115,8 +1059,7 @@ html[data-hide-tags] .mod-tags-row > .tag:not(.hero-tag) { display: none !import
 .mod-preview-frame { height: 380px; max-width: 100%; aspect-ratio: 1358 / 1920; margin: 0 auto; }
 .mod-preview-frame img, .mod-preview-frame video { display: block; width: 100%; height: 100%; object-fit: contain; }
 
-/* Card text: one 20px row for name + switch (the switch's 36px hit area made the row taller than the name),
-   the mods button's label lined up with the name, even spacing down the card */
+/* the switch's 36px hit area would make the row taller than the name, so the row is 20px */
 .lo-card-body { padding: 16px 16px 12px !important; gap: 0 !important; }
 .lo-card-title { min-height: 24px; }
 .lo-card-title h3 { line-height: 22px; }
@@ -1132,7 +1075,6 @@ html[data-hide-tags] .mod-tags-row > .tag:not(.hero-tag) { display: none !import
 .bulk-previews svg.lucide { width: 16px !important; height: 16px !important; }
 .bulk-previews.is-running { color: var(--text-primary) !important; }
 
-/* ---------- loadout mod list: dot = mod type (home screen badge colors), filled = on now, ring = off now ---------- */
 .lo-mod-dot { width: 8px !important; height: 8px !important; background: transparent !important; box-sizing: border-box;
   border: 1.5px solid var(--badge-dot, rgba(255, 255, 255, 0.35)); }
 .lo-mod-dot.is-filled { background: var(--badge-dot, rgba(255, 255, 255, 0.55)) !important; }
@@ -1142,8 +1084,7 @@ html[data-hide-tags] .mod-tags-row > .tag:not(.hero-tag) { display: none !import
 
 /* Add-a-mod matches: left aligned, one line each, long names cut with an ellipsis */
 
-/* ---------- readable off state, solid state color, no red, calm motion ---------- */
-/* Switches: off = visible track with a hairline and a gray thumb (was about 1.2:1); on = solid accent (upstream drew a gradient) */
+/* the off track gets a hairline and a grey thumb, since the upstream track was near 1.2:1 contrast */
 .repakx-switch-track { background: rgba(255, 255, 255, 0.14) !important; background-image: none !important; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22) !important; }
 .repakx-switch-thumb { background: #9a9a9a !important; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4) !important; }
 .repakx-switch.checked .repakx-switch-track { background: var(--accent-primary) !important; box-shadow: none !important; }
@@ -1153,7 +1094,7 @@ html[data-hide-tags] .mod-tags-row > .tag:not(.hero-tag) { display: none !import
   background: var(--accent-primary) !important; background-image: none !important; border-color: var(--accent-primary) !important;
 }
 .repakx-checkbox-icon { transition: opacity 0.15s ease-out, transform 0.18s cubic-bezier(0.16, 1, 0.3, 1) !important; }
-/* Game running badge: a state, shown in neutral text with its icon (was red with a red glow) */
+/* game running is a state, so it stays neutral text with its icon, not an alarm color */
 
 /* ---------- mod names: slug + muted tags + version chip (custom/modName.tsx); tags give way first, version never ---------- */
 .mn { display: inline-flex; align-items: baseline; gap: 8px; min-width: 0; max-width: 100%; vertical-align: bottom; }
@@ -1167,8 +1108,7 @@ html[data-hide-tags] .mod-tags-row > .tag:not(.hero-tag) { display: none !import
 
 .empty-state .btn-ghost { margin-top: 12px; }
 
-/* ---------- selection bar: every action is a word + count; as the bar narrows, Move and Tags fold to icons first,
-   then the action words; the count, Clear and every count stay. Hidden words stay readable to screen readers. ---------- */
+/* hidden words stay readable to screen readers; Move and Tags fold to icons first as the bar narrows */
 .bulk-actions-toolbar .btn-ghost { gap: 8px; }
 .bulk-num { font-variant-numeric: tabular-nums; }
 .bulk-field .custom-dropdown-menu { min-width: 220px; }
@@ -1183,9 +1123,7 @@ html[data-hide-tags] .mod-tags-row > .tag:not(.hero-tag) { display: none !import
   .bulk-btn-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 }
 
-/* ---------- mod type colors: six hue families, far apart in hue AND lightness (OKLCH), so no two read as twins; the
-   short mono codes in custom/modName.tsx carry the type without color. Related types share a family on purpose
-   (Mesh / Static mesh, Material / Texture). Galacta is a compatibility flag, not a type: neutral, never the accent. ---------- */
+/* six hue families far apart in OKLCH, so no two types read as twins; Galacta is neutral */
 .mesh-badge, .static-mesh-badge { --badge-dot: oklch(0.80 0.12 210); }
 .animation-badge { --badge-dot: oklch(0.82 0.17 140); }
 .material-badge, .texture-badge, .retexture-badge { --badge-dot: oklch(0.88 0.14 95); }
@@ -1210,8 +1148,7 @@ html[data-hide-tags] .mod-tags-row > .tag:not(.hero-tag) { display: none !import
 .lo-row:hover .lo-num, .lo-row:focus-within .lo-num { opacity: 1; }
 .lo-row:hover .lo-num:empty { display: none; }
 
-/* ---------- Home view (custom/LoadoutsScreen.tsx): inline in the main area instead of a full-window overlay.
-   <html data-view> picks the view; both stay mounted so the Library keeps its scroll and selection. ---------- */
+/* both views stay mounted so the Library keeps its scroll and selection */
 html:not([data-view="library"]) .container > .main-action-bar,
 html:not([data-view="library"]) .container > .main-panels,
 html:not([data-view="library"]) .container > .config-warning { display: none !important; }
@@ -1231,15 +1168,11 @@ html:not([data-view="library"]) .container > :is(.vfx-notice, .gl-notice) { marg
 .view-tabs button:hover { color: var(--text-primary) !important; }
 .view-tabs button[aria-selected="true"] { background: var(--bg-lighter) !important; color: var(--text-primary) !important; }
 
-/* Sounds tab (SoundsScreen.tsx) on DESIGN.md's Page scale: the Library's frame. One 36px toolbar row, a rail of group labels
-   (14 / 600) and rows (32 tall, 13 / 400 secondary, the current one 600 primary), the picked group's title at 18 / 600 with a
-   14 / 400 note, and hairline slot rows with no card. A filled slot reads by its name (600 primary against 400 secondary).
-   A drag over a row lights it in the accent (Fitts: the whole row is the target) */
+/* a drag lights the whole row, since the whole row is the drop target */
 .snd-screen { display: flex; flex-direction: column; min-height: 0; animation: t-page-from-right var(--page-slide-dur) var(--page-slide-ease) backwards !important; }
 .snd-screen[hidden] { display: none !important; }
 .snd-screen .snd-make { height: 36px !important; }   /* the KO Editor's Install height: one height for the page's action */
-/* no title row: the search on the left, the count, Add folder, and Clear all on the right, one row at every width. Scoped to
-   this page, so the shared head grid's title row and its narrow-window rows never apply. 4px inside the container's 24 is the Library's 28 */
+/* scoped to this page, so the shared head's title row and narrow-window rows never apply */
 section.snd-screen .lo-screen-head.snd-toolbar { padding: 20px 4px 16px; grid-template-columns: minmax(160px, 360px) minmax(0, 1fr); grid-template-areas: "search tools"; }
 section.snd-screen .snd-toolbar .lo-head-tools { justify-content: flex-end; min-width: 0; gap: 8px; }
 section.snd-screen .snd-toolbar .snd-total { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -1315,8 +1248,7 @@ html[data-motion="off"] .snd-icon.has-portrait::after { transition: none; }
   font: inherit; font-size: 12px !important; font-weight: 500 !important; cursor: pointer; transition: background-color 150ms ease, color 150ms ease; }
 .snd-play:hover:not(:disabled) { background: var(--quiet-active) !important; color: var(--text-primary) !important; }
 .snd-play:disabled { opacity: 0.45; cursor: not-allowed; }
-/* Built in and Upload: one quiet control, as the Library's Install is one split button (Jakob). One outline and a hairline
-   between the two choices, so a row carries one control instead of two buttons with an "or" */
+/* one outline with a hairline between the two choices, so a row carries one control */
 .snd-pick { display: inline-flex; align-items: stretch; flex: none; height: 32px; }
 .snd-pick-btn { display: inline-flex !important; align-items: center; gap: 6px; height: 100% !important; min-height: 0 !important; padding: 0 12px !important;
   border: 1px solid var(--panel-border) !important; background: transparent !important; color: var(--text-primary) !important;
@@ -1365,14 +1297,12 @@ html[data-motion="off"] .snd-icon.has-portrait::after { transition: none; }
 .log-drawer-chip:hover { color: var(--text-primary) !important; }
 .log-drawer-chip.active { background: var(--bg-lighter) !important; color: var(--text-primary) !important; }   /* clear of the row's switch and actions, so the remove x is its own target */
 
-/* New strip */
 .new-strip { margin-bottom: 28px; }
 .new-strip-more { margin-left: auto; height: 24px !important; min-height: 0 !important; padding: 0 8px !important; border: none !important;
   background: transparent !important; color: var(--text-secondary) !important; font-size: 12px !important; text-transform: none; }
 .new-strip-more:hover { color: var(--text-primary) !important; }
 .new-strip .lo-group-head { display: flex; }
 
-/* First run */
 .lo-first-run { padding: 28px; border: 1px dashed var(--panel-border); border-radius: 12px; width: fit-content; max-width: 100%; } /* as wide as its buttons on one line: they wrap only when the screen is too narrow */
 .lo-first-run h3 { margin: 0 0 8px; font-size: 16px; font-weight: 600; text-box: trim-start cap alphabetic; } /* no line leading over the title: 28px to the text on top as under the buttons, and the body's gap (not a margin too) below the card */
 .lo-first-run p { margin: 0 0 16px; color: var(--text-secondary); font-size: 13px; max-width: 584px; }
@@ -1387,7 +1317,6 @@ html[data-motion="off"] .snd-icon.has-portrait::after { transition: none; }
   background: linear-gradient(135deg, color-mix(in srgb, var(--accent-primary), white 15%), color-mix(in srgb, var(--accent-primary), white 35%)), var(--accent-primary) !important; }
 /* the blue stays under the gradient: without it the base went transparent on hover and faded back in on leave (a dark flash) */
 
-/* Loadout page */
 .lp { display: flex; flex-direction: column; gap: 28px; max-width: 1180px; margin: 0 auto; }
 .lp-back { align-self: flex-start; }
 /* the back button sits as far from the top as from the left (28px, as on Smart loadouts), 20px above the page it leads to */
@@ -1426,8 +1355,7 @@ html[data-motion="off"] .snd-icon.has-portrait::after { transition: none; }
 .lo-screen-head { flex-wrap: wrap; row-gap: 12px; }
 .lo-screen-head > :first-child { flex: 1 1 auto; min-width: 0; }
 .lo-head-tools { flex-wrap: wrap; row-gap: 8px; margin-left: auto; }
-/* the head as a grid: title row and view controls on top, the actions on their own row under the title, left-aligned with it.
-   Even gaps, and nothing wraps into a ragged second row (the actions wrap within their own row on a narrow window) */
+/* even gaps, and the actions wrap within their own row rather than leaving a ragged second row */
 .lo-screen-head { display: grid !important; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "main tools view"; align-items: start; column-gap: 16px; row-gap: 12px; }
 .lo-head-main { grid-area: main; min-width: 0; }
 .lo-head-main .lo-title-row { min-height: 40px; }   /* as tall as the view controls beside it: both centered on one line */
@@ -1447,8 +1375,7 @@ html[data-motion="off"] .snd-icon.has-portrait::after { transition: none; }
   .lo-screen-head { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "main view" "tools tools"; }
   .lo-screen-head .lo-head-tools { justify-content: flex-start; flex-wrap: wrap; }
 }
-/* The title on its own row, with search, All / On, the actions, and the view controls in one row under it, the Nexus Mods
-   screen's layout. The title block and its row step aside (display: contents), so their parts are grid items */
+/* the title block steps aside with display: contents so its parts become grid items */
 .lo-screen-head .lo-head-main, .lo-screen-head .lo-title-row { display: contents; }
 .lo-screen-head { grid-template-columns: minmax(160px, 360px) auto minmax(0, 1fr) auto auto; grid-template-areas: "title title title title title" "search show . tools view"; align-items: center; row-gap: 16px; }
 .lo-screen-head h2 { grid-area: title; }
@@ -1465,8 +1392,7 @@ html[data-motion="off"] .snd-icon.has-portrait::after { transition: none; }
 .lo-screen-head .lo-head-tools .lo-gen button, .lo-screen-head .lo-head-tools > .is-unavailable { max-width: 100%; overflow: hidden; }
 .lo-screen-head .lo-head-tools :is(.lo-gen-text, .lo-gen-label, .bulk-btn-label) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .lo-screen-head .lo-head-tools svg { flex: none; }
-/* the one row needs about 1090px with the search at its narrowest (1140px in Geist Mono): under that, or whenever
-   custom/fit.ts finds the Loadouts row would not fit (a wider font, longer counts), the actions take their own row */
+/* the one row needs about 1090px (1140px in Geist Mono); under that the actions take their own row */
 @media (max-width: 1100px) {
   .lo-screen-head { grid-template-columns: minmax(160px, 360px) auto minmax(0, 1fr) auto; grid-template-areas: "title title title title" "search show . view" "tools tools tools tools"; }
   .lo-screen-head .lo-head-tools { min-width: 0; justify-content: flex-start; } /* their own row, left-aligned under the search: shorter than the buttons, Generate previews cuts its words */
@@ -1498,8 +1424,7 @@ html[data-motion="off"] .snd-icon.has-portrait::after { transition: none; }
 .lp-types button .lo-mod-dot { width: 7px !important; height: 7px !important; background: var(--badge-dot, #8f8f8f) !important; border: none; }
 .lp-actions .lo-text-btn .bulk-num { color: var(--text-secondary); }
 
-/* ---------- credits in the app's language: left-aligned wordmark, quiet headings, people as rows of one list,
-   small badges, neutral Close (blue is for state only) ---------- */
+/* credits in the app's layout, Close stays neutral since blue is for state only */
 .credits-branding { align-items: flex-start !important; text-align: left !important; padding: 4px 0 0 !important; }
 .credits-app-name { font: 800 30px/1.1 var(--font-primary) !important; letter-spacing: -0.03em !important; margin: 0 0 8px !important; color: var(--text-primary); }
 .credits-version { margin: 0 0 8px !important; font-size: 12px !important; color: var(--text-secondary) !important; }
@@ -1559,14 +1484,11 @@ html[data-motion="off"] .snd-icon.has-portrait::after { transition: none; }
 }
 .lo-media-arrow.is-prev { left: 8px; }
 .lo-media-arrow.is-next { right: 8px; }
-/* Before and after on a loadout's page (WipeCompare.tsx), hover-scrub: the vanilla
-   render over the modded one, cut at a 1px line that follows the pointer. At rest the line is at the left edge, hidden, so
-   the cover shows the mod. No grip, no dot, no glow */
+/* the line sits at the left edge at rest, so the cover shows the mod until the pointer moves */
 .wipe { position: absolute; inset: 0; cursor: ew-resize; touch-action: none; user-select: none; overflow: hidden; border-radius: inherit; }
 .wipe-before { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none;
   clip-path: inset(0 calc(100% - var(--wipe)) 0 0); }
-/* the modded render cut at the same line: both are transparent around the hero, so without this the mod showed through
-   on the vanilla side (--wipe and is-wiping set on the card by WipeCompare) */
+/* both renders are transparent around the hero, so the modded one needs the same cut */
 .lo-media.is-wiping .lo-card-image img { clip-path: inset(0 0 0 var(--wipe)); }
 .wipe.is-row { cursor: default; }   /* in a button's row the wipe is off: the ordinary pointer */
 .wipe-line { position: absolute; top: 0; bottom: 0; left: var(--wipe); width: 1px; margin-left: -0.5px; outline: none; background: rgba(255, 255, 255, 0.9);
@@ -1585,7 +1507,7 @@ html[data-motion="off"] :is(.wipe-line, .wipe-before, .lo-media.wipe-ease .lo-ca
   position: absolute; left: 6px; bottom: 6px; z-index: 1; pointer-events: none; height: 28px; box-sizing: border-box;   /* over the sliding-in preview, which is z-index 1 while it turns */
   display: inline-flex; align-items: center; padding: 0 12px; border-radius: 999px; font-size: 12px; font-variant-numeric: tabular-nums;
   background: rgba(10, 11, 14, 0.62); color: #fff;   /* white on the dark pill, like the arrows and speaker icons */
-  border: 1px solid rgba(255, 255, 255, 0.12);   /* the arrows' and speaker's outline */
+  border: 1px solid rgba(255, 255, 255, 0.12);
 }
 
 /* ---------- motion: recipes from transitions.dev (free library), with its motion tokens. Settings > Interface >
@@ -1614,8 +1536,7 @@ html[data-view="library"] .container > .main-panels { animation: t-page-from-rig
 /* transitions.dev: Tabs sliding (one pill moves between Home and Library) */
 .view-tabs button { position: relative; transition: color var(--tabs-dur) var(--tabs-ease) !important; }
 .view-tabs button[aria-selected="true"] { background: transparent !important; }
-/* each tab as wide as its label (custom/segSlide.ts measures the pill under the picked one), a little tighter in a
-   narrow window so four tabs and the header buttons fit at the 1200x800 minimum */
+/* tabs are tight enough that four tabs and the header buttons fit at the 1200x800 minimum */
 @media (max-width: 1100px) { .view-tabs button { padding: 0 16px !important; } }
 .view-tabs:has(> button:nth-child(5)) button { padding: 0 14px !important; }   /* five tabs: a tighter fit at every width */
 /* The same pill on every segmented bar (custom/segSlide.ts measures the picked button into --seg-x/y/w/h) */
@@ -1629,19 +1550,17 @@ html[data-view="library"] .container > .main-panels { animation: t-page-from-rig
 .has-seg-pill.segmented-control::before { border-radius: 4px; }
 html[data-motion="off"] .has-seg-pill::before { transition: none !important; }
 @keyframes t-swap-in { from { opacity: 0; filter: blur(var(--icon-swap-blur)); } }
-/* Carousel (custom/Carousel.tsx), Skiper UI Carousel_005's creative effect: the old picture sinks back and the new one
-   slides in over it, from the right going next and from the left going previous */
+/* the old picture sinks back as the new one slides in over it, from the side the turn goes */
 .cr-slide { position: relative; display: block; width: 100%; height: 100%; }
 /* the slide leaving is laid over the parent, never in the flow, so the new one keeps its place */
 .cr-slide.is-out { position: absolute; inset: 0; pointer-events: none; }
 .cr-slide.is-in { z-index: 1; }   /* the new picture always slides over the one being left */
 /* only transform and opacity move, both on the compositor: the darkening is a black layer fading, not a filter */
 .cr-slide.is-in, .cr-slide.is-out { will-change: transform; backface-visibility: hidden; }
-/* previous is next mirrored: the new picture comes in from the left instead of the right, the old one sinks back and darkens */
+/* previous mirrors next, so the same animation runs from the other side */
 .cr-slide.is-in.is-next { animation: cr-enter var(--cr-dur) var(--cr-ease) both; }
 .cr-slide.is-in.is-prev { animation: cr-enter-left var(--cr-dur) var(--cr-ease) both; }
-/* it fades out as it sinks, easing in (slow, then gone), so it never vanishes in one frame when the turn ends */
-/* and its edges soften as it starts to shrink: a mask whose fade grows from nothing to 12% of each side */
+/* it fades as it sinks, so it never vanishes in one frame when the turn ends */
 @property --cr-feather { syntax: '<percentage>'; inherits: false; initial-value: 0%; }
 .cr-slide.is-out { animation: cr-sink var(--cr-dur) var(--cr-ease) both, cr-fade var(--cr-dur) cubic-bezier(0.4, 0, 1, 1) both,
   cr-feather var(--cr-dur) var(--cr-ease) both;
@@ -1673,18 +1592,14 @@ html[data-motion="off"] *, html[data-motion="off"] *::before, html[data-motion="
   animation-duration: 0s !important; animation-delay: 0s !important; transition-duration: 0s !important; transition-delay: 0s !important;
   scroll-behavior: auto !important;
 }
-/* Lighter graphics (Settings, uiPrefs.tsx liteOn): no blur or glass, the most expensive things a slow GPU draws. Motion
-   stays (slides and fades only move layers), surfaces keep their own colors behind where the glass was. A caption's
-   chosen Blur background is content, so it stays. */
+/* no blur or glass on slow GPUs; motion stays, since slides and fades only move layers */
 html[data-lite] { --page-blur: 0px; --icon-swap-blur: 0px; --stagger-blur: 0px; --reveal-blur: 0px; --digit-blur: 0px; --text-swap-blur: 0px; }
 html[data-lite] *, html[data-lite] *::before, html[data-lite] *::after { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
 html[data-lite] .t-acc-panel-inner, html[data-lite] .lo-media:is(.is-running, .is-queued) .lo-card-image :is(img, video),
 html[data-lite] .shine-border::after, html[data-lite] .toast-item { filter: none !important; }
 html[data-lite] .shine-border::after { animation: none !important; }
 
-/* Shimmer text (preview runs while they generate): one layer, the text itself is the gradient, so a light band crosses
-   it left to right with nothing drawn twice (an overlay copy of the text never lines up exactly). Children (a bold
-   name) shimmer with it. */
+/* the text is the gradient itself, since an overlay copy of the text never lines up exactly */
 :root { --shimmer-dur: 2000ms; --shimmer-ease: linear; }
 .t-shimmer {
   display: inline-block; color: var(--text-secondary);
@@ -1695,14 +1610,12 @@ html[data-lite] .shine-border::after { animation: none !important; }
 }
 @keyframes t-shimmer { 0% { background-position: 100% 0; } 100% { background-position: 0% 0; } }
 html[data-motion="off"] .t-shimmer { animation: none !important; background-position: 50% 0; }
-/* A button doing its job (the Nexus Mods and KO Editor Install buttons' look): quiet, its step's words shimmering inside
-   (no spinner), then a green moment once it finished */
+/* quiet while working, with no spinner: the step's words shimmer inside it */
 :is(.lo-text-btn, .btn-primary, .action-btn).is-working { background: transparent !important; border: 1px solid var(--panel-border) !important; color: var(--text-secondary) !important;
   opacity: 1 !important; cursor: default; box-shadow: none !important; }
 :is(.lo-text-btn, .btn-primary, .action-btn).is-installed { display: inline-flex !important; align-items: center; gap: 6px; background: transparent !important;
   border-color: transparent !important; color: #3ecf6e !important; opacity: 1 !important; cursor: default; box-shadow: none !important; }
-/* The same sweep over an icon and its text together (an SVG cannot take the text gradient): the content in the bright
-   color under a moving mask, dimmer outside the band. Generate all previews while it runs. */
+/* an SVG cannot take the text gradient, so the icon and its text share a moving mask instead */
 .t-shimmer-all {
   color: var(--text-primary);
   -webkit-mask-image: linear-gradient(90deg, rgb(0 0 0 / 0.55) 0%, rgb(0 0 0 / 0.55) 38%, #000 50%, rgb(0 0 0 / 0.55) 62%, rgb(0 0 0 / 0.55) 100%);
@@ -1733,14 +1646,9 @@ html[data-motion="off"] .t-shimmer-all { animation: none !important; -webkit-mas
   transition: opacity var(--acc-collapse) var(--acc-ease), filter var(--acc-collapse) var(--acc-ease); }
 .t-acc-panel[data-open="true"] .t-acc-panel-inner { opacity: 1; filter: blur(0); transition: opacity var(--acc-expand) var(--acc-ease), filter var(--acc-expand) var(--acc-ease); }
 .fp-expand svg { transition: transform var(--acc-chevron) var(--acc-ease) !important; }
-/* A preview kit render shows a touch richer than its file: one fixed amount, put on the picture as it is drawn, so
-   every saved preview has it at once and a render takes no longer (baked in, an animated one took 2.5 s more). pv-kit
-   marks a kit render, the before picture too: never a loadout's own image, a capture, or a KO prompt preview. filter
-   is one property, so every filter rule on these pictures ends with the boost (1 and 1 where it is no kit render) */
+/* the boost is a filter on the picture: baked into the file, the render took 2.5 s longer */
 :root { --pv-boost: contrast(1) saturate(1); --pv-rest: none; }
-/* --pv-rest: the filter of a picture at rest. None where there is no boost, or where it is drawn into the card's own
-   copy (previews.tsx BOOST, the same amounts): a filter, even one that changes nothing, is one more surface for the
-   compositor to draw per card on every scrolled frame */
+/* a filter that changes nothing still costs a compositor surface per card on every scrolled frame */
 .pv-kit { --pv-boost: contrast(1.05) saturate(1.1); --pv-rest: var(--pv-boost); filter: var(--pv-boost); }
 /* transitions.dev: Skeleton reveal. Previews and loadout images cross-blur in once loaded */
 .lo-card-image img, .mod-preview-frame img { opacity: 0; filter: blur(var(--reveal-blur)) var(--pv-boost);
@@ -1764,7 +1672,6 @@ html[data-motion="off"] .t-shimmer-all { animation: none !important; -webkit-mas
 
 /* the Library's upstream card entrance (ModsList.css) off too, for the same reason */
 .mod-list-grid .mod-card:not(.mod-leaving) { animation: none !important; }
-/* F3 frame rate counter (fpsMeter.ts) */
 .xtra-fps { position: fixed; right: 8px; bottom: 52px; z-index: 99999; padding: 4px 8px; border-radius: 6px; pointer-events: none;
   font: 600 11px var(--font-mono); white-space: pre; color: var(--text-secondary); background: rgba(6, 7, 9, 0.8); }
 .xtra-fps.is-slow { color: #f2b155; }
@@ -1793,7 +1700,6 @@ html[data-motion="off"] .t-acc-panel, html[data-motion="off"] .t-acc-panel-inner
 .app input::placeholder, .app textarea::placeholder { color: var(--text-secondary); opacity: 1; }
 /* Material gets its own hue (it shared Texture's yellow) */
 .material-badge { --badge-dot: oklch(0.70 0.11 175); }
-/* Home header buttons never wrap mid-label */
 .lo-head-tools .lo-text-btn { white-space: nowrap; }
 /* Sidebar loadout row: the dot or check is its own on/off button, the name opens the page; drag to reorder */
 .lo-toggle { width: 22px; height: 24px !important; min-height: 0 !important; padding: 0 !important; flex: none;
@@ -1803,25 +1709,20 @@ html[data-motion="off"] .t-acc-panel, html[data-motion="off"] .t-acc-panel-inner
 .lo-row.is-on .fp-row { color: var(--text-primary) !important; }
 .lo-row[draggable="true"] { cursor: grab; }
 .lo-row.is-drop { box-shadow: inset 0 2px 0 var(--accent-primary); border-radius: 6px; }
-/* Loadout page: the name sizes to its text with a pencil right after it (always shown: renaming should be obvious);
-   the collection has one too. A quiet "Saved" fades in and out after each change. */
+/* the pencil stays visible, since renaming should be obvious */
 .lp-name-wrap { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .lp-name { field-sizing: content; width: auto !important; min-width: 4ch; max-width: calc(100% - 36px); }
 .lp-pen { color: var(--text-secondary) !important; }
 .lp-name-wrap .lp-pen { width: 28px; height: 28px !important; }
 .lp-delete { margin-left: auto; }
 .lp-sort { flex: none; }
-/* a loadout's Add mods row: the sort toggle as tall as the search and the hero filter beside it (32px; the app's 36px button
-   floor made it 42). The VFX Updater's row is 42px throughout, so it keeps its own */
+/* 32px to match the search beside it; the app's 36px button floor would make it 42 */
 .lp-filters:not(.vf-filters) .lp-sort { height: 32px; box-sizing: border-box; align-items: stretch; }
 .lp-filters:not(.vf-filters) .lp-sort button { height: auto !important; min-height: 0 !important; padding: 0 12px !important; display: inline-flex; align-items: center; }
-/* Add mods: a mod that is on now gets a small green dot */
 .mod-row-on { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #3ecf6e; }
-/* Quiet fields on the loadout page: the app-wide blue focus ring (.app :focus-visible) is for buttons and links; these
-   fields show focus with a lighter hairline instead */
+/* fields show focus with a lighter hairline, since the blue focus ring is for buttons and links */
 .app .lp-search input:focus-visible, .app .mod-row-rename:focus-visible, .app .lp-name:focus-visible, .app .lp-group input:focus-visible { outline: none !important; }
-/* Rename a mod from its row: a pencil on hover (or a double-click on the name) turns the name into a field; the pencil
-   sits right after the name */
+/* the pencil sits right after the name, so the name and its rename control read as one */
 .mod-row-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 2px; }
 .mod-row-main .mod-row-name { flex: 0 1 auto; }
 .mod-row .row-rename { flex: none; margin-left: 6px; opacity: 0; transition: opacity 0.12s ease; }   /* 8px from the name: its hover box and hit area never touch the last letter */
@@ -1843,8 +1744,7 @@ html[data-motion="off"] .t-acc-panel, html[data-motion="off"] .t-acc-panel-inner
 /* Credits: third-party avatars without their saturated colors (one is red) */
 .credits-panel img, .credits-avatar { filter: grayscale(0.7); }
 
-/* ---------- groups on Home, count pills, preview spinner ---------- */
-/* Counts read as a small pill next to the name, not more text */
+/* counts sit in a pill beside the name, not as more text */
 .lo-group-count { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px;
   background: var(--quiet-active); color: var(--text-secondary); font-size: 11px; font-weight: 600; line-height: 1; }
 .lo-group-head { align-items: center; }
@@ -1868,22 +1768,17 @@ html[data-motion="off"] .t-acc-panel, html[data-motion="off"] .t-acc-panel-inner
 /* an icon in the portrait's place (All heroes): the same round size, quiet */
 .custom-dropdown-img.is-glyph { display: grid; place-items: center; background: var(--quiet-hover); color: var(--text-secondary); }
 .custom-dropdown-img.is-glyph svg { width: 12px; height: 12px; }
-/* Generating: what it is doing (dot loader, "2 of 9") as a quiet status, and Stop as its own button beside it with a
-   small square, the same Stop as Home's batch line */
+/* Stop is its own button, the same as Home's batch line, so both read the same */
 .run-group { display: inline-flex; align-items: center; gap: 8px; flex: none; }
 .run-group .is-running { display: inline-flex !important; align-items: center; gap: 8px; cursor: default; pointer-events: none;
   border-color: transparent !important; background: transparent !important; padding-left: 4px !important; color: var(--text-primary) !important; }
 .run-stop-btn { display: inline-flex !important; align-items: center; gap: 8px; }
-/* Pause, Resume, and Stop: small solid glyphs in one 7.5px box with a 12px slot (margin), so they read as one set, the
-   labels share a left edge, and the marks share a center line. Geist's cap-height center is its line box center, so
-   align-items: center sits each mark on the label's cap middle. Stop is the same slightly rounded square on every Stop
-   and Cancel button, Pause the same box as two rounded bars, Resume a round-cornered triangle */
+/* the three glyphs share one box and one center line, so the label's cap middle lines up with them */
 .stop-glyph, .pause-glyph, .play-glyph { width: 7.5px; height: 7.5px; margin: 0 2.25px; flex: none; }
 .stop-glyph { border-radius: 1.5px; background: currentColor; }
 .pause-glyph { display: inline-flex; justify-content: space-between; }
 .pause-glyph::before, .pause-glyph::after { content: ""; width: 2.75px; border-radius: 1px; background: currentColor; }
-/* a triangle reads smaller than a square of the same box, so 1px taller. Its weight sits a third in from its flat side,
-   so it moves 0.75px toward its point (optical center), the slot staying 12px */
+/* a triangle looks smaller than a square, so it is 1px taller and shifted toward its point */
 .play-glyph { height: 8.5px; margin: 0 1.5px 0 3px; background: currentColor;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 15 17'%3E%3Cpath d='M1.5 1.5L13.5 8.5L1.5 15.5Z' stroke='%23000' stroke-width='3' stroke-linejoin='round'/%3E%3C/svg%3E") center / 100% 100% no-repeat; }
 
@@ -1943,13 +1838,12 @@ html[data-motion="off"] .lo-card-placeholder.is-loading { animation: none; }
 @keyframes t-skel-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.6; } }
 /* Running: a light band sweeps across, so it reads as working; queued only pulses */
 .lo-media.is-running .lo-skel { animation: none; }
-/* The sweep is its own band, as wide as the card, moving from fully off the left edge to fully off the right one. Its
-   gradient runs straight across (90deg), so both edges of the band are fully clear and only the soft middle shows. */
+/* a band as wide as the card, moving from fully off one edge to fully off the other */
 .lo-media.is-running .lo-skel::after { content: ''; position: absolute; inset: 0;
   background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.07) 50%, transparent 100%);
   transform: translateX(-100%); animation: lo-skel-sweep 1.6s ease-in-out infinite; }
 @keyframes lo-skel-sweep { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
-/* The hero's shape behind the status while a first preview renders, the sweep passing over it (an older picture stays, blurred) */
+/* the hero's shape stands in while the first preview renders */
 .lo-media:has(.lo-skel-shape) .lo-card-image img, .lo-media:has(.lo-skel-shape) .lo-media-multi { visibility: hidden; }
 .lo-skel-shape { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.08) 55%, rgba(255, 255, 255, 0) 100%);
   mask-size: cover; mask-position: center bottom; mask-repeat: no-repeat; -webkit-mask-size: cover; -webkit-mask-position: center bottom; -webkit-mask-repeat: no-repeat; }
@@ -1962,8 +1856,7 @@ html[data-motion="off"] .lo-skel, html[data-motion="off"] .lo-media.is-running .
 
 /* ---------- Setup panel (SetupPanel.tsx): the signature bypass and Project Galacta, one card each ---------- */
 .su-btn { position: relative; gap: 8px !important; }
-/* Over the header, the log bar, and the toasts that wait (980), under every dialog that can open on top of it (the install
-   card, 1000, is the lowest) */
+/* over the header and toasts (980) but under every dialog, the lowest being 1000 */
 .su-overlay { z-index: 990 !important; }
 .su-dot { background: var(--accent-primary); --dot-ring: var(--bg-darkest); }   /* the header behind it */
 .su-dot.is-warn { background: #f5d342; }   /* Project Galacta off, missing, or another loader on too (Setup says which) */
@@ -1992,8 +1885,7 @@ html[data-motion="off"] .lo-skel, html[data-motion="off"] .lo-media.is-running .
 .su-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .su-actions .btn-primary { width: auto !important; flex: none; }
 .su-main { min-width: 96px; }
-/* ConfirmRow.tsx: every ask, a raised card at the button that was pressed (the Small menu's surface, hairline, and shadow).
-   It paints in the top layer, so nothing clips it. The open recipe plays backwards to close. */
+/* fixed, so no parent clips the confirm card */
 .confirm-pop { --pop-bg: var(--bg-dark); --pop-edge: rgba(255, 255, 255, 0.09);
   position: fixed; inset: auto; margin: 0; width: min(280px, calc(100vw - 16px)); padding: 12px; overflow: visible; box-sizing: border-box;
   background: var(--pop-bg); color: var(--text-primary); border: 1px solid var(--pop-edge); border-radius: 10px;
@@ -2040,22 +1932,18 @@ html[data-motion="off"] .lo-skel, html[data-motion="off"] .lo-media.is-running .
 .context-menu-item.is-disabled { opacity: 0.5; cursor: default; }
 .context-menu-item .lo-menu-check { margin-left: auto; color: var(--text-secondary); }
 .context-menu-item:has(> .lo-menu-check) { gap: 16px; }   /* a short name in a narrow menu kept the check against it */
-/* Setup and changelog: every button one height (the primary ones were 44px beside 32px ones); a closed "Is it safe?"
-   adds no gap under the buttons */
+/* primary buttons match the 32px height of the others beside them */
 .su-modal .btn-primary, .su-changelog .btn-primary, .why-modal .btn-primary {
   height: 32px !important; min-height: 0 !important; padding: 0 16px !important; font-size: 13px !important; border-radius: var(--quiet-radius) !important;
   display: inline-flex !important; align-items: center; justify-content: center; }
 .su-card > .t-acc-panel[data-open="false"] { margin-top: -12px; }
 
-/* ---------- Settings: one rhythm (24px between sections, 10px under a heading, 6px between controls), a control's
-   description right under its label, a note under a heading flush with it, the scale picker as wide as its buttons ---------- */
+/* one spacing rhythm for Settings: 24px between sections, the note flush with its heading */
 .settings-content { gap: 24px !important; }
 .settings-content .setting-section { gap: 12px !important; }
 .settings-content .setting-group { gap: 8px !important; }
 .settings-content .setting-item { gap: 0 !important; }
-/* A description sits about 3px under its name's text (more reads as a new item). Checkbox rows are 32px around a 20px
-   line and switch rows 44px (click targets), headings have the section's 10px under them: each description pulls up
-   into that space */
+/* a description sits close under its name, since more space would read as a new item */
 .settings-content .setting-item > .setting-subtext { margin-top: -8px !important; padding-bottom: 8px; }
 .settings-content .setting-item > .setting-toggle-row + .setting-subtext { margin-top: -12px !important; }
 .settings-content .setting-section > .setting-subtext { padding-left: 0 !important; margin-top: -8px !important; }
@@ -2064,9 +1952,7 @@ html[data-motion="off"] .lo-skel, html[data-motion="off"] .lo-media.is-running .
 .settings-content .mod-state-filter.ui-scale { align-self: flex-start; width: auto !important; }
 .settings-content .setting-group:has(> .ui-scale) { align-items: flex-start; }
 
-/* Loadout page on wide windows: the picture is a column of its own (it stays in view while the lists scroll); beside it
-   the name, collection and actions, then In this loadout, then Add mods, one under the other at every width. The page
-   is centered with a readable width instead of stretching rows across a full screen. */
+/* the picture stays in view as the lists scroll, so it sits in its own column on wide windows */
 @media (min-width: 1100px) {
   .lp { display: grid !important; grid-template-columns: 240px minmax(0, 1fr); column-gap: 32px; row-gap: 28px; align-items: start; }
   .lp > .lp-back { grid-column: 1 / -1; justify-self: start; }
@@ -2086,15 +1972,14 @@ html[data-motion="off"] .lo-skel, html[data-motion="off"] .lo-media.is-running .
 .fr-steps { list-style: none; margin: 0; overflow-y: auto; padding: 4px 24px !important; display: flex; flex-direction: column; }
 .fr-modal .fr-steps, .ss-modal .fr-steps { gap: 0; }   /* .modal-body's 2rem section gap stacked on every step's padding */
 .fr-step { position: relative; display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 16px; align-items: center; padding: 16px 0; }
-/* the line between rings: each row draws its half above its ring (centered in the row) and its half below, so rows
-   of any height join up. None across the Optional label */
+/* each row draws its own half of the line, so rows of any height join up */
 .fr-step::before, .fr-step::after { content: ''; position: absolute; left: 13.5px; width: 1px; background: var(--panel-border); }
 .fr-step::before { top: 0; bottom: calc(50% + 20px); }
 .fr-step::after { top: calc(50% + 20px); bottom: 0; }
 .fr-step:first-child::before, .fr-step:last-child::after { display: none; }
 .fr-step.is-wide { align-items: start; }   /* the drop card under the title: the number stays level with the title */
 /* A step's marker: the shared ring (.nx-step-n), a small green check in its place once done */
-.fr-step.is-done .fr-num { color: #3ecf6e; background: transparent; box-shadow: none; }   /* done: the check alone, no ring */
+.fr-step.is-done .fr-num { color: #3ecf6e; background: transparent; box-shadow: none; }
 .fr-step .fr-num svg { width: 16px !important; height: 16px !important; }   /* even, like the 28px ring: no half-pixel offset */
 .fr-text { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .fr-text h3 { margin: 0; font-size: 14px; font-weight: 600; color: var(--text-primary); display: flex; align-items: center; gap: 8px; }
@@ -2121,9 +2006,7 @@ html[data-motion="off"] .lo-skel, html[data-motion="off"] .lo-media.is-running .
 .fr-drop a:hover { text-decoration: underline; }
 .fr-foot { padding: 16px 24px !important; border-top: 1px solid var(--panel-border); display: flex; align-items: center; gap: 12px; }
 
-/* Preview kit: what the PC check found missing (Setup and the first-launch setup) */
-/* Install progress (installTrack.tsx): one status line, no box and no bar. A small spinner, what is happening in the
-   primary color, how far along in grey after it. A finished install turns its words green with a check for a moment */
+/* one status line, no box or bar; a finished install turns its words green with a check */
 .su-track { min-width: 0; margin-top: 8px; font-size: 13px; }
 .su-track-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
 /* the VFX Updater's thin bar (.vf-bar), with a plain fill: a bar's movement is the work's own (GlideFill.tsx) */
@@ -2143,10 +2026,7 @@ html[data-motion="off"] .lo-skel, html[data-motion="off"] .lo-media.is-running .
 .su-modal .modal-header { align-items: center; gap: 12px; padding: 16px 24px 20px !important; }   /* 4px less on top: the title sits in the 32px button row, so the visible space above and below matches */
 .su-modal .modal-header h2 { margin: 0; }
 .su-modal .modal-close, .fr-modal .modal-close, .cp-modal .modal-close { display: grid; place-items: center; width: 32px; height: 32px; line-height: 1; flex: none; }
-/* Setup layout: the subtitle on its own line under the title row; every card is its head, then a body between
-   hairlines (Galacta's and the preview kit's parts, no box inside the card), then its actions from the left; the
-   startup-check switch, which covers two cards, in a footer under all of them. All here is scoped
-   to this window */
+/* scoped to Setup, so its header wraps the subtitle onto its own line */
 .su-modal .modal-header { flex-wrap: wrap; row-gap: 4px; }
 .su-modal .modal-header > .su-sub { flex-basis: 100%; margin: 0; }
 .su-modal .su-parts { border: none; border-radius: 0; border-top: 1px solid var(--panel-border); border-bottom: 1px solid var(--panel-border); }
@@ -2174,7 +2054,6 @@ html[data-motion="off"] .lo-skel, html[data-motion="off"] .lo-media.is-running .
 .lo-media-multi { display: grid; grid-template-columns: repeat(2, 1fr); grid-auto-rows: 1fr; width: 100%; height: 100%; }
 .lo-media-multi img, .lo-media-multi video { width: 100%; height: 100%; object-fit: contain; min-width: 0; }
 
-/* cable's Discord server (custom/CableDiscord.tsx) */
 .cd-card { display: flex; align-items: center; gap: 12px; padding: 12px 16px; margin-top: 12px; border-radius: 10px;
   background: var(--discord-card-bg, var(--field-bg)); border: 1px solid var(--panel-border); }
 .cd-icon { width: 40px; height: 40px; border-radius: 12px; flex: none; background: var(--bg-lighter); object-fit: cover; }
@@ -2223,8 +2102,7 @@ html[data-motion="off"] .t-matrix i { animation: none; opacity: 0.6; }
 .toast-container { width: 480px !important; max-width: calc(100vw - 32px); }
 .toast-item { max-width: none !important; }
 .toast-title, .toast-description { overflow-wrap: anywhere; }   /* a long mod name breaks inside the text column, never under the action */
-/* The text always keeps most of the row: an action with a long label (a mod's name has no spaces to break at) wraps inside its
-   own share and never squeezes the text to a sliver (overflow-wrap: anywhere above lets a column shrink to one letter) */
+/* the text keeps most of the row, since overflow-wrap: anywhere would let its column shrink to one letter */
 .toast-content { flex: 1 1 60%; min-width: 9rem; }
 .toast-end-content { flex: 0 1 auto !important; min-width: 0; max-width: 40%; }
 .toast-action-btn { white-space: normal; overflow-wrap: anywhere; text-align: center; line-height: 1.25; max-width: 100%; }
@@ -2233,8 +2111,7 @@ html[data-motion="off"] .t-matrix i { animation: none; opacity: 0.6; }
 .row-add { color: var(--text-secondary) !important; }
 .row-add:hover { background: var(--quiet-hover) !important; color: var(--text-primary) !important; }
 
-/* Library sidebar loadouts: a quick view. The row toggles; its dot is green (on), yellow (partly on) or red (off);
-   on and partly-on rows list first, a hairline above the first off one. The arrow (on hover) opens the page. */
+/* on and partly-on rows list first, with a hairline above the first off one */
 .lo-row .fp-lead .lo-on-dot { margin: 0; vertical-align: middle; transition: background-color 0.15s ease, box-shadow 0.15s ease; }
 .lo-row.is-some .fp-row { color: var(--text-primary) !important; }
 .lo-row.is-empty .fp-label { opacity: 0.55; }
@@ -2256,8 +2133,7 @@ html[data-motion="off"] .lo-row .fp-lead.is-busy .lo-on-dot { animation: none; }
 /* The logo's "xtra" follows the accent (green in a test build, build.ps1 -Test) and is amber for the live dev copy (dev.ps1) */
 :root[data-build="dev"] .wm { --wm-xtra: #ff7a00; }
 
-/* Setup > Mod previews: its two parts (the kit, Blender) as rows with a check when present, their links on the right;
-   a quiet trust line while Blender is missing or installing */
+/* rows with a check when present, and a quiet trust line while Blender is missing */
 .su-parts { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; border: 1px solid var(--panel-border); border-radius: 10px; }
 .su-part { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 8px 12px; }
 .su-part + .su-part { border-top: 1px solid var(--panel-border); }
@@ -2289,8 +2165,7 @@ html[data-motion="off"] .lo-row .fp-lead.is-busy .lo-on-dot { animation: none; }
 .mod-preview-frame.has-forms { display: grid; grid-template-columns: repeat(auto-fit, minmax(30%, 1fr)); gap: 8px; width: 100%; aspect-ratio: auto; }
 .mod-preview-frame.has-forms img { width: 100%; min-width: 0; }
 
-/* ---------- Library: a quiet search (no blue box inside the field), file sizes only when asked for, conflicts in red
-   (a dot on Check conflicts, a badge on each clashing mod that is on) ---------- */
+/* the search keeps the field's own fill, so no blue box shows inside it */
 .app .main-search-input:focus-visible { outline: none !important; }
 .main-action-bar .search-wrapper { background: var(--field-bg) !important; border-color: var(--panel-border) !important; }
 .main-action-bar .search-wrapper > svg { width: 16px !important; height: 16px !important; color: var(--text-secondary) !important; opacity: 0.8; }
@@ -2303,16 +2178,13 @@ html[data-motion="off"] .lo-row .fp-lead.is-busy .lo-on-dot { animation: none; }
 .center-header .header-actions .btn-check-conflicts { gap: 8px !important; padding-left: 12px !important; padding-right: 12px !important; }
 .center-header .header-actions .btn-check-conflicts .btn-label { display: inline !important; max-width: 9rem !important; opacity: 1 !important; }
 .conflict-dot { background: #f2555a; --dot-ring: var(--bg-darker); }   /* the Library toolbar behind it */
-/* Attention dots (Setup, Check Conflicts) sit on their button's top-right corner like a notification badge, centered on
-   the corner, with a ring in the color behind them */
+/* centered on the button's corner, with a ring in the color behind them, like a badge */
 .su-dot, .conflict-dot { position: absolute; top: -1px; right: -1px; transform: translate(50%, -50%); width: 8px; height: 8px;
   border-radius: 50%; box-shadow: 0 0 0 2px var(--dot-ring); pointer-events: none; z-index: 2; }
 .mod-type-badge.conflict-badge { background: color-mix(in srgb, #f2555a, transparent 85%) !important; border: 1px solid color-mix(in srgb, #f2555a, transparent 55%) !important;
   color: #ff8a8e !important; font-size: 11px !important; font-weight: 600 !important; }
 
-/* ---------- Install panel: the app's quiet surfaces. Same parts and options as before: neutral cards instead of
-   blue-tinted ones, option tiles with a hairline instead of four colors (on = a lighter tile), the folder picker and
-   buttons in the app's style ---------- */
+/* neutral cards and hairline tiles, so the install panel matches the app's other surfaces */
 .install-mod-panel { background: var(--bg-darker) !important; border: 1px solid var(--panel-border); border-radius: 14px !important; max-width: 1100px; }
 .install-header { padding: 20px 24px !important; }
 .install-header h2 { font-size: 18px !important; font-weight: 600 !important; letter-spacing: -0.01em; }
@@ -2330,7 +2202,7 @@ html[data-motion="off"] .lo-row .fp-lead.is-busy .lo-on-dot { animation: none; }
 .install-mod-card__tags { border-top: 1px solid var(--panel-border) !important; padding-top: 12px !important; }
 .install-mod-card__footer { border-top: 1px solid var(--panel-border) !important; padding-top: 12px !important; gap: 8px !important;
   align-items: stretch !important; justify-content: stretch !important; }
-.install-mod-card__footer > .install-toggle { flex: 1 1 0; min-width: 0; margin: 0 !important; }   /* four equal tiles, one height */
+.install-mod-card__footer > .install-toggle { flex: 1 1 0; min-width: 0; margin: 0 !important; }
 .install-mod-card .install-toggle,
 .install-mod-card .obfuscate-toggle, .install-mod-card .hybrid-toggle, .install-mod-card .legacy-toggle, .install-mod-card .repak-toggle {
   background: transparent !important; border: 1px solid var(--panel-border) !important; border-radius: 10px !important; padding: 8px 12px !important; }
@@ -2357,9 +2229,7 @@ html[data-motion="off"] .lo-row .fp-lead.is-busy .lo-on-dot { animation: none; }
 /* A switch clicked in a tile: a quiet ring, not the app's blue one (keyboard focus still shows it) */
 .app .install-mod-card .install-toggle :focus-visible { outline-color: rgba(255, 255, 255, 0.35) !important; }
 
-/* ---------- Settings: a sidebar like the app's other sidebars (quiet rows, the active one a soft fill, no boxed pill
-   or blue icon), section titles as readable sentence-case headings with a hairline between sections (not small gray
-   capitals), and Help's lines at one size ---------- */
+/* a sidebar like the app's others: quiet rows, the active one a soft fill */
 .settings-sidebar { background: transparent !important; padding: 12px 8px !important; gap: 2px !important; }
 @media (min-width: 761px) { .settings-sidebar { flex-basis: 196px !important; } }   /* narrower, it is a row of tabs (SettingsPanel.css) */
 .settings-nav-item { height: 36px; padding: 0 12px !important; border: none !important; border-radius: var(--quiet-radius) !important;
@@ -2375,45 +2245,37 @@ html[data-motion="off"] .lo-row .fp-lead.is-busy .lo-on-dot { animation: none; }
 .settings-content .setting-hint { font-size: 13px !important; color: var(--text-secondary) !important; }
 .settings-content .setting-group > div > span { font-size: 13px !important; font-weight: 400 !important; opacity: 1 !important; color: var(--text-primary); }
 .settings-content .setting-group > div > span strong { font-weight: 600; }
-.settings-content .setting-item > p:first-child:not([class]) { font-size: 13px !important; font-weight: 600 !important; margin-bottom: 4px !important; }   /* Community's intro line, under its heading */
+.settings-content .setting-item > p:first-child:not([class]) { font-size: 13px !important; font-weight: 600 !important; margin-bottom: 4px !important; }
 .shortcut-setting { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
 .shortcut-done { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-secondary); }
 .shortcut-done svg.lucide { color: #3ecf6e; }
 /* VFX Updater title: "xtra" in the app's blue, like the main window */
 .vfx-header .title-x { color: var(--accent-primary) !important; }   /* over .vfx-header h1 span; test and dev colors still win */
 /* VFX Updater title: its first span is the "repak" + "xtra" word (white, like the main window); "VFX Updater" stays gray */
-.vfx-header h1 > span:first-child { color: var(--text-primary) !important; }   /* "VFX Updater" white, "(WIP)" gray */
+.vfx-header h1 > span:first-child { color: var(--text-primary) !important; }
 /* Home: renaming a collection edits in a field its own size, lined up with the header */
 .lo-group-head .lo-group-rename { flex: none !important; width: 260px !important; margin: 0 !important; }
 
-/* ---------- loadouts ---------- */
-/* a mod that is on (the Galacta window): the accent dot, right after its name */
+/* the accent dot sits right after the name of a mod that is on */
 .on-dot { flex: none; align-self: center; display: inline-block; width: 8px; height: 8px; margin-left: 8px; border-radius: 50%; background: var(--accent-primary); }
 .mod-row-main .on-dot { margin-left: 4px; }   /* + the row's 2px gap: 6px from the name, as in the VFX Updater */
-/* A preview's caption ("Mesh + Texture + Material · 1/4", "Older render") shows on hover, with the arrows */
 .lo-media-label { opacity: 0; transition: opacity 0.15s ease; }
 .lo-media:hover .lo-media-label, .lo-media:focus-within .lo-media-label { opacity: 1; }
-/* A card's status line stays one line ("Black Panther · 0/9 · 1 not installed" ends in … when narrow), so every card,
-   the New loadout card included, is one height */
+/* one line keeps every card the same height, including the New loadout card */
 .lo-card-meta { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Capture dialog: the + between keys in the step text's color (the dialog's steps are one color) */
 .cp-modal .key-separator { color: var(--text-primary); }
 
-/* ---------- Setup ---------- */
-/* A part's mark: a plain green check beside its name when present, an empty ring when not (no filled or dashed disc) */
+/* a check when the part is present, an empty ring when not */
 .su-part-mark { align-self: center; width: 16px !important; height: 16px !important; border: none !important; border-radius: 0 !important;
   background: none !important; display: grid; place-items: center; }
 .su-part-mark:not(.is-ok)::before { content: ""; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid rgba(255, 255, 255, 0.28); }
 .su-part-mark.is-ok { color: #3ecf6e; }
 .su-part { gap: 12px !important; }
-/* ---------- install panel ---------- */
-/* The four options as a 2 x 2 grid of tiles, each tinted with its own color again (Obfuscation sky blue, Hybrid green,
-   Legacy amber, Send to Repak the app's blue), on = a stronger tint and its switch in that color; the Library's small
-   switch and room for the words */
+/* four option tiles in a 2 x 2 grid, each tinted in its own color; on is a stronger tint */
 .install-mod-card__footer { display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px !important; }
 .install-mod-card__footer > .install-toggle { flex: none !important; }
-/* Install card: Advanced (custom/InstallAdvanced.tsx) takes the divider line the switches had, the switches open under it;
-   closed, the options that are on sit at the row's end */
+/* closed, the options that are on sit at the row's end, so the state shows without opening */
 .ia { border-top: 1px solid var(--panel-border); padding-top: 12px; }
 .ia-toggle { display: flex; align-items: center; justify-content: flex-start !important; gap: 8px; width: 100%; height: auto !important; min-height: 0 !important; padding: 2px 0 !important;
   border: none !important; background: transparent !important; cursor: pointer; text-align: left;
@@ -2514,14 +2376,12 @@ html[data-motion="off"] .lo-row .fp-lead.is-busy .lo-on-dot { animation: none; }
 .cf-modal .btn-primary { height: 32px !important; min-height: 0 !important; padding: 0 20px !important; font-size: 13px !important; width: auto !important; flex: none;
   border-radius: var(--quiet-radius) !important; }
 
-/* ---------- Library, Recently deleted, Settings type scale, VFX Updater title ---------- */
-/* File size: plain text at the type tag's 11px, just left of it */
+/* matches the type tag's 11px beside it */
 .mod-size-tag { flex: none; font-size: 11px; font-weight: 500; line-height: 1; color: var(--text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .mod-tags-row .mod-size-tag { margin-right: 8px; }   /* the size reads apart from the tags after it (12px in all) */
 /* VFX Updater (WIP): the WIP in gray beside the white title */
 .vfx-header h1 .vfx-wip { color: var(--text-secondary) !important; font-weight: 600 !important; }
-/* Settings, one type scale: section titles 14px; every row label, field, choice and button 13px; notes 12.5px gray
-   lined up under their label; icons 16px; buttons in the app's quiet style instead of gray text that reads as disabled */
+/* one type scale: 14px section titles, 13px rows and buttons, 12.5px notes */
 .settings-content .repakx-checkbox-label, .settings-content .repakx-checkbox-label > span,
 .settings-content .setting-toggle-label { font-size: 13px !important; font-weight: 400 !important; color: var(--text-primary) !important; }
 .settings-content .setting-subtext { font-size: 13px !important; line-height: 1.5 !important; }
@@ -2548,7 +2408,6 @@ html[data-motion="off"] .lo-row .fp-lead.is-busy .lo-on-dot { animation: none; }
 .settings-content .setting-toggle-actions > span { font-size: 12px !important; font-weight: 500 !important; font-style: normal !important;
   text-shadow: none !important; opacity: 1 !important; color: var(--text-secondary) !important; }
 .settings-content .setting-item:has(.setting-toggle-label) > .setting-subtext { padding-left: 32px !important; }
-/* Settings > Recently deleted */
 .rd-empty { margin: 0; font-size: 13px; color: var(--text-secondary); }
 /* the deleted loadouts start a section of their own, set apart from the mods above */
 .settings-content .rd-loadouts-head { margin-top: 36px; padding-top: 28px; border-top: 1px solid var(--panel-border); }
@@ -2597,8 +2456,7 @@ html[data-motion="off"] .lo-row .fp-lead.is-busy .lo-on-dot { animation: none; }
 .crl-warn { margin: 0; grid-template-columns: 14px 1fr; }
 .crl-warn > svg { margin-top: 3px; }
 .crl-actions { display: flex; gap: 8px; }
-/* A crash's What changed? (CrashChanges.tsx): the log's timeline with a date and time column, the launch a square mark,
-   a partial or failed change in the attention yellow */
+/* a fixed 15ch date column keeps the timeline's marks in a straight line */
 .crc-events li { grid-template-columns: 15ch 12px 1fr; }
 .crc-events::before { left: calc(15ch + 8px + 6px - 0.5px); }
 .crl-dot[data-kind="problem"] { background: #f5d342; }
@@ -2616,13 +2474,11 @@ html[data-motion="off"] .lo-row .fp-lead.is-busy .lo-on-dot { animation: none; }
 .settings-content .mod-state-filter.ui-scale button { font-size: 13px !important; }
 .settings-content .setting-toggle-actions > span { font-size: 13px !important; }
 .settings-content .cd-meta { font-size: 13px !important; }
-/* A path field (TailInput.tsx) shows the path's end. Only while its start is cut off, that start fades out instead of
-   slicing a letter, and the whole path stays in the field */
+/* a cut-off start fades out instead of slicing a letter; the full path stays in the field */
 input[data-clipped] { -webkit-mask-image: linear-gradient(to right, transparent 6px, #000 36px); mask-image: linear-gradient(to right, transparent 6px, #000 36px); }
 /* Install panel: a switch's keyboard ring in its tile's color, close to the switch */
 .app .install-mod-card .install-toggle :focus-visible { outline: 2px solid color-mix(in srgb, var(--tile, #888), white 25%) !important; outline-offset: 2px !important; }
 
-/* Conflicts: a group whose mods no longer clash says "Resolved" in green and settles back */
 .cf-head { position: relative; }
 .cf-resolved { order: 2; margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px;
   font-size: 12px; font-weight: 600; color: #3ecf6e; background: color-mix(in srgb, #3ecf6e, transparent 88%);
@@ -2638,7 +2494,7 @@ input[data-clipped] { -webkit-mask-image: linear-gradient(to right, transparent 
 .toast-close:hover { background: var(--quiet-hover) !important; }
 .toast-end-content { align-self: center; }
 
-/* Icon-only buttons are squares: the app's 36px button floor no longer stretches them into tall boxes */
+/* icon-only buttons are squares, past the app's 36px button floor */
 .modal-close, .install-mod-panel .close-btn { width: 32px !important; height: 32px !important; min-height: 0 !important; padding: 0 !important;
   display: inline-grid !important; place-items: center; flex: none; line-height: 1 !important; }
 button.btn-icon, .view-switcher .btn-icon-small, .copy-paths-btn.icon-only { width: 36px !important; min-width: 36px !important; height: 36px !important;
@@ -2657,16 +2513,14 @@ button.btn-icon, .view-switcher .btn-icon-small, .copy-paths-btn.icon-only { wid
 .settings-content .action-btn svg.xs-heart { color: #ef4444 !important; }
 .settings-content .action-btn svg.xs-star { color: #facc15 !important; }
 [data-theme="light"] .settings-content .action-btn svg.xs-star { color: #ca8a04 !important; }
-/* A risky setting's warning, in the app's warning amber. No box: the icon sits in the checkbox's 20px column and the words
-   start where the checkbox's own words do (28px in), so the setting reads as one block */
+/* the words start where the checkbox's own words do, so the setting reads as one block */
 .setting-warn { display: grid; grid-template-columns: 20px 1fr; column-gap: 8px; align-items: start; margin: 8px 0 0; font-size: 13px; line-height: 1.45; color: #f5a524; }
 .setting-warn svg { justify-self: center; margin-top: 2px; }
 [data-theme="light"] .setting-warn { color: #9a5b00; }
 .settings-content .xs-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .settings-content .xs-label { font-size: 13px; font-weight: 400; color: var(--text-primary); }
 .settings-content .xs-text .setting-subtext { padding: 0 !important; margin: 0 !important; }
-/* Is it safe? > Scan this copy: the exe's hash as a small copy chip beside the label, so the row keeps the two-line
-   shape of the rows around it (Law of Similarity) */
+/* the hash chip sits beside the label, so the row keeps the two-line shape of its neighbors */
 .settings-content .xs-label-row { display: flex; align-items: center; gap: 8px; min-height: 20px; }
 .settings-content .xs-hash { height: 20px; min-height: 0 !important; gap: 6px; padding: 0 7px; border-radius: 5px; background: var(--bg-lighter); color: var(--text-secondary); }
 .settings-content .xs-hash:hover { color: var(--text-primary); }
@@ -2681,9 +2535,7 @@ button.btn-icon, .view-switcher .btn-icon-small, .copy-paths-btn.icon-only { wid
 @keyframes xs-report-in { from { opacity: 0; transform: translateY(-2px); } }
 @media (prefers-reduced-motion: reduce) { .settings-content .xs-app-report { animation: none; } }
 .settings-content .action-btn, .settings-content .lo-text-btn { font-weight: 400 !important; }
-/* Install card, one scale: labels (Custom name, Add to loadout, Install to) 12.5px gray; what you type and pick (the
-   name, folders, the footer choice) 13px regular; the file-name preview 12.5px gray; tile hints 12px regular under
-   their 13px tinted names; tags 12px */
+/* one scale for the install card: gray labels, typed and picked values 13px regular */
 .install-mod-card .field-label, .install-mod-card__tags .field-label, .imp-section-header, .imp-section-header span {
   font-size: 13px !important; font-weight: 500 !important; color: var(--text-secondary) !important; }
 .install-mod-card .mod-name-input { font-size: 13px !important; }
@@ -2692,7 +2544,7 @@ button.btn-icon, .view-switcher .btn-icon-small, .copy-paths-btn.icon-only { wid
 .install-mod-card .imp-folder-item, .install-mod-card .imp-folder-item .folder-name { font-size: 13px !important; font-weight: 400 !important; }
 .install-mod-card .imp-folder-item.selected .folder-name { font-weight: 500 !important; }
 .install-actions .install-loadout .repakx-checkbox-label, .install-actions .install-loadout .repakx-checkbox-label span { font-weight: 400 !important; }
-/* Add to loadout: the + right after its label (an empty chip list no longer holds a gap between them) */
+/* the + sits right after its label, with no gap from an empty chip list */
 .install-mod-card__tags .install-mod-card__row { gap: 4px !important; }
 .install-mod-card__tags .tags-list:empty { display: none; }
 .install-mod-card__tags .tags-list:not(:empty) { margin-left: 4px; }   /* picked loadouts keep a little room from the label */
@@ -2704,8 +2556,7 @@ button.btn-icon, .view-switcher .btn-icon-small, .copy-paths-btn.icon-only { wid
 .toast-action-btn.is-quiet:hover, :root:not([data-theme="light"]) .toast-action-btn.is-quiet:hover { background: rgba(255, 255, 255, 0.08); }
 [data-theme="light"] .toast-action-btn.is-quiet { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.18); }
 [data-theme="light"] .toast-action-btn.is-quiet:hover { background: rgba(0, 0, 0, 0.06); }
-/* The two buttons sit on the right of the text. The toast gets wider for them, and a long asset path
-   breaks anywhere and stops at three lines instead of squeezing into a narrow column */
+/* the toast widens for its two buttons, and a long asset path breaks and stops at three lines */
 .toast-container:has(.cs-toast-actions) { width: 560px; max-width: calc(100vw - 32px); }
 .toast-item:has(.cs-toast-actions) { align-items: center !important; }
 .toast-item:has(.cs-toast-actions) .toast-content { flex: 1; min-width: 0; }
@@ -2761,10 +2612,7 @@ button.btn-icon, .view-switcher .btn-icon-small, .copy-paths-btn.icon-only { wid
 /* Type hint under the type badges in mod details (custom/typeHints.tsx) */
 .type-hint { margin: 12px 0 0; font-size: 12px; line-height: 1.5; color: var(--text-secondary); text-wrap: pretty; }
 
-/* ---------- Hold to delete (the holdToDelete setting): one fill for every hold control (bulk Delete, the Library
-   right-click Delete and Delete Folder, a mod card's delete). Nothing on hover; pressing grows it from the left edge to
-   the right, linear, over the same 2 s as the delete timer; letting go or leaving snaps it back in 150 ms. It is the
-   timer, so it shows with animations off too. Neutral white tint, red only in the right-click menu. */
+/* the fill is the delete timer itself, so it shows even with animations off */
 .btn-ghost.danger, .context-menu-item.danger, .hold-delete { position: relative; overflow: hidden; isolation: isolate; }
 .btn-ghost.danger .danger-bg, .context-menu-item.danger .danger-bg, .hold-delete::after {
   content: ''; position: absolute !important; inset: 0 !important; width: auto !important; height: auto !important;
@@ -2787,9 +2635,7 @@ html[data-motion] .hold-delete.holding::after { transition-duration: 2s !importa
 
 /* Card size on Home (custom/cardZoom.tsx): the cards' own zoom, apart from the app's UI scale */
 .lo-screen .lo-grid { zoom: var(--lo-card-zoom, 1); }
-/* Zoomed far out, a card's words would shrink with it: the words alone stop at 80% of their size (a counter zoom; the
-   switch keeps the card's scale, so the name keeps its room), and the rename pencil steps aside for the name. The
-   picked-up copy (.lo-drag-ghost-inner, cardDrag.ts) carries the same zoom and small flag, so it looks the same. */
+/* a counter zoom keeps the words at 80% of their size when a card is zoomed far out */
 :is(.lo-screen .lo-grid, .lo-drag-ghost-inner) :is(.lo-card-name h3, .lo-card-meta, .lo-expand, .lo-skel-label, .lo-media-arrow,
   .lo-media-label, .lo-media-mute, .lo-card-placeholder:not(.lo-card-caption) > span) { zoom: max(1, calc(0.8 / var(--lo-card-zoom, 1))); }
 /* "Nothing to render" stays readable on small cards: both lines undo most of the card size (85%), not only the title */
@@ -2801,8 +2647,7 @@ html[data-motion] .hold-delete.holding::after { transition-duration: 2s !importa
 .lo-zoom-value:hover { background: var(--quiet-active); color: var(--text-primary); }
 .lo-zoom .lo-icon:disabled { opacity: 0.35; pointer-events: none; }
 
-/* Selection bar: each control as wide as its words (no reserved chevron space beside the text),
-   Delete red like the right-click menu's */
+/* each selection-bar control as wide as its words, Delete keeps the right-click menu's red */
 @container bulkbar (min-width: 781px) {   /* narrower, the 780px rule above folds them to icons */
   .bulk-field { flex: 0 0 auto; min-width: 0; max-width: none; }
   .bulk-field .custom-dropdown-trigger { width: auto; padding: 0 0.65rem !important; background-image: none !important; gap: 8px; }
@@ -2812,13 +2657,7 @@ html[data-motion] .hold-delete.holding::after { transition-duration: 2s !importa
 .btn-ghost.danger.bulk-delete:hover { background: rgba(242, 85, 90, 0.1) !important; }
 .btn-ghost.danger.bulk-delete .danger-bg { background: rgba(242, 85, 90, 0.24) !important; }
 
-/* ---------- A focused text field looks exactly as it does at rest: the cursor is the only sign. The app-wide ring
-   (.app :focus-visible) is for buttons,
-   links and switches. Matched by element type in every window, so a new field needs no class of its own; boxes that hold
-   a field (a search or rename box) do the same while the field inside has focus. Any focus color a stylesheet still sets
-   (upstream's blue borders) is held off by a transition that never arrives: the field keeps its resting border, fill and
-   text color while focused. A field focused the moment it appears has no resting look to keep, so its border is the
-   app's usual field border. ---------- */
+/* a focused field keeps its resting look, and only the cursor shows focus */
 :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="button"], [type="submit"], [type="reset"], [type="color"], [type="file"], [type="image"], .lp-name), textarea, select, [contenteditable="true"]):is(:focus, :focus-visible), /* .lp-name: its box shows while renaming (it has no border at rest) */
 :is(.rename-input-wrapper, .combined-input-group, .search-wrapper, .tail-input, .lp-search, .ip-name-wrap, .ko-search):focus-within {
   outline: none !important;
@@ -2829,12 +2668,11 @@ html[data-motion] .hold-delete.holding::after { transition-duration: 2s !importa
 /* A loadout page's More menu: Delete in red, like the Library's right-click Delete */
 .lp-more-menu .xtra-item.is-danger { color: #f2555a !important; }
 .lp-more-menu .xtra-item.is-danger:hover, .lp-more-menu .xtra-item.is-danger:focus-visible { background: rgba(242, 85, 90, 0.1) !important; }
-/* A loadout's mod that was deleted: a red "Deleted" tag where its switch was, the On tag's shape without the dot */
+/* a deleted mod's tag takes the switch's place, in the On tag's shape */
 .mod-row .mod-type-badge.category-badge.deleted-badge { color: #f2555a !important; flex: none;
   background: color-mix(in srgb, #f2555a, transparent 90%) !important; border-color: color-mix(in srgb, #f2555a, transparent 62%) !important; }
 .mod-row .mod-type-badge.category-badge.deleted-badge::before { display: none !important; }
-/* Hide tag features (Settings, on by default, custom/uiPrefs.tsx): custom tags on mods, in the details panel and the
-   right-click Assign Tag go; hero tags stay. The filter, show/hide button and selection Tags button are not rendered. */
+/* custom tags hide with the setting, hero tags stay: they come from the hero, not the user */
 html[data-tags-off] .mod-tags-row > .tag:not(.hero-tag),
 html[data-tags-off] .mod-tags-row .extra-tags-badge,
 html[data-tags-off] .detail-section:has(> .tags-list),
@@ -2855,17 +2693,14 @@ html[data-tags-off] .context-menu-item.tag-submenu { display: none !important; }
 html.is-dragging-card, html.is-dragging-card * { cursor: grabbing !important; user-select: none !important; }
 html.is-dragging-card .lo-card:hover { border-color: var(--panel-border); }
 .lo-screen .lo-card img { -webkit-user-drag: none; }
-/* A collection a card from another one would land in: a soft panel with room around its title and cards, drawn
-   behind them so nothing shifts */
+/* drawn behind the title and cards, so the drop panel shows without shifting anything */
 .lo-group { position: relative; isolation: isolate; }
 .lo-group.is-drop { background: none !important; box-shadow: none !important; }
 .lo-group::before { content: ''; position: absolute; inset: -10px -16px -16px; z-index: -1; pointer-events: none; border-radius: 16px;
   background: color-mix(in srgb, var(--accent-primary), transparent 93%); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-primary), transparent 62%);
   opacity: 0; transform: scale(0.99); transition: opacity 160ms ease, transform 160ms var(--page-slide-ease); }
 .lo-group.is-drop::before { opacity: 1; transform: none; }
-/* Dragging mods onto a folder (custom/modDrag.ts, upstream v2.4.0's drag to folder). The small copy is the Small menu's
-   surface with the name, lifted with the Toggle overshoot and the drag card's shadow. The mods that move dim, and the
-   folder row under the pointer takes the collection drop look above (accent tint, accent hairline). */
+/* the mods that move dim, and the folder under the pointer takes the collection drop look */
 .mod-drag-ghost { position: fixed; left: 0; top: 0; z-index: 10000; pointer-events: none; will-change: transform; }
 .mod-drag-ghost-inner { max-width: 260px; height: 32px; padding: 0 12px; line-height: 30px; border-radius: 10px;
   background: var(--bg-dark); border: 1px solid rgba(255, 255, 255, 0.09); color: var(--text-primary); font-size: 13px; font-weight: 500;
@@ -2879,25 +2714,22 @@ html.is-dragging-mods .folder-tree .node-content { transition: background-color 
 .folder-tree .node-content[data-drop] { background: color-mix(in srgb, var(--accent-primary), transparent 93%);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-primary), transparent 62%); color: var(--text-primary); }
 .app .custom-dropdown-item:focus-visible { outline-offset: -2px !important; } /* the focused option of a dropdown (arrow keys): its ring inside the menu */
-/* F1: keys never wrap inside or between their caps (a long action used to squeeze Ctrl + 1–9 onto two lines) */
+/* keys never wrap inside or between their caps, so Ctrl + 1 to 9 stays on one line */
 .shortcut-keys { flex-shrink: 0; white-space: nowrap; }
-/* F1: each key and the + after it share a span, so the + sat 3px after a key and 7px before the next; one even gap instead */
+/* keys and the plus after them share a span, so the gap stays even on both sides */
 .shortcut-keys, .shortcut-keys > span { display: inline-flex; align-items: center; gap: 4px; }
 .shortcuts-modal .shortcut-keys .key-separator { margin: 0; }
 /* a long loadout name ends in an ellipsis on its page (until it is clicked to edit), a long collection name too */
 .lp-name { text-overflow: ellipsis; }
 .lo-group-head { min-width: 0; }
 .lo-group-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; }   /* a collection's name no smaller than its loadouts' names */
-/* Narrow windows (a large UI scale at the smallest window): the version tag goes first, then the header buttons keep
-   only their icons (each has a title), and the Loadouts tools wrap under the title instead of running off the edge */
+/* at narrow widths the version tag goes first, then the header buttons keep only their icons */
 @media (max-width: 1100px) {
   .header .version { display: none; }
   .lo-screen-head { flex-wrap: wrap; row-gap: 12px; }
   .lo-head-tools { flex-wrap: wrap; }
 }
-/* custom/fit.ts sets data-compact when the labeled buttons would not fit the window (any width, scale, or font): Launch
-   keeps its label (the one primary action), the rest become even 36px squares with the icon centered. Keyed on Launch,
-   not :first-child, since the scan status button can sit before it */
+/* keyed on Launch, not the first child, since the scan status button can sit before it */
 .header[data-compact] { padding-left: 12px !important; padding-right: 12px !important; }
 .header[data-compact] .header-branding { flex-shrink: 0; }
 .header[data-compact] .version { display: none; }
@@ -2916,14 +2748,11 @@ html.is-dragging-mods .folder-tree .node-content { transition: background-color 
   .header[data-compact] .header-actions-right .btn-settings:not([data-tour="launch-btn"]),
   .header[data-compact] .scan-status { width: 32px; }
 }
-/* Light theme (no Settings entry now; an older settings.json can still pick it): the same accent, never the
-   upstream red the app sets inline */
+/* an older settings.json can still pick light, so it gets the same accent, never the upstream red */
 :root[data-theme="light"] { --accent-primary: var(--accent-base) !important; --accent-secondary: var(--accent-base) !important; }
 :root[data-theme="light"] .repakx-switch:not(.checked) .repakx-switch-track { background: rgba(0, 0, 0, 0.1) !important; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.18) !important; }
 
-/* Loadout page picture card: empty, it says both ways to fill it ("Click to add an image, or paste one, or" over its
-   Generate previews button). The text lets clicks through to the card; only the button takes its own. With a picture,
-   the same button (Regenerate, or Stop while it runs) sits in the bottom left corner on hover. */
+/* the text lets clicks through to the card, so only the button takes its own */
 .lo-media-cta { position: absolute; inset: 0; z-index: 1; pointer-events: none; display: flex; flex-direction: column;
   align-items: center; justify-content: center; gap: 8px; padding: 0 16px; text-align: center; color: var(--text-secondary); font-size: 13px; }
 .lo-media-cta > span { color: var(--text-primary); font-weight: 500; font-size: 13px; }
@@ -2931,15 +2760,13 @@ html.is-dragging-mods .folder-tree .node-content { transition: background-color 
 .lo-media:hover .lo-media-cta svg.lucide { color: var(--text-primary); }
 .lo-media-cta .lo-text-btn { pointer-events: auto; margin: 8px 0 0; background: var(--bg-darker) !important; }
 .lo-media-cta small { max-width: 26ch; line-height: 1.45; text-wrap: balance; }
-/* Its button's words always fit the card, whole and on one line (Regenerate previews, the longest of them, too): no count
-   beside them (the tooltip says how many mods) and narrower sides, the card's and its own. An ellipsis is the last resort */
+/* the button's words stay whole on one line; no mod count beside them, since the tooltip gives it */
 .lo-media-cta { padding: 0 8px; }
 .lo-media-cta .lo-text-btn { max-width: 100%; min-width: 0; padding: 0 10px !important; white-space: nowrap; }
 .lo-media-cta .lo-text-btn > svg { flex: none; }
 .lo-media-cta .lo-text-btn .bulk-num { display: none; }
 .lo-media-cta .lo-text-btn .bulk-btn-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-/* The empty Capture card: whether the game is open (amber dot closed, green open), and while it is closed the button
-   reads as unavailable (dimmed, dashed, a lock in place of the camera) */
+/* the button reads unavailable while the game is closed: dimmed, dashed, with a lock */
 .cap-status { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 9px; border-radius: 999px; margin-bottom: 2px;
   font-size: 11.5px; font-weight: 600; color: var(--text-secondary); background: rgba(255, 255, 255, 0.04); border: 1px solid var(--panel-border); }
 .cap-status i { width: 6px; height: 6px; border-radius: 50%; background: #e3b341; }
@@ -2947,9 +2774,7 @@ html.is-dragging-mods .folder-tree .node-content { transition: background-color 
 .lo-media-cta .lo-text-btn[aria-disabled="true"], .lo-text-btn.is-locked { opacity: 0.55; border-style: dashed !important; background: transparent !important; }
 .lo-card-image.is-still { cursor: default; }
 
-/* Loadout page: the picture over its Cover switch, one column. The switch is what the card shows everywhere: four
-   sources as separate tiles (icon and word). Every tile is the same grey with a clear border (an empty
-   source is not unavailable, picking it adds one), and the picked one is lifted: filled, brighter border, white. */
+/* every source tile is the same grey, since an empty source is not unavailable */
 .lp-cover { width: 220px; flex: none; display: flex; flex-direction: column; gap: 12px; }
 .lp-cover .lp-media { width: 100% !important; }
 .cover-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
@@ -2976,9 +2801,7 @@ html.is-dragging-mods .folder-tree .node-content { transition: background-color 
 .lo-media-chip .bulk-num { display: none; }
 .lo-media-gen { gap: 6px; flex-direction: column; align-items: flex-start; }   /* Rotate in 3D above Regenerate: side by side they overlapped on narrow cards */
 
-/* Typed words in place of a picture: big, bold, centered, sized to the card (container query units), with the picked
-   icon above them; a picked color tints the words and the icon */
-/* cqi on the container itself would measure the next container out (the page): the gap is the words' margin, in the card's cqi */
+/* cqi on the container itself would measure the page, not the card */
 .lo-card-caption { container-type: inline-size; padding: 14px; gap: 0 !important; }
 .lo-card-caption > svg + span { margin-top: 4cqi; }
 .lo-card-placeholder.lo-card-caption > span { padding: 0; font: 600 clamp(18px, 14.4cqi, 52.8px)/1.08 var(--font-primary); letter-spacing: -0.02em;
@@ -2988,20 +2811,17 @@ html.is-dragging-mods .folder-tree .node-content { transition: background-color 
   flex: none; color: var(--cap, var(--text-primary)); stroke-width: 1.75; }
 .lo-card-image:hover .lo-card-caption > span { color: var(--cap, var(--text-primary)); }
 .lo-media.is-running .lo-card-caption, .lo-media.is-queued .lo-card-caption { visibility: hidden; }
-/* The words being typed sit where they will show: centered on an opaque card (field-sizing grows the field with them),
-   the icon above, the icon and color bar along the bottom */
+/* opaque, so the typed words sit where the card will show them */
 .lo-caption-wrap { position: absolute; inset: 0; z-index: 3; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
   padding: 16px 16px 52px; box-sizing: border-box; border: none; border-radius: inherit; background: var(--bg-darkest); }   /* the page's black, not grey, and no second outline over the card's own */
 .lo-caption-wrap svg.lo-cap-icon { flex: none; width: 56px; height: 56px; color: var(--cap, var(--text-primary)); stroke-width: 1.75; }
-/* The words sit as they will show, the placeholder in the same type but dim, with no underline */
-/* No side padding and even top and bottom (room for descenders): the words wrap and center as the card's do */
+/* no side padding and even top and bottom, so descenders are not cut */
 .lo-caption-edit { field-sizing: content; width: auto; min-width: 4ch; max-width: 100%; max-height: 100%; resize: none; padding: 4px 0; box-sizing: border-box;
   text-wrap: balance; overflow-wrap: anywhere;
   display: block; border: none; border-radius: 0; background: transparent; outline: none; box-shadow: none !important;
   color: var(--cap, var(--text-primary)); font: 600 24px/1.15 var(--font-primary); letter-spacing: -0.02em; text-align: center; cursor: text;
   transition: border-color 0.15s ease; }
-/* selected words keep their color, so a color picked with the text selected shows */
-/* a picked color shows while typing: the app-wide focus rule holds a focused field's color with a 1000000s transition */
+/* the app-wide focus rule holds a field's color for a long transition, so it is cut here */
 .lo-caption-wrap .lo-caption-edit:is(:focus, :focus-visible) { transition: none !important; }
 .lo-caption-edit::selection { color: var(--cap, var(--text-primary)); }
 .app .lo-caption-edit::placeholder { color: rgba(255, 255, 255, 0.28); }   /* .app: past the app-wide .app textarea::placeholder grey */
@@ -3043,8 +2863,7 @@ html.is-dragging-mods .folder-tree .node-content { transition: background-color 
 .cap-icon-opt[aria-selected="true"] { background: var(--quiet-active) !important; color: var(--text-primary) !important; }
 .cap-icon-opt svg { width: 17px; height: 17px; }
 
-/* Broken and May crash on a mod row (custom/brokenMods.ts): amber, not red. Broken is filled, May crash outlined */
-/* Broken is yellow, so it never reads as the orange Nexus tag */
+/* amber, not red; yellow so it never reads as the orange Nexus tag */
 .mod-type-badge.broken-badge { color: #f5d342 !important; border: 1px solid color-mix(in srgb, #f5d342, transparent 55%) !important; cursor: help; font-size: 11px !important; font-weight: 600 !important; }
 [data-theme="light"] .mod-type-badge.broken-badge, [data-theme="light"] .mod-state-filter button.is-broken, [data-theme="light"] .mod-state-filter button.is-broken .mod-state-count { color: #7f6900 !important; }
 .mod-type-badge.broken-badge.is-broken { background: color-mix(in srgb, #f5d342, transparent 88%) !important; }
@@ -3060,8 +2879,7 @@ html[data-motion="off"] .vfx-dot { animation: none; }
 .mod-state-filter button.is-broken { color: #f5d342; }
 .mod-state-filter button.is-broken .mod-state-count { color: #f5d342; }
 
-/* An animation card's speaker (bottom right): mutes that loadout's emote sound on hover, the clip still plays. Shown on
-   hover like the arrows, and always while muted so the state is visible */
+/* always shown while muted, so the muted state stays visible */
 .lo-media-mute { position: absolute; right: 6px; bottom: 6px; z-index: 2; width: 28px !important; height: 28px !important; min-width: 0 !important; min-height: 0 !important;
   padding: 0 !important; box-sizing: border-box; display: grid; place-items: center; border-radius: 50% !important;   /* the arrows' dark circle, as tall as the type label */
   background: rgba(10, 11, 14, 0.62) !important; border: 1px solid rgba(255, 255, 255, 0.12) !important; color: var(--text-primary) !important;
@@ -3071,23 +2889,15 @@ html[data-motion="off"] .vfx-dot { animation: none; }
 .lo-media-mute:hover { color: #fff !important; background: rgba(10, 11, 14, 0.85) !important; }
 .lo-media-mute svg.lucide { width: 16px !important; height: 16px !important; }
 
-/* ---------- A clearer type scale ---------- */
-/* Type steps: page title 22, panel title 18, a section 16 (Settings), then 13 for rows and labels */
 .center-header .header-title h2 { font-size: 18px !important; font-weight: 600 !important; letter-spacing: -0.01em; }
 .settings-content .setting-section h3 { font-size: 16px !important; letter-spacing: -0.01em !important; margin-bottom: 4px !important; }
-/* Settings save as they change: a quiet note where Cancel and Save were */
+/* settings save as they change, so the footer shows a note, not buttons */
 .settings-live-footer { justify-content: space-between !important; align-items: center; }
 .settings-live-note { font-size: 13px; color: var(--text-secondary); }
 .settings-live-footer .btn-primary { height: 32px !important; min-height: 0 !important; padding: 0 20px !important; font-size: 13px !important; width: auto !important; flex: none;
-  border-radius: var(--quiet-radius) !important; }   /* Check conflicts' Done */
+  border-radius: var(--quiet-radius) !important; }
 
-/* ---------- Numbers in a colored bubble: one centering rule for all of them (the conflicts count, the All / On / Off
-   counts, a collection's count, the setup step numbers, the selection numbers). Tabular digits, so a 1 sits in the
-   middle of its slot instead of left of it. The line is trimmed to the digits' own top and bottom (cap height to baseline), then padded evenly to the bubble's
-   height, so the ink is in the middle at every size and in every pill, with no per-pill nudge.
-   The step number's :has() stands outside the :is() list (doubled class: the list's weight). Inside it, the browser
-   could not tell which elements the :has() was about and styled the whole page again on every element added to or
-   taken from <body> or its children: 12 ms a time with 3,000 elements, once a second from the F3 counter alone. ---------- */
+/* the :has() stands outside the list: inside it, the browser restyled the whole page on every DOM change */
 :is(.cf-count:not(.is-done), .mod-state-count, .lo-group-count, .vf-grp-count, .fp-section-picked), .fr-num.fr-num:not(:has(svg)) { --pill-h: 20px;
   display: inline-block !important; height: auto !important; box-sizing: border-box; line-height: 1 !important; text-align: center;
   text-box: trim-both cap alphabetic; padding-block: calc((var(--pill-h) - 1cap) / 2) !important; font-variant-numeric: tabular-nums; }
@@ -3099,12 +2909,7 @@ html[data-motion="off"] .vfx-dot { animation: none; }
 .fp-section-picked { --pill-h: 16px; padding-inline: 8px !important; }
 .fr-step .fr-num:not(:has(svg)) { width: 28px; height: 28px !important; padding: 0 !important; display: grid !important; text-box: normal; }   /* the shared ring (.nx-step-n) centers its digit itself */
 
-/* ---------- The Library's selection bar (rebuilt from the header's parts, a floating bar): it
-   floats over the bottom of the list while mods are checked, and the header and the list never move. Every button is the
-   header's quiet button without its outline (36px, 8px corners, 13px medium, its hover and timing), the groups are split by the
-   header's short dividers, the count is the filter tabs' chip, and the surface is the menus' dark one. Delete keeps its red
-   words and sits last, past a divider (Law of Proximity: the one that removes things stands apart). The menus open upward.
-   custom/selectionScroll.ts sees it takes no room ---------- */
+/* the bar floats over the list, so the list never moves while mods are checked */
 .center-panel { position: relative; container: bulkbar / inline-size; }   /* the bar sizes to its buttons, so the column answers the bulkbar queries (App.css made the bar itself the container) */
 .bulk-actions-toolbar { position: absolute !important; left: 50%; bottom: 16px; z-index: 20; display: flex; flex: none; box-sizing: border-box;
   width: max-content; max-width: calc(100% - 32px); height: auto; margin: 0 !important; padding: 6px !important; gap: 4px !important;
@@ -3129,8 +2934,7 @@ html[data-motion="off"] .mod-list-grid.is-end-bounce { animation: none; }
 .bulk-actions-toolbar .custom-dropdown-menu { top: auto !important; bottom: calc(100% + 12px) !important; }
 .bulk-actions-toolbar .selection-info, .bulk-actions-toolbar .bulk-controls { display: flex; align-items: center !important; gap: 4px !important;
   margin: 0 !important; padding: 0 !important; border: none !important; }
-/* a divider after the selection group and before Delete, the bar's full height: 48px is the 36px row plus the 6px
-   padding above and below, and the -6px margins keep the row 36px */
+/* 48px is the 36px row plus 6px above and below, so the -6px margins keep the row 36px */
 .bulk-actions-toolbar .selection-info::after, .bulk-actions-toolbar .bulk-toggle-group::after { content: ''; flex: none; width: 1px; height: 48px;
   margin: -6px 4px; background: var(--panel-border); }
 /* "Selected" and its count chip, like the filter tabs' "All 260" */
@@ -3167,12 +2971,10 @@ html[data-motion="off"] .mod-list-grid.is-end-bounce { animation: none; }
 /* Settings: a setting that belongs to the one above it (Moving hero art under Animations), set in under it and dimmed while that one is off */
 .setting-sub { margin: 8px 0 0 32px; }   /* 8px above it, as the 8px gap under it to the next setting */
 .setting-sub.is-off { opacity: 0.45; pointer-events: none; }
-/* A Settings heading with its icon (every section): the icon before the words, grey, one size */
 .setting-icon-label { display: inline-flex; align-items: center; gap: 8px; }
 .setting-icon-label svg { flex: none; width: 20px !important; height: 20px !important; color: var(--text-secondary) !important; }
 
-/* ---------- The Library's view: always the one menu (custom/ViewModeMenu.tsx, the view in use on its button), as it was
-   only when the header was narrow. The row of four buttons stays in the page unseen for the V key ---------- */
+/* the four-button row stays in the page unseen, so the V key still reaches it */
 .center-header .view-switcher-slot { display: none !important; }
 .center-header .view-menu { display: block !important; }
 /* Reset to defaults: the one destructive button in Settings, in the danger red */
@@ -3193,8 +2995,7 @@ html[data-motion="off"] .mod-list-grid.is-end-bounce { animation: none; }
 .mod-state-menu { transform-origin: top left; }
 /* Text states swap: the filters' Clear pill, and Reset's confirm step */
 .fp-clear, .settings-reset-btn { animation: t-text-in var(--text-swap-dur) var(--text-swap-ease) backwards; }
-/* Skeleton reveal: the hero's silhouette fades in behind a render's status, and the install tile's note crosses over
-   when Render preview is switched */
+/* the silhouette fades in behind the status, and the note crosses over when the mode switches */
 .lo-skel-shape, .ip-cover-shape { animation: t-swap-in var(--reveal-dur) var(--reveal-ease) backwards; }
 .ip-cover-after, .ip-cover-note { animation: t-swap-in var(--icon-swap-dur) var(--icon-swap-ease) backwards; }
 /* A setting set in under another (Moving hero art) dims and brightens on the Toggle clock */
@@ -3202,8 +3003,7 @@ html[data-motion="off"] .mod-list-grid.is-end-bounce { animation: none; }
 html[data-motion="off"] .context-menu, html[data-motion="off"] .context-menu .submenu, html[data-motion="off"] .bulk-actions-toolbar, html[data-motion="off"] .fp-clear, html[data-motion="off"] .settings-reset-btn, html[data-motion="off"] .lo-skel-shape, html[data-motion="off"] .ip-cover-shape, html[data-motion="off"] .ip-cover-after, html[data-motion="off"] .ip-cover-note, html[data-motion="off"] .mod-state-btn, html[data-motion="off"] .mod-state-filter { animation: none !important; }
 html[data-motion="off"] .setting-sub, html[data-motion="off"] .bulk-actions-toolbar { transition: none !important; }
 
-/* ---------- Built-in mods on Home (custom/BuiltinMods.tsx) ---------- */
-/* The same list look as New this week's rows; a row is icon, name over status, then its controls and switch */
+/* same list look as the New rows, so the two lists read as one kind */
 .bi-section { flex: none; }
 .bi-section.is-folded .lo-group-head { margin-bottom: 0; }
 .bi-section.is-folded .lo-group-name { color: var(--text-secondary); }
@@ -3239,8 +3039,7 @@ html[data-motion="off"] .setting-sub, html[data-motion="off"] .bulk-actions-tool
 .bi-status.is-warn:not(:has(.bi-warn)) > svg { flex: none; margin-top: 1px; }
 .bi-row .lo-text-btn { height: 28px !important; padding: 0 12px !important; font-size: 12px !important; }
 .bi-row .repakx-switch-control { height: 24px !important; min-height: 0 !important; }
-/* the Library's built-in rows: a blue Built-in badge that opens the row on Home, no checkbox (never in a bulk action) */
-/* badge buttons keep the badge's size (buttons get a 36px minimum app-wide) */
+/* badge buttons keep the badge size, since buttons get a 36px minimum app-wide */
 button.mod-type-badge { display: inline-flex; align-items: center; min-height: 0 !important; height: 24px !important; padding: 0 8px !important; font-size: 11px !important; line-height: normal; font-family: inherit; }
 .mod-type-badge.builtin-badge { color: color-mix(in srgb, var(--accent-primary), white 45%); border-color: color-mix(in srgb, var(--accent-primary), transparent 55%); background: color-mix(in srgb, var(--accent-primary), transparent 88%); cursor: pointer; font-weight: 600; }
 .mod-type-badge.builtin-badge:hover { background: color-mix(in srgb, var(--accent-primary), transparent 78%); color: #fff; }
@@ -3287,16 +3086,13 @@ html[data-motion="off"] .upd-progress > span, html[data-motion="off"] .repakx-pr
 
 
 
-/* One marker for every numbered guide (the guided setup, the capture dialog): the
-   number in a 28px ring, a thin line down to the next one. The ring is an inset shadow, not a border, so the guided
-   setup's centered-digit rule keeps its math */
+/* the ring is an inset shadow, not a border, so the centered digit's math holds */
 .nx-step-n, .fr-num, .cp-steps li::before { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; box-sizing: border-box;
   font: 600 13px var(--font-primary); font-variant-numeric: tabular-nums; color: var(--text-primary); background: var(--bg-darker);
   box-shadow: inset 0 0 0 1px var(--panel-border); }
 .nx-cta-pair { display: flex; flex-direction: column; align-items: center; gap: 8px; margin-top: 8px; }
 .nx-cta-pair .lo-text-btn { margin: 0; }
-/* A loadout card's tools (custom/CardTools.tsx): one round arrow in the bottom left (the arrows' dark circle), shown on
-   hover and while open. Its popover rises from it over the card: rows for actions, labeled fields for the look */
+/* the arrow shows on hover and while open; its popover rises from it over the card */
 .ct { position: absolute; left: 6px; bottom: 6px; right: 6px; z-index: 5; pointer-events: none; }
 .ct > * { pointer-events: auto; }
 .ct-btn { width: 28px !important; height: 28px !important; min-height: 0 !important; padding: 0 !important; display: grid !important; place-items: center;
@@ -3333,9 +3129,7 @@ html[data-motion="off"] .upd-progress > span, html[data-motion="off"] .repakx-pr
 .ct-chip.cap-bg-remove { width: 26px; padding: 0 !important; }
 html[data-motion="off"] .ct-pop, html[data-motion="off"] .ct-btn svg { animation: none; transition: none; }
 
-/* 4px grid: upstream sizes set in rem, and controls sized by line-height and padding, land
-   between grid steps. These give them px values on the grid. The count pills' fractional padding is optical centering
-   (--pill-h above sets their height), so it stays */
+/* count pills keep fractional padding for optical centering, not a grid miss */
 .btn-ghost { gap: 4px !important; padding: 8px 16px !important; }
 .btn-check-conflicts { padding-inline: 8px !important; }
 .center-header .header-actions { gap: 4px !important; }
@@ -3344,7 +3138,7 @@ html[data-motion="off"] .ct-pop, html[data-motion="off"] .ct-btn svg { animation
 .resize-handle { margin: 0 -4px !important; }
 .fp-section-btn { height: 32px !important; }
 .settings-content .combined-input-group { height: 40px; box-sizing: border-box; padding: 3px; }
-/* its buttons: the same 3px from the box on the top, bottom, and right (the right was 6), and 4px apart */
+/* 3px from the box on top, bottom and right, and 4px apart */
 .settings-content .combined-input-group .input-actions { gap: 4px !important; padding-right: 0; }
 .vf-window .custom-dropdown-trigger, .vf-window .vf-add { height: 40px !important; }
 .folder-tree .node-content.all-mods, .folder-tree .node-content.all-mods * { font-weight: 600 !important; }
@@ -3363,13 +3157,11 @@ html[data-motion="off"] .ct-pop, html[data-motion="off"] .ct-btn svg { animation
 .combined-input-group .action-btn { border-radius: 4px !important; }
 .segmented-control .segment-btn { border-radius: 4px !important; }
 
-/* Launcher (Settings > General): the picked launcher gets the selected fill the app's other switches use (All, On, Off).
-   SettingsPanel.css gave it the panel color, which is the track's own color in black themes */
+/* the panel color is the track's own color in black themes, so the picked fill needs its own */
 .segmented-control .segment-btn { transition: background-color 150ms ease, color 150ms ease !important; }
 .segmented-control .segment-btn:hover { border-color: transparent !important; }   /* no accent outline from App.css button:hover */
 .segmented-control .segment-btn.active { background: var(--bg-lighter) !important; border-color: transparent !important; box-shadow: none !important; color: var(--text-primary) !important; }
 
-/* ---------- the game's own icons (custom/icons/rivals.tsx) ---------- */
 :root { --rarity-rare: #90caf9; --rarity-epic: #d097ff; --rarity-legendary: #f09405; }
 :root[data-theme="light"] { --rarity-rare: #1f6fb8; --rarity-epic: #8a3fd1; --rarity-legendary: #b85f00; }   /* 3:1 or better on the light panel */
 .rv-role { flex: none; }
@@ -3379,8 +3171,7 @@ html[data-motion="off"] .ct-pop, html[data-motion="off"] .ct-btn svg { animation
 .rv-rarity.is-legendary { color: var(--rarity-legendary); }
 .ko-hero-group .ko-group-head { display: flex; align-items: center; gap: 6px; }
 
-/* The beta notice (custom/BetaNote.tsx) */
-/* a quiet hairline info strip: no tint and no red, grey words and mark */
+/* a quiet hairline strip with grey words, so it does not read as a warning */
 .beta-note { display: grid; grid-template-columns: 20px 1fr; column-gap: 12px; align-items: center; margin: 0; padding: 10px 14px; box-sizing: border-box;
   font-size: 13px; line-height: 1.5; color: var(--text-secondary); border: 1px solid var(--panel-border); border-radius: 10px; background: transparent; }
 .beta-note:has(> .beta-mark) { grid-template-columns: 32px 1fr; }   /* as tall as its words' two lines allow */
@@ -3389,14 +3180,13 @@ html[data-motion="off"] .ct-pop, html[data-motion="off"] .ct-btn svg { animation
 /* Galacta Mode (galactaLock.tsx): the strip is the Info strip, the row's lock a grey mark in the switch's line */
 .gl-notice { flex: none; margin: 0 0 10px; }
 .gl-notice > svg { color: var(--text-secondary); }
-.gl-notice .su-link { color: var(--text-primary) !important; text-decoration: underline; text-underline-offset: 2px; }   /* the Info strip's link */
+.gl-notice .su-link { color: var(--text-primary) !important; text-decoration: underline; text-underline-offset: 2px; }
 .gl-lock { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; color: var(--text-secondary); cursor: help; }
 .beta-note a { color: var(--text-primary); text-decoration: underline; text-underline-offset: 2px; }
 .wi-beta { margin: 0 28px 20px; }
 
 .mod-type-badge.broken-badge.is-unknown { background: transparent !important; }
-/* Settings search (custom/settingsSearch.tsx): the quiet search field atop the page list (Hick: one field instead of
-   six pages to scan). Rows it filters out carry [hidden], which beats each row's own display */
+/* rows it filters out carry hidden, which beats each row's own display rule */
 .settings-search { width: 100%; height: 32px; flex: none; margin-bottom: 8px; padding: 0 8px 0 10px; }
 .settings-search input::-webkit-search-cancel-button { display: none; }
 .settings-search-clear { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; padding: 0;
@@ -3461,8 +3251,7 @@ html[data-motion="off"] .ct-pop, html[data-motion="off"] .ct-btn svg { animation
 .bs-alert p { margin: 0; font-size: 13px; line-height: 1.5; }
 /* toasts about other things wait behind the test dialog instead of covering its buttons; its own problems show inside */
 body:has(.bs-modal) .toast-container:not(.has-modal-toast) { z-index: 1999; }
-/* any dialog: toasts from before it opened wait behind it (kept, back in front once it closes) instead of covering its
-   footer. One shown while it is open (.has-modal-toast, AlertHandler.tsx) is about it and stays in front */
+/* toasts from before a dialog wait behind it, so they never cover its footer */
 body:has(:is(.modal-overlay, .install-mod-overlay, .input-prompt-overlay, .quick-organize-overlay, .extension-overlay)) .toast-container:not(.has-modal-toast) { z-index: 980; }
 .bs-resumed { color: var(--text-secondary); }
 /* the two answers: red for a crash and green for no crash, icon and a quiet tint, white words */
@@ -3493,8 +3282,7 @@ body:has(:is(.modal-overlay, .install-mod-overlay, .input-prompt-overlay, .quick
 .bs-ans { transition: background-color 200ms var(--reveal-ease), border-color 200ms var(--reveal-ease), opacity 200ms var(--reveal-ease); }
 .bs-bar i.is-done { animation: bs-fill 300ms var(--page-slide-ease) backwards; }
 @keyframes bs-fill { from { transform: scaleX(0.2); transform-origin: left; } }
-/* the two numbers before a run: small label over a big number, two cards */
-.bs-facts { display: grid; grid-template-columns: 1fr; gap: 8px; margin: 0; }   /* one card, full width */
+.bs-facts { display: grid; grid-template-columns: 1fr; gap: 8px; margin: 0; }
 .bs-facts > div { padding: 12px 14px; border: 1px solid var(--panel-border); border-radius: 10px; }
 .bs-facts dt { font-size: 12px; color: var(--text-secondary); }
 .bs-facts dd { margin: 2px 0 0; font-size: 24px; font-weight: 600; line-height: 1.2; font-variant-numeric: tabular-nums; color: var(--text-primary); }
@@ -3502,8 +3290,7 @@ body:has(:is(.modal-overlay, .install-mod-overlay, .input-prompt-overlay, .quick
 .bs-modal .cs-footer { flex-wrap: wrap; row-gap: 8px; }   /* Undo, Not sure, and Stop never squeeze each other */
 .bs-modal .cs-footer > * { flex: none; white-space: nowrap; }
 
-/* The app's busy overlay (upstream PromiseTransitionLoader: "Checking conflicts..."): a quiet panel like the header's scan
-   status, a hairline border and a small spinner, no accent glow, gradient, logo tile or backdrop blur */
+/* a quiet panel like the header's scan status, no glow or blur */
 .promise-transition-loader { background: color-mix(in srgb, var(--bg-darkest), transparent 60%) !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
 .promise-transition-loader__card { min-width: 0 !important; padding: 10px 14px !important; gap: 10px !important; border-radius: 10px !important;
   border: 1px solid var(--panel-border) !important; background: var(--bg-dark) !important; box-shadow: none !important; }
@@ -3514,8 +3301,7 @@ body:has(:is(.modal-overlay, .install-mod-overlay, .input-prompt-overlay, .quick
 .promise-transition-loader__message { font-size: 13px !important; font-weight: 500 !important; letter-spacing: 0 !important; color: var(--text-primary) !important; text-shadow: none !important; }
 @media (prefers-reduced-motion: reduce) { .promise-transition-loader__card::before { animation-duration: 2s; } }
 
-/* repakxtra: Ban risk badges (custom/safetyScan.tsx), buttons that open Why isn't it working?. Orange: red only for the
-   plugins the anti-cheat notice names */
+/* repakxtra: orange, since red is only for the plugins the anti-cheat notice names */
 .mod-type-badge.risk-badge { cursor: pointer; font-size: 11px !important; font-weight: 600 !important; background: transparent !important; font-family: inherit; }
 .mod-type-badge.risk-badge:hover { filter: brightness(1.25); }
 .mod-type-badge.risk-badge:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
@@ -3529,13 +3315,11 @@ body:has(:is(.modal-overlay, .install-mod-overlay, .input-prompt-overlay, .quick
 .su-risk-icon { flex: none; color: var(--text-secondary); }
 .su-part.is-risk .su-risk-icon { color: #f59a42; }   /* flagged mods on: the Library badge's orange */
 [data-theme="light"] .su-part.is-risk .su-risk-icon { color: #9a5200; }
-/* the flagged mods under Your mods: a tight sub-list on the card's left edge, one line each, a green dot
-   after the name of each mod that is on, the full reason in the title */
+/* one line each, a green dot after each mod that is on, the full reason in the title */
 .su-part.su-risk-summary { flex-wrap: wrap; row-gap: 0 !important; }   /* beats .su-part gap !important: the list brings its own top space, so a folded list adds none */
 /* the fold holds the list across the summary's full width */
 .su-risk-fold { flex: 0 0 100%; min-width: 0; }
-/* one grid for every row, so names share a column and every reason starts at the same x. The li and
-   its line only group the cells */
+/* one grid for all rows, so names share a column and every reason starts at the same x */
 .su-risk-list { min-width: 0; margin: 0; padding: 6px 0 0; list-style: none; display: grid; align-items: center; column-gap: 10px;
   grid-template-columns: fit-content(40%) minmax(0, 1fr) auto; font-size: 12.5px; }
 .su-risk-mod, .su-risk-line { display: contents; }
@@ -3564,14 +3348,12 @@ body:has(:is(.modal-overlay, .install-mod-overlay, .input-prompt-overlay, .quick
 .su-body > .su-group[aria-expanded="true"] .su-caret { transform: rotate(90deg); }
 .su-body > .su-group[aria-expanded="false"] + .t-acc-panel { margin-top: -16px; } /* closed: no gap under the fold */
 .su-group-inner { display: flex; flex-direction: column; gap: 16px; }
-/* the one that does it reads stronger than Cancel, without red (Von Restorff) */
-/* a snapshot's Delete: red like Storage's */
+/* the confirm button reads stronger than Cancel with no red, so the choice stands out */
 .confirm-pop .su-confirm-yes { font-weight: 600 !important; color: var(--text-primary) !important; background: color-mix(in srgb, var(--text-primary), transparent 86%) !important; }
 /* the section's lead lines up with its list, not indented like a checkbox note */
 .settings-content .xs-storage > .setting-group > p.setting-subtext { margin-left: 0 !important; padding-left: 0 !important; }
 
-/* repakxtra: Why isn't this mod working? (custom/WhyNotWorking.tsx). The title and the mod's name stack on the left, the
-   close button keeps the corner (Jakob's Law) */
+/* repakxtra: the close button keeps the corner, where people look to dismiss a dialog */
 .why-modal { max-width: 560px; width: calc(100vw - 32px); }
 .why-modal .why-head { display: flex; align-items: flex-start; gap: 12px; }
 .why-head-text { flex: 1; min-width: 0; }
@@ -3591,11 +3373,9 @@ body:has(:is(.modal-overlay, .install-mod-overlay, .input-prompt-overlay, .quick
 .why-item.why-more { padding-top: 12px; border-top: 1px dashed var(--panel-border); animation: t-text-in var(--text-swap-dur) var(--text-swap-ease) backwards; }   /* transitions.dev Text states: the second pass's row swaps in */
 .why-item .why-act { flex: none; width: auto !important; align-self: center; }   /* Setup's blue button size (the rule above), one look per button kind */
 
-/* repakxtra: Settings > General > Storage (custom/StorageCleanup.tsx), its own section. Gray notes, a red Delete
-   (drawn like Reset to defaults) */
+/* repakxtra: Delete is drawn like Reset to defaults, the same destructive look */
 .xs-storage-list { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
-/* two groups, each under a small gray title, more room between groups than within (Law of Proximity) */
-/* the Settings row-text rule (.setting-group > div > span) is !important: these titles outrank it */
+/* the Settings row-text rule is !important, so these group titles need !important to win */
 .settings-content .xs-storage-list > .xs-storage-group { display: block; font-size: 12px !important; font-weight: 600 !important; color: var(--text-secondary) !important; margin-bottom: -2px; }
 .xs-storage-group:not(:first-child) { margin-top: 8px; }
 .settings-content .xs-storage-list label.repakx-checkbox { align-items: flex-start; min-height: 0; }
@@ -3658,7 +3438,6 @@ html[data-toasts-held] .toast-container { display: none; }   /* the welcome flow
   opacity: calc(1 - var(--stack-depth-fade)); filter: blur(var(--stack-depth1-blur)); clip-path: inset(var(--clip) -48px -48px -48px round 8px); }
 .t-stack-banner[data-depth="2"] { z-index: 1; transform-origin: 50% 100%; transform: translateY(var(--y)) scale(var(--s));
   opacity: calc(1 - var(--stack-depth-fade) * 1.6); filter: blur(var(--stack-depth2-blur)); clip-path: inset(var(--clip) -48px -48px -48px round 8px); }
-/* Spread: newest stays put, older ones climb the heights in front of them (--y from JS) at full strength */
 .t-stack.is-spread .t-stack-banner[data-depth="1"], .t-stack.is-spread .t-stack-banner[data-depth="2"] { opacity: 1; filter: blur(0); }
 .t-stack.is-spread .t-stack-banner.is-leaving { opacity: 0; filter: blur(var(--stack-blur)); }   /* closed while spread: still fades */
 .t-stack-banner.is-enter { transition: none; transform: translateY(calc(var(--y, 0px) + var(--stack-rise))) scale(var(--stack-scale));
@@ -3671,8 +3450,7 @@ html[data-toasts-held] .toast-container { display: none; }   /* the welcome flow
   .t-stack-banner { transition: none !important; filter: none !important; }   /* the poses stay (the peek math needs the scale), only the motion goes */
 }
 
-/* repakxtra: game open, file in use, and name taken (custom/opDialogs.tsx): one small dialog over every other modal,
-   Settings and the changelog included, title and words left, actions right (Jakob: Windows' own replace dialog) */
+/* repakxtra: over every other modal, so a game-open or file-in-use message is never hidden */
 .op-overlay { z-index: 10002 !important; }
 .op-modal { width: min(420px, calc(100vw - 32px)) !important; max-width: none !important; padding: 20px !important; display: flex; flex-direction: column; gap: 8px; }
 .op-modal:focus { outline: none; }
@@ -3680,8 +3458,7 @@ html[data-toasts-held] .toast-container { display: none; }   /* the welcome flow
 .op-body { margin: 0; overflow-wrap: anywhere; font-size: 13px; line-height: 1.5; color: var(--text-secondary); text-wrap: pretty; }
 .op-wait { margin: 4px 0 0; display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-secondary); }
 .op-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
-/* the kit confirm's file: one hairline row, name in mono cut with ..., size on the right; its match line in the app's
-   green (matches) or warning amber (another file), each with an icon */
+/* name cut with an ellipsis, size on the right, the match line green or amber with an icon */
 .op-file { display: flex; align-items: center; gap: 12px; margin-top: 4px; padding: 8px 12px; border: 1px solid var(--panel-border); border-radius: var(--quiet-radius); }
 .op-file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px/1.5 var(--font-mono); color: var(--text-primary); }
 .op-file-size { flex: none; font-size: 12px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
@@ -3690,8 +3467,7 @@ html[data-toasts-held] .toast-container { display: none; }   /* the welcome flow
 .op-match.is-match { color: #3ecf6e; }
 .op-match.is-other { color: #f5a524; }
 
-/* repakxtra: Check Conflicts' Duplicates (custom/Duplicates.tsx): the hidden mods' fold and cards, a quiet count, Stays in
-   the lifted accent like Wins, and the one action under the sets (one look per button kind: .lo-text-btn) */
+/* repakxtra: one action per set, styled as .lo-text-btn so the button kinds keep one look */
 .cf-dupe-count { margin-left: 4px; padding: 0 8px; border-radius: 999px; font-size: 12px; font-weight: 500; line-height: 18px; color: var(--text-secondary); background: rgba(255, 255, 255, 0.08); }
 .cf-stays { flex: none; font-size: 12px; font-weight: 500; color: var(--focus-ring); }
 .cf-dupe-meta { flex: none; font-size: 12px; color: var(--text-secondary); white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -3702,7 +3478,7 @@ html[data-toasts-held] .toast-container { display: none; }   /* the welcome flow
 
 /* ---------- Rotate in 3D (custom/viewer3d): the model in the preview's own frame, its states in the middle ---------- */
 .mod-preview-frame.is-3d { position: relative; }
-.v3d { position: absolute; inset: 0; border-radius: 8px; overflow: hidden; background: var(--bg-darker); }   /* flat, no background gradient */
+.v3d { position: absolute; inset: 0; border-radius: 8px; overflow: hidden; background: var(--bg-darker); }
 .v3d-host, .v3d-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .v3d-host.is-waiting { visibility: hidden; pointer-events: none; }   /* the view not shown (mod or default skin), ready */
 .v3d-canvas { cursor: grab; opacity: 0; transition: opacity var(--reveal-dur) var(--reveal-ease); touch-action: none; }
@@ -3745,9 +3521,7 @@ html[data-motion="off"] .v3d-state, html[data-motion="off"] .v3d-canvas { animat
 .v3d-window-foot span { margin-right: auto; font-size: 12px; color: var(--text-secondary); }
 .v3d-window-foot .lo-text-btn, .v3d-window-foot .btn-primary { width: auto !important; flex: none; height: 32px !important; min-height: 0 !important;
   padding: 0 16px !important; font-size: 13px !important; display: inline-flex; align-items: center; justify-content: center; gap: 6px; box-sizing: border-box; }
-/* ---------- Merge sounds (custom/MergeSounds.tsx): a merged pack's details note, and the window with a column per mod ----------
-   Simple by default: every pick starts on the mod that wins today, so Make merged pack is ready at once. No cards, one head per
-   mod (its name and how many sounds it plays, Use all beside), a hairline list per hero, and a cell says Plays only when picked */
+/* every pick starts on the mod that wins today, so Make merged pack is ready at once */
 .sound-merge-note p { margin: 0 0 8px; font-size: 12px; line-height: 1.5; color: var(--text-secondary); }
 .ms-modal { width: min(920px, 94vw); max-width: none !important; max-height: 88vh; padding: 0 !important; display: flex; flex-direction: column; }
 .ms-modal .modal-header { padding: 20px 24px 16px !important; align-items: flex-start; gap: 12px; border-bottom: 1px solid var(--panel-border); }
@@ -3766,8 +3540,7 @@ html[data-motion="off"] .v3d-state, html[data-motion="off"] .v3d-canvas { animat
 .ms-empty-icon svg { width: 18px; height: 18px; }
 .ms-empty b { font-size: 14px; font-weight: 600; color: var(--text-primary); }
 .ms-empty p { margin: 0; max-width: 46ch; font-size: 13px; line-height: 1.5; color: var(--text-secondary); text-wrap: balance; }
-/* the column heads once, above every hero (Use all switches picks in all of them), pinned while the list scrolls. The heads and
-   the rows read one column template, --ms-cols, set on the window */
+/* heads appear once, above every hero, and stay pinned while the list scrolls */
 .ms-colhead { position: sticky; top: 0; z-index: 3; display: grid; grid-template-columns: var(--ms-cols); flex: none; margin: 0 -24px; padding: 0 24px; background: var(--bg-dark); border-bottom: 1px solid var(--panel-border); }
 .ms-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; min-height: 52px; padding: 0 12px 0 10px;
   font-size: 12px; font-weight: 500; color: var(--text-secondary); }
@@ -3787,8 +3560,7 @@ html[data-motion="off"] .v3d-state, html[data-motion="off"] .v3d-canvas { animat
   font-family: var(--font-primary); font-size: 11px; font-weight: 500; color: var(--text-secondary); }
 .ms-cell { display: flex; align-items: center; height: 36px; margin: 0 4px; min-width: 0; border-radius: 6px; }
 .ms-cell.is-none { padding: 0 8px; font-size: 12px; color: color-mix(in srgb, var(--text-secondary) 65%, transparent); user-select: none; }
-/* a mod's version: the whole cell picks it, its play button plays it (blue only while playing); the picked cell tints blue and fills its check.
-   The radio is the label and check beside the play button (a button never sits inside a radio) */
+/* the play button sits beside the radio, since a button cannot sit inside a radio */
 .ms-choice { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; height: 100%; outline: none; }
 .ms-cell.is-choice:has(.ms-choice:focus-visible) { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .ms-cell.is-choice { gap: 8px; padding: 0 8px 0 6px; cursor: pointer; user-select: none; transition: background 0.12s ease; }
@@ -3822,14 +3594,11 @@ html[data-motion="off"] .ms-cell.is-picked .ms-check { animation: none; }
 .ms-name input { flex: 1; min-width: 0; height: 32px; padding: 0 10px; border: 1px solid var(--panel-border); border-radius: var(--quiet-radius);
   background: var(--bg-dark); color: var(--text-primary); font-family: var(--font-primary); font-size: 13px; }
 
-/* The Library's and the Loadouts screen's search (smartSearch.ts): nothing matched as typed, so the close matches show
-   under one quiet line that says so */
+/* close matches appear under one quiet line, since nothing matched as typed */
 .lib-close-label { margin: 0; padding: 4px 4px 8px; font-size: 12px; line-height: 1.4; color: var(--text-secondary); }
 .lo-close-label { padding-inline: 0; }
 
-/* Every window over the app starts under the 32px title bar (TitleBar.tsx), so the bar still drags, minimizes, maximizes,
-   and closes the app, and a dialog centers in the room left. The tallest (90vh) fit that room with the overlay's 24px
-   padding (SettingsPanel.css) on a short or zoomed window */
+/* starts under the 32px title bar, so the bar still drags, minimizes and closes the app */
 :is(.modal-overlay, .install-mod-overlay, .input-prompt-overlay, .quick-organize-overlay, .extension-overlay) { top: 32px !important; }
 /* scoped to their overlay so a stylesheet loaded later (install.css, capture.css) cannot undo it */
 :is(.modal-overlay, .install-mod-overlay) :is(.su-modal, .fr-modal, .ip-modal, .cp-modal, .install-mod-panel) { max-height: min(90vh, calc(100vh - 80px)); }
@@ -3845,8 +3614,7 @@ html[data-motion="off"] .ms-cell.is-picked .ms-check { animation: none; }
 .opacity-row input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; margin-top: -4px; border-radius: 50%; background: #fff;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.5); }
 .opacity-value { min-width: 3ch; text-align: right; font-variant-numeric: tabular-nums; color: var(--text-secondary); }
-/* ---------- Loadouts list on the page scale (DESIGN.md, Page scale): 18 / 600 section titles with a 14 / 400 note, 42 / 36
-   segmented controls, 36px tools, 24px gutter and gaps. Cards keep their pictures; only their type and tools move. ---------- */
+/* cards keep their pictures; only their type and tools move to the page scale */
 .lo-home .lo-body { padding: 24px 24px 32px; gap: 24px; }
 .lo-home .lo-group-head { align-items: center; min-height: 36px; font-size: 18px; font-weight: 600; letter-spacing: -0.005em; color: var(--text-primary); }
 .lo-home .lo-group-name { font-size: 18px; font-weight: 600; letter-spacing: -0.005em; line-height: 24px; }
