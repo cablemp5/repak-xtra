@@ -157,7 +157,7 @@ function Row({ b, building, blocked, alert, revealed }: { b: Builtin; building: 
           <button type="button" className="lo-text-btn" disabled={blocked} onClick={() => change(b.id, { on: true }, alert)}
             title={blocked ? BLOCKED : 'Build it again'}><RotateCcw size={13} /> Try again</button>
         )}
-        <Switch size="sm" checked={wanted.get(b.id) ?? b.on} isDisabled={building || blocked} onChange={on => change(b.id, { on }, alert)}
+        <Switch size="sm" checked={wanted.get(b.id) ?? b.on} isDisabled={blocked} disabled={building || blocked /* busy is not locked: it keeps its slide and full color */} onChange={on => change(b.id, { on }, alert)}
           aria-label={about.name} title={blocked ? BLOCKED : about.what} />
       </div>
     </li>

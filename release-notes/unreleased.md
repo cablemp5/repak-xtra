@@ -208,3 +208,5 @@
 - Added Window opacity hotkeys: Ctrl+Shift+Up and Ctrl+Shift+Down change it by 5%, and Ctrl+Shift+O switches between solid and your see-through value
 - Changed the Window opacity slider to step buttons like UI scale, from 50% up to Solid, saved on click
 - Changed the KO Editor's name and Install to a card at the top of the Colors column, above the color controls
+- Changed every switch that cannot be turned on or off right now to the normal switch at 40% opacity, with no other color or motion, and the locked install tiles match
+- Changed the Settings Help & Community tab icon to a book

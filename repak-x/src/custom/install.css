@@ -149,7 +149,7 @@
 .ip-switches .install-toggle .repakx-switch-control { margin-right: 0 !important; }   /* the label's own gap (12px) is the only space after the switch: 12px each side */
 .ip-switches .install-toggle { gap: 12px !important; }
 .ip-switches .install-toggle.repakx-switch.checked .repakx-switch-track { background: var(--tile) !important; }
-.ip-switches .install-toggle.locked { opacity: 0.5 !important; }
+.ip-switches .install-toggle.locked { opacity: 0.4 !important; }
 .ip-switches .install-toggle :focus-visible { outline: 2px solid color-mix(in srgb, var(--tile, #888), white 25%) !important; outline-offset: 2px !important; }
 
 .ip-foot { display: flex; align-items: center; gap: 12px; padding: 12px 24px !important; border-top: 1px solid var(--panel-border); }

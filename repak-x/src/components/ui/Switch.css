@@ -6,9 +6,13 @@
   color: var(--text-primary);
 }
 
+/* a disabled switch is the normal switch at 40%: no other color, mark, or motion */
 .repakx-switch.disabled {
-  opacity: 0.8;
+  opacity: 0.4;
   cursor: not-allowed;
+}
+.repakx-switch.disabled :is(.repakx-switch-track, .repakx-switch-thumb) {
+  transition: none !important;
 }
 
 .repakx-switch-control {
@@ -50,15 +54,6 @@
   transition:
     transform 0.32s cubic-bezier(0.4, 0, 0.2, 1),
     box-shadow 0.32s cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-.repakx-switch.disabled .repakx-switch-track {
-  background: color-mix(in srgb, var(--panel-border, rgba(255, 255, 255, 0.1)), white 10%);
-}
-
-.repakx-switch.disabled .repakx-switch-thumb {
-  background: color-mix(in srgb, var(--bg-lighter, #ffffff), var(--bg-darkest, #0b0f19) 25%);
-  box-shadow: none;
 }
 
 .repakx-switch.checked .repakx-switch-thumb {
