@@ -214,4 +214,5 @@
 - Changed loadout cards so a click anywhere opens the loadout, the count reads "2 of 2 mods on", a yellow dot shows only when a loadout is partly on, the rename pencil shows on hover, and Edit mods and the trash button are gone (Delete stays in the loadout page's More menu)
 - Added a button beside the card size on Loadouts that puts each card's name, count, and switch over the bottom of its picture instead of below it
 - Fixed spacing, text sizes, and button styles that differed between pages
+- Changed the app to five text sizes, the Check conflicts and Mod Updater counts to number chips, not installed on loadout cards to amber with an icon, built-in rows to a tinted row without a Built-in badge, Settings headings to plain text, Sounds slots to cards with Soft tick and Heavy thunk in place of Success chime and Level up, and the names-over-pictures card style to a Settings > Previews switch (N), and fixed a mod being skipped as unreadable after a single closed app run
 - Added a built-in reader for the game's containers that reads file lists, packages, and textures without UAssetTool

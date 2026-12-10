@@ -33,5 +33,5 @@ export const isUnreadable = (path: string) => paths.has(norm(path))
 export const useUnreadable = (path: string) => useSyncExternalStore(subscribe, () => paths.has(norm(path)))
 
 export function UnreadableBadge({ path, name }: { path: string; name?: string }) {
-  return <button type="button" className="mod-type-badge broken-badge is-broken is-action" onClick={e => { e.stopPropagation(); openWhy(path, name) }} title={`This mod closed ${APP_NAME} the last time it was read, so it is skipped until the file changes. Delete it, or replace it with a fixed copy. Click for what else can be wrong.`}>Could not be read</button>
+  return <button type="button" className="mod-type-badge broken-badge is-broken is-action" onClick={e => { e.stopPropagation(); openWhy(path, name) }} title={`This mod closed ${APP_NAME} twice while it was read, so it is skipped until the file changes. Delete it, or replace it with a fixed copy. Click for what else can be wrong.`}>Could not be read</button>
 }

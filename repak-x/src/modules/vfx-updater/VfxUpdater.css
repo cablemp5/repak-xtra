@@ -45,7 +45,7 @@
 
 .vfx-header h1 {
   margin: 0;
-  font-size: 32px;
+  font-size: var(--fs-page);
   font-weight: 800;
   display: flex;
   align-items: center;
@@ -81,7 +81,7 @@
 }
 
 .vfx-setting-row label {
-  font-size: 13px;
+  font-size: var(--fs-body);
   font-weight: 600;
   color: var(--text-secondary, #999);
   text-transform: none;
@@ -100,7 +100,7 @@
   border: 1px solid var(--panel-border, #333);
   border-radius: 8px;
   color: var(--text-primary, #e0e0e0);
-  font-size: 14px;
+  font-size: var(--fs-body);
   transition: all 0.2s ease;
 }
 
@@ -144,7 +144,7 @@
   border: none;
   border-radius: 14px;
   color: var(--text-primary, #ffffff);
-  font-size: 20px;
+  font-size: var(--fs-body);
   font-weight: 800;
   letter-spacing: 2px;
   cursor: pointer;
@@ -195,7 +195,7 @@
 .vfx-start-status {
   margin: 8px 0 0;
   text-align: center;
-  font-size: 12px;
+  font-size: var(--fs-small);
   color: var(--text-secondary, #999999);
 }
 
@@ -224,13 +224,13 @@
 
 .vfx-step-title {
   margin: 0;
-  font-size: 18px;
+  font-size: var(--fs-title);
   font-weight: 700;
   color: var(--text-primary);
 }
 
 .vfx-step-status {
-  font-size: 13px;
+  font-size: var(--fs-body);
   color: var(--text-secondary, #999);
   padding-left: 4px;
 }
@@ -341,7 +341,7 @@
   padding: 12px 24px;
   font-family: inherit;
   font-weight: 500;
-  font-size: 14px;
+  font-size: var(--fs-body);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -386,7 +386,7 @@
 
 .vfx-complete-header h2 {
   margin: 0;
-  font-size: 18px;
+  font-size: var(--fs-title);
   color: var(--text-primary);
 }
 
@@ -407,7 +407,7 @@
 .vfx-complete-content p {
   margin: 0;
   color: var(--text-secondary, #999);
-  font-size: 14px;
+  font-size: var(--fs-body);
 }
 
 .vfx-folder-container {
@@ -481,7 +481,7 @@
   overflow-x: hidden;
   padding: 12px;
   font-family: 'Consolas', 'Monaco', monospace;
-  font-size: 12px;
+  font-size: var(--fs-small);
   line-height: 1.6;
   user-select: text;
   word-wrap: break-word;

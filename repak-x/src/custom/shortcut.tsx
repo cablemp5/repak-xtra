@@ -1,7 +1,7 @@
 // repakxtra: Create desktop shortcut, offered in setup and Settings; a shortcut already on the desktop is never replaced
 import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { Check, Monitor } from 'lucide-react'
+import { Check } from 'lucide-react'
 import { useAlert } from '../components/AlertHandler'
 import { APP_NAME } from './edition'
 
@@ -97,7 +97,7 @@ export function ShortcutSetting() {
   const s = useShortcut()
   return (
     <div className="setting-section">
-      <h3 className="setting-icon-label"><Monitor size={18} aria-hidden="true" />Desktop shortcut</h3>
+      <h3>Desktop shortcut</h3>
       <div className="setting-group shortcut-setting">
         <p className="setting-hint">Start {APP_NAME} from your desktop. An existing {APP_NAME} shortcut stays as it is.</p>
         <ShortcutButton s={s} className="action-btn" />

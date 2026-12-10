@@ -12,8 +12,8 @@
 .wi-stage { position: relative; height: 180px; display: grid; place-items: center; overflow: hidden; border-radius: 12px;
   border: 1px solid var(--panel-border); background: var(--bg-dark); }
 .wi-demo figcaption { display: flex; flex-direction: column; gap: 3px; }
-.wi-demo figcaption b { font-size: 13.5px; font-weight: 700; color: var(--text-primary); }
-.wi-demo figcaption span { font-size: 12px; line-height: 1.45; color: var(--text-secondary); text-wrap: pretty; }
+.wi-demo figcaption b { font-size: var(--fs-body); font-weight: 700; color: var(--text-primary); }
+.wi-demo figcaption span { font-size: var(--fs-small); line-height: 1.45; color: var(--text-secondary); text-wrap: pretty; }
 
 .wi-card { display: block; width: 108px; border-radius: 9px; overflow: hidden; border: 1px solid var(--panel-border); background: var(--bg-darker); }
 .wi-card-img { display: block; position: relative; aspect-ratio: 1358 / 1920; background: var(--bg-dark); overflow: hidden; }
@@ -37,12 +37,12 @@
 
 /* 2. One switch, the whole set: the switch flips and every row of the set lights up after it */
 .wi-set { display: flex; flex-direction: column; align-items: stretch; justify-content: center; gap: 12px; padding: 16px; place-items: initial; }
-.wi-set-head { display: flex; align-items: center; justify-content: space-between; font-size: 13px; color: var(--text-primary); }
+.wi-set-head { display: flex; align-items: center; justify-content: space-between; font-size: var(--fs-body); color: var(--text-primary); }
 .wi-set ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .wi-set li { display: flex; align-items: center; gap: 8px; height: 24px; padding: 0 8px; border-radius: 6px; background: rgba(255, 255, 255, 0.035);
-  font-size: 11px; color: var(--text-primary); animation: wi-row 5s ease infinite; animation-delay: calc(var(--i) * 0.12s); }
+  font-size: var(--fs-small); color: var(--text-primary); animation: wi-row 5s ease infinite; animation-delay: calc(var(--i) * 0.12s); }
 .wi-set li span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wi-set li small { font-size: 11px; color: var(--text-secondary); }
+.wi-set li small { font-size: var(--fs-small); color: var(--text-secondary); }
 .wi-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #3ecf6e; animation: wi-dot 5s ease infinite; animation-delay: inherit; }
 .wi-set .wi-switch { animation: wi-track 5s ease infinite; }
 .wi-set .wi-switch::after { animation: wi-knob 5s ease infinite; }
@@ -67,7 +67,7 @@
 @keyframes wi-knob-b { 0%, 46% { transform: none; } 52%, 94% { transform: translateX(10px); } 100% { transform: none; } }
 
 
-.wi-time { margin-right: auto; font-size: 13px; color: var(--text-secondary); }   /* the time it takes, said before it starts */
+.wi-time { margin-right: auto; font-size: var(--fs-body); color: var(--text-secondary); }   /* the time it takes, said before it starts */
 .wi-next { display: inline-flex !important; align-items: center; gap: 8px; min-width: 0 !important; padding: 0 16px !important; }
 
 @media (max-width: 640px) {

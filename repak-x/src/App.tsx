@@ -4392,9 +4392,9 @@ function App() {
                   <button onClick={() => handleCheckClashes()} className="btn-ghost btn-check-conflicts" data-hotkey="C"
                     title={conflictCount ? `${conflictCount === 1 ? 'A group of enabled mods conflicts' : `${conflictCount} groups of enabled mods conflict`}: check which` : 'Check for conflicts'}>
                     <Layers className="warning-icon" style={{ color: 'var(--accent-primary)', width: '18px', height: '18px' }} />
-                    {/* repakxtra: says how many while there are any, in words, even where the label otherwise folds away (theme.css) */}
-                    <span className={`btn-label${conflictCount ? ' has-conflicts' : ''}`}>{conflictCount ? `${conflictCount} ${conflictCount === 1 ? 'conflict' : 'conflicts'}` : 'Check conflicts'}</span>
-                    {conflictCount > 0 && <i className="conflict-dot" aria-label={`${conflictCount} ${conflictCount === 1 ? 'conflict' : 'conflicts'}`} />}{/* repakxtra */}
+                    {/* repakxtra: the count chip says how many while there are any, even where the label folds away */}
+                    <span className="btn-label">Check conflicts</span>
+                    {conflictCount > 0 && <span className="mod-state-count hdr-count is-red conflict-count" aria-label={`${conflictCount} ${conflictCount === 1 ? 'conflict' : 'conflicts'}`}>{conflictCount}</span>}{/* repakxtra */}
                   </button>
                   <div className="view-switcher-slot">{/* repakxtra: holds one button's room, the views open over it on hover */}
                   <div className="view-switcher">
