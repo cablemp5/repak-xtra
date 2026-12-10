@@ -416,9 +416,7 @@ fn fnv(bytes: &[u8]) -> u64 {
 
 static GAME_ASSETS: Mutex<Option<(String, Arc<GameAssets>)>> = Mutex::new(None);
 
-/// Every package the installed game has, as asset keys: read from each container's own file list once per version of
-/// it (570,000 packages), then saved per container (saved_lists) so a launch without a game update loads it in a moment,
-/// and an update reads only the containers it wrote. Kept in memory once read. None when nothing could be read.
+/// Saved per container (saved_lists), so a game update re-reads only the containers it wrote. None when none could be read.
 pub(crate) fn game_assets(paks: &Path) -> Option<Arc<GameAssets>> {
     game_assets_if(paks, || true)
 }
@@ -443,9 +441,7 @@ pub(crate) fn game_assets_if(paks: &Path, may_read: impl Fn() -> bool) -> Option
         return Some(set);
     }
     let t = std::time::Instant::now();
-    // saved per container for this version of the code that reads them (build_xtra.rs): an update re-reads only the
-    // containers it wrote. Two slots: app copies whose reading code differs (a newer build beside an older one, another
-    // edition) each keep theirs, instead of evicting each other's and paying the full read on every launch after the other ran
+    // two slots, so app copies with different reading code each keep theirs instead of evicting each other's
     let logic = env!("REPAKXTRA_ASSETS_LOGIC");
     let (file, prev) = (saved_lists(), saved_lists().with_extension("prev.bin"));
     // the file holds this code's lists (even a damaged one): it is replaced in place, never moved over another copy's
@@ -553,8 +549,7 @@ fn whole_toc(utoc: &Path) -> Result<(), String> {
     if &h[..16] != b"-==--==--==--==-" || len < needs { Err(format!("it is cut short ({len} of {needs} bytes)")) } else { Ok(()) }
 }
 
-/// One container's part of the asset list, as its own file list gives it (fingerprints): it does not depend on the
-/// container's place among the others or its time, so it is saved per container and used while it is the same file.
+/// Independent of the container's place among the others, so it is saved per container and used while it is the same file.
 #[derive(Clone, Default, Debug, PartialEq)]
 struct Listed {
     /// match_key of each package
@@ -589,8 +584,7 @@ fn listed_of(files: &[String]) -> Listed {
     l
 }
 
-/// A saved container: the file it was listed from (its .utoc size and settled time as game_containers gives them, and
-/// its .ucas size), its own time in nanoseconds when it was listed (Names.of, 0: replaced while it was listed), and Listed.
+/// The file it was listed from (.utoc size and settled time, .ucas size), its own nanos then (0: replaced meanwhile), Listed.
 #[derive(Clone, Debug, PartialEq)]
 struct Saved {
     stamp: (u64, u64, u64),
@@ -622,8 +616,7 @@ fn read_by_tool(utoc: &Path) -> Result<Vec<String>, String> {
     Ok(crate::utoc_utils::try_read_utoc(utoc)?.into_iter().map(|e| e.file_path).collect())
 }
 
-/// What a read gave, and the container's own time when it was read (0: replaced meanwhile, so the names told of it are of
-/// no file there is now, Names.bit).
+/// The read and the container's own time then, 0 when it was replaced meanwhile so its names fit no file there now.
 fn timed<T>(utoc: &Path, size: u64, read: impl FnOnce() -> T) -> (T, u64) {
     let before = file_nanos(utoc);
     let got = read();
@@ -632,8 +625,7 @@ fn timed<T>(utoc: &Path, size: u64, read: impl FnOnce() -> T) -> (T, u64) {
 
 type Direct<'a> = dyn Fn(&Path) -> Option<Result<Vec<String>, String>> + Sync + 'a;
 
-/// The asset list: each container from `saved` while it is the same file, else read (`direct`, in parallel, then `tool`
-/// for those it could not read). Also whether every one could be read, and the records of those read now.
+/// Each container from `saved` while it is the same file, else `direct` in parallel, then `tool` for those it could not read.
 fn read_containers(containers: &[(PathBuf, u64, u64)], saved: &HashMap<String, Saved>, direct: &Direct<'_>, tool: &dyn Fn(&Path) -> Result<Vec<String>, String>) -> (GameAssets, AssetBuilds, bool, HashMap<String, Saved>) {
     let mut got: Vec<Option<(Result<Arc<Listed>, String>, u64)>> = containers.iter().map(|c| saved_for(saved, c).map(|s| (Ok(s.listed.clone()), s.nanos))).collect();
     let todo: Vec<usize> = (0..containers.len()).filter(|i| got[*i].is_none()).collect();
@@ -716,8 +708,7 @@ fn read_containers(containers: &[(PathBuf, u64, u64)], saved: &HashMap<String, S
     (set, builds, complete, fresh)
 }
 
-/// Where the game's containers' lists are saved between launches (one record per container, about 20 MB in all). A new
-/// name: the list before it (repakxtra-game-assets.bin) was one record for all containers.
+/// One record per container, about 20 MB, under a new name since repakxtra-game-assets.bin held one record for all.
 fn saved_lists() -> PathBuf {
     crate::app_dir().join("repakxtra-game-lists.bin")
 }
@@ -740,9 +731,7 @@ fn take_words(r: &mut &[u8]) -> Option<Vec<u64>> {
     (0..n).map(|_| take_word(r)).collect()
 }
 
-/// The saved containers, when they were saved by this reading code (`logic`). Layout, little-endian u64s after the magic:
-/// logic length and bytes, the record count, then per record its key's length and bytes (checked_key), the stamp (3),
-/// nanos, then packages, folders, and names (2 words each), each after its count. Last the fingerprint of all of it.
+/// Only records saved by this reading code (`logic`). The layout is the one save_lists writes, fingerprinted at the end.
 fn load_lists(file: &Path, logic: &str) -> Option<HashMap<String, Saved>> {
     let bytes = std::fs::read(file).ok()?;
     let (body, sum) = bytes.split_last_chunk::<8>()?;
@@ -784,8 +773,7 @@ fn written_by(file: &Path, logic: &str) -> bool {
         && head[..8] == SAVED_MAGIC[..] && head[8..16] == (logic.len() as u64).to_le_bytes() && head[16..] == *logic.as_bytes()
 }
 
-/// Writes `all`. `ours`: the file holds this reading code's records already, so it is replaced; else (another copy's,
-/// or none) it moves to the second slot first.
+/// When the file holds another reading code's records (`ours` false), it moves to the second slot first.
 fn save_lists(file: &Path, logic: &str, all: &HashMap<String, Saved>, ours: bool) -> std::io::Result<()> {
     let words: usize = all.values().map(|s| 8 + s.listed.packages.len() + s.listed.folders.len() + 2 * s.listed.names.len()).sum();
     let mut out = Vec::with_capacity(64 + logic.len() + words * 8 + all.keys().map(|k| k.len() + 8).sum::<usize>());
@@ -900,8 +888,7 @@ pub(crate) fn names_of(paks: &Path) -> Option<Arc<AssetBuilds>> {
     GAME_BUILDS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|(k, b, _)| *k == key && b.complete).map(|(_, b, _)| b.clone())
 }
 
-/// A file's size and its own time in nanoseconds, not the one that is kept while its sizes stay (settle). Never whole
-/// seconds: a container replaced by one of the same size within the same second would be taken for the one listed.
+/// Nanoseconds, never whole seconds: a same-size container replaced within one second would pass for the one listed.
 fn file_nanos(p: &Path) -> Option<(u64, u64)> {
     let m = std::fs::metadata(p).ok()?;
     Some((m.len(), u64::try_from(m.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_nanos()).ok()?))
@@ -2652,8 +2639,7 @@ mod tests {
         (set, builds, complete)
     }
 
-    /// The gate: every container's own list gives exactly the strings UAssetTool's gives (after normalize_iostore_path),
-    /// and the whole asset list, its builds and its names' masks are the same as the list read before.
+    /// The gate: each container's own list matches UAssetTool's, and the whole asset list matches the one read before.
     #[test]
     #[ignore = "reads the installed game, and UAssetTool"]
     fn real_game_asset_list_is_the_same_as_uasset_tools() {
@@ -2722,8 +2708,7 @@ mod tests {
         assert!(as_built(&one) == as_built(&full));
     }
 
-    /// For the speed run's bench: LANE6_MODE cold (no store) or warm (the store with one container stamped stale),
-    /// LANE6_STORE the store file. Prints one timing line.
+    /// Bench: LANE6_MODE cold (no store) or warm (one container stale), LANE6_STORE the store file. Prints one line.
     #[test]
     #[ignore = "a bench: reads the installed game"]
     fn bench_asset_list() {
