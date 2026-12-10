@@ -218,3 +218,4 @@
 - Sped up the file list in the mod details panel for mods with thousands of files, and made the long mod name hover slide smoother
 - Changed the app to five text sizes, the Check conflicts and Mod Updater counts to number chips, not installed on loadout cards to amber with an icon, built-in rows to a tinted row without a Built-in badge, Settings headings to plain text, Sounds slots to cards with Soft tick and Heavy thunk in place of Success chime and Level up, and the names-over-pictures card style to a Settings > Previews switch (N), and fixed a mod being skipped as unreadable after a single closed app run
 - Added a built-in reader for the game's containers that reads file lists, packages, and textures without UAssetTool
+- Fixed new mods' details waiting many seconds while the Mod Updater was busy, by reading their file lists without UAssetTool

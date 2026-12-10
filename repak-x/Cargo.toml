@@ -53,6 +53,7 @@ zip = "2.6.1"
 sevenz-rust2 = "0.20.1"
 walkdir = "2.5.0"
 aes = "0.8.4" # repakxtra: the game's encrypted engine log (xtra_crash_log.rs), the version zip already builds
+sha1 = "0.10.6" # repakxtra: the index hash of a .pak read directly (xtra_pak_index.rs), the version the workspace already builds
 flate2 = "1.1.0" # repakxtra: its zlib records, the version zip already builds
 zstd = "0.13" # repakxtra: depot USMAPs are zstd-compressed (xtra_usmap_diff.rs), the same version the workspace already builds
 texture2ddecoder = "0.1" # repakxtra: textures read straight from IoStore containers (xtra_iostore_read.rs)

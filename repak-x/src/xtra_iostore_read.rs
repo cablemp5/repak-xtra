@@ -220,6 +220,11 @@ impl Container {
         Some(self.ids.get_or_init(|| ids))
     }
 
+    /// The number of table entries when no two share a chunk id, None otherwise or when the table could not be read.
+    pub(crate) fn unique_entries(&self) -> Option<usize> {
+        (self.ids()?.len() == self.entries).then_some(self.entries)
+    }
+
     /// The table entry of a chunk id.
     pub(crate) fn entry_of(&self, id: &ChunkId) -> Option<u32> {
         self.ids()?.get(id).copied()

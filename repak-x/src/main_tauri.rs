@@ -15,6 +15,8 @@ mod xtra_ops; // repakxtra: game open, file in use, and name taken, one dialog e
 mod xtra_made; // repakxtra: installed mods keep when they were made (the Needs VFX update check)
 mod xtra_vfx_check; // repakxtra: Check for VFX update (built for this game version or an older one)
 mod xtra_edition;
+#[cfg(test)]
+mod xtra_details_lock_bench; // repakxtra: by hand, the details wait on the native tool lock
 mod xtra_launch; // repakxtra: one pending launch_record restore at a time
 mod xtra_snapshot; // repakxtra: mods folder snapshots (Setup > Snapshots)
 mod xtra_safety; // repakxtra: ban risk check (plugins and mods)
@@ -59,6 +61,8 @@ mod xtra_migrate; // repakxtra: a zip copy's move to the installed copy (shortcu
 mod xtra_conflicts; // repakxtra: conflict comparison by normalized asset path, cached file lists
 mod xtra_container; // repakxtra: the check a decrypted mod passes before it goes in
 mod xtra_iostore_read; // repakxtra: IoStore containers read directly (file lists, chunks, imports, textures)
+mod xtra_pak_index; // repakxtra: .pak file lists read directly
+mod xtra_details_direct; // repakxtra: a new mod's details off the native tool's lock
 mod xtra_installs; // repakxtra: the game installs found, and the recommended one
 mod xtra_heroes; // repakxtra: the hero and skin folder of an asset path
 mod xtra_game; // repakxtra: the game update notice
@@ -8479,7 +8483,7 @@ fn compute_mod_details(
     let mut unlisted = false; // repakxtra: see ModDetails::unlisted
     let files: Vec<String> = if is_iostore {
         // For IoStore, read from utoc (handles both normal and obfuscated containers)
-        let mut utoc_files: Vec<String> = crate::utoc_utils::try_read_utoc(&utoc_path)
+        let mut utoc_files: Vec<String> = crate::xtra_details_direct::utoc_files(&utoc_path) // repakxtra: off the tool's lock
             .unwrap_or_else(|e| { // repakxtra: an error is not an empty mod
                 warn!("{}: {e}", utoc_path.display());
                 unlisted = true;
@@ -8493,11 +8497,7 @@ fn compute_mod_details(
         // For Hybrid detection: Check if the .pak file also contains raw assets.
         // Any enabled/disabled name, so a turned-off hybrid mod still reads as one.
         if path.exists() {
-            let listed = uasset_toolkit::list_pak(
-                path.to_str().unwrap_or_default(),
-                Some(crate::install_mod::AES_KEY_HEX),
-                None,
-            );
+            let listed = crate::xtra_details_direct::pak_list(&path); // repakxtra: off the tool's lock
             if let Err(e) = &listed {
                 warn!("{}: its .pak could not be listed: {e}", path.display()); // repakxtra
                 unlisted = true;
@@ -8526,12 +8526,8 @@ fn compute_mod_details(
 
         utoc_files
     } else {
-        let listing = uasset_toolkit::list_pak(
-            path.to_str().unwrap_or_default(),
-            Some(crate::install_mod::AES_KEY_HEX),
-            None,
-        )
-        .map_err(|e| format!("Failed to read PAK: {}", e))?;
+        let listing = crate::xtra_details_direct::pak_list(&path) // repakxtra: off the tool's lock
+            .map_err(|e| format!("Failed to read PAK: {}", e))?;
         let paths: Vec<String> = listing.files.iter().map(|e| e.path.clone()).collect();
         pak_list_info = Some(listing);
         paths
@@ -8600,7 +8596,7 @@ fn compute_mod_details(
 
     // Check encryption: whether the IoStore container is AES-encrypted (the game's Season 11 check reports these)
     // repakxtra: a .pak alone never: every mod .pak for this game has an encrypted index, so it said Encrypted for all of them
-    let is_encrypted = is_iostore && uasset_toolkit::is_iostore_encrypted(&utoc_path.to_string_lossy()).unwrap_or(false);
+    let is_encrypted = is_iostore && crate::xtra_details_direct::encrypted(&utoc_path).unwrap_or(false); // repakxtra: off the tool's lock
 
     let details = ModDetails {
         mod_name,

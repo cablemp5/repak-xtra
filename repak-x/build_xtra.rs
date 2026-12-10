@@ -29,6 +29,9 @@ pub fn cache_stamps() {
         whole("src/xtra_library_files.rs"),
         whole("src/utoc_utils.rs"),
         whole("src/character_data.rs"),
+        no_tests("src/xtra_details_direct.rs"), // the .utoc and .pak lists and the encrypted flag read without UAssetTool
+        no_tests("src/xtra_pak_index.rs"),
+        no_tests("src/xtra_iostore_read.rs"),
     ];
     let assets = [
         part("src/xtra_broken.rs", "fn is_package("),

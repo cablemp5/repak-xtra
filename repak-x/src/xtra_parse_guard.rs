@@ -14,8 +14,15 @@ static LISTS: Mutex<Option<(Marks, Marks)>> = Mutex::new(None);
 const SKIPPED_FILE: &str = "repakxtra-unreadable-mods.json";
 const SUSPECTS_FILE: &str = "repakxtra-suspect-mods.json";
 
+#[cfg(not(test))]
 fn dir() -> PathBuf {
     crate::app_dir()
+}
+
+/// Tests that read a mod's details never touch the real data folder's marker or skipped list.
+#[cfg(test)]
+fn dir() -> PathBuf {
+    std::env::temp_dir().join("repakxtra-test-parse-guard")
 }
 
 fn key(path: &Path) -> String {
