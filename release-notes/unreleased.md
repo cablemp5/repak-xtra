@@ -6,7 +6,7 @@
 - Fixed materials showing Needs update from their date alone, including findings saved by older versions
 - Changed each Sounds slot to show Built in or Browse on its right, and its hero or speaker icon to play the selected sound: Play on hover, then Stop
 - Changed the built-in sounds to play equally loud and start at once, with no description beside each one
-- Changed the Sounds page to put search and the count in one toolbar row with no title row, and Make mod at the bottom right as the KO Editor's Install is
+- Changed the Sounds page to one head row with search, the count, and Make mod at its end, with the list starting level with the group list, Title Case group names, and no help or group header above the sounds
 - Added lobby meshes, skin card portraits, and per-mod portrait settings to the Galacta Converter
 - Fixed the Galacta Converter stopping after an interrupted write to its replaced-rows file
 - Fixed the Galacta Converter continuing after a failed skin list folder scan or losing a saved copy during cleanup

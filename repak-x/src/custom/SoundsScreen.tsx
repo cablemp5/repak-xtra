@@ -23,18 +23,20 @@ type Slot = { id: string; group: string; name: string }
 type State = { names: Record<string, string>; can_play_original: boolean }
 const GROUPS = data.groups as { id: string; name: string }[]
 const SLOTS = data.slots as Slot[]
-/** Names two groups had before: files named after those still find their slots. */
-const OLD_GROUPS: Record<string, string> = { 'ult-team': 'Ult lines: your team', 'ult-enemy': 'Ult lines: enemies' }
+/** Names groups had before: files named after those still find their slots. */
+const OLD_GROUPS: Record<string, string[]> = {
+  'ult-team': ['Ult lines: your team', 'Ally ult voice lines', 'Ally Ultimate'],
+  'ult-enemy': ['Ult lines: enemies', 'Enemy ult voice lines'],
+}
 /** The rail's two sections: the game's own sounds, then each hero's ult lines. */
 const RAIL = [
   { label: 'Gameplay', groups: GROUPS.filter(g => !g.id.startsWith('ult-')) },
-  { label: 'Hero voice lines', groups: GROUPS.filter(g => g.id.startsWith('ult-')) },
+  { label: 'Voice Lines', groups: GROUPS.filter(g => g.id.startsWith('ult-')) },
 ]
 const MAX_SECONDS = 30
 const AUDIO = ['wav', 'mp3', 'ogg', 'flac', 'm4a']
 const EMPTY_STATE: State = { names: {}, can_play_original: false }
 const PREVIEW_KIT_HELP = 'Install the preview kit in Setup to preview game sounds.'
-const DROP_HELP = 'Drop a file on a row, or a folder anywhere. A file named like its slot, for example Double kill.wav, fills it.'
 
 const norm = (s: string) => s.toLowerCase().replace(/\.[a-z0-9]+$/, '').replace(/[^a-z0-9]/g, '')
 const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p
@@ -42,7 +44,7 @@ const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p
 const slotFor = (path: string) => {
   const n = norm(fileName(path))
   const called = (names: (s: Slot) => string[]) => {
-    const full = SLOTS.find(s => names(s).some(x => [GROUPS.find(g => g.id === s.group)?.name, OLD_GROUPS[s.group]].some(g => g && norm(`${g} ${x}`) === n)))
+    const full = SLOTS.find(s => names(s).some(x => [GROUPS.find(g => g.id === s.group)?.name, ...OLD_GROUPS[s.group] ?? []].some(g => g && norm(`${g} ${x}`) === n)))
     const plain = SLOTS.filter(s => names(s).some(x => norm(x) === n))
     return full ?? (plain.length === 1 ? plain[0] : undefined)
   }
@@ -54,6 +56,8 @@ if (import.meta.env?.DEV) {
   const id = (name: string) => slotFor(`C:\\x\\${friendly} ${name}.wav`)?.id
   console.assert(id('Hulk') === 'ult-1011-hero-hulk-team' && id('Bruce Banner') === 'ult-1011-banner-team', "a hero's form keeps its own slot")
   console.assert(slotFor('Ult lines enemies Hulk.wav')?.id === slotFor(`${GROUPS.find(g => g.id === 'ult-enemy')?.name} Hulk.wav`)?.id, "a file named after the group's old name")
+  console.assert(slotFor('Ally ult voice lines Hulk.wav')?.id === 'ult-1011-hero-hulk-team' && slotFor('Enemy ult voice lines Hulk.wav')?.id === slotFor('Ult lines enemies Hulk.wav')?.id, 'and after the names before Title Case')
+  console.assert(slotFor('Ally Ultimate Hulk.wav')?.id === 'ult-1011-hero-hulk-team', 'and the new name without (Yours)')
   console.assert(Boolean(id('Jeff the Landshark')) && id('Jeff the Landshark') === id('Jeff The Land Shark') && id('Punisher') === id('The Punisher'), 'and an old name finds its hero')
 }
 
@@ -416,6 +420,7 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
     }
   }
   const [askClear, setAskClear] = useState(false)
+  const clearBtn = useRef<HTMLButtonElement>(null)
   const [clearing, setClearing] = useState(false)
   const clearingRef = useRef(false)
   const importing = batches > 0 || Object.keys(reading).length > 0
@@ -478,15 +483,17 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
   }
   const why = blocked ? 'Close Marvel Rivals first' : clearing ? 'Wait for the sounds being cleared' : batches || Object.keys(reading).length ? 'Wait for the sounds being read'
     : !count ? 'Add a sound to a slot first' : null
+  const [askWhy, setAskWhy] = useState(false) // a press on the locked Make mod opens its note under the head, until it unlocks
+  useEffect(() => { if (!why) setAskWhy(false) }, [why])
+  const showWhy = askWhy && why && !making
   const words = (t: string) => ` ${t.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()} ` // spaces kept: "overtime" is not "over time"
   const q = words(query).trim()
   const groupOf = (s: Slot) => GROUPS.find(g => g.id === s.group)?.name ?? ''
   const inGroup = q ? SLOTS.filter(s => [s.name, ...oldNames(s.name)].some(n => words(`${groupOf(s)} ${n}`).includes(` ${q}`))) : SLOTS.filter(s => s.group === group)
-  const groupDone = inGroup.filter(s => st.names[s.id]).length
 
   return (
     <section className="lo-screen snd-screen" hidden={!shown} aria-label="Sounds">
-      {/* no title row: the search, the count, and Clear all in one toolbar row, the Library's and Loadouts' row. Make mod is the footer below the slots */}
+      {/* no title row: the page head is one toolbar, with Make mod as its one filled button at the end */}
       <header className="lo-screen-head snd-toolbar">
         <label className="lp-search lo-search">
           <Search size={14} aria-hidden="true" />
@@ -496,15 +503,23 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
           {query && <button type="button" className="lo-icon" aria-label="Clear search" title="Clear search" onClick={() => setQuery('')}><X size={13} /></button>}
         </label>
         <div className="lo-head-tools">
-          <span className="snd-total">{count ? `${count} of ${SLOTS.length} sounds replaced` : 'Nothing replaced yet'}</span>
+          <span className="snd-total">{count ? <><b>{count}</b> of {SLOTS.length} replaced</> : 'Nothing replaced yet'}</span>
           <button type="button" data-snd-slot="folder" className={`lo-text-btn snd-add-folder${over === 'folder' ? ' is-over' : ''}`} disabled={clearing} onClick={() => void browseFolder()}
             title="Pick a folder of sounds, or drop one anywhere. Files named like a slot fill it, for example Double kill.wav"><FolderOpen size={16} aria-hidden />Add folder</button>
-          {count > 0 && <button type="button" className="lo-text-btn snd-clear-all" disabled={clearing || importing || Boolean(making)} onClick={() => setAskClear(true)}
+          {count > 0 && <button type="button" ref={clearBtn} className="lo-text-btn snd-clear-all" disabled={clearing || importing || Boolean(making)} onClick={() => setAskClear(true)}
             title={making ? 'Wait for the mod being made' : importing ? 'Wait for the sounds being read' : "Put every slot back to the game's sound"}>Clear all</button>}
-          {askClear && count > 0 && <ConfirmRow busy={clearing || importing || Boolean(making)} yes={clearing ? 'Clearing…' : 'Clear all'} onYes={() => void clearAll()} onNo={() => setAskClear(false)}
+          {askClear && count > 0 && <ConfirmRow anchor={clearBtn} busy={clearing || importing || Boolean(making)} yes={clearing ? 'Clearing…' : 'Clear all'} onYes={() => void clearAll()} onNo={() => setAskClear(false)}
             text={count === 1 ? "Clear your sound? Its slot plays the game's own again." : `Clear all ${count} sounds? Their slots play the game's own again.`} />}
+          <button type="button" className={`lo-text-btn snd-make${making ? ' is-working' : why ? ' is-locked' : ' is-primary'}`}
+            onClick={() => { if (why) setAskWhy(true); else if (!making) void make() }} disabled={Boolean(making)} aria-busy={Boolean(making)}
+            aria-disabled={!making && Boolean(why)} aria-describedby={showWhy ? makeWhyId : undefined} title={why ?? 'Build a mod with every sound you added, then choose how to install it'}>
+            {making ? <span className="t-text-in"><span className="t-shimmer">{making}</span></span>
+              : <span className="snd-btn-in">{why ? <Lock size={16} aria-hidden /> : <Box size={16} aria-hidden />}Make mod</span>}
+          </button>
         </div>
       </header>
+      {/* always on the page, so a screen reader hears the notes as they arrive */}
+      <div className="snd-notes" role="status">{previewKitMissing && <p className="snd-kit-note" id={previewKitHelpId}>{PREVIEW_KIT_HELP}</p>}{showWhy && <p className="snd-note" id={makeWhyId}>{why}.</p>}</div>
       <div className="lo-body snd">
       <aside className="snd-side" aria-label="Sound groups">
         {RAIL.map(sec => (
@@ -527,14 +542,7 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
       </aside>
 
       <div className="snd-main">
-        <p className="snd-kit-note" role="status" id={previewKitHelpId}>{previewKitMissing ? PREVIEW_KIT_HELP : count === 0 ? DROP_HELP : null}</p>
-        <div className="snd-head">
-          <h2 className="snd-title"><span className="snd-title-name">{q ? `Matching “${query.trim()}”` : GROUPS.find(g => g.id === group)?.name}</span>
-            <span className="snd-meta">{inGroup.length} {inGroup.length === 1 ? 'slot' : 'slots'} · {groupDone ? `${groupDone} replaced` : 'none replaced'}</span>
-          </h2>
-        </div>
-
-        <ul className="snd-slots" key={q ? 'search' : group}>
+        <ul className="snd-slots" key={q ? 'search' : group} aria-label={q ? `Sounds matching ${query.trim()}` : GROUPS.find(g => g.id === group)?.name}>
           {!inGroup.length && <li className="snd-none">No sound matches “{query.trim()}”. Try a group name, like Announcer.</li>}
           {inGroup.map(s => {
             const name = st.names[s.id]
@@ -589,15 +597,6 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
             )
           })}
         </ul>
-        <footer className="snd-foot">
-          {why && !making && <p className="snd-note" id={makeWhyId}>{why}.</p>}
-          <button type="button" className={`lo-text-btn snd-make${making ? ' is-working' : why ? ' is-locked' : ' is-primary'}`}
-            onClick={() => { if (!making && !why) void make() }} disabled={Boolean(making) || Boolean(why)} aria-busy={Boolean(making)}
-            aria-disabled={!making && Boolean(why)} aria-describedby={why && !making ? makeWhyId : undefined} title={why ?? 'Build a mod with every sound you added, then choose how to install it'}>
-            {making ? <span className="t-text-in"><span className="t-shimmer">{making}</span></span>
-              : <span className="snd-btn-in">{why ? <Lock size={16} aria-hidden /> : <Box size={16} aria-hidden />}Make mod</span>}
-          </button>
-        </footer>
         {menuFor && <PresetMenu key={menuFor.slot.id} anchor={menuFor.anchor} current={st.names[menuFor.slot.id]} playing={playing} onPick={p => pickPreset(menuFor.slot, menuFor.anchor, p)} onHear={p => void hear(p)} onClose={closeMenu} />}
       </div>
       </div>

@@ -14,7 +14,7 @@
   },
   {
    "id": "feed",
-   "name": "Kill feed"
+   "name": "Kill Feed"
   },
   {
    "id": "alerts",
@@ -30,11 +30,11 @@
   },
   {
    "id": "ult-team",
-   "name": "Ally ult voice lines"
+   "name": "Ally Ultimate (Yours)"
   },
   {
    "id": "ult-enemy",
-   "name": "Enemy ult voice lines"
+   "name": "Enemy Ultimate"
   }
  ],
  "slots": [

@@ -1173,7 +1173,7 @@ html:not([data-view="library"]) .container > :is(.vfx-notice, .gl-notice) { marg
 .snd-screen[hidden] { display: none !important; }
 .snd-screen .snd-make { height: 36px !important; }   /* the KO Editor's Install height: one height for the page's action */
 /* scoped to this page, so the shared head's title row and narrow-window rows never apply */
-section.snd-screen .lo-screen-head.snd-toolbar { padding: 20px 4px 16px; grid-template-columns: minmax(160px, 360px) minmax(0, 1fr); grid-template-areas: "search tools"; }
+section.snd-screen .lo-screen-head.snd-toolbar { padding: 20px 4px 16px; grid-template-columns: minmax(160px, 360px) minmax(max-content, 1fr); grid-template-areas: "search tools"; }   /* the search gives way, never the buttons */
 section.snd-screen .snd-toolbar .lo-head-tools { justify-content: flex-end; min-width: 0; gap: 8px; }
 section.snd-screen .snd-toolbar .snd-total { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .snd-toolbar .lo-head-tools .lo-text-btn { height: 36px !important; min-height: 0 !important; padding: 0 16px !important; font-size: 13px !important; font-weight: 500 !important; }
@@ -1195,17 +1195,17 @@ section.snd-screen .snd-toolbar .snd-total { min-width: 0; overflow: hidden; tex
 .snd-group .lo-group-count { flex: none; min-width: 0 !important; padding: 0 !important; background: none; font-size: 12px; font-weight: 400; opacity: 1; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 .snd-group .lo-group-count.is-some { color: var(--text-primary); }
 .snd-main { display: flex; flex-direction: column; min-height: 0; min-width: 0; padding: 12px 0 0 24px; }
-.snd-kit-note { margin: 0 0 12px; min-height: 18px; font-size: 12px; line-height: 1.5; color: var(--text-secondary); animation: t-rise-in var(--reveal-dur) var(--reveal-ease) backwards; }   /* keeps its line when empty, so the first replaced sound moves nothing */
-html[data-motion="off"] .snd-kit-note { animation: none; }
-.snd-head { display: flex; align-items: center; gap: 16px; min-height: 32px; margin-bottom: 12px; }
-.snd-title { display: flex; align-items: baseline; gap: 12px; min-width: 0; margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.005em; color: var(--text-primary); }
-.snd-title-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.snd-meta, .snd-total { flex: none; font-size: 14px; font-weight: 400; letter-spacing: 0; color: var(--text-secondary); white-space: nowrap; }
-.snd-total { font-size: 13px; }
+/* the kit's help and Make mod's locked note: one row under the head, which then keeps the head's hairline under both */
+section.snd-screen .snd-toolbar:has(+ .snd-notes:not(:empty)) { border-bottom-color: transparent; }
+.snd-notes:empty { display: none; }
+.snd-notes { display: flex; align-items: center; gap: 16px; padding: 0 4px 12px; border-bottom: 1px solid var(--panel-border); animation: t-rise-in var(--reveal-dur) var(--reveal-ease) backwards; }
+html[data-motion="off"] .snd-notes { animation: none; }
+.snd-kit-note, .snd-note { margin: 0; min-width: 0; font-size: 12px; line-height: 1.5; color: var(--text-secondary); }
+.snd-note { margin-left: auto; text-align: right; }   /* under Make mod at the head's end */
+.snd-total { flex: none; font-size: 13px; font-weight: 400; color: var(--text-secondary); white-space: nowrap; margin-right: 4px; }
+.snd-total b { font-weight: 500; color: var(--text-primary); }
 .snd-make { flex: none; }
-.snd-main > .snd-slots { flex: 1 1 auto; }   /* the list takes the room, so the footer sits at the page's bottom even with few rows */
-.snd-foot { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 16px; padding: 12px 0 16px; }   /* Make mod at the bottom right, the KO Editor's Install place */
-.snd-note { margin: 0; min-width: 0; font-size: 12px; line-height: 1.5; color: var(--text-secondary); }
+.snd-main > .snd-slots { flex: 1 1 auto; border-top: 1px solid var(--panel-border); }   /* the list's top edge is the rail's first line */
 .snd-btn-in { display: inline-flex; align-items: center; gap: 8px; line-height: 1; }   /* the KO Editor's Install: icon and words on one center line */
 .snd-btn-in svg { flex: none; display: block; }
 .snd-slots { list-style: none; margin: 0; padding: 0 0 24px; display: flex; flex-direction: column; overflow-y: auto; min-height: 0;
@@ -1229,7 +1229,7 @@ html[data-motion="off"] .snd-kit-note { animation: none; }
 :root:not([data-theme="light"]) .snd-slot { --snd-accent-text: color-mix(in srgb, var(--accent-primary), white 30%); }   /* the plain accent is under 4.5:1 on the dark rows */
 .snd-listen { display: inline-flex !important; align-items: center; gap: 6px; max-width: calc(100% + 8px); height: 24px !important; min-height: 0 !important; margin: -2px 0 -2px -8px;
   padding: 0 8px !important; border: none !important; border-radius: 6px !important; background: transparent !important; color: var(--text-secondary) !important;
-  font: inherit; font-size: 12px !important; font-weight: 500 !important; white-space: nowrap; cursor: pointer; transition: background-color 150ms ease, color 150ms ease; }
+  font: inherit; font-size: 12px !important; font-weight: 400 !important; white-space: nowrap; cursor: pointer; transition: background-color 150ms ease, color 150ms ease; }   /* lighter than the name, so hero names lead the list */
 .snd-listen:hover:not(:disabled) { background: var(--quiet-active) !important; color: var(--text-primary) !important; }
 .snd-listen:disabled { opacity: 0.45; cursor: not-allowed; }
 .snd-listen:focus-visible { outline-offset: -2px !important; }   /* inside its own edge: an outer ring would cross the name above */
