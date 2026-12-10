@@ -108,15 +108,15 @@ fn heroes_from(rels: impl Iterator<Item = String>) -> Vec<KoHero> {
 
 /// The KO widgets from the game's file lists, with no extraction. None when the containers cannot be read, so the caller extracts.
 fn heroes_listed(paks: &Path) -> Option<Vec<KoHero>> {
-    let index = crate::xtra_iostore_read::Index::game(paks, &crate::xtra_iostore_read::aes_key()).ok()?;
-    let want = WIDGETS.to_ascii_lowercase();
-    // a later container wins a path, and a folder lists names in case-insensitive order
+    let index = game_index(paks)?;
+    let want = WIDGETS.to_ascii_uppercase();
+    // a later container wins a path, and a folder lists names in the file system's (upper-cased) order
     let mut found = std::collections::BTreeMap::<String, String>::new();
     for c in index.containers() {
         for f in c.files()? {
-            let lower = f.raw.to_ascii_lowercase();
-            if lower.contains(&want) && lower.ends_with(".uasset") {
-                found.insert(lower, f.raw[..f.raw.len() - ".uasset".len()].to_string());
+            let upper = f.raw.to_ascii_uppercase();
+            if upper.contains(&want) && upper.ends_with(".UASSET") {
+                found.insert(upper, f.raw[..f.raw.len() - ".uasset".len()].to_string());
             }
         }
     }
@@ -200,7 +200,8 @@ pub async fn xtra_ko_load(window: Window, usmap_path: String, widget: String, st
     let _one = ONE.lock().await;
     // the editor's loading bar: which of the three slow steps runs now (custom/ko/KoEditor.tsx)
     let step = |n: u8| { let _ = window.emit("ko-progress", n); };
-    if widget.contains("..") || !widget.starts_with(WIDGETS) {
+    // case-insensitive: the game's file lists and a patch can spell a folder differently
+    if widget.contains("..") || !widget.to_ascii_lowercase().starts_with(&WIDGETS.to_ascii_lowercase()) {
         return Err("Not a KO prompt".into());
     }
     let paks = paks(&state)?;
@@ -217,7 +218,7 @@ pub async fn xtra_ko_load(window: Window, usmap_path: String, widget: String, st
         uassets(&ex, &mut files);
         let ui = |p: &PathBuf, dir: &str| rel(&ex, p).starts_with(&format!("Marvel/Content/Marvel/UI/{dir}/"));
         let name = |p: &PathBuf| p.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-        let to_json: Vec<String> = files.iter().filter(|p| rel(&ex, p) == widget || (ui(p, "Materials") && name(p).starts_with("mi_")))
+        let to_json: Vec<String> = files.iter().filter(|p| rel(&ex, p).eq_ignore_ascii_case(&widget) || (ui(p, "Materials") && name(p).starts_with("mi_")))
             .map(|p| p.to_string_lossy().to_string()).collect();
         let pngs: Vec<String> = files.iter().filter(|p| ui(p, "Textures")).map(|p| p.to_string_lossy().to_string()).collect();
         let base_path = Some(ex.to_string_lossy().to_string());
@@ -345,8 +346,15 @@ fn hero_logo_asset(hero: &str) -> Result<String, String> {
 
 /// A game texture as a PNG straight from the containers, None when they cannot give it.
 fn logo_png(paks: &Path, rel: &str) -> Option<Vec<u8>> {
-    let key = crate::xtra_iostore_read::aes_key();
-    crate::xtra_iostore_read::Index::game(paks, &key).ok()?.png(rel, &key)
+    game_index(paks)?.png(rel, &crate::xtra_iostore_read::aes_key())
+}
+
+/// The reader's index of the game, None when Paks also holds containers the game did not ship (a mod or loader in it
+/// could win a path), so the caller uses UAssetTool, which reads only the game's own.
+fn game_index(paks: &Path) -> Option<Arc<crate::xtra_iostore_read::Index>> {
+    let index = crate::xtra_iostore_read::Index::game(paks, &crate::xtra_iostore_read::aes_key()).ok()?;
+    let own = index.containers().iter().all(|c| c.utoc().file_name().is_some_and(|n| crate::xtra_broken::is_game_container(&n.to_string_lossy())));
+    own.then_some(index)
 }
 
 async fn hero_portrait(hero: String, state: &State<'_, Arc<Mutex<AppState>>>) -> Result<KoPortrait, String> {
@@ -363,8 +371,10 @@ async fn hero_logo(paks: &Path, usmap: &str, hero: String, rel: String) -> Resul
         // repakxtra: the container reader first, UAssetTool when it cannot prove the picture
         let bytes = { let (p, r) = (paks.to_path_buf(), rel.clone()); tauri::async_runtime::spawn_blocking(move || logo_png(&p, &r)).await.ok().flatten() };
         if let Some(bytes) = bytes {
-            if std::fs::create_dir_all(png.parent().unwrap_or(&base)).and_then(|_| std::fs::write(&png, bytes)).is_err() {
-                let _ = std::fs::remove_file(&png);
+            // written beside it and renamed, so a cut-off write never stands as the cached logo
+            let part = png.with_extension("png.part");
+            if std::fs::create_dir_all(png.parent().unwrap_or(&base)).and_then(|_| std::fs::write(&part, bytes)).and_then(|_| std::fs::rename(&part, &png)).is_err() {
+                let _ = std::fs::remove_file(&part);
             }
         }
     }

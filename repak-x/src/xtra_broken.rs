@@ -269,7 +269,7 @@ pub(crate) fn paks_dir(mods_dir: &Path) -> Option<PathBuf> {
 
 /// A container name the game ships (pakchunk0-Windows, pakchunkVFX-Windows, Patch_-Windows_1.1.3962284_P, global), not
 /// a loader or mod an older install put directly in Paks.
-fn is_game_container(file_name: &str) -> bool {
+pub(crate) fn is_game_container(file_name: &str) -> bool {
     let n = file_name.to_ascii_lowercase();
     n.ends_with(".utoc") && (n.starts_with("pakchunk") || n.starts_with("patch_") || n == "global.utoc")
 }
