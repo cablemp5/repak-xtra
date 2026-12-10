@@ -17,7 +17,7 @@ function mark(menu: HTMLElement, item: string) {
   menu.setAttribute('role', 'menu')
   for (const sub of menu.querySelectorAll('.submenu')) sub.setAttribute('role', 'menu')
   for (const el of menu.querySelectorAll<HTMLElement>(item)) {
-    el.setAttribute('role', 'menuitem')
+    if (!/^menuitem(radio|checkbox)$/.test(el.getAttribute('role') ?? '')) el.setAttribute('role', 'menuitem') // a checked item keeps its kind
     el.tabIndex = -1
     if (el.classList.contains('submenu-trigger')) { el.setAttribute('aria-haspopup', 'menu'); if (!el.hasAttribute('aria-expanded')) el.setAttribute('aria-expanded', 'false') }
     if (el.classList.contains('is-disabled')) el.setAttribute('aria-disabled', 'true')

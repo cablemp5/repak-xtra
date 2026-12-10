@@ -9,14 +9,14 @@
 // A slot's icon is its play button: hovered it shows Play, clicked it shows Stop at once (a load has no loader of its own, a
 // click on it cancels it), iconPhase says which. The page has no title row: search, the count, Add folder, and Clear all share one
 // toolbar row, as the Library's does, and Make mod sits at the bottom right where the KO Editor's Install does. The page follows
-// DESIGN.md's Page scale: a Library-style rail of group labels and rows, hairline slot rows, Built in and Browse as one joined control.
+// DESIGN.md's Page scale: a Library-style rail of group labels and rows, hairline slot rows, Built in and Upload as one joined control.
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type React from 'react'
 import { createPortal } from 'react-dom'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { open as pick } from '@tauri-apps/plugin-dialog'
-import { Box, ChevronDown, FolderOpen, Lock, Play, RotateCcw, Search, Square, Volume2, X } from 'lucide-react'
+import { Box, Check, ChevronDown, FileAudio, FolderOpen, Lock, Play, RotateCcw, Search, Square, Volume2, X } from 'lucide-react'
 import { getHeroImageById, useHeroImages } from '../utils/heroImages'
 import data from '../data/sound_slots.json'
 import { oldNames } from './heroAliases'
@@ -139,10 +139,17 @@ if (import.meta.env?.DEV) {
   console.assert([-60, 10, 780, 2000].every(t => { const p = at(t); return p.height > 0 && p.top >= 40 && p.top + p.height <= 756 }), 'a button scrolled or resized out of the room leaves it in the room')
 }
 
-/** A slot's Built-in menu: each of the app's own sounds, with a play button to hear it and its name to pick it. In a
- *  portal under the button (fixed, or over it near the window's foot), so the scrolling slot list never clips it, and kept
- *  between the title bar and the log bar. Left and Right go between a row's play and its name. */
-function PresetMenu({ anchor, onPick, onHear, onClose }: { anchor: HTMLElement; onPick: (p: Preset) => void; onHear: (p: Preset) => void; onClose: () => void }) {
+const PRESET_COLUMNS = [
+  { label: 'Sounds you might know', presets: PRESETS.filter(p => 'file' in p) },
+  { label: 'Made in app', presets: PRESETS.filter(p => !('file' in p)) },
+]
+const presetKey = (p: Preset) => `preset:${p.id}`
+
+/** A slot's Built-in menu: the app's own sounds in two columns, each with a play button to hear it and its name to pick it.
+ *  In a portal under the button (fixed, or over it near the window's foot), so the scrolling slot list never clips it, and
+ *  kept between the title bar and the log bar. Left and Right walk a line's four stops (play and name, then the next
+ *  column's), Up and Down stay in the column. */
+function PresetMenu({ anchor, current, playing, onPick, onHear, onClose }: { anchor: HTMLElement; current?: string; playing: Playing | null; onPick: (p: Preset) => void; onHear: (p: Preset) => void; onClose: () => void }) {
   const menu = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState<{ top: number; right: number; height: number } | null>(null)
   useLayoutEffect(() => {
@@ -167,13 +174,22 @@ function PresetMenu({ anchor, onPick, onHear, onClose }: { anchor: HTMLElement; 
     return () => { window.removeEventListener('pointerdown', away); window.removeEventListener('keydown', esc, true) }
   }, [anchor, onClose, close])
   const keys = useMenuKeys(menu, close, undefined, { item: '.xtra-item', row: '.snd-preset-row', clicked: true })
+  useEffect(() => { menu.current?.querySelector<HTMLElement>('.xtra-item[aria-checked="true"]')?.focus({ preventScroll: true }) }, []) // after useMenuKeys put it on the first
   const onKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
-    const row = (e.target as HTMLElement).closest('.snd-preset-row'), play = row?.querySelector<HTMLElement>('.lo-icon')
-    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+    const t = e.target as HTMLElement, row = t.closest('.snd-preset-row'), play = row?.querySelector<HTMLElement>('.lo-icon')
+    const cols = [...(menu.current?.querySelectorAll('.snd-preset-col') ?? [])].map(c => [...c.querySelectorAll('.snd-preset-row')])
+    const c = cols.findIndex(rs => row && rs.includes(row)), r = row ? cols[c]?.indexOf(row) ?? -1 : -1, kind = t === play ? 0 : 1
+    const to = (col: number, at: number, k: number) => {
+      const rs = cols[col] ?? []
+      rs[(at + rs.length) % rs.length]?.querySelector<HTMLElement>(k ? '.xtra-item' : '.lo-icon')?.focus({ preventScroll: true })
+    }
+    const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key], move = { ArrowUp: r - 1, ArrowDown: r + 1, Home: 0, End: -1 }[e.key]
+    if (r >= 0 && (step || move !== undefined)) {
       e.preventDefault()
       e.stopPropagation()
-      ;(e.key === 'ArrowLeft' ? play : row?.querySelector<HTMLElement>('.xtra-item'))?.focus({ preventScroll: true })
-    } else if (e.target === play && (e.key === 'Enter' || e.key === ' ')) e.stopPropagation() // the button's own click plays it
+      if (step) { const pos = Math.max(0, Math.min(cols.length * 2 - 1, c * 2 + kind + step)); to(pos >> 1, Math.min(r, (cols[pos >> 1]?.length ?? 1) - 1), pos & 1) }
+      else to(c, move!, kind)
+    } else if (t === play && (e.key === 'Enter' || e.key === ' ')) e.stopPropagation() // the button's own click plays it
     else keys(e)
   }
   /** The row the arrow keys reached scrolls into the cut menu. Never scrollIntoView: it scrolls the page behind too. */
@@ -185,12 +201,24 @@ function PresetMenu({ anchor, onPick, onHear, onClose }: { anchor: HTMLElement; 
     <div ref={menu} className="xtra-menu snd-preset-menu" role="menu" aria-label="Built-in sounds" onKeyDown={onKeyDown}
       onFocus={show}
       style={{ position: 'fixed', top: pos?.top ?? -9999, right: pos?.right ?? 0, maxHeight: pos?.height }}>
-      {PRESETS.map(p => (
-        <div key={p.id} className="snd-preset-row" role="none">
-          <button type="button" role="menuitem" tabIndex={-1} className="lo-icon" title={`Play ${p.name}`} aria-label={`Play ${p.name}`} onClick={() => onHear(p)}><Play size={14} /></button>
-          <button type="button" role="menuitem" className="xtra-item" onClick={() => onPick(p)} title={`Use ${p.name} for this slot`}>
-            <span className="snd-preset-name">{p.name}</span>
-          </button>
+      {PRESET_COLUMNS.map((col, i) => (
+        <div key={col.label} className="snd-preset-col" role="group" aria-labelledby={`snd-preset-col-${i}`}>
+          <div className="context-menu-header" id={`snd-preset-col-${i}`}>{col.label}</div>
+          {col.presets.map(p => {
+            const on = p.name === current, stopShown = iconPhase(playing, presetKey(p)) !== 'rest', act = `${stopShown ? 'Stop' : 'Play'} ${p.name}`
+            return (
+              <div key={p.id} className="snd-preset-row" role="none">
+                {/* transitions.dev: Icon swap. Play and Stop share one slot */}
+                <button type="button" role="menuitem" tabIndex={-1} className="lo-icon t-icon-swap" data-state={stopShown ? 'b' : 'a'} title={act} aria-label={act} onClick={() => onHear(p)}>
+                  <Play size={14} className="t-icon" data-icon="a" aria-hidden />
+                  <Square size={12} className="t-icon" data-icon="b" aria-hidden />
+                </button>
+                <button type="button" role="menuitemradio" aria-checked={on} className="xtra-item" onClick={() => onPick(p)} title={on ? undefined : `Use ${p.name} for this slot`}>
+                  <span className="snd-preset-name">{p.name}</span>{on && <Check size={14} aria-hidden />}
+                </button>
+              </div>
+            )
+          })}
         </div>
       ))}
     </div>, document.body)
@@ -244,7 +272,7 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
     heard.current.src = null
   }
   useEffect(() => () => void heard.current.ctx?.close(), [])
-  useEffect(hush, [menuFor?.slot.id]) // a menu closed (or opened on another slot) takes its preview with it, as before
+  useEffect(() => { if (playingNow.current?.key.startsWith('preset:')) stop() }, [menuFor?.slot.id]) // a menu closed (or opened on another slot) takes its preview with it
   const stop = () => {
     playToken.current++
     hush() // one sound at a time: a slot's play and a menu preview never overlap
@@ -255,19 +283,27 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
   }
   useEffect(() => { if (!shown) { stop(); setMenuFor(null) } }, [shown]) // a menu left open never comes back with the tab
 
-  /** A Built-in menu preview: whatever plays stops first, and a preview replaced while it rendered never starts. */
+  /** A Built-in menu preview in the slots' playing state: a click on the one playing stops it, a replaced one never starts. */
   const hear = async (p: Preset) => {
+    const key = presetKey(p), next = nextPlay(playingNow.current, { t: 'click', key })
     stop()
+    if (!next) return
     const token = heard.current.token
-    const buf = await renderPreset(p)
-    if (token !== heard.current.token) return
-    const ctx = heard.current.ctx ??= new AudioContext()
-    const src = ctx.createBufferSource()
-    src.buffer = buf
-    src.connect(ctx.destination)
-    src.onended = () => { if (heard.current.src === src) heard.current.src = null }
-    heard.current.src = src
-    src.start()
+    setPlaying(playingNow.current = next)
+    try {
+      const buf = await renderPreset(p)
+      if (token !== heard.current.token) return
+      const ctx = heard.current.ctx ??= new AudioContext()
+      const src = ctx.createBufferSource()
+      src.buffer = buf
+      src.connect(ctx.destination)
+      src.onended = () => { if (heard.current.src === src) stop() }
+      heard.current.src = src
+      src.start()
+      setPlaying(n => (playingNow.current = nextPlay(n, { t: 'started', key })))
+    } catch {
+      if (token === heard.current.token) stop()
+    }
   }
 
   /** A dropped or browsed file into a slot. True when the slot got its sound. */
@@ -557,8 +593,8 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
                       onClick={e => { const anchor = e.currentTarget; setMenuFor(m => m?.slot.id === s.id ? null : { slot: s, anchor }) }} title="Pick one of the app's own sounds">
                       Built in<ChevronDown size={14} aria-hidden="true" />
                     </button>
-                    <button type="button" className="snd-pick-btn" aria-label={`Browse for ${slotLabel}`} disabled={Boolean(busy) || clearing} onClick={() => void browse(s)}
-                      title="Pick an audio file, or drop one on the row">Browse</button>
+                    <button type="button" className="snd-pick-btn" aria-label={`Upload a sound for ${slotLabel}`} disabled={Boolean(busy) || clearing} onClick={() => void browse(s)}
+                      title="Upload an audio file, or drop one on the row"><FileAudio size={14} aria-hidden="true" />Upload</button>
                   </span>
                 </span>
               </li>
@@ -574,7 +610,7 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
               : <span className="snd-btn-in">{why ? <Lock size={16} aria-hidden /> : <Box size={16} aria-hidden />}Make mod</span>}
           </button>
         </footer>
-        {menuFor && <PresetMenu key={menuFor.slot.id} anchor={menuFor.anchor} onPick={p => pickPreset(menuFor.slot, menuFor.anchor, p)} onHear={p => void hear(p)} onClose={closeMenu} />}
+        {menuFor && <PresetMenu key={menuFor.slot.id} anchor={menuFor.anchor} current={st.names[menuFor.slot.id]} playing={playing} onPick={p => pickPreset(menuFor.slot, menuFor.anchor, p)} onHear={p => void hear(p)} onClose={closeMenu} />}
       </div>
       </div>
     </section>
