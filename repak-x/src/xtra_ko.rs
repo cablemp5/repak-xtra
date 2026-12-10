@@ -83,9 +83,13 @@ pub struct KoHero {
 fn heroes_in(dir: &Path) -> Vec<KoHero> {
     let mut files = Vec::new();
     uassets(dir, &mut files);
+    heroes_from(files.iter().map(|f| rel(dir, f)))
+}
+
+/// `rels` are extract-relative paths without extension, in the order the folder lists them.
+fn heroes_from(rels: impl Iterator<Item = String>) -> Vec<KoHero> {
     let mut by_id = std::collections::BTreeMap::<String, String>::new();
-    for f in &files {
-        let r = rel(dir, f);
+    for r in rels {
         let stem = r.rsplit('/').next().unwrap_or("");
         let Some(id) = r.split('/').rev().nth(1) else { continue };
         if !stem.to_ascii_lowercase().starts_with("wbp_battle_kill_") || !id.chars().all(|c| c.is_ascii_digit()) {
@@ -102,6 +106,29 @@ fn heroes_in(dir: &Path) -> Vec<KoHero> {
         .collect()
 }
 
+/// The KO widgets from the game's file lists, with no extraction. None when the containers cannot be read, so the caller extracts.
+fn heroes_listed(paks: &Path) -> Option<Vec<KoHero>> {
+    let index = crate::xtra_iostore_read::Index::game(paks, &crate::xtra_iostore_read::aes_key()).ok()?;
+    let want = WIDGETS.to_ascii_lowercase();
+    // a later container wins a path, and a folder lists names in case-insensitive order
+    let mut found = std::collections::BTreeMap::<String, String>::new();
+    for c in index.containers() {
+        for f in c.files()? {
+            let lower = f.raw.to_ascii_lowercase();
+            if lower.contains(&want) && lower.ends_with(".uasset") {
+                found.insert(lower, f.raw[..f.raw.len() - ".uasset".len()].to_string());
+            }
+        }
+    }
+    let rels = found.into_values().map(|r| r.find("Marvel/Content/").map_or_else(|| r.clone(), |i| r[i..].to_string()));
+    Some(sorted_heroes(heroes_from(rels)))
+}
+
+fn sorted_heroes(mut list: Vec<KoHero>) -> Vec<KoHero> {
+    list.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    list
+}
+
 fn version(widget: &str) -> u32 {
     widget.rsplit("_V").next().and_then(|v| v.parse().ok()).unwrap_or(0)
 }
@@ -112,18 +139,26 @@ pub async fn xtra_ko_heroes(usmap_path: String, state: State<'_, Arc<Mutex<AppSt
     let paks = paks(&state)?;
     // warms the file index while a hero is picked, so the first hero's load does not wait about 6 s for it
     tauri::async_runtime::spawn(crate::xtra_vfx::xtra_vfx_warm(paks.to_string_lossy().into_owned()));
-    let dir = build_dir(&paks, &usmap_path, "").join("widgets");
+    list_heroes(&paks, &usmap_path).await
+}
+
+async fn list_heroes(paks: &Path, usmap_path: &str) -> Result<Vec<KoHero>, String> {
+    // repakxtra: the container reader's file lists first, UAssetTool's extraction when it cannot read them
+    let listed = { let p = paks.to_path_buf(); tauri::async_runtime::spawn_blocking(move || heroes_listed(&p)).await.ok().flatten() };
+    if let Some(list) = listed.filter(|l| !l.is_empty()) {
+        return Ok(list);
+    }
+    let dir = build_dir(paks, usmap_path, "").join("widgets");
     let done = dir.join(".done");
     if !done.exists() {
         let _ = std::fs::remove_dir_all(&dir);
-        extract(&paks, &dir, vec![WIDGETS.to_string()], false).await?;
+        extract(paks, &dir, vec![WIDGETS.to_string()], false).await?;
         let _ = std::fs::write(&done, "");
     }
-    let mut list = heroes_in(&dir);
+    let list = sorted_heroes(heroes_in(&dir));
     if list.is_empty() {
         return Err("The installed game has no KO prompts where they used to be. A patch may have moved them.".into());
     }
-    list.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     Ok(list)
 }
 
@@ -308,20 +343,38 @@ fn hero_logo_asset(hero: &str) -> Result<String, String> {
     Ok(format!("Marvel/Content/Marvel/UI/Textures/HeroLogo/HeroLogo_Little/img_herologo_{hero}_logo"))
 }
 
+/// A game texture as a PNG straight from the containers, None when they cannot give it.
+fn logo_png(paks: &Path, rel: &str) -> Option<Vec<u8>> {
+    let key = crate::xtra_iostore_read::aes_key();
+    crate::xtra_iostore_read::Index::game(paks, &key).ok()?.png(rel, &key)
+}
+
 async fn hero_portrait(hero: String, state: &State<'_, Arc<Mutex<AppState>>>) -> Result<KoPortrait, String> {
     let rel = hero_logo_asset(&hero)?;
     let usmap = crate::vfx_updater::commands::saved_usmap_path().ok_or("No game mappings are available to read the hero logo.")?;
     let _one = ONE.lock().await;
-    let paks = paks(state)?;
-    let base = build_dir(&paks, &usmap, "logos-").join(&hero);
+    hero_logo(&paks(state)?, &usmap, hero, rel).await
+}
+
+async fn hero_logo(paks: &Path, usmap: &str, hero: String, rel: String) -> Result<KoPortrait, String> {
+    let base = build_dir(paks, usmap, "logos-").join(&hero);
     let png = base.join("png").join(format!("{rel}.png"));
     if !png.exists() {
+        // repakxtra: the container reader first, UAssetTool when it cannot prove the picture
+        let bytes = { let (p, r) = (paks.to_path_buf(), rel.clone()); tauri::async_runtime::spawn_blocking(move || logo_png(&p, &r)).await.ok().flatten() };
+        if let Some(bytes) = bytes {
+            if std::fs::create_dir_all(png.parent().unwrap_or(&base)).and_then(|_| std::fs::write(&png, bytes)).is_err() {
+                let _ = std::fs::remove_file(&png);
+            }
+        }
+    }
+    if !png.exists() {
         let ex = base.join("extract");
-        extract(&paks, &ex, vec![rel.clone()], false).await?;
+        extract(paks, &ex, vec![rel.clone()], false).await?;
         let texture = ex.join(format!("{rel}.uasset"));
         uat(VfxUatRequest {
             action: "batch_extract_texture_png", file_paths: Some(vec![texture.to_string_lossy().to_string()]),
-            usmap_path: Some(&usmap), output_path: Some(base.join("png").to_string_lossy().to_string()),
+            usmap_path: Some(usmap), output_path: Some(base.join("png").to_string_lossy().to_string()),
             base_path: Some(ex.to_string_lossy().to_string()), ..Default::default()
         }, "Reading the hero logo").await?;
     }
@@ -471,6 +524,82 @@ mod tests {
             rt.block_on(uat(VfxUatRequest { action: "batch_extract_texture_png", file_paths: Some(vec![file.clone()]), usmap_path: Some(&usmap), output_path: Some(one.to_string_lossy().to_string()), base_path: base_path.clone(), parallel: Some(false), ..Default::default() }, "png")).unwrap();
             lap(&format!("alone: {what} {}", file.rsplit(['/', '\\']).next().unwrap_or_default()));
         }
+    }
+
+    fn rgba(bytes: &[u8]) -> (u32, u32, Vec<u8>) {
+        let mut r = png::Decoder::new(std::io::Cursor::new(bytes)).read_info().unwrap();
+        let mut buf = vec![0; r.output_buffer_size()];
+        let f = r.next_frame(&mut buf).unwrap();
+        let (w, h) = (f.width, f.height);
+        let px = &buf[..f.buffer_size()];
+        let out = match (f.color_type, f.bit_depth) {
+            (png::ColorType::Rgba, png::BitDepth::Eight) => px.to_vec(),
+            (png::ColorType::Rgb, png::BitDepth::Eight) => px.chunks(3).flat_map(|c| [c[0], c[1], c[2], 255]).collect(),
+            other => panic!("unexpected PNG layout {other:?}"),
+        };
+        (w, h, out)
+    }
+
+    /// The reader against UAssetTool on the installed game: the same hero list and pixel-identical logos for every hero.
+    /// Run by hand with REPAKXTRA_BENCH_PAKS and REPAKXTRA_BENCH_USMAP set.
+    #[test]
+    #[ignore = "reads the installed game, and UAssetTool"]
+    fn ko_reader_matches_uasset_tool() {
+        let (Some(paks), Ok(usmap)) = (std::env::var_os("REPAKXTRA_BENCH_PAKS").map(PathBuf::from), std::env::var("REPAKXTRA_BENCH_USMAP")) else { return };
+        crate::xtra_vfx::tune_dotnet_gc();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("widgets");
+        rt.block_on(extract(&paks, &dir, vec![WIDGETS.to_string()], false)).unwrap();
+        let old = sorted_heroes(heroes_in(&dir));
+        let new = heroes_listed(&paks).expect("the reader lists the widgets");
+        println!("[ko gate] heroes: old {}, new {}", old.len(), new.len());
+        assert!(!old.is_empty());
+        assert_eq!(old, new, "same ids, names, widgets, order");
+
+        let (ex, png) = (d.path().join("extract"), d.path().join("png"));
+        let rels: Vec<String> = old.iter().filter_map(|h| hero_logo_asset(&h.id).ok()).collect();
+        rt.block_on(extract(&paks, &ex, vec!["HeroLogo_Little/img_herologo_".to_string()], false)).unwrap();
+        let textures: Vec<String> = rels.iter().map(|r| ex.join(format!("{r}.uasset"))).filter(|p| p.exists()).map(|p| p.to_string_lossy().to_string()).collect();
+        rt.block_on(uat(VfxUatRequest { action: "batch_extract_texture_png", file_paths: Some(textures), usmap_path: Some(&usmap), output_path: Some(png.to_string_lossy().to_string()), base_path: Some(ex.to_string_lossy().to_string()), ..Default::default() }, "logos")).unwrap();
+        let (mut same, mut fell_back, mut neither) = (0, Vec::new(), 0);
+        for (hero, r) in old.iter().zip(&rels) {
+            let theirs = std::fs::read(png.join(format!("{r}.png"))).ok();
+            let ours = logo_png(&paks, r);
+            match (theirs, ours) {
+                (Some(t), Some(o)) => {
+                    let (t, o) = (rgba(&t), rgba(&o));
+                    assert_eq!((t.0, t.1), (o.0, o.1), "size of hero {}", hero.id);
+                    assert!(t.2 == o.2, "pixels of hero {}", hero.id);
+                    same += 1;
+                }
+                (Some(_), None) => fell_back.push(hero.id.clone()),
+                (None, None) => neither += 1,
+                (None, Some(_)) => panic!("the reader found a logo UAssetTool did not, hero {}", hero.id),
+            }
+        }
+        println!("[ko gate] logos: {same} pixel-identical, {} fell back to UAssetTool {fell_back:?}, {neither} in neither", fell_back.len());
+    }
+
+    /// The KO screen's first open in a fresh process: the hero list, then every hero's logo, with no KO cache files.
+    /// Prints one line. Run by hand with REPAKXTRA_BENCH_PAKS and REPAKXTRA_BENCH_USMAP set.
+    #[test]
+    #[ignore = "times the installed game"]
+    fn ko_first_open_bench() {
+        let (Some(paks), Ok(usmap)) = (std::env::var_os("REPAKXTRA_BENCH_PAKS").map(PathBuf::from), std::env::var("REPAKXTRA_BENCH_USMAP")) else { return };
+        crate::xtra_vfx::tune_dotnet_gc();
+        let _ = std::fs::remove_dir_all(root());
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let start = std::time::Instant::now();
+        let heroes = rt.block_on(list_heroes(&paks, &usmap)).unwrap();
+        let listed = start.elapsed();
+        let mut logos = 0;
+        for h in &heroes {
+            if let Ok(rel) = hero_logo_asset(&h.id) {
+                logos += rt.block_on(hero_logo(&paks, &usmap, h.id.clone(), rel)).is_ok() as usize;
+            }
+        }
+        println!("[ko first open] {} heroes in {} ms, {logos} logos, total {} ms", heroes.len(), listed.as_millis(), start.elapsed().as_millis());
     }
 
     #[test]
