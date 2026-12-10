@@ -12,7 +12,7 @@
 - Fixed the Galacta Converter continuing after a failed skin list folder scan or losing a saved copy during cleanup
 - Fixed Galacta copies losing their source mod and portrait setting after an update, a failed update, or a Restore from Recently deleted
 - Added build status to each built-in before you turn it on, with a time estimate after its first measured build
-- Added a Sounds tab that replaces hit, kill, killstreak, healing, kill feed, alert, match, and announcer sounds with your own .wav, .mp3, or .ogg files or 16 built-in sounds, and makes them into a mod you install from the install card
+- Added a Sounds tab that replaces hit, kill, killstreak, healing, kill feed, alert, match, and announcer sounds with your own .wav, .mp3, or .ogg files or 12 built-in sounds, and makes them into a mod you install from the install card
 - Added the game's own log to Settings > Crash reports: where and as which hero it crashed, the last 10 seconds of game events, the errors near the end, which mods the game loaded, and Copy log and Save log with your user name, account ids, and login tokens taken out
 - Fixed the game crashing on a headshot or bodyshot hit when a Sounds tab mod replaced those sounds
 - Added each hero's ult voice line to the Sounds tab, as their team hears it and as enemies hear it
@@ -203,3 +203,4 @@
 - Changed the remaining Library, Loadouts, Settings, and shortcut labels to sentence case, and install and move messages no longer end in exclamation marks
 - Fixed the Built-in badge and built-in icons staying blue when the app uses another accent color
 - Changed Window opacity to cover the Asset Explorer, Mod Updater, and Galacta Converter windows too, open every window at the saved value with no solid first frame, and make a window at 100% a plain window again
+- Changed the Sounds Built in menu to two columns, Sounds you might know and Made in app, with the slot's sound ticked, Stop on the one playing, and nothing to scroll, renamed Browse to Upload, and removed Soft tick, Rhythm tap, Heavy thunk, and Sonar ping from the menu (slots that use them keep them)

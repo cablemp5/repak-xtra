@@ -62,23 +62,15 @@ export const PRESETS: Preset[] = [
   { id: 'pvz-kill', name: 'PVZ Kill', file: pvzKill },
   { id: 'bubble', name: 'Bubble pop', seconds: 0.15, make: c => {
     tone(c, { f: 320, to: 1500, sweep: 0.035, dur: 0.07, gain: 0.7, attack: 0.001 }); noise(c, { dur: 0.004, filter: 'highpass', f: 3000, gain: 0.25 }) } },
-  { id: 'tap', name: 'Rhythm tap', seconds: 0.15, make: c => {
-    noise(c, { dur: 0.018, filter: 'bandpass', f: 2600, q: 1.2, gain: 0.9 }); tone(c, { f: 190, to: 90, sweep: 0.05, dur: 0.07, gain: 0.55, attack: 0.001 }) } },
   { id: 'chime', name: 'Glass chime', seconds: 1, make: c => {
     [1568, 1976, 2349].forEach((f, i) => tone(c, { f, at: i * 0.06, dur: 0.8, gain: 0.3 })) } },
   { id: 'levelup', name: 'Level up', seconds: 0.9, make: c => {
     [523, 659, 784, 1047].forEach((f, i) => tone(c, { type: 'triangle', f, at: i * 0.07, dur: i === 3 ? 0.6 : 0.18, gain: 0.4 })) } },
-  { id: 'tick', name: 'Soft tick', seconds: 0.05, make: c => {
-    noise(c, { dur: 0.005, filter: 'highpass', f: 4000, gain: 0.6 }); tone(c, { f: 2400, dur: 0.012, gain: 0.25, attack: 0.001 }) } },
   { id: 'marimba', name: 'Marimba knock', seconds: 0.4, make: c => {
     tone(c, { f: 523, dur: 0.3, gain: 0.55, attack: 0.001 }); tone(c, { f: 2093, dur: 0.06, gain: 0.15, attack: 0.001 }) } },
   { id: 'zap', name: 'Laser zap', seconds: 0.25, make: c => {
     const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 4000; lp.connect(c.destination)
     tone(c, { type: 'sawtooth', f: 1800, to: 150, dur: 0.2, gain: 0.3, attack: 0.001 }, lp) } },
-  { id: 'thunk', name: 'Heavy thunk', seconds: 0.3, make: c => {
-    tone(c, { f: 140, to: 50, sweep: 0.18, dur: 0.25, gain: 0.8, attack: 0.001 }); noise(c, { dur: 0.025, filter: 'lowpass', f: 900, gain: 0.6 }) } },
-  { id: 'ping', name: 'Sonar ping', seconds: 1.3, make: c => {
-    tone(c, { f: 1318.5, dur: 1.2, gain: 0.45, attack: 0.012 }) } },
   { id: 'crit', name: 'Critical ding', seconds: 0.5, make: c => {
     noise(c, { dur: 0.006, filter: 'highpass', f: 3000, gain: 0.4 }); tone(c, { type: 'square', f: 1319, dur: 0.05, gain: 0.12, attack: 0.001 }); tone(c, { f: 2637, at: 0.01, dur: 0.4, gain: 0.4, attack: 0.001 }) } },
 ]

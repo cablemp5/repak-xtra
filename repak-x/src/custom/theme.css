@@ -1315,7 +1315,7 @@ html[data-motion="off"] .snd-icon.has-portrait::after { transition: none; }
   font: inherit; font-size: 12px !important; font-weight: 500 !important; cursor: pointer; transition: background-color 150ms ease, color 150ms ease; }
 .snd-play:hover:not(:disabled) { background: var(--quiet-active) !important; color: var(--text-primary) !important; }
 .snd-play:disabled { opacity: 0.45; cursor: not-allowed; }
-/* Built in and Browse: one quiet control, as the Library's Install is one split button (Jakob). One outline and a hairline
+/* Built in and Upload: one quiet control, as the Library's Install is one split button (Jakob). One outline and a hairline
    between the two choices, so a row carries one control instead of two buttons with an "or" */
 .snd-pick { display: inline-flex; align-items: stretch; flex: none; height: 32px; }
 .snd-pick-btn { display: inline-flex !important; align-items: center; gap: 6px; height: 100% !important; min-height: 0 !important; padding: 0 12px !important;
@@ -1326,7 +1326,11 @@ html[data-motion="off"] .snd-icon.has-portrait::after { transition: none; }
 .snd-pick-btn svg { flex: none; color: var(--text-secondary); }
 .snd-pick-btn:hover:not(:disabled), .snd-pick-btn[aria-expanded="true"] { background: var(--quiet-hover) !important; border-color: rgba(255, 255, 255, 0.14) !important; }
 .snd-pick-btn:disabled { opacity: 0.45; cursor: not-allowed; }
-.snd-preset-menu { width: 240px; max-height: min(420px, 70vh); overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.12) transparent; animation: t-dropdown-open var(--dropdown-open-dur) var(--dropdown-ease) backwards; }
+/* Two columns of six so the whole menu shows at once, labeled with the Library menu's header look */
+.snd-preset-menu { width: 432px; display: grid; grid-template-columns: 1fr 1fr; align-items: start; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.12) transparent; animation: t-dropdown-open var(--dropdown-open-dur) var(--dropdown-ease) backwards; }
+.snd-preset-col { min-width: 0; }
+.snd-preset-col + .snd-preset-col { margin-left: 4px; padding-left: 4px; border-left: 1px solid rgba(255, 255, 255, 0.07); }
+.snd-preset-col .context-menu-header { margin: 0 0 4px !important; padding: 6px 8px !important; width: auto; min-width: 0; }
 .snd-preset-row { display: flex; align-items: center; gap: 2px; }
 .snd-preset-row .lo-icon { width: 28px; height: 28px !important; display: grid; place-items: center; flex: none; }
 .snd-preset-row .xtra-item { flex: 1; min-width: 0; gap: 8px; padding: 0 8px !important; }
