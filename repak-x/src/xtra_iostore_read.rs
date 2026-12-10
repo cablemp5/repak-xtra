@@ -8,11 +8,14 @@ use std::fs::File;
 use std::hash::{Hash, Hasher};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use aes::cipher::{BlockDecrypt, KeyInit};
 
 const NONE: u32 = u32::MAX;
+/// The longest path a container's file list may build (Unreal's are far shorter).
+const MAX_PATH: usize = 1024;
 const MAGIC: &[u8; 16] = b"-==--==--==--==-";
 
 /// A chunk id as stored: id (8), index (2), padding (1), type (1).
@@ -111,12 +114,17 @@ pub(crate) struct Container {
     /// The decrypted directory index, empty when the container has none.
     dir: Vec<u8>,
     ids: OnceLock<HashMap<ChunkId, u32>>,
+    /// The .utoc's size and time written when it was opened: its tables are read again only from that same file.
+    stamp: (u64, Option<std::time::SystemTime>),
 }
 
 impl Container {
     pub(crate) fn open(utoc: &Path, key: &[u8; 32]) -> Result<Container, String> {
+        let stamp = file_stamp(utoc).ok_or_else(|| format!("{} could not be read", utoc.display()))?;
         let buf = std::fs::read(utoc).map_err(|e| format!("{}: {e}", utoc.display()))?;
-        Self::parse(utoc, &buf, key).ok_or_else(|| format!("{} could not be read", utoc.display()))
+        let mut c = Self::parse(utoc, &buf, key).ok_or_else(|| format!("{} could not be read", utoc.display()))?;
+        c.stamp = stamp;
+        Ok(c)
     }
 
     fn parse(utoc: &Path, buf: &[u8], key: &[u8; 32]) -> Option<Container> {
@@ -130,7 +138,7 @@ impl Container {
         let flags = buf[80];
         let (encrypted, signed, indexed) = (flags & 2 != 0, flags & 4 != 0, flags & 8 != 0);
         let partition_size = if version < 3 { u64::MAX } else { le(&buf[88..96]) };
-        if header < 144 || block_entry != 12 || block_size == 0 || partition_size == 0 {
+        if !(1..=8).contains(&version) || header < 144 || block_entry != 12 || block_size == 0 || partition_size == 0 {
             return None;
         }
         let ids_at = header;
@@ -157,8 +165,16 @@ impl Container {
         buf.get(..blocks_at + block_count * 12)?;
         Some(Container {
             utoc: utoc.to_path_buf(), ucas: utoc.with_extension("ucas"), entries, ids_at, offlen_at, blocks_at, block_count,
-            block_size, partition_size, encrypted, methods, dir, ids: OnceLock::new(),
+            block_size, partition_size, encrypted, methods, dir, ids: OnceLock::new(), stamp: (buf.len() as u64, None),
         })
+    }
+
+    /// Bytes of the .utoc, None when it changed since it was opened (its offsets would point elsewhere now).
+    fn toc_at(&self, at: u64, len: usize) -> Option<Vec<u8>> {
+        if file_stamp(&self.utoc)? != self.stamp {
+            return None;
+        }
+        read_at(&self.utoc, at, len)
     }
 
     pub(crate) fn utoc(&self) -> &Path {
@@ -181,7 +197,7 @@ impl Container {
             return None;
         }
         let at = self.ids_at + entry as usize * 12;
-        read_at(&self.utoc, at as u64, 12)?.try_into().ok()
+        self.toc_at(at as u64, 12)?.try_into().ok()
     }
 
     /// The id table, read on first use. None when it could not be read (not kept, so the next call reads again).
@@ -189,7 +205,7 @@ impl Container {
         if let Some(ids) = self.ids.get() {
             return Some(ids);
         }
-        let raw = read_at(&self.utoc, self.ids_at as u64, self.entries * 12)?;
+        let raw = self.toc_at(self.ids_at as u64, self.entries * 12)?;
         let ids = raw.as_chunks::<12>().0.iter().enumerate().map(|(i, c)| (*c, i as u32)).collect();
         Some(self.ids.get_or_init(|| ids))
     }
@@ -204,7 +220,7 @@ impl Container {
         if entry as usize >= self.entries {
             return None;
         }
-        let r = read_at(&self.utoc, (self.offlen_at + entry as usize * 10) as u64, 10)?;
+        let r = self.toc_at((self.offlen_at + entry as usize * 10) as u64, 10)?;
         self.read(be(&r[..5]), be(&r[5..]), key)
     }
 
@@ -221,9 +237,10 @@ impl Container {
         if last as usize >= self.block_count || len > 512 << 20 || self.block_size > 64 << 20 {
             return None;
         }
-        let table = read_at(&self.utoc, (self.blocks_at as u64) + first * 12, ((last - first + 1) * 12) as usize)?;
-        let mut out = Vec::with_capacity(len as usize + 2 * self.block_size as usize);
-        let mut files: HashMap<u64, File> = HashMap::new();
+        let table = self.toc_at((self.blocks_at as u64) + first * 12, ((last - first + 1) * 12) as usize)?;
+        // grown block by block, each checked against its file first
+        let mut out = Vec::new();
+        let mut files: HashMap<u64, (File, u64)> = HashMap::new();
         for e in table.as_chunks::<12>().0 {
             let (at, size, raw, method) = (le(&e[..5]), le(&e[5..8]) as usize, le(&e[8..11]) as usize, e[11]);
             // every block but the last is a whole block, so the chunk's offset inside them holds
@@ -233,16 +250,22 @@ impl Container {
             }
             let part = if self.partition_size == u64::MAX { 0 } else { at / self.partition_size };
             let local = if part == 0 { at } else { at % self.partition_size };
-            let file = match files.entry(part) {
+            let (file, file_len) = match files.entry(part) {
                 std::collections::hash_map::Entry::Occupied(f) => f.into_mut(),
                 std::collections::hash_map::Entry::Vacant(v) => {
                     let path = if part == 0 { self.ucas.clone() } else {
                         self.ucas.with_file_name(format!("{}_s{part}.ucas", self.ucas.file_stem()?.to_string_lossy()))
                     };
-                    v.insert(File::open(path).ok()?)
+                    let f = File::open(path).ok()?;
+                    let n = f.metadata().ok()?.len();
+                    v.insert((f, n))
                 }
             };
-            let mut data = vec![0u8; if self.encrypted { (size + 15) & !15 } else { size }];
+            let stored = if self.encrypted { (size + 15) & !15 } else { size };
+            if local.checked_add(stored as u64)? > *file_len {
+                return None;
+            }
+            let mut data = vec![0u8; stored];
             file.seek(SeekFrom::Start(local)).ok()?;
             file.read_exact(&mut data).ok()?;
             if self.encrypted {
@@ -274,6 +297,11 @@ fn plain_dir(mut dir: Vec<u8>, encrypted: bool, key: &[u8; 32]) -> Vec<u8> {
         decrypt(key, &mut dir[..whole]);
     }
     dir
+}
+
+fn file_stamp(path: &Path) -> Option<(u64, Option<std::time::SystemTime>)> {
+    let m = std::fs::metadata(path).ok()?;
+    Some((m.len(), m.modified().ok()))
 }
 
 fn read_at(path: &Path, at: u64, len: usize) -> Option<Vec<u8>> {
@@ -328,21 +356,34 @@ fn walk(b: &[u8], each: &mut dyn FnMut(String, u32)) -> Option<()> {
     }
     let mount = mount.trim_start_matches("../").trim_start_matches('/');
     let root = if mount.is_empty() || mount.ends_with('/') { mount.to_string() } else { format!("{mount}/") };
-    // (directory, its path ending in a slash)
-    let mut stack = vec![(0usize, root)];
+    if root.len() > MAX_PATH {
+        return None;
+    }
+    // every path is short and all of them together stay a small multiple of the index, so a damaged one cannot
+    // run memory away
+    let mut budget = b.len().saturating_mul(32).saturating_add(1 << 20);
+    let mut spend = |n: usize| -> Option<()> {
+        budget = budget.checked_sub(n).filter(|_| n <= MAX_PATH)?;
+        Some(())
+    };
+    // (directory, its parent's path ending in a slash); a directory is marked when it is queued, so each is queued once
+    let mut stack: Vec<(usize, Rc<str>)> = vec![(0, root.into())];
     let mut seen = vec![false; dirs.len()];
+    seen[0] = true;
     let mut file_steps = 0usize;
     while let Some((d, path)) = stack.pop() {
-        if *seen.get(d)? {
-            return None;
-        }
-        seen[d] = true;
         let [name, child, _, file] = dirs[d];
-        let here = if name == NONE || d == 0 { path } else { format!("{path}{}/", strings.get(name as usize)?) };
+        let here: Rc<str> = if name == NONE || d == 0 { path } else {
+            let here = format!("{path}{}/", strings.get(name as usize)?);
+            spend(here.len())?;
+            here.into()
+        };
         let mut f = file;
         while f != NONE {
             let [fname, next, entry] = *files.get(f as usize)?;
-            each(format!("{here}{}", strings.get(fname as usize)?), entry);
+            let full = format!("{here}{}", strings.get(fname as usize)?);
+            spend(full.len())?;
+            each(full, entry);
             f = next;
             file_steps += 1;
             if file_steps > files.len() {
@@ -350,14 +391,13 @@ fn walk(b: &[u8], each: &mut dyn FnMut(String, u32)) -> Option<()> {
             }
         }
         let mut c = child;
-        let mut steps = 0;
         while c != NONE {
-            stack.push((c as usize, here.clone()));
-            c = dirs.get(c as usize)?[2];
-            steps += 1;
-            if steps > dirs.len() {
+            if *seen.get(c as usize)? {
                 return None;
             }
+            seen[c as usize] = true;
+            stack.push((c as usize, here.clone()));
+            c = dirs[c as usize][2];
         }
     }
     Some(())
@@ -844,6 +884,167 @@ mod tests {
         assert_eq!(key_from_hex(&"0a".repeat(32)), Some([10; 32]));
         assert!(key_from_hex("0a0b").is_none());
         assert!(key_from_hex(&"zz".repeat(32)).is_none());
+    }
+
+    /// A one-chunk container: the chunk stored (no compression) in blocks of `bs`, listed as Marvel/Content/a.uasset.
+    struct Made {
+        utoc: Vec<u8>,
+        ucas: Vec<u8>,
+    }
+
+    const DATA_AT: usize = 144 + 12 + 10;
+    type Damage = Box<dyn Fn(&mut Made)>;
+
+    fn made(data: &[u8], bs: usize) -> Made {
+        let blocks = data.len().div_ceil(bs);
+        let mut dir = fstr("../../../Marvel/Content/");
+        dir.extend(1u32.to_le_bytes());
+        [NONE, NONE, NONE, 0].iter().for_each(|v| dir.extend(v.to_le_bytes()));
+        dir.extend(1u32.to_le_bytes());
+        [0u32, NONE, 0].iter().for_each(|v| dir.extend(v.to_le_bytes()));
+        dir.extend(1u32.to_le_bytes());
+        dir.extend(fstr("a.uasset"));
+        let mut h = vec![0u8; 144];
+        h[..16].copy_from_slice(MAGIC);
+        h[16] = 5;
+        for (at, v) in [(20, 144u32), (24, 1), (28, blocks as u32), (32, 12), (44, bs as u32), (48, dir.len() as u32)] {
+            h[at..at + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        h[80] = 8;
+        h[88..96].copy_from_slice(&u64::MAX.to_le_bytes());
+        h.extend([1u8; 12]);
+        h.extend(&0u64.to_be_bytes()[3..]);
+        h.extend(&(data.len() as u64).to_be_bytes()[3..]);
+        for i in 0..blocks {
+            let n = bs.min(data.len() - i * bs) as u64;
+            h.extend(&((i * bs) as u64).to_le_bytes()[..5]);
+            h.extend(&n.to_le_bytes()[..3]);
+            h.extend(&n.to_le_bytes()[..3]);
+            h.push(0);
+        }
+        h.extend(dir);
+        Made { utoc: h, ucas: data.to_vec() }
+    }
+
+    fn write(dir: &Path, m: &Made) -> PathBuf {
+        let utoc = dir.join("t.utoc");
+        std::fs::write(&utoc, &m.utoc).unwrap();
+        std::fs::write(dir.join("t.ucas"), &m.ucas).unwrap();
+        utoc
+    }
+
+    #[test]
+    fn a_made_container_reads_by_path_entry_and_chunk() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data: Vec<u8> = (0..150u8).collect();
+        let utoc = write(tmp.path(), &made(&data, 64));
+        let c = Container::open(&utoc, &[0; 32]).unwrap();
+        assert_eq!(c.files().unwrap(), [ContainerFile { raw: "Marvel/Content/a.uasset".into(), entry: 0 }]);
+        assert_eq!(c.read_entry(0, &[0; 32]).unwrap(), data);
+        let index = Index::open([&utoc], &[0; 32]).unwrap();
+        assert_eq!(index.package("/Game/a", &[0; 32]).unwrap(), data);
+        assert_eq!(index.chunk(&[1; 12], &[0; 32]).unwrap(), data);
+        assert!(index.chunk(&[2; 12], &[0; 32]).is_none());
+    }
+
+    #[test]
+    fn damaged_containers_give_none_or_an_error_never_a_panic() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data: Vec<u8> = (0..150u8).collect();
+        let good = made(&data, 64);
+        let set = |m: &mut Made, at: usize, v: u32| m.utoc[at..at + 4].copy_from_slice(&v.to_le_bytes());
+        // the tables themselves: open fails
+        let cases: Vec<(&str, Damage)> = vec![
+            ("cut-short header", Box::new(|m| m.utoc.truncate(100))),
+            ("cut inside the block table", Box::new(|m| m.utoc.truncate(DATA_AT + 13))),
+            ("wrong magic", Box::new(|m| m.utoc[0] = b'x')),
+            ("version 0", Box::new(|m| m.utoc[16] = 0)),
+            ("unknown version", Box::new(|m| m.utoc[16] = 99)),
+            ("huge entry count", Box::new(move |m| set(m, 24, u32::MAX))),
+            ("huge block count", Box::new(move |m| set(m, 28, u32::MAX))),
+            ("huge directory", Box::new(move |m| set(m, 48, u32::MAX))),
+            ("huge method table", Box::new(move |m| { set(m, 36, u32::MAX); set(m, 40, u32::MAX) })),
+            ("zero block size", Box::new(move |m| set(m, 44, 0))),
+        ];
+        for (name, damage) in cases {
+            let mut m = Made { utoc: good.utoc.clone(), ucas: good.ucas.clone() };
+            damage(&mut m);
+            assert!(Container::open(&write(tmp.path(), &m), &[0; 32]).is_err(), "{name}");
+        }
+        // the blocks: open works, the read gives None
+        let block = |i: usize| DATA_AT + i * 12;
+        let reads: Vec<(&str, Damage)> = vec![
+            ("block larger than a block", Box::new(move |m| m.utoc[block(2) + 8..block(2) + 11].copy_from_slice(&[0xff, 0, 0]))),
+            ("short middle block", Box::new(move |m| m.utoc[block(1) + 8..block(1) + 11].copy_from_slice(&[10, 0, 0]))),
+            ("block past the .ucas end", Box::new(move |m| m.utoc[block(2)..block(2) + 5].copy_from_slice(&[0, 0, 0, 0, 8]))),
+            ("cut-short .ucas", Box::new(|m| m.ucas.truncate(100))),
+            ("stored size past the end", Box::new(move |m| m.utoc[block(2) + 5..block(2) + 8].copy_from_slice(&[0xff, 0xff, 0xff]))),
+            ("unknown method", Box::new(move |m| m.utoc[block(0) + 11] = 3)),
+            ("chunk longer than its blocks", Box::new(|m| m.utoc[144 + 12 + 5..144 + 12 + 10].copy_from_slice(&[0, 0, 0, 0x10, 0]))),
+        ];
+        for (name, damage) in reads {
+            let mut m = Made { utoc: good.utoc.clone(), ucas: good.ucas.clone() };
+            damage(&mut m);
+            let c = Container::open(&write(tmp.path(), &m), &[0; 32]).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert!(c.read_entry(0, &[0; 32]).is_none(), "{name}");
+        }
+        // a container replaced after it was opened is not read at the old offsets
+        let utoc = write(tmp.path(), &good);
+        let c = Container::open(&utoc, &[0; 32]).unwrap();
+        let mut longer = good.utoc.clone();
+        longer.extend([0; 7]);
+        std::fs::write(&utoc, longer).unwrap();
+        assert!(c.read_entry(0, &[0; 32]).is_none(), "replaced file");
+        assert!(c.read_entry(5, &[0; 32]).is_none(), "entry past the table");
+    }
+
+    #[test]
+    fn damaged_file_lists_are_refused_with_bounded_memory() {
+        let index = |mount: &str, dirs: &[[u32; 4]], names: &[String]| {
+            let mut b = fstr(mount);
+            b.extend((dirs.len() as u32).to_le_bytes());
+            dirs.iter().flatten().for_each(|v| b.extend(v.to_le_bytes()));
+            b.extend(1u32.to_le_bytes());
+            [0u32, NONE, 0].iter().for_each(|v| b.extend(v.to_le_bytes()));
+            b.extend((names.len() as u32).to_le_bytes());
+            names.iter().for_each(|n| b.extend(fstr(n)));
+            b
+        };
+        let ok = |b: &[u8]| walk(b, &mut |_, _| {}).is_some();
+        // a deep chain of folders builds a path past the limit
+        let n = 400u32;
+        let deep: Vec<[u32; 4]> = (0..n).map(|i| [if i == 0 { NONE } else { 0 }, if i + 1 < n { i + 1 } else { NONE }, NONE, if i + 1 == n { 0 } else { NONE }]).collect();
+        assert!(!ok(&index("", &deep, &["folder".into()])), "deep chain");
+        // many sibling folders with long names: the paths together pass the budget
+        let wide: Vec<[u32; 4]> = (0..20_000u32).map(|i| match i {
+            0 => [NONE, 1, NONE, NONE],
+            _ => [0, NONE, if i + 1 < 20_000 { i + 1 } else { NONE }, NONE],
+        }).collect();
+        assert!(!ok(&index("", &wide, &["n".repeat(1000)])), "wide and long");
+        // a folder listed twice, a child out of range, a long mount point, a string count past the end
+        let twice = [[NONE, 1, NONE, NONE], [0, NONE, 1, NONE]];
+        assert!(!ok(&index("", &twice, &["a".into()])), "folder listed twice");
+        assert!(!ok(&index("", &[[NONE, 9, NONE, NONE]], &["a".into()])), "child out of range");
+        assert!(!ok(&index(&"m/".repeat(600), &[[NONE, NONE, NONE, 0]], &["a".into()])), "long mount point");
+        let mut cut = index("", &[[NONE, NONE, NONE, 0]], &["a".into()]);
+        let at = cut.len() - fstr("a").len() - 4;
+        cut[at..at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(!ok(&cut), "string count past the end");
+        assert!(ok(&index("", &[[NONE, NONE, NONE, 0]], &["a".into()])));
+    }
+
+    #[test]
+    fn damaged_packages_give_none() {
+        let mut huge = vec![0u8; SUMMARY];
+        huge[4..8].copy_from_slice(&((SUMMARY + 8) as u32).to_le_bytes());
+        huge.extend(u32::MAX.to_le_bytes());
+        huge.extend(u32::MAX.to_le_bytes());
+        assert!(package_names(&huge).is_none(), "huge name count");
+        assert!(package_names(&[0u8; 10]).is_none(), "cut-short summary");
+        let mut big = bc7_package(4, 4, 4);
+        big[20..24].copy_from_slice(&8192u32.to_le_bytes());
+        big[24..28].copy_from_slice(&8192u32.to_le_bytes());
+        assert!(texture(&big).is_none(), "sizes past the data");
     }
 
     const PAKS: &str = r"C:\Program Files (x86)\Steam\steamapps\common\MarvelRivals\MarvelGame\Marvel\Content\Paks";
