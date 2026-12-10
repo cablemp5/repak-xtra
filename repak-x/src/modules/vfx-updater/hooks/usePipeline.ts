@@ -4,6 +4,7 @@
 import { useState, useCallback, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { readJsonFile, writeJsonText } from "../../../custom/vfx/jsonFile";
 import type { ColorParam, MaterialParam, VfxPipelineProgress, VfxTempDirectories, PipelineStep, PIPELINE_STEPS } from "../types";
 import { parseJsonAndExtractColors } from "../lib/colors/extractColors";
 import { applyColorToJson } from "../lib/colors/applyColors";
@@ -305,8 +306,7 @@ export function usePipeline({
       const parseResults = await parallelMapWithLimit(modJsonFiles, parseConcurrency, async (jsonPath: string) => {
         if (runIdRef.current !== currentRunId) throw new Error("Pipeline cancelled");
         try {
-          const jsonContent = await invoke<string>("vfx_read_json_file", { path: jsonPath });
-          const json = JSON.parse(jsonContent);
+          const json = await readJsonFile(jsonPath);
           const fileName = jsonPath.split(/[\\/]/).pop()!;
           const relativePath = relativeTo(jsonPath, tempDirs.modJson);
           const localColors: ColorParam[] = [];
@@ -403,8 +403,7 @@ export function usePipeline({
       const applyResults = await parallelMapWithLimit(vanillaJsonFiles, applyConcurrency, async (jsonPath) => {
         if (runIdRef.current !== currentRunId) throw new Error("Pipeline cancelled");
         try {
-          const jsonContent = await invoke<string>("vfx_read_json_file", { path: jsonPath });
-          let json = JSON.parse(jsonContent);
+          let json = await readJsonFile(jsonPath);
           const relativePath = relativeTo(jsonPath, tempDirs.vanillaJson);
 
           // Exact asset path only: a Lobby/ variant shares its file name with the in-game one.
@@ -446,10 +445,7 @@ export function usePipeline({
           if (appliedToFile > 0 || paramsChanged > 0) {
             // Write to edited_json directory
             const editedPath = `${tempDirs.editedJson}/${relativePath}`;
-            await invoke("vfx_write_json_file", {
-              path: editedPath,
-              content: JSON.stringify(json, null, 2)
-            });
+            await writeJsonText(editedPath, JSON.stringify(json, null, 2));
           }
 
           return { appliedToFile, paramsChanged, fileWarnings };

@@ -93,7 +93,7 @@ async function repair(policy, sameParameters = false, scenario = {}) {
   ])
   let placement, outcome
   const activity = []
-  async function invoke(cmd, a = {}) {
+  async function invoke(cmd, a = {}, options) {
     calls.push(cmd)
     switch (cmd) {
       case 'xtra_vfx_source': return a.modPath
@@ -112,9 +112,10 @@ async function repair(policy, sameParameters = false, scenario = {}) {
       case 'xtra_vfx_niagara': return { ready: true, files: [{ file: 'NS_Fixture.uasset', error: scenario.niagara === 'rebuilt' ? undefined : 'Fixture omission', edits: 1, retry: scenario.niagara === 'retry' }] }
       case 'xtra_vfx_detect': return { [dirs.modExtract + '/' + rel + '.uasset']: { kind: 'material_instance', class: 'MaterialInstanceConstant' }, ...(scenario.unreadable ? { [dirs.modExtract + '/' + rel + 'B.uasset']: { kind: 'other', class: null, error: 'Fixture unreadable' } } : {}) }
       case 'vfx_copy_uasset_files': return []
-      case 'vfx_write_json_file': files.set(a.path, a.content); return
+      // the raw body is the file's bytes and its path is a header, like the real commands
+      case 'vfx_write_json_file': assert.ok(a instanceof Uint8Array, 'the JSON goes as the raw body'); files.set(decodeURIComponent(options.headers.path), new TextDecoder().decode(a)); return
       case 'vfx_convert_uassets_to_json': return [a.outputDir + '/' + rel + '.json']
-      case 'vfx_read_json_file': if (!files.has(a.path)) throw Error('Fixture file absent'); return files.get(a.path)
+      case 'vfx_read_json_file': if (!files.has(a.path)) throw Error('Fixture file absent'); return new TextEncoder().encode(files.get(a.path)).buffer
       case 'vfx_extract_vanilla_assets': return [dirs.vanillaExtract + '/' + rel + '.uasset']
       case 'vfx_convert_json_to_uassets': return [dirs.finalUassets + '/' + rel + '.uasset']
       case 'xtra_vfx_verify': return scenario.unverified ? [rel] : []
@@ -151,7 +152,7 @@ async function repair(policy, sameParameters = false, scenario = {}) {
     modules.set(file, exports)
     vm.runInNewContext(compile(readFileSync(file, 'utf8').replaceAll('import.meta.env.DEV', 'false')), {
       exports, module: { exports }, require: n => n === '@tauri-apps/api/core' ? { invoke } : n === '@tauri-apps/api/event' ? { listen: async () => () => {} } : load(path.resolve(path.dirname(file), n + '.ts')),
-      structuredClone, performance, console,
+      structuredClone, performance, console, TextEncoder, TextDecoder,
     })
     return exports
   }

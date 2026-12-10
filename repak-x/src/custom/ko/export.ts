@@ -1,10 +1,11 @@
 // repakxtra: a KO prompt mod from the editor's colors, built from the installed game's widget each time, never a stored older one
 import { invoke } from '@tauri-apps/api/core'
+import { readJsonFile, writeJsonText } from '../vfx/jsonFile'
 import { type Asset, type Role, applyRole, linearOf } from './model'
 
 export type KoStep = 'Writing the colors' | 'Rebuilding the widget' | 'Checking it' | 'Packing the mod'
 export type KoBuild = { usmapPath: string; widgetJson: string; widgetRel: string; roles: Role[]; colors: Map<string, string>; name: string; step: (s: KoStep) => void }
-export const readAsset = async (path: string): Promise<Asset> => JSON.parse((await invoke<string>('vfx_read_json_file', { path })).replace(/^﻿/, ''))
+export const readAsset = (path: string): Promise<Asset> => readJsonFile<Asset>(path)
 
 /** The mod's file name from its name: letters, numbers, spaces as underscores. */
 export const koStem = (name: string) => name.trim().replace(/[^A-Za-z0-9 _-]/g, '').split(/\s+/).join('_') || 'KO_prompt'
@@ -19,7 +20,7 @@ export async function buildKo(o: KoBuild): Promise<string> {
     if (hex) changed += applyRole(asset, r, linearOf(hex))
   }
   if (!changed) throw new Error('No color was changed, so there is nothing to install.')
-  await invoke('vfx_write_json_file', { path: `${stage}/json/${o.widgetRel}.json`, content: JSON.stringify(asset) })
+  await writeJsonText(`${stage}/json/${o.widgetRel}.json`, JSON.stringify(asset))
 
   o.step('Rebuilding the widget')
   const built = await invoke<string[]>('vfx_convert_json_to_uassets', { usmapPath: o.usmapPath, inputDir: `${stage}/json`, outputDir: `${stage}/out` })

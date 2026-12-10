@@ -79,6 +79,8 @@ mod xtra_mi_layout; // repakxtra: the VFX Updater rewrites materials cooked in a
 mod xtra_uat_cli; // repakxtra: IoStore extracts through UAssetTool's parallel command line
 mod xtra_builtins; // repakxtra: built-in mods made from the game's own tables
 mod xtra_ko; // repakxtra: the KO Editor's game files
+mod xtra_json_bytes; // repakxtra: the Mod Updater's material JSON as raw bytes
+mod xtra_galacta_cache; // repakxtra: the Galacta check, kept by file size and time
 mod xtra_galacta; // repakxtra: the Project Galacta maker
 mod xtra_parse_guard; // repakxtra: skips a mod whose details read ended the last run
 mod character_data;
@@ -5772,6 +5774,9 @@ async fn find_project_galacta_in_paks(
         }
 
         let utoc_path = crate::xtra_bundle::companion(&path, "utoc"); // repakxtra
+        // repakxtra: kept by the listing file's size and modified time (xtra_galacta_cache.rs)
+        let listed = if utoc_path.exists() { &utoc_path } else { &path };
+        let has_galacta_asset = crate::xtra_galacta_cache::has_asset(listed, || {
         let files: Option<Vec<String>> = if utoc_path.exists() {
             use crate::utoc_utils::read_utoc;
             let files: Vec<String> = read_utoc(&utoc_path)
@@ -5792,9 +5797,9 @@ async fn find_project_galacta_in_paks(
             .filter(|f| !f.is_empty())
         };
 
-        let Some(files) = files else { continue };
-
-        let has_galacta_asset = files.iter().any(|f| f.to_lowercase().contains("wbp_galacta"));
+        files.map(|files| files.iter().any(|f| f.to_lowercase().contains("wbp_galacta")))
+        });
+        let Some(has_galacta_asset) = has_galacta_asset else { continue };
 
         if has_galacta_asset {
             return Ok(Some(ExternalModMatch {
@@ -8640,6 +8645,13 @@ fn compute_mod_details(
 async fn get_asset_explorer_index(
     state: State<'_, Arc<Mutex<AppState>>>,
 ) -> Result<asset_explorer::AssetExplorerIndex, String> {
+    let state = (*state).clone();
+    crate::blocking(move || asset_explorer_index(&state)).await // repakxtra: the scan opens every mod, off the async workers
+}
+
+fn asset_explorer_index(
+    state: &Arc<Mutex<AppState>>,
+) -> Result<asset_explorer::AssetExplorerIndex, String> {
     use asset_explorer::{
         classify_asset, clean_mod_display_name, is_metadata_path,
         normalize_asset_path, AssetExplorerFailure, AssetExplorerMod,
@@ -8670,7 +8682,7 @@ async fn get_asset_explorer_index(
 
     ui_log::info("Asset Explorer", "Building asset index for all mods...");
 
-    let inner = (*state).clone();
+    let inner = state.clone();
     let mut mods: Vec<AssetExplorerMod> = Vec::new();
     let mut failed: Vec<AssetExplorerFailure> = Vec::new();
     let mut total_assets = 0usize;

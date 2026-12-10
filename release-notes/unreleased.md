@@ -214,3 +214,4 @@
 - Changed loadout cards so a click anywhere opens the loadout, the count reads "2 of 2 mods on", a yellow dot shows only when a loadout is partly on, the rename pencil shows on hover, and Edit mods and the trash button are gone (Delete stays in the loadout page's More menu)
 - Added a button beside the card size on Loadouts that puts each card's name, count, and switch over the bottom of its picture instead of below it
 - Fixed spacing, text sizes, and button styles that differed between pages
+- Changed the Mod Updater to move material files as raw bytes, and the Asset Explorer and Project Galacta checks to stay off the interface and skip work that has not changed

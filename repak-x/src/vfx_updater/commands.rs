@@ -7,7 +7,7 @@ use tauri::{AppHandle, Manager, Window};
 
 use super::file_ops::{
     cleanup_vfx_temp_directories, create_step_directory, get_uasset_tool_path, get_vfx_temp_base,
-    list_json_files, read_json_file, write_json_file,
+    list_json_files,
 };
 use super::logging::{close_vfx_log, init_vfx_log, vfx_error, vfx_info, vfx_warn};
 use super::models::{AssetClassInfo, VfxPipelineResult, VfxSettings, VfxTempDirectories};
@@ -304,20 +304,20 @@ pub async fn vfx_copy_uasset_files(
 // JSON File Operations
 // ============================================================================
 
+// repakxtra: the file's bytes as the raw response, and the raw request body with its path in a header (xtra_json_bytes.rs)
 #[tauri::command]
-pub async fn vfx_read_json_file(path: String) -> Result<String, String> {
-    read_json_file(&path)
+pub async fn vfx_read_json_file(path: String) -> Result<tauri::ipc::Response, String> {
+    crate::xtra_json_bytes::read(path).await
 }
 
 #[tauri::command]
-pub async fn vfx_write_json_file(path: String, content: String) -> Result<(), String> {
-    crate::xtra_lock::output(std::path::Path::new(&path)).map_err(crate::xtra_lock::plain)?; // repakxtra
-    write_json_file(&path, &content)
+pub async fn vfx_write_json_file(request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    crate::xtra_json_bytes::write(request).await
 }
 
 #[tauri::command]
 pub async fn vfx_list_json_files(dir: String) -> Result<Vec<String>, String> {
-    list_json_files(&dir)
+    crate::blocking(move || list_json_files(&dir)).await // repakxtra: off the async workers
 }
 
 // ============================================================================
