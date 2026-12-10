@@ -116,6 +116,8 @@ pub(crate) struct Container {
     ids: OnceLock<HashMap<ChunkId, u32>>,
     /// The .utoc's size and time written when it was opened: its tables are read again only from that same file.
     stamp: (u64, Option<std::time::SystemTime>),
+    /// The same for the .ucas, checked when a chunk is read from it.
+    ucas_stamp: Option<(u64, Option<std::time::SystemTime>)>,
 }
 
 impl Container {
@@ -124,6 +126,7 @@ impl Container {
         let buf = std::fs::read(utoc).map_err(|e| format!("{}: {e}", utoc.display()))?;
         let mut c = Self::parse(utoc, &buf, key).ok_or_else(|| format!("{} could not be read", utoc.display()))?;
         c.stamp = stamp;
+        c.ucas_stamp = file_stamp(&c.ucas);
         Ok(c)
     }
 
@@ -165,16 +168,22 @@ impl Container {
         buf.get(..blocks_at + block_count * 12)?;
         Some(Container {
             utoc: utoc.to_path_buf(), ucas: utoc.with_extension("ucas"), entries, ids_at, offlen_at, blocks_at, block_count,
-            block_size, partition_size, encrypted, methods, dir, ids: OnceLock::new(), stamp: (buf.len() as u64, None),
+            block_size, partition_size, encrypted, methods, dir, ids: OnceLock::new(), stamp: (buf.len() as u64, None), ucas_stamp: None,
         })
     }
 
     /// Bytes of the .utoc, None when it changed since it was opened (its offsets would point elsewhere now).
     fn toc_at(&self, at: u64, len: usize) -> Option<Vec<u8>> {
-        if file_stamp(&self.utoc)? != self.stamp {
+        // one handle for the check and the read, so a file swapped between them is not read
+        let mut f = File::open(&self.utoc).ok()?;
+        let m = f.metadata().ok()?;
+        if (m.len(), m.modified().ok()) != self.stamp {
             return None;
         }
-        read_at(&self.utoc, at, len)
+        f.seek(SeekFrom::Start(at)).ok()?;
+        let mut out = vec![0u8; len];
+        f.read_exact(&mut out).ok()?;
+        Some(out)
     }
 
     pub(crate) fn utoc(&self) -> &Path {
@@ -240,7 +249,7 @@ impl Container {
         let table = self.toc_at((self.blocks_at as u64) + first * 12, ((last - first + 1) * 12) as usize)?;
         // grown block by block, each checked against its file first
         let mut out = Vec::new();
-        let mut files: HashMap<u64, (File, u64)> = HashMap::new();
+        let mut files: HashMap<u64, (File, u64, u64)> = HashMap::new();
         for e in table.as_chunks::<12>().0 {
             let (at, size, raw, method) = (le(&e[..5]), le(&e[5..8]) as usize, le(&e[8..11]) as usize, e[11]);
             // every block but the last is a whole block, so the chunk's offset inside them holds
@@ -250,21 +259,27 @@ impl Container {
             }
             let part = if self.partition_size == u64::MAX { 0 } else { at / self.partition_size };
             let local = if part == 0 { at } else { at % self.partition_size };
-            let (file, file_len) = match files.entry(part) {
+            let (file, file_len, file_left) = match files.entry(part) {
                 std::collections::hash_map::Entry::Occupied(f) => f.into_mut(),
                 std::collections::hash_map::Entry::Vacant(v) => {
                     let path = if part == 0 { self.ucas.clone() } else {
                         self.ucas.with_file_name(format!("{}_s{part}.ucas", self.ucas.file_stem()?.to_string_lossy()))
                     };
                     let f = File::open(path).ok()?;
-                    let n = f.metadata().ok()?.len();
-                    v.insert((f, n))
+                    let m = f.metadata().ok()?;
+                    // the .ucas the tables were opened with, not one written since
+                    if part == 0 && self.ucas_stamp.is_some_and(|was| was != (m.len(), m.modified().ok())) {
+                        return None;
+                    }
+                    v.insert((f, m.len(), m.len()))
                 }
             };
             let stored = if self.encrypted { (size + 15) & !15 } else { size };
+            // each block inside its file, and all of them together no more than the file holds
             if local.checked_add(stored as u64)? > *file_len {
                 return None;
             }
+            *file_left = file_left.checked_sub(stored as u64)?;
             let mut data = vec![0u8; stored];
             file.seek(SeekFrom::Start(local)).ok()?;
             file.read_exact(&mut data).ok()?;
@@ -285,7 +300,12 @@ impl Container {
             }
         }
         let skip = (offset - first * self.block_size) as usize;
-        out.get(skip..skip + len as usize).map(<[u8]>::to_vec)
+        if out.len() < skip + len as usize {
+            return None;
+        }
+        out.truncate(skip + len as usize);
+        out.drain(..skip);
+        Some(out)
     }
 }
 
@@ -996,6 +1016,10 @@ mod tests {
         std::fs::write(&utoc, longer).unwrap();
         assert!(c.read_entry(0, &[0; 32]).is_none(), "replaced file");
         assert!(c.read_entry(5, &[0; 32]).is_none(), "entry past the table");
+        let utoc = write(tmp.path(), &good);
+        let c = Container::open(&utoc, &[0; 32]).unwrap();
+        std::fs::write(tmp.path().join("t.ucas"), [&good.ucas[..], &[0; 9]].concat()).unwrap();
+        assert!(c.read_entry(0, &[0; 32]).is_none(), "replaced .ucas");
     }
 
     #[test]
