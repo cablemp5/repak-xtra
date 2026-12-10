@@ -187,13 +187,19 @@ impl Container {
         read_at(&self.utoc, at as u64, 12)?.try_into().ok()
     }
 
-    /// The table entry of a chunk id (the id table is read on first use).
+    /// The id table, read on first use. None when it could not be read (not kept, so the next call reads again).
+    fn ids(&self) -> Option<&HashMap<ChunkId, u32>> {
+        if let Some(ids) = self.ids.get() {
+            return Some(ids);
+        }
+        let raw = read_at(&self.utoc, self.ids_at as u64, self.entries * 12)?;
+        let ids = raw.as_chunks::<12>().0.iter().enumerate().map(|(i, c)| (*c, i as u32)).collect();
+        Some(self.ids.get_or_init(|| ids))
+    }
+
+    /// The table entry of a chunk id.
     pub(crate) fn entry_of(&self, id: &ChunkId) -> Option<u32> {
-        let ids = self.ids.get_or_init(|| {
-            let Some(raw) = read_at(&self.utoc, self.ids_at as u64, self.entries * 12) else { return HashMap::new() };
-            raw.as_chunks::<12>().0.iter().enumerate().map(|(i, c)| (*c, i as u32)).collect()
-        });
-        ids.get(id).copied()
+        self.ids()?.get(id).copied()
     }
 
     /// The bytes of the chunk at a table entry, decrypted and decompressed.
@@ -223,6 +229,11 @@ impl Container {
         let mut files: HashMap<u64, File> = HashMap::new();
         for e in table.as_chunks::<12>().0 {
             let (at, size, raw, method) = (le(&e[..5]), le(&e[5..8]) as usize, le(&e[8..11]) as usize, e[11]);
+            // every block but the last is a whole block, so the chunk's offset inside them holds
+            let last_block = out.len() as u64 + self.block_size >= (last - first + 1) * self.block_size;
+            if raw as u64 > self.block_size || (!last_block && raw as u64 != self.block_size) {
+                return None;
+            }
             let part = if self.partition_size == u64::MAX { 0 } else { at / self.partition_size };
             let local = if part == 0 { at } else { at % self.partition_size };
             let file = match files.entry(part) {
@@ -357,11 +368,17 @@ pub(crate) fn lookup_key(path: &str) -> String {
             p => parts.push(p),
         }
     }
-    if let Some(c) = parts.iter().position(|p| *p == "content") {
-        let root = if c == 1 && parts[0] == "engine" { Some("engine") } else if c == 1 { Some("game") } else if c >= 2 && parts[c - 2] == "plugins" { Some(parts[c - 1]) } else { None };
-        if let Some(root) = root {
-            parts.splice(..=c, [root]);
-        }
+    // a /Game or plugin path is already in this form; a raw path is <project>/Content/... or .../Plugins/.../<name>/Content/...
+    let content = |from: usize| parts.iter().skip(from).position(|p| *p == "content").map(|c| c + from);
+    let root = if parts.first() == Some(&"game") {
+        None
+    } else if parts.get(1) == Some(&"content") {
+        Some((1, if parts[0] == "engine" { "engine" } else { "game" }))
+    } else {
+        parts.iter().position(|p| *p == "plugins").and_then(|p| content(p + 2)).map(|c| (c, parts[c - 1]))
+    };
+    if let Some((c, root)) = root {
+        parts.splice(..=c, [root]);
     }
     let mut out = format!("/{}", parts.join("/"));
     for ext in [".uasset", ".umap"] {
@@ -453,7 +470,13 @@ impl Index {
 
     /// A chunk by id, from the last container that holds it.
     pub(crate) fn chunk(&self, id: &ChunkId, key: &[u8; 32]) -> Option<Vec<u8>> {
-        self.containers.iter().rev().find_map(|c| c.entry_of(id).map(|e| (c, e))).and_then(|(c, e)| c.read_entry(e, key))
+        for c in self.containers.iter().rev() {
+            // a newer container whose ids cannot be read gives None, never an older copy of the chunk
+            if let Some(&e) = c.ids()?.get(id) {
+                return c.read_entry(e, key);
+            }
+        }
+        None
     }
 
     /// A texture as a PNG, None when it is not there or its layout is not one texture() proves.
@@ -528,7 +551,7 @@ fn name_batch(b: &[u8], o: &mut usize) -> Option<Vec<String>> {
             out.push(String::from_utf16(&w).ok()?);
             s += len * 2;
         } else {
-            out.push(String::from_utf8(strings.get(s..s + len)?.to_vec()).ok()?);
+            out.push(strings.get(s..s + len)?.iter().map(|&b| b as char).collect()); // Latin-1
             s += len;
         }
     }
@@ -730,6 +753,9 @@ mod tests {
         assert_eq!(lookup_key("/Game/Marvel/UI/Textures/T_A.T_A"), "/game/marvel/ui/textures/t_a");
         assert_eq!(lookup_key("../../../Marvel/Plugins/Fx/Content/N/NS_B.uasset"), "/fx/n/ns_b");
         assert_eq!(lookup_key("../../../Marvel/Content/Maps/M.umap"), "/game/maps/m");
+        assert_eq!(lookup_key("Marvel/Content/Content/X.uasset"), lookup_key("/Game/Content/X"));
+        assert_eq!(lookup_key("Marvel/Plugins/GameFeatures/Gf/Content/A.uasset"), "/gf/a");
+        assert_eq!(lookup_key("Engine/Content/E.uasset"), "/engine/e");
     }
 
     fn fstr(s: &str) -> Vec<u8> {
