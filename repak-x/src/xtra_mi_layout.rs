@@ -59,8 +59,7 @@ fn class_of<'a>(json: &'a Value, e: &Value) -> Option<&'a str> {
     json.get("Imports")?.get((-i - 1) as usize)?.get("ObjectName")?.as_str()
 }
 
-/// None when the tool could not read an export of a class whose layout moved
-/// A raw export of a class that did not move reads the same in both layouts, so its bytes are compared as they are
+/// None when the tool could not read an export whose class layout moved (an unmoved raw export is compared as its bytes)
 fn decoded<'a>(json: &'a Value, moved: &HashSet<String>) -> Option<Vec<(&'a Value, &'a Value)>> {
     json.get("Exports")?
         .as_array()?
@@ -209,8 +208,7 @@ pub(crate) async fn relayout(usmap: &str, mod_extract: &Path, rels: &[String], a
     // a raw export of a class no update moved reads the same in both layouts, so only moved classes are decoded twice
     let mut moved = crate::xtra_usmap_diff::moved_lately();
     let new_layout = crate::xtra_usmap_diff::layout(Path::new(usmap));
-    // a requested repair tries the older reading first for a mod that predates the update; only files no older USMAP reads need a second decode
-    // Each rewrite must still read back the same
+    // a repair tries the older reading first for a mod older than the update (only files no older USMAP reads decode twice), and each rewrite must read back the same
     let old_first = today.is_none() && age == Age::Older && matches!(game, Game::None);
     let now_json = match today {
         Some(d) => d.to_path_buf(),
@@ -526,8 +524,7 @@ pub(crate) async fn verify(usmap_path: &str, dir: &str, rels: &[String], json_di
     let input = work.join("in");
     let r = async {
         stage_links(Path::new(dir), &input, rels)?;
-        // the tool answers with counts alone, since writing and reading back 400 materials' JSON took 100 MB for one number each
-        // the .uasset is added to the name, never swapped in, since a name may hold a dot
+        // the tool answers with counts alone (the JSON of 400 materials took 100 MB), and .uasset is appended since a name may hold a dot
         let path = |r: &str| input.join(format!("{r}.uasset")).to_string_lossy().to_string();
         let back = crate::xtra_old_layout::raw_counts(rels.iter().map(|r| path(r)).collect(), usmap_path).await.map_err(|e| format!("The rebuilt files could not be read back: {e}"))?;
         use rayon::prelude::*;
@@ -650,8 +647,7 @@ mod tests {
 
     #[test]
     fn a_file_two_layouts_read_whole_stays_untold_whatever_an_older_one_says() {
-        // CatboyPantherBodyLights' materials (2026-12-10): 4008108's mappings read them whole with other values than today's, and
-        // 3962284's (from before 3984769 moved the overrides) do not read them whole, which made the scan call them today's
+        // two older mappings disagree on these materials: one reads them whole with other values, the other not whole, which once passed them as today's
         let mi = |two_sided: bool| json!({ "Exports": [{ "Data": [{ "Name": "BasePropertyOverrides", "StructType": "MaterialInstanceBasePropertyOverrides",
             "Value": [{ "Name": "bOverride_TwoSided", "Value": true }, { "Name": "TwoSided", "Value": two_sided }] }] }] });
         let raw = json!({ "Imports": [{ "ObjectName": "MaterialInstanceConstant" }], "Exports": [{ "$type": "UAssetAPI.ExportTypes.RawExport, UAssetAPI", "ClassIndex": -1 }] });
