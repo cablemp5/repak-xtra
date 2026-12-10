@@ -83,3 +83,13 @@
   padding-left: 10px;
   border-left: 1px solid var(--panel-border);
 }
+
+/* repakxtra: a row of a long, windowed tree. It draws the guide line of every level the way
+   .node-children does (10px in, 1px wide, 21px per level) so both layouts look the same. */
+.tree-row {
+  height: 28px;
+  padding-left: calc(var(--depth, 0) * 21px);
+  background-image: repeating-linear-gradient(to right, transparent 0 10px, var(--panel-border) 10px 11px, transparent 11px 21px);
+  background-size: calc(var(--depth, 0) * 21px) 100%;
+  background-repeat: no-repeat;
+}

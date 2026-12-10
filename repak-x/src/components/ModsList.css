@@ -492,15 +492,18 @@
     text-shadow: var(--mod-name-shadow, 0 1px 3px rgba(0, 0, 0, 0.7), 0 0 8px rgba(0, 0, 0, 0.4));
 }
 
-/* Hover reveal for truncated names. The inner span is shifted with `left`
-   (transforms don't apply to inline boxes) so the resting ellipsis still works. */
+/* Hover reveal for truncated names. The inner span is shifted with a transform, which needs a
+   box that is not inline: it turns inline-block only while sliding, so the resting ellipsis still works. */
 .mod-name-inner {
     position: relative;
-    left: 0;
 }
 
 .mod-name-text.is-scrolling {
     text-overflow: clip;
+}
+
+.mod-name-text.is-scrolling .mod-name-inner:not(:has(.mn)) {
+    display: inline-block;
 }
 
 .mod-name-text.is-scrolling .mod-name-inner {
@@ -508,8 +511,8 @@
 }
 
 @keyframes mod-name-reveal {
-    from { left: 0; }
-    to { left: var(--reveal-distance, 0px); }
+    from { transform: translateX(0); }
+    to { transform: translateX(var(--reveal-distance, 0px)); }
 }
 
 .mod-name-suffix {
