@@ -69,7 +69,14 @@ fn body(raw: &[u8]) -> Result<(u8, Vec<u8>), String> {
     Ok((ver, out))
 }
 
+/// Each enum: its members in order, with their values where the file has them.
+pub(crate) type Enums = HashMap<String, Vec<(u64, String)>>;
+
 fn parse(raw: &[u8]) -> Result<Structs, String> {
+    parse_all(raw).map(|(s, _)| s)
+}
+
+fn parse_all(raw: &[u8]) -> Result<(Structs, Enums), String> {
     let (ver, b) = body(raw)?;
     let mut r = Reader { b: &b, o: 0 };
     let n = r.u32()? as usize;
@@ -82,15 +89,16 @@ fn parse(raw: &[u8]) -> Result<Structs, String> {
         let i = r.u32()?;
         Ok((i != u32::MAX).then(|| names.get(i as usize).cloned().unwrap_or_default()))
     };
+    let mut enums = Enums::new();
     for _ in 0..r.u32()? {
-        name(&mut r)?;
+        let e = name(&mut r)?.unwrap_or_default();
         let count = if ver >= 2 { r.u16()? as usize } else { r.u8()? as usize };
-        for _ in 0..count {
-            if ver >= 4 {
-                r.take(8)?;
-            }
-            name(&mut r)?;
+        let mut members = Vec::with_capacity(count);
+        for i in 0..count {
+            let value = if ver >= 4 { u64::from_le_bytes(r.take(8)?.try_into().unwrap()) } else { i as u64 };
+            members.push((value, name(&mut r)?.unwrap_or_default()));
         }
+        enums.insert(e, members);
     }
     fn ptype(r: &mut Reader, name: &dyn Fn(&mut Reader) -> Result<Option<String>, String>) -> Result<String, String> {
         let t = *TYPES.get(r.u8()? as usize).ok_or("an unknown property type")?;
@@ -118,7 +126,7 @@ fn parse(raw: &[u8]) -> Result<Structs, String> {
         }
         out.insert(s, (parent, count, props));
     }
-    Ok(out)
+    Ok((out, enums))
 }
 
 /// A struct's properties by their index in the whole chain, as unversioned files number them: its own first, then its
@@ -185,22 +193,72 @@ fn moved(old: &Structs, new: &Structs) -> Vec<String> {
     out
 }
 
-static LAYOUTS: Mutex<Vec<(PathBuf, u64, std::sync::Arc<Structs>)>> = Mutex::new(Vec::new());
+type Kept = (PathBuf, u64, std::sync::Arc<Structs>, std::sync::Arc<Enums>);
+static LAYOUTS: Mutex<Vec<Kept>> = Mutex::new(Vec::new());
 
-/// The layouts in the USMAP at `path`, read once while the file keeps its size (a few kept: a run asks two or three).
-pub(crate) fn layout(path: &Path) -> Result<std::sync::Arc<Structs>, String> {
+/// The layouts and enums in the USMAP at `path`, read once while the file keeps its size (a few kept: a run asks two or three).
+fn layout_all(path: &Path) -> Result<(std::sync::Arc<Structs>, std::sync::Arc<Enums>), String> {
     let len = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
-    if let Some((_, _, s)) = LAYOUTS.lock().unwrap().iter().find(|(p, l, _)| p == path && *l == len) {
-        return Ok(s.clone());
+    if let Some((_, _, s, e)) = LAYOUTS.lock().unwrap().iter().find(|(p, l, ..)| p == path && *l == len) {
+        return Ok((s.clone(), e.clone()));
     }
-    let s = std::sync::Arc::new(parse(&std::fs::read(path).map_err(|e| e.to_string())?)?);
+    let (s, e) = parse_all(&std::fs::read(path).map_err(|e| e.to_string())?)?;
+    let (s, e) = (std::sync::Arc::new(s), std::sync::Arc::new(e));
     let mut kept = LAYOUTS.lock().unwrap();
-    kept.retain(|(p, _, _)| p != path);
+    kept.retain(|(p, ..)| p != path);
     if kept.len() >= 3 {
         kept.remove(0);
     }
-    kept.push((path.to_path_buf(), len, s.clone()));
-    Ok(s)
+    kept.push((path.to_path_buf(), len, s.clone(), e.clone()));
+    Ok((s, e))
+}
+
+/// The layouts in the USMAP at `path` (layout_all).
+pub(crate) fn layout(path: &Path) -> Result<std::sync::Arc<Structs>, String> {
+    layout_all(path).map(|(s, _)| s)
+}
+
+/// Whether `a` and `b` store every struct and enum `classes` reach the same way, so a search that asked one can skip the other.
+pub(crate) fn reads_alike(a: &Path, b: &Path, classes: &[String]) -> bool {
+    type Asked = (PathBuf, u64, PathBuf, u64, Vec<String>);
+    static KNOWN: Mutex<Vec<(Asked, bool)>> = Mutex::new(Vec::new());
+    let len = |p: &Path| std::fs::metadata(p).map_or(0, |m| m.len());
+    let asked: Asked = (a.to_path_buf(), len(a), b.to_path_buf(), len(b), classes.to_vec());
+    if let Some((_, alike)) = KNOWN.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(k, _)| *k == asked) {
+        return *alike;
+    }
+    let alike = match (layout_all(a), layout_all(b)) {
+        (Ok((sa, ea)), Ok((sb, eb))) => alike_in(&sa, &sb, &ea, &eb, &classes.iter().map(String::as_str).collect::<Vec<_>>()),
+        _ => false,
+    };
+    let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    if known.len() >= 64 {
+        known.remove(0);
+    }
+    known.push((asked, alike));
+    alike
+}
+
+fn alike_in(a: &Structs, b: &Structs, ea: &Enums, eb: &Enums, names: &[&str]) -> bool {
+    if names.is_empty() || any_moved_in(a, b, names) {
+        return false;
+    }
+    // the same structs as any_moved_in reaches, each the same in both: the enums their properties name
+    let mut todo: Vec<String> = a.keys().chain(b.keys()).filter(|n| names.iter().any(|s| n.starts_with(s))).cloned().collect();
+    let mut seen: std::collections::HashSet<String> = todo.iter().cloned().collect();
+    while let Some(n) = todo.pop() {
+        for (_, t) in flat(b, &n).values() {
+            if t.split("Enum<").skip(1).filter_map(|s| s.split(['>', ',']).next()).any(|e| ea.get(e) != eb.get(e)) {
+                return false;
+            }
+            for inner in t.split("Struct<").skip(1).filter_map(|s| s.split(['>', ',']).next()) {
+                if seen.insert(inner.to_string()) {
+                    todo.push(inner.to_string());
+                }
+            }
+        }
+    }
+    true
 }
 
 /// Whether any struct whose name starts with one of `names`, or a struct inside one, is stored another way in the USMAP at `new`
@@ -406,6 +464,10 @@ const KNOWN_MOVES: &[(&str, u64, u64, u64)] = &[("MaterialInstanceBasePropertyOv
 /// move whose date cannot be had leaves it unknown.
 /// Also whether it is all there is to know: not while a date or mappings that could tell are missing (offline, an unreadable file).
 pub(crate) async fn age(names: &[&str], made: u64) -> (crate::xtra_mi_layout::Age, bool) {
+    // the newest few mappings first, so what moved is the same for every mod of a scan, whichever one's search downloaded them
+    if let Some(n) = newest_on_disk() {
+        crate::xtra_niagara::fetch_newest_before(n, 3).await;
+    }
     // "nothing moved since" only where the mappings on disk reach back, one to the next, to a build the moves are known up to, or to one
     // from before the mod
     let seen = moves();
@@ -483,6 +545,28 @@ pub fn xtra_layout_moves() -> LayoutNews {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mappings_read_alike_only_with_every_struct_and_enum_the_classes_reach_the_same() {
+        let mi = |overrides: &str, blend: &str| s(&[
+            ("MaterialInstance", None, 2, &[(0, "BasePropertyOverrides", overrides), (1, "BlendMode", blend)]),
+            ("MaterialInstanceConstant", Some("MaterialInstance"), 0, &[]),
+            ("MaterialInstanceBasePropertyOverrides", None, 1, &[(0, "TwoSided", "Bool")]),
+            ("Other", None, 1, &[(0, "X", "Int")]),
+        ]);
+        let base = mi("Struct<MaterialInstanceBasePropertyOverrides>", "Enum<EBlendMode>");
+        let mut later = base.clone();
+        later.insert("Other".into(), (None, 2, vec![(0, 1, "X".into(), "Int".into()), (1, 1, "Y".into(), "Int".into())]));
+        let e = |m: &[&str]| -> Enums { [("EBlendMode".to_string(), m.iter().enumerate().map(|(i, n)| (i as u64, n.to_string())).collect())].into() };
+        let (two, three) = (e(&["Opaque", "Masked"]), e(&["Opaque", "Translucent", "Masked"]));
+        let mic = ["MaterialInstanceConstant"];
+        assert!(alike_in(&base, &later, &two, &two, &mic), "a struct the materials do not reach moved");
+        assert!(!alike_in(&base, &base, &two, &three, &mic), "an enum a material holds gained a member");
+        let mut inner = base.clone();
+        inner.insert("MaterialInstanceBasePropertyOverrides".into(), (None, 2, vec![(1, 1, "TwoSided".into(), "Bool".into())]));
+        assert!(!alike_in(&base, &inner, &two, &two, &mic), "a struct inside the parent class moved");
+        assert!(!alike_in(&base, &base, &two, &two, &[]), "no classes: nothing is known alike");
+    }
 
     fn s(entries: &[(&str, Option<&str>, u16, &[(u16, &str, &str)])]) -> Structs {
         entries

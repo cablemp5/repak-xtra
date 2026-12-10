@@ -454,13 +454,13 @@ fn http(secs: u64) -> Result<reqwest::Client, String> {
 
 /// Every depot USMAP: (build, file name, download URL). Asked of GitHub at most once every 10 minutes: the material
 /// check asks for each mod it relayouts, which was a request per mod (and a 20 s wait each while offline). A failed
-/// listing counts as empty for those 10 minutes, as a failure already did.
+/// listing stays a failure for those 10 minutes, never an empty list.
 async fn depot_usmaps() -> Result<Vec<(u64, String, String)>, String> {
     type Listing = Vec<(u64, String, String)>;
-    static LISTED: std::sync::Mutex<Option<(std::time::Instant, Listing)>> = std::sync::Mutex::new(None);
+    static LISTED: std::sync::Mutex<Option<(std::time::Instant, Result<Listing, String>)>> = std::sync::Mutex::new(None);
     if let Some((at, l)) = LISTED.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
         if at.elapsed() < std::time::Duration::from_secs(600) {
-            return Ok(l.clone());
+            return l.clone();
         }
     }
     let fetched = async {
@@ -473,11 +473,125 @@ async fn depot_usmaps() -> Result<Vec<(u64, String, String)>, String> {
         }).collect())
     }
     .await;
-    *LISTED.lock().unwrap_or_else(|e| e.into_inner()) = Some((std::time::Instant::now(), fetched.clone().unwrap_or_default()));
+    *LISTED.lock().unwrap_or_else(|e| e.into_inner()) = Some((std::time::Instant::now(), fetched.clone()));
+    if let Ok(l) = &fetched {
+        // kept for when GitHub cannot be asked: written beside its place, then renamed
+        let store = saved_list_store();
+        let tmp = store.with_extension("json.tmp");
+        if std::fs::write(&tmp, serde_json::to_string(l).unwrap_or_default()).and_then(|_| std::fs::rename(&tmp, &store)).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+    }
     fetched
 }
 
+fn saved_list_store() -> PathBuf {
+    crate::vfx_updater::commands::managed_usmap_dir().join("repakxtra-usmap-list.json")
+}
+
+/// The depot's list as GitHub last gave it, None when none was kept.
+fn saved_depot_list() -> Option<Vec<(u64, String, String)>> {
+    serde_json::from_str(&std::fs::read_to_string(saved_list_store()).ok()?).ok()
+}
+
+/// Where the depot's files download from: its listing's download URL is this and the file name.
+const DEPOT_FILES: &str = "https://raw.githubusercontent.com/SpaceDepot/rivals-depot/main/usmap/";
+
+/// The depot's mappings files and first-commit times, so searches up to the newest build here skip GitHub's 60 an hour limit.
+const DEPOT_KNOWN: &[(&str, &str)] = &[
+    ("5.3.2-1043850+++depot_marvel+Gamescom_202408-Marvel.usmap", "2026-02-17T23:49:01Z"),
+    ("5.3.2-1400244+++depot_marvel+S0_release-Marvel.usmap", "2026-02-17T23:49:01Z"),
+    ("5.3.2-1525091+++depot_marvel+S1_1_release-Marvel.usmap", "2026-02-17T23:49:01Z"),
+    ("5.3.2-1573788+++depot_marvel+S1_1_release-Marvel.usmap", "2026-02-17T23:49:01Z"),
+    ("5.3.2-1599834+++depot_marvel+S1_1_release-Marvel+PY.usmap", "2026-02-17T23:49:01Z"),
+    ("5.3.2-1626869+++depot_marvel+S1_1_release-Marvel+PY.usmap", "2026-02-17T23:49:01Z"),
+    ("5.3.2-1654253+++depot_marvel+S1_2_release-Marvel+PY.usmap", "2026-02-17T23:49:01Z"),
+    ("5.3.2-1688954+++depot_marvel+S1_2_release-Marvel+PY.usmap", "2026-02-17T23:49:01Z"),
+    ("5.3.2-1701884+++depot_marvel+S1_2_release-Marvel+PY.usmap", "2026-02-17T23:49:01Z"),
+    ("5.3.2-1813929+++depot_marvel+S2_1_release-Marvel+PY.usmap", "2026-02-17T23:49:01Z"),
+    ("5.3.2-1858881+++depot_marvel+S2_1_release-Marvel+PY_2.usmap", "2026-02-17T23:49:01Z"),
+    ("5.3.2-1908360+++depot_marvel+S2_1_release-Marvel+PY.usmap", "2026-02-17T23:49:01Z"),
+    ("5.3.2-1967306+++depot_marvel+S2_2_release-Marvel+PY.usmap", "2026-02-17T23:49:01Z"),
+    ("5.3.2-2103117+++depot_marvel+S3.0_release-Marvel+PY.usmap", "2026-02-17T23:49:01Z"),
+    ("5.3.2-2103117+++depot_marvel+S3.0_release-Marvel.usmap", "2026-02-17T23:49:01Z"),
+    ("5.3.2-2128938+++depot_marvel+S3.0_release-Marvel.usmap", "2026-02-17T23:49:01Z"),
+    ("5.3.2-2189159+++depot_marvel+S3.5_release-Marvel+PY.usmap", "2026-02-17T23:49:01Z"),
+    ("5.3.2-2233626+++depot_marvel+S3.5_release-Marvel.usmap", "2026-02-17T23:49:01Z"),
+    ("5.3.2-2290520+++depot_marvel+S3.5_release-Marvel.usmap", "2026-02-17T23:49:01Z"),
+    ("5.3.2-2327098+++depot_marvel+S4.0_release-Marvel+PY.usmap", "2026-02-17T23:49:01Z"),
+    ("5.3.2-2327098+++depot_marvel+S4.0_release-Marvel.usmap", "2026-02-17T23:49:01Z"),
+    ("5.3.2-2355096+++depot_marvel+S4.0_release-Marvel.usmap", "2026-02-17T23:49:01Z"),
+    ("5.3.2-2378299+++depot_marvel+S4.0_release-Marvel.usmap", "2026-02-17T23:49:01Z"),
+    ("5.3.2-2436949+++depot_marvel+S4.5_release-Marvel.usmap", "2026-02-17T23:49:01Z"),
+    ("5.3.2-2537134+++depot_marvel+S4.5_release-Marvel.usmap", "2026-02-17T23:49:01Z"),
+    ("5.3.2-2650101+++depot_marvel+S5.0_release-Marvel.usmap", "2026-02-17T23:49:01Z"),
+    ("5.3.2-2673388+++depot_marvel+S5.0_release-Marvel.usmap", "2026-02-17T23:49:01Z"),
+    ("5.3.2-2700280+++depot_marvel+S5.5_release-Marvel.usmap", "2026-02-17T23:49:01Z"),
+    ("5.3.2-2855162+++depot_marvel+S6.0_release-Marvel.usmap", "2026-02-17T23:49:01Z"),
+    ("5.3.2-2884040+++depot_marvel+S6.0_release-Marvel.usmap", "2026-02-17T23:49:01Z"),
+    ("5.3.2-2916560+++depot_marvel+S6.0_release-Marvel.usmap", "2026-02-17T23:49:01Z"),
+    ("5.3.2-2994263+++depot_marvel+S6.5_release-Marvel.usmap", "2026-02-17T23:49:01Z"),
+    ("5.3.2-3006564+++depot_marvel+S6.5_release-Marvel.usmap", "2026-02-22T17:24:49Z"),
+    ("5.3.2-3023697+++depot_marvel+S6.5_release-Marvel.usmap", "2026-03-05T13:30:52Z"),
+    ("5.3.2-3048385+++depot_marvel+S6.5_release-Marvel.usmap", "2026-03-13T10:42:41Z"),
+    ("5.3.2-3107694+++depot_marvel+S7.0_release-Marvel.usmap", "2026-03-20T10:27:50Z"),
+    ("5.3.2-3164315+++depot_marvel+S7.0_release-Marvel.usmap", "2026-03-26T14:22:24Z"),
+    ("5.3.2-3198112+++depot_marvel+S7.0_release-Marvel.usmap", "2026-04-02T11:54:47Z"),
+    ("5.3.2-3242109+++depot_marvel+S7.0_release-Marvel.usmap", "2026-04-09T13:18:46Z"),
+    ("5.3.2-3312577+++depot_marvel+S7.5_release-Marvel.usmap", "2026-04-17T09:50:27Z"),
+    ("5.3.2-3388919+++depot_marvel+S7.5_release-Marvel.usmap", "2026-04-23T10:31:42Z"),
+    ("5.3.2-3484986+++depot_marvel+S7.5_release-Marvel.usmap", "2026-04-30T12:57:02Z"),
+    ("5.3.2-3505424+++depot_marvel+S7.5_release-Marvel.usmap", "2026-05-07T19:12:37Z"),
+    ("5.3.2-3526842+++depot_marvel+S8.0_release-Marvel.usmap", "2026-05-15T10:55:18Z"),
+    ("5.3.2-3541602+++depot_marvel+S8.0_release-Marvel.usmap", "2026-05-21T18:44:25Z"),
+    ("5.3.2-3557840+++depot_marvel+S8.0_release-Marvel.usmap", "2026-05-28T10:40:53Z"),
+    ("5.3.2-3575214+++depot_marvel+S8.0_release-Marvel.usmap", "2026-06-04T10:50:34Z"),
+    ("5.3.2-3597674+++depot_marvel+S8.5_release-Marvel.usmap", "2026-06-12T11:26:49Z"),
+    ("5.3.2-3620243+++depot_marvel+S8.5_release-Marvel.usmap", "2026-06-18T10:54:51Z"),
+    ("5.3.2-3633015+++depot_marvel+S8.5_release-Marvel.usmap", "2026-06-25T09:23:44Z"),
+    ("5.3.2-3656487+++depot_marvel+S8.5_release-Marvel.usmap", "2026-07-02T10:22:07Z"),
+    ("5.3.2-3684529+++depot_marvel+S9.0_release-Marvel.usmap", "2026-07-10T11:08:13Z"),
+    ("5.3.2-3702450+++depot_marvel+S9.0_release-Marvel.usmap", "2026-07-16T10:17:34Z"),
+    ("5.3.2-3719654+++depot_marvel+S9.0_release-Marvel.usmap", "2026-07-23T09:54:46Z"),
+    ("5.3.2-3748117+++depot_marvel+S9.0_release-Marvel.usmap", "2026-07-30T19:31:13Z"),
+    ("5.3.2-3761137+++depot_marvel+S9.5_release-Marvel.usmap", "2026-08-07T11:03:15Z"),
+    ("5.3.2-3780998+++depot_marvel+S9.5_release-Marvel.usmap", "2026-08-13T09:52:00Z"),
+    ("5.3.2-3791970+++depot_marvel+S9.5_release-Marvel.usmap", "2026-08-20T11:23:48Z"),
+    ("5.3.2-3805839+++depot_marvel+S9.5_release-Marvel.usmap", "2026-08-27T21:11:26Z"),
+    ("5.3.2-3825464+++depot_marvel+S9.5_release-Marvel.usmap", "2026-09-03T10:21:56Z"),
+    ("5.3.2-3848703+++depot_marvel+S10.0_release-Marvel.usmap", "2026-09-11T11:22:14Z"),
+    ("5.3.2-3870120+++depot_marvel+S10.0_release-Marvel.usmap", "2026-09-19T15:32:57Z"),
+    ("5.3.2-3922109+++depot_marvel+S10.5_release-Marvel.usmap", "2026-10-09T11:05:16Z"),
+    ("5.3.2-3939753+++depot_marvel+S10.5_release-Marvel.usmap", "2026-10-15T09:52:09Z"),
+    ("5.3.2-3962284+++depot_marvel+S10.5_release-Marvel.usmap", "2026-10-23T14:08:00Z"),
+    ("5.3.2-3984769+++depot_marvel+S10.5_release-Marvel.usmap", "2026-10-29T16:11:38Z"),
+    ("5.3.2-4008108+++depot_marvel+S10.5_release-Marvel.usmap", "2026-11-05T16:22:58Z"),
+    ("5.3.2-4042190+++depot_marvel+S11.0_release-Marvel.usmap", "2026-11-13T11:26:54Z"),
+    ("5.3.2-4066382+++depot_marvel+S11.0_release-Marvel.usmap", "2026-11-19T11:11:34Z"),
+    ("5.3.2-4117081+++depot_marvel+S11.0_release-Marvel.usmap", "2026-11-26T10:41:11Z"),
+    ("5.3.2-4159728+++depot_marvel+S11.0_release-Marvel.usmap", "2026-12-03T11:32:44Z"),
+    ("PY_5.3.2-1573788+++depot_marvel+S1_1_release-Marvel.usmap", "2026-02-17T23:49:01Z"),
+];
+
+/// DEPOT_KNOWN as (build, name, download URL).
+fn depot_known() -> impl Iterator<Item = (u64, String, String)> {
+    DEPOT_KNOWN.iter().filter_map(|(n, _)| Some((usmap_build(n)?, n.to_string(), format!("{DEPOT_FILES}{n}"))))
+}
+
+/// When the depot got the mappings of a build DEPOT_KNOWN has, by any file of that build (a +PY twin is the same build).
+fn known_time(name: &str) -> Option<&'static str> {
+    let b = usmap_build(name)?;
+    DEPOT_KNOWN.iter().find(|(n, _)| usmap_build(n) == Some(b)).map(|(_, t)| *t)
+}
+
+/// One download at a time, so two scans wanting the same file fetch it once and neither reads it half written.
+static DOWNLOADING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 async fn download_usmap(url: &str, to: &Path) -> Result<(), String> {
+    let _one = DOWNLOADING.lock().await;
+    if to.is_file() {
+        return Ok(()); // the other one fetched it meanwhile
+    }
     let bytes = http(60)?.get(url).send().await.map_err(|e| e.to_string())?.error_for_status().map_err(|e| e.to_string())?.bytes().await.map_err(|e| e.to_string())?;
     std::fs::create_dir_all(to.parent().unwrap_or(to)).map_err(|e| e.to_string())?;
     let tmp = to.with_extension("usmap.part");
@@ -518,6 +632,9 @@ const DATE_LOOKUPS: usize = 20;
 
 /// When the depot got a USMAP, as UTC "YYYY-MM-DDTHH:MM:SSZ" (its first commit), saved once per file.
 async fn usmap_time(name: &str, times: &mut HashMap<String, String>, lookups: &mut usize) -> Option<String> {
+    if let Some(t) = known_time(name) {
+        return Some(t.to_string());
+    }
     if let Some(t) = times.get(name) {
         return Some(t.clone());
     }
@@ -543,8 +660,8 @@ pub(crate) async fn older_usmaps(build: u64, made: Option<u64>) -> Vec<OlderUsma
     older_usmaps_back(build, made, OLDER_DEPTH).await
 }
 
-/// Every mappings file there is, here or in the depot, with a build under `build`: (build, name, URL), newest first, one per build.
-async fn mappings_before(build: u64) -> Vec<(u64, String, Option<String>)> {
+/// Every mappings file here or in the depot under `build`, newest first, one per build, None when no depot list reaches `build`.
+async fn mappings_before(build: u64) -> Option<Vec<(u64, String, Option<String>)>> {
     let dir = crate::vfx_updater::commands::managed_usmap_dir();
     let mut all: Vec<(u64, String, Option<String>)> = std::fs::read_dir(&dir)
         .into_iter()
@@ -555,15 +672,25 @@ async fn mappings_before(build: u64) -> Vec<(u64, String, Option<String>)> {
             Some((usmap_build(&name).filter(|b| *b < build && name.ends_with(".usmap"))?, name, None))
         })
         .collect();
-    if let Ok(listing) = depot_usmaps().await {
-        all.extend(listing.into_iter().filter(|(b, ..)| *b < build).map(|(b, name, url)| (b, name, Some(url))));
-    }
-    newest_per_build(all, |name| dir.join(name).is_file())
+    // a list that has the build before `build`, or a newer one, has every build before `build`
+    let reaches = |l: &[(u64, String, String)]| l.iter().any(|(b, ..)| *b + 1 >= build);
+    let known: Vec<(u64, String, String)> = depot_known().collect();
+    let listed = if reaches(&known) {
+        known
+    } else {
+        let more = match depot_usmaps().await {
+            Ok(l) => l,
+            Err(_) => saved_depot_list().filter(|l| reaches(l))?,
+        };
+        known.into_iter().chain(more).collect()
+    };
+    all.extend(listed.into_iter().filter(|(b, ..)| *b < build).map(|(b, name, url)| (b, name, Some(url))));
+    Some(newest_per_build(all, |name| dir.join(name).is_file()))
 }
 
 /// When the depot got the mappings of `build` (Unix seconds), asked of GitHub once and kept. None when they are not known.
 pub(crate) async fn usmap_out(build: u64) -> Option<u64> {
-    let (_, name, _) = mappings_before(build + 1).await.into_iter().next().filter(|m| m.0 == build)?;
+    let (_, name, _) = mappings_before(build + 1).await?.into_iter().next().filter(|m| m.0 == build)?;
     let store = crate::vfx_updater::commands::managed_usmap_dir().join("repakxtra-usmap-times.json");
     let mut times: HashMap<String, String> = std::fs::read_to_string(&store).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
     let (had, mut lookups) = (times.len(), 0);
@@ -574,10 +701,30 @@ pub(crate) async fn usmap_out(build: u64) -> Option<u64> {
     u64::try_from(chrono::DateTime::parse_from_rfc3339(&at).ok()?.timestamp()).ok()
 }
 
+/// Downloads the `n` newest mappings before `build` once per build, so every mod of a scan compares against the same files.
+pub(crate) async fn fetch_newest_before(build: u64, n: usize) {
+    static ASKED: std::sync::Mutex<Vec<(u64, Option<std::time::Instant>)>> = std::sync::Mutex::new(Vec::new());
+    // one at a time: a scan that comes second waits for the first one's answer instead of fetching the same files
+    static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one = ONE.lock().await;
+    let done = ASKED.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(b, failed)| *b == build && failed.is_none_or(|t| t.elapsed() < std::time::Duration::from_secs(600)));
+    if done {
+        return;
+    }
+    let older = older_usmaps_back(build, None, n).await;
+    let mut ok = !older.is_empty();
+    for u in &older {
+        ok &= u.fetch().await.is_some();
+    }
+    let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
+    asked.retain(|(b, _)| *b != build);
+    asked.push((build, (!ok).then(std::time::Instant::now)));
+}
+
 /// older_usmaps, `back` of them at most.
 pub(crate) async fn older_usmaps_back(build: u64, made: Option<u64>, back: usize) -> Vec<OlderUsmap> {
     let dir = crate::vfx_updater::commands::managed_usmap_dir();
-    let all = mappings_before(build).await;
+    let Some(all) = mappings_before(build).await else { return Vec::new() };
     // same format as GitHub's, so the strings compare as times
     let made = made.and_then(|s| chrono::DateTime::from_timestamp(s as i64, 0)).map(|d| d.format("%Y-%m-%dT%H:%M:%SZ").to_string());
     let store = dir.join("repakxtra-usmap-times.json");
@@ -592,7 +739,9 @@ pub(crate) async fn older_usmaps_back(build: u64, made: Option<u64>, back: usize
         if !before_mod {
             match usmap_time(&name, &mut times, &mut lookups).await {
                 Some(t) if made.as_ref().is_some_and(|m| t < *m) => before_mod = true,
-                _ => continue,
+                Some(_) => continue,
+                // not known whether it is from before the mod: none at all, never an older one in its place
+                None => break,
             }
         }
         out.push(OlderUsmap { path: dir.join(&name), url });
@@ -1225,6 +1374,22 @@ mod tests {
         let names: Vec<_> = got.iter().map(|(b, n, u)| (*b, n.as_str(), u.is_some())).collect();
         // of build 300 the copy already here wins, and of those two the depot entry (it has the URL)
         assert_eq!(names, [(300, "300.usmap", true), (200, "200.usmap", true), (100, "100.usmap", true)]);
+    }
+
+    #[test]
+    fn the_known_depot_files_are_dated_in_build_order() {
+        let all: Vec<(u64, &str)> = DEPOT_KNOWN.iter().map(|(n, t)| (usmap_build(n).unwrap_or_else(|| panic!("{n}")), *t)).collect();
+        assert!(all.iter().all(|(_, t)| chrono::DateTime::parse_from_rfc3339(t).is_ok()), "as GitHub writes them");
+        let mut by_build = all.clone();
+        by_build.sort();
+        // the depot adds builds in order, which mappings_before counts on
+        assert!(by_build.windows(2).all(|w| w[0].1 <= w[1].1), "{by_build:?}");
+        assert_eq!(known_time("5.3.2-4042190+++depot_marvel+S11.0_release-Marvel.usmap"), Some("2026-11-13T11:26:54Z"));
+        assert_eq!(known_time("5.3.2-2103117+++depot_marvel+S3.0_release-Marvel+PY.usmap"), known_time("5.3.2-2103117+++depot_marvel+S3.0_release-Marvel.usmap"));
+        assert_eq!(known_time("5.3.2-9999999+++depot_marvel+S99_release-Marvel.usmap"), None);
+        // KNOWN_MOVES' dates (xtra_usmap_diff.rs) are these
+        assert_eq!(known_time("5.3.2-4008108+++x.usmap").map(|t| chrono::DateTime::parse_from_rfc3339(t).unwrap().timestamp()), Some(1_793_895_778));
+        assert_eq!(known_time("5.3.2-4042190+++x.usmap").map(|t| chrono::DateTime::parse_from_rfc3339(t).unwrap().timestamp()), Some(1_794_569_214));
     }
 
     /// Online: a game past 3984769 (the material layout change) and a mod made before the depot got 3984769's USMAP

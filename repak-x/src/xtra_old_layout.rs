@@ -202,8 +202,8 @@ async fn older_among(game_paks: &str, usmap: &str, dir: &Path, rels: &[String], 
         if open.is_empty() {
             break;
         }
-        // not to be had now: what it alone would read stays open
-        let Some(u) = older.fetch().await else { continue };
+        // not to be had now: what is open stays open, never read by an older one in its place (the next try asks it again)
+        let Some(u) = older.fetch().await else { break };
         // the classes stored as in mappings already asked: it reads every file the same
         if !differ(&u, usmap, classes) || asked.iter().any(|a| !differ(&u, a, classes)) {
             continue;
