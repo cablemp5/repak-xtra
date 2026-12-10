@@ -859,18 +859,6 @@ html[data-motion="off"] .lo-screen { animation: none; }
 /* the still shows only while the canvas has no frame or is out of view */
 .lo-clip-box > canvas.lo-clip.is-drawn:not(.is-away) ~ img { visibility: hidden; }
 .lo-card-placeholder span { text-align: center; padding: 0 16px; }
-.lo-card-actions { display: flex; align-items: center; justify-content: space-between; gap: 4px; margin-top: 8px; }
-.lo-card-tools { display: inline-flex; gap: 2px; opacity: 0; transition: opacity 0.15s ease; }
-.lo-card:hover .lo-card-tools, .lo-card:focus-within .lo-card-tools { opacity: 1; }
-.lo-expand {
-  display: inline-flex !important; align-items: center; gap: 4px;
-  height: 28px !important; min-height: 0 !important; padding: 0 8px !important;
-  border: 1px solid var(--panel-border) !important; border-radius: 6px !important;
-  background: transparent !important; color: var(--text-secondary) !important; font-size: 12px !important;
-}
-.lo-expand:hover { color: var(--text-primary) !important; background: var(--quiet-hover) !important; }
-.lo-expand svg { transition: transform 0.15s ease; }
-.lo-expand[aria-expanded="true"] svg { transform: rotate(180deg); }
 
 .lo-mod-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: rgba(255, 255, 255, 0.2); }
 
@@ -1068,9 +1056,7 @@ html[data-hide-tags] .mod-tags-row > .tag:not(.hero-tag) { display: none !import
 .lo-card-title { height: 24px; }
 .lo-card-title .lo-rename { height: 24px; }
 .lo-card-meta { margin-top: 4px !important; line-height: 16px; }
-.lo-card-actions { margin-top: auto !important; padding-top: 12px; }
-.lo-card-body { flex: 1; } /* a row's cards share one height; the actions sit on their bottom edge */
-.lo-expand { margin-left: -8px; }
+.lo-card-body { flex: 1; } /* a row's cards share one height */
 .bulk-previews { display: inline-flex !important; align-items: center; gap: 8px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .bulk-previews svg.lucide { width: 16px !important; height: 16px !important; }
 .bulk-previews.is-running { color: var(--text-primary) !important; }
@@ -2644,7 +2630,7 @@ html[data-motion] .hold-delete.holding::after { transition-duration: 2s !importa
 /* Card size on Home (custom/cardZoom.tsx): the cards' own zoom, apart from the app's UI scale */
 .lo-screen .lo-grid { zoom: var(--lo-card-zoom, 1); }
 /* a counter zoom keeps the words at 80% of their size when a card is zoomed far out */
-:is(.lo-screen .lo-grid, .lo-drag-ghost-inner) :is(.lo-card-name h3, .lo-card-meta, .lo-expand, .lo-skel-label, .lo-media-arrow,
+:is(.lo-screen .lo-grid, .lo-drag-ghost-inner) :is(.lo-card-name h3, .lo-card-meta, .lo-skel-label, .lo-media-arrow,
   .lo-media-label, .lo-media-mute, .lo-card-placeholder:not(.lo-card-caption) > span) { zoom: max(1, calc(0.8 / var(--lo-card-zoom, 1))); }
 /* "Nothing to render" stays readable on small cards: both lines undo most of the card size (85%), not only the title */
 :is(.lo-screen .lo-grid, .lo-drag-ghost-inner) .lo-card-placeholder:not(.lo-card-caption) > svg { zoom: max(1, calc(0.8 / var(--lo-card-zoom, 1))); }   /* the icon shrinks no further than the words */
@@ -3158,7 +3144,6 @@ html[data-motion="off"] .ct-pop, html[data-motion="off"] .ct-btn svg { animation
 .settings-nav-item, .mod-name-button, .mod-tags-row, .input-actions { gap: 8px !important; }
 
 /* Nested corners: an inner radius is the outer radius minus the gap between them, at least 4 */
-.lo-card .lo-expand { border-radius: 4px !important; }
 .lp-media .lo-media-chip { border-radius: 6px !important; }
 .mod-rows > .mod-row:first-child { border-top-left-radius: 9px; border-top-right-radius: 9px; }
 .mod-rows > .mod-row:last-child { border-bottom-left-radius: 9px; border-bottom-right-radius: 9px; }
@@ -3625,9 +3610,29 @@ html[data-motion="off"] .ms-cell.is-picked .ms-check { animation: none; }
 .lo-home .lo-screen-head .mod-state-filter button { height: 36px !important; }
 .lo-home .lo-zoom .lo-icon { width: 36px; height: 36px !important; border-radius: 8px !important; }
 .lo-home .lo-zoom-value { height: 36px; border-radius: 8px; font-size: 13px; font-weight: 500; }
-:is(.lo-home, .lo-drag-ghost-inner) .lo-card-tools .lo-icon, .lo-home .lo-group-head .lo-icon { width: 36px; height: 36px !important; border-radius: 8px !important; }
+.lo-home .lo-group-head .lo-icon { width: 36px; height: 36px !important; border-radius: 8px !important; }
 .lo-home .lo-group-fold { width: 36px; height: 36px !important; margin: 0 -8px 0 -12px; border-radius: 8px !important; }
-:is(.lo-home, .lo-drag-ghost-inner) .lo-card-title :is(h3, .lo-rename) { font-size: 13px; }
+:is(.lo-home, .lo-drag-ghost-inner) .lo-card-title :is(h3, .lo-rename) { font-size: 15px; }
+/* Loadout cards: the whole card opens the loadout, the pencil shows on hover, and the name and switch sit below the picture
+   or, with Over picked in the head, over a fade at the picture's bottom */
+:root { --media-fade: rgba(0, 0, 0, 0.82); }
+.lo-card-style .t-icon-swap { display: grid; place-items: center; }   /* the two icons stack, one shown */
+.lo-card .lo-card-body, .lo-card .lo-card-title h3 { cursor: pointer; }
+/* the longest line (collection, count, not installed) takes a second line instead of hiding its end; phrases stay whole */
+:is(.lo-screen, .lo-drag-ghost-inner) .lo-card .lo-card-meta { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
+.lo-card .lo-card-meta > span { white-space: nowrap; }
+.lo-card .lo-card-pen { opacity: 0; transition: opacity 0.15s ease; }
+.lo-card:hover .lo-card-pen, .lo-card:focus-within .lo-card-pen { opacity: 0.7; }
+.lo-card .lo-card-pen:hover, .lo-card .lo-card-pen:focus-visible { opacity: 1; }
+.lo-card.is-over { position: relative; }
+.lo-card.is-over .lo-card-image { border-bottom: none !important; }
+/* the words let the pointer through to the picture, so hover keeps playing its video and a click opens it; only the controls catch it */
+.lo-card.is-over .lo-card-body { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; flex: none; padding: 48px 16px 14px !important; pointer-events: none;
+  background: linear-gradient(to top, var(--media-fade) 0%, var(--media-fade) 40%, transparent 100%); }
+.lo-card.is-over .lo-card-body :is(.lo-card-pen, .lo-rename, .repakx-switch) { pointer-events: auto; }
+.lo-card.is-over .lo-card-meta { color: var(--text-primary); }
+.lo-card.is-over :is(.lo-media-label, .lo-media-mute) { top: 6px; bottom: auto; }
+.lo-card.is-over .lo-card-placeholder { box-sizing: border-box; padding-bottom: 96px; }   /* centered above the name, not under it */
+.lo-card.is-over:has(.lo-card-placeholder:not(.lo-card-caption)) .lo-card-body { background: none; }   /* a fade only over a picture, never over a plain panel */
 .lo-home .lo-group-rename { height: 36px; font: 600 18px/24px var(--font-primary); letter-spacing: -0.005em; }
 .lo-home .bi-sub { font-size: 14px; font-weight: 400; letter-spacing: 0; }
-:is(.lo-home, .lo-drag-ghost-inner) .lo-expand { height: 36px !important; border-radius: 8px !important; font-size: 13px !important; font-weight: 500; }

@@ -1,9 +1,9 @@
 // repakxtra: Home: loadouts as cards, grouped, where a card's switch turns only its own mods on or off
 import { type CSSProperties, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useStableCallback } from '../hooks/useStableCallback'
-import { ChevronDown, ChevronRight, ChevronUp, FolderPlus, ListChecks, Pencil, Plus, Search, Shapes, Trash2, WandSparkles, X } from 'lucide-react'
+import { Captions, ChevronDown, ChevronRight, ChevronUp, FolderPlus, ListChecks, PanelBottom, Pencil, Plus, Search, Shapes, Trash2, WandSparkles, X } from 'lucide-react'
 import Switch from '../components/ui/Switch'
-import { type LoadoutProps, deleteWithUndo, runChanges } from './Loadouts'
+import { type LoadoutProps, runChanges } from './Loadouts'
 import LoadoutPage from './LoadoutPage'
 import NewStrip from './NewStrip'
 import SmartLoadouts from './SmartLoadouts' // repakxtra
@@ -35,6 +35,8 @@ import { fitGrid } from './fit'
 
 type GroupBy = 'group' | 'hero'
 const GROUP_BY_KEY = 'repakxtra.loadoutGroupBy'
+type CardStyle = 'below' | 'over'
+const CARD_STYLE_KEY = 'repakxtra.loadoutCardStyle' // the name and switch under the picture (default) or over its bottom
 const ONLY_ON_KEY = 'repakxtra.loadoutsOnlyOn' // All, On (loadouts with any of their mods on), or Off
 const FOLDED_KEY = 'repakxtra.foldedGroups' // collections and hero groups shown as just their heading ("group:<key>", "hero:<name>")
 const readFolded = () => { try { return new Set<string>(JSON.parse(savedItem(FOLDED_KEY) || '[]')) } catch { return new Set<string>() } }
@@ -134,13 +136,13 @@ export function ViewTabs() {
 
 type CardProps = {
   p: LoadoutProps; l: Loadout; groupBy: GroupBy; canGenerate: boolean; busy: boolean; anyBusy: boolean; renaming: boolean; draft: string
-  placeholder: boolean; hovered: React.MutableRefObject<string | null>
+  placeholder: boolean; hovered: React.MutableRefObject<string | null>; over: boolean
   onPick: (e: React.PointerEvent<HTMLElement>, id: string) => void; onToggle: (l: Loadout, on: boolean) => void
   onStartRename: (l: Loadout) => void; onDraft: (name: string) => void; onCommit: (l: Loadout) => void; onCancelRename: () => void
 }
 
 /** One loadout card on Home. Memoized: it re-renders only when its loadout, the mods or its own state change. */
-const LoadoutCard = memo(function LoadoutCard({ p, l, groupBy, canGenerate, busy, anyBusy, renaming, draft, placeholder, hovered,
+const LoadoutCard = memo(function LoadoutCard({ p, l, groupBy, canGenerate, busy, anyBusy, renaming, draft, placeholder, hovered, over,
   onPick, onToggle, onStartRename, onDraft, onCommit, onCancelRename }: CardProps) {
   const byKey = modsByKey(p.mods)
   const active = isActive(l, p.mods)
@@ -149,14 +151,26 @@ const LoadoutCard = memo(function LoadoutCard({ p, l, groupBy, canGenerate, busy
   const onNow = [...keys].filter(k => byKey.get(k)?.enabled).length
   const partial = !active && onNow > 0 // partly on: a click turns it off, the way a half-checked box clears
   const label = present === 0 ? 'No installed mods' : active || partial ? `Turn ${l.name} off` : `Turn ${l.name} on`
+  const renamedAtDown = useRef(false)
+  const missing = l.on.length - present
+  // counted over installed mods, so the count and the partly-on dot agree; mods that are gone are said apart
+  const count = l.on.length === 0 ? 'No mods yet' : present > 0 ? `${onNow} of ${plural(present, 'mod')} on` : ''
   return (
-    <article data-loadout={l.id} className={`lo-card ${active ? 'is-on' : ''}${placeholder ? ' is-placeholder' : ''}`}
+    <article data-loadout={l.id} className={`lo-card ${active ? 'is-on' : ''}${over ? ' is-over' : ''}${placeholder ? ' is-placeholder' : ''}`}
       onPointerDown={!renaming ? e => onPick(e, l.id) : undefined}
+      onPointerDownCapture={() => { renamedAtDown.current = renaming }}
       onKeyDown={e => { if (e.key === 'F2' && !isTyping(e.target)) { e.preventDefault(); onStartRename(l) } }}
       onMouseEnter={() => { hovered.current = l.id }} onMouseLeave={() => { if (hovered.current === l.id) hovered.current = null }}>
-      <CardMedia p={p} l={l} onClick={() => openLoadout(l.id)} title={`Open ${l.name}`}
+      <CardMedia p={p} l={l} onClick={() => { if (!renamedAtDown.current) openLoadout(l.id); renamedAtDown.current = false }} title={`Open ${l.name}`}
         emptyText={canGenerate ? 'No preview yet. Open it to generate one or type text, or hover and paste an image.' : 'No picture yet. Hover and paste an image, or open it to add one or type text.'} />
-      <div className="lo-card-body">
+      {/* the whole card opens the loadout; the picture's button is the keyboard way in, this is the same click on the words */}
+      <div className="lo-card-body"
+        onClick={e => {
+          // a press that ends a rename (the field blurs and saves) is not a click to open
+          if (renamedAtDown.current || renaming || (e.target as Element).closest('button, input, label')) return
+          cue('tap', { emphasis: 'subtle' }) // the picture's button plays this on its own
+          openLoadout(l.id)
+        }}>
         <div className="lo-card-title">
           {renaming ? (
             <input className="lo-rename" autoFocus value={draft} aria-label="Loadout name"
@@ -164,8 +178,8 @@ const LoadoutCard = memo(function LoadoutCard({ p, l, groupBy, canGenerate, busy
               onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter') onCommit(l); if (e.key === 'Escape') onCancelRename() }} />
           ) : (
             <span className="lo-card-name">
-              <h3 title={`${l.name} (double-click or F2 to rename)`} onDoubleClick={() => onStartRename(l)}>{l.name}</h3>
-              <button type="button" className="lo-card-pen lo-icon" title="Rename" aria-label={`Rename ${l.name}`} onClick={() => onStartRename(l)}>
+              <h3 title={l.name}>{l.name}</h3>
+              <button type="button" className="lo-card-pen lo-icon" title="Rename (F2)" aria-label={`Rename ${l.name}`} onClick={() => onStartRename(l)}>
                 <Pencil size={12} />
               </button>
             </span>
@@ -175,20 +189,13 @@ const LoadoutCard = memo(function LoadoutCard({ p, l, groupBy, canGenerate, busy
         </div>
         <p className="lo-card-meta">
           {busy ? 'Switching mods…' : p.mods.length === 0 ? 'Loading mods…' : <>
-            {groupBy === 'hero' && <>{l.label}<span className="lo-sep">·</span></>}
-            {`${onNow}/${l.on.length}`}
-            <OnDot on={onNow} of={present} />
-            {present < l.on.length && <><span className="lo-sep">·</span>{l.on.length - present} not installed</>}
+            {/* a phrase holds the separator after it and never splits, so a long line breaks only after a separator (<wbr>) */}
+            {groupBy === 'hero' && <><span>{l.label}<span className="lo-sep">·</span></span><wbr /></>}
+            {/* the switch shows off while some are on: the dot is the only sign */}
+            {count && <><span>{count}{partial && <OnDot on={onNow} of={present} />}{missing > 0 && <span className="lo-sep">·</span>}</span><wbr /></>}
+            {missing > 0 && <span>{missing} not installed</span>}
           </>}
         </p>
-        <div className="lo-card-actions">
-          <button type="button" className="lo-expand" onClick={() => openLoadout(l.id)}>Edit mods</button>
-          <span className="lo-card-tools">
-            <button type="button" className="lo-icon" title={`Delete ${l.name}`} aria-label={`Delete ${l.name}`} onClick={() => deleteWithUndo(p, l)}>
-              <Trash2 size={14} />
-            </button>
-          </span>
-        </div>
       </div>
     </article>
   )
@@ -250,6 +257,8 @@ function LoadoutsHome(p: LoadoutProps) {
   const [editingGroup, setEditingGroup] = useState<string | null>(null)
   const [groupBy, setGroupByState] = useState<GroupBy>(() => (savedItem(GROUP_BY_KEY) === 'hero' ? 'hero' : 'group'))
   const setGroupBy = (g: GroupBy) => { localStorage.setItem(GROUP_BY_KEY, g); setGroupByState(g) }
+  const [cardStyle, setCardStyleState] = useState<CardStyle>(() => (savedItem(CARD_STYLE_KEY) === 'over' ? 'over' : 'below'))
+  const setCardStyle = (s: CardStyle) => { localStorage.setItem(CARD_STYLE_KEY, s); setCardStyleState(s) }
   const [folded, setFolded] = useState(readFolded)
   /** Folds or opens a group saved under any of `ids` (a renamed hero has several), folded under the first. */
   const fold = (ids: string[]) => setFolded(prev => {
@@ -317,7 +326,7 @@ function LoadoutsHome(p: LoadoutProps) {
     if (view !== 'home' || !was || open) return
     const id = closedId.current
     closedId.current = null
-    const edit = id && document.querySelector<HTMLElement>(`[data-loadout="${CSS.escape(id)}"] .lo-expand`)
+    const edit = id && document.querySelector<HTMLElement>(`[data-loadout="${CSS.escape(id)}"] .lo-card-image`)
     ;(edit || newRef.current)?.focus()
   })
 
@@ -508,7 +517,7 @@ function LoadoutsHome(p: LoadoutProps) {
   orderRef.current = groups.flatMap(([group, list]) => (isShut(group) ? [] : list.map(l => l.id)))
   // repakxtra: many cards mount only near the viewport, and the focused card always stays mounted so focus is not dropped
   const focused = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>('.lo-card[data-loadout]')?.dataset.loadout ?? null
-  const near = useNearCards(cardsEl, groups.flatMap(([, list]) => list.map(l => l.id)), [renaming, drag.dragId, focused], `${[...folded].join()}|${cardZoom}|${q}|${drag.dragId}`)
+  const near = useNearCards(cardsEl, groups.flatMap(([, list]) => list.map(l => l.id)), [renaming, drag.dragId, focused], `${[...folded].join()}|${cardZoom}|${cardStyle}|${q}|${drag.dragId}`)
   const search = (v: string) => {
     if (!q && v.trim()) scrollBefore.current = cardsEl?.scrollTop ?? 0
     else if (q && !v.trim()) requestAnimationFrame(() => cardsEl?.scrollTo({ top: scrollBefore.current }))
@@ -565,6 +574,17 @@ function LoadoutsHome(p: LoadoutProps) {
         </div>
         <div className="lo-head-view">
           <CardZoomControl />
+          {/* beside the card size and drawn with its parts: one square that shows the cards' style now and swaps it, so the
+              head keeps one line at 1400 px (a pair of buttons folded it) */}
+          <div className="lo-zoom lo-card-style">
+            <button type="button" className="lo-icon t-icon-swap" data-state={cardStyle === 'over' ? 'b' : 'a'}
+              onClick={() => setCardStyle(cardStyle === 'over' ? 'below' : 'over')}
+              title={cardStyle === 'over' ? 'Names are over the pictures. Click to put them below' : 'Names are below the pictures. Click to put them over'}
+              aria-label={cardStyle === 'over' ? 'Put card names below the pictures' : 'Put card names over the pictures'}>
+              <PanelBottom size={16} className="t-icon" data-icon="a" aria-hidden />
+              <Captions size={16} className="t-icon" data-icon="b" aria-hidden />
+            </button>
+          </div>
           <div className="mod-state-filter lo-groupby" role="group" aria-label="Sort loadouts by">
             <button type="button" aria-pressed={groupBy === 'group'} onClick={() => setGroupBy('group')} title="Your collections">Collection</button>
             <button type="button" aria-pressed={groupBy === 'hero'} onClick={() => setGroupBy('hero')}>Hero</button>
@@ -679,7 +699,7 @@ function LoadoutsHome(p: LoadoutProps) {
             <div className="lo-grid">
               {list.map(l => !near.mounted(l.id) ? <article key={l.id} data-loadout={l.id} data-away="" className="lo-card is-away" style={{ height: near.height(l.id) }} aria-hidden /> : (
                 <LoadoutCard key={l.id} p={cardP} l={l} groupBy={groupBy} canGenerate={canGenerate} busy={busy === l.id} anyBusy={busy !== null}
-                  renaming={renaming === l.id} draft={renaming === l.id ? draft : ''} placeholder={drag.dragId === l.id} hovered={hovered}
+                  renaming={renaming === l.id} draft={renaming === l.id ? draft : ''} placeholder={drag.dragId === l.id} hovered={hovered} over={cardStyle === 'over'}
                   onPick={pickCard} onToggle={toggleCard} onStartRename={startRename} onDraft={setDraft} onCommit={commitCard} onCancelRename={cancelRename} />
               ))}
             </div>
