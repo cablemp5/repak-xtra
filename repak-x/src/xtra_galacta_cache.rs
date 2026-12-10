@@ -1,5 +1,4 @@
-//! The Project Galacta check opens a bundle's file list (a multi-megabyte .utoc or a pak) each time the Library asks.
-//! A bundle that has the same size and modified time as when it was last read answers from here instead.
+//! A bundle's file list is megabytes, so a bundle with the same size and time as its last read answers from here.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -13,8 +12,7 @@ fn seen() -> &'static Mutex<HashMap<PathBuf, Seen>> {
     SEEN.get_or_init(Default::default)
 }
 
-/// Whether `file` lists the Galacta asset, from the last read when its size and modified time are unchanged.
-/// `probe` reads the listing: `None` (unreadable or empty) is never kept, so the next ask reads again.
+/// A `None` from `probe` (unreadable or empty) is never kept, so the next ask reads again.
 pub fn has_asset(file: &Path, probe: impl FnOnce() -> Option<bool>) -> Option<bool> {
     let stamp = std::fs::metadata(file).ok().and_then(|m| Some((m.len(), m.modified().ok()?)));
     if let Some((len, mtime)) = stamp {

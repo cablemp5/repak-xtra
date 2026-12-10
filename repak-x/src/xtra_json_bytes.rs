@@ -1,5 +1,4 @@
-//! The Mod Updater's material JSON as raw bytes over the IPC bridge (never an escaped string that is parsed twice),
-//! with the file work off the async workers. The frontend decodes once (custom/vfx/jsonFile.ts).
+//! Material JSON goes over IPC as raw bytes, never an escaped string parsed twice (frontend: custom/vfx/jsonFile.ts).
 
 use crate::vfx_updater::file_ops::{read_json_file, write_json_file};
 use std::path::Path;
@@ -77,8 +76,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// Gate on a real material (REPAKXTRA_JSON): the old String path and the new bytes path write the same file.
-    /// The old path is what a frontend invoke did: the String went over as JSON and came back as a String to write.
+    /// Gate on a real material (REPAKXTRA_JSON): the old String round trip and the bytes path write the same file.
     #[test]
     #[ignore]
     fn a_real_material_round_trips_to_the_same_bytes() {
@@ -104,8 +102,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// Bench, the Rust half of one material round trip (REPAKXTRA_JSON): the read command's answer built, then the write
-    /// command's body taken and written. Prints one line. No IPC: the webview's own encode and decode are bench-json-frontend.mjs.
+    /// Bench of the Rust half of one round trip (REPAKXTRA_JSON), no IPC: the webview half is bench-json-frontend.mjs.
     #[test]
     #[ignore]
     fn bench_json_round_trip() {
@@ -126,8 +123,7 @@ mod tests {
         println!("BENCH_RUST read_ms={ms_read:.2} write_ms={ms_write:.2} total_ms={:.2} bytes={}", ms_read + ms_write, answer.len());
     }
 
-    /// Makes bench materials: converts the materials of mods to JSON through the Updater's own steps, and lists their sizes.
-    /// REPAKXTRA_PAKS (the game's Paks folder), REPAKXTRA_USMAP, REPAKXTRA_MODS (.utoc paths joined by ;), REPAKXTRA_OUT.
+    /// Bench materials via the Updater's steps: REPAKXTRA_PAKS, REPAKXTRA_USMAP, REPAKXTRA_MODS (.utocs joined by ;), REPAKXTRA_OUT.
     #[test]
     #[ignore]
     fn make_bench_materials() {
