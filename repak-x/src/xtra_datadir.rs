@@ -779,4 +779,19 @@ mod tests {
         let text = r#"{"a": "C:\\U\\Roaming\\Repak-X\\usmap\\m", "b": "C:\\U\\Roaming\\Repak-Xtra\\c", "c": "c:/u/roaming/repak-x/d", "d": "C:\\U\\ROAMING\\REPAK-X\\e"}"#;
         assert_eq!(rewrite(text, old, new), r#"{"a": "C:\\U\\Roaming\\repakxtra\\usmap\\m", "b": "C:\\U\\Roaming\\Repak-Xtra\\c", "c": "C:/U/Roaming/repakxtra/d", "d": "C:\\U\\Roaming\\repakxtra\\e"}"#);
     }
+
+    // a write in place truncates first, so a reader that allows replacing but not writing tells it from a whole swap
+    #[cfg(windows)]
+    #[test]
+    fn a_marker_is_swapped_in_whole_never_written_in_place() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join(MARKER);
+        fs::write(&p, "old").unwrap();
+        let held = fs::OpenOptions::new().read(true).share_mode(0x1 | 0x4).open(&p).unwrap();
+        write_atomic(&p, "new").unwrap();
+        drop(held);
+        assert_eq!(read(&p), "new");
+        assert_eq!(fs::read_dir(t.path()).unwrap().count(), 1, "no temporary file left");
+    }
 }
