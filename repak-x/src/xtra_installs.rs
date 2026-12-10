@@ -203,4 +203,19 @@ mod tests {
         assert!(listed(found.clone(), &dir.path().join("My mods")).iter().all(|i| !i.current));
         assert!(listed(found, &bay.join("~mods").join("sub"))[0].current);
     }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_junction_to_a_listed_paks_folder_adds_nothing() {
+        let t = tempfile::tempdir().unwrap();
+        let library = t.path().join("Steam");
+        fs::create_dir_all(library.join("Paks")).unwrap();
+        let link = t.path().join("Link");
+        let made = crate::hidden_command("cmd").args(["/C", "mklink", "/J"]).arg(&link).arg(&library).output().unwrap();
+        assert!(made.status.success(), "mklink /J failed: {}", String::from_utf8_lossy(&made.stderr));
+        let mut found = Vec::new();
+        add(&mut found, library.join("Paks"), "steam");
+        add(&mut found, link.join("Paks"), "steam");
+        assert_eq!(found.len(), 1, "one library listed twice, once through a junction, is one install");
+    }
 }
