@@ -271,8 +271,7 @@ impl Container {
         Some(be(&self.toc_at((self.offlen_at + entry as usize * 10) as u64, 10)?[5..]))
     }
 
-    /// Bytes `start..start + len` of the chunk at a table entry: only the blocks holding them are read. None when the
-    /// range is empty or passes the chunk's end.
+    /// Bytes `start..start + len` of the chunk at a table entry: only those blocks are read, None past the chunk's end.
     pub(crate) fn read_entry_range(&self, entry: u32, start: u64, len: u64, key: &[u8; 32]) -> Option<Vec<u8>> {
         if entry as usize >= self.entries {
             return None;
@@ -341,8 +340,7 @@ impl Container {
             }
             blocks.push(Block { part, local, size, stored, raw, method });
         }
-        // then read in batches of a few MB (so a damaged chunk that fails early has not grown the output far), each
-        // run of adjacent blocks in one read, and the blocks of a batch decrypted and decompressed in parallel
+        // batches of a few MB keep a damaged chunk from growing the output far before it fails
         let mut out = Vec::new();
         let mut i = 0;
         while i < count {
@@ -456,8 +454,7 @@ fn fstring<'a>(b: &'a [u8], o: &mut usize) -> Option<std::borrow::Cow<'a, str>> 
     }
 }
 
-/// Walks a directory index, giving each file's raw path (see ContainerFile) and table entry. The path is built in one
-/// buffer, so it is only valid during the call.
+/// Walks a directory index, giving each file's raw path and table entry, the path valid only during the call.
 fn walk(b: &[u8], each: &mut dyn FnMut(&str, u32)) -> Option<()> {
     let mut o = 0usize;
     let mount = fstring(b, &mut o)?;
@@ -491,9 +488,7 @@ fn walk(b: &[u8], each: &mut dyn FnMut(&str, u32)) -> Option<()> {
         budget = budget.checked_sub(n).filter(|_| n <= MAX_PATH)?;
         Some(())
     };
-    // (directory, the length of its parent's path ending in a slash); a directory is marked when it is queued, so each
-    // is queued once. Every directory taken from the stack is below the one walked last, so its parent's path is the
-    // start of the buffer.
+    // (directory, parent path length): a popped directory sits below the last one walked, so its parent path is the buffer's start
     let mut path = String::with_capacity(MAX_PATH * 2);
     path.push_str(&root);
     let mut stack: Vec<(usize, usize)> = vec![(0, root.len())];
@@ -640,10 +635,7 @@ impl Index {
         Ok(index)
     }
 
-    /// The game's containers (game_containers), indexed on first use and kept until a container changes: every caller
-    /// shares the one index. A failed open is kept the same way, so a damaged container is not read again on every call.
-    /// The lock is not held while the containers are read: that read runs on rayon, and a rayon thread waiting for it
-    /// can pick up another call here, which would then wait on a lock its own thread holds.
+    /// The shared game index, opened without the lock held: a rayon thread waiting on the open could re-enter here.
     pub(crate) fn game(paks: &Path, key: &[u8; 32]) -> Result<Arc<Index>, String> {
         type Stamp = Vec<(PathBuf, u64, std::time::SystemTime)>;
         type Kept = Option<(PathBuf, Stamp, [u8; 32], Result<Arc<Index>, String>, std::time::Instant)>;
@@ -707,8 +699,7 @@ impl Index {
 
     /// The packages a package imports, as written (/Game/...), None when it is not there or not read.
     pub(crate) fn imports(&self, path: &str, key: &[u8; 32]) -> Option<Vec<String>> {
-        // the whole package, not only its header (read_entry_range), so a package damaged past its header gives None
-        // here as it does to package()
+        // the whole package, so a package damaged past its header gives None here as it does to package()
         package_imports(&self.package(path, key)?)
     }
 }
@@ -815,12 +806,10 @@ pub(crate) fn texture(pkg: &[u8]) -> Option<(usize, usize, Vec<u8>)> {
     None
 }
 
-/// The rows of block-compressed pixels decoded per task: each band of 4 rows is independent of the others, so bands
-/// decode in parallel to the same pixels as the whole picture at once.
+/// Pixel rows per parallel decode task: 4-row block bands are independent, so the result matches a serial decode.
 const BAND_ROWS: usize = 64;
 
-/// A texture's pixels as RGBA, `src` holding exactly its first mip in `format` (`block` bytes per 4x4 block, 0 for
-/// plain BGRA).
+/// A texture's first mip as RGBA, `block` bytes per 4x4 block or 0 for plain BGRA.
 fn decode(format: &str, block: usize, src: &[u8], w: usize, h: usize) -> Option<Vec<u8>> {
     use rayon::prelude::*;
     let mut rgba = vec![0u8; w * h * 4];
@@ -1651,8 +1640,7 @@ mod tests {
         }
     }
 
-    // Benches (run008 lane3): the same tests at the reader's earlier version, timed by bench.ps1. Each prints one
-    // "BENCH <name> <ms>" line; the work is done in a fresh process, so the index is opened cold in it.
+    // benches print "BENCH <name> <ms>" for bench.ps1, each in a fresh process so the index opens cold
     fn bench_ms(name: &str, t: std::time::Instant) {
         eprintln!("BENCH {name} {:.3}", t.elapsed().as_secs_f64() * 1000.0);
     }
