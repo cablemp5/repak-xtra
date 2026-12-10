@@ -151,11 +151,8 @@ impl Container {
             let hash = g(p)?;
             p = p.checked_add(4 + hash.checked_mul(2)?)?.checked_add(block_count.checked_mul(20)?)?;
         }
-        let mut dir = if indexed && dir_size > 0 { buf.get(p..p.checked_add(dir_size)?)?.to_vec() } else { Vec::new() };
-        if encrypted {
-            let whole = dir.len() / 16 * 16;
-            decrypt(key, &mut dir[..whole]);
-        }
+        let dir = if indexed && dir_size > 0 { buf.get(p..p.checked_add(dir_size)?)?.to_vec() } else { Vec::new() };
+        let dir = plain_dir(dir, encrypted, key);
         // the tables before the directory are all inside the file
         buf.get(..blocks_at + block_count * 12)?;
         Some(Container {
@@ -269,6 +266,16 @@ impl Container {
     }
 }
 
+/// The directory index as plain bytes. Some tools mark a container encrypted but leave its index plain, so a plain
+/// index that reads is kept, as UAssetTool does.
+fn plain_dir(mut dir: Vec<u8>, encrypted: bool, key: &[u8; 32]) -> Vec<u8> {
+    if encrypted && !dir.is_empty() && walk(&dir, &mut |_, _| {}).is_none() {
+        let whole = dir.len() / 16 * 16;
+        decrypt(key, &mut dir[..whole]);
+    }
+    dir
+}
+
 fn read_at(path: &Path, at: u64, len: usize) -> Option<Vec<u8>> {
     let mut f = File::open(path).ok()?;
     f.seek(SeekFrom::Start(at)).ok()?;
@@ -368,9 +375,9 @@ pub(crate) fn lookup_key(path: &str) -> String {
             p => parts.push(p),
         }
     }
-    // a /Game or plugin path is already in this form; a raw path is <project>/Content/... or .../Plugins/.../<name>/Content/...
+    // a /Game or plugin path (starting with a slash) is already in this form; a raw path is <project>/Content/... or .../Plugins/.../<name>/Content/...
     let content = |from: usize| parts.iter().skip(from).position(|p| *p == "content").map(|c| c + from);
-    let root = if parts.first() == Some(&"game") {
+    let root = if path.starts_with('/') {
         None
     } else if parts.get(1) == Some(&"content") {
         Some((1, if parts[0] == "engine" { "engine" } else { "game" }))
@@ -546,7 +553,6 @@ fn name_batch(b: &[u8], o: &mut usize) -> Option<Vec<String>> {
     for h in headers.as_chunks::<2>().0 {
         let (wide, len) = (h[0] & 0x80 != 0, ((h[0] as usize & 0x7f) << 8) | h[1] as usize);
         if wide {
-            s += s & 1;
             let w: Vec<u16> = strings.get(s..s + len * 2)?.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
             out.push(String::from_utf16(&w).ok()?);
             s += len * 2;
@@ -756,6 +762,7 @@ mod tests {
         assert_eq!(lookup_key("Marvel/Content/Content/X.uasset"), lookup_key("/Game/Content/X"));
         assert_eq!(lookup_key("Marvel/Plugins/GameFeatures/Gf/Content/A.uasset"), "/gf/a");
         assert_eq!(lookup_key("Engine/Content/E.uasset"), "/engine/e");
+        assert_eq!(lookup_key("/Fx/Content/A"), "/fx/content/a");
     }
 
     fn fstr(s: &str) -> Vec<u8> {
@@ -787,6 +794,17 @@ mod tests {
         let mut looped = b.clone();
         looped[4 + 9 + 4 + 4..4 + 9 + 4 + 8].copy_from_slice(&0u32.to_le_bytes());
         assert!(walk(&looped, &mut |_, _| {}).is_none());
+
+        // a plain index in a container marked encrypted is kept, an encrypted one is decrypted
+        use aes::cipher::BlockEncrypt;
+        let key = [7u8; 32];
+        let mut padded = b.clone();
+        padded.resize(b.len().div_ceil(16) * 16, 0);
+        assert_eq!(plain_dir(padded.clone(), true, &key), padded);
+        let mut sealed = padded.clone();
+        let cipher = aes::Aes256::new((&key).into());
+        sealed.as_chunks_mut::<16>().0.iter_mut().for_each(|c| cipher.encrypt_block(c.into()));
+        assert_eq!(plain_dir(sealed, true, &key), padded);
     }
 
     fn batch(names: &[&str]) -> Vec<u8> {
