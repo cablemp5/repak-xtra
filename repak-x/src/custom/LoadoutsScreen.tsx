@@ -1,7 +1,7 @@
 // repakxtra: Home: loadouts as cards, grouped, where a card's switch turns only its own mods on or off
 import { type CSSProperties, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useStableCallback } from '../hooks/useStableCallback'
-import { Captions, ChevronDown, ChevronRight, ChevronUp, FolderPlus, ListChecks, PanelBottom, Pencil, Plus, Search, Shapes, Trash2, WandSparkles, X } from 'lucide-react'
+import { ChevronDown, CircleAlert, ChevronRight, ChevronUp, FolderPlus, ListChecks, Pencil, Plus, Search, Shapes, Trash2, WandSparkles, X } from 'lucide-react'
 import Switch from '../components/ui/Switch'
 import { type LoadoutProps, runChanges } from './Loadouts'
 import LoadoutPage from './LoadoutPage'
@@ -36,7 +36,6 @@ import { fitGrid } from './fit'
 type GroupBy = 'group' | 'hero'
 const GROUP_BY_KEY = 'repakxtra.loadoutGroupBy'
 type CardStyle = 'below' | 'over'
-const CARD_STYLE_KEY = 'repakxtra.loadoutCardStyle' // the name and switch under the picture (default) or over its bottom
 const ONLY_ON_KEY = 'repakxtra.loadoutsOnlyOn' // All, On (loadouts with any of their mods on), or Off
 const FOLDED_KEY = 'repakxtra.foldedGroups' // collections and hero groups shown as just their heading ("group:<key>", "hero:<name>")
 const readFolded = () => { try { return new Set<string>(JSON.parse(savedItem(FOLDED_KEY) || '[]')) } catch { return new Set<string>() } }
@@ -192,8 +191,8 @@ const LoadoutCard = memo(function LoadoutCard({ p, l, groupBy, canGenerate, busy
             {/* a phrase holds the separator after it and never splits, so a long line breaks only after a separator (<wbr>) */}
             {groupBy === 'hero' && <><span>{l.label}<span className="lo-sep">·</span></span><wbr /></>}
             {/* the switch shows off while some are on: the dot is the only sign */}
-            {count && <><span>{count}{partial && <OnDot on={onNow} of={present} />}{missing > 0 && <span className="lo-sep">·</span>}</span><wbr /></>}
-            {missing > 0 && <span>{missing} not installed</span>}
+            {count && <><span>{count}{partial && <OnDot on={onNow} of={present} />}</span><wbr /></>}
+            {missing > 0 && <span className="lo-missing"><CircleAlert size={12} aria-hidden="true" />{missing} not installed</span>}
           </>}
         </p>
       </div>
@@ -257,8 +256,7 @@ function LoadoutsHome(p: LoadoutProps) {
   const [editingGroup, setEditingGroup] = useState<string | null>(null)
   const [groupBy, setGroupByState] = useState<GroupBy>(() => (savedItem(GROUP_BY_KEY) === 'hero' ? 'hero' : 'group'))
   const setGroupBy = (g: GroupBy) => { localStorage.setItem(GROUP_BY_KEY, g); setGroupByState(g) }
-  const [cardStyle, setCardStyleState] = useState<CardStyle>(() => (savedItem(CARD_STYLE_KEY) === 'over' ? 'over' : 'below'))
-  const setCardStyle = (s: CardStyle) => { localStorage.setItem(CARD_STYLE_KEY, s); setCardStyleState(s) }
+  const cardStyle: CardStyle = useUiPref('cards-over') ? 'over' : 'below' // Settings > Previews
   const [folded, setFolded] = useState(readFolded)
   /** Folds or opens a group saved under any of `ids` (a renamed hero has several), folded under the first. */
   const fold = (ids: string[]) => setFolded(prev => {
@@ -574,17 +572,6 @@ function LoadoutsHome(p: LoadoutProps) {
         </div>
         <div className="lo-head-view">
           <CardZoomControl />
-          {/* beside the card size and drawn with its parts: one square that shows the cards' style now and swaps it, so the
-              head keeps one line at 1400 px (a pair of buttons folded it) */}
-          <div className="lo-zoom lo-card-style">
-            <button type="button" className="lo-icon t-icon-swap" data-state={cardStyle === 'over' ? 'b' : 'a'}
-              onClick={() => setCardStyle(cardStyle === 'over' ? 'below' : 'over')}
-              title={cardStyle === 'over' ? 'Names are over the pictures. Click to put them below' : 'Names are below the pictures. Click to put them over'}
-              aria-label={cardStyle === 'over' ? 'Put card names below the pictures' : 'Put card names over the pictures'}>
-              <PanelBottom size={16} className="t-icon" data-icon="a" aria-hidden />
-              <Captions size={16} className="t-icon" data-icon="b" aria-hidden />
-            </button>
-          </div>
           <div className="mod-state-filter lo-groupby" role="group" aria-label="Sort loadouts by">
             <button type="button" aria-pressed={groupBy === 'group'} onClick={() => setGroupBy('group')} title="Your collections">Collection</button>
             <button type="button" aria-pressed={groupBy === 'hero'} onClick={() => setGroupBy('hero')}>Hero</button>

@@ -8,8 +8,8 @@
 .fr-modal .fr-body { gap: 0; }
 .ob-head { padding-right: 64px; }
 .ob-head .wi-lede { margin-top: 4px; font-size: 15px; }
-.fr-body .fr-text h3 { font-size: 15px; }
-.fr-body .fr-text p { font-size: 14px; }   /* clear of the close button */
+.fr-body .fr-text h3 { font-size: var(--fs-group); }
+.fr-body .fr-text p { font-size: var(--fs-body); }   /* clear of the close button */
 .ob-head .fr-progress { color: var(--text-primary); }
 .app .fr-welcome[tabindex="-1"]:focus-visible, .fr-welcome:focus { outline: none !important; }   /* the title takes focus on each page for screen readers, no ring for a heading */
 
@@ -22,11 +22,11 @@
 .ob-choice:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
 .ob-choice .ob-stage { align-self: stretch; height: 172px; border: none; border-bottom: 1px solid var(--panel-border); border-radius: 0; }
 .ob-choice-text { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; width: 100%; box-sizing: border-box; padding: 14px 16px 16px; text-align: left; }
-.ob-choice-text b { display: inline-flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 700; letter-spacing: -0.01em; }
-.ob-choice-text span { font-size: 13.5px; line-height: 1.5; color: var(--text-secondary); text-wrap: pretty; }
+.ob-choice-text b { display: inline-flex; align-items: center; gap: 8px; font-size: var(--fs-title); font-weight: 700; letter-spacing: -0.01em; }
+.ob-choice-text span { font-size: var(--fs-body); line-height: 1.5; color: var(--text-secondary); text-wrap: pretty; }
 .ob-yes { flex: none; color: #3ecf6e; }
 .ob-no { flex: none; color: var(--text-secondary); }   /* Not yet: a neutral start, never red (it is not a failure) */
-.fr-hint { grid-column: 1 / -1; margin: 0; font-size: 13px; color: var(--text-secondary); }
+.fr-hint { grid-column: 1 / -1; margin: 0; font-size: var(--fs-body); color: var(--text-secondary); }
 /* two cards share the row (the hint spans every column, so auto-fit would keep an empty third one) */
 .ob-choices:has(> .ob-choice:nth-of-type(2)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 /* one card alone (the first loadout page with no mods yet): centered, its hint under it centered too */
@@ -102,9 +102,9 @@
 .ob-dll { color: #5b8def; }
 .ob-pak { color: #58b887; }
 .ob-tree li > span { display: flex; flex-direction: column; gap: 1px; min-width: 0; line-height: 1.25; }
-.ob-tree li b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 12px var(--font-mono); color: inherit; }
-.ob-tree > li:first-child b { font: 600 12.5px var(--font-primary); }
-.ob-tree li small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--text-secondary); }
+.ob-tree li b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 var(--fs-small) var(--font-mono); color: inherit; }
+.ob-tree > li:first-child b { font: 600 var(--fs-small) var(--font-primary); }
+.ob-tree li small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-small); color: var(--text-secondary); }
 .ob-end { display: grid; place-items: center; width: 16px; height: 16px; font-style: normal; color: #3ecf6e; }
 .ob-tree li.is-todo { opacity: 0.45; }
 .ob-tree li.is-done, .ob-tree li.is-kept { color: var(--text-primary); animation: ob-land 0.5s cubic-bezier(0.22, 1, 0.36, 1) backwards; animation-delay: calc(var(--d) * 70ms); }
@@ -116,13 +116,13 @@
 @keyframes ob-land { from { opacity: 0.4; transform: translateY(4px); } }
 
 /* The background setup: its status beside the folder */
-.ob-status { align-self: center; font-size: 13.5px; line-height: 1.55; color: var(--text-secondary); }
+.ob-status { align-self: center; font-size: var(--fs-body); line-height: 1.55; color: var(--text-secondary); }
 .ob-status p { margin: 0; }
 .ob-status .su-track { align-self: stretch; margin: 0; }
 .ob-status .btn-primary { align-self: flex-start; width: auto !important; height: 34px !important; min-height: 0 !important; padding: 0 16px !important; }
-.ob-done { display: flex; align-items: flex-start; gap: 10px; margin: 0; font-size: 14px; line-height: 1.55; color: var(--text-primary); }
+.ob-done { display: flex; align-items: flex-start; gap: 10px; margin: 0; font-size: var(--fs-body); line-height: 1.55; color: var(--text-primary); }
 .ob-done > svg { flex: none; margin-top: 3px; color: #3ecf6e; }
-.ob-status .ob-done { gap: 12px; font-size: 18px; font-weight: 600; line-height: 1.4; letter-spacing: -0.01em; }   /* the page's whole result: said large */
+.ob-status .ob-done { gap: 12px; font-size: var(--fs-page); font-weight: 600; line-height: 1.4; letter-spacing: -0.01em; }   /* the page's whole result: said large */
 .ob-status .ob-done > svg.lucide { width: 22px !important; height: 22px !important; margin-top: 2px; }
 
 .ob-drop { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 260px; box-sizing: border-box; margin-top: 8px; padding: 28px 24px 24px; text-align: center;
@@ -130,15 +130,15 @@
 .modal-content.fr-modal .ob-drop .ob-drop-icon svg.lucide { width: 22px !important; height: 22px !important; }   /* past the app's 16px icon size */
 .ob-drop-icon { width: 48px; height: 48px; display: grid; place-items: center; margin-bottom: 8px; border-radius: 13px; color: var(--accent-primary);
   background: color-mix(in srgb, var(--accent-primary), transparent 88%); }
-.ob-drop > b { font-size: 17px; font-weight: 700; letter-spacing: -0.01em; color: var(--text-primary); }
-.ob-drop > span:not([class]) { font-size: 14px; color: var(--text-secondary); }
+.ob-drop > b { font-size: var(--fs-title); font-weight: 700; letter-spacing: -0.01em; color: var(--text-primary); }
+.ob-drop > span:not([class]) { font-size: var(--fs-body); color: var(--text-secondary); }
 .ob-drop-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px 20px; margin-top: 20px; }
 .ob-drop-actions .btn-primary { display: inline-flex !important; align-items: center; gap: 8px; width: auto !important; height: 36px !important; min-height: 0 !important; padding: 0 16px !important; }
 .ob-out, .ob-out:hover, .su-link.ob-out { display: inline-flex; align-items: center; gap: 5px; line-height: 1; text-decoration: none !important; }   /* .su-link's display: inline lost the flex */
 .ob-out svg.lucide { flex: none; }
 .wi-lede .ob-out { vertical-align: bottom; line-height: inherit; }   /* inside a sentence: on the text's own line */
 .wi-lede .ob-out svg.lucide { transform: translateY(2.5px); }   /* the icon centered on the words, not the taller line */
-.ob-drop .ob-done { margin-top: 14px; font-size: 13px; }
+.ob-drop .ob-done { margin-top: 14px; font-size: var(--fs-body); }
 .ob-next { display: inline-flex !important; align-items: center; justify-content: center; gap: 7px; }
 
 /* the controls sit at each card's foot, so the three line up across the row */
@@ -149,17 +149,17 @@
 .ob-shot .wi-card-body { display: none; }
 .ob-pref .wi-render span { font-size: 9.5px; }   /* part of the picture (hidden from screen readers), sized to its little card */
 .ob-pref-text { display: flex; flex-direction: column; gap: 6px; padding: 14px 16px 0; flex: 1; }
-.ob-pref-text h3 { margin: 0; font-size: 15px; font-weight: 700; color: var(--text-primary); }
-.ob-pref-text p { margin: 0; font-size: 13.5px; line-height: 1.5; color: var(--text-secondary); text-wrap: pretty; }
+.ob-pref-text h3 { margin: 0; font-size: var(--fs-group); font-weight: 700; color: var(--text-primary); }
+.ob-pref-text p { margin: 0; font-size: var(--fs-body); line-height: 1.5; color: var(--text-secondary); text-wrap: pretty; }
 .ob-pref-action { display: flex; align-items: center; min-height: 32px; padding: 12px 16px 16px; }
 .ob-pref-action > * { max-width: 100%; }
 .ob-pref-action :is(.btn-primary, .lo-text-btn) { width: auto !important; height: 32px !important; min-height: 0 !important; padding: 0 14px !important; white-space: nowrap;
-  box-sizing: border-box !important; border-width: 1px !important; border-radius: 8px !important; font: 600 13px/1 var(--font-primary) !important; }   /* one size for every card's button */
+  box-sizing: border-box !important; border-width: 1px !important; border-radius: 8px !important; font: 600 var(--fs-body)/1 var(--font-primary) !important; }   /* one size for every card's button */
 .ob-pref-action .btn-primary:not(.is-working) { border-color: transparent !important; }
 /* a brighter edge keeps the outlined button reading as the same 32px as the blue one beside it */
 .ob-pref-action .lo-text-btn:not(.is-working) { border-color: rgba(255, 255, 255, 0.14) !important; }
-.ob-ok { display: inline-flex; align-items: center; gap: 6px; height: 32px; font-size: 13px; font-weight: 600; color: #3ecf6e; }
-.ob-pref-text .fr-admin { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ob-ok { display: inline-flex; align-items: center; gap: 6px; height: 32px; font-size: var(--fs-body); font-weight: 600; color: #3ecf6e; }
+.ob-pref-text .fr-admin { display: flex; align-items: center; gap: 6px; font-size: var(--fs-small); color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fr-admin svg { flex: none; color: #f5a524; }   /* the app's warning amber: a heads-up, on the icon only */
 .ob-pref-text .fr-admin.is-waiting { color: #f5a524; }   /* Windows is asking now: the whole line */
 .ob-pref .su-track { margin: 4px 0 0; }
@@ -175,8 +175,8 @@
 .ob-presence { display: flex; align-items: center; gap: 12px; padding: 10px 16px 10px 10px; border-radius: 12px; background: rgba(255, 255, 255, 0.04); }
 .ob-presence .ob-mark { width: 44px; height: 44px; font-size: 32px; border-radius: 10px; }
 .ob-presence > span { display: flex; flex-direction: column; justify-content: center; gap: 2px; line-height: 1.2; }
-.ob-presence small { font-size: 11px; color: var(--text-secondary); }
-.ob-presence > span b { font-size: 13px; color: var(--text-primary); }
+.ob-presence small { font-size: var(--fs-small); color: var(--text-secondary); }
+.ob-presence > span b { font-size: var(--fs-body); color: var(--text-primary); }
 .ob-presence > span small:last-child { color: #3ecf6e; }
 .ob-activity { display: inline-flex; align-items: center; gap: 4px; }   /* the activity line and its controller, as Discord draws a game */
 .ob-icon { display: flex; flex-direction: column; align-items: center; gap: 6px; }
@@ -185,7 +185,7 @@
 /* The segmented pick (also the KO Editor's Mod only / Mod and loadout) */
 .ob-seg { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid var(--panel-border); border-radius: 9px; background: var(--bg-dark); }
 .ob-seg button { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; border: 0; border-radius: 6px; background: transparent;
-  color: var(--text-secondary); font: 500 13px var(--font-primary); cursor: pointer; transition: color 0.15s, background 0.15s; }
+  color: var(--text-secondary); font: 500 var(--fs-body) var(--font-primary); cursor: pointer; transition: color 0.15s, background 0.15s; }
 .ob-seg button:hover { color: var(--text-primary); background: var(--quiet-hover); }
 .ob-seg button[aria-checked="true"] { color: var(--text-primary); background: rgba(255, 255, 255, 0.07); font-weight: 600; }
 .app .ob-seg button:focus-visible { outline: none !important; color: var(--text-primary); }   /* no loud ring: focus reads like hover */
@@ -193,25 +193,25 @@
 /* each pack says what it sounds like, so picking needs no listening */
 .ob-pref.ob-sound-band { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); grid-column: 1 / -1; }
 .ob-sound-pick { display: flex; flex-direction: column; gap: 6px; padding: 14px 16px 16px; border-right: 1px solid var(--panel-border); }
-.ob-sound-pick h3 { margin: 0; font-size: 15px; font-weight: 700; color: var(--text-primary); }
-.ob-sound-pick > p { margin: 0 0 4px; font-size: 13.5px; line-height: 1.5; color: var(--text-secondary); }
+.ob-sound-pick h3 { margin: 0; font-size: var(--fs-group); font-weight: 700; color: var(--text-primary); }
+.ob-sound-pick > p { margin: 0 0 4px; font-size: var(--fs-body); line-height: 1.5; color: var(--text-secondary); }
 .ob-sound-list { display: flex; flex-direction: column; gap: 2px; margin: 0 -8px; }
 .ob-sound-list button { display: flex; align-items: center; justify-content: space-between; gap: 10px; height: 32px; padding: 0 8px;
-  border: 0; border-radius: var(--quiet-radius); background: transparent; color: var(--text-secondary); font: 500 13px var(--font-primary); text-align: left; cursor: pointer;
+  border: 0; border-radius: var(--quiet-radius); background: transparent; color: var(--text-secondary); font: 500 var(--fs-body) var(--font-primary); text-align: left; cursor: pointer;
   transition: color 0.15s, background 0.15s; }
 .ob-sound-list button:hover { color: var(--text-primary); background: var(--quiet-hover); }
 .ob-sound-list button[aria-checked="true"] { color: var(--text-primary); background: rgba(255, 255, 255, 0.07); font-weight: 600; }
 .ob-sound-list button > span { display: inline-flex; align-items: center; gap: 9px; }
 .ob-sound-list button svg { flex: none; color: var(--text-secondary); }
 .ob-sound-list button[aria-checked="true"] svg { color: var(--text-primary); }
-.ob-sound-list small { font-size: 12.5px; font-weight: 400; color: var(--text-secondary); }
+.ob-sound-list small { font-size: var(--fs-small); font-weight: 400; color: var(--text-secondary); }
 .app .ob-sound-list button:focus-visible { outline: none !important; color: var(--text-primary); background: var(--quiet-hover); }
 .ob-sound-keys { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 16px; background: var(--bg-dark); }
 .ob-sound-keys > div { display: flex; gap: 8px; }
-.ob-sound-keys > p { margin: 0; font-size: 13px; color: var(--text-secondary); }
+.ob-sound-keys > p { margin: 0; font-size: var(--fs-body); color: var(--text-secondary); }
 .ob-key { width: 72px; height: 56px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; padding: 0; box-sizing: border-box;
   border: 1px solid var(--panel-border); border-radius: var(--quiet-radius); background: transparent; color: var(--text-primary);
-  font: 500 12.5px var(--font-primary); cursor: pointer; transition: background 0.15s, border-color 0.15s, transform 0.1s; }   /* the app's quiet button (.lo-text-btn), stood up */
+  font: 500 var(--fs-small) var(--font-primary); cursor: pointer; transition: background 0.15s, border-color 0.15s, transform 0.1s; }   /* the app's quiet button (.lo-text-btn), stood up */
 .ob-key:hover:not(:disabled) { background: var(--quiet-hover); border-color: rgba(255, 255, 255, 0.14); }
 .ob-key:active:not(:disabled) { transform: scale(0.95); }
 .ob-key:disabled { opacity: 0.5; cursor: default; }   /* Off: locked, each key showing a lock */
@@ -221,7 +221,7 @@
 html[data-motion="off"] .ob-key { transition: none; }
 
 /* Where they are: the five steps by name, the same five whatever the answers (Goal-gradient: the end in sight) */
-.fr-rail { display: flex; align-items: center; gap: 14px; margin: 0 auto 0 0; padding: 0; list-style: none; font-size: 12px; color: color-mix(in srgb, var(--text-secondary), transparent 35%); white-space: nowrap; }
+.fr-rail { display: flex; align-items: center; gap: 14px; margin: 0 auto 0 0; padding: 0; list-style: none; font-size: var(--fs-small); color: color-mix(in srgb, var(--text-secondary), transparent 35%); white-space: nowrap; }
 .fr-rail li { display: inline-flex; align-items: center; gap: 6px; }
 .fr-rail li::before { content: ''; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--panel-border); transition: background 0.2s; }
 .fr-rail li.is-done { color: var(--text-secondary); }

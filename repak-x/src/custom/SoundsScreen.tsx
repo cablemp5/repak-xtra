@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { open as pick } from '@tauri-apps/plugin-dialog'
-import { AudioLines, Box, Check, ChevronDown, FileAudio, FolderOpen, Lock, Play, Search, Square, Volume2, X } from 'lucide-react'
+import { AudioLines, Box, Check, ChevronDown, FileAudio, FolderOpen, Lock, Play, Search, Square, Undo2, Volume2, X } from 'lucide-react'
 import { getHeroImageById, useHeroImages } from '../utils/heroImages'
 import data from '../data/sound_slots.json'
 import { oldNames } from './heroAliases'
@@ -503,7 +503,6 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
           {query && <button type="button" className="lo-icon" aria-label="Clear search" title="Clear search" onClick={() => setQuery('')}><X size={13} /></button>}
         </label>
         <div className="lo-head-tools">
-          <span className="snd-total">{count ? <><b>{count}</b> of {SLOTS.length} replaced</> : 'Nothing replaced yet'}</span>
           <button type="button" data-snd-slot="folder" className={`lo-text-btn snd-add-folder${over === 'folder' ? ' is-over' : ''}`} disabled={clearing} onClick={() => void browseFolder()}
             title="Pick a folder of sounds, or drop one anywhere. Files named like a slot fill it, for example Double kill.wav"><FolderOpen size={16} aria-hidden />Add folder</button>
           {count > 0 && <button type="button" ref={clearBtn} className="lo-text-btn snd-clear-all" disabled={clearing || importing || Boolean(making)} onClick={() => setAskClear(true)}
@@ -560,10 +559,9 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
             return (
               <li key={s.id} data-snd-slot={s.id} className={`snd-slot${name ? ' is-set' : ''}${over === s.id ? ' is-over' : ''}`}
                 onClick={e => { if (!(e.target as HTMLElement).closest('button') && !busy && !clearing) void browse(s) }}>
-                <button type="button" className="snd-icon" tabIndex={-1} aria-hidden onMouseDown={e => e.preventDefault()} onClick={() => void play(s, kind)}
-                  disabled={needsKit || held || clearing} title={needsKit ? PREVIEW_KIT_HELP : previewLabel}>
+                <span className="snd-icon" aria-hidden>
                   {portrait ? <img src={portrait} alt="" /> : <Volume2 size={16} aria-hidden />}
-                </button>
+                </span>
                 <span className="snd-text">
                   <span className="snd-name">{s.name}{q && <span className="snd-in"> · {groupOf(s)}</span>}</span>
                   {busy ? <span className="snd-hint"><span className="t-shimmer">Reading {busy}</span></span>
@@ -582,7 +580,7 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
                       aria-label={`Play the in-game sound for ${slotLabel}`} aria-pressed={isGamePlaying}>
                       <AudioLines size={14} className="t-icon" data-icon="a" aria-hidden /><Square size={11} className="t-icon" data-icon="b" aria-hidden />
                     </button>
-                    <button type="button" className="lo-icon snd-revert" disabled={Boolean(busy) || clearing || Boolean(making)} onClick={() => void clear(s)} title="Use the in-game sound again" aria-label={`Revert ${slotLabel} to the in-game sound`}><X size={14} aria-hidden /></button>
+                    <button type="button" className="lo-icon snd-revert" disabled={Boolean(busy) || clearing || Boolean(making)} onClick={() => void clear(s)} title="Use the in-game sound again" aria-label={`Revert ${slotLabel} to the in-game sound`}><Undo2 size={14} aria-hidden /></button>
                   </>}
                   <span className="snd-pick" role="group" aria-label={`Choose a sound for ${slotLabel}`}>
                     <button type="button" className="snd-pick-btn" aria-label={`Built in for ${slotLabel}`} aria-haspopup="menu" aria-expanded={menuFor?.slot.id === s.id} disabled={Boolean(busy) || clearing}
