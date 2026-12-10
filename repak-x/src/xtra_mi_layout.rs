@@ -26,7 +26,7 @@ pub struct Relaid {
     pub(crate) complete: bool,
     /// Read whole today, but no older USMAP read them to tell whether they are in its layout
     untold: Vec<String>,
-    /// no older USMAP could be fetched, so unread and untold files may be told on a later try
+    /// an older USMAP the search came to could not be fetched, so unread and untold files may be told on a later try
     pub(crate) no_usmap: bool,
 }
 
@@ -70,6 +70,11 @@ fn decoded<'a>(json: &'a Value, moved: &HashSet<String>) -> Option<Vec<(&'a Valu
             (!raw || class_of(json, e).is_some_and(|c| !moved.contains(c))).then(|| (e.get("Data").unwrap_or(&Value::Null), e.get("Extras").unwrap_or(&Value::Null)))
         })
         .collect()
+}
+
+/// The classes of a decode's exports, None when one is not a native class (its layout is not in the mappings alone). Pure.
+fn classes_in(j: &Value) -> Option<Vec<String>> {
+    j.get("Exports")?.as_array()?.iter().map(|e| class_of(j, e).map(String::from)).collect()
 }
 
 /// decodes compare by values alone, since a rewrite gives moved structs new headers
@@ -138,6 +143,43 @@ fn old_reading_right(today: &Value, then: &Value, game: Option<&Value>) -> Optio
 /// The existing updater's preference when both layouts decode. The scanner never supplies Older.
 fn repair_preference(age: Age) -> Option<bool> {
     match age { Age::Older => Some(true), Age::Newer => Some(false), Age::Unknown => None }
+}
+
+/// What one older USMAP's decode tells of a file.
+#[derive(Debug, PartialEq)]
+enum Told {
+    Unread,
+    /// read whole in this layout too, with other values, and nothing tells which is right
+    Two,
+    /// would have counted as today's, had a newer older USMAP not read it whole with other values
+    StillTwo,
+    Settled,
+    /// in this older layout: to be rewritten (from `tell`, only asked for)
+    Rewritten,
+    Failed(String),
+}
+
+/// Of a file read whole by today's USMAP (`today`) or not (None), what the older decode `j` tells. `two`: a newer older USMAP read
+/// it whole with other values than today's and nothing told which is right. That stays so: an older one that reads it as
+/// today's do, or not whole, says nothing of the newer layout, so it never makes the file today's. Pure.
+fn tell(today: Option<&Value>, j: &Value, game: Option<&Value>, moved: &HashSet<String>, age: Age, two: Option<u64>) -> Told {
+    // read whole today and not with this USMAP: today's layout is right, unless a newer older one read it whole as well
+    let Some(then) = decoded(j, moved) else {
+        return match (today, two) {
+            (None, _) => Told::Unread,
+            (Some(_), Some(_)) => Told::StillTwo,
+            (Some(_), None) => Told::Settled,
+        };
+    };
+    if today.and_then(|t| decoded(t, moved)).is_some_and(|t| t == then) {
+        // the same in both layouts: nothing to rewrite
+        return if two.is_some() { Told::StillTwo } else { Told::Settled };
+    }
+    match today.map(|t| old_reading_right(t, j, game).or(repair_preference(age))) {
+        Some(Some(false)) => Told::Settled, // both read whole and today's reading is the right one
+        Some(None) => Told::Two,            // nothing tells which is: it stays untold
+        _ => Told::Rewritten,
+    }
 }
 
 fn decode(dir: &Path, rel: &str) -> Option<Value> {
@@ -214,8 +256,8 @@ pub(crate) async fn relayout(usmap: &str, mod_extract: &Path, rels: &[String], a
             return Err(UNREAD_COPIES.into());
         }
     }
-    // (package, today's decode when it read whole)
-    let mut pending: Vec<(String, Option<Value>)> = rels
+    // (package, today's decode when it read whole, the build of an older USMAP that read it whole with other values and nothing told which is right)
+    let mut pending: Vec<(String, Option<Value>, Option<u64>)> = rels
         .iter()
         .filter_map(|r| {
             // (a path listed twice finds the map empty the second time and is read again, as each one used to be)
@@ -224,7 +266,7 @@ pub(crate) async fn relayout(usmap: &str, mod_extract: &Path, rels: &[String], a
             if today.as_ref().is_some_and(|t| game.get(r).and_then(overrides).is_some_and(|g| overrides(t).as_ref() == Some(&g))) {
                 return None;
             }
-            (today.is_none() || age != Age::Newer || game.contains_key(r)).then(|| (r.clone(), today))
+            (today.is_none() || age != Age::Newer || game.contains_key(r)).then(|| (r.clone(), today, None))
         })
         .collect();
     lap(&format!("game copies and reading {} decodes", rels.len()));
@@ -235,13 +277,39 @@ pub(crate) async fn relayout(usmap: &str, mod_extract: &Path, rels: &[String], a
     let fixed_json = work.join("fixed_json");
     let _ = std::fs::remove_dir_all(&fixed_json);
     let mut read_any = false;
+    // an older USMAP that cannot be had ends the search: what is left stays untold and is asked again, never told by an older one
+    let mut missing = false;
+    // the classes of every file asked about (None when one is not known): an older USMAP that stores them, and all they hold, as
+    // one already asked does reads each file the same, so it is not asked again (a mod's materials: 8 decodes were 2 layouts)
+    let classes: Option<Vec<String>> = pending
+        .iter()
+        .map(|(r, today, _)| match today {
+            Some(t) => classes_in(t),
+            None => decode(&now_json, r).and_then(|j| classes_in(&j)),
+        })
+        .collect::<Option<Vec<Vec<String>>>>()
+        .map(|c| {
+            let mut c = c.concat();
+            c.sort();
+            c.dedup();
+            c
+        });
+    let mut asked: Vec<String> = Vec::new();
     for candidate in older_usmaps(build, (made > 0).then_some(made)).await {
-        if pending.is_empty() {
+        // what is left read whole in two layouts and no game copy tells which: no older USMAP can tell it, so none is asked
+        if pending.iter().all(|(r, _, two)| two.is_some() && game.get(r).and_then(overrides).is_none()) {
             break;
         }
-        let Some(old) = candidate.fetch().await else { continue };
+        let Some(old) = candidate.fetch().await else {
+            missing = true;
+            break;
+        };
         lap("older mappings fetched");
         read_any = true;
+        if let Some(a) = classes.as_ref().and_then(|c| asked.iter().find(|a| crate::xtra_usmap_diff::reads_alike(Path::new(a.as_str()), Path::new(&old), c))) {
+            log::info!("[vfx relayout] {}: reads these files as {} does, not asked again", usmap_build(&old).unwrap_or(0), usmap_build(a).unwrap_or(0));
+            continue;
+        }
         // what moved between this USMAP and today's: those structs get new headers, the exports' own are remapped
         let (pair, old_layout) = match (crate::xtra_usmap_diff::moved_between(Path::new(&old), Path::new(usmap)), crate::xtra_usmap_diff::layout(Path::new(&old)), &new_layout) {
             (Ok(m), Ok(l), Ok(_)) => (m, l),
@@ -253,30 +321,19 @@ pub(crate) async fn relayout(usmap: &str, mod_extract: &Path, rels: &[String], a
         moved.extend(pair.iter().cloned());
         lap("older mappings compared with today's");
         let (input, json) = (work.join("old"), work.join("old_json"));
-        let names: Vec<String> = pending.iter().map(|(r, _)| r.clone()).collect();
+        let names: Vec<String> = pending.iter().map(|(r, ..)| r.clone()).collect();
         stage_links(mod_extract, &input, &names)?;
         if to_json(&old, &input, &json, progress).await.is_err() {
             continue;
         }
+        asked.push(old.clone());
         lap("decode with older mappings");
         // each file is told on its own, several at a time, then taken in list order so the result is the same
-        enum Told {
-            Unread,
-            Settled,
-            Rewritten,
-            Failed(String),
-        }
-        let told: Vec<Told> = pending.par_iter().map(|(r, today)| {
+        let told: Vec<Told> = pending.par_iter().map(|(r, today, two)| {
             let Some(j) = decode(&json, r) else { return Told::Unread };
-            // read whole today: today's layout is right
-            let Some(then) = decoded(&j, &moved) else { return if today.is_none() { Told::Unread } else { Told::Settled } };
-            if today.as_ref().and_then(|t| decoded(t, &moved)).is_some_and(|t| t == then) {
-                return Told::Settled; // the same in both layouts: nothing to rewrite
-            }
-            match today.as_ref().map(|t| old_reading_right(t, &j, game.get(r)).or(repair_preference(age))) {
-                Some(Some(false)) => return Told::Settled, // both read whole and today's reading is the right one
-                Some(None) => return Told::Unread,         // nothing tells which is: it stays untold
-                _ => {}
+            match tell(today.as_ref(), &j, game.get(r), &moved, age, *two) {
+                Told::Rewritten => {}
+                told => return told,
             }
             // the file as the tool read it, headers and all: the moved structs' headers go, the exports' are remapped
             let mut same_layout = false;
@@ -298,11 +355,29 @@ pub(crate) async fn relayout(usmap: &str, mod_extract: &Path, rels: &[String], a
             }
         }).collect();
         let mut left = Vec::new();
-        for ((r, today), told) in std::mem::take(&mut pending).into_iter().zip(told) {
+        // what this USMAP told, in the app's log: (settled, rewritten, read whole in two layouts, kept untold against an older reading, unread)
+        let mut tally = [0usize; 5];
+        let this = usmap_build(&old);
+        for ((r, today, two), told) in std::mem::take(&mut pending).into_iter().zip(told) {
             match told {
-                Told::Unread => left.push((r, today)),
-                Told::Settled => {}
+                Told::Unread => {
+                    tally[4] += 1;
+                    left.push((r, today, two));
+                }
+                Told::Two => {
+                    tally[2] += 1;
+                    left.push((r, today, two.or(this)));
+                }
+                Told::StillTwo => {
+                    tally[3] += 1;
+                    if tally[3] <= 3 {
+                        log::info!("[vfx relayout] {r}: {} reads it as today's do or not whole, {} read it whole with other values: untold", this.unwrap_or(0), two.unwrap_or(0));
+                    }
+                    left.push((r, today, two));
+                }
+                Told::Settled => tally[0] += 1,
                 Told::Rewritten => {
+                    tally[1] += 1;
                     out.files.push(r);
                     out.old_build = out.old_build.or(usmap_build(&old));
                 }
@@ -315,21 +390,22 @@ pub(crate) async fn relayout(usmap: &str, mod_extract: &Path, rels: &[String], a
                 }
             }
         }
+        log::info!("[vfx relayout] {}: {} settled, {} rewritten, {} read whole in two layouts, {} kept untold, {} unread", this.unwrap_or(0), tally[0], tally[1], tally[2], tally[3], tally[4]);
         pending = left;
         lap("compare with the older reading");
     }
     // with an older USMAP that read nothing, a file that reads whole today counts as today's; with none to ask, that proves nothing
-    if old_first && read_any && !pending.is_empty() {
-        let names: Vec<String> = pending.iter().map(|(r, _)| r.clone()).collect();
+    if old_first && read_any && !missing && !pending.is_empty() {
+        let names: Vec<String> = pending.iter().map(|(r, ..)| r.clone()).collect();
         stage_links(mod_extract, &work.join("now"), &names)?;
         to_json(usmap, &work.join("now"), &now_json, progress).await?;
-        pending.retain(|(r, _)| decode(&now_json, r).filter(|j| decoded(j, &moved).is_some()).is_none());
+        pending.retain(|(r, ..)| decode(&now_json, r).filter(|j| decoded(j, &moved).is_some()).is_none());
         lap(&format!("decode {} files no older mappings read with today's", names.len()));
     }
     out.complete = pending.is_empty();
-    out.no_usmap = !out.complete && !read_any;
-    out.untold = pending.iter().filter(|(_, today)| today.is_some()).map(|(r, _)| r.clone()).collect();
-    out.unread = pending.into_iter().filter(|(_, today)| today.is_none()).map(|(r, _)| r).collect();
+    out.no_usmap = !out.complete && (!read_any || missing);
+    out.untold = pending.iter().filter(|(_, today, _)| today.is_some()).map(|(r, ..)| r.clone()).collect();
+    out.unread = pending.into_iter().filter(|(_, today, _)| today.is_none()).map(|(r, ..)| r).collect();
     if out.files.is_empty() {
         return Ok(out);
     }
@@ -568,6 +644,28 @@ mod tests {
         assert_eq!(old_reading_right(&old, &new, None), None);
         assert_eq!(old_reading_right(&old, &old, Some(&new)), None);
         assert_eq!([Older, Newer, Unknown].map(repair_preference), [Some(true), Some(false), None]);
+    }
+
+    #[test]
+    fn a_file_two_layouts_read_whole_stays_untold_whatever_an_older_one_says() {
+        // CatboyPantherBodyLights' materials (2026-12-10): 4008108's mappings read them whole with other values than today's, and
+        // 3962284's (from before 3984769 moved the overrides) do not read them whole, which made the scan call them today's
+        let mi = |two_sided: bool| json!({ "Exports": [{ "Data": [{ "Name": "BasePropertyOverrides", "StructType": "MaterialInstanceBasePropertyOverrides",
+            "Value": [{ "Name": "bOverride_TwoSided", "Value": true }, { "Name": "TwoSided", "Value": two_sided }] }] }] });
+        let raw = json!({ "Imports": [{ "ObjectName": "MaterialInstanceConstant" }], "Exports": [{ "$type": "UAssetAPI.ExportTypes.RawExport, UAssetAPI", "ClassIndex": -1 }] });
+        let moved: HashSet<String> = ["MaterialInstanceConstant".to_string()].into();
+        let (today, other) = (mi(true), mi(false));
+        use Age::Unknown;
+        assert_eq!(tell(Some(&today), &other, None, &moved, Unknown, None), Told::Two, "both whole, other values, nothing tells");
+        assert_eq!(tell(Some(&today), &other, None, &moved, Unknown, Some(4008108)), Told::Two);
+        assert_eq!(tell(Some(&today), &raw, None, &moved, Unknown, None), Told::Settled, "the newest older one does not read it: today's");
+        assert_eq!(tell(Some(&today), &raw, None, &moved, Unknown, Some(4008108)), Told::StillTwo, "an older one that does not read it says nothing of 4008108's");
+        assert_eq!(tell(Some(&today), &today, None, &moved, Unknown, None), Told::Settled, "read the same in both");
+        assert_eq!(tell(Some(&today), &today, None, &moved, Unknown, Some(4008108)), Told::StillTwo, "read as today's, not as 4008108's");
+        assert_eq!(tell(None, &other, None, &moved, Unknown, None), Told::Rewritten, "only the older one reads it whole");
+        assert_eq!(tell(None, &raw, None, &moved, Unknown, None), Told::Unread);
+        assert_eq!(tell(Some(&today), &other, Some(&other), &moved, Unknown, Some(4008108)), Told::Rewritten, "the game's copy matches the older reading");
+        assert_eq!(tell(Some(&today), &other, None, &moved, Age::Newer, None), Told::Settled, "the updater's preference for a newer mod");
     }
 
     #[tokio::test]
