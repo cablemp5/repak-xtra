@@ -34,6 +34,7 @@ import ModStateFilter, { matchesState, type ModState } from './custom/ModStateFi
 import './custom/keyboardClickables'
 import { cue } from './custom/sounds' // repakxtra: direct keyboard actions share the click cues
 import { dialogOpen } from './custom/hotkeys' // repakxtra: extra shortcuts
+import { useOpacityKeys } from './custom/WindowOpacity' // repakxtra
 import { modalOpen, topModal } from './custom/dialogFocus' // repakxtra: one "a dialog is open" contract for every shortcut
 import './custom/fpsMeter' // repakxtra: F3 frame rate counter
 import './custom/selectionScroll' // repakxtra: the clicked row stays put when the selection bar opens
@@ -3757,6 +3758,7 @@ function App() {
     await saveAllSettings(settings);
     setStatus('Settings saved');
   }
+  useOpacityKeys(windowOpacity, percent => saveAllSettings({ windowOpacity: percent })) // repakxtra
 
   /** Guards the startup update check against StrictMode's replay (see above). */
   const updateCheckRanRef = useRef(false)

@@ -63,6 +63,8 @@ export const SHORTCUT_GROUPS: { title: string; items: Shortcut[] }[] = [
       { keys: ['Ctrl', '-'], action: 'Zoom out' },
       { keys: ['Ctrl', '0'], action: 'Reset zoom' },
       { keys: ['F3'], action: 'Show / hide the frame rate counter' },
+      { keys: ['Ctrl', 'Shift', '↑ ↓'], action: 'Window opacity up or down by 5%' },
+      { keys: ['Ctrl', 'Shift', 'O'], action: 'Window opacity solid / your value' },
     ],
   },
   {

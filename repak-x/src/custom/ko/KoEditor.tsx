@@ -418,7 +418,25 @@ function Editor({ onInstall, onReplace, alert, blocked, shown }: KoEditorProps &
         </div>
       </section>
 
-      <aside className="ko-col ko-colors" aria-label="Colors">
+      <aside className="ko-col ko-colors" aria-label="Install and colors">
+        <div className="ko-out">
+          <label className="ko-label" htmlFor="ko-name">Name</label>
+          <input id="ko-name" className="ko-input" value={name} maxLength={60} onChange={e => save({ name: e.target.value })} disabled={!hero} />
+          <button type="button" className={`lo-text-btn ko-install${step ? ' is-working' : why ? ' is-locked' : ' is-primary'}`}
+            onClick={() => { if (!step) void install() }} aria-busy={Boolean(step)} aria-disabled={!step && Boolean(why)} disabled={Boolean(step) || Boolean(why)}
+            title={why ?? 'Choose installation options in the install window'} aria-describedby={why && !step ? 'ko-install-why' : undefined}>
+            {step ? <span key={step} className="t-text-in"><span className="t-shimmer">{step}</span></span>
+              : <span className="ko-btn-in">{why ? <Lock size={16} aria-hidden /> : <Download size={16} aria-hidden />}Install</span>}
+          </button>
+          {why && !step && <p id="ko-install-why" className="ko-note">{why}.</p>}
+          {taken?.name === name && !step && !why && (
+            <div className="ko-taken" role="alert">
+              <span>A mod named {name.trim()} is already installed. Replace it?</span>
+              <div><button type="button" className="lo-text-btn" onClick={() => { setTaken(null); cue('close') }}>Cancel</button>
+                <button type="button" className="lo-text-btn is-primary" onClick={() => void install(taken.path)}>Replace</button></div>
+            </div>
+          )}
+        </div>
         <div className="ko-col-head">
           <h2 className="ko-h">Colors</h2>
           {edited.length > 0 && <button type="button" className="fp-clear" onClick={() => { save({ colors: {}, hue: 0 }); cue('toggle') }}><RotateCcw size={12} aria-hidden />Reset all</button>}
@@ -461,24 +479,6 @@ function Editor({ onInstall, onReplace, alert, blocked, shown }: KoEditorProps &
           ])}
           {!roles.length && Array.from({ length: roleSkeleton.count }, (_, i) => <li key={i} className="ko-role is-ghost" aria-hidden="true" />)}
         </ul>
-        <div className="ko-out">
-          <label className="ko-label" htmlFor="ko-name">Name</label>
-          <input id="ko-name" className="ko-input" value={name} maxLength={60} onChange={e => save({ name: e.target.value })} disabled={!hero} />
-          <button type="button" className={`lo-text-btn ko-install${step ? ' is-working' : why ? ' is-locked' : ' is-primary'}`}
-            onClick={() => { if (!step) void install() }} aria-busy={Boolean(step)} aria-disabled={!step && Boolean(why)} disabled={Boolean(step) || Boolean(why)}
-            title={why ?? 'Choose installation options in the install window'} aria-describedby={why && !step ? 'ko-install-why' : undefined}>
-            {step ? <span key={step} className="t-text-in"><span className="t-shimmer">{step}</span></span>
-              : <span className="ko-btn-in">{why ? <Lock size={16} aria-hidden /> : <Download size={16} aria-hidden />}Install</span>}
-          </button>
-          {why && !step && <p id="ko-install-why" className="ko-note">{why}.</p>}
-          {taken?.name === name && !step && !why && (
-            <div className="ko-taken" role="alert">
-              <span>A mod named {name.trim()} is already installed. Replace it?</span>
-              <div><button type="button" className="lo-text-btn" onClick={() => { setTaken(null); cue('close') }}>Cancel</button>
-                <button type="button" className="lo-text-btn is-primary" onClick={() => void install(taken.path)}>Replace</button></div>
-            </div>
-          )}
-        </div>
       </aside>
     </div>
   )
