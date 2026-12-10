@@ -63,14 +63,30 @@ export function useAssetIndex() {
     // Toggling, installing or deleting a mod in the main window renames or
     // moves files in the mods folder, which the backend watcher reports to
     // every window. Debounced because one user action can produce a burst.
+    // repakxtra: a hidden window skips the rebuild (it opens every mod) and
+    // does it once when it is shown again.
     useEffect(() => {
         let timer: ReturnType<typeof setTimeout> | null = null
         let unlisten: (() => void) | null = null
         let cancelled = false
+        let skipped = false
+
+        const refresh = () => {
+            if (document.visibilityState === 'hidden') {
+                skipped = true
+                return
+            }
+            skipped = false
+            load(true)
+        }
+        const shown = () => {
+            if (document.visibilityState === 'visible' && skipped) refresh()
+        }
+        document.addEventListener('visibilitychange', shown)
 
         listen('mods_dir_changed', () => {
             if (timer) clearTimeout(timer)
-            timer = setTimeout(() => load(true), 700)
+            timer = setTimeout(refresh, 700)
         }).then(fn => {
             if (cancelled) fn()
             else unlisten = fn
@@ -78,6 +94,7 @@ export function useAssetIndex() {
 
         return () => {
             cancelled = true
+            document.removeEventListener('visibilitychange', shown)
             if (timer) clearTimeout(timer)
             if (unlisten) unlisten()
         }

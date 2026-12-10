@@ -1,5 +1,6 @@
 // repakxtra: the VFX Updater for one mod: rebuilds its materials and blueprints on the game's own files, then places the fix
 import { invoke } from '@tauri-apps/api/core'
+import { readJsonFile, writeJsonText } from './jsonFile'
 import { DEFAULT_FILTER, type ColorFilter } from './filter'
 import { retireUnsafe } from './prefs'
 import { namesMore, recordActivity } from '../crashTimeline'
@@ -596,7 +597,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
       return report
     }
     // convert only these, in place (the extract's list names every asset)
-    await invoke('vfx_write_json_file', { path: `${dirs.modExtract}/uasset_list.txt`, content: editable.map(p => rel(p).replace(/\.uasset$/i, '')).join('\n') })
+    await writeJsonText(`${dirs.modExtract}/uasset_list.txt`, editable.map(p => rel(p).replace(/\.uasset$/i, '')).join('\n'))
 
     // ---- 2: the mod's editable assets to JSON ----
     enter(2)
@@ -614,7 +615,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
       check()
       const key = assetKey(relativeTo(path, dirs.modJson))
       try {
-        const json = JSON.parse(await invoke<string>('vfx_read_json_file', { path }))
+        const json = await readJsonFile(path)
         // a 'maybe' (its first export was user data) is edited only when it holds a material instance after all
         if (maybe.has(key) && !isMaterialInstance(json)) notMine.add(key)
         else edits.set(key, { params: readModParams(json, filter), colors: readColors(json, filter), packages: packageImports(json) })
@@ -636,7 +637,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     // ---- 4: the game's own copies, cached per game build ----
     enter(4)
     let index: VanillaIndex = { have: [] }
-    try { index = JSON.parse(await invoke<string>('vfx_read_json_file', { path: dirs.vanillaIndex })) } catch { /* first run on this game build */ }
+    try { index = await readJsonFile(dirs.vanillaIndex) } catch { /* first run on this game build */ }
     // only extracted files are kept between runs: a file one extract missed is asked for again, never saved as absent for the build
     const have = new Set(index.have), absent = new Set<string>()
     const wanted = editable.map(p => assetKey(rel(p)))
@@ -659,7 +660,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
         .map(p => assetKey(relativeTo(p, dirs.vanillaJson))))
       fresh.filter(k => converted.has(k)).forEach(k => have.add(k))
     }
-    const saveIndex = () => invoke('vfx_write_json_file', { path: dirs.vanillaIndex, content: JSON.stringify({ have: [...have] }) })
+    const saveIndex = () => writeJsonText(dirs.vanillaIndex, JSON.stringify({ have: [...have] }))
     await saveIndex()
 
     enter(6)
@@ -670,7 +671,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
       const r = rel(p), key = assetKey(r)
       const e = edits.get(key)
       const jsonRel = r.replace(/\.uasset$/i, '.json')
-      const json = have.has(key) && e ? await invoke<string>('vfx_read_json_file', { path: `${dirs.vanillaJson}/${jsonRel}` }).then(JSON.parse).catch(() => null) : null
+      const json = have.has(key) && e ? await readJsonFile(`${dirs.vanillaJson}/${jsonRel}`).catch(() => null) : null
       if (absent.has(key)) { own.push(p); asset(p, 'added', 'Not in the game: the mod\'s own, kept as it was.') }
       else if (!e) { own.push(p); asset(p, 'failed', 'Its JSON could not be read: the mod\'s copy is kept, unfixed.') }
       else if (!json) {
@@ -704,7 +705,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
           own.push(p); asset(p, 'failed', `Its edits could not be carried (${notes.slice(0, 2).join(', ')}${notes.length > 2 ? ', and more' : ''}): the mod's copy is kept, unfixed.`)
         } else if (changed.length) {
           warn(`${stem(p)}: rebuilt on vanilla using supported parameters. Other creator edits are not proven preserved.`)
-          await invoke('vfx_write_json_file', { path: `${dirs.editedJson}/${jsonRel}`, content: JSON.stringify(json) })
+          await writeJsonText(`${dirs.editedJson}/${jsonRel}`, JSON.stringify(json))
           report.counts.changes += changed.length
           if (notes.length) report.lost = (report.lost ?? 0) + 1 // known edits left behind: partial, not whole
           asset(p, 'updated', `Rebuilt on the game's file with ${plural(changed.length, 'edit')}: ${changed.slice(0, 6).join(', ')}${changed.length > 6 ? `, and ${changed.length - 6} more` : ''}.${notes.length ? ` ${plural(notes.length, 'edit')} could not be carried.` : ''} Other creator edits are not proven preserved.`)

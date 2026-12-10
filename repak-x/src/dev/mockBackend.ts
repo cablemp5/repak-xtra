@@ -549,6 +549,14 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
       }
     }
   }, { shouldMockEvents: true })
+  // mockIPC drops the request options, so the Mod Updater's raw JSON writes (their path is in a header) are answered here
+  const internals = (window as any).__TAURI_INTERNALS__, mocked = internals.invoke
+  internals.invoke = (cmd: string, args: any, options: any) => {
+    if (cmd !== 'vfx_write_json_file') return mocked(cmd, args, options)
+    mock.__calls[cmd] = (mock.__calls[cmd] ?? 0) + 1
+    vfxFiles.set(decodeURIComponent(options?.headers?.path ?? ''), new TextDecoder().decode(args))
+    return Promise.resolve(null)
+  }
 }
 
 // the VFX Updater mock is a fake run with materials, Niagara systems and one missing; 'mock.vfxFail' fails the mod whose name holds the part given
@@ -628,12 +636,14 @@ function mockVfx(cmd: string, args: any): unknown {
         : { kind: 'material_instance', class: 'MaterialInstanceConstant', error: null }]))
     })
     case 'vfx_copy_uasset_files': return []
-    case 'vfx_write_json_file': vfxFiles.set(args.path, args.content); return null
-    case 'vfx_read_json_file': {
-      if (vfxFiles.has(args.path)) return vfxFiles.get(args.path)
-      if (/index\.json$/.test(args.path)) throw 'Failed to read JSON file: not found'
-      const i = Number(args.path.match(/_(\d+)\.json$/)?.[1] ?? 0)
-      return vfxJson(args.path.includes('vanilla_json'), i)
+    case 'vfx_read_json_file': { // the file's bytes, like the real command
+      const text = (): string => {
+        if (vfxFiles.has(args.path)) return vfxFiles.get(args.path)!
+        if (/index\.json$/.test(args.path)) throw 'Failed to read JSON file: not found'
+        const i = Number(args.path.match(/_(\d+)\.json$/)?.[1] ?? 0)
+        return vfxJson(args.path.includes('vanilla_json'), i)
+      }
+      return new TextEncoder().encode(text()).buffer
     }
     case 'vfx_convert_uassets_to_json': return vfxStep().then(() => {
       const list = (vfxFiles.get(`${args.inputDir}/uasset_list.txt`) ?? '').split('\n').filter(Boolean)

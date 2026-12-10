@@ -63,21 +63,24 @@ pub fn cleanup_vfx_temp_directories() -> Result<(), String> {
     Ok(())
 }
 
-/// Read a JSON file and return its contents as a string
+/// Read a JSON file and return its contents as UTF-8 bytes
 /// Strips UTF-8 BOM if present (UAssetTool sometimes outputs files with BOM)
-pub fn read_json_file(path: &str) -> Result<String, String> {
-    let mut content = fs::read_to_string(path)
-        .map_err(|e| format!("[VFX] Failed to read JSON file {}: {}", path, e))?;
-
-    // Strip UTF-8 BOM if present (repakxtra: in place, not a second copy of a file that can be tens of MB)
-    if content.starts_with('\u{FEFF}') {
-        content.drain(..'\u{FEFF}'.len_utf8());
+/// repakxtra: bytes, not a String, so the frontend gets the file raw and parses it once
+pub fn read_json_file(path: &str) -> Result<Vec<u8>, String> {
+    let mut bytes = fs::read(path).map_err(|e| format!("[VFX] Failed to read JSON file {}: {}", path, e))?;
+    // the same refusal read_to_string gave a file that is not UTF-8
+    if let Err(e) = std::str::from_utf8(&bytes) {
+        return Err(format!("[VFX] Failed to read JSON file {}: {}", path, e));
     }
-    Ok(content)
+    // Strip UTF-8 BOM if present
+    if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        bytes.drain(..3);
+    }
+    Ok(bytes)
 }
 
 /// Write content to a JSON file
-pub fn write_json_file(path: &str, content: &str) -> Result<(), String> {
+pub fn write_json_file(path: &str, content: &[u8]) -> Result<(), String> {
     // Ensure parent directory exists
     if let Some(parent) = Path::new(path).parent() {
         fs::create_dir_all(parent)
