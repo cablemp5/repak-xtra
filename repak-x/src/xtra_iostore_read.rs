@@ -6,7 +6,6 @@ use std::fs::File;
 use std::hash::{Hash, Hasher};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use aes::cipher::{BlockDecrypt, KeyInit};
@@ -122,23 +121,33 @@ impl Container {
     pub(crate) fn open(utoc: &Path, key: &[u8; 32]) -> Result<Container, String> {
         // the .ucas is stamped first and the .utoc's stamp and bytes come from one handle, so a file swapped meanwhile fails its check
         let ucas_stamp = file_stamp(&utoc.with_extension("ucas"));
-        let err = |e: std::io::Error| format!("{}: {e}", utoc.display());
-        let mut f = File::open(utoc).map_err(err)?;
-        let m = f.metadata().map_err(err)?;
-        let mut buf = Vec::new();
-        f.read_to_end(&mut buf).map_err(err)?;
-        let mut c = Self::parse(utoc, &buf, key).ok_or_else(|| format!("{} could not be read", utoc.display()))?;
-        c.stamp = (m.len(), m.modified().ok());
+        let mut f = File::open(utoc).map_err(|e| format!("{}: {e}", utoc.display()))?;
+        let m = f.metadata().map_err(|e| format!("{}: {e}", utoc.display()))?;
+        // only the header, the method names, and the directory index are read: the tables stay in the file until used
+        let len = m.len();
+        let mut read = |at: usize, n: usize| -> Option<Vec<u8>> {
+            if (at as u64).checked_add(n as u64)? > len {
+                return None;
+            }
+            f.seek(SeekFrom::Start(at as u64)).ok()?;
+            let mut out = vec![0u8; n];
+            f.read_exact(&mut out).ok()?;
+            Some(out)
+        };
+        let mut c = Self::parse(utoc, len, &mut read, key).ok_or_else(|| format!("{} could not be read", utoc.display()))?;
+        c.stamp = (len, m.modified().ok());
         c.ucas_stamp = ucas_stamp;
         Ok(c)
     }
 
-    fn parse(utoc: &Path, buf: &[u8], key: &[u8; 32]) -> Option<Container> {
-        if buf.len() < 144 || &buf[..16] != MAGIC {
+    /// The tables of a .utoc of `len` bytes, `read(at, n)` giving its bytes (None past its end, before allocating).
+    fn parse(utoc: &Path, len: u64, read: &mut dyn FnMut(usize, usize) -> Option<Vec<u8>>, key: &[u8; 32]) -> Option<Container> {
+        let buf = read(0, 144)?;
+        if &buf[..16] != MAGIC {
             return None;
         }
         let version = buf[16];
-        let g = |o: usize| u32_at(buf, o).map(|v| v as usize);
+        let g = |o: usize| u32_at(&buf, o).map(|v| v as usize);
         let (header, entries, block_count, block_entry) = (g(20)?, g(24)?, g(28)?, g(32)?);
         let (method_count, method_len, block_size, dir_size) = (g(36)?, g(40)?, g(44)? as u64, g(48)?);
         let flags = buf[80];
@@ -158,22 +167,23 @@ impl Container {
         }
         let blocks_at = p;
         p = p.checked_add(block_count.checked_mul(12)?)?;
-        let methods = buf.get(p..p.checked_add(method_count.checked_mul(method_len)?)?)?.chunks_exact(method_len.max(1))
+        let methods = read(p, method_count.checked_mul(method_len)?)?.chunks_exact(method_len.max(1))
             .map(|m| String::from_utf8_lossy(m.split(|&b| b == 0).next().unwrap_or_default()).to_string()).collect();
         p += method_count * method_len;
         if signed {
-            let hash = g(p)?;
+            let hash = u32_at(&read(p, 4)?, 0)? as usize;
             p = p.checked_add(4 + hash.checked_mul(2)?)?.checked_add(block_count.checked_mul(20)?)?;
         }
-        let dir = if indexed && dir_size > 0 { buf.get(p..p.checked_add(dir_size)?)?.to_vec() } else { Vec::new() };
-        let stored = dir.len();
-        let dir = plain_dir(dir, encrypted, key);
-        let dir_decrypted = encrypted && stored > 0 && buf.get(p..p + stored) != Some(&dir[..]);
+        let raw = if indexed && dir_size > 0 { read(p, dir_size)? } else { Vec::new() };
+        let dir = plain_dir(raw.clone(), encrypted, key);
+        let dir_decrypted = encrypted && !raw.is_empty() && raw != dir;
         // the tables before the directory are all inside the file
-        buf.get(..blocks_at + block_count * 12)?;
+        if (blocks_at + block_count * 12) as u64 > len {
+            return None;
+        }
         Some(Container {
             utoc: utoc.to_path_buf(), ucas: utoc.with_extension("ucas"), entries, ids_at, offlen_at, blocks_at, block_count,
-            block_size, partition_size, encrypted, methods, dir, dir_decrypted, ids: OnceLock::new(), stamp: (buf.len() as u64, None), ucas_stamp: None,
+            block_size, partition_size, encrypted, methods, dir, dir_decrypted, ids: OnceLock::new(), stamp: (len, None), ucas_stamp: None,
         })
     }
 
@@ -211,7 +221,7 @@ impl Container {
             return Some(Vec::new());
         }
         let mut out = Vec::new();
-        walk(&self.dir, &mut |raw, entry| out.push(ContainerFile { raw, entry }))?;
+        walk(&self.dir, &mut |raw, entry| out.push(ContainerFile { raw: raw.to_string(), entry }))?;
         Some(out)
     }
 
@@ -253,6 +263,26 @@ impl Container {
         self.read(be(&r[..5]), be(&r[5..]), key)
     }
 
+    /// The length of the chunk at a table entry.
+    pub(crate) fn entry_len(&self, entry: u32) -> Option<u64> {
+        if entry as usize >= self.entries {
+            return None;
+        }
+        Some(be(&self.toc_at((self.offlen_at + entry as usize * 10) as u64, 10)?[5..]))
+    }
+
+    /// Bytes `start..start + len` of the chunk at a table entry: only those blocks are read, None past the chunk's end.
+    pub(crate) fn read_entry_range(&self, entry: u32, start: u64, len: u64, key: &[u8; 32]) -> Option<Vec<u8>> {
+        if entry as usize >= self.entries {
+            return None;
+        }
+        let r = self.toc_at((self.offlen_at + entry as usize * 10) as u64, 10)?;
+        if start.checked_add(len)? > be(&r[5..]) {
+            return None;
+        }
+        self.read(be(&r[..5]) + start, len, key)
+    }
+
     pub(crate) fn read_chunk(&self, id: &ChunkId, key: &[u8; 32]) -> Option<Vec<u8>> {
         self.read_entry(self.entry_of(id)?, key)
     }
@@ -268,19 +298,22 @@ impl Container {
             return None;
         }
         let table = self.toc_at((self.blocks_at as u64) + first * 12, ((last - first + 1) * 12) as usize)?;
-        // grown block by block, each checked against its file first
-        let mut out = Vec::new();
+        let count = table.len() / 12;
+        // every block checked against its file before anything is read or allocated for it
+        let mut blocks = Vec::with_capacity(count);
         let mut files: HashMap<u64, (File, u64, u64)> = HashMap::new();
-        for e in table.as_chunks::<12>().0 {
+        for (i, e) in table.as_chunks::<12>().0.iter().enumerate() {
             let (at, size, raw, method) = (le(&e[..5]), le(&e[5..8]) as usize, le(&e[8..11]) as usize, e[11]);
             // every block but the last is a whole block, so the chunk's offset inside them holds
-            let last_block = out.len() as u64 + self.block_size >= (last - first + 1) * self.block_size;
-            if raw as u64 > self.block_size || (!last_block && raw as u64 != self.block_size) {
+            if raw as u64 > self.block_size || (i + 1 < count && raw as u64 != self.block_size) {
+                return None;
+            }
+            if method != 0 && !self.methods.get(method as usize - 1)?.eq_ignore_ascii_case("oodle") {
                 return None;
             }
             let part = if self.partition_size == u64::MAX { 0 } else { at / self.partition_size };
             let local = if part == 0 { at } else { at % self.partition_size };
-            let (file, file_len, file_left) = match files.entry(part) {
+            let (_, file_len, file_left) = match files.entry(part) {
                 std::collections::hash_map::Entry::Occupied(f) => f.into_mut(),
                 std::collections::hash_map::Entry::Vacant(v) => {
                     let path = if part == 0 { self.ucas.clone() } else {
@@ -301,24 +334,68 @@ impl Container {
                 return None;
             }
             *file_left = file_left.checked_sub(stored as u64)?;
-            let mut data = vec![0u8; stored];
-            file.seek(SeekFrom::Start(local)).ok()?;
-            file.read_exact(&mut data).ok()?;
-            if self.encrypted {
-                decrypt(key, &mut data);
-            }
-            data.truncate(size);
-            if method == 0 {
-                out.extend_from_slice(data.get(..raw)?);
-            } else if self.methods.get(method as usize - 1)?.eq_ignore_ascii_case("oodle") {
-                let start = out.len();
-                out.resize(start + raw, 0);
-                if oodle(&data, &mut out[start..])? != raw {
-                    return None;
-                }
-            } else {
+            // a stored block holds its raw bytes whole
+            if method == 0 && size < raw {
                 return None;
             }
+            blocks.push(Block { part, local, size, stored, raw, method });
+        }
+        // batches of a few MB keep a damaged chunk from growing the output far before it fails
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < count {
+            let mut j = i + 1;
+            let mut bytes = blocks[i].stored + blocks[i].raw;
+            while j < count && bytes + blocks[j].stored + blocks[j].raw <= BATCH {
+                bytes += blocks[j].stored + blocks[j].raw;
+                j += 1;
+            }
+            let batch = &blocks[i..j];
+            let mut input = vec![0u8; batch.iter().map(|b| b.stored).sum()];
+            let (mut k, mut pos) = (0, 0);
+            while k < batch.len() {
+                let mut m = k + 1;
+                let mut run = batch[k].stored;
+                while m < batch.len() && batch[m].part == batch[k].part && batch[m].local == batch[m - 1].local + batch[m - 1].stored as u64 {
+                    run += batch[m].stored;
+                    m += 1;
+                }
+                let (file, ..) = files.get_mut(&batch[k].part)?;
+                file.seek(SeekFrom::Start(batch[k].local)).ok()?;
+                file.read_exact(&mut input[pos..pos + run]).ok()?;
+                pos += run;
+                k = m;
+            }
+            let start = out.len();
+            out.resize(start + batch.iter().map(|b| b.raw).sum::<usize>(), 0);
+            // each block with its own stored bytes and its own part of the output
+            let mut work = Vec::with_capacity(batch.len());
+            let (mut ins, mut outs) = (&mut input[..], &mut out[start..]);
+            for b in batch {
+                let (one_in, rest_in) = std::mem::take(&mut ins).split_at_mut(b.stored);
+                let (one_out, rest_out) = std::mem::take(&mut outs).split_at_mut(b.raw);
+                work.push((b, one_in, one_out));
+                (ins, outs) = (rest_in, rest_out);
+            }
+            let one = |(b, data, dest): (&Block, &mut [u8], &mut [u8])| -> Option<()> {
+                if self.encrypted {
+                    decrypt(key, data);
+                }
+                let data = &data[..b.size];
+                if b.method == 0 {
+                    dest.copy_from_slice(&data[..b.raw]);
+                } else if oodle(data, dest)? != b.raw {
+                    return None;
+                }
+                Some(())
+            };
+            if work.iter().filter(|(b, ..)| b.method != 0).count() >= 4 {
+                use rayon::prelude::*;
+                work.into_par_iter().map(one).collect::<Option<Vec<()>>>()?;
+            } else {
+                work.into_iter().map(one).collect::<Option<Vec<()>>>()?;
+            }
+            i = j;
         }
         let skip = (offset - first * self.block_size) as usize;
         if out.len() < skip + len as usize {
@@ -329,6 +406,19 @@ impl Container {
         Some(out)
     }
 }
+
+/// A chunk's block checked against its file. `stored` is padded when encrypted, `method` is 0 or 1 + a method name's index.
+struct Block {
+    part: u64,
+    local: u64,
+    size: usize,
+    stored: usize,
+    raw: usize,
+    method: u8,
+}
+
+/// The bytes read and written per batch of blocks (more when one block alone is larger).
+const BATCH: usize = 16 << 20;
 
 /// Some tools mark a container encrypted but leave its index plain, so a plain index that reads is kept, as UAssetTool does.
 fn plain_dir(mut dir: Vec<u8>, encrypted: bool, key: &[u8; 32]) -> Vec<u8> {
@@ -344,27 +434,28 @@ fn file_stamp(path: &Path) -> Option<(u64, Option<std::time::SystemTime>)> {
     Some((m.len(), m.modified().ok()))
 }
 
-fn fstring(b: &[u8], o: &mut usize) -> Option<String> {
+/// A string of the index, borrowed from it when it is valid UTF-8 (most are), so the walk allocates once per wide name.
+fn fstring<'a>(b: &'a [u8], o: &mut usize) -> Option<std::borrow::Cow<'a, str>> {
     let n = i32::from_le_bytes(b.get(*o..*o + 4)?.try_into().ok()?);
     *o += 4;
     if n == 0 {
-        return Some(String::new());
+        return Some("".into());
     }
     if n > 0 {
         let n = n as usize;
-        let s = String::from_utf8_lossy(b.get(*o..*o + n - 1)?).to_string();
+        let s = String::from_utf8_lossy(b.get(*o..*o + n - 1)?);
         *o += n;
         Some(s)
     } else {
         let n = n.unsigned_abs() as usize;
         let w: Vec<u16> = b.get(*o..*o + (n - 1) * 2)?.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
         *o += n * 2;
-        Some(String::from_utf16_lossy(&w))
+        Some(String::from_utf16_lossy(&w).into())
     }
 }
 
-/// Walks a directory index, giving each file's raw path (see ContainerFile) and table entry.
-fn walk(b: &[u8], each: &mut dyn FnMut(String, u32)) -> Option<()> {
+/// Walks a directory index, giving each file's raw path and table entry, the path valid only during the call.
+fn walk(b: &[u8], each: &mut dyn FnMut(&str, u32)) -> Option<()> {
     let mut o = 0usize;
     let mount = fstring(b, &mut o)?;
     let read_u32 = |o: &mut usize| { let v = u32_at(b, *o); *o += 4; v };
@@ -397,24 +488,31 @@ fn walk(b: &[u8], each: &mut dyn FnMut(String, u32)) -> Option<()> {
         budget = budget.checked_sub(n).filter(|_| n <= MAX_PATH)?;
         Some(())
     };
-    // (directory, its parent's path ending in a slash); a directory is marked when it is queued, so each is queued once
-    let mut stack: Vec<(usize, Rc<str>)> = vec![(0, root.into())];
+    // (directory, parent path length): a popped directory sits below the last one walked, so its parent path is the buffer's start
+    let mut path = String::with_capacity(MAX_PATH * 2);
+    path.push_str(&root);
+    let mut stack: Vec<(usize, usize)> = vec![(0, root.len())];
     let mut seen = vec![false; dirs.len()];
     seen[0] = true;
     let mut file_steps = 0usize;
-    while let Some((d, path)) = stack.pop() {
+    while let Some((d, parent)) = stack.pop() {
         let [name, child, _, file] = dirs[d];
-        let here: Rc<str> = if name == NONE || d == 0 { path } else {
-            let here = format!("{path}{}/", strings.get(name as usize)?);
-            spend(here.len())?;
-            here.into()
-        };
+        path.truncate(parent);
+        if name != NONE && d != 0 {
+            let name = strings.get(name as usize)?;
+            spend(parent + name.len() + 1)?;
+            path.push_str(name);
+            path.push('/');
+        }
+        let here = path.len();
         let mut f = file;
         while f != NONE {
             let [fname, next, entry] = *files.get(f as usize)?;
-            let full = format!("{here}{}", strings.get(fname as usize)?);
-            spend(full.len())?;
-            each(full, entry);
+            let fname = strings.get(fname as usize)?;
+            spend(here + fname.len())?;
+            path.push_str(fname);
+            each(&path, entry);
+            path.truncate(here);
             f = next;
             file_steps += 1;
             if file_steps > files.len() {
@@ -427,7 +525,7 @@ fn walk(b: &[u8], each: &mut dyn FnMut(String, u32)) -> Option<()> {
                 return None;
             }
             seen[c as usize] = true;
-            stack.push((c as usize, here.clone()));
+            stack.push((c as usize, here));
             c = dirs[c as usize][2];
         }
     }
@@ -436,8 +534,13 @@ fn walk(b: &[u8], each: &mut dyn FnMut(String, u32)) -> Option<()> {
 
 /// Lowercase, Content as /game or /<plugin>, no extension. Also takes /Game paths and object paths (/Game/A/B.B).
 pub(crate) fn lookup_key(path: &str) -> String {
-    let lower = path.replace('\\', "/").to_lowercase();
-    let mut parts: Vec<&str> = Vec::new();
+    // the same as path.replace('\\', "/").to_lowercase(), in one pass for the plain ASCII paths containers hold
+    let lower = if path.is_ascii() {
+        path.bytes().map(|b| if b == b'\\' { '/' } else { b.to_ascii_lowercase() as char }).collect()
+    } else {
+        path.replace('\\', "/").to_lowercase()
+    };
+    let mut parts: Vec<&str> = Vec::with_capacity(16);
     for part in lower.split('/') {
         match part {
             ".." => { parts.pop(); }
@@ -454,10 +557,19 @@ pub(crate) fn lookup_key(path: &str) -> String {
     } else {
         parts.iter().position(|p| *p == "plugins").and_then(|p| content(p + 2)).map(|c| (c, parts[c - 1]))
     };
-    if let Some((c, root)) = root {
-        parts.splice(..=c, [root]);
+    let (first, rest) = match root {
+        Some((c, root)) => (Some(root), &parts[c + 1..]),
+        None => (None, &parts[..]),
+    };
+    let mut out = String::with_capacity(lower.len() + 8);
+    // "/" and the parts joined by "/"
+    for part in first.iter().chain(rest) {
+        out.push('/');
+        out.push_str(part);
     }
-    let mut out = format!("/{}", parts.join("/"));
+    if out.is_empty() {
+        out.push('/');
+    }
     for ext in [".uasset", ".umap"] {
         if out.ends_with(ext) {
             out.truncate(out.len() - ext.len());
@@ -471,6 +583,11 @@ pub(crate) fn lookup_key(path: &str) -> String {
         }
     }
     out
+}
+
+/// The same as s.to_ascii_lowercase().ends_with(suffix) for a lowercase ASCII suffix, without the copy.
+fn ends_with_ignore_case(s: &str, suffix: &str) -> bool {
+    s.len() >= suffix.len() && s.as_bytes()[s.len() - suffix.len()..].eq_ignore_ascii_case(suffix.as_bytes())
 }
 
 fn hashed(key: &str) -> u64 {
@@ -490,29 +607,41 @@ impl Index {
     /// The containers in the order given (later wins). A container that cannot be read is an error.
     #[allow(clippy::case_sensitive_file_extension_comparisons)] // the name is lowercased first
     pub(crate) fn open<P: AsRef<Path>>(utocs: impl IntoIterator<Item = P>, key: &[u8; 32]) -> Result<Index, String> {
-        let mut index = Index { containers: Vec::new(), packages: HashMap::new() };
-        for utoc in utocs {
-            let utoc = utoc.as_ref();
+        use rayon::prelude::*;
+        let utocs: Vec<PathBuf> = utocs.into_iter().map(|p| p.as_ref().to_path_buf()).collect();
+        // each container read and its packages keyed on its own thread, then put together in the order given
+        let read: Vec<Result<(Container, Vec<(u64, u32)>), String>> = utocs.par_iter().map(|utoc| {
             let c = Container::open(utoc, key)?;
-            let at = u32::try_from(index.containers.len()).map_err(|_| "too many containers".to_string())?;
-            let packages = &mut index.packages;
+            let mut packages = Vec::new();
             if !c.dir.is_empty() {
                 walk(&c.dir, &mut |raw, entry| {
-                    let lower = raw.to_ascii_lowercase();
-                    if lower.ends_with(".uasset") || lower.ends_with(".umap") {
-                        packages.insert(hashed(&lookup_key(&raw)), (at, entry));
+                    if ends_with_ignore_case(raw, ".uasset") || ends_with_ignore_case(raw, ".umap") {
+                        packages.push((raw.to_string(), entry));
                     }
                 }).ok_or_else(|| format!("{} has a damaged file list", utoc.display()))?;
             }
+            Ok((c, packages.into_par_iter().map(|(raw, entry)| (hashed(&lookup_key(&raw)), entry)).collect()))
+        }).collect();
+        let mut index = Index { containers: Vec::with_capacity(read.len()), packages: HashMap::new() };
+        // the first container in order that cannot be read is the error, as when they were read one by one
+        let read = read.into_iter().collect::<Result<Vec<_>, String>>()?;
+        index.packages.reserve(read.iter().map(|(_, p)| p.len()).sum());
+        for (c, packages) in read {
+            let at = u32::try_from(index.containers.len()).map_err(|_| "too many containers".to_string())?;
+            // in walk order, so within a container and across them the later one wins, as before
+            index.packages.extend(packages.into_iter().map(|(hash, entry)| (hash, (at, entry))));
             index.containers.push(c);
         }
         Ok(index)
     }
 
-    /// The game's containers (game_containers), indexed on first use and kept until a container changes.
+    /// The shared game index, opened without the lock held: a rayon thread waiting on the open could re-enter here.
     pub(crate) fn game(paks: &Path, key: &[u8; 32]) -> Result<Arc<Index>, String> {
         type Stamp = Vec<(PathBuf, u64, std::time::SystemTime)>;
-        static GAME: Mutex<Option<(PathBuf, Stamp, Arc<Index>)>> = Mutex::new(None);
+        type Kept = Option<(PathBuf, Stamp, [u8; 32], Result<Arc<Index>, String>, std::time::Instant)>;
+        static GAME: Mutex<Kept> = Mutex::new(None);
+        // a failure from a moment's lock on a file is tried again after this
+        const RETRY: std::time::Duration = std::time::Duration::from_secs(60);
         let now: Stamp = game_containers(paks).into_iter().filter_map(|p| {
             let m = std::fs::metadata(&p).ok()?;
             Some((p, m.len(), m.modified().ok()?))
@@ -520,15 +649,21 @@ impl Index {
         if now.is_empty() {
             return Err(format!("No game containers in {}", paks.display()));
         }
-        let mut slot = GAME.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((dir, was, index)) = slot.as_ref() {
-            if dir == paks && *was == now {
-                return Ok(index.clone());
-            }
+        let kept = |slot: &Kept| -> Option<Result<Arc<Index>, String>> {
+            let (dir, was, was_key, index, at) = slot.as_ref()?;
+            (dir == paks && *was == now && was_key == key && (index.is_ok() || at.elapsed() < RETRY)).then(|| index.clone())
+        };
+        if let Some(index) = kept(&GAME.lock().unwrap_or_else(|e| e.into_inner())) {
+            return index;
         }
-        let index = Arc::new(Index::open(now.iter().map(|(p, ..)| p), key)?);
-        *slot = Some((paks.to_path_buf(), now, index.clone()));
-        Ok(index)
+        let index = Index::open(now.iter().map(|(p, ..)| p), key).map(Arc::new);
+        let mut slot = GAME.lock().unwrap_or_else(|e| e.into_inner());
+        // a call that opened the same files meanwhile: its index is the one every caller shares
+        if let Some(Ok(theirs)) = kept(&slot) {
+            return Ok(theirs);
+        }
+        *slot = Some((paks.to_path_buf(), now, *key, index.clone(), std::time::Instant::now()));
+        index
     }
 
     pub(crate) fn containers(&self) -> &[Container] {
@@ -564,6 +699,7 @@ impl Index {
 
     /// The packages a package imports, as written (/Game/...), None when it is not there or not read.
     pub(crate) fn imports(&self, path: &str, key: &[u8; 32]) -> Option<Vec<String>> {
+        // the whole package, so a package damaged past its header gives None here as it does to package()
         package_imports(&self.package(path, key)?)
     }
 }
@@ -665,21 +801,36 @@ pub(crate) fn texture(pkg: &[u8]) -> Option<(usize, usize, Vec<u8>)> {
             return None;
         }
         let src = &pkg[data..after];
-        let mut px = vec![0u32; w * h];
-        let ok = match name {
-            "PF_BC7" => texture2ddecoder::decode_bc7(src, w, h, &mut px).is_ok(),
-            "PF_DXT5" => texture2ddecoder::decode_bc3(src, w, h, &mut px).is_ok(),
-            "PF_DXT1" => texture2ddecoder::decode_bc1(src, w, h, &mut px).is_ok(),
-            _ => { px.iter_mut().zip(src.as_chunks::<4>().0).for_each(|(p, c)| *p = u32::from_le_bytes(*c)); true }
-        };
-        if !ok {
-            return None;
-        }
-        // texture2ddecoder writes each pixel as a little-endian BGRA u32
-        let rgba = px.iter().flat_map(|p| { let [b, g, r, a] = p.to_le_bytes(); [r, g, b, a] }).collect();
-        return Some((w, h, rgba));
+        return Some((w, h, decode(name, block, src, w, h)?));
     }
     None
+}
+
+/// Pixel rows per parallel decode task: 4-row block bands are independent, so the result matches a serial decode.
+const BAND_ROWS: usize = 64;
+
+/// A texture's first mip as RGBA, `block` bytes per 4x4 block or 0 for plain BGRA.
+fn decode(format: &str, block: usize, src: &[u8], w: usize, h: usize) -> Option<Vec<u8>> {
+    use rayon::prelude::*;
+    let mut rgba = vec![0u8; w * h * 4];
+    let band_src = if block == 0 { w * 4 * BAND_ROWS } else { w.div_ceil(4) * block * BAND_ROWS / 4 };
+    let ok = rgba.par_chunks_mut(w * 4 * BAND_ROWS).zip(src.par_chunks(band_src)).all(|(dest, src)| {
+        let rows = dest.len() / (w * 4);
+        let mut px = vec![0u32; w * rows];
+        let ok = match format {
+            "PF_BC7" => texture2ddecoder::decode_bc7(src, w, rows, &mut px).is_ok(),
+            "PF_DXT5" => texture2ddecoder::decode_bc3(src, w, rows, &mut px).is_ok(),
+            "PF_DXT1" => texture2ddecoder::decode_bc1(src, w, rows, &mut px).is_ok(),
+            _ => { px.iter_mut().zip(src.as_chunks::<4>().0).for_each(|(p, c)| *p = u32::from_le_bytes(*c)); true }
+        };
+        // texture2ddecoder writes each pixel as a little-endian BGRA u32
+        for (d, p) in dest.as_chunks_mut::<4>().0.iter_mut().zip(&px) {
+            let [b, g, r, a] = p.to_le_bytes();
+            *d = [r, g, b, a];
+        }
+        ok
+    });
+    ok.then_some(rgba)
 }
 
 /// texture() as a PNG.
@@ -855,7 +1006,7 @@ mod tests {
             b.extend(fstr(s));
         }
         let mut out = Vec::new();
-        walk(&b, &mut |raw, e| out.push((raw, e))).unwrap();
+        walk(&b, &mut |raw, e| out.push((raw.to_string(), e))).unwrap();
         out.sort();
         assert_eq!(out, [("Marvel/Content/a.uasset".to_string(), 3), ("Marvel/b.ubulk".to_string(), 5)]);
         // a directory listed as its own child is refused, not walked forever
@@ -924,6 +1075,11 @@ mod tests {
     type Damage = Box<dyn Fn(&mut Made)>;
 
     fn made(data: &[u8], bs: usize) -> Made {
+        made_with(data, bs, None, 0)
+    }
+
+    /// made(), its blocks encrypted with `key` (each padded to 16 bytes) and `gap` bytes left between them.
+    fn made_with(data: &[u8], bs: usize, key: Option<&[u8; 32]>, gap: usize) -> Made {
         let blocks = data.len().div_ceil(bs);
         let mut dir = fstr("../../../Marvel/Content/");
         dir.extend(1u32.to_le_bytes());
@@ -938,20 +1094,31 @@ mod tests {
         for (at, v) in [(20, 144u32), (24, 1), (28, blocks as u32), (32, 12), (44, bs as u32), (48, dir.len() as u32)] {
             h[at..at + 4].copy_from_slice(&v.to_le_bytes());
         }
-        h[80] = 8;
+        h[80] = if key.is_some() { 8 | 2 } else { 8 };
         h[88..96].copy_from_slice(&u64::MAX.to_le_bytes());
         h.extend([1u8; 12]);
         h.extend(&0u64.to_be_bytes()[3..]);
         h.extend(&(data.len() as u64).to_be_bytes()[3..]);
+        let mut ucas = Vec::new();
         for i in 0..blocks {
-            let n = bs.min(data.len() - i * bs) as u64;
-            h.extend(&((i * bs) as u64).to_le_bytes()[..5]);
+            let part = &data[i * bs..data.len().min((i + 1) * bs)];
+            let n = part.len() as u64;
+            h.extend(&(ucas.len() as u64).to_le_bytes()[..5]);
             h.extend(&n.to_le_bytes()[..3]);
             h.extend(&n.to_le_bytes()[..3]);
             h.push(0);
+            let mut stored = part.to_vec();
+            if let Some(key) = key {
+                use aes::cipher::BlockEncrypt;
+                stored.resize(part.len().div_ceil(16) * 16, 0);
+                let cipher = aes::Aes256::new(key.into());
+                stored.as_chunks_mut::<16>().0.iter_mut().for_each(|c| cipher.encrypt_block(c.into()));
+            }
+            ucas.extend(stored);
+            ucas.extend(std::iter::repeat_n(0xEEu8, gap));
         }
         h.extend(dir);
-        Made { utoc: h, ucas: data.to_vec() }
+        Made { utoc: h, ucas }
     }
 
     fn write(dir: &Path, m: &Made) -> PathBuf {
@@ -973,6 +1140,239 @@ mod tests {
         assert_eq!(index.package("/Game/a", &[0; 32]).unwrap(), data);
         assert_eq!(index.chunk(&[1; 12], &[0; 32]).unwrap(), data);
         assert!(index.chunk(&[2; 12], &[0; 32]).is_none());
+    }
+
+    #[test]
+    fn many_blocks_read_whole_and_by_range_plain_encrypted_and_with_gaps() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data: Vec<u8> = (0..5000u32).map(|i| (i * 7 % 251) as u8).collect();
+        let key = [9u8; 32];
+        for (k, gap) in [(None, 0), (None, 5), (Some(&key), 0), (Some(&key), 3)] {
+            let m = made_with(&data, 64, k, gap);
+            let utoc = write(tmp.path(), &m);
+            let c = Container::open(&utoc, &key).unwrap();
+            assert_eq!(c.read_entry(0, &key).unwrap(), data, "{gap}");
+            assert_eq!(c.entry_len(0), Some(5000));
+            assert_eq!(c.read_entry_range(0, 100, 1000, &key).unwrap(), &data[100..1100]);
+            assert_eq!(c.read_entry_range(0, 4999, 1, &key).unwrap(), &data[4999..]);
+            assert!(c.read_entry_range(0, 4999, 2, &key).is_none(), "past the end");
+            assert!(c.read_entry_range(0, 0, 0, &key).is_none(), "empty");
+            assert!(c.read_entry_range(1, 0, 1, &key).is_none(), "no such entry");
+            // a damaged last block fails the whole read, but not a range that does not need it
+            let mut damaged = Made { utoc: m.utoc.clone(), ucas: m.ucas.clone() };
+            let last = DATA_AT + (data.len().div_ceil(64) - 1) * 12;
+            damaged.utoc[last + 11] = 3;
+            let c = Container::open(&write(tmp.path(), &damaged), &key).unwrap();
+            assert!(c.read_entry(0, &key).is_none());
+            assert_eq!(c.read_entry_range(0, 0, 640, &key).unwrap(), &data[..640]);
+        }
+    }
+
+    #[test]
+    fn imports_of_a_package_over_several_blocks_match_its_header() {
+        let tmp = tempfile::tempdir().unwrap();
+        let names = batch(&["/Game/A/NS_A", "NS_A"]);
+        let imports_at = SUMMARY + names.len();
+        let mut imports = batch(&["/Game/T/T_B", "/Script/Engine"]);
+        imports.extend([0u8; 8]);
+        let header = imports_at + imports.len();
+        let mut pkg = vec![0u8; SUMMARY];
+        pkg[4..8].copy_from_slice(&(header as u32).to_le_bytes());
+        pkg[48..52].copy_from_slice(&(imports_at as u32).to_le_bytes());
+        pkg.extend(names);
+        pkg.extend(imports);
+        pkg.extend((0..3000u32).map(|i| i as u8)); // the exports
+        // a header longer than a block and shorter than one
+        for bs in [64, 4096] {
+            let utoc = write(tmp.path(), &made(&pkg, bs));
+            let index = Index::open([&utoc], &[0; 32]).unwrap();
+            assert_eq!(index.imports("/Game/a", &[0; 32]), package_imports(&pkg), "{bs}");
+            assert_eq!(index.imports("/Game/a", &[0; 32]).unwrap(), ["/Game/T/T_B", "/Script/Engine"]);
+        }
+        // a header that claims more than the package holds
+        let mut long = pkg.clone();
+        long[4..8].copy_from_slice(&(pkg.len() as u32 + 1).to_le_bytes());
+        let utoc = write(tmp.path(), &made(&long, 64));
+        assert!(Index::open([&utoc], &[0; 32]).unwrap().imports("/Game/a", &[0; 32]).is_none());
+    }
+
+    #[test]
+    fn the_game_index_opened_from_inside_rayon_work_is_one_shared_index() {
+        use rayon::prelude::*;
+        let tmp = tempfile::tempdir().unwrap();
+        let data: Vec<u8> = (0..5000u32).map(|i| i as u8).collect();
+        write(tmp.path(), &made(&data, 64));
+        // many calls at once from rayon's own threads, while the index is opened on rayon too: none waits on itself
+        let all: Vec<Arc<Index>> = (0..64).into_par_iter().map(|_| Index::game(tmp.path(), &[0; 32]).unwrap()).collect();
+        assert!(all.iter().all(|i| Arc::ptr_eq(i, &all[0])), "every caller holds the one index");
+        assert!(Arc::ptr_eq(&Index::game(tmp.path(), &[0; 32]).unwrap(), &all[0]), "and it is kept");
+        assert_eq!(all[0].package("/Game/a", &[0; 32]).unwrap(), data);
+    }
+
+    /// A fixed-seed xorshift, so the random tests run the same every time.
+    fn next(s: &mut u64) -> u64 {
+        *s ^= *s << 13;
+        *s ^= *s >> 7;
+        *s ^= *s << 17;
+        *s
+    }
+
+    #[test]
+    fn bands_decode_to_the_same_pixels_as_the_whole_picture() {
+        let mut seed = 0x1234_5678_9abc_def0u64;
+        for (w, h) in [(4usize, 4usize), (1, 1), (70, 133), (256, 64), (13, 300), (128, 65), (64, 128)] {
+            for (name, block) in [("PF_BC7", 16), ("PF_DXT5", 16), ("PF_DXT1", 8), ("PF_B8G8R8A8", 0)] {
+                let size = if block == 0 { w * h * 4 } else { w.div_ceil(4) * h.div_ceil(4) * block };
+                let src: Vec<u8> = (0..size).map(|_| next(&mut seed) as u8).collect();
+                let mut px = vec![0u32; w * h];
+                let ok = match name {
+                    "PF_BC7" => texture2ddecoder::decode_bc7(&src, w, h, &mut px).is_ok(),
+                    "PF_DXT5" => texture2ddecoder::decode_bc3(&src, w, h, &mut px).is_ok(),
+                    "PF_DXT1" => texture2ddecoder::decode_bc1(&src, w, h, &mut px).is_ok(),
+                    _ => { px.iter_mut().zip(src.as_chunks::<4>().0).for_each(|(p, c)| *p = u32::from_le_bytes(*c)); true }
+                };
+                let whole: Option<Vec<u8>> = ok.then(|| px.iter().flat_map(|p| { let [b, g, r, a] = p.to_le_bytes(); [r, g, b, a] }).collect());
+                assert_eq!(decode(name, block, &src, w, h), whole, "{name} {w}x{h}");
+            }
+        }
+    }
+
+    /// lookup_key as it was before it was made faster, to check the faster one gives the same keys.
+    fn lookup_key_reference(path: &str) -> String {
+        let lower = path.replace('\\', "/").to_lowercase();
+        let mut parts: Vec<&str> = Vec::new();
+        for part in lower.split('/') {
+            match part {
+                ".." => { parts.pop(); }
+                "" | "." => {}
+                p => parts.push(p),
+            }
+        }
+        let content = |from: usize| parts.iter().skip(from).position(|p| *p == "content").map(|c| c + from);
+        let root = if path.starts_with('/') {
+            None
+        } else if parts.get(1) == Some(&"content") {
+            Some((1, if parts[0] == "engine" { "engine" } else { "game" }))
+        } else {
+            parts.iter().position(|p| *p == "plugins").and_then(|p| content(p + 2)).map(|c| (c, parts[c - 1]))
+        };
+        if let Some((c, root)) = root {
+            parts.splice(..=c, [root]);
+        }
+        let mut out = format!("/{}", parts.join("/"));
+        for ext in [".uasset", ".umap"] {
+            if out.ends_with(ext) {
+                out.truncate(out.len() - ext.len());
+                return out;
+            }
+        }
+        if let Some(slash) = out.rfind('/') {
+            if let Some(dot) = out[slash..].find('.') {
+                out.truncate(slash + dot);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn faster_lookup_keys_are_the_same_keys() {
+        let tokens = ["/", "\\", "..", ".", "Marvel", "Content", "content", "Plugins", "Engine", "Game", "Fx", "A.B", ".uasset",
+            ".UMAP", ".umap", "x", "É", "İ", "ß", "Ω", "../", "T_A", " ", "ǅ"];
+        let mut seed = 0xdead_beef_cafe_f00du64;
+        for _ in 0..20_000 {
+            let n = 1 + next(&mut seed) as usize % 12;
+            let path: String = (0..n).map(|_| tokens[next(&mut seed) as usize % tokens.len()]).collect();
+            assert_eq!(lookup_key(&path), lookup_key_reference(&path), "{path:?}");
+        }
+        for path in ["", "/", "..", "Marvel/Content", "/Game/A/B.B", "Engine/Content/E.uasset", "a\\b\\Content\\c.umap"] {
+            assert_eq!(lookup_key(path), lookup_key_reference(path), "{path:?}");
+        }
+    }
+
+    /// One random change to some bytes: flipped bytes, a field set to an edge value, a cut, or bytes put in.
+    fn mutate(b: &mut Vec<u8>, seed: &mut u64) {
+        if b.is_empty() {
+            b.push(next(seed) as u8);
+            return;
+        }
+        let at = next(seed) as usize % b.len();
+        match next(seed) % 6 {
+            0 => (0..1 + next(seed) % 8).for_each(|_| { let i = next(seed) as usize % b.len(); b[i] ^= 1 << (next(seed) % 8) }),
+            1 | 2 => {
+                // the header's fields are where damage does most, so it is picked more often
+                let at = if next(seed) % 2 == 0 { (next(seed) as usize % 40) * 4 } else { at & !3 };
+                let v = [0, 1, 12, 0x7fff_ffff, 0x8000_0000, u32::MAX, next(seed) as u32][next(seed) as usize % 7];
+                if at + 4 <= b.len() {
+                    b[at..at + 4].copy_from_slice(&v.to_le_bytes());
+                }
+            }
+            3 => b.truncate(at),
+            4 => { let n = next(seed) as usize % 64; b.splice(at..at, (0..n).map(|_| next(seed) as u8)); }
+            _ => b[at] = next(seed) as u8,
+        }
+    }
+
+    /// Everything the reader does with a container, on one that may be damaged: it may fail, but never panic.
+    fn exercise(utoc: &Path, key: &[u8; 32], seed: &mut u64) {
+        if let Ok(c) = Container::open(utoc, key) {
+            let files = c.files();
+            let mut entries: Vec<u32> = (0..c.entries.min(4) as u32).collect();
+            entries.extend(files.iter().flatten().take(4).map(|f| f.entry));
+            if c.entries > 0 {
+                entries.extend((0..4).map(|_| (next(seed) % c.entries as u64) as u32));
+            }
+            for e in entries {
+                let _ = c.read_entry(e, key);
+                let _ = c.read_entry_range(e, next(seed) % 256, 1 + next(seed) % 256, key);
+                let _ = c.chunk_id(e).map(|id| c.entry_of(&id));
+            }
+        }
+        if let Ok(index) = Index::open([utoc], key) {
+            let raws: Vec<String> = index.containers().iter().flat_map(|c| c.files().unwrap_or_default()).take(8).map(|f| f.raw).collect();
+            for raw in raws.iter().map(String::as_str).chain(["/Game/a"]) {
+                let _ = (index.has(raw), index.png(raw, key), index.imports(raw, key));
+            }
+            let _ = index.chunk(&[1; 12], key);
+        }
+    }
+
+    #[test]
+    fn mutated_containers_and_packages_fail_without_a_panic() {
+        let tmp = tempfile::tempdir().unwrap();
+        let key = [3u8; 32];
+        let data: Vec<u8> = (0..3000u32).map(|i| (i * 13 % 256) as u8).collect();
+        let bases = [made_with(&data, 64, None, 0), made_with(&data, 64, Some(&key), 7), made(&data, 1024)];
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        for round in 0..900 {
+            let base = &bases[round % bases.len()];
+            let mut m = Made { utoc: base.utoc.clone(), ucas: base.ucas.clone() };
+            for _ in 0..1 + next(&mut seed) % 3 {
+                mutate(&mut m.utoc, &mut seed);
+            }
+            if next(&mut seed) % 4 == 0 {
+                mutate(&mut m.ucas, &mut seed);
+            }
+            exercise(&write(tmp.path(), &m), &key, &mut seed);
+        }
+        // the package readers, on damaged headers and textures
+        let names = batch(&["/Game/A/NS_A", "NS_A"]);
+        let mut pkg = vec![0u8; SUMMARY];
+        let header = SUMMARY + names.len() + batch(&["/Game/T"]).len() + 4;
+        pkg[4..8].copy_from_slice(&(header as u32).to_le_bytes());
+        pkg[48..52].copy_from_slice(&((SUMMARY + names.len()) as u32).to_le_bytes());
+        pkg.extend(names);
+        pkg.extend(batch(&["/Game/T"]));
+        pkg.extend([0u8; 4]);
+        assert!(package_imports(&pkg).is_some());
+        for base in [pkg, bc7_package(8, 8, 8), bc7_package(64, 4, 64)] {
+            for _ in 0..2000 {
+                let mut p = base.clone();
+                for _ in 0..1 + next(&mut seed) % 3 {
+                    mutate(&mut p, &mut seed);
+                }
+                let _ = (package_names(&p), package_imports(&p), texture_png(&p));
+            }
+        }
     }
 
     #[test]
@@ -1156,6 +1556,155 @@ mod tests {
         assert!(imports.iter().filter(|i| i.starts_with("/Game/")).all(|i| index.has(i)), "{imports:?}");
     }
 
+    /// A UI texture's name (T_ or img_ under /Game/Marvel/UI).
+    fn ui_texture(key: &str, raw: &str) -> bool {
+        let name = key.rsplit('/').next().unwrap_or("");
+        key.starts_with("/game/marvel/ui/") && (name.starts_with("t_") || name.starts_with("img_")) && raw.ends_with(".uasset")
+    }
+
+    /// Every container's file list in order and the PNG bytes of UI textures, as text: one line per file or picture.
+    fn snapshot(index: &Index, pictures: usize) -> String {
+        use sha2::{Digest, Sha256};
+        let mut out = String::new();
+        let mut ui = Vec::new();
+        for c in index.containers() {
+            out.push_str(&format!("# {}\n", c.utoc().file_name().unwrap().to_string_lossy()));
+            for f in c.files().expect("a readable file list") {
+                out.push_str(&format!("{}\t{}\n", f.raw, f.entry));
+                let k = lookup_key(&f.raw);
+                assert_eq!(k, lookup_key_reference(&f.raw), "{}", f.raw);
+                if ui_texture(&k, &f.raw) {
+                    ui.push(f.raw);
+                }
+            }
+        }
+        ui.sort();
+        ui.dedup();
+        let mut done = 0;
+        for raw in ui {
+            if let Some(png) = index.png(&raw, &aes_key()) {
+                let hash: String = Sha256::digest(&png).iter().map(|b| format!("{b:02x}")).collect();
+                out.push_str(&format!("png {raw}\t{}\t{hash}\n", png.len()));
+                done += 1;
+                if done == pictures {
+                    break;
+                }
+            }
+        }
+        assert_eq!(done, pictures, "enough UI textures read to PNG");
+        out
+    }
+
+    /// REPAKXTRA_SNAPSHOT_OUT writes the snapshot, REPAKXTRA_SNAPSHOT_BASE compares it with one written before.
+    #[test]
+    #[ignore = "reads the installed game"]
+    fn real_game_lists_and_pictures_match_a_saved_snapshot() {
+        let Some(index) = game() else { return };
+        let now = snapshot(&index, 60);
+        if let Some(out) = std::env::var_os("REPAKXTRA_SNAPSHOT_OUT") {
+            std::fs::write(out, &now).unwrap();
+        }
+        if let Some(base) = std::env::var_os("REPAKXTRA_SNAPSHOT_BASE") {
+            let was = std::fs::read_to_string(base).unwrap();
+            let diff = was.lines().zip(now.lines()).find(|(a, b)| a != b);
+            assert!(was == now, "{} lines before, {} now, first difference {diff:?}", was.lines().count(), now.lines().count());
+        }
+    }
+
+    /// mutated_containers_and_packages_fail_without_a_panic on the game's own small containers, copied to a scratch folder.
+    #[test]
+    #[ignore = "reads the installed game"]
+    fn real_game_mutated_containers_fail_without_a_panic() {
+        if !Path::new(PAKS).is_dir() {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let key = aes_key();
+        let mut seed = 0x0123_4567_89ab_cdefu64;
+        for name in ["pakchunkMovies-Windows", "global", "pakchunkVFX-Windows"] {
+            let utoc = std::fs::read(Path::new(PAKS).join(format!("{name}.utoc"))).unwrap();
+            // the VFX container's .ucas is large: left out, so its reads fail at the file, and its tables are what is tried
+            let ucas = if name.contains("VFX") { Vec::new() } else { std::fs::read(Path::new(PAKS).join(format!("{name}.ucas"))).unwrap() };
+            let base = Made { utoc, ucas };
+            assert!(Container::open(&write(tmp.path(), &base), &key).is_ok(), "{name} reads as copied");
+            for _ in 0..150 {
+                let mut m = Made { utoc: base.utoc.clone(), ucas: base.ucas.clone() };
+                for _ in 0..1 + next(&mut seed) % 3 {
+                    mutate(&mut m.utoc, &mut seed);
+                }
+                if next(&mut seed) % 4 == 0 {
+                    mutate(&mut m.ucas, &mut seed);
+                }
+                exercise(&write(tmp.path(), &m), &key, &mut seed);
+            }
+        }
+    }
+
+    // benches print "BENCH <name> <ms>" for bench.ps1, each in a fresh process so the index opens cold
+    fn bench_ms(name: &str, t: std::time::Instant) {
+        eprintln!("BENCH {name} {:.3}", t.elapsed().as_secs_f64() * 1000.0);
+    }
+
+    /// UI textures that read to PNG, in a fixed order (the snapshot's).
+    fn bench_ui(index: &Index) -> Vec<String> {
+        let mut ui = Vec::new();
+        for c in index.containers() {
+            for f in c.files().unwrap() {
+                let k = lookup_key(&f.raw);
+                let name = k.rsplit('/').next().unwrap_or("");
+                if k.starts_with("/game/marvel/ui/") && (name.starts_with("t_") || name.starts_with("img_")) && f.raw.ends_with(".uasset") {
+                    ui.push(f.raw);
+                }
+            }
+        }
+        ui.sort();
+        ui.dedup();
+        ui
+    }
+
+    #[test]
+    #[ignore = "bench: reads the installed game"]
+    fn bench_game_open() {
+        let t = std::time::Instant::now();
+        let index = Index::game(Path::new(PAKS), &aes_key()).unwrap();
+        bench_ms("game_open", t);
+        assert!(index.containers().len() >= 25);
+    }
+
+    #[test]
+    #[ignore = "bench: reads the installed game"]
+    fn bench_list_files() {
+        let index = Index::game(Path::new(PAKS), &aes_key()).unwrap();
+        let t = std::time::Instant::now();
+        let total: usize = index.containers().iter().map(|c| c.files().unwrap().len()).sum();
+        bench_ms("list_files", t);
+        assert!(total > 100_000);
+    }
+
+    #[test]
+    #[ignore = "bench: reads the installed game"]
+    fn bench_chunk_read() {
+        // the largest package of the character container (tens of MB, about a thousand blocks)
+        let index = Index::game(Path::new(PAKS), &aes_key()).unwrap();
+        let c = index.containers().iter().find(|c| c.utoc().to_string_lossy().contains("pakchunkCharacter")).unwrap();
+        let table = c.toc_at(c.offlen_at as u64, c.entries * 10).unwrap();
+        let big = (0..c.entries).map(|e| (be(&table[e * 10 + 5..e * 10 + 10]), e)).filter(|(n, _)| *n <= 64 << 20).max().unwrap().1 as u32;
+        let t = std::time::Instant::now();
+        let data = c.read_entry(big, &aes_key()).unwrap();
+        bench_ms("chunk_read", t);
+        assert!(data.len() > 1 << 20);
+    }
+
+    #[test]
+    #[ignore = "bench: reads the installed game"]
+    fn bench_png_50() {
+        let index = Index::game(Path::new(PAKS), &aes_key()).unwrap();
+        let ui = bench_ui(&index);
+        let t = std::time::Instant::now();
+        let n = ui.iter().filter_map(|raw| index.png(raw, &aes_key())).take(50).count();
+        bench_ms("png_50", t);
+        assert_eq!(n, 50);
+    }
     #[test]
     #[ignore = "reads the installed game, and UAssetTool"]
     fn real_game_lists_the_same_files_as_uasset_tool() {
