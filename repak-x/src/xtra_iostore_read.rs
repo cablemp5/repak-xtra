@@ -439,22 +439,37 @@ fn ucas_parts(utoc: &Path) -> impl Iterator<Item = PathBuf> + '_ {
 
 /// Size and ns time of the .utoc and each .ucas part, the one identity rule for every game cache, an error without a .ucas.
 pub(crate) fn generation(utoc: &Path) -> Result<Vec<(u64, u64)>, String> {
+    let out = stamps(utoc);
+    let name = utoc.file_name().unwrap_or_default().to_string_lossy();
+    match out.len() {
+        0 => Err(format!("{name} cannot be read")),
+        1 => Err(format!("{name} has no .ucas beside it")),
+        _ => Ok(out),
+    }
+}
+
+/// generation without the check: whatever parts are there, empty when the .utoc cannot be read.
+fn stamps(utoc: &Path) -> Vec<(u64, u64)> {
     let stamp = |p: &Path| -> Option<(u64, u64)> {
         let m = std::fs::metadata(p).ok()?;
         Some((m.len(), u64::try_from(m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos()).ok()?))
     };
-    let name = utoc.file_name().unwrap_or_default().to_string_lossy();
-    let mut out = vec![stamp(utoc).ok_or_else(|| format!("{name} cannot be read"))?];
-    out.extend(ucas_parts(utoc).map_while(|p| stamp(&p)));
-    if out.len() < 2 {
-        return Err(format!("{name} has no .ucas beside it"));
-    }
-    Ok(out)
+    std::iter::once(utoc.to_path_buf()).chain(ucas_parts(utoc)).map_while(|p| stamp(&p)).collect()
 }
 
-/// The generation of every container in `paks`, in game order. An error names one without its payload.
+/// The generation of every container in `paks`, in game order. An error names a game container without its payload.
 pub(crate) fn game_generation(paks: &Path) -> Result<Vec<(PathBuf, Vec<(u64, u64)>)>, String> {
-    game_containers(paks).into_iter().map(|p| generation(&p).map(|g| (p, g))).collect()
+    game_containers(paks)
+        .into_iter()
+        // a half-copied mod is not mounted, and its .ucas arriving adds it here, so the generation still moves
+        .filter(|p| p.with_extension("ucas").exists() || p.file_name().is_some_and(|n| crate::xtra_broken::is_game_container(&n.to_string_lossy())))
+        .map(|p| generation(&p).map(|g| (p, g)))
+        .collect()
+}
+
+/// Every container's parts as they are, missing ones included: a cache key that moves with any file and never fails.
+pub(crate) fn game_stamps(paks: &Path) -> Vec<(PathBuf, Vec<(u64, u64)>)> {
+    game_containers(paks).into_iter().map(|p| { let s = stamps(&p); (p, s) }).collect()
 }
 
 /// game_generation as one number, for a cache folder's name.
@@ -1292,10 +1307,24 @@ pub(crate) mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let slot = Mutex::new(None);
         write(tmp.path(), &made(&[1, 2, 3], 64));
-        std::fs::write(tmp.path().join("z.utoc"), made(&[4, 5, 6], 64).utoc).unwrap();
-        let e = Index::game_in(&slot, tmp.path(), &[0; 32], &opened).err().expect("never an index without z");
-        assert!(e.contains("z.utoc"), "{e}");
-        std::fs::write(tmp.path().join("z.ucas"), made(&[4, 5, 6], 64).ucas).unwrap();
+        std::fs::write(tmp.path().join("pakchunk9-Windows.utoc"), made(&[4, 5, 6], 64).utoc).unwrap();
+        let e = Index::game_in(&slot, tmp.path(), &[0; 32], &opened).err().expect("never an index without pakchunk9");
+        assert!(e.contains("pakchunk9-Windows.utoc"), "{e}");
+        std::fs::write(tmp.path().join("pakchunk9-Windows.ucas"), made(&[4, 5, 6], 64).ucas).unwrap();
+        assert_eq!(Index::game_in(&slot, tmp.path(), &[0; 32], &opened).unwrap().containers().len(), 2);
+    }
+
+    #[test]
+    fn a_half_copied_mod_in_paks_neither_fails_the_game_index_nor_goes_unseen() {
+        let tmp = tempfile::tempdir().unwrap();
+        let slot = Mutex::new(None);
+        write(tmp.path(), &made(&[1, 2, 3], 64));
+        std::fs::write(tmp.path().join("z_mod_P.utoc"), made(&[4, 5, 6], 64).utoc).unwrap();
+        let first = Index::game_in(&slot, tmp.path(), &[0; 32], &opened).unwrap();
+        assert_eq!(first.containers().len(), 1);
+        let key = generation_hash(&game_stamps(tmp.path()));
+        std::fs::write(tmp.path().join("z_mod_P.ucas"), made(&[4, 5, 6], 64).ucas).unwrap();
+        assert_ne!(generation_hash(&game_stamps(tmp.path())), key, "the KO cache key moves when its .ucas lands");
         assert_eq!(Index::game_in(&slot, tmp.path(), &[0; 32], &opened).unwrap().containers().len(), 2);
     }
 
