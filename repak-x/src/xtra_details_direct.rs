@@ -39,7 +39,7 @@ fn direct_utoc(utoc: &Path) -> Option<Vec<UtocFileEntry>> {
     let entries = c.unique_entries()?;
     files.sort_by_key(|f| f.entry);
     if files.is_empty()
-        || files.iter().any(|f| f.entry as usize >= entries || f.raw.starts_with("Game/") || f.raw.starts_with('/'))
+        || files.iter().any(|f| f.entry as usize >= entries || tool_rewrites(&f.raw))
         || files.windows(2).any(|w| w[0].entry == w[1].entry)
     {
         return None;
@@ -54,6 +54,13 @@ fn direct_utoc(utoc: &Path) -> Option<Vec<UtocFileEntry>> {
             })
             .collect(),
     )
+}
+
+/// A raw path UAssetTool turns into another (ResolveGamePathToContent): one starting with a slash, or with Game/. Its
+/// check is culture-aware, so any case of game/ and any first folder name that is not plain ASCII go to the tool too.
+fn tool_rewrites(raw: &str) -> bool {
+    let first = raw.split('/').next().unwrap_or_default();
+    raw.starts_with('/') || raw.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("game/")) || !first.is_ascii()
 }
 
 /// Some when a directory index is one both readers turn into the same paths: mount point ../../../, every name a
@@ -165,6 +172,16 @@ mod tests {
         b.extend((names.len() as u32).to_le_bytes());
         names.iter().for_each(|n| b.extend(fstring(n)));
         b
+    }
+
+    #[test]
+    fn paths_the_tool_rewrites_are_left_to_it() {
+        for raw in ["Game/A.uasset", "game/A.uasset", "GAME/A.uasset", "/A.uasset", "G\u{00AD}ame/A.uasset"] {
+            assert!(super::tool_rewrites(raw), "{raw}");
+        }
+        for raw in ["Marvel/Content/A.uasset", "Gamer/A.uasset", "Marvel/Content/Game/A.uasset", "Marvel/\u{e9}/A.uasset"] {
+            assert!(!super::tool_rewrites(raw), "{raw}");
+        }
     }
 
     #[test]
