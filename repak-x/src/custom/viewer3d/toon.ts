@@ -1,8 +1,4 @@
-// repakxtra: the toon materials of Rotate in 3D (three's WebGPU renderer, TSL). Each slot picks a recipe from its master
-// material, in the game's own priority order: eye, hair, body (head shades the same), else generic. The game's own
-// parameters come straight from the slot's material file: the MC_Shade bands become a baked ramp, specular follows the
-// bands, then rims, the cubemap reflection, edge darken, base glow, and emissive. Also the inverted hull outline, its
-// width from vertex color G like the game's.
+// repakxtra: Rotate in 3D's toon materials; each slot picks a recipe from its master in the game's own priority order
 import * as THREE from 'three/webgpu'
 import {
   Fn, float, vec2, vec3, vec4, uniform, texture, uv, normalMap, normalView, normalWorld, positionView, positionWorld,
@@ -31,18 +27,12 @@ export function normalTex(t: NonNullable<Tex>) {
 export type Maps = { base: Tex; normal: Tex; orm: Tex; emissive: Tex; spec: Tex; cube: Tex; cubeMask: Tex; rimMask: Tex; shadow: Tex; opacity: Tex; shift: Tex; fx?: Record<string, Tex> }
 /** One viewer's shared state: GPU objects to free on dispose, ramps by band values, the outline switch. */
 export type Kit = { owned: { dispose?: () => void }[]; ramps: Map<string, unknown>; outline: Node; outlineDist: Node; rim: ShowRim; shells: { visible: boolean }[]; cosmic?: boolean }
-/** The skin's show rim light (its MI_<skin>_ShowRimLight_HeroDetails, on M_RimLight_PP; the kit's showrim.json): the
- *  values the post material reads. direction: RimLightDirection (view space, x right, y up, z away); color and outline:
- *  RimLightColor and RimLightOutlineColor (linear); separation: ColorSeperationWidth_2; offset: OutlineOffset (x, y). */
+/** the skin's show rim light values the post material reads (direction in view space, colors linear) */
 export type ShowRim = { direction: number[]; fresnelPower: number; range: number; separation: number; color: number[]; outline: number[]; offset: number[] }
-// Black Panther's default skin (MI_1026001_ShowRimLight_HeroDetails_01 over M_RimLight_PP's defaults); its RimColor1-3
-// and TintColor overrides are left over from an older parent, the master no longer reads them
+// Black Panther's default skin; its RimColor and TintColor overrides are ignored, since the master no longer reads them
 export const SHOW_RIM: ShowRim = { direction: [2, 0.415541, 0], fresnelPower: 5, range: 1, separation: 0.95, color: [1, 1, 1], outline: [0, 0, 0], offset: [-0.12, 0.15] }
 
-/** What the model writes for the show rim light (post.ts): the rim mask and the smooth geometric world normal. The
- *  game's rim shell is a slot of the lobby mesh (MI_<skin>_Rim_HeroDetails, M_RimOnly or M_Hide: a low-poly copy about 2 mm
- *  off the skin, Black Panther's measured 2.2 mm median): it marks green 1 with its own normals, and the model green
- *  0.5. A model without a rim slot (a mod's own mesh) takes the bands on its own normals (post.ts). */
+/** the model writes rim mask green 0.5 and its smooth normal; a rim shell marks green 1, and a mesh without one takes the bands alone */
 const NORMAL = vec4(normalize(normalWorldGeometry).mul(0.5).add(0.5), 1)
 export const CHARACTER = mrt({ rimMask: vec4(0, 0.5, 0, 1), normal: NORMAL })
 const SHELL = mrt({ rimMask: vec4(0, 1, 0, 0.5), normal: NORMAL })
@@ -52,8 +42,7 @@ export const NO_RIM = mrt({ rimMask: vec4(0), normal: vec4(0.5, 0.5, 1, 1) })
 /** A rim shell slot by its material name, as the game viewer picks them (not the show rim post materials). */
 export const isRimSlot = (name: string) => /rim/i.test(name) && !/showrimlight|mvp_rimlight|charim/i.test(name)
 
-/** The rim shell slot's material: draws nothing (its color is fully transparent and it writes no depth) but marks the
- *  rim mask and its own normal wherever it shows, in front of the skin and just past its edge. */
+/** draws nothing, but marks the rim mask and its own normal just past the skin's edge */
 export function rimSlotMaterial() {
   const mat = new THREE.NodeMaterial()
   mat.colorNode = vec4(0, 0, 0, 0)
@@ -71,23 +60,16 @@ export const FX_TEXTURES = ['FX_FlowMask', 'FX_FlowTex', 'GalaxyMask', 'GalaxyTe
 /** Of those, the ones sampled as color (sRGB): the rest are masks. */
 export const FX_COLOR = /^(IrisBaseColor|ScleraBaseColor|ToothBaseColor|Matcap - Tex|BackBaseColor)$/ // (the jelly's CubeMap is data: linear)
 
-/** A galaxy master by name (M_Common_JellyGalaxy, M_1030504_JellyGalaxy, a StarryBody): other masters list the galaxy's
- *  textures among their defaults with the layer switched off (Iron Fist's body, Winter Soldier's hair). */
+/** a galaxy master by name; other masters list galaxy textures among their defaults with the layer off, so a texture check misfires */
 export const isGalaxy = (m: Mat) => [m.Parent, ...(m.ParentChain ?? [])].some(p => p && /galax|starry|cosmic|blackhole|_Tie|crystal/i.test(p))
 export const isJellyGalaxy = (m: Mat) => [m.Parent, ...(m.ParentChain ?? [])].some(p => p && /jellygalaxy|^M_1060302_Tie$/i.test(p))
 
-/** The lobby glow layers some skins add on top of their shading, or null: the flow glow (a mask of lines lit by a
- *  noise that drifts across them, FX_FlowMask and FX_FlowTex in FX_FlowNoiseColor, Electric Violet's purple veins) and
- *  the jelly galaxy (a starfield fixed to the screen, seen through the body: two smoke layers in the galaxy colors, two
- *  tiled star maps, and two layers of single stars scattered over a grid by their density). shortcut: the 0.5 flow
- *  scale and the galaxy's screen-height units are picked by eye against the game's previews, the masters' graphs are
- *  not read */
+/** the lobby glow layers: flow glow and jelly galaxy. shortcut: the 0.5 flow scale and galaxy units are picked by eye, the graphs are not read */
 export function fxGlow(m: Mat, fx: Record<string, Tex>) {
   let glow: Node | null = null
   const add = (n: Node) => { glow = glow ? glow.add(n) : n }
   if (num(m, ['FlowNoiseSwitch'], 0) > 0 && fx.FX_FlowMask) {
-    // as the animated previews draw it: only the lines' cores glow (mask 0.28 to 0.75, in the mask's own color), and a
-    // pulse of the noise travels along them at the master's pan speeds (FlowTex_UVTile z, w), black between pulses
+    // only the lines' cores glow, and a noise pulse travels along them at the master's pan speed
     const c = vec(m, ['FX_FlowNoiseColor', 'EmissiveColor'], [1, 1, 1]), peak = Math.max(c[0], c[1], c[2], 1e-3)
     if (peak > 0.01) {
       const mt = vec(m, ['FX_FlowMask_UVTile'], [1, 1, 0, 0]), nt = vec(m, ['FlowTex_UVTile'], [1, 1, 0, 0])
@@ -101,17 +83,12 @@ export function fxGlow(m: Mat, fx: Record<string, Tex>) {
         pulse = smoothstep(0.15, 0.85, pow(noise, Math.max(1, num(m, ['FlowNoisePower'], 1) * 0.6)))
       }
       const strength = Math.min(4, Math.max(1, num(m, ['FlowMaskIntensity'], 1) * num(m, ['FlowNoiseIntensity', 'FX_FlowNoise_Strength'], 1) * 0.6))
-      // What makes a skin glow in the game: the line color is far over white (Black Panther's MCU suit and its recolors
-      // set 80), and the lobby's bloom spreads whatever is over white around the lines. The color's size is kept as
-      // stops over white (80 is 6.3 of them), so the bloom pass, which reads this, puts the same halo round them. A
-      // color at 1 or under (Electric Violet's veins) is as before. shortcut: stops, not the raw 80, the master's own
-      // scaling between the color and the screen is not read
+      // line colors over white feed the bloom as stops over white, so the halo matches. shortcut: stops, not the master's own scaling
       const hdr = Math.max(1, Math.log2(1 + peak))
       add(lines.mul(col([c[0] / peak, c[1] / peak, c[2] / peak])).mul(pulse).mul(strength * 0.5 * hdr))
     }
   }
-  // a glitter (Snow - EmissiveFlickerMap, Phoenix's Snow Veil dress): its star sprites barely visible, as in the game's
-  // lobby and the previews. shortcut: the 0.06 is picked by eye, the master's flicker timing is not read
+  // glitter stars barely visible, as in the game's lobby. shortcut: the 0.06 is picked by eye, the flicker timing is not read
   if (fx['Snow - EmissiveFlickerMap']) add(texture(fx['Snow - EmissiveFlickerMap'], uv()).rgb.mul(0.06))
   if ((fx.StarTex3 || fx.GalaxyTex1) && isGalaxy(m) && !isJellyGalaxy(m)) {
     // only where the GalaxyMask is white (Nebucy's silver hair and armor have none): every layer below goes through it
@@ -122,8 +99,7 @@ export function fxGlow(m: Mat, fx: Record<string, Tex>) {
     for (const [k, c] of [['GalaxyTex1', 'GalaxyColorTex_Color1'], ['GalaxyTex2', 'GalaxyColorTex_Color2']]) {
       if (fx[k]) put(col(vec(m, [c], [0, 0, 0])).mul(pow(texture(fx[k], s.div(size(k, 0.2))).r, num(m, [`${k}_Power`], 1))).mul(num(m, ['GalaxyColorTex_Power'], 1)))
     }
-    // the star maps: a size of 0.15 spans the view's height (their stars stay a pixel or two wide)
-    // (only their stars: the faint haze between them stays dark, it read as a blue fog)
+    // star maps at 0.15 of the view's height, stars only: the haze between them read as blue fog
     for (const k of ['StarTex3', 'StarTex4']) {
       if (!fx[k]) continue
       const t = texture(fx[k], s.div(size(k, 0.15) / 0.15)).rgb
@@ -137,15 +113,11 @@ export function fxGlow(m: Mat, fx: Record<string, Tex>) {
   return glow
 }
 
-/** Single stars over the cells of `p`: at most one per cell, at a random spot anywhere in it, 0.2 to 0.45 of a cell wide,
- *  each its own brightness, never changing size, on a lattice turned per layer so two layers' rows never line up. A
- *  density of 1 or more (White Fox's tails, Hulk's cosmic body) filled every cell and drew an even grid of dots: the
- *  share of lit cells stays at most 0.3. shortcut: the 0.3 cap is picked by eye, the masters' graphs are not read */
+/** single stars, at most one per cell, at random spots; a density of 1 or more drew an even grid. shortcut: the 0.3 cap is picked by eye */
 function scatter(p: Node, tex: Tex, density: number, seed: number) {
   const a = 0.5 + seed * 0.61, c = Math.cos(a), s = Math.sin(a)
   const r = vec2(p.x.mul(c).sub(p.y.mul(s)), p.x.mul(s).add(p.y.mul(c)))
-  // cells shifted positive: hash() takes a uint, and every negative sum became 0 (one spot, one size, always lit:
-  // a grid over most of the view)
+  // cells shifted positive, since hash() takes a uint and negative sums all became 0 (one spot, always lit)
   const cell = floor(r).add(4096), h = (k: number) => hash(cell.x.mul(127.1).add(cell.y.mul(311.7)).add(seed + k))
   const size = h(5).mul(0.25).add(0.2)
   const center = vec2(h(1), h(2)).mul(float(1).sub(size)).add(size.mul(0.5))
@@ -154,14 +126,10 @@ function scatter(p: Node, tex: Tex, density: number, seed: number) {
   return texture(tex, q).r.mul(inside).mul(step(h(3), Math.min(density, 0.3))).mul(h(4).mul(0.7).add(0.3))
 }
 
-/** Whether a slot is one of the game's flipbook fires (a SequencesTex of USequences x VSequences frames: Devil
- *  Dinosaur's lobby flames and its burning tail). */
+/** whether a slot is a flipbook fire: a SequencesTex with U and V sequence counts */
 export const isFire = (m: Mat) => Boolean(m.Textures?.SequencesTex) && num(m, ['USequences'], 0) > 0 && num(m, ['VSequences'], 0) > 0
 
-/** A flipbook fire: the frame at the master's play speed (BP_PlaySpeed x 8 frames a second), times its Mask, colored in
- *  the master's three steps (Step1-3 thresholds, softened by Step1-3_Smooth: the outer flame, its body, the hot core),
- *  added on top as light. shortcut: the frame rate and the steps' reading are picked against the lobby previews, the
- *  masters' graphs are not read */
+/** a flipbook fire, times its mask and colored by the master's three steps, added as light. shortcut: frame rate and steps are picked by eye */
 export function fireMaterial(m: Mat, seq: Tex, mask: Tex, cloud: Tex = null) {
   const mat = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending })
   const cols = num(m, ['USequences'], 1), rows = num(m, ['VSequences'], 1)
@@ -172,8 +140,7 @@ export function fireMaterial(m: Mat, seq: Tex, mask: Tex, cloud: Tex = null) {
   if (mask) v = v.mul(pow(texture(mask, uv()).r, num(m, ['Mask_Power'], 1)).mul(num(m, ['Mask_Strength'], 1)))
   let color: Node
   if (m.Vectors?.FireColor01 && cloud) {
-    // a body master's fire (FireColor01-03, CloudTex panned at FireSpeed01): the flipbook breaks up a drifting noise,
-    // deep red where it is thin, orange, then yellow in the hottest licks
+    // a body fire: the flipbook breaks up a drifting noise, deep red where thin, yellow in the hottest licks
     const sp = vec(m, ['FireSpeed01'], [0.1, 0.1, 0, 0])
     const n = texture(cloud, uv().add(vec2(sp[0], sp[1]).mul(time))).r
     const heat = saturate(v.mul(n).mul(2))
@@ -192,12 +159,7 @@ export function fireMaterial(m: Mat, seq: Tex, mask: Tex, cloud: Tex = null) {
   return mat
 }
 
-/** The game's eye drawn the way its master builds it on the eyeball's UV (d = uv - 0.5): the iris image fills a disk of
- *  IrisUVRadius with a soft IrisBorderWidth edge, the pupil shifted (PupilShiftX, Y) and dilated (PupilScale), darkened
- *  toward its rim (LimbusDarkScale, Power) and by its AO (IrisBaseAO ^ AOPower), brightened by IrisBrightness, over the
- *  sclera (ScleraBaseColor or white, times ScleraTint, IrisBleedTint under the iris); teeth at uv.x >= 1; the catchlight
- *  (HighlightMask turned -36 degrees, placed by Highlight_UVOffset, in Highlight_Color) added as light. Without these it
- *  was the iris image stretched over the whole ball: a black sphere. Lit by the toon ramp, no specular. */
+/** the eye built as its master does on the eyeball UV; without it the iris image stretched over the ball, a black sphere */
 export function proceduralEye(mat: InstanceType<typeof THREE.MeshStandardNodeMaterial>, m: Mat, fx: Record<string, Tex>) {
   if (!fx.IrisBaseColor || /body/i.test(m.Parent ?? '')) return
   const R = Math.max(num(m, ['IrisUVRadius'], 0.15), 1e-3), W = Math.max(num(m, ['IrisBorderWidth'], 0.04), 1e-4)
@@ -228,10 +190,7 @@ export function proceduralEye(mat: InstanceType<typeof THREE.MeshStandardNodeMat
   }
 }
 
-/** The galaxy a cosmic material shows through its surface: a window onto space fixed to the screen (scaled by the
- *  camera's distance), two cloud layers in the galaxy colors and two star maps panned by their _UVS, and two layers of
- *  single stars scattered by Density (scatter), faded out toward the silhouette and kept to the
- *  GalaxyMask. */
+/** the galaxy seen through a cosmic surface: fixed to the screen, with cloud layers, star maps and scattered stars kept to the galaxy mask */
 export function galaxyLayer(m: Mat, fx: Record<string, Tex>): Node {
   const edge = float(1).sub(saturate(dot(normalWorld, normalize(cameraPosition.sub(positionWorld)))))
   // the galaxy: screen coordinates (1 = the view's diagonal), scaled up as the camera backs off (1 m to 3 m: 0.125 to 0.75)
@@ -264,19 +223,12 @@ export function galaxyLayer(m: Mat, fx: Record<string, Tex>): Node {
   return galaxy.mul(gate)
 }
 
-/** The jelly galaxy master (Panther X, cosmic Black Panther, Celestial Soldier's skin), unlit as the game draws it: the
- *  painted color in a fake three step shade from its own light direction (Shadow - ShadeColor1-3 at ShadePos1-3), plus
- *  its matcap, its cube map (tone mapped, toward the edges by CubeMapWidth), its subsurface noise, a fixed fake
- *  specular and a rim, plus the galaxy seen through the body: a window onto space fixed to the screen (scaled by the
- *  camera's distance), two cloud layers in the galaxy colors and two star maps panned by their _UVS, and two layers of
- *  single stars scattered by Density (scatter), faded out toward the silhouette and kept to the
- *  GalaxyMask. Its stars and clouds also feed the bloom. */
+/** the jelly galaxy master, unlit as the game draws it: painted color in a fake three-step shade, plus matcap, cube map and the galaxy through the body */
 export function jellyGalaxyMaterial(m: Mat, base: Tex, fx: Record<string, Tex>, opacity: Tex, masked: boolean) {
   const mat = new THREE.MeshBasicNodeMaterial()
   const V = normalize(cameraPosition.sub(positionWorld)), N = normalWorld
   const ndv = saturate(dot(N, V)), edge = float(1).sub(ndv)
   const albedo = base ? texture(base, uv()) : vec4(1)
-  // the fake shade
   const dl = vec(m, ['ShadowLightDirection'], [0.5, 0.5, 0])
   const g = dot(normalize(vec3(dl[0], dl[2], dl[1])), N).add(1).mul(0.5)
   const pos = [num(m, ['Shadow - ShadePos1'], 0.9), num(m, ['Shadow - ShadePos2'], 0.5), num(m, ['Shadow - ShadePos3'], 0.2)]
@@ -326,8 +278,7 @@ export const vec = (m: Mat, keys: string[], d: number[]) => { for (const k of ke
 export const col = (c: number[]) => uniform(new THREE.Color(c[0], c[1], c[2]))
 const V = () => normalize(positionView.negate())
 
-/** The toon ramp as a 1024 x 1 half float texture: above band 0's threshold it rises from band 0's tone to white,
- *  between bands 0 and 1 from band 1's to band 0's, then fades to black, with alpha the deep shadow weight. */
+/** the toon ramp as a 1024 x 1 texture: bands 0 to 2 set the tones, alpha is the deep shadow weight */
 function ramp(kit: Kit, b0: number[], b1: number[], b2: number[], soft: number[]) {
   const id = [b0, b1, b2, soft.slice(0, 3)].join('|')
   if (kit.ramps.has(id)) return kit.ramps.get(id)
@@ -368,8 +319,7 @@ const rampAt = (lut: unknown, x: Node) => {
 function ggx(N: Node, L: Node, a: Node, f0: Node) {
   const v = V(), H = normalize(L.add(v))
   const NoH = max(dot(N, H), 0), VoH = max(dot(v, H), 0), NoL = max(dot(N, L), 0), NoV = saturate(abs(dot(N, v)).add(1e-5))
-  // specular antialiasing: roughness widened where the normal turns within a pixel (the game viewer's 2x and 0.25 cap,
-  // doubled here: its value left the gold and sheen sparkling when zoomed out)
+  // specular antialiasing widens roughness where the normal turns within a pixel; twice the game's, since its value sparkled zoomed out
   const dx = dFdx(N), dy = dFdy(N), a2 = saturate(a.mul(a).add(min(dot(dx, dx).add(dot(dy, dy)).mul(4), 0.5)))
   const d = NoH.mul(NoH).mul(a2.sub(1)).add(1), D = a2.div(d.mul(d).mul(Math.PI))
   const vis = float(0.5).div(max(mix(a, 1, NoV).mul(NoL).add(mix(a, 1, NoL).mul(NoV)), 1e-4))
@@ -385,10 +335,7 @@ type Look = {
   env?: (radiance: Node) => Node
 }
 
-/** Toon lighting, per light: the ramp on N.L times the light's shadow (shadows land on the bands), times the light's
- *  unshadowed color (no 1/PI, as the game does); for a shadow casting light band 2's tone fills the deep shadow;
- *  specular banded by the same ramp and scaled per light; then indirect diffuse plus reflections, and rims and glow
- *  added before emissive. */
+/** toon lighting per light: the ramp on N.L times the light's shadow, specular banded by the same ramp */
 class ToonModel extends THREE.LightingModel {
   look: Look
   constructor(look: Look) { super(); this.look = look }
@@ -442,8 +389,7 @@ export function toonMaterial(kit: Kit, m: Mat, recipe: Recipe, maps: Maps, tint:
   const base = maps.fx?.BackBaseColor && m.TwoSided ? select(frontFacing, outside, texture(maps.fx.BackBaseColor, uv())) : outside
   const ndv = max(dot(normalView, V()), 0)
   const bands = (d: number[][]) => ramp(kit, vec(m, ['MC_Shade_0'], d[0]), vec(m, ['MC_Shade_1'], d[1]), vec(m, ['MC_Shade_2'], d[2]), vec(m, ['MC_ShadeSmoothness_3'], d[3]))
-  // a missing NormalIntensity counts as 1 (the recipes say 0, flat): only exports made before the kit wrote the
-  // master's defaults lack it
+  // a missing NormalIntensity counts as 1, not the recipes' 0: only exports from before the kit wrote the master's defaults lack it
   const normalIntensity = num(m, ['NormalIntensity', 'NormalIntensity_b'], 1)
   if (maps.normal) mat.normalNode = normalMap(normalTex(maps.normal), uniform(new THREE.Vector2(normalIntensity, -normalIntensity))) // Unreal's green is flipped
   const opacity = maps.opacity ? texture(maps.opacity, uv()).r : base.a
@@ -469,8 +415,7 @@ export function toonMaterial(kit: Kit, m: Mat, recipe: Recipe, maps: Maps, tint:
   const edge = num(m, ['EdgeDarken'], NaN), edgeF = num(m, ['EdgeDarkenFresnel'], NaN)
   const color = Number.isFinite(edge) && Number.isFinite(edgeF) ? albedo.mul(mix(1, 1 - edge, pow(float(1).sub(ndv), Math.max(edgeF, 1e-3)))) : albedo
   mat.colorNode = color
-  // ORM: red AO, green roughness, blue metal. A missing RoughnessPower (exports older than the kit's master defaults)
-  // counts as 0 (the recipes say 1, fully rough)
+  // ORM: red AO, green roughness, blue metal; a missing RoughnessPower counts as 0, not the recipes' 1
   const orm = maps.orm ? texture(maps.orm, uv()) : null
   const rough = orm ? clamp(saturate(orm.g.add(num(m, ['RoughnessPower'], 0))), 0.04, 1) : float(1)
   const metal = orm ? orm.b : float(0)
@@ -544,8 +489,7 @@ export function toonMaterial(kit: Kit, m: Mat, recipe: Recipe, maps: Maps, tint:
   return mat
 }
 
-/** Hair: the albedo overlaid with its shadow color (second UV set), toon diffuse less the scatter, anisotropic GGX
- *  along the strands shifted by the shift map, its energy remapped and capped by the specular limit, view-space rims. */
+/** hair: anisotropic GGX along strands shifted by the shift map, its energy capped by the specular limit */
 function hair(mat: InstanceType<typeof THREE.MeshStandardNodeMaterial>, m: Mat, maps: Maps, base: Node, ndv: Node, bands: (d: number[][]) => unknown) {
   // the strand id map (Unique_Hair_Value): picks one of eight ColorIdTint colors, and turns the strands' tangent
   const idMap = maps.fx?.Unique_Hair_Value
@@ -643,11 +587,7 @@ function weldedNormals(g: InstanceType<typeof THREE.BufferGeometry>) {
   return shell
 }
 
-/** The outline: a back-facing copy of the mesh pushed out along its normals, drawn black just behind the surface. Its
- *  width follows vertex color G like the game's (the face and gems carry little or none, the body 0.05 to 0.3): 3 px of
- *  a 1080 px tall view at G 0.15 from the start view, at most twice that, and a fixed size on the model, so it thins as
- *  the camera backs off (kit.outlineDist: the start view's distance) and grows at most 1.5x zoomed in. A mesh without
- *  vertex colors draws the G 0.15 width. `source`: the slot's material, whose alpha cut the outline keeps. */
+/** the outline: a back-facing copy pushed out along normals, its width from vertex color G, fixed on the model so it thins as the camera backs off */
 export function outlineShell(kit: Kit, mesh: InstanceType<typeof THREE.Mesh>, source: InstanceType<typeof THREE.MeshStandardNodeMaterial>) {
   const g = mesh.geometry
   if (!mesh.parent || !g.hasAttribute('normal')) return

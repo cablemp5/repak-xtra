@@ -1,12 +1,9 @@
-// repakxtra: the page turn of Skiper UI's Carousel_005 (a Swiper "creative" effect), redone in CSS (theme.css .cr-slide)
-// without Swiper. The picture being left sinks back and darkens while the new one slides in over it: from the right
-// going forward, from the left going back. A loadout's previews (loadoutBits.tsx) page with it. Animations off: a plain swap.
+// repakxtra: the page turn of Skiper UI's Carousel_005, in CSS (theme.css .cr-slide) instead of Swiper
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 
 type Leaving = { slide: string | number; node: ReactNode; dir: 1 | -1 }
 
-/** `slide` names what is on screen (a change turns the page), `dir` is 1 for next and -1 for previous. The parent is
- *  `position: relative` with `overflow: hidden`, sized without the slide (the slide leaving is laid over it). */
+/** the parent is position relative with overflow hidden, sized without the slide, since the leaving slide is laid over it */
 export function CarouselSlide({ slide, dir, children }: { slide: string | number; dir: 1 | -1; children: ReactNode }) {
   const [current, setCurrent] = useState(slide)
   const [leaving, setLeaving] = useState<Leaving | null>(null)

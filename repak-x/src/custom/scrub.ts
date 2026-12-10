@@ -1,22 +1,12 @@
-// repakxtra: takes folder paths and the Windows user name out of text that leaves the app (Copy setup report, the Logs
-// drawer's copies and saved file, the crash screen's error details).
+// repakxtra: strips folder paths and the Windows user name from text that leaves the app (reports, logs, crash details)
 
-/** Last line of defense: any absolute Windows path left loses its drive and folders. Folder names may hold spaces
- *  (C:\Users\First Last\..., D:/Build Farm/...), so a path runs to its last separator before the line, a | or quote, a
- *  square bracket, or the next drive path ends it: too much goes rather than a name staying. A network path (\\server\share or
- *  //server/share) goes whole. */
-// a path character: not ): Program Files (x86) is one folder, and not ': a name may hold one (O'Brien, D'Ávila,
-// Players' Mods). A quoted path then runs past its closing quote to the line's last separator: too much goes rather than
-// part of a name staying
-// A ] closes a bracketed path ([File:...]) unless a separator still follows on the line ([Games] Stuff\Mods)
+/** folder names may hold spaces, so a path runs to its last separator before a |, quote, bracket or the next drive */
 const PC = String.raw`(?:[^\r\n|"<>\]]|\](?=[^\r\n|"<>\]]*[\\/]))`
 const NEXT_DRIVE = String.raw`(?![A-Za-z]:[\\/])`
 export const scrub = (text: string) => text
   // the // of https:// follows a colon, so it is not a network path
   .replace(new RegExp(String.raw`(?<![:\w])[\\/]{2}[^\s\\/|"]+[\\/]${PC}*`, 'g'), '<network path>')
-  // a drive letter stands alone: the s: of https:// is not one
-  // a path under a user folder keeps only its file name (or what follows ~mods): folder names (OneDrive - Company) can
-  // name the player too
+  // a drive letter stands alone (not the s: of a web address); a user-folder path keeps only its last name, since folders can name the player
   .replace(new RegExp(String.raw`(?<![A-Za-z])[A-Za-z]:[\\/]+Users[\\/]+(?:${NEXT_DRIVE}(?![\\/]~mods[\\/])${PC})*[\\/]`, 'gi'), '%USERPROFILE%\\…\\')
   .replace(/(?<![A-Za-z])[A-Za-z]:[\\/]+Users[\\/]+[^\\/\r\n|"]+/gi, '%USERPROFILE%')
   .replace(new RegExp(String.raw`(?<![A-Za-z])[A-Za-z]:[\\/](?:${NEXT_DRIVE}${PC})*?[\\/](~mods[\\/])`, 'gi'), '$1')

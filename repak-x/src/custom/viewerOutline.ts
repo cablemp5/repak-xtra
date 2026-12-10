@@ -1,13 +1,8 @@
-// repakxtra: Rotate in 3D's look switches: the black outline and the rim light (the show rim band and the rig's rim
-// lights), the outline on by default and the rim light off, and the lobby sounds (the sound cues of the lobby idle), off
-// by default. Set from the
-// viewer's Options menu or Settings > Previews > Outline in 3D, kept in this browser's storage, and an open viewer follows a
-// change at once (OUTLINE_EVENT).
+// repakxtra: Rotate in 3D's look switches (outline, rim light, lobby sounds), kept in this browser's storage; an open viewer follows them at once
 const KEYS = { outline: 'repakxtra.viewerOutline', rim: 'repakxtra.viewerRim', sound: 'repakxtra.viewerSound' } as const
 export const OUTLINE_EVENT = 'repakxtra:viewer-outline'
 export type ViewerLook = { outline: boolean; rim: boolean; sound: boolean }
-/** Whether the Outline and Rim light switches show (the viewer's Options, Settings > Previews > Outline in 3D). While
- *  false both read as off whatever is stored, so no one is left with a look they cannot switch off. */
+/** while false, both switches read as off whatever is stored, so no one keeps a look they cannot switch off */
 export const LOOK_SWITCHES = false
 
 export function viewerLook(): ViewerLook {

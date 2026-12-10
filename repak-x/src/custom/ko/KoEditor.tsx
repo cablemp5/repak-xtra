@@ -1,5 +1,4 @@
-// repakxtra: the KO Editor view (the header's third tab). Pick a hero, watch its KO prompt play from the game's own files,
-// change its colors, and open the normal installer. Layout: heroes, stage, colors.
+// repakxtra: the KO Editor view: pick a hero, watch its KO prompt, change its colors, then install
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { Download, Lock, Pause, RotateCcw, Search } from 'lucide-react'
@@ -279,8 +278,7 @@ function Editor({ onInstall, onReplace, alert, blocked, shown }: KoEditorProps &
     if (!loaded || !hero || !usmap || step) return
     setTaken(null)
     try {
-      // an install never overwrites a mod of the same name (it would be "<name> (1)" beside it), so this asks first:
-      // the mod this hero was opened from while the name is still its own, else any mod with that exact file stem
+      // an install never overwrites a same-named mod (it would make a (1) copy beside it), so the existing one is asked about first
       const stem = koStem(name).toLowerCase()
       const installed = replace ? [] : await invoke<{ path: string }[]>('get_pak_files').catch(() => [])
       if (heroNow.current !== hero.id) return // another hero picked while the mods were listed: this question is not its own
@@ -514,7 +512,6 @@ function HexField({ value, onCommit, label }: { value: string; onCommit: (hex: s
     onChange={e => setDraft(e.target.value)} onBlur={commit} onKeyDown={e => { if (e.key === 'Enter') commit(); if (e.key === 'Escape') setDraft(value) }} />
 }
 
-/* Play and pause as solid glyphs, as media players draw them: Lucide's are hollow outlines
-   that looked out of place on the transport. The icon swap (t-icon-swap) crossfades them by data-icon. */
+/* solid glyphs as media players draw them; Lucide's hollow outlines looked out of place on the transport */
 const PauseGlyph = () => <Pause className="t-icon" data-icon="a" size={14} fill="currentColor" stroke="none" aria-hidden />
 const PlayGlyph = () => <svg className="t-icon" data-icon="b" width={14} height={14} viewBox="0 0 24 24" fill="currentColor" aria-hidden><path d="M7 4.8a1.4 1.4 0 0 1 2.1-1.2l11 6.9a1.6 1.6 0 0 1 0 2.8l-11 6.9A1.4 1.4 0 0 1 7 19.2z" /></svg>

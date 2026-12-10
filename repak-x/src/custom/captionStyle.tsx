@@ -1,7 +1,4 @@
-// repakxtra: the look of a loadout's typed card (loadoutBits.tsx CardMedia): an optional Lucide icon above its words
-// and a color from a few swatches or the color picker, picked while typing. Stored on the loadout as captionIcon (a name below) and
-// captionColor (a hex). The bar's buttons keep focus in the text field (mousedown is prevented), so picking never ends
-// the typing.
+// repakxtra: a typed card's icon and color; the bar's buttons prevent mousedown so picking keeps focus in the text field
 import { useState } from 'react'
 import {
   Ban, Bomb, Cat, ChevronUp, Crosshair, Crown, Droplet, Eye, Flame, Gamepad2, Gem, Ghost, Headphones, Heart, Leaf, Moon, Mountain, Music,
@@ -20,8 +17,7 @@ export const CAPTION_ICONS: Record<string, [Icon, string]> = {
   Trophy: [Trophy, 'Ranked'], Gamepad2: [Gamepad2, 'Casual'], Rocket: [Rocket, 'Rocket'], Eye: [Eye, 'Eye'],
   Music: [Music, 'Music'], Headphones: [Headphones, 'Sound'], Palette: [Palette, 'Colors'],
 }
-/** Swatches for the words and icon (no red: the app keeps red for warnings). White is the default. Six fit one row on
- *  the page's card; a color saved from an older, longer list still shows, with no swatch picked. */
+/** no red, since the app keeps it for warnings; a saved color missing from this list still shows, with no swatch picked */
 export const CAPTION_COLORS = ['#ffffff', '#3ecf6e', '#5cc8ff', '#ff7ad9'] // no yellow or purple: a card already set to one keeps it
 
 /** The loadout's icon, or nothing (an unknown name draws nothing). */

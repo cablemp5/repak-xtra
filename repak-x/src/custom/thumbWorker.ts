@@ -1,11 +1,7 @@
-// repakxtra: the card-sized copies of previews (previews.tsx loadThumb), made in a worker. Made in the page, the 84
-// copies of a first open of Loadouts took 0.9 s of its thread in resizing and encoding (createImageBitmap from a
-// bitmap, convertToBlob), in tasks of 50 to 170 ms that a scroll started right after the open ran into.
-// This file is both the worker and, imported by the page, the same work done there when the worker cannot start.
+// repakxtra: card-sized preview copies made in a worker, since on the page they blocked scrolling for 0.9 s; also the fallback when a worker cannot start
 import { type Frame, muxWebm } from './ko/webm'
 
-/** A WebP copy of `blob`'s picture (an animated one: of its first frame) `width` px wide, with the CSS filter `boost`
- *  drawn into it ('' for none), or null when there is nothing to gain (a still within a quarter of the width, no boost). */
+/** a WebP copy width px wide with boost drawn in; null when there is nothing to gain (a still within a quarter of the width, no boost) */
 export async function smallCopy(blob: Blob, width: number, animated: boolean, boost = ''): Promise<Blob | null> {
   const bmp = await createImageBitmap(blob)
   try {
@@ -20,9 +16,7 @@ export async function smallCopy(blob: Blob, width: number, animated: boolean, bo
   } finally { bmp.close() }
 }
 
-/** The color frame as I420, BT.601 video range: what the player assumes for a VP8 clip without color tags. Given as RGBX, the
- *  encoder converted it with another matrix, and the card showed darks 10 to 14 levels darker and greens squeezed (an
- *  Electric Violet glow deeper and more purple than on its loadout page). Chroma: each 2x2 block's mean. */
+/** I420 in BT.601 video range, what players assume for untagged VP8; RGBX made the encoder darken the darks */
 export function toI420(rgba: Uint8ClampedArray, w: number, h: number, out: Uint8Array) {
   // integer weights (x 65536): a clip is 240 frames of 226,000 pixels, in floats it took 3 s
   const u = w * h, v = u + (w >> 1) * (h >> 1), half = w >> 1
@@ -41,16 +35,7 @@ export function toI420(rgba: Uint8ClampedArray, w: number, h: number, out: Uint8
 }
 const BT601: VideoColorSpaceInit = { matrix: 'smpte170m', primaries: 'smpte170m', transfer: 'smpte170m', fullRange: false }
 
-/** An animated WebP as a looping WebM `width` px wide (its transparency kept, `boost` drawn in), for a loadout card: a
- *  video's frames are decoded off the page and put on screen by the compositor, where each frame of an animated picture
- *  is drawn again into the page's tiles (five of them cost a hard scroll 20 frames a second, so they were held still).
- *  Frame times are the picture's own, up to CLIP_FPS frames a second. Null when this WebView cannot (no ImageDecoder
- *  or VP8 encoder) or the picture is not animated. Color and alpha as two VP8 streams, like ko/record.ts. */
-/** A card clip's frames a second at most (a 60 a second preview keeps every other frame, the loadout page and a hovered
- *  emote still play all 60). The WebView decodes every clip in view on one thread, two streams each. Measured with 17
- *  clips in view on a 144 Hz screen (2026-11-14): at 60 each clip held a frame for 28 to 35 ms two to seven times in
- *  6 s (70 late frames in all, 18 dropped), and hovering an emote cost the whole window 88 to 131 late frames in
- *  3.5 s, which showed as the other cards flickering. At 30: no late or dropped frame, and 6 to 28 on a hover. */
+/** a card's clip as WebM: video frames skip the page's tiles; capped at CLIP_FPS, since 60 a second held frames under load */
 export const CLIP_FPS = 30
 export async function smallClip(blob: Blob, width: number, boost = ''): Promise<Blob | null> {
   if (typeof ImageDecoder === 'undefined' || typeof VideoEncoder === 'undefined') return null
@@ -92,8 +77,7 @@ export async function smallClip(blob: Blob, width: number, boost = ''): Promise<
       image.close()
       // straight (not premultiplied) color, so edges keep their color when the alpha is put back
       const rgba = ctx.getImageData(0, 0, w, h).data
-      // the alpha goes in as the luma plane itself (I420, gray chroma): as gray RGB the encoder squeezed it into
-      // video range, and a clear pixel came back 6% black, a solid one 92% solid
+      // alpha goes in as the luma plane: gray RGB got squeezed into video range, so clear pixels came back 6% black
       for (let p = 0, y = 0; p < rgba.length; p += 4) luma[y++] = rgba[p + 3]
       toI420(rgba, w, h, yuv)
       const key = us - lastKey >= 1e6 // both streams keyed on the same frames, one a second

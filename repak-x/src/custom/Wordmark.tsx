@@ -1,6 +1,4 @@
-// repakxtra: the app's name as its logo, both words in Geist 900 (the README banner's letters): "repak" white, "xtra"
-// solid in one color. Both suffixes use the same outlined weight and -0.02em tracking. Colors live in theme.css (.wm).
-// The earlier mesh gradient fill is kept in WordmarkMesh.tsx and wordmark-mesh.css.
+// repakxtra: the app's logo, Geist 900 in two colors; colors live in theme.css (.wm)
 import { APP_NAME } from './edition'
 
 export type Glyph = [number, string]   // [x offset, path] in font units (baseline at 0, y up)
@@ -11,8 +9,7 @@ export const REPAK: Glyph[] = [
   [1630, 'M227 -12Q142 -12 87 27Q32 66 32 136Q32 208 80 246Q127 285 215 304L377 338Q377 380 359 402Q341 424 309 424Q275 424 256 408Q238 391 233 359L41 365Q57 463 126 508Q195 552 309 552Q441 552 506 495Q571 438 571 322V164Q571 138 580 130Q588 122 603 122H614V0Q605 -3 585 -6Q565 -8 546 -8Q517 -8 486 2Q455 12 434 40Q413 69 413 124L427 108Q416 71 391 44Q366 17 326 2Q285 -12 227 -12ZM281 110Q308 110 330 121Q351 132 364 154Q377 177 377 212V230L289 208Q264 202 248 188Q231 175 231 154Q231 133 243 122Q255 110 281 110Z'],
   [2225, 'M56 0V710H250V364L410 540H636L428 322L640 0H434L304 218L250 160V0Z'],
 ]
-// "xtra" in Geist 900 like "repak", each letter one clean contour (the t's stem and crossbar joined, the r's and a's
-// small overlapping notches redrawn), so an outline drawn on them never crosses itself
+// one clean contour per letter, so an outline drawn on them never crosses itself
 export const XTRA: Glyph[] = [
   [2840, 'M45 0 233 272 47 540H247L345 386L441 540H645L459 272L648 0H448L349 160L249 0Z'],
   [3469, 'M298 0Q207 0 165 42Q123 85 123 178V403H31V540H123V667H317V540H458V403H317V206Q317 166 334 152Q350 137 384 137H458V0Z'],

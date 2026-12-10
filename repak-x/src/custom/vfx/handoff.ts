@@ -1,8 +1,4 @@
-// repakxtra: the main window hands mods to the VFX window (custom/vfx/VfxUpdaterWindow.tsx): the Library's "Send to VFX
-// Updater" (one mod) and the Update VFX mods notice (every flagged mod, ticked for its Update). A localStorage entry, so a window
-// that is still opening reads it on mount and an open one hears it through the storage event. Not a repakxtra.* key:
-// devStorage would copy it to the shared file. The VFX window answers with repakxtra:vfx-fixed events for each fix
-// (VfxNotice.tsx swaps the original for the fix in loadouts).
+// repakxtra: mods handed to the VFX window through localStorage, not a repakxtra.* key, which devStorage would copy to the shared file
 import type { VfxReport } from './pipeline'
 import { raiseWindow } from '../raiseWindow'
 
@@ -12,8 +8,7 @@ const KEY = 'repakxtra-vfx:queue'
 export type Handoff = { paths: string[]; start: boolean; at: number; banner?: boolean }
 export type Fixed = { from: string; to: string; /** loadouts move from the original to the update (a no-op when the update kept the name) */ swap: boolean; /** where the original went (_BROKEN, _ORIGINAL, or kept) */ original?: string }
 export const FIXED_EVENT = 'repakxtra:vfx-fixed'
-/** The Mod Updater's Failed Delete asks the Library to delete mods (its own delete: the game-open dialog, an Undo toast) and
- *  hears which went. The updater never invokes a delete itself (scripts/check-updater-door.mjs). */
+/** the updater never deletes itself: Failed Delete asks the Library, which hears back which mods went */
 export const DELETE_EVENT = 'repakxtra:vfx-delete'
 export const DELETED_EVENT = 'repakxtra:vfx-deleted'
 export type Deleted = { paths: string[]; of: number }

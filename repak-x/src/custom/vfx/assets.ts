@@ -1,9 +1,4 @@
-// repakxtra: what the VFX Updater carries from a mod's asset JSON onto the game's (UAssetAPI JSON from UAssetTool's to_json).
-// Material instances: every Scalar, Vector and Texture parameter entry, matched by its ParameterInfo (name, association,
-// index) and copied whole. A texture parameter points into the asset's import table, so the texture's imports (and their
-// names) are added to the game's JSON when it does not import that texture yet. Blueprints and data tables: color
-// properties picked by name (filter.ts), found again in the game's JSON by property names rather than positions, so an
-// update that adds or reorders properties does not break the match. Started from the upstream VFX Updater's lib/.
+// repakxtra: carries a mod's asset edits (material parameters, color properties) onto the game's JSON by name, not position
 import type { ColorFilter } from './filter'
 import { isExcluded, matchesFilter } from './filter'
 
@@ -64,7 +59,6 @@ function paramList(json: Json, list: ParamList): Json[] | null {
 /** True when the asset's main export holds material parameter lists (a material instance). */
 export const isMaterialInstance = (json: Json) => PARAM_LISTS.some(l => paramList(json, l) !== null)
 
-// ---- imports ----
 
 /** The object an import index names, or undefined when it is not an object inside a package import. */
 export function resolveImport(json: Json, index: number): ObjectRef | undefined {
@@ -110,17 +104,13 @@ export function ensureImport(json: Json, ref: ObjectRef): number {
 
 const DEP_LISTS = ['SerializationBeforeSerializationDependencies', 'CreateBeforeSerializationDependencies', 'SerializationBeforeCreateDependencies', 'CreateBeforeCreateDependencies']
 
-// ---- material parameters ----
 
 const valueField = (entry: Json) => (Array.isArray(entry?.Value) ? entry.Value.find((p: Json) => p?.Name === 'ParameterValue') : undefined)
 
 /** A mod saved with versioned properties: its struct headers carry no fragments (its association is a ByteProperty). */
 const versioned = (entry: Json) => entry?.OriginalStructHeader != null && entry.OriginalStructHeader.Fragments == null
 
-/** The game's entry carrying the mod's value. A versioned entry copied whole into the game's unversioned file made
- *  UAssetTool's write fail ("Object reference not set to an instance of an object": a header without fragments,
- *  bp-invisible-vfx and RemovePantherPassive on the S10.5 mappings). Its header is dropped so UAssetAPI
- *  rebuilds it from the values (the value may turn zero or nonzero). */
+/** copying a versioned entry whole breaks UAssetTool's write; the header is dropped so UAssetAPI rebuilds it from the value */
 function carryValue(game: Json, mod: Json): Json {
   const out = structuredClone(game)
   const to = valueField(out), from = valueField(mod)
@@ -132,9 +122,7 @@ function carryValue(game: Json, mod: Json): Json {
 /** A value UAssetAPI writes as zero: 0, false, null, or a float string such as "+0". */
 const zeroValue = (v: unknown) => v === 0 || v === false || v === null || (typeof v === 'string' && /^[+-]?0+(\.0+)?$/.test(v))
 
-/** IsZero set from the carried values, down through structs (a vector's R, G, B, A), each struct's header dropped so
- *  UAssetAPI rebuilds it: the game's zero flag kept on a nonzero value made it skip writing that value. A value that is
- *  an object (a name, a path) keeps its flag. Returns whether it is zero. */
+/** IsZero follows the carried value, since a kept zero flag on a nonzero value makes UAssetAPI skip writing it; objects keep theirs */
 function rezero(p: Json): boolean {
   if (Array.isArray(p.Value)) {
     const zero = p.Value.map((c: Json) => (c && typeof c === 'object' ? rezero(c) : zeroValue(c))).every(Boolean)
@@ -171,9 +159,7 @@ export function readModParams(json: Json, filter: ColorFilter): ModParam[] {
   return out
 }
 
-/** Replaces the game's entry for `p` with the mod's whole entry. Copying the entry, not just its value, keeps its
- *  unversioned struct header in step with which fields are zero: UAssetAPI writes that header verbatim, so flipping a
- *  value to or from zero in place would either be dropped or desync the stream. */
+/** copies the mod's whole entry, since UAssetAPI writes the struct header verbatim and a flipped zero flag would desync it */
 export function portParam(json: Json, p: ModParam): PortResult {
   const values = paramList(json, p.list)
   const i = values ? values.findIndex(e => { const id = entryParamId(e); return id !== undefined && sameParamId(id, p.id) }) : -1
@@ -198,16 +184,13 @@ export function portParam(json: Json, p: ModParam): PortResult {
   return 'changed'
 }
 
-// ---- color properties (blueprints, data tables) ----
 
-/** One step down the JSON: an object key, an array position, or (for arrays of named things) the nth element with that
- *  Name (or export ObjectName), which survives an update adding or reordering properties. */
+/** one step down the JSON: a key, an index, or the nth named element, which survives an update that reorders properties */
 export type Step = string | number | { name: string; nth: number }
 export type Rgba = { R: number; G: number; B: number; A: number }
 export type ColorProp = { label: string; path: Step[]; rgba: Rgba; name: string; structType: string }
 
-// TintColor and SelectedBackgroundColor: a widget's image brushes, 15 of a KO prompt's colors (WBP_Battle_Kill_1026_V3).
-// BrushColor and FillColorAndOpacity: borders and progress bars
+// color property names the filter picks up: image brushes, borders and progress bars, plus KO prompt colors
 const COLOR_NAMES = new Set(['ColorAndOpacity', 'SpecifiedColor', 'BaseColor', 'HighlightColor', 'FontTopColor', 'FontButtomColor', 'VectorParameter',
   'ShadowColor', 'ContentColor', 'OutlineColor', 'Color', 'TextColor', 'BackgroundColor', 'Emissive', 'ParameterValue',
   'TintColor', 'SelectedBackgroundColor', 'BrushColor', 'FillColorAndOpacity'])
@@ -261,8 +244,7 @@ function findColors(node: Json, path: Step[], owner: string, filter: ColorFilter
   else for (const key of Object.keys(node)) { path.push(key); findColors(node[key], path, owner, filter, out); path.pop() }
 }
 
-/** The color properties of a blueprint or data table that the filter picks. Material instances have none here: their
- *  vectors travel as parameters (readModParams). */
+/** a blueprint's or data table's color properties that the filter picks; material vectors travel as parameters instead */
 export function readColors(json: Json, filter: ColorFilter): ColorProp[] {
   const out: ColorProp[] = []
   if (isMaterialInstance(json) || !Array.isArray(json?.Exports)) return out
@@ -325,10 +307,7 @@ if (import.meta.env.DEV) {
   console.assert(off.IsZero === true && off.Value[0].IsZero === true, 'nonzero to zero: flagged zero')
 }
 
-/** Packages the mod's copy points at and the game's copy does not, other than textures its carried parameters name: edits
- *  an update cannot carry (another parent material, mesh or material), so the mod's own copy has to stay.
- *  shortcut: only new references count, a Blueprint's changed numbers or dropped references are not seen; diff the whole
- *  export if mods ever rely on those. */
+/** packages the mod's copy names that the game's lacks, so the mod's copy stays. shortcut: only new references count, changed numbers are not seen */
 export function uncarriedPackages(modPackages: Set<string>, game: Json, params: ModParam[]): string[] {
   const have = packageImports(game)
   const carried = new Set(params.flatMap(p => (p.texture && p.texture !== 'unportable' ? [p.texture.package] : [])))

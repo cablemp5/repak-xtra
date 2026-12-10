@@ -1,5 +1,4 @@
-// repakxtra: the default shape of each hero (covers/silhouettes/<hero id>.webp), drawn where a picture is still coming:
-// the install card's cover tile, and a loadout card while its preview renders.
+// repakxtra: a hero's default shape (covers/silhouettes/<id>.webp), shown while a picture is still coming
 import bundledHeroes from '../data/character_data.json'
 import { modKey } from './loadoutStore'
 import { canonKey } from './loadoutIdentity'
@@ -15,13 +14,11 @@ const idOf = new Map((bundledHeroes as { name: string; id: string }[]).map(h => 
 /** The silhouette for a hero id ("1055"), or undefined: for heroes newer than the bundled hero list (Daredevil). */
 const silhouetteById = (id?: string | null) => (id ? SILHOUETTES[`./covers/silhouettes/${id}.webp`] : undefined)
 
-/** The silhouette for a hero by name ("Black Panther", "Iron Fist (lin Lie)"), or undefined. A list of heroes newer than
- *  the bundled one (the app's character data) finds the ones it lacks. */
+/** a hero newer than the bundled character data is found through the list passed in */
 export const silhouetteOf = (hero?: string | null, heroes?: { name: string; id: string }[]) =>
   hero ? silhouetteById(idOf.get(norm(hero)) ?? heroes?.find(h => norm(h.name) === norm(hero))?.id) : undefined
 
-/** A loadout's hero: the most common one among its mods ("Hero - Skin" counts as the hero), or undefined. The mod list's
- *  own character name stands in until the details load (a mod installed a moment ago has none yet). */
+/** a loadout's hero: the most common among its mods; the mod list's character name stands in until details load */
 export function loadoutHero(on: string[], mods: { path: string; character_name?: string | null }[], details?: Record<string, { character_name?: string | null } | undefined>) {
   const want = new Set(on.map(canonKey))
   const counts = new Map<string, number>()

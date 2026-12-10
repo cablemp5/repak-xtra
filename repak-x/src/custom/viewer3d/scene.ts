@@ -1,12 +1,4 @@
-// repakxtra: the Rotate in 3D scene (three.js) for one preview kit export, <previews>\<key>.3d (kit 19, mod_previews.py
-// export_viewer): model.glb (mesh and skeleton), Materials\<slot>.json, tex\ + textures.json, idle.json + idle.bin, props.json,
-// rig.json (the skin's lobby lights) and showrim.json (its show rim light).
-// Every file comes over IPC as bytes (xtra_viewer.rs get_viewer_file): the glb is parsed from memory and textures are
-// ImageBitmaps, so nothing needs a new CSP source. The look follows the game's lobby: WebGPU (WebGL 2 where WebGPU is
-// missing), the game's toon recipes fed with each material's own values (toon.ts), the hero's own lobby light rig
-// turning with the camera, the show rim light, the inverted hull outline (Settings >
-// Previews > Outline in 3D, on by default), and Unreal's post chain (post.ts). Renders on demand: the idle at 30 fps
-// while the canvas is on screen and the window is shown, nothing otherwise. dispose() frees every GPU resource.
+// repakxtra: the Rotate in 3D scene for one preview kit export; files come over IPC as bytes, so no new CSP source is needed
 import * as THREE from 'three/webgpu'
 import { uniform, lights, vec4, uv, smoothstep, length, float } from 'three/tsl'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
@@ -23,31 +15,23 @@ type Idle = { v: number; anim?: string; frames?: number; seconds?: number; bin?:
 type Prop = { glb: string; bone: string; t?: number[]; q?: number[]; idle?: string | null }
 /** cosmic: a part draws the game's galaxy material, which the viewer only approximates (the window says so). */
 export type Viewer = { dispose: () => void; reset: () => void; cosmic: boolean; pause: (paused: boolean) => void; hold: (held: boolean) => void; lost: Promise<void> }
-/** pause: draws nothing while true (a view kept ready out of sight, Options > Default skin). hold: the idle (and its
- *  physics and sounds) stops on the frame it is on, the view still turns (Options > Pause idle). lost: resolves when the
- *  GPU device is lost (a driver reset), the view then draws nothing more. */
+/** pause draws nothing; hold freezes the idle but keeps the view turning; lost resolves when the GPU device is lost */
 
 const FPS = 60
-/** One light of the hero's lobby rig (<skin>_HeroDetail_LightBP, the character lighting channel; the kit's rig.json)
- *  converted the way the game's scene export does: intensity in three's units (Unreal's / PI), linear color, a three
- *  quaternion whose local +X is where the light shines, position in meters from the stand, spot cones in degrees. */
+/** one lobby rig light in three's units: intensity Unreal's / PI, linear color, a quaternion whose +X is where it shines */
 type RigLight = {
   name?: string; kind: 'directional' | 'spot' | 'hemisphere'; color: number[]; intensity: number; castShadow?: boolean
   quaternion?: number[]; position?: number[]; range?: number; outerConeAngle?: number; innerConeAngle?: number
   specularScale?: number; sourceAngle?: number; softSourceAngle?: number; groundColor?: number[]
 }
-// Black Panther's default skin rig as the game's lobby stage has it (1026001_HeroDetail_LightBP): Main, the cyan
-// Rim_Light_02, the warm Rim_Light_01, and the Fill spot. Used when the export has no rig.json of its own.
+// Black Panther's default rig, used when the export has no rig.json
 const RIG: RigLight[] = [
   { name: 'Main_Light', kind: 'directional', color: [1, 1, 1], intensity: 1.5915494, castShadow: true, quaternion: [0.2140097, -0.4846465, 0.13927144, -0.8366128], sourceAngle: 0.5357 },
   { name: 'Rim_Light_02', kind: 'directional', color: [0.13013649, 0.82278585, 0.8962694], intensity: 3.1830988, castShadow: true, quaternion: [0.14521325, -0.9025729, -0.1546556, 0.3746423], sourceAngle: 0.5 },
   { name: 'Fill_Light', kind: 'spot', color: [1, 1, 1], intensity: 3.1830988, castShadow: false, quaternion: [-0.71785927, -0.12873343, 0.27938402, -0.62454015], position: [-1.6799382, 2.418698, 1.9985989], range: 20, innerConeAngle: 0, outerConeAngle: 60 },
   { name: 'Rim_Light_01', kind: 'directional', color: [1, 0.7304609, 0.30946895], intensity: 3.1830988, castShadow: true, quaternion: [0.013449855, 0.43816805, 0.26260704, -0.85957277], sourceAngle: 0.5357, specularScale: 0.5 },
 ]
-// The start view: the game viewer's free orbit (toward (0, 1, 0), 60 degrees across at 16:9 or wider), from 4.3 m
-// instead of its 3 so the whole model and its feet fit
-// The game's Hero Profile camera stands 0.454 m to the hero's left at 3.315 m (HG_Stand): the start view keeps that
-// angle to the hero and its light rig (7.8 degrees), from farther back and aimed at the hero's middle
+// start view: the game's Hero Profile camera angle, from 4.3 m instead of 3 m so the whole model and its feet fit
 const START_TURN = -Math.atan2(0.454, 3.315)
 const START = { position: [4.3 * Math.sin(START_TURN), 1.25, 4.3 * Math.cos(START_TURN)], target: [0, 0.95, 0], hfov: 60 }
 // Slots the game draws only in effects or as shells around the body (the kit's still render hides them too)
@@ -56,22 +40,16 @@ const HIDE = /armou?r|shell|lod|rim/i
 const bytes = (key: string, file: string) => invoke<ArrayBuffer>('get_viewer_file', { key, file })
 const readJson = async <T,>(key: string, file: string): Promise<T> => JSON.parse(new TextDecoder().decode(await bytes(key, file))) as T
 
-/** The texture a slot draws for one role: the master's own parameter names in order (the kit's BASE_KEYS order), then
- *  any parameter or texture name like it. Effect textures (under /VFX/) never stand in: Rogue's head lists a diamond
- *  noise "BaseTex" before its BaseColor, and its "BaseNormal" before its Normal, so the face drew black and white. */
+/** the texture for one role: effect textures under /VFX/ never stand in, since a noise map listed first made a face draw black and white */
 const pick = (t: Record<string, string>, keys: string[], byParam: RegExp, byName: RegExp) => {
   const ok = ([, v]: [string, string]) => !/\/VFX\//i.test(v)
-  // a glitter's flicker map (Snow - EmissiveFlickerMap, a sheet of star sprites) is no glow map: picked as one, Phoenix's
-  // dress drew bright stars at the full emissive strength (fxGlow adds it faintly)
+  // a glitter's flicker map is no glow map: picked as one, it drew bright stars at full strength
   const rows = Object.entries(t).filter(r => ok(r) && !/flicker/i.test(r[0]))
   return keys.map(k => t[k]).find(v => v && ok(['', v]))
     ?? rows.find(([k]) => byParam.test(k))?.[1] ?? rows.find(([, v]) => byName.test(v.split('/').pop() ?? ''))?.[1]
 }
 
-/** One GPU device for every view (the mod's, the default skin's made in the background, the next one opened). Each view
- *  made its own before, and every one compiled all its shaders again: a 2 to 3 s stall of the GPU process per view that
- *  froze every other open view. On one device the driver keeps what it compiled, so a view of shaders already seen
- *  costs nothing. None (WebGPU missing): each renderer finds its own way (WebGL 2). Lost: the next view asks again. */
+/** one GPU device for every view: a view compiling its own shaders stalled the GPU process 2 to 3 s; the driver keeps what it compiled */
 let sharedDevice: Promise<unknown> | null = null
 const gpuDevice = () => sharedDevice ??= (async () => {
   type Adapter = { features: Set<string>; requestDevice: (d: unknown) => Promise<{ lost: Promise<unknown> }> }
@@ -83,9 +61,7 @@ const gpuDevice = () => sharedDevice ??= (async () => {
   return device
 })().catch(() => { sharedDevice = null; return undefined })
 
-/** Builds the viewer in `host` (a sized element). Resolves once the first frame is drawn; rejects when the export
- *  cannot be read. `still`: no idle playback (reduced motion), its first frame only. `onStep`: how far along (0 to 1) and
- *  what it is doing, for the loader. */
+/** builds the viewer in host, resolving once the first frame is drawn; still stops the idle for reduced motion */
 export async function createViewer(host: HTMLElement, key: string, still: boolean, live: () => boolean = () => true,
   onStep: (done: number, text: string) => void = () => {}): Promise<Viewer> {
   const owned: { dispose?: () => void; close?: () => void }[] = [] // GPU textures, materials, bitmaps: freed on dispose
@@ -117,8 +93,7 @@ export async function createViewer(host: HTMLElement, key: string, still: boolea
   }
   const controls = new OrbitControls(camera, renderer.domElement)
   let disposed = false, paused = false, held = false, raf = 0, last = 0, onScreen = true, mixer: InstanceType<typeof THREE.AnimationMixer> | null = null
-  // Look > Lobby sounds: the lobby idle's sound cues (sounds.json, the kit's viewer_sounds), each played when the idle's
-  // clock passes its time, through one AudioContext made on first use and closed on dispose
+  // lobby idle sound cues play when the idle's clock passes them, through one AudioContext made on first use
   let soundOn = look.sound, lastCue = -1, idleAction: { time: number } | null = null, audio: AudioContext | null = null
   let cues: { t: number; file: string }[] = []
   const clips = new Map<string, Promise<AudioBuffer | null>>()
@@ -148,8 +123,7 @@ export async function createViewer(host: HTMLElement, key: string, still: boolea
   const ro = new ResizeObserver(() => { resize(); schedule() })
   const onVisible = () => { clock.getDelta(); schedule() }
   let tick: (now: number) => void = () => {} // set once the model is in
-  // raf clears before tick runs: a frame asked for while the model still loads (the resize and visibility observers
-  // fire then) ran the empty tick, kept raf set, and every later ask was dropped (a frozen view)
+  // raf clears before tick runs; a frame asked for while the model loads would keep raf set and freeze the view
   const schedule = () => { if (!raf && !disposed) raf = requestAnimationFrame(now => { raf = 0; tick(now) }) }
   const resize = () => {
     const w = Math.max(1, host.clientWidth), h = Math.max(1, host.clientHeight)
@@ -249,23 +223,17 @@ export async function createViewer(host: HTMLElement, key: string, still: boolea
     const physics = mixer ? lobbyPhysics(root, await readJson<PhysicsData>(key, 'physics.json').catch(() => ({})), bones, refPose) : null
     check()
 
-    // light: the hero's own lobby rig (its rig.json, else Black Panther's) on one group at the stand that turns with the
-    // camera, so the model stays lit from the same side of the screen. (Fixed to the model instead, a turned view put
-    // the rim lights, up to 25 times the main light, flat on the hero's back: tried, the whole back went cyan.) A skin
-    // other than the hero's default also gets the sky light its lobby stage has (1.5 / PI, white over a dark gray
-    // ground). shortcut: the stage's own lights are not exported, that row is the one every such stage carries
+    // the rig turns with the camera: fixed to the model, the rim lights washed the hero's back. shortcut: stage lights are not exported
     const rigData = await readJson<RigLight[]>(key, 'rig.json').catch(() => RIG)
     const rigGroup = new THREE.Group()
     scene.add(rigGroup)
     const skin = /\/Characters\/(\d+)\/(\d+)\//.exec(model.target ?? model.mesh ?? '')
     const sky: RigLight[] = skin && skin[2] !== skin[1] + '001' ? [{ name: 'sky', kind: 'hemisphere', color: [1, 1, 1], groundColor: [0.1458, 0.139, 0.142], intensity: 0.4775 }] : []
     const rig = [...(Array.isArray(rigData) && rigData.length ? rigData : RIG), ...sky].map(l => {
-      // a rim light lights no surface: in the game it only draws its band on the edges that face it (post.ts showRim).
-      // As a light on the body it washed warm over Black Panther's left side, which the game does not show
+      // a rim light lights no surface: it only draws its band on the edges facing it, as the game does (post.ts showRim)
       if (l.kind === 'directional' && /rim/i.test(l.name ?? '')) {
         const to = new THREE.Vector3(-1, 0, 0).applyQuaternion(new THREE.Quaternion().fromArray(l.quaternion ?? [0, 0, 0, 1])).normalize()
-        // (its color at no more than full strength: the game's bands sit at about 0.6 of the light's color on screen, the
-        // same for both, where the light's own 10 lux on white would burn out: 0.75 before the tone curve lands there)
+        // color capped at full strength and scaled 0.75: the game's bands read at about 0.6 of the light's color on screen
         bands.push({ to, dir: uniform(to.clone()), color: l.color.map(c => c * Math.min(l.intensity, 1) * 0.75) })
         return null
       }
@@ -303,9 +271,7 @@ export async function createViewer(host: HTMLElement, key: string, still: boolea
       if (o.userData.outlineFrom) outlineShell(kit, o, o.userData.outlineFrom)
     })
     window.addEventListener(OUTLINE_EVENT, onOutline)
-    // the stage: one soft shadow under the model and nothing else. It only ever darkens the floor (black, its alpha
-    // falling to nothing at the disc's edge with no step), so there is no lit pool to read as a brighter ring and no
-    // cast shadow map to show its box. shortcut: a blob the model's footprint wide, not the model's own outline
+    // the stage is one soft shadow that only darkens the floor, so no lit ring shows. shortcut: a blob the footprint's width, not the outline
     const r = Math.max(0.5, fit.radius * 1.15)
     const disc = new THREE.CircleGeometry(r, 64)
     disc.rotateX(-Math.PI / 2)
@@ -345,8 +311,7 @@ export async function createViewer(host: HTMLElement, key: string, still: boolea
     await post.compile()
     check()
     post.render()
-    // the loader stays until the GPU has drawn it: the shaders and textures of a first frame take it a second or two,
-    // and the stage showed empty meanwhile
+    // the loader stays until the GPU has drawn the frame; its shaders and textures take a second or two
     await (renderer.backend as { device?: { queue: { onSubmittedWorkDone: () => Promise<void> } } }).device?.queue.onSubmittedWorkDone()
     check()
     onStep(1, 'Drawing the first frame')
@@ -380,8 +345,7 @@ export async function createViewer(host: HTMLElement, key: string, still: boolea
 
 }
 
-/** Shadow map settings the game viewer uses for a lobby light: 2048 px, bias -0.001, an orthographic box of 8 m around
- *  the light (near -8, far 40), and a PCF radius from Unreal's source angle (0.5357 degrees gives 1.5 texels). */
+/** shadow map settings matching the game's lobby light: 2048 px, an 8 m box, PCF radius from Unreal's source angle */
 function shadowed(light: InstanceType<typeof THREE.DirectionalLight>, sourceAngle = 0, softSourceAngle = 0) {
   light.castShadow = true
   light.shadow.mapSize.set(2048, 2048)
@@ -402,9 +366,7 @@ function boneMap(root: InstanceType<typeof THREE.Object3D>) {
   return map
 }
 
-/** One texture from the export: an ImageBitmap (decoded off the main thread), color or data. A normal map saved from
- *  BC5 (red and green only, blue empty) is marked rebuildBlue: the shader rebuilds its blue (toon.ts normalTex), or
- *  every normal would point sideways. (Rebuilt here before, a full-size canvas readback held the page during load.) */
+/** a BC5 normal map (red and green only) is marked rebuildBlue, or every normal points sideways */
 async function loadTexture(key: string, file: string, color: boolean, normal: boolean, channel = 0): Promise<unknown | null> {
   const blob = new Blob([await bytes(key, file)], { type: 'image/png' })
   const image: ImageBitmap = await createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' })
@@ -431,17 +393,12 @@ function blueEmpty(bmp: ImageBitmap) {
   return b / (d.length / 4) < 24
 }
 
-/** Each mesh's slots get the game's recipe for their master material (toon.ts) with the textures it reads; effect
- *  shells, translucent glows and the game's invisible M_Hide hidden; masked cut by alpha. A body or generic slot is
- *  marked for the outline (userData.outlineFrom), added once the camera is framed. */
+/** each slot gets its master material's recipe; effect shells, translucent glows and M_Hide are hidden, masked slots cut by alpha */
 async function dress(root: InstanceType<typeof THREE.Object3D>, matOf: (name: string) => Promise<Mat | null>,
   tex: (path: string | undefined, color: boolean, normal?: boolean, channel?: number) => Promise<unknown | null>, kit: Kit) {
   const meshes: InstanceType<typeof THREE.Mesh>[] = []
   root.traverse((o: InstanceType<typeof THREE.Mesh>) => { if (o.isMesh) meshes.push(o) })
-  // every mesh at once: one after another, a mesh's textures were asked for only when the one before had all of its
-  // own (a model with many parts opened about a fifth slower: 9 loads each way)
-  // (allSettled: a mesh that fails must not end the wait while the others still load, or what they made after the
-  // viewer was disposed would never be freed)
+  // all meshes load at once (one after another was a fifth slower); allSettled, so a failed mesh does not leave the others unfreed
   const done = await Promise.allSettled(meshes.map(async mesh => {
     mesh.frustumCulled = false // skinned bounds lag the idle: never cull a limb out
     const slots = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
@@ -465,8 +422,7 @@ async function dress(root: InstanceType<typeof THREE.Object3D>, matOf: (name: st
         if (seq && isFoxTail(m)) return own(foxTailMaterial(m, seq))
         // a body master's own fire (Devil Dinosaur's burning tube), then every other flipbook: the lobby flames and wisps
         if (seq && m.Vectors?.FireColor01 && t0.CloudTex) return own(fireMaterial(m, seq, null, await tex(t0.CloudTex, false) as never))
-        // (a translucent one only on a fox tail: the others are strips the game widens toward the camera, drawn at their
-        // mesh's own width they were sheets of light around Devil Dinosaur's neck)
+        // strips the game widens toward the camera look like sheets of light at mesh width, so translucent ones skip the flipbook except fox tails
         if (seq && isFlipbook(m) && (!/Translucent|Additive/.test(m.BlendMode ?? '') || /FoxTail/i.test(m.Parent ?? ''))) return own(flipbookMaterial(m, seq, t0.Mask ? await tex(t0.Mask, false) as never : null, mesh.geometry.hasAttribute('color')))
       }
       const hairCard = !gone && isHairCard(m, name)
@@ -524,10 +480,7 @@ async function dress(root: InstanceType<typeof THREE.Object3D>, matOf: (name: st
   if (failed) throw (failed as PromiseRejectedResult).reason
 }
 
-/** The kit's idle (format v1) as a clip on these bones: rotations for every bone it keys; translations as they are for
- *  the root, the pelvis and the ik_ helpers, and for every other bone as its movement from the idle's own rest pose
- *  (rt) added to this mesh's rest position: the necklace and chest bones move (Black Panther's necklace stood still and
- *  showed the bare chest), and an idle borrowed from another skin keeps this mesh's own bone spacing. */
+/** the idle as a clip: non-root bones move from the idle's rest pose on this mesh's rest, so a borrowed idle keeps this mesh's bone spacing */
 function clipOf(idle: Idle, bin: ArrayBuffer, bones: Map<string, InstanceType<typeof THREE.Bone>>) {
   const frames = Math.max(2, idle.frames ?? 2), seconds = Math.max(0.1, idle.seconds ?? 1)
   const times = Float32Array.from({ length: frames }, (_, i) => (i * seconds) / (frames - 1))
@@ -556,8 +509,7 @@ function clipOf(idle: Idle, bin: ArrayBuffer, bones: Map<string, InstanceType<ty
   return new THREE.AnimationClip('idle', seconds, tracks)
 }
 
-/** Measures what is drawn in the idle's first pose and puts the camera at the game viewer's start (START); returns the
- *  model's center, floor height and radius, the start view's distance, plus reset (the double click). */
+/** measures the first pose and puts the camera at the game viewer's start (START); returns the framing and reset */
 function frame(root: InstanceType<typeof THREE.Object3D>, camera: InstanceType<typeof THREE.PerspectiveCamera>, controls: { target: { set: (x: number, y: number, z: number) => void }; update: () => void }) {
   root.updateMatrixWorld(true)
   const box = new THREE.Box3()
@@ -569,8 +521,7 @@ function frame(root: InstanceType<typeof THREE.Object3D>, camera: InstanceType<t
   })
   if (box.isEmpty()) box.setFromObject(root)
   const size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3())
-  // the game viewer's start for every hero, so models compare one to one with it
-  // a model bigger than a hero (Devil Dinosaur) backs the start view off by as much
+  // the same start view for every hero, so models compare one to one; a bigger model backs the view off by its size
   const k = Math.max(1, size.y / 2.1, Math.max(size.x, size.z) / 2.4)
   // the limits first, wide enough for the start view, so reset is exactly START
   ;(controls as unknown as { minDistance: number; maxDistance: number }).minDistance = Math.min(Math.max(size.x, size.y, size.z) * 0.6, 2.5)

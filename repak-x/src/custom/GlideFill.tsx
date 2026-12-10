@@ -1,14 +1,9 @@
-// repakxtra: a loading bar's fill. It eases to the real progress and never steps back while it is on screen (a bar is
-// one task: the caller shows a new one, or gives it a new key, for the next). A step that reports nothing while it
-// works (a tool run, an export) keeps the fill moving toward that step's end mark, slower the closer it gets and
-// never reaching it, so the bar moves while work happens and never says a step is done before it is. The width is set
-// on the element directly, ten times a second: no render of the screen around it. Motion off: the real progress only.
+// repakxtra: a loading bar's fill that eases to the real progress, never steps back, and keeps moving during a step that reports nothing
 import { useEffect, useLayoutEffect, useRef } from 'react'
 
 const TICK = 100
 
-/** Where the fill stands one tick later. `shown`: now. `pct`: the real progress. `next`: the current step's end mark
- *  when the step has no count of its own. `secs`: about how long such a step takes. */
+/** one tick on: catches up to pct, and with no count creeps toward next, taking about secs */
 export function glide(shown: number, pct: number, next: number | undefined, secs: number) {
   if (shown < pct) return shown + Math.max((pct - shown) * 0.35, Math.min(0.2, pct - shown)) // catch up with the work
   const cap = next === undefined ? pct : pct + (next - pct) * 0.9
@@ -32,8 +27,7 @@ export function GlideFill({ pct, next, secs = 8, tag: Tag = 'i' }: { pct: number
     const id = setInterval(draw, TICK)
     return () => clearInterval(id)
   }, [])
-  // no width here: React would put the real one back on every render. Linear between ticks: the fill's own easing
-  // would start over ten times a second
+  // no width in render: React would put the real one back each time; linear, since the easing would restart every tick
   return <Tag ref={el as never} style={{ transition: `width ${TICK}ms linear` }} />
 }
 

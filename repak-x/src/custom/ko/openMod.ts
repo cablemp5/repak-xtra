@@ -1,6 +1,4 @@
-// repakxtra: Library right-click > Open in KO Editor. Which mods are KO prompt mods (xtra_ko_is_mod, read from the mod's
-// file list), and the open request the KO Editor takes once it is up. Kept out of KoEditor.tsx so the Library does not
-// load the editor's code.
+// repakxtra: the Library's Open in KO Editor check and request; kept out of KoEditor.tsx so the Library does not load the editor
 import { useSyncExternalStore } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { setView } from '../loadoutStore'
@@ -18,8 +16,7 @@ let request: KoOpen | null = null
 const subs = new Set<() => void>()
 const subscribe = (f: () => void) => { subs.add(f); return () => { subs.delete(f) } }
 
-/** The mod's file name as the editor's Name field: its Install then finds the mod and offers to replace it. */
-/** A mod file's extension, on or off (a dot inside the name stays: Flaming.preview_P.pak). */
+/** the file name without its extension; a dot inside the name stays (Flaming.preview_P.pak), so Install finds the mod by this name */
 export const MOD_EXT = /(\.pak)?\.(pak|utoc|ucas|bak_repak|pak_disabled)$/i // .pak.bak_repak too
 export const koModName = (path: string) => (path.split(/[\\/]/).pop() ?? '').replace(MOD_EXT, '').replace(/(_\d+)?_P$/i, '').replace(/_/g, ' ').trim()
 

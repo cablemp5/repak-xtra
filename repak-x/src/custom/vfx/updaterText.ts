@@ -1,5 +1,4 @@
-// The Mod Updater's plain sentences, kept pure so their wording is checked below: the folder re-read (Try again), and the
-// end of a batch (the footer's line and the toast the main window shows).
+// the Mod Updater's plain sentences, kept pure so a check can read their wording
 
 export const plural = (n: number, word: string, many = `${word}s`) => `${n.toLocaleString()} ${n === 1 ? word : many}`
 

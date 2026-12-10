@@ -1,9 +1,4 @@
-// repakxtra: generated mod previews (lobby-look renders, UI icons, VFX swatches) made by xtra_previews.rs's
-// generator for the mods you pick: the details panel's Generate button (one mod) or the selection bar's Previews
-// button (every selected mod, one after another). A loadout's Generate previews also renders its character mods
-// together as one image (key previewSetKey(id)); loadout cards page through the previews (loadoutBits.tsx).
-// One run at a time (the generator holds a lock); asking while another runs puts the request in a queue that starts
-// when the current run ends. Unchanged mods report their existing preview without rendering again; Regenerate forces.
+// repakxtra: mod previews from xtra_previews.rs; one run at a time (the generator holds a lock), later requests queue behind it
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { convertFileSrc, invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
@@ -33,7 +28,7 @@ const BUSY = 'Another preview generator is running (a manual run or an earlier a
 const revs = new Map<string, number>() // key -> bump count, so a re-rendered preview reloads
 const pending = new Set<string>()       // mod keys still waiting in the current run (a loadout's set key is not one)
 const outcome = new Map<string, string>() // key (mod or set) -> message from its last render
-export type Covers = { covers: string[]; members: string[] | null } // members null: rendered before that was recorded
+export type Covers = { covers: string[]; members: string[] | null } // members is null when the render did not record it
 // Mods whose last render had nothing to show, kept across restarts: a loadout of only those counts as done, not missing
 const NONE_KEY = 'repakxtra.previewNone'
 const none = new Set<string>((() => { try { return JSON.parse(localStorage.getItem(NONE_KEY) ?? '[]') as string[] } catch { return [] } })())
@@ -42,23 +37,19 @@ const markNone = (key: string, on: boolean) => {
   if (on) none.add(key); else none.delete(key)
   try { localStorage.setItem(NONE_KEY, JSON.stringify([...none])) } catch { /* storage full or off: only this session knows */ }
 }
-/** A run that ended with failures, for the toast (usePreviewFailureToast): the full errors are in the Logs. */
-/** stale: the failed mods (all of them when the loadout render failed) that need an update, so the game update is the likely cause */
+/** stale: failed mods that need an update, since a game update is the likely cause; full errors are in the Logs */
 type Failure = { name: string; failed: number; setFailed: boolean; stale: string[] }
 const failureListeners = new Set<(f: Failure) => void>()
 /** Opens Setup at its Mod previews card (SetupPanel.tsx listens). */
 export const openPreviewSetup = () => window.dispatchEvent(new CustomEvent('repakxtra-open-setup', { detail: 'previews' }))
 const loadoutOf = (setKey: string) => readLoadouts().find(x => previewSetKey(x.id) === setKey)
-/** A finished render: its loadout's card shows the preview when asked for (show: generated from its page or for a new
- *  install), or when the card had nothing else to show. Its image, capture and text all stay, one click away. */
+/** a finished render shows on its card when asked for (show) or when the card had nothing else; the image, capture and text stay one click away */
 const showPreviewCover = (setKey: string, show: boolean) => {
   const l = loadoutOf(setKey)
   if (l && l.cover !== 'preview' && (show || pickCover(l, coverFills(l, false)) === null)) patchLoadout(l.id, { cover: 'preview' }, false)
 }
 const covers = new Map<string, Covers & { rev: number }>() // loadout render key -> the mods it shows and the mods it was rendered for
-// Shared caches, so a card that remounts (Home -> page -> Home) shows its image at once without reading it again.
-// Entries belong to one revision; a newer one, or none, drops them. A read that finishes after its revision was dropped
-// or replaced is thrown away, so it can never bring back an old image or old covers.
+// entries belong to one revision: a read finishing after its revision changed is dropped, so old images never come back
 const urls = new Map<string, { rev: number; url: string }>() // preview key -> object URL of its PNG
 const urlLoads = new Map<string, { rev: number; p: Promise<string | null | undefined> }>()
 const coverLoads = new Map<string, { rev: number; p: Promise<unknown> }>()
@@ -80,18 +71,14 @@ const dropCached = (key: string) => {
   covers.delete(key)
   coverLoads.delete(key)
 }
-/** What a run is for: its mods, the loadout's combined render key (if any), a name to show ("Electric Blue"), and
- *  force (Regenerate: render even when nothing changed). */
+/** a run's mods, the loadout's combined render key, a name to show, and force (render even when nothing changed) */
 type Job = { paths: string[]; set?: string; name: string; force?: boolean; show?: boolean; quiet?: boolean } // quiet: ends without a summary or failure toast (a background render)
 type QueuedJob = Job & { id: string }
-/** A job's identity: its loadout render key, else its mods in any order. The name is for display only (a loadout can be
- *  renamed mid-run). Pure. */
+/** identity is the loadout render key, else the mods in any order; the name is display only, since a loadout can be renamed mid-run */
 export const jobId = (j: { paths: string[]; set?: string }) => j.set ?? `mods:${JSON.stringify([...new Set(j.paths.map(nameKey))].sort())}`
 const keysOf = (j: Job) => [...new Set(j.paths.map(nameKey)), ...(j.set ? [j.set] : [])]
 const queue: QueuedJob[] = []
-/** Deletes the renders of loadouts that are gone for good (set keys): "Delete for good" in Recently
- *  deleted, or the Loadouts screen's once-a-session sweep (loadoutStore.ts sweepMediaOnce, which also skips when the
- *  lists cannot be read). A loadout in Recently deleted keeps them, so Restore brings its picture back. */
+/** deletes renders of loadouts gone for good; one in Recently deleted keeps its render, so Restore brings the picture back */
 const dropLoadoutPreviews = (gone: string[]) => {
   if (!gone.length) return
   invoke<number>('delete_loadout_previews', { keys: gone }).then(() => { gone.forEach(k => { revs.delete(k); dropCached(k) }); notify() }).catch(() => undefined)
@@ -109,9 +96,8 @@ let active = false // a run was accepted and its done event has not arrived yet
 let batchDone = 0  // jobs finished since the queue was last empty, for Home's "3 of 21"
 // The batch's own pace, for its time left (previewLeft): when it started and how many mods its finished jobs had
 let batchStart = 0, batchMods = 0, runStart = 0
-// shortcut: one time per mod for every kind (a loadout's combined render counts across its mods), the batch's own pace
-// corrects it for a batch of slow emotes. Upgrade to a time per kind if a mixed batch's first estimate reads far off
-const PREVIEW_MS = 20_000 // before this PC has finished 3 runs: the old "about 20 seconds per mod"
+// shortcut: one time per mod for every kind, the batch's own pace corrects it; upgrade to per kind if a mixed batch's estimate reads far off
+const PREVIEW_MS = 20_000 // fallback until this PC has finished 3 runs: about 20 seconds per mod
 const perMod = () => typical('preview') ?? PREVIEW_MS
 type SetResult = 'ok' | 'none' | 'failed' | undefined
 let run = { id: '', total: 0, made: 0, none: 0, failed: 0, stopping: false, summary: '', set: undefined as string | undefined, name: '', setResult: undefined as SetResult, busy: '',
@@ -122,8 +108,7 @@ const listeners = new Set<() => void>()
 const notify = () => { version++; listeners.forEach(l => l()); saveLeft() }
 const subscribe = (l: () => void) => { listeners.add(l); return () => listeners.delete(l) }
 
-/** Reads which previews exist. After a run it also drops the other-form images (<key>@2) the generator deleted, since
- *  nothing else reports those as gone. */
+/** reads which previews exist; drops the @2 images a run deleted, since nothing else reports them gone */
 let listed = false // the saved previews are known: until then a card with none shows a skeleton, not "No preview yet"
 export const previewsListed = () => listed
 const syncPreviewList = () => invoke<string[]>('list_mod_previews').then(keys => {
@@ -214,8 +199,7 @@ listen<string>('mod-preview-failed', e => { // its last good preview stays
   }
   notify()
 }).catch(() => undefined)
-// A mod the generator could not read (encrypted with a key other than the game's): its preview, or the loadout render it
-// belongs to, would not show it. The window that started the run says so (usePreviewFailureToast)
+// a mod the generator could not read (encrypted with another key): the window that started the run says so
 const warnListeners = new Set<(key: string) => void>()
 listen<string>('mod-preview-warn', e => { if (active && !run.quiet) warnListeners.forEach(l => l(e.payload)) }).catch(() => undefined)
 listen('mod-previews-busy', () => { // the generator refused: another one holds its lock. Nothing starts until done
@@ -228,11 +212,9 @@ listen('mod-previews-busy', () => { // the generator refused: another one holds 
   queue.length = 0
   notify()
 }).catch(() => undefined)
-// only for a run the backend took from us (launched): the done of a run that was going before ours (the last session's,
-// stopped by a pickup) came while ours read its KO mods, and ended ours as failed
+// a done counts only for a run the backend took from us; an earlier run's done would end ours as failed
 let launched = false
-// a done that arrives while this window's start is still being answered (a run with nothing to render ends that fast) is
-// kept and taken once the backend's yes comes, or the run stayed active and the queue stuck
+// a done that arrives before the backend's yes is kept and taken then, or the queue sticks
 let asking = false
 let earlyDone: boolean | null = null
 listen<boolean>('mod-previews-done', e => { if (launched) finish(e.payload); else if (asking) earlyDone = e.payload }).catch(() => undefined)
@@ -281,8 +263,7 @@ const koKeys = new Set<string>((() => { try { return JSON.parse(localStorage.get
 export const isKoPreview = (key: string) => koKeys.has(key)
 /** Key of a loadout's combined character render. */
 export const previewSetKey = (loadoutId: string) => `loadout-${loadoutId}`
-/** A loadout has previews when its combined render exists or any of its mods has its own (loadouts of only VFX, UI or
- *  sound mods never get a combined render). */
+/** a loadout has previews when its combined render or any mod's own exists; VFX, UI or sound-only loadouts never get a combined render */
 export const loadoutHasPreview = (l: { id: string; on: string[] }) => previewMade(l) || noPreviewPossible(l)
 /** A loadout's previews exist: its combined render, or any of its mods' own. */
 export const previewMade = (l: { id: string; on: string[] }) => hasPreview(previewSetKey(l.id)) || l.on.some(k => namesOf(k).some(hasPreview))
@@ -292,8 +273,7 @@ export const coverOf = (l: Loadout) => pickCover(l, coverFills(l, previewMade(l)
 export const noPreviewPossible = (l: { on: string[] }) => l.on.length > 0 && l.on.every(k => namesOf(k).some(n => none.has(n)))
 /** The preview names a loadout member may be cached under (previews are by file name, which keeps a priority-zero "!"). */
 const namesOf = (k: string) => { const n = memberName(k); return n.startsWith('!') ? [n] : [n, `!${n}`] }
-/** A loadout's combined render: the mods it shows and the mods it was rendered for; undefined while there is none
- *  (or until it is read, once per revision). */
+/** a loadout's combined render, with the mods it shows and was rendered for; undefined until read, once per revision */
 export function useCovers(setKey: string): Covers | undefined {
   usePreviewVersion()
   const rev = revs.get(setKey)
@@ -311,8 +291,7 @@ export function useCovers(setKey: string): Covers | undefined {
   return rev !== undefined && cached?.rev === rev ? cached : undefined
 }
 
-/** Every preview's file (name, change time) and their folder, read in one call (list_preview_files) and read again when
- *  a key is missing or a render made one newer: pictures load as files through the asset protocol, never as bytes. */
+/** pictures load as files through the asset protocol, never as bytes; the listing is read again when a key is missing or a render made one newer */
 type PreviewFiles = { dir: string; files: Record<string, [string, number]>; covers: Record<string, Covers> }
 let previewFiles: Promise<PreviewFiles> | null = null
 const listFiles = (fresh = false): Promise<PreviewFiles> => {
@@ -320,8 +299,7 @@ const listFiles = (fresh = false): Promise<PreviewFiles> => {
   return previewFiles
 }
 const reread = new Map<string, Promise<PreviewFiles>>() // key@rev -> the listing read again for it, shared by every caller
-/** The preview's address and file name, or null when it has none. A key the listing lacks, or one rendered in this session
- *  (rev > 0), reads the listing once more for that render. The change time in the query: a new render is never a cached one. */
+/** a key the listing lacks, or one rendered this session, reads the listing once more; the change time in the query keeps a new render from being cached */
 const listFor = async (key: string, rev: number) => {
   const list = await listFiles()
   if (list.files[key] && rev === 0) return list
@@ -335,8 +313,7 @@ const fileOf = async (key: string, rev: number) => {
   return f ? { url: `${convertFileSrc(list.dir + '\\' + f[0])}?t=${f[1]}`, name: f[0] } : null
 }
 const videoUrls = new Set<string>()
-// A card's own copies (loadThumb). loopClips: an animated preview as a looping video. boosted: the preview boost is
-// drawn into the copy, so its card draws it with no CSS filter (theme.css pv-kit), one less surface per card each frame
+// boosted: the preview boost is drawn into the copy, so the card needs no CSS filter (theme.css pv-kit), one less surface per card
 const loopClips = new Set<string>()
 const boosted = new Set<string>()
 /** theme.css .pv-kit's --pv-boost: keep the two the same. */
@@ -344,16 +321,14 @@ const BOOST = 'contrast(1.05) saturate(1.1)'
 /** This preview URL is a card's looping video of an animated preview: it plays in a plain looping video. */
 export const isLoopClip = (url: string | null | undefined) => Boolean(url && loopClips.has(url))
 const clipStills = new Map<string, string>()
-/** The still of a card's looping video (its first frame, card-sized): drawn under it, and alone while the video is
- *  out of rendering (idlePause.ts). Undefined when none was made. */
+/** the still under a card's looping video, shown alone while the video is out of rendering (idlePause.ts) */
 export const clipStill = (url: string | null | undefined) => (url ? clipStills.get(url) : undefined)
 /** This preview URL already has the preview boost drawn in: its picture takes no pv-kit class. */
 export const isBoosted = (url: string | null | undefined) => Boolean(url && boosted.has(url))
 /** The preview at this URL is a video (a KO prompt mod's): it plays in a BeatVideo, not an img. */
 export const isVideoPreview = (url: string | null | undefined) => Boolean(url && videoUrls.has(url))
 
-/** A KO prompt video (a loadout card's, or a KO mod's preview): each play starts on the next beat of one shared clock, so every such card plays the same frame
- *  at the same time. The recording is shorter than the beat: it rests on its last frame (the empty grid) until then. */
+/** plays on the next beat of one shared clock, so every such card shows the same frame; a shorter recording rests on its last frame */
 export function BeatVideo({ src, beat, card }: { src: string; beat: number; card?: boolean }) {
   const ref = useRef<HTMLVideoElement>(null)
   useEffect(() => {
@@ -403,8 +378,7 @@ async function decode(url: string) {
   await img.decode().catch(() => undefined)
   decodedUrls.add(url)
 }
-/** A preview's object URL at this revision: cached, or read once however many cards ask. Resolves to the URL, null
- *  when the read failed, or undefined when the revision was dropped or replaced before it finished. */
+/** a preview's object URL at this revision, read once however many cards ask; undefined when the revision changed before it finished */
 function loadUrl(key: string, rev: number): Promise<string | null | undefined> {
   const c = urls.get(key)
   if (c?.rev === rev) return Promise.resolve(c.url)
@@ -417,8 +391,7 @@ function loadUrl(key: string, rev: number): Promise<string | null | undefined> {
     const { url, name } = file
     if (name.endsWith('.webm')) videoUrls.add(url) // a KO prompt mod's recording
     if (name.endsWith('.webp')) animatedUrls.add(url) // idlePause.ts shows it still while the window is in the background
-    // A picture made again (a Regenerate, a still's animated version arriving) is handed over already decoded, so it
-    // takes the old one's place in the same frame: shown undecoded, the card went blank and faded the new one in
+    // a picture made again is decoded first, so it takes the old one's place in the same frame instead of blanking the card
     if (had.has(key) && !name.endsWith('.webm')) { await decode(url); if (stale()) return undefined }
     urlLoads.delete(key)
     had.add(key)
@@ -432,17 +405,11 @@ function loadUrl(key: string, rev: number): Promise<string | null | undefined> {
   urlLoads.set(key, { rev, p })
   return p
 }
-/** A card's looping clip of this animated picture: the one kept from an earlier launch, else made now (thumbWorker.ts
- *  smallClip) and kept. Kept in the browser's Cache storage under the picture's own SHA-1, the width and the boost, so
- *  a preview made again never gets an old clip. Any trouble with the storage: made as before, not kept. */
-const CLIPS = 'repakxtra-clips-3' // 3: at most 30 frames a second (thumbWorker.ts CLIP_FPS), clips kept before are made again
+/** a looping clip kept in Cache storage under the picture's SHA-1, width and boost, so a re-made preview never gets an old clip */
+const CLIPS = 'repakxtra-clips-3' // cache version: 3 means at most 30 frames a second (thumbWorker.ts CLIP_FPS); older versions are made again
 for (const old of ['repakxtra-clips-1', 'repakxtra-clips-2']) void globalThis.caches?.delete(old).catch(() => undefined) // the 60 a second ones: never read again
 const CLIPS_MOST = 300 // past this many, the 50 kept longest ago go
-/** How wide a card's clip is made: the card's own width on this screen, in steps of 32 px, to the stills' 400 at
- *  most (and 400 when no card is on screen to measure). Every clip in view is decoded on one thread of the WebView (measured: 20 playing got 36 frames a second each,
- *  40 got 20), and a 400 px clip on a 228 px card decoded three times the pixels shown, so a wide window's 17 clips
- *  each lost 10 of their 60 frames a second.
- *  shortcut: read when the clip is made, a card zoom changed later keeps its clips until the next launch makes them again. */
+/** card width in 32 px steps, max 400: wider decoded pixels nobody sees. shortcut: read when made, a zoom keeps old clips until next launch */
 const clipWidth = () => {
   const card = document.querySelector('.lo-card-image')?.clientWidth ?? 0
   return card ? Math.min(THUMB_W, Math.ceil(card * devicePixelRatio / 32) * 32) : THUMB_W
@@ -467,11 +434,9 @@ async function keptClip(blob: Blob, boost: string): Promise<Blob | null> {
   return clip
 }
 
-/** Width of the copy loadout cards draw (THUMB_W px, WebP, same transparency): a card shows a 640 px render at under
- *  200 px, and the browser keeps every drawn picture decoded at its full size, so a grid of 40 held 86 MB of them. */
+/** the card copy's width: cards show a 640 px render under 200 px, and drawn pictures stay decoded at full size */
 const THUMB_W = 400
-/** A card-sized copy of a preview at this revision, made once from the full picture (which is decoded only for the
- *  moment that takes). The full URL when it is a video, already small, or the copy fails. */
+/** a card-sized copy made once from the full picture, which is decoded only for that moment; the full URL when it is a video or the copy fails */
 function loadThumb(key: string, rev: number): Promise<string | null | undefined> {
   const c = thumbs.get(key)
   if (c?.rev === rev) return Promise.resolve(c.url)
@@ -484,8 +449,7 @@ function loadThumb(key: string, rev: number): Promise<string | null | undefined>
     try {
       const blob = await (await fetch(full)).blob()
       const head = new Uint8Array(await blob.slice(0, 21).arrayBuffer())
-      // an animated WebP (an emote's animation preview) would freeze on one frame: the full one plays, and its first
-      // frame's copy is what the card shows while the grid scrolls hard (idlePause.ts holdCovers)
+      // an animated WebP would freeze as its first-frame copy, so the full one plays and its first-frame copy holds while the grid scrolls
       const animated = new TextDecoder().decode(head.subarray(12, 16)) === 'VP8X' && (head[20] & 0x02) !== 0
       const boost = isKoPreview(key) ? '' : BOOST // a kit render: the boost its picture gets is drawn into the copy
       const small = await smallCopyAway(blob, THUMB_W, animated, animated ? '' : boost) // in a worker: thumbWorker.ts
@@ -495,9 +459,7 @@ function loadThumb(key: string, rev: number): Promise<string | null | undefined>
         else if (urls.get(key)?.url === full) { coverStills.set(full, copy); void decode(copy) } // ready before a scroll asks
         else URL.revokeObjectURL(copy) // the preview changed meanwhile
       }
-      // An animated one also gets a card-sized looping video, which takes the animated picture's place on the cards
-      // once it is made (a second or two in the worker) and plays on through a hard scroll. Kept between launches
-      // (keptClip): making 29 of them took the first 15 s of every launch, and a scroll meanwhile dropped frames
+      // an animated one also gets a card-sized looping video, kept between launches: making them all took 15 s of each launch
       if (animated) void keptClip(blob, boost).then(clip => {
         if (!clip || thumbs.get(key)?.url !== full || revs.get(key) !== rev) return // changed meanwhile, or no encoder
         const u = URL.createObjectURL(clip)
@@ -534,8 +496,7 @@ export async function readyPreview(key: string | undefined, thumb = false): Prom
   if (url && !videoUrls.has(url)) await decode(url)
 }
 
-/** Object URL of the mod's preview, or null while none exists. The URL is shared: unmounting never revokes it.
- *  `thumb`: its card-sized copy (loadThumb), for loadout cards. */
+/** object URL of the mod's preview, null while none exists; shared, so unmounting never revokes it */
 export function usePreviewUrl(key: string | undefined, thumb = false) {
   usePreviewVersion()
   const rev = key !== undefined ? revs.get(key) : undefined
@@ -558,10 +519,7 @@ let current: QueuedJob | null = null
 let leftArmed = false
 let leftSaved: string | undefined
 let leftPending: Left | null = null
-// A batch picked up at start meets the generator the closed session left running (a crash or a forced close does not end
-// it, and it holds the generator's lock, so every start is refused). It is told to stop (the job it was on starts again
-// here anyway), and the batch tries again every few seconds until it starts, without failure toasts. Starting again on
-// every refusal, with nothing to wait on, ran the batch through as failures in seconds.
+// a generator left running by the closed session refuses starts: retry every few seconds, since fast retries fail the whole batch
 let resuming = false
 let retryAt = 0
 let tries = 0
@@ -608,8 +566,7 @@ const running = () => active
 /** The run going now: done of total counts its mods (a loadout's combined render is not one of them). */
 const doneOf = () => Math.min(run.total - pending.size + 1, run.total)
 
-/** Renders the job's previews now, or queues it behind the run that is going. Returns the reason it could not start,
- *  or null (started or queued; a queued job that later fails to start reports through the summary and its keys). */
+/** renders now or queues behind the running job; returns the reason it could not start, or null when started or queued */
 export const generatePreviews = (job: Job): Promise<string | null> => {
   const q: QueuedJob = { ...job, id: jobId(job) }
   if (leftPending && !running()) {
@@ -641,8 +598,7 @@ const refuse = (job: Job, reason: string) => {
   return reason
 }
 
-/** Starts a run; returns an error message, or null once started. Sets `active` before its first await, so jobs asked
- *  for in the same tick queue behind it. */
+/** sets active before its first await, so jobs asked in the same tick queue behind it */
 const start = async (job: QueuedJob): Promise<string | null> => {
   const jobs = [...new Map(job.paths.map(p => [nameKey(p), [p.replace(/[/\\][^/\\]+$/, ''), nameKey(p)] as [string, string]])).values()]
   if (jobs.length === 0) return null
@@ -703,9 +659,7 @@ const startNext = () => {
   while (!running() && (next = queue.shift())) start(next)
 }
 
-/** Where a loadout's combined render stands: rendering now (mod done of total), waiting (1 = 1st in line), or neither.
- *  Once its own render lands the card is done, though the run goes on for mods the render does not show (an emote, a
- *  UI or sound mod): their steps are not this card's work. */
+/** once its combined render lands the card is done; mods it does not show (emotes, UI, sound) run on without this card's steps */
 export function usePreviewState(set: string) {
   usePreviewVersion()
   if (running() && run.set === set && run.setResult !== 'ok') return { kind: 'running' as const, done: doneOf(), total: run.total }
@@ -713,8 +667,7 @@ export function usePreviewState(set: string) {
   return at >= 0 ? { kind: 'queued' as const, at: at + 1 } : null
 }
 
-/** While `on`: the step the generator reports for the current mod, in words ("Rendering in Blender"); a step that rolls
- *  an easter egg shows it first, for EGG_MS (custom/previewStages.ts). Empty while off. */
+/** the generator's step for the current mod in words; an easter-egg step shows first for EGG_MS (previewStages.ts) */
 export function usePreviewStage(on: boolean) {
   usePreviewVersion()
   const seed = on ? `${run.id}:${doneOf()}:${run.step}` : ''
@@ -737,8 +690,7 @@ const queuedText = () => {
   return sets === queue.length ? plural(sets, 'loadout') : sets === 0 ? plural(queue.length, 'selection') : `${queue.length} preview jobs`
 }
 
-/** The batch's time left in ms (the run going now and the queue): this PC's time per mod from finished runs, blended with
- *  the batch's own pace once a mod is done. */
+/** time left in ms for the batch: this PC's time per mod, blended with the batch's own pace once a mod is done */
 const previewLeft = (now = Date.now()) => {
   const done = batchMods + run.total - pending.size
   const left = pending.size + queue.reduce((n, j) => n + new Set(j.paths.map(nameKey)).size, 0)
@@ -763,10 +715,7 @@ export function usePreviewSummary() {
 }
 export const dismissPreviewSummary = () => { run.summary = ''; notify() }
 
-/** Queues every loadout that has installed mods (one combined render each, one after another). `missing`: only the
- *  loadouts with no preview yet; `all`: every one, rendered again even when nothing changed. A card already showing its
- *  image, capture or text keeps showing it (showPreviewCover). Returns how many, or the reason the first could not
- *  start (then nothing is queued). */
+/** queues each loadout's combined render: missing only, or all re-rendered; returns how many, or the reason the first could not start */
 type LoadoutList = { id: string; name: string; on: string[] }[]
 const loadoutJobs = (loadouts: LoadoutList, mods: { path: string }[], which: 'missing' | 'all') => {
   const byKey = new Map(mods.map(m => [modKey(m.path), m.path]))
@@ -793,8 +742,7 @@ const unqueue = (id: string) => {
   if (i >= 0) { queue.splice(i, 1); notify() }
 }
 
-/** One toast per run that had failures (mounted once, on Home): what failed, that the full error is in Logs, and where
- *  to send it if it keeps happening. Open logs opens the log drawer (App.tsx listens). */
+/** one toast per run with failures, mounted once on Home; its Open logs button opens the log drawer (App.tsx) */
 export function usePreviewFailureToast(alert: ReturnType<typeof useAlert>) {
   useEffect(() => {
     const show = (f: Failure) => {
@@ -848,8 +796,7 @@ export function usePreviewFailureToast(alert: ReturnType<typeof useAlert>) {
   }, [alert])
 }
 
-/** In a Generate button's place on a PC without the preview kit: the same quiet button, saying the one thing it does here
- *  (Setup at Mod previews, which shows the download too). A label and a Set up tag did not fit its smallest homes. */
+/** stands in for Generate without the kit: one quiet button that points to Setup; a label and a tag did not fit its smallest homes */
 export function PreviewsUnavailable({ className }: { className: string }) {
   return (
     <button type="button" className={`${className} is-unavailable`} onClick={openPreviewSetup}
@@ -916,9 +863,7 @@ function FormImage({ k }: { k: string }) {
   return src ? <img className={isKoPreview(k) ? undefined : 'pv-kit'} src={src} alt="Generated preview, another form" onLoad={revealOnLoad} crossOrigin="anonymous" /> : null
 }
 
-/** Previews for a set of mods (the selection bar, a loadout page), with progress and Stop while its own run goes.
- * While a different run goes it says so, and offers to queue this one. With `set` (a loadout), its character mods
- * render together as one image under that key. */
+/** previews for a set of mods, with progress and Stop; while another run goes it offers to queue this one; with set, character mods render as one image */
 export function GeneratePreviewsButton({ paths, set, name, className = 'btn-ghost bulk-previews', label = 'Previews', stopOnly = false }: {
   /** stopOnly: while it runs, only its Stop button (a loadout page, whose card already shows the progress) */
   paths: string[]; set?: string; name?: string; className?: string; label?: string; stopOnly?: boolean
@@ -934,8 +879,7 @@ export function GeneratePreviewsButton({ paths, set, name, className = 'btn-ghos
   if (!canGenerate) return <PreviewsUnavailable className={className} />
   const id = jobId(job)
   if (running() && run.id === id) {
-    // What it is doing (the dot loader and "2 of 9"), and Stop as its own button beside it
-    // On a loadout page's card (stopOnly) a chip like its others: the small stop square and one word
+    // stopOnly on a loadout card: a chip like its others, with the small stop square and one word
     const stopBtn = stopOnly
       ? <button type="button" className={className} onClick={stop} disabled={run.stopping}
           title={queue.length ? `Stop generating previews, and clear the ${queue.length} queued` : 'Stop generating previews'}>

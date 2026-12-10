@@ -1,5 +1,4 @@
-// repakxtra: a hero's KO prompt read from the installed game (xtra_ko.rs): its widget, materials and textures, ready to
-// draw. The KO Editor and the Library's KO previews (koPreview.ts) share it, and what one opened the other reuses.
+// repakxtra: a hero's KO prompt read from the installed game (xtra_ko.rs), shared by the editor and the Library's KO previews
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { type Material, readMaterial, readWidget } from './model'

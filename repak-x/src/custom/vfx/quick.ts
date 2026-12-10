@@ -1,9 +1,4 @@
-// repakxtra: Update VFX from a right-click (the Library's menu, a loadout page's rows): the VFX Updater's run for one mod,
-// right where it is, with no window to open. A toast follows the steps on a progress bar, then a fresh toast says what
-// happened (a fresh one, so closing the progress toast never hides a failure); Show report opens the VFX Updater on the
-// whole report. It uses the window's choices (Advanced > Names and Originals) and its USMAP, and takes the backend run
-// lock (prefs.ts), so it never runs beside the window or beside another right-click update. When the update gets a new
-// name, the loadouts that held the original hold it.
+// repakxtra: Update VFX from a right-click: the window's run for one mod, with a progress toast, sharing the window's lock
 import { useSyncExternalStore } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { emit } from '@tauri-apps/api/event'
@@ -23,8 +18,7 @@ import { RECENTLY_DELETED, openSettings } from '../showInLibrary'
 type Alert = ReturnType<typeof useAlert>
 let reserved = false // one right-click update at a time in this window, taken before anything is awaited
 
-// the mod a right-click update is working on (its path without the extension, so on and off match): its name shimmers
-// in the Library and on loadout pages while the toast follows the steps
+// the mod a right-click update works on, by path without the extension so on and off match; its name shimmers while it runs
 let updating: string | null = null
 const watchers = new Set<() => void>()
 const fileKey = (p: string) => modStem(p.replace(/\\/g, '/')).toLowerCase()
@@ -36,12 +30,7 @@ const fileName = (p: string) => p.replace(/\\/g, '/').split('/').pop() ?? p
 const nameOf = (p: string) => modStem(fileName(p)).replace(/(_\d+)?_P$/i, '')
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
-/** Whether the VFX Updater can update a mod: VFX, or any mod with a material instance (MI_*.uasset) or a KO prompt
- *  (WBP_Battle_Kill_*.uasset), as xtra_vfx.rs `updatable` decides (a skin's glow or shine material sorts as Mesh or Texture).
- *  A Needs VFX update flag counts too: the backend finds material instances by class (a UI material named M_..._Inst). */
-// a mod that may crash for what no update rebuilds (a mesh with more bones than its skeleton) is never offered one, nor a
-// Broken one (none of what it replaces is in the game, or the game cannot read its textures: an update rebuilds neither).
-// Both read the verdict itself, whatever the user dismissed
+/** whether the updater can update a mod (VFX, material or KO prompt); a mod that may crash for what no update rebuilds is never offered one */
 export const canUpdateVfx = (d?: { category?: string; files?: string[] } | null, path?: string) => {
   const v = path !== undefined ? rawVerdictOf(path) : undefined
   return !v?.offOnly && v?.kind !== 'broken' && (
@@ -79,8 +68,7 @@ export async function updateVfxModInPlace(mod: { path: string; utoc_path?: strin
   const open = { label: 'Open Mod Updater', onClick: () => { void openVfxWindow() } }
   const busy = (what?: string | null) => alert.warning(`${name} was not updated`, `${what ?? 'Another mod'} is updating. Try again when it is done.`, { action: open })
   if (reserved) { busy(); return }
-  // repakxtra: the door first, before the game open dialog or anything else: a screen shake or FOV slider mod is left as
-  // it is, said once, with nothing to try again (xtra_never_touch.rs)
+  // repakxtra: the door first, before any dialog: a screen shake or FOV slider mod is left as it is (xtra_never_touch.rs)
   const answer = await invoke<{ path: string; state: string }[]>('xtra_vfx_never_touch', { modPaths: [mod.path] }).catch(() => [])
   const state = answer.find(a => a.path === mod.path)?.state ?? 'unknown' // one that cannot be told is no "no"
   if (state === 'never') { alert.info(`${name} was not updated`, NEVER_TOUCH); return }

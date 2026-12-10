@@ -1,6 +1,4 @@
-// repakxtra: the Library's preview of a KO prompt mod, made by the KO Editor's renderer instead of the preview kit. The
-// mod's own widget plays over the game's textures for its hero, once on a transparent background, saved as a WebM (record.ts)
-// in the mod's preview slot. Only mods that change nothing but one KO widget come here (xtra_ko.rs xtra_ko_mod).
+// repakxtra: a KO-only mod's Library preview, rendered here instead of by the kit; only mods changing nothing but one KO widget qualify
 import { invoke } from '@tauri-apps/api/core'
 import { readWidget } from './model'
 import { makeScene } from './render'
@@ -15,9 +13,7 @@ let heroes: Promise<Hero[]> | null = null
 const VERSIONS = 'repakxtra.koPreviewVersion', CLIP = 3 // 2: encoded offline at 60 fps (record.ts), 3: draws another hero's sheets the widget uses
 const versions = (): Record<string, number> => { try { return JSON.parse(localStorage.getItem(VERSIONS) || '{}') } catch { return {} } }
 
-/** Makes and saves the mod's KO preview: 'made', or 'kept' when its saved one is newer than the mod and `force` is off.
- *  False when the mod is not a KO-only mod, or its files cannot be listed (the kit renders it then). Throws when a KO
- *  mod fails to render. `onKo` runs once it is known to be one, before the slow part. */
+/** returns made, or kept when the saved one is newer and not forced; false when the kit should render it, throws on a failed KO render */
 export async function koPreview(modPath: string, key: string, onKo: () => void, force: boolean): Promise<false | 'made' | 'kept'> {
   if (!await invoke<boolean>('xtra_ko_is_mod', { modPath })) return false
   if (!force && versions()[key] === CLIP && await invoke<boolean>('xtra_ko_preview_fresh', { modPath, key })) return 'kept'

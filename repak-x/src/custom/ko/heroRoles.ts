@@ -1,6 +1,4 @@
-// repakxtra: the KO Editor's hero list groups heroes by role. The game files the editor reads have no role, so this is a
-// list by hero id, from the game's costume id list. Deadpool (1057) has no role there, and a hero added
-// later shows under Other heroes until here, never missing.
+// repakxtra: the game's files have no role, so roles come from a list by hero id; a hero missing from it shows under Other heroes
 import characters from '../../data/character_data.json'
 
 export type HeroRole = 'Vanguard' | 'Duelist' | 'Strategist' | 'Other heroes'

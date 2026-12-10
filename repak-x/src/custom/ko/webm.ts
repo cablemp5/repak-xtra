@@ -1,6 +1,4 @@
-// repakxtra: a minimal WebM writer for KO prompt clips (record.ts). WebCodecs here cannot encode alpha, so the color and
-// the alpha (as gray) come from two VP8 encoders, and each frame's alpha rides in its BlockAdditions (BlockAddID 1) with
-// AlphaMode 1 on the track: the layout Chromium's own MediaRecorder writes, which its <video> plays with transparency.
+// repakxtra: a minimal WebM writer: alpha rides in BlockAdditions with AlphaMode 1, the layout Chromium's MediaRecorder writes and video plays with transparency
 
 export type Frame = { ms: number; key: boolean; color: Uint8Array; alpha: Uint8Array }
 
@@ -33,8 +31,7 @@ const int16 = (n: number) => new Uint8Array([(n >> 8) & 0xff, n & 0xff]) // two'
 const float = (id: number, v: number) => { const b = new Uint8Array(8); new DataView(b.buffer).setFloat64(0, v); return el(id, b) }
 const str = (id: number, s: string) => el(id, new TextEncoder().encode(s))
 
-/** The whole file. Each keyframe opens a cluster (block times are 16-bit offsets from it); a delta frame names the
- *  frame before it as its reference. */
+/** each keyframe opens a cluster, since block times are 16-bit offsets from it; a delta frame references the one before */
 export function muxWebm(frames: Frame[], width: number, height: number, durationMs: number): Uint8Array<ArrayBuffer> {
   const header = el(0x1a45dfa3, uint(0x4286, 1), uint(0x42f7, 1), uint(0x42f2, 4), uint(0x42f3, 8), str(0x4282, 'webm'), uint(0x4287, 4), uint(0x4285, 2))
   const info = el(0x1549a966, uint(0x2ad7b1, 1_000_000), str(0x4d80, 'repakxtra'), str(0x5741, 'repakxtra'), float(0x4489, durationMs))

@@ -1,11 +1,4 @@
-// repakxtra: Rotate in 3D. A button beside Regenerate preview (the mod details panel, a loadout page's preview corner)
-// swaps the preview for the model in 3D in the same frame. The first
-// time for a mod the preview kit exports it (--viewer, xtra_viewer.rs, 5 to 15 s) while the kit's step shows; after that
-// it opens at once. States: loading, ready (the lobby idle plays, drag turns, middle drag moves, scroll zooms, double
-// click resets), the game's own model wins (the kit found the mod's mesh loses to the game's by pak order), nothing to
-// show, and error. On a loadout page it opens in a centered window instead (Viewer3DWindow), so the
-// model shows bigger. Loading is the KO prompt editor's loader (ProgressLoader): a title, the bar following the kit's
-// steps, and the step under it, shimmering.
+// repakxtra: Rotate in 3D: a button that swaps a mod's preview for its model in 3D, loaded through the preview kit's export
 import { useEffect, useRef, useState, type MutableRefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { motion } from 'framer-motion'
@@ -25,16 +18,12 @@ const PCT: Record<string, number> = { checking: 4, making: 8, read: 18, mount: 3
 
 type Phase = 'checking' | 'making' | 'loading' | 'ready' | 'overridden' | 'none' | 'failed'
 
-/** Whether Rotate in 3D makes sense for mods of these types: a mesh, a retexture, or a material (main or additional
- *  category). Animations, VFX, UI, text, and sounds have no model of their own to turn. */
+/** only meshes, retextures and materials have a model to turn; animations, VFX, UI and sounds do not */
 export const shows3d = (categories: (string | null | undefined)[]) => categories.some(c => c && /^(Mesh|Texture|Material)$/i.test(c))
 
 /** One mod for the 3D gate: its file path and its types (none while its details are not read yet). */
 export type Mod3d = { path: string; categories: (string | null | undefined)[] }
-/** Whether a loadout has a model to turn. The kit's verdict comes first: the loadout's preview found a character, or
- *  one of its mods has a 3D export or a character preview (a skin table swap the type list calls Animation). Otherwise
- *  a mod the kit has not found to be no character (a VFX, UI, sound or animation mod) that is a mesh, retexture or
- *  material mod, a skin table swap by its file name, or not typed yet. Asked again when previews change (`rev`). */
+/** whether a loadout has a model to turn: the kit's verdict first, else a mesh, retexture or material mod; asked again when previews change */
 export function useLoadout3d(setKey: string, mods: Mod3d[], keyOf: (path: string) => string, rev: number) {
   const [ok, setOk] = useState(false)
   const sig = setKey + '|' + mods.map(m => m.path + ':' + m.categories.join(',')).join('|')
@@ -62,9 +51,7 @@ export function Rotate3DButton({ on, hasImage, onClick, className }: { on: boole
   )
 }
 
-/** The 3D view of one preview key (a mod, or a loadout's combined render with `set`), filling its parent. Once the mod
- *  shows, the game's own skin of its model (Options > Default skin) is exported in the background, and built in a
- *  hidden second view once Options opens, so the swap between the two is quick. */
+/** the 3D view of one preview key; its default skin is exported in the background so swapping skins is quick */
 export function Viewer3D({ viewKey, paths, set, control, hint = true, name, onReady }: {
   viewKey: string; paths: string[]; set?: string; control?: MutableRefObject<Viewer | null>; hint?: boolean; name?: string; onReady?: (ready: boolean) => void
 }) {
@@ -121,18 +108,14 @@ export function Viewer3D({ viewKey, paths, set, control, hint = true, name, onRe
     })().catch(e => {
       if (!live) return
       console.warn('[viewer3d]', e)
-      // a string is the backend's own sentence (busy, no kit); anything else broke while opening the files here (the
-      // detail stays in the console: the app's Logs take backend lines only)
+      // a string is the backend's own sentence; anything else goes to the console, since the app's Logs take backend lines only
       setError(typeof e === 'string' ? e : 'The 3D files could not be opened. Try again makes them anew.')
       setPhase('failed')
     })
     return () => { live = false; stopStage.then(f => f()).catch(() => undefined); viewer?.dispose(); onReady?.(false) }
   }, [viewKey, set, attempt, pathsSig])
 
-  // the default skin: exported in the background once the mod shows (the kit, 10 to 60 s the first time, nothing on
-  // screen waits), then built for the GPU once Options opens or Default skin is picked. Built right away, its first
-  // frame (three's shadow, outline and post pipelines, made synchronously) stalled the GPU process about 2 s and froze
-  // the mod's view at a random moment. None when the mod's view already is a default skin.
+  // the default skin is built for the GPU only once Options opens: built at once, its first frame stalled the GPU for about 2 s
   const own = opened && !opened.key.startsWith('default-') ? opened.key : null
   const [altKey, setAltKey] = useState('')
   const [altWanted, setAltWanted] = useState(false)
@@ -192,8 +175,7 @@ export function Viewer3D({ viewKey, paths, set, control, hint = true, name, onRe
 
   const busy = shown === 'checking' || shown === 'making' || shown === 'loading'
   const [done, text] = showAlt ? alt.load : load
-  // the bar: the kit's step mark while it makes the files (a step it does not know keeps the last mark: the fill
-  // never steps back), then the textures as they load
+  // the bar follows the kit's step marks, then the textures as they load; an unknown step keeps the last mark
   const pct = shown === 'loading' ? PCT.loading + (100 - PCT.loading) * done * 0.9 : PCT[shown === 'making' ? (PCT[word] ? word : 'making') : 'checking']
   return (
     <div className={`v3d is-${shown}`} aria-busy={busy}>
@@ -237,10 +219,7 @@ export function Viewer3D({ viewKey, paths, set, control, hint = true, name, onRe
   )
 }
 
-/** The viewer's Options menu, top right, in the KO editor's Randomize settings look (an icon and a name per row, a check
- *  when on): Outline, Rim light (hidden while LOOK_SWITCHES is off) and Lobby sounds (shared with every viewer and
- *  Settings > Previews, applied at once), Pause idle (this window's views), then
- *  Default skin, the game's own skin of this model in place of the mod's. Esc or a click outside closes it. */
+/** the viewer's Options menu: Outline, Rim light, Lobby sounds, Pause idle and Default skin; Esc or a click outside closes it */
 function OptionsMenu({ vanilla, onVanilla, onOpen, held, onHeld }: { vanilla: boolean; onVanilla?: (on: boolean) => void; onOpen?: () => void; held: boolean; onHeld: (on: boolean) => void }) {
   const [open, setOpen] = useState(false)
   const [look, setLook] = useState<ViewerLook>(viewerLook)
@@ -292,8 +271,7 @@ function OptionsMenu({ vanilla, onVanilla, onOpen, held, onHeld }: { vanilla: bo
   )
 }
 
-/** A loadout's model in 3D in a centered window, as big as the screen allows: its name and hero on top, the controls
- *  written once at the bottom with Reset view and Done. Esc, Close, or a click outside closes it. */
+/** a loadout's model in a centered window, as big as the screen allows; Esc, Close, or a click outside closes it */
 export function Viewer3DWindow({ title, sub, viewKey, paths, set, onClose }: {
   title: string; sub: string; viewKey: string; paths: string[]; set?: string; onClose: () => void
 }) {
@@ -321,9 +299,7 @@ export function Viewer3DWindow({ title, sub, viewKey, paths, set, onClose }: {
   )
 }
 
-/** While a loadout page or a mod's details show Rotate in 3D (`on`) and its view is not made yet: the kit gets it ready
- *  (xtra_viewer.rs prepare_mod_viewer), so the first click on an encrypted mod skips its unpack. Asked once per open,
- *  after a second on the page, so paging through mods asks for none. */
+/** asks the kit to prepare the view once per open, after a second on the page, so paging through mods asks for none */
 export function usePrepare3d(on: boolean, key: string, paths: string[], set: string | null) {
   const sig = paths.join('|')
   useEffect(() => {
@@ -338,8 +314,7 @@ export function usePrepare3d(on: boolean, key: string, paths: string[], set: str
   }, [on, key, sig, set]) // eslint-disable-line react-hooks/exhaustive-deps
 }
 
-/** Whether Rotate in 3D can show anything for this key (viewer_state is not "none": the kit found a VFX, UI, sound or
- *  animation mod), asked again whenever previews change (`rev`). */
+/** whether Rotate in 3D can show anything for this key; asked again whenever previews change */
 export function use3dPossible(key: string, rev: number) {
   const [ok, setOk] = useState(false)
   useEffect(() => {

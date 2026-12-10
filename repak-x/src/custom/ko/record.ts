@@ -1,6 +1,4 @@
-// repakxtra: a KO prompt played once into a WebM with a transparent background: a KO prompt mod's Library preview
-// (koPreview.ts). Video, not an animated image: a video can be started on the
-// shared beat (KO_BEAT), so every KO prompt on screen plays the same frame at the same time.
+// repakxtra: a KO prompt's Library clip as WebM: video, not an animated image, so cards start it on the shared beat (KO_BEAT)
 import { type Scene, drawClear, duration, frameFor } from './render'
 import { type Frame, muxWebm } from './webm'
 
@@ -8,9 +6,7 @@ const FPS = 60
 /** A turn of the event loop that a hidden or minimized window does not throttle (its timers wait up to a second). */
 const yieldNow = () => new Promise<void>(r => { const c = new MessageChannel(); c.port1.onmessage = () => r(); c.port2.postMessage(0) })
 
-/** The clip rendered offline, frame i at i / FPS seconds, so a busy or hidden window never drops a frame (the realtime
- *  recorder below made 15 to 35 fps files with gaps up to 411 ms). Color and alpha go through two VP8 encoders (WebCodecs
- *  here cannot keep alpha) and webm.ts puts them in one file. Null when this WebView has no VP8 encoder. */
+/** rendered offline so a busy window never drops frames; WebCodecs cannot keep alpha, so color and alpha are two VP8 streams */
 async function encodeClip(ctx: CanvasRenderingContext2D, size: { w: number; h: number }, length: number, paint: (t: number) => void): Promise<Blob | null> {
   if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined') return null
   const config: VideoEncoderConfig = { codec: 'vp8', width: size.w, height: size.h, framerate: FPS, bitrate: 4_000_000, alpha: 'discard' }
@@ -57,8 +53,7 @@ async function encodeClip(ctx: CanvasRenderingContext2D, size: { w: number; h: n
   return new Blob([muxWebm(frames, size.w, size.h, Math.round(length * 1000))], { type: 'video/webm' })
 }
 
-/** The prompt playing once at full speed, then a beat of rest: encoded frame by frame (encodeClip), else drawn in real
- *  time into a canvas the recorder watches. Null when this WebView can do neither. */
+/** one play at full speed, then a rest; falls back to a realtime recorder, and null when this WebView can do neither */
 export async function recordClip(scene: Scene, size: { w: number; h: number }, kills: number, colors: Map<string, string>): Promise<Blob | null> {
   const c = document.createElement('canvas'); c.width = size.w; c.height = size.h // even sizes for the encoder
   c.style.cssText = 'position:fixed;left:-10000px;top:0;pointer-events:none' // a stream is only drawn from a canvas in the page

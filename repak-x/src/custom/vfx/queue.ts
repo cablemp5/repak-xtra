@@ -1,5 +1,4 @@
-// repakxtra: what the Mod Updater window lists, ticks, and runs, with the user's dismissed notices (updateDismiss.ts).
-// A dismissal changes what is shown and what gets ticked for the user, never the facts an update acts on.
+// repakxtra: what the Mod Updater lists, ticks and runs; a dismissal changes only what is shown and ticked, never what an update acts on
 import { needsUpdater } from '../brokenMods'
 import { dismissalId, leavesUpdater, noticeKey, reasonHash, type Dismissals } from '../updateDismiss'
 
@@ -17,19 +16,14 @@ export const actionNeeds = (verdicts: Notice[], _saved: Dismissals, norm: (p: st
 export const dismissedKeys = (verdicts: Notice[], saved: Dismissals) =>
   new Map(verdicts.filter(v => leavesUpdater(saved, v)).map(v => [noticeKey(v.path), dismissalId(saved[noticeKey(v.path)])]))
 
-/** What a handoff ticks, and which of those count as ticked by hand (`byHand`). A Send by the user is their own choice,
- *  dismissed or not. The banner's list (`banner`) is the app's: a mod dismissed since it was listed stays out, and
- *  nothing of it counts as ticked by hand. */
+/** a banner handoff skips dismissed mods and counts none as ticked by hand; a Send by the user is always ticked */
 export const handoffPicks = (keys: string[], banner: boolean, dismissed: Map<string, string>) =>
   banner ? { pick: keys.filter(k => !dismissed.has(k)), byHand: [] as string[] } : { pick: keys, byHand: keys.filter(k => dismissed.has(k)) }
 
-/** The ticked mods a run takes: never one whose notice is dismissed now (`dismissed`: key -> that dismissal, read as the
- *  run starts, so a reload still on its way changes nothing), unless the user ticked it by hand after the dismissal
- *  (`byHand`: key -> the dismissal it was ticked under). */
+/** a run takes no ticked mod whose notice is dismissed, unless it was ticked by hand after the dismissal */
 export const queueOf = (picked: string[], dismissed: Map<string, string>, byHand: Map<string, string>) => picked.filter(k => !dismissed.has(k) || byHand.get(k) === dismissed.get(k))
 
-/** The queue once the readiness dialog closes (a notice may have been dismissed while it was up): the ticks, and a
- *  handoff from the Library's banner, are filtered again. A mod's own retry stays as asked. */
+/** the queue after the readiness dialog: ticks and banner handoffs are filtered again; a mod's own retry stays as asked */
 export const afterDialog = (todo: string[], keyed: boolean, handoff: boolean, dismissed: Map<string, string>, byHand: Map<string, string>) =>
   keyed && !handoff ? todo : queueOf(todo, dismissed, byHand)
 
@@ -37,14 +31,11 @@ export const afterDialog = (todo: string[], keyed: boolean, handoff: boolean, di
 export const droppedOnReload = (newlyHidden: string[], dismissed: Map<string, string>, byHand: Map<string, string>) =>
   newlyHidden.filter(k => byHand.get(k) === undefined || byHand.get(k) !== dismissed.get(k))
 
-/** The May crash verdicts the window makes rows of (mods it does not list otherwise), by `inList` (norm keys). A row is
- *  what lets Update turn such a mod off, so a dismissed one keeps its row (a dismissal changes what is shown and ticked,
- *  never what Update does). */
+/** a dismissed May crash mod keeps its row, so Update can still turn it off; a dismissal changes display, not Update */
 export const riskyRowVerdicts = <V extends Notice>(verdicts: V[], inList: Set<string>, norm: (p: string) => string) =>
   verdicts.filter(v => v.kind === 'risky' && !inList.has(norm(v.path)))
 
-/** Rows added to the list (a handoff, Add .utoc), never twice for one row by `key` (the window's: the exact mod copy, so
- *  an on and an off copy of one .utoc stay two rows). Two handoffs, or a handoff and Add .utoc, never show one twice. */
+/** rows keyed by exact mod copy, so an on and an off copy stay two rows and a repeated handoff never shows one twice */
 export const addRows = <M>(rows: M[], fresh: M[], key: (m: M) => string) => {
   const seen = new Set(rows.map(key))
   return [...rows, ...fresh.filter(f => !seen.has(key(f)) && seen.add(key(f)))]
@@ -81,8 +72,7 @@ if (import.meta.env.DEV) {
   console.assert(riskyRowVerdicts([{ path: 'm', kind: 'risky', reason: 'x' }], new Set(), p => p).length === 1, 'a dismissal never changes what Update does')
   // a banner handoff only ever loses a mod the user dismissed
   console.assert(afterDialog(['glow', 'mesh'], true, true, new Map([['glow', 'A']]), none).join() === 'mesh', 'a handoff keeps every mod the user did not dismiss')
-  // the Library's banner hands mods over by name: a notice dismissed while the dialog was up still leaves them. A mod's own
-  // retry (also by name) stays as asked
+  // a banner handoff is checked again after the dialog, and a mod's own retry stays as asked
   console.assert(afterDialog(['glow'], true, true, dismissed, none).length === 0 && afterDialog(['glow'], true, false, dismissed, none).length === 1, 'a banner handoff is checked again after the dialog')
   // a reload keeps a tick by hand made under the dismissal it sees
   console.assert(JSON.stringify(droppedOnReload(['glow', 'mesh'], new Map([['glow', 'A'], ['mesh', 'A']]), new Map([['glow', 'A']]))) === '["mesh"]', 'a reload keeps a tick by hand made under that dismissal')
