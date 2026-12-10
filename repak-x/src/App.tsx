@@ -1050,7 +1050,7 @@ function App() {
     let settled = false
     try {
       const changed = await runOp('change its priority', () => invoke<string>('set_mod_priority', { modPath, priority, special }), { modes: false }) // repakxtra: game open or file in use asks
-      if (!changed) { row.undo(); return }
+      if (!changed) { row.undo(); alert.error('Priority not changed', 'It stays as it was.'); return } // repakxtra
       if (changed.value) settleRow(row.applied[0]?.at ?? modPath, changed.value, { priority }) // repakxtra: the file's real new name
       row.done(); settled = true
       if (changed.value) setSelectedMod(now => (now && now.path === modPath ? { ...now, path: changed.value, priority } : now)) // the details panel follows
@@ -1326,7 +1326,7 @@ function App() {
         try {
           const r = await runOp(`turn ${enable ? 'on' : 'off'} ${plural(sent.length, 'mod')}`, () => invoke<{ path: string; error: string }[]>('xtra_toggle_mods', { modPaths: sent, also: builtinsSent ? [] : builtinTargets.map(b => b.path) }), { modes: false }) // game open or a mod loaded asks, Cancel changes nothing
           left = []
-          if (!r) { putBack(sent); break }
+          if (!r) { putBack(sent); refused ||= 'Cancelled.'; break }
           if (!builtinsSent) { builtinsSent = true; switchBuiltins() }
           count += sent.length - r.value.length
           const failedNow = new Set(r.value.map(f => f.path))
@@ -2384,7 +2384,7 @@ function App() {
     const putBack = () => flip.undo()
     try {
       const toggled = await runOp('switch this mod', () => invoke('toggle_mod', { modPath }), { modes: false }) // repakxtra: game open or file in use asks
-      if (!toggled) { putBack(); return }
+      if (!toggled) { putBack(); alert.error('Mod not switched', 'It stays as it was.'); return } // repakxtra: Cancel in the dialog: the row went back, the toast says why
       setStatus(toggled.value ? 'Mod enabled' : 'Mod disabled')
 
       // repakxtra: the folder watcher's event does the one reload; the fallback runs only without it
@@ -2601,7 +2601,7 @@ function App() {
     }
     try {
       const deleted = await runOp('delete this folder', () => invoke<{ ids: string[]; stayed: string | null } | null>('delete_folder', { id: folderId }), { modes: false }) // repakxtra: game open, a mod loaded, or a file in use asks
-      if (!deleted) { putBack(); return }
+      if (!deleted) { putBack(); alert.error('Folder not deleted', 'It stays as it was.'); return } // repakxtra
       const { ids: trashIds = [], stayed } = deleted.value ?? {} // repakxtra: stayed says what keeps the folder (a file that arrived meanwhile)
       over = true
       gone.done()
@@ -2689,7 +2689,7 @@ function App() {
     const moving = shown !== folderId && !shown.startsWith(folderId + '/') ? moveFolderNow(folderId, shown) : null // repakxtra: never into itself (the backend says no)
     try {
       const moved = await runOp('move this folder', () => invoke<string>('move_folder', { id: folderId, newParentId }), { modes: false }) // repakxtra: game open or a mod loaded asks
-      if (!moved) { moving?.undo(); return }
+      if (!moved) { moving?.undo(); alert.error('Folder not moved', 'It stays where it was.'); return } // repakxtra
       const newId = moved.value
       moving?.done(newId)
       if (selectedFolderId === folderId || selectedFolderId === shown) {
@@ -2714,7 +2714,7 @@ function App() {
 
     try {
       const renamed = await runOp('rename this folder', () => invoke<string>('rename_folder', { id: folderId, newName: newName }), { modes: false }) // repakxtra: game open or a mod loaded asks
-      if (!renamed) { renaming?.undo(); return }
+      if (!renamed) { renaming?.undo(); alert.error('Folder not renamed', 'It keeps its name.'); return } // repakxtra
       const newId = renamed.value
       renaming?.done(newId)
       if (selectedFolderId === folderId || selectedFolderId === shown) {
@@ -2832,6 +2832,7 @@ function App() {
         moved++
       }
       setStatus(moved === selectedFiles.size ? `Moved ${plural(moved, 'mod')} to the folder` : `Moved ${moved} of ${plural(selectedFiles.size, 'mod')}. The rest stayed where they were.`)
+      if (moved < selectedFiles.size) alert.error(moved ? `Moved ${moved} of ${plural(selectedFiles.size, 'mod')}` : 'Mods not moved', moved ? 'The rest stayed where they were.' : 'They stayed where they were.') // repakxtra: Cancel in the dialog, the rows went back
       setSelectedMods(new Set())
       void loadFolders() // repakxtra: the folder watcher's event reloads the list
     } catch (error) {
@@ -2873,7 +2874,7 @@ function App() {
     let settled = false
     try {
       const r = await moveMod(modPath, effectiveFolderId, 'move this mod') // repakxtra: game open, file in use, or name taken asks
-      if (!r) { row.undo(); return }
+      if (!r) { row.undo(); alert.error('Mod not moved', 'It stays where it was.'); return } // repakxtra
       settleRow(row.applied[0]?.at ?? modPath, r.value, { folder_id: effectiveFolderId ?? folders.find(f => f.is_root)?.id ?? null }) // repakxtra: Keep both adds a number
       row.done(); settled = true
       setStatus('Mod moved to folder')
@@ -2989,7 +2990,7 @@ function App() {
     try {
       // repakxtra: file in use or name taken asks (Keep both, Replace) through the shared dialog
       const renamed = await runOp('rename this mod', mode => invoke<string>('rename_mod', { modPath, newName, mode }))
-      if (!renamed) { row.undo(); return }
+      if (!renamed) { row.undo(); alert.error('Mod not renamed', 'It keeps its name.'); return } // repakxtra
       const newPath = renamed.value
       settleRow(row.applied[0]?.at ?? modPath, newPath) // repakxtra: Keep both adds a number, Replace takes the other row's place
       row.done(); settled = true
