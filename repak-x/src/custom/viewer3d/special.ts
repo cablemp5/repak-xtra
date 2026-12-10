@@ -1,6 +1,4 @@
-// repakxtra: Rotate in 3D's special materials, each drawn the way the game's own master builds it from the slot's
-// material file: the crystal (White Fox's cosmic tails), the fox tail flame, the flipbook effects (lobby flames and
-// wisps), translucent hair cards, the eye shadow, and the eye's catchlight card. Effects are unlit and feed the bloom.
+// repakxtra: Rotate in 3D's special materials, each built the way the game's master builds it from the slot's material file
 import * as THREE from 'three/webgpu'
 import {
   float, vec2, vec3, vec4, texture, uv, dot, max, pow, saturate, mix, smoothstep, step, normalize, reflect, abs, atan, clamp,
@@ -32,10 +30,7 @@ export const isHairCard = (m: Mat, name: string) => translucent(m) && /eyeshadow
 export const isEyeShadow = (m: Mat) => /fakeeyeshadow/i.test(m.Parent ?? '')
 export const isEyeGlint = (m: Mat) => /eyes?highlight|simpleglass.*eye/i.test(m.Parent ?? '')
 
-/** The crystal master (M_<skin>_Crystal: White Fox's cosmic tails): lit like a plain surface, and on top of that it
- *  glows with its own color plus what a crystal catches: its cube map along the reflection (tone mapped, by BaseTex's
- *  red), a sparkle from a second facet normal (DiaColorTex), its rim lines (RimLine in RimLightColor), all scaled by
- *  the brightness mask (BaseTex's green), and the galaxy seen through it. No refraction: the master has none. */
+/** the crystal master: lit like a plain surface, with cube-map and rim glints scaled by the brightness mask; no refraction, as the master has none */
 export function crystalMaterial(m: Mat, t: { diffuse: Tex; normal: Tex; cube: Tex; base: Tex; dia: Tex; rimLine: Tex }, fx: Record<string, Tex>, masked: boolean) {
   const mat = new THREE.MeshStandardNodeMaterial()
   if (t.normal) mat.normalNode = normalMap(normalTex(t.normal), uniform(new THREE.Vector2(1, -1)))
@@ -72,8 +67,7 @@ export function crystalMaterial(m: Mat, t: { diffuse: Tex; normal: Tex; cube: Te
   return mat
 }
 
-/** The flipbook frame at the master's rate (BP_PlaySpeed x 0.25 x frames a second, one frame faded into the next),
- *  read at `local` inside each cell. Returns the sheet's sample. */
+/** the flipbook frame at the master's rate, one frame faded into the next, read inside each cell */
 function sheet(m: Mat, seq: NonNullable<Tex>, local: Node, speed: number) {
   const U = Math.max(1, Math.round(num(m, ['USequences'], 1))), W = Math.max(1, Math.round(num(m, ['VSequences'], 1)))
   const N = U * W, P = Math.max(N - num(m, ['LastBlankNumber'], 0), 1)
@@ -83,8 +77,7 @@ function sheet(m: Mat, seq: NonNullable<Tex>, local: Node, speed: number) {
   return mix(texture(seq, cell(a)), texture(seq, cell(b)), fract(pos))
 }
 
-/** The three step ramp every flipbook master colors with: where the driver passes each Step (softened by its
- *  Smooth) the next color takes over. Returns the bands (1: outer, 2: body, 3: core) and the three smooth steps. */
+/** the three-step ramp flipbook masters color with: each Step, softened by its Smooth, hands over to the next color */
 function steps(m: Mat, x: Node, prefix = '') {
   const s = (i: number, d: number, ds: number) => smooth01(float(num(m, [`${prefix}Step${i}`], d)).sub(x).div(Math.max(num(m, [`${prefix}Step${i}_Smooth`], ds), 1e-5)))
   const s1 = s(1, 1, 0.1), s2 = s(2, 0.6, 0.1), s3 = s(3, 0.06, 0.1)
@@ -126,10 +119,7 @@ function effect(color: Node, alpha: Node, m: Mat, cut: boolean) {
   return mat
 }
 
-/** The fox tail flame (M_1060FoxTail: White Fox's lobby tails): two turned copies of the flipbook multiplied, so it
- *  lights only where both overlap, colored by the three steps under the liner gradient, plus the master's own edge
- *  glow and tip glow, a little desaturated, fading out along its length. shortcut: its flow noise layer and its fire
- *  rim need textures the kit does not export (LineTex, ColorTex, NoiseTex, FireTex02), they are left out */
+/** fox tail flame: two turned flipbook copies, lit only where they overlap. shortcut: its flow noise and fire rim are not drawn, no textures exported */
 export function foxTailMaterial(m: Mat, seq: NonNullable<Tex>) {
   seq.wrapS = seq.wrapT = THREE.RepeatWrapping
   seq.needsUpdate = true
@@ -157,10 +147,7 @@ export function foxTailMaterial(m: Mat, seq: NonNullable<Tex>) {
   return effect(color, sm(f.a).mul(sm(f.b)).mul(strength).sub(0.0834), m, true)
 }
 
-/** A flipbook effect (M_StdMoAni and its kin: the lobby flames and wisps around a hero): the sheet's green drives
- *  either a flat tint (BaseColor) or the three step ramp, under the liner gradient, cut by the length fade, the
- *  Mask, and the mesh's vertex alpha. shortcut: its dissolve, depth fade, distance fade and vertex offset (the strip
- *  that turns to the camera) are left out, so a strip effect shows at its mesh's own width */
+/** a flipbook effect: the sheet's green drives a tint or the step ramp, cut by length fade and mask. shortcut: no dissolve, depth fade or vertex offset */
 export function flipbookMaterial(m: Mat, seq: NonNullable<Tex>, mask: Tex, hasVertexColor: boolean) {
   const tile = vec(m, ['UVS_BaseTexture'], [1, 1, 0, 0]), o = vec(m, ['UV_OffsetR_BaseTexture'], [0, 0, 0, 0])
   const local = turned(uv().mul(vec2(tile[0], tile[1])).add(vec2(o[0], o[1])), o[2])
@@ -191,8 +178,7 @@ export function flipbookMaterial(m: Mat, seq: NonNullable<Tex>, mask: Tex, hasVe
   return effect(color, saturate(alpha), m, !see)
 }
 
-/** A translucent hair card (M_Common_Translucent_Lobby on a hair slot): the hair recipe's own material, blended by
- *  its opacity mask on top of the opaque hair, writing no depth and casting no shadow. */
+/** a translucent hair card: the hair recipe, blended by its opacity mask over opaque hair, writing no depth */
 export function asHairCard(mat: InstanceType<typeof THREE.MeshStandardNodeMaterial>, base: Tex, opacity: Tex) {
   mat.transparent = true
   mat.depthWrite = false
@@ -204,10 +190,7 @@ export function asHairCard(mat: InstanceType<typeof THREE.MeshStandardNodeMateri
 }
 
 const FUR_LAYERS = 12
-/** The fur master's coat (M_<hero>_Fur: FurLength in cm, the strand pattern tiled by UV_Scale, the LDTG map's red as
- *  the length): the mesh drawn again in FUR_LAYERS shells pushed out along its normals, each kept only where the
- *  strand pattern is higher than the shell stands, so strands thin toward their tips. shortcut: no combing (the
- *  flow map), and the density, thickness, and growth maps are not read */
+/** the fur coat as shells pushed out along the normals, each kept where its strand pattern stands higher. shortcut: no combing, density or growth maps */
 export function furShells(kit: Kit, mesh: InstanceType<typeof THREE.Mesh>, m: Mat, make: () => InstanceType<typeof THREE.MeshStandardNodeMaterial>, pattern: Tex, ldtg: Tex) {
   if (!mesh.parent || !pattern) return
   pattern.wrapS = pattern.wrapT = THREE.RepeatWrapping
@@ -229,8 +212,7 @@ export function furShells(kit: Kit, mesh: InstanceType<typeof THREE.Mesh>, m: Ma
   }
 }
 
-/** The shadow over the eye (M_Common_FakeEyeShadow): no texture, one flat ShadowColor whose strength comes from the
- *  card's own UV: toward its sides (WidthRange) and along its height (HeightRange), whichever is lower. */
+/** the eye shadow: one flat ShadowColor, its strength from the card's UV toward its sides and height, whichever is lower */
 export function eyeShadowMaterial(m: Mat) {
   const mat = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide })
   const range = (x: Node, lo: number, hi: number) => saturate(x.sub(lo).div(Math.max(hi - lo, 1e-3)))
@@ -246,8 +228,7 @@ export function eyeShadowMaterial(m: Mat) {
   return mat
 }
 
-/** The eye's catchlight card (M_SimpleGlass_EyesHighLight): a white glint from its HighlightMask, added over the eye.
- *  shortcut: steady, the master also slides and dims it as the camera turns */
+/** the eye's catchlight: a white glint from its mask, added over the eye. shortcut: steady, the master also slides and dims it */
 export function eyeGlintMaterial(m: Mat, mask: Tex) {
   const mat = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide })
   const o = vec(m, ['UVOffset'], [0, 0, 0])

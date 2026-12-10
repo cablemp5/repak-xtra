@@ -1,8 +1,4 @@
-// repakxtra: Rotate in 3D's post chain, in the order the game's lobby runs it: the show rim light (the skin's
-// M_RimLight_PP values), bloom from the emissive pass (six Gaussian levels at the lobby's 1.05), the lobby grade, the
-// lobby volume's vignette (0.5), Unreal's tonemapper with the lobby's color correction (saturation 1.06, highlights
-// gain 1.03 and offset 0.05) inside its filmic curve (ACES AP1, blue correction, gamut expansion), CAS sharpening, and
-// a dither so dark gradients do not band.
+// repakxtra: Rotate in 3D's post chain, in the order the game's lobby runs it: rim light, bloom, grade, vignette, tonemap, sharpening, dither
 import * as THREE from 'three/webgpu'
 import {
   Fn, float, vec2, vec3, vec4, uniform, pass, mrt, output, emissive, screenUV, screenSize, screenCoordinate, dot, max, min,
@@ -76,8 +72,7 @@ const tonemap = Fn(([color]: [Node]) => {
   const L = max(luma(c), 1e-6), chroma = c.div(L), d = chroma.sub(1)
   const expand = float(1).sub(exp(dot(d, d).mul(-4 * Math.LN2))).mul(float(1).sub(exp(L.mul(L).mul(-4 * Math.LN2))))
   c.assign(mix(c, apply(WIDE_2_AP1, c), expand))
-  // Unreal's ColorCorrect in three zones (shadows to 0.09, highlights from 0.5): the lobby's tonemap-grade sets
-  // saturation 1.06 everywhere and highlights gain 1.03 plus offset 0.05; contrast and gamma stay at 1
+  // Unreal's ColorCorrect: saturation 1.06 everywhere, highlights gain 1.03 and offset 0.05; contrast and gamma stay at 1
   const lum = luma(c), sat = max(mix(vec3(lum), c, 1.06), 0)
   const wH = smoothstep(0.5, 1, lum) // shadows and midtones grade alike here
   c.assign(sat.mul(float(1).sub(wH)).add(sat.mul(1.03).add(0.05).mul(wH)))
@@ -87,8 +82,7 @@ const tonemap = Fn(([color]: [Node]) => {
   return max(apply(AP1_2_SRGB, c), 0)
 })
 
-/** AMD's contrast adaptive sharpening at strength s (0 to 1): a cross filter whose weight backs off on strong edges.
- *  `alpha` comes in separately: a texture made from a computed color is drawn opaque, so its own alpha is always 1. */
+/** AMD's contrast adaptive sharpening, strength 0 to 1; alpha comes in separately, since a texture made from a computed color is always opaque */
 function cas(tex: Node, s: number, alpha: Node) {
   const px = vec2(1).div(screenSize), at = (x: number, y: number) => tex.sample(screenUV.add(px.mul(vec2(x, y)))).rgb
   const e = tex.sample(screenUV).rgb, a = at(-1, -1), b = at(0, -1), cc = at(1, -1), d = at(-1, 0), f = at(1, 0), g = at(-1, 1), h = at(0, 1), i = at(1, 1)
@@ -102,22 +96,12 @@ const BLOOM = [[0.061, 64], [0.066, 30], [0.066, 10], [0.1176, 2], [0.138, 1], [
 
 /** How far a rim shell's normal must turn toward a rim light (N.L) before its band shows. */
 const RIM_CUT = 0.35
-/** One rim light of the rig for the bands: where it shines from (world, turned with the rig each frame) and its color
- *  times its strength. */
+/** one rim light: its world direction (turned with the rig each frame) and its color times its strength */
 export type RimBand = { dir: Node; color: number[] }
 
-/** The rim lights as the game draws them in the hero's lobby, before bloom. Measured on a Hero Profile screenshot of
- *  Black Panther: a hard cyan band on the edges that face the cyan Rim_Light and a thinner cream one on those that
- *  face the warm Rim_Light, each in the light's own color whatever the suit's (the suit under them is nearly black),
- *  and no wash of either light over the body. So: on the model (rim mask green, its smooth normal) a band in each rim
- *  light's color where the normal turns toward that light past RIM_CUT, the way a white surface lit with a hard step
- *  would show, times the post material's RimLightColor. The bands need no rim shell: that screenshot's mod has an
- *  empty one and shows them. shortcut: RIM_CUT is fitted to that screenshot's band widths, and the post material's own
- *  direction, fresnel, separation and offset line are not used (as the game viewer reads them they gave one white
- *  band, which the game does not show) */
+/** rim bands in each light's color where the normal faces it past RIM_CUT. shortcut: RIM_CUT is fitted to one screenshot, fresnel not read */
 function showRim(color: Node, rimMask: Node, normals: Node, bands: RimBand[], r: ShowRim, on: Node) {
-  // coverage, not a hard step: the mask is resolved from 4x MSAA, so its edge carries partial values that keep the
-  // bands antialiased
+  // coverage, not a hard step: the mask's edge is resolved from 4x MSAA, so the bands stay antialiased
   const model = smoothstep(0, 0.5, rimMask.sample(screenUV).g)
   const N = normalize(normals.sample(screenUV).rgb.mul(2).sub(1))
   let light: Node = vec3(0), band: Node = float(0)
@@ -175,9 +159,7 @@ export function postChain(renderer: InstanceType<typeof THREE.WebGPURenderer>, s
   pipeline.outputNode = vec4(sharp.rgb.add(noise.mul(sharp.a)), sharp.a)
   return {
     render: () => pipeline.render(),
-    /** Builds the model's shaders for the scene pass ahead of its first frame (createRenderPipelineAsync): built on the
-     *  first frame instead, the GPU process stalled for 1 to 3 s and every open view froze meanwhile (the default skin
-     *  made in the background froze the mod's view). Same target and MRT as the pass, so the first frame reuses them. */
+    /** builds the shaders before the first frame: built on the first frame, the GPU stalled 1 to 3 s and froze every open view */
     compile: async () => {
       const r = renderer as unknown as { setRenderTarget: (t: unknown) => void; setMRT: (m: unknown) => void; compileAsync: (s: unknown, c: unknown) => Promise<void> }
       const p = scenePass as unknown as { renderTarget: unknown; getMRT: () => unknown }

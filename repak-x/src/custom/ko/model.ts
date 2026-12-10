@@ -1,6 +1,4 @@
-// repakxtra: the KO Editor's reading of a KO prompt widget (WBP_Battle_Kill_<hero>_V<n>) from UAssetTool's full JSON, the
-// same file the export edits and converts back. Nothing about a hero is written here: the layers, the color roles and the
-// animations all come from the game's own file, so a patch that changes the prompt changes the editor with it.
+// repakxtra: reads a KO prompt widget from UAssetTool's JSON; nothing hero-specific is written here, so game patches reach the editor
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Prop = { $type: string; Name: string; ArrayIndex?: number; Value: any; StructType?: string }
@@ -11,8 +9,7 @@ export type Channel = { times: number[]; values: number[]; arrive: number[]; lea
 const num = (v: any) => (typeof v === 'number' ? v : Number(v) || 0)
 const leaf = (t: string) => !/StructPropertyData|ArrayPropertyData/.test(t)
 
-/** A property list as a plain object. A struct holding one value of its own name (a color, a vector, a curve) is that
- *  value. A static array (Translation X and Y) keeps its slots as name, name#1. */
+/** a struct holding one value of its own name is that value; a static array keeps its slots as its name plus an index */
 export function props(list: Prop[] | undefined): Record<string, any> {
   const o: Record<string, any> = {}
   for (const p of list ?? []) o[p.ArrayIndex ? `${p.Name}#${p.ArrayIndex}` : p.Name] = value(p)
@@ -131,18 +128,11 @@ export function readWidget(a: Asset): KoWidget {
   return { root, layers, animations, roles: overridden(readRoles(a, name, cls), defaults, [...layers.keys()]), defaults, resolve }
 }
 
-/** The template's placeholder colors: a prompt whose class says bOverrideColor has them replaced in the game by its
- *  BaseColor (the bar, the hero logo, the kill icon) and HighlightColor (the line, the bar glow, the burst). Read from the
- *  44 heroes that set it (game build 3984769): never a hero's own color there, always one of these four. */
+/** the game swaps these four placeholder colors for BaseColor or HighlightColor at runtime on prompts that set bOverrideColor */
 const PLACEHOLDERS: [string, string][] = [['#FF914C', 'BaseColor'], ['#818CA9', 'BaseColor'], ['#FFB671', 'HighlightColor'], ['#8F9AAD', 'HighlightColor']]
 const near = (hex: string, c: Rgba) => [1, 3, 5].every(i => Math.abs(parseInt(hex.slice(i, i + 2), 16) - parseInt(hexOf(c).slice(i, i + 2), 16)) <= 2)
 
-/** Placeholder roles folded into the Main or Highlight role they follow in the game: one color to pick, and the export
- *  writes it to the placeholders too (right whether or not the game replaces them). */
-/** The layer colors a prompt whose class says bOverrideColor gets from the game at runtime, by layer name: the bar, its
- *  inner layer, the hero logo and the kill icon take BaseColor, the bar's glow, the lines and the burst HighlightColor.
- *  The file's own value there is a placeholder (orange) or nothing at all (white), on 44 of 54 heroes (game build 3984769).
- *  The bar's shadow layer (_03, or _01 where a hero swapped them) keeps its black tint. */
+/** the game recolors these layers at runtime on bOverrideColor prompts: BaseColor for the bar, HighlightColor for glow and lines */
 export function runtimeColor(widget: string): 'BaseColor' | 'HighlightColor' | null {
   if (/^Img_Vx_Buttom\w*_Glow$|^Img_Vx_Line|^Img_Kill_Burst|Unstoppable/i.test(widget)) return 'HighlightColor'
   if (/^Img_Vx_Buttom(Loop|FadeIn|FadeOut)_0?\d$|^Img_Icon_01$|^Img_Kill_Angle/i.test(widget)) return 'BaseColor'
@@ -239,10 +229,7 @@ export function applyRole(a: Asset, role: Role, rgb: [number, number, number]): 
 const toLin = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
 const toSrgb = (c: number) => (c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055)
 export const hexOf = (c: Rgba) => '#' + [c.R, c.G, c.B].map(v => Math.round(Math.min(1, Math.max(0, toSrgb(v))) * 255).toString(16).padStart(2, '0')).join('').toUpperCase()
-/** A mod's colors on the game's roles (by role id), only where they differ: each role takes the first color one of its
- *  sites has changed to in the mod's widget, each site against the game's own value there (another tool may recolor only
- *  some of a role's layers, and a role's folded placeholders keep their own color). Role ids are the game's colors, so
- *  they never match the mod's own roles directly. */
+/** role ids are the game's colors, so a mod's roles never match by id: each site is compared against the game's value there */
 export function colorsFrom(game: Role[], mod: Role[]): Record<string, string> {
   const at = new Map(mod.flatMap(r => r.sites.map(s => [siteKey(s.widget, s.path), s.rgba] as const)))
   return Object.fromEntries(game.flatMap(r => {

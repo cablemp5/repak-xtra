@@ -1,6 +1,4 @@
-// repakxtra: zoom for the loadout cards on Home, apart from the app-wide UI scale (uiPrefs.tsx). Applied as CSS zoom on
-// the card grids (theme.css .lo-screen .lo-grid), so more or fewer cards fit a row; group headers and the header stay put.
-// Steps with the − / + control in the Loadouts header, a plain mouse wheel over that control, or Ctrl + mouse wheel over the cards.
+// repakxtra: zoom for loadout cards only, apart from the app UI scale (uiPrefs.tsx): CSS zoom on the grids, headers stay put
 import { useEffect, useRef, useSyncExternalStore } from 'react'
 import { Minus, Plus } from 'lucide-react'
 import { currentMonitor } from '@tauri-apps/api/window'
@@ -30,8 +28,7 @@ export const useCardZoom = () => useSyncExternalStore(subscribe, get)
 /** ms after a wheel step in which more wheel events are the same notch's trail */
 const STEP_GAP = 90
 
-/** Ctrl + wheel over `el` zooms the cards (and keeps the webview from zooming the whole app). What is under the pointer
- *  stays under it: the browser's own scroll anchoring is off for the step (it jumped the list hundreds of px). */
+/** the browser's scroll anchoring is off during a step, since it jumped the list hundreds of px */
 export function useWheelZoom(el: HTMLElement | null) {
   useEffect(() => {
     if (!el) return
@@ -56,8 +53,7 @@ export function useWheelZoom(el: HTMLElement | null) {
   }, [el])
 }
 
-/** − 100% + in the Loadouts header; the percentage resets to 100%. The wheel over it steps too, up for bigger (a
- *  notch is 100 units, a trackpad's small deltas add up to one step instead of racing through them all). */
+/** trackpad deltas add up to one step: a notch is 100 units, smaller deltas sum until they reach that */
 export function CardZoomControl() {
   const z = useCardZoom()
   const box = useRef<HTMLDivElement>(null)
@@ -68,9 +64,7 @@ export function CardZoomControl() {
     const onWheel = (e: WheelEvent) => {
       e.preventDefault()
       const d = e.deltaMode === 0 ? e.deltaY : e.deltaY * 100 // lines and pages count as whole notches
-      // One step per notch, whatever its size (a notch came as 300 with Windows set to scroll 3 lines, so it jumped
-      // 30%), and none for a moment after a step (smooth-scrolling mice trail a notch with more events). A trackpad's
-      // small deltas still add up to one step
+      // one step per notch whatever its size (a 300-unit notch jumped 30%), and none just after, as smooth mice trail events
       sum = Math.abs(d) >= 100 ? d : sum + d
       if (e.timeStamp - last < STEP_GAP) { sum = 0; return }
       if (Math.abs(sum) < 100) return

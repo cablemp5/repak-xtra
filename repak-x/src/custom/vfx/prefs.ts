@@ -1,24 +1,18 @@
-// repakxtra: the VFX Updater's choices (Advanced > Names and Originals), read by its window and by an update started from
-// a right-click (quick.ts), and the run lock that keeps the two apart: both use one temp folder, and a run clears what
-// other runs left there (xtra_vfx.rs make_dirs). The lock lives in the backend (xtra_vfx.rs RunLock), so taking it is
-// atomic across windows; each run has its own token, keeps it until it is done (however long a step takes), and the
-// lock goes when the window holding it closes. Every window hears when it changes.
+// repakxtra: the VFX Updater's choices, and the run lock: every run shares one temp folder that make_dirs clears
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 
-export const TURN_OFF = 'repakxtra.vfx.turnOff' // before Originals had three choices: '0' left them on
+export const TURN_OFF = 'repakxtra.vfx.turnOff' // an older key: '1' turned originals off, '0' left them on
 export const KEEP_NAME = 'repakxtra.vfx.keepName' // '0': updates end in _UPDATED
 export const ORIGINALS = 'repakxtra.vfx.originals' // what happens to an original: off, trash or keep
 export type Naming = 'broken' | 'updated'
 export type Originals = 'off' | 'trash' | 'keep'
 
-export const SAFE_OFF = 'repakxtra.vfx.safeOff' // a mod known to crash that nothing rebuilds: '1' (or an old 'trash') turned off, '0' stays on
+export const SAFE_OFF = 'repakxtra.vfx.safeOff' // a known crasher nothing rebuilds: '1' (or an old 'trash') turns it off, '0' leaves it on
 export type Safety = 'off' | 'on'
-/** What happens to a mod known to crash the game that the updater has nothing to rebuild: off (the default) or left on.
- *  Never deleted, and never applied to a failed update, which leaves the mod as it was. */
+/** a known crasher nothing rebuilds is off by default or left on; never deleted, and a failed update is never turned off */
 export const readSafety = (): Safety => (localStorage.getItem(SAFE_OFF) === '0' ? 'on' : 'off')
-/** Turns the mod off (xtra_safe_off.rs keeps it off, with why). Its new path, or null when it was already off. Throws when it
- *  could not be turned off. Its Needs update flag stays. */
+/** turns the mod off (xtra_safe_off.rs) and returns its new path, or null if already off; its Needs update flag stays */
 export async function retireUnsafe(modPath: string, reason: string): Promise<string | null> {
   return invoke<string | null>('xtra_vfx_turn_off', { modPath, reason })
 }
@@ -27,14 +21,13 @@ export type RepairPolicy = 'strict' | 'bestEffort'
 /** Best effort (the default): a candidate that passes the checks goes in, partial or not. Strict installs only what it can prove whole. */
 export const readRepairPolicy = (): RepairPolicy => (localStorage.getItem(REPAIR_POLICY) === 'strict' ? 'strict' : 'bestEffort')
 export const KEEP_ENCRYPTED = 'repakxtra.vfx.keepEncrypted' // '1': encrypted mods stay encrypted (an update is encrypted again)
-/** Whether encrypted mods stay encrypted (off by default: Season 11's file check reports them, so updates decrypt). Also
- *  read by brokenMods.ts, which then drops the Encrypted reason from Needs update. */
+/** encrypted mods stay encrypted when on; off by default, since the game's file check reports them and updates decrypt */
 export const readKeepEncrypted = () => localStorage.getItem(KEEP_ENCRYPTED) === '1'
 export const readNaming = (): Naming => (localStorage.getItem(KEEP_NAME) === '0' ? 'updated' : 'broken')
 export function readOriginals(): Originals {
   const v = localStorage.getItem(ORIGINALS)
   if (v === 'off' || v === 'trash' || v === 'keep') return v
-  // a choice saved before Originals had three: '1' turned them off, '0' left them on. Only never-chosen gets the new default
+  // '1' turned originals off, '0' left them on; only a value never set takes the new default
   const old = localStorage.getItem(TURN_OFF)
   return old === '1' ? 'off' : old === '0' ? 'keep' : 'trash' // untouched: the original goes to Recently deleted, out of the way and one click back
 }

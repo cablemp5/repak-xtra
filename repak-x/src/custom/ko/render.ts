@@ -1,6 +1,4 @@
-// repakxtra: draws a KO prompt (model.ts) on a canvas at any moment of its animations: the game's layout (canvas, overlay
-// and scale box slots), render transforms, opacity, flipbook frames and color tints, as UMG would. Approximate where the
-// game uses its own materials (the text gradient, unmultiplied flipbooks): close enough to judge colors by, not a capture.
+// repakxtra: draws a KO prompt at any moment; approximate where the game uses its own materials, so for judging colors, not a capture
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import './koFont.css'
 import { type Animation, type KoWidget, type Layer, type Material, type Rgba, evaluate, linearOf, runtimeColor, siteKey } from './model'
@@ -131,8 +129,7 @@ export function makeScene(w: KoWidget, materials: Map<string, Material>, images:
   const all = keep.length ? keep : [...boxes.values()]
   // the icon and the kill text: what a portrait loadout card shows, and what the stage centers on
   const core = union([...w.layers.values()].filter(l => /^(overlay_icon|scalebox)/i.test(l.name)).map(l => boxes.get(l.name)!).filter(Boolean)) ?? union(all)!
-  // the prompt sits against the screen's right edge, the root's: what lies past it is off screen in the game too. The
-  // banner's far tail is left out so the prompt shows large
+  // the prompt sits on the root's right edge, so what lies past it is off screen in the game too; the banner's far tail is cut
   const x0 = Math.max(Math.min(...all.map(r => r.x)), core.x - core.w * 1.6), y0 = Math.min(...all.map(r => r.y)), x1 = Math.min(ROOT.w, Math.max(...all.map(r => r.x + r.w))), y1 = Math.max(...all.map(r => r.y + r.h))
   const padX = (x1 - x0) * 0.06, padY = (y1 - y0) * 0.2
   return { w, materials, images, core, frame: { x: x0 - padX, y: y0 - padY, w: x1 - x0 + padX * 1.6, h: y1 - y0 + padY * 2 }, phases: phasesOf(w) }
@@ -157,9 +154,7 @@ export type DrawOptions = { kills: number; colors: Map<string, string>; focus?: 
 const srgb = (c: number) => Math.round(255 * Math.min(1, Math.max(0, c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055)))
 
 const grounds: Partial<Record<'black' | 'white', CanvasRenderingContext2D>> = {}
-/** Draws the prompt with a transparent background (a loadout card's video). Additive layers need something under them,
- *  so it is drawn over black and over white and the transparency read from the difference: a pixel the same on both is
- *  solid, one that only shows over black (a glow) gets its brightness as its opacity. Exact over black. */
+/** transparent by drawing over black and over white: additive layers need a ground, and a glow's brightness becomes its opacity */
 export function drawClear(ctx: CanvasRenderingContext2D, s: Scene, t: number, size: { w: number; h: number }, o: DrawOptions) {
   const read = (ground: 'black' | 'white') => {
     let g = grounds[ground]
@@ -209,7 +204,7 @@ export function draw(ctx: CanvasRenderingContext2D, s: Scene, t: number, size: {
   ctx.save()
   ctx.clearRect(0, 0, size.w, size.h)
   // the backdrop is painted, not left transparent: additive layers need something under them (and a saved frame keeps it)
-  if (o.ground) { ctx.fillStyle = o.ground; ctx.fillRect(0, 0, size.w, size.h) } // one flat color (drawClear)
+  if (o.ground) { ctx.fillStyle = o.ground; ctx.fillRect(0, 0, size.w, size.h) }
   else if (o.backdrop) {
     const image = o.backdrop
     const sw = image.naturalWidth, sh = image.naturalHeight
@@ -318,8 +313,7 @@ function drawImage(ctx: CanvasRenderingContext2D, s: Scene, l: Layer, r: Rect, o
   const parent = mat?.parent ?? ''
   // (a sheet with no transparency of its own keys its black out instead: additive, below)
   if (/unmult/i.test(parent) && !opaque(img) && !/^Img_Vx02_/i.test(l.name)) {
-    // premultiplied ("unmultiplied") blending: what is under is dimmed by the tint's alpha, then the tint is added at
-    // full strength. A 10% white over the bar adds its color and barely dims: the bar's lighter inner band
+    // unmultiplied blending: dim what is under by the tint's alpha, then add the tint at full strength
     paint('#000'); ctx.globalAlpha = Math.min(1, op * tint.A); ctx.drawImage(scratch, 0, 0, W, H, r.x, r.y, r.w, r.h)
     sc.globalCompositeOperation = 'copy'; sc.drawImage(img, sx, sy, sw, sh, 0, 0, W, H)
     if (mask) { const [mx, my, mw, mh] = frame(mask.width, mask.height); sc.globalCompositeOperation = 'destination-in'; sc.drawImage(mask, mx, my, mw, mh, 0, 0, W, H) }
@@ -327,8 +321,7 @@ function drawImage(ctx: CanvasRenderingContext2D, s: Scene, l: Layer, r: Rect, o
   } else {
     paint(rgb)
     ctx.globalAlpha = Math.min(1, op * tint.A)
-    // additive materials, sheets with no transparency of their own, and the front slash: a light layer over the rest
-    // (its look in the game, the linear dodge of the top effect layer)
+    // additive materials, opaque sheets and the front slash draw as light, the game's linear dodge
     ctx.globalCompositeOperation = /add/i.test(parent) || /_add$/i.test(ref.path) || opaque(img) || /^Img_Vx02_/i.test(l.name) ? 'lighter' : 'source-over'
     ctx.drawImage(scratch, 0, 0, W, H, r.x, r.y, r.w, r.h)
   }

@@ -38,7 +38,6 @@ export function useExportPreview(name: string, alert: LoadoutProps['alert']) {
       const path = await save({ defaultPath: `${name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_') || 'loadout'}-preview.png`, filters: [{ name: 'PNG image', extensions: ['png'] }] })
       if (path) {
         await writeFile(path, new Uint8Array(await blob.arrayBuffer()))
-        // the zip export's toast: what was saved, and a way to it
         const id = alert.showAlert({
           color: 'success', duration: 8000, title: `Exported ${name}'s preview`, description: `${path.split(/[/\\]/).pop()}.`,
           action: { label: 'Show in folder', onClick: () => { alert.dismissAlert(id); invoke('open_in_explorer', { path }).catch(() => undefined) } },

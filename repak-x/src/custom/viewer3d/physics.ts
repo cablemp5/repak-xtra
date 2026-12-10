@@ -1,18 +1,4 @@
-// repakxtra: Rotate in 3D's lobby physics and pose drivers. The lobby idle never keys a skin's hair, skirt, cape,
-// earrings and ornaments: in the game the lobby mesh's PhysicsAsset swings them and its post-process AnimBlueprint's
-// pose drivers turn the skirt's roots with the thighs. physics.json (the kit's viewer_physics, preview_fixes/
-// viewer_lobby.py) carries both: per simulated bone its swing limit, damping and gravity scale, the kinematic bodies'
-// capsules (legs, pelvis, spine, arms, head) the cloth stays out of, and per pose driver its targets and poses.
-// Each frame, after the idle: the pose drivers set their bones, then every simulated bone's tip is a particle that
-// keeps its speed (damped), falls, stays its length from the bone, inside its swing cone around where the animation
-// puts it, and out of the capsules, and the bone turns to point at it. shortcut: one particle per bone (a verlet
-// chain, no rigid bodies), twist limits and the bodies' masses are not used, and a little pull toward the animated
-// pose keeps it steady; Unreal's solver is not replicated, upgrade if a cape needs real cloth
-// Most skins' hair and skirts, and most mods with their own physics, swing on KawaiiPhysics nodes in that AnimBlueprint
-// instead (physics.json `kawaii`): the same particles, stepped as the plugin steps them (the speed kept times
-// 1 - Damping, half the gravity, a pull of Stiffness toward the animated shape, its node's own capsules, its angle limit),
-// and as the view turns they lag behind by a fifth of the chain's share of the turn: the plugin passes on that much of
-// the hero's own turning (WorldDampingRotation 0.8, its default), the full share threw hair and skirts out on every drag
+// repakxtra: shortcut: one verlet particle per bone with swing cones and body capsules, not Unreal's solver, upgrade if a cape needs real cloth
 import * as THREE from 'three/webgpu'
 
 type Sim = { bone: string; parent: string | null; swing: (number | null)[]; linear: number; angular: number; gravity: number; radius: number }
@@ -57,9 +43,7 @@ export function invert(m: number[][]): number[][] | null {
   return a.map(r => r.slice(n))
 }
 
-/** The interpolative Gaussian RBF weights of `dist` (this input's distance to each target), its targets' kernel inverse
- *  `inv` and radius: exact at a target, negatives dropped, summing to 1 (Unreal's AlwaysNormalize). With `always` off
- *  (OnlyNormalizeAboveOne) a sum under 1 stays as it is. */
+/** RBF weights summing to 1 (Unreal's AlwaysNormalize); with always off, a sum under 1 stays as it is */
 export function rbfWeights(dist: number[], inv: number[][], radius: number, always = true) {
   const phi = dist.map(d => Math.exp(-((d / radius) ** 2)))
   const w = phi.map((_, i) => Math.max(0, phi.reduce((s, p, j) => s + p * inv[j][i], 0)))
@@ -68,8 +52,7 @@ export function rbfWeights(dist: number[], inv: number[][], radius: number, alwa
   return always || sum > 1 ? w.map(x => x / sum) : w
 }
 
-/** The lobby physics of a model, or null when its export has none. `bones`: its bones by lowercase name. `refPose`:
- *  their local rotations in the mesh's reference pose (before the idle moved them), by the same names. */
+/** the lobby physics of a model, or null when its export has none; refPose holds the bones' reference rotations */
 export function lobbyPhysics(root: InstanceType<typeof THREE.Object3D>, data: PhysicsData, bones: Map<string, Bone>, refPose: Map<string, Q>) {
   const key = (n: string) => THREE.PropertyBinding.sanitizeNodeName(n).toLowerCase() // as the loader names them
   const get = (n: string | null | undefined) => (n ? bones.get(key(n)) : undefined)
@@ -131,9 +114,7 @@ export function lobbyPhysics(root: InstanceType<typeof THREE.Object3D>, data: Ph
     return [{ bone, a: center.clone().sub(axis), b: center.clone().add(axis), radius: c.radius, node: c.node, wa: new THREE.Vector3(), wb: new THREE.Vector3() }]
   })
   const own = colliders.flatMap((c, i) => (c.node === undefined ? [i] : [])) // the PhysicsAsset's bodies
-  // simulated bones, parents first, each with its tip (its child's offset, or one link along its axis at a chain's end).
-  // keep, pull and fall are per 1/60 s: the speed kept, the pull toward the animated pose, and the fall (meters).
-  // turn: the share of the view's turn the particle lags behind by
+  // simulated bones, parents first, each with its tip; keep, pull and fall are per 1/60 s, turn is the share of the view's turn it lags
   const depth = (o: { parent: unknown } | null) => { let n = 0; for (let p = o; p; p = (p as { parent: { parent: unknown } | null }).parent) n++; return n }
   const row = (bone: Bone, tip: V3, o: { limit: number; radius: number; keep: number; pull: number; fall: V3; kawaii: boolean; cols: number[]; turn: number }) => ({
     bone, tip, ...o, rest: bone.quaternion.clone(), ref: bone.quaternion.clone(), p: new THREE.Vector3(), prev: new THREE.Vector3(), ready: false,
@@ -148,8 +129,7 @@ export function lobbyPhysics(root: InstanceType<typeof THREE.Object3D>, data: Ph
     const limit = s.swing.every(x => x === null) ? Math.PI : THREE.MathUtils.degToRad(Math.max(...s.swing.map(x => x ?? 180)))
     return [row(bone, tip, { limit, radius: s.radius, keep: Math.exp(-(s.linear + s.angular * 0.25) / 60), pull: 1 / 12, fall: new THREE.Vector3(0, (-9.8 * s.gravity) / 3600, 0), kawaii: false, cols: own, turn: 0 })]
   })
-  // a capsule a bone's tip already sits in at the start (a skirt root inside its thigh's capsule) is no wall for it:
-  // pushed out every frame, the skirt stood off the legs (the asset's own collision table is not exported)
+  // a capsule the tip already sits in at the start is no wall, or it would be pushed out every frame and the skirt stood off the legs
   root.updateMatrixWorld(true)
   for (const s of sims) {
     const tip = v1.copy(s.tip).applyMatrix4(s.bone.matrixWorld)
@@ -159,9 +139,7 @@ export function lobbyPhysics(root: InstanceType<typeof THREE.Object3D>, data: Ph
       return tip.distanceTo(a.addScaledVector(seg, t)) >= c.radius + s.radius
     })
   }
-  // KawaiiPhysics chains: every bone under the root (less the ones left out) turns toward the particle of its first
-  // child, a leaf toward a dummy bone along its axis. A value with a curve is scaled by it at the particle's share of
-  // the chain's length. shortcut: a bone with several children follows the first (the plugin: the last one stepped)
+  // KawaiiPhysics chains turn each bone toward its first child's particle. shortcut: a bone with several children follows the first
   const taken = new Set(sims.map(s => s.bone))
   for (const c of data.kawaii ?? []) {
     const start = get(c.root), out = new Set((c.exclude ?? []).map(get))
@@ -192,8 +170,7 @@ export function lobbyPhysics(root: InstanceType<typeof THREE.Object3D>, data: Ph
   const parentQ = new THREE.Quaternion(), worldQ = new THREE.Quaternion(), origin = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0)
   let before = 1 / 60
 
-  // one step of `h` seconds, as the plugin steps at any frame rate: the speed is what the last step moved over its own
-  // length, and the speed kept, the pull and the fall are scaled to the step (`e` sixtieths of a second)
+  // steps of h seconds at any frame rate: speed kept, pull and fall are scaled to the step, not to a frame
   const step = (h: number, turn: number) => {
     root.getWorldScale(scale)
     root.getWorldPosition(origin)
@@ -202,8 +179,7 @@ export function lobbyPhysics(root: InstanceType<typeof THREE.Object3D>, data: Ph
       s.bone.quaternion.copy(s.ref) // the animated pose: its rest (the idle never keys it), or its pose driver's
       s.bone.updateWorldMatrix(false, false)
       head.setFromMatrixPosition(s.bone.matrixWorld)
-      // where the animation puts its tip: under the bones above as they now stand, or (KawaiiPhysics) at the animated
-      // pose's own offset from this bone, whichever way the bones above have swung
+      // where the animation puts the tip: under the bones above as they now stand, or the animated pose's offset for KawaiiPhysics
       if (s.kawaii) want.copy(head).add(s.poseTip).sub(s.poseHead)
       else want.copy(s.tip).applyMatrix4(s.bone.matrixWorld)
       const len = head.distanceTo(want)
@@ -243,9 +219,7 @@ export function lobbyPhysics(root: InstanceType<typeof THREE.Object3D>, data: Ph
   }
 
   return {
-    /** One frame: the pose drivers, then the physics in steps of about 1/60 s (one shorter step at a faster screen:
-     *  a whole 1/60 s step per frame ran the hair 2.4 times too fast while a 144 Hz view turned). `turn`: how far the
-     *  view turned about the model since the last frame (radians). The body's capsules are placed once a frame. */
+    /** one frame: the pose drivers, then physics in steps of about 1/60 s, since a whole step per frame ran the hair 2.4 times too fast at 144 Hz */
     update(dt: number, turn = 0) {
       driverStep()
       for (const s of sims) { s.ref.copy(s.driven ? s.bone.quaternion : s.rest); if (s.kawaii) s.bone.quaternion.copy(s.ref) }

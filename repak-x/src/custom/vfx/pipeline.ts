@@ -1,20 +1,4 @@
-// repakxtra: the VFX Updater, one mod at a time: rebuilds a VFX mod's materials and blueprints from the installed game's own
-// files and carries the mod's edits onto them (assets.ts), so a game update that changed those files no longer breaks it.
-// Started from the upstream VFX Updater's usePipeline; its Rust steps (vfx_updater/) do the UAssetTool work.
-//   1 Extract the mod, rewrite materials and blueprints cooked in an older property layout in today's (xtra_mi_layout.rs),
-//     read each asset's type (Niagara systems, textures and meshes by name: they always pass through)
-//   2 The mod's materials and blueprints to JSON (converted in place, from a list)
-//   3 Read what to carry: material parameters, color properties
-//   4 The game's own copies of those assets, extracted once per game build and kept for the next mod (xtra_vfx.rs)
-//   5 Those to JSON
-//   6 Carry the edits over. An asset the game does not have is the mod's own and stays as it was.
-//   7 Niagara files a game update rewrote after the mod was made: the mod's changed value tables go into the game's new
-//     copies, byte for byte (xtra_niagara.rs). Only when the USMAP matches the game. One that cannot be carried is left out
-//   8 Edited JSON back to assets
-//   9 Pack, then put the fix in the mod's place: it takes the mod's name, on or off like it, and the original is renamed
-//     <name>_BROKEN and turned off (xtra_vfx_place). A partial update (Niagara files left out) is <name>_PARTIAL beside
-//     its kept <name>_ORIGINAL, and updating either later starts from the original
-// Never throws: the report says what happened, asset by asset.
+// repakxtra: the VFX Updater for one mod: rebuilds its materials and blueprints on the game's own files, then places the fix
 import { invoke } from '@tauri-apps/api/core'
 import { DEFAULT_FILTER, type ColorFilter } from './filter'
 import { retireUnsafe } from './prefs'
@@ -26,44 +10,35 @@ export const STEPS = ['Reading the mod', 'Opening its materials', 'Finding its e
 
 export type AssetKind = 'updated' | 'same' | 'added' | 'passed' | 'left' | 'unreadable' | 'failed'
 export type AssetResult = { name: string; path: string; kind: AssetKind; detail: string }
-/** mappings: it needs the game's new mappings (USMAP) before it can be rebuilt whole, so it waits, never a failure.
- *  refused: the change was refused for the moment (refusal), so nothing is saved about it and Needs update stays */
+/** mappings waits for the game's new USMAP, never a failure; refused leaves nothing saved, so Needs update stays */
 export type VfxStatus = 'fixed' | 'nothing' | 'failed' | 'cancelled' | 'mappings' | 'refused'
 
-/** Why a change was refused for the moment, in plain words: the game, Galacta Mode's lock, Repak X, a backup or cleanup,
- *  or a file in use (xtra_ops.rs refused marks it). Null for any other error. */
+/** a refusal in plain words (the game, Repak X, a backup, a file in use); null for any other error */
 export const refusal = (e: unknown) => String(e).match(/\[refused\] (?:\[never\] )?([\s\S]*)/)?.[1] ?? null
 export const incompleteAssets = (r: Pick<VfxReport, 'counts' | 'assets'>) =>
   r.counts.left + r.counts.ownGame + r.counts.unreadable + r.assets.filter(a => a.kind === 'failed').length
 
-/** The mods whose Needs update flag an installed update clears: the update, partial ones too, since nothing
- *  the updater could do is left for that game build, and its original when it is off (blocked from going on first, so
- *  turning it on later still warns). An original left on keeps its flag: it can still crash the game. */
+/** an installed update clears the Needs update flag, partial ones too; an original left on keeps its flag, since it can still crash */
 export const repairedPaths = (r: VfxReport): string[] =>
   r.status === 'fixed' && r.placed ? [r.placed.fixed, ...(!r.placed.trashed && /\.bak_repak$/i.test(r.placed.original) ? [r.placed.original] : [])] : []
-/** Assets a candidate keeps unchecked: the mod's own copy of a material or blueprint that could not be rebuilt or read.
- *  Any of them may be the one that crashes the game, so no candidate with them goes in, under either policy. */
+/** assets the candidate keeps unchecked (the mod's own copy, unrebuilt or unread): any may crash the game, so none goes in */
 export const uncheckedAssets = (r: Pick<VfxReport, 'counts' | 'assets'>) => r.counts.unreadable + r.assets.filter(a => a.kind === 'failed').length
 
 /** A game file another program holds (Steam, an antivirus): nothing about the mod or its mappings, so it is tried again and never kept as failed. */
 const GAME_UNREAD = /one of the game's files could not be read/i
 
-/** A failure another try with the same tools and USMAP would not fix (its pill says Unsupported or ambiguous). Not a
- *  cancel, a wait for a newer USMAP, a lost connection, the game updating mid-run, a decrypt, or a tool that stopped on
- *  an unexpected problem (a layout check that threw included): those keep Try again and leave the mod as it is. */
+/** a failure another try would not fix; cancels, waits, lost connections and game updates keep Try again instead */
 export const unsupportedFailure = (r: Pick<VfxReport, 'status' | 'error'>) =>
   r.status === 'failed' && (/without the game's class names/.test(r.error ?? '') // that extract was already read again one-shot (xtra_uat_cli.rs)
     || !GAME_UNREAD.test(r.error ?? '') && !/^(Not updated yet|Stopped on an unexpected problem|Not decrypted|Could not turn it off)|internet|game updated|could not be encrypted|layout could not be checked|could not be listed/i.test(r.error ?? ''))
 
 export const repairOutcome = (r: VfxReport) => (r.status === 'mappings' ? 'Waiting for mappings' : r.status === 'refused' ? 'Not updated' : r.status !== 'fixed' ? 'Failed' : incompleteAssets(r) || r.lost ? 'Partially updated' : 'Updated')
 
-/** What a Failed row offers: Retry in Best effort for a rejection only Strict makes, Try again for a problem another try
- *  may pass, else a newer copy of the mod (its page, when one is known). */
+/** what a Failed row offers: Retry in Best effort for a Strict-only rejection, Try again if another try may pass, else the mod's page */
 export const failedNext = (r: Pick<VfxReport, 'status' | 'error' | 'strictOnly' | 'next'>): 'best' | 'again' | 'page' =>
   r.next ? r.next : r.strictOnly ? 'best' : unsupportedFailure(r) && !/game's files are read again/.test(r.error ?? '') ? 'page' : 'again'
 
-/** Rewrites technical USMAP/build error strings (also ones older versions saved) into plain English, keeping the build
- *  numbers for the tooltip. Logs keep the string as it is. */
+/** rewrites technical USMAP errors into plain English, keeping build numbers for the tooltip; Logs keep the raw string */
 export function plainReportError(error: string): { text: string; tip?: string } {
   const builds = [...error.matchAll(/game build (\d+)/g)].map(m => m[1])
   const tip = builds.length >= 2 ? `Mappings for build ${builds[0]}, the game is on build ${builds[1]}` : builds.length === 1 ? `Game build ${builds[0]}` : undefined
@@ -108,10 +83,7 @@ export type VfxReport = {
   next?: 'best' | 'again' | 'page'
   assets: AssetResult[]
   warnings: string[]
-  /** left: Niagara files made for an older game build, left out until a USMAP for the game is out (a partial update).
-   *  relaid: materials and blueprints rewritten from an older game build's property layout (they crash the game as they were).
-   *  ownGame: ones the Niagara step could not carry with today's USMAP, left out for good: the game's own is used, and
-   *  the result is partial even when no later USMAP would change them */
+  /** counts: left is Niagara files for an older build, relaid is materials rewritten to today's layout, ownGame is not carried, for good */
   counts: { updated: number; same: number; added: number; passed: number; left: number; ownGame: number; unreadable: number; changes: number; relaid: number }
   ms: number
   steps: { step: number; ms: number }[]
@@ -123,27 +95,23 @@ export type FixOptions = {
   mainPath?: string
   usmapPath: string
   gamePaksPath: string
-  /** Pack into this folder and stop there (the benchmark). Without it the fix goes beside the original. */
-  /** Strict installs only what it can prove whole. Best effort installs a candidate unless it keeps unchecked assets
-   *  (uncheckedAssets): then the run fails and the mod stays as it was */
+  /** strict installs only what it proves whole, best effort fails a run that keeps unchecked assets */
   policy?: 'strict' | 'bestEffort'
+  /** packs here and stops (the benchmark) */
   outputDir?: string
   turnOffOriginal?: boolean
   /** The update takes the mod's name and the original becomes <name>_BROKEN (the default). Off: the update is <name>_UPDATED. */
   keepName?: boolean
   /** The original goes to Recently deleted (off, so a restore never clashes with the update) */
   trashOriginal?: boolean
-  /** A run that proves the original crashes the game (its files match the game, but in the old layout) turns it off
-   *  unless this is false. A failed run never does: the mod stays as it was */
+  /** a run that proves the original crashes the game turns it off unless this is false; a failed run never does */
   safeOff?: boolean
   filter?: ColorFilter
   log?: (message: string, type?: 'info' | 'success' | 'warning' | 'error') => void
   onStep?: (s: { step: number; title: string }) => void
-  /** Keep mods encrypted (Advanced): an encrypted mod's update is encrypted again, and none is decrypted. Off (the default):
-   *  every update comes out unencrypted, and an encrypted mod that needs nothing else is decrypted in place */
+  /** keep mods encrypted: the update is encrypted again; off, updates come out unencrypted and an encrypted mod is decrypted in place */
   keepEncrypted?: boolean
-  /** Its only finding is that it is encrypted (xtra_broken.rs ENCRYPTED): decrypted at once, with no rebuild attempt
-   *  (about half a second, where a rebuild attempt reads every file first) */
+  /** its only finding is encryption: decrypted at once, with no rebuild attempt, which would read every file first */
   decryptOnly?: boolean
   /** Progress inside a step that runs here (reading files); Rust steps send vfx_progress events */
   onProgress?: (current: number, total: number, message: string) => void
@@ -151,11 +119,9 @@ export type FixOptions = {
   cancelled?: () => boolean
 }
 
-/** xtra_broken.rs UsmapWait, while the USMAP is older than the game: its game build, the installed game's, and how many
- *  of the files the update decodes the newer patch rewrote (the update waits when that is not 0). */
+/** the update waits when the patch rewrote any file it decodes and the USMAP is older than the game */
 export type UsmapWait = { usmap: number; game: number; changed: number }
-/** Why an update waits. A patch can insert properties into a class, and an older USMAP then reads every later one under
- *  the wrong name without any error. Files the patch left alone read right, so only a mod whose files it changed waits. */
+/** an older USMAP reads every property after an inserted one under the wrong name, silently; only changed files make a mod wait */
 export const usmapWaitText = (w: UsmapWait) =>
   `The game update changed ${plural(w.changed, 'file')} it rebuilds, and the saved USMAP (game build ${w.usmap}) would read ${w.changed === 1 ? 'it' : 'them'} wrong. It can be updated once the USMAP for game build ${w.game} is out.`
 
@@ -177,14 +143,10 @@ export function relativeTo(path: string, base: string) {
 const fileName = (p: string) => slash(p).split('/').pop() ?? p
 const stem = (p: string) => fileName(p).replace(/\.[^.]+$/, '')
 
-/** Niagara systems and emitters, textures and meshes: never edited, and reading their type parses them whole (about a
- *  second each, most of a run for a typical VFX mod), so they pass through by their Unreal name prefix.
- *  shortcut: trusts the prefix convention, an asset misnamed with one of these passes through unedited. */
+/** passed by name prefix, since reading each type parses it whole, about a second each. shortcut: trusts the prefix, a misnamed asset passes unedited */
 export const PASS_BY_NAME = /^(NS|NE|T|SK|SM)_/i
 
-/** Niagara systems, emitters and curve atlases: copied as they are, and one cooked before a patch that renumbered Niagara
- *  properties crashes the game (3962284), so step 7 rebuilds it or it is left out. shortcut: by name prefix, like
- *  PASS_BY_NAME. */
+/** copied as is, but one cooked before a patch that renumbered its properties crashes the game, so step 7 rebuilds it. shortcut: by name prefix */
 export const NIAGARA_BY_NAME = /^(NS_|NE_|CurveAtlas_)/i
 /** The upstream name: without its _<priority>_P suffix, spaces as underscores (xtra_vfx.rs fixed_stem matches). */
 export const fixedName = (modPath: string) => {
@@ -204,8 +166,7 @@ async function mapLimit<T, R>(items: T[], limit: number, worker: (item: T, i: nu
 
 const plural = (n: number, word: string, many = `${word}s`) => `${n.toLocaleString()} ${n === 1 ? word : many}`
 
-/** Whether a refusal from the backend is the never-touch one (xtra_never_touch.rs, tagged [never]): no retry, the rest
- *  go on. */
+/** a never-touch refusal (xtra_never_touch.rs): no retry, and the rest of the batch goes on */
 export const neverTouched = (e: unknown) => /\[refused\] \[never\] /.test(String(e))
 
 if (import.meta.env.DEV) {
@@ -225,8 +186,7 @@ export const neverStates = async (paths: string[]): Promise<Map<string, NeverSta
   const answers = await invoke<{ path: string; state: NeverState }[]>('xtra_vfx_never_touch', { modPaths: paths }).catch(() => [])
   return new Map(paths.map(p => [p, answers.find(a => a.path === p)?.state ?? 'unknown']))
 }
-/** The ones of `paths` to leave out, by their answers: the never-touch ones. Unknown ones go on, and the pipeline's own
- *  door refuses each of them alone (Try again). Pure. */
+/** the never-touch paths to leave out; unknown ones go on, and the door refuses each one alone */
 export const leftOut = (paths: string[], states: Map<string, NeverState>) => paths.filter(p => states.get(p) === 'never')
 
 if (import.meta.env.DEV) {
@@ -240,8 +200,7 @@ const neverTouch = async (path: string) => {
   return state === 'never' ? true : state === 'ordinary' ? false : null
 }
 
-/** An encrypted mod the update found nothing else to do for: decrypted in place (Season 11's file check reports
- *  encrypted mods, and Project Galacta skips them), unless Keep mods encrypted is on. */
+/** an encrypted mod with nothing else to update is decrypted in place, unless Keep mods encrypted is on */
 export async function fixVfxMod(o: FixOptions): Promise<VfxReport> {
   // repakxtra: the door, before anything is read or changed (a decrypt only too): never a screen shake or FOV slider mod
   const never = await neverTouch(o.modPath)
@@ -325,26 +284,18 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
   const changePolicy = 'Retry in Best effort installs what could be rebuilt.'
 
   try {
-    // ---- 1: extract and sort ----
     enter(1)
-    // the game as it is now, before anything is judged: an update that lands mid-run makes this one stale, so placing
-    // and the outcome check it again
+    // the game build now, before judging: an update landing mid-run makes this run stale, so placing and the outcome check it again
     buildAt = await invoke<{ updated: number }>('xtra_game_build').then(b => b.updated)
 
-    // an earlier update starts again from the original beside it (_BROKEN, _ORIGINAL, or the one an _UPDATED copy was
-    // named after): it can lack what it left out, or carry what an older updater got wrong
+    // an earlier update starts again from its original beside it, since that update may lack or carry wrong what it left out
     const src = await invoke<string>('xtra_vfx_source', { modPath: o.modPath })
     if (src !== o.modPath) log(`Starting from its original, ${stem(src)}.`)
-    // files this game cannot load as they are (xtra_vfx.rs class marks). 'damaged': an earlier update left an export
-    // without its class and the game crashes on it, so this run reads the original that update put in Recently deleted
-    // instead (from). 'moved': it names a class a game update moved, which the extract repoints, so it counts as
-    // rewritten below and is packed
-    // null: the container could not be listed, so nothing is known about it
+    // class marks: damaged reads the original from Recently deleted instead, moved is repointed and packed, null means not listed
     const classMarks = (modPath: string) => invoke<Record<string, string> | null>('xtra_vfx_class_marks', { modPath, gamePaks: o.gamePaksPath }).catch(() => null)
     const damagedIn = (m: Record<string, string>) => Object.values(m).filter(v => v === 'damaged').length
     let from = src, marks = await classMarks(src) ?? {}
-    // a class check that could not be made (a game container that could not be opened, 0029): what an update would fix is not
-    // known, so nothing is changed and nothing kept, never "Nothing to update"
+    // a class check that could not be made: nothing changed or kept, never Nothing to update
     const unsureIn = (m: Record<string, string>) => Object.values(m).some(v => v.endsWith('unsure'))
     // (the game-file words keep it from being kept as failed: GAME_UNREAD)
     const unsureText = "Not updated: one of the game's files could not be read, or one of the mod's own, so which game classes it uses is not known. The mod was not changed. Close what uses the game's files, or verify them in Steam, then try again. If it stays, install the mod again from where you got it."
@@ -367,8 +318,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
         log(report.error, 'warning')
         return report
       }
-      // repakxtra: the door on the original it would start from, before it is read: never a screen shake or FOV slider
-      // mod (xtra_never_touch.rs), refused like the mod itself
+      // repakxtra: the door checks the original it starts from too, before it is read (xtra_never_touch.rs)
       const never = await neverTouch(sound)
       if (never !== false) {
         report.status = 'refused'; report.error = never ? NEVER_TOUCH : NEVER_UNSURE
@@ -387,8 +337,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     const dirs = await invoke<Dirs>('xtra_vfx_dirs', { gamePaks: o.gamePaksPath, runId, usmapPath: o.usmapPath }) // the game files' cache is per USMAP too
     const extracted = await invoke<string[]>('vfx_extract_mod_assets', { gamePaks: o.gamePaksPath, modPath: from, outputDir: dirs.modExtract })
     check()
-    // a hybrid mod's .pak half: its packages are read and checked like the rest, its raw files (audio banks, configs)
-    // go along into the update's .pak. Without it the update would lose them
+    // a hybrid mod's .pak half: raw files like audio banks go along into the update's .pak, or the update would lose them
     const half = await invoke<string[]>('xtra_vfx_pak_half', { modPath: from, modExtract: dirs.modExtract })
       .catch(e => { throw new Error(`Its .pak half could not be read (${e}), and an update without it would lose part of the mod`) })
     const raw = half.filter(p => !/\.(uasset|umap)$/i.test(p))
@@ -401,8 +350,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     const classes = await invoke<Record<string, string> | null>('xtra_vfx_classes', { modPath: from, gamePaks: o.gamePaksPath }).catch(() => null)
     const passes = (p: string) => PASS_BY_NAME.test(fileName(p)) && !/^(MaterialInstance|.*BlueprintGeneratedClass$|DataTable$|StringTable$)/i.test(classes?.[assetKey(rel(p))] ?? '')
     const ask = extracted.filter(p => !passes(p))
-    // a patch that inserts properties into a class moves every later one (3984769: material overrides), and a file cooked
-    // before it crashes the game and reads as nothing to change. Rewritten in today's layout here, every step below reads it
+    // a patch that inserts properties moves every later one, and a file cooked before it crashes the game; rewritten to today's layout here
     const older = ask.filter(p => !NIAGARA_BY_NAME.test(fileName(p))).map(p => rel(p).replace(/\.uasset$/i, ''))
     let held = false // a game file another program holds: nothing about the mod or its mappings
     const re = older.length ? await invoke<{ files: string[]; failed: string[]; unread: string[]; untold: string[]; complete: boolean; oldBuild: number | null; noUsmap: boolean }>('xtra_vfx_relayout', { modPath: from, gamePaks: o.gamePaksPath, usmapPath: o.usmapPath, modExtract: dirs.modExtract, files: older, stageDir: dirs.stage })
@@ -415,12 +363,9 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     repointed.forEach(k => relaid.add(k))
     report.counts.relaid = relaid.size
     if (repointed.length) log(`Pointed ${plural(repointed.length, 'file')} at a game class a game update moved.`, 'warning')
-    // not checked, or in the old layout and not rewritten: passed on as they are they can crash the game, so the mod stays
-    // as it was before any step can pack it
+    // a material not checked, or left in the old layout, can crash the game if passed on, so the mod stays as it was
     const unrewritten = re?.failed.length ?? 0
-    // a material read in no layout, or not told for want of an older USMAP: not known to be safe either. Only materials:
-    // what the layout patch moved is theirs, and widgets and blueprints keep exports the tool never reads in any layout
-    // (the game's own KO prompt does), which the class check judges instead
+    // only materials count here: widgets and blueprints keep exports the tool never reads in any layout, so the class check judges them
     const isMaterial = (r: string) => /^MaterialInstance/i.test(classes?.[assetKey(r)] ?? '') || /^MI_/i.test(r.split('/').pop() ?? '')
     const untold = re ? [...re.unread, ...re.untold].filter(isMaterial).length : 0
     if (re === undefined || unrewritten || untold) {
@@ -438,16 +383,13 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     log(`Read ${plural(extracted.length, 'asset')}. Reading the type of ${ask.length}.`)
     const found = ask.length ? await invoke<Record<string, Detected>>('xtra_vfx_detect', { usmapPath: o.usmapPath, paths: ask }) : {}
     check()
-    // a class read as __ScriptImport_<hash>__: the extract could not name the game's classes, so every material would
-    // read as something else and the run would wrongly find Nothing to update. xtra_uat_cli.rs already reads such an
-    // extract again one-shot: this is when that did not help either
+    // a class read as __ScriptImport_ means the extract lost the game's class names: a run would wrongly find nothing to update
     if (Object.values(found).some(d => d.class?.startsWith('__ScriptImport_'))) throw new Error("The mod's files were read without the game's class names, so what to rebuild is not known. Try again")
     const types = new Map(Object.entries(found).map(([p, d]) => [assetKey(slash(p)), d]))
     let editable: string[] = [], keep: string[] = []
     const maybe = new Map<string, string>()
     for (const p of extracted) {
-      // a material rewritten in today's layout is still rebuilt on the game's copy below: it carries shader data cooked
-      // for the old game, which the game draws gray (YellowColoredVFX kept as it was came out gray all over)
+      // a material rewritten to today's layout is still rebuilt on the game's copy: its shader data was cooked for the old game and draws gray
       const d = passes(p) ? undefined : types.get(assetKey(slash(p)))
       if (d && d.kind !== 'other') { editable.push(p); if (d.kind === 'maybe') maybe.set(assetKey(rel(p)), d.class ?? ''); continue }
       keep.push(p)
@@ -455,12 +397,10 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
       else if (!d && !passes(p)) asset(p, 'unreadable', 'Its type could not be read. Kept as it was.')
       else asset(p, 'passed', d?.class ? `${d.class}, kept as it was.` : 'Kept as it was.')
     }
-    // Niagara files a game update rewrote after the mod was made are still cooked for the old game and can crash it. They
-    // are left out here (the game uses its own), and step 7 puts back each one it can rebuild
+    // Niagara files rewritten by a game update after the mod was made can crash it: left out here, and step 7 rebuilds what it can
     const niagara = keep.filter(p => NIAGARA_BY_NAME.test(fileName(p)))
     let staleList = niagara.length ? await invoke<string[]>('xtra_vfx_stale', { modPath: from, gamePaks: o.gamePaksPath, files: niagara.map(rel) }) : []
-    // newer than the update but still in the old layout (an earlier update made with an old USMAP, an old mod installed
-    // again): its date says current, so one of its Niagara systems is decoded to tell (xtra_niagara.rs)
+    // a file dated newer than the update can still be in the old layout, so one Niagara system is decoded to tell
     if (niagara.length && !staleList.length) {
       const told = await invoke<string[]>('xtra_vfx_old_layout', { modPath: from, gamePaks: o.gamePaksPath, usmapPath: o.usmapPath, files: niagara.map(rel), modExtract: dirs.modExtract }).catch(e => String(e))
       // not checked is not "none stale": passed on unchecked, an old Niagara file can crash the game
@@ -478,8 +418,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
       keep = keep.filter(p => !stale.has(assetKey(rel(p))))
       log(`Leaving out ${plural(stale.size, 'Niagara file')} made for an older game build.`, 'warning')
     }
-    // Animation Blueprints the game cooked again since the mod was made (3984769 moved how they are stored): nothing here
-    // rebuilds them, so they are left out and the game's own play. shortcut: by date, like the Niagara files above
+    // animation blueprints the game cooked again are left out, since nothing here rebuilds them. shortcut: decided by date, like Niagara
     const anims = keep.filter(p => /^ABP_/i.test(fileName(p)) || /^AnimBlueprint/i.test(types.get(assetKey(slash(p)))?.class ?? ''))
     const staleAnims = new Set((anims.length ? await invoke<string[]>('xtra_vfx_stale', { modPath: from, gamePaks: o.gamePaksPath, files: anims.map(rel) }) : []).map(assetKey))
     if (staleAnims.size) {
@@ -490,8 +429,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
       keep = keep.filter(p => !staleAnims.has(assetKey(rel(p))))
       log(`Leaving out ${plural(staleAnims.size, 'Animation Blueprint')} the game rebuilt since the mod was made.`, 'warning')
     }
-    // DataTables and StringTables the game rewrote since the mod was made: the mod's values go onto the game's current
-    // table (xtra_tables.rs), so the rows, keys and fields the update added stay. One that cannot be merged is kept as it was
+    // the mod's values go onto the game's current table (xtra_tables.rs), keeping rows the update added; one that cannot merge stays as it was
     const tables = keep.filter(p => /^(DataTable|CompositeDataTable|StringTable)$/i.test(types.get(assetKey(slash(p)))?.class ?? ''))
     const staleTables = tables.length ? await invoke<string[]>('xtra_vfx_stale', { modPath: from, gamePaks: o.gamePaksPath, files: tables.map(rel) }) : []
     let tablesUpdated = 0
@@ -534,8 +472,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
       for (const a of report.assets) {
         const f = a.kind === 'left' ? results.get(assetKey(rel(a.path))) : undefined
         if (!f) continue
-        // rebuilt with today's USMAP or not at all: no later USMAP changes that, so it is final and the update stays full
-        // a reason that may pass keeps it left out, so the update is partial, its original stays, and it is tried again
+        // a failure a later USMAP can pass leaves the file out, so the update is partial and tried again; the rest is final
         if (f.error && f.retry) { a.detail = `Made for an older game build. Not rebuilt this time (${f.error}), so it is left out and tried again on the next update.`; continue }
         if (f.error) { report.counts.left--; report.counts.ownGame++; a.detail = `Made for an older game build and could not be carried (${f.error}). Left out, so the game uses its own.`; continue }
         gameBulk.push(rel(a.path))
@@ -549,12 +486,9 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
 
     // ---- 9 (also reached early when the mod changes only Niagara files): pack and place ----
     const packAndPlace = async () => {
-      // while the USMAP is older than the game only a whole update goes in: one with files left out would not look the
-      // same in the game, so it waits for the USMAP instead
-      // ownGame: a Niagara file whose edits could not be carried, so the game's own plays instead of the mod's
+      // with an older USMAP only a whole update goes in; a partial one waits for the USMAP instead
       const missing = incompleteAssets(report)
-      // rebuilt from Recently deleted because an earlier update damaged the installed copy: an incomplete result would
-      // keep that damaged copy beside it as its original, and the next update would start from it again
+      // an incomplete result rebuilt from a damaged copy would keep that copy as its original, and the next update would start from it
       if (from !== src && missing) {
         report.error = `Not updated: ${plural(missing, 'file')} could not be rebuilt from its original in Recently deleted, and the installed copy crashes the game. Install the mod again from where you got it.`
         log(report.error, 'warning')
@@ -577,10 +511,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
       const buildNow = await invoke<{ updated: number }>('xtra_game_build').then(b => b.updated)
       // 0: the game build could not be read (a mods folder outside Paks), so there is nothing to compare
       if (buildAt && buildNow !== buildAt) { report.error = 'Not updated: the game updated while this ran, so the update was made from old game files. Update it again.'; log(report.error, 'warning'); return }
-      // what was rebuilt must read back whole with today's USMAP: one that does not would crash the game (Niagara files
-      // are checked by their own step, and decoding them again is slow)
-      // each is held to the JSON it came from: the edited one for a rebuild, and under Strict the mod's own for the
-      // materials and blueprints it keeps (files never decoded are the mod's bytes, not rebuilt)
+      // rebuilt assets must read back whole with today's USMAP, or the game crashes; Niagara files are checked by their own step
       const verify = (kinds: (a: AssetResult) => boolean, jsonDir: string) => invoke<string[]>('xtra_vfx_verify', { usmapPath: o.usmapPath, dir: dirs.finalUassets, stageDir: dirs.stage, jsonDir,
         rels: report.assets.filter(a => kinds(a) && !NIAGARA_BY_NAME.test(fileName(a.path))).map(a => rel(a.path).replace(/\.uasset$/i, '')) })
       const decoded = new Set(editable.map(p => assetKey(rel(p))))
@@ -593,8 +524,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
       }
       const base = o.outputDir ? `${slash(o.outputDir)}/${fixedName(o.modPath)}` : `${dirs.stage}/fixed`
       const utoc = await invoke<string>('vfx_pack_to_iostore', { usmapPath: o.usmapPath, inputDir: dirs.finalUassets, outputBase: base, allowedAssets: manifest })
-      // a mod that had such files is listed again once packed: none may be left that the game cannot load, and a
-      // listing that fails proves nothing
+      // a packed mod is listed again: none may be left that the game cannot load, and a failed listing proves nothing
       const packed = Object.keys(marks).length ? await classMarks(utoc) : {}
       const unsound = packed ? Object.keys(packed).length : -1
       if (unsound) {
@@ -632,10 +562,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
         // turned off earlier because it could crash: the safe update goes in on, as the mod was before
         const kept = await invoke<string | null>('xtra_safe_off_kept', { modPath: src }).catch(() => null)
         check() // the last moment a cancel keeps the original as it was
-        // assets the update could not rebuild: the original stays (off), since a later update starts from it. A review
-        // warning alone follows Originals like any update (Recently deleted keeps it 7 days). The partial marker queues a
-        // Niagara retry and keeps its _ORIGINAL (xtra_vfx.rs place)
-        // (the copy an earlier update damaged is never kept as the original: it goes to Recently deleted)
+        // assets not rebuilt keep the original, turned off, since a later update starts from it; a damaged copy never becomes the original
         const retainOriginal = missing > 0
         report.placed = await invoke<Placed>('xtra_vfx_place', { source: src, stagedBase: base, turnOffOriginal: retainOriginal || (o.turnOffOriginal ?? true), keepName: o.keepName ?? true, trashOriginal: !retainOriginal && (from !== src || (o.trashOriginal ?? false)), partial: report.counts.left > 0 })
         if (kept && /\.bak_repak$/i.test(report.placed.fixed) && await invoke('xtra_vfx_turn_on', { modPath: report.placed.fixed }).then(() => true, e => { log(`It stays off: ${refusal(e) ?? String(e)}`, 'warning'); return false })) { // its door (xtra_never_touch guarded)
@@ -676,12 +603,9 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     const modJson = await invoke<string[]>('vfx_convert_uassets_to_json', { usmapPath: o.usmapPath, inputDir: dirs.modExtract, outputDir: dirs.modJson })
     log(`Converted ${plural(modJson.length, 'material or blueprint', 'materials and blueprints')} to JSON.`)
 
-    // The Niagara rebuild reads and writes only the Niagara files, and steps 3 to 6 run here in the window, where the
-    // tool sits idle (it takes one call at a time): started now, it runs beside them (about 8 s of a 45 s update) and
-    // step 7 only waits for the rest of it. Not under Strict, where a run that stops at step 6 never needs it
+    // the Niagara rebuild starts early, beside steps 3 to 6, since the tool takes one call at a time; not under Strict
     if (!strict && staleFiles.length) { niagaraEarly = niagaraRun(true); niagaraEarly.catch(() => {}) }
 
-    // ---- 3: what to carry ----
     enter(3)
     const edits = new Map<string, { params: ModParam[]; colors: ColorProp[]; packages: Set<string> }>()
     const notMine = new Set<string>()
@@ -713,16 +637,14 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     enter(4)
     let index: VanillaIndex = { have: [] }
     try { index = JSON.parse(await invoke<string>('vfx_read_json_file', { path: dirs.vanillaIndex })) } catch { /* first run on this game build */ }
-    // only what was extracted is kept between runs: a file one extract missed (a container Steam held a moment, a package
-    // that failed to convert) is asked for again next time, never saved as "not in the game" for the whole build
+    // only extracted files are kept between runs: a file one extract missed is asked for again, never saved as absent for the build
     const have = new Set(index.have), absent = new Set<string>()
     const wanted = editable.map(p => assetKey(rel(p)))
     const missing = editable.filter((p, i) => !have.has(wanted[i]) && !absent.has(wanted[i]))
     let fresh: string[] = []
     if (missing.length) {
       log(`Extracting ${plural(missing.length, 'game file')} (${wanted.length - missing.length} already extracted).`)
-      // material instances come without their dependencies: their JSON is the same, and those were most of the extract.
-      // Blueprints and the rest keep theirs (a parent class's properties can come from another asset)
+      // material instances extract without dependencies, most of the extract's time; blueprints keep theirs, as parent properties may live elsewhere
       const noDeps = missing.filter(p => types.get(assetKey(slash(p)))?.kind === 'material_instance').map(p => rel(p).replace(/\.uasset$/i, ''))
       const got = await invoke<string[]>('vfx_extract_vanilla_assets', { gamePaks: o.gamePaksPath, outputDir: dirs.vanillaExtract, filterPatterns: missing.map(p => rel(p).replace(/\.uasset$/i, '')), noDeps })
       const asked = new Set(missing.map(p => assetKey(rel(p))))
@@ -730,7 +652,6 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
       for (const k of asked) if (!fresh.includes(k)) absent.add(k)
     } else log(`All ${plural(wanted.length, 'game file')} already extracted.`)
 
-    // ---- 5: those to JSON ----
     enter(5)
     if (fresh.length) {
       // the extract wrote the list of exactly these, so only they convert (the dependencies stay for schemas)
@@ -741,7 +662,6 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     const saveIndex = () => invoke('vfx_write_json_file', { path: dirs.vanillaIndex, content: JSON.stringify({ have: [...have] }) })
     await saveIndex()
 
-    // ---- 6: carry the edits ----
     enter(6)
     const own: string[] = []
     let done = 0, lost = false, swapped = 0 // swapped: kept for references an update cannot carry
@@ -759,11 +679,9 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
         own.push(p); asset(p, 'failed', 'The game\'s copy could not be read: the mod\'s copy is kept, unfixed.')
       }
       else if (uncarriedPackages(e.packages, json, e.params).length) {
-        // it points at another parent material, mesh or material than the game's: rebuilding it on the game's copy would
-        // lose that, so the mod's own copy stays (a skin's material swap, a Blueprint's mesh)
+        // a different parent material, mesh or material than the game's would be lost on a rebuild, so the mod's own copy stays
         const extra = uncarriedPackages(e.packages, json, e.params).map(k => k.split('/').pop())
-        // one cooked for an older game build keeps that build's shader data, which the game may draw gray: said, so the
-        // report and a review show it
+        // one cooked for an older build keeps its shader data, which the game may draw gray: said in the report
         if (relaid.has(key) || [...relaid].some(k => key.endsWith('/' + k))) warn(`${stem(p)}: kept with its own parent material and the shader data of an older game build. It may show gray in the game.`)
         swapped++; own.push(p); asset(p, 'passed', `Kept as it was: it uses ${namesMore(extra.map(String))} where the game's file does not, which an update cannot carry.`)
       }
@@ -804,8 +722,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     // an incomplete rebuild is not placed: one failed or unread asset may be the one that broke, so the mod stays as it was
     const failedN = report.assets.filter(a => a.kind === 'failed').length
     if ((failedN || report.counts.unreadable || report.warnings.length) && strict) {
-      // failed or unread with mappings older than the game: it waits for them, as Best effort does (packAndPlace)
-      // or Niagara files the old mappings cannot rebuild: whole only once the new ones are out
+      // with mappings older than the game, a failed or unread asset or stale Niagara file waits for the new mappings
       if (wait && (failedN || report.counts.unreadable || staleFiles.length)) {
         report.status = 'mappings'
         report.error = `Not updated yet. With the saved USMAP (game build ${wait.usmap}) ${plural(failedN + report.counts.unreadable + staleFiles.length, 'file')} of it cannot be rebuilt whole. It can be updated once the USMAP for game build ${wait.game} is out.`
@@ -821,7 +738,6 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
 
     await rebuildNiagara()
 
-    // ---- 8: back to assets ----
     enter(8)
     // rewritten in today's layout and still in the update (one that matches the game is left out)
     const relaidKept = report.assets.filter(a => relaid.has(assetKey(rel(a.path))) && a.kind !== 'same').length
@@ -870,14 +786,12 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     // a run that stopped before step 7 (a cancel, a failure): its early Niagara rebuild still writes in the work folder
     await niagaraEarly?.catch(() => {})
     if (runId) await invoke('xtra_vfx_run_done', { runId }).catch(() => {})
-    // a run that saw the game update says nothing about the new build: nothing is recorded, and a failure or a wait says
-    // to update it again
+    // a run that saw a game update records nothing about the new build; a failure or wait says to update it again
     const sameBuild = !buildAt || await invoke<{ updated: number }>('xtra_game_build').then(b => b.updated === buildAt, () => false)
     if (!sameBuild && (report.status === 'failed' || report.status === 'mappings' || report.status === 'nothing')) {
       report.status = 'failed'; report.strictOnly = false; report.error = 'Not updated: the game updated while this ran, so what it found was for the old game files. Update it again.'
     }
-    // here, where the early returns pass too: Needs VFX update stops flagging it until the mod or the game changes (xtra_broken.rs)
-    // not when its materials were rewritten: the original stays installed in the old layout and still needs turning off
+    // Needs VFX update stops flagging it until the mod or game changes, but not when its materials were rewritten, since they still need turning off
     if (sameBuild && report.status === 'nothing' && !report.counts.relaid) await invoke('xtra_vfx_no_update', { modPath: o.modPath, animsTold: layoutsTold, game: buildAt || null }).catch(e => log(`Could not note that it needs nothing: ${e}`, 'warning'))
     if (!sameBuild && report.status === 'fixed') { const w = 'The game updated while this update was installed, so it is flagged for the new game version. Update it again.'; report.warnings.push(w); log(w, 'warning') }
     for (const modPath of sameBuild ? repairedPaths(report) : []) { // installed during a patch: it stays flagged for the new build
@@ -888,9 +802,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
         report.warnings.push(message); log(message, 'warning')
       })
     }
-    // A failed or cancelled run leaves the mod's files exactly as they were (a failure only clears Needs update, through
-    // its kept outcome below). Only a run that proved the original crashes the game (every file matches the game, but in the old layout) takes
-    // it out, as Safety says: off, never deleted, and its Needs update flag stays so the Library still says why
+    // a failed or cancelled run leaves the files as they were; only a proven crash turns the original off, never deletes it
     if (report.status === 'nothing' && report.counts.relaid > 0 && o.safeOff !== false && !o.outputDir) {
       // the container, not the picked copy: the copy the game loads must go off even when the off copy was the one ticked
       const out = await retireUnsafe(o.modPath, report.error ?? 'It was made for an older game build and can crash it.')
@@ -904,9 +816,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
       report.turnedOff = Boolean(out)
       if (out) log(`Turned ${stem(o.modPath)} off, so it cannot crash the game. Turn it back on in the Library to use it anyway.`, 'warning')
     }
-    // a finished attempt that left the mod as it was, kept until the mod, the game or the mappings change (xtra_broken.rs
-    // Outcome): Failed stops Needs update, Waiting reads Waiting for mappings. Any other result forgets the last one
-    // (one that a game file could not be read for is over once it can be: the next try. A refused run says nothing about the mod: whatever was kept before it stays as it was. Nothing to update: fixVfxMod)
+    // a kept attempt that left the mod as it was: Failed stops the flag, Waiting shows Waiting for mappings; any other result forgets it
     if (!o.outputDir && !['cancelled', 'refused', 'nothing'].includes(report.status) && sameBuild && !/game updated (while|during)/.test(report.error ?? '') && !GAME_UNREAD.test(report.error ?? '')) {
       const failed = report.status === 'failed'
       await invoke('xtra_vfx_outcome', failed || report.status === 'mappings'

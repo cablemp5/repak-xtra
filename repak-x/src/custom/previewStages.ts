@@ -1,14 +1,9 @@
-// repakxtra: the status line a loadout card (and the details panel) shows while its preview renders: the step the preview
-// kit's generator says it is on (mod_previews.py prints "PREVIEW_STAGE <step>", xtra_previews.rs passes it on as
-// mod-preview-stage). About 1 step in 50 opens with an easter egg for a moment, then says what it is doing.
-// A kit from before the steps were reported never names one: the line then says only that the preview is generating.
+// repakxtra: the status line while a preview renders, from the kit's PREVIEW_STAGE step (xtra_previews.rs); about 1 in 50 opens with an easter egg
 
 /** How long an easter egg shows before the step it stands in for. */
 export const EGG_MS = 2600
 
-/** What each of the generator's steps does, in its order for a skin. */
-// The words say what the step really does ("mount" is a file copy, the game loads during export, and
-// "finish" sizes and saves the image). Keys a newer kit may print are here already, so it needs no app update.
+/** the words say what each step really does (mount is a file copy); a newer kit's step names are listed here already */
 const STEPS: Record<string, string> = {
   read: 'Reading the mod files',
   mount: 'Copying the mod files',

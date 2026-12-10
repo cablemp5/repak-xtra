@@ -1,7 +1,4 @@
-// repakxtra: the preview kit's state and actions (backend: xtra_kit.rs), shared by Setup's Mod previews card and the
-// first-run setup. "Set up previews" is one click: the newest kit (with download progress) when it is missing or old and
-// Blender when it is missing (winget), both at once when both are needed, then the generator's own check of this PC,
-// which names anything still missing.
+// repakxtra: the preview kit's state and actions (xtra_kit.rs), shared by Setup and first run; one click sets up the kit and Blender, then checks
 import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
@@ -12,12 +9,11 @@ import { useFinished } from './installTrack'
 import { confirmKitFile } from './opDialogs'
 
 type Alert = ReturnType<typeof useAlert>
-/** source: where the installed kit came from ("github" or "file"; null for a kit installed before that was recorded) */
+/** where the kit came from (github or file); null when the install did not record it */
 export type KitStatus = { version: string | null; source: 'github' | 'file' | null; blender: string | null }
 export type KitRelease = { version: string; published: string; notes: string; url: string; asset: string; size: number }
 export type Doctor = { ok: boolean; problems: string[] }
-/** blender: winget's progress (done of total bytes, or percent when total is 100) and its latest message; check: the
- *  generator's check of this PC after an install (set here, not by the backend) */
+/** blender: winget's progress (bytes, or percent when total is 100); check: the generator's check, set here and not by the backend */
 export type KitProgress = { stage: 'download' | 'unpack' | 'blender' | 'check'; done: number; total: number; text?: string }
 
 /** A kit zip by its file name (repakxtra-preview-kit-v2.zip, also "... (1).zip" from a browser). */
@@ -25,12 +21,10 @@ export const isKitZip = (path: string) => /(^|[\\/])repakxtra-preview-kit[^\\/]*
 let modsExpected = false
 /** First run's loadout page waits for mods: while it shows, a kit-named zip dropped on the window is a mod drop. */
 export const expectMods = (on: boolean) => { modsExpected = on }
-/** The dropped path that installs as the kit: one kit-named zip, never while the install panel (`installing`) or first
- *  run's loadout page waits for mods. */
+/** a kit zip dropped on the window installs as the kit, never while a mod install or first run's loadout page waits */
 export const kitDrop = (paths: string[], installing = false) =>
   paths.length === 1 && isKitZip(paths[0]) && !installing && !modsExpected ? paths[0] : undefined
-/** A kit zip from a file holds programs the app runs: checked (size, and its hash against the published kit's) with a
- *  toast meanwhile (a 117 MB zip takes a moment), then the confirm. True to install. */
+/** a kit zip holds programs the app runs, so its size and hash are checked before the confirm */
 async function askKitFile(file: string, alert: Alert) {
   const id = alert.showAlert({ color: 'default', title: 'Preview kit', description: 'Checking the file…', isLoading: true, duration: 0 })
   try {
@@ -42,9 +36,7 @@ async function askKitFile(file: string, alert: Alert) {
 export const isNewerKit = (latest: string, installed?: string | null) =>
   !installed || (Number.isFinite(+latest) && Number.isFinite(+installed) ? +latest > +installed : latest > installed)
 const mb = (n: number) => `${Math.round(n / 1048576)} MB`
-/** The generator's check of this PC; when it cannot run (no kit, busy, would not start) that is its one problem. A run
- *  that printed no answer twice (xtra_previews.rs, its reason in Logs) is no verdict (null): the kit and Blender are in
- *  place, and a false warning beside "ready" read as broken on a fresh PC. */
+/** a run that gives no answer twice is no verdict (null): a false warning beside ready read as broken on a fresh PC */
 const checkPc = () => invoke<Doctor>('previews_doctor').catch((e): Doctor | null => /gave no answer/.test(String(e)) ? null : { ok: false, problems: [String(e)] })
 /** "38 MB of 108 MB", "Unpacking", "Downloading Blender · 120 MB of 345 MB" */
 export const progressText = (p: KitProgress | null) =>
@@ -69,8 +61,7 @@ export function usePreviewKit(alert: Alert) {
   const [checked, setChecked] = useState(false) // Check for updates was clicked: the kit's line says what GitHub has
   const [plan, setPlan] = useState<string[] | null>(null) // the steps of the install going now (installTrack.tsx KitTrack)
   const [beside, setBeside] = useState<KitProgress | null>(null) // Blender's own track while it installs beside the kit (setUp)
-  // where Blender's progress goes: the main line, its own line beside the kit's, or nowhere (it finished first, a late
-  // message must not land on the kit's line or the check)
+  // Blender's progress goes to the main line, its own line beside the kit's, or nowhere (a late message must not land on the kit's line)
   const lane = useRef<'main' | 'beside' | 'drop'>('main')
   const lastBlender = useRef<KitProgress | null>(null)
   const { finished, finish } = useFinished() // its finished line, for a moment
@@ -151,8 +142,7 @@ export function usePreviewKit(alert: Alert) {
       setDoctor(null)
       alert.info('Preview kit', 'Removed. Previews already made stay.')
     }),
-    /** One click: the newest kit when it is missing or older, Blender when it is missing, then the check. Returns the
-     *  check's answer, or undefined when a step failed (its warning names why). */
+    /** returns the check's answer, or undefined when a step failed (its warning says why) */
     setUp: () => run('setup', async () => {
       const now = kit ?? await status()
       // A failed check with a kit installed sets up with that kit, and says how to update it by hand
@@ -191,8 +181,7 @@ export function usePreviewKit(alert: Alert) {
   }
 }
 
-/** A kit zip dropped on the window installs as the kit (not as a mod) once confirmed (kitDrop says when a drop is one).
- *  Returns whether it handled the drop. */
+/** a dropped kit zip installs as the kit once confirmed, not as a mod; returns whether it handled the drop */
 export async function installDroppedKit(paths: string[], alert: Alert, installing = false) {
   const zip = kitDrop(paths, installing)
   if (!zip) return false

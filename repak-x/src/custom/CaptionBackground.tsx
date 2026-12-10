@@ -4,8 +4,7 @@ import { captionBackgroundKey, type Loadout, patchLoadout } from './loadoutStore
 import { deleteMedia, prepareMedia, putMedia, useMediaUrl } from './loadoutMedia'
 import type { LoadoutProps } from './Loadouts'
 
-/** A picture behind a card's typed words, in the card's tools (CardTools.tsx) while Text is picked: one Add chip, then
- *  (with a picture) its thumbnail to change it, Blur, Dim, and remove. */
+/** the card's background picture, set from the card tools (CardTools.tsx) while Text is picked */
 export default function CaptionBackground({ l, alert }: { l: Loadout; alert: LoadoutProps['alert'] }) {
   const file = useRef<HTMLInputElement>(null)
   const url = useMediaUrl(captionBackgroundKey(l.id), l.captionBackgroundRev)

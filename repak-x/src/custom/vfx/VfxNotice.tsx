@@ -1,9 +1,4 @@
-// repakxtra: after a game update, a strip above Home and the Library while VFX mods were made for the game files it
-// changed (xtra_broken.rs "vfx" verdicts, the Needs VFX update badge). Update mods hands them all to the Mod Updater ticked,
-// its Update button ready (the user starts it). While the updater runs the strip stays, its count falling by one for each
-// mod done, and its button brings the updater forward. Not now hides the mods already shown, until the game
-// changes or a waiting repair becomes available. A newly flagged mod brings the strip back. It also listens for each
-// fix the VFX window makes and swaps the original for the fix in every loadout, so a loadout turns on the fixed mod.
+// repakxtra: a strip for VFX mods a game update broke; the Mod Updater gets them ticked, and each fix swaps itself into loadouts
 import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
@@ -22,7 +17,7 @@ import { Num } from '../motion'
 import './vfx.css'
 
 type Mod = { path: string; utoc_path?: string | null; modified_date?: number; file_size?: number }
-// The game build and mod versions already shown. Old build-only dismissals resurface once because they list no mods.
+// the game build and mod versions already shown; a dismissal saved with no mod list resurfaces once
 const DISMISSED = 'repakxtra.vfxNotice'
 
 const noticeModKey = (m: Mod, waiting: boolean) => JSON.stringify([modKey(m.path), m.modified_date ?? 0, m.file_size ?? 0, waiting])
@@ -58,8 +53,7 @@ export default function VfxNotice({ mods, reload }: { mods: Mod[]; reload: () =>
   const checking = useScanRun().running
   const [updated, setUpdated] = useState(0)
   const [dismissed, setDismissed] = useState(() => localStorage.getItem(DISMISSED))
-  // the same mods as the Mod Updater's Needs an update: one that may crash and is on counts too (Update turns it off)
-  // a run of the Mod Updater, and the originals it fixed meanwhile: they leave the count at once, not at the next check
+  // counts the same mods as Needs an update, and a fixed original leaves the count at once, not at the next check
   const [running, setRunning] = useState(false)
   const [done, setDone] = useState<Set<string>>(new Set())
   const stale = mods.filter(m => needsUpdater(m.path, verdictOf(m.path)) && !done.has(modKey(m.path)))

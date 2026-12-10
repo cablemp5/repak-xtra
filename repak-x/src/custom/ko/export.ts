@@ -1,6 +1,4 @@
-// repakxtra: makes a KO prompt mod from the KO Editor's colors. It starts from the installed game's own widget every time
-// (xtra_ko.rs reads it per game build), writes the colors into it, converts it back, checks that it reads back whole, packs
-// it for the normal install dialog. Nothing stored from an older game build goes in, so a patch never leaves an old widget behind.
+// repakxtra: a KO prompt mod from the editor's colors, built from the installed game's widget each time, never a stored older one
 import { invoke } from '@tauri-apps/api/core'
 import { type Asset, type Role, applyRole, linearOf } from './model'
 

@@ -1,6 +1,4 @@
-/** repakxtra: the KO Editor's color picker, in the app's own look. The OS picker is a foreign window: this is a small
- *  popover by its swatch with a saturation and brightness square, a hue bar, and a row of suggested colors. Values are 6
- *  lowercase hex digits without the #. No dependency: the math is a dozen lines. */
+/** repakxtra: the KO Editor's color picker as an in-app popover, since the OS picker is a foreign window; values are 6 lowercase hex digits */
 import { type CSSProperties, type KeyboardEvent, type PointerEvent, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { cue } from '../sounds'
@@ -36,9 +34,7 @@ export const RAINBOW = ['ffffff', 'ff4fd8', 'a14cff', '3f7bff', '2ee6d6', '7be31
 const WIDTH = 248 // nine 18px dots with room for the picked one's ring between them
 const HEIGHT = 224
 
-/** The swatch, and its popover while open. `presets` are suggested colors (hex), the first one the game's own.
- *  `gameFirst={false}`: no game color, the first preset is an ordinary one.
- *  `keepFocus`: the popover takes no focus (a text field being typed in keeps it, its parent prevents mousedown). */
+/** presets are hex colors, the first the game's own unless gameFirst is false; keepFocus leaves focus in a typed field */
 export default function ColorPicker({ value, onChange, label, presets, disabled, keepFocus, className, gameFirst = true }: {
   value: string; onChange: (hex: string) => void; label: string; presets: string[]; disabled?: boolean; keepFocus?: boolean; className?: string; gameFirst?: boolean
 }) {
@@ -55,8 +51,7 @@ export default function ColorPicker({ value, onChange, label, presets, disabled,
   useEffect(() => { if (hsvToHex(...hsv) !== value) setHsv(hexToHsv(value)) }, [value]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (disabled) setOpen(false) }, [disabled]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // beside the swatch, or above it when the window ends first. It follows the swatch through a scroll or resize, and a
-  // click outside or Escape closes it
+  // placed above the swatch when the window ends first, and placed again on scroll and resize
   const place = () => {
     if (!button.current) return
     const r = button.current.getBoundingClientRect()

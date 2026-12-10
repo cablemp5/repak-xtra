@@ -1,13 +1,4 @@
-// repakxtra: before and after on a loadout's page. A character render comes with <key>.vanilla.png from the preview kit
-// (the hero as the game ships it, framed the same way, rendered after the mod's own preview); this lays it over the
-// modded picture, cut at a line. Hover-scrub: the line follows the pointer with no
-// click, and leaving the card eases it back so the cover shows the mod again. The rows the picture's own buttons sit in
-// (the preview arrows across the middle, Regenerate previews at the bottom) reset it: there the line
-// eases back to the edge, so the picture is plain while you reach for them. Elsewhere it stays right under the pointer.
-// It starts only once the pointer rests in one spot for 250 ms with no button held, so dragging across the card leaves it plain.
-// The pointer is read on the whole card, since the buttons sit over the picture. No tooltip: one would sit over the
-// picture while it scrubs. Both renders are transparent around the hero, so the modded one is cut too (its card gets
-// --wipe, theme.css .lo-media.is-wiping): a mod's horns or wider shoulders never show on the vanilla side.
+// repakxtra: before/after wipe on a loadout card; the line eases back under the card's own buttons so they stay usable
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { usePreviewUrl } from './previews'
 
@@ -37,7 +28,7 @@ export default function WipeCompare({ previewKey }: { previewKey: string }) {
     if (!before || !card) return
     let timer: ReturnType<typeof setTimeout> | undefined
     let dwell: ReturnType<typeof setTimeout> | undefined
-    let anchor: { x: number; y: number } | null = null // where the pointer started resting
+    let anchor: { x: number; y: number } | null = null
     let away = true // off the card or in a button's row: the next move into the picture glides
     /** The next 200 ms glide, then the line follows the pointer at once. */
     const glide = () => { setEasing(true); clearTimeout(timer); timer = setTimeout(() => setEasing(false), 200) }

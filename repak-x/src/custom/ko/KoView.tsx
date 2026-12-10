@@ -1,5 +1,4 @@
-// repakxtra: the KO Editor's code (its renderer, color picker and export) loads the first time its view opens, not with
-// the app: most launches never open it.
+// repakxtra: loaded when its view first opens: most launches never open it
 import { lazy, Suspense, useState } from 'react'
 import type { KoEditorProps } from './KoEditor'
 import { useView } from '../loadoutStore'

@@ -1,15 +1,10 @@
-// repakxtra: the logo's mesh gradient version, kept but not used (the app draws the solid Wordmark.tsx). To bring it back:
-// render <WordmarkMesh/> where <Wordmark/> is used, import ./wordmark-mesh.css in main.tsx and drop the matching .wm rules
-// from theme.css (see the notes at the top of wordmark-mesh.css), and run scripts/make-icon.py --mesh for the icon.
-// "xtra" is filled with a mesh gradient: long tilted blobs of three bright colors over a bright base, blurred into each
-// other and warped by soft noise so the colors flow in streaks. While the app works and on hover the blobs drift.
+// repakxtra: kept unused: the solid Wordmark is the app's logo
 import { useId } from 'react'
 import { usePreviewBatch } from './previews'
 import { REPAK, XTRA, LEFT, TOP, W, H, type Glyph } from './Wordmark'
 /** The mesh's box (viewBox units) around "xtra" (its letters span about x 2800 to 4950, y 58 to 737) */
 const BOX = { x: 2700, y: 0, w: 2350, h: 900 }
-/** The blobs: [center x, center y, half width, half height, tilt in degrees, color 1 to 3]. Long and tilted against
- *  each other, so after the blur and the warp they cross as streaks; each letter gets a different mix. */
+/** blobs as [center x, center y, half w, half h, tilt degrees, color 1-3]; tilted against each other so they cross as streaks */
 const BLOBS: [number, number, number, number, number, number][] = [
   [2820, 160, 360, 120, -28, 1],
   [3120, 600, 380, 110, 22, 2],

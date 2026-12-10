@@ -1,6 +1,4 @@
-// repakxtra: "Capture preview in game" on a loadout's page (backend: xtra_capture.rs). Takes a picture of the hero on
-// Marvel Rivals' Hero Profile (Overview or Cosmetics), cropped to the character, for the loadout's image: press
-// Ctrl+Shift+X in the game, or Capture now here (repakxtra switches to the game, takes it and comes back).
+// repakxtra: captures the hero from Marvel Rivals' Hero Profile for a loadout's image (backend xtra_capture.rs)
 import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { createPortal } from 'react-dom'
@@ -136,8 +134,7 @@ function CaptureDialog({ p, l, hero, onUse, onClose }: {
   )
 }
 
-/** The loadout page's button: shown for loadouts with a Mesh or Texture mod, usable while Marvel Rivals runs. */
-/** Whether a capture fits the loadout (it holds a skin, mesh or texture mod) and whose picture it takes. */
+/** whether a loadout holds a skin, mesh or texture mod, the kind a capture fits */
 export function captureTarget(p: LoadoutProps, l: Loadout) {
   const byKey = modsByKey(p.mods)
   const details = [...new Set(l.on.map(displayName))].map(k => byKey.get(k)).map(m => (m ? p.modDetails?.[m.path] : undefined))
@@ -147,9 +144,7 @@ export function captureTarget(p: LoadoutProps, l: Loadout) {
   return { show: visual.length > 0, hero }
 }
 
-/** note (an empty card): a line on where the picture comes from or that the game must be open first, with a Game open
- *  pill over it once the game runs (no pill while it is closed). While it is closed the button shows a
- *  lock and reads as unavailable. */
+/** a note on an empty card saying where the picture comes from; the game-open pill and the lock track whether the game runs */
 export function CaptureButton({ p, l, onUse, className = 'lo-text-btn', label = 'Capture preview in game', note = false }: {
   p: LoadoutProps; l: Loadout; onUse: (blob: Blob) => Promise<boolean>; className?: string; label?: string; note?: boolean
 }) {

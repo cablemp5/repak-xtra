@@ -1,12 +1,5 @@
 import { APP_NAME } from '../edition'
-// repakxtra: the VFX Updater window (route vfx-updater), in place of the upstream VFX Updater's panel. It works on the mods
-// folder's own VFX mods (xtra_vfx_mods): one list, like a loadout's Add mods, with the mods that need an update first and
-// already ticked, so after a game update the whole job is one press of Update (pipeline.ts). Each ticked mod shows its step
-// and a progress bar while it runs, then a pill that opens its report: what was rebuilt, what was kept and why. The update
-// takes the mod's name and the original is renamed <name>_BROKEN and turned off, so loadouts and tags keep working.
-// Everything else (naming, turning originals off, USMAP, Color names, Log) is under Advanced, folded unless the USMAP is
-// missing. Cancel waits for the step in flight (UAssetTool cannot be interrupted) and says so. The main window hands mods
-// over (handoff.ts: they are ticked, and updated at once from the Library's notice).
+// repakxtra: the VFX Updater window; mods that need an update come first, ticked, so a game update is one press of Update
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { invoke } from '@tauri-apps/api/core'
@@ -56,8 +49,7 @@ type GameBuild = { updated: number; cl?: number | null }
 /** xtra_usmap_diff.rs: what the newest game build on disk moved, and of that what nothing here handles yet */
 type LayoutNews = { newest?: { build: number; from: number; structs: string[] } | null; notHandled: string[] }
 
-// How long updates took on this PC, the last 12 of each kind (with Niagara effects, without), for the time left. Its
-// own key since 0.20.0: runs from before the speed work (one of 409 s read as 110 minutes for 20 mods) never count
+// how long updates took on this PC, the last 12 per kind, for the time left; a separate key keeps older, slower runs out
 const TIMES = 'repakxtra.vfx.times.v2'
 type Times = { n: number[]; p: number[] }
 const readTimes = (): Times => { try { const t = JSON.parse(localStorage.getItem(TIMES) ?? ''); return { n: Array.isArray(t.n) ? t.n : [], p: Array.isArray(t.p) ? t.p : [] } } catch { return { n: [], p: [] } } }
@@ -69,8 +61,7 @@ function rememberTime(niagara: boolean, ms: number) {
   t[k] = [...t[k], ms].slice(-12)
   localStorage.setItem(TIMES, JSON.stringify(t))
 }
-// before this PC has updated any: the 2026-10-24 benchmark's averages (release build, 5 mods of each kind, after the
-// speed work in docs/VFX-SPEED-2026-10-24.md)
+// fallback until this PC has updated any: averages from a 5-mods-per-kind release benchmark
 const START = { n: 30_000, p: 12_000 }
 /** One mod's expected time: its kind's median on this PC (3 runs or more), else the benchmark's. */
 const expected = (t: Times, niagara?: boolean) => median(niagara ? t.n : t.p) ?? (niagara ? START.n : START.p)
@@ -91,8 +82,7 @@ const ORIGINALS_NOTE: Record<Originals, string> = {
 }
 /** A rivals-depot USMAP's release, from its file name (5.3.2-3939753+++depot_marvel+S10.5_release-Marvel.usmap). */
 const usmapRelease = (name?: string | null) => name?.match(/\+([^+]+?)-Marvel\.usmap$/i)?.[1]?.replace(/_/g, ' ') ?? null
-// every group and Advanced start folded each time the window opens, but Needs an update and Failed (what there is to do).
-// A run unfolds what it works on, a fold by hand sticks for the session, and none of it is kept
+// groups fold on open except Needs an update and Failed; a run unfolds what it works on, and a fold sticks for the session only
 const GROUP_IDS = ['added', 'needs', 'waiting', 'failed', 'all', 'updating', 'updated']
 const START_FOLDED = GROUP_IDS.filter(id => id !== 'needs' && id !== 'failed')
 const fileName = (p: string) => p.replace(/\\/g, '/').split('/').pop() ?? p
@@ -146,8 +136,7 @@ const isDone = (s?: Status) => s === 'fixed' || s === 'nothing'
 
 /** A mod not marked as needing an update, on hover: what ticking it does */
 const NO_NEED = "Not marked as needing an update. Updating it rebuilds it on the game's current files anyway."
-/** The Paks folder above the mods folder, as the backend finds it (xtra_broken.rs paks_dir), else its parent: the
- *  extract tool's long-lived process serves only a folder named Paks (xtra_uat_cli.rs). Pure. */
+/** the Paks folder above the mods folder, else its parent: the extract tool only serves a folder named Paks */
 function paksOf(modsDir: string) {
   const parts = modsDir.split(/(?=[\\/])/) // each piece keeps its leading slash
   const at = parts.map(p => p.replace(/^[\\/]/, '').toLowerCase()).lastIndexOf('paks')
@@ -188,8 +177,7 @@ function placedText(r: VfxReport) {
     + (p.replaced ? ' An earlier copy is in Recently deleted.' : '')
 }
 
-/** A run's report under its pill. A failed one says what happened to the original and offers the one next step that
- *  fits: Retry in Best effort (a rejection only Strict makes), Try again, or the mod's page for a newer copy. */
+/** a failed run's report offers the one next step that fits: Retry in Best effort, Try again, or the mod's page */
 function Report({ r, path, on, onRetry, onRetryBest, onUsmap, busy }: { r: VfxReport; path: string; on: boolean; onRetry: () => void; onRetryBest: () => void; onUsmap: () => void; busy: boolean }) {
   const [assets, setAssets] = useState(false)
   const [allWarnings, setAllWarnings] = useState(false)
@@ -206,8 +194,7 @@ function Report({ r, path, on, onRetry, onRetryBest, onUsmap, busy }: { r: VfxRe
     <div className="vf-report">
       {r.status === 'fixed'
         ? <p className="vf-note">{r.counts.updated ? `Rebuilt ${r.counts.updated.toLocaleString()} of ${plural(r.assets.length, 'asset')} with ${plural(r.counts.changes, 'edit')}. ` : ''}{r.counts.left ? `${leftText(r)} ` : ''}{ownText(r) ? `${ownText(r)} ` : ''}{placedText(r)}</p>
-        // a cancelled run's pill already says so: no "Cancelled." under it. An error that sends the user to the mappings
-        // links to it (Advanced opens on it)
+        // no Cancelled line under a cancelled run's pill; a mappings error links to Advanced
         : err && <p className="vf-note" title={err.tip}>{err.text}{/mappings in Advanced/.test(err.text) && <>{' '}<button type="button" className="su-link" onClick={onUsmap}>Open the mappings setting</button></>}</p>}
       {(r.status === 'failed' || r.status === 'mappings' || r.status === 'refused') && !r.turnedOff && <p className="vf-note">No replacement was installed. The original keeps its name and loadouts, and is {on ? 'on' : 'off'} as before.</p>}
       {r.offError && <p className="vf-note">Safety could not turn it off ({r.offError.replace(/[.!]?\s*$/, '')}), so it is still on.</p>}
@@ -238,8 +225,7 @@ function Report({ r, path, on, onRetry, onRetryBest, onUsmap, busy }: { r: VfxRe
   )
 }
 
-/** A VFX mod: its tick, name, the loadouts holding it and its On badge, and once it ran its step, progress or result. Why it
- *  needs an update is its tooltip. */
+/** a VFX mod's row: tick, name, loadouts, On badge, and its step or result once run; why it needs an update is the tooltip */
 function Row({ mod, rowKey, loadouts, run, needs, partial, waits, made, picked, open, busy, onPick, onToggle, onRetry, onRetryBest, onUsmap }: {
   mod: Mod; rowKey: string; loadouts: { id: string; name: string }[]; run?: Run; needs?: string; partial?: number; waits?: number
   /** made by this updater for the installed game: whether it left files out (true), or not (false) */
@@ -255,8 +241,7 @@ function Row({ mod, rowKey, loadouts, run, needs, partial, waits, made, picked, 
         {/* on is bold white, off is gray: no dot */}
         <span className={`vf-row-name${mod.enabled ? '' : ' is-off'}`} title={mod.enabled ? mod.path : `${mod.path} (off)`}>{mod.name}</span>
       </Checkbox>
-      {/* the badges take focus, so their explanation (a tooltip, useGlobalTooltips) reaches the keyboard too */}
-      {/* why it needs an update, read with its tick (the row's tooltip says it on hover) */}
+      {/* badges take focus, so their explanation is read with the tick, for keyboard users too */}
       {needs && <span id={whyId} className="xtra-sr-only">{needs}</span>}
       {/* a May crash mod Update turns off says so */}
       {waits && !run?.report ? <span className="vf-needs is-waiting" tabIndex={0} title={needs}>Waiting for mappings</span>
@@ -291,8 +276,7 @@ function Row({ mod, rowKey, loadouts, run, needs, partial, waits, made, picked, 
   )
 }
 
-/** A group of mods that folds away to its heading, as a collection does on the Loadouts screen. Its heading holds the
- *  fold, the name and count, and Select all / Clear for the group. */
+/** a group folds to its heading, which holds the fold, the name, the count and the Select all and Clear controls */
 function Group({ title, count, tone, open, onFold, all, none, busy, onPick, about, extra, selectable = true, children }: {
   title: string; count: number; tone?: 'needs' | 'failed' | 'busy' | 'done' | 'waiting'; open: boolean; onFold: () => void; all: boolean; none: boolean; busy: boolean; onPick: (on: boolean) => void
   /** one line under the heading, folded with the rows */
@@ -338,8 +322,7 @@ function DeleteTicked({ count, busy, onDelete }: { count: number; busy: boolean;
   )
 }
 
-/** One part of Advanced, built like a Settings section: an icon and heading (with its state), what it is for in one
- *  line, then its control. */
+/** one part of Advanced, built like a Settings section: icon, heading and state, one line of purpose, then its control */
 function Section({ icon, title, state, about, children }: { icon: React.ReactNode; title: string; state?: React.ReactNode; about?: string; children: React.ReactNode }) {
   return (
     <section className="vf-set">
@@ -451,8 +434,7 @@ export function VfxUpdaterPanel() {
   const [copied, setCopied] = useState<string | null>(null)
   const [batch, setBatch] = useState<string[]>([]) // the run in progress, in order
   const [lastTook, setLastTook] = useState<number | null>(null) // how long the last batch ran, for its end line
-  // the last batch's result, kept in the footer until the ticks change (a failed or cancelled mod stays ticked, so the
-  // footer would otherwise go straight back to before the run), with the mods to try again
+  // the last batch's result stays in the footer until the ticks change, since a failed mod stays ticked and would otherwise vanish
   const [ended, setEnded] = useState<{ text: string; retry: string[]; edits: number } | null>(null)
   const [pickEdits, setPickEdits] = useState(0) // ticks changed by the user (not by a run)
   const pickEditsRef = useRef(0)
@@ -474,8 +456,7 @@ export function VfxUpdaterPanel() {
     const t = setTimeout(() => setAgain(null), 8000)
     return () => clearTimeout(t)
   }, [again])
-  // a newer USMAP (Check for updates, the automatic check, or a chosen file) can let waiting mods update: the list and
-  // its flags are read again. Not on the first one, which the first read already uses
+  // a newer USMAP can let waiting mods update, so the list is read again; not on the first, which the first read already uses
   const lastUsmap = useRef<string | null>(null)
   useEffect(() => {
     if (lastUsmap.current && usmap && usmap !== lastUsmap.current) { setReload(n => n + 1); void verdictsChanged() } // the Library's Waiting for mappings too
@@ -510,7 +491,7 @@ export function VfxUpdaterPanel() {
   const progress = useRef<((message: string, final?: boolean) => void) | null>(null)
   const runsRef = useRef(runs)
   const orderRef = useRef<string[]>([]) // the list's order, top to bottom, for the order a batch runs in
-  const modStart = useRef(0) // when the mod updating now started
+  const modStart = useRef(0)
   const [, tick] = useState(0) // the time left counts down while a batch runs
   runsRef.current = runs
   const modsRef = useRef(mods)
@@ -555,16 +536,14 @@ export function VfxUpdaterPanel() {
     return () => { live = false }
   }, [usmap, usmapInfo])
 
-  // the mods folder's VFX mods and which need an update, again after each run (an updated mod no longer does). A folder
-  // that cannot be read keeps the last list and says so with Try again, never an empty "no VFX mods"
+  // read again after each run; a folder that cannot be read keeps the last list and says so, never an empty list
   useEffect(() => {
     if (busy) return
     let live = true
     setLoadError(null)
     invoke<ModList>('xtra_vfx_mods')
       .then(async ({ mods: fresh, problems }) => {
-        // a read that missed folders or mods keeps the list from before (when there is one), and says so with Try again
-        // built-ins and project loaders never: the app that made them keeps them current
+        // a read that missed folders keeps the last list; built-ins and project loaders are never listed, their app keeps them current
         const read = (problems.length && modsRef.current?.length ? modsRef.current : fresh).filter(m => !skipsUpdater(m.path))
         let listed = [...read, ...addedRef.current.filter(a => !read.some(m => norm(m.path) === norm(a.path)))]
         if (problems.length) addLog(`Part of the mods folder could not be read: ${problems.slice(0, 3).join('. ')}${problems.length > 3 ? ` and ${problems.length - 3} more` : ''}`, 'warning')
@@ -575,11 +554,9 @@ export function VfxUpdaterPanel() {
         let verdicts: Verdict[] = [], failed = false
         try { verdicts = (await invoke<Verdict[]>('xtra_broken_mods', { updaterList: true, modPaths: [...new Set([...listed, ...all].map(m => m.path))] })).filter(keptVerdict) } catch (e) { if (String(e).startsWith('List paused.')) throw e; failed = true; addLog(`Could not check which mods need an update: ${e}`, 'warning') }
         verdictsRef.current = verdicts
-        // a mod whose notice the user dismissed (updateDismiss.ts) leaves Needs an update and is never ticked for it. Display
-        // only: its off-only, May crash and mappings facts below read every verdict
+        // a dismissed notice leaves Needs an update and is never ticked; the facts below still read every verdict
         const saved = dismissals.read()
-        // a mod the check just found a moved class in (its listing is saved now): listed for it in this load too
-        // or one whose kept failed update hides its verdict (the first load after the tool changed lists it again)
+        // a mod a check just found a moved class in is listed in this load too, and so is one whose kept failed update hides its verdict
         const failedElsewhere = Object.entries(await invoke<Record<string, Outcome>>('xtra_vfx_outcomes', { modPaths: all.map(m => m.path) }).catch(() => ({} as Record<string, Outcome>)))
           .some(([p, o]) => o.status === 'failed' && !skipsUpdater(p) && !listed.some(m => norm(m.path) === norm(p)))
         if (!live) return
@@ -591,32 +568,27 @@ export function VfxUpdaterPanel() {
         const ours = await invoke<{ path: string; partial: boolean; current: boolean }[]>('xtra_made_mods', { modPaths: listed.map(m => m.path) }).catch(() => [])
         const outcomes = await invoke<Record<string, Outcome>>('xtra_vfx_outcomes', { modPaths: listed.map(m => m.path) }).catch(() => ({} as Record<string, Outcome>))
         if (!live) return
-        // listed only for its marks: kept only with a verdict (one whose classes are not compared yet has none, nor a check that
-        // failed), or with a failed update kept for that copy.
+        // listed only for its marks: kept only with a verdict, or a kept failed update for that copy
         const failedAt = new Set(Object.entries(outcomes).filter(([, o]) => o.status === 'failed').map(([p]) => norm(p)))
         listed = listed.filter(m => !m.markedOnly || failedAt.has(norm(m.path)) || isUnsupported(m.path) || verdicts.some(v => norm(m.path) === norm(v.path)))
         const inList = new Set(listed.map(rowKey))
         const files = new Map(all.map(m => [norm(m.path), m]))
-        // a dismissed one keeps its row: Update turns it off as before, it is only not ticked (queue.ts riskyRowVerdicts)
-        // never a screen shake or FOV slider mod's (xtra_never_touch.rs): no row, so Update never turns it off either
+        // a dismissed mod keeps its row, so Update still turns it off; a screen shake or FOV slider mod gets no row
         const risky: Mod[] = riskyRowVerdicts(verdicts, inList, norm).filter(v => !v.neverTouch && /\.pak$/i.test(v.path) && !skipsUpdater(v.path)).map(v => {
           const m = files.get(norm(v.path))
           return { path: v.path, utoc: m?.utoc_path || utocOf(v.path), enabled: true, name: m?.custom_name?.trim() || modStem(fileName(v.path)).replace(/(_\d+)?_P$/i, ''),
             hero: m?.character_name ?? null, modified: m?.modified_date, risky: v.reason }
         })
-        // a listed mod with a May crash nothing here fixes (a mesh with bones its skeleton lacks): turned off, not rebuilt
-        // and one listed only for a moved class, when it may crash for something else
+        // a May crash mod nothing here fixes (a mesh with bones its skeleton lacks) is turned off, not rebuilt
         const marked = new Set(listed.filter(m => m.markedOnly).map(rowKey))
         const offOnly = new Map(verdicts.filter(v => v.offOnly || v.kind === 'risky' && marked.has(norm(v.path))).map(v => [norm(v.path), v.reason]))
         // off too: rebuilt, it would come back on (it was turned off to stay safe) with the same mesh
         const list = [...listed.map(m => (offOnly.has(norm(m.path)) ? { ...m, risky: offOnly.get(norm(m.path)) } : m)), ...risky]
-        // a VFX or material mod that may crash and is on is rebuilt like one that needs an update (its blueprints on the
-        // game's): the same mods the Library's notice counts
+        // a VFX or material mod that may crash and is on is rebuilt like one that needs an update, as the Library's notice counts it
         const n = shownNeeds(verdicts, saved, norm)
         const present = new Set(list.map(rowKey))
         setStale(new Map(verdicts.filter(v => v.kind === 'vfx' && v.staleNiagara && present.has(norm(v.path))).map(v => [norm(v.path), v.staleNiagara!])))
-        // a May crash or Safety unknown mod waits too when an update found it needs mappings (its badge stays)
-        // a check that could not run (the game is open) keeps the waits from before: never an empty Waiting group
+        // a mod that may crash waits too when an update found it needs mappings; a check that could not run keeps the old waits
         const nowWaits = failed ? waitsRef.current : new Map(verdicts.filter(v => v.kind !== 'broken' && v.usmapWait && present.has(norm(v.path))).map(v => [norm(v.path), v.usmapWait!]))
         // mods the new mappings let through move to Needs an update, ticked like the rest there
         if (seeded.current) pick(list.filter(m => waitsRef.current.has(norm(m.path)) && !nowWaits.has(norm(m.path)) && n.has(norm(m.path))).map(rowKey), true)
@@ -624,8 +596,7 @@ export function VfxUpdaterPanel() {
         const failedNow = new Map(Object.entries(outcomes).filter(([, o]) => o.status === 'failed').map(([p, o]) => [norm(p), o]))
         const was = savedRef.current // read before the batch: the runs updater below runs after this render's saved
         setSaved(failedNow)
-        // this session's failures whose kept outcome stopped holding (a new copy, a new game build, new mappings) are judged
-        // again. One never kept (a Safety turn-off that failed, an outcome that could not be saved) stays
+        // this session's failures are judged again once their kept outcome stops holding; one never kept stays
         setRuns(rs => { const gone = list.filter(m => (rs[norm(m.path)]?.status === 'failed' && (rs[norm(m.path)]?.report?.kept || was.has(norm(m.path))) && !failedNow.has(norm(m.path))) || (rs[norm(m.path)]?.status === 'mappings' && !nowWaits.has(norm(m.path)))).map(rowKey); if (!gone.length) return rs; const n = { ...rs }; gone.forEach(k => delete n[k]); return n })
         setMods(list)
         setScanProblems(problems)
@@ -679,8 +650,7 @@ export function VfxUpdaterPanel() {
     })
   })
 
-  // repakxtra: the Mod Updater's door (xtra_never_touch.rs): a screen shake or FOV slider mod is left out with one plain
-  // sentence in the log, and nothing of it changes. One the backend cannot answer for is let through (fixVfxMod asks again)
+  // repakxtra: the door (xtra_never_touch.rs) leaves out screen shake and FOV slider mods; an unanswered one goes on to fixVfxMod
   const withoutNeverTouch = async (paths: string[]) => {
     if (!paths.length) return paths
     const never = new Set(leftOut(paths, await neverStates(paths)).map(norm)) // one answer per mod: an unknown one hides no other
@@ -692,8 +662,7 @@ export function VfxUpdaterPanel() {
   useEffect(() => { void runLock().then(setHeld); return onRunChange(setHeld) }, [])
   busyRef.current = busy
 
-  // an update elsewhere (a right-click update) changed the mods folder: read it again (this window's own runs reload
-  // when they end)
+  // an update elsewhere changed the mods folder: read it again; this window's own runs reload when they end
   useEffect(() => {
     const hold = listen<boolean>('scan-hold-changed', () => { if (!busyRef.current) setReload(n => n + 1) })
     const un = listen('mods_dir_changed', () => { if (!busyRef.current) setReload(n => n + 1) })
@@ -722,8 +691,7 @@ export function VfxUpdaterPanel() {
   // Rust steps report inside the step (types read so far)
   useEffect(() => {
     const un = listen<{ message: string; current?: number; total?: number }>('vfx_progress', e => {
-      // a command's closing "done" line (uasset_tool.rs, just before it returns) can land after the next step started,
-      // where it would stand in for that step's name: those are skipped
+      // a command's closing done line can land after the next step started and stand in for its name, so it is skipped
       if (e.payload?.message && !/^(Extracted|Converted) \d|created successfully$/.test(e.payload.message)) progress.current?.(e.payload.message, Boolean(e.payload.total) && e.payload.current === e.payload.total)
     })
     return () => { un.then(f => f()) }
@@ -775,8 +743,7 @@ export function VfxUpdaterPanel() {
     const rank = new Map(orderRef.current.map((k, i) => [k, i]))
     // ticks: never one inherited from before a dismissal, read now (queue.ts). `keys` were asked for by name (a retry, the Library)
     const asked = (keys ?? queueOf([...picked], dismissedNow(), byHand.current).filter(k => !isDone(runsRef.current[k]?.status))).filter(k => byKey.has(k))
-    // top of the list first, but the ones that only need decrypting before any rebuild: a second each, so most of an
-    // encrypted library is done in the first minutes
+    // top of the list first, but decrypt-only mods go first: a second each, so most of an encrypted library is done in minutes
     const quick = (k: string) => !keepEncrypted && Boolean(actNeeds.get(norm(byKey.get(k)!.path))?.startsWith(ENCRYPTED))
     let todo = asked.filter(k => !waitsRef.current.has(k))
       .sort((a, b) => Number(quick(b)) - Number(quick(a)) || (rank.get(a) ?? Infinity) - (rank.get(b) ?? Infinity))
@@ -790,9 +757,7 @@ export function VfxUpdaterPanel() {
       todo = todo.filter(k => ok.has(norm(byKey.get(k)!.path)))
     } finally { asking.current = false }
     if (!todo.length) return
-    // whether these can change now: the game open or a mod loaded asks and waits (opDialogs.tsx), anything else says why.
-    // Not a mod Safety leaves on: nothing of it changes
-    // `inRun`: before each mod, with its files
+    // asks whether the mods can change now: a game open or a loaded mod waits on a question; anything else says why
     const ready = (ks: string[], inRun: boolean) => {
       const ms = ks.filter(k => !(byKey.get(k)!.risky && !safeOff))
       const utoc = (k: string) => byKey.get(k)!.utoc
@@ -846,16 +811,14 @@ export function VfxUpdaterPanel() {
     // what a finished update changes: its row, the counts and the main window
     const finish = async (key: string, r: VfxReport) => {
       patch(key, { status: r.status, report: r, sub: undefined })
-      // its report stays folded under its pill, a problem too: the pill says what happened, a click shows why
-      // a decrypt alone says nothing about how long a rebuild takes
+      // a decrypt alone says nothing about how long a rebuild takes, so it is not timed
       if (r.status !== 'cancelled' && r.ms > 0 && !r.decrypted) rememberTime(r.assets.some(a => /^(NS|NE)_/i.test(a.name)), r.ms)
       if (r.status === 'fixed') fixed++
       if (isDone(r.status)) pick(jobs.get(key)!, false)
       if (r.status === 'nothing') cleared++
       if (r.turnedOff) turnedOff++
       if (isPartial(r)) partial++ // installed and verified: a success, its pill says Partially updated
-      // a failure leaves the mod as it was (name, loadouts, on or off): its row moves to Failed. The footer retries only
-      // the ones another try may pass
+      // a failure leaves the mod as it was, so its row moves to Failed; the footer retries only those another try may pass
       if (r.status === 'failed') { failed++; broke.push(key); pick([key], false); if (failedNext(r) === 'again') retry.push(key) }
       if (r.status === 'cancelled') { stopped.push(key); retry.push(key) }
       if (r.status === 'refused') { refused++; if (!r.never) retry.push(key) } // never-touch: nothing to try again
@@ -863,8 +826,7 @@ export function VfxUpdaterPanel() {
       if (r.status === 'mappings') { waiting++; pick([key], false); setWaits(w => (w.has(key) ? w : new Map(w).set(key, 1))) }
       // the main window reloads and moves loadouts from the original to the update (a no-op when the update kept the name)
       if (r.decrypted) await emit('mods_dir_changed').catch(() => {})
-      // a mod an older Mod Updater marked _UNSUPPORTED, updated after all: its update lost the mark as it was placed, behind
-      // the Mod Updater's door (xtra_vfx.rs place_with), unless that name was taken, which the Log says
+      // an update of a mod an older updater marked _UNSUPPORTED can lose the mark on placing; the log says when the name was taken
       const fixedFile = r.placed?.fixed
       if (fixedFile && isUnsupported(fixedFile)) addLog('Its update keeps the _UNSUPPORTED name.', 'warning')
       if (r.placed) await emitTo('main', FIXED_EVENT, { from: r.placed.source, to: fixedFile!, swap: true, original: r.placed.original } satisfies Fixed).catch(e => addLog(`Loadouts may still point at the old copy. Re-add the updated mod to them: ${e}`, 'warning')) // repakxtra: said, not swallowed
@@ -872,8 +834,7 @@ export function VfxUpdaterPanel() {
       else if (r.turnedOff) moveTo(key, r.mod)
     }
     const refuse = (key: string, why: string, never = false) => { patch(key, { status: 'refused', report: refusedReport(byKey.get(key)!, why, never) }); refused++; if (!never) retry.push(key) }
-    // after a refusal, for the mods still to come: what refuses all of them (the game, Repak X, a backup) ends the run for them
-    // at once. A loaded or held mod is refused alone. Rebuilds and decrypts are asked apart: Allow mod changes opens only the first
+    // a refusal that covers all mods (the game, Repak X, a backup) ends the run at once; a loaded mod is refused alone
     const over = new Set<string>()
     const refusesAll = (ks: string[]) => ready(ks, false).then(() => null, e => (opKind(e) === 'loaded' ? null : e))
     const stopRest = async (key: string) => {
@@ -899,8 +860,7 @@ export function VfxUpdaterPanel() {
         continue
       }
       if (mod.risky) {
-        // nothing here rebuilds it: off, as Safety says, so it cannot crash the game, and its May crash flag says why
-        // repakxtra: asked again right before it: a mod that became a screen shake or FOV slider mod since the queue was built
+        // nothing here rebuilds it, so it is turned off as Safety says; asked again right before, since it may now be a never-touch mod
         if (!(await withoutNeverTouch([mod.path])).length) { refuse(key, NEVER_TOUCH, true); continue } // said once in the log, nothing to try again
         const off = await retireUnsafe(mod.path, `May crash: ${mod.risky}`).then(r => ({ ok: true, path: r, why: '', refused: false, never: false }), e => ({ ok: false, path: null, why: refusal(e) ?? String(e), refused: Boolean(refusal(e)), never: neverTouched(e) }))
         if (off.refused) {
@@ -972,8 +932,7 @@ export function VfxUpdaterPanel() {
     setBusy(false); setCancelling(false)
   }, [picked, usmap, paks, originals, keepName, safety, needs, actNeeds, repairPolicy, keepEncrypted, addLog])
 
-  // the Library's notice updates exactly the mods it sent, as soon as the list and the USMAP are ready (after a run in
-  // progress)
+  // the Library's notice updates exactly the mods it sent, once the list and USMAP are ready
   useEffect(() => {
     if (autoRun && mods && !lock && !busy) {
       // checked again as it starts: never a mod whose notice was dismissed since it was sent
@@ -989,9 +948,7 @@ export function VfxUpdaterPanel() {
     if (on) setTimeout(() => document.querySelector('.vf-adv')?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 60)
   }
 
-  // Failed's Delete: the ticked mods that could not be updated (an older updater's _UNSUPPORTED ones too) go to Recently deleted.
-  // The Library deletes them (its game-open dialog and Undo toast) and answers with the ones that went: this window never
-  // invokes a delete itself (scripts/check-updater-door.mjs)
+  // Failed's Delete goes through the Library, which owns deletes; this window never invokes one itself
   const deleteFailed = async (keys: string[]) => {
     const rows = keys.map(k => (modsRef.current ?? []).find(m => rowKey(m) === k)).filter((m): m is Mod => Boolean(m))
     if (!rows.length || busyRef.current || deletingRef.current) return
@@ -1016,8 +973,7 @@ export function VfxUpdaterPanel() {
 
   const stop = (source: 'Cancel button' | 'Escape') => { cancel.current = true; setCancelling(true); addLog(`Cancellation requested by ${source}. Stopping after the current step.`, 'warning') }
 
-  // Scan: the header's run drops these mods' check records and reads them fresh first, then every mod not scanned yet.
-  // The ticked mods, or the Library's mods that are on, or all of them (the menu says how many each is)
+  // Scan drops these mods' check records and reads them fresh first, then the rest: ticked, Library-on, or all
   const [scanMenu, setScanMenu] = useState<{ on: string[]; all: string[] } | null>(null)
   const scanRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -1066,18 +1022,15 @@ export function VfxUpdaterPanel() {
   const needle = q.trim().toLowerCase()
   const heroes = [...new Set(list.map(m => heroOfName(m.hero)).filter(Boolean))].sort()
   const shown = list.filter(m => (!needle || m.name.toLowerCase().includes(needle) || heroMatches(m.hero ?? '', needle)) && (!hero || heroOfName(m.hero) === hero))
-  // groups: chosen files, the mods that need an update (with any that ran this session and did not update), all other
-  // mods, the ones in the run now, and the ones updated this session
+  // groups: chosen files, Needs an update, all others, the run now, and those updated this session
   const updatedNow = (m: Mod) => runs[norm(m.path)]?.status === 'fixed'
-  // in the run now: waiting their turn or updating
   const updatingNow = (m: Mod) => { const s = runs[norm(m.path)]?.status; return (busy && s === 'waiting') || s === 'running' }
   const addedKeys = new Set(added.map(rowKey))
   // failed this session, or before (its kept outcome), or marked _UNSUPPORTED by an older Mod Updater: never renamed here
   const failedNow = (m: Mod) => { const s = runs[norm(m.path)]?.status; return s === 'failed' || ((!s || s === 'cancelled' || s === 'refused') && (saved.has(norm(m.path)) || isUnsupported(m.path))) }
   // the run for a row: this session's, else the kept failure
   const runOf = (m: Mod): Run | undefined => (runs[norm(m.path)]?.status === 'cancelled' && failedNow(m) ? undefined : runs[norm(m.path)]) ?? (failedNow(m) ? { status: 'failed', report: savedFailure(m, saved.get(norm(m.path))) } : undefined)
-  // every mod that needs an update, whatever its kind (VFX, UI, material, or May crash to turn off), and one cancelled
-  // before it was done. One a run found Nothing to update for is no longer flagged: it goes back to All mods
+  // every mod that needs an update, any kind, plus one cancelled before it finished; one a run found nothing to update goes back to All mods
   const hidden = dismissedNow()
   const group = (id: string, title: string, ms: Mod[], count = ms.length) => {
     const keys = ms.map(rowKey)
@@ -1120,8 +1073,7 @@ export function VfxUpdaterPanel() {
   orderRef.current = [...list.filter(m => ids.get(m) === 'added'), ...list.filter(m => ids.get(m) === 'needs'), ...list.filter(m => !['added', 'needs'].includes(ids.get(m)!))].map(rowKey)
   const byPath = new Map((mods ?? []).map(m => [rowKey(m), m]))
   const times = readTimes()
-  // while a batch runs: the mod in progress (its expected time less the time it has run) and the ones after it
-  // one mod's expected time: a decrypt alone for an encrypted-only one, else its kind's median on this PC
+  // time left while a batch runs: the mod in progress less its run time, then the rest; one mod's expected time is its kind's median
   const encryptedOnly = (k: string) => { const m = byPath.get(k); return !keepEncrypted && Boolean(m && needs.get(norm(m.path))?.startsWith(ENCRYPTED)) }
   const est = (k: string) => (encryptedOnly(k) ? DECRYPT_MS : expected(times, byPath.get(k)?.niagara))
   const left = busy ? (() => {
