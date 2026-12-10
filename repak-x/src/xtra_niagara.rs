@@ -474,7 +474,24 @@ async fn depot_usmaps() -> Result<Vec<(u64, String, String)>, String> {
     }
     .await;
     *LISTED.lock().unwrap_or_else(|e| e.into_inner()) = Some((std::time::Instant::now(), fetched.clone()));
+    if let Ok(l) = &fetched {
+        // kept for when GitHub cannot be asked: written beside its place, then renamed
+        let store = saved_list_store();
+        let tmp = store.with_extension("json.tmp");
+        if std::fs::write(&tmp, serde_json::to_string(l).unwrap_or_default()).and_then(|_| std::fs::rename(&tmp, &store)).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+    }
     fetched
+}
+
+fn saved_list_store() -> PathBuf {
+    crate::vfx_updater::commands::managed_usmap_dir().join("repakxtra-usmap-list.json")
+}
+
+/// The depot's list as GitHub last gave it, None when none was kept.
+fn saved_depot_list() -> Option<Vec<(u64, String, String)>> {
+    serde_json::from_str(&std::fs::read_to_string(saved_list_store()).ok()?).ok()
 }
 
 /// Where the depot's files download from: its listing's download URL is this and the file name.
@@ -647,7 +664,8 @@ pub(crate) async fn older_usmaps(build: u64, made: Option<u64>) -> Vec<OlderUsma
 }
 
 /// Every mappings file there is, here or in the depot, with a build under `build`: (build, name, URL), newest first, one per build.
-/// None when that is not known: `build` is past the build after DEPOT_KNOWN's newest and the depot's list cannot be had. The depot adds builds in order,
+/// None when that is not known: `build` is past the build after DEPOT_KNOWN's newest, the depot's list cannot be had, and the one
+/// kept from the last time does not reach it. The depot adds builds in order,
 /// so DEPOT_KNOWN has every one before its newest, and no search goes on with a list that may lack the newest ones.
 async fn mappings_before(build: u64) -> Option<Vec<(u64, String, Option<String>)>> {
     let dir = crate::vfx_updater::commands::managed_usmap_dir();
@@ -660,8 +678,18 @@ async fn mappings_before(build: u64) -> Option<Vec<(u64, String, Option<String>)
             Some((usmap_build(&name).filter(|b| *b < build && name.ends_with(".usmap"))?, name, None))
         })
         .collect();
+    // a list that has the build before `build`, or a newer one, has every build before `build`
+    let reaches = |l: &[(u64, String, String)]| l.iter().any(|(b, ..)| *b + 1 >= build);
     let known: Vec<(u64, String, String)> = depot_known().collect();
-    let listed = if known.iter().any(|(b, ..)| *b + 1 >= build) { known } else { known.into_iter().chain(depot_usmaps().await.ok()?).collect() };
+    let listed = if reaches(&known) {
+        known
+    } else {
+        let more = match depot_usmaps().await {
+            Ok(l) => l,
+            Err(_) => saved_depot_list().filter(|l| reaches(l))?,
+        };
+        known.into_iter().chain(more).collect()
+    };
     all.extend(listed.into_iter().filter(|(b, ..)| *b < build).map(|(b, name, url)| (b, name, Some(url))));
     Some(newest_per_build(all, |name| dir.join(name).is_file()))
 }
@@ -684,6 +712,9 @@ pub(crate) async fn usmap_out(build: u64) -> Option<u64> {
 /// while the app runs, and one that failed is not asked again for 10 minutes.
 pub(crate) async fn fetch_newest_before(build: u64, n: usize) {
     static ASKED: std::sync::Mutex<Vec<(u64, Option<std::time::Instant>)>> = std::sync::Mutex::new(Vec::new());
+    // one at a time: a scan that comes second waits for the first one's answer instead of fetching the same files
+    static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one = ONE.lock().await;
     let done = ASKED.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(b, failed)| *b == build && failed.is_none_or(|t| t.elapsed() < std::time::Duration::from_secs(600)));
     if done {
         return;
