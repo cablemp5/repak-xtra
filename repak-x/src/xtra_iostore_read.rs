@@ -642,9 +642,12 @@ impl Index {
 
     /// The game's containers (game_containers), indexed on first use and kept until a container changes: every caller
     /// shares the one index. A failed open is kept the same way, so a damaged container is not read again on every call.
+    /// The lock is not held while the containers are read: that read runs on rayon, and a rayon thread waiting for it
+    /// can pick up another call here, which would then wait on a lock its own thread holds.
     pub(crate) fn game(paks: &Path, key: &[u8; 32]) -> Result<Arc<Index>, String> {
         type Stamp = Vec<(PathBuf, u64, std::time::SystemTime)>;
-        static GAME: Mutex<Option<(PathBuf, Stamp, [u8; 32], Result<Arc<Index>, String>, std::time::Instant)>> = Mutex::new(None);
+        type Kept = Option<(PathBuf, Stamp, [u8; 32], Result<Arc<Index>, String>, std::time::Instant)>;
+        static GAME: Mutex<Kept> = Mutex::new(None);
         // a failure from a moment's lock on a file is tried again after this
         const RETRY: std::time::Duration = std::time::Duration::from_secs(60);
         let now: Stamp = game_containers(paks).into_iter().filter_map(|p| {
@@ -654,13 +657,19 @@ impl Index {
         if now.is_empty() {
             return Err(format!("No game containers in {}", paks.display()));
         }
-        let mut slot = GAME.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((dir, was, was_key, index, at)) = slot.as_ref() {
-            if dir == paks && *was == now && was_key == key && (index.is_ok() || at.elapsed() < RETRY) {
-                return index.clone();
-            }
+        let kept = |slot: &Kept| -> Option<Result<Arc<Index>, String>> {
+            let (dir, was, was_key, index, at) = slot.as_ref()?;
+            (dir == paks && *was == now && was_key == key && (index.is_ok() || at.elapsed() < RETRY)).then(|| index.clone())
+        };
+        if let Some(index) = kept(&GAME.lock().unwrap_or_else(|e| e.into_inner())) {
+            return index;
         }
         let index = Index::open(now.iter().map(|(p, ..)| p), key).map(Arc::new);
+        let mut slot = GAME.lock().unwrap_or_else(|e| e.into_inner());
+        // a call that opened the same files meanwhile: its index is the one every caller shares
+        if let Some(Ok(theirs)) = kept(&slot) {
+            return Ok(theirs);
+        }
         *slot = Some((paks.to_path_buf(), now, *key, index.clone(), std::time::Instant::now()));
         index
     }
@@ -698,22 +707,9 @@ impl Index {
 
     /// The packages a package imports, as written (/Game/...), None when it is not there or not read.
     pub(crate) fn imports(&self, path: &str, key: &[u8; 32]) -> Option<Vec<String>> {
-        // only the package's header is read (its first block, more when the header is longer), not its exports
-        let &(at, entry) = self.packages.get(&hashed(&lookup_key(path)))?;
-        let c = self.containers.get(at as usize)?;
-        let whole = c.entry_len(entry)?;
-        if whole > 512 << 20 {
-            return None; // as a whole read refuses it
-        }
-        let head = c.read_entry_range(entry, 0, whole.min(c.block_size), key)?;
-        let header = u32_at(&head, 4)? as u64;
-        if header > whole {
-            return None;
-        }
-        if header as usize <= head.len() {
-            return package_imports(&head);
-        }
-        package_imports(&c.read_entry_range(entry, 0, header, key)?)
+        // the whole package, not only its header (read_entry_range), so a package damaged past its header gives None
+        // here as it does to package()
+        package_imports(&self.package(path, key)?)
     }
 }
 
@@ -1184,7 +1180,7 @@ mod tests {
     }
 
     #[test]
-    fn imports_read_only_the_header_and_match_a_whole_read() {
+    fn imports_of_a_package_over_several_blocks_match_its_header() {
         let tmp = tempfile::tempdir().unwrap();
         let names = batch(&["/Game/A/NS_A", "NS_A"]);
         let imports_at = SUMMARY + names.len();
@@ -1197,7 +1193,7 @@ mod tests {
         pkg.extend(names);
         pkg.extend(imports);
         pkg.extend((0..3000u32).map(|i| i as u8)); // the exports
-        // a header longer than a block (two reads) and shorter than one (one read)
+        // a header longer than a block and shorter than one
         for bs in [64, 4096] {
             let utoc = write(tmp.path(), &made(&pkg, bs));
             let index = Index::open([&utoc], &[0; 32]).unwrap();
@@ -1209,6 +1205,19 @@ mod tests {
         long[4..8].copy_from_slice(&(pkg.len() as u32 + 1).to_le_bytes());
         let utoc = write(tmp.path(), &made(&long, 64));
         assert!(Index::open([&utoc], &[0; 32]).unwrap().imports("/Game/a", &[0; 32]).is_none());
+    }
+
+    #[test]
+    fn the_game_index_opened_from_inside_rayon_work_is_one_shared_index() {
+        use rayon::prelude::*;
+        let tmp = tempfile::tempdir().unwrap();
+        let data: Vec<u8> = (0..5000u32).map(|i| i as u8).collect();
+        write(tmp.path(), &made(&data, 64));
+        // many calls at once from rayon's own threads, while the index is opened on rayon too: none waits on itself
+        let all: Vec<Arc<Index>> = (0..64).into_par_iter().map(|_| Index::game(tmp.path(), &[0; 32]).unwrap()).collect();
+        assert!(all.iter().all(|i| Arc::ptr_eq(i, &all[0])), "every caller holds the one index");
+        assert!(Arc::ptr_eq(&Index::game(tmp.path(), &[0; 32]).unwrap(), &all[0]), "and it is kept");
+        assert_eq!(all[0].package("/Game/a", &[0; 32]).unwrap(), data);
     }
 
     /// A fixed-seed xorshift, so the random tests run the same every time.
