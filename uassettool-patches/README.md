@@ -187,3 +187,9 @@ were most of a mod's listing: 30 sample mods took 6.1 s one process each and 0.5
 to load it), and a `serve` process ends itself after answering a listing once it is true: a decompressor that failed to load is remembered for the
 process, so a listing server would otherwise go on without it (an older uncompressed copy of the class names could even hide that). Its done
 line then ends in "@@ENDS", so `list_served` never keeps it for the next listing. The next listing starts a fresh one, as a one-shot run would.
+
+`0032-parallel-block-compression-packaging.patch`: `IoStoreWriter` compresses a chunk's 128 KiB blocks side by side (Oodle Kraken
+Normal, each block on its own as before) and writes them in the same order, so a `.pak` or folder mod installs with the same compressed
+bytes. Encryption is unchanged. Checked 2026-12-10 on five real mods (mesh, VFX materials, material swap, texture, and audio): every chunk's data
+and stored blocks, every path, and the container header entries equal the build without it, plain and encrypted (decrypted first). Packaging
+only, so it is left out of the read id and the scan cache stamps.
