@@ -239,7 +239,7 @@ pub async fn xtra_ko_load(window: Window, usmap_path: String, widget: String, st
     Ok(KoLoaded {
         extract: s(&ex),
         widget_json: s(&widget_json),
-        materials: listed(&json, "json").into_iter().filter(|(k, _)| !k.ends_with(&stem)).collect(),
+        materials: listed(&json, "json").into_iter().filter(|(k, _)| !k.to_ascii_lowercase().ends_with(&stem.to_ascii_lowercase())).collect(),
         textures: listed(&png, "png"),
     })
 }
