@@ -335,10 +335,18 @@ fn settle_saved(found: &mut [(PathBuf, u64, u64, u64)]) {
 }
 
 /// build_key of `paks`'s containers for the game's asset list: one that is there and could not be looked at (locked, no rights)
-/// is not among `containers`, and the list without it is never taken for the one with every container, nor saved.
+/// is not among `containers`, and the list without it is never taken for the one with every container, nor saved. With each
+/// container's generation (gen_of): build_key keeps a settled date while the sizes stay, so a same-size rewrite or a .ucas
+/// alone changing would otherwise find the list in memory still current.
 fn list_key(paks: &Path, containers: &[(PathBuf, u64, u64)]) -> (String, bool) {
     let whole = container_count(paks) == Some(containers.len());
-    (if whole { build_key(containers) } else { format!("{}|gap", build_key(containers)) }, whole)
+    let gens: String = containers.iter().map(|c| format!("|{:x}", gen_of(&c.0))).collect();
+    (if whole { format!("{}#{gens}", build_key(containers)) } else { format!("{}#{gens}|gap", build_key(containers)) }, whole)
+}
+
+/// xtra_iostore_read::generation as one number (the .utoc and each .ucas part, size and time), 0 when its .ucas is not there.
+fn gen_of(utoc: &Path) -> u64 {
+    crate::xtra_iostore_read::generation(utoc).map_or(0, |g| fnv(&g.iter().flat_map(|(len, at)| [*len, *at]).flat_map(u64::to_le_bytes).collect::<Vec<u8>>()).max(1))
 }
 
 /// Names, sizes and dates of the containers: changes whenever an update rewrites one.
@@ -424,20 +432,21 @@ pub(crate) fn game_assets(paks: &Path) -> Option<Arc<GameAssets>> {
 /// game_assets, but reading the containers themselves (not the saved list) only when `may_read` says so: the background
 /// checks pass "the game is not running", so its frame rate never pays for the read.
 pub(crate) fn game_assets_if(paks: &Path, may_read: impl Fn() -> bool) -> Option<Arc<GameAssets>> {
-    let containers = game_containers(paks);
-    if containers.is_empty() {
-        return None;
-    }
-    let (key, seen) = list_key(paks, &containers);
-    let again = || gap_closed(&key);
-    let cached = || GAME_ASSETS.lock().unwrap().as_ref().filter(|(k, _)| *k == key).map(|(_, set)| set.clone()).filter(|_| !(again() && may_read()));
-    if let Some(set) = cached() {
+    let cached = |key: &str| GAME_ASSETS.lock().unwrap().as_ref().filter(|(k, _)| k == key).map(|(_, set)| set.clone()).filter(|_| !(gap_closed(key) && may_read()));
+    let (key, _) = list_key(paks, &game_containers(paks));
+    if let Some(set) = cached(&key) {
         return Some(set);
     }
     // one reader at a time: the checks that start together at launch wait for the first instead of each reading it all
     static READING: Mutex<()> = Mutex::new(());
     let _one = READING.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(set) = cached() {
+    // the files as they are once it is this call's turn, so one that waited never reads or publishes the game as it was before
+    let containers = game_containers(paks);
+    if containers.is_empty() {
+        return None;
+    }
+    let (key, seen) = list_key(paks, &containers);
+    if let Some(set) = cached(&key) {
         return Some(set);
     }
     let t = std::time::Instant::now();
@@ -447,23 +456,21 @@ pub(crate) fn game_assets_if(paks: &Path, may_read: impl Fn() -> bool) -> Option
     // the file holds this code's lists (even a damaged one): it is replaced in place, never moved over another copy's
     let in_file = written_by(&file, logic);
     let saved = load_lists(&file, logic).or_else(|| load_lists(&prev, logic)).unwrap_or_default();
+    let current = current_saved(&saved, &containers);
     // every container saved as the file it is now (and none missing): the whole list, without reading a container
-    let all_saved = seen && containers.iter().all(|c| saved_for(&saved, c).is_some());
+    let all_saved = seen && current.len() == containers.len();
     let reading = may_read();
     if !all_saved && !reading {
         return None;
     }
     let (set, mut builds, complete, fresh) = if reading {
-        // a container whose own time moved since it was listed (a Steam verify) is listed again, so Names tells of it
-        let current: HashMap<String, Saved> = containers.iter().filter_map(|c| {
-            saved_for(&saved, c).filter(|s| s.nanos != 0 && file_nanos(&c.0) == Some((c.1, s.nanos))).map(|s| (checked_key(&c.0), s.clone()))
-        }).collect();
         read_containers(&containers, &current, &read_directly, &read_by_tool)
     } else {
-        // never a read while it may not: one that changed since the check above is a gap
-        read_containers(&containers, &saved, &|_| Some(Err("not read now".into())), &|_| Err("not read now".into()))
+        // never a read while it may not: one that changed since it was saved is a gap
+        read_containers(&containers, &current, &|_| Some(Err("not read now".into())), &|_| Err("not read now".into()))
     };
-    let complete = complete && seen;
+    // a container that changed after the key was made: what was read is not that key's whole list
+    let complete = complete && seen && list_key(paks, &game_containers(paks)).0 == key;
     builds.complete = complete;
     if set.0.is_empty() {
         return None; // the tool failed on every container: no verdicts rather than every mod "broken"
@@ -497,7 +504,7 @@ pub(crate) fn game_assets_if(paks: &Path, may_read: impl Fn() -> bool) -> Option
 /// after a minute, then after twice as long each time (one that opens and still cannot be listed).
 fn gap_closed(key: &str) -> bool {
     let builds = GAME_BUILDS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|(k, ..)| k == key).map(|(_, b, _)| b.clone());
-    builds.is_some_and(|b| !b.lacks.is_empty() && b.read.is_none_or(|t| t.elapsed().as_secs() >= 60 << b.tries.min(8)) && b.lacks.iter().all(|p| whole_toc(p).is_ok()))
+    builds.is_some_and(|b| !b.lacks.is_empty() && b.read.is_none_or(|t| t.elapsed().as_secs() >= 60 << b.tries.min(8)) && b.lacks.iter().all(|p| whole_toc(p).is_ok() && gen_of(p) != 0))
 }
 
 /// Whether `set` (game_assets) is the game's whole list: asked of that very list, never of one read since.
@@ -584,7 +591,7 @@ fn listed_of(files: &[String]) -> Listed {
     l
 }
 
-/// The file it was listed from (.utoc size and settled time, .ucas size), its own nanos then (0: replaced meanwhile), Listed.
+/// The file it was listed from (.utoc size and settled time, .ucas size), its gen_of then (0: replaced meanwhile), Listed.
 #[derive(Clone, Debug, PartialEq)]
 struct Saved {
     stamp: (u64, u64, u64),
@@ -594,6 +601,12 @@ struct Saved {
 
 fn stamp_of(c: &(PathBuf, u64, u64)) -> (u64, u64, u64) {
     (c.1, c.2, std::fs::metadata(c.0.with_extension("ucas")).map_or(0, |m| m.len()))
+}
+
+/// The saved records of `containers` still of the very files there now (gen_of): a same-size rewrite, a Steam verify that
+/// moved a time, or a .ucas changing alone lists that container again.
+fn current_saved(saved: &HashMap<String, Saved>, containers: &[(PathBuf, u64, u64)]) -> HashMap<String, Saved> {
+    containers.iter().filter_map(|c| saved_for(saved, c).filter(|s| s.nanos != 0 && gen_of(&c.0) == s.nanos).map(|s| (checked_key(&c.0), s.clone()))).collect()
 }
 
 /// The saved record of `c`, when it was saved from the file `c` is now.
@@ -616,11 +629,12 @@ fn read_by_tool(utoc: &Path) -> Result<Vec<String>, String> {
     Ok(crate::utoc_utils::try_read_utoc(utoc)?.into_iter().map(|e| e.file_path).collect())
 }
 
-/// The read and the container's own time then, 0 when it was replaced meanwhile so its names fit no file there now.
+/// The read and the container's gen_of then, 0 when any part of it changed meanwhile or its .ucas is not there: its names
+/// then fit no container the game loads, and read_containers takes it for one not read.
 fn timed<T>(utoc: &Path, size: u64, read: impl FnOnce() -> T) -> (T, u64) {
-    let before = file_nanos(utoc);
+    let before = gen_of(utoc);
     let got = read();
-    (got, before.filter(|b| file_nanos(utoc) == Some(*b) && b.0 == size).map_or(0, |b| b.1))
+    (got, if before == gen_of(utoc) && file_nanos(utoc).is_some_and(|(len, _)| len == size) { before } else { 0 })
 }
 
 type Direct<'a> = dyn Fn(&Path) -> Option<Result<Vec<String>, String>> + Sync + 'a;
@@ -657,7 +671,8 @@ fn read_containers(containers: &[(PathBuf, u64, u64)], saved: &HashMap<String, S
             let (r, nanos) = timed(utoc, *size, || tool(utoc));
             (r.map(|f| listed_of(&f)), nanos)
         });
-        let r = r.map(Arc::new);
+        // a list of a container that changed while it was read is never merged nor saved: a gap, read again later
+        let r = r.and_then(|l| if nanos == 0 { Err("it changed while it was read, or its .ucas is not there".into()) } else { Ok(Arc::new(l)) });
         if let Ok(l) = &r {
             fresh.insert(checked_key(utoc), Saved { stamp: stamp_of(&containers[i]), nanos, listed: l.clone() });
         }
@@ -710,7 +725,9 @@ fn read_containers(containers: &[(PathBuf, u64, u64)], saved: &HashMap<String, S
 
 /// One record per container, about 20 MB, under a new name since repakxtra-game-assets.bin held one record for all.
 fn saved_lists() -> PathBuf {
-    crate::app_dir().join("repakxtra-game-lists.bin")
+    // tests build containers in temp folders: never in the app's own store
+    let dir = if cfg!(test) { std::env::temp_dir().join(format!("repakxtra-test-{}", std::process::id())) } else { crate::app_dir() };
+    dir.join("repakxtra-game-lists.bin")
 }
 
 const SAVED_MAGIC: &[u8; 8] = b"RXGLIST1";
@@ -842,8 +859,8 @@ impl Names {
     /// Which bit `container` (as game_containers gives it) has, when it is the very file that was listed.
     fn bit(&self, container: &(PathBuf, u64, u64)) -> Option<usize> {
         let file = container.0.file_name()?.to_string_lossy();
-        let (len, at) = file_nanos(&container.0)?;
-        self.of.iter().position(|(n, size, t)| *n == *file && (*size, *t) == (container.1, at) && len == container.1 && at != 0)
+        let (len, g) = (file_nanos(&container.0)?.0, gen_of(&container.0));
+        self.of.iter().position(|(n, size, t)| *n == *file && (*size, *t) == (container.1, g) && len == container.1 && g != 0)
     }
 
     fn mask(&self, key: u64) -> Option<u64> {
@@ -2432,6 +2449,7 @@ mod tests {
         names.iter().map(|n| {
             let p = d.join(format!("{n}.utoc"));
             std::fs::write(&p, [0u8; 10]).unwrap();
+            std::fs::write(p.with_extension("ucas"), b"").unwrap();
             (p, 10, 20)
         }).collect()
     }
@@ -2546,6 +2564,81 @@ mod tests {
         assert!(none.0 .0.is_empty() && !none.2 && none.3.is_empty());
     }
 
+    use crate::xtra_iostore_read::tests::rewrite;
+
+    #[test]
+    fn a_same_size_rewrite_or_a_changed_or_missing_ucas_is_another_list() {
+        let d = tempfile::tempdir().unwrap();
+        // as game_containers gives them once settled: the same size and settled time whatever happens below
+        let cs = lists(d.path(), &["a"]);
+        let ucas = cs[0].0.with_extension("ucas");
+        let mut keys = vec![list_key(d.path(), &cs).0];
+        rewrite(&cs[0].0, &[1u8; 10], 1_000_000);
+        keys.push(list_key(d.path(), &cs).0);
+        rewrite(&ucas, &[], 2_000_000);
+        keys.push(list_key(d.path(), &cs).0);
+        std::fs::remove_file(&ucas).unwrap();
+        keys.push(list_key(d.path(), &cs).0);
+        assert_eq!(keys.iter().collect::<HashSet<_>>().len(), 4, "a list in memory is never this one's: {keys:?}");
+        assert_eq!(gen_of(&cs[0].0), 0, "no .ucas: no generation");
+    }
+
+    #[test]
+    fn a_saved_list_is_used_only_while_every_part_of_its_container_is_the_same() {
+        let d = tempfile::tempdir().unwrap();
+        let cs = lists(d.path(), &["a", "b", "c"]);
+        let saved = build(&cs, &HashMap::new(), &std::sync::atomic::AtomicUsize::new(0)).3;
+        assert_eq!(current_saved(&saved, &cs).len(), 3);
+        rewrite(&cs[1].0.with_extension("ucas"), &[], 1_000_000);
+        rewrite(&cs[2].0, &[7u8; 10], 1_000_000);
+        let current = current_saved(&saved, &cs);
+        assert!(current.len() == 1 && current.contains_key(&checked_key(&cs[0].0)), "b's .ucas and c's .utoc were rewritten at the same sizes");
+    }
+
+    #[test]
+    fn a_container_that_changes_while_it_is_read_or_lacks_its_ucas_is_a_gap() {
+        let d = tempfile::tempdir().unwrap();
+        let cs = lists(d.path(), &["a", "b", "c"]);
+        std::fs::remove_file(cs[2].0.with_extension("ucas")).unwrap();
+        // b is rewritten at the same size while its list is read
+        let direct = |p: &Path| -> Option<Result<Vec<String>, String>> {
+            if p.file_stem().is_some_and(|s| s == "b") {
+                rewrite(p, &[2u8; 10], 3_000_000);
+            }
+            Some(Ok(files_of(p)))
+        };
+        let (set, builds, complete, fresh) = read_containers(&cs, &HashMap::new(), &direct, &|_| unreachable!());
+        assert!(!complete && !builds.complete);
+        assert_eq!(builds.lacks, vec![cs[1].0.clone(), cs[2].0.clone()]);
+        assert!(fresh.len() == 1 && fresh.contains_key(&checked_key(&cs[0].0)), "never saved");
+        assert!(!set.contains_key(&match_key("Marvel/Content/Y/MI_B.uasset")) && !set.contains_key(&match_key("Marvel/Content/W/T_New.uasset")), "never merged");
+        // once b is still and c has its .ucas again, both are read
+        std::fs::write(cs[2].0.with_extension("ucas"), b"").unwrap();
+        assert!(build(&cs, &fresh, &std::sync::atomic::AtomicUsize::new(0)).2);
+    }
+
+    #[test]
+    fn a_list_read_while_the_game_changed_is_never_the_whole_list() {
+        let d = tempfile::tempdir().unwrap();
+        let m = crate::xtra_iostore_read::tests::made(&[1, 2, 3], 64);
+        let mut toc = m.utoc.clone();
+        toc.resize(toc.len() + 33, 0); // the chunk hash whole_toc counts
+        let utoc = d.path().join("pakchunk0-Windows.utoc");
+        rewrite(&utoc, &toc, 1_000_000);
+        rewrite(&utoc.with_extension("ucas"), &m.ucas, 1_000_000);
+        let once = std::sync::atomic::AtomicBool::new(false);
+        // an update lands after this call took its turn and before it reads: what it read is not the list it started for
+        let first = game_assets_if(d.path(), || {
+            if !once.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                rewrite(&utoc.with_extension("ucas"), &m.ucas, 2_000_000);
+            }
+            true
+        }).expect("read");
+        assert!(!whole_list(&first), "a list of two generations");
+        let second = game_assets(d.path()).expect("read again");
+        assert!(!Arc::ptr_eq(&first, &second) && whole_list(&second), "the next call reads the game as it is");
+    }
+
     #[test]
     fn saved_lists_load_back_only_for_the_same_reading_code() {
         let d = tempfile::tempdir().unwrap();
@@ -2597,9 +2690,8 @@ mod tests {
         let mut of = Vec::new();
         for (bit, (utoc, size, at)) in containers.iter().enumerate() {
             let cl = container_cl(utoc).unwrap_or(0);
-            let before = file_nanos(utoc);
-            let read = whole_toc(utoc).and_then(|()| crate::utoc_utils::try_read_utoc(utoc));
-            of.push((utoc.file_name().unwrap_or_default().to_string_lossy().to_string(), *size, before.filter(|b| file_nanos(utoc) == Some(*b) && b.0 == *size).map_or(0, |b| b.1)));
+            let (read, g) = timed(utoc, *size, || whole_toc(utoc).and_then(|()| crate::utoc_utils::try_read_utoc(utoc)));
+            of.push((utoc.file_name().unwrap_or_default().to_string_lossy().to_string(), *size, g));
             match read {
                 Ok(entries) => {
                     for f in entries.iter().map(|e| &e.file_path).filter(|f| !f.rsplit(['/', '\\']).next().unwrap_or(f).contains('.')) {

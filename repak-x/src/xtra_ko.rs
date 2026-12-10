@@ -22,15 +22,20 @@ pub(crate) fn paks(state: &State<'_, Arc<Mutex<AppState>>>) -> Result<PathBuf, S
     crate::xtra_broken::paks_dir(&mods).ok_or_else(|| "Set the game folder in Setup first.".to_string())
 }
 
-/// per game build, USMAP and `kind`, so other builds never hand out stale files and two USMAPs never purge each other's folder
-fn build_dir(paks: &Path, usmap: &str, kind: &str) -> PathBuf {
-    let dir = root().join(format!("{kind}{}-{}", crate::xtra_vfx::build_hash(paks), crate::xtra_vfx::usmap_hash(usmap)));
+/// per game files (any part of any container rewritten, even to the same size), USMAP and `kind`, so other files never hand
+/// out stale results and two USMAPs never purge each other's folder. With the generation the reader must have opened. An
+/// error when a game container lacks its payload: neither the reader nor UAssetTool can tell what the game shows then.
+fn build_dir(paks: &Path, usmap: &str, kind: &str) -> Result<(PathBuf, u64), String> {
+    let generation = crate::xtra_iostore_read::game_generation(paks)
+        .map_err(|e| format!("The game's files are incomplete: {e}. Verify the game files in Steam, then try again."))?;
+    let g = crate::xtra_iostore_read::generation_hash(&generation);
+    let dir = root().join(format!("{kind}{g:016x}-{}", crate::xtra_vfx::usmap_hash(usmap)));
     if let Ok(entries) = std::fs::read_dir(root()) {
         for e in entries.flatten().filter(|e| e.path() != dir && e.file_name().to_string_lossy().starts_with("logos-") == kind.starts_with("logos-")) {
             let _ = std::fs::remove_dir_all(e.path());
         }
     }
-    dir
+    Ok((dir, g))
 }
 
 pub(crate) async fn uat(request: VfxUatRequest<'_>, what: &str) -> Result<serde_json::Value, String> {
@@ -106,8 +111,8 @@ fn heroes_from(rels: impl Iterator<Item = String>) -> Vec<KoHero> {
 }
 
 /// The KO widgets from the game's file lists, with no extraction. None when the containers cannot be read, so the caller extracts.
-fn heroes_listed(paks: &Path) -> Option<Vec<KoHero>> {
-    let index = game_index(paks)?;
+fn heroes_listed(paks: &Path, generation: u64) -> Option<Vec<KoHero>> {
+    let index = game_index(paks, generation)?;
     let want = WIDGETS.to_ascii_uppercase();
     // a later container wins a path, and a folder lists names in the file system's (upper-cased) order
     let mut found = std::collections::BTreeMap::<String, String>::new();
@@ -144,11 +149,12 @@ pub async fn xtra_ko_heroes(usmap_path: String, state: State<'_, Arc<Mutex<AppSt
 
 async fn list_heroes(paks: &Path, usmap_path: &str) -> Result<Vec<KoHero>, String> {
     // repakxtra: the container reader's file lists first, UAssetTool's extraction when it cannot read them
-    let listed = { let p = paks.to_path_buf(); tauri::async_runtime::spawn_blocking(move || heroes_listed(&p)).await.ok().flatten() };
+    let (dir, g) = build_dir(paks, usmap_path, "")?;
+    let listed = { let p = paks.to_path_buf(); tauri::async_runtime::spawn_blocking(move || heroes_listed(&p, g)).await.ok().flatten() };
     if let Some(list) = listed.filter(|l| !l.is_empty()) {
         return Ok(list);
     }
-    let dir = build_dir(paks, usmap_path, "").join("widgets");
+    let dir = dir.join("widgets");
     let done = dir.join(".done");
     if !done.exists() {
         let _ = std::fs::remove_dir_all(&dir);
@@ -206,7 +212,7 @@ pub async fn xtra_ko_load(window: Window, usmap_path: String, widget: String, st
     }
     let paks = paks(&state)?;
     let stem = widget.rsplit('/').next().unwrap_or("widget").to_string();
-    let base = build_dir(&paks, &usmap_path, "").join("hero").join(&stem);
+    let base = build_dir(&paks, &usmap_path, "")?.0.join("hero").join(&stem);
     let (ex, json, png) = (base.join("extract"), base.join("json"), base.join("png"));
     let done = base.join(".done");
     if !done.exists() {
@@ -345,13 +351,14 @@ fn hero_logo_asset(hero: &str) -> Result<String, String> {
 }
 
 /// A game texture as a PNG straight from the containers, None when they cannot give it.
-fn logo_png(paks: &Path, rel: &str) -> Option<Vec<u8>> {
-    game_index(paks)?.png(rel, &crate::xtra_iostore_read::aes_key())
+fn logo_png(paks: &Path, rel: &str, generation: u64) -> Option<Vec<u8>> {
+    game_index(paks, generation)?.png(rel, &crate::xtra_iostore_read::aes_key())
 }
 
-/// None when Paks holds containers the game did not ship (a mod could win a path), so the caller falls back to UAssetTool
-fn game_index(paks: &Path) -> Option<Arc<crate::xtra_iostore_read::Index>> {
-    let index = crate::xtra_iostore_read::Index::game(paks, &crate::xtra_iostore_read::aes_key()).ok()?;
+/// None when Paks holds containers the game did not ship (a mod could win a path), or the files changed since `generation`
+/// (build_dir), so the caller falls back to UAssetTool
+fn game_index(paks: &Path, generation: u64) -> Option<Arc<crate::xtra_iostore_read::Index>> {
+    let index = crate::xtra_iostore_read::Index::game(paks, &crate::xtra_iostore_read::aes_key()).ok().filter(|i| i.generation() == generation)?;
     let own = index.containers().iter().all(|c| c.utoc().file_name().is_some_and(|n| crate::xtra_broken::is_game_container(&n.to_string_lossy())));
     own.then_some(index)
 }
@@ -364,11 +371,12 @@ async fn hero_portrait(hero: String, state: &State<'_, Arc<Mutex<AppState>>>) ->
 }
 
 async fn hero_logo(paks: &Path, usmap: &str, hero: String, rel: String) -> Result<KoPortrait, String> {
-    let base = build_dir(paks, usmap, "logos-").join(&hero);
+    let (dir, g) = build_dir(paks, usmap, "logos-")?;
+    let base = dir.join(&hero);
     let png = base.join("png").join(format!("{rel}.png"));
     if !png.exists() {
         // repakxtra: the container reader first, UAssetTool when it cannot prove the picture
-        let bytes = { let (p, r) = (paks.to_path_buf(), rel.clone()); tauri::async_runtime::spawn_blocking(move || logo_png(&p, &r)).await.ok().flatten() };
+        let bytes = { let (p, r) = (paks.to_path_buf(), rel.clone()); tauri::async_runtime::spawn_blocking(move || logo_png(&p, &r, g)).await.ok().flatten() };
         if let Some(bytes) = bytes {
             // written beside it and renamed, so a cut-off write never stands as the cached logo
             let part = png.with_extension("png.part");
@@ -414,7 +422,7 @@ pub async fn xtra_ko_mod(usmap_path: String, mod_path: String, colors_only: Opti
     }
     let paks = paks(&state)?;
     // the editor's read has its own folder, so a preview reading its files at the same time keeps them
-    let base = build_dir(&paks, &usmap_path, "").join(if colors_only == Some(true) { "mod-open" } else { "mod" });
+    let base = build_dir(&paks, &usmap_path, "")?.0.join(if colors_only == Some(true) { "mod-open" } else { "mod" });
     let _ = std::fs::remove_dir_all(&base);
     let (ex, json, png) = (base.join("extract"), base.join("json"), base.join("png"));
     std::fs::create_dir_all(&ex).map_err(|e| e.to_string())?;
@@ -560,7 +568,8 @@ mod tests {
         let dir = d.path().join("widgets");
         rt.block_on(extract(&paks, &dir, vec![WIDGETS.to_string()], false)).unwrap();
         let old = sorted_heroes(heroes_in(&dir));
-        let new = heroes_listed(&paks).expect("the reader lists the widgets");
+        let g = crate::xtra_iostore_read::generation_hash(&crate::xtra_iostore_read::game_generation(&paks).unwrap());
+        let new = heroes_listed(&paks, g).expect("the reader lists the widgets");
         println!("[ko gate] heroes: old {}, new {}", old.len(), new.len());
         assert!(!old.is_empty());
         assert_eq!(old, new, "same ids, names, widgets, order");
@@ -573,7 +582,7 @@ mod tests {
         let (mut same, mut fell_back, mut neither) = (0, Vec::new(), 0);
         for (hero, r) in old.iter().zip(&rels) {
             let theirs = std::fs::read(png.join(format!("{r}.png"))).ok();
-            let ours = logo_png(&paks, r);
+            let ours = logo_png(&paks, r, g);
             match (theirs, ours) {
                 (Some(t), Some(o)) => {
                     let (t, o) = (rgba(&t), rgba(&o));
