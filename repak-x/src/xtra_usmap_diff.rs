@@ -598,14 +598,20 @@ mod tests {
         assert!(!alike_in(&base, &one_sided, &two, &two, &["MaterialInstance"]), "an empty class only one map holds proves nothing");
     }
 
-    /// Real mappings still read alike for materials (the skip still fires). REPAKXTRA_USMAP_PAIR="<older>|<newer>"
+    /// Real mappings still read alike for materials (the skip still fires): the saved USMAPs, skipped where they are absent
     #[test]
     #[ignore]
     fn real_mappings_read_alike_for_materials() {
-        let pair = std::env::var("REPAKXTRA_USMAP_PAIR").expect("REPAKXTRA_USMAP_PAIR");
-        let (a, b) = pair.split_once('|').unwrap();
+        let dir = Path::new(&std::env::var("APPDATA").unwrap_or_default()).join("repakxtra").join("Usmap");
+        let usmap = |b: &str| dir.join(format!("5.3.2-{b}+++depot_marvel+S11.0_release-Marvel.usmap"));
         let mic = ["MaterialInstanceConstant".to_string()];
-        println!("{a} vs {b}: alike {}, moved {:?}", reads_alike(Path::new(a), Path::new(b), &mic), any_moved(Path::new(a), Path::new(b), &["MaterialInstanceConstant"]));
+        for (a, b) in [("4117081", "4159728"), ("4066382", "4117081")].map(|(a, b)| (usmap(a), usmap(b))) {
+            if !a.is_file() || !b.is_file() {
+                println!("skipped: {} or {} absent", a.display(), b.display());
+                continue;
+            }
+            assert!(reads_alike(&a, &b, &mic), "{} and {} should read materials alike", a.display(), b.display());
+        }
     }
 
     fn s(entries: &[(&str, Option<&str>, u16, &[(u16, &str, &str)])]) -> Structs {
