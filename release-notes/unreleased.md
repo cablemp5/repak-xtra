@@ -220,3 +220,4 @@
 - Added a built-in reader for the game's containers that reads file lists, packages, and textures without UAssetTool
 - Fixed new mods' details waiting many seconds while the Mod Updater was busy, by reading their file lists without UAssetTool
 - Changed the game asset list to read each container's own file list and save it per container, so a game update re-reads only the containers it changed
+- Changed the KO editor to read its hero list and hero logos from the game files directly, with UAssetTool only as a fallback
