@@ -204,3 +204,4 @@
 - Fixed the Built-in badge and built-in icons staying blue when the app uses another accent color
 - Changed Window opacity to cover the Asset Explorer, Mod Updater, and Galacta Converter windows too, open every window at the saved value with no solid first frame, and make a window at 100% a plain window again
 - Changed the Sounds Built in menu to two columns, Sounds you might know and Made in app, with the slot's sound ticked, Stop on the one playing, and nothing to scroll, renamed Browse to Upload, and removed Soft tick, Rhythm tap, Heavy thunk, and Sonar ping from the menu (slots that use them keep them)
+- Changed each Sounds row to play from the line under its name: In-game sound, or your sound's name in the accent, with Stop while it plays, a waveform button beside the x plays the game's sound on a replaced row, and Compare with game is gone
