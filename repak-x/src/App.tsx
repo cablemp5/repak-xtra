@@ -47,6 +47,7 @@ import SoundsScreen from './custom/SoundsScreen' // repakxtra: the Sounds tab, a
 import ViewModeMenu from './custom/ViewModeMenu' // repakxtra: view buttons folded into one when narrow
 import { loadoutable, modKey, nameKey, renameModKey, setView, syncLoadoutKeys } from './custom/loadoutStore' // repakxtra
 import { flippedPath, modBase, modStem, modsRoot, rowName, setModsRoot, switchedPath } from './custom/loadoutIdentity' // repakxtra
+import { changeRows, dropRows, isPending, movedPath, moveFolderTree, renamedPath, setRowHooks, settleRow, someStayed, specialPath, underFolder, withPending } from './custom/optimisticRows' // repakxtra
 import { GalactaNotice, lockNarrowed, refreshLock, useLock } from './custom/galactaLock' // repakxtra: Galacta Mode
 import { OpDialogs, gameClosed, opKind, opText, retryAfter, runOp, silentRefusal } from './custom/opDialogs' // repakxtra: game open, file in use, name taken
 
@@ -530,6 +531,14 @@ function App() {
   const lockMode = useLock().mode
   const gameLocked = gameRunning && !bypassGameRunningLock && lockMode !== 'loaded'
   setModsBlocked(undoBlocked) // repakxtra: the same guard for Setup's Ban risk and Why isn't it working? (refs keep it live)
+  // repakxtra: rows change on click (custom/optimisticRows.ts); a row's details follow its new path, and a listing out may predate the change
+  const moveDetails = (from: string, to: string) => {
+    if (!modDetailsRef.current[from]) return
+    const { [from]: d, ...rest } = modDetailsRef.current
+    commitModDetails({ ...rest, [to]: d && d.mod_path ? { ...d, mod_path: to } : d })
+    modDetailsSigRef.current[to] = modDetailsSigRef.current[from]
+  }
+  setRowHooks({ rows: f => { shownList.current = newestListing.current = null; setMods(prev => f(prev) as ModRecord[]) }, move: moveDetails })
   const lastSelectedModIndex = useRef<number | null>(null) // For Shift+click range selection
   const lastSelectedRow = useRef<{ path: string; section?: string } | null>(null) // repakxtra: that row in the loadout sections
   const filteredModsRef = useRef<ModRecord[]>([]) // Keep in sync with filteredMods for selection handler
@@ -1035,9 +1044,16 @@ function App() {
   // repakxtra: priority 1 is _9999999_P (0 is Unranked); special sets or clears only the leading !
   const handleSetPriority = async (modPath: string, priority: number, special?: boolean, onMoved?: (to: string) => void) => {
     if (gameLocked && !(await gameClosed('change its priority'))) return // repakxtra: waits for the game to close, then goes on (custom/opDialogs.tsx)
+    // repakxtra: the row shows the new priority (and Special) on click, and goes back on a Cancel or a failure (custom/optimisticRows.ts)
+    const shown = special === undefined ? modPath : specialPath(modPath, special)
+    const row = changeRows(mods, [{ path: modPath, set: { priority, ...(shown !== modPath ? { path: shown } : {}) } }])
+    let settled = false
     try {
       const changed = await runOp('change its priority', () => invoke<string>('set_mod_priority', { modPath, priority, special }), { modes: false }) // repakxtra: game open or file in use asks
-      if (!changed) return
+      if (!changed) { row.undo(); return }
+      if (changed.value) settleRow(shown, changed.value) // repakxtra: the file's real new name
+      row.done(); settled = true
+      if (changed.value) setSelectedMod(now => (now && now.path === modPath ? { ...now, path: changed.value, priority } : now)) // the details panel follows
       if (changed.value && changed.value !== modPath) {
         onMoved?.(changed.value)
         if (clashScopeModPath.current && modId(clashScopeModPath.current) === modId(modPath)) clashScopeModPath.current = changed.value
@@ -1046,14 +1062,7 @@ function App() {
         if (oldKey !== newKey) refreshPreviewsAfterRename(oldKey, newKey) // repakxtra: preview images follow on disk, refresh cache
       }
       setStatus(special !== undefined ? `Special (!) turned ${special ? 'on' : 'off'}` : priority ? `Priority set to ${priority}` : 'Priority set to Unranked')
-
-      // If the modified mod is currently selected, clear selection to force refresh of details
-      // This ensures the details panel updates with the new filename (since priority changes filename)
-      if (selectedMod && selectedMod.path === modPath) {
-        setSelectedMod(null)
-      }
-
-      await loadMods()
+      // repakxtra: the folder watcher's event reloads the list; the details panel followed the new file name above
 
       // Refresh clash list if panel is open
       if (panels.clash) {
@@ -1071,6 +1080,7 @@ function App() {
         }
       }
     } catch (error) {
+      if (!settled) row.undo() // repakxtra: not after the change went through (a clash refresh failed)
       setStatus('Error setting priority: ' + error)
       alert.error('Priority not changed', String(error)) // repakxtra: a toast, not only the log bar's status line
     }
@@ -1190,6 +1200,7 @@ function App() {
   useEffect(() => {
     if (isModsLoading || !selectedMod) return
     if (mods.some(m => m.path === selectedMod.path)) return
+    if (isPending(selectedMod.path)) return // repakxtra: its row changed on click; the handler moves the panel once the file has
     // A toggle renames the file; follow it instead of dropping the panel
     const toggled = mods.find(m => m.path === flippedPath(selectedMod.path)) ?? mods.find(m => modBase(m.path) === modBase(selectedMod.path)) // repakxtra
     setSelectedMod(toggled ?? null)
@@ -1203,14 +1214,18 @@ function App() {
     }
     if (gameLocked && !(await gameClosed(`delete ${plural(selectedFiles.size, 'mod')}`))) return // repakxtra: waits for the game to close, then goes on (custom/opDialogs.tsx)
 
+    // repakxtra: the rows go on click, and one that was not deleted (a failure, or Cancel) comes back (custom/optimisticRows.ts)
+    const modPaths = Array.from(selectedFiles)
+    const gone = dropRows(mods, modPaths)
+    const checked = selectedMods, viewed = selectedMod
+    setSelectedMods(new Set())
+    if (viewed && modPaths.includes(viewed.path)) setSelectedMod(null)
+    let deletedPaths: TrashedMod[] = []
     try {
       setStatus(`Deleting ${selectedFiles.size} mods...`)
-      setModLoadingProgress(-1)
-      setIsModsLoading(true)
 
-      const modPaths = Array.from(selectedFiles)
       let deletedCount = 0
-      const deletedPaths: TrashedMod[] = [] // repakxtra: one trash id per deletion
+      deletedPaths = [] // repakxtra: one trash id per deletion
       let errors: string[] = []
 
       for (const path of modPaths) {
@@ -1234,17 +1249,22 @@ function App() {
         )
       }
       offerUndoDelete(alert, deletedPaths, loadMods, undoBlocked) // repakxtra
-
-      setSelectedMods(new Set()) // Clear selection
-      await loadMods()
-      await loadFolders()
-
+      // repakxtra: the folder watcher's event reloads the list
+      void loadFolders()
     } catch (e) {
       console.error('Bulk delete failed:', e)
       setStatus('Bulk delete failed: ' + e)
+      alert.error('Mods not deleted', String(e))
     } finally {
-      setIsModsLoading(false)
-      setModLoadingProgress(0)
+      // repakxtra: the ones still there come back, checked as they were
+      const done = new Set(deletedPaths.map(d => d.path))
+      const kept = modPaths.filter(p => !done.has(p))
+      gone.undo(p => !done.has(p))
+      gone.done()
+      if (kept.length) {
+        setSelectedMods(prev => new Set([...prev, ...kept.filter(p => checked.has(p))]))
+        if (viewed && kept.includes(viewed.path)) setSelectedMod(now => now ?? viewed)
+      }
     }
   }
 
@@ -1276,29 +1296,37 @@ function App() {
     const switchBuiltins = () => void (async () => { for (const b of builtinTargets) await toggleBuiltin(b.id, enable, alert) })()
     if (targetMods.length === 0) { switchBuiltins(); return }
 
+    // repakxtra: the rows switch on click and the checked rows follow them; what did not switch goes back (custom/optimisticRows.ts)
+    const to = new Map(targetMods.map(m => [m.path, flippedPath(m.path)] as const))
+    const flip = changeRows(mods, targetMods.map(m => ({ path: m.path, set: { path: to.get(m.path)!, enabled: enable } })))
+    const follow = (paths: Map<string, string>) => setSelectedMods(prev => new Set([...prev].map(p => paths.get(p) ?? p)))
+    follow(to)
+    const back = new Set<string>() // the old paths of rows put back
+    const putBack = (paths: string[]) => {
+      const b = paths.filter(p => to.has(p) && !back.has(p))
+      if (!b.length) return
+      b.forEach(p => back.add(p))
+      flip.undo(p => b.includes(p))
+      follow(new Map(b.map(p => [to.get(p)!, p] as const)))
+    }
+    // the details panel follows a switched mod once its file is there
+    const panelFollows = () => setSelectedMod(now => (now && to.has(now.path) && !back.has(now.path) ? { ...now, path: to.get(now.path)!, enabled: enable } : now))
+
     try {
       setStatus(`${enable ? 'Enabling' : 'Disabling'} ${targetMods.length} mods...`)
-      const oldPaths = new Set(selectedMods)
-      const normalizeToggleKey = modBase // repakxtra
       let count = 0
       const keptOff: { path: string; reason: string }[] = [] // repakxtra
-
-      console.debug('[BulkToggle] Starting', {
-        target: enable ? 'enable' : 'disable',
-        selectedCount: selectedMods.size,
-        targetCount: targetMods.length
-      })
 
       // repakxtra: the selection switches whole: one mod the game has loaded refuses all of it, before any file moves
       let refused = '' // a refusal the backend sends no toast for (a backup running, Repak X open): one notice says it
       let builtinsSent = false
       let left = targetMods.map(m => m.path)
       while (left.length) {
+        const sent = left
         try {
-          const sent = left
           const r = await runOp(`turn ${enable ? 'on' : 'off'} ${plural(sent.length, 'mod')}`, () => invoke<{ path: string; error: string }[]>('xtra_toggle_mods', { modPaths: sent, also: builtinsSent ? [] : builtinTargets.map(b => b.path) }), { modes: false }) // game open or a mod loaded asks, Cancel changes nothing
           left = []
-          if (!r) break
+          if (!r) { putBack(sent); break }
           if (!builtinsSent) { builtinsSent = true; switchBuiltins() }
           count += sent.length - r.value.length
           for (const { path, error } of r.value) {
@@ -1306,55 +1334,34 @@ function App() {
             if (why) keptOff.push({ path, reason: why })
             else { console.error(`Failed to toggle ${path}:`, error); uiLog.error('Mods', `Could not turn ${enable ? 'on' : 'off'} ${nameKey(path)}: ${error}`) }
           }
-          // a file another program holds: asked for those, Retry sends just them again
+          // a file another program holds: asked for those, Retry sends just them again (their rows stay switched meanwhile)
           const held = r.value.filter(f => opKind(f.error))
           if (held.length && await retryAfter(held[0].error, `turn ${enable ? 'on' : 'off'} this mod`)) left = held.map(f => f.path)
+          putBack(r.value.map(f => f.path).filter(p => !left.includes(p)))
         } catch (e) {
           left = []
           refused = opText(e)
+          putBack(sent)
         }
       }
+      flip.done()
+      panelFollows()
       showKeptOff(alert, keptOff, loadMods) // repakxtra
       // repakxtra: a refusal is said once with how far it got (any other failure had the backend's own toast, and Logs)
       if (refused) alert.error(`Turned ${enable ? 'on' : 'off'} ${count} of ${plural(targetMods.length, 'mod')}`, `${refused} The rest were not changed.`)
 
       setStatus(`Turned ${enable ? 'on' : 'off'} ${count} of ${plural(targetMods.length, 'mod')}.`)
-      const refreshedMods = await loadMods()
-
-      // Re-map selection to new paths (extension changes on toggle)
-      // repakxtra: the row itself when it did not switch, where its switch put it, then any copy of it (two copies of one mod)
-      const refreshedByPath = new Map(refreshedMods.map(m => [m.path, m] as const))
-      const refreshedNow = (path: string) => refreshedByPath.get(path)
-        ?? refreshedByPath.get(switchedPath(path, mods, p => refreshedByPath.has(p))) ?? refreshedByToggleKey.get(normalizeToggleKey(path))
-      const refreshedByToggleKey = new Map<string, ModRecord>()
-      for (const mod of refreshedMods) {
-        refreshedByToggleKey.set(normalizeToggleKey(mod.path), mod)
-      }
-
-      const newSelected = new Set<string>()
-      for (const oldPath of oldPaths) {
-        const match = refreshedNow(oldPath)
-        if (match) newSelected.add(match.path)
-      }
-      setSelectedMods(newSelected)
-
-      console.debug('[BulkToggle] Remapped selection after reload', {
-        previousSelectedCount: oldPaths.size,
-        newSelectedCount: newSelected.size,
-        refreshedModsCount: refreshedMods.length
-      })
-
-      if (selectedMod) {
-        const updatedSelected = refreshedNow(selectedMod.path)
-        if (updatedSelected) {
-          setSelectedMod(updatedSelected)
-        }
-      }
-
-      scheduleSafeModsRefresh('bulk-toggle-post-reload')
+      // repakxtra: the folder watcher's event does the one reload. Only a listing knows a mod the game loaded meanwhile
+      // (it stayed switched), or where an older X.pak.pak came on (xtra_bundle.rs flipped)
+      if (someStayed(refused) || [...to.keys()].some(p => !back.has(p) && /\.pak\.bak_repak$/i.test(p))) void loadMods()
+      if (toggleReloadRef.current) clearTimeout(toggleReloadRef.current)
+      toggleReloadRef.current = setTimeout(() => { toggleReloadRef.current = null; void loadMods() }, 3000)
     } catch (e) {
+      flip.done()
+      void loadMods() // repakxtra: an unexpected failure part way: the files say which switched
       console.error('Bulk toggle failed:', e)
       setStatus('Bulk toggle failed: ' + e)
+      alert.error('Mods not switched', String(e))
     }
   }
 
@@ -1925,7 +1932,7 @@ function App() {
       syncLoadoutKeys(modList, away) // repakxtra: loadout members follow moved mods and old saves migrate, before the list shows
       followRelinks(modList, away) // repakxtra: and Nexus sources follow mods renamed outside the app
       shownList.current = modList // repakxtra
-      setMods(modList)
+      setMods(withPending(modList)) // repakxtra: a switch or rename still out stays on the rows (custom/optimisticRows.ts)
       requestAnimationFrame(hideSplash) // repakxtra: after the list paints
       setStatus(`Loading details for ${plural(modList.length, 'mod')}...`)
 
@@ -2367,30 +2374,29 @@ function App() {
     const toggleKey = modBase(modPath) // repakxtra
     if (togglingModsRef.current.has(toggleKey)) return
     togglingModsRef.current.add(toggleKey)
+    // repakxtra: the row switches on click; a refusal, a Cancel, or a failure puts it back (custom/optimisticRows.ts)
+    const was = mods.find(m => m.path === modPath)
+    const on = !(was ? was.enabled !== false : /\.pak$/i.test(modPath))
+    let newPath = flippedPath(modPath)
+    const flip = changeRows(mods, [{ path: modPath, set: { path: newPath, enabled: on } }])
+    const putBack = () => flip.undo()
     try {
       const toggled = await runOp('switch this mod', () => invoke('toggle_mod', { modPath }), { modes: false }) // repakxtra: game open or file in use asks
-      if (!toggled) return
-      const newState = toggled.value
-      setStatus(newState ? 'Mod enabled' : 'Mod disabled')
+      if (!toggled) { putBack(); return }
+      setStatus(toggled.value ? 'Mod enabled' : 'Mod disabled')
 
-      // repakxtra: the row changes in place and the folder watcher's event does the one reload; the fallback runs only without it
-      let newPath = flippedPath(modPath)
+      // repakxtra: the folder watcher's event does the one reload; the fallback runs only without it
       if (/\.pak\.bak_repak$/i.test(modPath)) { // a mod X.pak.pak that v1.0.2 turned off comes on under that name (xtra_bundle.rs flipped): the files tell
         const fresh = await invoke<ModRecord[]>('get_pak_files').catch(() => [] as ModRecord[])
-        newPath = switchedPath(modPath, mods, p => fresh.some(m => m.path === p))
+        const real = switchedPath(modPath, mods, p => fresh.some(m => m.path === p))
+        if (real !== newPath) { settleRow(newPath, real); newPath = real }
       }
-      const moved = (m: ModRecord): ModRecord => (m.path === modPath ? { ...m, path: newPath, enabled: Boolean(newState) } : m)
-      shownList.current = newestListing.current = null // repakxtra: a listing still out may have read this row before the change
-      setMods(prev => prev.map(moved))
-      if (modDetailsRef.current[modPath]) {
-        const { [modPath]: d, ...rest } = modDetailsRef.current
-        commitModDetails({ ...rest, [newPath]: d })
-        modDetailsSigRef.current[newPath] = modDetailsSigRef.current[modPath]
-      }
-      setSelectedMod(now => now && now.path === modPath ? moved(now) : now)
+      flip.done()
+      setSelectedMod(now => (now && now.path === modPath ? { ...now, path: newPath, enabled: on } : now)) // the details panel follows, now the file is there
       if (toggleReloadRef.current) clearTimeout(toggleReloadRef.current)
       toggleReloadRef.current = setTimeout(() => { toggleReloadRef.current = null; void loadMods() }, 3000)
     } catch (error) {
+      putBack()
       const why = blockedReason(error) // repakxtra: turned off because it can crash the game
       if (why) showKeptOff(alert, [{ path: modPath, reason: why }], loadMods)
       else { setStatus('Error toggling mod: ' + error); if (silentRefusal(error)) alert.error('Mod not switched', opText(error)) } // repakxtra: the backend toasts every other failure
@@ -2573,11 +2579,26 @@ function App() {
 
   const handleDeleteFolder = async (folderId: string) => {
     // No confirmation prompt needed here, the hold-to-delete button handles the intent
-
+    // repakxtra: the folder, its subfolders, and its mods go on click, and come back on a Cancel or a failure (custom/optimisticRows.ts)
+    const inside = (id?: string | null) => Boolean(id) && (id === folderId || id!.startsWith(folderId + '/'))
+    const removed = folders.flatMap((f, i) => (inside(f.id) ? [{ f, i }] : []))
+    const name = folders.find(f => f.id === folderId)?.name ?? folderId.split('/').pop()
+    setFolders(prev => prev.filter(f => !inside(f.id)))
+    const gone = dropRows(mods, mods.filter(m => inside(m.folder_id)).map(m => m.path))
+    const putBack = () => {
+      gone.undo()
+      setFolders(prev => {
+        const next = [...prev]
+        for (const { f, i } of removed) if (!next.some(x => x.id === f.id)) next.splice(Math.min(i, next.length), 0, f)
+        return next
+      })
+    }
     try {
       const deleted = await runOp('delete this folder', () => invoke<{ ids: string[]; stayed: string | null } | null>('delete_folder', { id: folderId }), { modes: false }) // repakxtra: game open, a mod loaded, or a file in use asks
-      if (!deleted) return
+      if (!deleted) { putBack(); return }
       const { ids: trashIds = [], stayed } = deleted.value ?? {} // repakxtra: stayed says what keeps the folder (a file that arrived meanwhile)
+      if (stayed) { gone.done(); void loadFolders(); void loadMods() } // repakxtra: only the files know what stayed
+      else gone.done()
       if (selectedFolderId === folderId && !stayed) {
         setSelectedFolderId('all')
       }
@@ -2586,17 +2607,13 @@ function App() {
       // If the mod currently shown in the details panel lived in it, its files
       // are now gone too, so close the panel instead of letting it error out
       // trying to reload details for a path that no longer exists.
-      if (selectedMod?.folder_id === folderId || selectedMod?.folder_id?.startsWith(folderId + '/')) {
+      if (inside(selectedMod?.folder_id)) {
         setSelectedMod(null)
       }
 
       // Also drop any bulk-selected mods that lived in the deleted folder,
       // otherwise the selection toolbar keeps referencing now-gone paths.
-      const deletedPaths = new Set(
-        mods
-          .filter(m => m.folder_id === folderId || m.folder_id?.startsWith(folderId + '/'))
-          .map(m => m.path)
-      )
+      const deletedPaths = new Set(gone.dropped.map(d => d.row.path))
       if (deletedPaths.size > 0) {
         setSelectedMods(prev => {
           const next = new Set(prev)
@@ -2605,15 +2622,14 @@ function App() {
         })
       }
 
-      await loadFolders()
-      await loadMods()
-      setStatus(stayed ?? 'Folder deleted')
+      setStatus(stayed ?? 'Folder deleted') // repakxtra: the folder watcher's event reloads the list
       // repakxtra: Undo puts its mods (and so the folder) back, as for mods
-      const name = folders.find(f => f.id === folderId)?.name ?? folderId.split('/').pop()
       if (stayed && !trashIds.length) alert.warning('Folder not deleted', `${stayed}.`)
       offerUndoDelete(alert, trashIds.map(id => ({ id, path: '' })), async () => { await loadFolders(); await loadMods() }, undoBlocked, stayed ? `what was in ${name}` : `folder ${name}`, stayed)
     } catch (error) {
+      putBack() // repakxtra
       setStatus('Error deleting folder: ' + error)
+      if (silentRefusal(error)) alert.error('Folder not deleted', opText(error)) // repakxtra: the backend toasts every other failure
     }
   }
 
@@ -2621,20 +2637,54 @@ function App() {
     setRenameFolderPrompt({ folderId, currentName })
   }
 
+  // repakxtra: a folder renamed or moved shows there at once with its mods, and goes back on a Cancel or a failure (custom/optimisticRows.ts)
+  const moveFolderNow = (oldId: string, newId: string) => {
+    const rootId = folders.find(f => f.is_root)?.id ?? ''
+    const rel = (id: string) => (id === rootId ? null : id)
+    const viewed = selectedFolderId
+    const under = (id: string) => underFolder(id, oldId, newId)
+    setFolders(prev => moveFolderTree(prev, oldId, newId, rootId))
+    const rows = changeRows(mods, mods.flatMap(m => {
+      const id = under(m.folder_id ?? '')
+      if (id === null) return []
+      const path = movedPath(m.path, rel(m.folder_id!), id)
+      return [{ path: m.path, set: { folder_id: id, ...(path && path !== m.path ? { path } : {}) } }]
+    }))
+    if (under(viewed) !== null) setSelectedFolderId(under(viewed)!)
+    return {
+      done: (realId: string) => {
+        rows.done()
+        if (realId !== newId) { void loadFolders(); void loadMods() } // the backend picked another name: the files say which
+      },
+      undo: () => {
+        setFolders(prev => moveFolderTree(prev, newId, oldId, rootId))
+        rows.undo()
+        setSelectedFolderId(now => (now === under(viewed) ? viewed : now))
+      },
+    }
+  }
+  const parentOf = (id: string) => (id.includes('/') ? id.slice(0, id.lastIndexOf('/')) : null)
+
   const handleMoveFolder = async (folderId: string, newParentId: string | null) => {
     if (gameLocked && !(await gameClosed('move this folder'))) return // repakxtra: waits for the game to close, then goes on (custom/opDialogs.tsx)
+    const rootId = folders.find(f => f.is_root)?.id
+    const leaf = folderId.split('/').pop() ?? folderId
+    const shown = !newParentId || newParentId === rootId ? leaf : `${newParentId}/${leaf}`
+    const moving = shown !== folderId && !shown.startsWith(folderId + '/') ? moveFolderNow(folderId, shown) : null // repakxtra: never into itself (the backend says no)
     try {
       const moved = await runOp('move this folder', () => invoke<string>('move_folder', { id: folderId, newParentId }), { modes: false }) // repakxtra: game open or a mod loaded asks
-      if (!moved) return
+      if (!moved) { moving?.undo(); return }
       const newId = moved.value
-      if (selectedFolderId === folderId) {
+      moving?.done(newId)
+      if (selectedFolderId === folderId || selectedFolderId === shown) {
         setSelectedFolderId(newId)
       }
-      await loadFolders()
-      await loadMods()
+      void loadFolders() // repakxtra: the folder watcher's event reloads the list
       setStatus(`Folder moved to "${newId}"`)
     } catch (error) {
+      moving?.undo() // repakxtra
       setStatus('Error moving folder: ' + error)
+      if (silentRefusal(error)) alert.error('Folder not moved', opText(error)) // repakxtra: the backend toasts every other failure
     }
   }
 
@@ -2642,19 +2692,24 @@ function App() {
     if (!renameFolderPrompt) return
     const { folderId } = renameFolderPrompt
     setRenameFolderPrompt(null)
+    const parent = parentOf(folderId)
+    const shown = parent ? `${parent}/${newName}` : newName
+    const renaming = newName && !/[\\/]/.test(newName) && shown !== folderId ? moveFolderNow(folderId, shown) : null // repakxtra: shows at once
 
     try {
       const renamed = await runOp('rename this folder', () => invoke<string>('rename_folder', { id: folderId, newName: newName }), { modes: false }) // repakxtra: game open or a mod loaded asks
-      if (!renamed) return
+      if (!renamed) { renaming?.undo(); return }
       const newId = renamed.value
-      if (selectedFolderId === folderId) {
+      renaming?.done(newId)
+      if (selectedFolderId === folderId || selectedFolderId === shown) {
         setSelectedFolderId(newId)
       }
-      await loadFolders()
-      await loadMods()
+      void loadFolders() // repakxtra: the folder watcher's event reloads the list
       setStatus(`Folder renamed to "${newName}"`)
     } catch (error) {
+      renaming?.undo() // repakxtra
       setStatus('Error renaming folder: ' + error)
+      if (silentRefusal(error)) alert.error('Folder not renamed', opText(error)) // repakxtra: the backend toasts every other failure
     }
   }
 
@@ -2750,15 +2805,19 @@ function App() {
 
     let moved = 0 // repakxtra: what really moved, after a Cancel or a failure too
     const gone = new Set<string>()
+    // repakxtra: the rows move on click; one that did not move goes back (custom/optimisticRows.ts)
+    const rows = changeRows(mods, mods.filter(m => selectedFiles.has(m.path)).map(m => moveChange(m, effectiveFolderId)))
+    const shownAt = new Map(rows.applied.map(a => [a.from, a.at] as const))
     try {
       for (const modPath of selectedFiles) {
-        if (!(await moveMod(modPath, effectiveFolderId, 'move mods', gone))) break // repakxtra: game open, file in use, or name taken asks
+        const r = await moveMod(modPath, effectiveFolderId, 'move mods', gone) // repakxtra: game open, file in use, or name taken asks
+        if (!r) break
+        settleRow(shownAt.get(modPath) ?? modPath, r.value) // repakxtra: Keep both adds a number
         moved++
       }
       setStatus(moved === selectedFiles.size ? `Moved ${plural(moved, 'mod')} to the folder` : `Moved ${moved} of ${plural(selectedFiles.size, 'mod')}. The rest stayed where they were.`)
       setSelectedMods(new Set())
-      await loadMods()
-      await loadFolders()
+      void loadFolders() // repakxtra: the folder watcher's event reloads the list
     } catch (error) {
       setStatus(`Error: ${error}`)
       setSelectedMods(new Set()) // repakxtra: the ones that moved have new paths
@@ -2766,8 +2825,18 @@ function App() {
       // repakxtra: one notice says a refusal and how far a batch got, since the backend toast names only the failed one
       if (silentRefusal(error)) alert.error(moved ? `Moved ${moved} of ${plural(selectedFiles.size, 'mod')}` : 'Mods not moved', `${opText(error)} The rest stayed where they were.`)
       else if (moved) alert.warning(`Moved ${moved} of ${plural(selectedFiles.size, 'mod')}`, 'The rest stayed where they were.')
-      void loadMods()
+    } finally {
+      rows.undo(p => !gone.has(p)) // repakxtra
+      rows.done()
     }
+  }
+
+  // repakxtra: where a move puts a row, its folder and its file under that folder (custom/optimisticRows.ts); null: the mods folder
+  const moveChange = (m: ModRecord, folderId: string | null) => {
+    const rootId = folders.find(f => f.is_root)?.id ?? null
+    const rel = (id?: string | null) => (!id || id === rootId ? null : id)
+    const path = movedPath(m.path, rel(m.folder_id), rel(folderId))
+    return { path: m.path, set: { folder_id: folderId ?? rootId, ...(path && path !== m.path ? { path } : {}) } }
   }
 
   const handleMoveSingleMod = async (modPath: string, folderId: string | null) => {
@@ -2782,8 +2851,15 @@ function App() {
       setSelectedMod(null)
     }
 
+    // repakxtra: the row moves on click, and back on a Cancel or a failure (custom/optimisticRows.ts)
+    const m = mods.find(x => x.path === modPath)
+    const row = changeRows(mods, m ? [moveChange(m, effectiveFolderId)] : [])
+    let settled = false
     try {
-      if (!(await moveMod(modPath, effectiveFolderId, 'move this mod'))) return // repakxtra: game open, file in use, or name taken asks
+      const r = await moveMod(modPath, effectiveFolderId, 'move this mod') // repakxtra: game open, file in use, or name taken asks
+      if (!r) { row.undo(); return }
+      settleRow(row.applied[0]?.at ?? modPath, r.value) // repakxtra: Keep both adds a number
+      row.done(); settled = true
       setStatus('Mod moved to folder')
       // The mod's path changed, so any selection entry for the old location is
       // now dangling. Drop it rather than leave the toolbar acting on a file
@@ -2794,73 +2870,59 @@ function App() {
         next.delete(modPath)
         return next
       })
-      await loadMods()
-      await loadFolders()
+      void loadFolders() // repakxtra: the folder watcher's event reloads the list
     } catch (error) {
+      if (!settled) row.undo() // repakxtra
       setStatus('Error moving mod: ' + error)
       if (silentRefusal(error)) alert.error('Mod not moved', opText(error)) // repakxtra: the backend toasts every other failure
     }
   }
 
-  const handleAddTagToSingleMod = async (modPath: string, tag: string) => {
-    try {
-      await invoke('add_custom_tag', { modPath, tag })
-      setStatus(`Added tag "${tag}"`)
-      await loadMods()
-      await loadTags()
-    } catch (error) {
-      setStatus('Error adding tag: ' + error)
-      alert.error('Tag not added', String(error)) // repakxtra: a toast, not only the log bar's status line
+  // repakxtra: a tag shows on the rows at once; a mod the backend could not tag loses it again, with a toast (custom/optimisticRows.ts)
+  const tagRows = async (paths: string[], tag: string, add: boolean) => {
+    const rows = changeRows(mods, paths.flatMap(path => {
+      const tags: string[] = mods.find(m => m.path === path)?.custom_tags ?? []
+      const has = tags.includes(tag)
+      return add === has ? [] : [{ path, set: { custom_tags: add ? [...tags, tag].sort() : tags.filter(t => t !== tag) } }]
+    }))
+    if (add) setAllTags(prev => (prev.includes(tag) ? prev : [...prev, tag].sort()))
+    const failed: string[] = []
+    let error: unknown = null
+    for (const modPath of paths) {
+      try { await invoke(add ? 'add_custom_tag' : 'remove_custom_tag', { modPath, tag }) } catch (e) { failed.push(modPath); error = e }
     }
+    rows.undo(p => failed.includes(p))
+    rows.done()
+    void loadTags()
+    if (failed.length) {
+      setStatus(`Error ${add ? 'adding' : 'removing'} tag: ${error}`)
+      alert.error(add ? 'Tag not added' : 'Tag not removed', paths.length > 1 ? `${failed.length} of ${plural(paths.length, 'mod')} kept their tags. ${String(error)}` : String(error))
+    }
+    return paths.length - failed.length
+  }
+
+  const handleAddTagToSingleMod = async (modPath: string, tag: string) => {
+    if (await tagRows([modPath], tag, true)) setStatus(`Added tag "${tag}"`)
   }
 
   const handleAddCustomTag = async () => {
-    if (!newTagInput.trim() || selectedFiles.size === 0) return
-
-    try {
-      for (const modPath of selectedFiles) {
-        await invoke('add_custom_tag', { modPath, tag: newTagInput.trim() })
-      }
-      setStatus(`Added tag "${newTagInput}" to ${plural(selectedFiles.size, 'mod')}`)
-      setNewTagInput('')
-      await loadMods()
-      await loadTags()
-    } catch (error) {
-      setStatus(`Error: ${error}`)
-      alert.error('Tag not added', String(error)) // repakxtra: a toast, not only the log bar's status line
-    }
+    const tag = newTagInput.trim()
+    if (!tag || selectedFiles.size === 0) return
+    setNewTagInput('')
+    const done = await tagRows([...selectedFiles], tag, true)
+    if (done) setStatus(`Added tag "${tag}" to ${plural(done, 'mod')}`)
   }
 
   const handleBulkAssignTag = async (tag: string) => {
     if (selectedFiles.size === 0) return
-
-    try {
-      for (const modPath of selectedFiles) {
-        await invoke('add_custom_tag', { modPath, tag })
-      }
-      setStatus(`Assigned tag "${tag}" to ${plural(selectedFiles.size, 'mod')}`)
-      await loadMods()
-      await loadTags()
-    } catch (error) {
-      setStatus(`Error assigning tag: ${error}`)
-      alert.error('Tag not added', String(error)) // repakxtra: a toast, not only the log bar's status line
-    }
+    const done = await tagRows([...selectedFiles], tag, true)
+    if (done) setStatus(`Assigned tag "${tag}" to ${plural(done, 'mod')}`)
   }
 
   const handleBulkRemoveTag = async (tag: string) => {
     if (selectedFiles.size === 0) return
-
-    try {
-      for (const modPath of selectedFiles) {
-        await invoke('remove_custom_tag', { modPath, tag })
-      }
-      setStatus(`Removed tag "${tag}" from ${plural(selectedFiles.size, 'mod')}`)
-      await loadMods()
-      await loadTags()
-    } catch (error) {
-      setStatus(`Error removing tag: ${error}`)
-      alert.error('Tag not removed', String(error)) // repakxtra: a toast, not only the log bar's status line
-    }
+    const done = await tagRows([...selectedFiles], tag, false)
+    if (done) setStatus(`Removed tag "${tag}" from ${plural(done, 'mod')}`)
   }
 
   // Keep the global tag list in sync when the Install panel creates a new tag
@@ -2897,36 +2959,30 @@ function App() {
   }
 
   const handleRemoveTag = async (modPath: string, tag: string) => {
-    try {
-      await invoke('remove_custom_tag', { modPath, tag })
-      setStatus(`Removed tag "${tag}"`)
-      await loadMods()
-      await loadTags()
-    } catch (error) {
-      setStatus(`Error removing tag: ${error}`)
-      alert.error('Tag not removed', String(error)) // repakxtra: a toast, not only the log bar's status line
-    }
+    if (await tagRows([modPath], tag, false)) setStatus(`Removed tag "${tag}"`) // repakxtra: off the row at once
   }
 
   // Rename a mod (calls backend to rename actual file)
   const handleRenameMod = async (modPath: string, newName: string) => {
     if (gameLocked && !(await gameClosed('rename this mod'))) return // repakxtra: waits for the game to close, then goes on (custom/opDialogs.tsx)
 
+    // repakxtra: the row shows the new name on click; a Cancel or a failure puts the old one back (custom/optimisticRows.ts)
+    const shown = renamedPath(modPath, newName)
+    const row = changeRows(mods, shown === modPath ? [] : [{ path: modPath, set: { path: shown } }])
+    let settled = false
     try {
       // repakxtra: file in use or name taken asks (Keep both, Replace) through the shared dialog
       const renamed = await runOp('rename this mod', mode => invoke<string>('rename_mod', { modPath, newName, mode }))
-      if (!renamed) return
+      if (!renamed) { row.undo(); return }
       const newPath = renamed.value
+      settleRow(shown, newPath) // repakxtra: Keep both adds a number
+      row.done(); settled = true
       renameModKey(modKey(modPath), modKey(newPath), true) // repakxtra: loadouts follow the rename
       renameSource(nameKey(modPath), nameKey(newPath)) // repakxtra: so does its Nexus source
       setStatus(`Renamed to "${newName}"`)
-      if (selectedMod?.path === modPath) setSelectedMod({ ...selectedMod, path: newPath }) // repakxtra: details read the new file, not the old path
-      const refreshed = await loadMods()
-      if (selectedMod && selectedMod.path === modPath) {
-        const updated = refreshed.find(m => m.path === newPath)
-        setSelectedMod(updated || null)
-      }
+      setSelectedMod(now => (now && now.path === modPath ? { ...now, path: newPath } : now)) // repakxtra: details read the new file; the folder watcher's event reloads the list
     } catch (error) {
+      if (!settled) row.undo() // repakxtra
       setStatus(`Error renaming mod: ${error}`)
       console.error('Error renaming mod:', error)
       if (silentRefusal(error)) alert.error('Mod not renamed', opText(error)) // repakxtra: the backend toasts every other failure

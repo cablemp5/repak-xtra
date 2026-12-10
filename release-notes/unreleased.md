@@ -221,3 +221,4 @@
 - Fixed new mods' details waiting many seconds while the Mod Updater was busy, by reading their file lists without UAssetTool
 - Changed the game asset list to read each container's own file list and save it per container, so a game update re-reads only the containers it changed
 - Changed the KO editor to read its hero list and hero logos from the game files directly, with UAssetTool only as a fallback
+- Changed switches, loadouts, renames, moves, priority, tags, bulk delete, and folder changes to show at once, going back with a message when the change fails

@@ -14,6 +14,7 @@ import {
   nameKey, nextLoadoutName, openLoadout, patchLoadout, readLoadouts, useLoadouts, withMods, writeLoadouts,
 } from './loadoutStore'
 import { canonKey } from './loadoutIdentity'
+import { changeRows, flipChange, someStayed } from './optimisticRows'
 import { isTyping } from './hotkeys'
 import { modalOpen } from './dialogFocus'
 import { plural } from './modName'
@@ -160,6 +161,9 @@ export async function runChanges(p: LoadoutProps, l: Loadout, changes: Mod[], ve
     return
   }
   switching = l.name || 'A loadout'
+  // the rows switch on click, so the loadout shows on at once (optimisticRows.ts); the folder watcher's event reloads the list
+  const flip = changeRows(p.mods, changes.map(flipChange))
+  let settled = false
   try {
     const wasOn = readLoadouts().filter(o => o.id !== l.id && isActive(o, p.mods))
     // Snapshot details before toggle/reload renames their keys, and fill gaps if a switch beats the initial scan.
@@ -175,11 +179,20 @@ export async function runChanges(p: LoadoutProps, l: Loadout, changes: Mod[], ve
     const flagged = verb === 'on' && brokenShown() ? changes.map(m => verdictOf(m.path)).filter((v): v is Verdict => Boolean(v)) : []
     const started = Math.floor(Date.now() / 1000)
     const failed = await flipMods(changes)
-    // refused whole (the game has one of them loaded, or Repak X is open): nothing moved, and the reason names them
-    await p.reload() // a refusal too: it can name a mod that had to stay switched
-    if (failed.refused) { p.alert.warning(`${l.name} not switched`, failed.reason); return }
+    settled = true
+    // refused whole (the game has one of them loaded, or Repak X is open): the moved files went back, and the reason names them
+    if (failed.refused) {
+      flip.undo()
+      flip.done()
+      if (someStayed(failed.reason)) void p.reload() // a mod the game loaded meanwhile stayed switched: only the files say which
+      p.alert.warning(`${l.name} not switched`, failed.reason)
+      return
+    }
+    flip.undo(path => failed.some(m => m.path === path)) // a mod that failed alone goes back, the rest stay switched
+    flip.done()
     showKeptOff(p.alert, failed.keptOff ?? [], p.reload) // repakxtra: mods turned off because they can crash stay off
     const flipped = new Set(changes.filter(m => !failed.includes(m)).map(m => m.path))
+    if ([...flipped].some(f => /\.pak\.bak_repak$/i.test(f))) void p.reload() // an older X.pak.pak comes on under that name: the files tell
     const after = p.mods.map(m => (flipped.has(m.path) ? { ...m, enabled: !m.enabled } : m))
     const stuck = failed.filter(m => !failed.keptOff?.some(k => k.path === m.path)) // kept off: its own toast above
     void recordActivity('loadout', [...flipped], failed.map(m => m.path), `${l.name || 'a loadout'} ${verb}`, started) // What changed? (crashTimeline.ts): kept off for safety counts as not switched
@@ -214,6 +227,7 @@ export async function runChanges(p: LoadoutProps, l: Loadout, changes: Mod[], ve
       })
     }
   } finally {
+    if (!settled) { flip.undo(); flip.done() } // the game started meanwhile, or something threw before the switch: nothing moved
     switching = ''
   }
 }

@@ -24,6 +24,8 @@ import { CarouselSlide } from './Carousel'
 import WipeCompare from './WipeCompare'
 import './support.css'
 import { captionBackgroundKey } from './loadoutStore'
+import { changeRows, flipChange } from './optimisticRows'
+import { modBase } from './loadoutIdentity'
 
 /** The home screen's badge color class for a mod type (theme.css *-badge sets --badge-dot). */
 export const typeClass = (category?: string | null) => `${(category || 'unknown').toLowerCase().replace(/\s+/g, '-')}-badge`
@@ -365,16 +367,30 @@ export function OnDot({ on, of }: { on: number; of: number }) {
   return <span className={`lo-on-dot${state}`} title={on === 0 ? 'None of its mods are on' : on < of ? `${on} of its ${of} mods are on` : 'All of its mods are on'} />
 }
 
+const switching = new Set<string>()
 /** Turns single mods on or off from Home, with the same game-running guard as loadouts. */
 export async function toggleMod(p: LoadoutProps, mod: Mod) {
   if (p.blocked) {
     p.alert.warning(...GAME_RUNNING)
     return
   }
-  const failed = await flipMods([mod])
+  // a second click before the first switch is through would send the old path: one switch per mod, keyed by its stem
+  const key = modBase(mod.path)
+  if (switching.has(key)) return
+  switching.add(key)
+  // the row switches on click and goes back when the switch fails (optimisticRows.ts); the folder watcher reloads the list
+  const flip = changeRows(p.mods, [flipChange(mod)])
+  let failed: Awaited<ReturnType<typeof flipMods>>
+  try {
+    failed = await flipMods([mod])
+  } finally {
+    switching.delete(key)
+  }
+  if (failed.length) flip.undo()
+  else flip.done()
   if (failed.keptOff?.length) showKeptOff(p.alert, failed.keptOff, p.reload) // repakxtra: turned off because it can crash
   else if (failed.length) p.alert.warning('Not switched', failed.reason ?? `${nameKey(mod.path)} could not be switched.`)
-  await p.reload()
+  if (!failed.length && /\.pak\.bak_repak$/i.test(mod.path)) void p.reload() // an older X.pak.pak comes on under that name: the files tell
 }
 
 /** one mod row: name, type, the optional on/off switch on the right, and trailing actions; onRename adds the pencil and double-click */

@@ -15,6 +15,7 @@ import {
   renameModKey, repakXOpen, takeFresh, useLoadouts, memberName, nameKey, pickMember, modsByKey, coverFills, pickCover,
 } from './loadoutStore'
 import { candidatesFor, keysByName, memberFolder } from './loadoutIdentity'
+import { changeRows, renamedPath, settleRow } from './optimisticRows'
 import { renameSource } from './nexusSource'
 import { plural } from './modName'
 import { SwapText } from './motion'
@@ -201,12 +202,18 @@ export default function LoadoutPage({ p, l, busy, onToggle, onBack, onPickMedia,
     const next = to.trim()
     if (!next || next === nameKey(mod.path)) return
     if (p.isBlocked()) { p.alert.warning('Game running', 'Close the game, then rename it again. Mods cannot be renamed while it is running.'); return }
+    // the row shows the new name on click and goes back on a failure (optimisticRows.ts); the folder watcher's event reloads the list
+    const shown = renamedPath(mod.path, next)
+    const row = changeRows(p.mods, [{ path: mod.path, set: { path: shown } }])
+    let settled = false
     try {
       const path = await invoke<string>('rename_mod', { modPath: mod.path, newName: next })
+      settleRow(shown, path)
+      row.done(); settled = true
       renameModKey(from, modKey(path), true)
       renameSource(nameKey(mod.path), nameKey(path)) // its Nexus source too, as the Library's rename does
-      await p.reload()
     } catch (e) {
+      if (!settled) row.undo()
       const why = repakXOpen(e)   // other errors show the backend's own Rename failed toast
       if (why) p.alert.warning('Not renamed', why); else console.warn('Rename failed:', e)
     }
