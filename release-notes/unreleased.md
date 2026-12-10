@@ -201,3 +201,4 @@
 - Changed Built in and Browse on each Sounds slot into one joined control, and the Sounds page now says how to drop files until something is replaced
 - Changed Merge sounds to start ready: each mod's column shows how many sounds it plays, a pick shows Plays only where chosen, and the banks are plain lists under each hero
 - Changed the remaining Library, Loadouts, Settings, and shortcut labels to sentence case, and install and move messages no longer end in exclamation marks
+- Fixed the Built-in badge and built-in icons staying blue when the app uses another accent color
