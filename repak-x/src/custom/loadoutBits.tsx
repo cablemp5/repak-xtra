@@ -387,7 +387,7 @@ export async function toggleMod(p: LoadoutProps, mod: Mod) {
     switching.delete(key)
   }
   if (failed.length) flip.undo()
-  else flip.done()
+  else { flip.settleSkipped(); flip.done() } // settled: a row that could not move at once (its other copy was there)
   if (failed.keptOff?.length) showKeptOff(p.alert, failed.keptOff, p.reload) // repakxtra: turned off because it can crash
   else if (failed.length) p.alert.warning('Not switched', failed.reason ?? `${nameKey(mod.path)} could not be switched.`)
   if (!failed.length && /\.pak\.bak_repak$/i.test(mod.path)) void p.reload() // an older X.pak.pak comes on under that name: the files tell

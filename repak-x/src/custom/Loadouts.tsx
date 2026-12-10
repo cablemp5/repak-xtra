@@ -189,6 +189,7 @@ export async function runChanges(p: LoadoutProps, l: Loadout, changes: Mod[], ve
       return
     }
     flip.undo(path => failed.some(m => m.path === path)) // a mod that failed alone goes back, the rest stay switched
+    flip.settleSkipped(path => !failed.some(m => m.path === path)) // and one that could not move at once (its other copy was there) shows now
     flip.done()
     showKeptOff(p.alert, failed.keptOff ?? [], p.reload) // repakxtra: mods turned off because they can crash stay off
     const flipped = new Set(changes.filter(m => !failed.includes(m)).map(m => m.path))

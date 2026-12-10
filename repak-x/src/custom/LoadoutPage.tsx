@@ -208,7 +208,7 @@ export default function LoadoutPage({ p, l, busy, onToggle, onBack, onPickMedia,
     let settled = false
     try {
       const path = await invoke<string>('rename_mod', { modPath: mod.path, newName: next })
-      settleRow(shown, path)
+      settleRow(row.applied[0]?.at ?? mod.path, path)
       row.done(); settled = true
       renameModKey(from, modKey(path), true)
       renameSource(nameKey(mod.path), nameKey(path)) // its Nexus source too, as the Library's rename does

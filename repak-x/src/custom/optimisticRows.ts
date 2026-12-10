@@ -12,15 +12,20 @@ export type Dropped<T extends Row = Row> = { row: T; index: number }
 
 const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b)
 
-/** what each change will do to the rows as they are now; a path no row has is left out */
+/** what each change will do to the rows as they are now. Left out: a path no row has, and a move onto a path another row
+ * already has (an on and an off copy, a name taken), since putting it back would then change that row too */
 export function planRows(rows: readonly Row[], changes: RowChange[]): Applied[] {
   const out: Applied[] = []
+  const taken = new Set(rows.map(r => r.path.toLowerCase()))
   for (const c of changes) {
     const r = rows.find(x => x.path === c.path)
     if (!r) continue
+    const at = typeof c.set.path === 'string' ? c.set.path : c.path
+    if (at !== c.path && taken.has(at.toLowerCase())) continue
+    taken.add(at.toLowerCase())
     const prev: Record<string, unknown> = {}
     for (const k of Object.keys(c.set)) prev[k] = r[k]
-    out.push({ from: c.path, at: typeof c.set.path === 'string' ? c.set.path : c.path, set: c.set, prev })
+    out.push({ from: c.path, at, set: c.set, prev })
   }
   return out
 }
@@ -130,35 +135,58 @@ export const someStayed = (reason?: string | null) => /These stayed switched/.te
 type Patch = (f: (rows: Row[]) => Row[]) => void
 type Hooks = { rows: Patch; move?: (from: string, to: string) => void }
 let hooks: Hooks | null = null
-type Pending = { set?: Applied[]; drop?: Dropped[] }
+/** doneAt: the stamp when the backend finished it. A listing started before then may predate it, so it keeps it too */
+type Pending = { set?: Applied[]; drop?: Dropped[]; doneAt?: number }
 const pending = new Set<Pending>()
+let clock = 0
+const listings = new WeakMap<object, number>()
 
 /** App: how rows change, and how a row's other state (its details) follows a new path */
 export const setRowHooks = (h: Hooks | null) => { hooks = h }
 
-/** a change to this row (by its old or its new path) is still out: the details panel stays on the file that is there */
-export const isPending = (path: string) => [...pending].some(p => p.set?.some(a => a.from === path || a.at === path))
+/** App: when a listing of the mods folder was asked for (the earliest ask, for one shared by several callers) */
+export const markListing = (listing: object) => { if (!listings.has(listing)) listings.set(listing, ++clock) }
 
-/** a list read while changes are still out keeps them */
-export function withPending<T extends Row>(rows: T[]): T[] {
+/** a change to this row (by its old or its new path) is still out: the details panel stays on the file that is there */
+export const isPending = (path: string) => [...pending].some(p => p.doneAt === undefined && p.set?.some(a => a.from === path || a.at === path))
+
+/** a list keeps the changes still out, and those done after the listing was asked for (it may have read the folder before) */
+export function withPending<T extends Row>(rows: T[], listing?: object): T[] {
+  const asked = (listing && listings.get(listing)) ?? Infinity
   let r = rows
   for (const p of pending) {
+    if (p.doneAt !== undefined && asked > p.doneAt) { pending.delete(p); continue } // read after the change: it shows it
     if (p.set) r = applyRows(r, p.set)
     if (p.drop) r = applyDrop(r, p.drop)
   }
   return r
 }
 
-/** changes these rows now. done(): the backend did it. undo(only?): puts back every change, or those `only` picks (by old path) */
+/** after a change went through: the row at `at` gets the path the backend gave (Keep both adds a number) and `also`. A row
+ * already at that path was replaced on disk (Replace), so it goes */
+export function settleRow(at: string, path: string, also: Record<string, unknown> = {}) {
+  if (at === path && !Object.keys(also).length) return
+  hooks?.rows(r => {
+    const moving = r.find(x => x.path === at)
+    if (!moving) return r
+    return r.filter(x => x === moving || x.path.toLowerCase() !== path.toLowerCase() || at.toLowerCase() === path.toLowerCase())
+      .map(x => (x === moving ? { ...x, ...also, path } : x))
+  })
+  if (at !== path) hooks?.move?.(at, path)
+}
+
+/** changes these rows now. done(): the backend did it. undo(only?): puts back every change, or those `only` picks (by old
+ * path). settleSkipped(only?): a change left out at the start (its path was taken) that went through shows now */
 export function changeRows(rows: readonly Row[], changes: RowChange[]) {
   const applied = planRows(rows, changes)
+  const skipped = changes.filter(c => !applied.some(a => a.from === c.path))
   const entry: Pending = { set: applied }
   pending.add(entry)
   hooks?.rows(r => applyRows(r, applied))
   for (const a of applied) if (a.at !== a.from) hooks?.move?.(a.from, a.at)
   return {
     applied,
-    done: () => { pending.delete(entry) },
+    done: () => { entry.doneAt = ++clock },
     undo: (only?: (from: string) => boolean) => {
       const back = only ? applied.filter(a => only(a.from)) : applied
       entry.set = entry.set?.filter(a => !back.includes(a))
@@ -167,14 +195,14 @@ export function changeRows(rows: readonly Row[], changes: RowChange[]) {
       for (const a of back) if (a.at !== a.from) hooks?.move?.(a.at, a.from)
       return back
     },
+    settleSkipped: (only?: (from: string) => boolean) => {
+      for (const c of skipped) {
+        if (only && !only(c.path)) continue
+        const { path, ...also } = c.set
+        settleRow(c.path, typeof path === 'string' ? path : c.path, also)
+      }
+    },
   }
-}
-
-/** after a change went through under another path than the one shown (Keep both, a number added): the row follows */
-export function settleRow(at: string, path: string) {
-  if (at === path) return
-  hooks?.rows(r => applyRows(r, [{ from: at, at: path, set: { path }, prev: {} }]))
-  hooks?.move?.(at, path)
 }
 
 /** takes these rows out now. undo(only?): puts them back, or those `only` picks */
@@ -185,7 +213,7 @@ export function dropRows<T extends Row>(rows: readonly T[], paths: Iterable<stri
   hooks?.rows(r => applyDrop(r, dropped))
   return {
     dropped,
-    done: () => { pending.delete(entry) },
+    done: () => { entry.doneAt = ++clock },
     undo: (only?: (path: string) => boolean) => {
       const back = only ? dropped.filter(d => only(d.row.path)) : dropped
       entry.drop = entry.drop?.filter(d => !(back as Dropped[]).includes(d))
@@ -219,4 +247,15 @@ if (import.meta.env.DEV) {
   console.assert(renamedPath('C:\\M\\Old_9999999_P.pak', 'New') === 'C:\\M\\New_9999999_P.pak' && renamedPath('C:\\M\\Old.bak_repak', 'New') === 'C:\\M\\New_9999999_P.bak_repak'
     && renamedPath('C:\\M\\Old_99_P.pak.bak_repak', 'New_9_P') === 'C:\\M\\New_9_P.bak_repak', 'a rename keeps the priority and the on or off ending')
   console.assert(specialPath('C:\\M\\x.pak', true) === 'C:\\M\\!x.pak' && specialPath('C:\\M\\!x.pak', false) === 'C:\\M\\x.pak', 'Special sets or clears the leading !')
+  console.assert(planRows([{ path: 'M\\X.pak' }, { path: 'M\\X.bak_repak' }], [{ path: 'M\\X.pak', set: { path: 'M\\X.bak_repak' } }]).length === 0, 'a move onto a path another row has is left out')
+  {
+    // a listing asked before a change finished keeps it, and one asked after ends it
+    const older = {}, newer = {}
+    markListing(older)
+    const h = changeRows([{ path: 'M\\T.pak', tags: [] }], [{ path: 'M\\T.pak', set: { tags: ['n'] } }])
+    h.done()
+    markListing(newer)
+    console.assert(same(withPending([{ path: 'M\\T.pak', tags: [] }], older)[0].tags, ['n']), 'an older listing keeps a done change')
+    console.assert(same(withPending([{ path: 'M\\T.pak', tags: ['n'] }], newer)[0].tags, ['n']) && same(withPending([{ path: 'M\\T.pak', tags: [] }], older)[0].tags, []), 'a newer listing ends it')
+  }
 }
