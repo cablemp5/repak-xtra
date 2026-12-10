@@ -1,7 +1,7 @@
 // repakxtra: the game's five newest crashes, the file each loaded, and the installed mods that replace it
 import { useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { FileWarning, FolderOpen, ListChecks } from 'lucide-react'
+import { FolderOpen, ListChecks } from 'lucide-react'
 import { useAlert } from '../components/AlertHandler'
 import { nameKey } from './loadoutStore'
 import { ModName } from './modName'
@@ -31,7 +31,7 @@ export default function CrashReports() {
   return (
     <div className="setting-section">
       <div className="crs-head">
-        <h3 className="setting-icon-label"><FileWarning size={18} aria-hidden="true" />Crash reports</h3>
+        <h3>Crash reports</h3>
         <span className="crs-actions">
           {/* any time, not only after a crash toast: the game may have crashed while repakxtra was closed */}
           <button type="button" className="lo-text-btn" onClick={() => window.dispatchEvent(new Event(OPEN_BISECT))}><ListChecks size={14} aria-hidden="true" /> Find the crashing mod</button>

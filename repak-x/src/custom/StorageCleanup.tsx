@@ -79,7 +79,7 @@ export default function StorageCleanup({ alert }: { alert: ReturnType<typeof use
 
   return (
     <div className="setting-section xs-storage">
-      <h3 className="setting-icon-label"><HardDrive size={18} aria-hidden="true" />Storage</h3>
+      <h3>Storage</h3>
       <div className="setting-group">
         <p className="setting-subtext">
           What {APP_NAME} keeps on this PC{sections ? `, ${size(sum(shown))} in all` : ''}. Your mods, settings, and loadouts are never part of it.

@@ -2,7 +2,6 @@
 import { useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { Copy, ExternalLink, ShieldCheck } from 'lucide-react'
-import { LuShieldCheck } from 'react-icons/lu'
 import type { useAlert } from '../components/AlertHandler'
 import { REPAKXTRA_VERSION } from './version'
 import { APP_NAME, RELEASE_PREFIX } from './edition'
@@ -17,7 +16,7 @@ export default function IsItSafe({ alert }: { alert: ReturnType<typeof useAlert>
   useEffect(() => { (hashOnce ??= invoke<string>('xtra_self_sha256')).then(setHash).catch(() => setHash(false)) }, [])
   return (
     <div className="setting-section">
-      <h3 className="setting-icon-label"><LuShieldCheck size={18} aria-hidden="true" />Is {APP_NAME} safe?</h3>
+      <h3>Is {APP_NAME} safe?</h3>
       <div className="setting-group">
         {/* One plain lead, then the facts as a list (Chunking): each opens with its claim in bold, so the list scans in a glance */}
         <p className="setting-subtext xs-note">{APP_NAME} is a file manager for mods. Here is what it does, what it talks to, and how to check this copy yourself.</p>

@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { currentMonitor } from '@tauri-apps/api/window'
 import { invoke } from '@tauri-apps/api/core'
-import { Bell, ChevronDown, Download, Droplets, EyeOff, Keyboard, Music, PanelTop, Search, Tags, Trash2, TriangleAlert, Volume2, ZoomIn } from 'lucide-react'
+import { Bell, ChevronDown, Droplets, EyeOff, Keyboard, Music, Tags, Trash2, TriangleAlert } from 'lucide-react'
 import type { useAlert } from '../components/AlertHandler'
 import { MotionGlobalConfig } from 'framer-motion'
 import Checkbox from '../components/ui/Checkbox'
@@ -31,6 +31,7 @@ const PREFS: { key: string; label: string; on?: boolean; group?: 'header' | 'mod
   { key: 'new-strip', label: 'New this week on the Loadouts screen' }, // off by default (NewStripPref)
   { key: 'library-sections', label: 'Group mods by loadout (G)' }, // off by default (SectionsPref, librarySections.tsx)
   { key: 'builtins', label: 'Built-in mods on the Loadouts screen and in the Library', on: true }, // shown by default (BuiltinsPref)
+  { key: 'cards-over', label: 'Cleaner loadout cards (N)' }, // Settings > Previews, read by LoadoutsScreen
   { key: 'auto-update', label: 'Install updates automatically', on: true }, // AutoUpdatePref, read by App's start-up check
   // Settings > Interface > Search (SearchSection), read by the Library's and the Loadouts screen's search (smartSearch.ts)
   { key: 'search-exact', label: 'Exact match', group: 'search' },
@@ -58,6 +59,8 @@ export const PACK_ICON: Record<ThemeName, typeof Bell> = { default: Bell, mech: 
 
 const storageKey = (key: string) => `repakxtra.show.${key}`
 const listeners = new Set<() => void>()
+// the Loadouts screen's old card style button saved its own key: a saved 'over' carries into the Settings switch
+if (savedItem('repakxtra.loadoutCardStyle') === 'over' && savedItem(storageKey('cards-over')) === null) localStorage.setItem(storageKey('cards-over'), '1')
 
 /** A show/hide pref from what is saved: nothing saved is its default, else the saved '1' or '0'. */
 const resolvePref = (key: string, saved: string | null) => saved === null ? Boolean(PREFS.find(p => p.key === key)?.on) : saved === '1'
@@ -267,7 +270,7 @@ export function UiScaleSection() {
   const scale = getScale()
   return (
     <div className="setting-section">
-      <h3 className="setting-icon-label"><ZoomIn size={18} aria-hidden="true" />UI scale</h3>
+      <h3>UI scale</h3>
       <div className="setting-group">
         <div className="mod-state-filter ui-scale" role="group" aria-label="UI scale">
           {SCALES.map(s => (
@@ -284,7 +287,7 @@ export function MotionSection({ extra }: { extra?: React.ReactNode }) {
   useAll()
   return (
     <div className="setting-section">
-      <h3 className="setting-icon-label"><Volume2 size={18} aria-hidden="true" />Sound, motion, and pop-ups</h3>
+      <h3>Sound, motion, and pop-ups</h3>
       <div className="setting-group">
         <div className="setting-item">
           <Checkbox checked={soundOn()} onChange={(checked: boolean) => { update(SOUND_KEY, checked ? '1' : '0'); if (checked) unlockSound() }}>
@@ -328,7 +331,7 @@ export function InstallingSection() {
   useAll()
   return (
     <div className="setting-section">
-      <h3 className="setting-icon-label"><Download size={18} aria-hidden="true" />Installing mods</h3>
+      <h3>Installing mods</h3>
       <div className="setting-group">
         <div className="setting-item">
           <Checkbox checked={installsPlain()} onChange={(checked: boolean) => update(PLAIN_INSTALL_KEY, checked ? '1' : '0')}>
@@ -352,7 +355,7 @@ export function HeaderButtonsSection() {
   useAll()
   return (
     <div className="setting-section">
-      <h3 className="setting-icon-label"><PanelTop size={18} aria-hidden="true" />Header buttons</h3>
+      <h3>Header buttons</h3>
       <div className="setting-group">
         <p className="setting-hint">Which of the optional buttons show at the top of the window.</p>
         {PREFS.filter(p => p.group === 'header').map(p => <PrefBox key={p.key} k={p.key} label={p.label} />)}
@@ -382,7 +385,7 @@ export function SearchSection() {
   useAll()
   return (
     <div className="setting-section">
-      <h3 className="setting-icon-label"><Search size={18} aria-hidden="true" />Search</h3>
+      <h3>Search</h3>
       <div className="setting-group">
         <div className="setting-item">
           <Checkbox checked={isOn('search-exact')} onChange={(checked: boolean) => update(storageKey('search-exact'), checked ? '1' : '0')}>
@@ -458,7 +461,7 @@ export function WarningPrefs() {
   useAll()
   return (
     <div className="setting-section">
-      <h3 className="setting-icon-label"><TriangleAlert size={18} aria-hidden="true" />Warnings</h3>
+      <h3>Warnings</h3>
       <div className="setting-group">
         {PREFS.filter(p => p.group === 'warn').map(p => <PrefBox key={p.key} k={p.key} label={p.label} />)}
       </div>

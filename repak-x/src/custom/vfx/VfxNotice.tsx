@@ -35,7 +35,7 @@ export function VfxDot({ mods }: { mods: Mod[] }) {
   useBrokenVersion()
   const shown = useUiPref('broken')
   const n = mods.filter(m => needsUpdater(m.path, verdictOf(m.path))).length
-  return shown && n ? <span className="vfx-dot" role="img" aria-label={`${n} VFX ${n === 1 ? 'mod needs' : 'mods need'} an update`} /> : null
+  return shown && n ? <span className="mod-state-count hdr-count is-amber" aria-label={`${n} VFX ${n === 1 ? 'mod needs' : 'mods need'} an update`}>{n}</span> : null
 }
 
 /** The strip's headline: the risk, then which update. */

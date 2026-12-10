@@ -44,7 +44,7 @@ export function UpdateNoticeAction({ path, variant, onDone }: { path: string; va
     setAsking(true)
   }
   const confirm = asking && !dismissed && (
-    <ConfirmRow danger={false} text={dismissAsk(verdict?.kind)} yes="Dismiss"
+    <ConfirmRow text={dismissAsk(verdict?.kind)} yes="Dismiss"
       onYes={() => { dismissUpdateNotice(path); setAsking(false); onDone?.() }} onNo={() => { setAsking(false); setBack(true) }} />
   )
   if (variant === 'menu') {

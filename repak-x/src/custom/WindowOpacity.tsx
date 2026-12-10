@@ -1,7 +1,6 @@
 // repakxtra: Settings > Window opacity (step buttons) and its hotkeys: every window follows the value at once
 import { useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { Layers } from 'lucide-react'
 import { isTyping } from './hotkeys'
 import { cue } from './sounds'
 import { APP_NAME } from './edition'
@@ -97,7 +96,7 @@ export function WindowOpacitySection({ value }: { value: number }) {
   }
   return (
     <div className="setting-section">
-      <h3 className="setting-icon-label"><Layers size={18} aria-hidden="true" />Window opacity</h3>
+      <h3>Window opacity</h3>
       <div className="setting-group">
         <div className="setting-item">
           <div className="mod-state-filter ui-scale opacity-steps" role="group" aria-label="Window opacity">

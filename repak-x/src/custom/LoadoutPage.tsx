@@ -5,7 +5,7 @@ import { save as pickSavePath } from '@tauri-apps/plugin-dialog'
 import { ArrowLeft, Check, ChevronLeft, ChevronRight, Ellipsis, Pencil, Plus, Search, Trash2, X } from 'lucide-react'
 import Switch from '../components/ui/Switch'
 import { type LoadoutProps, deleteWithUndo } from './Loadouts'
-import { CardMedia, ModRow, OnDot, typeClass } from './loadoutBits'
+import { CardMedia, ModRow, typeClass } from './loadoutBits'
 import { deleteMedia } from './loadoutMedia'
 import CustomDropdown from '../components/CustomDropdown'
 import { HeroFilter, heroOfName } from './heroFilter'
@@ -300,10 +300,8 @@ export default function LoadoutPage({ p, l, busy, onToggle, onBack, onPickMedia,
             <label className="lp-switch">
               <Switch size="sm" color="primary" checked={active} isDisabled={present === 0} disabled={busy || present === 0}
                 onChange={(on: boolean) => onToggle(on && !partial)} title={switchTitle} aria-label={switchTitle} />
-              {/* On, Off, or how far it is on, each with its dot (green, red, yellow) */}
               <span className="lp-switch-state">
                 <SwapText text={busy ? 'Switching…' : active ? 'On' : onNow ? `${onNow}/${present}` : 'Off'} />
-                {!busy && present > 0 && onNow < present && <OnDot on={onNow} of={present} />}{/* fully on: the switch and On say it, no dot */}
               </span>
             </label>
             {/* Rotate in 3D: the loadout's mods together on its hero, in a centered window so the model shows big */}

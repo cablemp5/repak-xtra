@@ -12,6 +12,13 @@
 # Atomic-write temp files that some tools create before renaming over the real file
 *.tmp.*
 
+# Frontend-only folders: an edit there also reports the folder itself as changed, which restarted the app
+src/custom
+src/components
+src/hooks
+src/modules
+src/styles
+
 # Ignore node_modules
 node_modules
 
