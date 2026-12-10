@@ -1,8 +1,5 @@
-//! repakxtra: Setup panel backend. Puts in place what Marvel Rivals needs to load mods:
-//! - the UTOC signature bypass, bundled in the exe (resources/utoc-bypass, provenance in its SOURCE.md): dsound.dll (the
-//!   Ultimate ASI Loader) in Binaries\Win64 and MarvelRivalsUTOCSignatureBypass.asi in Binaries\Win64\plugins;
-//! - Project Galacta from its GitHub releases (0xSaturno/ProjectGalacta), checked and updated in one click.
-//! Other loaders that use a plugins .asi load through the same dsound.dll, so turning the bypass off turns them off too.
+//! repakxtra: Setup puts the UTOC signature bypass in Binaries/Win64 and installs Project Galacta from its GitHub releases, checked by digest
+//! Other loaders that use a plugins .asi load through the same dsound.dll, so turning the bypass off turns them off too
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -17,17 +14,14 @@ const BYPASS: &str = "MarvelRivalsUTOCSignatureBypass.asi";
 const LOADER_BYTES: &[u8] = include_bytes!("../resources/utoc-bypass/dsound.dll");
 const BYPASS_BYTES: &[u8] = include_bytes!("../resources/utoc-bypass/MarvelRivalsUTOCSignatureBypass.asi");
 const LICENSE_TEXT: &str = include_str!("../resources/utoc-bypass/Ultimate ASI Loader License.txt");
-/// SHA-256 of older bypass releases (Nexus mod 2940, also what repakxtra shipped before 1.0.1): shown as "outdated",
-/// replaced without a backup, and removed by Remove. It does not load mods in the game's performance DLC launcher.
+/// SHA-256 of older bypass releases, shown as outdated and replaced without a backup; they do not load mods in the performance DLC launcher
 const OLD_BYPASS: &[&str] = &["2f8b183149f30c94319a5f6636491ff39aa22afbbf3f5cbc5fb8f7ecc287a62d"];
 fn is_old_bypass(bytes: &[u8]) -> bool {
     OLD_BYPASS.contains(&sha256(bytes).as_str()) || (cfg!(test) && bytes == b"old bypass") // tests stand in for the release
 }
 const GALACTA_API: &str = "https://api.github.com/repos/0xSaturno/ProjectGalacta/releases/latest";
 pub(crate) const GALACTA_STEM: &str = "!ProjectGalacta_9999999_P";
-/// The release asset's zip matches the SHA-256 GitHub published for it ("sha256:<hex>" in the listing, computed by GitHub
-/// when the file was uploaded), so a corrupted or swapped download never reaches the game folder. Works for every new
-/// release with nothing to update here. An asset without a digest is taken as it is (the zip is still checked whole).
+/// the zip must match the SHA-256 GitHub published for the asset; an asset without a digest is accepted as it is
 fn digest_matches(digest: Option<&str>, zip: &[u8]) -> bool {
     digest.and_then(|d| d.strip_prefix("sha256:")).is_none_or(|d| d.eq_ignore_ascii_case(&sha256(zip)))
 }
@@ -55,9 +49,8 @@ pub(crate) fn win64_dir(mods_dir: &Path) -> Option<PathBuf> {
     Some(paks.parent()?.parent()?.join("Binaries").join("Win64"))
 }
 
-/// The mods folder for a folder picked by hand: the game's install folder (or any level down to Paks) becomes its
-/// Paks\~mods, created when missing, as auto-detect does; anything else (a ~mods folder, or a custom mods folder)
-/// stays as picked. Err when that ~mods cannot be created (the path stays as it was).
+/// a picked game folder (or any level down to Paks) becomes its Paks/~mods, as auto-detect does; any other folder stays as picked
+/// Err when that ~mods cannot be created, and the path stays as it was
 pub fn mods_folder_for(picked: &Path) -> Result<PathBuf, String> {
     let named = |p: &Path, n: &str| p.file_name().is_some_and(|f| f.eq_ignore_ascii_case(n));
     let paks = [r"MarvelGame\Marvel\Content\Paks", r"Marvel\Content\Paks", r"Content\Paks", "Paks"]
@@ -85,15 +78,13 @@ pub struct FileCheck {
     place: String,
     size: usize,
     sha256: String,
-    /// "missing", "same" (byte for byte the bundled file), "old" (an older bypass release), "other" (a different file) or
-    /// "blocked" (there but unreadable, as when an antivirus holds or quarantines it)
+    /// file state: missing, same as the bundled file, old bypass, other, or blocked (there but unreadable, as when an antivirus holds it)
     found: String,
 }
 
 #[derive(Serialize)]
 pub struct BypassStatus {
-    /// "installed", "disabled" (dsound.dll renamed to .disabled), "outdated" (an older bypass .asi with a loader, on or off),
-    /// "partial", "other" (a different loader or bypass) or "missing"
+    /// installed, disabled (dsound.dll renamed), outdated (an older bypass .asi, on or off), partial, other loader, or missing
     state: String,
     files: Vec<FileCheck>,
     license: String,
@@ -144,8 +135,7 @@ fn is_ours(b: &[u8]) -> bool {
     b == LOADER_BYTES || b == BYPASS_BYTES || is_old_bypass(b)
 }
 
-/// Whether the file is byte for byte the bundled loader or bypass, or an older bypass release (the setup report leaves
-/// those out of a crash's third-party modules: the Signature bypass line already names them).
+/// byte for byte the bundled loader or an older bypass release; crash reports leave these out since the bypass line names them
 pub(crate) fn is_bundled_bypass(path: &Path) -> bool {
     // the size first, so a big overlay DLL is never read whole
     fs::metadata(path).is_ok_and(|m| m.len() < 1 << 20) && fs::read(path).is_ok_and(|b| is_ours(&b))
@@ -156,8 +146,7 @@ fn av_hint(name: &str) -> String {
     format!("An antivirus most likely blocked it. Open Windows Security > Virus & threat protection > Protection history, pick the {name} entry,         choose Actions > Allow on device (or Restore), then press Repair. With another antivirus, allow the file there.")
 }
 
-/// Writes a bypass file and reads it back: an antivirus that removes it right away otherwise left Setup at Repair with
-/// nothing said.
+/// writes a bypass file and reads it back, since an antivirus that removes it at once would leave Repair silent
 fn write_checked(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let name = path.file_name().unwrap().to_string_lossy();
     fs::write(path, bytes).map_err(|e| format!("Could not write {name}: {e}. {}", av_hint(&name)))?;
@@ -167,9 +156,7 @@ fn write_checked(path: &Path, bytes: &[u8]) -> Result<(), String> {
     Err(format!("{name} was removed or blocked right after it was written. {}", av_hint(&name)))
 }
 
-/// install: writes both files (a different dsound.dll or .asi already there is kept as <name>.repakxtra-backup, an older
-/// bypass is replaced); update: replaces an older bypass .asi only, the loader and its on or off stay as they are;
-/// disable / enable: renames dsound.dll like the Tools panel does; remove: deletes the bundled or older files only.
+/// install writes both files, keeping any other dsound.dll as a backup; update replaces only an older .asi; remove deletes only bundled or older files
 fn bypass_action(win64: &Path, action: &str) -> Result<(), String> {
     let loader = win64.join(LOADER);
     let off = win64.join(format!("{LOADER}.disabled"));
@@ -235,7 +222,6 @@ pub async fn setup_bypass(action: String, state: State<'_, Arc<Mutex<crate::AppS
     Ok(bypass_status(&dir))
 }
 
-// ---------- Project Galacta ----------
 
 /// Another mod loader's pak (matched by file name only): both on at once load the same mods twice.
 const OTHER_LOADER: &str = "!ProjectSigeon_9999999_P";
@@ -256,8 +242,7 @@ pub struct GalactaStatus {
     other_loader: Option<String>,
 }
 
-/// The .utoc of every Project Galacta release before 1.6.0 (1.0.0 to 1.5.2, by SHA-256, as OLD_BYPASS), the first that tells
-/// which mods the game has loaded (xtra_lock.rs). A release made later, or a build this does not know, is never one of these.
+/// SHA-256 of the .utoc of each Project Galacta release before 1.6.0, the first to report loaded mods; newer or unknown builds never match
 const OLD_GALACTA: &[&str] = &[
     "ff4ac4b4e0f6cb4ae81b8ed9d6f328da33bfdac895f40a15a745b3242eb75786",
     "090f7985bad48e94abed4a60b9357d0e371606606439e1b314002a326b4b87ac",
@@ -275,8 +260,7 @@ const OLD_GALACTA: &[&str] = &[
     "fe94357763025afcfd3c2bc18e13f64801dc0ae7841d81cd2d9d5d6d064ddc5f", // the tests' old release
 ];
 
-/// Galacta Mode cannot work with what is in this mods folder: no Project Galacta is on, or only one of the old releases.
-/// Not said with another loader on (that one locks every mod too), nor while a folder cannot be read.
+/// Galacta Mode cannot work when no Project Galacta is installed or only an old release is; not said with another loader on or an unreadable folder
 fn needs_galacta(mods: &Path) -> bool {
     let old = |p: &Path| fs::read(p.with_extension("utoc")).is_ok_and(|b| OLD_GALACTA.contains(&sha256(&b).as_str()));
     // one right in Paks loads too. A renamed one is told by what is in it: its .utoc is far under 1 MB, the game's own are not read
@@ -300,8 +284,7 @@ fn find_galacta(mods: &Path) -> Option<PathBuf> {
     find_loader(mods, GALACTA_STEM)
 }
 
-/// Another mod loader is on: it mounts mods Galacta's state file knows nothing of (xtra_lock.rs). And the folders looked at,
-/// up to the one it was found in, and whether each could be read.
+/// another loader is on when it mounts mods Galacta's state file does not list; returns the folders looked at and whether each was readable
 pub(crate) fn other_loader_on(mods: &Path) -> (bool, Vec<PathBuf>, bool) {
     let mut folders = vec![mods.to_path_buf()]; // also when it is a link
     let whole = std::cell::Cell::new(true);
@@ -376,8 +359,7 @@ fn zip_files(zip: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
     Ok(out)
 }
 
-/// The installed copy matches the release when its .ucas and .utoc are byte for byte the same (the .pak may be renamed
-/// to .bak_repak when switched off in the app).
+/// the installed copy matches when its .ucas and .utoc are byte for byte the same; the .pak may be renamed when switched off
 fn matches(dir: &Path, files: &[(String, Vec<u8>)]) -> bool {
     files.iter().filter(|(n, _)| !n.ends_with(".pak")).all(|(n, b)| fs::read(dir.join(n)).is_ok_and(|x| &x == b))
 }
@@ -413,8 +395,7 @@ fn chrono_stamp() -> String {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs().to_string()).unwrap_or_default()
 }
 
-/// Galacta's install progress for Setup and the guided setup (`galacta-progress`): "check" (asking GitHub), "download"
-/// (bytes so far of `total`, 0 when unknown), "install" (writing the files).
+/// download progress: check asks GitHub, download counts bytes of total (0 when unknown), install writes the files
 #[derive(Clone, Serialize)]
 struct GalactaProgress {
     stage: &'static str,

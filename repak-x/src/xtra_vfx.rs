@@ -1,8 +1,4 @@
-//! repakxtra: the VFX Updater (custom/vfx/), on top of the upstream VFX Updater's UAssetTool steps (vfx_updater/).
-//! Adds what the frontend's pipeline needs beyond them: a fresh temp folder per run, a cache of the game's own assets per
-//! game build (every mod of a batch reuses one extraction), type detection that names what it could not read, placing the
-//! fixed mod beside the original (on or off like it, the original turned off, an older fixed copy to Recently deleted),
-//! and the installed game's build.
+//! repakxtra: the VFX Updater's steps on top of the upstream ones: a fresh temp folder per run, cached game assets, placing the fix
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -18,15 +14,8 @@ use crate::vfx_updater::progress::{TauriVfxProgressSink, VfxProgressSink};
 use crate::vfx_updater::uasset_tool::{run_vfx_uat_request, VfxUatRequest};
 use crate::AppState;
 
-/// UAssetTool (in-process .NET) decodes a batch of files in parallel, and .NET's default workstation garbage collector
-/// makes those threads wait on each other. The server collector decodes the same 89 Niagara files in 50 s instead of 87,
-/// byte for byte the same JSON. Read when the runtime starts, so this runs first thing in main, before any
-/// other thread. A value the user set stays. The server collector holds more memory, so PCs under 16 GB keep the default
-/// (on a 16 GB PC with other apps open, a Niagara decode already fills the RAM either way).
-///
-/// The background (concurrent) collector is off as well: with it, the tool's threads spent most of a batch waiting, and
-/// turning 400 materials' JSON back into assets took 3.9 s instead of 2.3 s (30 thread-seconds of parsing for 100 MB). It only trades shorter pauses for throughput, and nothing waits on the tool's threads but the batch
-/// itself: the window is another process. The same bytes come out. On every PC, whatever its memory.
+/// read when the runtime starts, so it runs first in main, and a value the user set stays. Server GC only on PCs with 16 GB or more, since it holds more memory
+/// Non-concurrent GC on every PC: the tool's threads wait on each other otherwise (400 materials took 3.9 s with it on, 2.3 s off), same bytes out
 pub(crate) fn tune_dotnet_gc() {
     if std::env::var_os("DOTNET_gcConcurrent").is_none() {
         std::env::set_var("DOTNET_gcConcurrent", "0");
@@ -42,9 +31,7 @@ pub(crate) fn tune_dotnet_gc() {
     }
 }
 
-/// The background checks' work folders, one per app run (temp/repak-x/<kind>/<process id>): each check clears its own,
-/// but an app closed mid-check leaves it (49 of them, 42.8 GB, here). At start, those of runs no longer
-/// alive go; another copy's (the stable app beside the dev copy) stays while it runs.
+/// an app closed mid-check leaves its work folder behind, so at start folders of runs no longer alive are removed
 pub(crate) fn sweep_work_dirs() {
     sweep_in(&std::env::temp_dir().join("repak-x"));
     for e in std::fs::read_dir(base_dir()).into_iter().flatten().flatten() {
@@ -65,10 +52,8 @@ pub(crate) fn another_copy_runs() -> bool {
 /// Folders renamed to this prefix are no one's: sweep_work_dirs deletes them in the background.
 const RETIRED: &str = "retired-";
 
-/// In main(), before any command can run: the VFX updater's folders a closed app left are renamed out of use at once
-/// (a rename is instant, deleting GBs is not), so no check can pick one up while it is being deleted. Every finished
-/// run goes (the next run clears its own anyway), and the game's decoded files for earlier game builds or mappings (0.8
-/// to 1.4 GB each, 3 of them here). The newest cache stays, so the next check does not decode the game again.
+/// the VFX folders a closed app left are renamed out of use first (a rename is instant, deleting gigabytes is not), so no check picks one up
+/// The game's decoded files for older builds or mappings go, but the newest cache stays, so the next check does not decode the game again
 pub(crate) fn retire_stale_vfx() {
     if !another_copy_runs() {
         retire_in(&base_dir());
@@ -98,8 +83,7 @@ fn retire_in(base: &Path) {
     }
 }
 
-/// A new folder temp/repak-x/<kind>/<pid>-<random> that stays after this call (the caller removes it when done, and
-/// sweep_work_dirs removes it after this run ends). For unpacked archives and hybrid merges, which live past one command.
+/// a folder that outlives this call, for unpacked archives and hybrid merges, which span more than one command
 pub(crate) fn run_work_dir(kind: &str) -> Result<PathBuf, String> {
     let root = std::env::temp_dir().join("repak-x").join(kind);
     std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
@@ -144,10 +128,8 @@ pub(crate) fn build_hash(game_paks: &Path) -> String {
     format!("{:016x}", h.finish())
 }
 
-/// The one VFX run in progress, app-wide: the VFX Updater window's batch or a right-click update in the main window.
-/// Both share base_dir(), and a run clears the others' folders (make_dirs), so two must never overlap. Held in the
-/// backend so a claim is atomic across windows, kept until its owner lets go (no time limit: a long step stays held),
-/// and let go when the window that took it closes.
+/// the one VFX run app-wide, held in the backend: runs share and clear one folder, so two must never overlap
+/// Held with no time limit until its owner lets go, and let go when the window that took it closes
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct RunLock {
@@ -216,11 +198,8 @@ pub fn xtra_vfx_release(window: Window, token: String) {
     announce(window.app_handle());
 }
 
-/// Whether a background scan may take its next mod: not while an update runs (it uses the same tool and folders), a
-/// Check for update the user started runs, or the game runs (its frame rate matters more). Every background scan asks
-/// before each mod, so any of those stops them within one mod, and the next scan goes on where they stopped (each keeps
-/// its progress per mod).
-/// Each scan asks only for a mod it has work for, so a no means work is left: noted for xtra_scan_stopped.
+/// a background scan takes no mod while an update, a user check or the game runs (the game's frame rate matters most), and keeps its progress per mod
+/// It is asked only for a mod it has work for, so a no means work is left, noted for xtra_scan_stopped
 pub(crate) fn background_may_run() -> bool {
     let _ = SCAN.try_with(|s| s.reads.store(true, std::sync::atomic::Ordering::SeqCst));
     let ok = !stopping();
@@ -232,14 +211,11 @@ pub(crate) fn background_may_run() -> bool {
     ok
 }
 
-/// One run of a background scan.
 #[derive(Default)]
 pub(crate) struct Scan {
-    /// Set once the Library was answered without it (`answered`): it ends then, also when a Resume or the end of an update
-    /// comes before it noticed.
+    /// set once the Library was answered without it, so the scan ends even if a Resume comes first
     over: AtomicBool,
-    /// It has come to the mods it reads with the tools. Before that only Pause and Cancel stop it: an update or the game
-    /// does not keep what needs no reading (findings carried over a game update) from being told.
+    /// until it reads mods with the tools, only Pause and Cancel stop it, so carried findings still get told
     reads: AtomicBool,
 }
 tokio::task_local! {
@@ -266,8 +242,7 @@ pub(crate) fn held() -> bool {
     HELD.load(std::sync::atomic::Ordering::Relaxed) || is_over()
 }
 
-/// Waits until no scan that was stopped still ends (a few seconds at most): it saves its answers whole, and would write back
-/// what is dropped from them meanwhile. False: one still does. Not on an async thread.
+/// waits for stopped scans to finish before saving, since they would write back what was dropped
 pub(crate) fn wait_for_ending() -> bool {
     let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
     while ENDING.load(std::sync::atomic::Ordering::SeqCst) > 0 && std::time::Instant::now() < until {
@@ -281,8 +256,8 @@ pub(crate) fn stopping() -> bool {
     held() || !background_free()
 }
 
-/// `work`, unless `stop` says so while it runs: None then, and `work` is dropped where it stands. The tool run it waited for
-/// is ended (xtra_uat_cli.rs Asked), and a decode the tool is in the middle of goes on alone with nobody to read it.
+/// runs work until stop says otherwise. The tool run it waits for is ended, while a decode in progress finishes alone
+/// None when stopped, and the work is dropped where it stands
 async fn until<T>(stop: impl Fn() -> bool, work: impl std::future::Future<Output = T>) -> Option<T> {
     let mut work = std::pin::pin!(work);
     loop {
@@ -294,8 +269,7 @@ async fn until<T>(stop: impl Fn() -> bool, work: impl std::future::Future<Output
     }
 }
 
-/// A background scan's look at one mod, unless the scan may not run any more: Pause, an update, or the game ends it in the
-/// middle of the mod (a large one takes a minute), which the next scan reads again. What it read of the game stays read.
+/// a background scan's look at one mod, which a stop can end mid-way, since a large mod takes a minute
 pub(crate) async fn unless_stopped<T>(work: impl std::future::Future<Output = T>) -> Option<T> {
     let done = until(stopping, work).await;
     if done.is_none() {
@@ -313,9 +287,7 @@ pub(crate) async fn unless_held<T>(work: impl std::future::Future<Output = T>) -
     done
 }
 
-/// A scan's answer to the Library, within a second of a Pause, an update, or the game: a part of it that cannot be ended in
-/// the middle (a mod's 400 decoded materials read in one go, up to 5 s) ends by itself meanwhile, with the scan still
-/// in its turn. What that still found shows when it is done.
+/// the answer comes within a second of a stop: a part that cannot end mid-way (400 materials in one go) finishes alone
 pub(crate) async fn answered(app: tauri::AppHandle, scan: impl std::future::Future<Output = Result<usize, String>> + Send + 'static) -> Result<usize, String> {
     let this: Arc<Scan> = Arc::default();
     let stop = || held() || (this.reads.load(std::sync::atomic::Ordering::SeqCst) && !background_free());
@@ -352,14 +324,13 @@ async fn ended_soon<T>(stop: impl Fn() -> bool, mut run: tauri::async_runtime::J
     }
 }
 
-/// A scan's turn. One that was stopped may still be ending (`answered`), which the next one waits for, an update or the game
-/// too: what it has that needs no reading comes first. None: another scan runs, or Pause ended the wait.
+/// a scan's turn: waits for a stopped scan still ending, and gives up after 20 s or on Pause
+/// None: another scan runs, or Pause ended the wait
 pub(crate) async fn turn(one: &'static tokio::sync::Mutex<()>) -> Option<tokio::sync::MutexGuard<'static, ()>> {
     until(held, tokio::time::timeout(std::time::Duration::from_secs(20), one.lock())).await?.ok()
 }
 
-/// A scan's work folder goes. One that stopped may have left the tool in the middle of a file there: it goes once the tool
-/// is done (each run has a folder of its own, so the next one never meets what is left).
+/// a stopped scan's folder goes only once the tool is done with the file it was writing there
 pub(crate) fn drop_work(work: PathBuf) {
     if STOPPED.load(std::sync::atomic::Ordering::Relaxed) || is_over() {
         std::thread::spawn(move || {
@@ -371,14 +342,12 @@ pub(crate) fn drop_work(work: PathBuf) {
     }
 }
 
-/// The same for background work that is no part of the checks (xtra_fingerprints.rs): the header's Pause is not about it,
-/// and a no stops none of them.
+/// background work outside the checks (xtra_fingerprints.rs), which the header's Pause does not stop
 pub(crate) fn background_free() -> bool {
     xtra_vfx_lock().is_none() && !crate::xtra_vfx_check::user_checking() && !game_running()
 }
 
-/// is_game_process_running lists every process, so a scan of 200 mods asking once a mod listed them 200 times. The
-/// answer is reused for 2 s.
+/// listing every process per mod was slow for a 200-mod scan, so the answer is reused for 2 s
 pub(crate) fn game_running() -> bool {
     static LAST: Mutex<Option<(std::time::Instant, bool)>> = Mutex::new(None);
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
@@ -401,12 +370,10 @@ pub(crate) fn in_use_message(e: &std::io::Error) -> Option<String> {
     })
 }
 
-/// Set when a background scan stopped with mods left to read (the game, an update or a check took over, or another scan
-/// held its lock). brokenMods.ts then treats the run as unfinished: no game update toast yet, and the next focus resumes.
+/// set when a background scan stopped with mods left, so brokenMods.ts treats the run as unfinished
 static STOPPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// repakxtra: the header's Pause or Cancel (ScanStatus.tsx): the background checks stop, in the middle of a mod too
-/// (unless_stopped), and stay stopped until a Resume or a Refresh list clears it (or the app restarts).
+/// repakxtra: the header's Pause or Cancel stops the background checks, even mid-mod, until Resume or Refresh list
 static HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub(crate) const LIST_PAUSED: &str = "List paused. Resume the scan in the Library.";
@@ -438,17 +405,13 @@ pub(crate) fn note_stopped() {
     STOPPED.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// Whether a scan stopped early since the last call (and clears it). brokenMods.ts calls it at the start and the end of
-/// each run of the checks. Class listings left unread count however long ago they were (xtra_broken.rs): the check that
-/// lists them starts before its run does, so the run's own start would clear a stop it noted.
+/// reports and clears an early stop; unread class listings count however old, since a listing starts before its run
 #[tauri::command(async)]
 pub fn xtra_scan_stopped() -> bool {
     STOPPED.swap(false, std::sync::atomic::Ordering::Relaxed) | crate::xtra_broken::marks_left()
 }
 
-/// brokenMods.ts, when a run of the checks ends: the long-lived command line (xtra_uat_cli.rs serve, the game's
-/// containers loaded, a few GB) goes now rather than after its 90 s idle, unless the Mod Updater is running. So does the
-/// heap the in-process tool grew to.
+/// called when a check run ends: releases the command line and the tool's heap now, not after the idle timeout
 #[tauri::command(async)]
 pub fn xtra_scan_release() {
     if RUN.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
@@ -463,9 +426,7 @@ pub fn xtra_scan_release() {
 static READ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static COLLECTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// The in-process tool's heap goes back to Windows: its server collector (tune_dotnet_gc) keeps it until the next
-/// collection, and with no work left there is none (uassettool-patches 0025, an older tool answers that it does not know
-/// the action). It waits its turn behind the tool's calls, so it has a thread of its own.
+/// with no work left there is no next collection, so this forces one to return the tool's heap to Windows
 fn collect() {
     let read = READ.load(std::sync::atomic::Ordering::Relaxed);
     std::thread::spawn(move || {
@@ -481,8 +442,7 @@ fn collect() {
     });
 }
 
-/// Free room inside the app's own heap goes back to Windows too: the checks read gigabytes of decoded JSON, and the pages
-/// of what was freed stay with the app (540 MB after 40 mods).
+/// freed room in the app's heap goes back to Windows, since the checks read gigabytes of JSON and the pages stay
 fn give_back_heap() {
     #[cfg(windows)]
     {
@@ -529,10 +489,8 @@ fn valid_run_id(id: &str) -> bool {
 /// The file build.ps1 and dev.ps1 write beside the UAssetTool builds: the source they were built from.
 pub(crate) const TOOL_SOURCE: &str = "UAssetTool.source";
 
-/// What the decoder tools are: the source they were built from (TOOL_SOURCE beside the first that has one), else their
-/// bytes. repakxtra: by source, because two builds of the same source differ byte for byte (.NET publish is not
-/// reproducible), so each rebuild, and each of the stable, test and dev copies, made the background checks read every
-/// mod again (216 mods, about an hour of CPU at each switch). A real change to the tools changes the source.
+/// repakxtra: identified by the source they were built from (TOOL_SOURCE beside the first tool that has one), else by their bytes
+/// .NET builds of one source differ byte for byte, so a rebuild would rescan every mod. A real change to the tools changes the source
 fn tools_id(tools: &[PathBuf]) -> Result<String, String> {
     if let Some(stamp) = tools.iter().find_map(|t| std::fs::read_to_string(t.with_file_name(TOOL_SOURCE)).ok()).filter(|s| !s.trim().is_empty()) {
         // its last line: how the tools read files (apply.ps1 Get-UatReadId), the same for both editions of one version
@@ -605,10 +563,8 @@ fn make_dirs(game_paks: &str, run_id: &str, usmap: &str) -> Result<VfxDirs, Stri
     let base = base_dir();
     let run = base.join(format!("run-{run_id}"));
     let vanilla = vanilla_dir(game_paks, usmap);
-    // Other game builds or USMAPs go: a cache from another build or USMAP would hand out old or wrongly decoded game
-    // files. Other runs stay: a batch goes on while a candidate waits for review, and its packed update is in its run
-    // folder (deleting them made only the batch's last mod repair). Each run removes its own (xtra_vfx_run_done),
-    // and retire_stale_vfx clears what a closed app left
+    // other game builds and USMAPs are swept, since their decodes would hand out wrong files. Other runs stay, as a batch's packed update waits in its folder
+    // Each run removes its own folder when it ends (xtra_vfx_run_done), and retire_stale_vfx clears what a closed app left
     sweep_caches(&base, &vanilla);
     let _ = crate::vfx_updater::file_ops::cleanup_vfx_temp_directories(); // the upstream updater's rvfx_* leftovers
     let _ = std::fs::remove_dir_all(&run);
@@ -628,9 +584,7 @@ fn make_dirs(game_paks: &str, run_id: &str, usmap: &str) -> Result<VfxDirs, Stri
     })
 }
 
-/// The VFX Updater opened: the long-lived command line loads the game's containers now (an extract that matches
-/// nothing), so the first mod's Reading the mod does not wait about 7 s for them (a 375-file mod: 25.5 s
-/// cold, 18.7 s warm). It stays loaded 90 s after its last request (xtra_uat_cli.rs).
+/// preloads the game's containers when the VFX Updater opens, saving about 7 s on the first mod
 #[tauri::command]
 pub async fn xtra_vfx_warm(game_paks: String) {
     let Ok(dir) = run_work_dir("xscan") else { return };
@@ -686,8 +640,7 @@ pub struct Detected {
     error: Option<String>,
 }
 
-/// detect_type's class name as the kind the pipeline edits (the upstream updater's mapping). detect_type names the first
-/// export's class, and some material instances list their user data first: "maybe" has the pipeline look at the JSON.
+/// some material instances list user data first, so a 'maybe' kind sends the pipeline to the JSON
 fn kind_of(class: &str) -> &'static str {
     match class.trim().to_ascii_lowercase().as_str() {
         "material_instance" | "materialinstance" | "materialinstanceconstant" | "materialinstancedynamic" => "material_instance",
@@ -720,7 +673,7 @@ async fn detect(usmap_path: &str, paths: &[String], progress: &dyn VfxProgressSi
         let done = ((i + 1) * CHUNK).min(paths.len());
         progress.emit(VfxPipelineProgress { stage: "Reading asset types".into(), step: 1, current: done, total: paths.len(), message: format!("Read {done} of {} asset types", paths.len()) });
     }
-    // Nothing came back: say why, rather than treat every asset as one to pass through (the old silent no-op)
+    // say why when nothing came back, rather than pass every asset through unread
     match failed {
         Some(e) if out.is_empty() && !paths.is_empty() => Err(format!("Could not read the mod's asset types: {e}")),
         _ => Ok(out),
@@ -733,11 +686,8 @@ pub async fn xtra_vfx_detect(window: Window, usmap_path: String, paths: Vec<Stri
     detect(&usmap_path, &paths, &TauriVfxProgressSink::new(&window)).await
 }
 
-/// The mods the VFX Updater offers: the Library's VFX type (material instances under /VFX/) and any other mod with a
-/// material instance, wherever it lives, like a skin's own body materials with glowing colors. The update rebuilds every
-/// material instance on the game's copy the same way, whatever its folder. Also the right-click Update VFX
-/// (custom/vfx/quick.ts canUpdateVfx, the same rule). A recolored KO prompt (its widget, WBP_Battle_Kill_<hero>) is
-/// rebuilt too: its colors are carried onto the game's copy like a blueprint's.
+/// the VFX Updater offers the Library's VFX mods and any mod with a material instance, wherever it lives, as the right-click Update VFX does
+/// A recolored KO prompt (WBP_Battle_Kill_<hero>) counts too: its colors are carried onto the game's copy like a blueprint's
 pub(crate) fn updatable(category: &str, files: &[String]) -> bool {
     category == "VFX"
         || files.iter().any(|f| {
@@ -772,8 +722,7 @@ fn strip_marker<'a>(name: &'a str, marker: &str) -> &'a str {
     }
 }
 
-/// A name without its priority suffix, split into the mod's own name and, for an update, its version: 1 for
-/// `<name>_UPDATED`, n for `<name>_UPDATED_V<n>`, None for an original.
+/// splits a name into the mod name and update version: 1 for _UPDATED, n for _UPDATED_V<n>, None for an original
 fn update_version(name: &str) -> (&str, Option<u32>) {
     let l = name.to_ascii_lowercase();
     if let Some(i) = l.rfind("_updated_v") {
@@ -792,16 +741,14 @@ fn is_update(stem: &str) -> bool {
     update_version(split_priority(stem).0).1.is_some()
 }
 
-/// The stem an update named by fixed_stem was made from (`A_UPDATED_V2_9999999_P` gives `A_9999999_P`), None for any other.
-/// With Names set to keep the mod's name, updating `A_UPDATED` writes `A` and leaves `A_UPDATED` where it was.
+/// the original stem an update was named from, or None for any other name
 pub(crate) fn update_base_stem(stem: &str) -> Option<String> {
     let (b, p) = split_priority(stem);
     let (name, version) = update_version(b);
     version.map(|_| format!("{name}{p}"))
 }
 
-/// `<name>_UPDATED_9999999_P` for a mod's file stem: the name without its priority suffix, spaces as underscores. An
-/// update of an update is its next version: `<name>_UPDATED_V2_9999999_P`, then V3, so each one is kept apart.
+/// an update's stem is <name>_UPDATED, then _UPDATED_V2, V3 and so on, so each version is kept apart
 pub(crate) fn fixed_stem(stem: &str) -> String {
     let (b, version) = update_version(split_priority(stem).0);
     let b = b.trim().split_whitespace().collect::<Vec<_>>().join("_");
@@ -825,9 +772,7 @@ fn stems_in(dir: &Path) -> HashSet<String> {
         .collect()
 }
 
-/// fixed_stem, unless another original among `siblings` (the stems in the same folder, lowercase) gets the same name, as
-/// A_100_P and A_200_P both would: then the original's priority goes into the name (A_100_UPDATED_9999999_P), so one
-/// mod's update never takes the place of another's.
+/// fixed_stem, but keeps the priority in the name when another original would get the same update name
 pub(crate) fn fixed_stem_among(stem: &str, siblings: &HashSet<String>) -> String {
     let plain = fixed_stem(stem);
     if is_update(stem) {
@@ -838,8 +783,7 @@ pub(crate) fn fixed_stem_among(stem: &str, siblings: &HashSet<String>) -> String
     if !siblings.iter().any(|s| original(s) && fixed_stem(s).eq_ignore_ascii_case(&plain)) {
         return plain;
     }
-    // with the priority: A_100_P and A_200_P differ. Names that differ only in spaces and underscores (A B_100_P and
-    // A_B_100_P) still meet, so then the exact original name's hash goes in too
+    // names differing only in spaces and underscores still meet, so the exact original name's hash goes in too
     let tagged = |s: &str| {
         let (b, p) = split_priority(s);
         let tag: String = p.chars().filter(|c| c.is_ascii_digit()).collect();
@@ -896,7 +840,6 @@ pub struct Placed {
     source: String,
     /// The original's main file now (its .bak_repak when it was turned off)
     original: String,
-    /// The original was on and is now off
     turned_off: bool,
     /// An older fixed copy (or the fixed mod's previous version) went to Recently deleted
     replaced: bool,
@@ -906,17 +849,8 @@ pub struct Placed {
     warning: Option<String>,
 }
 
-/// Puts a packed fix (`staged_base` + .utoc/.ucas/.pak) beside the mod it was made from (`source`, its .utoc), on or off
-/// like the source. With `keep_name` (the default) the fix takes the mod's own name and the original is renamed
-/// `<name>_BROKEN` (broken_stem), so loadouts and tags keep pointing at the working copy. Without it the fix is named
-/// fixed_stem_among (`_UPDATED`) and the original keeps its name. With `turn_off_original` an original that was on goes
-/// off (its .pak becomes .bak_repak). With `trash_original` the original then goes to Recently deleted, turned off
-/// first; if it cannot, it stays (off) and `warning` says why. Files already holding either name go to Recently deleted
-/// first (an older update, an older broken copy). The update is copied into the mods folder under temporary names before
-/// anything else changes, so a copy that fails part way (a full disk) leaves the mod as it was; every later failure puts
-/// back what moved and names any file it could not. A `partial` update (Niagara files left out) is always
-/// `<name>_PARTIAL` and its original always stays, off, as `<name>_ORIGINAL`, whatever the naming and originals choices,
-/// so a full update can start from it later. Returns the names tags should carry over to.
+/// puts a packed fix beside its source, on or off like it. With keep_name the fix takes the mod's name and the original becomes <name>_BROKEN
+/// Copied under temp names first, so a failed copy leaves the mod as it was. A later failure puts back what moved. Partial fixes are always _PARTIAL
 #[cfg(test)]
 pub(crate) fn place(source: &Path, staged_base: &Path, turn_off_original: bool, keep_name: bool, trash_original: bool, partial: bool, trash_root: &Path) -> Result<(Placed, String, Vec<String>), String> {
     place_with(source, staged_base, turn_off_original, keep_name, trash_original, partial, trash_root, &|_, _| Ok(crate::xtra_never_touch::pass_for_tests()))
@@ -925,9 +859,8 @@ pub(crate) fn place(source: &Path, staged_base: &Path, turn_off_original: bool, 
 /// The run's own temporary names in the mods folder (the game loads none of them).
 const TMP: &str = ".repakxtra-tmp";
 
-/// The update from the run's own folder into a temporary name: a rename, or a copy across drives. Only ever a temporary
-/// name: never a mod's file.
-/// Ok means this run made the file there, so it is this run's to remove: a name another program holds fails, untouched.
+/// moves the update into a temporary name only, by rename or a copy across drives, so a name another program holds fails untouched
+/// Ok means this run made the file there, so the run removes it
 fn own_in(from: &Path, to: &Path) -> std::io::Result<()> {
     if !to.to_string_lossy().ends_with(TMP) {
         return Err(std::io::Error::other("not a temporary name"));
@@ -975,26 +908,22 @@ fn without_unsupported(stem: &str) -> Option<String> {
     found.then_some(out)
 }
 
-/// `place`, every change in the mods folder through `guard` right before it (the Mod Updater's one door,
-/// xtra_never_touch guarded: the mods touched, and the destinations that must be free). A refusal changes nothing.
+/// every change goes through the Mod Updater's guard right before it, and a refusal changes nothing
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn place_with(source: &Path, staged_base: &Path, turn_off_original: bool, keep_name: bool, trash_original: bool, partial: bool, trash_root: &Path, guard: &dyn Fn(&[PathBuf], &[PathBuf]) -> Result<crate::xtra_never_touch::Pass, String>) -> Result<(Placed, String, Vec<String>), String> {
     let dir = source.parent().ok_or("The mod has no folder")?;
     let stem = source.file_stem().ok_or("The mod has no name")?.to_string_lossy().to_string();
     let at = |s: &str, x: &str| crate::xtra_bundle::companion(&dir.join(format!("{s}.pak")), x); // the one place that names a mod's files
-    // repakxtra: a mod's files by xtra_bundle::owner, the rule its door reads by: never another mod's file under one of its
-    // names (an older tool's X.pak.bak_repak beside X.pak.utoc is the mod X.pak's)
+    // repakxtra: a mod's files come from xtra_bundle::owner, so another mod's file never sits under its name (an older tool's X.pak.bak_repak is X.pak's)
     let files = |s: &str| crate::xtra_bundle::bundle_files(&dir.join(s));
     let was_on = dir.join(format!("{stem}.pak")).exists();
-    // a full update made from the original a partial update kept: named as if made from the mod itself, and it takes
-    // the partial update's place (on or off like it, the copy loadouts hold)
+    // a full update made from a kept original takes the partial update's place, on or off like it
     let kept_original = original_stem(&stem).eq_ignore_ascii_case(&stem);
     let from_kept = !partial && kept_original;
     let base = if from_kept { unmarked(&stem).0.to_string() + unmarked(&stem).1 } else { stem.clone() };
     // full or partial again, the new update replaces the partial one beside the kept original, on or off like it
     let superseded = kept_original.then(|| partial_stem(&stem)).filter(|s| !files(s).is_empty());
     let update_on = superseded.as_ref().map_or(was_on, |s| dir.join(format!("{s}.pak")).exists());
-    // where the fix goes, and where the original ends up
     let (target, kept) = if partial && partial_stem(&stem).eq_ignore_ascii_case(&stem) {
         (stem.clone(), stem.clone()) // a partial update made again from itself: it replaces itself, _ORIGINAL stays as it is
     } else if partial {
@@ -1004,13 +933,10 @@ pub(crate) fn place_with(source: &Path, staged_base: &Path, turn_off_original: b
     } else {
         (fixed_stem_among(&base, &stems_in(dir)), base.clone())
     };
-    // repakxtra: a plain-named update is never taken for this marked original's own: nothing saved says which original it
-    // came from, so it is never retired. Known limit: updated again after its first update took the plain name, the new
-    // one goes in beside it under the marked name. And with a plain original there, the mark stays on the update too
+    // repakxtra: a plain-named update is never retired for a marked original, since nothing saved says which one it came from
+    // Known limit: updated again after its first update took the plain name, the new one goes in under the marked name beside it
     let plain_original = without_unsupported(&stem).is_some_and(|o| !files(&o).is_empty());
-    // repakxtra: an update of a mod an older Mod Updater marked _UNSUPPORTED goes in without the mark (`dest`), behind the
-    // door, unless that name is taken (then it keeps it, and the window says so). `target` stays the name the update it
-    // replaces has, so that one still goes, on or off like it. Never for a partial update
+    // repakxtra: an update of an _UNSUPPORTED mod drops the mark when the plain name is free, and keeps it when taken
     let dest = match without_unsupported(&target) {
         Some(t) if !partial && !plain_original && !target.eq_ignore_ascii_case(&kept) && !t.eq_ignore_ascii_case(&stem) && !t.eq_ignore_ascii_case(&kept) && files(&t).is_empty() && crate::xtra_bundle::foreign_files(&dir.join(&t)).is_empty() => t,
         _ => target.clone(),
@@ -1033,15 +959,13 @@ pub(crate) fn place_with(source: &Path, staged_base: &Path, turn_off_original: b
         }
     }
 
-    // every mod this touches: the original, the names the update and the original take, and the copies they replace.
-    // Asked now, and again after the copy, right before the first rename
+    // every mod this touches is checked now and again after the copy, right before the first rename
     let touched: Vec<PathBuf> = [&stem, &target, &kept, &dest].into_iter().chain(superseded.as_ref()).map(|s| dir.join(format!("{s}.utoc"))).collect();
     for toc in &touched { crate::xtra_vfx_inventory::can_move_archive(toc)?; }
     crate::xtra_lock::change(&touched)?;
     crate::xtra_lock::output(&staged("utoc"))?; // the update itself comes from a run's own folder, never a library mod
 
-    // 1. the update into the mods folder under temporary names (the game loads none of them): a copy that fails part way
-    //    leaves only these, and they go
+    // the update is copied under temporary names the game does not load, so a failed copy leaves only those
     let tmp = |x: &str| dir.join(format!("{dest}.{x}{TMP}"));
     let mut temps: Vec<PathBuf> = Vec::new();
     for x in ["utoc", "ucas", "pak"] {
@@ -1052,8 +976,7 @@ pub(crate) fn place_with(source: &Path, staged_base: &Path, turn_off_original: b
         }
         temps.push(to); // this run's now
     }
-    // a temporary name whose file went in under its final name is no longer this run's: it leaves the set, and comes back
-    // only when a rollback moved the file back to it
+    // a temporary name whose file went in under its final name is no longer this run's, unless a rollback returns it
     let published: std::cell::RefCell<Vec<PathBuf>> = std::cell::RefCell::new(Vec::new());
     let drop_temps = || temps.iter().filter(|t| !published.borrow().contains(t)).for_each(|t| own_out(t));
     let back = |done: &Path, t: &Path| own_back(done, t).inspect(|()| published.borrow_mut().retain(|p| p != t));
@@ -1080,9 +1003,8 @@ pub(crate) fn place_with(source: &Path, staged_base: &Path, turn_off_original: b
             }
         }
     };
-    // every change below, noted before the first one: a crash part way puts it all back at the next start, and the
-    // note goes once the update is in or undone (xtra_journal.rs). Step 5 (the original to Recently deleted) is after
-    // it: the update is in by then
+    // every change is noted in the journal first, so a crash part way is put back at the next start
+    // The note is cleared once the update is in or undone, and the original moves to Recently deleted only after the update is in
     let main = at(&dest, if update_on { "pak" } else { "bak_repak" });
     let finals = [(tmp("utoc"), dir.join(format!("{dest}.utoc"))), (tmp("ucas"), dir.join(format!("{dest}.ucas"))), (tmp("pak"), main.clone())];
     let originals: Vec<(PathBuf, PathBuf)> = if replace { Vec::new() } else { files(&stem) }
@@ -1127,8 +1049,7 @@ pub(crate) fn place_with(source: &Path, staged_base: &Path, turn_off_original: b
     };
     let mut trashed = Vec::new();
     let mut renamed: Vec<(PathBuf, PathBuf)> = Vec::new();
-    // puts back what moved, and names what it could not
-    // (never over a file that took a name back meanwhile)
+    // puts back what moved, and names what it could not, never over a file that took a name back meanwhile
     let undo = |pass: &crate::xtra_never_touch::Pass, trashed: &[PathBuf], renamed: &[(PathBuf, PathBuf)]| -> Vec<String> {
         let mut stuck = Vec::new();
         for (from, to) in renamed.iter().rev() {
@@ -1157,11 +1078,9 @@ pub(crate) fn place_with(source: &Path, staged_base: &Path, turn_off_original: b
             crate::xtra_lock::plain(format!("{msg} Some files could not be put back: {}.", stuck.join(". ")))
         }
     };
-    // repakxtra: the Mod Updater's one door (xtra_never_touch guarded) before the first change: the mod updated and every
-    // file that goes to Recently deleted, read now
+    // repakxtra: the Mod Updater's guard reads the mod and every file going to Recently deleted before the first change
     let first: Vec<PathBuf> = files(&stem).into_iter().chain(existing.iter().cloned()).collect();
-    // a name this update moves a mod to or from that holds another mod's file, or one whose mod cannot be told: refused,
-    // nothing moved (the door would read the other mod, the move would take only part of it)
+    // refused before any move if a name holds another mod's file, since the move would take only part of a mod
     let foreign = || -> Result<(), String> {
         let names: Vec<&String> = [&stem, &target, &kept, &dest].into_iter().chain(superseded.as_ref()).collect();
         let foreign: Vec<PathBuf> = names.iter().flat_map(|s| crate::xtra_bundle::foreign_files(&dir.join(s))).collect();
@@ -1191,10 +1110,8 @@ pub(crate) fn place_with(source: &Path, staged_base: &Path, turn_off_original: b
         trashed.push(p.clone());
     }
 
-    // moving those to another drive takes a while. From here on only renames in one folder are left, so a refusal now has
-    // only free names to fill again, and nothing after it is undone under a mod the game could have loaded meanwhile
-    // the door again right before the renames: the original read now, and every name a rename fills free (one the original
-    // leaves is filled after it moves)
+    // after the slow cross-drive copies only same-folder renames remain, so a refusal can only find free names to fill again
+    // The guard runs again right before the renames, reading the original now, and a name an original leaves is filled after it moves
     let froms: Vec<PathBuf> = originals.iter().map(|(f, _)| f.clone()).collect();
     let tos: Vec<PathBuf> = originals.iter().map(|(_, t)| t.clone()).chain(finals.iter().map(|(_, t)| t.clone())).filter(|t| !froms.iter().any(|f| crate::xtra_bundle::same_name(f, t))).collect();
     let renames = match crate::xtra_lock::change(&touched).and_then(|()| guard(&froms, &tos)) {
@@ -1242,8 +1159,7 @@ pub(crate) fn place_with(source: &Path, staged_base: &Path, turn_off_original: b
 
     drop(plan); // the update is in
     let original = if replace { main.clone() } else { at(&kept, if was_on && !turn_off { "pak" } else { "bak_repak" }) };
-    // 5. the original to Recently deleted, as one deletion of its own. The update is in either way: a failure puts back
-    //    what moved and says so, naming any file left in Recently deleted
+    // the original goes to Recently deleted as its own deletion; the update is in either way, and a failure is named
     let mut warning = None;
     let gone_word = |e: &str| format!("The original could not go to Recently deleted ({}), so it stays in the mods folder, off.", e.trim_end_matches('.'));
     let trashed = trash_original && !replace && {
@@ -1289,23 +1205,19 @@ pub(crate) fn place_with(source: &Path, staged_base: &Path, turn_off_original: b
     Ok((placed, from, vec![dest, kept]))
 }
 
-/// Whether the Mod Updater's run could change these mods now: `rebuild` as any mod change, `decrypt` the way Decrypt asks,
-/// which no setting opens. Asked for all of them before a run starts, where the error keeps its tag (xtra_ops.rs), so the
-/// game open dialog shows and waits (custom/opDialogs.tsx). In the `run`, before each mod is worked on, also whether its files can be
-/// read and moved: one held by another program is left out then, and the others go on.
+/// whether the Mod Updater may change these mods now, asked before a run so the game-open dialog can show and wait
+/// In the run, before each mod, a file held by another program is left out and the others go on
 #[tauri::command]
 pub async fn xtra_vfx_ready(rebuild: Vec<String>, decrypt: Vec<String>, run: bool) -> Result<(), String> {
     crate::blocking(move || ready(&rebuild, &decrypt, run.then_some(std::time::Duration::from_secs(10)))).await
 }
 
-/// `run`: how long a held file is waited for in the run. This app's own scans end then, each after the mod it reads, and none
-/// of them may be taken for another program. None: the files are not asked about.
+/// run: how long a held file is waited for. This app's own scans end then, so they are never taken for another program
+/// None: the files are not asked about
 fn ready(rebuild: &[String], decrypt: &[String], run: Option<std::time::Duration>) -> Result<(), String> {
     crate::xtra_identity::upstream_guard()?;
     crate::xtra_mutation::free()?;
-    // a file another program holds is one mod's matter: before the run it stops none of the others, in the run it is said below,
-    // and the rest is asked as without it (Galacta Mode's lock finds held files too, names only the first, and cannot tell
-    // one it cannot read from a loader)
+    // a file another program holds stops only its own mod, so the rest are asked as if it were not there
     let unread = |f: &Path| std::fs::File::open(f).is_err_and(|e| crate::xtra_ops::io(&e).is_some());
     let aside = |m: &String, exts: &[&str], change: &dyn Fn(&[&String]) -> Result<(), String>| {
         let held = |exts: &[&str]| exts.iter().any(|x| unread(&crate::xtra_bundle::companion(Path::new(m), x)));
@@ -1320,7 +1232,7 @@ fn ready(rebuild: &[String], decrypt: &[String], run: Option<std::time::Duration
         // all of them held: whether everything is locked is said all the same, asked with a name in the same folder nothing has
         let nobody: Vec<String> = ms.iter().map(|m| Path::new(m).with_file_name("repakxtra-lock-question_9999999_P.pak").to_string_lossy().to_string()).collect();
         let asked = if free.is_empty() { nobody.iter().collect() } else { free };
-        change(&asked).or_else(|e| if e.contains("[locked]") { Ok(()) } else { Err(e) }) // held since
+        change(&asked).or_else(|e| if e.contains("[locked]") { Ok(()) } else { Err(e) })
     };
     rest(rebuild, &ALL, &|ms| crate::xtra_lock::change(ms))?;
     rest(decrypt, &CONTAINER, &|ms| crate::xtra_lock::change_always(ms))?;
@@ -1383,12 +1295,10 @@ pub async fn xtra_vfx_place(source: String, staged_base: String, turn_off_origin
     }).await
 }
 
-/// The door for switching the mod whose main file is `main` to its other name: the mod read now, and the names it could
-/// clash with free (its other name, and the off copy an older tool left), whatever Allow mod overwrite says
-/// (xtra_never_touch guarded).
+/// the door for switching a mod to its other name: reads the mod and frees the names it could clash with
 fn switch_door(main: &Path, guard: &dyn Fn(&[PathBuf], &[PathBuf]) -> Result<crate::xtra_never_touch::Pass, String>) -> Result<crate::xtra_never_touch::Pass, String> {
-    // the mod `main` is by xtra_bundle::owner, the rule the door reads by (an older tool's X.pak.bak_repak is the mod
-    // X.pak's): its own files, never another mod's under a like name. One whose mod cannot be told is unknown to the door
+    // the mod is found by xtra_bundle::owner, so only its own files are touched, never another mod's under a like name
+    // A file whose mod cannot be told is unknown to the door
     let mut touched: Vec<PathBuf> = crate::xtra_bundle::owner(main).map(|b| crate::xtra_bundle::bundle_files(&b)).unwrap_or_default();
     if !touched.iter().any(|t| crate::xtra_bundle::same_name(t, main)) {
         touched.push(main.to_path_buf());
@@ -1401,9 +1311,7 @@ fn switch_door(main: &Path, guard: &dyn Fn(&[PathBuf], &[PathBuf]) -> Result<cra
     guard(&touched, &taken)
 }
 
-/// The Mod Updater's switch of a mod on or off: under the mutation gate, its door right before the rename, which never
-/// replaces a file (one made after the door asked included). A mod kept off because it can crash the game stays off
-/// (xtra_safe_off.rs). Its new main file.
+/// switches a mod on or off through the door right before the rename, never replacing a file. A crash-risk mod stays off
 fn switch(main: &Path, state: &Arc<Mutex<AppState>>) -> Result<PathBuf, String> {
     let _mutation = crate::xtra_mutation::edit().map_err(crate::xtra_ops::refused)?;
     crate::xtra_identity::upstream_guard().map_err(crate::xtra_ops::refused)?;
@@ -1423,8 +1331,7 @@ fn switch(main: &Path, state: &Arc<Mutex<AppState>>) -> Result<PathBuf, String> 
     Ok(to)
 }
 
-/// pipeline.ts: turns the update the run just placed on (it was off because its original could crash the game), through
-/// the Mod Updater's door. Its main file now.
+/// turns on the update the run just placed, which was kept off because its original could crash the game
 #[tauri::command]
 pub async fn xtra_vfx_turn_on(mod_path: String, state: State<'_, Arc<Mutex<AppState>>>) -> Result<String, String> {
     let pak = crate::xtra_bundle::companion(Path::new(&mod_path), "pak");
@@ -1441,10 +1348,8 @@ fn enabled_for_turn_off(requested: &Path, pak: &Path) -> bool {
     (!crate::xtra_bundle::is_main(requested) || crate::xtra_bundle::same_name(requested, pak)) && pak.is_file()
 }
 
-/// Turns the mod at `mod_path` (its .utoc, .pak or .bak_repak) off when it is on: what an update could not make safe,
-/// and a May crash mod the updater cannot rebuild, stay off rather than crash the game. Its off copy, or None when it
-/// was off already. Not while the game runs, as every other mod change. `reason` keeps it off (xtra_safe_off.rs) until
-/// the mod or the game changes, or the user turns it on anyway. A refusal comes marked (xtra_ops refused) and notes nothing.
+/// turns a mod off when it is on and returns its off copy, or None when it was off already. Not while the game runs
+/// reason keeps it off until the mod or game changes, or the user turns it on anyway. A refusal changes nothing
 #[tauri::command]
 pub async fn xtra_vfx_turn_off(mod_path: String, reason: Option<String>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Option<String>, String> {
     repairable(Path::new(&mod_path))?;
@@ -1471,8 +1376,7 @@ pub async fn xtra_vfx_turn_off(mod_path: String, reason: Option<String>, state: 
 #[serde(rename_all = "camelCase")]
 pub struct VfxMods {
     mods: Vec<VfxMod>,
-    /// What could not be read: folders the scan could not open, mods whose contents could not be read. Not empty means
-    /// the list may be missing mods
+    /// what could not be read, so the list may be missing mods when it is not empty
     problems: Vec<String>,
 }
 
@@ -1498,8 +1402,7 @@ pub struct VfxMod {
     marked_only: bool,
 }
 
-/// The mods folder's VFX mods (the Library's VFX type) the VFX Updater can update: IoStore mods, no originals with an update
-/// beside them (<name>_BROKEN, or <name> next to <name>_UPDATED). Details come from the Library's cache, so after the first look this is quick.
+/// IoStore VFX mods the updater can update, skipping originals that already have an update beside them
 #[tauri::command]
 pub async fn xtra_vfx_mods(window: Window, state: State<'_, Arc<Mutex<AppState>>>) -> Result<VfxMods, String> {
     let stop = list_stop();
@@ -1538,7 +1441,7 @@ pub async fn xtra_vfx_mods(window: Window, state: State<'_, Arc<Mutex<AppState>>
                 if crate::xtra_setup::is_managed_loader(&m.path) { return None; }
                 let stem = crate::xtra_bundle::stem_of(&m.path);
                 let siblings = by_dir.get(m.path.parent()?)?;
-                // an original whose update sits beside it: <name>_BROKEN, or <name> next to <name>_UPDATED from before
+                // an original with its update beside it: <name>_BROKEN, or <name> next to <name>_UPDATED
                 let fixed = fixed_stem_among(&stem, siblings);
                 if !unbroken_stem(&stem).eq_ignore_ascii_case(&stem) || (!fixed.eq_ignore_ascii_case(&stem) && siblings.contains(&fixed.to_lowercase())) {
                     return None;
@@ -1580,8 +1483,8 @@ pub async fn xtra_vfx_mods(window: Window, state: State<'_, Arc<Mutex<AppState>>
     .map_err(|e| e.to_string())?
 }
 
-/// A mod's files as one text: the .utoc, each .ucas, and the .pak (on or off), size and time of each by itself, so any of them replaced
-/// is another mod. None while a part of it is not there.
+/// the size and time of each file of a mod (the .utoc, each .ucas, the .pak on or off) as one text, so a replaced file reads as a different mod
+/// None while any part of the mod is missing
 pub(crate) fn files_id(utoc: &Path) -> Option<String> {
     let at = |t: std::time::SystemTime| t.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let mut id: Vec<String> = crate::xtra_uat_cli::files_of(utoc)?.iter().map(|(_, size, t)| format!("{size}:{}", at(*t))).collect();
@@ -1596,10 +1499,8 @@ pub(crate) fn pak_listed(utoc: &Path) -> bool {
     crate::xtra_bundle::mains(utoc).into_iter().find(|p| p.is_file()).is_none_or(|p| uasset_toolkit::list_pak_files(&p.to_string_lossy(), Some(crate::install_mod::AES_KEY_HEX)).is_ok())
 }
 
-/// A hybrid mod's .pak half (the legacy .pak beside its .utoc; `main` is any of the mod's files): its packages and raw
-/// files (audio banks, configs) extracted into `out` beside what is there, never over it. Their paths under `out`:
-/// packages by their .uasset or .umap, raw files as they are. Empty when the .pak holds only the IoStore chunk list.
-/// Without this an update read and packed only the .utoc half, and the rest of the mod was gone from it.
+/// extracts a hybrid mod's .pak half into out beside what is there, never over it: packages by .uasset or .umap, raw files as they are
+/// Returns nothing when the .pak holds only the IoStore chunk list. Reading only the .utoc half drops the rest of the mod
 pub(crate) fn pak_half(main: &Path, out: &Path) -> Result<Vec<String>, String> {
     let pak = crate::xtra_bundle::mains(main).into_iter().find(|p| p.is_file()).ok_or("the mod's .pak is not there")?;
     let aes = Some(crate::install_mod::AES_KEY_HEX);
@@ -1647,9 +1548,8 @@ pub async fn xtra_vfx_pak_half(mod_path: String, mod_extract: String) -> Result<
     tauri::async_runtime::spawn_blocking(move || pak_half(Path::new(&mod_path), Path::new(&mod_extract))).await.map_err(|e| e.to_string())?
 }
 
-/// The mod's packages by class, keyed by their path in the mod (lowercase, no extension), from its container's listing
-/// (xtra_uat_cli::classes): pipeline.ts reads a material or blueprint named like a texture or mesh (T_, SK_, SM_) as
-/// what it is, never passing it on unread. None without the command line.
+/// the mod's packages by class, keyed by their path in the mod (lowercase, no extension), so a material named like a texture (T_, SK_, SM_) reads as what it is
+/// None without the command line
 #[tauri::command]
 pub async fn xtra_vfx_classes(mod_path: String, game_paks: String) -> Option<HashMap<String, String>> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -1706,8 +1606,7 @@ fn game_build(paks: &Path) -> GameBuild {
     GameBuild { updated: containers.iter().map(|c| c.2).max().unwrap_or(0), cl }
 }
 
-/// The installed game's build as last read (0 before any read): the USMAP check (vfx_check_usmap_update) has no game
-/// folder of its own and asks GitHub more often while the saved USMAP is older than this.
+/// the installed game's build as last read, which the USMAP check uses since it has no game folder of its own
 pub(crate) static LAST_GAME_CL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// The installed game's build (its newest patch changelist), when the container names carry one.
@@ -1722,19 +1621,15 @@ pub fn xtra_game_build(state: State<'_, Arc<Mutex<AppState>>>) -> GameBuild {
     mods.ancestors().find(|p| p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("Paks"))).map(game_build).unwrap_or_default()
 }
 
-/// Of `files` (paths inside the mod at `mod_path`), those whose game copy an update rewrote after the mod was written.
-/// The updater copies Niagara files as they are, and one still cooked for the old game can crash it (Niagara properties
-/// renumbered in 3962284), so a run leaves these out of the update.
-/// shortcut: "written" is the mod file's modified time, when the mod was made for installs since xtra_made.rs (an archive
-/// entry's packed time). An older install from an archive dates from its install, so it looks current; read the packages'
-/// cook build instead if they ever carry one.
+/// files whose game copy an update rewrote after the mod was written are left out: the updater copies Niagara files as they are, and one cooked for the old game can crash it
+/// shortcut: "written" is the file's modified time, so an old archive install looks current. Upgrade to the packages' cook build when they carry one
 fn stale(mod_path: &str, game_paks: &str, files: &[String]) -> Result<Vec<String>, String> {
     let path = Path::new(mod_path);
     let written = std::fs::metadata(path).and_then(|m| m.modified()).map_err(|e| format!("{}: {e}", path.display()))?;
     let written = written.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let written = crate::xtra_stamp::made(path, written);
-    // the game set in Setup, never one guessed from the mod's folder: a mod chosen from Downloads is checked too
-    // with a container that cannot be read, "not stale" is not known, nor is a rebuild on the game's current copy
+    // the game is the one set in Setup, never one guessed from the mod's folder, so a mod chosen from Downloads is checked too
+    // If a game container cannot be read, "not stale" is not known, and a rebuild on the game's current copy is not either
     let paks = Path::new(game_paks);
     if !files.is_empty() && (crate::xtra_broken::game_assets(paks).is_none() || !crate::xtra_broken::asset_list_complete(paks)) {
         return Err("Not updated: one of the game's files could not be read, so which of its files are old is not known. Close what uses the game's files, or verify them in Steam.".into());
@@ -1742,14 +1637,11 @@ fn stale(mod_path: &str, game_paks: &str, files: &[String]) -> Result<Vec<String
     Ok(crate::xtra_broken::rewritten_since(paks, files, written).unwrap_or_default())
 }
 
-/// The original an update at `mod_path` (a .utoc) was made from, when it is still beside it: `<name>_ORIGINAL` for a
-/// partial update, `<name>_BROKEN` for one that kept the mod's name, the original `<name>_..._P` for a `_UPDATED` one.
+/// the original an update was made from, if still beside it: _ORIGINAL, _BROKEN, or the plain _P name for _UPDATED
 pub(crate) fn original_of(mod_path: &Path) -> Option<PathBuf> {
     let stem = mod_path.file_stem()?.to_string_lossy().to_string();
     let dir = mod_path.parent()?;
-    // the file as it is spelled on disk (stems_in is lowercase). The folder's .utoc files are listed once and kept while
-    // the folder's time stands (it moves when a file is added, removed or renamed): the Library asks for every mod
-    // the .utoc files by lowercase stem, and every mod file's stem (stems_in: a .pak-only mod names clashes too)
+    // lists the folder's files once and keeps them while the folder's time stands, since a listing per call is slow
     type Listing = (HashMap<String, PathBuf>, HashSet<String>);
     static LISTED: std::sync::Mutex<Option<HashMap<PathBuf, (Option<std::time::SystemTime>, Listing)>>> = std::sync::Mutex::new(None);
     // a scan of every file name per mod, on every verdict call, was most of xtra_broken_mods' time
@@ -1784,8 +1676,7 @@ pub(crate) fn original_of(mod_path: &Path) -> Option<PathBuf> {
         let mut siblings = HashSet::new();
         listed(&mut |(_, stems)| siblings = stems.clone());
         let me = stem.to_lowercase();
-        // fixed_stem_among walks every sibling: only originals whose plain update name clashes need it (it was n squared
-        // per update, most of xtra_broken_mods' time with 16 updates among 240 mods)
+        // only originals whose plain update name clashes need fixed_stem_among, which walks every sibling and is slow
         let mut plain: HashMap<String, usize> = HashMap::new();
         for t in siblings.iter().filter(|t| !is_update(t)) {
             *plain.entry(fixed_stem(t).to_lowercase()).or_default() += 1;
@@ -1799,8 +1690,7 @@ pub(crate) fn original_of(mod_path: &Path) -> Option<PathBuf> {
     None
 }
 
-/// What an update of `mod_path` (a .utoc) starts from: the original it was made from when that is still there (an
-/// earlier update can lack what it left out, or carry what an older version of the updater got wrong), else itself.
+/// the original an update starts from when it is still there, since an earlier update can lack or carry bad parts
 fn source_of(mod_path: &Path) -> PathBuf {
     original_of(mod_path).unwrap_or_else(|| mod_path.to_path_buf())
 }
@@ -1824,8 +1714,8 @@ fn project_loader_is_refused_before_repair() {
 
 #[tauri::command(async)]
 pub fn xtra_vfx_source(mod_path: String) -> Result<String, String> {
-    // repakxtra: the door, before any file is extracted: never a screen shake or FOV slider mod, nor the original an update
-    // of it would start from, and never one that cannot be told now (xtra_never_touch guarded)
+    // repakxtra: the guard runs before any extract, refusing a screen shake or FOV slider mod and the original an update would start from
+    // A mod that cannot be told apart now is refused too
     let source = source_of_mod(mod_path.clone())?;
     crate::xtra_never_touch::guarded(&[PathBuf::from(&mod_path), PathBuf::from(&source)], &[])?;
     Ok(source)
@@ -1839,9 +1729,8 @@ fn source_of_mod(mod_path: String) -> Result<String, String> {
     Ok(source.to_string_lossy().to_string())
 }
 
-/// The mod's packages this game cannot load as they are (xtra_uat_cli::class_marks), keyed like xtra_vfx_classes:
-/// "damaged" (an earlier update left an export without its class, the game crashes on it) or "moved" (a game class
-/// another game update moved, which the extract repoints). None without the command line.
+/// the mod's packages the game cannot load as they are: damaged (no class) or moved (a class a game update moved)
+/// None without the command line
 #[tauri::command]
 pub async fn xtra_vfx_class_marks(mod_path: String, game_paks: String) -> Option<HashMap<String, String>> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -1860,9 +1749,7 @@ fn class_key(p: &str) -> String {
     p.strip_suffix(".uasset").unwrap_or(p).to_string()
 }
 
-/// The originals of an updated mod in Recently deleted (Originals set to delete them), newest first: each .utoc there
-/// that came from the mod's folder under the name its original had (<name>_BROKEN, or the name an _UPDATED copy was
-/// made from), with its .ucas beside it. An update that damaged the mod starts again from the newest sound one.
+/// the originals of an updated mod in Recently deleted, newest first, so a damaged update can start again from one
 fn trashed_originals(mod_path: &Path, trash_root: &Path) -> Vec<PathBuf> {
     let (Some(stem), Some(dir)) = (mod_path.file_stem().map(|s| s.to_string_lossy().to_string()), mod_path.parent()) else { return Vec::new() };
     let names: Vec<String> = [Some(broken_stem(&stem)), update_base_stem(&stem)].into_iter().flatten().filter(|n| !n.eq_ignore_ascii_case(&stem)).collect();
@@ -2328,7 +2215,7 @@ mod tests {
         }
         f.state("mounted||end");
         {
-            std::fs::write(f.p("Held_P.pak"), vec![0; 5000]).unwrap(); // a hybrid's
+            std::fs::write(f.p("Held_P.pak"), vec![0; 5000]).unwrap();
             let _pak = std::fs::OpenOptions::new().read(true).share_mode(0).open(f.p("Held_P.pak")).unwrap();
             f.run(|| assert_eq!(ready(&[], &[m("Held_P.utoc"), m("Free_P.utoc")], None), Ok(()), "a .pak the lock cannot read stops that mod alone"));
             let e = f.run(|| ready(&[], &[m("Held_P.utoc")], Some(std::time::Duration::ZERO))).unwrap_err();
@@ -2403,8 +2290,7 @@ mod tests {
 
     #[test]
     fn place_never_trashes_a_lone_off_copy_in_the_way_unread() {
-        // the copy the update would replace is a screen shake or FOV slider mod under a name of its own: .pak_disabled or
-        // .pak.bak_repak alone (the six names a mod can have, every one read)
+        // the copy an update would replace may be a screen shake or FOV mod under a name of its own, read as such
         for lone in ["A_UPDATED_9999999_P.pak_disabled", "A_UPDATED_9999999_P.pak.bak_repak", "A_UPDATED_9999999_P.ucas"] {
             let files = [("A_9999999_P.pak", "ok"), ("A_9999999_P.utoc", "ok"), ("A_9999999_P.ucas", "ok"), (lone, FOV)];
             let (root, mods) = folder("lone", &files);
@@ -2437,8 +2323,7 @@ mod tests {
 
     #[test]
     fn place_never_trashes_part_of_another_mod_under_a_dotted_name() {
-        // Keep name off: the ordinary A_9999999_P beside an older tool's off copy A_UPDATED_9999999_P.pak.bak_repak, whose
-        // own container A_UPDATED_9999999_P.pak.utoc holds an FOV slider. Nothing moves, and switching that copy is refused
+        // with Keep name off, an older tool's dotted off copy holding an FOV slider is never moved
         let files = [
             ("A_9999999_P.pak", "ok"), ("A_9999999_P.utoc", "ok"), ("A_9999999_P.ucas", "ok"),
             ("A_UPDATED_9999999_P.pak.bak_repak", "stub"), ("A_UPDATED_9999999_P.pak.utoc", FOV), ("A_UPDATED_9999999_P.pak.ucas", "x"),
@@ -2453,8 +2338,7 @@ mod tests {
 
     #[test]
     fn an_unsupported_update_replaces_the_marked_one_on_like_it() {
-        // Keep name off: the original off and marked, its marked update on, the plain name free. The marked update goes,
-        // and the new one takes the plain name, on like the one it replaces
+        // the marked update goes and the new one takes the plain name, on like the one it replaces
         let files = [
             ("A_UNSUPPORTED_9999999_P.bak_repak", "ok"), ("A_UNSUPPORTED_9999999_P.utoc", "ok"), ("A_UNSUPPORTED_9999999_P.ucas", "ok"),
             ("A_UNSUPPORTED_UPDATED_9999999_P.pak", "ok"), ("A_UNSUPPORTED_UPDATED_9999999_P.utoc", "ok"), ("A_UNSUPPORTED_UPDATED_9999999_P.ucas", "ok"),
@@ -2463,8 +2347,8 @@ mod tests {
         let (placed, ..) = place_with(&mods.join("A_UNSUPPORTED_9999999_P.utoc"), &root.join("stage/out"), true, false, false, false, &root.join("trash"), &door_of).unwrap();
         assert_eq!(Path::new(&placed.fixed).file_name().unwrap().to_string_lossy(), "A_UPDATED_9999999_P.pak", "on, without the mark");
         assert!(placed.replaced && !mods.join("A_UNSUPPORTED_UPDATED_9999999_P.pak").exists(), "the marked update went");
-        // updated again (the known limit): nothing saved says the plain-named update is this original's, so it is never
-        // retired. The new one goes in beside it under the marked name
+        // shortcut: a plain-named update is never retired since nothing saved says whose it is, and an update of it goes in beside it under the marked name
+        // Upgrade when the origin is saved
         for x in ["utoc", "ucas", "pak"] {
             touch(&root.join(format!("stage/out.{x}")), "newer");
         }
@@ -2492,8 +2376,7 @@ mod tests {
 
     #[test]
     fn a_marked_update_keeps_its_mark_twice_while_a_plain_original_is_there() {
-        // the plain A beside the marked A_UNSUPPORTED: both runs name the update A_UNSUPPORTED_UPDATED (no shared name
-        // with A's own updates), the second replaces the first, and A is never touched
+        // both runs name the update A_UNSUPPORTED_UPDATED (not a name A's own updates take), so the second replaces the first and the plain A is never touched
         let files = [
             ("A_UNSUPPORTED_9999999_P.pak", "ok"), ("A_UNSUPPORTED_9999999_P.utoc", "ok"), ("A_UNSUPPORTED_9999999_P.ucas", "ok"),
             ("A_9999999_P.pak", "plain"), ("A_9999999_P.utoc", "plain"), ("A_9999999_P.ucas", "plain"),
@@ -2516,8 +2399,7 @@ mod tests {
 
     #[test]
     fn an_unsupported_update_never_takes_the_plain_originals_update() {
-        // the marked A_UNSUPPORTED beside the plain A and A's own update A_UPDATED (off): updating the marked one with
-        // Keep name off leaves A's update as it is, on or off, and keeps the mark on the new one
+        // the marked mod's update leaves the plain mod's own update as it is, and keeps the mark on the new one
         let files = [
             ("A_UNSUPPORTED_9999999_P.pak", "ok"), ("A_UNSUPPORTED_9999999_P.utoc", "ok"), ("A_UNSUPPORTED_9999999_P.ucas", "ok"),
             ("A_9999999_P.pak", "plain"), ("A_9999999_P.utoc", "plain"), ("A_9999999_P.ucas", "plain"),
@@ -2545,8 +2427,7 @@ mod tests {
 
     #[test]
     fn place_refuses_when_a_main_could_be_either_mods() {
-        // A.utoc and the encrypted A.pak.utoc both beside an older tool's A.pak.bak_repak holding an FOV slider: updating
-        // either mod is refused with Try again, and nothing is touched
+        // two mains that could be either mod, beside an FOV slider's off copy: refused with Try again, nothing touched
         let files = [
             ("A_9999999_P.pak", "ok"), ("A_9999999_P.utoc", "ok"), ("A_9999999_P.ucas", "ok"),
             ("A_9999999_P.pak.utoc", "ok"), ("A_9999999_P.pak.ucas", "ok"), ("A_9999999_P.pak.bak_repak", FOV),
@@ -2562,8 +2443,7 @@ mod tests {
 
     #[test]
     fn place_never_removes_a_temporary_name_another_program_holds() {
-        // a file another program put under the update's temporary name right before it was taken: the update fails, and
-        // that file stays (only what this run made is cleaned up)
+        // a file another program put under the temporary name stays, since only what this run made is cleaned up
         let files = [("A_9999999_P.pak", "ok"), ("A_9999999_P.utoc", "ok"), ("A_9999999_P.ucas", "ok")];
         let (root, mods) = folder("tmp-race", &files);
         let theirs = mods.join("A_UPDATED_9999999_P.ucas.repakxtra-tmp");
@@ -2607,15 +2487,14 @@ mod tests {
 
     #[test]
     fn an_update_of_an_unsupported_mod_loses_the_mark_behind_the_door() {
-        // what the window did through the Library's rename_mod before: the name is chosen where the update is placed
+        // the name is chosen where the update is placed, as the window's rename_mod does it
         let files = [("A_UNSUPPORTED_9999999_P.pak", "ok"), ("A_UNSUPPORTED_9999999_P.utoc", "ok"), ("A_UNSUPPORTED_9999999_P.ucas", "ok")];
         let (root, mods) = folder("unsup", &files);
         let (placed, _, to) = place_with(&mods.join("A_UNSUPPORTED_9999999_P.utoc"), &root.join("stage/out"), true, false, false, false, &root.join("trash"), &door_of).unwrap();
         assert!(!placed.fixed.to_lowercase().contains("unsupported") && Path::new(&placed.fixed).is_file(), "{}", placed.fixed);
         assert!(!to[0].to_lowercase().contains("unsupported"), "tags carry over to the name it took");
         let _ = std::fs::remove_dir_all(&root);
-        // that name holds another mod's file (an older tool's off copy with its own container): it keeps the mark (the
-        // window says so), and the other mod is left as it is
+        // a name holding another mod's file keeps the mark and leaves the other mod as it is
         let files = [("B_UNSUPPORTED_9999999_P.pak", "ok"), ("B_UNSUPPORTED_9999999_P.utoc", "ok"), ("B_UNSUPPORTED_9999999_P.ucas", "ok"), ("B_UPDATED_9999999_P.pak.bak_repak", "ok"), ("B_UPDATED_9999999_P.pak.utoc", "ok")];
         let (root, mods) = folder("unsup-taken", &files);
         let (placed, ..) = place_with(&mods.join("B_UNSUPPORTED_9999999_P.utoc"), &root.join("stage/out"), true, false, false, false, &root.join("trash"), &door_of).unwrap();
@@ -2626,9 +2505,7 @@ mod tests {
         assert_eq!(without_unsupported("X_UnsupportedSkin_9999999_P"), None);
     }
 
-    /// Raw file changes in these files only touch the run's own folders and temporary names. A mod's files change only
-    /// through a Pass from xtra_never_touch::guarded, which no comment can stand in for, and every updater command that
-    /// changes files reaches it.
+    /// a test: the updater's files change only through the guarded door, so every command that changes files must reach it
     #[test]
     fn every_change_the_mod_updater_makes_goes_through_its_door() {
         const RAW: [&str; 13] = ["fs::rename(", "fs::remove_file(", "fs::copy(", "fs::write(", "fs::hard_link(", "xtra_trash::discard(", "xtra_trash::put_back(", "xtra_bundle::replace_all", "xtra_bundle::move_all(", "toggle_one(", "toggle_mod(", "remove_dir_all(", "move_new("];
@@ -2928,10 +2805,8 @@ mod tests {
         })
     }
 
-    /// Serves frontend commands over stdin/stdout for .agent/vfx/bench.mjs (local), which runs the real pipeline code in
-    /// Node against the real game and mods (UAssetTool.dll must sit beside the test binary):
-    ///   cargo test -p repak-x --bin REPAK-X vfx_rpc -- --ignored --nocapture
-    /// Each stdin line is {"id", "cmd", "args"}, each answer a stdout line "@@RPC {"id", "ok", "value"|"error"}".
+    /// serves frontend commands over stdin and stdout for the local bench script, which needs UAssetTool.dll beside the test binary
+    /// Each stdin line is {"id", "cmd", "args"}, and each answer is one stdout line: @@RPC then {"id", "ok", "value" or "error"}
     #[test]
     #[ignore]
     fn vfx_rpc() {

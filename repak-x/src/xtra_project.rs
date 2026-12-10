@@ -1,7 +1,4 @@
-//! repakxtra switches no project loader: another mod loader lists in the Library as an ordinary mod, and the Project Galacta
-//! loader is Setup's. Another app sharing ~mods may switch them itself. The launch, start and focus hooks still call in,
-//! only so a loader an older switch hid (`<name>.pak.repakxtra-project-off`, a name no list shows) becomes an ordinary
-//! off mod (`.bak_repak`) the Library lists. Nothing is turned on or off.
+//! repakxtra: switches no loader; a hidden loader from an older switch becomes an ordinary off mod the Library lists, and nothing is turned on or off
 use std::path::{Path, PathBuf};
 
 const HIDDEN: &str = ".pak.repakxtra-project-off";

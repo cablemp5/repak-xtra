@@ -1,13 +1,11 @@
-// repakxtra: the mod details cache survives restarts, so a launch opens a mod's pak again only when its files changed.
-// On a slow disk that is the difference between reading every pak in the library at each start and reading none.
+// repakxtra: the details cache survives restarts: a pak is opened again only when its files changed, which avoids a full library read
 use serde::{de::DeserializeOwned, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 static DIRTY: AtomicBool = AtomicBool::new(false);
-/// The hash of the character data the app loaded first (`character_data_loaded`), and whether it loaded a different
-/// list since.
+/// the hash of the character data loaded at launch, and whether a different list has loaded since
 static LOADED: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 static CHANGED: AtomicBool = AtomicBool::new(false);
 
@@ -15,11 +13,8 @@ fn file() -> PathBuf {
     crate::app_dir().join("repakxtra-details-cache.json")
 }
 
-/// A change to the code that works out details (REPAKXTRA_DETAILS_LOGIC, a fingerprint of it from build_xtra.rs) or
-/// other character data can change what details say, so either one starts the cache over. Not the exe's date: that
-/// started it over on every app update, and between a dev and a stable copy sharing it. Not the character data file's
-/// change time either: the daily check used to save the same list again, and the new time alone made the next launch
-/// read every pak in the library.
+/// a change to the details logic or the character data starts the cache over; the exe's date does not, or every app update would
+/// the data file's change time does not either: the daily check saved the same list again, and the new time made the next launch read every pak
 fn stamp() -> String {
     stamp_of(env!("REPAKXTRA_DETAILS_LOGIC"), LOADED.get().map(String::as_str))
 }
@@ -29,16 +24,12 @@ fn stamp_of(logic: &str, character_data: Option<&str>) -> String {
     format!("{logic}:{}", character_data.unwrap_or("none"))
 }
 
-/// Pure: the stamp a save writes. Once the app loaded other character data than at launch, the cache holds entries
-/// from before and after it, so every later save gets a stamp no launch has and the next launch starts over, also
-/// when the old list is back by then.
+/// once other character data loads, saves get a stamp no launch has, so the next launch starts over even if the old list returns
 fn save_stamp(launch: &str, changed: bool) -> String {
     if changed { format!("{launch}+changed") } else { launch.to_string() }
 }
 
-/// The hook where character_data.rs fills the list details are worked out from: at launch (before `load`), after an
-/// update, and on a manual refresh. The first list is the launch's stamp, and a different one later marks every save
-/// from then on (`save_stamp`).
+/// the hook character_data.rs calls at launch, after an update, and on refresh; a different list loaded later marks every save
 pub fn character_data_loaded<T: Serialize>(skins: &[T]) {
     let now = list_hash(skins);
     if *LOADED.get_or_init(|| now.clone()) != now {
@@ -53,15 +44,14 @@ fn sorted_lines<T: Serialize>(items: &[T]) -> Option<Vec<String>> {
     Some(lines)
 }
 
-/// Pure: a list by its items in their order ("unreadable" for one that cannot be written as JSON). The order counts:
-/// of two rows with one skin id, the later one is the skin a lookup finds.
+/// a list is hashed by its items in order: of two rows with one skin id, the later one is the one a lookup finds
+/// a list that cannot be written as JSON hashes as unreadable
 fn list_hash<T: Serialize>(items: &[T]) -> String {
     use sha2::{Digest, Sha256};
     serde_json::to_vec(items).map_or_else(|_| "unreadable".to_string(), |json| format!("{:x}", Sha256::digest(json)))
 }
 
-/// True when the JSON list saved at `path` holds exactly these items, in any order: saving them again would change
-/// nothing but the file's change time (and, for character data, leave one more backup file a day).
+/// true when the saved JSON holds these items in any order; saving again would change only the file time and add a backup
 pub fn same_list<T: Serialize + DeserializeOwned>(path: &Path, items: &[T]) -> bool {
     let saved = std::fs::read(path).ok().and_then(|b| serde_json::from_slice::<Vec<T>>(&b).ok()).and_then(|saved| sorted_lines(&saved));
     saved.is_some() && saved == sorted_lines(items)
@@ -73,9 +63,7 @@ struct Saved<M> {
     entries: M,
 }
 
-/// The saved entries (an empty map when the build or character data changed), also those of mods no longer at their
-/// path: the first full scan moves the ones renamed or moved while the app was closed (main_tauri.rs
-/// details_after_scan), and the rest leave memory a little later (the save loop).
+/// the saved entries, including those of mods moved while the app was closed; the first full scan moves them, the rest leave memory later
 pub fn load<T: DeserializeOwned>() -> HashMap<PathBuf, T> {
     std::fs::read(file()).map(|b| parse(&b, &stamp())).unwrap_or_default()
 }
@@ -97,9 +85,8 @@ pub fn take_dirty() -> bool {
     DIRTY.swap(false, Ordering::Relaxed)
 }
 
-/// Written beside the file, then swapped in, so a crash mid-write never leaves half a cache. With `drop_gone` (the mods
-/// folder is reachable), entries of files no longer there stay out (memory keeps them until the save loop finds them
-/// gone twice, for main_tauri.rs adopt_moved_details).
+/// written beside the file and swapped in, so a crash never leaves a half cache
+/// with drop_gone, entries of files that are gone stay out (memory keeps them until the save loop finds them gone twice)
 pub fn save<T: Serialize>(entries: &HashMap<PathBuf, T>, drop_gone: bool) {
     let kept: HashMap<&PathBuf, &T> = entries.iter().filter(|(p, _)| !drop_gone || p.exists()).collect();
     if kept.is_empty() && !entries.is_empty() {

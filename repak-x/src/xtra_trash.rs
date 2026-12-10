@@ -1,9 +1,5 @@
-//! repakxtra: deleting a mod moves its files to a trash folder so the delete can be undone.
-//! The trash lives in the app data dir, not under ~mods, because the game loads paks in
-//! subfolders too. Each deletion gets its own folder trash\<id> (the frontend's id, or a fresh
-//! one), so Undo restores exactly that deletion's files. Entries older than KEEP are purged at start (after the changes a
-//! crash cut short are put back), on the next delete, and when Recently deleted opens, but never one that such a change's
-//! plan still names (xtra_journal.rs); flat `<name>` + `<name>.from` pairs from older builds only expire.
+//! repakxtra: a deleted mod's files go to their own folder in app data, not under ~mods (the game loads subfolder paks), so Undo restores exactly them
+//! Entries past a week go at start (after recovery), on a delete, and when Recently deleted opens, but never one a journaled change still names
 
 use std::fs;
 use std::io;
@@ -11,8 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-/// Held by delete_mod, delete_folder, restore_trashed_mods, and a folder's rename or move and a mod's move to a folder
-/// while they move files (none of them holds the settings meanwhile).
+/// held while a delete, restore or folder move moves files. None of them holds the settings meanwhile
 pub(crate) static ONE_MOVE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 const KEEP: Duration = Duration::from_secs(7 * 24 * 3600);
@@ -33,8 +28,7 @@ fn move_file(from: &Path, to: &Path) -> io::Result<()> {
     move_file_if(from, to, true, &|| Ok(()))
 }
 
-/// Moves `from` to `to`. Across drives that is a copy, which can take a while, then a delete: `allowed` is asked once more
-/// in between, right before the file that goes is gone. `to` only ever shows up whole.
+/// across drives a move is copy then delete, with allowed asked again before the original goes; to only ever appears whole
 pub(crate) fn move_file_if(from: &Path, to: &Path, same_drive: bool, allowed: &dyn Fn() -> io::Result<()>) -> io::Result<()> {
     if to.exists() {
         // a rename would replace it, also in an undo: a file that took the name meanwhile is never lost
@@ -45,8 +39,8 @@ pub(crate) fn move_file_if(from: &Path, to: &Path, same_drive: bool, allowed: &d
     }
     let id = crate::xtra_galacta::id_before_copy(from);
     let part = part_of(to);
-    // whole on the disk before it has its name, and its name before the original goes, or a power loss could leave half a
-    // file there, or take both. A file already under the part's name is never touched (repakxtra: not this run's)
+    // the copy is whole on disk before it takes its name, and named before the original goes, so a power loss cannot leave half a file
+    // A file already under the part's name is never touched, since it is not this run's
     crate::xtra_bundle::copy_new(from, &part)?;
     let copied = sync(&part).and_then(|()| allowed()).and_then(|()| name_copy(&part, to));
     if let Err(e) = copied {
@@ -72,8 +66,7 @@ fn is_record(p: &Path) -> bool {
     p.extension().is_some_and(|x| x == "from") && !Path::new(&format!("{}.from", p.display())).exists()
 }
 
-/// Whether the trash's `file` is what was at `home` (a change can replace a file of one name in two folders). A record that
-/// cannot be read, or that a power loss left unwritten, says nothing against it.
+/// whether the trashed file is what was at home; an unreadable or unwritten record says nothing against it
 pub(crate) fn was_at(file: &Path, home: &Path) -> bool {
     let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_lowercase());
     fs::read_to_string(format!("{}.from", file.display())).map_or(true, |from| name(Path::new(&from)) != name(home) || crate::xtra_bundle::same_name(Path::new(&from), home))
@@ -83,8 +76,7 @@ fn gone(p: &Path) -> bool {
     matches!(p.try_exists(), Ok(false))
 }
 
-/// Reserves the folder for one deletion (one delete_mod call). A supplied id that already exists
-/// is an error before anything moves.
+/// reserves one deletion's folder; a supplied id that already exists is an error before anything moves
 pub fn reserve(id: Option<String>) -> Result<PathBuf, String> {
     reserve_in(&trash_dir(), id)
 }
@@ -131,8 +123,7 @@ pub(crate) fn discard_as(dir: &Path, path: &Path, home: &Path) -> io::Result<()>
     if to.exists() {
         return Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("{} is already in the trash", to.display())));
     }
-    // The .from sidecar records where to restore to; written first, so trashed data always has one.
-    // create_new: never overwrite a prior entry
+    // the .from record is written first and never overwritten, so trashed data always has a place to restore to
     let mut record = fs::OpenOptions::new().write(true).create_new(true).open(&sidecar)?;
     // a mod's is on the disk before its file moves: without it a power loss would leave a file that Restore cannot place
     let synced = |record: &fs::File| if crate::xtra_lock::is_mod_file(home) { record.sync_all() } else { Ok(()) };
@@ -142,8 +133,7 @@ pub(crate) fn discard_as(dir: &Path, path: &Path, home: &Path) -> io::Result<()>
         return Err(e);
     }
     drop(record);
-    // the mod's other files can be gone already, so it is asked by its name in the library (xtra_lock.rs)
-    // (a readme is no mod, and goes with its folder)
+    // the mod's other files may be gone already, so the lock is asked by its library name; a readme goes with its folder
     let moved = move_file_if(path, &to, true, &|| if crate::xtra_lock::is_mod_file(path) { crate::xtra_lock::change_io(&[path]) } else { Ok(()) });
     if let Err(e) = moved {
         // An unused sidecar would block restoring the rest of this deletion (also of a file that is gone meanwhile)
@@ -155,8 +145,7 @@ pub(crate) fn discard_as(dir: &Path, path: &Path, home: &Path) -> io::Result<()>
     Ok(())
 }
 
-/// Undoes one `discard`: moves the file back to `path` and drops its record. Used when a replacement that trashed the
-/// old files fails before the new ones are in place.
+/// moves a discarded file back to its path and drops its record, when a replacement fails before the new files are in
 pub fn put_back(dir: &Path, path: &Path) -> io::Result<()> {
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     move_file(&dir.join(&name), path)?;
@@ -197,8 +186,8 @@ pub(crate) fn set_aside(dir: &Path, path: &Path, home: &Path) -> io::Result<()> 
     discard_as(dir, path, home)
 }
 
-/// Discards every one of `paths` into `dir`, or none: when one cannot move, the ones before it are put back, so a mod
-/// never ends half in Recently deleted. The error names the file that stopped it (and any that could not go back).
+/// discards all paths or none: the ones already moved go back, so a mod never ends half in Recently deleted
+/// The error names the file that stopped it, and any that could not go back
 pub fn discard_all(dir: &Path, paths: &[&Path]) -> Result<(), (PathBuf, io::Error)> {
     if let (Some(first), Err(e)) = (paths.first(), crate::xtra_lock::change_io(paths)) {
         release_if_empty(dir);
@@ -215,7 +204,6 @@ pub fn discard_all(dir: &Path, paths: &[&Path]) -> Result<(), (PathBuf, io::Erro
     Ok(())
 }
 
-/// What a folder delete did.
 #[derive(serde::Serialize, Debug)]
 pub struct DeletedFolder {
     /// its deletions, so the frontend's Undo can put the whole folder back (restore recreates the folders the files came from)
@@ -224,10 +212,8 @@ pub struct DeletedFolder {
     pub stayed: Option<String>,
 }
 
-/// Deleting a mods subfolder: every file in it (and in its subfolders) goes to the trash first, one deletion per folder
-/// so files with the same name in two folders never collide, then the empty folders go, the deepest first. Only what was
-/// listed before the first move is ever touched: a file that arrives meanwhile keeps its folder. Anything that stops it
-/// puts back what already moved, so the folder is as it was.
+/// a mod's subfolder files go to the trash one deletion per folder, so same-named files never collide, then the empty folders go, deepest first
+/// Only files listed before the first move are touched, so a file that arrives meanwhile keeps its folder. A stop puts back what moved
 pub fn discard_tree(folder: &Path) -> Result<DeletedFolder, String> {
     discard_tree_in(&trash_dir(), folder)
 }
@@ -275,8 +261,8 @@ fn file_name(p: &Path) -> String {
     p.file_name().unwrap_or_default().to_string_lossy().into_owned()
 }
 
-/// The folders of a tree with their files, each before the ones in it, and its links. file_type() does not follow them: a
-/// junction or symlink inside is never walked into (its target may be outside ~mods).
+/// lists the folders with their files, each folder before the ones inside it, and its links
+/// file_type does not follow links, so a junction or symlink is listed but never walked into: its target may lie outside ~mods
 fn list_tree(folder: &Path, dirs: &mut Vec<(PathBuf, Vec<PathBuf>)>, links: &mut Vec<PathBuf>) -> Result<(), String> {
     let unread = |e: io::Error| format!("{} could not be read ({e}). Nothing was changed.", file_name(folder));
     let (mut files, mut subs) = (Vec::new(), Vec::new());
@@ -321,8 +307,7 @@ fn put_all_back(dir: &Path) -> Vec<String> {
     stuck
 }
 
-/// Removes a folder (or a link to one) only when nothing is in it, also a read-only one (Windows marks a folder with its
-/// own icon so).
+/// removes a folder or link only when empty, including read-only ones, which Windows marks with a custom icon
 fn remove_empty(d: &Path) -> io::Result<()> {
     fs::remove_dir(d).or_else(|e| {
         let mut p = fs::symlink_metadata(d)?.permissions();
@@ -363,8 +348,7 @@ fn too_old(t: SystemTime) -> bool {
     SystemTime::now().duration_since(t).map_or(false, |age| age > KEEP)
 }
 
-/// When a deletion happened: its oldest .from record (written as the files moved, and kept by a rename into a folder),
-/// else the folder's own time.
+/// when a deletion happened: its oldest .from record, else the folder's own time
 fn deleted_at(dir: &Path) -> Option<SystemTime> {
     // (of a file that is there: anything else is no record of this deletion's time)
     let records = fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).filter(|p| is_record(p) && !gone(&p.with_extension("")));
@@ -372,8 +356,7 @@ fn deleted_at(dir: &Path) -> Option<SystemTime> {
         .or_else(|| fs::metadata(dir).and_then(|m| m.modified()).ok())
 }
 
-/// At start, after xtra_journal::recover: deletions past KEEP go even when nothing is deleted or Recently deleted is not
-/// opened for a while.
+/// at start, after recovery, deletions past their keep time go even when nothing else is deleted
 pub(crate) fn purge_expired() {
     purge_old(&trash_dir());
 }
@@ -403,15 +386,14 @@ pub(crate) fn purge_in(root: &Path, needed: Needed) {
                 let _ = fs::remove_dir_all(&path);
             }
         } else if path.extension().map_or(false, |x| x == "from") && expired(&path) {
-            // legacy flat pair from builds before per-deletion folders
+            // older builds wrote the pair flat, without a folder per deletion
             let _ = fs::remove_file(path.with_extension(""));
             let _ = fs::remove_file(&path);
         }
     }
 }
 
-/// One deletion in the trash, for Settings > Recently deleted: its id, where its files were (the .pak first, for the
-/// mod's name), their total size, and when it was deleted (seconds since 1970; it is purged KEEP later).
+/// one deletion for Recently deleted: its id, original location, total size, and deletion time in Unix seconds
 #[derive(serde::Serialize, Debug)]
 pub struct TrashedMod {
     id: String,
@@ -442,8 +424,7 @@ fn mod_stem(name: &str) -> String {
     s
 }
 
-/// Flat `<name>` + `<name>.from` pairs from older builds move into one folder per mod, so they list, restore and empty
-/// like every other deletion. The rename keeps each record's time, so they still expire 7 days after their delete.
+/// older flat name pairs move into one folder per mod, keeping their times so they still expire seven days after the delete
 fn adopt_flat(root: &Path) {
     let mut by_mod: std::collections::BTreeMap<String, Vec<PathBuf>> = Default::default();
     for e in fs::read_dir(root).into_iter().flatten().flatten() {
@@ -460,7 +441,7 @@ fn adopt_flat(root: &Path) {
             let (Some(t), Some(s)) = (trashed.file_name(), sidecar.file_name()) else { continue };
             // the data first: a record never points at data that stayed behind
             if crate::xtra_bundle::move_new(&trashed, &dir.join(t)).is_ok() && crate::xtra_bundle::move_new(&sidecar, &dir.join(s)).is_err() {
-                let _ = crate::xtra_bundle::move_new(&dir.join(t), &trashed); // put it back beside its record
+                let _ = crate::xtra_bundle::move_new(&dir.join(t), &trashed);
             }
         }
         release_if_empty(&dir);
@@ -484,7 +465,7 @@ fn list_in(root: &Path) -> Vec<TrashedMod> {
             }
             let Ok(original) = fs::read_to_string(&sidecar) else { continue };
             if original.trim_matches('\0').is_empty() && gone(&sidecar.with_extension("")) {
-                continue; // it says nothing (restore_from)
+                continue;
             }
             size += fs::metadata(sidecar.with_extension("")).map_or(0, |m| m.len());
             paths.push(original);
@@ -533,12 +514,11 @@ fn empty_in(root: &Path, ids: &[String], needed: Needed) -> Result<usize, String
     }
 }
 
-/// Puts back every file of the given deletions (ids from delete_mod), each where it was deleted from. Not while Repak X
-/// is open, nor while the game has one of them locked (xtra_lock.rs, as for every other mod change).
+/// puts the given deletions back where they came from; not while Repak X is open or the game has one of them locked
 #[tauri::command]
 pub async fn restore_trashed_mods(ids: Vec<String>, mode: Option<String>, state: tauri::State<'_, std::sync::Arc<std::sync::Mutex<crate::AppState>>>) -> Result<usize, String> {
-    // one delete or restore at a time, waited for: a folder delete still copying to another drive would take what is put back
-    // into it along, and a renamed folder would be missing under it. Every other mod change goes on beside it, as before
+    // one delete or restore at a time, waited for, so a folder still copying to another drive cannot take restored files along
+    // Every other mod change goes on beside it
     let _one = ONE_MOVE.lock().await;
     let _mutation = crate::xtra_mutation::edit()?;
     crate::xtra_identity::upstream_guard()?; // Undo moves files back into the mods folder: not while Repak X is open
@@ -546,8 +526,8 @@ pub async fn restore_trashed_mods(ids: Vec<String>, mode: Option<String>, state:
     crate::blocking(move || restore_with_tags(&trash_dir(), &ids, mode.as_deref(), Some(&state))).await // a copy from another drive takes a while
 }
 
-/// `mode` answers a name taken in the mods folder since the delete (xtra_ops::place): "replace" sends the mod there to
-/// Recently deleted, "keep_both" restores this one as "Name (1)". Without one that is a collision error.
+/// mode answers a name taken in the mods folder since the delete: replace sends the mod there to Recently deleted, keep_both restores it as Name (1)
+/// Without a mode, a taken name is a collision error
 #[cfg(test)]
 fn restore_from(root: &Path, ids: &[String], mode: Option<&str>) -> Result<usize, String> {
     restore_with_tags(root, ids, mode, None)
@@ -557,9 +537,7 @@ fn restore_with_tags(root: &Path, ids: &[String], mode: Option<&str>, state: Opt
     if let Some(bad) = ids.iter().find(|id| !valid_id(id)) {
         return Err(format!("Invalid trash id: {bad}"));
     }
-    // Every deletion's records first, so a name taken again stops the restore before any file moves (a retry with the
-    // user's answer then restores all of them, not the rest of a half-done Undo)
-    // one at a time: two restores of one name would each find it free
+    // every deletion's records are checked first, so a taken name stops the restore before any file moves. One restore at a time
     static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let mut plans = Vec::new();
@@ -572,8 +550,7 @@ fn restore_with_tags(root: &Path, ids: &[String], mode: Option<&str>, state: Opt
         }
         let mut records: Vec<(PathBuf, PathBuf, PathBuf)> = Vec::new(); // (sidecar, trashed, original)
         let mut problem = None;
-        // records without their file: the delete was cut short before it moved (it is in the library), or it is lost. Neither
-        // keeps the rest from coming back
+        // a record with no file means the delete was cut short or the file is lost; neither stops the rest from coming back
         let mut missing: Vec<(PathBuf, PathBuf)> = Vec::new();
         let mut unwritten: Vec<(PathBuf, PathBuf)> = Vec::new(); // (sidecar, trashed)
         match fs::read_dir(&dir) {
@@ -589,8 +566,7 @@ fn restore_with_tags(root: &Path, ids: &[String], mode: Option<&str>, state: Opt
                         Ok(p) if trashed.is_file() && Path::new(&p).is_absolute() => records.push((sidecar, trashed, PathBuf::from(p))),
                         Ok(_) if trashed.is_file() => unwritten.push((sidecar, trashed)),
                         Ok(p) if matches!(trashed.try_exists(), Ok(false)) && Path::new(&p).is_absolute() => missing.push((sidecar, PathBuf::from(p))),
-                        // a record without a word, of a file that never moved: it says nothing, and goes with its deletion (an
-                        // empty deleted file can look like one)
+                        // a record with no path, of a file that never moved, says nothing and goes with its deletion. An empty file can look like one
                         Ok(p) if matches!(trashed.try_exists(), Ok(false)) && p.trim_matches('\0').is_empty() => {}
                         Ok(_) => problem = Some(format!("{} cannot be read in the trash", trashed.display())),
                         Err(e) => problem = Some(format!("{}: {e}", sidecar.display())),
@@ -609,12 +585,10 @@ fn restore_with_tags(root: &Path, ids: &[String], mode: Option<&str>, state: Opt
                 None => problem = problem.or(Some(format!("Where {} was is not known. It stays in {}.", file_name(&trashed), dir.display()))),
             }
         }
-        // a delete to another drive that was cut short after it copied a file: the same file is still in its place. Only when
-        // that can be so for all of its mod (every container has the same .pak)
+        // a cut-short cross-drive delete leaves a copy in place, so a file counts as restored only when every container matches the .pak
         let same = |r: &(PathBuf, PathBuf, PathBuf)| crate::xtra_datadir::same_content(&r.1, &r.2);
         let of = |o: &Path| crate::xtra_bundle::companion(o, "pak").to_string_lossy().to_lowercase();
-        // (a main file there under its other name, on or off, with containers of this deletion is another copy of it. Without
-        // them it is the other one of a pair that shares its containers, which a delete leaves alone)
+        // a main file under another name, with this deletion's containers, is another copy of it; without them it is a pair's other half, left alone
         let mains = |o: &Path| ["pak", "bak_repak", "pak_disabled", "pak.bak_repak"].map(|x| crate::xtra_bundle::companion(o, x));
         let others: std::collections::HashSet<String> = records.iter()
             .filter(|r| (r.2.exists() && !same(r)) || (crate::xtra_bundle::is_main(&r.2) && records.iter().any(|o| o.2.exists() && o.2 != r.2 && of(&o.2) == of(&r.2)) && mains(&r.2).iter().any(|m| m.exists() && !crate::xtra_bundle::same_name(m, &r.2))))
@@ -700,7 +674,7 @@ fn restore_with_tags(root: &Path, ids: &[String], mode: Option<&str>, state: Opt
         }
         restored += records.len();
         for (sidecar, original) in missing {
-            let copy = sidecar.with_extension(""); // of one that never left
+            let copy = sidecar.with_extension("");
             if gone(&copy) || (crate::xtra_datadir::same_content(&copy, &original) && fs::remove_file(&copy).is_ok()) {
                 let _ = fs::remove_file(sidecar);
             }
@@ -757,10 +731,8 @@ struct NotRestored {
     partly: bool,
 }
 
-/// Puts one deletion's files back, all of them or none. From another drive they are copied beside their places first (which
-/// can take a while), then the lock is asked again, then only renames in one folder are left, the .pak last: the game never
-/// sees half a mod. Each file's record goes as the file does, so after a crash part way the rest can still be restored.
-/// `records`: (sidecar, trashed, original).
+/// puts a deletion back whole or not at all: cross-drive copies go first, the lock is asked again, then only same-folder renames remain, the .pak last
+/// Each file's record goes as the file does, so after a crash part way the rest can still be restored
 fn restore_whole(records: &[(PathBuf, PathBuf, PathBuf)], same_drive: bool) -> Result<(), NotRestored> {
     let mut order: Vec<&(PathBuf, PathBuf, PathBuf)> = records.iter().collect();
     order.sort_by_key(|r| crate::xtra_bundle::is_main(&r.2));
@@ -793,8 +765,8 @@ fn restore_whole(records: &[(PathBuf, PathBuf, PathBuf)], same_drive: bool) -> R
             made.iter().rev().for_each(|d| { let _ = fs::remove_dir(d); }); // only an empty one goes
         }
     };
-    // a copied file's original leaves the trash after it: one a program holds there stops the restore now, or it would stay
-    // behind as a deletion of a single file of the mod
+    // a copied file's original leaves the trash after it, so one a program holds there stops the restore now
+    // Otherwise it would stay behind as a deletion of a single file of the mod
     let free = || records.iter().filter(|r| parts.contains_key(r.2.as_path())).find(|r| crate::xtra_lock::is_open(&r.1))
         .map_or(Ok(()), |r| Err(crate::xtra_ops::locked(format!("{} is open in another program, so it cannot leave Recently deleted. Nothing was changed.", r.1.display()))));
     if let Err(error) = staged.and_then(|()| free()).and_then(|()| crate::xtra_lock::change(&mods_of(records))) {
@@ -849,8 +821,7 @@ fn restore_whole(records: &[(PathBuf, PathBuf, PathBuf)], same_drive: bool) -> R
     Err(NotRestored { error: format!("It was restored, but these copies could not be taken out of Recently deleted: {}.", left.join(", ")), partly: true })
 }
 
-/// Each mod (files sharing a folder and name) whose name is taken again gets its new place once: `place` moves the mod
-/// there aside (replace) or finds the next free name (keep both), and every file of the set follows that name.
+/// a mod whose name is taken again gets one new place: replace moves the old mod aside, keep both finds a free name, and every file follows it
 fn retarget(records: &mut [(PathBuf, PathBuf, PathBuf)], mode: &str, aside: &mut Vec<crate::xtra_ops::Aside>) -> Result<(), String> {
     let mut done: std::collections::HashMap<(PathBuf, String), String> = std::collections::HashMap::new();
     let key = |o: &Path| (o.parent().map(Path::to_path_buf).unwrap_or_default(), crate::xtra_bundle::stem(&o.file_name().unwrap_or_default().to_string_lossy()).to_lowercase());
@@ -1448,7 +1419,7 @@ mod tests {
         assert!(pak.exists() && ucas.exists() && !dir.exists());
         let dir = reserve_in(&trash, Some("a2".into())).unwrap();
         discard(&dir, &pak).unwrap();
-        fs::write(dir.join("M_9999999_P.ucas.from"), "").unwrap(); // or before it wrote it
+        fs::write(dir.join("M_9999999_P.ucas.from"), "").unwrap();
         assert_eq!(restore_from(&trash, &["a2".into()], None).unwrap(), 1);
         assert!(pak.exists() && list_in(&trash).is_empty());
         fs::remove_dir_all(dir).unwrap();
@@ -1551,7 +1522,6 @@ mod tests {
         assert_eq!(restore_from(&root, &d.ids, None).unwrap(), 4);
         assert!(as_before() && !root.join(&d.ids[0]).exists());
         assert!(files.iter().all(|(f, _)| fs::metadata(hulk.join(f)).unwrap().modified().unwrap() < SystemTime::now() - KEEP), "a renewal dates the records only");
-        // and an undo of it
         let dir = reserve_in(&root, None).unwrap();
         files.iter().for_each(|(f, _)| discard(&dir, &hulk.join(f)).unwrap());
         assert!(put_all_back(&dir).is_empty() && as_before() && !dir.exists());
@@ -1628,7 +1598,6 @@ mod tests {
         assert!(err.contains("[collision]"), "{err}");
         assert_eq!(fs::read(two.join("M_9999999_P.pak")).unwrap(), b"second");
         assert!(two.join("M_9999999_P.pak.from").exists());
-        // Keep both: the deleted copy comes back beside the one there now
         assert_eq!(restore_from(&trash, &["two".into()], Some("keep_both")).unwrap(), 1);
         assert_eq!(fs::read(&pak).unwrap(), b"first");
         assert_eq!(fs::read(pak.with_file_name("M (1)_9999999_P.pak")).unwrap(), b"second");

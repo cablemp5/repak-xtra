@@ -1,8 +1,4 @@
-//! repakxtra: generated mod previews. The generator (`mod_previews.py`, with Cue4Export and Blender) comes from the
-//! preview kit (xtra_kit.rs), on every PC, and writes one image per mod to
-//! %APPDATA%\repakxtra\previews\<mod key>.png (an animated <mod key>.webp for animation mods). This module serves those
-//! files and runs the generator for the mods you pick (details panel button, the selection bar's Previews button, a
-//! loadout's Generate previews).
+//! repakxtra: generated mod previews come from the preview kit's generator, one image per mod in the app data folder; this module serves and runs them
 
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -10,8 +6,8 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, State};
 
-/// Who works in the preview kit's folders right now: a preview run, a kit install or removal, or the PC check. One at a
-/// time, so an install never replaces files a render or the check is using, and two installs never share a side folder.
+/// one owner at a time in the kit's folders, so an install never replaces files a render or check is using
+/// The reservation lasts until it is dropped, on every path, panics included
 static OWNER: Mutex<Option<&'static str>> = Mutex::new(None);
 
 /// The reservation: whoever holds it owns the kit's folders until it is dropped (on every path, panics included).
@@ -95,8 +91,7 @@ pub(crate) fn previews_dir() -> PathBuf {
     crate::app_dir().join("previews")
 }
 
-/// (kit folder to run in, python, script): the installed preview kit. Without one a PC makes no previews; the
-/// developer's PC too, so Setup always says where its kit came from (a file or GitHub).
+/// the installed kit's folder, python and script; without a kit no PC makes previews, the developer's included
 fn generator() -> Option<(PathBuf, PathBuf, PathBuf)> {
     let kit = crate::xtra_kit::installed_kit()?;
     Some((kit.clone(), kit.join(r"python\python.exe"), kit.join(r"previews\mod_previews.py")))
@@ -114,8 +109,7 @@ pub(crate) fn valid_key(key: &str) -> bool {
     !key.is_empty() && !key.contains(['/', '\\', ':']) && !key.contains("..")
 }
 
-/// A mod file's preview key, as the frontend's nameKey and the kit's mod_key make it: the name without its on or off
-/// extension, a `_disabled`, and its `_<digits>_P` priority suffixes. A leading ! stays.
+/// must match the frontend's nameKey and the kit's mod_key: the name without on or off extension, _disabled, or priority suffixes; a leading ! stays
 pub(crate) fn mod_key(path: &Path) -> String {
     let mut s = crate::xtra_bundle::stem(path.file_name().and_then(|n| n.to_str()).unwrap_or_default());
     if let Some(i) = s.len().checked_sub(9).filter(|&i| s.get(i..).is_some_and(|t| t.eq_ignore_ascii_case("_disabled"))) {
@@ -135,9 +129,7 @@ pub fn reserve_rename() -> Result<Hold, String> {
     reserve("rename").map_err(busy_text)
 }
 
-/// repakxtra: a mod's previews follow it to a new key (a Special (!) change renames the mod, and the key keeps the !).
-/// When `keep_old` is true (another installed mod still uses `old`), previews are copied rather than moved.
-/// Returns a rollback handle so the caller can undo the preview migration if the pak rename fails.
+/// repakxtra: a renamed mod's previews follow its new key, copied rather than moved when the old key is still used, with a rollback if the rename fails
 pub struct PreviewMigration {
     dir: PathBuf,
     moved: Vec<(PathBuf, PathBuf)>,
@@ -196,10 +188,8 @@ fn copy_entry(src: &Path, dst: &Path) -> Result<(), String> {
     }
 }
 
-/// Its pictures, other forms (<key>@2), record, 3D export, and sounds, and its index.json entry. Only these exact
-/// names: "Skin.v2.png" is another mod's preview, not one of "Skin". Never touches the shared index.json catalog, checks
-/// whether `new` already has an entry in index.json before moving any asset files, rolls back all asset changes on any
-/// error (including catalog write/rename), and writes index.json atomically.
+/// moves the key's pictures, other forms, record, 3D export, sounds and index.json entry by exact names only ('Skin.v2.png' is another mod's preview),
+/// rolling back all asset changes on any error Checks that the new key has no index.json entry before any asset moves, and writes index.json atomically
 fn migrate_key_in(dir: &Path, old: &str, new: &str, keep_old: bool) -> Result<Option<PreviewMigration>, String> {
     if !dir.is_dir() {
         return Ok(None);
@@ -290,8 +280,7 @@ fn migrate_key_in(dir: &Path, old: &str, new: &str, keep_old: bool) -> Result<Op
     }))
 }
 
-/// A preview is a PNG, an animated WebP for animation mods (a clip on a gray model), or a WebM for KO prompt mods
-/// (xtra_ko.rs: the app records those, so they play on one clock).
+/// PNG, animated WebP for animation mods, or WebM for KO prompt mods, which the app records so they play on one clock
 const PREVIEW_EXTS: [&str; 3] = [".png", ".webp", ".webm"];
 
 #[tauri::command(async)]
@@ -310,8 +299,7 @@ pub fn list_mod_previews() -> Vec<String> {
     keys
 }
 
-/// Each key's preview file name and change time, in one read of the folder: the newest of its PNG, WebP, and WebM (the
-/// generator removes the others, but a run that was stopped mid-way may leave two). Same time: the later of PREVIEW_EXTS.
+/// one folder read gives each key's newest preview; a stopped run can leave two, and a tie goes to the later PREVIEW_EXTS
 fn newest_previews(dir: &std::path::Path) -> std::collections::BTreeMap<String, (std::time::SystemTime, usize, String)> {
     let mut newest = std::collections::BTreeMap::new();
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
@@ -325,8 +313,7 @@ fn newest_previews(dir: &std::path::Path) -> std::collections::BTreeMap<String, 
     newest
 }
 
-/// Deletes the combined renders of loadouts that are gone for good (each key's image, before picture, animation, other
-/// forms and member list). Only loadout keys: a mod's preview is never removed here. Returns how many files went.
+/// removes the combined renders of deleted loadouts only, never a mod's preview; returns how many files went
 #[tauri::command(async)]
 pub fn delete_loadout_previews(keys: Vec<String>) -> usize {
     let dir = previews_dir();
@@ -340,9 +327,8 @@ pub fn delete_loadout_previews(keys: Vec<String>) -> usize {
         .count()
 }
 
-/// Every preview's file name and change time (ms) by key, and the folder they are in, read in one call: the window loads
-/// the pictures as files (Tauri's asset protocol, scoped to this folder in tauri.conf.json), not as bytes through the
-/// command bridge. The time goes into the picture's address, so a re-rendered preview is never served from cache.
+/// pictures load as files, not bytes through the bridge, and their change time goes in the address so a re-render is never served from cache
+/// The asset protocol scope in tauri.conf.json must cover this folder
 #[tauri::command(async)]
 pub fn list_preview_files() -> serde_json::Value {
     let dir = previews_dir();
@@ -358,8 +344,7 @@ pub fn list_preview_files() -> serde_json::Value {
     serde_json::json!({ "dir": dir.to_string_lossy(), "files": files, "covers": covers })
 }
 
-/// A loadout's combined render (`set`), from the generator's <set>.json: `covers`, the mods it shows (empty when there
-/// is none), and `members`, the installed mods it was rendered for (null for renders older than that record).
+/// a loadout's combined render: covers are the mods it shows, members the installed mods it was made for (null for older renders)
 #[tauri::command(async)]
 pub fn get_preview_covers(key: String) -> serde_json::Value {
     let v = if valid_key(&key) {
@@ -374,9 +359,7 @@ pub fn get_preview_covers(key: String) -> serde_json::Value {
     serde_json::json!({ "covers": list("covers").unwrap_or_default(), "members": list("members") })
 }
 
-/// Which previews belong to emotes, from the generator's index.json: `anim` {mod key: [emote]} for animation previews
-/// and `audio` {mod key: [emote]} for sound mods whose emote sounds it saved (custom/emoteSound.ts pairs them on hover).
-/// An emote is "<hero>-<item index>", like "1026-205".
+/// maps animation and sound previews to emotes as '<hero>-<item index>'; sound mods only when they saved the emote's sounds
 #[tauri::command(async)]
 pub fn get_preview_emotes() -> serde_json::Value {
     let index: serde_json::Value = std::fs::read_to_string(previews_dir().join("index.json"))
@@ -413,13 +396,7 @@ pub fn get_preview_audio(key: String, emote: String) -> Result<tauri::ipc::Respo
         .map_err(|e| e.to_string())
 }
 
-/// One line of the generator's output as (event, key): "PREVIEW <key>" after writing a PNG, "PREVIEW_NONE <key>" when
-/// there is nothing to show, "PREVIEW_IN <key>" for a mod the loadout's combined render shows, "PREVIEW_FAIL <key>" when
-/// it failed (its last good preview stays), "PREVIEW_WARN <key>" when a mod could not be read (encrypted with a key
-/// other than the game's, so a render would not show it), "PREVIEW_STAGE <step>" for what it is doing now (kit v8: read,
-/// mount, unpack, export, materials, pose, render, finish, ui, vfx, anim, sound; kit v9 adds skins, table, blender,
-/// shading, glow, clips, rig and webp, with Blender's own steps passed on as it renders; custom/previewStages.ts has the
-/// words), and "PREVIEW_BUSY" (no key) when another generator holds the lock.
+/// reads one generator line as (event, key); the step names live in custom/previewStages.ts, and PREVIEW_BUSY means another generator holds the lock
 fn parse_line(line: &str) -> Option<(&'static str, Option<String>)> {
     if line.trim() == "PREVIEW_BUSY" {
         return Some(("mod-previews-busy", None));
@@ -436,13 +413,8 @@ fn parse_line(line: &str) -> Option<(&'static str, Option<String>)> {
     .find_map(|(prefix, event)| line.strip_prefix(prefix).map(|k| (event, Some(k.trim().to_string()))))
 }
 
-/// Renders previews for the given mods (`jobs` = [folder, mod key] pairs) one after another in the background,
-/// replacing existing ones. With `set` (a loadout), its character mods render once together as <set>.png.
-/// Progress: `mod-preview-ready` / `mod-preview-none` / `mod-preview-in` (shown in the set's render) /
-/// `mod-preview-failed` per mod or set, `mod-preview-stage` (what it is doing now), `mod-previews-busy` when another generator (a manual run, or one an earlier
-/// app session left going) holds its lock, `mod-previews-done` (ok) at the end. Ok(false) = this app runs one already.
-/// Unchanged mods and sets report their existing result without rendering; `force` (Regenerate) renders them anyway.
-/// The generator alone owns its lock and the cancel file (it clears a stale Stop once it holds the lock).
+/// renders the picked mods one after another, replacing existing ones; a loadout's mods render once together; unchanged ones are reused unless forced
+/// Returns Ok(false) when this app already runs one; progress arrives as the mod-preview-* events
 #[tauri::command(async)]
 pub fn generate_mod_previews(app: AppHandle, jobs: Vec<(String, String)>, set: Option<String>, force: Option<bool>, state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<bool, String> {
     if let Some(bad) = jobs.iter().map(|(_, k)| k).chain(set.iter()).find(|k| !valid_key(k)) {
@@ -473,15 +445,13 @@ pub fn generate_mod_previews(app: AppHandle, jobs: Vec<(String, String)>, set: O
     if let Some(s) = &set {
         cmd.arg("--set").arg(s);
     }
-    // The generator's own notes and errors go to the app's Logs (scope Previews) and to previews\generator.log; UTF-8
-    // keeps a mod name like "Pokémon" from breaking the result lines
+    // UTF-8 keeps a mod name like Pokémon from breaking the result lines; the generator's notes go to the Logs and generator.log
     let mut log = std::fs::create_dir_all(previews_dir()).and_then(|_| std::fs::File::create(previews_dir().join("generator.log"))).ok();
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
     std::thread::spawn(move || {
         let hold = hold; // the run owns the kit until its generator exits
         let mut ok = false;
-        // The game's newest mappings, fetched like the VFX updater's (at most hourly): the kit's own go stale with each game
-        // update and then misread changed tables, so a skin table mod showed nothing (preview_fixes/app_usmap.py)
+        // the kit's own mappings go stale at each game update and misread changed tables, so the newest game mappings are fetched first
         let _ = tauri::async_runtime::block_on(crate::vfx_updater::commands::vfx_check_usmap_update(false));
         if let Some(usmap) = app_usmap() {
             cmd.env("REPAKXTRA_USMAP", usmap);
@@ -502,8 +472,7 @@ pub fn generate_mod_previews(app: AppHandle, jobs: Vec<(String, String)>, set: O
             }
             Ok(mut child) => {
                 *RUNNING.lock().unwrap() = Some(child.id());
-                // Drained on its own thread (both pipes are read at once); joined below so every line is in the Logs and
-                // generator.log is closed before "done" lets the next run truncate it
+                // stderr drains on its own thread so both pipes are read at once; joined before done, so the next run cannot truncate the log
                 let logger = child.stderr.take().map(|err| std::thread::spawn(move || log_generator(err, log)));
                 if let Some(out) = child.stdout.take() {
                     for line in BufReader::new(out).lines().map_while(Result::ok) {
@@ -531,17 +500,13 @@ pub fn generate_mod_previews(app: AppHandle, jobs: Vec<(String, String)>, set: O
     Ok(true)
 }
 
-/// The per-mod work folders (scratch\work\<key>) a generator that was stopped or crashed left, about 50 MB a mod and
-/// 1.1 GB here. Only while no generator holds scratch\generator.lock (it locks its first byte, msvcrt),
-/// so a manual run's folders stay. scratch\cache (repacked mods, game renders) stays: it makes the next run fast.
-/// At start too: a run that stopped early leaves its folders until the next Generate otherwise.
+/// removes the work folders a stopped run left, only while no generator holds its lock, so a manual run's folders stay
+/// The cache (repacked mods, game renders) stays, since it makes the next run fast
 pub(crate) fn sweep_stale_work() {
     clear_stale_work(&previews_dir().join("work"));
 }
 
-/// The generator's own lock (scratch\generator.lock, it locks its first byte, msvcrt), taken by us: Ok(None) when it was
-/// never made, Err when a generator holds it (this app's, another copy's, or a manual run) or it cannot be opened.
-/// Dropping the file releases it.
+/// takes the generator's lock: Ok(None) when it was never made, Err when any generator holds it; dropping the file releases it
 fn lock_generator_in(scratch: &Path) -> Result<Option<std::fs::File>, ()> {
     match std::fs::OpenOptions::new().read(true).write(true).open(scratch.join("generator.lock")) {
         Ok(f) => f.try_lock().map(|_| Some(f)).map_err(|_| ()),
@@ -555,11 +520,8 @@ pub(crate) fn lock_generator() -> Result<Option<std::fs::File>, String> {
     lock_generator_in(&previews_dir().join("work")).map_err(|_| "Previews are being made (here, in another copy of the app, or by hand). Try again when that is done.".into())
 }
 
-/// Blender and the exporter a preview run leaves open for the next one (preview_fixes/keeper.py, about 3 GB of memory
-/// and the kit's and the game's files held open) end when their state file goes: when the app closes, the game starts,
-/// and before the kit is replaced or removed. `wait`: until they are gone (each keeps an .alive file while it runs), 8 s
-/// at most, for a caller that needs the kit's files free. A preview run under way keeps its helpers until it ends (a
-/// keeper looks for its state file between runs, never in the middle of one): starting the game does not cancel it.
+/// helpers a run leaves open end when their state file goes; wait waits up to 8 s for them to free the kit's files
+/// A run under way keeps its helpers until it ends, so starting the game does not cancel it
 pub(crate) fn stop_kept(wait: bool) {
     let dir = previews_dir().join("work").join("keep");
     let with = |ext: &str| -> Vec<PathBuf> {
@@ -587,8 +549,7 @@ fn clear_stale_work(scratch: &Path) {
     }
 }
 
-/// Copies the generator's stderr to generator.log and the app's Logs: lines that report a failure (an error, a Python
-/// traceback) as errors, the rest (what it rendered, optional assets not in the game) as notes.
+/// copies stderr to generator.log and the Logs, with failure lines as errors and the rest as notes
 pub(crate) fn log_generator(err: std::process::ChildStderr, mut file: Option<std::fs::File>) {
     use std::io::Write;
     let mut traceback = false;
@@ -603,8 +564,7 @@ pub(crate) fn log_generator(err: std::process::ChildStderr, mut file: Option<std
         if text.is_empty() {
             continue;
         }
-        // A Python traceback: its header and indented frames go to the log's details (debug), and the one unindented line
-        // naming the exception, which ends it, is the error. A failed run showed 27 red lines for one error
+        // a Python traceback logs its frames as debug and only the final exception line as the error, so one failure is one red line
         let starts = text.starts_with("Traceback");
         let in_traceback = traceback || starts;
         traceback = in_traceback && (starts || line.starts_with(char::is_whitespace));
@@ -618,8 +578,7 @@ pub(crate) fn log_generator(err: std::process::ChildStderr, mut file: Option<std
     }
 }
 
-/// `text` with the game's key replaced: a tool's command line the kit logged can carry it, and the Logs and
-/// generator.log go into bug reports.
+/// the game's key is replaced in text, since a logged command line can carry it into bug reports
 fn hide_key(text: &str) -> String {
     let key = crate::install_mod::AES_KEY_HEX.trim_start_matches("0x").to_ascii_lowercase();
     let mut out = text.to_string();
@@ -629,17 +588,14 @@ fn hide_key(text: &str) -> String {
     out
 }
 
-/// A generator line that reports a failure ("<key>: error: ...", "spec: export failed: ..."), not a note: a count like
-/// "0 failed" stays a note.
+/// a line that reports a failure is an error; a count like '0 failed' stays a note
 fn generator_error(text: &str) -> bool {
     let t = text.to_lowercase();
     let exit = t.find(" exit ").map(|i| &t[i + 6..]).is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit() && c != '0'));
     t.contains(": error") || t.contains("export failed") || t.starts_with("error") || t.contains("exception") || exit
 }
 
-/// Settings > General > Previews: whether new previews get the rim light (preview-rim.json, off until switched on). The
-/// generator reads it as REPAKXTRA_RIM. It is not part of the preview fingerprint: existing previews are never rendered
-/// again for it, the person regenerates the ones they want to see change.
+/// the rim light for new previews only: it is not in the fingerprint, so existing previews stay until regenerated
 fn rim_setting() -> PathBuf {
     crate::app_dir().join("preview-rim.json")
 }
@@ -651,8 +607,7 @@ fn rim_on() -> bool {
         .unwrap_or(false)
 }
 
-/// Settings > Performance > Faster processing, read from the app's saved state: Blender and the exporter a run leaves
-/// open (about 3 GB) wait 5 minutes for the next run with it on and 1 minute with it off (speed.py KEEP_IDLE).
+/// helpers a run leaves open wait 5 minutes for the next run when this is on and 1 minute when off, since each holds about 3 GB
 fn faster_on() -> bool {
     std::fs::read_to_string(crate::app_dir().join("repakxtra-state.json")).ok()
         .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
@@ -673,9 +628,8 @@ pub fn preview_rim_set(on: bool) -> Result<(), String> {
 /// Set by Stop; a run that has not started its generator yet checks it before starting.
 static STOPPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// The newest USMAP the app has downloaded that is not newer than the installed game (the newest of all while the game's
-/// build is unknown). None leaves the kit's own, also when the game is older than every download (newer mappings would
-/// misread its structs).
+/// the newest downloaded USMAP not newer than the installed game (the newest of all while the build is unknown); None leaves the kit's own, including when
+/// the game is older than every download newer mappings would misread an older game's structs
 pub(crate) fn app_usmap() -> Option<PathBuf> {
     use crate::vfx_updater::commands::{extract_usmap_build_number, managed_usmap_dir};
     let game = crate::xtra_vfx::LAST_GAME_CL.load(std::sync::atomic::Ordering::Relaxed);
@@ -693,14 +647,12 @@ pub(crate) fn app_usmap() -> Option<PathBuf> {
     all.iter().filter(|(b, _)| fits(*b)).max_by_key(|(b, _)| *b).map(|(_, p)| p.clone())
 }
 
-/// The generator's command so far (the kit's python and script, run in its folder, with the kit's variables). The error
-/// says what to install.
+/// the generator's command, or an error that says what to install
 pub(crate) fn generator_command(paks: Option<PathBuf>, need_blender: bool) -> Result<Command, String> {
     let Some((root, python, _script)) = generator() else {
         return Err("Previews need the preview kit: install it in Setup.".into());
     };
-    // The app's preview fixes need a kit at least this new: one clear sentence here (renders, the doctor, Rotate in 3D,
-    // and the texture check all start the kit through this), not a fix that cannot find its line
+    // every kit start goes through here, so the version check gives one clear sentence instead of a fix that cannot find its line
     if let Some(v) = crate::xtra_kit::installed_version().filter(|v| *v < crate::xtra_kit::MIN_KIT) {
         return Err(format!("This version needs preview kit {} or newer. Yours is {v}.", crate::xtra_kit::MIN_KIT));
     }
@@ -736,8 +688,7 @@ pub(crate) fn generator_command(paks: Option<PathBuf>, need_blender: bool) -> Re
     }
     let mut cmd = Command::new(&python);
     cmd.arg(runtime.join("runtime.py")).current_dir(&root).env("PYTHONUTF8", "1");
-    // The kit's contract (tools\previews\build_kit.py): where the kit is, the game's Paks folder, a writable work folder
-    // for exports, caches and the lock, and Blender
+    // the kit's contract from build_kit.py: its folder, the game's Paks folder, a writable work folder, and Blender
     cmd.env("REPAKXTRA_KIT", &root).env("REPAKXTRA_WORK", previews_dir().join("work"));
     if let Some(tool) = crate::xtra_uat_cli::cli() {
         cmd.env("REPAKXTRA_UAT", tool);
@@ -755,24 +706,20 @@ pub(crate) fn generator_command(paks: Option<PathBuf>, need_blender: bool) -> Re
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        // CREATE_NO_WINDOW, BELOW_NORMAL_PRIORITY_CLASS: Blender, the exporter, and the tools it starts inherit it, so a
-        // render on every core no longer takes frames from the window (as fast as before on an idle PC)
+        // below-normal priority keeps renders from taking frames from the window; the helpers inherit it
         cmd.creation_flags(0x0800_0000 | 0x0000_4000);
     }
     Ok(cmd)
 }
 
-/// The generator's own check of this PC (`--doctor`): `{ ok, problems: [sentences], blender, ... }`. Setup runs it after
-/// the kit or Blender is installed, so a missing piece is named before the first render fails on it.
+/// the generator's own PC check, run after an install so a missing piece is named before the first render fails
 #[tauri::command]
 pub async fn previews_doctor(state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<serde_json::Value, String> {
     let hold = reserve("doctor").map_err(busy_text)?;
     let paks = state.lock().unwrap().game_path.parent().map(|p| p.to_path_buf());
     let mut cmd = generator_command(paks, false)?; // without Blender the check itself says it is missing
     cmd.arg("--doctor");
-    // The hold lives in the worker: it outlasts this future if the app stops waiting. A run with no DOCTOR line is tried
-    // once more: right after a fresh kit or Blender install the first run can exit early (a fresh PC showed exit 1 while
-    // the kit was fine), and its stderr goes to the Logs so a lasting failure is still explained there
+    // the hold lives in the worker, and a run with no DOCTOR line is retried once, since a fresh install can exit early
     tauri::async_runtime::spawn_blocking(move || {
         let _hold = hold;
         let mut last = String::new();
@@ -798,9 +745,7 @@ fn doctor_line(stdout: &str) -> Option<serde_json::Value> {
 /// The running generator's process id, so Stop can end it (and the Blender it started) at once.
 static RUNNING: std::sync::Mutex<Option<u32>> = std::sync::Mutex::new(None);
 
-/// Stops a run now: ends the generator's whole process tree. Safe mid-render: the generator writes every preview to a
-/// temp file and renames it, and Windows frees its lock when it dies. The cancel file stays as a fallback (the generator
-/// checks it between mods) in case the kill fails.
+/// ends the generator's whole process tree; safe mid-render since renders go to a temp file first, with the cancel file as fallback
 #[tauri::command]
 pub fn cancel_mod_previews() -> Result<(), String> {
     STOPPED.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -813,7 +758,7 @@ pub fn cancel_mod_previews() -> Result<(), String> {
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
-            kill.creation_flags(0x08000000); // CREATE_NO_WINDOW
+            kill.creation_flags(0x08000000);
         }
         // it can take a second: never on the window's thread, which this runs on (so a Stop is never late to the next run)
         std::thread::spawn(move || { let _ = kill.status(); });
@@ -957,8 +902,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The real previews folder, old way (a listing, then each key's three files) against newest_previews: same answer.
-    ///   cargo test -p repak-x --bin REPAK-X preview_index_bench -- --ignored --nocapture
+    /// compares the old listing with newest_previews on the real folder; same answer, run by hand with --ignored
     #[test]
     #[ignore]
     fn preview_index_bench() {

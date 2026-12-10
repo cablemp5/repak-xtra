@@ -1,10 +1,5 @@
-//! repakxtra: Repak X 2.4.0 renames every mod with a space in its name, each space (any whitespace) becoming "_", at its
-//! start and after a Quick Organize install (v2.4.0 main_tauri.rs replace_spaces_in_mod_names), so whatever this app
-//! keeps by name loses its mod. On each scan, data saved under a name no installed mod has follows the one installed mod
-//! whose name is that name with its spaces as "_": tags, previews, and install records here, loadout members in
-//! loadoutIdentity.ts (resolveKeys). Nexus sources need nothing: nexusSource.tsx norm reads a space and "_" as one.
-//! Only a single exact match relinks, and the files keep their new names (Repak X would rename them again). Mods renamed
-//! or moved outside the app any other way (xtra_fingerprints.rs) follow the same path, as `moved` pairs.
+//! repakxtra: Repak X 2.4.0 renames spaces to underscores, so data saved under the old name follows the one mod whose name matches that way
+//! Only a single exact match relinks, and the files keep their new names, since Repak X would rename them again
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -16,9 +11,7 @@ fn respaced(key: &str) -> String {
     format!("{}{}", &key[..at], key[at..].replace(char::is_whitespace, "_"))
 }
 
-/// (old, new) for each stored key that no installed mod has and whose respaced form, or its new key in `moved`, is
-/// exactly one installed mod's key with nothing stored under it yet. `installed` holds one key per installed mod, so a
-/// key there twice is two mods. Two stored keys with one new key relink neither, nor does one stored key with two. Pure.
+/// only a single exact match relinks: two stored keys sharing one new key, or one key told two ways, relink neither
 pub fn pairs<'a>(stored: impl IntoIterator<Item = &'a String>, installed: &[String], moved: &[(String, String)]) -> Vec<(String, String)> {
     let stored: HashSet<&str> = stored.into_iter().map(String::as_str).collect();
     let mut mods: HashMap<&str, usize> = HashMap::new();
@@ -40,20 +33,16 @@ pub fn pairs<'a>(stored: impl IntoIterator<Item = &'a String>, installed: &[Stri
     out
 }
 
-/// The tags' part of `relink`: (whether the state changed, the moves made as (old key, new key)). `found`: the mods found
-/// renamed or moved, the first `fresh` by this scan. `before`: the records before it. A key in `away` (xtra_fingerprints::elsewhere) keeps its tags.
+/// a key another install still has keeps its tags; found holds the renamed or moved mods, the first fresh ones from this scan
 fn follow_tags(s: &mut crate::AppState, root: &Path, paths: &[PathBuf], found: &[(PathBuf, PathBuf)], fresh: usize, before: &crate::xtra_fingerprints::Prints, away: &HashSet<String>) -> (bool, Vec<(String, String)>) {
     let tag_key = |p: &Path| crate::xtra_dupes::key(root, p);
     let tag_keys: Vec<String> = paths.iter().map(|p| tag_key(p)).collect();
     let legacy_keys: Vec<String> = paths.iter().map(|p| crate::get_mod_key(p)).collect();
-    // a mod found renamed onto a gone mod's key by this scan (deleted, its tags kept) takes the key, those tags were
-    // not this file's (a replay keeps the guard: by then the key's tags are the moved mod's own); and an empty list only
-    // holds a key's place while its old tags wait: neither refuses a move there
+    // a renamed mod may take a deleted mod's key, whose tags were not its own; an empty list only holds the key's place for old tags
     let tag_moves: Vec<(String, String)> = found.iter().map(|(o, n)| (tag_key(o), tag_key(n))).collect();
     let taken: HashSet<&String> = tag_moves[..fresh].iter().filter(|(o, _)| s.mod_tags_by_key.get(o).is_some_and(|t| !t.is_empty())).map(|(_, n)| n).filter(|n| !away.contains(*n)).collect();
     let held: Vec<String> = s.mod_tags_by_key.iter().filter(|(k, t)| !t.is_empty() && !taken.contains(k)).map(|(k, _)| k.clone()).collect();
-    // and an untagged mod found renamed onto such a key (this scan) brings no tags: the gone mod's leave the key. Not when
-    // the app moved it: its tags are there already, they are the mod's own
+    // an untagged mod renamed onto such a key brings no tags, but not when the app moved it, since its tags are already its own
     let installed: HashSet<&String> = tag_keys.iter().collect();
     let untagged: Vec<String> = tag_moves[..fresh]
         .iter()
@@ -62,7 +51,7 @@ fn follow_tags(s: &mut crate::AppState, root: &Path, paths: &[PathBuf], found: &
         .map(|(_, n)| n.clone())
         .filter(|n| !away.contains(n))
         .collect();
-    // and tags saved under a key 52d028a7 moved (an older build's off name), once
+    // tags under the legacy off-name key move to the current key, once
     let mut moved = pairs(&held, &tag_keys, &[tag_moves.clone(), crate::xtra_dupes::legacy_moves(root, paths)].concat());
     moved.retain(|(old, new)| !away.contains(old) || tag_moves[..fresh].iter().any(|(o, n)| o == old && n == new));
     for (old, new) in &moved {
@@ -75,9 +64,7 @@ fn follow_tags(s: &mut crate::AppState, root: &Path, paths: &[PathBuf], found: &
         s.mod_tags_by_key.remove(&n);
         moved.push((String::new(), n)); // mirrored below like a move
     }
-    // the old map's names Repak X respaced, not migrated yet, follow too (their tags wait there for the migration). A
-    // migrated name's tags already followed above, by key: moving its old entry too would give them to a namesake.
-    // Never onto a mod found renamed or moved: that file is another mod, not the respaced one.
+    // old-map names Repak X respaced follow too, except migrated ones (they would reach a namesake) and any mod found renamed onto
     let arrived: HashSet<String> = found.iter().map(|(_, n)| crate::get_mod_key(n)).collect();
     let mut legacy = pairs(s.mod_tags.keys(), &legacy_keys, &[]);
     legacy.retain(|(old, new)| !s.mod_tags_migrated.contains(old) && !arrived.contains(new) && !crate::xtra_fingerprints::name_away(away, old));
@@ -110,11 +97,8 @@ fn follow_tags(s: &mut crate::AppState, root: &Path, paths: &[PathBuf], found: &
 /// One scan's records and tags at a time.
 static TURN: Mutex<()> = Mutex::new(());
 
-/// The records and the tags after a scan, as one step no other scan is in the middle of: the mods found renamed or moved
-/// (this scan's first, then the replays) and the tags' moves. None, and nothing follows, when the walk is out of date once it
-/// is this scan's turn: another scan changed the records since before it (`seen`), or a mod change ran (`current` is
-/// false). None too when another install was picked meanwhile: what this scan found is found again by the next one, since
-/// tags copy only as a rename is found. `between` runs between the records and the tags (a test's switch).
+/// records and tags move as one step; None when the walk went stale (another scan or a mod change ran) or another install was picked, and the next scan redoes it
+/// Tags copy only as a rename is found, so what was missed is found again by the next scan
 fn follow(root: &Path, paths: &[PathBuf], stamps: &dyn Fn() -> Vec<String>, state: &Arc<Mutex<crate::AppState>>, away: &HashSet<String>, seen: crate::xtra_fingerprints::Prints, current: &dyn Fn() -> bool, between: &dyn Fn()) -> Option<(Vec<(PathBuf, PathBuf)>, Vec<(String, String)>)> {
     use crate::xtra_fingerprints as prints;
     let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
@@ -145,16 +129,11 @@ fn follow(root: &Path, paths: &[PathBuf], stamps: &dyn Fn() -> Vec<String>, stat
     Some((found, moved))
 }
 
-/// After a full scan of `root` found `paths` (`era`: xtra_mutation::era before the walk): tags, previews, and install records follow mods renamed this way. The
-/// mods whose tags or previews followed go in the activity log (install records are not shown anywhere). False when it
-/// could not look (then loadouts wait too). `seen`: the records before the walk. `stamps` reads the mods' stamps.
+/// tags, previews and install records follow mods renamed since the last scan; false when it could not look, so loadouts wait too
 pub fn relink(root: &Path, paths: &[PathBuf], stamps: &dyn Fn() -> Vec<String>, state: &Arc<Mutex<crate::AppState>>, era: Option<u64>, seen: crate::xtra_fingerprints::Prints, stop: &dyn Fn() -> bool) -> bool {
-    // a mod change (a restore, a VFX update moving a file aside, a toggle) that ran during the walk (`era` is from before
-    // it) or runs now may have left the walk a half-done folder: the next scan relinks. Holding the gate
-    // keeps restores and cleanups out until it is done, without counting as one (scans beside it stay quiet).
+    // a mod change during or around the walk may leave a half-done folder, so the next scan relinks; the gate keeps restores out meanwhile
     let Some(_reading) = crate::xtra_mutation::reading() else { return false };
-    // what another install of the game still has is not gone: its data stays, and a mod renamed here gets a copy (tags as
-    // the rename is found, the rest also on a later scan)
+    // another install's data stays, so a mod renamed here gets a copy of its tags as the rename is found
     if stop() { return false; }
     let away = crate::xtra_fingerprints::elsewhere(root, state);
     if era.is_none() || crate::xtra_mutation::era() != era {
@@ -166,9 +145,7 @@ pub fn relink(root: &Path, paths: &[PathBuf], stamps: &dyn Fn() -> Vec<String>, 
         return false;
     }
     let keys = |key: &dyn Fn(&Path) -> String| paths.iter().map(|p| key(p)).collect::<Vec<String>>();
-    // mods renamed or moved outside the app (xtra_fingerprints.rs), (old path, new path): those found now and, again,
-    // those found in the last 7 days, so a store that had to wait (a preview run holding the folder) follows on a later
-    // scan. Each store keys them its own way, and `pairs` never moves anything twice (the old key must still hold data).
+    // moves found now and those from the last 7 days, so a store that had to wait follows on a later scan; pairs never moves a key twice
     let Some((found, tags)) = follow(root, paths, stamps, state, &away, seen, &|| !stop() && crate::xtra_mutation::era() == era, &|| ()) else { return false };
     let moved = |key: &dyn Fn(&Path) -> String| found.iter().map(|(o, n)| (key(o), key(n))).collect::<Vec<_>>();
 
@@ -189,8 +166,7 @@ pub fn relink(root: &Path, paths: &[PathBuf], stamps: &dyn Fn() -> Vec<String>, 
             .collect()
     };
     let mut previews = Vec::new();
-    // looked at again under the hold, so a scan beside this one never moves the same previews twice; a preview run
-    // holds the folder, and these wait for the next scan
+    // previews are looked at again under the hold, so a scan beside this one never moves them twice
     let hold = if wanted().is_empty() || switched() { None } else { crate::xtra_previews::reserve_rename().ok() };
     if let Some(hold) = hold {
         for (old, new) in wanted() {
@@ -281,12 +257,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let a = dir.path().join(r"G\Paks\~mods");
         std::fs::create_dir_all(a.join("Sub")).unwrap();
-        // turned off by an older Repak X (Skin.pak) and by this app (a mod named Hat.pak_disabled), and Both.pak off beside
-        // a plain Both, which keeps the old key "both"
+        // off names from an older Repak X and this app both count, and Both.pak beside a plain Both keeps the old key
         for f in ["Skin.pak.pak_disabled", r"Sub\Hat_9999999_P.pak_disabled.bak_repak", "Both.pak.pak_disabled", "Both.pak"] {
             std::fs::write(a.join(f), f).unwrap();
         }
-        // repakxtra-state.json as builds before 52d028a7 saved it: those keys cut every state ending
+        // the state file as older builds wrote it, for the migration test
         let mut saved = serde_json::to_value(crate::AppState::default()).unwrap();
         saved["mod_tags_by_key"] = serde_json::json!({ "|skin": ["red"], "sub|hat": ["blue"], "|both": ["green"] });
         let state = Arc::new(Mutex::new(serde_json::from_value::<crate::AppState>(saved).unwrap()));

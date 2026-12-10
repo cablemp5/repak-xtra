@@ -1,7 +1,5 @@
-//! repakxtra: the preview kit, what another PC needs to generate mod previews (Python, the generator, Cue4Export,
-//! UAssetTool, repak, mappings; built by the modding tools' previews\build_kit.py). It lives in %APPDATA%\repakxtra\preview-kit,
-//! comes from a GitHub release (tag preview-kit-v<N>, a repakxtra-preview-kit*.zip asset) or a zip picked by hand (its
-//! source.json says which), and needs Blender (installed from Setup with winget, found in Program Files, or picked once).
+//! repakxtra: the preview kit, what another PC needs to generate mod previews, kept in %APPDATA%\repakxtra\preview-kit
+//! fetched from a GitHub release (tag preview-kit-v<N>) or a zip picked by hand; needs Blender, found or installed with winget
 
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -9,14 +7,12 @@ use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Emitter};
 
-/// The newest kit as one small static file on the repo's main branch (preview-kit.json), served by GitHub's CDN instead of
-/// the release-list API, whose 60 requests an hour are shared by everyone behind the same public IP. The file changes
-/// only after the kit release and its zip are live, so it never names a download that is not there yet.
+/// the newest kit as one static file on main, served by GitHub's CDN: the release-list API's 60 requests an hour are shared per IP
+/// the file changes only after the kit release and its zip are live
 const MANIFEST: &str = "https://raw.githubusercontent.com/cablemp5/repak-xtra/main/preview-kit.json";
 /// The kit releases, for a download by hand when a check fails
 pub const KIT_RELEASES: &str = "https://github.com/cablemp5/repak-xtra/releases?q=preview-kit&expanded=true";
-/// The oldest kit this version's preview fixes (preview_fixes\runtime.py) run on: generator_command refuses an older one
-/// with one sentence, and build.ps1 -Release refuses while preview-kit.json names an older one.
+/// the oldest kit this build's preview fixes run on: an older one is refused, and a release build refuses while the manifest names an older kit
 pub const MIN_KIT: u32 = 20;
 /// A check younger than this is reused (Check for updates still asks, unless GitHub said to wait)
 const FRESH_SECS: i64 = 6 * 3600;
@@ -64,8 +60,7 @@ pub fn blender() -> Option<PathBuf> {
     picked.or_else(|| newest(installed_blenders()))
 }
 
-/// dev.ps1 -Sandbox (debug builds only): Blender counts as missing until a simulated winget install, so the whole
-/// previews setup can be tried on a PC that already has Blender.
+/// debug builds only: Blender counts as missing until a simulated winget install, so the whole setup can be tried on a PC that has Blender
 fn sandbox_blender() -> bool {
     cfg!(debug_assertions) && std::env::var_os("REPAKXTRA_SANDBOX_BLENDER").is_some()
 }
@@ -92,8 +87,7 @@ fn newest(found: Vec<PathBuf>) -> Option<PathBuf> {
     found.into_iter().rev().max_by_key(|p| version_of(p))
 }
 
-/// Every blender.exe this PC has, wherever it was installed: Program Files (both), a per-user install, what the
-/// registry knows (installers, the .blend file type), Steam's libraries and PATH.
+/// every blender.exe on this PC: Program Files, per-user installs, registry entries, Steam libraries and PATH
 fn installed_blenders() -> Vec<PathBuf> {
     let mut roots: Vec<PathBuf> = ["ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"]
         .iter()
@@ -152,10 +146,7 @@ fn launch_exe(cmd: &str) -> Option<PathBuf> {
     (!exe.is_empty()).then(|| PathBuf::from(exe))
 }
 
-/// "Blender 5.2" folder -> [5, 2], for picking the newest.
-/// A Blender's version: the version folder every install keeps beside blender.exe ("5.2", its scripts and data), else
-/// the digits in its folder's name ("Blender 5.2"). Steam's folder is just "Blender", so the version folder is what
-/// ranks it.
+/// a Blender's version: its version folder beside blender.exe, else the digits in its folder name; Steam's folder is plain Blender
 fn version_of(exe: &Path) -> Vec<u32> {
     let digits = |n: &str| n.split(|c: char| !c.is_ascii_digit()).filter_map(|x| x.parse().ok()).collect::<Vec<u32>>();
     let Some(dir) = exe.parent() else { return Vec::new() };
@@ -181,7 +172,6 @@ fn record_source(dir: &Path, from: &str) -> Result<(), String> {
 
 #[derive(Serialize)]
 pub struct KitStatus {
-    /// Installed kit version
     version: Option<String>,
     /// Where it came from: "github" or "file"
     source: Option<String>,
@@ -213,8 +203,7 @@ pub struct KitRelease {
     size: u64,
 }
 
-/// The manifest, when it names a kit version and a zip on this repo's releases (the zip's .sha256 beside it is checked
-/// after the download).
+/// the manifest, when it names a kit version and a zip on this repo's releases; the zip's .sha256 is checked after the download
 fn parse_manifest(text: &str) -> Result<KitRelease, String> {
     let r: KitRelease = serde_json::from_str(text).map_err(|e| format!("GitHub's preview kit list could not be read ({e})"))?;
     let zip = r.asset.strip_prefix("https://github.com/cablemp5/repak-xtra/releases/download/").unwrap_or("");
@@ -240,8 +229,7 @@ fn checked_file() -> PathBuf {
     crate::app_dir().join("preview-kit-latest.json")
 }
 
-/// When GitHub said to try again: Retry-After (seconds or a date), else a used-up rate limit's reset time, else a
-/// minute for any other 403 or 429 (GitHub's advice for limits it does not time). At most a day.
+/// when GitHub says to retry: Retry-After, else the rate-limit reset, else a minute for other 403 or 429; at most a day
 fn wait_until(status: u16, headers: &reqwest::header::HeaderMap, now: i64) -> Option<i64> {
     let h = |n: &str| headers.get(n).and_then(|v| v.to_str().ok()).map(str::trim);
     let at = h("retry-after")
@@ -257,9 +245,8 @@ fn local_time(unix: i64) -> String {
 
 const BY_HAND: &str = "The installed kit still works. To update now, download the kit zip from GitHub's releases page and drop it on this window.";
 
-/// The newest kit. A check from the last 6 hours is reused unless `force` (Check for updates). A failed check never
-/// touches the installed kit: without `force` it falls back to the last good answer, and while GitHub has asked to wait
-/// nothing is sent at all.
+/// the newest kit; a check from the last 6 hours is reused unless forced; a failed check never touches the installed kit
+/// while GitHub asks to wait, nothing is sent
 #[tauri::command]
 pub async fn preview_kit_latest(force: Option<bool>) -> Result<Option<KitRelease>, String> {
     let force = force.unwrap_or(false);
@@ -325,8 +312,7 @@ pub async fn preview_kit_latest(force: Option<bool>) -> Result<Option<KitRelease
         wait.map(|at| format!(" Try again after {}.", local_time(at))).unwrap_or_default()), &last)
 }
 
-/// Kit size limits, about 8x the v9 kit (117 MB zip, 1,408 files, 263 MB unpacked, largest file 69 MB). The sizes a
-/// zip declares are not trusted: bytes are counted as they are written.
+/// size limits set at about 8x the v9 kit; zip-declared sizes are not trusted, so bytes are counted as they are written
 const MAX_DOWNLOAD: u64 = 1 << 30;
 const MAX_ENTRIES: usize = 20_000;
 const MAX_ENTRY_BYTES: u64 = 512 << 20;
@@ -337,9 +323,7 @@ fn unpack(zip: &[u8], dir: &Path, from: &str) -> Result<String, String> {
     unpack_from(std::io::Cursor::new(zip), dir, from)
 }
 
-/// Unpacks a kit zip into `dir` (replacing what is there) through a side folder, so a bad zip leaves the old kit, and
-/// records where it came from (`from`) in the side folder first: a kit in place always says its source. repakxtra:
-/// each file streams to disk (never a whole file in memory), within the limits above.
+/// unpacks into a side folder so a bad zip leaves the old kit; records its source first, and streams each file to disk
 fn unpack_from(zip: impl Read + Seek, dir: &Path, from: &str) -> Result<String, String> {
     let mut archive = zip::ZipArchive::new(zip).map_err(|e| format!("Not a zip: {e}"))?;
     if archive.len() > MAX_ENTRIES {
@@ -382,8 +366,7 @@ fn unpack_from(zip: impl Read + Seek, dir: &Path, from: &str) -> Result<String, 
         let _ = fs::remove_dir_all(&side);
         return Err(e);
     }
-    // The old kit moves aside whole before the new one goes in: a folder with an open file refuses the rename as a whole,
-    // so a held file leaves the old kit complete instead of half deleted
+    // the old kit moves aside whole first: a folder with an open file refuses the rename, so a held file leaves the old kit complete
     let old = dir.with_extension("old");
     let had = dir.exists();
     if had {
@@ -404,9 +387,8 @@ fn unpack_from(zip: impl Read + Seek, dir: &Path, from: &str) -> Result<String, 
     Ok(version)
 }
 
-/// What an install stopped half way leaves beside the kit folder `dir`: the old kit put back when it is the only complete
-/// one, then the side folders (.new, .old) removed. Runs before each install and at start (main_tauri.rs setup, the
-/// primary copy only: a second copy must not sweep a running install's folder).
+/// what a stopped install leaves beside the kit folder: the old kit is put back when it is the only complete one, then side folders are removed
+/// runs before each install and at start, on the primary copy only, so a second copy never sweeps a running install
 pub fn sweep(dir: &Path) {
     let old = dir.with_extension("old");
     if installed(dir).is_none() && installed(&old).is_some() {
@@ -419,8 +401,7 @@ pub fn sweep(dir: &Path) {
     let _ = fs::remove_dir_all(dir.with_extension("new"));
 }
 
-/// Install progress for Setup (`preview-kit-progress`): the stage, and the bytes so far of `total` (0 when unknown).
-/// Blender's stage also says what winget is doing ("Downloading", "Starting package install...").
+/// install progress for Setup: the stage and the bytes so far of total (0 when unknown); Blender's stage also carries winget's messages
 #[derive(Clone, Serialize)]
 struct Progress {
     stage: &'static str,
@@ -463,8 +444,7 @@ pub async fn preview_kit_install(app: AppHandle, file: Option<String>) -> Result
         Some(f) => PathBuf::from(f),
         None => {
             let release = preview_kit_latest(None).await?.ok_or("No preview kit has been published yet.")?;
-            // Never an older kit over a newer one (a kit from a file, or a newer build): the app never offers it, so it
-            // is refused here rather than asked
+            // never an older kit over a newer one: the app never offers it, so it is refused here
             if let (Some(have), Ok(new)) = (installed_version(), release.version.parse::<u32>()) {
                 if have > new {
                     return Err(format!("The kit on this PC (v{have}) is newer than GitHub's newest (v{new}). Nothing was changed."));
@@ -494,8 +474,8 @@ pub async fn preview_kit_install(app: AppHandle, file: Option<String>) -> Result
     result
 }
 
-/// What the confirm before a kit install from a file shows: its size, and whether its SHA-256 is the newest published
-/// kit's (`published`: that kit's version; both None when GitHub could not be asked).
+/// the confirm before a kit install from a file shows its size and whether its SHA-256 is the newest published kit's
+/// both are None when GitHub could not be asked
 #[derive(Serialize)]
 pub struct KitFile {
     size: u64,
@@ -521,9 +501,7 @@ pub async fn preview_kit_check_file(file: String) -> Result<KitFile, String> {
     Ok(KitFile { size, matches: published.as_ref().map(|(_, h)| *h == hash), published: published.map(|(v, _)| v) })
 }
 
-/// Installs Blender with winget (Windows' package manager: the official BlenderFoundation.Blender package; Blender's own
-/// installer asks for admin rights once), then finds it. Already installed: just finds it. Setup shows winget's progress
-/// as it goes, and every message lands in the app's Logs (scope Blender).
+/// installs Blender with winget (the official package; Blender's own installer asks for admin once), then finds it; Setup shows the progress
 #[tauri::command]
 pub async fn preview_kit_install_blender(app: AppHandle) -> Result<String, String> {
     if let Some(b) = blender() {
@@ -552,9 +530,8 @@ fn winget_progress(line: &str) -> Option<(u64, u64)> {
     pct.captures(line).and_then(|c| c[1].parse::<u64>().ok()).filter(|p| *p <= 100).map(|p| (p, 100))
 }
 
-/// Runs winget, passing its download progress and messages to Setup (`preview-kit-progress`, stage "blender") and its
-/// messages to the Logs. winget redraws its bar with carriage returns, so its output is split on those too. Returns the
-/// exit code and its last message.
+/// runs winget, passing progress to Setup and messages to the Logs; winget redraws with carriage returns, so its output is split on those too
+/// returns the exit code and its last message
 fn run_winget(app: &AppHandle) -> Result<(Option<i32>, String), String> {
     use std::process::{Command, Stdio};
     let mut cmd = Command::new("winget");
@@ -564,12 +541,11 @@ fn run_winget(app: &AppHandle) -> Result<(Option<i32>, String), String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        cmd.creation_flags(0x08000000);
     }
     let mut child = cmd.spawn().map_err(|_| "winget is not on this PC. Download Blender from blender.org, then pick blender.exe in Setup.".to_string())?;
     let mut out = child.stdout.take().ok_or("winget gave no output")?;
-    // A Windows permission prompt left unanswered would keep Setup busy forever: after 30 minutes winget is ended (the
-    // reads below then end too). The process handle stays open until wait(), so the PID cannot belong to anyone else
+    // winget is ended after 30 minutes: a permission prompt left open would keep Setup busy forever
     let (done, timer) = std::sync::mpsc::channel::<()>();
     let pid = child.id();
     std::thread::spawn(move || {
@@ -794,7 +770,6 @@ mod tests {
         assert_eq!((r.version.as_str(), r.size, r.published.as_str()), ("13", 5, ""));
         assert!(parse_manifest(&serde_json::json!({ "version": "13", "asset": "https://example.com/repakxtra-preview-kit-v13.zip" }).to_string()).is_err(), "only this repo's releases");
         assert!(parse_manifest(&serde_json::json!({ "version": " ", "asset": zip }).to_string()).is_err() && parse_manifest("<html>").is_err());
-        // the committed manifest itself must parse
         assert!(parse_manifest(include_str!("../../preview-kit.json")).is_ok());
         let headers = |pairs: &[(&'static str, &str)]| {
             let mut h = reqwest::header::HeaderMap::new();

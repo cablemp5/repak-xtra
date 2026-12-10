@@ -1,9 +1,5 @@
-//! repakxtra: mods with the same content. An install from the Library that matches a mod already installed, under any
-//! name or folder, says "Already installed" and changes nothing (`check`), and Check Conflicts lists installed mods that
-//! are the same mod twice (`xtra_find_duplicates`). Most installs convert the download, so installed files never equal
-//! it: each install records a hash of its source (installed_sources.json, by the mod's loadout key, `key`) for
-//! later downloads to compare with. Ready IoStore mods install as plain copies, so their installed files also compare
-//! directly, which catches mods installed before the records existed. Only same-size candidates are ever hashed.
+//! repakxtra: matches installs to installed mods by content: a converted install differs from its download, so each records a hash of its source
+//! ready IoStore mods compare by their installed files, and only same-size candidates are hashed
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -14,8 +10,7 @@ use std::sync::Mutex;
 /// The file name without on/off extension, priority suffix, or the "!" priority-zero mark (loadoutIdentity.ts bare).
 pub fn bare_name(path: &Path) -> String {
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    // one whole ending, as xtra_bundle names a mod's files: Skin.pak_disabled.bak_repak is Skin.pak_disabled off, and
-    // Skin.pak.pak_disabled (older Repak X's off name) is Skin.pak
+    // strips one whole ending, so an older off name like Skin.pak.pak_disabled reads as Skin.pak
     let end = crate::xtra_bundle::stem(&name).len();
     bare(&name, end)
 }
@@ -51,9 +46,7 @@ fn key_as(root: &Path, path: &Path, name: &str) -> String {
     format!("{}|{}", folder.trim_matches('/'), name).to_lowercase()
 }
 
-/// (key builds before 52d028a7 gave the mod at `path`, its key now) for each mod whose key that change moved: they cut
-/// every state ending in turn, so Skin.pak.pak_disabled (an older Repak X's off name) and Skin.pak_disabled.bak_repak
-/// were "skin". Data saved under the old key follows through xtra_respace::pairs, once, like a rename.
+/// the old and new key of each mod whose key moved: the old cut let off names count as skins, so saved data follows the move
 pub fn legacy_moves(root: &Path, paths: &[PathBuf]) -> Vec<(String, String)> {
     paths
         .iter()
@@ -72,8 +65,7 @@ pub struct Source {
     size: u64,
     /// The source's files plus the install options (a different option builds a different mod)
     hash: String,
-    /// The installed files' total size and newest modified time when recorded: a record whose mod changed since (an
-    /// update, a VFX update, another file copied in under the name) no longer counts
+    /// the installed files' total size and newest time when recorded; a record whose mod changed since no longer counts
     #[serde(default)]
     installed: u64,
     #[serde(default)]
@@ -116,8 +108,7 @@ fn save_sources(map: &BTreeMap<String, Source>) {
     }
 }
 
-/// One hash over the files in order, each with its length (and, under `base`, its path), so no two different file sets
-/// hash the same by shifting bytes between files.
+/// one hash over the files in order, each with its length (and path under base), so shifting bytes between files cannot collide
 fn hash_files(files: &[PathBuf], base: Option<&Path>) -> std::io::Result<String> {
     let mut h = Sha256::new();
     for f in files {
@@ -131,8 +122,7 @@ fn hash_files(files: &[PathBuf], base: Option<&Path>) -> std::io::Result<String>
     Ok(format!("{:x}", h.finalize()))
 }
 
-/// An installed mod's files hashed once per path, size, and modified time: a second scan of an unchanged library reads
-/// nothing again.
+/// installed files are hashed once per path, size and time, so a rescan of an unchanged library reads nothing
 fn installed_hash(m: &Installed) -> Option<String> {
     static CACHE: Mutex<Option<HashMap<PathBuf, (u64, u64, String)>>> = Mutex::new(None);
     let stamp = stamp(&m.files);
@@ -154,8 +144,7 @@ pub struct Installed {
     size: u64,
 }
 
-/// Every mod's .pak (on or off) under a mods folder, as the Library lists them. `unread`: a folder could not be read.
-/// `off`: also the .pak.off ones the Library's next list adopts (xtra_offfiles.rs), under their real names.
+/// every mod's .pak under a mods folder, as the Library lists them; off also adopts .pak.off files under their real names
 pub fn mod_files(root: &Path, unread: &mut bool, off: bool) -> Vec<PathBuf> {
     walkdir::WalkDir::new(root)
         .into_iter()
@@ -207,18 +196,14 @@ pub struct Check {
     pub source: Option<Pending>,
 }
 
-/// A source's hash: made during the check, or beside the install when nothing installed has its size (`Later`, which
-/// leave_out_installed runs on one thread for the whole batch, in order, so big batches read one file at a time).
+/// hashed during the check, or beside the install when no installed mod has its size; Later runs on one thread so big batches read one file at a time
 pub enum Pending {
     Done(Source),
     Later(Box<dyn FnOnce() -> Option<Source> + Send>),
-    /// The nth result of that thread
     Nth(usize),
 }
 
-/// Whether the mod about to install is one already installed among `mods` (`installed(root)`, listed once per batch).
-/// The source is hashed now only when a record or an installed mod has its size: no other can match, since both
-/// compare the size as well. Otherwise its hash is made beside the install, for the record.
+/// hashed now only when a record or installed mod has its size, since no other can match; otherwise beside the install
 pub fn check(root: &Path, mods: &[Installed], m: &crate::install_mod::InstallableMod) -> Check {
     let (files, base) = source_files(m);
     let size: u64 = files.iter().map(|f| std::fs::metadata(f).map_or(0, |m| m.len())).sum();
@@ -236,7 +221,7 @@ pub fn check(root: &Path, mods: &[Installed], m: &crate::install_mod::Installabl
     }
     let Ok(plain) = hash_files(&files, base.as_deref()) else { return Check { same: None, source: None } };
     let source = source_of(&plain);
-    // listed again after the hash, as before this batch listing existed: an install that finished meanwhile counts
+    // listed again after the hash, so an install that finished meanwhile still counts
     let mods = &installed(root);
     let by_key: HashMap<String, &Installed> = mods.iter().map(|i| (key(root, &i.pak), i)).collect();
     let recorded = with_sources(|map| {
@@ -260,8 +245,7 @@ pub fn record(root: &Path, pak: &Path, mut source: Source) {
     })
 }
 
-/// Records follow mods renamed outside the app with "_" for spaces, or renamed or moved any other way (`moved`: old and
-/// new keys, xtra_respace.rs). Returns the new keys.
+/// records follow mods renamed outside the app with underscores, or moved any other way; returns the new keys
 pub fn relink(root: &Path, paths: &[PathBuf], moved: &[(String, String)], away: &std::collections::HashSet<String>) -> Vec<String> {
     let installed: Vec<String> = paths.iter().map(|p| key(root, p)).collect();
     with_sources(|map| {
@@ -281,9 +265,7 @@ pub fn relink(root: &Path, paths: &[PathBuf], moved: &[(String, String)], away: 
     })
 }
 
-/// Sets of installed mods that are the same mod: byte-identical files, or installed from the same download. The last
-/// answer is kept by the library's fingerprint (every mod's path, size, and modified time), so opening Check Conflicts
-/// again on an unchanged library is instant.
+/// sets of installed mods that are the same mod, cached by the library fingerprint, so an unchanged library reopens instantly
 fn find(root: &Path) -> Vec<Vec<PathBuf>> {
     static LAST: Mutex<Option<(String, Vec<Vec<PathBuf>>)>> = Mutex::new(None);
     let mods = installed(root);
@@ -462,9 +444,7 @@ mod tests {
     }
 }
 
-/// The install from the Library: mods already installed (same content, any name or folder) are taken out before
-/// anything is written, and the window hears which (`xtra_install_same`: the name it came as, the installed mod's
-/// path, and the path that was dropped). `sources` lines up with the mods left, for `record_installed`.
+/// mods already installed are taken out before anything is written, and the window hears which: the name, the installed path, the dropped path
 pub struct LeftOut {
     pub same: usize,
     sources: Vec<Option<Pending>>,
@@ -536,8 +516,7 @@ pub fn record_installed(root: &Path, left: LeftOut, mods: &[crate::install_mod::
 
 #[cfg(test)]
 mod bench {
-    /// Times the already-installed check of one mod against a real mods folder (reads only):
-    ///   REPAKXTRA_BENCH_MOD=<a .pak with .utoc/.ucas> REPAKXTRA_BENCH_ROOT=<~mods> cargo test -p repak-x --bin REPAK-X dupes_bench -- --ignored --nocapture
+    /// times the already-installed check of one mod against a real mods folder; reads only; needs REPAKXTRA_BENCH_MOD and REPAKXTRA_BENCH_ROOT
     #[test]
     #[ignore]
     fn dupes_bench() {

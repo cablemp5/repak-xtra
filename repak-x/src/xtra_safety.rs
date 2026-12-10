@@ -1,14 +1,4 @@
-//! repakxtra: the ban risk check (custom/safetyScan.ts). Marvel Rivals' anti-cheat notice names memory-injecting .asi
-//! files (pystubber.asi, MarvelRivalsUnmountBlocker.asi) and mods that give an edge: camera shake and recoil removed,
-//! hit and tracer effects removed, footstep sounds changed, maps or environment changed so players see differently,
-//! enlarged enemy models. Two checks, from file names alone:
-//! - plugins: every .asi and proxy DLL beside the game exe. The two named files are "banned" (Remove moves them out),
-//!   other ones "unknown", the bypass Setup installs "bundled" (it patches memory too, but the notice does not name it).
-//! - mods: names and asset paths that only exist to change what the notice describes. Nothing is turned off by itself:
-//!   the badge says why, and Setup's Turn off all is the player's call.
-//! shortcut: names stand in for content, so a mod that removes recoil through a renamed Blueprint, removes hit or tracer
-//! effects (a name looks the same as a recolor's), or enlarges models through a mesh swap is missed. Compare a mod's
-//! VFX and mesh sizes with the game's if those ever need flagging.
+//! repakxtra: shortcut: the ban risk check reads names only, so a renamed Blueprint or a mesh swap is missed, compare VFX and mesh sizes if needed
 
 use serde::Serialize;
 use std::fs;
@@ -92,9 +82,7 @@ fn words(name: &str) -> Vec<String> {
     out
 }
 
-/// Whether `words` hold the phrase, its words one after another, joined or apart ("no recoil", "norecoil", "noscreen shake"), the last
-/// one plural or not, or run together with what it means ("bulletholes", "muzzleflash"). Whole words only: "No Trace Recolor" is
-/// not "no tracer", "No Bulletin" is no bullet, and "Techno Impact" removes nothing.
+/// whole words only, so 'No Trace Recolor' is not 'no tracer' and 'Techno Impact' removes nothing
 fn says(words: &[String], phrase: &[&str]) -> bool {
     const MORE: &[&str] = &["", "s", "hole", "holes", "mark", "marks", "flash", "flashes", "sound", "sounds", "fire", "frame", "frames", "effect", "effects", "fx", "vfx", "sfx", "mod", "tracer", "tracers", "trail", "trails", "impact", "impacts", "decal", "decals"];
     let whole = phrase.concat();
@@ -112,8 +100,7 @@ fn says(words: &[String], phrase: &[&str]) -> bool {
     })
 }
 
-/// A mod named for what the notice bans ("NoRecoil", "no-screen-shake", "No Impact"): its name says what it removes,
-/// whatever its files are called.
+/// a mod whose name says what the notice bans counts, whatever its files are called
 fn by_name(path: &Path) -> Option<(String, String)> {
     let words = words(&path.file_stem()?.to_string_lossy());
     const REMOVES: &[(&[&str], &str)] = &[
@@ -124,8 +111,7 @@ fn by_name(path: &Path) -> Option<(String, String)> {
     REMOVES.iter().find(|(phrase, _)| says(&words, phrase)).map(|(_, what)| (format!("Removes {what}"), format!("Its name says it removes {what}.")))
 }
 
-/// A camera shake or recoil file of the game (946 of the 950 whose path holds one of the words have it in their own name,
-/// the other four are CS_ files in a CameraShake folder). Not a folder's name, nor a picture, material, model, or effect.
+/// a game camera shake or recoil file, by its own name or a CS_ file in a CameraShake folder; never a folder, picture, material, model or effect
 fn is_shake(k: &str) -> bool {
     let (folder, name) = k.rsplit_once('/').unwrap_or(("", k));
     if !name.ends_with(".uasset") || ["t_", "m_", "mi_", "mf_", "sk_", "sm_", "ns_", "ne_"].iter().any(|p| name.starts_with(p)) {
@@ -135,8 +121,7 @@ fn is_shake(k: &str) -> bool {
         || (folder.split('/').any(|f| f == "camerashake") && (name.starts_with("cs_") || name.contains("_cs_")))
 }
 
-/// A map that is played (a match, the practice range), or what one is built from: every one that is played sits in these folders.
-/// Not the scenes nobody plays in (lobbies, MVP, the shop, the battle pass), nor a .umap of the mod's own somewhere else.
+/// only maps that are played sit in these folders; lobbies, MVP, shop and battle pass scenes are left out
 fn is_played_map(k: &str) -> bool {
     const SCENES: &[&str] = &[
         "marvel/environment/lobby/", "marvel/environment/multilobby/", "marvel/environment/mvp/", "marvel/environment/showitem/",
@@ -175,8 +160,7 @@ pub async fn xtra_safety_plugins(state: State<'_, Arc<Mutex<crate::AppState>>>) 
     tauri::async_runtime::spawn_blocking(move || plugins_in(&win64)).await.map_err(|e| e.to_string())?
 }
 
-/// Moves a plugin the scan lists (never the bundled bypass) to %APPDATA%\repakxtra\removed-plugins\<unix secs>, so it
-/// can be put back by hand (quarantine, never a delete), then scans again to verify it is gone.
+/// moves a listed plugin (never the bundled bypass) to a quarantine folder, never deletes it, then scans again to confirm it is gone
 #[tauri::command]
 pub async fn xtra_safety_remove_plugin(name: String, place: String, state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<Vec<Plugin>, String> {
     let _mutation = crate::xtra_mutation::edit()?;
@@ -198,8 +182,7 @@ pub async fn xtra_safety_remove_plugin(name: String, place: String, state: State
     if fs::rename(&from, to.join(&name)).is_err() {
         fs::copy(&from, to.join(&name)).and_then(|_| fs::remove_file(&from)).map_err(|e| format!("Could not remove {name}: {e}"))?;
     }
-    // repakxtra: scan again, so a removal is only reported once the folder really no longer has it
-    // a scan that fails after a move that worked: the moved file is gone, so the list without it is the answer
+    // repakxtra: a removal is reported only after a rescan confirms it; if the rescan fails, the moved file is gone, so the list without it stands
     let left = plugins_in(&win64).unwrap_or_else(|e| {
         crate::ui_log::warn("Ban risk", format!("Could not scan the plugins again: {e}"));
         listed.into_iter().filter(|p| !(p.name == name && p.place == place)).collect()

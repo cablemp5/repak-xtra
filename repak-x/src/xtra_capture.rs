@@ -1,8 +1,5 @@
-//! repakxtra: "Capture preview in game". Takes a picture of Marvel Rivals' Hero Profile (Overview or Cosmetics) and
-//! crops it to the character, for a loadout's image. The game's window is copied from the screen (BitBlt), either
-//! right away ("Capture now": the game comes to the front first) or when Ctrl+Shift+X is pressed in the game. Win32 is
-//! declared by hand (no new crates); on other systems the commands say capturing works on Windows only.
-//! The picture goes to the app as 8 bytes (width, height: u32 LE) then RGBA; the app encodes it and stores it.
+//! repakxtra: captures the Hero Profile with BitBlt and crops it to the character; Win32 is declared by hand, so no new crates
+//! the picture reaches the app as width and height (u32 LE, 8 bytes) then RGBA; other systems get a Windows-only message
 
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -13,11 +10,7 @@ const GAME_EXE: &str = "Marvel-Win64-Shipping.exe";
 /// The loadout card's portrait ratio.
 const CARD_W: f64 = 1358.0;
 const CARD_H: f64 = 1920.0;
-/// Where the character stands on the Hero Profile screens, as fractions of a 16:9 frame. Measured on four screenshots
-/// of Black Panther (Overview: the silhouette, tall catboy ears, cosmic horns; Cosmetics: a fur collar): the character
-/// spans x 0.4547..0.8146 and y 0.0705..0.966. The top stays under the tab bar (it ends at y 0.0583, x 0.483), so the
-/// crop matches the generated previews' framing (render_preview.py): the head near the top with room for tall ears, cut
-/// at the knees, the torso centered. Fitted on the Overview silhouette against a render of the same skin.
+/// where the character stands, as fractions of a 16:9 frame, measured on Black Panther's Hero Profile screens; the top stays under the tab bar
 const CROP_TOP: f64 = 0.10;
 const CROP_HEIGHT: f64 = 0.60;
 const CROP_CENTER_X: f64 = 0.6228;
@@ -33,8 +26,7 @@ const NOT_RUNNING: &str = "Marvel Rivals is not running. Start it and open the h
 const BLACK: &str = "The picture came out black. Set the game's display mode to borderless or windowed, then try again.";
 
 static BUSY: AtomicBool = AtomicBool::new(false);
-/// The newest capture request. Every request (and every cancel) takes the next number, so whatever came before it is
-/// cancelled: a worker that is not the newest stops at its next check, before registering, capturing or switching windows.
+/// the newest capture request: every request and cancel takes the next number, so an older worker stops at its next check
 static GEN: AtomicU32 = AtomicU32::new(0);
 /// The thread waiting for Ctrl+Shift+X (0: none), woken to check whether it is still the newest request.
 static WAITER: AtomicU32 = AtomicU32::new(0);
@@ -61,8 +53,7 @@ fn wake_waiter() {
 /// One capture at a time; released when dropped, on every path.
 struct Busy;
 impl Busy {
-    /// An older listener gives way (it was cancelled by this request and is woken until it lets go); a capture already
-    /// taking its picture gets about 2 s to finish. A request that is no longer the newest stops here.
+    /// an older listener gives way; a capture in progress gets about 2 s to finish; a request that is no longer newest stops here
     fn take(my: u32) -> Result<Busy, String> {
         for _ in 0..40 {
             fresh(my)?;
@@ -83,9 +74,7 @@ impl Drop for Busy {
     }
 }
 
-/// The crop (x, y, width, height) for a client area of w x h pixels: the 16:9 crop above, mapped into the largest 16:9
-/// frame that fits the screen (wider screens match its height and center it, narrower ones match its width), shrunk
-/// if it would not fit (keeping the card ratio) and kept inside the image. Pure.
+/// the crop for a client area: the 16:9 crop mapped into the largest 16:9 frame that fits, kept inside the image
 pub fn crop_rect(w: u32, h: u32) -> (u32, u32, u32, u32) {
     if w == 0 || h == 0 {
         return (0, 0, 0, 0);
@@ -192,9 +181,7 @@ async fn on_thread(f: impl FnOnce() -> Result<Vec<u8>, String> + Send + 'static)
     rx.await.map_err(|_| "The capture stopped unexpectedly. Try again.".to_string())?
 }
 
-/// repakxtra asks to come back to the front after a capture, unless the request was cancelled meanwhile. A plain
-/// SetForegroundWindow: tao's set_focus would tap Alt into the game when Windows refuses. Refused, Windows flashes the
-/// taskbar button instead and the picture waits in the dialog.
+/// a plain SetForegroundWindow, not tao's set_focus, which would tap Alt into the game when Windows refuses
 fn come_back(app: &AppHandle, my: u32) {
     if fresh(my).is_err() {
         return;
@@ -222,8 +209,7 @@ pub async fn capture_game_status() -> GameStatus {
     GameStatus { running: !pids.is_empty(), width, height }
 }
 
-/// Switches to the game (we are the foreground app when the button is clicked, so Windows allows it), takes the picture
-/// and switches back.
+/// switches to the game (allowed because the app is foreground when the button is clicked), takes the picture, switches back
 #[tauri::command]
 pub async fn capture_game_now(app: AppHandle) -> Result<tauri::ipc::Response, String> {
     let my = supersede(); // a listener waiting for Ctrl+Shift+X gives way
@@ -239,8 +225,7 @@ pub async fn capture_game_now(app: AppHandle) -> Result<tauri::ipc::Response, St
     r.map(tauri::ipc::Response::new)
 }
 
-/// Waits up to `seconds` for Ctrl+Shift+X (anywhere, meant for the game), then takes the picture at once and switches
-/// back. Errors "cancelled" (capture_game_cancel, or Capture now took over) and "timeout" are for the app, not the user.
+/// waits up to seconds for Ctrl+Shift+X, then captures; the errors cancelled and timeout are for the app, not the user
 #[tauri::command]
 pub async fn capture_game_hotkey(app: AppHandle, seconds: u32) -> Result<tauri::ipc::Response, String> {
     let my = supersede(); // numbered before its thread starts, so a cancel right after it is never lost
@@ -263,8 +248,7 @@ pub async fn capture_game_hotkey(app: AppHandle, seconds: u32) -> Result<tauri::
     r.map(tauri::ipc::Response::new)
 }
 
-/// Cancels every capture asked for so far: one waiting for Ctrl+Shift+X returns "cancelled", one not started yet never
-/// starts.
+/// cancels every capture asked for so far: a waiting one returns cancelled, and one not started never starts
 #[tauri::command]
 pub fn capture_game_cancel() {
     supersede();
@@ -476,8 +460,7 @@ mod sys {
         Ok(px)
     }
 
-    /// Registers Ctrl+Shift+X for this thread and waits on its message queue for the key or the timeout, while request
-    /// `my` stays the newest (a wake only means: check again).
+    /// registers Ctrl+Shift+X on this thread and waits for the key or timeout while request my stays newest; a wake only means check again
     pub fn wait_for_hotkey(seconds: u32, my: u32) -> Result<(), String> {
         fresh(my)?;
         unsafe {
@@ -620,7 +603,7 @@ mod tests {
         assert!(is_black(&[0, 0, 0, 255].repeat(100)));
         assert!(is_black(&[]));
         let mut px = [3, 2, 5, 255].repeat(100);
-        px[..4 * 5].copy_from_slice(&[90, 60, 170, 255].repeat(5)); // 5% purple
+        px[..4 * 5].copy_from_slice(&[90, 60, 170, 255].repeat(5));
         assert!(!is_black(&px));
     }
 

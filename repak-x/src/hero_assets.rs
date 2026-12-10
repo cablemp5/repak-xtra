@@ -490,8 +490,7 @@ pub fn get_hero_cache_dir() -> Result<String, String> {
     Ok(hero_cache_dir().to_string_lossy().to_string())
 }
 
-/// Writes `bytes` to `<path>.part`, then renames it over `path`: a write cut off part way never leaves a half file under
-/// the real name (the next sync downloads it again).
+/// writes a .part file then renames it, so a cut-off write never leaves a half file under the real name
 pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut part = path.as_os_str().to_owned();
     part.push(".part");

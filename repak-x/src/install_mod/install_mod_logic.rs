@@ -98,8 +98,7 @@ fn existing_install(dir: &Path, clean_base: &str) -> Option<(bool, Option<usize>
     best
 }
 
-/// repakxtra: the name a (re)install writes. A mod already installed in `dir` keeps its exact priority and Special (!),
-/// Unranked included. Only a fresh install gets the incoming name at the baseline (normalize_mod_base_name).
+/// repakxtra: a reinstall keeps an installed mod's exact priority and Special, Unranked included; only a fresh install gets the baseline name
 fn install_name(dir: &Path, incoming: &str) -> String {
     let (_, clean_base, _) = split_mod_name(incoming);
     match existing_install(dir, &clean_base) {
@@ -157,9 +156,7 @@ fn ensure_mod_not_locked(output_dir: &Path, base_name: &str) -> Result<(), Strin
     Ok(())
 }
 
-/// The installed files a (re)install of `base_name` replaces: its on and off copies (.bak_repak, .pak_disabled), its
-/// IoStore files, and copies of the same mod under another priority suffix. repakxtra: this only lists them. The
-/// install builds the new files first and `install_staged` moves these to Recently deleted as it swaps the new ones in.
+/// lists the on, off, IoStore and other-priority copies a reinstall replaces; they move aside only once the new build exists
 fn existing_mod_variants(output_dir: &Path, base_name: &str) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let variants = [
@@ -176,7 +173,6 @@ fn existing_mod_variants(output_dir: &Path, base_name: &str) -> Vec<PathBuf> {
         }
     }
 
-    // Also the IoStore variants
     let iostore_extensions = ["utoc", "ucas"];
     for ext in &iostore_extensions {
         let variants = [
@@ -206,9 +202,7 @@ fn existing_mod_variants(output_dir: &Path, base_name: &str) -> Vec<PathBuf> {
         Err(_) => return found,
     };
 
-    // repakxtra: the Mod Updater's copies of this mod (its original kept as _BROKEN or _ORIGINAL, a _PARTIAL or _UPDATED
-    // update): a new version replaces them too, or the next update would start from the old original (xtra_vfx.rs
-    // original_of) and judge the new version by its date
+    // repakxtra: Mod Updater copies go too: else the next update starts from the old original and judges by its date
     let updater = [
         crate::xtra_vfx::broken_stem(base_name),
         crate::xtra_vfx::original_stem(base_name),
@@ -242,17 +236,14 @@ fn existing_mod_variants(output_dir: &Path, base_name: &str) -> Vec<PathBuf> {
     found
 }
 
-/// repakxtra: installs without ever leaving the mod missing. `build` writes the new files into a private folder; only
-/// when it succeeds are they swapped in, with the replaced copy (`existing_mod_variants`) moved to Recently deleted in
-/// the same step. A failed build or swap leaves the installed copy exactly as it was.
-/// `source` is the mod being installed: its files keep when it was made (xtra_made.rs).
+/// repakxtra: builds in a private folder and swaps in only on success, so a failed build leaves the installed copy as it was
+/// the replaced copy goes to Recently deleted in that same step
 #[cfg(test)]
 fn install_staged(output_dir: &Path, base: &str, source: &Path, build: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
     install_staged_as(output_dir, base, source, &[], false, build)
 }
 
-/// `install_staged`, with `replaces` (files of the mod it takes the place of, under another name) going in the same step,
-/// and coming in off when `off`: an update is one swap, so a lock that comes in between leaves the old version as it was.
+/// an update is one swap: replaced files move in the same step, so a lock in between leaves the old version intact
 pub(crate) fn install_staged_as(output_dir: &Path, base: &str, source: &Path, replaces: &[PathBuf], off: bool, build: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
     let made = crate::xtra_made::made_at(source);
     let staging = crate::xtra_bundle::staging_dir(output_dir, "installing")?;
@@ -279,9 +270,7 @@ pub(crate) fn install_staged_as(output_dir: &Path, base: &str, source: &Path, re
     result
 }
 
-/// `name` (a canonical `Name_9999999_P`), or the first `Name (1)_9999999_P`, `Name (2)_...` no installed mod in
-/// `output_dir` holds yet: none of its on, off or IoStore copies, none under another priority, none of the Mod Updater's
-/// copies of it (existing_mod_variants). A copy named `Name (1)` already gets `(2)`, never `Name (1) (1)`.
+/// a name no installed copy holds (on, off, IoStore, any priority, Mod Updater copies); Name (1) then gets (2), not (1) (1)
 pub fn free_name(output_dir: &Path, name: &str) -> String {
     free_name_beside(output_dir, name, &[])
 }

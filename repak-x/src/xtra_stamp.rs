@@ -1,8 +1,5 @@
-//! repakxtra: what an update made by the Mod Updater was built for. Cooked files carry no game build, so the checks fall
-//! back to the file's date, which a copy, a reinstall or a repack can change. Each update repakxtra places is stamped
-//! with the game build, the game's last update and the USMAP build it was made with, kept in the app's own store (no
-//! file beside the mod for the game to trip on). The stamp follows the file, not its name (its .utoc's size and time
-//! written, which a rename, a switch on or off and a copy keep), and the checks read "made for this game" from it.
+//! repakxtra: each placed update is stamped with the game build, last game update and USMAP it was made with, in the app's store, not beside the mod
+//! Cooked files carry no game build, so the stamp follows the file by its .utoc size and time, which a rename, a copy or a switch on or off keeps
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -60,8 +57,7 @@ pub(crate) fn of_in(all: &HashMap<String, Stamp>, mod_path: &Path) -> Option<Sta
     all.get(&key(mod_path)?).copied()
 }
 
-/// When the mod at `mod_path` counts as made: its file's time, or the game update it was stamped for when that is later
-/// (an update copied or repacked since keeps its stamp, so it never looks older than the game it was made for).
+/// its file's time, or the game update it was stamped for when that is later, so a copied update never looks older than its game
 pub(crate) fn made(mod_path: &Path, written: u64) -> u64 {
     of(mod_path).map_or(written, |s| written.max(s.game_updated))
 }
@@ -79,8 +75,7 @@ pub fn xtra_vfx_stamp(mod_path: String, game_paks: String, usmap_path: String, g
     put(&store(), Path::new(&mod_path), s)
 }
 
-/// A mod the Mod Updater made, whether it left files out (_PARTIAL), and whether it was for the installed game (its
-/// Updated tag) or an older one (flagged again, it reads Needs update).
+/// a mod the Mod Updater made: whether files were left out (_PARTIAL), and whether it was for the installed game or an older one
 #[derive(Serialize)]
 pub struct Made {
     path: String,

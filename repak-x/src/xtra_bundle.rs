@@ -1,13 +1,10 @@
-//! repakxtra: one place that knows a mod's files (the .pak, or its off copy, plus .utoc/.ucas) and moves them as a set.
-//! Earlier code built companion names with `with_extension("")` then `with_extension("ucas")`, which drops two
-//! extensions: "Skin.v2_9999999_P.pak" looked for "Skin.ucas". `companion` replaces only the final suffix.
-//! `move_all` renames a whole set, refuses to replace anything, and puts every file back if one rename fails.
+//! repakxtra: one place knows a mod's files and moves them as a set; companion names replace only the last suffix
+//! so Skin.v2_9999999_P.pak finds its own .ucas; a set move never replaces a file and puts all back if one rename fails
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Final suffixes a mod file can carry, ".pak.bak_repak" before ".bak_repak" so the longer one wins. From the end, the
-/// order a mod's main file is looked for in (`mains`).
+/// suffixes a mod file can carry, longest first so .pak.bak_repak wins over .bak_repak; the order a mod's main file is looked for in, from the end
 const SUFFIXES: [&str; 6] = [".pak_disabled", ".pak.bak_repak", ".bak_repak", ".pak", ".utoc", ".ucas"];
 
 /// "Skin.v2_9999999_P.pak" -> "Skin.v2_9999999_P" (also the off and container names, any case). Earlier dots stay.
@@ -19,8 +16,7 @@ pub fn stem(file_name: &str) -> &str {
         .map_or(file_name, |s| &file_name[..file_name.len() - s.len()])
 }
 
-/// The `ext` ("utoc" or "ucas", or a main file's) file that belongs with `pak` (an on, off or container path), whether or
-/// not it exists. A mod whose own name ends in .pak (X.pak.pak) is off as X.pak.pak.bak_repak: X.pak.bak_repak is the mod X.
+/// a mod named X.pak is off as X.pak.pak.bak_repak, because X.pak.bak_repak is the off copy of mod X
 pub fn companion(pak: &Path, ext: &str) -> PathBuf {
     let stem = stem(pak.file_name().and_then(|n| n.to_str()).unwrap_or_default());
     let ext = if ext == "bak_repak" && stem.to_ascii_lowercase().ends_with(".pak") { "pak.bak_repak" } else { ext };
@@ -37,10 +33,7 @@ pub fn base(file: &Path) -> PathBuf {
     file.with_file_name(stem_of(file))
 }
 
-/// The mod a file belongs to, the base its files share (folder + mod name), or None when that cannot be told. One rule
-/// for telling a mod apart and for moving it (the Mod Updater's door and its placement): X.pak.bak_repak is the off copy
-/// of the mod X, unless the container of the mod X.pak (X.pak.utoc) is beside it, as an older tool turned X.pak.pak off,
-/// and then it is that mod's (base X.pak). With both containers there, nobody can tell.
+/// X.pak.bak_repak is mod X's off copy, unless X.pak.utoc sits beside it (an older tool's off name); None when two containers make it unclear
 pub(crate) fn owner(file: &Path) -> Option<PathBuf> {
     let name = file.file_name()?.to_string_lossy().to_string();
     if name.to_ascii_lowercase().ends_with(".pak.bak_repak") {
@@ -81,15 +74,13 @@ pub fn mains(file: &Path) -> Vec<PathBuf> {
     all
 }
 
-/// The other name of a mod's main file, what a switch renames it to: .pak from any off name, .bak_repak from a .pak
-/// (loadoutIdentity.ts flippedPath).
+/// the other name of a mod's main file for a switch: .pak from any off name, .bak_repak from a .pak
 pub fn flipped(main: &Path) -> PathBuf {
     let on = companion(main, "pak");
     if main.extension().is_some_and(|x| x == "pak") {
         return companion(main, "bak_repak");
     }
-    // X.pak.pak as v1.0.2 turned it off, X.pak.bak_repak: its own container is still beside it, nothing has its name, and
-    // the mod X has no container, is on, or is off itself (then half a container is a leftover)
+    // X.pak.pak from an older tool's off: its container sits beside it and no other file has its name
     let own = main.with_extension("pak");
     let its = own != on && !mains(&own).iter().any(|p| p.exists()) && companion(&own, "utoc").exists()
         && (!companion(main, "utoc").exists() || on.exists() || (!other_mains(main).is_empty() && existing_companions(&own).len() == 2));
@@ -119,10 +110,7 @@ pub(crate) fn same_name(a: &Path, b: &Path) -> bool {
     norm(a) == norm(b)
 }
 
-/// Renames `from` to `to`, never over a file there: it fails when `to` exists, also one another program made after a
-/// check (Windows MoveFileEx without replace, one step). Every rename in the mods folder that another program could
-/// race goes through this or `rename_case`: a test fails on a bare rename here, in xtra_journal, xtra_trash,
-/// xtra_never_touch, and the Mod Updater's placement.
+/// renames without replacing, even when another program took the name after a check; every racing rename goes through this
 pub(crate) fn move_new(from: &Path, to: &Path) -> std::io::Result<()> {
     #[cfg(test)]
     RACE.with(|r| if let Some(f) = &*r.borrow() { f(to) });
@@ -145,8 +133,7 @@ pub(crate) fn move_new(from: &Path, to: &Path) -> std::io::Result<()> {
     }
 }
 
-/// A path for a Windows call, NUL-terminated. A long one in its verbatim form (a \\?\ prefix), as std's own calls do:
-/// the plain form stops at 260 characters.
+/// a Windows call path, NUL-terminated and in verbatim form: the plain form stops at 260 characters
 #[cfg(windows)]
 fn wide(p: &Path) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
@@ -155,9 +142,7 @@ fn wide(p: &Path) -> Vec<u16> {
     p.as_os_str().encode_wide().chain(Some(0)).collect()
 }
 
-/// Copies `from` into a new file at `to`, never over one there: it fails when `to` exists, also one another program
-/// made after a check. On Windows it is CopyFileEx with COPY_FILE_FAIL_IF_EXISTS, the copy Windows itself makes (alternate
-/// streams, attributes, and times kept, and fast on a large file). One cut short is removed by CopyFileEx itself.
+/// copy that never replaces, via CopyFileEx: keeps streams, attributes and times, and is fast on large files
 pub(crate) fn copy_new(from: &Path, to: &Path) -> std::io::Result<()> {
     #[cfg(test)]
     RACE.with(|r| if let Some(f) = &*r.borrow() { f(to) });
@@ -173,9 +158,7 @@ pub(crate) fn copy_new(from: &Path, to: &Path) -> std::io::Result<()> {
         if unsafe { CopyFileExW(a.as_ptr(), b.as_ptr(), std::ptr::null(), std::ptr::null(), std::ptr::null(), COPY_FILE_FAIL_IF_EXISTS) } != 0 {
             return Ok(());
         }
-        // nothing to clean up: CopyFileEx removes a destination it made and could not finish, and a failure before that
-        // (a source missing or held, a hidden or read-only file already there) never made one. Whatever is at `to` is not
-        // this call's to remove
+        // CopyFileEx removes only a destination it made; a file already at the target is never ours to remove
         Err(std::io::Error::last_os_error())
     }
     #[cfg(not(windows))]
@@ -201,8 +184,7 @@ fn copy_new_portable(from: &Path, to: &Path) -> std::io::Result<()> {
     done
 }
 
-/// The one replacing rename allowed among these files: a name that only changes case is the same file, which a move that
-/// never replaces may refuse.
+/// the one replacing rename allowed: a case-only change is the same file, which a non-replacing move may refuse
 pub(crate) fn rename_case(from: &Path, to: &Path) -> std::io::Result<()> {
     if !same_name(from, to) && cfg!(windows) {
         return Err(std::io::Error::other("not a change of case"));
@@ -215,16 +197,13 @@ pub(crate) fn move_or_case(from: &Path, to: &Path) -> std::io::Result<()> {
     if same_name(from, to) { rename_case(from, to) } else { move_new(from, to) }
 }
 
-// Test only: runs right before each `move_new` with its destination, so a test can fill that name the way another
-// program would after a check.
+// test only: runs before each move_new so a test can fill that name the way another program would
 #[cfg(test)]
 thread_local! {
     pub(crate) static RACE: std::cell::RefCell<Option<Box<dyn Fn(&Path)>>> = std::cell::RefCell::new(None);
 }
 
-/// Renames every `(from, to)` pair, or none: a `to` that already exists (and is not its own `from` in another case)
-/// stops the whole move before anything changes, and a failed rename undoes the ones before it. Returns an error
-/// naming the file when it stops; if undoing also fails, the error says which files are where.
+/// renames every pair or none: a target that exists stops the move before anything changes; a failed rename undoes the rest
 pub fn move_all(moves: &[(PathBuf, PathBuf)]) -> Result<(), String> {
     for (from, to) in moves {
         if !from.exists() {
@@ -260,19 +239,14 @@ pub fn move_all(moves: &[(PathBuf, PathBuf)]) -> Result<(), String> {
     Ok(())
 }
 
-/// Puts each new file (`staged` -> `dest`) in place as one step. Files already at a `dest` go to Recently deleted first
-/// (returned: that deletion's trash id), so a replaced mod can be restored. If anything fails, the old files are put
-/// back and the staged files stay where they were.
+/// puts each new file in place as one step; files already at a target go to Recently deleted first (its trash id is returned), and all come back if one fails
 pub fn replace_all(moves: &[(PathBuf, PathBuf)]) -> Result<Option<String>, String> {
     replace_all_retiring(moves, &[])
 }
 
-/// `replace_all`, also moving `retire` (other files of the replaced mod, such as its off copy or another priority's
-/// name) to the same Recently deleted entry.
+/// replace_all also moves retire (other files of the replaced mod) to the same Recently deleted entry
 pub fn replace_all_retiring(moves: &[(PathBuf, PathBuf)], retire: &[PathBuf]) -> Result<Option<String>, String> {
-    // the retired files first, in their own spelling. A destination nothing retired is noted as the incoming mod spells
-    // it, though Windows may hold another mod's file under it: the Galacta match reads the name on disk
-    // (xtra_galacta::prepare_batch_replacement)
+    // a destination nothing retired is checked on disk: Windows may hold another mod's file under that spelling
     let mut old: Vec<&PathBuf> = Vec::new();
     for p in retire.iter().chain(moves.iter().map(|(_, d)| d)) {
         if p.exists() && !old.iter().any(|o| same_name(o, p)) {
@@ -338,8 +312,7 @@ fn replace_with(moves: &[(PathBuf, PathBuf)], old: &[&PathBuf], dir: &Path) -> R
     Ok(dir.file_name().map(|n| n.to_string_lossy().to_string()))
 }
 
-/// A new private folder inside `parent` for files that are not ready yet (same drive, so moving them in is a rename).
-/// Its name starts with a dot and `sweep_staging` removes leftovers from a run that was closed midway.
+/// a private folder on the same drive, so moving files in is a rename; the dot name lets a closed run's leftovers be swept
 pub fn staging_dir(parent: &Path, tag: &str) -> Result<PathBuf, String> {
     let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let dir = parent.join(format!(".repakxtra-{}-{}-{}", tag, std::process::id(), t));
@@ -352,26 +325,21 @@ pub fn not_staging(e: &walkdir::DirEntry) -> bool {
     !(e.file_type().is_dir() && e.file_name().to_string_lossy().starts_with(".repakxtra-"))
 }
 
-/// The Library's walk: not_staging, but into the built-ins folder too. Built-ins another app put there list as ordinary
-/// mods. This app's own are its built-in rows instead (xtra_builtins::is_own). Folders inside the built-ins folder hold
-/// that app's own files (backups of game files, not mods): left out, or every scan opened them and never cached them.
+/// the Library walk: another app's built-ins list as mods; folders inside the built-ins folder hold backups, so they are skipped
 pub fn library_walk(e: &walkdir::DirEntry) -> bool {
     let builtin_subfolder = e.file_type().is_dir() && crate::xtra_builtins::in_folder(e.path());
     !builtin_subfolder && (not_staging(e) || (e.file_type().is_dir() && e.file_name() == crate::xtra_builtins::FOLDER))
 }
 
-/// A work file one of the app's own writes leaves beside the mods when it is cut short (VFX update, snapshot restore,
-/// Merge sounds, the Galacta install, a rename's set-aside copy). Never a mod's or a player's own name.
+/// a work file one of the app's writes leaves when cut short; never a mod's or a player's own name
 fn is_leftover(name: &str) -> bool {
     [".repakxtra-tmp", ".repakxtra-restoring", ".pak.part", REPLACED].iter().any(|s| name.ends_with(s))
         || (name.starts_with(crate::xtra_setup::GALACTA_STEM) && name.ends_with(".part"))
 }
 const REPLACED: &str = ".repakx_replaced";
 
-/// Removes staging folders a closed or crashed run left under `mods` (one level of subfolders deep), so the game
-/// never loads a half-built copy. Only names `staging_dir` makes are touched; the replaced files are in the trash.
-/// repakxtra: also the leftover work files (is_leftover) last changed before `before` (this run's start), so nothing
-/// this run is writing. A rename's set-aside copy goes back under its name when that name is free (the only copy then).
+/// repakxtra: removes staging folders (one level deep) and work files a closed run left, only those last changed before this run started
+/// a rename's set-aside copy goes back under its name when that name is free, as the only copy then
 pub fn sweep_staging(mods: &Path, before: std::time::SystemTime) {
     let is_staging = |n: &str| ["installing", "incoming", "encrypt"].iter().any(|t| n.starts_with(&format!(".repakxtra-{}-", t)));
     let mut dirs = vec![mods.to_path_buf()];
@@ -407,8 +375,7 @@ pub(crate) mod tests {
     use super::*;
     use proptest::prelude::*;
 
-    /// Fills `name` (any of the given ones) the moment a non-replacing move is about to land there, as another program
-    /// would after a check. Off again when the guard goes.
+    /// fills the name just before a non-replacing move lands, as another program would after a check
     pub(crate) struct Race;
     impl Race {
         pub(crate) fn on(names: Vec<(PathBuf, &'static str)>) -> Race {
@@ -432,8 +399,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_copy_keeps_what_a_windows_copy_keeps() {
-        // a named stream (Zone.Identifier, or one a tool wrote) and the file's time come along, and a name that is there
-        // is never written over
+        // a named stream and the file time come along, and a name already there is never written over
         let d = tempfile::tempdir().unwrap();
         let (from, to) = (d.path().join("A_P.pak"), d.path().join("B_P.pak"));
         fs::write(&from, vec![7u8; 3 << 20]).unwrap();
@@ -453,8 +419,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_failed_copy_never_removes_what_was_there() {
-        // a file already at the destination (a leftover, a hidden one too) and a source that is missing or held: the copy
-        // fails, and the file there stays exactly as it was
+        // a missing or held source fails the copy and leaves the file at the destination exactly as it was
         let d = tempfile::tempdir().unwrap();
         let (src, to) = (d.path().join("A_P.pak"), d.path().join("B_P.pak"));
         fs::write(&to, "already there").unwrap();
@@ -491,8 +456,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_rollback_never_lands_on_a_name_filled_meanwhile() {
-        // the .utoc moved, the .pak could not (its name was taken), and the .utoc's old name was taken too by then: the
-        // moved one stays where it is and is named, nothing is replaced
+        // a rollback whose old name was taken meanwhile keeps the moved file where it is, never replacing anything
         let d = tempfile::tempdir().unwrap();
         let (u1, u2, p1, p2) = (d.path().join("A_P.utoc"), d.path().join("B_P.utoc"), d.path().join("A_P.pak"), d.path().join("B_P.pak"));
         fs::write(&u1, "utoc").unwrap();
@@ -520,8 +484,7 @@ pub(crate) mod tests {
         assert_eq!(owner(&off), None, "both containers there: nobody can tell");
     }
 
-    /// The tripwire: a bare rename (it replaces a file that took the name) in the files that move mods for the Mod Updater,
-    /// their recovery, and Recently deleted fails here. Allowed only in `rename_case` (a change of case is the same file).
+    /// tripwire: a bare fs rename in the mod-moving files fails the test; only rename_case may rename
     #[test]
     fn no_bare_rename_where_another_program_could_take_the_name() {
         fn code(src: &str) -> &str {
@@ -553,8 +516,7 @@ pub(crate) mod tests {
                     f = n;
                 }
                 let watched = only.is_none_or(|o| o.contains(&f.as_str()));
-                // and any import of fs items by name or under another name (`use std::fs::{rename as mv}`), which a scan for
-                // fs::rename( would miss
+                // also catches imports of fs items under another name, which a scan for fs::rename( would miss
                 let import = c.trim_start().starts_with("use ") && (c.contains("rename") || c.contains("copy") || c.contains("std::fs::*") || c.contains("fs as "));
                 let banned = c.contains("fs::rename(") || c.contains("fs::copy(") || import;
                 if watched && banned && f != "rename_case" {
@@ -565,8 +527,7 @@ pub(crate) mod tests {
         assert!(found.is_empty(), "a rename that replaces a file another program could have put there:\n{}", found.join("\n"));
     }
 
-    /// The file-name class councils keep finding, for every name test to share: Unicode, a newline, trailing dots and
-    /// spaces, reserved device names, very long names, and names that end in a mod ending themselves (X.pak.pak.bak).
+    /// file-name cases that keep breaking things: Unicode, newlines, trailing dots and spaces, reserved names, long names, double .pak
     pub(crate) fn mod_names() -> impl Strategy<Value = String> {
         let piece = prop_oneof![
             "[^/\\\\:\\x00]{1,12}",

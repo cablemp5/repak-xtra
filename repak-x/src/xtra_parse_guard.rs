@@ -1,8 +1,4 @@
-//! repakxtra: a crash-loop guard for mod details reads. A file that makes the native tool end the process (a stack
-//! overflow or out of memory, which nothing can catch) would end the app again at every start, because the Library
-//! reads every mod's details on its own. Before each read the mod's path goes into a marker file, cleared after. A
-//! marker still there at start names the mod that ended the last run: it is skipped until its files change, and the
-//! Library shows it as "Could not be read" with an offer to move it to Recently deleted.
+//! repakxtra: a file that makes the native reader end the app is marked before each read, cleared after, and skipped at the next start until it changes
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -51,8 +47,7 @@ impl Drop for Reading {
     }
 }
 
-/// Call before reading a mod's files and keep the result alive for the whole read. `fingerprint` changes whenever the
-/// mod's files change. Err when this mod ended an earlier run and has not changed since.
+/// keeps the result alive for the whole read; Err when this mod ended an earlier run and its files have not changed since
 pub fn reading(path: &Path, fingerprint: &str) -> Result<Reading, String> {
     {
         let mut s = skipped();

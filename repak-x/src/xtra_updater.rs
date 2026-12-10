@@ -1,7 +1,4 @@
-//! repakxtra: applies a downloaded update zip after the app closes. The script is fixed text and every path reaches it
-//! through an environment variable (as xtra_shortcut.rs does), so an apostrophe, percent sign, dollar sign or bracket
-//! in a Windows user name or install folder can no longer change what runs. Files the update replaces are copied to
-//! a backup first and put back if copying fails, so a failed update keeps the old version working.
+//! repakxtra: the update script is fixed text, paths come in by environment variable, and replaced files are backed up first
 
 use std::path::{Path, PathBuf};
 
@@ -31,8 +28,7 @@ fn require_idle_update(dir: &Path) -> Result<(), String> {
     if state.try_exists().map_err(|e| e.to_string())? {
         let app = std::fs::read(&state).ok().and_then(|data| serde_json::from_slice::<serde_json::Value>(&data).ok())
             .and_then(|record| record["app"].as_str().map(str::to_owned));
-        // its copy was deleted, uninstalled or moved, on a drive that is there: nothing would ever finish it. A folder that
-        // cannot be read is not gone
+        // a copy deleted or moved on a drive that is there would never finish, but an unreadable folder is not gone
         let gone = app.as_deref().map(Path::new).is_some_and(|a| a.ancestors().last().is_some_and(Path::exists)
             && (a.try_exists().is_ok_and(|e| !e) || only_leftovers(a)));
         if gone && std::fs::remove_file(&state).is_ok() { return Ok(()) }
@@ -55,8 +51,7 @@ pub fn clear_downloads(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// One plain file name Windows accepts (no folders, drive, stream, device name or trailing dot or space), so joining
-/// it to update_dir can only name a file directly inside it.
+/// a plain file name Windows accepts, so joining it to the update folder cannot leave that folder
 pub fn safe_file_name(name: &str) -> bool {
     const RESERVED: [&str; 22] = [
         "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",
@@ -84,12 +79,8 @@ pub fn owned_download(path: &Path) -> Result<PathBuf, String> {
     }
 }
 
-/// Stops what the app started from its own folder and left running (UAssetTool's command line, mid-extract): it gets a
-/// moment to finish, then it is stopped. Only programs the app ships (the names in $shipped), so another program run from
-/// the same folder (a flat zip unpacked into Downloads) is never stopped. The folder by both names: the dist\repakxtra
-/// link and its target. Every path through Get-Item, which spells it out in full (a short 8.3 RUNNER~1 and its long name
-/// compare equal). Never what stops an update: a failure here leaves the copy below to try. Defines Left for later use,
-/// and Swap-In.
+/// stops only the app's own programs (the shipped names) left running from its folder, by both the dist link and its target
+/// Paths come through Get-Item, which spells them in full, so a short 8.3 name matches its long name. A failure here never stops the update
 macro_rules! stop_left_tools {
     () => {
         r#"
@@ -285,11 +276,8 @@ if (-not $only.Count) {
 Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
 "#);
 
-/// Runs the downloaded installer silently once the app has closed (launch_installer). RX_TARGET is where it installs:
-/// this copy's own folder when it is the installed one (then backed up first and put back on a failure), otherwise the
-/// installed copy's folder, which is a move from a zip copy (then a failure uninstalls the new copy, and the old one
-/// opens with its shortcuts as they were). Kept until the new version's window has loaded as this edition (it writes
-/// RX_EDITION into 'started'). The installer runs with /NS: shortcuts move only after that (xtra_migrate.rs).
+/// runs the installer silently once the app closed. RX_TARGET is this copy's folder if installed (backed up first), else the installed copy's
+/// The old copy stays until the new window loads as this edition (RX_EDITION in 'started'), and /NS holds shortcuts back until then
 const RUN_INSTALLER: &str = concat!(r#"
 $ErrorActionPreference = 'Stop'
 $setup = $env:RX_INSTALLER; $temp = $env:RX_TEMP; $app = $env:RX_APP; $exe = $env:RX_EXE; $target = $env:RX_TARGET
@@ -464,11 +452,9 @@ Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
 fn powershell(script: &str) -> std::process::Command {
     let mut cmd = std::process::Command::new("powershell");
     cmd.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script]);
-    // started from PowerShell 7 (a pwsh terminal, CI), 5.1 would load 7's modules and fail on Get-FileHash. Without the
-    // variable 5.1 builds its own module path
+    // started from PowerShell 7, 5.1 would load its modules and fail on Get-FileHash, so the module path is cleared
     cmd.env_remove("PSModulePath");
-    // an installed copy started by RUN_INSTALLER inherits its id: a later zip update or repair would start the new
-    // version with it, and that writes started-<id> while APPLY_ZIP waits for started
+    // an installed copy inherits this id otherwise, and a later zip update would write the wrong started marker
     cmd.env_remove("REPAKXTRA_INSTALL_READY");
     #[cfg(windows)]
     {
@@ -478,13 +464,11 @@ fn powershell(script: &str) -> std::process::Command {
     cmd
 }
 
-/// Starts the hidden helper that waits for this process to exit, then applies `zip` to `app_dir` and starts `exe`. It
-/// keeps the replaced files until the new version reports a loaded window. `only`: just these zip files (a repair).
+/// starts a hidden helper that applies the zip after this process exits, keeping the replaced files until the new window loads
 pub fn launch_zip(zip: &Path, app_dir: &Path, exe: &Path, only: &[String]) -> Result<(), String> {
     let temp = zip.parent().ok_or("The update has no folder")?;
     require_idle_update(temp)?;
-    // the command line kept running between extracts holds uassettool-cli.exe, which the update replaces (0.20.0 to 0.21.0
-    // failed on it): stopped now, and the helper waits for anything else still running from the app's folder
+    // the kept command line holds uassettool-cli.exe, which the update replaces, so it is stopped first
     crate::xtra_uat_cli::reset();
     powershell(APPLY_ZIP)
         .env("RX_PID", std::process::id().to_string())
@@ -499,9 +483,7 @@ pub fn launch_zip(zip: &Path, app_dir: &Path, exe: &Path, only: &[String]) -> Re
         .map_err(|e| format!("Failed to launch updater: {e}"))
 }
 
-/// The new version's window has loaded (main.tsx, once after the first render): the update script, waiting in the
-/// update folder, may now drop the backup of the previous version. Nothing is written when no update is under way. It
-/// holds this edition's name, which the installer's script checks. A copy the installer just moved also finishes that.
+/// the new window has loaded, so the waiting update script may drop the previous version's backup
 #[tauri::command]
 pub fn xtra_started_ok() {
     let marker = match std::env::var("REPAKXTRA_INSTALL_READY") {
@@ -513,8 +495,7 @@ pub fn xtra_started_ok() {
         || std::env::remove_var(crate::xtra_migrate::MOVED_FROM));
 }
 
-/// RUN_INSTALLER deletes the marker once it has kept the install. One that read it too late
-/// stops this copy and leaves the marker: shortcuts never follow a copy it is about to uninstall.
+/// the installer deletes the marker once it has kept the install, so shortcuts never follow a copy being uninstalled
 fn accepted(marker: &Path, within: std::time::Duration) -> bool {
     let end = std::time::Instant::now() + within;
     while marker.exists() {
@@ -524,8 +505,7 @@ fn accepted(marker: &Path, within: std::time::Duration) -> bool {
     true
 }
 
-/// Writes the marker, then finishes a move only once the script can see it: without it the script undoes the install,
-/// and shortcuts already pointed at the new copy would lead nowhere.
+/// the marker is written first: without it the script undoes the install and shortcuts point at nothing
 fn started_ok_in(dir: &Path, marker: &str, finish: impl FnOnce(), skip: impl FnOnce()) {
     // whole, never read half written: the installer's script checks its text
     let next = dir.join(format!("{marker}.{}.next", std::process::id()));
@@ -533,26 +513,19 @@ fn started_ok_in(dir: &Path, marker: &str, finish: impl FnOnce(), skip: impl FnO
     if said { finish() } else { let _ = std::fs::remove_file(&next); skip() }
 }
 
-/// What recover_killed_update found.
 #[derive(Debug, PartialEq)]
 pub enum Recovery {
-    /// No update was cut off.
     Nothing,
-    /// An update is copying or putting the previous version back right now: this start must not use the app's files
-    /// (the update starts the app itself once it is done).
+    /// an update is copying or restoring the old version, so this start must not use the app's files
+    /// The update starts the app itself once it is done, so this start only exits
     Busy,
-    /// A cut-off update was finished or undone: what was done, for the log.
     Done(String),
     /// Undone while this start runs the update's exe: the previous exe is back in place, so this start opens it and ends.
     Restart(String),
 }
 
-/// At start: an update whose script was killed part way (power cut, Task Manager) left its state file and backups in the
-/// update folder, with nothing to finish or undo it. While it was copying, the previous exe was still in place (the
-/// script copies it last), so the files it began copying are put back from the backup and the ones it added go. Once
-/// every file was in, or the new exe already is, the update is kept. One killed while putting the previous version back
-/// (restoring) is always put back. Either way the update folder goes, unless a file could not be put back (the next
-/// start tries again).
+/// a killed update is put back from its backups while the old exe is still in place, kept once the new exe is in, and a killed restore is finished
+/// The update folder goes unless a file could not be put back, and the next start tries again
 pub fn recover_killed_update() -> Recovery {
     let Some(exe) = std::env::current_exe().ok() else { return Recovery::Nothing };
     let (Some(dir), Some(name)) = (exe.parent(), exe.file_name().and_then(|n| n.to_str())) else { return Recovery::Nothing };
@@ -566,9 +539,7 @@ pub fn recover_killed_update() -> Recovery {
     })
 }
 
-/// The record a script left: state.json, else the whole side file it was swapping in. [IO.File]::Replace is not one step on
-/// NTFS (the old file goes aside, then the new one takes its name), so a script cut off between the two leaves no state.json
-/// and a complete state.json.next. A side file cut off mid-write does not parse and is passed over.
+/// state.json, else state.json.next, since Replace is not one step on NTFS; a half-written side file is skipped
 fn read_state(dir: &Path) -> Option<serde_json::Value> {
     ["state.json", "state.json.next"].iter().find_map(|name| {
         let text = std::fs::read_to_string(dir.join(name)).ok()?;
@@ -617,11 +588,9 @@ fn recover_state(dir: &Path, app: &Path, exe_name: &str, alive: impl Fn(u32, u64
         } else if hash(&d).is_some() && hash(&d) == hash(&b) {
             true // already the previous file (the exe the script had not reached yet)
         } else {
-            // the running exe cannot be overwritten, but it can be renamed: moved aside, the previous one goes in, and this
-            // start reopens as the previous version
+            // the running exe cannot be overwritten but can be renamed, so it is moved aside and this start reopens the old one
             let running = rel.as_os_str().eq_ignore_ascii_case(exe_name);
-            // staged first, so the only gap with no exe under its name is between two renames, and a failed second rename
-            // puts the running one back
+            // staged first, so the only gap with no exe under its name is between two renames
             let staged = std::fs::copy(&b, &part).is_ok();
             let aside = with(".repakxtra-old");
             let moved = staged && (!running || std::fs::rename(&d, &aside).is_ok());
@@ -647,8 +616,7 @@ pub fn installs_itself() -> bool {
     !cfg!(debug_assertions) && option_env!("REPAKXTRA_BUILD") != Some("test")
 }
 
-/// Where this edition's installer puts the app: the folder its Installed apps entry names, else installer.nsi's default
-/// (%LOCALAPPDATA%\Programs\<app>).
+/// the folder the Installed apps entry names, else the installer's default under LOCALAPPDATA Programs
 pub fn install_dir() -> Option<PathBuf> {
     #[cfg(windows)]
     {
@@ -662,8 +630,7 @@ pub fn install_dir() -> Option<PathBuf> {
     dirs::data_local_dir().map(|d| d.join("Programs").join(crate::xtra_edition::APP_NAME))
 }
 
-/// Starts the hidden helper that waits for this process to exit, then installs `installer` silently over the installed
-/// copy (or moves this zip copy there) and starts it, putting the previous version back if that fails (RUN_INSTALLER).
+/// starts a hidden helper that installs the new copy after this process exits, restoring the old one if that fails
 pub fn launch_installer(installer: &Path, app_dir: &Path, exe: &Path) -> Result<(), String> {
     let temp = installer.parent().ok_or("The update has no folder")?;
     require_idle_update(temp)?;
@@ -743,8 +710,7 @@ mod tests {
         }
         let zip = temp.join("repak-xtra-v9.9.9-windows.zip");
         zip_with(&zip, files);
-        // the update folder by another spelling than Windows lists it (CI's temp is a short 8.3 path, RUNNER~1): the script
-        // must still copy each file to its own place
+        // the update folder under another spelling (CI's short 8.3 temp path), so the script must still copy each file
         let alias = temp.join("..").join("update");
         let code = fixture_powershell(APPLY_ZIP)
             .env("RX_PID", exited_pid())
@@ -767,8 +733,7 @@ mod tests {
     const HANDS_OFF: &[u8] = b"@exit /b 0\r\n"; // what a second copy does while one is already open
     const HANGS: &[u8] = b"@ping -n 30 127.0.0.1 >nul\r\n"; // runs but never loads a window
 
-    /// A folder without shell characters: cmd.exe cannot start a .cmd under one with "&" (a real exe can, the copy tests
-    /// above cover those names).
+    /// a folder without shell characters, since cmd.exe cannot start a .cmd under a path with an ampersand
     fn plain_root(tag: &str) -> PathBuf {
         let r = std::env::temp_dir().join(format!("repakxtra-updater-{tag}-{}", std::process::id())).join("install");
         let _ = fs::remove_dir_all(r.parent().unwrap());
@@ -1193,9 +1158,7 @@ mod tests {
         let _ = fs::remove_dir_all(r.parent().unwrap());
     }
 
-    /// Runs RUN_INSTALLER with a stand-in setup.cmd that copies `new_app` (as run.cmd) and an edition.json for `edition`
-    /// into its /D= folder and ends with `exit`. The app before is run.cmd too (OLD_APP). `in_place`: the app already is
-    /// the installed copy.
+    /// runs RUN_INSTALLER with a stand-in setup.cmd that copies the new app in and exits with the given code
     fn install(tag: &str, new_app: &[u8], edition: &str, exit: u8, in_place: bool) -> (Option<i32>, PathBuf, PathBuf) {
         let (mut script, app, target) = install_start(tag, new_app, edition, &format!("exit /b {exit}"), in_place, &[]);
         (script.wait().unwrap().code(), app, target)
@@ -1292,8 +1255,7 @@ mod tests {
         let _ = fs::remove_dir_all(app.parent().unwrap().parent().unwrap());
     }
 
-    /// A power cut: the script goes first, then what it started. `taskkill /T` ends the leaves first, and a script that is
-    /// still alive then sees setup end, rolls back, and removes the record the test is about to read.
+    /// ends the script before its children, or it sees setup end, roll back, and remove the record the test reads
     fn kill_with_children(script: &mut std::process::Child) {
         use sysinfo::{Pid, ProcessRefreshKind, RefreshKind, System};
         let below = |family: &mut Vec<Pid>| {
@@ -1459,8 +1421,7 @@ mod tests {
         let _ = fs::remove_dir_all(app.parent().unwrap().parent().unwrap());
     }
 
-    /// Installer acceptance only (`cargo test real_installer_run -- --ignored --nocapture`): the caller sets every RX_*
-    /// variable launch_installer sets, for a real setup from build.ps1 -Installer.
+    /// needs a real setup from build.ps1 -Installer, and sets every RX_ variable launch_installer sets
     #[test]
     #[ignore]
     fn real_installer_run() {

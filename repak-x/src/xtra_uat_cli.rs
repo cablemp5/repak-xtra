@@ -1,11 +1,5 @@
-//! repakxtra: IoStore extracts through UAssetTool's own command line, built from the same UAssetToolRivals source as the
-//! in-process library (build.ps1: uassettool-cli.exe, NativeAOT, no .NET install needed). The library's JSON request
-//! extracts packages one at a time; the command line extracts them in parallel. Measured on the 374 game
-//! materials of a VFX mod with dependencies: 59.5 s through the library, 21.1 s through the command line, all 3,373
-//! files byte for byte the same. Everything else stays on the library. When the command line is missing (an old
-//! install, a dev build without it) or REPAKXTRA_UAT_CLI=off, the library extracts as before.
-//! The command line stays running between extracts (`serve`, see `Server`): opening the game's 23 containers costs
-//! about 4 s each time, and a mod's update extracts two to four times. REPAKXTRA_UAT_SERVE=off runs each one-shot.
+//! repakxtra: IoStore extracts run in parallel through UAssetTool's command line. The library does them when it is missing or REPAKXTRA_UAT_CLI=off
+//! It stays running between extracts, since opening the game's containers costs about 4 s (REPAKXTRA_UAT_SERVE=off runs each one-shot)
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -15,8 +9,7 @@ use crate::vfx_updater::uasset_tool::{VfxUatRequest, VfxUatResponse};
 const EXE: &str = "uassettool-cli.exe";
 static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// Whoever waits for a tool's answer holds this: dropped (a scan stopped by Pause, the game, or an update drops the mod it
-/// is on), the work it asked for ends.
+/// dropping it (a scan stopped, the game, or an update) ends the work it asked for
 pub(crate) struct Asked(std::sync::Arc<std::sync::atomic::AtomicBool>, Option<std::sync::mpsc::Receiver<()>>);
 impl Drop for Asked {
     fn drop(&mut self) {
@@ -45,15 +38,13 @@ pub(crate) fn cli() -> Option<PathBuf> {
     [beside, Some(workspace)].into_iter().flatten().find(|p| p.is_file())
 }
 
-/// A run of the command line. The search for a class the game moved costs about 20 CPU seconds and gives the same for the same
-/// script objects: it is kept in this file (uassettool-patches 0028), for every process that asks.
+/// the class search takes about 20 CPU seconds for the same answer, so its result is kept on disk for every process
 fn tool(exe: &Path) -> std::process::Command {
     let mut cmd = std::process::Command::new(exe);
     cmd.env("UASSETTOOL_MOVED", crate::app_dir().join("repakxtra-moved-classes.txt"));
     cmd
 }
 
-/// Every file under `dir`, with when it was written.
 fn files(dir: &Path) -> Vec<(PathBuf, Option<SystemTime>)> {
     walkdir::WalkDir::new(dir)
         .into_iter()
@@ -63,8 +54,8 @@ fn files(dir: &Path) -> Vec<(PathBuf, Option<SystemTime>)> {
         .collect()
 }
 
-/// An `extract_iostore_legacy` request run through the command line, answered like the library would (`files`: what
-/// the call wrote, relative to the output folder). None for any other request, or without the command line.
+/// answers an extract_iostore_legacy request like the library, with files relative to the output folder
+/// None for any other request, or without the command line
 pub(crate) async fn extract(request: &VfxUatRequest<'_>) -> Option<Result<VfxUatResponse, String>> {
     if request.action != "extract_iostore_legacy" {
         return None;
@@ -94,7 +85,7 @@ pub(crate) async fn extract(request: &VfxUatRequest<'_>) -> Option<Result<VfxUat
                 cmd.arg("--with-deps");
             }
             if no_bulk {
-                cmd.arg("--no-bulk"); // uassettool-patches 0008: an older command line ignores it and extracts everything
+                cmd.arg("--no-bulk"); // an older command line ignores it and extracts everything
             }
             if let Some(m) = &mod_path {
                 cmd.arg("--mod").arg(m);
@@ -113,9 +104,7 @@ pub(crate) async fn extract(request: &VfxUatRequest<'_>) -> Option<Result<VfxUat
             // the long-lived command line first (the game's containers stay loaded between calls), else a one-shot run
             let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().to_string()).collect();
             let mut one_shot = || run_until(&mut cmd, &gone);
-            // only for the game's own Paks folder: the server keeps one folder's containers loaded, and the material
-            // check's one-container folders (xtra_vfx_check.rs alone) made the next mod's extract load the whole game again
-            // asked again right before it: a request nobody waits for would cost the serving command line
+            // only the game's own Paks folder is served: a one-container folder would make the next extract load the whole game
             if gone() {
                 list.iter().for_each(|l| { let _ = std::fs::remove_file(l); });
                 return Err(GONE.into());
@@ -124,8 +113,7 @@ pub(crate) async fn extract(request: &VfxUatRequest<'_>) -> Option<Result<VfxUat
             let served = if game { serve(&exe, &args, &gone) } else { None };
             let changed = || files(&out_dir).into_iter().filter(|(p, at)| before.get(p).is_none_or(|old| old != at)).map(|(p, _)| p).collect::<Vec<_>>();
             let ran = match served {
-                // a running server that lost the game's class names (seen once, cause not found) writes them as
-                // __ScriptImport_<hash>__, which a good extract never does: it stops, and this request runs one-shot
+                // a server that lost the game's class names writes __ScriptImport_ names, so it is stopped and this request runs one-shot
                 Some((true, _)) if !may_lack && unnamed(&changed()) => {
                     log::warn!("[uat serve] an extract came back without the game's class names: the command line restarts, and this one runs one-shot");
                     reset();
@@ -219,9 +207,7 @@ fn run_until(cmd: &mut std::process::Command, stop: &dyn Fn() -> bool) -> std::i
     Ok((ok, String::from_utf8_lossy(&reader.join().unwrap_or_default()).to_string()))
 }
 
-/// `uassettool-cli.exe serve`: one request per stdin line, the arguments joined by \x1f (no Windows path holds it),
-/// answered by "@@DONE <code>\x1f<log lines>". It keeps the game's containers loaded between requests (a one-shot run
-/// spends about 4 s opening them) and exits on its own after 90 s without one, or when the app closes its stdin.
+/// one request per stdin line, args joined by a 0x1f separator (no Windows path holds it), exits after 90 s idle or when stdin closes
 struct Server {
     child: std::process::Child,
     stdin: std::process::ChildStdin,
@@ -231,17 +217,14 @@ struct Server {
 
 static SERVER: std::sync::Mutex<Option<Server>> = std::sync::Mutex::new(None);
 
-/// Each package in the container `utoc` with its class (`list_iostore --types`, about 0.3 s for a mod): (path, class).
-/// None without the command line or when it fails.
+/// each package with its class, from list_iostore --types (about 0.3 s a mod)
+/// None without the command line or when it fails
 pub(crate) fn classes(utoc: &Path, paks: &Path) -> Option<Vec<(String, String)>> {
     Some(listing(utoc, paks)?.into_iter().map(|(p, c, _)| (p, c)).collect())
 }
 
-/// The packages of `utoc` this game cannot load as they are (uassettool-patches 0021): (path, "damaged") an export
-/// without a class, which an earlier update left where the extract could not name it and the game crashes on,
-/// (path, "moved") a game class a game update moved to another script package, which an extract now reads at its
-/// current place, (path, "stale") a game class the game no longer has where the game's own copy of the package names one
-/// it has (0027). None without the command line or when it fails. An older command line marks nothing.
+/// packages the game cannot load as they are: damaged (an export with no class), moved (a class a game update moved), stale (a class the game dropped)
+/// None without the command line or when it fails. An older command line marks nothing
 pub(crate) fn class_marks(utoc: &Path, paks: &Path) -> Option<Vec<(String, String)>> {
     Some(listing(utoc, paks)?.into_iter().filter(|(_, _, mark)| !mark.is_empty()).map(|(p, _, mark)| (p, mark)).collect())
 }
@@ -255,8 +238,7 @@ struct ListingKey {
     game: String,
 }
 
-/// Never the tool's own file: each app update and each copy of the app has another one, and what the tool reads is the
-/// parser's to say (xtra_vfx.rs parser_id, by the tool's source).
+/// keyed by the parser's id, not the tool's file: each app update ships a different tool binary
 fn listing_key(utoc: &Path, paks: &Path, parser: &str) -> Option<ListingKey> {
     let files = files_of(utoc)?;
     let containers = crate::xtra_broken::game_containers(paks);
@@ -293,8 +275,7 @@ fn listings() -> PathBuf {
     crate::app_dir().join("mod-class-listings")
 }
 
-/// A mod's saved listing as `parser` reads it: one file per mod and parser, so two copies of the app with different tools
-/// keep each other's.
+/// one saved listing per mod and parser, so two app copies with different tools do not overwrite each other
 fn listing_file(dir: &Path, utoc: &Path, parser: &str) -> PathBuf {
     use std::hash::{Hash, Hasher};
     let mut hash = std::collections::hash_map::DefaultHasher::new();
@@ -303,20 +284,18 @@ fn listing_file(dir: &Path, utoc: &Path, parser: &str) -> PathBuf {
     dir.join(format!("{:016x}.json", hash.finish()))
 }
 
-/// Whether a listing is kept: it names every class (classes_named) and no stale check of it was left unsure (0029).
+/// whether a listing is kept: it names every class and no stale check of it was left unsure
 pub(crate) fn named(lines: &Listing) -> bool {
     classes_named(lines) && !unsure(lines)
 }
 
-/// Whether a listing names every class (one it could not name is asked again). A marked package says its own: a class the
-/// game moved, or an export left without one, reads as unknown. "unsure" (0029) is no mark here, as main's tool printed none.
+/// a listing with an unnamed class is asked again, and 'unsure' is no mark here since the older tool printed none
 pub(crate) fn classes_named(lines: &Listing) -> bool {
     !lines.is_empty() && lines.iter().all(|(_, class, mark)| !mark.is_empty() && mark != "unsure" || !class.is_empty() && !class.to_ascii_lowercase().contains("unknown"))
 }
 
-/// Whether a package's stale check could not be made (a game container that could not be opened, uassettool-patches 0029):
-/// "unsure", or "moved-unsure" where the tool went on to find a moved class as before. Such a listing is never kept, so it
-/// says nothing of a mod without animations (xtra_broken.rs marks_of), and the Mod Updater stops on it (pipeline.ts).
+/// a stale check that could not be made: such a listing is never kept, so it says nothing of a mod without animations
+/// The Mod Updater stops on it
 pub(crate) fn unsure(lines: &Listing) -> bool {
     lines.iter().any(|(_, _, mark)| mark.ends_with("unsure"))
 }
@@ -342,11 +321,10 @@ pub(crate) fn saved(utoc: &Path, paks: &Path) -> Option<Listing> {
     saved_in(&listings(), utoc, &listing_key(utoc, paks, crate::xtra_vfx::parser_id())?)
 }
 
-/// Once at start: the file v1.0.2 kept them all in (25 MB, nothing reads it any more, and v1.0.2 makes it again), the saved listings of mods that are gone, and the ones named before a file was per parser (nothing
-/// reads those again).
+/// at start, removes the old one-file listing store, listings of deleted mods, and files named before the per-parser change
 pub(crate) fn sweep_listings() {
     let _ = std::fs::remove_file(crate::app_dir().join("repakxtra-mod-classes.json"));
-    // what a listing that was ended left of its write (tool)
+    // a listing that was ended leaves the temp file of its write behind
     for f in std::fs::read_dir(crate::app_dir()).into_iter().flatten().flatten().filter(|f| { let n = f.file_name(); let n = n.to_string_lossy(); n.starts_with("repakxtra-moved-classes.txt.") && n.ends_with(".tmp") }) {
         let _ = std::fs::remove_file(f.path());
     }
@@ -468,8 +446,7 @@ pub(crate) fn listing_until(utoc: &Path, paks: &Path, stop: &dyn Fn() -> bool) -
     Some(Some(lines))
 }
 
-/// One listing line: `  ../../../Marvel/Content/X/MI_A.uasset [no bulk]  <MaterialInstanceConstant>  (export=1b)`, with
-/// `  !moved`, `  !damaged`, or `  !stale` after the class when the listing marks it.
+/// one listing line: the package path, its class, then !moved, !damaged or !stale when the listing marks it
 fn class_line(line: &str) -> Option<(String, String, String)> {
     let (path, rest) = line.trim_start().split_once(" [")?;
     let (class, after) = rest.split_once("]")?.1.split_once('<')?.1.split_once('>')?;
@@ -515,8 +492,7 @@ fn ask(s: &mut Server, line: &str, stop: &dyn Fn() -> bool) -> std::io::Result<(
     ask_lines(s, line, None, stop).map(|(ok, _, log)| (ok, log))
 }
 
-/// `ask`, with what the request wrote before its done line (a listing's lines, newlines kept: the bytes a one-shot run writes).
-/// `token`: the request's own (0030), which its done line repeats ("@@DONE:<token> "), so no line it writes can end it.
+/// the request's own token, which its done line repeats, so no line it writes can end it early
 fn ask_lines(s: &mut Server, line: &str, token: Option<&str>, stop: &dyn Fn() -> bool) -> std::io::Result<(bool, Vec<u8>, String)> {
     use std::io::Write;
     use std::sync::mpsc::RecvTimeoutError;
@@ -552,13 +528,12 @@ fn ask_lines(s: &mut Server, line: &str, token: Option<&str>, stop: &dyn Fn() ->
     }
 }
 
-/// The listing servers (serve asked for list_iostore, uassettool-patches 0030), never the extracts' SERVER, so a listing does not
-/// wait behind an extract: at most one for each LISTERS place, each listing mod after mod with the game's class names read once.
+/// listing servers are separate from the extract server, so a listing never waits behind an extract
+/// At most one for each LISTERS place, which reads the game's class names once and then lists mod after mod
 static LIST_SERVERS: std::sync::Mutex<Vec<Server>> = std::sync::Mutex::new(Vec::new());
 
-/// The listing `args` (list_iostore) through a listing server: what it wrote, when it succeeded (None inside: it did not, as a one-shot
-/// run that fails). None: `stop` said so (it was ended), or no server could take it (an older command line, one that broke): the caller
-/// runs it one-shot.
+/// runs list_iostore on a listing server. Inside None is a run that failed. None outside means it was stopped or no server took it
+/// On the outer None the caller runs the listing one-shot
 fn list_served(exe: &Path, args: &[String], stop: &dyn Fn() -> bool) -> Option<Option<Vec<u8>>> {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     static CANNOT: AtomicBool = AtomicBool::new(false);
@@ -586,9 +561,7 @@ fn list_served(exe: &Path, args: &[String], stop: &dyn Fn() -> bool) -> Option<O
         }
         Ok((ok, wrote, log)) => {
             BROKE.store(0, Ordering::Relaxed);
-            // one whose listing named no class (its decompressor or the game's class names failed to load, which it remembers) is not
-            // kept: the next listing starts a fresh one, as a one-shot run would
-            // (nor one that said it ends after this answer, 0031: its decompressor failed to load)
+            // a server whose listing named no class, or that says it ends, is not kept: the next listing starts a fresh one
             if ok && !spent(&wrote) && !log.contains(ENDS) {
                 LIST_SERVERS.lock().unwrap_or_else(|e| e.into_inner()).push(s);
             } else {
@@ -611,9 +584,7 @@ fn list_served(exe: &Path, args: &[String], stop: &dyn Fn() -> bool) -> Option<O
 /// What a listing server's done line carries when it ends after that answer (uassettool-patches 0031).
 const ENDS: &str = "@@ENDS";
 
-/// Whether a listing server is not kept after `wrote` (its listing): one that named a class unknown (a marked package names its own),
-/// or could not read a game copy (unsure, 0029), as its decompressor may have failed to load, which it remembers (it also ends itself
-/// then, 0031).
+/// whether a listing server is dropped after a listing: it named a class unknown or could not read a game copy
 fn spent(wrote: &[u8]) -> bool {
     let lines: Listing = String::from_utf8_lossy(wrote).lines().filter_map(class_line).collect();
     !classes_named(&lines) || unsure(&lines)
@@ -627,10 +598,8 @@ fn done(line: &str) -> Option<(bool, String)> {
     Some((code == "0", parts.collect::<Vec<_>>().join("\n")))
 }
 
-/// The request through the long-lived command line, started when there is none (or it exited after idling), tried
-/// on a fresh one once more if it fails. None when it cannot serve (an older command line without `serve`): the
-/// caller runs it one-shot as before.
-/// `stop`: nobody waits for the answer any more. It is ended in the middle, and starts again for the next request.
+/// runs a request on the long-lived command line, starting a fresh one when needed and once more if it fails
+/// None when it cannot serve (an older command line), so the caller runs it one-shot. A request nobody waits for is ended, and the next starts it again
 fn serve(exe: &Path, args: &[String], stop: &dyn Fn() -> bool) -> Option<(bool, String)> {
     use std::sync::atomic::{AtomicBool, Ordering};
     static CANNOT: AtomicBool = AtomicBool::new(false);
@@ -661,9 +630,7 @@ fn serve(exe: &Path, args: &[String], stop: &dyn Fn() -> bool) -> Option<(bool, 
     None
 }
 
-/// Whether any of `written` (an extract's files) names a class as __ScriptImport_<hash>__: the converter could not name the
-/// game's classes. A good extract has none (0 of 1,421 files in a deep one). Only the .uasset headers hold
-/// the import names.
+/// true when an extract wrote __ScriptImport_ class names, meaning the converter could not name the game's classes
 fn unnamed(written: &[PathBuf]) -> bool {
     const MARK: &[u8] = b"__ScriptImport_";
     written
@@ -672,9 +639,7 @@ fn unnamed(written: &[PathBuf]) -> bool {
         .any(|p| std::fs::read(p).is_ok_and(|b| b.windows(MARK.len()).any(|w| w == MARK)))
 }
 
-/// Stops the long-lived command line: the next extract starts a fresh one, which loads the game's containers again.
-/// shortcut: what leaves a running one unable to name classes is not known (seen once in the dev copy, not reproduced by
-/// replaying the layout scan's requests); find it if the "[uat serve]" warning shows in a log.
+/// shortcut: why a server loses the game's class names is unknown, find it if the [uat serve] warning shows in a log
 pub(crate) fn reset() {
     if let Some(mut s) = SERVER.lock().unwrap_or_else(|e| e.into_inner()).take() {
         let _ = s.child.kill();
@@ -691,8 +656,7 @@ fn end_listers() {
     }
 }
 
-/// `reset`, unless it is working on a request right now (a built-in's build, say): that one ends by itself once it idles.
-/// Never waits for it.
+/// like reset, but skips a server that is busy right now: that one ends by itself once it idles
 pub(crate) fn reset_idle() {
     if let Some(mut s) = SERVER.try_lock().ok().and_then(|mut slot| slot.take()) {
         let _ = s.child.kill();
@@ -782,8 +746,8 @@ mod tests {
         assert!(say.flatten().is_some_and(|o| o.len() > 400_000), "more than a pipe holds");
         assert_eq!(output_until(cmd(&["exit 1"]), &|| false), Some(None), "it failed");
         let t = std::time::Instant::now();
-        // the process itself, not a shell around it: `ping` waits a second between its lines. None only comes from the stop
-        // ending it (a run that ended on its own is Some), so how long the machine took to start it proves nothing
+        // runs the process itself, not a shell around it: ping waits a second between its lines
+        // None comes only from the stop ending it, since a run that ends on its own is Some, so the timing of a start proves nothing
         let mut long = crate::hidden_command("ping");
         long.args(["-n", "30", "127.0.0.1"]);
         assert_eq!(output_until(long, &|| t.elapsed().as_millis() > 300), None);
@@ -892,9 +856,7 @@ mod tests {
         assert_eq!(done(&String::from_utf8_lossy(bytes)).map(|(ok, _)| ok), Some(false));
     }
 
-    /// The long-lived command line gives the same files as one-shot runs, for a mod, another mod, then the first again
-    /// (each request works on its own copy of the game's index: a mod loaded by one never shows in the next).
-    ///   UAT_SAME_A=<mod.utoc> UAT_SAME_B=<mod.utoc> [UAT_SAME_PAKS=<Paks>] cargo test -p repak-x --bin REPAK-X serve_matches -- --ignored --nocapture
+    /// the long-lived command line must give the same files as one-shot runs, each request on its own index copy
     #[test]
     #[ignore]
     fn serve_matches_one_shot_extracts() {

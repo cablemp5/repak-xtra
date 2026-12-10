@@ -1,11 +1,7 @@
-//! repakxtra: PCM in, Wwise .wem out, for the Sounds tab (xtra_sounds.rs). The game plays a Wwise PCM .wem dropped in
-//! place of a sound in bnk_ui_battle: oZanderr/Rivals-Toolkit's sound mod builder ships exactly this (MIT or Apache-2.0,
-//! src-tauri/src/audio/wem.rs), and its header below is theirs, taken from a PCM .wem the game itself ships: a
-//! WAVE_FORMAT_EXTENSIBLE stereo 16-bit fmt chunk, the game's "hash" chunk, and two junk chunks. Mono is written to both
-//! channels, as the header is stereo. Notice in xtra_wem.NOTICE.md beside this file.
+//! repakxtra: PCM in, Wwise .wem out for the Sounds tab. The game plays a PCM .wem dropped in place of a sound in bnk_ui_battle
+//! The 96-byte header is taken from a game-shipped stereo file, and mono goes to both channels. Notice in xtra_wem.NOTICE.md beside this file
 
-/// The 96-byte header up to the data chunk. The RIFF size (4..8), sample rate (24..28), and bytes per second (28..32)
-/// are filled in per sound.
+/// the 96-byte header up to the data chunk; the RIFF size, sample rate and bytes per second are filled in per sound
 const HEADER: [u8; 96] = [
     0x52, 0x49, 0x46, 0x46, 0x00, 0x00, 0x00, 0x00, 0x57, 0x41, 0x56, 0x45,
     0x66, 0x6D, 0x74, 0x20, 0x18, 0x00, 0x00, 0x00, 0xFE, 0xFF, 0x02, 0x00,

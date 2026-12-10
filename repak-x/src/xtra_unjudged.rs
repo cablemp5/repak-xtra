@@ -1,9 +1,5 @@
-//! repakxtra: the VFX mods the layout scan (xtra_niagara.rs) cannot judge, so a start does not decode the same one again
-//! to the same error (one took 9 s and up to 6.3 GB at every start). In a file of its own: repakxtra-vfx-layout.json holds
-//! only true and false, and an older build drops the whole file at anything else. A mod here is not known to be old or
-//! current (known_old_layout never reads this), it is only not asked again until its files, the game, the USMAP, or the
-//! parser changes (all in the key), or the Mod Updater's Scan asks for it. Two starts have to find it: what one start's full
-//! disk or short memory can do looks the same from here.
+//! repakxtra: VFX mods the layout scan cannot judge are not decoded again at each start (repakxtra-vfx-layout.json holds true and false only)
+//! Asked again when the files, game, USMAP or parser change, or on the Mod Updater's Scan. Two starts must find it, since one start's full disk looks the same
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -34,7 +30,6 @@ pub(crate) fn forget(utocs: &[String]) {
     }
 }
 
-/// This start could not judge it.
 pub(crate) fn note(all: &mut Unjudged, key: String) {
     NOTED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().insert(key.clone());
     *all.entry(key).or_default() += 1;
@@ -55,9 +50,7 @@ pub(crate) fn save(store: &Path, all: &Unjudged) {
     }
 }
 
-/// Where the extract writes a package the mod's list names by a plugin's mount: MarvelGAS/Marvel/VFX/NS_A is written as
-/// Marvel/Plugins/MarvelGAS/Content/Marvel/VFX/NS_A (UAssetTool MountPathToVfsPath). Asked for by its mount it was
-/// extracted and then looked for where it is not, so the check failed at every start.
+/// a plugin mount is extracted under Marvel/Plugins/, so the check must look for it there
 pub(crate) fn written_rel(rel: &str) -> String {
     let rel = rel.trim_start_matches("../");
     match rel.split_once('/') {
@@ -67,10 +60,8 @@ pub(crate) fn written_rel(rel: &str) -> String {
     }
 }
 
-/// Whether the check that just failed in `work` fails the same way next time. Its packages (up to three, as old_layout_of
-/// takes them) are decoded once more, in one call with the game's own copies: the game's come out and one of the mod's does
-/// not, so the tool, the USMAP, the memory, and the disk are fine and it is the mod's copy that cannot be read. An extract
-/// that failed or missed a file, a file in use, a full disk, or a tool that is not there proves nothing: asked again.
+/// true only when the game's copies decode and the mod's copy does not, so the mod's copy is at fault
+/// Any other failure (an extract that missed a file, a file in use, a full disk, no tool) gives false, so it is asked again
 pub(crate) async fn repeats(usmap: &str, work: &Path, vanilla: &Path, probes: &[String]) -> bool {
     let probes = &probes[..probes.len().min(3)];
     let (both, json) = (work.join("again"), work.join("again_json"));
@@ -82,8 +73,7 @@ pub(crate) async fn repeats(usmap: &str, work: &Path, vanilla: &Path, probes: &[
     only_the_mods_fail(&json, probes)
 }
 
-/// The game's copy of each package and the mod's, each alone in its own folder under `to` (as old_layout_of decodes them),
-/// listed for the decode. False when one is not there whole, or did not arrive whole.
+/// each copy is staged alone in its own folder as old_layout_of decodes it, false if one is not whole
 fn stage_both(work: &Path, vanilla: &Path, probes: &[String], to: &Path) -> bool {
     let len = |dir: &Path, r: &str, x: &str| std::fs::metadata(dir.join(format!("{r}.{x}"))).ok().map(|m| m.len());
     let mut list = Vec::new();

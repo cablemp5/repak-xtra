@@ -1,7 +1,5 @@
-//! repakxtra: mods the Mod Updater turned off because they can crash the game stay off. A loadout switch, the Library's
-//! switch or a bulk switch all go through toggle_mod, which refuses to turn one on again (custom/safeOff.ts offers Turn on
-//! anyway). A mod is known by its .utoc's size and time written, never its name, so a rename keeps the block; a changed
-//! file or a game update clears it, and the mod is judged again (xtra_broken.rs).
+//! repakxtra: mods the Mod Updater turned off for crashing stay off until turned on by hand; a changed file or game update clears the block
+//! A mod is known by its .utoc's size and time, never its name, so a rename keeps the block
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

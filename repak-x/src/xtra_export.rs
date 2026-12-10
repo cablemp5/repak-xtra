@@ -1,9 +1,5 @@
-//! repakxtra: a loadout's mods as one zip (Loadout page > More > Export as zip). Each mod's .pak goes in with its .utoc
-//! and .ucas; a mod that is off goes in under its enabled name, so the zip installs like any mod download. Each entry
-//! keeps its file's date, so a mod installed from the zip keeps when it was made (xtra_made.rs), and with it the
-//! Needs update and May crash checks that go by that date (it was the export's time before). The zip is
-//! written to its own temp file beside the target and moved into place only when complete, so a failed or concurrent
-//! export never leaves half a zip. Also the rename guard: a mod's new name must not be any other mod's file.
+//! repakxtra: a loadout's mods as one zip; each entry keeps its file date, so the made-date and May crash checks still hold
+//! written to a temp file beside the target and moved in only when complete; a rename must not take another mod's file name
 use std::collections::HashMap;
 use std::fs::File;
 use std::io;
@@ -23,9 +19,7 @@ fn files_of(pak: &Path) -> Vec<(PathBuf, String)> {
     out
 }
 
-/// Why a mod (its files named `old_stem` in `parent`) cannot take `new_stem`: another mod has a file of that name, on or
-/// off, or its .utoc/.ucas. A case-only rename of the same mod is fine. rename_mod checked the new name only with the
-/// mod's current extension, so an off mod renamed to an on mod's name took over that mod's .utoc and .ucas.
+/// checked for every extension, not only the mod's current one: an off mod renamed to an on mod's name once took over its files
 pub fn name_taken(parent: &Path, old_stem: &str, new_stem: &str) -> Option<String> {
     if old_stem.eq_ignore_ascii_case(new_stem) {
         return None;
@@ -44,8 +38,7 @@ fn write_zip(paths: &[String], dest: &Path) -> io::Result<usize> {
         .compression_method(zip::CompressionMethod::Deflated)
         .compression_level(Some(1))
         .large_file(true);
-    // A zip name holds one file: the same file asked for twice goes in once, two different files under one name stop
-    // the export (a mod would otherwise be left out without a word)
+    // a zip name holds one file: the same file asked for twice goes in once, and two different files under one name stop the export
     let mut seen: HashMap<String, PathBuf> = HashMap::new();
     let mut count = 0;
     for path in paths {

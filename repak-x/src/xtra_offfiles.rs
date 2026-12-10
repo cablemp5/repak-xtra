@@ -1,7 +1,5 @@
-//! repakxtra: .pak.off, .utoc.off and .ucas.off files (the off state RivalsFPS gives a mod, and how people share them)
-//! install like any other mod. Archives get the ".off" dropped right after they are unpacked (archives.rs); dropped or
-//! picked files are copied to a staging folder under their real names first (the originals stay as they are), each
-//! pak/utoc/ucas set side by side so it stays one mod.
+//! repakxtra: .off mod files install like any mod; archives lose the .off on unpack, dropped files are staged under their real names
+//! The originals stay as they are; each pak, utoc and ucas set is staged side by side
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -26,14 +24,11 @@ pub fn strip_off_names(dir: &Path) {
     }
 }
 
-/// A .off mod file already in the mods folder, made this app's own: "X.pak.off" becomes "X.bak_repak" (off, as before)
-/// and its .utoc.off and .ucas.off get their real names, so the set lists, toggles, and joins loadouts like any off
-/// mod. Returns the new main file for a .pak.off. Nothing is renamed over a file that is already there.
+/// turns an app-made X.pak.off set into X.bak_repak plus real-named side files; never renames over an existing file
 pub fn adopt(path: &Path) -> Option<PathBuf> {
     let real = strip_off(path.file_name()?.to_str()?)?;
     let stem = &real[..real.len() - 4 - usize::from(!real.to_ascii_lowercase().ends_with(".pak"))];
-    // not while a backup or a restore reads the folder, and not into the name of a mod the game has (or could have). A
-    // free name touches no mod, so a set turned off elsewhere still lists while the game runs
+    // skipped while a backup or restore reads the folder; a free name touches no mod, so the set still lists while the game runs
     let Some(_reading) = crate::xtra_mutation::reading() else { return None };
     let off = crate::xtra_bundle::companion(&path.with_file_name(format!("{stem}.pak")), "bak_repak");
     if crate::xtra_lock::moves(&[(path.to_path_buf(), off.clone())], &[]).is_err() {
@@ -46,15 +41,13 @@ pub fn adopt(path: &Path) -> Option<PathBuf> {
         }
     };
     if !real.to_ascii_lowercase().ends_with(".pak") {
-        // a .utoc.off or .ucas.off with no main file: one beside a .pak.off waits for it (it may be refused), and one
-        // beside a mod that is on is another copy's, never given to that mod
+        // a side file with no main file waits for its .pak.off; one beside an on mod is another copy's and never given to it
         if !path.with_file_name(format!("{stem}.pak.off")).exists() && !path.with_file_name(format!("{stem}.pak")).exists() {
             side(&real[stem.len() + 1..]);
         }
         return None;
     }
-    // a side file whose real name is taken (a stray X.utoc): the set stays whole and off, never the new main file and
-    // payload beside someone else's index
+    // a side file whose real name is taken keeps the set whole and off, so no payload ends beside someone else's index
     let taken = |ext: &str| path.with_file_name(format!("{stem}.{ext}.off")).is_file() && path.with_file_name(format!("{stem}.{ext}")).exists();
     if path.with_file_name(real).exists() || off.exists() || taken("utoc") || taken("ucas") || fs::rename(path, &off).is_err() {
         return None; // the same mod is already here, on or off: the .off copy stays as it is
@@ -81,9 +74,7 @@ fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// The paths to install in place of `paths`: each .off file set (and each folder holding .off files) copied into a
-/// new folder under `root` with real names; everything else unchanged. A set dropped as three files gives one path,
-/// its .pak, like a normal drop.
+/// each .off set is copied into a new folder under root with real names, and a three-file drop gives its .pak as one path
 fn stage_into(paths: Vec<String>, root: &Path) -> Result<Vec<String>, String> {
     let mut out: Vec<String> = Vec::new();
     let mut staged: Option<PathBuf> = None;

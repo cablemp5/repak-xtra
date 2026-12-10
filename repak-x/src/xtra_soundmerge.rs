@@ -1,13 +1,5 @@
-//! repakxtra: Merge sounds. Since the September 2026 game update the game loads one copy of each Wwise sound bank, so
-//! two sound mods that change the same bank (two emote songs in bnk_display_1026001) cannot both play: only the
-//! higher-priority pak's bank loads [modding-kb sound.md]. Select two or more sound mods in the Library and Merge sounds
-//! (custom/MergeSounds.tsx) lists every sound two or more of them change, with each mod's version to play (decoded by
-//! the preview kit's vgmstream) and pick. The merged pack holds each bank rebuilt from the game's own with every
-//! changed sound in it, the picked version where mods share one, as a normal mod in ~mods: <name>_19999999_P.pak, whose
-//! _19999999_P puts it above every _9999999_P mod in the game's pak order (and under the int32 limit). The originals that
-//! hold only sounds are switched off by the app (kept, so one switch brings them back). What was picked is kept in
-//! sound-merges.json, so the merged pack's details can open the window again. The bank format follows the KB's
-//! tools\sound\bnk.py rebuild (BKHD, DIDX entries of id, offset, size into DATA, HIRC, any other section byte for byte).
+//! repakxtra: merges sound mods that change the same Wwise bank into one pack at priority _19999999_P, since the game loads only one copy of each bank
+//! The sound-only originals are switched off (kept, so a switch brings them back); the picks are saved in sound-merges.json
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -16,8 +8,7 @@ use tauri::State;
 
 use crate::install_mod::AES_KEY_HEX;
 
-/// The game's priority for a pak from its name (Unreal's pak order, the preview kit's pak_order): 3, plus 100 x (n + 1)
-/// for a name ending _<n>_P with n of 1 or more, plus 100 for any other _P name. Higher wins.
+/// the game's pak priority from its name: 3, plus 100 x (n + 1) for a name ending _<n>_P (n of 1 or more), plus 100 for other _P names; higher wins
 fn pak_order(name: &str) -> u64 {
     let lower = name.to_lowercase();
     let stem = crate::xtra_bundle::stem(&lower);
@@ -27,8 +18,7 @@ fn pak_order(name: &str) -> u64 {
     3 + 100 * if n >= 1 { n + 1 } else { 1 }
 }
 
-/// The merged pack's priority suffix: above every _9999999_P mod, under the int32 pak order limit. The Library's priority
-/// number reads only all-nines suffixes, so it shows this pack as 0, while the game loads it above them.
+/// above every _9999999_P mod but under the int32 pak order limit; the Library shows it as 0 since it reads only all-nines suffixes
 const SUFFIX: &str = "_19999999_P";
 
 /// Sections of a bank: (tag, body range). Err when a section runs past the end or bytes trail the last one.
@@ -82,8 +72,7 @@ pub(crate) fn alignment(entries: &[(u32, &[u8])], b: &[u8]) -> usize {
         .max().unwrap_or(16)
 }
 
-/// The media a mod's bank changes against the game's (id -> its bytes). Err (a reason) when it lacks media the game's
-/// bank has: it was made for another game version, so it is left out of that bank.
+/// a mod's changed media against the game's bank; an error when it lacks media the game has, meaning another game version
 fn changes<'a>(game: &[(u32, &[u8])], bytes: &'a [u8]) -> Result<BTreeMap<u32, &'a [u8]>, String> {
     let theirs = media(bytes).map_err(|e| format!("it could not be read ({e})"))?;
     let ids: std::collections::HashSet<u32> = theirs.iter().map(|(id, _)| *id).collect();
@@ -94,9 +83,7 @@ fn changes<'a>(game: &[(u32, &[u8])], bytes: &'a [u8]) -> Result<BTreeMap<u32, &
     Ok(theirs.into_iter().filter(|(id, d)| base.get(id) != Some(d)).collect())
 }
 
-/// The game's bank with every mod's changed media in it. `mods` lowest priority first; `picks` says whose version
-/// plays for a sound two or more change (a sound without a pick: the highest-priority mod's). HIRC (which media each
-/// sound plays) comes from `hirc`, the mod that wins the most picks among those that changed it.
+/// game bank with each mod's changed media, lowest priority first; picks decide a sound two or more mods change, and the most-picked mod supplies HIRC
 fn build_bank(game: &[u8], mods: &[BTreeMap<u32, &[u8]>], hircs: &[Option<&[u8]>], picks: &BTreeMap<u32, usize>) -> Result<Vec<u8>, String> {
     let base = media(game)?;
     let mut pick: BTreeMap<u32, &[u8]> = base.iter().copied().collect();
@@ -134,8 +121,8 @@ fn build_bank(game: &[u8], mods: &[BTreeMap<u32, &[u8]>], hircs: &[Option<&[u8]>
     Ok(out)
 }
 
-/// One file out of a pak (the bundled UAssetTool's extract_pak_file), as bytes; None when the pak has no such file.
-/// Kept for the window's life (a bank is read once for the list, every play, and the build).
+/// one file from a pak as bytes, or None when the pak has no such file; cached for the window's life, keyed by the pak's time and size
+/// so a game update that rewrites a pak in place is read again
 pub(crate) fn extract(pak: &Path, inner: &str) -> Option<Arc<Vec<u8>>> {
     // the pak's time and size in the key: a game update rewriting a pak in place is read again
     let stamp = std::fs::metadata(pak).map(|m| format!("{:?}:{}", m.modified().ok(), m.len())).unwrap_or_default();
@@ -177,9 +164,7 @@ fn rand_id() -> u64 {
     N.fetch_add(1, Ordering::Relaxed)
 }
 
-/// Where a sound file sits inside the paks, the same for every spelling: lowercase, from "wwiseaudio/" on (a mod packed
-/// at ../../../ lists Marvel/Content/WwiseAudio/x.bnk, the game's pak, mounted deeper, lists /x.bnk). None for anything
-/// else, and for a path that climbs (..), which would write outside the work folder.
+/// a sound's key is lowercase from wwiseaudio/ on, whatever the mod's spelling; a path that climbs (..) gets None
 fn sound_key(path: &str) -> Option<String> {
     let l = path.replace('\\', "/").to_lowercase();
     let i = l.find("wwiseaudio/")?;
@@ -187,9 +172,7 @@ fn sound_key(path: &str) -> Option<String> {
     ((k.ends_with(".bnk") || k.ends_with(".wem")) && !k.split('/').any(|s| s == "..")).then_some(k)
 }
 
-/// The game's own sound files by key: (pak, its exact entry name), patch paks first (newest build first: the game's
-/// bnk_ui_battle sits in a Patch_-Windows pak, not pakchunkWwise), then pakchunkWwise-Windows.pak. Each pak's index is
-/// read once (the conflict check's cache keeps it while the file is unchanged).
+/// the game's sound files by key, patch paks first since bnk_ui_battle lives there, then pakchunkWwise; each index is read once
 pub(crate) fn game_files(paks: &Path) -> BTreeMap<String, (PathBuf, String)> {
     let mut list: Vec<PathBuf> = std::fs::read_dir(paks).into_iter().flatten().flatten().map(|e| e.path())
         .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.to_lowercase().starts_with("patch_") && n.to_lowercase().ends_with(".pak")))
@@ -210,16 +193,14 @@ pub(crate) fn game_files(paks: &Path) -> BTreeMap<String, (PathBuf, String)> {
     out
 }
 
-/// A selected mod: its pak (on or off) and its files by sound key (its own spelling kept for reading them), plus
-/// whether it holds anything besides sounds (then it stays on after the merge).
+/// a selected mod's pak and its sound files by key, plus whether it holds anything besides sounds, which keeps it on after a merge
 struct Source {
     path: PathBuf,
     sounds: BTreeMap<String, String>,
     only_sounds: bool,
 }
 
-/// The selected legacy paks (.pak or switched off .bak_repak, no .utoc) that hold sound files, lowest priority first
-/// (ties: by name, the later name winning, as the game's tie order is not known [inference]).
+/// legacy paks with sound files, lowest priority first; a tie goes by name, the later name winning, since the game's tie order is not known
 fn sources(paths: &[String]) -> Vec<Source> {
     let mut out: Vec<Source> = paths.iter().map(PathBuf::from)
         .filter(|p| p.extension().and_then(|x| x.to_str()).is_some_and(|x| x.eq_ignore_ascii_case("pak") || x.eq_ignore_ascii_case("bak_repak")) && !crate::xtra_bundle::companion(p, "utoc").exists())
@@ -265,8 +246,7 @@ pub struct PlanSound {
     /// the mods with their own version of it, and the one that wins today (the highest priority)
     pub has: Vec<usize>,
     pub pick: usize,
-    /// a streamed sound: its full file (a loose .wem of the same number) beside the bank's short prefetch copy. It is
-    /// picked with the row and plays from this file
+    /// a streamed sound's full file, beside the bank's short prefetch copy; picked with its row and played from this file
     pub stream: Option<String>,
 }
 
@@ -303,8 +283,7 @@ fn wem_id(key: &str) -> u32 {
     key.rsplit('/').next().and_then(|n| n.strip_suffix(".wem")).and_then(|n| n.parse().ok()).unwrap_or(0)
 }
 
-/// Lists every sound two or more of the selected mods change (Merge sounds window). Reads each shared bank once (kept
-/// for playing and building).
+/// lists every sound two or more selected mods change; each shared bank is read once and kept for playing and building
 #[tauri::command]
 pub async fn sound_merge_plan(paths: Vec<String>, state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<Plan, String> {
     let paks = paks_of(&state).ok_or("The game folder is not set.")?;
@@ -435,8 +414,7 @@ pub(crate) fn decode_wem(exe: &Path, wem: Vec<u8>) -> Result<Vec<u8>, String> {
     std::fs::read(&out).ok().filter(|_| ok).ok_or_else(|| "The sound could not be decoded.".to_string())
 }
 
-/// What a merged pack was made from, by its file stem (lowercase): its name, its sources (paths without extension, so
-/// a source switched off still matches) and the picks, by source.
+/// what a merged pack was made from, keyed by its lowercase file stem, so a source switched off still matches
 fn store_path() -> PathBuf {
     crate::app_dir().join("sound-merges.json")
 }
@@ -463,14 +441,12 @@ fn file_name(name: &str) -> String {
 
 #[derive(serde::Serialize)]
 pub struct Made {
-    /// the merged pack
     pub path: String,
     /// the originals that hold only sounds and are on: the app switches them off
     pub turn_off: Vec<String>,
 }
 
-/// Builds the merged pack from `paths` (any order) with `picks` (sound key -> media id -> the picked mod's path) as
-/// ~mods\<name>_19999999_P.pak, replacing `replace` (an older merged pack being changed) when given.
+/// builds the merged pack in ~mods, replacing an older merged pack being changed when given
 #[tauri::command]
 pub async fn sound_merge_make(paths: Vec<String>, picks: BTreeMap<String, BTreeMap<String, String>>, name: String, replace: Option<String>,
     state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<Made, String> {
@@ -569,7 +545,7 @@ pub async fn sound_merge_make(paths: Vec<String>, picks: BTreeMap<String, BTreeM
         let mut store = read_store();
         if let Some(old) = replace.filter(|o| o.to_string_lossy().to_lowercase() != dest.to_string_lossy().to_lowercase()) {
             let _ = std::fs::remove_file(&old);
-            store.remove(&stem_of(&old)); // 5: renamed, so its old record goes with it
+            store.remove(&stem_of(&old)); // renamed, so its old record goes with it
         }
         // what was picked, by source path, so its details can open the window again
         let real = |p: &Path| crate::xtra_bundle::base(p).to_string_lossy().to_string();
@@ -595,9 +571,7 @@ pub struct MergeInfo {
     pub picks: BTreeMap<String, BTreeMap<String, String>>,
 }
 
-/// A mod's pak and the sound files in it, banks and streamed .wem files: key -> the pak's own spelling of it. Only banks
-/// clash (a toast), but a merged pack carries the .wem files too. `single`: a pak with no .utoc, the
-/// kind Merge sounds takes.
+/// a mod's pak with its sound files keyed to the pak's own spelling; only banks clash, but a merged pack carries the .wem files too
 #[derive(Clone)]
 struct Banks {
     path: String,
@@ -621,8 +595,7 @@ pub struct BankClash {
     pub merge: Vec<String>,
 }
 
-/// stem_of without its priority (a new priority renames the file, a merged pack's too: X_19999999_P, X_19999999_9999999_P).
-/// Only the long nines kind of number: Voice_2 and Voice_20261201 stay as they are.
+/// strips a priority suffix, the long nines kind only, so Voice_2 and Voice_20261201 stay as they are
 fn unranked(stem: &str) -> &str {
     let Some(mut s) = stem.strip_suffix("_p") else { return stem };
     // nines, or 1 then nines: what the app writes (a date like 20261201 is part of the name)
@@ -632,10 +605,7 @@ fn unranked(stem: &str) -> &str {
     s
 }
 
-/// `fresh`: the mods just turned on, `on`: every mod that is on. For each bank a fresh mod shares: the bank, and the mods that
-/// are on with it (only one of them plays). Not a clash: the same bytes in both (two copies of one mod), and two mods that a
-/// merged pack which is on already plays (`packs`: pack -> what it was made from, by stem_of). Banks with the same mods are
-/// one entry, with each of those banks.
+/// for each bank a freshly enabled mod shares with mods on, a clash unless the bytes match or a merged pack already on plays both
 fn clashes(fresh: &[Banks], on: &[Banks], packs: &[(String, Vec<String>)], same: impl Fn(&Banks, &Banks, &str) -> bool) -> Vec<(Vec<String>, Vec<Banks>)> {
     let stem = |b: &Banks| stem_of(Path::new(&b.path));
     let merged = |a: &str, b: &str| packs.iter().any(|(pack, from)| [a, b].into_iter().map(unranked)
@@ -664,23 +634,16 @@ fn clashes(fresh: &[Banks], on: &[Banks], packs: &[(String, Vec<String>)], same:
     out
 }
 
-/// The mods sharing one of `keys` that Merge sounds would put together: single paks that change sounds of the game's bank,
-/// the most of any of these banks. The merged pack holds every bank of the mods it takes, above every other mod, and switches
-/// the sound-only ones off, so a mod stays out when that would cost a sound: its version of another bank it shares is for
-/// another game version (changes errs) or differs from theirs where the game has no such bank (only one is kept whole), or
-/// another mod that is on (`on`) has its own version of one of its other banks (the pack would play over it). `read`: a
-/// mod's bank, `game`: the game's, `same`: two mods' copies of a bank are the same bytes.
+/// which of these mods can merge: one stays out when that would cost a sound, such as another game version's bank or a conflict with a mod that is on
 fn mergeable(group: &[Banks], keys: &[String], on: &[Banks], read: impl Fn(&Banks, &str) -> Option<Arc<Vec<u8>>>, game: impl Fn(&str) -> Option<Arc<Vec<u8>>>, same: impl Fn(&Banks, &Banks, &str) -> bool) -> Vec<String> {
-    // a mod's version against the game's bank: None when the game has no such bank or this one cannot be read (used as it
-    // is), else whether it changes sounds, or Err when it is for another game version
+    // a mod's bank against the game's: None if the game lacks it or it cannot be read, else whether it changes sounds, Err for another version
     let against = |m: &Banks, k: &str| -> Option<Result<bool, ()>> {
         let g = game(k)?;
         let gm = media(&g).ok()?;
         let b = read(m, k)?;
         Some(changes(&gm, &b).map(|c| !c.is_empty()).map_err(|_| ()))
     };
-    // two of them that each change which sounds a shared bank plays (its HIRC): the merged pack keeps one way, so the
-    // other's new sounds would not play, and the toast's promise would be false
+    // two mods that each change which sounds a shared bank plays cannot merge: one route would drop the other's new sounds
     let routes_clash = |with: &[&Banks]| {
         let shared: std::collections::BTreeSet<&String> = with.iter().flat_map(|w| w.banks.keys()).filter(|k| !k.ends_with(".wem") && with.iter().filter(|o| o.banks.contains_key(*k)).count() > 1).collect();
         shared.into_iter().any(|k| {
@@ -695,9 +658,7 @@ fn mergeable(group: &[Banks], keys: &[String], on: &[Banks], read: impl Fn(&Bank
         let mut with: Vec<&Banks> = group.iter().filter(|m| m.single && against(m, key) == Some(Ok(true))).collect();
         loop {
             let before = with.len();
-            // the media numbers of the game's banks two or more of them share: their streams fold into those rows
-            // where the window folds a stream: a bank sound with its number that two or more of them change (a row of the
-            // window, as sound_merge_plan builds it). Those mods are the ones that row can pick
+            // a stream folds into the row of a bank sound with its number, so only mods that change that sound can be picked for it
             let pickers = |id: u32| -> Option<Vec<&str>> {
                 let shared: std::collections::BTreeSet<&String> = with.iter().flat_map(|w| w.banks.keys()).filter(|k| !k.ends_with(".wem") && with.iter().filter(|o| o.banks.contains_key(*k)).count() > 1).collect();
                 shared.into_iter().find_map(|k| {
@@ -710,9 +671,7 @@ fn mergeable(group: &[Banks], keys: &[String], on: &[Banks], read: impl Fn(&Bank
             };
             let keeps = |m: &Banks, k: &String| {
                 let inside = with.iter().filter(|o| o.path != m.path && o.banks.contains_key(k));
-                // a bank only this one has goes in whole, as it plays today. A streamed sound is a row of the window, picked like
-                // any other, unless the window folds it into the row of a bank sound with its number: then only the mods
-                // that change that sound in the bank can be picked, so each one with its own copy must be one of them
+                // a bank only one mod has goes in whole; a folded stream can be picked only from mods that change its bank sound
                 let stream = || match pickers(wem_id(k)) {
                     None => true,
                     Some(by) => inside.clone().chain([&m]).filter(|o| o.path == m.path || !same(m, o, k)).all(|o| by.contains(&o.path.as_str())),
@@ -742,8 +701,7 @@ fn covered(found: Vec<BankClash>) -> Vec<BankClash> {
     found.into_iter().zip(keep).filter(|(_, k)| *k).map(|(c, _)| c).collect()
 }
 
-/// The mods among `fresh` (just turned on) that use a sound bank another mod that is on uses too (custom/soundBanks.ts).
-/// Reads only file lists, and the banks two mods share.
+/// the fresh mods that share a bank with a mod that is on; reads only file lists, and strict fails the check on an unreadable list
 #[tauri::command]
 /// `strict`: a fresh mod whose file list cannot be read fails the check (the toast's Merge click), else it is left out.
 pub async fn sound_bank_clashes(fresh: Vec<String>, on: Vec<String>, strict: Option<bool>, state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<Vec<BankClash>, String> {
@@ -797,7 +755,7 @@ pub fn sound_merge_done() {
     cache().lock().unwrap().clear();
 }
 
-/// A saved source's file now, on or off. v1.0.2 saved X.pak for a source that was off as X.pak.bak_repak: that very file.
+/// a saved source's file now, on or off; an older save kept the .pak name for a source that was off, which is that very file
 fn source_now(stem: &str) -> Option<String> {
     crate::xtra_bundle::mains(Path::new(&format!("{stem}.pak"))).into_iter().chain([format!("{stem}.bak_repak").into()])
         .find(|p| p.is_file()).map(|p| p.to_string_lossy().to_string())
@@ -815,8 +773,7 @@ pub fn sound_merge_info(path: String) -> Option<MergeInfo> {
     Some(MergeInfo { name: entry["name"].as_str().unwrap_or_default().to_string(), sources, picks })
 }
 
-/// The earlier automatic merger's leftovers (Settings > Sounds, before Merge sounds): its pak folder in ~mods and its
-/// setting. Removed once, when the game is closed.
+/// removes the earlier automatic merger's pak folder and setting, once, when the game is closed
 #[tauri::command]
 pub fn sound_merge_cleanup(state: State<'_, Arc<Mutex<crate::AppState>>>) {
     let Some(paks) = paks_of(&state) else { return };
@@ -900,7 +857,7 @@ mod tests {
         assert_eq!(pak_order("mod.pak"), 3);
         assert_eq!(pak_order("Mod_9999999_P.bak_repak"), pak_order("Mod_9999999_P.pak"));
         assert_eq!(pak_order("Mod_9999999_P.pak.bak_repak"), pak_order("Mod_9999999_P.pak"));
-        // a source by its saved stem: as this version saves it, and as v1.0.2 saved one that was off as .pak.bak_repak, never another mod
+        // a source is found by its saved stem, both as this version saves it and as an older save wrote one that was off
         let d = tempfile::tempdir().unwrap();
         let p = |n: &str| d.path().join(n).to_string_lossy().to_string();
         std::fs::write(p("X.pak.bak_repak"), "x").unwrap();
@@ -949,8 +906,7 @@ mod tests {
         let lone = [m("Y1", &["x", "y"], true), m("A", &["x"], true)];
         let lone_old = |m: &Banks, k: &str| if file_label(&m.path) == "Y1" && k == "y" { Some(Arc::new(bank(&[(1, b"OLD")], b"h"))) } else { version(m, k) };
         assert_eq!(mergeable(&lone, &["x".to_string()], &lone, lone_old, |_| Some(Arc::new(game.clone())), same).len(), 2);
-        // two versions of a stream whose number is a sound of the bank they share: the window folds it into that row, so no
-        // both change that bank sound, so the row picks between their streams too
+        // two mods with a stream numbered like a bank sound they share fold into that row, so the row picks between their streams
         let folds = [m("F1", &["x", "media/1.wem"], true), m("F2", &["x", "media/1.wem"], true)];
         assert_eq!(mergeable(&folds, &["x".to_string()], &folds, version, |k| (k == "x").then(|| Arc::new(game.clone())), same).len(), 2);
         // a third with its own copy of the stream but not of that bank sound cannot be picked there: and being on, it blocks

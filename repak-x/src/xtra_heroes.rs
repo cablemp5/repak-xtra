@@ -1,7 +1,5 @@
-//! repakxtra: one strict reader for the hero and skin an asset path belongs to. Only directory segments count, never
-//! the file name, so a texture called T_1024301_X in a Mantis folder is Mantis, not Hela. The hero is the 4 digits
-//! right after a Characters folder (any case), and the skin is the next folder when it is 7 digits starting with
-//! the hero's 4. Every spelling works: /Game/Marvel/..., Marvel/Content/Marvel/..., ../../../, backslashes, any case.
+//! repakxtra: one strict reader for the hero and skin an asset path belongs to: directory segments only, so a texture in a Mantis folder is Mantis
+//! the hero is the 4 digits after a Characters folder; the skin is the next folder when it is 7 digits starting with the hero's 4
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct HeroSkin {
@@ -35,14 +33,12 @@ struct Alias {
 /// Heroes whose shown name changed, shared with custom/heroAliases.ts.
 static ALIASES: once_cell::sync::Lazy<Vec<Alias>> = once_cell::sync::Lazy::new(|| serde_json::from_str(include_str!("data/hero_aliases.json")).unwrap_or_default());
 
-/// A hero's name today. `name` is the hero list's, which may still say an old one ("Hulk" for 1011): the file the list is
-/// saved in has the names older builds know (`saved_name`), and the list in memory has the new ones.
+/// a hero's current name: the saved list keeps the names older builds know, while memory holds the new ones
 pub fn current_name(id: &str, name: &str) -> Option<&'static str> {
     ALIASES.iter().find(|a| a.id == id && a.old.iter().any(|o| o.eq_ignore_ascii_case(name.trim()))).map(|a| a.name.as_str())
 }
 
-/// The name a saved hero list has for a hero: the one builds from before the rename, and GitHub's list, know. Every save
-/// writes it, so a file never holds one hero under two names (the bundled list has the new ones).
+/// the name a saved hero list uses, which older builds and GitHub's list know; every save writes it, so one hero never has two names
 pub fn saved_name(id: &str, name: &str) -> Option<&'static str> {
     let now = current_name(id, name).unwrap_or(name.trim());
     ALIASES.iter().find(|a| a.id == id && a.name == now).and_then(|a| a.old.first()).map(String::as_str)
@@ -118,8 +114,7 @@ mod tests {
         assert_eq!(hero_skin("/Game/Marvel/Characters/10261/1026001/X.uasset"), None, "5 digits is no hero");
     }
 
-    /// Spike: REPAKXTRA_PAKS=<...\Content\Paks> cargo test -p repak-x --bin REPAK-X real_library -- --ignored --nocapture
-    /// Every file of every mod in ~mods (on or off) and every game package, read by hero_skin and by the old rules.
+    /// reads every file of every mod in ~mods and every game package, by hero_skin and by the old rules; needs REPAKXTRA_PAKS set
     #[test]
     #[ignore]
     fn real_library() {

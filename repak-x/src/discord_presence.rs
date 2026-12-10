@@ -7,16 +7,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const DISCORD_APP_ID: &str = "1563325728416604231"; // repakxtra: its own Discord app (name, icon and the repakxtra_logo art asset)
 
-// repakxtra: the line under the app's name, and one logo for every accent (the asset key uploaded under Rich Presence >
-// Art Assets of the app above)
+// repakxtra: one logo for every accent: its asset key is uploaded under the app's Rich Presence Art Assets
 fn details() -> String {
     format!("Modding with {}", crate::xtra_edition::APP_NAME)
 }
 const LOGO_ASSET: &str = "repakxtra_logo";
 
-// repakxtra: one worker thread owns the Discord pipe. Every call queues a job and returns at once, so a Discord that
-// stops answering (its reads have no timeout) stalls only the worker, never Settings, a command or exit. Jobs run in
-// order, so connect, then the status, still happen in that order.
+// repakxtra: one worker owns the Discord pipe, whose reads have no timeout: a silent Discord stalls only it, and jobs keep their order
 type Job = Box<dyn FnOnce(&mut Option<DiscordIpcClient>) + Send>;
 
 pub struct DiscordPresenceManager {

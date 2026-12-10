@@ -1,9 +1,5 @@
-//! repakxtra: tags by mod, keyed by xtra_dupes::key (folder + name) in `mod_tags_by_key`, so same-named mods in two
-//! folders keep their own tags. The old `mod_tags` (by bare name, main_tauri.rs get_mod_key) stays for older builds:
-//! each change here writes that name's tags into it (all of them, `mirror`), and its names are copied into the new map
-//! once, on a full scan that finds them (`migrate`): a name in two folders gives both its tags, and a name no mod has
-//! stays until one does. Until then a mod shows its name's old tags (`of`), and a change keeps them. An older build
-//! saving the state drops the new fields, and the next scan migrates again from the old one.
+//! repakxtra: tags are keyed by folder and name (mod_tags_by_key) so same-named mods keep their own, and the old name-only map is mirrored and migrated once
+//! Until a full scan migrates a name, its mods show its old tags. An older build drops the new fields when it saves, so the next scan migrates again
 
 use std::path::Path;
 
@@ -37,9 +33,8 @@ pub fn set(s: &mut crate::AppState, path: &Path, tags: Vec<String>) {
     mirror(s, path);
 }
 
-/// The old map's entry for `path`'s name becomes every tag of the mods with that name (case and "!" aside), and the name
-/// counts as migrated (so a new tag never reaches a namesake in another folder through it). A name whose old tags are
-/// not migrated yet is left alone: the migration still has to give them to every mod of that name.
+/// copies the old name's tags to every mod of that name, and marks the name migrated, so a new tag cannot reach a namesake through it
+/// A name whose old tags are not migrated yet is left alone, since the migration must still give them to every mod of that name
 pub fn mirror(s: &mut crate::AppState, path: &Path) {
     let legacy = crate::get_mod_key(path);
     if unmigrated(s, &legacy) {
@@ -58,8 +53,7 @@ pub fn mirror(s: &mut crate::AppState, path: &Path) {
     s.mod_tags_migrated.insert(legacy);
 }
 
-/// A mod's tags follow it to `new` (an in-app rename or move). `copy` keeps them at `old` too. False when nothing moved
-/// (none there, or `new` has its own).
+/// a mod's tags follow it to new; copy keeps them at old too; false when nothing moved
 pub fn moved(s: &mut crate::AppState, old: &Path, new: &Path, copy: bool) -> bool {
     let (from, to) = (key(s, old), key(s, new));
     // an empty list only holds a key's place while its old tags wait (`set`): not tags of its own
@@ -84,10 +78,8 @@ pub fn placed(s: &mut crate::AppState, old: &Path, new: &Path, replaced: bool) -
     renamed(s, old, new, false) || replaced
 }
 
-/// An in-app rename, move, update, or priority change put the mod at `old` at `new` (`copy`: a copy, `old` stays): its
-/// tags follow (`moved`), and the old map mirrors both names. Old tags not migrated yet go to `new`'s key and stay in the
-/// old map for that name's other mods: never under `new`'s name there, where the migration would give them to its
-/// namesakes. True when anything changed.
+/// an in-app rename, move, update or priority change: the tags follow the mod to its new key, and the old map mirrors both names
+/// Old tags not migrated yet go to the new key and stay under the old name, never the new one, where namesakes would take them. True when anything changed
 pub fn renamed(s: &mut crate::AppState, old: &Path, new: &Path, copy: bool) -> bool {
     let copy = copy || crate::xtra_fingerprints::is_away(s, &key(s, old)); // another install still has it under its old name
     let (at, gone_to) = (key(s, old), key(s, new));
@@ -104,8 +96,7 @@ pub fn renamed(s: &mut crate::AppState, old: &Path, new: &Path, copy: bool) -> b
     } else if changed || from != to {
         mirror(s, old);
     }
-    // also without any: a tag it gets there before the next scan is its own too. Not under a name that had tags already:
-    // whose they are, the scan finds out (a mod it replaced or shares the name with, a deleted one, or its own from before)
+    // a tag added before the next scan is its own too, unless its name already had tags, since the scan must decide whose those are
     if at != gone_to {
         crate::xtra_fingerprints::tags_moved(s, &[(at, (gone_to, free))].into());
     }
@@ -116,8 +107,7 @@ pub fn renamed(s: &mut crate::AppState, old: &Path, new: &Path, copy: bool) -> b
     changed
 }
 
-/// `change` (tags that follow files a command just moved, with the settings free meanwhile) and a save if it changed
-/// anything. Nothing when the mods folder is no longer `root`: the keys are relative to it.
+/// applies tag moves for files a command moved, and saves; skipped when the mods folder changed, as keys are relative to it
 pub fn after_move(state: &std::sync::Mutex<crate::AppState>, root: &Path, change: impl FnOnce(&mut crate::AppState) -> bool) {
     let mut s = state.lock().unwrap();
     if s.game_path == root && change(&mut s) {
@@ -125,8 +115,7 @@ pub fn after_move(state: &std::sync::Mutex<crate::AppState>, root: &Path, change
     }
 }
 
-/// The tags of every mod in folder `old` (relative to the mods folder, "/" between parts) and below follow it to `new`.
-/// True when there were any mods or tags.
+/// tags of every mod in a moved folder follow it; true when there were any mods or tags
 pub fn folder_moved(s: &mut crate::AppState, old: &str, new: &str) -> bool {
     let (old, new) = (old.trim_matches('/').to_lowercase(), new.trim_matches('/').to_lowercase());
     if old == new {
@@ -150,9 +139,8 @@ pub fn folder_moved(s: &mut crate::AppState, old: &str, new: &str) -> bool {
     any
 }
 
-/// Copies the old map's names into the new map for the installed mods at `paths` (a whole scan of `root`, never one
-/// that missed a folder), each once. A key that already has tags keeps them. Nothing when the game path is no longer
-/// `root`. True when anything changed.
+/// copies the old map's names into the new map for the mods of a whole scan of root (a scan that missed a folder never migrates), each once
+/// A key that already has tags keeps them. Nothing happens when the game path is no longer root. True when anything changed
 pub fn migrate(s: &mut crate::AppState, root: &Path, paths: &[std::path::PathBuf]) -> bool {
     if s.game_path != root {
         return false;
@@ -169,8 +157,7 @@ pub fn migrate(s: &mut crate::AppState, root: &Path, paths: &[std::path::PathBuf
             changed = true;
         }
     }
-    // marked after every path, so a name in two folders gives both its tags; an empty list that held a key's place
-    // (`set`) is not needed once the name is migrated
+    // every path is marked, so a name in two folders gives both its tags
     for p in paths {
         let legacy = crate::get_mod_key(p);
         if s.mod_tags.contains_key(&legacy) {
@@ -325,7 +312,7 @@ mod tests {
         mirror(&mut s, &p("A/Hat.pak"));
         assert_eq!(s.mod_tags["Skin"], tags(&["b"]));
         assert_eq!(s.mod_tags["Hat"], tags(&["a"]));
-        // so an untagged B/Hat gets nothing from it after an older build's save
+        // an untagged B/Hat gets nothing from the old map after an old-format save
         s.mod_tags_by_key.clear();
         s.mod_tags_migrated.clear();
         migrate(&mut s, &root(), &[p("A/Hat.pak"), p("B/Skin.pak")]);

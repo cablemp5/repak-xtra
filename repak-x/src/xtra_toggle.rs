@@ -1,6 +1,4 @@
-//! repakxtra: switches several mods as one (a loadout, Keep this one, the Library's selection). While the game has any of
-//! them locked (xtra_lock.rs) the whole set is refused before the first file moves, and asked again before each one: a
-//! lock that comes in between (the toggle key pressed) puts back what this switch already moved.
+//! repakxtra: a multi-mod switch is refused whole while the game locks any of them, and asked again per file, putting back moved files on a late lock
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -22,8 +20,7 @@ fn put_back(path: &Path, to: &Path) -> bool {
     !path.exists() && std::fs::rename(to, path).is_ok()
 }
 
-/// The other copy of a mod that a switch would replace (an on and an off copy side by side, with overwriting allowed): set
-/// aside until the whole set is through, under the name the start sweep knows (xtra_bundle.rs), so a refusal puts it back.
+/// the other copy a switch would replace is set aside under the name the start sweep knows, so a refusal can put it back
 fn set_aside(path: &Path) -> Result<Option<(PathBuf, PathBuf)>, String> {
     let other = flipped(path);
     if !other.exists() {
@@ -34,8 +31,7 @@ fn set_aside(path: &Path) -> Result<Option<(PathBuf, PathBuf)>, String> {
     Ok(Some((other, aside)))
 }
 
-/// Switches each of `paths` with `one` (which asks the lock right before its rename), whole or not at all as far as the
-/// lock goes. A mod's own failure stays its own: the rest go on, as before. `overwrite`: Settings lets a switch replace.
+/// switches each path, asking the lock before each rename; a mod's own failure stays its own and the rest go on
 fn toggle_all(paths: &[String], mut one: impl FnMut(&Path) -> Result<(), String>, overwrite: bool, mut back: impl FnMut(&Path, &Path) -> bool) -> Result<Vec<Failed>, String> {
     crate::xtra_lock::change(paths)?;
     let (mut done, mut failed): (Vec<(PathBuf, PathBuf)>, Vec<Failed>) = (Vec::new(), Vec::new());
@@ -72,8 +68,7 @@ fn toggle_all(paths: &[String], mut one: impl FnMut(&Path) -> Result<(), String>
         }
         return Ok(failed);
     };
-    // back under their old names, but never one the game could have by now: the key that stopped this can have loaded
-    // what this had just turned on
+    // a moved file goes back under its old name unless the game could have loaded it by now, since the key that stopped the switch may have
     let mut stuck = Vec::new();
     for (d, to) in done.iter().rev() {
         if crate::xtra_lock::change(&[d]).is_err() || !back(d, to) {

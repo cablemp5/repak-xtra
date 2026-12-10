@@ -64,14 +64,12 @@ pub fn alone(what: &str) -> Result<Held<OwnedRwLockWriteGuard<()>>, String> {
     gate().try_write_owned().map(held).map_err(|_| format!("A mod change is still running. Try {what} again when it is done."))
 }
 
-/// Keeps snapshots, restores, and cleanups out without counting as a mod change: for work that changes no mod file (a
-/// relink of saved data), so scans beside it still see a quiet era.
+/// for work that changes no mod file: snapshots, restores and cleanups stay out, and scans beside it still see a quiet era
 pub fn reading() -> Option<OwnedRwLockReadGuard<()>> {
     gate().try_read_owned().ok()
 }
 
-/// None while any mod change runs, else a number that changes whenever one starts: equal before and after a folder
-/// walk, no mod change (a toggle, an update, a restore) ran during it, so the walk saw no half-done one (xtra_respace.rs).
+/// None while a mod change runs; otherwise a number that changes whenever one starts: equal before and after a folder walk means the walk saw no half-done change
 pub fn era() -> Option<u64> {
     counts(|c| {
         let started = c.started.load(SeqCst);
@@ -119,8 +117,7 @@ mod tests {
         assert_eq!((free(), era().is_some()), (Ok(()), true), "asking is no change");
     }
 
-    /// A change that starts and ends between era's read of started and its read of running never
-    /// gives the era from before it.
+    /// a change that starts and ends between era's two reads must not give back the era from before it
     #[test]
     fn a_change_run_whole_inside_eras_reads_never_gives_the_old_era() {
         let started = counts(|c| c.started.load(SeqCst)); // era's first read

@@ -1,6 +1,4 @@
-//! repakxtra: notices a game update while repakxtra is open or since it last ran (custom/gameUpdate.ts shows the toast).
-//! The game's newest container time (xtra_broken::game_updated) is compared with the last one the app showed, kept in
-//! %APPDATA%\repakxtra\repakxtra-game.json. The first run only stores it, so a fresh install shows no notice.
+//! repakxtra: notices a game update while the app is open or since it last ran; the first run only stores the time, so a fresh install shows no notice
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};

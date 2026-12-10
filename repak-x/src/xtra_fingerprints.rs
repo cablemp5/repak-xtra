@@ -1,10 +1,5 @@
-//! repakxtra: finds mods renamed or moved outside the app (Explorer, another mod manager), the idea of Repak X v2.4.0's
-//! mod_db/reconcile.rs without its database. Every full scan records each mod's stamp (size and modified time of its
-//! .pak, .utoc and .ucas, which a rename or move keeps) and, off the scan, a hash of its file list, by its key
-//! (xtra_dupes::key, folder + name) and per mods folder, in repakxtra-state.json. A key that went and one that came
-//! with the same stamp, one each, and the same file list, are one mod: xtra_respace.rs moves its tags, previews, and
-//! install records, loadoutStore.ts its loadout memberships, and nexusSource.tsx its source. Two identical copies share
-//! a stamp, so they never relink (nor swap). A record no scan finds is kept 7 days, then forgotten (its tags stay).
+//! repakxtra: finds mods renamed or moved outside the app: a vanished key and a new one with the same stamp and file list are one mod
+//! the stamp is the size and modified time of the .pak, .utoc and .ucas; two copies sharing one never relink; a record no scan finds is kept 7 days
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -28,8 +23,7 @@ pub struct Print {
     /// Since when (Unix seconds) no scan found it
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub missing_since: Option<u64>,
-    /// The path it had before its last relink and when (Unix seconds): every scan for 7 days reports it, so a mod list
-    /// the frontend skipped (a newer one came) cannot lose a loadout's move
+    /// the path before its last relink and when: every scan for 7 days reports it, so a skipped mod list cannot lose a loadout's move
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<(String, u64)>,
     /// The keys the app itself took this mod (or its tags) to, until a scan finds it (`tags_moved`)
@@ -86,14 +80,13 @@ pub fn stamp(path: &Path) -> String {
     Facts::of(path).stamp()
 }
 
-/// One .utoc path as the relink hash reads it: every Content root as /Game, as Repak X always read them, so a saved hash
-/// keeps matching (Repak X's content_id).
+/// a .utoc path as the relink hash reads it: every Content root as /Game, as Repak X always did, so saved hashes keep matching
 fn hash_path(raw: &str) -> String {
     crate::utoc_utils::normalize_iostore_path(raw)
 }
 
-/// A hash of the mod's file list (IoStore: the .utoc's paths and the .ucas size, else the .pak's paths and sizes), as
-/// Repak X's content_id. A relink check, not an integrity check. None when it cannot be read.
+/// hash of the file list (IoStore: the .utoc's paths and the .ucas size; else the .pak's paths and sizes), as Repak X's content_id
+/// a relink check, not an integrity check; None when unreadable
 pub fn hash(path: &Path) -> Option<String> {
     hash_if(path, &|| true)
 }
@@ -114,10 +107,8 @@ fn hash_if(path: &Path, free: &dyn Fn() -> bool) -> Option<String> {
     Some(format!("{:x}", Sha256::digest(lines.join("\n").as_bytes())))
 }
 
-/// The records after a scan that found `found`, and the relinks: (old key, new key, old path). A record found by its
-/// key is refreshed (a new stamp drops its hash). A key no record has and a record no scan found pair up when theirs is
-/// the only such stamp on both sides and the file lists match (`hash` reads the new file; a record without a hash yet
-/// relinks on the stamp alone). The rest are new records, or missing ones (kept `ORPHAN_SECS`). Pure, apart from `hash`.
+/// a key with no record and a record with no scan pair up when their stamp is unique on both sides and the file lists match
+/// returns the new records and the relinks as (old key, new key, old path); a record without a hash relinks on its stamp alone
 pub fn reconcile(prints: &Prints, found: &[Found], now: u64, hash: &mut dyn FnMut(&str) -> Option<String>) -> (Prints, Vec<(String, String, String)>) {
     let mut next = Prints::new();
     let mut came = Vec::new();
@@ -154,9 +145,7 @@ pub fn reconcile(prints: &Prints, found: &[Found], now: u64, hash: &mut dyn FnMu
         // (same files: the stamp, and the file list when both can be read)
         let own = prints.get(&f.key).filter(|p| p.missing_since.is_some() && p.stamp == f.stamp);
         let own = own.filter(|p| p.hash.is_none() || hash(&f.path).map_or(true, |h| p.hash.as_deref() == Some(h.as_str())));
-        // a gone mod back at its own key with its own files is a restore (a relink leaves no record at its old key, so a
-        // gone record sharing a stamp with another mod means there were copies: never guessed between); else the one mod
-        // that left this scan with its stamp; else the one mod gone before with it (moved while the app was closed)
+        // a gone mod back at its own key is a restore; a stamp shared by several gone records is never guessed between; else the one gone record with that stamp
         let old = if f.stamp.is_empty() || !one(&came_n) || own.is_some() {
             None
         } else if one(&gone_n) {
@@ -168,9 +157,7 @@ pub fn reconcile(prints: &Prints, found: &[Found], now: u64, hash: &mut dyn FnMu
         } else {
             None
         };
-        // shortcut: a record renamed before `fill` hashed it, or a new file whose list cannot be read (an off IoStore
-        // form the reader does not take), relinks on its unique stamp alone (nanosecond times); upgrade to refusing it if
-        // a wrong relink is ever reported
+        // shortcut: a file whose list cannot be read relinks on its unique stamp alone; refuse it if a wrong relink is ever reported
         let same = old.filter(|(_, p)| p.hash.is_none() || hash(&f.path).map_or(true, |h| p.hash.as_deref() == Some(h.as_str())));
         match (same, own) {
             (Some((k, p)), _) => {
@@ -216,8 +203,7 @@ fn root_key(root: &Path) -> String {
     root.to_string_lossy().replace('\\', "/").trim_end_matches('/').to_lowercase()
 }
 
-/// A record's path (with "/") under `root`, in the OS's separators, so it names the file as the scan does (the crash
-/// guard keys files by their path text, xtra_parse_guard.rs).
+/// a record's path in the OS's separators, so it names the file the way the scan does; the crash guard keys files by path text
 fn at(root: &Path, rel: &str) -> PathBuf {
     rel.split('/').fold(root.to_path_buf(), |p, part| p.join(part))
 }
@@ -226,11 +212,7 @@ fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
-/// After a full scan of `root` found `paths`: records every mod (the first scan of a build records them all, before any
-/// later rename) and returns the mods renamed or moved since, (old path, new path). Nothing when the scan found nothing,
-/// the mods folder is gone, or the game path changed since the scan started (no record is orphaned then). The caller
-/// holds the mutation gate (xtra_respace::relink). `before`: the records as the walk saw them, so a move the app makes while
-/// the files are looked at here is not lost. `stamps` reads theirs, in the same order. None: the walk is out of date.
+/// after a full scan: records every mod and returns the ones renamed or moved since; nothing if the scan was empty or the game path changed
 pub fn scan(root: &Path, paths: &[PathBuf], stamps: &dyn Fn() -> Vec<String>, state: &Arc<Mutex<crate::AppState>>, before: &Prints) -> Option<Vec<(PathBuf, PathBuf)>> {
     if paths.is_empty() || !root.is_dir() {
         return Some(Vec::new());
@@ -246,9 +228,7 @@ pub fn scan(root: &Path, paths: &[PathBuf], stamps: &dyn Fn() -> Vec<String>, st
             stamp,
         })
         .collect();
-    // one that went after the walk (renamed or deleted in Explorer meanwhile): recorded without its stamp, or with the half of it
-    // that was read before, its rename would never match. Nothing is recorded and nothing follows this walk: the next listing
-    // sees it as it is (a link to nothing is still there, it says what it always said)
+    // a file that changed after the walk is not recorded or followed: a half-read stamp would never match its rename, so the next listing sees it
     let changed = |f: &Found| f.stamp.is_empty() || before.get(&f.key).is_none_or(|b| b.stamp != f.stamp);
     let went = |p: &Path| p.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
     if found.iter().zip(paths).any(|(f, p)| changed(f) && went(p)) {
@@ -261,8 +241,7 @@ pub fn scan(root: &Path, paths: &[PathBuf], stamps: &dyn Fn() -> Vec<String>, st
     let mut next = next;
     {
         let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
-        // a scan beside this one got there first: its answer stands, this one relinks nothing. Hashes `fill` added
-        // meanwhile are no such change: they are kept.
+        // a scan beside this one got there first, so this one relinks nothing; hashes added meanwhile are kept
         let now_held = s.mod_fingerprints.get(&rk).cloned().unwrap_or_default();
         if s.game_path != root || unhashed(&now_held) != unhashed(before) {
             return Some(Vec::new());
@@ -290,9 +269,7 @@ pub fn here(s: &crate::AppState) -> Vec<String> {
     found.flat_map(|(k, p)| std::iter::once(k).chain(&p.tags_to)).cloned().collect()
 }
 
-/// The app moved a mod (or copied its tags) from `old` to `new` (keys): the tags there are its own. The scan that finds the
-/// mod there would take them for a gone mod's otherwise (xtra_respace.rs follow_tags).
-/// Not to a key that had tags before (`moves`: old key -> (new key, whether it had none)): those may be another mod's.
+/// after the app moves a mod's tags, a scan finding the mod at the new key does not take them as a gone mod's; never onto a key that had tags
 pub fn tags_moved(s: &mut crate::AppState, moves: &HashMap<String, (String, bool)>) {
     for (k, p) in s.mod_fingerprints.get_mut(&root_key(&s.game_path)).into_iter().flatten() {
         // the mod a scan found at the old key (never one that was gone already), or one the app moved there since
@@ -313,20 +290,15 @@ pub fn records(root: &Path, state: &Mutex<crate::AppState>) -> Prints {
     state.lock().unwrap_or_else(|e| e.into_inner()).mod_fingerprints.get(&root_key(root)).cloned().unwrap_or_default()
 }
 
-/// What a scan found could not be followed (another install was picked right then): `root` has its records from before
-/// it again, so the next scan of it finds the same.
+/// what a scan found could not be followed: root gets its earlier records back, so the next scan finds the same
 pub fn unscan(root: &Path, before: Prints, state: &Mutex<crate::AppState>) {
     let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
     s.mod_fingerprints.insert(root_key(root), before);
     let _ = crate::save_state(&s);
 }
 
-/// The keys of the mods the other installs' mods folders this app has used hold now (an install's is in its Paks folder:
-/// a folder picked anywhere else, such as Downloads by mistake, is never read). Tags, loadouts,
-/// and the rest are kept by key for all of them, so a mod gone from `root` but still in another one was not renamed
-/// here: its data never moves away. A folder that is gone or was left behind (the game moved or was uninstalled) holds
-/// none, one on a drive that is not there (unplugged) what its last scan found, and one inside `root` or around it is the
-/// same folder. Kept in the state for the changes in between (`is_away`). Reads other folders: never with the state locked.
+/// keys of the mods in other installs' mods folders: a mod gone here but still in another was not renamed, so its data stays put
+/// a missing folder holds none, an unplugged drive keeps its last scan, and a folder inside root counts as the same one
 pub fn elsewhere(root: &Path, state: &Mutex<crate::AppState>) -> HashSet<String> {
     let here = root_key(root);
     let others: Vec<(PathBuf, Vec<String>)> = {
@@ -392,9 +364,7 @@ enum There {
     Unplugged,
 }
 
-/// Whether a mods folder is an install's: there, in a Paks folder with the game's paks in it (an uninstall leaves ~mods
-/// behind). Only a drive that answers can say a folder is gone, and one that does not (a network drive) is
-/// asked again after 5 minutes, since each ask can wait for a timeout.
+/// only a drive that answers can say a folder is gone; a network drive that does not is asked again after 5 minutes, since each ask may wait
 fn there(root: &Path) -> There {
     let Some(paks) = in_paks(root) else { return There::Gone };
     static SILENT: Mutex<Option<HashMap<PathBuf, std::time::Instant>>> = Mutex::new(None);
@@ -414,8 +384,7 @@ fn there(root: &Path) -> There {
     if game.unwrap_or(true) { There::Yes } else { There::Gone }
 }
 
-/// `elsewhere` as the last scan found it, and the mods folder that scan was of (loadoutIdentity.ts modsRoot's spelling), for
-/// the loadouts (loadoutStore.ts syncLoadoutKeys). None before the first one.
+/// elsewhere as the last scan found it, with the mods folder that scan was of, for the loadouts; None before the first scan
 #[tauri::command]
 pub async fn xtra_other_install_keys(state: tauri::State<'_, Arc<Mutex<crate::AppState>>>) -> Result<Option<(String, HashSet<String>)>, String> {
     Ok(state.lock().unwrap_or_else(|e| e.into_inner()).away.clone())
@@ -443,9 +412,7 @@ impl Drop for Filling {
     }
 }
 
-/// Hashes the file lists of the records that have none, one mod at a time, off the scan. One at once. Never while the game
-/// runs or another reader of mods is at work (xtra_vfx::background_free): it waits for them, then looks again at what the
-/// mods folder in use has left.
+/// hashes the file lists of records that have none, one mod at a time, off the scan, and never while the game runs or another reader works
 fn fill(state: Arc<Mutex<crate::AppState>>) {
     if FILLING.swap(true, Ordering::SeqCst) {
         return;
@@ -463,8 +430,7 @@ fn fill(state: Arc<Mutex<crate::AppState>>) {
     });
 }
 
-/// `fill`'s work while `free` says so, asked before each mod. True when there was none, and then the next `fill` may start:
-/// said with the state locked, so records that come after it start one and those before it are found here.
+/// fill's work while free says so; true when none was left, so the next fill may start; said with the state locked
 fn fill_while(state: &Mutex<crate::AppState>, free: &dyn Fn() -> bool, hash: &dyn Fn(&Path, &dyn Fn() -> bool) -> Option<String>) -> bool {
     let tried = |p: &Print| UNREADABLE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).contains(&(p.path.clone(), p.stamp.clone()));
     let (root, rk, todo): (PathBuf, String, Vec<(String, Print)>) = {
@@ -516,8 +482,7 @@ mod tests {
 
     #[test]
     fn the_relink_hash_reads_a_mods_paths_as_it_always_did() {
-        // a saved hash was made with every Content root as /Game: one that read another project's root as its own would
-        // stop matching, and the mod would lose its tags and loadouts after a rename
+        // a saved hash was made with every Content root as /Game; another project's root read as its own would stop matching and lose tags
         assert_eq!(hash_path("../../../OtherProject/Content/FOV/BP_Test.uasset"), "/Game/FOV/BP_Test.uasset");
         assert_eq!(hash_path("../../../Marvel/Content/Marvel/VFX/MI_A.uasset"), "/Game/Marvel/VFX/MI_A.uasset");
         assert_eq!(hash_path("/Game/Marvel/VFX/MI_A.uasset"), "/Game/Marvel/VFX/MI_A.uasset");

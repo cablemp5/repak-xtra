@@ -1,11 +1,5 @@
-//! repakxtra: mesh mods against the game's current skeletons. A skeletal mesh is bound to a skeleton's bones, and a mesh with
-//! bones a game update took out of its skeleton can crash the game when it loads (3962284 rebuilt Black Panther's default
-//! ones). The background scan reads each of a mod's meshes (its bones by name, and the skeleton it names: UAssetTool's
-//! batch_bones) and the game's current copy of that skeleton, once per mod file and game update. A bone the skeleton lacks is a
-//! finding only when an older copy of the skeleton, in an earlier container of the game, has it: a swap with bones of its
-//! author's own lacks those in every copy, and works. A mesh bound to a skeleton the mod brings itself (a prop with a rig of its
-//! own) is the mod's business. No dates: a copied mod and a reinstalled game have new ones. Kept in
-//! repakxtra-mesh-checked-v2.json. xtra_broken.rs turns a finding into May crash.
+//! repakxtra: a mesh bound to bones a game update removed crashes on load, so meshes are checked against the game's current skeletons. A bone counts only
+//! when an older copy of its skeleton, in an earlier container, has it; results are kept per file and game update in repakxtra-mesh-checked-v2.json
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -30,12 +24,10 @@ pub(crate) struct Done {
     parser: String,
     /// the May crash reason, None when every mesh fits its skeleton
     reason: Option<String>,
-    /// the game's skeletons its meshes are bound to, and where the game had each (xtra_broken.rs package_state): while that is the same
-    /// the answer holds in another game build
+    /// the game's skeletons this reading used, and where the game had each: an answer holds in another build while they match
     #[serde(default)]
     skeletons: Option<Vec<(String, (u64, u64))>>,
-    /// the bones a game update took, "<skeleton>|<bone>|<the older container that had it>": history, for when that container is gone (a
-    /// season update writes the base chunks anew)
+    /// bones a game update took, as skeleton|bone|older container, kept after that container is gone
     #[serde(default)]
     taken: Vec<String>,
     /// when it was read (Unix seconds)
@@ -62,9 +54,7 @@ fn save(all: &HashMap<String, Done>) {
     }
 }
 
-/// What the scan found for the mod at `utoc` as it is now, in this game (`build`): Some(reason) when a game update took bones its mesh
-/// has. None when it fits or was not read yet: an update can bring bones back, so what an earlier game's reading said is
-/// not shown.
+/// the reason this game's reading found for the mod; None when it fits, or was not read yet or was read for another game, since an update can bring bones back
 pub(crate) fn found_now(all: &HashMap<String, Done>, utoc: &Path, build: &str) -> Option<String> {
     record(all, utoc).filter(|d| d.build == build).and_then(|d| d.reason.clone())
 }
@@ -81,8 +71,7 @@ fn of_mod(key: &str, k: &str) -> bool {
     k.strip_prefix(key).is_some_and(|rest| rest.is_empty() || rest.starts_with('|'))
 }
 
-/// The bones the newest reading of these files found taken, whichever decoder's: for when the older copy that had them is gone
-/// (proven). A newer reading that found none leaves none.
+/// the newest reading's taken bones, whichever decoder's: an older copy may be gone, so this is the proof; a newer empty reading clears them
 fn taken_before(all: &HashMap<String, Done>, utoc: &Path) -> HashSet<String> {
     let (key, files) = (crate::xtra_broken::checked_key(utoc), files_id(utoc));
     all.iter()
@@ -93,8 +82,7 @@ fn taken_before(all: &HashMap<String, Done>, utoc: &Path) -> HashSet<String> {
         .unwrap_or_default()
 }
 
-/// The Mod Updater's Scan reads these mods (checked_key) again. Of each the newest reading's taken bones stay, also when there are
-/// none, as what they are, history: the copy that showed them may be gone.
+/// the Scan reads these mods again, keeping each one's taken bones as history, since the copy that showed them may be gone
 pub(crate) fn forget(utocs: &[String]) -> usize {
     let mut all = load_done();
     let n = forget_in(&mut all, utocs);
@@ -124,14 +112,12 @@ fn checked(all: &HashMap<String, Done>, utoc: &Path, build: &str) -> bool {
     record(all, utoc).is_some_and(|d| d.build == build)
 }
 
-/// Whether `e`'s answer holds in this game: the game has every skeleton it compared where it had it. An empty list is a mod whose
-/// meshes are its own rigs' or none.
+/// an answer holds while the game has every compared skeleton where it had it; an empty list means its own rigs or none
 fn holds(e: &Done, state: impl Fn(&str) -> Option<(u64, u64)>) -> bool {
     e.skeletons.as_ref().is_some_and(|l| l.iter().all(|(s, was)| state(s) == Some(*was)))
 }
 
-/// A mesh's or a skeleton's bones by name, and (a mesh) the package of the skeleton it is bound to, as the extract writes it. A file
-/// that loads and holds neither (a physics file, a texture named SK_) has no bones.
+/// bones by name, and a mesh's skeleton package as the extract writes it; a file with neither has no bones
 type Bones = (Option<String>, HashSet<String>);
 
 /// What UAssetTool's batch_bones (patch 0026) answers: a line for each file it can read, by the file's path. Pure.
@@ -163,8 +149,7 @@ async fn bones_of(files: Vec<String>, usmap: &str) -> Result<HashMap<String, Bon
     if r.success { Ok(bones_told(&r.message)) } else { Err(r.message) }
 }
 
-/// What a mod's meshes say: `over` (the ones with bones an update took) wins, then one that could not be compared makes the
-/// mod not known (an error, tried again by the next scan), and only all of them compared is "they fit". Pure.
+/// bones taken win; one mesh that could not be compared leaves the mod unknown until the next scan; only all compared means they fit
 fn said(over: &[String], unread: usize) -> Result<Option<String>, String> {
     if !over.is_empty() {
         return Ok(Some(format!("A game update rebuilt the skeleton this mod's mesh is bound to, and the mesh has bones it no longer has ({}). The game can crash loading it. Turn it off until its author updates it.", over.join(", "))));
@@ -195,13 +180,10 @@ async fn extract(paks: &Path, utoc: Option<&Path>, rels: &[String], out: &Path) 
     if r.success { Ok(()) } else { Err(r.message) }
 }
 
-/// What check_mod found: the reason, the game's skeletons it compared and where the game had them, and the bones an update took
-/// (Done.taken).
+/// what a check found: the reason, the skeletons compared with where the game had them, and the bones taken
 type Checked = (Option<String>, Vec<(String, (u64, u64))>, Vec<String>);
 
-/// The meshes of the mod at `utoc` (`meshes`) checked against the skeletons they are bound to. `own`: the mod's packages
-/// (match_key). `taken`: the bones found taken before (proven). The game's file list is whole (the caller asks): with a container missing, the
-/// game's copy can be an older one, and an older copy can be nowhere.
+/// the game's file list must be whole: with a container missing, its copy may be older, and an older copy may be nowhere
 #[allow(clippy::too_many_arguments)]
 async fn check_mod(paks: &Path, usmap: &str, utoc: &Path, meshes: &[String], own: &HashSet<String>, taken: &HashSet<String>, work: &Path, vanilla: &Path) -> Result<Checked, String> {
     let mx = work.join("mod");
@@ -270,8 +252,7 @@ async fn check_mod(paks: &Path, usmap: &str, utoc: &Path, meshes: &[String], own
     said(&over, unread).map(|r| (r, states, gone))
 }
 
-/// The bones of the game's current skeleton `skel`: of the patch that holds the newest copy, from that container alone (an extract that
-/// skipped a container it could not open would hand back an older copy). One only the base chunks hold is kept for every mod.
+/// reads the newest copy from its own container only, since an extract that skipped one would return an older copy
 async fn bones_now(paks: &Path, usmap: &str, skel: &str, work: &Path, vanilla: &Path) -> Result<HashSet<String>, String> {
     let build = crate::xtra_broken::package_build(paks, &crate::xtra_broken::match_key(&format!("{skel}.uasset"))).ok_or("the game has none, or its list has a gap")?;
     if build > 0 {
@@ -289,8 +270,7 @@ fn package_state(paks: &Path, rel: &str) -> Option<(u64, u64)> {
     crate::xtra_broken::package_state(paks, &crate::xtra_broken::match_key(&format!("{rel}.uasset")))
 }
 
-/// The bones of `lacks` an update took for certain, as `taken` has them: what an older copy has (`took`), and what an earlier reading
-/// found in one that is gone since (a season update). One that `stands` was just asked, and its word is the one that counts. Pure.
+/// bones an update took for certain: an older copy has them, or an earlier reading did in a copy since gone; a fresh answer wins
 fn proven(took: Vec<(String, String)>, lacks: &HashSet<String>, skel: &str, taken: &HashSet<String>, stands: impl Fn(&str) -> bool) -> Vec<String> {
     let now = took.into_iter().map(|(b, from)| format!("{skel}|{b}|{from}"));
     let before = taken.iter().filter(|t| {
@@ -299,7 +279,7 @@ fn proven(took: Vec<(String, String)>, lacks: &HashSet<String>, skel: &str, take
     });
     let mut all: Vec<String> = now.chain(before.cloned()).collect();
     all.sort();
-    all.dedup_by(|a, b| a.rsplitn(2, '|').nth(1) == b.rsplitn(2, '|').nth(1)); // a bone once
+    all.dedup_by(|a, b| a.rsplitn(2, '|').nth(1) == b.rsplitn(2, '|').nth(1));
     all
 }
 
@@ -319,8 +299,7 @@ fn bases(paks: &Path, work: &Path) -> Vec<PathBuf> {
     [Some(work.to_path_buf()), paks.parent().map(|c| c.join(".repakxtra-check"))].into_iter().flatten().collect()
 }
 
-/// Which of the bones `lacks` an older copy of the game's skeleton `skel`, in a container of its own, has: what an update took, and from
-/// which container. None when a copy that may have them could not be read.
+/// which bones an older copy in its own container has, with that container; None when such a copy could not be read
 async fn had_once(paks: &Path, usmap: &str, skel: &str, lacks: &HashSet<String>, work: &Path) -> Option<Vec<(String, String)>> {
     let newest = crate::xtra_broken::package_build(paks, &crate::xtra_broken::match_key(&format!("{skel}.uasset")))?;
     let bases = bases(paks, work);
@@ -350,9 +329,8 @@ async fn had_once(paks: &Path, usmap: &str, skel: &str, lacks: &HashSet<String>,
     (!took.is_empty() || all_read).then_some(took)
 }
 
-/// The bones of the skeleton `skel` as the one container holds it, none when it does not hold it. By the container's own list: one
-/// that lists it and does not give it is an error, never "not there". Kept while the app runs (a swap with bones of its
-/// author's own asks every older container).
+/// the bones of the skeleton in this container, empty when it does not hold it; a container that lists a skeleton yet gives no bones is an error, not 'not there'
+/// cached while the app runs
 async fn bones_in(container: &Path, usmap: &str, skel: &str, bases: &[PathBuf], work: &Path) -> Result<HashSet<String>, String> {
     type Asked = (PathBuf, (u64, u64), String, String);
     static KNOWN: Mutex<Vec<(Asked, HashSet<String>)>> = Mutex::new(Vec::new());
@@ -378,8 +356,7 @@ async fn bones_in(container: &Path, usmap: &str, skel: &str, bases: &[PathBuf], 
 
 static SCAN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// Checks the mesh mods among `mod_paths` whose skeleton the game rebuilt since they were made, once per file and game
-/// update, and returns how many it checked. Steps aside like every background scan (xtra_vfx.rs background_may_run).
+/// checks mesh mods whose skeleton the game rebuilt since they were made, once per file and game update; steps aside for other background work
 #[tauri::command]
 pub async fn xtra_mesh_scan(app: tauri::AppHandle, mod_paths: Vec<String>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<usize, String> {
     let (state, to) = (state.inner().clone(), app.clone());
@@ -399,8 +376,7 @@ pub async fn xtra_mesh_scan(app: tauri::AppHandle, mod_paths: Vec<String>, state
     let mut all = load_done();
     let mut n = 0;
     let listed = mod_paths.clone();
-    // First the mods with work left (cheap: file dates, cached details, the game's asset list), so the progress counts
-    // those and not the list
+    // mods with work left come first, so the progress counts those and not the whole list
     let mut todo = Vec::new();
     for p in mod_paths {
         if crate::xtra_vfx::held() {

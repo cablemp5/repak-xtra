@@ -1,9 +1,5 @@
-//! repakxtra: Claim role on cable's Discord card (custom/discordClaim.ts). The app opens Discord's consent page in the
-//! browser, the member authorizes repakxtra, and a Cloudflare Worker (kept outside this repo) gives the "repakxtra user"
-//! role, then sends the browser to repakxtra://role-claimed?state=...&result=... . The app checks the state is one it
-//! made in the last 10 minutes and tells the card. Each state is 32 random bytes from the OS, kept only in memory. The
-//! last few claims all count (Open again makes a new one while the first tab may still be authorized), each answers once.
-//! A state starts with `x`: the Worker sends those to repakxtra://, others (older versions) to repakx://.
+//! repakxtra: the Discord role claim opens consent in the browser; the Worker sends the browser back with a state the app made in the last 10 minutes,
+//! kept in memory States starting with x come back on repakxtra://, others on repakx:// (older versions); the last few claims all count, each answers once
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -61,9 +57,7 @@ pub fn xtra_role_claim_start() -> Result<String, String> {
     Ok(consent_url(worker, &state))
 }
 
-/// Which claim in `pending` a role-claimed link answers (same state, under 10 minutes old) and its result. None for
-/// anything else: someone else's link, an old one, or a result the Worker never sends. Pure. The card decides what an
-/// earlier claim's answer may change (discordClaim.ts answers).
+/// which pending claim a returned link answers, by state and age; None for other links, old ones, or results the Worker never sends
 fn accept(url: &str, pending: &[(String, Instant)], now: Instant) -> Option<(usize, &'static str)> {
     let parsed = url::Url::parse(url).ok()?;
     if parsed.scheme() != SCHEME || parsed.host_str() != Some("role-claimed") {

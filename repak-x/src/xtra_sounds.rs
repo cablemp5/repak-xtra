@@ -1,17 +1,5 @@
-//! repakxtra: the Sounds tab (custom/SoundsScreen.tsx). Each slot (data/sound_slots.json: hit and kill sounds,
-//! killstreaks, healing, the kill feed, alerts, the match, the announcer, each hero's ult line) names the Wwise Sound
-//! objects it replaces in the game's banks (bnk_ui_battle, and bnk_vo_system or the hero's default bnk_vo_<hero>001 in
-//! every voice language). The page decodes a dropped file to
-//! 48 kHz 16-bit WAV and saves it here per slot (app dir sounds\<slot>.wav). Make mod writes each as a Wwise PCM .wem
-//! (xtra_wem.rs), puts it in a copy of the game's bank and packs a new mod in the app's own folder, which the page
-//! hands to the install card (named, put in a loadout, and copied to ~mods there, like the KO Editor's).
-//! Every file is replaced in place (put_sounds says why), so a file the game shares between two slots (First KO and
-//! Double kill play one file) plays the first slot's sound in both, and one shared with an event no slot covers plays
-//! the new sound there too. A streamed sound (the announcer: a short copy in the bank,
-//! the whole file in Media\<language>) gets the new file in both places, as the KB's voice replacements do. Sound
-//! object ids are Wwise's own and survive game patches. The file ids are read from the game's bank at every build.
-//! Where an event plays several sounds at once (layers, or two Play actions: Bodyshot kill, Shield broken), the slot's
-//! sound goes in one and the others (`silence` in the table) get 10 ms of silence, so it plays once instead of stacked.
+//! repakxtra: slot sounds replace the game's Wwise files in place, since pointing a Sound at a new file id crashed the game on its first play
+//! A streamed sound gets the new file in the bank and in the Media folder for its language; where an event plays several at once, the others get 10 ms of silence
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -48,9 +36,7 @@ fn one() -> MutexGuard<'static, ()> {
     ONE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// The saved list: slot id -> the name of the file it was made from. One that is there but cannot be read (another program
-/// holds it) is an error, never an empty list: the next save would write that over it. Nor is one that does not parse (cut
-/// short by an earlier version): every slot with a WAV stays, only the names are gone.
+/// an unreadable list is an error, never empty, or the next save would overwrite it; an unparsable one keeps every slot's WAV and loses only names
 fn names(dir: &Path) -> Result<BTreeMap<String, String>, String> {
     match std::fs::read(dir.join("names.json")) {
         Ok(b) => Ok(serde_json::from_slice(&b).unwrap_or_else(|_| slots().into_iter().filter(|s| wav_in(dir, &s.id).is_file()).map(|s| (s.id, "Your sound".into())).collect())),
@@ -130,11 +116,8 @@ fn sound_objects(b: &[u8]) -> Result<HashMap<u32, SoundObj>, String> {
     Ok(out)
 }
 
-/// The game's bank with `slots` (each: its Sound objects and the new file) put in. Returns the bank and the streamed
-/// files to write beside it (media id, bytes). Every file is replaced in place, also one the game shares with Sound
-/// objects no slot names (they play the new sound too): pointing a Sound object at a new file id crashed the game on
-/// that sound's first play (headshots), and in-place is what Rivals-Toolkit's sound mods do and the game
-/// plays. A file two entries replace keeps the first, so callers list real sounds before silences.
+/// returns the bank and the streamed files to write beside it (media id, bytes)
+/// slots go in place of their files, even shared ones; for a file listed twice the first entry wins, so real sounds come before silences
 fn put_sounds(game: &[u8], slots: &[(&[u32], &[u8])]) -> Result<(Vec<u8>, Vec<(u32, Vec<u8>)>), String> {
     let objs = sound_objects(game)?;
     let mut pick: BTreeMap<u32, Vec<u8>> = media(game)?.into_iter().map(|(id, d)| (id, d.to_vec())).collect();
@@ -191,8 +174,7 @@ pub fn sounds_state() -> Result<SoundsState, String> {
     Ok(SoundsState { names: filled(&dir())?, can_play_original: vgmstream().is_file() })
 }
 
-/// Saves a slot's sound: the raw body is a 48 kHz 16-bit WAV the page rendered, `slot` and `name` (the dropped file's
-/// name, URI-encoded) come as headers.
+/// saves a slot's sound from a raw 48 kHz 16-bit WAV body; slot and name come as headers
 #[tauri::command(async)]
 pub fn sounds_set(request: tauri::ipc::Request<'_>) -> Result<(), String> {
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err("Not a sound".into()) };
@@ -395,10 +377,8 @@ mod tests {
         assert_eq!(hirc(&out), hirc(&game), "the HIRC is the game's, byte for byte");
     }
 
-    /// The whole build on the game's real banks, without the app: SOUNDS_BANKS = a folder holding Marvel/Content/WwiseAudio
-    /// as extracted from the game, SOUNDS_OUT = where the rebuilt banks and streamed files go. Each slot gets a tone of
-    /// its own pitch (440 Hz + 20 Hz x its place in the table), to check by decoding them.
-    /// `SOUNDS_BANKS=... SOUNDS_OUT=... cargo test --bin REPAK-X real_banks -- --ignored`
+    /// run by hand: SOUNDS_BANKS is a folder holding Marvel/Content/WwiseAudio as extracted from the game, SOUNDS_OUT receives the rebuilt banks and streamed files
+    /// Each slot gets a tone of its own pitch (440 Hz plus 20 Hz per place in the table), to check by decoding them
     #[test]
     #[ignore]
     fn real_banks() {
@@ -427,8 +407,7 @@ mod tests {
         }
     }
 
-    /// Make mod without the app, from the slots saved on this PC (app dir sounds\):
-    /// `REPAKXTRA_PAKS=<...\Content\Paks> cargo test --bin REPAK-X make_from_saved_sounds -- --ignored --nocapture`
+    /// builds a mod from the slots saved on this PC; run by hand with REPAKXTRA_PAKS set
     #[test]
     #[ignore]
     fn make_from_saved_sounds() {
@@ -455,7 +434,7 @@ mod tests {
         let (shown, made) = ids(dir);
         assert_eq!(shown, vec![all[0].id.clone()]);
         assert_eq!(made, shown);
-        // a list cut short by an earlier version: each slot with a WAV is shown and built, and the next save loses none
+        // a list cut short is still read: each slot with a WAV is shown and built, and the next save loses none
         std::fs::write(dir.join("names.json"), b"{\"comb").unwrap();
         let both: Vec<String> = [&all[0].id, &all[2].id].into_iter().cloned().collect::<BTreeSet<_>>().into_iter().collect();
         assert_eq!(ids(dir), (both.clone(), both));

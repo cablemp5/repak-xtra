@@ -1,14 +1,10 @@
-//! repakxtra: an installed mod's file keeps when the mod was made, so a mod made before a game update and installed
-//! after it still reads as made for the old game (xtra_broken.rs, the Needs VFX update check, reads the modified time).
-//! Installs set the files' modified time to the source's (an archive entry's packed time, a .pak's own time, a loose
-//! folder's newest file) and their created time to now: the Library's Newest sorts by the later of the two, so by
-//! install date (main_tauri.rs get_pak_files).
+//! repakxtra: an install keeps the mod's made time as its modified time, so a mod made before a game update still reads as made for the old game
+//! The created time is set to now, and the Library's Newest sorts by the later of the two
 use std::fs::{File, FileTimes};
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-/// Marvel Rivals came out on 2024-12-06: an earlier time is an archive that stored none (or a wrong clock), never a
-/// mod's real date.
+/// times before the game's release are an archive that stored none, or a wrong clock, never a mod's real date
 const RELEASE: Duration = Duration::from_secs(1_733_011_200); // 2024-12-01
 
 fn plausible(t: SystemTime) -> Option<SystemTime> {
@@ -50,8 +46,7 @@ pub fn made_at(source: &Path) -> Option<SystemTime> {
     newest.and_then(plausible)
 }
 
-/// Stamps freshly installed files: created now (the install), modified when the mod was made, the same on every file of
-/// the bundle (a copy keeps each source file's own time, and the check reads the .pak's).
+/// every file of a bundle gets the same modified time, since the check reads the .pak's
 pub fn stamp(files: &[&Path], made: Option<SystemTime>) {
     let now = SystemTime::now();
     for p in files {
@@ -124,7 +119,7 @@ mod tests {
         assert_eq!(plausible(SystemTime::UNIX_EPOCH), None);
         assert_eq!(zip_time(zip::DateTime::from_date_and_time(1980, 1, 1, 0, 0, 0).ok()), None, "zip's empty date");
         assert!(zip_time(zip::DateTime::from_date_and_time(2025, 6, 1, 12, 0, 0).ok()).is_some());
-        let made = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_790_000_000); // 2026-09
+        let made = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_790_000_000);
         let back = zip_time(to_zip_time(made)).unwrap();
         assert!(made.duration_since(back).unwrap_or_default().as_secs() <= 2 && back.duration_since(made).unwrap_or_default().as_secs() <= 2, "a file's date survives a zip");
     }
