@@ -416,9 +416,9 @@ fn fnv(bytes: &[u8]) -> u64 {
 
 static GAME_ASSETS: Mutex<Option<(String, Arc<GameAssets>)>> = Mutex::new(None);
 
-/// Every package the installed game has, as asset keys: read from every container once per game build (about 7 s and
-/// a few GB of memory while UAssetTool lists 570,000 packages), then saved (saved_assets) so a launch without a game
-/// update loads it in a moment instead. Kept in memory once read. None when nothing could be read.
+/// Every package the installed game has, as asset keys: read from each container's own file list once per version of
+/// it (570,000 packages), then saved per container (saved_lists) so a launch without a game update loads it in a moment,
+/// and an update reads only the containers it wrote. Kept in memory once read. None when nothing could be read.
 pub(crate) fn game_assets(paks: &Path) -> Option<Arc<GameAssets>> {
     game_assets_if(paks, || true)
 }
@@ -650,7 +650,12 @@ fn read_containers(containers: &[(PathBuf, u64, u64)], saved: &HashMap<String, S
             out
         };
         let handles: Vec<_> = (0..threads).map(|_| s.spawn(work)).collect();
-        handles.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
+        // a reader that panicked leaves its containers unread: a gap, read again later
+        handles.into_iter().flat_map(|h| h.join().unwrap_or_else(|e| {
+            let why = e.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| e.downcast_ref::<String>().cloned());
+            log::warn!("[broken] a container reader stopped: {}", why.unwrap_or_default());
+            Vec::new()
+        })).collect()
     });
     let mut fresh = HashMap::new();
     for (i, r) in read {
@@ -2724,7 +2729,11 @@ mod tests {
     fn bench_asset_list() {
         let (Ok(mode), Ok(store)) = (std::env::var("LANE6_MODE"), std::env::var("LANE6_STORE")) else { return };
         let store = PathBuf::from(store);
+        if !Path::new(GAME_PAKS).is_dir() {
+            return;
+        }
         let containers = game_containers(Path::new(GAME_PAKS));
+        assert!(!containers.is_empty(), "no game containers");
         let logic = env!("REPAKXTRA_ASSETS_LOGIC");
         if mode == "cold" {
             let _ = std::fs::remove_file(&store);
@@ -2732,7 +2741,7 @@ mod tests {
             // untimed: a whole store, then the newest container stamped stale
             let mut saved = load_lists(&store, logic).filter(|s| containers.iter().all(|c| s.contains_key(&checked_key(&c.0))))
                 .unwrap_or_else(|| read_containers(&containers, &HashMap::new(), &read_directly, &read_by_tool).3);
-            saved.get_mut(&checked_key(&containers[containers.len() - 1].0)).unwrap().stamp.1 = 1;
+            saved.get_mut(&checked_key(&containers[containers.len() - 1].0)).expect("the newest container read").stamp.1 = 1;
             save_lists(&store, logic, &saved, true).unwrap();
         }
         let t = std::time::Instant::now();
