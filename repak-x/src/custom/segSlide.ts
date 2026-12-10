@@ -5,8 +5,7 @@
 const BARS = '.mod-state-filter, .ob-seg, .segmented-control, .ae-view-switch, .view-tabs'
 const PICKED = ':scope > [aria-pressed="true"], :scope > [aria-checked="true"], :scope > [aria-selected="true"], :scope > .active'
 
-// repakxtra: several bars at once (a screen mounting) read all offsets first, then write, so they share one layout
-// instead of forcing one per bar.
+// repakxtra: several bars read all offsets first, then write, so they share one layout instead of one per bar
 function place(...bars: HTMLElement[]) {
   bars.forEach(bar => bar.classList.add('has-seg-pill')) // first: the bar holds the pill (position: relative) before offsets are read
   const read = bars.map(bar => {

@@ -1,5 +1,4 @@
-// Browser preview only (mockBackend.ts): `?data=worst|one|empty|1000` swaps the snapshot library for worst-case data,
-// so layout breaks show up before a real library finds them. A small bar at the bottom flips between them.
+// browser preview only: ?data=worst, one, empty or 1000 swaps in worst-case library data, so layout breaks show early
 const DIR = 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\MarvelRivals\\MarvelGame\\Marvel\\Content\\Paks\\~mods\\'
 
 export const dataMode = new URLSearchParams(location.search).get('data') ?? 'demo'

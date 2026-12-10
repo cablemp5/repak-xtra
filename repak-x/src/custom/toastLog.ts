@@ -1,5 +1,4 @@
-// repakxtra: every problem toast (an error or a warning) also lands in the bottom Logs drawer with its whole text. The
-// toast keeps a short sentence, and a toast with no action of its own gets Details, which opens the drawer on that line.
+// repakxtra: every problem toast also lands in the Logs drawer with its whole text; the toast keeps a short sentence
 import { log } from '../utils/uiLog'
 
 /** window event: open the Logs drawer on the entry whose id is `detail` (LogDrawer.tsx listens) */
@@ -17,8 +16,7 @@ export function shortText(text: string): string {
 
 type Details = { label: string; onClick: () => void }
 type ToastLike<A> = { color?: string; title?: string; description?: string; action?: A; isLoading?: boolean; icon?: unknown }
-/** Logs a problem toast and returns what the toast shows instead (a short description, a Details action), or null for
- *  any other toast. `dismiss` closes the toast when Details opens Logs. */
+/** returns the short text and a Details action for a problem toast, or null for others; `dismiss` closes it when Details opens Logs */
 export function logProblem<A>(t: ToastLike<A>, dismiss?: () => void): { description?: string; fullText?: string; action: A | Details; logId: string } | null {
   if ((t.color !== 'danger' && t.color !== 'warning') || t.isLoading || t.icon) return null // icon: the crash toast has its own Details
   const text = [t.title, t.description].filter(Boolean).join(': ')

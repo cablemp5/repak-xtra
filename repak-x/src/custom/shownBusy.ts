@@ -1,5 +1,4 @@
-// repakxtra: when a busy state shows its spinner. A check that lands within 300 ms never flashes one, and a spinner
-// that did show stays at least 400 ms, so a check that lands just after the wait does not blink (Doherty threshold).
+// repakxtra: a busy spinner waits 300 ms before it shows, then stays at least 400 ms, so a check that lands just after does not blink
 import { useEffect, useRef, useState } from 'react'
 
 export const SPIN_WAIT = 300

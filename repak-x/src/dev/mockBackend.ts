@@ -1,6 +1,4 @@
-// Browser preview only: `npm run dev` opened in a normal browser has no Rust backend,
-// so this answers invoke() calls from a snapshot of the real library.
-// Refresh the snapshot with `node scripts/capture-dev-fixture.mjs`. Never active inside the app.
+// browser preview only: answers invoke() from a snapshot of the real library, so it never runs in the app
 import { lockKey } from '../custom/galactaLock'
 import soundSlots from '../data/sound_slots.json'
 import characters from '../data/character_data.json'
@@ -9,17 +7,14 @@ import { emit } from '@tauri-apps/api/event'
 import { normalizeModBaseName } from '../utils/format'
 import { applyDataMode, dataMode, mountDataToggle } from './worstCase'
 
-// DEV guard keeps the snapshot out of release bundles
-/** When the mock game last updated: one value per load (a new one each second read as a game update mid-run) */
+/** keeps the snapshot out of release bundles; the mock game's update time stays fixed for each load */
 const MOCK_GAME_UPDATED = Math.floor(Date.now() / 1000) - 3600 * 5
 const fixtures = import.meta.env.DEV ? import.meta.glob('./fixture.local.json', { eager: true, import: 'default' }) : {}
 const data: any = Object.values(fixtures)[0] ?? {
   gamePath: '', settings: {}, tags: [], characterData: [], mods: [], folders: [], details: {},
 }
 
-// localStorage 'mock.fresh' = '1': a fresh PC (the README guide's demos). No game folder until Find it, no bypass or
-// Galacta, an empty library; installing a file named like a snapshot mod brings that mod back. 'mock.noPreviews' = '1'
-// takes the preview kit away too.
+// 'mock.fresh' = '1' is a fresh PC with no game folder, bypass, Galacta or mods; 'mock.noPreviews' = '1' removes the preview kit
 const fresh = localStorage.getItem('mock.fresh') === '1'
 const held: any[] = fresh ? data.mods.splice(0) : []
 applyDataMode(data) // ?data=worst|one|empty|1000 (worstCase.ts)
@@ -49,7 +44,7 @@ const baseName = (p: string) => (p.split(/[\\/]/).pop() || p).replace(/(_\d+_P)?
 // 'mock.unset' = '1': the library as it is, but neither installed yet (the README's have-mods demo)
 const unset = fresh || localStorage.getItem('mock.unset') === '1'
 let mockBypass = unset ? 'missing' : localStorage.getItem('mock.oldBypass') === '1' ? 'outdated' : localStorage.getItem('mock.bypassBlocked') === '1' ? 'partial' : 'installed'   // a fresh PC has neither, 'mock.oldBypass' = '1': the older release
-let mockSnapshots: any[] = [] // Setup > Snapshots
+let mockSnapshots: any[] = []
 let mockGalacta: any = { installed: unset ? null : 'C:/Game/~mods', disabled: false, up_to_date: false }
 const galactaRelease = { latest: 'v1.4.1', published: '2026-10-14T14:29:44Z', url: 'https://github.com/0xSaturno/ProjectGalacta/releases/tag/v1.4.1',
   notes: "## What's new:\n\n### Mod Loader:\n- Mods that add custom VFX to abilities are no longer blocked." }
@@ -58,16 +53,14 @@ const setupBypass = () => ({ state: mockBypass, license: 'MIT License\n\nCopyrig
     { name: 'MarvelRivalsUTOCSignatureBypass.asi', place: 'Binaries\\Win64\\plugins', size: 45056, sha256: '39a5ec6e27f419e019402a362ad02ea37b1f8f4b3550882ab924ca775d774282', found: mockBypass === 'missing' ? 'missing' : mockBypass === 'outdated' ? 'old' : mockBypass === 'partial' ? 'blocked' : 'same' }] })
 const trash = new Map<string, any>() // trash id -> the deleted mod record
 const clearAtStart = new Set<string>(['browser']) // Settings > Storage sections marked to clear at the next start
-// Browser checks flip window.__mockGameRunning live (polled every 5 s); localStorage 'mock.bypass' = 'false' turns the
-// fixture's game-lock bypass off at the next load
+// window.__mockGameRunning flips the game check live; localStorage 'mock.bypass' = 'false' turns the game-lock bypass off
 const mock = window as any
 mock.__mockData = data // browser checks add or change mods here, then refresh (Ctrl+Shift+R)
 mock.__emit = emit // browser checks fire backend events (mod-preview-ready, ...)
-mock.__calls = {} as Record<string, number> // invoke count per command
+mock.__calls = {} as Record<string, number>
 // window.__previewDelay (ms) holds get_mod_preview and get_preview_covers answers back, for cache race checks
 const later = <T,>(v: T | Promise<T>) => (mock.__previewDelay ? new Promise<T>(r => setTimeout(() => r(v), mock.__previewDelay)) : v)
-// Lazy loaders, not eager imports: the app's production build drops this dev-only branch with them (eager ones copied
-// every local preview PNG into the app's assets)
+// lazy loaders, so the production build drops this dev-only branch; eager imports copied every local preview PNG
 const previewUrls: Record<string, () => Promise<string>> = import.meta.env.DEV
   ? import.meta.glob<string>('./previews.local/*.{png,webp,webm}', { query: '?url', import: 'default' })
   : {}
@@ -76,9 +69,7 @@ const previewCovers: Record<string, () => Promise<{ covers?: string[]; members?:
   : {}
 // Loadout renders made in this page: what get_preview_covers reports for them (the local copies have no members)
 const setCovers = new Map<string, { covers: string[]; members: string[] | null }>()
-// window.__previewMock picks how generate_mod_previews answers: 'ok' (default), 'busy' (another generator holds the
-// lock), 'fail-set' (the loadout render fails), 'throw' (the start throws), 'refuse' (a run is going); an array is used
-// one entry per call. window.__previewStep sets the ms between events (600).
+// window.__previewMock picks generate_mod_previews' answer: ok, busy, fail-set, throw or refuse; an array gives one per call
 const previewMode = (): string => (Array.isArray(mock.__previewMock) ? mock.__previewMock.shift() : mock.__previewMock) ?? 'ok'
 
 // repakxtra: the built-in mods' saved state (xtra_builtins.rs BuiltinView)
@@ -214,8 +205,7 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
         return true
       }
       case 'cancel_mod_previews': return null
-      // A kit is installed (v4, loaded from a file) unless 'mock.noPreviews' = '1'; 'mock.kit' / 'mock.kitSource' override
-      // it, 'mock.kitLatest' is the newest on GitHub ('none': nothing published)
+      // a kit counts as installed unless 'mock.noPreviews' = '1'; 'mock.kit' and 'mock.kitLatest' override the kit and GitHub's newest
       case 'previews_available': return localStorage.getItem('mock.noPreviews') !== '1'
       case 'preview_kit_status': {
         const version = localStorage.getItem('mock.kit') ?? (localStorage.getItem('mock.noPreviews') === '1' ? null : '4')
@@ -234,8 +224,7 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
       case 'preview_kit_check_file': { const m = localStorage.getItem('mock.kitMatch'); return { size: 116985301, published: m === 'offline' ? null : '13', matches: m === 'offline' ? null : m !== 'no' } }
       case 'preview_kit_remove': localStorage.setItem('mock.noPreviews', '1'); localStorage.removeItem('mock.kit'); return null
       case 'preview_kit_set_blender': return args?.path ?? null
-      // Desktop shortcut: localStorage 'mock.shortcut' = '1' once made (a fresh PC has none), 'taken' for a link with the
-      // name that opens something else
+      // localStorage 'mock.shortcut' is '1' once made, 'taken' for a same-named link that opens something else
       case 'shortcut_status': { const m = localStorage.getItem('mock.shortcut'); return { state: m === '1' ? 'here' : m === 'taken' ? 'taken' : 'none', name: 'repakxtra' } }
       case 'shortcut_create':
         if (localStorage.getItem('mock.shortcut') === 'taken') throw 'A desktop shortcut named repakxtra already exists and was left as it is. Remove it to make a new one.'
@@ -250,10 +239,7 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
         return 'C:\\Program Files\\Blender Foundation\\Blender 5.2\\blender.exe'
       })()
       case 'set_game_path': if (fresh) data.gamePath = String(args?.path ?? ''); return String(args?.path ?? '')
-      // localStorage 'mock.noGame' = '1': the search finds nothing (an Epic install or a moved folder), like the backend's error
-      // localStorage 'mock.foundGame' = a path: the search finds another install while the saved folder exists (the ask)
-      // localStorage 'mock.installs' = '2' or '3': several installs of the game, the recommended one is Epic's ('mock.noPick'
-      // = '1': none is). The folder in use is the first one's until another is picked
+      // 'mock.noGame' finds nothing, 'mock.foundGame' finds another install, 'mock.installs' = 2 or 3 makes several installs
       case 'xtra_game_installs': return installs().map(i => ({ ...i, current: data.gamePath === `${i.paks}\\~mods` })).sort((a, b) => Number(!a.reason) - Number(!b.reason))
       case 'xtra_other_install_keys': return [data.gamePath.replace(/\\/g, '/').toLowerCase(), []]
       case 'auto_detect_game_path': {
@@ -286,8 +272,7 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
         : !mock.__mockLoaded ? { mode: 'all', keys: [], toggleKey: 'F7' }
         : { mode: 'loaded', toggleKey: mock.__mockToggleKey ?? 'F7', keys: data.mods.map((m: any) => m.path).filter((p: string) => mock.__mockLoaded.some((x: string) => p.includes(x))).map(lockKey) }
       case 'setup_needs_galacta': return Boolean(mock.__mockNeedsGalacta)
-      // Galacta Converter (xtra_galacta.rs): four sample mods, one shipping its own skin card (ownCard), one changing
-      // several skins (oneSkin false: no card is made from the game's)
+      // Galacta Converter sample mods: one ships its own skin card, one changes several skins so no card is made from the game's
       case 'xtra_galacta_list': return [
         ['Gothic Hela', 'Hela', false, true, true], ['Classic Spider-Man Suit', 'Spider-Man', true, true, true],
         ['Luna Snow Idol Recolor', 'Luna Snow', false, false, false], ['Psylocke Kunoichi Hood and Mask Retexture with Long Cape', 'Psylocke', false, false, true],
@@ -330,15 +315,13 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
         if (failed.length) throw `Restored ${restored} file${restored === 1 ? '' : 's'}. What went wrong: ${failed.join('. ')}.`
         return restored
       }
-      // localStorage 'mock.crash' = '1': two crashes in Settings > Crash reports, 'worst': long names, many errors, and mods
-      // the game did not load (xtra_crash_log.rs reads the game's own log), 'live': the newest crash just happened
+      // localStorage 'mock.crash' = '1' shows two crashes; 'worst' adds long names and errors; 'live' makes the newest happen now
       case 'xtra_recent_crashes': return localStorage.getItem('mock.crash') ? [
         { id: 'UECC-Windows-MOCK2_0000', time: Math.floor(Date.now() / 1000) - (localStorage.getItem('mock.crash') === 'live' ? 0 : 600), crash_type: 'Access Violation', asset_path: null },
         { id: 'UECC-Windows-MOCK1_0000', time: Math.floor(Date.now() / 1000) - 3600, crash_type: 'Assertion failed', asset_path: '/Game/Marvel/Characters/1026/1026001/Meshes/SK_1026_1026001' },
         { id: 'UECC-Windows-NOLOG_0000', time: Math.floor(Date.now() / 1000) - 7200, crash_type: 'Access Violation', asset_path: null },
       ] : []
-      // What changed? (xtra_activity.rs): MOCK2 has a full span with a batch, a loadout, a partial install, and an update;
-      // MOCK1 had nothing recorded before it; NOLOG is covered and empty
+      // What changed? mock data: MOCK2 has a full recorded span, MOCK1 none, NOLOG is covered and empty
       case 'xtra_activity_record': return null
       case 'xtra_crash_timeline': {
         const now = Math.floor(Date.now() / 1000), worst = localStorage.getItem('mock.crash') === 'worst'
@@ -421,8 +404,7 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
       // localStorage 'mock.gameUpdate' = '1': the game updated an hour ago (custom/gameUpdate.ts), until the notice is seen
       case 'xtra_game_update_check': return localStorage.getItem('mock.gameUpdate') === '1' ? { updated: Math.floor(Date.now() / 1000) - 3600, previous: Math.floor(Date.now() / 1000) - 86400 * 14 } : null
       case 'xtra_game_update_seen': localStorage.removeItem('mock.gameUpdate'); return null
-      // Settings > App files (xtra_repair.rs): localStorage 'mock.release' = '1' acts as a release, 'mock.appFiles' = 'ok'
-      // has every file match, 'fail' cannot reach GitHub, anything else has two differ and one missing
+      // localStorage 'mock.release' = '1' acts as a release; 'mock.appFiles' = 'ok' matches every file, 'fail' cannot reach GitHub
       case 'xtra_check_app_files': return wait(4).then(() => {
         const mode = localStorage.getItem('mock.appFiles')
         if (mode === 'fail') throw 'Could not reach GitHub (error sending request). Check your connection and try again.'
@@ -437,8 +419,7 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
           crash_type: 'Access Violation', asset_path: '/Game/Marvel/Characters/1026/1026001/Meshes/SK_1026_1026001', character_id: '1026', is_mesh_crash: true }), 500)
         return { crash_folder }
       }
-      // repakxtra: Claim role (xtra_role.rs). localStorage 'mock.discordClaim': ok (the default), not_member, denied, error,
-      // unset (the Worker is not set up), or wait (no answer, so the 5 minute timeout shows)
+      // repakxtra: localStorage 'mock.discordClaim' picks the answer: ok (default), not_member, denied, error, unset, or wait (no answer)
       case 'xtra_role_ready': return localStorage.getItem('mock.discordClaim') !== 'unset'
       case 'xtra_role_claim_start': {
         const mode = localStorage.getItem('mock.discordClaim') || 'ok'
@@ -450,19 +431,15 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
       case 'get_skip_launcher_status': return false
       // localStorage 'mock.clashes': a JSON list of { file_path, mod_paths } to show conflicts (custom/conflicts.ts)
       case 'check_mod_clashes': return JSON.parse(localStorage.getItem('mock.clashes') || '[]')
-      // localStorage 'mock.broken' = '1' marks the first mod Broken and the second May crash (xtra_broken.rs reads the game's files)
-      // 'mock.broken' = 'vfx' marks every mod with VFX in its name Needs VFX update instead (custom/vfx/VfxNotice.tsx shows)
+      // 'mock.broken' = '1' marks the first mod Broken and the second May crash; 'vfx' marks VFX-named mods Needs VFX update
       case 'xtra_vfx_never_touch': return (args?.modPaths ?? []).map((path: string) => ({ path, state: 'ordinary' })) // repakxtra: the mock knows no mod's listing
       case 'xtra_broken_mods': { // repakxtra: with `judged`, the verdicts and every mod asked (the mock reads them all)
         const list = ((): unknown[] => {
-        // with 'mock.vfxStale' some also have 6 Niagara files the update rewrote (a partial update, mockStale)
-        // with 'mock.usmapBehind', every fourth (and any named wait) waits for the game's mappings. A failure kept in
-        // 'mock.vfxOutcomes' (the Mod Updater's xtra_vfx_outcome) clears its Needs update, as xtra_broken.rs does
+        // 'mock.vfxStale' and 'mock.usmapBehind' add stale Niagara files and waits; a kept failed outcome clears Needs update
         if (localStorage.getItem('mock.broken') === 'vfx') return (args?.modPaths ?? []).filter((p: string) => /vfx/i.test(p) && !/_UPDATED_|_PARTIAL_|_ORIGINAL_/i.test(p) && mockOutcomes()[stemKey(p)]?.status !== 'failed').map((path: string, i: number) => ({ path, kind: 'vfx',
           reason: 'A game update changed 381 of the game files this VFX mod replaces, so its effects may look wrong or crash the game. The Mod Updater rebuilds it on the new game files.',
           stamp: `mock|${path}`, ...(mockStale(path) ? { staleNiagara: 6 } : {}), ...(localStorage.getItem('mock.usmapBehind') === '1' && (/wait/i.test(path) || i % 4 === 0 || mockOutcomes()[stemKey(path)]?.status === 'waiting') ? { usmapWait: 3 } : {}) }))
-        // 'mock.broken' = 'kinds': the first four mods Broken, May crash, Safety unknown, and Needs update, one of each.
-        // 'mock.kinds' and 'mock.reasons' (JSON arrays) change a kind or a reason on the same files, as a later check can
+        // 'mock.broken' = 'kinds' gives the first four mods Broken, May crash, Safety unknown and Needs update, one each
         if (localStorage.getItem('mock.broken') === 'kinds') {
           const kinds = JSON.parse(localStorage.getItem('mock.kinds') ?? 'null') ?? ['broken', 'risky', 'unknown', 'vfx']
           const reasons = JSON.parse(localStorage.getItem('mock.reasons') ?? 'null') ?? ['None of the 3 game files it replaces exist in this game version.', 'A Blueprint mod installed before the last game update.', 'Part of it could not be checked against this game version.', 'A game update changed 12 of the game files this VFX mod replaces.']
@@ -473,8 +450,7 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
         })()
         return args?.judged ? { verdicts: list, judged: args?.modPaths ?? [] } : list
       }
-      // the VFX Updater's list: mods with VFX in their name stand in for the VFX type (no originals with an update beside them)
-      // UI mods (ui in the name) stand in for the UI mods group
+      // VFX-named mods stand in for the VFX type, and UI-named ones for the UI mods group
       case 'xtra_vfx_mods': return { problems: [], mods: data.mods.filter((m: any) => /vfx|(^|[^a-z])ui([^a-z]|$)/i.test(m.path) && !/_BROKEN(_\d+)?_P\./i.test(m.path)).map((m: any) => ({
         ...(/vfx/i.test(m.path) ? {} : { materials: true, ui: true }), path: m.path, utoc: m.utoc_path || m.path.replace(/\.(pak|bak_repak)$/i, '.utoc'), enabled: m.enabled, hero: m.character_name ?? null, modified: m.modified_date ?? 0,
         name: m.custom_name || m.path.split(/[\\/]/).pop().replace(/\.[^.]+$/, '').replace(/(_\d+)?_P$/i, '') })) }
@@ -486,14 +462,12 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
       // with mock.usmapBehind, mods whose name has 'wait' in it use files the patch changed
       case 'xtra_vfx_usmap_wait': return localStorage.getItem('mock.usmapBehind') === '1' && /wait/i.test(String(args?.modPath ?? '')) ? { usmap: 3939753, game: 3962284, changed: 3 } : null
       case 'xtra_usmap_waiting': return { waiting: localStorage.getItem('mock.usmapBehind') === '1', fetched: false }
-      // Installing: the file picker returns two fake paks, install adds them to the library and reports done. A folder
-      // pick returns a fake folder.
+      // the file picker returns two fake paks and a folder pick a fake folder; install adds the paks and reports done
       case 'plugin:dialog|open':
         if (args?.options?.directory) return 'C:\\Users\\you\\Downloads\\Folder'
         if (localStorage.getItem('mock.pick')) return JSON.parse(localStorage.getItem('mock.pick')!) // a JSON list of paths
         return ['C:/Fake/Drop/Alpha_Skin_9999999_P.pak', 'C:/Fake/Drop/Beta_Icons_9999999_P.pak']
-      // localStorage 'mock.dropType' sets the dropped mods' type (e.g. 'Daredevil - Mesh [Blueprint]')
-      // 'mock.dropRaw' = '1': the drop is a raw pak (audio, config: no uassets), as an sfx mod is
+      // localStorage 'mock.dropType' sets the dropped mods' type; 'mock.dropRaw' = '1' drops a raw pak with no uassets
       case 'parse_dropped_files': {
         const raw = localStorage.getItem('mock.dropRaw') === '1'
         return (args?.paths ?? []).map((path: string) => ({ path, mod_name: path.split('/').pop(), mod_type: raw ? 'Audio' : localStorage.getItem('mock.dropType') || 'Black Panther - Texture',
@@ -517,10 +491,7 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
         if (slow()) [20, 45, 70, 90, 100].forEach((p, i) => setTimeout(() => emit('install_progress', p), slow() * 0.3 * (i + 1)))
         setTimeout(() => emit('install_complete', { failed: [], done: [], all_failed: false, request: args?.request }), 300 + slow() * 1.6) // the install's own id, as main_tauri.rs sends it
         return null
-      // repakxtra: Duplicates (xtra_dupes.rs) and the shared dialogs' refusals (xtra_ops.rs):
-      // window.__mockDupes = true lists two sets, __mockLocked = part of a path makes its toggle refused as in use,
-      // __mockCollision = true makes Rename's name taken until Keep both or Replace, __mockSame = true makes an
-      // install report its first mod as already installed
+      // repakxtra: window.__mockDupes lists duplicates, __mockLocked refuses a toggle, __mockCollision takes a rename's name, __mockSame reports installed
       case 'xtra_find_duplicates': {
         if (!mock.__mockDupes) return wait(0.4).then(() => [])
         const p = data.mods.map((m: any) => m.path)
@@ -544,16 +515,14 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
         if (mod) mod.enabled = !mod.enabled
         return mod?.enabled ?? null
       }
-      // the Sounds tab (xtra_sounds.rs): window.__soundNames = { 'head-hit': 'file.wav' } fills slots, localStorage
-      // 'mock.soundsLong' gives every slot a very long file name
+      // window.__soundNames fills sound slots; localStorage 'mock.soundsLong' gives every slot a very long file name
       case 'sound_bank_clashes': return mock.__bankClash ? [{ mods: args?.on.slice(0, mock.__bankClash), merge: args?.on.slice(0, mock.__bankClash) }] : [] // window.__bankClash = how many mods share a bank
       case 'sounds_state': {
         const long = localStorage.getItem('mock.soundsLong') ? Object.fromEntries(soundSlots.slots.map(sl => [sl.id, 'an extremely long file name for a sound someone downloaded from a site that names everything verbosely.wav'])) : {}
         return { names: { ...long, ...(mock.__soundNames ?? {}) }, can_play_original: true }
       }
       case 'sounds_set': return null
-      // a slot's play: a short tone after a wait (window.__soundWait ms, default 700), so the icon's loader shows first
-      // Merge sounds (xtra_soundmerge.rs): the plan has three banks, one streamed sound, and a sound the last of three or more mods leaves alone
+      // a slot's tone plays after window.__soundWait ms (700 by default), so its loader shows first; the merge plan has three banks
       case 'sound_merge_plan': {
         const mods = (args?.paths ?? []) as string[]
         const bank = (key: string, n: number, stream = -1) => ({ key, sounds: Array.from({ length: n }, (_, k) => ({
@@ -582,14 +551,9 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
   }, { shouldMockEvents: true })
 }
 
-// The VFX Updater window (custom/vfx/) in the browser: a fake run with materials to rebuild, Niagara systems that pass
-// through, one the game lacks and one parameter the game dropped. window.__vfxStep sets the ms each tool step takes (400).
-// localStorage 'mock.vfxFail' = part of a mod's name makes its extraction fail; 'mock.vfxUnreadable' adds an asset the
-// tool cannot read (which now fails the mod: an unread asset may be one that needed rebuilding). 'mock.vfxStale' makes its
-// Niagara systems older than the game's, so they are left out (a partial update).
+// the VFX Updater mock is a fake run with materials, Niagara systems and one missing; 'mock.vfxFail' fails the mod whose name holds the part given
 const vfxFiles = new Map<string, string>()
-/** 'mock.vfxStale': the mods (by any of their files) whose Niagara systems are older than the game's, about half of them */
-/** The Mod Updater's kept outcomes (xtra_broken.rs Outcome), by mod path */
+/** kept Mod Updater outcomes by mod path (xtra_broken.rs Outcome); 'mock.vfxStale' marks mods with older Niagara systems */
 const stemKey = (p: string) => p.replace(/\.[^.\/]+$/, '').toLowerCase()
 const mockOutcomes = (): Record<string, { status: string; error: string; next: string }> => { try { return JSON.parse(localStorage.getItem('mock.vfxOutcomes') || '{}') } catch { return {} } }
 const mockStale = (path: string) => Boolean(localStorage.getItem('mock.vfxStale')) && path.replace(/\.[^.\\/]+$/, '').length % 2 === 0

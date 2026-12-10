@@ -1,7 +1,4 @@
-// repakxtra: swaps react-icons / @mui/icons-material imports for Lucide at build time, so upstream
-// components keep their imports untouched. Each swapped module re-exports the original package, then
-// overrides the mapped names (local exports win over `export *`). With set.ts on 'phosphor', every lucide-react import
-// (the app's own and these swapped modules') goes to phosphor.tsx instead.
+// repakxtra: swaps react-icons and MUI imports for Lucide at build time, so upstream components keep their imports
 import type { Plugin } from 'vite'
 import { REACT_ICONS, MUI_ICONS } from './map'
 import { ICON_SET } from './set'

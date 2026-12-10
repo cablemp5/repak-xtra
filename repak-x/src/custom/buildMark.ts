@@ -1,5 +1,4 @@
-// repakxtra: every window of a test or dev copy (the main one, the VFX Updater, the Asset Explorer) asks the backend for
-// its green or amber taskbar icon when it loads (xtra_buildmark.rs). The stable copy does nothing. Imported in main.tsx.
+// repakxtra: a dev or test copy asks the backend for its green or amber taskbar icon; the stable copy does nothing
 import { invoke } from '@tauri-apps/api/core'
 import { BUILD } from './version'
 

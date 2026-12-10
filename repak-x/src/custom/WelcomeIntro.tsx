@@ -1,8 +1,5 @@
 import { APP_NAME } from './edition'
-// repakxtra: the welcome screen's first page (FirstRun.tsx shows it on the first launch, and from "Why loadouts?" on
-// its setup page). Loadouts in one line and three small looping demos (welcome.css) with real previews the app made
-// (covers/welcome): a loadout's preview, one switch for a whole set, and swapping between sets.
-// Kept short on purpose: a newcomer reads it at a glance. Animations off: each demo shows its finished state.
+// repakxtra: the welcome's first page: loadouts in one line and three short demos built from the app's real previews
 import { ArrowRight } from 'lucide-react'
 import Wordmark from './Wordmark'
 import BetaNote from './BetaNote'

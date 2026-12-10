@@ -1,7 +1,4 @@
-// repakxtra: the Galacta Converter window (route galacta), built like the Encrypt window (EncryptWindow.tsx) from the same
-// parts: search and hero filter over folding groups of ticked rows (newest first), and a footer with what the button does. Each
-// ticked mod gets a second copy, "<name> (Galacta)", that Project Galacta can swap in per skin (xtra_galacta.rs). The
-// copy goes beside the mod, on, and the original is turned off, not changed. The main window opens it (GalactaMods.tsx).
+// repakxtra: each ticked mod gets a '(Galacta)' copy beside it, switched on; the original is switched off, not changed
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { invoke } from '@tauri-apps/api/core'
@@ -44,8 +41,7 @@ const MODE_LINES: Record<Mode, string> = {
 const MODE_ICONS = { on: WandSparkles, own: SquareUser, off: ImageOff }
 // overrides: one mod's own choice in place of the setting (in this window, Always, Mod's own, or Off)
 type Portraits = { mode: Mode; overrides: Record<string, Mode>; pending: Record<string, true> }
-// As saved, here and in the backend (xtra_galacta.rs PortraitPrefs): Always and Off stay the older window's true and
-// false switches, and Mod's own goes in a list beside them, so an older build still reads the settings
+// repakxtra: Always and Off stay the older window's booleans, so an older build still reads the saved settings
 type StoredPortraits = { mode: Mode; overrides: Record<string, boolean>; own?: string[]; pending: Record<string, true> }
 function toStored(p: Portraits): StoredPortraits {
   const overrides: Record<string, boolean> = {}, own: string[] = []
@@ -131,8 +127,7 @@ if (import.meta.env.DEV) {
   console.assert(cardOf({ ...own, oneSkin: false }, 'on').label === 'No card' && cardOf({ ...own, oneSkin: false, ownCard: true }, 'on').label === "Mod's card", 'Several skins and no card of its own: none is made')
 }
 
-/** A row's card, in words with a chevron (the install card's quiet menu): the setting's choice, or this mod's own.
- *  The menu is fixed to the window so a folding group never clips it, and opens upward near the bottom. */
+/** repakxtra: the menu is fixed to the window so a folding group never clips it, and opens upward near the bottom */
 function CardMenu({ mod, prefs, disabled, onPick }: { mod: Mod; prefs: Portraits; disabled: boolean; onPick: (mode?: Mode) => void }) {
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null)
   const menu = useRef<HTMLDivElement>(null)
@@ -262,8 +257,7 @@ function GalactaPanel() {
   busyRef.current = busy
   const loadouts = useLoadouts()
 
-  // the game's file index loads while the list is read, so the first conversion does not wait about 5 s for it (the
-  // Mod Updater's window does the same, xtra_vfx.rs)
+  // repakxtra: warms the game's file index while the list loads, so the first conversion does not wait about 5 s
   useEffect(() => { void invoke('xtra_tool_warm').catch(() => {}) }, [])
 
   // a mod toggled, installed or removed anywhere: read the list again (a run reads it after)
@@ -300,11 +294,10 @@ function GalactaPanel() {
 
   const all = mods ?? []
   const needle = q.trim().toLowerCase()
-  const order = (a: Mod, b: Mod) => b.modified - a.modified || a.name.localeCompare(b.name) // newest first
+  const order = (a: Mod, b: Mod) => b.modified - a.modified || a.name.localeCompare(b.name)
   const heroes = [...new Set(all.map(m => m.hero).filter(Boolean))].sort()
   const shown = all.filter(m => (!needle || m.name.toLowerCase().includes(needle) || heroMatches(m.hero, needle)) && (!hero || m.hero === hero)).sort(order)
-  // converted mods (their Galacta version is beside them) get their own group, like the Mod Updater's Updated. Rows move
-  // there when the list is read again after a run, never in the middle of one
+  // repakxtra: converted mods get their own group; rows move there only on a re-read after a run, never mid-run
   const groups = [
     { id: 'mesh', title: 'Mesh mods', mods: shown.filter(m => m.kind === 'mesh' && !m.made) },
     { id: 'texture', title: 'Texture mods', mods: shown.filter(m => m.kind === 'texture' && !m.made) },

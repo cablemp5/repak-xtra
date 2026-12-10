@@ -1,6 +1,4 @@
-// repakxtra: icon name in react-icons / @mui/icons-material -> lucide-react (T3 Code's icon set).
-// Names not listed (brand logos: Discord, Steam, Epic, GitHub) keep their original icon.
-// A new upstream icon also keeps its original until it is added here.
+// repakxtra: react-icons and MUI names mapped to Lucide; unlisted brand logos keep their own icon
 
 export const REACT_ICONS: Record<string, Record<string, string>> = {
   bi: { BiCopyAlt: 'Copy' },

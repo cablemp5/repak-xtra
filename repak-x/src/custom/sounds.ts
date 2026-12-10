@@ -1,6 +1,4 @@
-// repakxtra: UI sounds with cuelume (synthesized live, no audio files), in the pack picked in Settings (mech by default). One click listener maps the
-// control under the pointer to a cue and one key listener plays typing in text fields, so upstream components need no
-// changes; alerts add success, error, warning and loading. Settings > Interface > Sound effects turns it off (uiPrefs.tsx calls setSoundOn).
+// repakxtra: UI sounds from cuelume with no audio files; one listener maps clicks and typing, so upstream stays unchanged
 import { play as playNow, setEnabled, setTheme, setVolume, themes, unlock, type PlayOptions, type SoundName, type ThemeName } from 'cuelume'
 
 /** cuelume's four packs (default, mech, bubble, press), picked in Settings > Sound effects (uiPrefs.tsx) */
@@ -10,10 +8,7 @@ export const setSoundPack = (saved: string | null) => setTheme(soundPackOf(saved
 setSoundPack(null)
 setVolume(0.7)
 
-/** Cues that land together (several toasts at once, background tasks finishing in one tick) used to stack into one
- *  loud pop through cuelume's boosted output. Within this gap a cue plays only when it differs from the ones already
- *  playing and at most two sound (a click and the toast it causes still both play). A cue while the window is hidden is
- *  dropped, so none queue up and burst out together when it comes back. */
+/** cues landing together are thinned to two, or they stack into one loud pop; a cue while the window is hidden is dropped */
 const STACK_MS = 60
 let recent: { at: number; name: SoundName }[] = [] // the cues admitted in the last STACK_MS, each expiring on its own
 // Typing plays every key, but two keys landing a few ms apart (rolled keys) stacked into one loud pop: one per TYPE_MS
@@ -38,8 +33,7 @@ export const isSoundOn = () => soundOn
 export const unlockSound = () => { unlock().catch(() => undefined) }
 /** A cue for something that is not a click (dragging a card, cardDrag.ts); silent with Sound effects off. */
 export const cue = (name: SoundName, options?: PlayOptions) => play(name, options)
-/** A cue in a pack that is not the picked one (the first-launch sound tiles, FirstRun.tsx): heard even with sound off,
- *  and the picked pack stays as it is. */
+/** a cue in another pack plays even with sound off, and the picked pack stays as it is */
 export const tryCue = (name: SoundName, theme: ThemeName) => {
   if (!soundOn) { setEnabled(true); setTimeout(() => setEnabled(soundOn), 800) } // a short cue, then off again
   play(name, { theme })
@@ -61,12 +55,12 @@ export function cueFor(target: Element): Cue | null {
   if (el.closest('.view-tabs')) return ['select'] // Loadouts and Library sound like All, On, and Off
   if (el.matches('.bi-role')) return ['toggle', { direction: el.getAttribute('aria-pressed') === 'true' ? 'back' : 'forward' }] // a role kept or let go
   if (el.matches('.lt-open, .lt-menu .xtra-item, button.ml-name')) return ['navigate', { direction: 'forward' }] // the In loadout tag opens that loadout
-  if (el.matches('.sl-count')) return el.getAttribute('aria-expanded') === 'true' ? ['close', { emphasis: 'subtle' }] : ['open'] // Smart loadouts: a group's mods
-  if (el.matches('.bi-pick')) return el.getAttribute('aria-expanded') === 'true' ? ['close', { emphasis: 'subtle' }] : ['open'] // Built-in hero picker
+  if (el.matches('.sl-count')) return el.getAttribute('aria-expanded') === 'true' ? ['close', { emphasis: 'subtle' }] : ['open']
+  if (el.matches('.bi-pick')) return el.getAttribute('aria-expanded') === 'true' ? ['close', { emphasis: 'subtle' }] : ['open']
   if (el.matches('.custom-dropdown-trigger')) return el.classList.contains('open') ? ['close', { emphasis: 'subtle' }] : ['open']
   // any other menu button (Install's arrow, All/On/Off, the view menu, More): open and close like the dropdowns
   if (el.matches('[aria-haspopup]')) return el.getAttribute('aria-expanded') === 'true' ? ['close', { emphasis: 'subtle' }] : ['open']
-  if (el.matches('.context-menu-item.danger')) return ['close', { emphasis: 'strong' }] // Library right-click Delete
+  if (el.matches('.context-menu-item.danger')) return ['close', { emphasis: 'strong' }]
   if (el.matches('[role="tab"], [role="option"], [role="menuitemradio"], .custom-dropdown-item, .context-menu-item') || el.closest('.mod-state-filter')) return ['select']
   if (el.matches('.bulk-delete')) return ['close', { emphasis: 'strong' }] // its title says "Click to delete", not "Delete"
   const label = `${el.getAttribute('title') ?? ''} ${el.getAttribute('aria-label') ?? ''}`.trim()
@@ -99,8 +93,7 @@ document.addEventListener('keydown', e => {
   if (key) play('type', { key })
 }, true)
 
-/** A camera shutter (two short filtered noise clicks) for a picture taken in game with Ctrl+Shift+X. primeShutter runs
- *  on the click that opens the capture dialog, so the audio is allowed to start while repakxtra is in the background. */
+/** a camera shutter for in-game captures; primeShutter runs on the click that opens capture, so audio may start in the background */
 let shutterCtx: AudioContext | null = null
 export const primeShutter = () => { shutterCtx ??= new AudioContext(); shutterCtx.resume().catch(() => undefined) }
 export function playShutter() {
@@ -111,7 +104,7 @@ export function playShutter() {
   const buf = ctx.createBuffer(1, len, ctx.sampleRate)
   const d = buf.getChannelData(0)
   for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len) ** 3
-  for (const [at, level] of [[0, 0.45], [0.075, 0.3]]) { // the shutter opening, then closing
+  for (const [at, level] of [[0, 0.45], [0.075, 0.3]]) {
     const src = ctx.createBufferSource()
     src.buffer = buf
     const band = ctx.createBiquadFilter()

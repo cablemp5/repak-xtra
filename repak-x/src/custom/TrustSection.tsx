@@ -1,5 +1,4 @@
-// repakxtra: Settings > Help & Community > Is repakxtra safe?: what repakxtra does, what it talks to, and how to check this
-// copy (the running exe's SHA-256 on VirusTotal, backend: xtra_trust.rs). The same facts as README's FAQ entry.
+// repakxtra: what the app does and talks to, and how to check its copy: the exe's SHA-256 on VirusTotal
 import { useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { Copy, ExternalLink, ShieldCheck } from 'lucide-react'

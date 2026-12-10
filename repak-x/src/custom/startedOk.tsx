@@ -1,5 +1,4 @@
-// repakxtra: tells the backend the main window has rendered once (xtra_updater.rs xtra_started_ok). An update waiting
-// for this keeps the previous version's files until then, and puts them back if it never comes.
+// repakxtra: tells the backend the main window rendered once; an update waits for it, and its old files come back if it never comes
 import { useEffect } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 

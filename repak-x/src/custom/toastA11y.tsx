@@ -1,6 +1,4 @@
-// repakxtra: toasts for keyboard and screen reader users (AlertHandler.tsx draws them). A toast's timer holds while
-// the pointer is over it or focus is in it, a focused toast that goes hands focus on, and two steady live regions
-// announce each result once: politely, or at once for a failure. Countdowns and the stack's motion are never read.
+// repakxtra: a toast's timer holds while the pointer or focus is in it; two live regions announce each result once
 import { useEffect, useRef, useState } from 'react'
 
 /** A toast's dismiss clock: time run so far, and since when it runs (null: held). */
@@ -11,8 +9,7 @@ export const holdClock = (c: ToastClock, held: boolean, now: number): ToastClock
   held ? (c.since === null ? c : { elapsed: clockElapsed(c, now), since: null }) : c.since === null ? { ...c, since: now } : c
 
 type Said = { id: number; title?: string; description?: string; color?: string }
-/** What to announce for the toasts showing now: each toast's title and text once, and again only when they change (a
- *  loading toast that finished says its result). Failures are urgent. `said` remembers per toast and is updated. */
+/** each toast's text is announced once, and again only when it changes; failures are urgent */
 export function announcements(said: Map<number, string>, toasts: Said[]) {
   const out: { text: string; urgent: boolean }[] = []
   for (const t of toasts) {
@@ -26,16 +23,14 @@ export function announcements(said: Map<number, string>, toasts: Said[]) {
   return out
 }
 
-/** The toast that gets focus when the focused one goes: the one now in its place in the stack, else the last one.
- *  `before` is the stack order (newest first) before it went. Null: no toast is left. */
+/** the toast that gets focus when the focused one goes: the one now in its place, else the last one */
 export function survivor(before: number[], now: number[], gone: number): number | null {
   const left = before.filter(id => id !== gone && now.includes(id))
   if (!left.length) return now[0] ?? null
   return left[Math.min(Math.max(0, before.indexOf(gone)), left.length - 1)]
 }
 
-/** The two announcement regions. Always on the page (a region that appears with its text is often not read), and
- *  never inert behind a dialog (dialogFocus.ts keeps .xtra-live). */
+/** the two live regions stay on the page, since a region that appears with its text is often not read; never inert */
 export function ToastAnnouncer({ toasts }: { toasts: Said[] }) {
   const said = useRef(new Map<number, string>())
   const [text, setText] = useState({ polite: '', urgent: '' })

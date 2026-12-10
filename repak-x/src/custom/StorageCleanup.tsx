@@ -1,7 +1,4 @@
-// repakxtra: Settings > General > Storage (backend: xtra_cleanup.rs), its own section. Lists what repakxtra keeps on
-// this PC with each section's size and what deleting it costs. Nothing is picked at first. The button under the list
-// asks again in place, in one line, before anything goes (Law of Proximity: the action sits with what it acts on). Two sections (the VFX game files in %TEMP%, the window's browser caches) are in use while the app runs:
-// picking them marks them, and they clear at the next start. Settings, loadouts, and Repak X's own files are never listed.
+// repakxtra: lists what the app keeps on this PC, with each section's size and what deleting costs; nothing is picked at first
 import ConfirmRow from './ConfirmRow'
 import { Fragment, useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
@@ -26,8 +23,7 @@ const INFO: Record<string, { name: string; warn: string }> = {
   encryption: { name: 'Encryption backups', warn: 'Deletes the unencrypted originals of mods you encrypted, for good.' },
   plugins: { name: 'Removed plugins', warn: 'Plugins the Ban risk check moved out can no longer be put back.' },
 }
-/** Two groups under their own titles (Law of Common Region, Law of Proximity): what the app rebuilds by itself first,
- *  the safe pick (Hick's Law), then what only the person can bring back. */
+/** repakxtra: sections the app rebuilds itself come first, then the safe pick, then what only the person can bring back */
 const GROUPS: { title: string; ids: string[] }[] = [
   { title: `Rebuilt by ${APP_NAME} on its own`, ids: ['caches', 'preview-work', 'vfx', 'browser'] },
   { title: 'What you made or kept', ids: ['previews', 'kit', 'trash', 'snapshots', 'encryption', 'plugins'] },

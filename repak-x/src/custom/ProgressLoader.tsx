@@ -1,7 +1,4 @@
-// repakxtra: the KO prompt editor's loader (ko.css .ko-load), shared: a title, the blue bar, and the current step under
-// it, shimmering, each new step rising in. Used by Rotate in 3D and Merge sounds.
-// `pct` fills the bar to that much (`next`: where the step it is on ends, when that step counts nothing itself, so the
-// bar keeps moving toward it); without `pct` the bar creeps on its own (the work has no steps to count).
+// repakxtra: the KO prompt editor's loader, shared by Rotate in 3D and Merge sounds; without pct the bar creeps
 import './progressLoader.css'
 import { GlideFill } from './GlideFill'
 

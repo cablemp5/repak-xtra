@@ -1,7 +1,6 @@
 import ConfirmRow from './ConfirmRow'
 import { LOADER_NAME, LOADER_PAK, APP_NAME } from './edition'
-// repakxtra: Setup, what the game needs to load mods (backend: xtra_setup.rs). The UTOC signature bypass ships inside
-// repakxtra; Project Galacta comes from its GitHub releases, with an update check and the release notes.
+// repakxtra: Setup, what the game needs to load mods. The signature bypass ships inside the app; Galacta comes from GitHub
 import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
@@ -88,9 +87,7 @@ function Changelog({ g, title, onClose, product = `${LOADER_NAME}` }: {
 
 const BLENDER = 'https://www.blender.org/download/'
 
-/** Why Blender is safe to install, where it comes from, and its real download page: closed to one line ("Is Blender safe?",
- *  a click away), the full note opens under it. A click, not a hover, so it works from the keyboard and
- *  stays put while it is read. */
+/** repakxtra: a click, not a hover, opens the Blender safety note, so it works from the keyboard and stays put */
 export function BlenderTrust() {
   const [shown, setShown] = useState(false)
   return (
@@ -123,13 +120,12 @@ const PartMark = ({ ok }: { ok: boolean }) => (
 )
 
 
-/** The preview kit: what this PC needs to render mod previews (xtra_kit.rs, shared logic in previewKit.tsx). Its two
- *  parts, the kit and Blender, are one row each with their state and links; one main button sets up what is missing. */
+/** repakxtra: the preview kit's two parts (kit and Blender) are one row each; one main button sets up what is missing */
 function PreviewKitCard({ alert, primary, onNeedsAction }: { alert: Alert; primary: boolean; onNeedsAction?: (needs: boolean) => void }) {
   const k = usePreviewKit(alert)
   const { kit, latest, busy, update } = k
   const [notes, setNotes] = useState<string | null>(null)
-  const [asking, setAsking] = useState(false) // Remove asks first
+  const [asking, setAsking] = useState(false)
   useEffect(() => { k.peek() }, [])   // the newest kit and its notes, so Set up says what it gets
   const fromFile = async () => {
     const f = await pickFile({ title: 'The preview kit zip', filters: [{ name: 'Preview kit', extensions: ['zip'] }] }).catch(() => null)
@@ -224,12 +220,12 @@ export function SetupPanel({ alert, onClose, focus, gamePath, onPickInstall }: {
   alert: Alert; onClose: () => void; focus?: string | null; gamePath: string; onPickInstall: (i: Install) => Promise<unknown>
 }) {
   const [installs] = useInstalls(gamePath)
-  const [picking, setPicking] = useState<string | null>(null) // the install being switched to
+  const [picking, setPicking] = useState<string | null>(null)
   const [bypass, setBypass] = useState<Bypass | null>(null)
   const [galacta, setGalacta] = useState<Galacta | null>(lastCheck)
   const [galactaError, setGalactaError] = useState<string | null>(null) // repakxtra: its state could not be read
   const [bypassError, setBypassError] = useState(false) // repakxtra: the same for the bypass
-  const [again, setAgain] = useState(0) // Check again
+  const [again, setAgain] = useState(0)
   const [folders, setFolders] = useState<string[] | null>(null) // null: not read yet, so an install waits for it
   const [folder, setFolder] = useState(HERE) // the saved one, once this install's folders show it has it
   const [auto, setAuto] = useState(autoCheck())
@@ -242,13 +238,12 @@ export function SetupPanel({ alert, onClose, focus, gamePath, onPickInstall }: {
     return () => window.removeEventListener(SHOW_LOG, onClose)
   }, [onClose])
   const [notes, setNotes] = useState<string | null>(null)
-  const [askGalacta, setAskGalacta] = useState(false) // Galacta's Remove asks first
+  const [askGalacta, setAskGalacta] = useState(false)
   const [previewNext, setPreviewNext] = useState(false) // Mod previews has an install or update action
   const { finished, finish } = useFinished() // an install that just finished, said in its card for a moment
   const acted = useRef(0) // bumped by every action: a quiet check that started before one is out of date
 
-  // Opened from a grayed-out Generate button: straight to the Mod previews card (its top, so it can still grow as it loads)
-  // repakxtra: and a startup toast's card (Snapshots, Ban risk), or what Galacta Mode needs
+  // repakxtra: opening from a grayed Generate or a startup toast scrolls to that card's top, so it can still grow as it loads
   useEffect(() => { const card = focus && ({ previews: '.su-previews', snapshots: '.su-snapshots', safety: '.su-safety-card', installs: '.su-installs', galacta: '.su-galacta' } as Record<string, string>)[focus]; if (card) document.querySelector(card)?.scrollIntoView({ block: 'start' }) }, [focus])
   useEffect(() => { // again when another install was picked: the bypass, Galacta, and the folders are each install's own
     let live = true // an answer about the install before never lands here
@@ -301,10 +296,9 @@ export function SetupPanel({ alert, onClose, focus, gamePath, onPickInstall }: {
     const g = remember(await invoke<Galacta>('setup_galacta_install', { folder: folder === HERE ? null : folder }))
     setGalacta(g)
     finish('install-galacta')
-    setNotes(wasInstalled ? `Updated to ${g.latest}` : `Installed ${g.latest}`)   // what changed, right away
+    setNotes(wasInstalled ? `Updated to ${g.latest}` : `Installed ${g.latest}`)
   })
-  // On and off here, since the Library leaves it out (its count and list): the Library's own switch, a rename of the
-  // .pak to .bak_repak and back
+  // repakxtra: Galacta on and off here, not in the Library: the switch renames .pak to .bak_repak and back
   const toggleGalacta = (on: boolean) => run(on ? 'galacta-on' : 'galacta-off', async () => {
     const pak = `${galacta!.installed}\\${GALACTA_PAK}`
     await invoke('toggle_mod', { modPath: on ? pak.replace(/\.pak$/i, '.bak_repak') : pak })
@@ -335,8 +329,7 @@ export function SetupPanel({ alert, onClose, focus, gamePath, onPickInstall }: {
   const bypassNext = !bypassOn || b?.state === 'disabled' || b?.state === 'outdated'
   const galactaNext = !bypassNext && Boolean(g) && (!g!.installed || g!.disabled || g!.up_to_date === false)
 
-  // out of the header, whose own layer is under the log bar and the waiting toasts. In .app, as Settings is: the focus
-  // ring, the scrollbars, and the fields are styled there
+  // repakxtra: a portal out of the header's stacking, styled in .app as Settings is: focus ring, scrollbars, fields
   return createPortal(
     <div className="modal-overlay su-overlay" onClick={onClose}>
       <motion.div ref={trap.ref} onKeyDown={trap.onKeyDown} tabIndex={-1} className="modal-content su-modal" role="dialog" aria-modal="true" aria-label="Mod setup" onClick={e => e.stopPropagation()}
@@ -442,8 +435,7 @@ export function SetupPanel({ alert, onClose, focus, gamePath, onPickInstall }: {
             {askGalacta && g?.installed && <ConfirmRow text={`Remove ${LOADER_NAME}? It goes to Recently deleted for 7 days.`} yes="Remove"
               onYes={removeGalacta} onNo={() => setAskGalacta(false)} />}
             <GalactaTrack on={busy === 'install-galacta'} done={finished === 'install-galacta' ? `${LOADER_NAME} ${galacta?.latest ?? ''} is in your mods folder`.replace('  ', ' ') : undefined} />
-            {/* Install or update, and where to: only when one is offered */}
-            {/* switched off: Turn on is the card's main button, like the bypass card's */}
+            {/* Install or update shows only when one is offered; a switched-off loader gets Turn on as its main button */}
             {g?.installed && g.disabled && (
               <div className="su-actions">
                 <button type="button" className={mainBtn(galactaNext)} disabled={Boolean(busy)} onClick={() => toggleGalacta(true)}>

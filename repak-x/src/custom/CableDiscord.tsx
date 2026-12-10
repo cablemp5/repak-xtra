@@ -1,6 +1,4 @@
-// repakxtra: Discord servers in Settings > Help & Community as one quiet card each: the Repak X server (in place of
-// upstream's banner widget, so the two look alike) and cable's own. Discord's public invite lookup gives the name, icon,
-// online and member counts without the server widget. cable's card also has Claim role (discordClaim.ts).
+// repakxtra: each server card reads its name, icon and counts from Discord's public invite lookup, not a widget
 import { useEffect, useState } from 'react'
 import { open as openUrl } from '@tauri-apps/plugin-shell'
 import { Check } from 'lucide-react'

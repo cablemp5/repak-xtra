@@ -1,14 +1,10 @@
-// repakxtra: extra keyboard shortcuts plus the full list shown in the F1 help (ShortcutsHelpModal).
-// Upstream keys are handled in App.tsx; L in loadoutStore.ts, Ctrl+1-9 in Loadouts.tsx,
-// zoom in uiPrefs.tsx. The ones below drive existing buttons, so they follow
-// the same rules (game-running locks, confirmations) as clicking.
+// repakxtra: extra shortcuts and the F1 help list; these drive existing buttons and follow their locks and confirmations
 import { cue } from './sounds'
 import { togglePref, toggleTags } from './uiPrefs'
 import { modalOpen } from './dialogFocus'
 
 export type Shortcut = { keys: string[]; action: string }
-/** The header buttons Settings > Header buttons shows or hides, each on Shift + a letter, in every view. Shift+C stays
- *  the conflict warnings, and a Shift key never also fires its plain letter. */
+/** each header button's Shift + letter shows or hides it; Shift+C stays the conflict warnings; Shift never fires its plain letter */
 const HEADER = [
   { key: 'k', pref: 'ko-tab', name: 'KO Editor tab' },
   { key: 'u', pref: 'sounds-tab', name: 'Sounds tab' },
@@ -92,8 +88,7 @@ export const isTyping = (target: EventTarget | null) => {
   return Boolean(el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable))
 }
 
-/** A dialog is open (dialogFocus.ts MODAL: Settings, Tools, help...), or Home or Nexus is showing: the
- *  Library's plain-letter shortcuts pause. */
+/** a dialog is open, or Home or Nexus shows: the Library's plain-letter shortcuts pause */
 export const dialogOpen = () => modalOpen() || document.documentElement.dataset.view !== 'library'
 
 const VIEWS = ['List View', 'Grid View', 'Compact Grid View'] // the three view buttons, in the menu's order
@@ -109,8 +104,7 @@ window.addEventListener('keydown', e => {
   }
   const key = e.key.toLowerCase()
 
-  // the header buttons open on Ctrl + their letter (Shift + the letter shows or hides them), as their tooltips say.
-  // A hidden button is not there, so its keys do nothing
+  // header buttons open on Ctrl + their letter; a hidden button is not there, so its keys do nothing
   if (e.ctrlKey && !e.shiftKey && !e.altKey) {
     if (key === 'g') click('[data-tour="launch-btn"]')
     else if (key === 'o') click('[data-tour="install-btn"]')
@@ -132,8 +126,7 @@ window.addEventListener('keydown', e => {
     return
   }
 
-  // Shift+F10 or the Menu key opens the right-click menu for the selected mod: the browser fires it on the focused
-  // element, and arrow keys leave focus on the page, so focus the selected row's name first
+  // Shift+F10 and the Menu key fire on the focused element, and arrows leave focus on the page: focus the selected row first
   if (key === 'contextmenu' || (key === 'f10' && e.shiftKey)) {
     const rows = [...document.querySelectorAll('.mod-card.viewing')] // a mod in several loadout sections has several
     const row = rows.find(r => r.contains(document.activeElement)) ?? rows[0]

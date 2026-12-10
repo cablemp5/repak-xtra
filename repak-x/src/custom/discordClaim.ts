@@ -1,10 +1,4 @@
-// repakxtra: Claim role on cable's Discord card (CableDiscord.tsx, xtra_role.rs). The click says "Finish in your browser"
-// at once, opens Discord's consent page, and waits for the browser's answer, which comes back through a repakxtra:// link
-// (no polling). Consent pages wait on the member, so it gives up after 5 minutes, and Open again starts a fresh claim
-// when the tab was closed. A claimed role is remembered (the role is kept forever). The claim lives here, not in the card:
-// closing Settings mid-claim keeps it, and reopening shows where it stands. Each answer names its claim's state. A role
-// given counts from any recent claim (an earlier tab, or after the 5 minutes), anything else only from the newest one.
-// Role claimed can be clicked to claim again (the role was removed, or the member left and came back).
+// repakxtra: Claim role waits on the browser's answer over a repakxtra link, with no polling, and gives up after 5 minutes
 import { useSyncExternalStore } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
@@ -34,8 +28,7 @@ export function claimText(state: ClaimState): string | null {
 /** The answer's state, from the result the browser sent back. Unknown words read as an error. Pure. */
 export const fromResult = (result: string): ClaimState => (['ok', 'not_member', 'denied'].includes(result) ? result as ClaimState : 'error')
 
-/** Whether an answer changes the card. A role given (ok) from any claim this session made counts until the card says
- *  so. Other answers count only for the newest claim, while it waits or after it gave up waiting. Pure. */
+/** whether an answer changes the card: a role given counts from any recent claim, other answers only from the newest */
 export const answers = (a: Answer, now: ClaimState, mine: string | null, recent: readonly string[]) =>
   recent.includes(a.state) && (a.result === 'ok' ? now !== 'ok' : a.state === mine && (now === 'waiting' || now === 'timeout'))
 
@@ -60,8 +53,7 @@ const listenOnce = () => (listening ??= listen<Answer>('xtra-role-claimed', e =>
   if (answers(e.payload, state, mine, recent)) settle(fromResult(e.payload.result))
 }).catch(e => { listening = null; throw e })) // a failed subscription is tried again on the next claim
 
-/** Starts a claim, also from Role claimed (to claim again). While one waits (its tab closed, say), it starts a fresh one:
- *  the earlier one can still give the role, nothing else. */
+/** starts a claim, also from Role claimed; an older claim still waiting can give the role, nothing else */
 export async function startClaim() {
   clearTimeout(timer)
   const me = ++attempt

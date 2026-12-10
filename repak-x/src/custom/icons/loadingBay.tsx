@@ -1,5 +1,4 @@
-// repakxtra: the Loading Bay launcher's mark (the arrow of its logo, traced), one color like the Steam and Epic icons
-// beside it in Settings > Launcher.
+// repakxtra: the Loading Bay launcher's mark, traced from its logo, one color like the Steam and Epic icons
 export function LoadingBayIcon({ size = 16 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" fillRule="evenodd" aria-hidden="true">

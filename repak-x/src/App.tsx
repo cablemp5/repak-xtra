@@ -400,8 +400,7 @@ function App() {
   const [filtersHeight, setFiltersHeight] = useState<number | null>(null)
   const [isFiltersResizing, setIsFiltersResizing] = useState(false)
   const [selectedMods, setSelectedMods] = useState<Set<string>>(new Set())
-  // repakxtra: the checked mods without the built-in rows (custom/builtinRows.ts): every file action (delete, move,
-  // tags, loadouts, the menu) uses this, only Enable and Disable reach a built-in, through its own switch
+  // repakxtra: file actions use this set without the built-in rows; only Enable and Disable reach a built-in, through its own switch
   const selectedFiles = useMemo(() => new Set([...selectedMods].filter(p => !isBuiltin(p))), [selectedMods])
   // repakxtra: the selection bar keeps its last count while it fades out, instead of rolling to 0
   const lastSelectionCount = useRef(0)
@@ -471,9 +470,7 @@ function App() {
   const nexusSources = useNexusSources() // repakxtra: and the Nexus type filter when a source is recorded
   const conflictCount = useConflictCount() // repakxtra
   reportSource.get = () => ({ mods, modDetails, launcherType, gamePath }) // repakxtra: setup report
-  // repakxtra: Show all, beside the Library's title: every folder, no hero, type or tag filter and no search (the All / On /
-  // Off / Broken switch beside it is its own control and stays). Checked
-  // mods, the viewed mod and the details panel stay. The Library tab and L keep everything (custom/LoadoutsScreen.tsx ViewTabs)
+  // repakxtra: drops every folder, hero, type, tag and search filter, but keeps checked mods and the viewed mod
   const showAll = () => {
     setSelectedFolderId('all'); setSelectedCharacters(new Set()); setSelectedCategories(new Set()); setFilterTag('')
     setLocalSearch(''); debouncedSetSearch(''); setSearchQuery('')
@@ -521,8 +518,7 @@ function App() {
   const [promiseLoaderMessage, setPromiseLoaderMessage] = useState('Working...')
 
   const dropTargetFolderRef = useRef<string | null>(null)
-  // repakxtra: kept in the ref alone, written at once: a drop in the same frame as the last drag-over reads it before any
-  // re-render
+  // repakxtra: a ref, not state, so a drop in the same frame as the last drag-over reads the target before a re-render
   const pickDropTarget = (folder: string | null) => { dropTargetFolderRef.current = folder }
   const searchInputRef = useRef<HTMLInputElement | null>(null)
   const modsGridRef = useRef<HTMLDivElement | null>(null)
@@ -539,13 +535,11 @@ function App() {
   const sameMods = useRef<SameMod[]>([]) // repakxtra: this install's mods left out as already installed (xtra_install_same)
   const loadModsSeq = useRef(0) // repakxtra: the newest loadMods call, so a slow older one cannot overwrite it
   const loadsRunning = useRef(0) // repakxtra: loads still at work: the last one to end clears the loading state
-  // repakxtra: the mods folder is listed by one call at a time (custom/oneAtATime.ts). newestListing: the last one asked for.
-  // Every caller handles a failed listing itself: the empty catch only keeps one nobody reads yet from being unhandled
+  // repakxtra: the mods folder is listed one call at a time (oneAtATime.ts); each caller handles a failed listing itself
   const [listModsOnce] = useState(() => oneAtATime(() => invoke<ModRecord[]>('get_pak_files')))
   const newestListing = useRef<Promise<ModRecord[]> | null>(null)
   const listMods = () => { const listing = listModsOnce(); listing.catch(() => {}); return (newestListing.current = listing) }
-  // repakxtra: an install's one listing after it finished, by the install's id. install_complete's reload and the install
-  // flow's own step each used to walk the folder. `again`: tags were added since, and the list carries each mod's tags
+  // repakxtra: one listing per install, keyed by its id; again re-lists when tags changed since, as the listing carries them
   const installListing = useRef<{ request: string; listed: Promise<ModRecord[]> } | null>(null)
   const listAfterInstall = (request?: string, again = false) => {
     const had = installListing.current
@@ -707,18 +701,15 @@ function App() {
   const installOpen = useRef(false); installOpen.current = panels.install // repakxtra: read by the drop listener's old closure
   const handleFileDrop = async (paths: string[], asMods = false) => {
     if (!paths || paths.length === 0) return
-    // repakxtra: this drop's Quick Organize folder, taken before the first await, so nothing that comes while it is being
-    // prepared (Add files, a next drag) shares it
+    // repakxtra: the drop's Quick Organize folder is read before the first await, so a later drag cannot change it
     const targetFolder = dropTargetFolderRef.current
     pickDropTarget(null)
-    // repakxtra: a preview kit zip installs as the kit (after a confirm), not as a mod. Decided before the first await:
-    // first run's drop listener can end its loadout page (which waits for mods) meanwhile
+    // repakxtra: decided before the first await, since the first-run drop listener may end its page meanwhile
     if (!asMods && await installDroppedKit(paths, alert, installOpen.current)) return
     paths = await stageOffFiles(paths) // repakxtra: .pak.off sets install like .pak
     console.log('Dropped items:', paths)
 
-    // repakxtra: no Project Galacta update here. Setup installs and updates the loader, a dropped archive's copy is
-    // skipped and the rest installs (install_mod.rs)
+    // repakxtra: a dropped archive's loader copy is skipped; Setup alone installs and updates the loader
 
     // Check if we should quick-organize to a folder (read at the top, before the awaits)
     if (targetFolder) {
@@ -865,9 +856,7 @@ function App() {
     }
   }
 
-  // repakxtra: the start-up check tries again at 8, 25, 60, and 180 s when it fails (offline at start, GitHub busy), and
-  // an update once found stays found: a later check (one that fails, or GitHub's list cached without it) never hides it
-  // A retry never reopens it (only a click on Check now does), and one check runs at a time
+  // repakxtra: the start-up check retries at 8, 25, 60 and 180 s, and a found update is never hidden by a later check
   const foundUpdate = useRef<any>(null)
   const checkingUpdate = useRef(false)
   const handleCheckForUpdates = async (silent = false, attempt = 0) => {
@@ -886,8 +875,7 @@ function App() {
       if (result) {
         foundUpdate.current = result;
         setUpdateInfo(result);
-        // repakxtra: Settings > Updates > Install updates automatically. The start-up check downloads it with no dialog
-        // and says so once it is ready. The restart is always the player's click, never in the middle of their work
+        // repakxtra: with Install updates automatically on, the start-up check downloads silently; the restart stays the player's click
         if (silent && prefOn('auto-update') && result.asset_url && result.asset_name) {
           try {
             const path = await invoke<string>('download_update', { assetUrl: result.asset_url, assetName: result.asset_name });
@@ -980,8 +968,7 @@ function App() {
   };
 
   const handleCancelUpdate = async () => {
-    // repakxtra: a finished download stays when the dialog closes (the automatic update's Restart now toast points at
-    // it, and Check now shows it ready again). Only a download still running, or none, is cleared
+    // repakxtra: a finished download survives closing the dialog, since the auto-update toast and Check now point at it
     if (downloadedUpdatePath) { setShowUpdateModal(false); return }
     try {
       await invoke('cancel_update_download');
@@ -1044,8 +1031,7 @@ function App() {
     }
   }
 
-  // repakxtra: priority 1 is _9999999_P (0 Unranked), special sets or clears only the leading ! (undefined keeps it)
-  // onMoved: the file's exact new path, before the lists are read again
+  // repakxtra: priority 1 is _9999999_P (0 is Unranked); special sets or clears only the leading !
   const handleSetPriority = async (modPath: string, priority: number, special?: boolean, onMoved?: (to: string) => void) => {
     if (gameLocked && !(await gameClosed('change its priority'))) return // repakxtra: waits for the game to close, then goes on (custom/opDialogs.tsx)
     try {
@@ -1111,11 +1097,10 @@ function App() {
     setSelectedMod(mod)
     if (!autoOpenDetails) return
     if (!isRightPanelOpen) {
-      // repakxtra: open after the double-click window, and not at all once a double-click started renaming; opening at
-      // once moved the row under the cursor, so the second click missed and renaming needed a third
+      // repakxtra: opening at once moved the row under the second click, so renaming needed a third click
       window.setTimeout(() => {
         if (document.querySelector('.mod-rename-input')) return
-        setLeftPanelWidth(lastPanelWidth > 60 ? lastPanelWidth : 70) // Ensure reasonable width
+        setLeftPanelWidth(lastPanelWidth > 60 ? lastPanelWidth : 70)
         setIsRightPanelOpen(true)
       }, 260)
     } else if (isViewed) {
@@ -1284,8 +1269,7 @@ function App() {
     if (selectedMods.size === 0) return
     if (gameLocked && !(await gameClosed(`turn ${enable ? 'on' : 'off'} ${plural(selectedMods.size, 'mod')}`))) return // repakxtra: waits for the game to close, then goes on (custom/opDialogs.tsx)
     const targetMods = mods.filter(m => selectedMods.has(m.path) && m.enabled !== enable)
-    // repakxtra: checked built-ins switch too (each rebuilds or removes its own files), not waited for: a build takes a
-    // while and the other mods switch at once
+    // repakxtra: checked built-ins switch alongside the mods, not after them, since a build takes a while
     const builtinTargets = builtinList.filter(b => selectedMods.has(b.path) && b.on !== enable && !builtinBusy.has(b.id))
     // after the mods: a selection the game refuses switches nothing, built-ins included
     const switchBuiltins = () => void (async () => { for (const b of builtinTargets) await toggleBuiltin(b.id, enable, alert) })()
@@ -1481,8 +1465,7 @@ function App() {
 
       console.log('Update result:', result)
 
-      // repakxtra: with the new file's name, the loadouts (and Nexus source) that held the old mod hold the update,
-      // before the reload, so the old key is never seen as a deleted mod
+      // repakxtra: loadouts and Nexus source move to the new name before the reload, so the old key never reads as deleted
       renameModKey(modKey(mod.path), modKey(result.new_mod_path))
       renameSource(nameKey(mod.path), nameKey(result.new_mod_path))
       await recordSourceAs(newSourcePath, [nameKey(result.new_mod_path)]) // a newer Nexus download: its version now
@@ -1704,8 +1687,7 @@ function App() {
 
   // Listen for update events
   useEffect(() => {
-    // repakxtra: only check_for_updates sends this, and handleCheckForUpdates already has its result: it decides
-    // whether the dialog opens (not on a retry, not when the update installs automatically)
+    // repakxtra: only check_for_updates sends this event, and its own handler decides whether the dialog opens
     const unlistenUpdateAvailable = listen('update_available', (event: any) => {
       console.log('Update available:', event.payload);
     });
@@ -1897,8 +1879,7 @@ function App() {
       // or unreachable GitHub must never hold up the mods list.
       void initHeroImages()
 
-      // repakxtra: folders, the game check, and the folder watcher follow the mod list itself, not every mod's details
-      // (seconds of pak reads on a first launch or after an update). The mod count still waits for them, as before
+      // repakxtra: folders, the game check and the folder watcher wait for the mod list only, not every mod's details
       const listed = listMods()
       const loading = showMods(listed)
       await listed.catch(() => {})
@@ -1922,11 +1903,9 @@ function App() {
   }
 
   const loadMods = (): Promise<ModRecord[]> => showMods(listMods())
-  // repakxtra: shows a listing of the mods folder (listMods) and reads its details. Apart from loadMods so startup and an
-  // install can read the same listing without waiting for the details
+  // repakxtra: takes a listing and reads its details; apart from loadMods, so an install need not wait for the details
   const showMods = async (listing: Promise<ModRecord[]>): Promise<ModRecord[]> => {
-    // repakxtra: several loads can overlap (an install, its loadout, previews and the watcher each reload). Only the newest
-    // may set the list: an older scan answering late put the pre-install list back, hiding a mod just installed
+    // repakxtra: only the newest load may set the list, or a slow older scan puts back a list from before an install
     const mine = ++loadModsSeq.current
     loadsRunning.current++ // repakxtra
     try {
@@ -1960,14 +1939,12 @@ function App() {
       await preloadModDetails(modList)
 
       if (enableDrp) {
-        // repakxtra: the count of the list on screen: a newer load may have shown one since, from a handler that never
-        // reports to Discord (the folder watcher's)
+        // repakxtra: the count of the list on screen, since a newer load may have changed it from a handler that skips Discord
         invoke('discord_set_managing_mods', { modCount: (shownList.current ?? modList).length }).catch(console.warn);
       }
       if (mine !== loadModsSeq.current) return modList as ModRecord[] // repakxtra: a newer load took over: its status stands
 
-      // repakxtra: the count the Library's All tab shows, which leaves this edition's loader out (it lives in Setup)
-      // shortcut: matched by its pak name, not its files (those land in modDetails later), so a renamed loader still counts
+      // repakxtra: leaves the Galacta loader out of the All count. shortcut: matched by pak name, so a renamed loader counts
       const listed = modList.filter((m: ModRecord) => loadoutable(modKey(m.path))).length
       setStatus(`Loaded ${listed} mod${listed === 1 ? '' : 's'}`)
       return modList as ModRecord[]
@@ -1995,8 +1972,7 @@ function App() {
   const detailsAsked = useRef(0)
   const preloadModDetails = (modList: ModRecord[]) => {
     const mine = ++detailsAsked.current
-    // repakxtra: the folder and load this list is of: a pass that ends after a folder switch, or while a newer listing of the
-    // folder is on its way, never ends the loading rows
+    // repakxtra: a pass that ends after a folder switch, or while a newer listing is coming, never ends the loading rows
     const root = modsRoot(), seq = loadModsSeq.current
     const markRead = () => { if (root === modsRoot() && seq === loadModsSeq.current) setFiltersReadFor(root) }
     const turn = () => readModDetails(modList, () => mine === detailsAsked.current, markRead)
@@ -2063,8 +2039,7 @@ function App() {
       const totalCount = pathsToFetch.length
       setModLoadingProgress(0)
 
-      // repakxtra: what the details cache already holds comes back in one call, the rest four at a time, so a big
-      // library's first read keeps the disk and the other commands free
+      // repakxtra: cached details come back in one call, the rest four at a time, so a big first read keeps the disk free
       const cached = await invoke<Record<string, unknown>>('get_cached_mod_details', { modPaths: pathsToFetch }).catch(() => ({} as Record<string, unknown>))
       if (!newest()) return // repakxtra
       const results: PromiseSettledResult<unknown>[] = pathsToFetch.map(p => (p in cached ? { status: 'fulfilled' as const, value: cached[p] } : undefined)) as PromiseSettledResult<unknown>[]
@@ -2177,23 +2152,19 @@ function App() {
       const running = await invoke('check_game_running') as any
       setGameRunning(running)
       void refreshLock(Boolean(running)) // repakxtra
-      // repakxtra: a crash gets its toast once the game is gone, not only on the next start. Every poll while it is
-      // closed (one folder listing): a crash at startup can begin and end between two polls, and its report can land
-      // late. A crash already told stays quiet (the last known folder)
+      // repakxtra: a crash's toast shows once the game is gone; each closed-game poll checks, since a crash can end between polls
       if (!running) void invoke('check_for_previous_crash').catch(() => {})
     } catch (error) {
       console.error('Failed to check game status:', error)
     }
   }
 
-  // repakxtra: a game folder under Loading Bay's games folder picks that launcher. Never back to Steam or Epic by
-  // itself: those stay the player's choice
+  // repakxtra: a game under Loading Bay's games folder picks that launcher; Steam and Epic are never picked by themselves
   const launcherFor = (path: string) => {
     if (/[\\/]Loading Bay Games[\\/]/i.test(path) && launcherType !== 'loadingbay') void saveAllSettings({ launcherType: 'loadingbay' })
   }
 
-  // repakxtra: the install picked in first run or Setup. Its launcher is the one Launch uses from now on. Gives the mods
-  // it holds (paths), null when they could not be listed, or undefined when it was not switched to
+  // repakxtra: returns the install's mod paths: null when they could not be listed, undefined when not switched to
   const pickInstall = async (i: Install): Promise<string[] | null | undefined> => {
     try {
       const { path } = await invoke<{ path: string }>('auto_detect_game_path', { paks: i.paks })
@@ -2219,8 +2190,7 @@ function App() {
   const handleAutoDetect = async (quiet = false, replace = false) => {
     try {
       setLoading(true)
-      // repakxtra: a saved folder that still exists stays, and the found one is asked about (Settings) instead. With
-      // several installs nothing is picked here: first run shows them in its own step, Settings sends to Setup's
+      // repakxtra: a saved folder that still exists stays and a found one is only offered; several installs pick nothing here
       const { path, found, several, launcher } = await invoke<{ path: string; found?: string; several?: boolean; launcher?: Launcher }>('auto_detect_game_path', { replace })
       setModsRoot(path)
       setGamePath(path)
@@ -2357,8 +2327,7 @@ function App() {
     }
   }
 
-  // repakxtra: each path its own Recently deleted entry, one Undo for all (the Conflicts panel's duplicates, the Mod Updater's
-  // Failed Delete). Cancel in the game-open or file-in-use dialog stops the rest. Resolves to the paths that went.
+  // repakxtra: each path gets its own Recently deleted entry under one Undo; Cancel in a game-open dialog stops the rest
   const deleteMany = async (paths: string[], op: string, gameOp: string, label: (n: number) => string) => {
     if (gameLocked && !(await gameClosed(gameOp))) return []
     const done: TrashedMod[] = []
@@ -2403,9 +2372,7 @@ function App() {
       const newState = toggled.value
       setStatus(newState ? 'Mod enabled' : 'Mod disabled')
 
-      // repakxtra: the row changes in place (toggle_mod renamed .pak <-> .bak_repak and moved the cached details), and the
-      // folder watcher's event for the rename does the one reload. Before, the toggle reloaded three times: itself, a
-      // delayed safety refresh, and the watcher. The fallback reload runs only when no watcher event comes.
+      // repakxtra: the row changes in place and the folder watcher's event does the one reload; the fallback runs only without it
       let newPath = flippedPath(modPath)
       if (/\.pak\.bak_repak$/i.test(modPath)) { // a mod X.pak.pak that v1.0.2 turned off comes on under that name (xtra_bundle.rs flipped): the files tell
         const fresh = await invoke<ModRecord[]>('get_pak_files').catch(() => [] as ModRecord[])
@@ -2692,8 +2659,7 @@ function App() {
 
   const handleToggleModSelection = (mod: ModRecord, e?: MouseEvent | React.MouseEvent) => {
     const currentList = filteredModsRef.current
-    // repakxtra: in the loadout sections a range goes by the rows shown: the row clicked, and the one last clicked found
-    // again by its mod and section (a fold since then moved every row under it)
+    // repakxtra: in loadout sections a range goes by the rows shown, since a fold moved every row under the clicked one
     const section = sections ? (e?.target as Element | null)?.closest?.<HTMLElement>('[data-section]')?.dataset.section ?? sections.sectionOf(mod.path) : undefined
     const clickedIndex = sections ? sections.rowAt(mod.path, section) : currentList.findIndex(m => m.path === mod.path)
     if (sections && lastSelectedModIndex.current !== null) {
@@ -2753,9 +2719,7 @@ function App() {
     setSelectedMods(new Set())
   }
 
-  // repakxtra: one mod into a folder through the shared dialogs. Loadouts follow it here too, not only by the next scan: a
-  // Replace leaves that nothing new to see. Keep both gives it a new name there, which its Nexus source follows. `moved`:
-  // the mods moved before it in the same go
+  // repakxtra: loadouts and the Nexus source follow a move at once; `moved` counts mods already moved in this batch
   const moveMod = async (modPath: string, folderId: string | null, what: string, moved = new Set<string>()) => {
     const r = await runOp(what, mode => invoke<string>('assign_mod_to_folder', { modPath, folderId, mode }))
     if (r) {
@@ -2798,8 +2762,7 @@ function App() {
       setStatus(`Error: ${error}`)
       setSelectedMods(new Set()) // repakxtra: the ones that moved have new paths
       void loadFolders()
-      // repakxtra: one notice: a refusal with no toast of its own is said here, and so is how far a batch got (the
-      // backend's toast only names the one that failed)
+      // repakxtra: one notice says a refusal and how far a batch got, since the backend toast names only the failed one
       if (silentRefusal(error)) alert.error(moved ? `Moved ${moved} of ${plural(selectedFiles.size, 'mod')}` : 'Mods not moved', `${opText(error)} The rest stayed where they were.`)
       else if (moved) alert.warning(`Moved ${moved} of ${plural(selectedFiles.size, 'mod')}`, 'The rest stayed where they were.')
       void loadMods()
@@ -3092,12 +3055,10 @@ function App() {
     return Array.isArray(files) && files.some((f: string) => f.toLowerCase().includes('wbp_galacta'))
   }) || externalGalactaMod, [mods, modDetails, externalGalactaMod])
 
-  // repakxtra: the search (custom/smartSearch.ts): every typed word in any order, or the phrase with Exact match
-  // (Settings > Interface > Search), and close matches only when nothing matches directly (closeMods below)
+  // repakxtra: search matches every typed word in any order, or the exact phrase; close matches only when nothing matches
   const exactSearch = useUiPref('search-exact')
   const libraryName = (m: ModRecord) => { const { name, suffix } = rowName(m); return hideSuffix ? name : name + suffix } // the name a row shows
-  // Compute base filtered mods (excluding folder filter). withSearch false: every other filter, for close matches
-  // `only`: that one filter alone (unhide)
+  // repakxtra: withSearch false keeps every other filter for close matches; `only` keeps just that one filter (unhide)
   const keepMod = useCallback((mod: ModRecord, withSearch: boolean, only?: 'tag' | 'heroes' | 'types') => {
     // Project Galacta is managed from its own Tools panel toggle, not the mods list
     if (projectGalactaMod && mod.path === projectGalactaMod.path) return false
@@ -3214,7 +3175,7 @@ function App() {
     requestAnimationFrame(() => { setSelectedMod(found[0]); focusRow(found[0].path) })
   })
   const showConflictsAt = useStableCallback((path: string) => { void handleCheckClashes(path) })
-  const [settingsPage, setSettingsPage] = useState<SettingsPage | null>(null) // the page Settings opens at (openSettings)
+  const [settingsPage, setSettingsPage] = useState<SettingsPage | null>(null)
   const openSettingsAt = useStableCallback((page: SettingsPage) => { closeOver(); setSettingsPage(page); setPanel('settings', true) })
   useEffect(() => { if (!panels.settings) setSettingsPage(null) }, [panels.settings]) // the header's button opens General again
   useScreenLinks(jumpToMods, showConflictsAt, closeOver, openSettingsAt)
@@ -3226,17 +3187,12 @@ function App() {
     if (tag) setFilterTag(tag)
   }
 
-  // repakxtra: the built-in mods head the list (custom/builtinRows.ts), unless a hero, type or tag filter or a folder
-  // narrows it: a search matches their names, the On / Off switch their state
+  // repakxtra: built-in rows head the list unless a filter narrows it; search matches their names, On and Off their state
   const builtinRows = useBuiltinRows()
   const libraryMods = useMemo(() => selectedCharacters.size || selectedCategories.size || filterTag || selectedFolderId !== 'all' ? filteredMods
     : [...builtinRows.filter(r => directMatch(r.custom_name, searchQuery, exactSearch) && matchesState(modState, isEncrypted)(r as ModRecord)), ...filteredMods],
   [filteredMods, builtinRows, selectedCharacters, selectedCategories, filterTag, selectedFolderId, searchQuery, exactSearch, modState, isEncrypted, brokenVersion])
-  // repakxtra: nothing matches the search as typed, with every other filter on: the close matches (a word one letter off),
-  // labeled as such, never below real matches. Exact match never guesses
-  // closePool: every close match whatever On / Off / Problems says, which those tabs count while it shows; closeMods: the
-  // ones the chosen tab keeps (built-in rows too, as the Library would list them, but never under the arrow keys)
-  // only when nothing matches as typed with the other filters on, whatever the tab: matches one tab away are not typos
+  // repakxtra: close matches show only when nothing matches as typed, never with Exact match, and never above real matches
   const builtinsListed = !(selectedCharacters.size || selectedCategories.size || filterTag || selectedFolderId !== 'all')
   const closePool = useMemo(() => (!searchQuery.trim() || exactSearch || folderMods.length || libraryMods.length
     || (builtinsListed && builtinRows.some(r => directMatch(r.custom_name, searchQuery))) ? null // a built-in one tab away matches too
@@ -3278,8 +3234,7 @@ function App() {
         e.preventDefault()
         return
       }
-      // repakxtra: an IME finishing a word is no shortcut, and a dialog owns the keyboard: only Esc (it closes the dialog)
-      // and Ctrl+R (reload) get past it, never the Library's keys behind it
+      // repakxtra: an IME word is no shortcut, and an open dialog passes only Esc and Ctrl+R to the Library's keys
       if (e.isComposing || (modalOpen() && key !== 'escape' && !(ctrl && key === 'r' && !shift))) return
       // Ctrl+R - Full React reinit
       else if (ctrl && key === 'r' && !shift) {
@@ -3577,8 +3532,7 @@ function App() {
         const pathKey = (p: string) => p.replace(/\\/g, '/').toLowerCase()
         const asked = (m: InstallModPayload) => m.customName || m.mod_name || ''
         const sameSource = (m: InstallModPayload) => modsWithSettings.filter(x => isNew(x) && pathKey(x.path) === pathKey(m.path))
-        // a row installed when a result for its file says so, by the name it asked for when one archive had several
-        // rows (the output name may carry a priority suffix or a Keep both number, the asked-for name does not)
+        // repakxtra: a row counts as installed by the name it asked for, since one archive can hold several rows
         const installedRow = (m: InstallModPayload) => (doneList ?? []).some(d => pathKey(d.source) === pathKey(m.path) && (sameSource(m).length <= 1 || d.name === asked(m)))
         // without the done list (an older backend), the failed results by file and name
         const failedByList = (m: InstallModPayload) => failedList.some(f => pathKey(f.source) === pathKey(m.path) && (f.whole || sameSource(m).length <= 1 || (f.requested ?? f.name) === asked(m)))

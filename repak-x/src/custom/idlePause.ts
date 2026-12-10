@@ -1,18 +1,11 @@
-// repakxtra: while the window is in the background (the game or another app has focus, or it is minimized), looping
-// videos and endless decorative CSS loops (DECOR: the hero art drift, border beams, the welcome demos) pause, so the
-// app stops drawing frames nobody sees. Spinners, shimmers, skeletons, and progress bars keep playing, they show work is
-// still going. A one-time animation always finishes, so nothing waiting on its end stalls. KO prompt videos
-// (previews.tsx BeatVideo) pause on their own, to rejoin their shared beat. Animated WebP previews (dances, animated
-// materials, a loadout's own GIF) cannot pause, so each shows a still of its current frame until focus returns: ten of them on Home cost
-// about 85% of a CPU core to keep playing, 3% as stills (.agent/perf/tree-cpu.ps1).
+// repakxtra: pauses looping video and CSS loops in the background, one-time animations finish, animated WebP shows a still
 const videos = new Set<HTMLVideoElement>()
 const loops = new Set<Animation>()
 /** Object URLs of animated previews (previews.tsx, loadoutBits.tsx add theirs) */
 export const animatedUrls = new Set<string>()
 const stills = new Map<HTMLImageElement, { src: string; still: string }>()
 
-// Any other blob: picture (a loadout's own GIF or WebP, a hovered emote's restarted copy) is checked by its file header
-// once: an animated WebP, an APNG, or a GIF (a still GIF frozen is the same picture)
+// repakxtra: a blob picture is checked once by its file header for animation: an animated WebP, APNG or GIF
 const sniffed = new Map<string, Promise<boolean>>()
 export const animatedBytes = (h: Uint8Array) => {
   const text = String.fromCharCode(...h)
@@ -55,13 +48,7 @@ function thaw() {
 
 export const isIdle = () => document.hidden || !document.hasFocus()
 
-// A card plays an animated preview as a small looping video (previews.tsx loadThumb, thumbWorker.ts smallClip), which
-// a scroll costs nothing. Until that video is made, or where this WebView cannot make one, the animated picture itself
-// is on the card, and while the grid scrolls hard it shows a still: five of them in view, each decoding a full-size
-// frame 24 times a second, took a hard scroll of the Loadouts grid from 140 frames a second to 120 (hidden: 140).
-// shortcut: a loadout's own animated cover (a GIF or WebP he picked) has no still and keeps playing, give those one
-// here if a grid of them shows the drop
-/** Card-sized first frames of animated previews, by the animated picture's URL (previews.tsx makes them). */
+/** shortcut: a loadout's own GIF or WebP cover has no still and keeps playing; add one if a grid shows the drop */
 export const coverStills = new Map<string, string>()
 const held = new Map<HTMLImageElement, string>() // a cover showing its still, and the animated URL it goes back to
 /** The animated covers under `root` show their stills from now (called again as a scroll goes on, for new cards). */
@@ -70,8 +57,7 @@ export function holdCovers(root: HTMLElement) {
     const still = coverStills.get(img.src)
     if (still) { held.set(img, img.src); img.src = still }
   }
-  // The clips in view play on (canvases, the draw loop below): stopping them for the scroll saved no frame (0, 1, 0 and
-  // 0 late frames in four 6 s runs left playing, the same as stopped). One that scrolls out stops at the rest (settle)
+  // clips in view keep playing through a scroll: stopping them saved no frame; one that scrolls out stops at rest
 }
 /** The held covers play again, where their still is what still shows (a preview that changed keeps its new picture). */
 export function releaseCovers() {
@@ -105,22 +91,16 @@ function update() {
 window.addEventListener('blur', update)
 window.addEventListener('focus', update)
 document.addEventListener('visibilitychange', update)
-// A preview that loads, changes, or mounts after focus left (a copy started in the background, a card still decoding)
-// missed that moment: it is caught as it lands. load and play do not bubble, so they are caught on the way down
+// a preview that loads or mounts while focus is away is caught as it lands: load and play do not bubble
 document.addEventListener('load', e => { if (isIdle() && e.target instanceof HTMLImageElement) void freeze(e.target) }, true)
-// A looping video plays only while it is in view (or about to be). Every card of the Loadouts grid stays mounted, so
-// 29 of 31 animated covers played off screen: each a decoder and a layer redrawn 60 times a second, and a scroll of
-// the grid spent 6.5 ms of every 6.9 ms frame sorting layers (.agent/perf/layers.mjs, trace-summary.mjs)
+// a looping video plays only while in view: off-screen covers kept decoders and layers redrawing, and a scroll spent its frames sorting them
 const away = new WeakSet<HTMLVideoElement>() // paused for being out of view: plays again when it comes into view
-// The observer watches a video's parent: a card's clip (loadoutBits.tsx LoopClip, data-poster) is never rendered
-// itself and has no box
+// the observer watches a video's parent, since a card's clip is never rendered and has no box of its own
 const outside = new WeakSet<Element>() // parents out of view as of the observer's last report
 const watched = new WeakSet<Element>()
 const isOut = (v: HTMLVideoElement) => outside.has(v.parentElement ?? v)
 const seen = new Set<HTMLVideoElement>()
-// Nothing starts or stops while a scroll is going, only once it rests: a fast scroll took videos through the view
-// 185 times in 5 s, and every play and pause restyles the video's own controls and updates its layer (a repaint of the
-// window on most scrolled frames). Until the rest a video keeps doing what it did when the scroll began
+// nothing starts or stops during a scroll, only once it rests: each play or pause restyled the video and repainted
 let settling = 0
 const settle = () => {
   settling = 0
@@ -128,8 +108,7 @@ const settle = () => {
     if (!v.isConnected) { seen.delete(v); continue }
     if (isOut(v)) {
       if (!v.paused) { away.add(v); v.pause() }
-      // out of view the card shows its still, no layer for it (theme.css), and the clip goes back to its first frame,
-      // which is that still: back in view it plays on from the picture the card shows, with no jump
+      // out of view the clip returns to its first frame, which is the still the card shows, so it resumes without a jump
       const c = canvasOf(v)
       if (c && !c.classList.contains('is-away')) {
         c.classList.add('is-away'); c.classList.remove('is-drawn')
@@ -152,15 +131,7 @@ const inView = new IntersectionObserver(entries => {
 }, { rootMargin: '200px' })
 window.addEventListener('scroll', () => settleIn(150), { capture: true, passive: true })
 
-// A card's clip plays unseen and its frames are drawn onto the canvas before it (loadoutBits.tsx LoopClip). A <video>
-// on the page cost a scroll its frames however it was handled: 31 of them made 62 layers (every repaint sorted 99), and
-// even two playing in view held the whole window at 72 frames a second of 144 while nothing else moved, so each scroll
-// began at that pace. A canvas leaves the window at full rate.
-// Every screen frame each playing clip's current frame is drawn again, whether or not it changed: a video that is not
-// rendered updates its frame only when asked for it (the draw asks), so nothing else says when a new one is there.
-// Keyed on currentTime the draw ran ahead of the frame and skipped some (a 60 a second clip reached its canvas at 50).
-// On requestVideoFrameCallback the frames came late whenever the page was busy: 229 of 2,984 skipped and gaps to
-// 167 ms in a 5 s scroll, 27 late ones at rest
+// a card's clip draws onto a canvas, since a page video cost a scroll its frames; each screen frame draws the current one
 const canvasOf = (v: HTMLVideoElement) => (v.previousElementSibling instanceof HTMLCanvasElement ? v.previousElementSibling : null)
 const paint = (v: HTMLVideoElement) => {
   const c = canvasOf(v)

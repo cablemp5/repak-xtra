@@ -1,6 +1,4 @@
-// repakxtra: one run of a slow read at a time (the mods-folder listing, App.tsx listMods). A call while one runs shares
-// the single rerun that starts when it ends, because the running one may have begun before the caller's change. So a
-// burst of calls runs the work twice at most, where each call used to run it again.
+// repakxtra: one slow read at a time; calls during a run share one rerun, since the running one may predate them
 export function oneAtATime<T>(work: () => Promise<T>): () => Promise<T> {
   let busy: { now: Promise<T>; next: Promise<T> | null } | null = null
   // a run with a rerun waiting stays `busy` until that rerun starts, so a call in between joins it instead of running a third

@@ -11,10 +11,7 @@ type TailInputProps = {
   onCommit?: (next: string) => void | Promise<void> // repakxtra: when set, the path is editable and commits on Enter or blur
 }
 
-// Text input that keeps its scroll position pinned to the end of the value
-// when not being edited, so long paths show their tail (file/folder name)
-// instead of getting truncated at the start.
-// repakxtra: data-clipped marks a cut-off start, which fades in (theme.css), the whole path stays in the field
+// repakxtra: the input stays scrolled to its end unless edited, so a long path shows its file name
 export default function TailInput({ value, id, placeholder, className, title, style, onCommit, 'aria-label': ariaLabel }: TailInputProps) {
   const inputRef = useRef<HTMLInputElement | null>(null)
   const canceled = useRef(false)

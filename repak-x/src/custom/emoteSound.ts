@@ -1,8 +1,4 @@
-// repakxtra: an emote's sound over its animation preview. The generator records which emote each animation preview
-// shows and saves each sound mod's emote sounds as WAVs (xtra_previews.rs get_preview_emotes, get_preview_audio).
-// Hovering a loadout's animation slide restarts the clip and plays the sound of the same emote from one of the
-// loadout's sound mods, cut to the clip's length and looping with it, while Sound effects is on (sounds.ts). An emote is
-// "<hero>-<item index>", like "1026-205".
+// repakxtra: an emote's sound plays over its animation preview, cut to the clip and looping with it, while sound effects are on
 import { useSyncExternalStore } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
@@ -68,8 +64,7 @@ const soundBuffer = (s: Sound) => {
 listen('mod-previews-done', () => { decoded.clear(); load() }).catch(() => undefined) // a run may have changed them
 listen('repakxtra-previews-relinked', () => { decoded.clear(); load() }).catch(() => undefined) // so may a relink (xtra_respace.rs)
 
-/** The sound exactly `seconds` long: cut, or padded with silence, so one loop of it is one loop of the clip. Its ends
- *  fade over a few milliseconds: a cut mid-wave jumped from loud to the start each loop, heard as a pop. */
+/** exactly `seconds` long, cut or padded; the ends fade a few ms, since a mid-wave cut pops on every loop */
 function fitted(b: AudioBuffer, seconds: number) {
   const out = ctx!.createBuffer(b.numberOfChannels, Math.max(1, Math.round(seconds * b.sampleRate)), b.sampleRate)
   const edge = Math.min(Math.round(b.sampleRate * FADE), Math.floor(out.length / 2))
@@ -80,7 +75,7 @@ function fitted(b: AudioBuffer, seconds: number) {
   }
   return out
 }
-const FADE = 0.01 // seconds
+const FADE = 0.01
 
 let playing: { node: AudioBufferSourceNode; gain: GainNode } | null = null
 let turn = 0 // a stop (or a newer play) while the sound is still loading cancels it
