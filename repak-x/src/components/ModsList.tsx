@@ -547,7 +547,7 @@ const ModItem = memo(function ModItem({
                             size="sm"
                             color="primary"
                             checked={mod.enabled}
-                            isDisabled={builtinBusy /* repakxtra: a busy built-in takes no second switch */}
+                            disabled={builtinBusy /* repakxtra: a busy built-in takes no second switch (busy is not locked: it keeps its slide and full color) */}
                             onChange={(_, event) => {
                                 event?.stopPropagation()
                                 handleToggleMod(mod.path)

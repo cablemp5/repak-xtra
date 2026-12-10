@@ -2218,7 +2218,7 @@ html[data-motion="off"] .lo-row .fp-lead.is-busy .lo-on-dot { animation: none; }
 .install-mod-card .install-toggle.active { background: var(--quiet-active) !important; border-color: rgba(255, 255, 255, 0.16) !important; }
 .install-mod-card .install-toggle .install-toggle__label { color: var(--text-primary) !important; font-weight: 600 !important; }
 .install-mod-card .install-toggle .install-toggle__hint, .legacy-toggle.locked.active .install-toggle__hint { color: var(--text-secondary) !important; }
-.install-mod-card .install-toggle.locked { opacity: 0.45; }
+.install-mod-card .install-toggle.locked { opacity: 0.4; }
 .imp-section-header { color: var(--text-secondary) !important; font-size: 12px !important; font-weight: 500 !important; }
 .imp-btn-new-folder { background: transparent !important; border: 1px solid var(--panel-border) !important; color: var(--text-secondary) !important; border-radius: 8px !important; }
 .imp-btn-new-folder:hover:not(:disabled) { background: var(--quiet-hover) !important; color: var(--text-primary) !important; }
@@ -2308,7 +2308,7 @@ html[data-motion="off"] .lo-row .fp-lead.is-busy .lo-on-dot { animation: none; }
 .install-mod-card .install-toggle { gap: 12px !important; }
 /* the tile is the switch's own label element (label.repakx-switch.install-toggle) */
 .install-mod-card .install-toggle.repakx-switch.checked .repakx-switch-track { background: var(--tile) !important; }
-.install-mod-card .install-toggle.locked { opacity: 0.5 !important; }
+.install-mod-card .install-toggle.locked { opacity: 0.4 !important; }
 /* The hero tag (with its portrait) and the type tags beside it: one size */
 .install-mod-card .install-mod-card__badges .character-badge,
 .install-mod-card .install-mod-card__badges .category-badge,

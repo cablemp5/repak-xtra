@@ -5,7 +5,7 @@ import { WindowOpacitySection } from '../custom/WindowOpacity' // repakxtra
 import { UiScaleSection, MotionSection, InstallingSection, HeaderButtonsSection, SearchSection, ModPrefs, WarningPrefs, NewStripPref, SectionsPref, BuiltinsPref, AutoUpdatePref, resetUiPrefs } from '../custom/uiPrefs' // repakxtra
 import RecentlyDeleted from '../custom/RecentlyDeleted' // repakxtra: Settings > Recently deleted
 import CrashReports from '../custom/CrashReports' // repakxtra: Settings > Crash reports
-import { ArchiveRestore, Bug, CircleHelp, ExternalLink, FileText, FolderOpen, FolderSearch, Gauge, GraduationCap, HardDrive, Keyboard, Library, LifeBuoy, List, Palette, RefreshCw, Rocket, RotateCcw, Settings, Settings2, SlidersHorizontal, Tags, TriangleAlert, Users, WandSparkles } from 'lucide-react' // repakxtra: one icon set, brand logos below stay
+import { ArchiveRestore, BookOpen, Bug, ExternalLink, FileText, FolderOpen, FolderSearch, Gauge, GraduationCap, HardDrive, Keyboard, Library, LifeBuoy, List, Palette, RefreshCw, Rocket, RotateCcw, Settings, Settings2, SlidersHorizontal, Tags, TriangleAlert, Users, WandSparkles } from 'lucide-react' // repakxtra: one icon set, brand logos below stay
 import { useDialogFocus } from '../custom/dialogFocus' // repakxtra
 import { SettingsSearch, matches, useSettingsFilter } from '../custom/settingsSearch' // repakxtra: Settings search
 import { NeedsGalacta, useNeedsGalacta } from '../custom/galactaLock' // repakxtra
@@ -45,7 +45,7 @@ const CATEGORIES = [
   { id: 'storage', label: 'Storage', icon: HardDrive }, // repakxtra: its own page, by the other housekeeping pages
   { id: 'trash', label: 'Recently deleted', icon: ArchiveRestore }, // repakxtra
   { id: 'crashes', label: 'Crash reports', icon: Bug }, // repakxtra
-  { id: 'help', label: 'Help & Community', icon: CircleHelp }
+  { id: 'help', label: 'Help & Community', icon: BookOpen }
 ] as const;
 
 type CategoryId = typeof CATEGORIES[number]['id'];
