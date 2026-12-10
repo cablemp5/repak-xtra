@@ -604,7 +604,11 @@ mod tests {
         let heroes = rt.block_on(list_heroes(&paks, &usmap)).unwrap();
         let listed = start.elapsed();
         let mut logos = 0;
-        for h in &heroes {
+        // the app asks only for heroes newer than the community icon set: the newest few
+        let few = std::env::var("REPAKXTRA_BENCH_LOGOS").ok().and_then(|n| n.parse().ok()).unwrap_or(3);
+        let mut newest: Vec<&KoHero> = heroes.iter().collect();
+        newest.sort_by(|a, b| b.id.cmp(&a.id));
+        for h in newest.into_iter().take(few) {
             if let Ok(rel) = hero_logo_asset(&h.id) {
                 logos += rt.block_on(hero_logo(&paks, &usmap, h.id.clone(), rel)).is_ok() as usize;
             }
