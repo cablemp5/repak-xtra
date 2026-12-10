@@ -9472,6 +9472,7 @@ fn main() {
         // Tauri and NVIDIA don't mix, due to Webkit compositing and DMABUF renderer issues so this env fixes that
         std::env::set_var("__NV_DISABLE_EXPLICIT_SYNC", "1");
     }
+    xtra_opacity::start(state.lock().unwrap().window_opacity); // repakxtra: before the main window is made
     tauri::Builder::default()
         .manage(state)
         .manage(watcher_state)
@@ -9505,8 +9506,8 @@ fn main() {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_deep_link::init())
+        .plugin(xtra_opacity::plugin()) // repakxtra: each window opens at the saved Window opacity
         .setup(move |app| {
-            xtra_opacity::apply(app.handle(), app.state::<Arc<Mutex<AppState>>>().lock().unwrap().window_opacity); // repakxtra: before the window paints
             // Wire the drawer's log bus before anything else in setup runs, so
             // the startup checks below are captured instead of emitted into a
             // void. Entries land in a replay buffer until the webview mounts.

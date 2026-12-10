@@ -1,4 +1,4 @@
-// repakxtra: Settings > Interface > Window opacity. The window follows the slider while it moves (xtra_window_opacity,
+// repakxtra: Settings > Interface > Window opacity. Every window follows the slider while it moves (xtra_window_opacity,
 // nothing written), and the value is saved with the other settings once it is let go (onCommit).
 import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
@@ -24,12 +24,12 @@ export function WindowOpacitySection({ value, onCommit }: { value: number; onCom
       <div className="setting-group">
         <div className="setting-item">
           <div className="opacity-row">
-            <input type="range" min={MIN_OPACITY} max={100} step={5} value={shown} aria-label="Window opacity"
+            <input type="range" min={MIN_OPACITY} max={100} step={5} value={shown} aria-label="Window opacity" aria-valuetext={`${shown}%`}
               style={{ '--fill': `${(shown - MIN_OPACITY) * 2}%` } as React.CSSProperties}
               onChange={e => move(Number(e.target.value))} onPointerUp={commit} onKeyUp={commit} />
             <span className="opacity-value">{shown}%</span>
           </div>
-          <p className="setting-subtext">Makes the whole window see-through, so what is behind it shows. 100% is solid.</p>
+          <p className="setting-subtext">Makes every repakxtra window see-through, so what is behind it shows. 100% is solid.</p>
         </div>
       </div>
     </div>
