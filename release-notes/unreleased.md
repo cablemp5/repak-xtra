@@ -211,3 +211,5 @@
 - Changed every switch that cannot be turned on or off right now to the normal switch at 40% opacity, with no other color or motion, and the locked install tiles match
 - Changed the Settings Help & Community tab icon to a book
 - Fixed Deadpool showing under Other heroes in the KO Editor instead of under Duelist
+- Changed loadout cards so a click anywhere opens the loadout, the count reads "2 of 2 mods on", a yellow dot shows only when a loadout is partly on, the rename pencil shows on hover, and Edit mods and the trash button are gone (Delete stays in the loadout page's More menu)
+- Added a button beside the card size on Loadouts that puts each card's name, count, and switch over the bottom of its picture instead of below it

@@ -108,7 +108,7 @@ export function useCardDrag({ zoom, scroller, onMove, onDrop, ownGroupOnly = fal
 
   const onPointerDown = (e: React.PointerEvent<HTMLElement>, id: string) => {
     // Controls on the card keep their own job; the image and the free parts of the card pick it up
-    if (e.button !== 0 || dragId || (e.target as Element).closest('input, textarea, label, .lo-icon, .lo-expand, .lo-media-arrow, .lo-media-mute, [role="switch"]')) return
+    if (e.button !== 0 || dragId || (e.target as Element).closest('input, textarea, label, .lo-icon, .lo-media-arrow, .lo-media-mute, [role="switch"]')) return
     const card = e.currentTarget
     const startX = e.clientX, startY = e.clientY
     let x = startX, y = startY, started = false, spot: Spot | null = null, frame = 0, dirty = false, moved = 0
