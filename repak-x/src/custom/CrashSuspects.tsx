@@ -198,7 +198,7 @@ export default function CrashSuspects({ deps, mods, details, heroes }: {
         <div className="modal-body cs-body">
           {suspects === null
             ? <p className="cs-note">Looking through the mods that are on…</p>
-            : suspects.length === 0 ? null
+            : suspects.length === 0 ? (failed ? <p className="cs-note">Open this again to check the mods, or find the crashing mod by testing the game.</p> : null)
               // one group per match strength, closest first: a heading beats repeating the reason on every row; hero-only matches are weakest
               : <>
                   {ctx.place && <p className="cs-place">{ctx.place}</p>}
@@ -236,7 +236,7 @@ export default function CrashSuspects({ deps, mods, details, heroes }: {
                 {suspects.length === 0 && <>
                   {ctx.place && <p className="cs-note">{ctx.place}</p>}
                   {!ctx.atCrash && <p className="cs-note">{unsaved}</p>}
-                  <p className="cs-note">{failed ? 'Open this again to check the mods, or find the mod by testing the game.' : `${APP_NAME} can still find it by testing: it switches groups of mods off while you launch the game, and puts them all back at the end.`}</p>
+                  <p className="cs-note">{`${APP_NAME} can still find it by testing: it switches groups of mods off while you launch the game, and puts them all back at the end.`}</p>
                 </>}
                 {(p.crash_type || p.asset_path) && <div className="cs-details">
                   {/* the path may break only before a slash, never inside a folder name */}
