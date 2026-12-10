@@ -1,7 +1,4 @@
-//! repakxtra: lists a .pak (version 11, the game's and its mods') without UAssetTool, with the same answer as its list_pak:
-//! paths from the full directory index, sizes and flags from the encoded entries, sorted as it sorts them. None whenever
-//! anything is not what this checks for (another version, a hash that does not match, a name it would sort differently),
-//! so the caller asks UAssetTool instead.
+//! repakxtra: lists a version 11 .pak as UAssetTool's list_pak does, and anything unchecked gives None so it asks the tool.
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -111,8 +108,7 @@ fn parse(f: &mut File, b: &[u8], len: u64, encrypted: bool, key: &[u8; 32], vers
     })
 }
 
-/// One entry of the encoded entries (repak's read_encoded): only its sizes and flags are kept, but every field is read
-/// so an entry UAssetTool would fail on is refused here too.
+/// Every field is read, not only the kept sizes and flags, so an entry UAssetTool would fail on is refused here too.
 fn encoded_entry(encoded: &[u8], at: usize, path: String) -> Option<PakListEntry> {
     let mut r = Reader { b: encoded.get(at..)?, o: 0 };
     let bits = r.u32()?;
@@ -185,8 +181,7 @@ impl<'a> Reader<'a> {
     fn u64(&mut self) -> Option<u64> {
         Some(u64::from_le_bytes(self.bytes(8)?.try_into().ok()?))
     }
-    /// A UTF-8 string ending in its NUL. UAssetTool reads no bytes for a length of 0 or less, and a wide (negative)
-    /// one is not what a mod writes, so both are refused.
+    /// UAssetTool reads nothing for a length of 0 or less, and mods never write wide (negative) ones, so both are refused.
     fn string(&mut self) -> Option<String> {
         let n = i32::from_le_bytes(self.bytes(4)?.try_into().ok()?);
         if n <= 0 {

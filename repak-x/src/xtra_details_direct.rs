@@ -1,6 +1,4 @@
-//! repakxtra: the three reads of a new IoStore mod's details without UAssetTool, whose one lock a long Mod Updater
-//! request holds for many seconds: its .utoc list (xtra_iostore_read), its .pak list (xtra_pak_index), and the
-//! encrypted flag (the .utoc header). Each gives UAssetTool's answer exactly, and asks UAssetTool when not sure.
+//! repakxtra: a new mod's details off UAssetTool's one lock, each read giving its exact answer or asking it when unsure.
 
 use std::io::Read;
 use std::path::Path;
@@ -15,11 +13,7 @@ pub(crate) fn utoc_files(utoc: &Path) -> Result<Vec<UtocFileEntry>, String> {
     }
 }
 
-/// UAssetTool lists one path per table entry, in table order, for the entries the directory index names. Only the
-/// plain case is taken here, where both read the same paths in the same order: its .ucas there (the tool needs it), a
-/// directory index marked as one (whole AES blocks when it had to be decrypted, or the tool fails), the mount point
-/// ../../../, plain names, no two entries sharing a chunk id or a file, and at least one file. Anything else is left
-/// to the tool.
+/// Only the plain case where both readers list the same paths in the same table order, else None for the tool.
 fn direct_utoc(utoc: &Path) -> Option<Vec<UtocFileEntry>> {
     if !utoc.with_extension("ucas").is_file() {
         return None;
@@ -56,18 +50,13 @@ fn direct_utoc(utoc: &Path) -> Option<Vec<UtocFileEntry>> {
     )
 }
 
-/// A raw path UAssetTool turns into another (ResolveGamePathToContent): one starting with a slash, or with Game/. Its
-/// check is culture-aware, so any case of game/ and any first folder name that is not plain ASCII go to the tool too.
+/// UAssetTool's ResolveGamePathToContent check is culture-aware, so any case of game/ or a non-ASCII first folder goes to it.
 fn tool_rewrites(raw: &str) -> bool {
     let first = raw.split('/').next().unwrap_or_default();
     raw.starts_with('/') || raw.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("game/")) || !first.is_ascii()
 }
 
-/// Some when a directory index is one both readers turn into the same paths: mount point ../../../, every name a
-/// UTF-8 string ending in its only NUL, with no backslash, no leading slash, and no ".." part (a directory name can
-/// hold a whole path, like Marvel/Content/Marvel/Audio), and every directory but the root named. (UAssetTool cuts a
-/// name at its first NUL, keeps a last byte that is not one, joins an unnamed directory as "", turns backslashes into
-/// slashes, and strips a path up to its last "..".)
+/// Names UAssetTool would rewrite (inner or missing NUL, backslash, leading slash, "..", unnamed folder) give None.
 fn plain_names(dir: &[u8]) -> Option<()> {
     const NONE: u32 = u32::MAX;
     const MAX: u32 = 1_000_000; // UAssetTool refuses more of any kind
@@ -190,8 +179,7 @@ mod tests {
         assert!(super::plain_names(&index(b"../../../\0", &plain, 1)).is_some());
         // a whole path as one directory's name is how mods are written
         assert!(super::plain_names(&index(b"../../../\0", &[b"a.uasset\0", b"Marvel/Content/Audio\0"], 1)).is_some());
-        // another mount point, a name with a NUL inside or none at its end, a leading slash, "..", a backslash, an
-        // unnamed directory, cut short
+        // another mount point, inner or missing NUL, leading slash, "..", backslash, unnamed folder, cut short
         assert!(super::plain_names(&index(b"../../../Marvel/\0", &plain, 1)).is_none());
         assert!(super::plain_names(&index(b"../../../\0", &[b"a\0b.uasset\0", b"Marvel\0"], 1)).is_none());
         assert!(super::plain_names(&index(b"../../../\0", &[b"a.uasset", b"Marvel\0"], 1)).is_none());
