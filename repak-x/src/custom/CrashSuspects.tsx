@@ -177,6 +177,9 @@ export default function CrashSuspects({ deps, mods, details, heroes }: {
   const p = crash.payload
   const id = crashId(p.crash_folder)
   const was = ctx.atCrash ? 'was' : 'is'
+  const unsaved = crash.previous
+    ? `This crash happened before ${APP_NAME} started, and its report does not say which mods were on. These are the mods that are on now.`
+    : 'Which mods were on when it crashed was not saved. These are the mods that are on now.'
   // every row already off: nothing to turn off, the way out is Close (and the test)
   const canTurnOff = Boolean(suspects?.some(s => s.mod.enabled))
   return (<>{bisect}
@@ -187,38 +190,19 @@ export default function CrashSuspects({ deps, mods, details, heroes }: {
         <div className="modal-header">
           <div>
             <h2>Crash suspects</h2>
-            {/* the plain words first, the error and the file for whoever wants them, with Copy (Tesler) */}
-            <p className="cs-lead">{suspects?.length === 0 ? `No mod that ${was} on matches this crash.` : `These mods that ${ctx.atCrash ? 'were on when it crashed' : 'are on'} match the crash, closest first.`}</p>
-            {(p.crash_type || p.asset_path) && (
-              <details className="cs-file" onToggle={e => setShowFile(e.currentTarget.open)}>
-                <summary>Crash details</summary>
-                {showFile && <div className="cs-details">
-                  {/* the path may break only before a slash, never inside a folder name */}
-                  <p className="cs-sub">{p.crash_type && <>{p.crash_type}<br /></>}{(p.asset_path ?? 'The crash report names no asset.').split('/').map((s, i) => <Fragment key={i}>{i > 0 && <><wbr />/</>}{s}</Fragment>)}</p>
-                  <button type="button" className="lo-text-btn" onClick={() => {
-                    const seq = ++copySeq.current
-                    void navigator.clipboard.writeText([p.crash_type, p.asset_path].filter(Boolean).join('\n')).then(() => {
-                      if (seq !== copySeq.current) return
-                      setCopied(true); clearTimeout(copiedTimer.current); copiedTimer.current = setTimeout(() => setCopied(false), 2000)
-                    }, () => {})
-                  }}>{copied ? 'Copied' : 'Copy'}</button>
-                </div>}
-              </details>
-            )}
+            {/* one line of what happened: everything else is folded into Details at the bottom (Hick, Miller) */}
+            <p className="cs-lead">{suspects?.length === 0 ? (failed ? 'The mods could not be checked just now.' : `No mod that ${was} on matches this crash.`) : `These mods that ${ctx.atCrash ? 'were on when it crashed' : 'are on'} match the crash, closest first.`}</p>
           </div>
           <button className="modal-close" onClick={close} aria-label="Close">×</button>
         </div>
         <div className="modal-body cs-body">
-          {ctx.place && <p className="cs-place">{ctx.place}</p>}
-          {suspects !== null && !ctx.atCrash && (crash.previous
-            ? <p className="cs-note">This crash happened before {APP_NAME} started, and its report does not say which mods were on. These are the mods that are on now.</p>
-            : <p className="cs-note">Which mods were on when it crashed was not saved. These are the mods that are on now.</p>)}
           {suspects === null
-            ? <p className="cs-empty">Looking through the mods that are on…</p>
-            : suspects.length === 0
-              ? <p className="cs-empty">{failed ? 'The mods could not be checked just now. Open this again, or find the mod by testing the game.' : `${APP_NAME} can still find it by testing: it switches groups of mods off while you launch the game, and puts them all back at the end.`}</p>
+            ? <p className="cs-note">Looking through the mods that are on…</p>
+            : suspects.length === 0 ? null
               // one group per match strength, closest first: a heading beats repeating the reason on every row; hero-only matches are weakest
               : <>
+                  {ctx.place && <p className="cs-place">{ctx.place}</p>}
+                  {!ctx.atCrash && <p className="cs-note">{unsaved}</p>}
                   {failed && <p className="cs-note">The mods that hold the crashed file or change its hero could not be checked just now. Open this again to check them.</p>}
                   {suspects.every(s => s.tier === 'hero') && <p className="cs-note">Only hero matches came up. These mods change the hero the crash names, which makes them less likely the cause.</p>}
                   {grouped(suspects).map(g => (
@@ -244,13 +228,33 @@ export default function CrashSuspects({ deps, mods, details, heroes }: {
                   {/* the matches are a guess from file names: the test finds the mod for sure */}
                   <p className="cs-note">Not sure it is one of these? <button type="button" className="bs-link" onClick={() => { close(); window.dispatchEvent(new Event(OPEN_BISECT)) }}>Find the crashing mod</button> by playing.</p>
                 </>}
-          {/* the same game log line and What changed? as Settings > Crash reports (Jakob), folded, after the list */}
-          {id && suspects !== null && (
-            <section className="cs-log" aria-label="About this crash">
-              <h3 className="cs-group-title">About this crash</h3>
-              <CrashLog id={id} time={ctx.time ?? Math.floor(Date.now() / 1000)} alert={deps.alert} modPaths={mods.map(m => m.path)} summary={ctx.log} />
-              <CrashChanges id={id} />
-            </section>
+          {/* the one fold: the crash's own facts, then the same game log line and What changed? as Settings > Crash reports (Jakob) */}
+          {suspects !== null && (
+            <details className="cs-file" onToggle={e => setShowFile(e.currentTarget.open)}>
+              <summary>Details</summary>
+              {showFile && <div className="cs-more">
+                {suspects.length === 0 && <>
+                  {ctx.place && <p className="cs-note">{ctx.place}</p>}
+                  {!ctx.atCrash && <p className="cs-note">{unsaved}</p>}
+                  <p className="cs-note">{failed ? 'Open this again to check the mods, or find the mod by testing the game.' : `${APP_NAME} can still find it by testing: it switches groups of mods off while you launch the game, and puts them all back at the end.`}</p>
+                </>}
+                {(p.crash_type || p.asset_path) && <div className="cs-details">
+                  {/* the path may break only before a slash, never inside a folder name */}
+                  <p className="cs-sub">{p.crash_type && <>{p.crash_type}<br /></>}{(p.asset_path ?? 'The crash report names no asset.').split('/').map((s, i) => <Fragment key={i}>{i > 0 && <><wbr />/</>}{s}</Fragment>)}</p>
+                  <button type="button" className="lo-text-btn" onClick={() => {
+                    const seq = ++copySeq.current
+                    void navigator.clipboard.writeText([p.crash_type, p.asset_path].filter(Boolean).join('\n')).then(() => {
+                      if (seq !== copySeq.current) return
+                      setCopied(true); clearTimeout(copiedTimer.current); copiedTimer.current = setTimeout(() => setCopied(false), 2000)
+                    }, () => {})
+                  }}>{copied ? 'Copied' : 'Copy'}</button>
+                </div>}
+                {id && <div className="cs-log">
+                  <CrashLog id={id} time={ctx.time ?? Math.floor(Date.now() / 1000)} alert={deps.alert} modPaths={mods.map(m => m.path)} summary={ctx.log} />
+                  <CrashChanges id={id} />
+                </div>}
+              </div>}
+            </details>
           )}
         </div>
         <div className="modal-footer cs-footer">
