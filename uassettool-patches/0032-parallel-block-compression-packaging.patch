@@ -1,30 +1,36 @@
 diff --git a/src/UAssetTool/IoStore/IoStoreWriter.cs b/src/UAssetTool/IoStore/IoStoreWriter.cs
-index 0341650..4bb17f9 100644
+index 0341650..888fa1b 100644
 --- a/src/UAssetTool/IoStore/IoStoreWriter.cs
 +++ b/src/UAssetTool/IoStore/IoStoreWriter.cs
-@@ -133,6 +133,14 @@ public class IoStoreWriter : IDisposable
+@@ -133,6 +133,12 @@ public class IoStoreWriter : IDisposable
          // Create BLAKE3 hasher for chunk hash
          using var hasher = Hasher.New();
  
-+        // Each block compresses on its own, so they compress side by side and are written in order as before
-+        int blockSize = (int)_compressionBlockSize;
-+        var packed = new byte[]?[(data.Length + blockSize - 1) / blockSize];
-+        if (_enableCompression)
-+            Parallel.For(0, packed.Length, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount * 3 / 4) },
-+                i => packed[i] = OodleCompression.Compress(data[(i * blockSize)..Math.Min(data.Length, (i + 1) * blockSize)], OodleCompressor.Kraken, OodleCompressionLevel.Normal));
-+        int blockIndex = 0;
++        // Blocks are independent, so each window of them compresses in parallel and the loop below writes them in order
++        long blockSize = _compressionBlockSize;
++        var parallel = new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount * 3 / 4) };
++        var packed = new byte[]?[parallel.MaxDegreeOfParallelism * 4];
++        long blockIndex = 0;
 +
          // Write data in compression blocks
          long blockOffset = chunkStartOffset;
          foreach (var block in ChunkData(data, (int)_compressionBlockSize))
-@@ -146,8 +154,8 @@ public class IoStoreWriter : IDisposable
+@@ -146,7 +152,17 @@ public class IoStoreWriter : IDisposable
              // Try Oodle compression if enabled
              if (_enableCompression)
              {
 -                var compressed = OodleCompression.Compress(block, OodleCompressor.Kraken, OodleCompressionLevel.Normal);
--                
-+                var compressed = packed[blockIndex++];
-+
++                long slot = blockIndex++ % packed.Length;
++                if (slot == 0)
++                {
++                    long first = (blockIndex - 1) * blockSize;
++                    Parallel.For(0, packed.Length, parallel, i =>
++                    {
++                        long at = first + i * blockSize;
++                        packed[i] = at < data.Length ? OodleCompression.Compress(data[(int)at..(int)Math.Min(data.Length, at + blockSize)], OodleCompressor.Kraken, OodleCompressionLevel.Normal) : null;
++                    });
++                }
++                var compressed = packed[slot];
+                 
                  // Use compressed if it's smaller
                  if (compressed != null && compressed.Length < block.Length)
-                 {

@@ -189,7 +189,9 @@ process, so a listing server would otherwise go on without it (an older uncompre
 line then ends in "@@ENDS", so `list_served` never keeps it for the next listing. The next listing starts a fresh one, as a one-shot run would.
 
 `0032-parallel-block-compression-packaging.patch`: `IoStoreWriter` compresses a chunk's 128 KiB blocks side by side (Oodle Kraken
-Normal, each block on its own as before) and writes them in the same order, so a `.pak` or folder mod installs with the same compressed
-bytes. Encryption is unchanged. Checked 2026-12-10 on five real mods (mesh, VFX materials, material swap, texture, and audio): every chunk's data
-and stored blocks, every path, and the container header entries equal the build without it, plain and encrypted (decrypted first). Packaging
-only, so it is left out of the read id and the scan cache stamps.
+Normal, each block on its own as before), four blocks per worker at a time so a large chunk never holds all its compressed blocks at once,
+and writes them in the same order, so a `.pak` or folder mod installs with the same compressed bytes. Encryption is unchanged. Checked 2026-12-10 on five real mods (mesh, VFX materials, material swap, texture, and audio): every chunk's data
+and stored blocks, every path, and the container header entries equal the build without it, plain and encrypted (decrypted first). The pack
+request alone, 5 alternating runs per side on a 12-thread desktop that was also running other builds, median: mesh 866 to 447 ms, material
+swap 850 to 547 ms, texture 4413 to 2801 ms, the VFX and audio mods the same (their chunks are mostly one block). Packaging only, so it is
+left out of the read id and the scan cache stamps.
