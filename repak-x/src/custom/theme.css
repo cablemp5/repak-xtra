@@ -162,15 +162,15 @@ html[data-show-header-icons] .header-actions-right .btn-vfx svg { margin-right: 
 .header { padding-top: 8px !important; padding-bottom: 8px !important; }
 .search-wrapper,
 .custom-dropdown-trigger {
-  background: var(--input-bg) !important;
-  border: 1px solid var(--input-border) !important;
+  background: var(--field-bg) !important;
+  border: 1px solid var(--panel-border) !important;
   border-radius: var(--quiet-radius) !important;
   box-shadow: none !important;
   min-height: 40px;
 }
 .main-search-input { background: transparent !important; border: none !important; font-size: 14px; caret-color: var(--text-primary); }   /* white, not the accent blue, as every other field */
 .custom-dropdown-trigger { font-size: 13px !important; font-weight: 500 !important; }
-.custom-dropdown-trigger:hover { background: var(--bg-dark) !important; }
+.custom-dropdown-trigger:hover { background: var(--field-bg) !important; border-color: rgba(255, 255, 255, 0.14) !important; }
 /* the background shorthands above wipe the arrow upstream draws, so it is drawn again here */
 .custom-dropdown-trigger, .custom-dropdown-trigger:hover { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='%238f8f8f' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E") !important;
   background-repeat: no-repeat !important; background-position: right 12px center !important; background-size: 16px 16px !important; }
@@ -1159,17 +1159,18 @@ html:not([data-view="library"]) .container > :is(.vfx-notice, .gl-notice) { marg
 .snd-screen[hidden] { display: none !important; }
 .snd-screen .snd-make { height: 36px !important; }   /* the KO Editor's Install height: one height for the page's action */
 /* scoped to this page, so the shared head's title row and narrow-window rows never apply */
-section.snd-screen .lo-screen-head.snd-toolbar { padding: 20px 4px 16px; grid-template-columns: minmax(160px, 360px) minmax(max-content, 1fr); grid-template-areas: "search tools"; }   /* the search gives way, never the buttons */
+section.snd-screen .lo-screen-head.snd-toolbar { padding: 20px 0 16px; grid-template-columns: minmax(160px, 360px) minmax(max-content, 1fr); grid-template-areas: "search tools"; }   /* the search gives way, never the buttons */
 section.snd-screen .snd-toolbar .lo-head-tools { justify-content: flex-end; min-width: 0; gap: 8px; }
 section.snd-screen .snd-toolbar .snd-total { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.snd-toolbar .lo-head-tools .lo-text-btn { height: 36px !important; min-height: 0 !important; padding: 0 16px !important; font-size: 13px !important; font-weight: 500 !important; }
+.snd-toolbar .lo-head-tools .lo-text-btn { height: 36px !important; min-height: 0 !important; padding: 0 12px !important; font-size: 13px !important; font-weight: 500 !important; }
+.snd-toolbar .lo-head-tools .lo-text-btn.is-primary { padding: 0 16px !important; }
 .snd-toolbar .snd-add-folder svg { flex: none; color: var(--text-secondary); }
-.snd-screen .lo-body.snd { flex: 1; min-height: 0; display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 0; padding: 0 4px; overflow: hidden; }
+.snd-screen .lo-body.snd { flex: 1; min-height: 0; display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 0; padding: 0; overflow: hidden; }
 @media (max-width: 1000px) { .snd-screen .lo-body.snd { grid-template-columns: 200px minmax(0, 1fr); } }
-.snd-side { display: flex; flex-direction: column; gap: 12px; padding: 12px 8px 8px 0; min-height: 0; overflow-y: auto; border-right: 1px solid var(--panel-border);   /* one scroll for both sections, or a short window shows one group */
+.snd-side { display: flex; flex-direction: column; gap: 12px; padding: 12px 8px 8px; min-height: 0; overflow-y: auto; border-right: 1px solid var(--panel-border);   /* one scroll for both sections, or a short window shows one group */
   scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.12) transparent; }
 .snd-rail-section { display: flex; flex-direction: column; flex: none; }
-.snd-rail-label { display: flex; align-items: center; height: 32px; padding: 0 8px; font-size: 14px; font-weight: 600; color: var(--text-primary); }
+.snd-rail-label { display: flex; align-items: center; height: 32px; padding: 0 8px; font-size: 14px; font-weight: 600; color: var(--text-secondary); }
 .snd-groups { display: flex; flex-direction: column; gap: 2px; }
 .snd-groups .snd-group { flex: none; }
 .snd-group { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 0 !important; height: 32px !important; padding: 0 8px !important;
@@ -1184,7 +1185,7 @@ section.snd-screen .snd-toolbar .snd-total { min-width: 0; overflow: hidden; tex
 /* the kit's help and Make mod's locked note: one row under the head, which then keeps the head's hairline under both */
 section.snd-screen .snd-toolbar:has(+ .snd-notes:not(:empty)) { border-bottom-color: transparent; }
 .snd-notes:empty { display: none; }
-.snd-notes { display: flex; align-items: center; gap: 16px; padding: 0 4px 12px; border-bottom: 1px solid var(--panel-border); animation: t-rise-in var(--reveal-dur) var(--reveal-ease) backwards; }
+.snd-notes { display: flex; align-items: center; gap: 16px; padding: 0 0 12px; border-bottom: 1px solid var(--panel-border); animation: t-rise-in var(--reveal-dur) var(--reveal-ease) backwards; }
 html[data-motion="off"] .snd-notes { animation: none; }
 .snd-kit-note, .snd-note { margin: 0; min-width: 0; font-size: 12px; line-height: 1.5; color: var(--text-secondary); }
 .snd-note { margin-left: auto; text-align: right; }   /* under Make mod at the head's end */
@@ -1303,7 +1304,7 @@ html[data-motion="off"] .snd-notes { animation: none; }
 .lo-no-match { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 64px 16px; text-align: center; }
 .lo-no-match p { margin: 0; font-size: 14px; color: var(--text-secondary); }
 .lo-no-match .lo-first-actions { justify-content: center; }
-.lo-text-btn.is-primary { background: var(--accent-primary) !important; border-color: var(--accent-primary) !important; color: #fff !important; }
+.lo-text-btn.is-primary { padding: 0 16px !important; background: var(--accent-primary) !important; border-color: var(--accent-primary) !important; color: #fff !important; }
 /* hover like every other blue button (.btn-primary): the quiet button's dark hover outranked the blue (the KO Editor's Install) */
 .lo-text-btn.is-primary:hover:not(:disabled) { border-color: color-mix(in srgb, var(--accent-primary), white 15%) !important;
   background: linear-gradient(135deg, color-mix(in srgb, var(--accent-primary), white 15%), color-mix(in srgb, var(--accent-primary), white 35%)), var(--accent-primary) !important; }
@@ -1539,7 +1540,7 @@ html[data-view="library"] .container > .main-panels { animation: t-page-from-rig
 .has-seg-pill > :is([aria-pressed="true"], [aria-checked="true"], .active) { background: transparent !important; }
 .has-seg-pill.segmented-control .segment-btn.active { background: transparent !important; }   /* beats theme.css .segmented-control .segment-btn.active */
 .has-seg-pill.ob-seg { --seg-pill: rgba(255, 255, 255, 0.07); }
-.has-seg-pill.segmented-control::before { border-radius: 4px; }
+.has-seg-pill.segmented-control::before { border-radius: 6px; }
 html[data-motion="off"] .has-seg-pill::before { transition: none !important; }
 @keyframes t-swap-in { from { opacity: 0; filter: blur(var(--icon-swap-blur)); } }
 /* the old picture sinks back as the new one slides in over it, from the side the turn goes */
@@ -3148,7 +3149,13 @@ html[data-motion="off"] .ct-pop, html[data-motion="off"] .ct-btn svg { animation
 .mod-rows > .mod-row:first-child { border-top-left-radius: 9px; border-top-right-radius: 9px; }
 .mod-rows > .mod-row:last-child { border-bottom-left-radius: 9px; border-bottom-right-radius: 9px; }
 .combined-input-group .action-btn { border-radius: 4px !important; }
-.segmented-control .segment-btn { border-radius: 4px !important; }
+.segmented-control { padding: 2px !important; gap: 2px !important; }
+:root .btn-primary { border-radius: var(--quiet-radius, 8px); }   /* :root outranks SettingsPanel.css, a lazy chunk that loads later */
+.tools-modal .tools-grid { grid-auto-rows: 1fr; }   /* every card one height, as in the other card grids */
+.tools-modal .tools-grid .tool-card { padding: 16px; border-radius: 12px; }
+.tools-modal .tool-card-title { font-size: 16px; }
+.tools-modal :is(.tool-card-sub, .tool-card-status) { font-size: 12px; }
+.segmented-control .segment-btn { border-radius: 6px !important; }
 
 /* the panel color is the track's own color in black themes, so the picked fill needs its own */
 .segmented-control .segment-btn { transition: background-color 150ms ease, color 150ms ease !important; }
