@@ -13,13 +13,13 @@
 /* the side columns: flat on the page like the Library's sidebar. No hairline toward the stage: its own box sets it apart */
 .ko-col { display: flex; flex-direction: column; min-height: 0; }
 .ko-col-head { display: flex; align-items: center; justify-content: space-between; min-height: 32px; padding: 0 8px 8px; box-sizing: border-box; }
-.ko-heroes { padding: 12px 8px 8px; }   /* the Library sidebar's insets */
-.ko-colors { padding: 12px 0 0 16px; }
+.ko-heroes { padding: 0 8px 8px; }   /* the grid already starts 24px down, so its title lines up with the other rails' */
+.ko-colors { padding: 12px 0 0 16px; }   /* its Install card tops out level with the stage */
 .ko-colors .ko-col-head { padding-right: 0; }
 
-.ko-search { display: flex; align-items: center; gap: 8px; height: 36px; margin: 0 0 8px; padding: 0 8px 0 10px; box-sizing: border-box; border: 1px solid var(--panel-border);
+.ko-search { display: flex; align-items: center; gap: 8px; height: 36px; margin: 0 0 8px; padding: 0 12px; box-sizing: border-box; border: 1px solid var(--panel-border);
   border-radius: 8px; background: var(--field-bg); color: var(--text-secondary); transition: border-color 150ms ease; }
-.ko-search input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; color: var(--text-primary); font: inherit; font-size: 14px; }
+.ko-search input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; color: var(--text-primary); font: inherit; font-size: 13px; }
 .ko-search input::placeholder { color: var(--text-secondary); }
 .ko-hero-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; }   /* the scrollbar is the app's own (theme.css), not scrollbar-width: that brings the arrows back */
 .ko-hero { display: flex; align-items: center; gap: 8px; height: 32px; min-height: 32px; flex: none; padding: 0 8px; border: 0; border-radius: 6px; background: transparent;
@@ -56,7 +56,7 @@
 
 .ko-transport { display: flex; align-items: center; gap: 12px; height: 36px; margin-top: 12px; padding: 0 16px 18px; box-sizing: content-box; }
 /* play and pause: the icon alone, swapping in place (transitions.dev icon swap) */
-.ko-play { display: inline-grid; place-items: center; width: 36px; height: 36px; flex: none; box-sizing: border-box; border: 1px solid rgba(255, 255, 255, 0.09); border-radius: var(--quiet-radius, 8px); background: transparent; color: var(--text-primary); cursor: pointer;
+.ko-play { display: inline-grid; place-items: center; width: 36px; height: 36px; flex: none; box-sizing: border-box; border: 1px solid var(--panel-border); border-radius: var(--quiet-radius, 8px); background: transparent; color: var(--text-primary); cursor: pointer;
   transition: background-color 150ms ease, transform 150ms ease; }
 .ko-play:hover:not(:disabled) { background: var(--quiet-hover); border-color: rgba(255, 255, 255, 0.14); }   /* outlined like the app's quiet buttons */
 .ko-play:active:not(:disabled) { transform: scale(0.92); }
@@ -124,7 +124,7 @@
 .ko-out { display: flex; flex-direction: column; gap: 12px; padding: 16px; margin-bottom: 16px; border: 1px solid var(--panel-border); border-radius: 12px; }
 .ko-out .ko-label { margin-bottom: -6px; }
 .ko-input { height: 36px; padding: 0 12px; box-sizing: border-box; border: 1px solid var(--panel-border); border-radius: 8px; background: var(--field-bg); color: var(--text-primary);
-  font: inherit; font-size: 14px; transition: border-color 150ms ease; }
+  font: inherit; font-size: 13px; transition: border-color 150ms ease; }
 /* while it works: quiet, the step's words shimmering, never the dimmed disabled look. Done: green words and a check, no box */
 .lo-text-btn.ko-install.is-working { background: transparent !important; border-color: var(--panel-border) !important; color: var(--text-secondary) !important; opacity: 1 !important; cursor: default; }
 .lo-text-btn.ko-install { display: inline-flex !important; align-items: center; justify-content: center; gap: 8px; height: 36px !important; font-weight: 600 !important; }   /* the Library's Install height */
