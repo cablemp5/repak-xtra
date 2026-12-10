@@ -1339,7 +1339,6 @@ html[data-motion="off"] .snd-notes { animation: none; }
 .lp-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; }
 .lp-switch { display: inline-flex; align-items: center; gap: 8px; margin-right: 8px; font-size: var(--fs-body); font-weight: 600; font-variant-numeric: tabular-nums; }
 .lp-switch-state { display: inline-flex; align-items: center; gap: 8px; }
-.lp-switch-state .lo-on-dot { margin: 0; }
 .lp-head-note { font-size: var(--fs-small); font-weight: 400; } /* In this loadout: how many of its mods are not installed */
 .lp-switch .repakx-switch-control { height: 24px !important; min-height: 0 !important; }
 .lp-section .lo-group-head { margin-bottom: 12px; }

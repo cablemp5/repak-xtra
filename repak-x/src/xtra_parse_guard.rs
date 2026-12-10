@@ -90,7 +90,7 @@ pub fn reading(path: &Path, fingerprint: &str) -> Result<Reading, String> {
         let skipped = &mut s.as_mut().unwrap().0;
         match skipped.get(&key(path)) {
             Some((_, fp)) if fp == fingerprint => {
-                return Err(format!("Could not be read: {} closed repakxtra the last time it was read, so it is skipped until it changes", path.display()));
+                return Err(format!("Could not be read: {} closed repakxtra twice while it was read, so it is skipped until it changes", path.display()));
             }
             Some(_) => {
                 // changed since (a fixed copy): read it again
