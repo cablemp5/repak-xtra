@@ -37,11 +37,11 @@ const listDelta = (a: Applied, k: string) => {
 }
 const patchList = (cur: unknown, drop: unknown[], put: unknown[]) => {
   const have = isList(cur) ? cur : []
-  return [...have.filter(x => !drop.includes(x)), ...put.filter(x => !have.includes(x))].sort()
+  return [...have.filter(x => !drop.includes(x)), ...put.filter(x => !have.includes(x))]
 }
 
 /** the rows with each change made (the row still at its old path; one already moved is left as it is, and a move onto a path another row has now is left out) */
-export function applyRows<T extends Row>(rows: T[], applied: readonly Applied[]): T[] {
+export function applyRows<T extends Row>(rows: T[], applied: readonly Applied[], done = false): T[] {
   if (!applied.length) return rows
   const by = new Map(applied.map(a => [a.from, a]))
   const taken = new Set(rows.filter(r => !by.has(r.path) || by.get(r.path)!.at.toLowerCase() === r.path.toLowerCase()).map(r => r.path.toLowerCase()))
@@ -51,7 +51,7 @@ export function applyRows<T extends Row>(rows: T[], applied: readonly Applied[])
     if (!a) return r
     const to = a.at.toLowerCase()
     if (to !== r.path.toLowerCase()) {
-      if (taken.has(to)) return r
+      if (taken.has(to) && !done) return r
       taken.add(to)
     }
     changed = true
@@ -59,7 +59,10 @@ export function applyRows<T extends Row>(rows: T[], applied: readonly Applied[])
     for (const k of Object.keys(a.set)) if (listField(a, k)) { const d = listDelta(a, k); out[k] = patchList(r[k], d.del, d.add) }
     return out as T
   })
-  return changed ? next : rows
+  if (!changed) return rows
+  if (!done) return next
+  const moved = new Set(applied.map(a => a.at.toLowerCase()))
+  return next.filter((r, i) => rows[i] !== r || !moved.has(r.path.toLowerCase())) // a done move took the place of a row there (Replace)
 }
 
 /** puts back each change whose row still shows it (a list field gives back only its own part, a path another row has now is not taken back) */
@@ -179,7 +182,7 @@ export function withPending<T extends Row>(rows: T[], listing?: object): T[] {
   let r = rows
   for (const p of pending) {
     if (p.doneAt !== undefined && asked > p.doneAt) { pending.delete(p); continue } // read after the change: it shows it
-    if (p.set) r = applyRows(r, p.set)
+    if (p.set) r = applyRows(r, p.set, p.doneAt !== undefined)
     if (p.drop) r = applyDrop(r, p.drop)
   }
   return r
@@ -310,6 +313,18 @@ if (import.meta.env.DEV) {
     const reused = revertRows([{ path: 'M\\E.pak' }, { path: 'M\\D.pak' }], h.applied)
     console.assert(reused.filter(r => r.path === 'M\\D.pak').length === 1, 'a revert does not take a path another row has')
     h.undo()
+  }
+  {
+    // a done move onto a row's path (Replace) takes its place on an older list, and tags keep the order they have
+    const early = {}
+    markListing(early)
+    const h = changeRows([{ path: 'M\\P.pak' }], [{ path: 'M\\P.pak', set: { path: 'M\\PQ.pak' } }])
+    settleRow('M\\PQ.pak', 'M\\P2.pak') // Replace: the backend put it where another row was
+    h.done()
+    console.assert(withPending([{ path: 'M\\P.pak' }, { path: 'M\\P2.pak' }], early).length === 1, 'a replaced row goes on an older list')
+    const t = changeRows([{ path: 'M\\U.pak', custom_tags: ['b', 'a'] }], [{ path: 'M\\U.pak', set: { custom_tags: ['a', 'b', 'c'] } }])
+    console.assert(same(withPending([{ path: 'M\\U.pak', custom_tags: ['b', 'a'] }])[0]?.custom_tags, ['b', 'a', 'c']), 'tags keep the order they have')
+    t.undo()
   }
   {
     // a rename lands at another path than predicted: an older list read replays the real one, and a later change follows it
