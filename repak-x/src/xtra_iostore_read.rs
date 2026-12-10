@@ -1,6 +1,4 @@
-//! repakxtra: reads IoStore containers (.utoc and .ucas) directly: the file list of a container, one chunk at a time
-//! (AES and Oodle), package names and imports, and textures to PNG. Anything it cannot prove gives None, so a caller
-//! falls back to UAssetTool.
+//! repakxtra: reads IoStore containers directly, and anything it cannot prove gives None so a caller falls back to UAssetTool.
 #![allow(dead_code)] // a reader whose callers come one feature at a time
 
 use std::collections::HashMap;
@@ -57,8 +55,7 @@ fn decrypt(key: &[u8; 32], data: &mut [u8]) {
     }
 }
 
-/// The game's containers in the Paks folder (not its subfolders): base containers first, then patches oldest first,
-/// so a later one wins a path or chunk, as in the game.
+/// Base containers first, then patches oldest first, so a later one wins a path or chunk, as in the game.
 pub(crate) fn game_containers(paks: &Path) -> Vec<PathBuf> {
     let mut all: Vec<PathBuf> = std::fs::read_dir(paks).into_iter().flatten().flatten().map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("utoc")) && p.with_extension("ucas").is_file())
@@ -91,8 +88,7 @@ fn numbers_padded(name: &str) -> String {
 /// A file of a container's directory index.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ContainerFile {
-    /// The path as UAssetTool lists it (utoc_utils::list_raw): the mount point without its leading "../", then the
-    /// folders and the file name, in the container's own case.
+    /// The path as UAssetTool's utoc_utils::list_raw lists it: mount point without "../", in the container's own case.
     pub raw: String,
     /// The table entry of its chunk.
     pub entry: u32,
@@ -122,11 +118,16 @@ pub(crate) struct Container {
 
 impl Container {
     pub(crate) fn open(utoc: &Path, key: &[u8; 32]) -> Result<Container, String> {
-        let stamp = file_stamp(utoc).ok_or_else(|| format!("{} could not be read", utoc.display()))?;
-        let buf = std::fs::read(utoc).map_err(|e| format!("{}: {e}", utoc.display()))?;
+        // the .ucas is stamped first and the .utoc's stamp and bytes come from one handle, so a file swapped meanwhile fails its check
+        let ucas_stamp = file_stamp(&utoc.with_extension("ucas"));
+        let err = |e: std::io::Error| format!("{}: {e}", utoc.display());
+        let mut f = File::open(utoc).map_err(err)?;
+        let m = f.metadata().map_err(err)?;
+        let mut buf = Vec::new();
+        f.read_to_end(&mut buf).map_err(err)?;
         let mut c = Self::parse(utoc, &buf, key).ok_or_else(|| format!("{} could not be read", utoc.display()))?;
-        c.stamp = stamp;
-        c.ucas_stamp = file_stamp(&c.ucas);
+        c.stamp = (m.len(), m.modified().ok());
+        c.ucas_stamp = ucas_stamp;
         Ok(c)
     }
 
@@ -215,7 +216,7 @@ impl Container {
             return Some(ids);
         }
         let raw = self.toc_at(self.ids_at as u64, self.entries * 12)?;
-        let ids = raw.as_chunks::<12>().0.iter().enumerate().map(|(i, c)| (*c, i as u32)).collect();
+        let ids = raw.as_chunks::<12>().0.iter().zip(0u32..).map(|(c, i)| (*c, i)).collect();
         Some(self.ids.get_or_init(|| ids))
     }
 
@@ -237,6 +238,7 @@ impl Container {
         self.read_entry(self.entry_of(id)?, key)
     }
 
+    #[allow(clippy::cast_possible_truncation)] // the app ships 64-bit only, and block and chunk sizes are capped first
     fn read(&self, offset: u64, len: u64, key: &[u8; 32]) -> Option<Vec<u8>> {
         if len == 0 {
             return None;
@@ -309,8 +311,7 @@ impl Container {
     }
 }
 
-/// The directory index as plain bytes. Some tools mark a container encrypted but leave its index plain, so a plain
-/// index that reads is kept, as UAssetTool does.
+/// Some tools mark a container encrypted but leave its index plain, so a plain index that reads is kept, as UAssetTool does.
 fn plain_dir(mut dir: Vec<u8>, encrypted: bool, key: &[u8; 32]) -> Vec<u8> {
     if encrypted && !dir.is_empty() && walk(&dir, &mut |_, _| {}).is_none() {
         let whole = dir.len() / 16 * 16;
@@ -322,14 +323,6 @@ fn plain_dir(mut dir: Vec<u8>, encrypted: bool, key: &[u8; 32]) -> Vec<u8> {
 fn file_stamp(path: &Path) -> Option<(u64, Option<std::time::SystemTime>)> {
     let m = std::fs::metadata(path).ok()?;
     Some((m.len(), m.modified().ok()))
-}
-
-fn read_at(path: &Path, at: u64, len: usize) -> Option<Vec<u8>> {
-    let mut f = File::open(path).ok()?;
-    f.seek(SeekFrom::Start(at)).ok()?;
-    let mut out = vec![0u8; len];
-    f.read_exact(&mut out).ok()?;
-    Some(out)
 }
 
 fn fstring(b: &[u8], o: &mut usize) -> Option<String> {
@@ -379,8 +372,7 @@ fn walk(b: &[u8], each: &mut dyn FnMut(String, u32)) -> Option<()> {
     if root.len() > MAX_PATH {
         return None;
     }
-    // every path is short and all of them together stay a small multiple of the index, so a damaged one cannot
-    // run memory away
+    // all paths together stay a small multiple of the index, so a damaged one cannot run memory away
     let mut budget = b.len().saturating_mul(32).saturating_add(1 << 20);
     let mut spend = |n: usize| -> Option<()> {
         budget = budget.checked_sub(n).filter(|_| n <= MAX_PATH)?;
@@ -423,8 +415,7 @@ fn walk(b: &[u8], each: &mut dyn FnMut(String, u32)) -> Option<()> {
     Some(())
 }
 
-/// The lookup form of a raw path: lowercase, no "..", the project's Content folder as /game, a plugin's Content folder
-/// as /<plugin>, and no .uasset or .umap. Also takes /Game paths and object paths (/Game/A/B.B).
+/// Lowercase, Content as /game or /<plugin>, no extension. Also takes /Game paths and object paths (/Game/A/B.B).
 pub(crate) fn lookup_key(path: &str) -> String {
     let lower = path.replace('\\', "/").to_lowercase();
     let mut parts: Vec<&str> = Vec::new();
@@ -456,7 +447,7 @@ pub(crate) fn lookup_key(path: &str) -> String {
     }
     // an object path: the part after the last dot of the file name
     if let Some(slash) = out.rfind('/') {
-        if let Some(dot) = out[slash..].find('.') {
+        if let Some(dot) = out.get(slash..).and_then(|s| s.find('.')) {
             out.truncate(slash + dot);
         }
     }
@@ -478,12 +469,13 @@ pub(crate) struct Index {
 
 impl Index {
     /// The containers in the order given (later wins). A container that cannot be read is an error.
+    #[allow(clippy::case_sensitive_file_extension_comparisons)] // the name is lowercased first
     pub(crate) fn open<P: AsRef<Path>>(utocs: impl IntoIterator<Item = P>, key: &[u8; 32]) -> Result<Index, String> {
         let mut index = Index { containers: Vec::new(), packages: HashMap::new() };
         for utoc in utocs {
             let utoc = utoc.as_ref();
             let c = Container::open(utoc, key)?;
-            let at = index.containers.len() as u32;
+            let at = u32::try_from(index.containers.len()).map_err(|_| "too many containers".to_string())?;
             let packages = &mut index.packages;
             if !c.dir.is_empty() {
                 walk(&c.dir, &mut |raw, entry| {
@@ -557,8 +549,7 @@ impl Index {
     }
 }
 
-/// The start of a zen package (UE 5.3): bHasVersioningInfo, HeaderSize, Name, PackageFlags, CookedHeaderSize, then
-/// seven offsets, the last ImportedPackageNamesOffset.
+/// A UE 5.3 zen package summary: five fields, then seven offsets, the last ImportedPackageNamesOffset.
 const SUMMARY: usize = 52;
 
 /// A zen package's name map, None when the header is not the one checked here.
@@ -625,15 +616,14 @@ fn name_batch(b: &[u8], o: &mut usize) -> Option<Vec<String>> {
     Some(out)
 }
 
-/// The pixels of a texture whose first mip is stored in the package itself: width, height, RGBA. Checked by the sizes
-/// the package repeats after the mip, so another layout gives None, never a wrong picture.
+/// Width, height, and RGBA of an inline first mip, checked by the sizes repeated after it, so another layout gives None.
 pub(crate) fn texture(pkg: &[u8]) -> Option<(usize, usize, Vec<u8>)> {
     // a package of more than one texture: which one is the picture is not proved here
     if pkg.windows(4).filter(|w| *w == b"\0PF_").count() > 1 {
         return None;
     }
     for (name, block) in [("PF_BC7", 16), ("PF_DXT5", 16), ("PF_DXT1", 8), ("PF_B8G8R8A8", 0)] {
-        let mut tag = ((name.len() + 1) as i32).to_le_bytes().to_vec();
+        let mut tag = i32::try_from(name.len() + 1).ok()?.to_le_bytes().to_vec();
         tag.extend_from_slice(name.as_bytes());
         tag.push(0);
         let Some(p) = pkg.windows(tag.len()).position(|w| w == tag) else { continue };
@@ -677,7 +667,7 @@ pub(crate) fn texture(pkg: &[u8]) -> Option<(usize, usize, Vec<u8>)> {
 pub(crate) fn texture_png(pkg: &[u8]) -> Option<Vec<u8>> {
     let (w, h, rgba) = texture(pkg)?;
     let mut out = Vec::new();
-    let mut enc = png::Encoder::new(&mut out, w as u32, h as u32);
+    let mut enc = png::Encoder::new(&mut out, u32::try_from(w).ok()?, u32::try_from(h).ok()?);
     enc.set_color(png::ColorType::Rgba);
     enc.set_depth(png::BitDepth::Eight);
     enc.set_compression(png::Compression::Fast);
@@ -729,13 +719,12 @@ fn load_oodle() -> Option<Decompress> {
         let f = GetProcAddress(lib, c"OodleLZ_Decompress".as_ptr().cast());
         (!f.is_null()).then(|| std::mem::transmute::<*mut c_void, Decompress>(f))
     };
-    // the copy UAssetTool already loaded, when its file is a pinned build
     // SAFETY: a C wide string and a buffer of the size passed
     unsafe {
-        let module = GetModuleHandleW(wide(OODLE_DLL.as_ref()).as_ptr());
+        let module = GetModuleHandleW(wide(OODLE_DLL.as_ref()).as_ptr()); // the copy UAssetTool loaded, if a pinned build
         if !module.is_null() {
             let mut name = vec![0u16; 1024];
-            let n = GetModuleFileNameW(module, name.as_mut_ptr(), name.len() as u32) as usize;
+            let n = GetModuleFileNameW(module, name.as_mut_ptr(), 1024) as usize;
             if n > 0 && n < name.len() && known_oodle(Path::new(&std::ffi::OsString::from_wide(&name[..n]))) {
                 if let Some(f) = export(module) {
                     return Some(f);
