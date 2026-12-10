@@ -3211,7 +3211,7 @@ html[data-motion="off"] .setting-sub, html[data-motion="off"] .bulk-actions-tool
 .bi-icon { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: var(--quiet-radius);
   background: var(--field-bg); color: var(--text-secondary); }
 /* blue only for a working build: an on switch still waiting for one keeps the quiet icon */
-.bi-item.is-on .bi-icon { color: var(--accent-primary); background: rgba(52, 107, 241, 0.12); }
+.bi-item.is-on .bi-icon { color: var(--accent-primary); background: color-mix(in srgb, var(--accent-base), transparent 88%); }
 .bi-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .bi-name { font-size: 13px; font-weight: 600; color: var(--text-primary); }
 /* in the game, but some files wait for the game's new USMAP (BuiltinMods.tsx partialText): a yellow tag by the name */
@@ -3238,11 +3238,11 @@ html[data-motion="off"] .setting-sub, html[data-motion="off"] .bulk-actions-tool
 /* the Library's built-in rows: a blue Built-in badge that opens the row on Home, no checkbox (never in a bulk action) */
 /* badge buttons keep the badge's size (buttons get a 36px minimum app-wide) */
 button.mod-type-badge { display: inline-flex; align-items: center; min-height: 0 !important; height: 24px !important; padding: 0 8px !important; font-size: 11px !important; line-height: normal; font-family: inherit; }
-.mod-type-badge.builtin-badge { color: #8fb0ff; border-color: rgba(52, 107, 241, 0.45); background: rgba(52, 107, 241, 0.12); cursor: pointer; font-weight: 600; }
-.mod-type-badge.builtin-badge:hover { background: rgba(52, 107, 241, 0.22); color: #fff; }
+.mod-type-badge.builtin-badge { color: color-mix(in srgb, var(--accent-primary), white 45%); border-color: color-mix(in srgb, var(--accent-primary), transparent 55%); background: color-mix(in srgb, var(--accent-primary), transparent 88%); cursor: pointer; font-weight: 600; }
+.mod-type-badge.builtin-badge:hover { background: color-mix(in srgb, var(--accent-primary), transparent 78%); color: #fff; }
 /* the Library's built-in icon: the Loadouts screen's colors (.bi-icon), blue for a working build, else gray */
 .builtin-icon { display: inline-grid !important; place-items: center; flex: none; border-radius: 50%; color: var(--text-secondary); background: var(--field-bg); }
-.builtin-icon.is-on { color: var(--accent-primary); background: rgba(52, 107, 241, 0.12); }
+.builtin-icon.is-on { color: var(--accent-primary); background: color-mix(in srgb, var(--accent-base), transparent 88%); }
 /* Needs VFX update opens the VFX Updater */
 .mod-type-badge.broken-badge.is-action { cursor: pointer; font-weight: 600; }
 .mod-type-badge.broken-badge.is-action:hover { filter: brightness(1.25); }
