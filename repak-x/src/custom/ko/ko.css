@@ -120,9 +120,9 @@
 .ko-reset:hover:not(:disabled) { background: var(--quiet-active); color: var(--text-primary); }
 .ko-reset:disabled { opacity: 0.35; cursor: default; }
 
-.ko-out { display: flex; flex-direction: column; gap: 12px; padding: 16px 0 0 8px; margin-top: 8px; border-top: 1px solid var(--panel-border); }
+/* the section card's look (.su-card), first in the column so Install never scrolls away under a long color list */
+.ko-out { display: flex; flex-direction: column; gap: 12px; padding: 16px; margin-bottom: 16px; border: 1px solid var(--panel-border); border-radius: 12px; }
 .ko-out .ko-label { margin-bottom: -6px; }
-.ko-out { padding-bottom: 8px; }
 .ko-input { height: 36px; padding: 0 12px; box-sizing: border-box; border: 1px solid var(--panel-border); border-radius: 8px; background: var(--field-bg); color: var(--text-primary);
   font: inherit; font-size: 14px; transition: border-color 150ms ease; }
 /* while it works: quiet, the step's words shimmering, never the dimmed disabled look. Done: green words and a check, no box */
@@ -179,7 +179,7 @@ html[data-motion="off"] .ko-random-more .lo-new-chev { transition: none; }
 .ko .ko-hero-group:first-child .ko-group-head, .ko .ko-roles > .ko-group-head:first-child { margin-top: 0; }
 .ko .ko-roles { gap: 0; }
 .ko .ko-roles > .ko-role, .ko .ko-roles > .ko-role.is-ghost { min-height: 40px; border-radius: 0; border-bottom: 1px solid var(--panel-border); }
-.ko .ko-roles > .ko-role:last-child { border-bottom: 0; }   /* the Output block under the list has its own hairline */
+.ko .ko-roles > .ko-role:last-child { border-bottom: 0; }   /* the list ends at the column's bottom */
 .ko .ko-role-name { font-weight: 400; }
 .ko .ko-hex { height: 36px; border-radius: 8px; }
 .ko .ko-reset { width: 36px; height: 36px; border-radius: 8px; }
