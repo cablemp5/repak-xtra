@@ -39,7 +39,7 @@ fn direct_utoc(utoc: &Path) -> Option<Vec<UtocFileEntry>> {
     let entries = c.unique_entries()?;
     files.sort_by_key(|f| f.entry);
     if files.is_empty()
-        || files.iter().any(|f| f.entry as usize >= entries || f.raw.starts_with("Game/"))
+        || files.iter().any(|f| f.entry as usize >= entries || f.raw.starts_with("Game/") || f.raw.starts_with('/'))
         || files.windows(2).any(|w| w[0].entry == w[1].entry)
     {
         return None;
