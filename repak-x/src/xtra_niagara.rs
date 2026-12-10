@@ -647,7 +647,7 @@ pub(crate) async fn older_usmaps(build: u64, made: Option<u64>) -> Vec<OlderUsma
 }
 
 /// Every mappings file there is, here or in the depot, with a build under `build`: (build, name, URL), newest first, one per build.
-/// None when that is not known: `build` is past DEPOT_KNOWN and the depot's list cannot be had. The depot adds builds in order,
+/// None when that is not known: `build` is past the build after DEPOT_KNOWN's newest and the depot's list cannot be had. The depot adds builds in order,
 /// so DEPOT_KNOWN has every one before its newest, and no search goes on with a list that may lack the newest ones.
 async fn mappings_before(build: u64) -> Option<Vec<(u64, String, Option<String>)>> {
     let dir = crate::vfx_updater::commands::managed_usmap_dir();
@@ -661,7 +661,7 @@ async fn mappings_before(build: u64) -> Option<Vec<(u64, String, Option<String>)
         })
         .collect();
     let known: Vec<(u64, String, String)> = depot_known().collect();
-    let listed = if known.iter().any(|(b, ..)| *b >= build) { known } else { known.into_iter().chain(depot_usmaps().await.ok()?).collect() };
+    let listed = if known.iter().any(|(b, ..)| *b + 1 >= build) { known } else { known.into_iter().chain(depot_usmaps().await.ok()?).collect() };
     all.extend(listed.into_iter().filter(|(b, ..)| *b < build).map(|(b, name, url)| (b, name, Some(url))));
     Some(newest_per_build(all, |name| dir.join(name).is_file()))
 }

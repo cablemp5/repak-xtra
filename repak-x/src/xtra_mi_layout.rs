@@ -160,9 +160,10 @@ enum Told {
 }
 
 /// Of a file read whole by today's USMAP (`today`) or not (None), what the older decode `j` tells. `two`: a newer older USMAP read
-/// it whole with other values than today's and nothing told which is right. That stays so: an older one that reads it as
-/// today's do, or not whole, says nothing of the newer layout, so it never makes the file today's. Pure.
-fn tell(today: Option<&Value>, j: &Value, game: Option<&Value>, moved: &HashSet<String>, age: Age, two: Option<u64>) -> Told {
+/// it whole with other values than today's and nothing told which is right (its build), and whether one since read it as today's
+/// do or not whole (held). That stays untold: such an older one says nothing of the newer layout, so it never makes the file
+/// today's, and once one held it no even older reading makes it old either (the search stopped there before). Pure.
+fn tell(today: Option<&Value>, j: &Value, game: Option<&Value>, moved: &HashSet<String>, age: Age, two: Option<(u64, bool)>) -> Told {
     // read whole today and not with this USMAP: today's layout is right, unless a newer older one read it whole as well
     let Some(then) = decoded(j, moved) else {
         return match (today, two) {
@@ -178,6 +179,7 @@ fn tell(today: Option<&Value>, j: &Value, game: Option<&Value>, moved: &HashSet<
     match today.map(|t| old_reading_right(t, j, game).or(repair_preference(age))) {
         Some(Some(false)) => Told::Settled, // both read whole and today's reading is the right one
         Some(None) => Told::Two,            // nothing tells which is: it stays untold
+        _ if two.is_some_and(|(_, held)| held) => Told::StillTwo,
         _ => Told::Rewritten,
     }
 }
@@ -257,7 +259,7 @@ pub(crate) async fn relayout(usmap: &str, mod_extract: &Path, rels: &[String], a
         }
     }
     // (package, today's decode when it read whole, the build of an older USMAP that read it whole with other values and nothing told which is right)
-    let mut pending: Vec<(String, Option<Value>, Option<u64>)> = rels
+    let mut pending: Vec<(String, Option<Value>, Option<(u64, bool)>)> = rels
         .iter()
         .filter_map(|r| {
             // (a path listed twice finds the map empty the second time and is read again, as each one used to be)
@@ -296,8 +298,8 @@ pub(crate) async fn relayout(usmap: &str, mod_extract: &Path, rels: &[String], a
         });
     let mut asked: Vec<String> = Vec::new();
     for candidate in older_usmaps(build, (made > 0).then_some(made)).await {
-        // what is left read whole in two layouts and no game copy tells which: no older USMAP can tell it, so none is asked
-        if pending.iter().all(|(r, _, two)| two.is_some() && game.get(r).and_then(overrides).is_none()) {
+        // what is left read whole in two layouts, held by an older one or with no game copy to tell which: no older USMAP can tell it
+        if pending.iter().all(|(r, _, two)| two.is_some_and(|(_, held)| held || game.get(r).and_then(overrides).is_none())) {
             break;
         }
         let Some(old) = candidate.fetch().await else {
@@ -366,14 +368,14 @@ pub(crate) async fn relayout(usmap: &str, mod_extract: &Path, rels: &[String], a
                 }
                 Told::Two => {
                     tally[2] += 1;
-                    left.push((r, today, two.or(this)));
+                    left.push((r, today, two.or(this.map(|b| (b, false)))));
                 }
                 Told::StillTwo => {
                     tally[3] += 1;
                     if tally[3] <= 3 {
-                        log::info!("[vfx relayout] {r}: {} reads it as today's do or not whole, {} read it whole with other values: untold", this.unwrap_or(0), two.unwrap_or(0));
+                        log::info!("[vfx relayout] {r}: {} reads it as today's do, not whole, or old after one that did, {} read it whole with other values: untold", this.unwrap_or(0), two.map_or(0, |t| t.0));
                     }
-                    left.push((r, today, two));
+                    left.push((r, today, two.map(|(b, _)| (b, true))));
                 }
                 Told::Settled => tally[0] += 1,
                 Told::Rewritten => {
@@ -657,14 +659,16 @@ mod tests {
         let (today, other) = (mi(true), mi(false));
         use Age::Unknown;
         assert_eq!(tell(Some(&today), &other, None, &moved, Unknown, None), Told::Two, "both whole, other values, nothing tells");
-        assert_eq!(tell(Some(&today), &other, None, &moved, Unknown, Some(4008108)), Told::Two);
+        assert_eq!(tell(Some(&today), &other, None, &moved, Unknown, Some((4008108, false))), Told::Two);
         assert_eq!(tell(Some(&today), &raw, None, &moved, Unknown, None), Told::Settled, "the newest older one does not read it: today's");
-        assert_eq!(tell(Some(&today), &raw, None, &moved, Unknown, Some(4008108)), Told::StillTwo, "an older one that does not read it says nothing of 4008108's");
+        assert_eq!(tell(Some(&today), &raw, None, &moved, Unknown, Some((4008108, false))), Told::StillTwo, "an older one that does not read it says nothing of 4008108's");
         assert_eq!(tell(Some(&today), &today, None, &moved, Unknown, None), Told::Settled, "read the same in both");
-        assert_eq!(tell(Some(&today), &today, None, &moved, Unknown, Some(4008108)), Told::StillTwo, "read as today's, not as 4008108's");
+        assert_eq!(tell(Some(&today), &today, None, &moved, Unknown, Some((4008108, false))), Told::StillTwo, "read as today's, not as 4008108's");
         assert_eq!(tell(None, &other, None, &moved, Unknown, None), Told::Rewritten, "only the older one reads it whole");
         assert_eq!(tell(None, &raw, None, &moved, Unknown, None), Told::Unread);
-        assert_eq!(tell(Some(&today), &other, Some(&other), &moved, Unknown, Some(4008108)), Told::Rewritten, "the game's copy matches the older reading");
+        assert_eq!(tell(Some(&today), &other, Some(&other), &moved, Unknown, Some((4008108, false))), Told::Rewritten, "the game's copy matches the older reading");
+        assert_eq!(tell(Some(&today), &other, Some(&other), &moved, Unknown, Some((4008108, true))), Told::StillTwo, "not after one that read it as today's: the search stopped there before");
+        assert_eq!(tell(None, &other, None, &moved, Unknown, Some((4008108, true))), Told::StillTwo);
         assert_eq!(tell(Some(&today), &other, None, &moved, Age::Newer, None), Told::Settled, "the updater's preference for a newer mod");
     }
 
