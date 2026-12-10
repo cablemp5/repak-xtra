@@ -1,5 +1,4 @@
-// repakxtra: rows change on click, before the backend answers. A failed change puts back exactly what it changed (a row
-// something else changed since is left alone), and a list read while a change is still out keeps the change.
+// repakxtra: rows change on click, a failure puts back only what it changed, and a list read meanwhile keeps the change
 import { flippedPath, modBase } from './loadoutIdentity'
 
 export type Row = { path: string; [k: string]: any }
@@ -12,8 +11,7 @@ export type Dropped<T extends Row = Row> = { row: T; index: number }
 
 const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b)
 
-/** what each change will do to the rows as they are now. Left out: a path no row has, and a move onto a path another row
- * already has (an on and an off copy, a name taken), since putting it back would then change that row too */
+/** each change against the rows now, leaving out a missing path or a move onto another row's path (undoing it would change that row) */
 export function planRows(rows: readonly Row[], changes: RowChange[]): Applied[] {
   const out: Applied[] = []
   const taken = new Set(rows.map(r => r.path.toLowerCase()))
@@ -162,8 +160,7 @@ export function withPending<T extends Row>(rows: T[], listing?: object): T[] {
   return r
 }
 
-/** after a change went through: the row at `at` gets the path the backend gave (Keep both adds a number) and `also`. A row
- * already at that path was replaced on disk (Replace), so it goes */
+/** a change went through: the row at `at` takes the backend's path and `also`, and a row already there (Replace) goes */
 export function settleRow(at: string, path: string, also: Record<string, unknown> = {}) {
   if (at === path && !Object.keys(also).length) return
   hooks?.rows(r => {
@@ -175,8 +172,7 @@ export function settleRow(at: string, path: string, also: Record<string, unknown
   if (at !== path) hooks?.move?.(at, path)
 }
 
-/** changes these rows now. done(): the backend did it. undo(only?): puts back every change, or those `only` picks (by old
- * path). settleSkipped(only?): a change left out at the start (its path was taken) that went through shows now */
+/** changes rows now: done() when the backend did it, undo(only?) puts back, settleSkipped(only?) shows a left-out change that went through */
 export function changeRows(rows: readonly Row[], changes: RowChange[]) {
   const applied = planRows(rows, changes)
   const skipped = changes.filter(c => !applied.some(a => a.from === c.path))
@@ -227,13 +223,13 @@ export function dropRows<T extends Row>(rows: readonly T[], paths: Iterable<stri
 if (import.meta.env.DEV) {
   const rows = [{ path: 'M\\A.pak', enabled: true }, { path: 'M\\B.bak_repak', enabled: false }, { path: 'M\\C.pak', enabled: true, tags: ['x'] }]
   const plan = planRows(rows, [{ path: 'M\\A.pak', set: { path: 'M\\A.bak_repak', enabled: false } }, { path: 'M\\C.pak', set: { tags: ['x', 'y'] } }, { path: 'M\\Gone.pak', set: { enabled: false } }])
-  console.assert(plan.length === 2 && plan[0].at === 'M\\A.bak_repak' && plan[0].prev.enabled === true, 'a plan keeps what was there, and skips a row that is not')
+  console.assert(plan.length === 2 && plan[0]?.at === 'M\\A.bak_repak' && plan[0]?.prev.enabled === true, 'a plan keeps what was there, and skips a row that is not')
   const on = applyRows(rows, plan)
-  console.assert(on[0].path === 'M\\A.bak_repak' && on[0].enabled === false && on[1] === rows[1] && same(on[2].tags, ['x', 'y']), 'changes land on their rows, others keep their identity')
+  console.assert(on[0]?.path === 'M\\A.bak_repak' && on[0]?.enabled === false && on[1] === rows[1] && same(on[2]?.tags, ['x', 'y']), 'changes land on their rows, others keep their identity')
   console.assert(same(revertRows(on, plan), rows), 'a revert puts back exactly what was changed')
   console.assert(same(revertRows(on, plan.slice(1)), [on[0], rows[1], rows[2]]), 'a partial revert leaves the change that went through')
   const since = on.map(r => (r.path === 'M\\C.pak' ? { ...r, tags: ['z'] } : r))
-  console.assert(revertRows(since, plan)[2].tags?.[0] === 'z', 'a row something else changed since is left alone')
+  console.assert(revertRows(since, plan)[2]?.tags?.[0] === 'z', 'a row something else changed since is left alone')
   console.assert(same(applyRows(on, plan), on), 'a change already made is not made twice')
   const dropped = planDrop(rows, ['M\\A.pak', 'M\\C.pak'])
   const left = applyDrop(rows, dropped)
@@ -243,7 +239,7 @@ if (import.meta.env.DEV) {
     && movedPath('C:\\M\\~mods\\A\\B\\x.pak', 'A/B', null) === 'C:\\M\\~mods\\x.pak' && movedPath('C:\\M\\~mods\\Q\\x.pak', 'A', null) === null, 'a move keeps the file name under the new folder')
   console.assert(underFolder('A/B', 'A', 'Z') === 'Z/B' && underFolder('AB', 'A', 'Z') === null && underFolder('A', 'A', 'P/A') === 'P/A', 'folder ids follow their folder')
   const tree = moveFolderTree([{ id: '~mods', name: '~mods', is_root: true, depth: 0 }, { id: 'A', name: 'A', depth: 1, parent_id: '~mods' }, { id: 'A/B', name: 'B', depth: 2, parent_id: 'A' }], 'A', 'P/A2', '~mods')
-  console.assert(tree[1].id === 'P/A2' && tree[1].name === 'A2' && tree[1].parent_id === 'P' && tree[2].id === 'P/A2/B' && tree[2].depth === 3 && tree[2].parent_id === 'P/A2', 'a folder move carries its subfolders')
+  console.assert(tree[1]?.id === 'P/A2' && tree[1]?.name === 'A2' && tree[1]?.parent_id === 'P' && tree[2]?.id === 'P/A2/B' && tree[2]?.depth === 3 && tree[2]?.parent_id === 'P/A2', 'a folder move carries its subfolders')
   console.assert(renamedPath('C:\\M\\Old_9999999_P.pak', 'New') === 'C:\\M\\New_9999999_P.pak' && renamedPath('C:\\M\\Old.bak_repak', 'New') === 'C:\\M\\New_9999999_P.bak_repak'
     && renamedPath('C:\\M\\Old_99_P.pak.bak_repak', 'New_9_P') === 'C:\\M\\New_9_P.bak_repak', 'a rename keeps the priority and the on or off ending')
   console.assert(specialPath('C:\\M\\x.pak', true) === 'C:\\M\\!x.pak' && specialPath('C:\\M\\!x.pak', false) === 'C:\\M\\x.pak', 'Special sets or clears the leading !')
@@ -255,7 +251,7 @@ if (import.meta.env.DEV) {
     const h = changeRows([{ path: 'M\\T.pak', tags: [] }], [{ path: 'M\\T.pak', set: { tags: ['n'] } }])
     h.done()
     markListing(newer)
-    console.assert(same(withPending([{ path: 'M\\T.pak', tags: [] }], older)[0].tags, ['n']), 'an older listing keeps a done change')
-    console.assert(same(withPending([{ path: 'M\\T.pak', tags: ['n'] }], newer)[0].tags, ['n']) && same(withPending([{ path: 'M\\T.pak', tags: [] }], older)[0].tags, []), 'a newer listing ends it')
+    console.assert(same(withPending([{ path: 'M\\T.pak', tags: [] }], older)[0]?.tags, ['n']), 'an older listing keeps a done change')
+    console.assert(same(withPending([{ path: 'M\\T.pak', tags: ['n'] }], newer)[0]?.tags, ['n']) && same(withPending([{ path: 'M\\T.pak', tags: [] }], older)[0]?.tags, []), 'a newer listing ends it')
   }
 }
