@@ -218,11 +218,7 @@ pub(crate) fn layout(path: &Path) -> Result<std::sync::Arc<Structs>, String> {
     layout_all(path).map(|(s, _)| s)
 }
 
-/// Whether the mappings at `a` and `b` read a file whose exports are of `classes` alike: every struct those reach (as
-/// any_moved_in walks them) is stored the same way in both, and so is every enum one of them holds. A decode of such a file
-/// is then the same with either, so a search that asked one need not ask the other (2026-12-10: of the 17 builds from 3748117
-/// on, only 3984769 and 4042190 store a material another way than the build before). Kept while the app runs, per pair of
-/// files and classes. Files that cannot be read are not alike.
+/// Whether `a` and `b` store every struct and enum `classes` reach the same way, so a search that asked one can skip the other.
 pub(crate) fn reads_alike(a: &Path, b: &Path, classes: &[String]) -> bool {
     type Asked = (PathBuf, u64, PathBuf, u64, Vec<String>);
     static KNOWN: Mutex<Vec<(Asked, bool)>> = Mutex::new(Vec::new());

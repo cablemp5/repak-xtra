@@ -497,9 +497,7 @@ fn saved_depot_list() -> Option<Vec<(u64, String, String)>> {
 /// Where the depot's files download from: its listing's download URL is this and the file name.
 const DEPOT_FILES: &str = "https://raw.githubusercontent.com/SpaceDepot/rivals-depot/main/usmap/";
 
-/// The depot's mappings files as GitHub listed them on 2026-12-10 (in its order), each with when the depot got it (its first
-/// commit, as usmap_time asks). Up to the newest build here an older-mappings search asks GitHub's API nothing: its limit of 60
-/// an hour had one scan read mods with older mappings and the next, of the same files, not at all.
+/// The depot's mappings files and first-commit times, so searches up to the newest build here skip GitHub's 60 an hour limit.
 const DEPOT_KNOWN: &[(&str, &str)] = &[
     ("5.3.2-1043850+++depot_marvel+Gamescom_202408-Marvel.usmap", "2026-02-17T23:49:01Z"),
     ("5.3.2-1400244+++depot_marvel+S0_release-Marvel.usmap", "2026-02-17T23:49:01Z"),
@@ -586,8 +584,7 @@ fn known_time(name: &str) -> Option<&'static str> {
     DEPOT_KNOWN.iter().find(|(n, _)| usmap_build(n) == Some(b)).map(|(_, t)| *t)
 }
 
-/// One download at a time: two scans that want the same file (materials and animations) fetch it once, and neither reads it
-/// half written.
+/// One download at a time, so two scans wanting the same file fetch it once and neither reads it half written.
 static DOWNLOADING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 async fn download_usmap(url: &str, to: &Path) -> Result<(), String> {
@@ -663,10 +660,7 @@ pub(crate) async fn older_usmaps(build: u64, made: Option<u64>) -> Vec<OlderUsma
     older_usmaps_back(build, made, OLDER_DEPTH).await
 }
 
-/// Every mappings file there is, here or in the depot, with a build under `build`: (build, name, URL), newest first, one per build.
-/// None when that is not known: `build` is past the build after DEPOT_KNOWN's newest, the depot's list cannot be had, and the one
-/// kept from the last time does not reach it. The depot adds builds in order,
-/// so DEPOT_KNOWN has every one before its newest, and no search goes on with a list that may lack the newest ones.
+/// Every mappings file here or in the depot under `build`, newest first, one per build, None when no depot list reaches `build`.
 async fn mappings_before(build: u64) -> Option<Vec<(u64, String, Option<String>)>> {
     let dir = crate::vfx_updater::commands::managed_usmap_dir();
     let mut all: Vec<(u64, String, Option<String>)> = std::fs::read_dir(&dir)
@@ -707,9 +701,7 @@ pub(crate) async fn usmap_out(build: u64) -> Option<u64> {
     u64::try_from(chrono::DateTime::parse_from_rfc3339(&at).ok()?.timestamp()).ok()
 }
 
-/// The `n` newest mappings files from before `build`, downloaded where missing: what xtra_usmap_diff compares (the newest few
-/// on disk) is then the same for every mod of a scan, never what an earlier mod's search happened to download. Once per build
-/// while the app runs, and one that failed is not asked again for 10 minutes.
+/// Downloads the `n` newest mappings before `build` once per build, so every mod of a scan compares against the same files.
 pub(crate) async fn fetch_newest_before(build: u64, n: usize) {
     static ASKED: std::sync::Mutex<Vec<(u64, Option<std::time::Instant>)>> = std::sync::Mutex::new(Vec::new());
     // one at a time: a scan that comes second waits for the first one's answer instead of fetching the same files
