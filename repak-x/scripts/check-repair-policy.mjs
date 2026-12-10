@@ -91,8 +91,8 @@ async function repair(policy, sameParameters = false, scenario = {}) {
     [dirs.modJson + '/' + rel + '.json', JSON.stringify(mod)],
     [dirs.vanillaJson + '/' + rel + '.json', JSON.stringify(material(1, false))],
   ])
-  let placement, outcome
-  const activity = []
+  let placement, outcome, handOver
+  const activity = [], copied = []
   async function invoke(cmd, a = {}, options) {
     calls.push(cmd)
     switch (cmd) {
@@ -104,21 +104,25 @@ async function repair(policy, sameParameters = false, scenario = {}) {
       case 'xtra_vfx_usmap_wait': return scenario.wait ? { usmap: 1, game: 2, changed: scenario.wait === 'late' ? 0 : 3 } : null
       case 'xtra_game_build': return { updated: scenario.buildMoves && calls.includes('vfx_pack_to_iostore') ? 200 : 100 }
       case 'xtra_vfx_dirs': return dirs
-      case 'vfx_extract_mod_assets': return [dirs.modExtract + '/' + rel + '.uasset', ...(scenario.niagara ? [dirs.modExtract + '/NS_Fixture.uasset'] : []), ...(scenario.unreadable ? [dirs.modExtract + '/' + rel + 'B.uasset'] : [])]
+      case 'vfx_extract_mod_assets': return [dirs.modExtract + '/' + rel + '.uasset', ...(scenario.niagara ? [dirs.modExtract + '/NS_Fixture.uasset'] : []), ...(scenario.unreadable ? [dirs.modExtract + '/' + rel + 'B.uasset'] : []), ...(scenario.mixed ? [dirs.modExtract + '/Marvel/Content/X/SK_Extra.uasset'] : [])]
       case 'xtra_vfx_pak_half': return []
       case 'xtra_vfx_classes': return { [rel.toLowerCase()]: 'MaterialInstanceConstant' }
-      case 'xtra_vfx_relayout': return { files: scenario.relayout ? [rel] : [], failed: [], unread: [], untold: [], complete: true }
+      case 'xtra_vfx_relayout':
+        if (scenario.layout === 'throws') throw Error('Fixture relayout failed')
+        return { files: scenario.relayout ? [rel] : [], failed: scenario.layout === 'failed' ? [rel] : [], unread: [], untold: ['untold', 'offline'].includes(scenario.layout) ? [rel] : [],
+          complete: !scenario.layout, noUsmap: scenario.layout === 'offline' }
       case 'xtra_vfx_stale': return ['NS_Fixture.uasset']
       case 'xtra_vfx_niagara': return { ready: true, files: [{ file: 'NS_Fixture.uasset', error: scenario.niagara === 'rebuilt' ? undefined : 'Fixture omission', edits: 1, retry: scenario.niagara === 'retry' }] }
       case 'xtra_vfx_detect': return { [dirs.modExtract + '/' + rel + '.uasset']: { kind: 'material_instance', class: 'MaterialInstanceConstant' }, ...(scenario.unreadable ? { [dirs.modExtract + '/' + rel + 'B.uasset']: { kind: 'other', class: null, error: 'Fixture unreadable' } } : {}) }
-      case 'vfx_copy_uasset_files': return []
+      // what the copy put in the final folder is what the tool lists back after the rebuild (a copy that lost it: absent)
+      case 'vfx_copy_uasset_files': if (scenario.mixed !== 'dropped') copied.push(...a.sourcePaths.map(p => p.replace(a.sourceBaseDir, a.destBaseDir))); return []
       // the raw body is the file's bytes and its path is a header, like the real commands
       case 'vfx_write_json_file': assert.ok(a instanceof Uint8Array, 'the JSON goes as the raw body'); files.set(decodeURIComponent(options.headers.path), new TextDecoder().decode(a)); return
-      case 'xtra_vfx_mod_json':
+      case 'xtra_vfx_mod_json': handOver = a.handOver; return [a.outputDir + '/' + rel + '.json']
       case 'vfx_convert_uassets_to_json': return [a.outputDir + '/' + rel + '.json']
       case 'vfx_read_json_file': if (!files.has(a.path)) throw Error('Fixture file absent'); return new TextEncoder().encode(files.get(a.path)).buffer
       case 'vfx_extract_vanilla_assets': return [dirs.vanillaExtract + '/' + rel + '.uasset']
-      case 'vfx_convert_json_to_uassets': return [dirs.finalUassets + '/' + rel + '.uasset']
+      case 'vfx_convert_json_to_uassets': return [dirs.finalUassets + '/' + rel + '.uasset', ...copied]
       case 'xtra_vfx_verify': return scenario.unverified ? [rel] : []
       case 'vfx_pack_to_iostore': return '/fixture/fixed.utoc'
       case 'xtra_vfx_check_bundle':
@@ -161,7 +165,7 @@ async function repair(policy, sameParameters = false, scenario = {}) {
   const report = await fixVfxMod({ modPath: 'Fixture.utoc', usmapPath: 'fixture.usmap', gamePaksPath: 'fixture', policy, safeOff: Boolean(scenario.safeOff),
     outputDir: scenario.outputDir, trashOriginal: true, turnOffOriginal: false, decryptOnly: Boolean(scenario.decrypt), keepEncrypted: Boolean(scenario.keep),
     cancelled: () => Boolean(scenario.cancel) && calls.includes('xtra_mod_encrypted') })
-  return { report, calls, placement, outcome, activity }
+  return { report, calls, placement, outcome, activity, handOver, files }
 }
 
 // one the check cannot tell (unknown, the call itself fine) leaves the mod as it is, with Try again
@@ -286,4 +290,32 @@ for (const decrypt of [false, true]) {
   const r = await repair('bestEffort', false, { decrypt, refused: 'Could not put the update in place: disk full. The mod is as it was.' })
   assert.deepEqual([r.report.status, r.outcome.status, r.activity], ['failed', 'failed', ['update_failed']])
 }
+// missing or unusable older mappings, a material relayout could not rewrite, or relayout itself failing: never placed,
+// never turned off, kept as Failed, under either policy
+for (const layout of ['failed', 'untold', 'offline', 'throws']) {
+  for (const policy of ['strict', 'bestEffort']) {
+    const r = await repair(policy, false, { layout })
+    const at = `${policy} ${layout}`
+    assert.equal(r.report.status, 'failed', at)
+    assert.match(r.report.error, layout === 'throws' ? /could not be checked/ : /The mod was not changed/, at)
+    assert.ok(!r.calls.includes('xtra_vfx_place') && !r.calls.includes('vfx_pack_to_iostore'), at + ': nothing is packed or placed')
+    assert.ok(!r.calls.some(c => c.startsWith('turn_off:')) && !r.calls.includes('xtra_vfx_no_update'), at + ': the original stays as it was')
+  }
+}
+assert.match((await repair('bestEffort', false, { layout: 'offline' })).report.error, /internet connection/, 'no older mappings could be had: says so')
+// step 2 takes relayout's decode only when relayout's folder held every file that could define a class: a mixed mod (a
+// file relayout never read, of a class not known) decodes in full as before, and still installs
+assert.equal(accepted.handOver, true, 'a mod of materials alone takes relayout\'s decode')
+assert.equal(relaid.handOver, true, 'a rewritten material: the Rust side leaves its old decode out')
+const mixed = await repair('bestEffort', false, { mixed: true })
+assert.equal(mixed.handOver, false, 'a file outside relayout\'s folder of an unknown class: the full decode')
+assert.equal(mixed.report.status, 'fixed', mixed.report.error)
+// the same mixed mod whose kept package did not come out of the rebuild: refused, the original stays
+const dropped = await repair('bestEffort', false, { mixed: 'dropped' })
+assert.match(dropped.report.error ?? '', /only 1 of 2 assets/)
+assert.ok(!dropped.calls.includes('xtra_vfx_place') && !dropped.calls.some(c => c.startsWith('turn_off:')), 'a partial candidate is never placed')
+// the creator's own values go into the candidate (the mod's Glow 2, not the game's 1)
+const edited = [...accepted.files].find(([p]) => p.startsWith(dirs.editedJson))
+assert.ok(edited, 'the edited material is written')
+assert.equal(JSON.parse(edited[1]).Exports[0].Data[0].Value[0].Value[1].Value, 2, 'the creator\'s parameter value is kept')
 console.log('PASS repair policy: fresh selection, right-click safety, strict and best effort gates, verification, waiting for mappings, and kept outcomes')

@@ -20,6 +20,8 @@ pub fn cache_stamps() {
         no_tests("src/xtra_old_layout.rs"),
         part("src/xtra_usmap_diff.rs", "fn any_moved_in("),
         part("src/xtra_usmap_diff.rs", "fn flat("),
+        part("src/xtra_usmap_diff.rs", "fn alike_in("),
+        no_tests("src/xtra_mi_layout.rs"),
     ];
     println!("cargo:rustc-env=REPAKXTRA_DECODE_LOGIC={:016x}", fnv(&(decode.concat() + &native)));
     let details = [
