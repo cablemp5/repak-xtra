@@ -3,6 +3,7 @@
 // Refresh the snapshot with `node scripts/capture-dev-fixture.mjs`. Never active inside the app.
 import { lockKey } from '../custom/galactaLock'
 import soundSlots from '../data/sound_slots.json'
+import characters from '../data/character_data.json'
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks'
 import { emit } from '@tauri-apps/api/event'
 import { normalizeModBaseName } from '../utils/format'
@@ -397,6 +398,7 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
         }
         return out
       }
+      case 'update_mod': return { new_mod_path: String(args?.oldModPath) } // the update keeps the mod's name, as with Keep name on
       // xtra_nexus.rs install_paks: the pak names each install source holds (a dropped .pak is itself)
       case 'xtra_install_paks': return (args?.paths ?? []).map((p: string) => { const m = p.match(/([^\\/]+)\.pak$/i); return m ? [m[1]] : [] })
       case 'xtra_nexus_sources': return (args?.paths ?? []).map((p: string) => { // same rule as xtra_nexus.rs
@@ -638,6 +640,7 @@ function mockVfx(cmd: string, args: any): unknown {
     case 'xtra_vfx_source': return String(args.modPath)
     case 'xtra_skin_table_hero': return null
     case 'xtra_ko_portrait': return null
+    case 'xtra_ko_heroes': return [...new Map(characters.filter(c => Number(c.id) < 4000).map(c => [c.id, { id: c.id, name: c.name, widget: `Marvel/Content/Marvel/UI/Blueprints/Battle/Custom/${c.id}/WBP_Battle_Kill_${c.id}` }])).values()].sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase())) // xtra_ko.rs sorts by name
     // the mock's USMAP is older than its game: Niagara files stay left out, as in a real run before a matching USMAP
     case 'xtra_vfx_niagara': return { ready: false, why: 'The USMAP is older than the game', files: [] }
     case 'vfx_save_settings': return null
