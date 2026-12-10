@@ -650,6 +650,7 @@ function App() {
         center: true,
         resizable: true,
         decorations: false,
+        visible: false, // repakxtra: shown once it has the Window opacity (xtra_opacity.rs)
       })
 
       explorerWindow.once('tauri://error', (e) => {

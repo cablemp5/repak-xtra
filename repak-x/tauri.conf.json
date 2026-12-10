@@ -36,6 +36,7 @@
         "decorations": false,
         "transparent": false,
         "center": true,
+        "visible": false,
         "devtools": true
       }
     ],

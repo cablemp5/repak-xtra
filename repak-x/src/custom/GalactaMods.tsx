@@ -9,7 +9,7 @@ export async function openGalacta() {
   const { WebviewWindow } = await import('@tauri-apps/api/webviewWindow')
   const existing = await WebviewWindow.getByLabel('galacta')
   if (existing) return raiseWindow(existing)
-  const w = new WebviewWindow('galacta', { url: '/galacta', title: 'Galacta Converter', width: 760, height: 820, minWidth: 600, minHeight: 560, center: true, resizable: true, decorations: false })
+  const w = new WebviewWindow('galacta', { url: '/galacta', title: 'Galacta Converter', width: 760, height: 820, minWidth: 600, minHeight: 560, center: true, resizable: true, decorations: false, visible: false })
   w.once('tauri://error', e => console.error('[Galacta] Failed to create window:', e))
 }
 

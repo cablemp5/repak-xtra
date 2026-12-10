@@ -202,3 +202,4 @@
 - Changed Merge sounds to start ready: each mod's column shows how many sounds it plays, a pick shows Plays only where chosen, and the banks are plain lists under each hero
 - Changed the remaining Library, Loadouts, Settings, and shortcut labels to sentence case, and install and move messages no longer end in exclamation marks
 - Fixed the Built-in badge and built-in icons staying blue when the app uses another accent color
+- Changed Window opacity to cover the Asset Explorer, Mod Updater, and Galacta Converter windows too, open every window at the saved value with no solid first frame, and make a window at 100% a plain window again
