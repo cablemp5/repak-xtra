@@ -472,7 +472,7 @@ pub(crate) fn game_assets_if(paks: &Path, may_read: impl Fn() -> bool) -> Option
     if set.0.is_empty() {
         return None; // the tool failed on every container: no verdicts rather than every mod "broken"
     }
-    let read_now = containers.iter().filter(|c| saved_for(&saved, c).is_none()).count();
+    let read_now = fresh.len() + builds.lacks.len();
     // a container that could not be read has no record, so it is read again next launch, never saved as empty
     if !fresh.is_empty() {
         let mut all = saved;

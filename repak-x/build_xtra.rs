@@ -45,6 +45,7 @@ pub fn cache_stamps() {
         part("src/xtra_broken.rs", "fn stamp_of("),
         part("src/xtra_broken.rs", "fn saved_for<"),
         part("src/xtra_broken.rs", "fn whole_toc("),
+        part("src/xtra_broken.rs", "pub(crate) fn checked_key("),
         no_tests("src/xtra_iostore_read.rs"),
         part("src/xtra_broken.rs", "fn bare_name("),
         part("src/xtra_broken.rs", "fn path_key("),
