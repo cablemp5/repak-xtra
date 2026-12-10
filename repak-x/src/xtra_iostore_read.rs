@@ -109,6 +109,8 @@ pub(crate) struct Container {
     methods: Vec<String>,
     /// The decrypted directory index, empty when the container has none.
     dir: Vec<u8>,
+    /// The directory index had to be decrypted (it did not read as stored).
+    dir_decrypted: bool,
     ids: OnceLock<HashMap<ChunkId, u32>>,
     /// The .utoc's size and time written when it was opened: its tables are read again only from that same file.
     stamp: (u64, Option<std::time::SystemTime>),
@@ -164,12 +166,14 @@ impl Container {
             p = p.checked_add(4 + hash.checked_mul(2)?)?.checked_add(block_count.checked_mul(20)?)?;
         }
         let dir = if indexed && dir_size > 0 { buf.get(p..p.checked_add(dir_size)?)?.to_vec() } else { Vec::new() };
+        let stored = dir.len();
         let dir = plain_dir(dir, encrypted, key);
+        let dir_decrypted = encrypted && stored > 0 && buf.get(p..p + stored) != Some(&dir[..]);
         // the tables before the directory are all inside the file
         buf.get(..blocks_at + block_count * 12)?;
         Some(Container {
             utoc: utoc.to_path_buf(), ucas: utoc.with_extension("ucas"), entries, ids_at, offlen_at, blocks_at, block_count,
-            block_size, partition_size, encrypted, methods, dir, ids: OnceLock::new(), stamp: (buf.len() as u64, None), ucas_stamp: None,
+            block_size, partition_size, encrypted, methods, dir, dir_decrypted, ids: OnceLock::new(), stamp: (buf.len() as u64, None), ucas_stamp: None,
         })
     }
 
@@ -189,6 +193,16 @@ impl Container {
 
     pub(crate) fn utoc(&self) -> &Path {
         &self.utoc
+    }
+
+    /// The directory index as files() reads it (decrypted when it was), empty when there is none.
+    pub(crate) fn directory_index(&self) -> &[u8] {
+        &self.dir
+    }
+
+    /// Whether the directory index was decrypted (stored encrypted), not kept as stored.
+    pub(crate) fn directory_index_decrypted(&self) -> bool {
+        self.dir_decrypted
     }
 
     /// Every file of the directory index. None when the index is damaged, empty when there is none.

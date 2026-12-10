@@ -15,14 +15,33 @@ pub(crate) fn utoc_files(utoc: &Path) -> Result<Vec<UtocFileEntry>, String> {
     }
 }
 
-/// UAssetTool lists one path per table entry, in table order, for the entries the directory index names. That order
-/// is only certain when no two entries share a chunk id or a file, so anything else is left to it.
+/// UAssetTool lists one path per table entry, in table order, for the entries the directory index names. Only the
+/// plain case is taken here, where both read the same paths in the same order: its .ucas there (the tool needs it), a
+/// directory index marked as one (whole AES blocks when it had to be decrypted, or the tool fails), the mount point
+/// ../../../, plain names, no two entries sharing a chunk id or a file, and at least one file. Anything else is left
+/// to the tool.
 fn direct_utoc(utoc: &Path) -> Option<Vec<UtocFileEntry>> {
+    if !utoc.with_extension("ucas").is_file() {
+        return None;
+    }
+    let mut head = [0u8; 81];
+    std::fs::File::open(utoc).and_then(|mut f| f.read_exact(&mut head)).ok()?;
+    let dir_size = u32::from_le_bytes(head[48..52].try_into().ok()?);
+    if head[80] & 8 == 0 || dir_size == 0 {
+        return None;
+    }
     let c = crate::xtra_iostore_read::Container::open(utoc, &crate::xtra_iostore_read::aes_key()).ok()?;
+    if c.directory_index_decrypted() && dir_size % 16 != 0 {
+        return None;
+    }
+    plain_names(c.directory_index())?;
     let mut files = c.files()?;
     let entries = c.unique_entries()?;
     files.sort_by_key(|f| f.entry);
-    if files.iter().any(|f| f.entry as usize >= entries) || files.windows(2).any(|w| w[0].entry == w[1].entry) {
+    if files.is_empty()
+        || files.iter().any(|f| f.entry as usize >= entries || f.raw.starts_with("Game/"))
+        || files.windows(2).any(|w| w[0].entry == w[1].entry)
+    {
         return None;
     }
     Some(
@@ -35,6 +54,74 @@ fn direct_utoc(utoc: &Path) -> Option<Vec<UtocFileEntry>> {
             })
             .collect(),
     )
+}
+
+/// Some when a directory index is one both readers turn into the same paths: mount point ../../../, every name a
+/// UTF-8 string ending in its only NUL, with no backslash, no leading slash, and no ".." part (a directory name can
+/// hold a whole path, like Marvel/Content/Marvel/Audio), and every directory but the root named. (UAssetTool cuts a
+/// name at its first NUL, keeps a last byte that is not one, joins an unnamed directory as "", turns backslashes into
+/// slashes, and strips a path up to its last "..".)
+fn plain_names(dir: &[u8]) -> Option<()> {
+    const NONE: u32 = u32::MAX;
+    const MAX: u32 = 1_000_000; // UAssetTool refuses more of any kind
+    fn name(b: &[u8]) -> Option<&str> {
+        let (last, text) = b.split_last()?;
+        let text = std::str::from_utf8(text).ok()?;
+        let plain = !text.contains(['\0', '\\']) && !text.starts_with('/') && !text.split('/').any(|p| p == "..");
+        (*last == 0 && plain).then_some(text)
+    }
+    let mut r = Bytes { b: dir, o: 0 };
+    let mount = r.string()?;
+    if mount != b"../../../\0" {
+        return None;
+    }
+    let dirs = r.u32()?;
+    if dirs > MAX {
+        return None;
+    }
+    let mut dir_names = Vec::with_capacity(dirs as usize);
+    for _ in 0..dirs {
+        dir_names.push(r.u32()?);
+        r.take(12)?;
+    }
+    let files = r.u32()?;
+    if files > MAX {
+        return None;
+    }
+    r.take((files as usize).checked_mul(12)?)?;
+    let strings = r.u32()?;
+    if strings > MAX {
+        return None;
+    }
+    for _ in 0..strings {
+        name(r.string()?)?;
+    }
+    // the root's name is never read; any other directory's must be a string
+    dir_names.iter().skip(1).all(|&n| n != NONE && n < strings).then_some(())
+}
+
+struct Bytes<'a> {
+    b: &'a [u8],
+    o: usize,
+}
+
+impl<'a> Bytes<'a> {
+    fn take(&mut self, n: usize) -> Option<&'a [u8]> {
+        let s = self.b.get(self.o..self.o.checked_add(n)?)?;
+        self.o += n;
+        Some(s)
+    }
+    fn u32(&mut self) -> Option<u32> {
+        Some(u32::from_le_bytes(self.take(4)?.try_into().ok()?))
+    }
+    /// A positive-length string as stored, its NUL included; a wide (negative) one is refused.
+    fn string(&mut self) -> Option<&'a [u8]> {
+        let n = i32::from_le_bytes(self.take(4)?.try_into().ok()?);
+        if n <= 0 {
+            return None;
+        }
+        self.take(n as usize)
+    }
 }
 
 /// uasset_toolkit::list_pak's answer, with the game's key.
@@ -58,6 +145,47 @@ pub(crate) fn encrypted(utoc: &Path) -> Result<bool, String> {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+
+    fn fstring(b: &[u8]) -> Vec<u8> {
+        let mut out = (b.len() as i32).to_le_bytes().to_vec();
+        out.extend_from_slice(b);
+        out
+    }
+
+    /// A directory index: the root with one child directory named by string 1, holding one file named by string 0.
+    fn index(mount: &[u8], names: &[&[u8]], child_name: u32) -> Vec<u8> {
+        let mut b = fstring(mount);
+        let none = u32::MAX;
+        b.extend(2u32.to_le_bytes());
+        for d in [[none, 1, none, none], [child_name, none, none, 0]] {
+            d.iter().for_each(|v| b.extend(v.to_le_bytes()));
+        }
+        b.extend(1u32.to_le_bytes());
+        [0u32, none, 0].iter().for_each(|v| b.extend(v.to_le_bytes()));
+        b.extend((names.len() as u32).to_le_bytes());
+        names.iter().for_each(|n| b.extend(fstring(n)));
+        b
+    }
+
+    #[test]
+    fn only_plain_directory_indexes_are_read_directly() {
+        let plain: [&[u8]; 2] = [b"a.uasset\0", b"Marvel\0"];
+        assert!(super::plain_names(&index(b"../../../\0", &plain, 1)).is_some());
+        // a whole path as one directory's name is how mods are written
+        assert!(super::plain_names(&index(b"../../../\0", &[b"a.uasset\0", b"Marvel/Content/Audio\0"], 1)).is_some());
+        // another mount point, a name with a NUL inside or none at its end, a leading slash, "..", a backslash, an
+        // unnamed directory, cut short
+        assert!(super::plain_names(&index(b"../../../Marvel/\0", &plain, 1)).is_none());
+        assert!(super::plain_names(&index(b"../../../\0", &[b"a\0b.uasset\0", b"Marvel\0"], 1)).is_none());
+        assert!(super::plain_names(&index(b"../../../\0", &[b"a.uasset", b"Marvel\0"], 1)).is_none());
+        assert!(super::plain_names(&index(b"../../../\0", &[b"/a.uasset\0", b"Marvel\0"], 1)).is_none());
+        assert!(super::plain_names(&index(b"../../../\0", &[b"a.uasset\0", b"..\0"], 1)).is_none());
+        assert!(super::plain_names(&index(b"../../../\0", &[b"a.uasset\0", b"A/../B\0"], 1)).is_none());
+        assert!(super::plain_names(&index(b"../../../\0", &[b"a.uasset\0", b"A\\B\0"], 1)).is_none());
+        assert!(super::plain_names(&index(b"../../../\0", &plain, u32::MAX)).is_none());
+        let whole = index(b"../../../\0", &plain, 1);
+        assert!(super::plain_names(&whole[..whole.len() - 1]).is_none());
+    }
 
     /// Every mod in DETAILS_BENCH_DIR\gate (copies of a mods folder): each direct read gives what UAssetTool gives.
     #[test]
