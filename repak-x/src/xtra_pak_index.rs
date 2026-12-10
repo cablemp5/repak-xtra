@@ -147,7 +147,7 @@ fn read_at(f: &mut File, at: u64, size: u64, len: u64) -> Option<Vec<u8>> {
         return None;
     }
     f.seek(SeekFrom::Start(at)).ok()?;
-    let mut b = vec![0u8; size as usize];
+    let mut b = vec![0u8; usize::try_from(size).ok()?];
     f.read_exact(&mut b).ok()?;
     Some(b)
 }
