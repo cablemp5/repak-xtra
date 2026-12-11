@@ -423,6 +423,9 @@ export default function SoundsScreen({ alert, blocked, onInstall, onReplace }: S
     newest.current[slot.id] = ++dropSeq.current // a folder import still running never fills it again
     if (playing?.key.startsWith(`${slot.id}:`)) stop()
     setUnsetting(u => ({ ...u, [slot.id]: (u[slot.id] ?? 0) + 1 }))
+    // the slot clears at once; a read already asked for is dropped so it cannot bring the name back, and the read after a failure does
+    ++asked.current
+    setSt(v => v && { ...v, names: Object.fromEntries(Object.entries(v.names).filter(([id]) => id !== slot.id)) })
     try {
       await inOrder(() => invoke('sounds_clear', { slot: slot.id })).catch(e => alert.warning(slot.name, String(e)))
       void refresh()
