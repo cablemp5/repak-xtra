@@ -66,9 +66,12 @@ export default function RecentlyDeleted() {
     setBusy(ids.length === 1 ? ids[0] : 'all')
     setConfirm(false)
     setAsking(null)
+    const before = items
+    setItems(now => now && now.filter(t => !ids.includes(t.id))) // the rows go at once, the delete itself is still waited for
     try {
       await invoke('empty_trashed_mods', { ids })
     } catch (e) {
+      setItems(before)
       alert.error('Not deleted', String(e))
     } finally {
       setBusy(null)
