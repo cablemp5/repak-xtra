@@ -7696,36 +7696,11 @@ async fn discord_is_connected(discord_state: State<'_, DiscordState>) -> Result<
     Ok(discord_state.manager.is_connected())
 }
 
-/// Set Discord activity to idle state
+/// repakxtra: the profile's one line, written by custom/discordStatus.ts
 #[tauri::command]
-async fn discord_set_idle(discord_state: State<'_, DiscordState>) -> Result<(), String> {
+async fn discord_set_status(line: String, discord_state: State<'_, DiscordState>) -> Result<(), String> {
     if discord_state.manager.is_connected() {
-        discord_state.manager.set_idle()
-    } else {
-        Ok(())
-    }
-}
-
-/// Set Discord activity to show mod count
-#[tauri::command]
-async fn discord_set_managing_mods(
-    mod_count: usize,
-    discord_state: State<'_, DiscordState>,
-) -> Result<(), String> {
-    if discord_state.manager.is_connected() {
-        discord_state.manager.set_managing_mods(mod_count)
-    } else {
-        Ok(())
-    }
-}
-
-/// Set Discord activity to show installing mod
-#[tauri::command]
-async fn discord_set_installing(
-    discord_state: State<'_, DiscordState>, // repakxtra: no mod_name, the frontend never sent one so every call failed
-) -> Result<(), String> {
-    if discord_state.manager.is_connected() {
-        discord_state.manager.set_installing_mod()
+        discord_state.manager.set_activity(&line)
     } else {
         Ok(())
     }
@@ -9813,9 +9788,7 @@ fn main() {
             discord_connect,
             discord_disconnect,
             discord_is_connected,
-            discord_set_idle,
-            discord_set_managing_mods,
-            discord_set_installing,
+            discord_set_status,
             discord_clear_activity,
             discord_set_theme,
             discord_get_theme,

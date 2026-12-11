@@ -151,6 +151,7 @@ import ToolsPanel from './components/ToolsPanel'
 import Wordmark from './custom/Wordmark' // repakxtra: the logo
 import { plural } from './custom/modName' // repakxtra: "1 mod", "3 mods"
 import { inLine, takeTurn, whenIdle } from './custom/modOpLine' // repakxtra: installs and updates run one at a time
+import { discordBusy, discordGame, discordLibrary, discordResend } from './custom/discordStatus' // repakxtra: the Discord profile line
 import ConflictsPanel from './custom/ConflictsPanel' // repakxtra: in place of Repak X's ClashPanel (grouped, in words)
 import { namesMore } from './custom/crashTimeline' // repakxtra
 import { keepThisOne, setModsBlocked } from './custom/keepOne' // repakxtra: Use only this one
@@ -1461,6 +1462,7 @@ function App() {
     if (waiting >= 0) alert.dismissAlert(waiting)
     try {
       setStatus(`Updating ${mod.custom_name || 'mod'}...`)
+      discordBusy('Updating a mod') // repakxtra
       setModLoadingProgress(-1)
       setIsModsLoading(true)
 
@@ -1492,7 +1494,7 @@ function App() {
       uiLog.error('Mods', `Could not update ${mod.custom_name || 'mod'}: ${e}`)
       alert.error('Update failed', String(e))
     } finally {
-      whenIdle(() => { setIsModsLoading(false); setModLoadingProgress(0) }) // another one in line keeps the bar
+      whenIdle(() => { setIsModsLoading(false); setModLoadingProgress(0); discordBusy(null) }) // another one in line keeps the bar
     }
     })
   }
@@ -1529,13 +1531,13 @@ function App() {
     startupRanRef.current = true
 
     if (isFirstRun) {
-      loadInitialData().then((modCount) => {
+      loadInitialData().then(() => {
         watchBuiltins() // repakxtra: rebuild built-in mods made for an older game build, now and while open
         invoke('get_app_settings')
           .then((settings: any) => {
             if (settings.enableDrp) {
               invoke('discord_connect')
-                .then(() => invoke('discord_set_managing_mods', { modCount }))
+                .then(discordResend)
                 .catch(console.warn);
             }
           })
@@ -1948,10 +1950,7 @@ function App() {
       // After loading mods, refresh details for each (with progress tracking)
       await preloadModDetails(modList)
 
-      if (enableDrp) {
-        // repakxtra: the count of the list on screen, since a newer load may have changed it from a handler that skips Discord
-        invoke('discord_set_managing_mods', { modCount: (shownList.current ?? modList).length }).catch(console.warn);
-      }
+      discordLibrary(shownList.current ?? modList) // repakxtra: the list on screen, a newer load may have changed it from a handler that skips Discord
       if (mine !== loadModsSeq.current) return modList as ModRecord[] // repakxtra: a newer load took over: its status stands
 
       // repakxtra: leaves the Galacta loader out of the All count. shortcut: matched by pak name, so a renamed loader counts
@@ -2119,6 +2118,7 @@ function App() {
       adds.forEach((cat: string) => catSet.add(cat))
     })
     setAvailableCharacters(Array.from(charSet).sort((a, b) => a.localeCompare(b)))
+    discordLibrary(modList, charSet.size) // repakxtra
     setAvailableCategories(Array.from(catSet).sort((a, b) => a.localeCompare(b)))
     // Keep multi-selections if still valid; otherwise prune invalids
     const validChars = new Set<string>(charSet)
@@ -2161,6 +2161,7 @@ function App() {
     try {
       const running = await invoke('check_game_running') as any
       setGameRunning(running)
+      discordGame(Boolean(running)) // repakxtra
       void refreshLock(Boolean(running)) // repakxtra
       // repakxtra: a crash's toast shows once the game is gone; each closed-game poll checks, since a crash can end between polls
       if (!running) void invoke('check_for_previous_crash').catch(() => {})
@@ -3513,8 +3514,7 @@ function App() {
     // never contained them. The user can still clear the drawer by hand.
     uiLog.info('Install', `Installing ${plural(modsWithSettings.length, 'mod')}...`)
 
-    // Update DRP status to Installing
-    invoke('discord_set_installing').catch(console.warn)
+    discordBusy(`Installing ${plural(modsWithSettings.length, 'mod')}`) // repakxtra
 
     const modCount = modsWithSettings.length
     const waits = inLine() > 0 // repakxtra: another install or update runs, this one waits its turn (custom/modOpLine.ts)
@@ -3697,9 +3697,7 @@ function App() {
         loadTags()
         setStatus(failedNames.length ? `Installed ${plural(modsWithSettings.filter(done).length, 'mod')}, ${failedNames.length} failed` : 'Mods installed') // repakxtra
 
-        // Reset DRP status to Idle (or effective mod count if we could easily get it)
-        // For now, Idle is safe and functionally correct
-        whenIdle(() => invoke('discord_set_idle').catch(console.warn))
+        whenIdle(() => discordBusy(null)) // repakxtra
 
         // Show warning after success if game is running
         if (gameRunning) {
@@ -3710,7 +3708,7 @@ function App() {
           )
         }
     }, e => { // the failure is the toast's. repakxtra: game open or file in use also asks, and Retry installs again
-      whenIdle(() => { setIsModsLoading(false); setModLoadingProgress(0); invoke('discord_set_idle').catch(console.warn) }) // repakxtra: a refused install never sends install_complete, so the bar and the Discord status stop here
+      whenIdle(() => { setIsModsLoading(false); setModLoadingProgress(0); discordBusy(null) }) // repakxtra: a refused install never sends install_complete, so the bar and the Discord status stop here
       void retryAfter(e, 'install these mods').then(again => { if (again) void handleInstallMods(sent, ticket) })
     }).catch(e => console.error('[install] after the install', e))
   }
@@ -3808,7 +3806,7 @@ function App() {
     // 6. Handle side effects (DRP connection, theme, etc.)
     if (newEnableDrp && !enableDrp) {
       invoke('discord_connect')
-        .then(() => invoke('discord_set_managing_mods', { modCount: mods.flat().length }))
+        .then(discordResend)
         .catch(console.warn);
     } else if (!newEnableDrp && enableDrp) {
       invoke('discord_disconnect').catch(console.warn);
