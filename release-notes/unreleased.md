@@ -247,3 +247,4 @@
 - Added a right-click menu to loadout cards with Rename, Duplicate, and Delete, and the Delete key deletes the focused card
 - Changed settings, Tools and Setup switches, tag deletes, Recently deleted, Sounds reverts, and Crash suspects actions to show their change on click and go back if it fails
 - Renamed the Sounds tab to Sound Editor
+- Changed the first run's Not yet back to a red circled X
