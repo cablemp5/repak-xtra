@@ -542,10 +542,11 @@ export default function SoundsScreen({ alert, blocked, onInstall, onReplace }: S
             {making ? <span className="t-text-in"><span className="t-shimmer">{making}</span></span>
               : <span className="ko-btn-in">{why ? <Lock size={16} aria-hidden /> : <Download size={16} aria-hidden />}Install</span>}
           </button>
+          {why && !making && <p id={makeWhyId} className="ko-note snd-why" role="status">{why}.</p>}
         </div>
       </header>
       {/* always on the page, so a screen reader hears the notes as they arrive */}
-      <div className="snd-notes" role="status">{previewKitMissing && <p className="snd-kit-note" id={previewKitHelpId}>{PREVIEW_KIT_HELP}</p>}{why && !making && <p id={makeWhyId} className="ko-note snd-why">{why}.</p>}</div>
+      <div className="snd-notes" role="status">{previewKitMissing && <p className="snd-kit-note" id={previewKitHelpId}>{PREVIEW_KIT_HELP}</p>}</div>
       <div className="lo-body snd">
       <aside className="snd-side" aria-label="Sound groups">
         {RAIL.map(sec => (

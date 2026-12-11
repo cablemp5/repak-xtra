@@ -248,3 +248,4 @@
 - Changed settings, Tools and Setup switches, tag deletes, Recently deleted, Sounds reverts, and Crash suspects actions to show their change on click and go back if it fails
 - Renamed the Sounds tab to Sound Editor
 - Changed the first run's Not yet back to a red circled X
+- Moved the reason a locked Sound Editor Install gives to the right of Install, as in KO Editor

@@ -1200,7 +1200,7 @@ section.snd-screen .snd-toolbar:has(+ .snd-notes:not(:empty)) { border-bottom-co
 .snd-notes { display: flex; align-items: center; gap: 16px; padding: 0 0 12px; border-bottom: 1px solid var(--panel-border); animation: t-rise-in var(--reveal-dur) var(--reveal-ease) backwards; }
 html[data-motion="off"] .snd-notes { animation: none; }
 .snd-kit-note { margin: 0; min-width: 0; font-size: var(--fs-small); line-height: 1.5; color: var(--text-secondary); }
-.snd-notes .snd-why { margin-left: auto; text-align: right; }   /* under Install at the head's end */
+.snd-why { white-space: nowrap; }   /* right of Install, as KO Editor's reason */
 .snd-toolbar .ko-input { flex: 0 1 180px; min-width: 96px; }
 .snd-toolbar .lo-head-tools .lo-text-btn.ko-install { font-weight: 600 !important; }   /* the KO Editor's Install weight over the toolbar's 500 */
 .snd-main > .snd-slots { flex: 1 1 auto; padding-top: 4px; }
