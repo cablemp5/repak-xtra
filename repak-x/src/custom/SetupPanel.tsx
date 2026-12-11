@@ -299,12 +299,25 @@ export function SetupPanel({ alert, onClose, focus, gamePath, onPickInstall }: {
     setNotes(wasInstalled ? `Updated to ${g.latest}` : `Installed ${g.latest}`)
   })
   // repakxtra: Galacta on and off here, not in the Library: the switch renames .pak to .bak_repak and back
-  const toggleGalacta = (on: boolean) => run(on ? 'galacta-on' : 'galacta-off', async () => {
-    const pak = `${galacta!.installed}\\${GALACTA_PAK}`
-    await invoke('toggle_mod', { modPath: on ? pak.replace(/\.pak$/i, '.bak_repak') : pak })
-    setGalacta(await invoke<Galacta>('setup_galacta_status', { online: false }))
-    alert.success(LOADER_NAME, on ? 'On again. Mods that need it load from the next game launch.' : 'Off. Mods that need it will not load.')
-  })
+  // it shows the change at once and leaves the other Setup buttons alone; a second click waits for the first, the status read after has the truth
+  const flippingGalacta = useRef(false)
+  const toggleGalacta = async (on: boolean) => {
+    if (flippingGalacta.current || !galacta?.installed) return
+    flippingGalacta.current = true
+    acted.current++
+    const pak = `${galacta.installed}\\${GALACTA_PAK}`
+    setGalacta(g => g && { ...g, disabled: !on })
+    try {
+      await invoke('toggle_mod', { modPath: on ? pak.replace(/\.pak$/i, '.bak_repak') : pak })
+      alert.success(LOADER_NAME, on ? 'On again. Mods that need it load from the next game launch.' : 'Off. Mods that need it will not load.')
+    } catch (e) {
+      setGalacta(g => g && { ...g, disabled: on })
+      alert.warning('Setup', String(e))
+    } finally {
+      flippingGalacta.current = false
+      await invoke<Galacta>('setup_galacta_status', { online: false }).then(setGalacta).catch(() => {})
+    }
+  }
   // The Library's undoable delete: the .pak with its .ucas and .utoc (or the switched-off .bak_repak) go to the trash
   const removeGalacta = () => run('remove-galacta', async () => {
     setAskGalacta(false)
@@ -439,7 +452,7 @@ export function SetupPanel({ alert, onClose, focus, gamePath, onPickInstall }: {
             {g?.installed && g.disabled && (
               <div className="su-actions">
                 <button type="button" className={mainBtn(galactaNext)} disabled={Boolean(busy)} onClick={() => toggleGalacta(true)}>
-                  {busy === 'galacta-on' ? 'Turning on…' : 'Turn on'}
+                  Turn on
                 </button>
               </div>
             )}
