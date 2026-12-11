@@ -33,7 +33,7 @@ export const unsupportedFailure = (r: Pick<VfxReport, 'status' | 'error'>) =>
   r.status === 'failed' && (/without the game's class names/.test(r.error ?? '') // that extract was already read again one-shot (xtra_uat_cli.rs)
     || !GAME_UNREAD.test(r.error ?? '') && !/^(Not updated yet|Stopped on an unexpected problem|Not decrypted|Could not turn it off)|internet|game updated|could not be encrypted|layout could not be checked|could not be listed/i.test(r.error ?? ''))
 
-export const repairOutcome = (r: VfxReport) => (r.status === 'mappings' ? 'Waiting for mappings' : r.status === 'refused' ? 'Not updated' : r.status !== 'fixed' ? 'Failed' : incompleteAssets(r) || r.lost ? 'Partially updated' : 'Updated')
+export const repairOutcome = (r: VfxReport) => (r.status === 'mappings' ? 'Waiting for mappings' : r.status === 'refused' ? 'Not updated' : r.status !== 'fixed' ? 'Failed' : 'Updated')
 
 /** what a Failed row offers: Retry in Best effort for a Strict-only rejection, Try again if another try may pass, else the mod's page */
 export const failedNext = (r: Pick<VfxReport, 'status' | 'error' | 'strictOnly' | 'next'>): 'best' | 'again' | 'page' =>
@@ -78,7 +78,7 @@ export type VfxReport = {
   offError?: string
   /** Its Failed or Waiting outcome was kept (xtra_broken.rs Outcome): the Mod Updater drops the row once that stops holding */
   kept?: boolean
-  /** Rebuilt assets that lost an edit the game no longer has a place for: the update is Partially updated */
+  /** Rebuilt assets that lost an edit the game no longer has a place for: the update is partial */
   lost?: number
   /** A kept outcome's next step as it was saved (savedFailure): wins over working it out again from the error */
   next?: 'best' | 'again' | 'page'
@@ -830,7 +830,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
         : { modPath: o.modPath, status: null, error: null, next: null, usmap: null, game: null }).then(() => { report.kept = failed || report.status === 'mappings' }, e => log(`Could not save how the update ended: ${e}`, 'warning'))
     }
     // What changed? before a crash (crashTimeline.ts): an installed update, or an attempt that left the mod as it was
-    if (!o.outputDir && report.status === 'fixed' && report.placed) void recordActivity('update', [report.placed.fixed], [], repairOutcome(report) === 'Partially updated' ? 'partial' : '')
+    if (!o.outputDir && report.status === 'fixed' && report.placed) void recordActivity('update', [report.placed.fixed], [], incompleteAssets(report) || report.lost ? 'partial' : '')
     else if (!o.outputDir && report.status === 'failed') void recordActivity('update_failed', [], [o.modPath])
   }
   return report
@@ -848,7 +848,7 @@ if (import.meta.env.DEV) {
   console.assert(plainToastError('Not updated: x. If the USMAP in Advanced is current, a newer copy of the mod may be needed.') === 'Not updated: x. If the game mappings are current, a newer copy of the mod may be needed.'
     && !/USMAP/.test(plainReportError("2 rebuilt files do not read back with the new game build's USMAP").text) && plainReportError('Check the USMAP in Advanced, then try again.').text === 'Check the game mappings in Advanced, then try again.', 'errors say game mappings, and the main window has no Advanced')
   console.assert(repairOutcome(sample) === 'Updated', 'preserved structural repair')
-  console.assert(repairOutcome({ ...sample, counts: { ...sample.counts, ownGame: 1 } }) === 'Partially updated', 'permanent omission is partial')
+  console.assert(repairOutcome({ ...sample, counts: { ...sample.counts, ownGame: 1 } }) === 'Updated', 'a permanent omission still reads Updated')
   console.assert(repairOutcome({ ...sample, warnings: ['lost parameter'] }) === 'Updated', 'warnings alone are still Updated')
   console.assert(repairOutcome({ ...sample, status: 'failed' }) === 'Failed' && repairOutcome({ ...sample, status: 'mappings' }) === 'Waiting for mappings', 'failed is never repaired, waiting never failed')
   console.assert(failedNext({ status: 'failed', strictOnly: true, error: 'Not updated: Strict' }) === 'best' && failedNext({ status: 'failed', error: 'Stopped on an unexpected problem: x.' }) === 'again'

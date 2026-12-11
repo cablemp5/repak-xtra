@@ -1,9 +1,11 @@
 // repakxtra: Home: loadouts as cards, grouped, where a card's switch turns only its own mods on or off
-import { type CSSProperties, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type CSSProperties, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useStableCallback } from '../hooks/useStableCallback'
 import { ChevronDown, CircleAlert, ChevronRight, ChevronUp, FolderPlus, ListChecks, Pencil, Plus, Search, Shapes, Trash2, WandSparkles, X } from 'lucide-react'
 import Switch from '../components/ui/Switch'
-import { type LoadoutProps, runChanges } from './Loadouts'
+import { type LoadoutProps, deleteWithUndo, runChanges } from './Loadouts'
+import { useMenuKeys } from './menuKeys'
 import LoadoutPage from './LoadoutPage'
 import NewStrip from './NewStrip'
 import SmartLoadouts from './SmartLoadouts' // repakxtra
@@ -12,6 +14,7 @@ import { loadoutNames, matchesLoadout } from './homeSearch'
 import { closeMatches } from './smartSearch'
 import { memberName } from './loadoutIdentity'
 import { everyName, heroName } from './heroAliases'
+import { useHeroPortrait } from './heroFilter'
 import { isTyping } from './hotkeys'
 import { modalOpen } from './dialogFocus'
 import { CardMedia, OnDot } from './loadoutBits'
@@ -22,7 +25,7 @@ import { plural } from './modName'
 import { type OnOff, OnOffFilter, readOnOff } from './ModStateFilter'
 import { PreviewsUnavailable, dismissPreviewSummary, generateAllLoadouts, loadoutHasPreview, loadoutsTake, stopPreviews, usePreviewFailureToast, usePreviewsAvailable, usePreviewBatch, usePreviewStage, usePreviewSummary, usePreviewVersion } from './previews'
 import {
-  type Loadout, type Mod, OTHER, OTHER_LABEL, addGroup, captureKey, changesToTurnOff, changesToTurnOn, deleteGroup, displayName, groupKey,
+  type Loadout, type Mod, OTHER, OTHER_LABEL, addGroup, captureKey, changesToTurnOff, changesToTurnOn, deleteGroup, displayName, duplicateLoadout, groupKey,
   inGroup, isActive, modKey, moveGroup, moveLoadout, movedBeside, nextLoadoutName, openLoadout, patchLoadout, placeLoadout, placed, readLoadouts, renameGroup,
   setView, snapshotLoadout, sweepMediaOnce, useGroups, useLoadouts, useOpenLoadout, useView, writeLoadouts, modsByKey,
 } from './loadoutStore'
@@ -128,7 +131,7 @@ export function ViewTabs() {
       <button type="button" role="tab" aria-selected={view === 'library'} onClick={() => setView('library')}
         title="Every mod, with filters and folders" data-hotkey="L">Library</button>
       {ko && <button type="button" role="tab" aria-selected={view === 'ko'} onClick={() => setView('ko')} title="Recolor a hero's KO prompt">KO Editor</button>}
-      {sounds && <button type="button" role="tab" aria-selected={view === 'sounds'} onClick={() => setView('sounds')} title="Replace hit, kill, announcer, and other game sounds">Sounds</button>}
+      {sounds && <button type="button" role="tab" aria-selected={view === 'sounds'} onClick={() => setView('sounds')} title="Replace hit, kill, announcer, and other game sounds">Sound Editor</button>}
     </div>
   )
 }
@@ -138,6 +141,39 @@ type CardProps = {
   placeholder: boolean; hovered: React.MutableRefObject<string | null>; over: boolean
   onPick: (e: React.PointerEvent<HTMLElement>, id: string) => void; onToggle: (l: Loadout, on: boolean) => void
   onStartRename: (l: Loadout) => void; onDraft: (name: string) => void; onCommit: (l: Loadout) => void; onCancelRename: () => void
+}
+
+/** A card's right-click menu, in the Library menu's look and keys */
+function CardMenu({ at, l, close, onRename, onDelete }: { at: { x: number; y: number }; l: Loadout; close: () => void; onRename: () => void; onDelete: () => void }) {
+  const menu = useRef<HTMLDivElement>(null)
+  const [pos, setPos] = useState(at)
+  useLayoutEffect(() => {
+    const r = menu.current!.getBoundingClientRect()
+    setPos({ x: Math.max(10, Math.min(at.x, innerWidth - r.width - 10)), y: Math.max(10, at.y + r.height > innerHeight - 10 ? at.y - r.height : at.y) })
+  }, [at])
+  useEffect(() => {
+    const away = (e: Event) => { if (!menu.current?.contains(e.target as Node)) close() }
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); close() } }
+    window.addEventListener('pointerdown', away)
+    window.addEventListener('scroll', away, true)
+    window.addEventListener('resize', close)
+    window.addEventListener('keydown', esc, true)
+    return () => { window.removeEventListener('pointerdown', away); window.removeEventListener('scroll', away, true); window.removeEventListener('resize', close); window.removeEventListener('keydown', esc, true) }
+  }, [close])
+  const onKeyDown = useMenuKeys(menu, close)
+  const pick = (act: () => void) => () => { close(); act() }
+  // a portal's events still bubble to the card, which would drag or open it
+  const stop = (e: React.SyntheticEvent) => e.stopPropagation()
+  return createPortal(
+    <div ref={menu} className="context-menu" aria-label={l.name} style={{ top: pos.y, left: pos.x }} onKeyDown={onKeyDown}
+      onClick={stop} onPointerDown={stop} onContextMenu={e => { e.preventDefault(); stop(e) }}>
+      <div className="context-menu-item" onClick={pick(onRename)}>Rename</div>
+      <div className="context-menu-item" onClick={pick(() => openLoadout(duplicateLoadout(l).id, true))}>Duplicate</div>
+      <div className="context-menu-separator" />
+      <div className="context-menu-item danger" onClick={pick(onDelete)}>
+        <span>Delete</span><Trash2 size={14} className="context-menu-trash" aria-hidden="true" />
+      </div>
+    </div>, document.body)
 }
 
 /** One loadout card on Home. Memoized: it re-renders only when its loadout, the mods or its own state change. */
@@ -154,11 +190,24 @@ const LoadoutCard = memo(function LoadoutCard({ p, l, groupBy, canGenerate, busy
   const missing = l.on.length - present
   // counted over installed mods, so the count and the partly-on dot agree; mods that are gone are said apart
   const count = l.on.length === 0 ? 'No mods yet' : present > 0 ? `${onNow} of ${plural(present, 'mod')} on` : ''
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null)
+  const closeMenu = useCallback(() => setMenuAt(null), [])
+  const card = useRef<HTMLElement>(null)
+  const remove = () => {
+    // focus moves to the card beside it, so Delete can be pressed again
+    const beside = (card.current?.nextElementSibling ?? card.current?.previousElementSibling)?.querySelector<HTMLElement>('button')
+    if (deleteWithUndo(p, l)) beside?.focus({ preventScroll: true })
+  }
   return (
-    <article data-loadout={l.id} className={`lo-card ${active ? 'is-on' : ''}${over ? ' is-over' : ''}${placeholder ? ' is-placeholder' : ''}`}
+    <article ref={card} data-loadout={l.id} className={`lo-card ${active ? 'is-on' : partial ? 'is-some' : ''}${over ? ' is-over' : ''}${placeholder ? ' is-placeholder' : ''}`}
       onPointerDown={!renaming ? e => onPick(e, l.id) : undefined}
       onPointerDownCapture={() => { renamedAtDown.current = renaming }}
-      onKeyDown={e => { if (e.key === 'F2' && !isTyping(e.target)) { e.preventDefault(); onStartRename(l) } }}
+      onContextMenu={e => { e.preventDefault(); if (!renaming) setMenuAt({ x: e.clientX, y: e.clientY }) }}
+      onKeyDown={e => {
+        if (isTyping(e.target)) return
+        if (e.key === 'F2') { e.preventDefault(); onStartRename(l) }
+        if (e.key === 'Delete') { e.preventDefault(); remove() }
+      }}
       onMouseEnter={() => { hovered.current = l.id }} onMouseLeave={() => { if (hovered.current === l.id) hovered.current = null }}>
       <CardMedia p={p} l={l} onClick={() => { if (!renamedAtDown.current) openLoadout(l.id); renamedAtDown.current = false }} title={`Open ${l.name}`}
         emptyText={canGenerate ? 'No preview yet. Open it to generate one or type text, or hover and paste an image.' : 'No picture yet. Hover and paste an image, or open it to add one or type text.'} />
@@ -196,6 +245,7 @@ const LoadoutCard = memo(function LoadoutCard({ p, l, groupBy, canGenerate, busy
           </>}
         </p>
       </div>
+      {menuAt && <CardMenu at={menuAt} l={l} close={closeMenu} onRename={() => onStartRename(l)} onDelete={remove} />}
     </article>
   )
 })
@@ -257,6 +307,7 @@ function LoadoutsHome(p: LoadoutProps) {
   const [groupBy, setGroupByState] = useState<GroupBy>(() => (savedItem(GROUP_BY_KEY) === 'hero' ? 'hero' : 'group'))
   const setGroupBy = (g: GroupBy) => { localStorage.setItem(GROUP_BY_KEY, g); setGroupByState(g) }
   const cardStyle: CardStyle = useUiPref('cards-over') ? 'over' : 'below' // Settings > Previews
+  const portrait = useHeroPortrait()
   const [folded, setFolded] = useState(readFolded)
   /** Folds or opens a group saved under any of `ids` (a renamed hero has several), folded under the first. */
   const fold = (ids: string[]) => setFolded(prev => {
@@ -679,7 +730,8 @@ function LoadoutsHome(p: LoadoutProps) {
             {groupBy === 'group'
               ? <GroupHead p={p} name={group} count={list.length} at={savedGroups.findIndex(g => groupKey(g) === groupKey(group))} total={savedGroups.length} folded={isFolded} onFold={() => fold(foldIds)}
                   editing={editingGroup !== null && groupKey(editingGroup) === groupKey(group)} setEditing={setEditingGroup} />
-              : <div className="lo-group-head" data-flip={`head:${group}`}><FoldButton name={group} folded={isFolded} onFold={() => fold(foldIds)} />
+              : <div className="lo-group-head is-hero" data-flip={`head:${group}`}><FoldButton name={group} folded={isFolded} onFold={() => fold(foldIds)} />
+                  {portrait(group, false) && <img className="lo-group-face" src={portrait(group, false)} alt="" />}
                   <span className="lo-group-name" role="heading" aria-level={3} onClick={() => fold(foldIds)} title={`Click to ${isFolded ? 'show' : 'collapse'}`}>{group}</span><span className="lo-group-count">{list.length}</span></div>}
             {isFolded ? null : <>
             {list.length === 0 && <p className="lo-group-empty">Empty. Drag a loadout card here, or pick this collection on a loadout's page.</p>}

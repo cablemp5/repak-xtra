@@ -10,7 +10,12 @@ use crate::install_mod::AES_KEY_HEX;
 use crate::xtra_soundmerge::{alignment, decode_wem, extract, game_files, media, paks_of, sections, write_entry};
 
 static SLOTS: &str = include_str!("data/sound_slots.json");
-const MOD_STEM: &str = "Custom sounds_9999999_P"; // the install card suggests this name (no underscore shows), and the user renames it there
+/// safe characters only, then the top load order suffix; SoundsScreen.tsx soundStem matches installed mods by the same rule
+fn mod_stem(name: &str) -> String {
+    let clean: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '_' | '-')).collect();
+    let clean = clean.split_whitespace().collect::<Vec<_>>().join(" ");
+    format!("{}_9999999_P", if clean.is_empty() { "Custom sounds" } else { &clean })
+}
 
 #[derive(serde::Deserialize)]
 struct Slot { id: String, banks: Vec<String>, sounds: Vec<u32>, #[serde(default)] silence: Vec<u32> }
@@ -260,13 +265,14 @@ fn read_wav(b: &[u8]) -> Result<(Vec<i16>, u32, u16), String> {
 
 /// Makes a mod from every slot with a sound, for the install card. Returns its path.
 #[tauri::command]
-pub async fn sounds_make(state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<String, String> {
+pub async fn sounds_make(state: State<'_, Arc<Mutex<crate::AppState>>>, name: Option<String>) -> Result<String, String> {
     let paks = paks_of(&state).ok_or("The game folder is not set.")?;
-    tauri::async_runtime::spawn_blocking(move || make(paks)).await.map_err(|e| e.to_string())?
+    let stem = mod_stem(name.as_deref().unwrap_or(""));
+    tauri::async_runtime::spawn_blocking(move || make(paks, &stem)).await.map_err(|e| e.to_string())?
 }
 
 /// The build behind Make mod, from the game's Paks folder.
-fn make(paks: PathBuf) -> Result<String, String> {
+fn make(paks: PathBuf, stem: &str) -> Result<String, String> {
     {
         // one build at a time (a page reload mid-build could start a second over the same files)
         static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -319,7 +325,7 @@ fn make(paks: PathBuf) -> Result<String, String> {
         let out = dir().join("out");
         let _ = std::fs::remove_dir_all(&out);
         std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
-        let dest = out.join(format!("{MOD_STEM}.pak"));
+        let dest = out.join(format!("{stem}.pak"));
         uasset_toolkit::create_pak(&dest.to_string_lossy(), entries, Some("../../../"), Some(0), Some(AES_KEY_HEX))
             .map_err(|e| format!("Could not pack the sounds: {e}"))?;
         Ok(dest.to_string_lossy().to_string())
@@ -412,7 +418,13 @@ mod tests {
     #[ignore]
     fn make_from_saved_sounds() {
         let paks = PathBuf::from(std::env::var("REPAKXTRA_PAKS").expect("REPAKXTRA_PAKS"));
-        println!("{}", make(paks).unwrap());
+        println!("{}", make(paks, &mod_stem("")).unwrap());
+    }
+
+    #[test]
+    fn mod_stem_keeps_safe_characters() {
+        assert_eq!(mod_stem("  My  kill/sounds! v2 "), "My killsounds v2_9999999_P");
+        assert_eq!(mod_stem("?!"), "Custom sounds_9999999_P");
     }
 
     fn ids(dir: &Path) -> (Vec<String>, Vec<String>) {

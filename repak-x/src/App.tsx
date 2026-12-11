@@ -2399,6 +2399,7 @@ function App() {
       setSelectedMod(now => (now && now.path === modPath ? { ...now, path: newPath, enabled: on } : now)) // the details panel follows, now the file is there
       if (toggleReloadRef.current) clearTimeout(toggleReloadRef.current)
       toggleReloadRef.current = setTimeout(() => { toggleReloadRef.current = null; void loadMods() }, 3000)
+      return true
     } catch (error) {
       putBack()
       const why = blockedReason(error) // repakxtra: turned off because it can crash the game
@@ -2960,21 +2961,26 @@ function App() {
     await executeDeleteTag(tag)
   }
 
+  // repakxtra: the tag leaves every row and the tag list at once, and comes back with a toast on a failure (custom/optimisticRows.ts)
   const executeDeleteTag = async (tag: string) => {
+    const rows = changeRows(mods, mods.filter(m => m.custom_tags?.includes(tag)).map(m => ({ path: m.path, set: { custom_tags: m.custom_tags!.filter(t => t !== tag) } })))
+    setAllTags(prev => prev.filter(t => t !== tag))
+    if (filterTag === tag) setFilterTag('')
     try {
       await invoke('delete_tag_from_all_mods', { tag })
-      if (filterTag === tag) setFilterTag('')
-      await loadMods()
-      await loadTags()
     } catch (error) {
+      rows.undo()
       console.error('Error deleting tag:', error)
+      alert.error('Tag not deleted', String(error))
     }
+    rows.done()
+    void loadTags()
   }
 
   const confirmDeleteTag = async () => {
     if (!deleteTagConfirm) return
-    await executeDeleteTag(deleteTagConfirm.tag)
     setDeleteTagConfirm(null)
+    await executeDeleteTag(deleteTagConfirm.tag)
   }
 
   const handleRemoveTag = async (modPath: string, tag: string) => {
@@ -3763,11 +3769,7 @@ function App() {
       windowOpacity: newWindowOpacity, // repakxtra
     };
 
-    // 4. Save to backend
-    await invoke('save_app_settings', { settings: payload }).catch(console.warn);
-    if (overrides.galactaMode !== undefined || overrides.bypassGameRunningLock !== undefined) void refreshLock(gameRunning) // repakxtra
-
-    // 5. Update React states immediately
+    // 4. Update React states immediately
     if (overrides.theme !== undefined) {
       setTheme(newTheme);
       document.documentElement.setAttribute('data-theme', newTheme);
@@ -3802,6 +3804,10 @@ function App() {
     if (overrides.launcherType !== undefined) setLauncherType(newLauncherType);
     if (overrides.enableAnimations !== undefined) setEnableAnimations(newEnableAnimations);
     if (overrides.windowOpacity !== undefined) setWindowOpacity(newWindowOpacity); // repakxtra
+
+    // 5. Save to backend
+    await invoke('save_app_settings', { settings: payload }).catch(console.warn);
+    if (overrides.galactaMode !== undefined || overrides.bypassGameRunningLock !== undefined) void refreshLock(gameRunning) // repakxtra
 
     // 6. Handle side effects (DRP connection, theme, etc.)
     if (newEnableDrp && !enableDrp) {
@@ -3975,7 +3981,7 @@ function App() {
       <OpDialogs />{/* repakxtra: game open, file in use, and name taken, one dialog each */}
       <MergeSoundsHost onDone={() => { void loadMods() }} />{/* repakxtra: the Merge sounds window */}
       <CrashSuspects deps={{ alert, isBlocked: undoBlocked, reload: loadMods }} mods={mods} details={modDetails} heroes={characterData} />{/* repakxtra */}
-      <WhyNotWorking alert={alert} onSetPriority={handleSetPriority} />{/* repakxtra: Why isn't this mod working? Load on top renames through the Library's own priority change */}
+      <WhyNotWorking alert={alert} onSetPriority={handleSetPriority} onToggle={stableToggleMod} />{/* repakxtra: Why isn't this mod working? Load on top renames through the Library's own priority change */}
 
       {panels.settings && (
         <Suspense fallback={null}><SettingsPanel
@@ -4299,7 +4305,7 @@ function App() {
           if (!parsed.length) throw new Error('The sound mod could not be opened for installation.')
           setModsToInstall(parsed)
           setPanel('install', true)
-        }} />{/* repakxtra: Sounds tab, its made mod goes through the install card as the KO Editor's does */}
+        }} onReplace={(oldPath, path) => handleConfirmUpdate(true, false, { mod: mods.find(m => m.path === oldPath) ?? { path: oldPath }, newSourcePath: path })} />{/* repakxtra: Sounds tab, named and installed as the KO Editor's mod is */}
         {/* repakxtra: Ctrl+1..9 switches pinned loadouts on every view (custom/Loadouts.tsx) */}
         <LoadoutHotkeys mods={mods} scopeMods={folderMods} scopeLabel="all mods" blocked={gameLocked}
           isBlocked={undoBlocked} reload={loadMods} alert={alert} modDetails={modDetails} />

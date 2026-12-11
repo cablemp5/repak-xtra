@@ -26,10 +26,11 @@ const BLOCKED = 'Close Marvel Rivals to change built-in mods'
 // one store for every remount: the list, which ones are building, and the switch each was last set to
 let list: Builtin[] = []
 let busy = new Set<string>()
+let building = new Set<string>() // the busy ones that really build: the rest only move files
 const wanted = new Map<string, boolean>()
 const listeners = new Set<() => void>()
-let snap = { list, busy }
-const emit = () => { snap = { list, busy }; listeners.forEach(l => l()) }
+let snap = { list, busy, building }
+const emit = () => { snap = { list, busy, building }; listeners.forEach(l => l()) }
 const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l) } }
 const useStore = () => useSyncExternalStore(subscribe, () => snap)
 /** The built-ins and which are building, for the Library's rows. */
@@ -61,9 +62,9 @@ export async function refreshBuiltins() {
   await load()
   const stale = list.filter(b => b.on && !b.current && !b.gaveUp).map(b => b.id)
   if (!stale.length || busy.size || await invoke<boolean>('check_game_running').catch(() => false)) return
-  busy = new Set(stale); emit()
+  busy = new Set(stale); building = new Set(stale); emit()
   try { list = (await invoke<Builtin[]>('xtra_builtins_refresh')).filter(b => Boolean(ABOUT[b.id])) } catch (e) { console.warn('[builtins] refresh', e) }
-  busy = new Set(); emit()
+  busy = new Set(); building = new Set(); emit()
 }
 
 let watching = false
@@ -75,9 +76,14 @@ export function watchBuiltins() {
   window.addEventListener('focus', () => { void refreshBuiltins() })
 }
 
+/** Turning it on builds only when no build for this game is kept: otherwise the switch just moves files. Pure. */
+export const buildsOnSwitch = (b: Pick<Builtin, 'ready' | 'current'> | undefined, on?: boolean) => on === true && !b?.ready && !b?.current
+
 async function change(id: string, args: { on?: boolean }, alert: LoadoutProps['alert']) {
   if (args.on !== undefined) wanted.set(id, args.on)
-  busy = new Set(busy).add(id); emit()
+  busy = new Set(busy).add(id)
+  if (buildsOnSwitch(list.find(b => b.id === id), args.on)) building = new Set(building).add(id)
+  emit()
   const name = ABOUT[id].name
   try {
     const before = list.find(b => b.id === id)?.builtAt
@@ -90,7 +96,7 @@ async function change(id: string, args: { on?: boolean }, alert: LoadoutProps['a
     if (list.find(b => b.id === id)?.error !== String(e)) alert.error(`${name} not changed`, String(e))
   }
   wanted.delete(id)
-  busy = new Set([...busy].filter(x => x !== id)); emit()
+  busy = new Set([...busy].filter(x => x !== id)); building = new Set([...building].filter(x => x !== id)); emit()
 }
 
 const units = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'} ago`
@@ -122,9 +128,17 @@ function status(b: Builtin, building: boolean) {
   return b.gameChanged ? builtinReadiness(b) : 'Waiting to rebuild for this game version'
 }
 
-function Row({ b, building, blocked, alert, revealed }: { b: Builtin; building: boolean; blocked: boolean; alert: LoadoutProps['alert']; revealed: boolean }) {
+function Row({ b, busy, building, blocked, alert, revealed }: { b: Builtin; busy: boolean; building: boolean; blocked: boolean; alert: LoadoutProps['alert']; revealed: boolean }) {
   const about = ABOUT[b.id]
   const item = useRef<HTMLLIElement>(null)
+  // a switch that only moves files says nothing, unless it takes long enough to look stuck
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    if (!busy || building) return
+    // oxlint-disable-next-line no-restricted-globals -- a real delay: a quick switch never flashes a status line
+    const t = setTimeout(() => setSlow(true), 300)
+    return () => { clearTimeout(t); setSlow(false) }
+  }, [busy, building])
   useEffect(() => {
     if (!revealed) return
     const el = item.current
@@ -136,8 +150,8 @@ function Row({ b, building, blocked, alert, revealed }: { b: Builtin; building: 
   }, [revealed, b.id])
   const Icon = about.icon
   // a build not in the game yet warns too, like an error
-  const warn = building ? !b.active : b.on && Boolean(b.error) // building a first time: b.on is still false
-  const text = status(b, building)
+  const warn = !slow && (building ? !b.active : b.on && Boolean(b.error)) // building a first time: b.on is still false
+  const text = slow ? ((wanted.get(b.id) ?? b.on) ? 'Turning on' : 'Turning off') : status(b, building)
   // the warning (icon and amber) is the "Not in the game" part, after what is happening. Other errors warn whole
   const cut = warn ? Math.max(0, text.indexOf('Not in the game')) : text.length
   const lead = text.slice(0, cut).trim()
@@ -157,7 +171,7 @@ function Row({ b, building, blocked, alert, revealed }: { b: Builtin; building: 
           <button type="button" className="lo-text-btn" disabled={blocked} onClick={() => change(b.id, { on: true }, alert)}
             title={blocked ? BLOCKED : 'Build it again'}><RotateCcw size={13} /> Try again</button>
         )}
-        <Switch size="sm" checked={wanted.get(b.id) ?? b.on} isDisabled={blocked} disabled={building || blocked /* busy is not locked: it keeps its slide and full color */} onChange={on => change(b.id, { on }, alert)}
+        <Switch size="sm" checked={wanted.get(b.id) ?? b.on} isDisabled={blocked} disabled={busy || blocked /* busy is not locked: it keeps its slide and full color */} onChange={on => change(b.id, { on }, alert)}
           aria-label={about.name} title={blocked ? BLOCKED : about.what} />
       </div>
     </li>
@@ -166,7 +180,7 @@ function Row({ b, building, blocked, alert, revealed }: { b: Builtin; building: 
 
 // memo: Loadouts redraws on every move of a card drag, and this section has nothing to do with it
 export default memo(function BuiltinMods({ blocked, alert }: { blocked: boolean; alert: LoadoutProps['alert'] }) {
-  const { list, busy } = useStore()
+  const { list, busy, building } = useStore()
   const foldKey = FOLD_KEY
   const [folded, setFolded] = useState(() => savedItem(foldKey) === '1')
   // opened from the Library's Built-in badge: unfold and point at that row (taken once)
@@ -197,7 +211,7 @@ export default memo(function BuiltinMods({ blocked, alert }: { blocked: boolean;
       <div className="t-acc-panel" data-open={!folded} ref={el => el?.toggleAttribute('inert', folded)}>
         <div className="t-acc-panel-inner">
           <ul className="mod-rows bi-rows">
-            {list.map(b => <Row key={b.id} b={b} building={busy.has(b.id)} blocked={blocked} alert={alert} revealed={revealed === b.id} />)}
+            {list.map(b => <Row key={b.id} b={b} busy={busy.has(b.id)} building={building.has(b.id)} blocked={blocked} alert={alert} revealed={revealed === b.id} />)}
           </ul>
         </div>
       </div>
@@ -208,4 +222,9 @@ export default memo(function BuiltinMods({ blocked, alert }: { blocked: boolean;
 if (import.meta.env.DEV) {
   console.assert(!retryable('Not active yet. The game updated and repakxtra waits for the support files for it. It checks for them at every start') && retryable('Could not write the packages') && !retryable(undefined), 'no Try again while waiting for support files')
   console.assert(Object.values(ABOUT).every(a => !/[;\u2014]/.test(a.what)), 'no semicolons or em dashes')
+  const kept: Builtin = { id: 'skip-intro-movies', on: false, current: true, ready: true, active: false, path: '', size: 0 }
+  console.assert(!/Building|Rebuilding/.test(status(kept, buildsOnSwitch(kept, true))) && !/Building|Rebuilding/.test(status({ ...kept, on: true }, buildsOnSwitch(kept, false))),
+    'a ready, current built-in switched on or off says no Building line')
+  console.assert(buildsOnSwitch({ ready: false, current: false }, true) && /Building/.test(status({ ...kept, ready: false, current: false }, true)) && !buildsOnSwitch(undefined, false),
+    'a first turn on builds and says so, turning off never builds')
 }

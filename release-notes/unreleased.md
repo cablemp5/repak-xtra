@@ -237,3 +237,15 @@
 - Fixed the game build reading as unknown after the Season 11.5 update, which turned off the Mod Updater's mappings check and left the build out of setup and crash reports
 - Added Season 11.5's material layout change, so skin and VFX mods made before it are offered to the Mod Updater
 - Added Dracula as a Vanguard
+- Changed the KO Editor and Sounds section heads to one size larger
+- Removed the count after the Cleaner loadout cards setting name
+- Added a name to the Sounds page header, so Install makes the mod under the name you type
+- Removed Add folder from the Sounds page
+- Changed Loadouts hero headings to show the hero's face, and cards to tint by how many of their mods are on
+- Removed Show in Library from mods the Mod Updater updated, and a partly updated mod now reads Updated with a note on the effects that use the game's version
+- Changed built-in switches to flip on click and say Building only when a build runs
+- Added a right-click menu to loadout cards with Rename, Duplicate, and Delete, and the Delete key deletes the focused card
+- Changed settings, Tools and Setup switches, tag deletes, Recently deleted, Sounds reverts, and Crash suspects actions to show their change on click and go back if it fails
+- Renamed the Sounds tab to Sound Editor
+- Changed the first run's Not yet back to a red circled X
+- Moved the reason a locked Sound Editor Install gives to the right of Install, as in KO Editor

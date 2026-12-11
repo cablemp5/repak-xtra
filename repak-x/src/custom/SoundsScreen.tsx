@@ -1,11 +1,11 @@
-// repakxtra: the Sounds tab: drop audio on a slot or a folder, then Make mod builds one pak from the filled slots
+// repakxtra: the Sounds tab: drop audio on a slot or a folder, then Install builds one pak from the filled slots
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type React from 'react'
 import { createPortal } from 'react-dom'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { open as pick } from '@tauri-apps/plugin-dialog'
-import { AudioLines, Box, Check, ChevronDown, FileAudio, FolderOpen, Lock, Play, Search, Square, Undo2, Volume2, X } from 'lucide-react'
+import { AudioLines, Check, ChevronDown, Download, FileAudio, FolderOpen, Lock, Play, Search, Square, Undo2, Volume2, X } from 'lucide-react'
 import { getHeroImageById, useHeroImages } from '../utils/heroImages'
 import data from '../data/sound_slots.json'
 import { oldNames } from './heroAliases'
@@ -18,6 +18,9 @@ import { useMenuKeys } from './menuKeys'
 import { PRESETS, renderPreset, type Preset } from './soundPresets'
 import { openPreviewSetup } from './previews'
 import ConfirmRow from './ConfirmRow'
+import { savedItem } from './storageCarryOver'
+
+const SHOW_ADD_FOLDER = false // a folder still fills slots by name when dropped anywhere on the tab
 
 type Slot = { id: string; group: string; name: string }
 type State = { names: Record<string, string>; can_play_original: boolean }
@@ -212,9 +215,18 @@ function PresetMenu({ anchor, current, playing, onPick, onHear, onClose }: { anc
     </div>, document.body)
 }
 
-export type SoundsProps = Pick<LoadoutProps, 'alert' | 'blocked'> & { onInstall: (path: string) => Promise<void> }
+export type SoundsProps = Pick<LoadoutProps, 'alert' | 'blocked'> & { onInstall: (path: string) => Promise<void>
+  /** Puts the made mod in place of an installed one of the same name, as the KO Editor's Replace does */
+  onReplace: (oldPath: string, path: string) => Promise<void> }
 
-export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps) {
+const NAME_KEY = 'repakxtra.soundsName'
+/** The name as xtra_sounds.rs mod_stem files it, lowercased: an installed mod with this stem is the one Install would duplicate */
+export const soundStem = (name: string) => (name.replace(/[^A-Za-z0-9 _-]/g, '').trim().split(/\s+/).join(' ') || 'Custom sounds').toLowerCase()
+const stemOf = (p: string) => (p.split(/[\\/]/).pop() ?? '').replace(/(\.pak)?\.(pak|utoc|ucas|bak_repak|pak_disabled)$/i, '').replace(/(_\d+)?_P$/i, '').toLowerCase()
+console.assert(soundStem('  My  kill/sounds! v2 ') === 'my killsounds v2' && soundStem('?!') === 'custom sounds', 'the same stem as mod_stem')
+console.assert(stemOf('C:\\m\\~mods\\Custom sounds_9999999_P.pak') === 'custom sounds', 'an installed sound mod reads back to its stem')
+
+export default function SoundsScreen({ alert, blocked, onInstall, onReplace }: SoundsProps) {
   useHeroImages()
   const shown = useView() === 'sounds'
   const [group, setGroup] = useState(GROUPS[0].id)
@@ -233,7 +245,7 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
   const audio = useRef<{ el: HTMLAudioElement; url: string } | null>(null)
   const newest = useRef<Record<string, number>>({}) // per slot, the latest drop or pick that reached it: an earlier one never lands over it
   const dropSeq = useRef(0) // numbers each drop or pick when it happens (a folder's files share their drop's number)
-  const [batches, setBatches] = useState(0) // folders or file sets being read: Make waits for all of them
+  const [batches, setBatches] = useState(0) // folders or file sets being read: Install waits for all of them
   const [menuFor, setMenuFor] = useState<{ slot: Slot; anchor: HTMLElement } | null>(null) // the slot whose Built-in menu is open
   const closeMenu = useCallback(() => setMenuFor(null), [])
   const playToken = useRef(0) // a play still loading when another starts (or Stop) never starts after it
@@ -338,7 +350,7 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
 
   /** Several files or folders: each file fills the slots its name stands for. */
   const fillByName = async (paths: string[], seq = ++dropSeq.current) => {
-    setBatches(n => n + 1) // from the drop on, listing the folder included: Make waits until every file is in
+    setBatches(n => n + 1) // from the drop on, listing the folder included: Install waits until every file is in
     try { await fillFiles(paths, seq) } finally { setBatches(n => n - 1) }
   }
   const fillFiles = async (paths: string[], seq: number) => {
@@ -385,7 +397,7 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
         const slot = SLOTS.find(s => s.id === slotAt(e.payload.position))
         const seq = ++dropSeq.current // numbered now, as dropped, not when the folder check below comes back
         if (slot && paths.length === 1) {
-          setBatches(n => n + 1) // Make waits through the check too
+          setBatches(n => n + 1) // Install waits through the check too
           void invoke<string[]>('sounds_folder', { path: paths[0] })
             .then(async inside => { if (inside.length) await fillByName(paths, seq); else await assign(slot, paths[0], seq) })
             .finally(() => setBatches(n => n - 1))
@@ -411,6 +423,9 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
     newest.current[slot.id] = ++dropSeq.current // a folder import still running never fills it again
     if (playing?.key.startsWith(`${slot.id}:`)) stop()
     setUnsetting(u => ({ ...u, [slot.id]: (u[slot.id] ?? 0) + 1 }))
+    // the slot clears at once; a read already asked for is dropped so it cannot bring the name back, and the read after a failure does
+    ++asked.current
+    setSt(v => v && { ...v, names: Object.fromEntries(Object.entries(v.names).filter(([id]) => id !== slot.id)) })
     try {
       await inOrder(() => invoke('sounds_clear', { slot: slot.id })).catch(e => alert.warning(slot.name, String(e)))
       void refresh()
@@ -469,12 +484,22 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
   }
 
   const count = Object.keys(st.names).length
-  const make = async () => {
+  const [name, setName] = useState(() => savedItem(NAME_KEY) ?? 'Custom sounds')
+  const [taken, setTaken] = useState<string | null>(null) // the installed mod under this name: Install asks before replacing it
+  const installBtn = useRef<HTMLButtonElement>(null)
+  /** `replace`: the installed mod's file the made one goes in place of. */
+  const make = async (replace?: string) => {
+    setTaken(null)
+    if (!replace) { // a remake never lands beside the last one as a (1) copy
+      const installed = await invoke<{ path: string }[]>('get_pak_files').catch(() => [])
+      const hit = installed.find(m => stemOf(m.path) === soundStem(name))
+      if (hit) { setTaken(hit.path); cue('warning'); return }
+    }
     setMaking('Encoding sounds')
     try {
       // after what was saved or cleared so far, before anything since: what it builds is what the screen shows
-      const made = await inOrder(async () => { await refresh(); return invoke<string>('sounds_make') })
-      await onInstall(made) // the install card names it and puts it in the Library
+      const made = await inOrder(async () => { await refresh(); return invoke<string>('sounds_make', { name }) })
+      await (replace ? onReplace(replace, made) : onInstall(made))
     } catch (e) {
       cue('warning'); alert.warning('Could not make the sound mod', e instanceof Error ? e.message : String(e))
     } finally {
@@ -482,18 +507,15 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
     }
   }
   const why = blocked ? 'Close Marvel Rivals first' : clearing ? 'Wait for the sounds being cleared' : batches || Object.keys(reading).length ? 'Wait for the sounds being read'
-    : !count ? 'Add a sound to a slot first' : null
-  const [askWhy, setAskWhy] = useState(false) // a press on the locked Make mod opens its note under the head, until it unlocks
-  useEffect(() => { if (!why) setAskWhy(false) }, [why])
-  const showWhy = askWhy && why && !making
+    : !count ? 'Change a sound first' : !name.trim() ? 'Give it a name first' : null
   const words = (t: string) => ` ${t.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()} ` // spaces kept: "overtime" is not "over time"
   const q = words(query).trim()
   const groupOf = (s: Slot) => GROUPS.find(g => g.id === s.group)?.name ?? ''
   const inGroup = q ? SLOTS.filter(s => [s.name, ...oldNames(s.name)].some(n => words(`${groupOf(s)} ${n}`).includes(` ${q}`))) : SLOTS.filter(s => s.group === group)
 
   return (
-    <section className="lo-screen snd-screen" hidden={!shown} aria-label="Sounds">
-      {/* no title row: the page head is one toolbar, with Make mod as its one filled button at the end */}
+    <section className="lo-screen snd-screen" hidden={!shown} aria-label="Sound Editor">
+      {/* no title row: the page head is one toolbar, with Install as its one filled button at the end */}
       <header className="lo-screen-head snd-toolbar">
         <label className="lp-search lo-search">
           <Search size={14} aria-hidden="true" />
@@ -503,22 +525,28 @@ export default function SoundsScreen({ alert, blocked, onInstall }: SoundsProps)
           {query && <button type="button" className="lo-icon" aria-label="Clear search" title="Clear search" onClick={() => setQuery('')}><X size={13} /></button>}
         </label>
         <div className="lo-head-tools">
-          <button type="button" data-snd-slot="folder" className={`lo-text-btn snd-add-folder${over === 'folder' ? ' is-over' : ''}`} disabled={clearing} onClick={() => void browseFolder()}
-            title="Pick a folder of sounds, or drop one anywhere. Files named like a slot fill it, for example Double kill.wav"><FolderOpen size={16} aria-hidden />Add folder</button>
+          {SHOW_ADD_FOLDER && <button type="button" data-snd-slot="folder" className={`lo-text-btn snd-add-folder${over === 'folder' ? ' is-over' : ''}`} disabled={clearing} onClick={() => void browseFolder()}
+            title="Pick a folder of sounds, or drop one anywhere. Files named like a slot fill it, for example Double kill.wav"><FolderOpen size={16} aria-hidden />Add folder</button>}
           {count > 0 && <button type="button" ref={clearBtn} className="lo-text-btn snd-clear-all" disabled={clearing || importing || Boolean(making)} onClick={() => setAskClear(true)}
             title={making ? 'Wait for the mod being made' : importing ? 'Wait for the sounds being read' : "Put every slot back to the game's sound"}>Clear all</button>}
           {askClear && count > 0 && <ConfirmRow anchor={clearBtn} busy={clearing || importing || Boolean(making)} yes={clearing ? 'Clearing…' : 'Clear all'} onYes={() => void clearAll()} onNo={() => setAskClear(false)}
             text={count === 1 ? "Clear your sound? Its slot plays the game's own again." : `Clear all ${count} sounds? Their slots play the game's own again.`} />}
-          <button type="button" className={`lo-text-btn snd-make${making ? ' is-working' : why ? ' is-locked' : ' is-primary'}`}
-            onClick={() => { if (why) setAskWhy(true); else if (!making) void make() }} disabled={Boolean(making)} aria-busy={Boolean(making)}
-            aria-disabled={!making && Boolean(why)} aria-describedby={showWhy ? makeWhyId : undefined} title={why ?? 'Build a mod with every sound you added, then choose how to install it'}>
+          <label className="ko-label" htmlFor="snd-name">Name</label>
+          <input id="snd-name" className="ko-input" value={name} maxLength={60} onKeyDown={e => e.stopPropagation()}
+            onChange={e => { setName(e.target.value); setTaken(null); localStorage.setItem(NAME_KEY, e.target.value) }} />
+          {taken && !making && <ConfirmRow anchor={installBtn} danger={false} yes="Replace" onYes={() => void make(taken)} onNo={() => { setTaken(null); cue('close') }}
+            text={`A mod named ${name.trim()} is already installed. Replace it?`} />}
+          <button type="button" ref={installBtn} className={`lo-text-btn ko-install${making ? ' is-working' : why ? ' is-locked' : ' is-primary'}`}
+            onClick={() => { if (!making) void make() }} aria-busy={Boolean(making)} aria-disabled={!making && Boolean(why)} disabled={Boolean(making) || Boolean(why)}
+            title={why ?? 'Build a mod with every sound you added, then choose how to install it'} aria-describedby={why && !making ? makeWhyId : undefined}>
             {making ? <span className="t-text-in"><span className="t-shimmer">{making}</span></span>
-              : <span className="snd-btn-in">{why ? <Lock size={16} aria-hidden /> : <Box size={16} aria-hidden />}Make mod</span>}
+              : <span className="ko-btn-in">{why ? <Lock size={16} aria-hidden /> : <Download size={16} aria-hidden />}Install</span>}
           </button>
+          {why && !making && <p id={makeWhyId} className="ko-note snd-why" role="status">{why}.</p>}
         </div>
       </header>
       {/* always on the page, so a screen reader hears the notes as they arrive */}
-      <div className="snd-notes" role="status">{previewKitMissing && <p className="snd-kit-note" id={previewKitHelpId}>{PREVIEW_KIT_HELP}</p>}{showWhy && <p className="snd-note" id={makeWhyId}>{why}.</p>}</div>
+      <div className="snd-notes" role="status">{previewKitMissing && <p className="snd-kit-note" id={previewKitHelpId}>{PREVIEW_KIT_HELP}</p>}</div>
       <div className="lo-body snd">
       <aside className="snd-side" aria-label="Sound groups">
         {RAIL.map(sec => (

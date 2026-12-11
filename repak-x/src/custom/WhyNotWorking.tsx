@@ -6,7 +6,6 @@ import type { useAlert } from '../components/AlertHandler'
 import { devSeed, rawVerdictOf, verdictLabel, verdictOf } from './brokenMods'
 import { noticeKey, reasonHash } from './updateDismiss'
 import { riskOf } from './safetyScan'
-import { blockedReason } from './safeOff'
 import { GAME_RUNNING, modsBlocked } from './keepOne'
 import { useDialogFocus } from './dialogFocus'
 import { flippedPath } from './loadoutIdentity'
@@ -46,14 +45,13 @@ export const WhyButton = ({ path, name }: { path: string; name?: string }) => (
 const fileName = (path: string) => modBase(path.split(/[\\/]/).pop()!)
 const isOff = (path: string) => /\.(bak_repak|pak_disabled)$/i.test(path)
 
-/** onSetPriority guards a running game, reloads the list, refreshes a stale selection and says when it fails */
-export function WhyNotWorking({ alert, onSetPriority }: { alert: ReturnType<typeof useAlert>; onSetPriority: (modPath: string, priority: number, special?: boolean) => Promise<void> }) {
+/** onSetPriority guards a running game, reloads the list, refreshes a stale selection and says when it fails. onToggle is the Library's switch: true when it switched */
+export function WhyNotWorking({ alert, onSetPriority, onToggle }: { alert: ReturnType<typeof useAlert>; onSetPriority: (modPath: string, priority: number, special?: boolean) => Promise<void>; onToggle: (modPath: string) => Promise<boolean | undefined> }) {
   const [target, setTarget] = useState<Target | null>(null)
   const [found, setFound] = useState<Finding[] | null>(null)
   const [others, setOthers] = useState<Finding[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [othersFailed, setOthersFailed] = useState(false) // the second pass could not run: never "should be working" then
-  const [busy, setBusy] = useState(false)
   const req = useRef(0) // only the newest opening's answers paint: reopening on another mod drops the older ones
   const spinFirst = useShownBusy(Boolean(target) && !found && !error)
   const spinOthers = useShownBusy(Boolean(found) && !others)
@@ -98,15 +96,10 @@ export function WhyNotWorking({ alert, onSetPriority }: { alert: ReturnType<type
     if (action === 'setup') { close(); window.dispatchEvent(new Event('repakxtra-open-setup')); return }
     if (modsBlocked()) { alert.warning(...GAME_RUNNING); return } // the Library's own guard: toggle_mod does not check
     if (action === 'load_on_top') { close(); await onSetPriority(path, priority!); return } // its row shows the new number
-    setBusy(true)
-    try {
-      await invoke('toggle_mod', { modPath: path }) // the Library's own switch: the list updates from the folder watcher
-      const id = alert.success(action === 'turn_on' ? 'Turned on' : 'Turned off', `${name}. The game loads the change from the next launch.`,
-        { action: { label: 'Show it', onClick: () => { alert.dismissAlert(id); showInLibrary([flippedPath(path)]) } } })
-      close()
-    } catch (e) {
-      alert.warning(`Could not turn ${action === 'turn_on' ? 'it on' : 'it off'}`, blockedReason(e) ?? String(e))
-    } finally { setBusy(false) }
+    close() // its row flips at once and goes back on a failure, which the Library's switch says itself
+    if (!(await onToggle(path))) return
+    const id = alert.success(action === 'turn_on' ? 'Turned on' : 'Turned off', `${name}. The game loads the change from the next launch.`,
+      { action: { label: 'Show it', onClick: () => { alert.dismissAlert(id); showInLibrary([flippedPath(path)]) } } })
   }
   const all = found && [...found, ...(spinOthers ? [] : others ?? [])].sort((a, b) => Number(a.level !== 'problem') - Number(b.level !== 'problem'))
   const problems = all?.filter(f => f.level === 'problem').length ?? 0
@@ -131,7 +124,7 @@ export function WhyNotWorking({ alert, onSetPriority }: { alert: ReturnType<type
                     {f.level === 'problem' ? <CircleAlert size={16} aria-hidden="true" /> : <Info size={16} aria-hidden="true" />}
                     <div><b>{f.title}</b><span>{f.detail}</span></div>
                     {f.page && <button type="button" className="lo-text-btn why-act" onClick={() => openNexusPage(f.page!)} title="A newer copy from its author may work">Open mod page</button>}
-                    {f.action && <button type="button" className="btn-primary why-act" disabled={busy} onClick={() => act(f)}>{ACTION_LABEL[f.action]}</button>}
+                    {f.action && <button type="button" className="btn-primary why-act" onClick={() => act(f)}>{ACTION_LABEL[f.action]}</button>}
                   </li>
                 ))}
                 {spinOthers && <li className="why-item why-more"><LoaderCircle size={16} className="scan-status-spin" aria-hidden="true" />

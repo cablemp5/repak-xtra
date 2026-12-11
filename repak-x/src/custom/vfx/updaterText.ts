@@ -18,10 +18,10 @@ export const readResult = (problems: number) =>
   problems ? `Read again. ${plural(problems, 'place')} in the mods folder still could not be read. The Log names ${problems === 1 ? 'it' : 'them'}.` : 'Read again. Every mod in the folder was read.'
 
 export type BatchCounts = { total: number; fixed: number; partial: number; failed: number; refused: number; waiting: number; turnedOff: number; cancelled: number; nothing?: number }
-/** The line after a batch: "3 of 5 mods updated (1 partially), 1 failed, in 2 minutes 4 seconds." */
+/** The line after a batch: "3 of 5 mods updated, 1 failed, in 2 minutes 4 seconds." A partial update counts as updated. */
 export function batchText(c: BatchCounts, ms: number) {
   const parts = [
-    `${c.fixed === c.total ? plural(c.fixed, 'mod') : `${c.fixed} of ${plural(c.total, 'mod')}`} updated${c.partial ? ` (${c.partial === c.fixed ? (c.fixed === 1 ? 'partially' : 'all partially') : `${c.partial} partially`})` : ''}`,
+    `${c.fixed === c.total ? plural(c.fixed, 'mod') : `${c.fixed} of ${plural(c.total, 'mod')}`} updated`,
     c.nothing ? `${c.nothing} had nothing to update` : '', c.failed ? `${c.failed} failed` : '', c.refused ? `${c.refused} not updated` : '', c.waiting ? `${c.waiting} waiting for game mappings` : '',
     c.turnedOff ? `${c.turnedOff} taken out of the game so ${c.turnedOff === 1 ? 'it' : 'they'} cannot crash it` : '', c.cancelled ? `${c.cancelled} cancelled` : '',
   ].filter(Boolean)
@@ -39,8 +39,8 @@ if (import.meta.env.DEV) {
   console.assert(readResult(1) === 'Read again. 1 place in the mods folder still could not be read. The Log names it.', 'one place left', readResult(1))
   console.assert(readResult(3).includes('3 places') && readResult(3).endsWith('names them.'), 'places left')
   console.assert(batchText(none, 42_000) === '1 mod updated in 42 seconds.', 'all updated', batchText(none, 42_000))
-  console.assert(batchText({ ...none, total: 5, fixed: 3, partial: 1, failed: 1, refused: 1 }, 124_000) === '3 of 5 mods updated (1 partially), 1 failed, 1 not updated, in 2 minutes 4 seconds.', 'mixed', batchText({ ...none, total: 5, fixed: 3, partial: 1, failed: 1, refused: 1 }, 124_000))
-  console.assert(batchText({ ...none, total: 2, fixed: 2, partial: 2 }, 5_000) === '2 mods updated (all partially) in 5 seconds.', 'all partial')
+  console.assert(batchText({ ...none, total: 5, fixed: 3, partial: 1, failed: 1, refused: 1 }, 124_000) === '3 of 5 mods updated, 1 failed, 1 not updated, in 2 minutes 4 seconds.', 'mixed', batchText({ ...none, total: 5, fixed: 3, partial: 1, failed: 1, refused: 1 }, 124_000))
+  console.assert(batchText({ ...none, total: 2, fixed: 2, partial: 2 }, 5_000) === '2 mods updated in 5 seconds.', 'partial updates count as updated')
   console.assert(batchText({ ...none, total: 2, nothing: 1 }, 43_000) === '1 of 2 mods updated, 1 had nothing to update, in 43 seconds.', 'nothing to update is named', batchText({ ...none, total: 2, nothing: 1 }, 43_000))
   console.assert(!batchProblem(none) && batchProblem({ ...none, failed: 1 }) && batchProblem({ ...none, cancelled: 1 }) && !batchProblem({ ...none, waiting: 1 }), 'which endings are a problem')
 }

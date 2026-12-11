@@ -14,7 +14,7 @@ import ConfirmRow from './ConfirmRow'
 // `on`: shown until switched off, since the rest start hidden; `group`: the Settings section it is drawn in
 const PREFS: { key: string; label: string; on?: boolean; group?: 'header' | 'mod' | 'warn' | 'search' }[] = [
   { key: 'ko-tab', label: 'KO Editor tab (Shift+K)', on: true, group: 'header' },
-  { key: 'sounds-tab', label: 'Sounds tab (Shift+U)', on: true, group: 'header' },
+  { key: 'sounds-tab', label: 'Sound Editor tab (Shift+U)', on: true, group: 'header' },
   { key: 'vfx-updater', label: 'Mod Updater (Shift+M)', on: true, group: 'header' },
   { key: 'galacta', label: 'Galacta Converter (Shift+G)', on: true, group: 'header' }, // also in Tools
   { key: 'tools', label: 'Tools (Shift+T)', group: 'header' },
@@ -31,7 +31,7 @@ const PREFS: { key: string; label: string; on?: boolean; group?: 'header' | 'mod
   { key: 'new-strip', label: 'New this week on the Loadouts screen' }, // off by default (NewStripPref)
   { key: 'library-sections', label: 'Group mods by loadout (G)' }, // off by default (SectionsPref, librarySections.tsx)
   { key: 'builtins', label: 'Built-in mods on the Loadouts screen and in the Library', on: true }, // shown by default (BuiltinsPref)
-  { key: 'cards-over', label: 'Cleaner loadout cards (N)' }, // Settings > Previews, read by LoadoutsScreen
+  { key: 'cards-over', label: 'Cleaner loadout cards' }, // Settings > Previews, read by LoadoutsScreen
   { key: 'auto-update', label: 'Install updates automatically', on: true }, // AutoUpdatePref, read by App's start-up check
   // Settings > Interface > Search (SearchSection), read by the Library's and the Loadouts screen's search (smartSearch.ts)
   { key: 'search-exact', label: 'Exact match', group: 'search' },
