@@ -4299,7 +4299,7 @@ function App() {
           if (!parsed.length) throw new Error('The sound mod could not be opened for installation.')
           setModsToInstall(parsed)
           setPanel('install', true)
-        }} />{/* repakxtra: Sounds tab, its made mod goes through the install card as the KO Editor's does */}
+        }} onReplace={(oldPath, path) => handleConfirmUpdate(true, false, { mod: mods.find(m => m.path === oldPath) ?? { path: oldPath }, newSourcePath: path })} />{/* repakxtra: Sounds tab, named and installed as the KO Editor's mod is */}
         {/* repakxtra: Ctrl+1..9 switches pinned loadouts on every view (custom/Loadouts.tsx) */}
         <LoadoutHotkeys mods={mods} scopeMods={folderMods} scopeLabel="all mods" blocked={gameLocked}
           isBlocked={undoBlocked} reload={loadMods} alert={alert} modDetails={modDetails} />

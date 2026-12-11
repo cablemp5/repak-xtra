@@ -540,7 +540,7 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
       }, mock.__soundWait ?? 700))
       case 'sounds_clear': if (mock.__soundNames) delete mock.__soundNames[args.slot]; return null
       case 'sounds_folder': return []
-      case 'sounds_make': return new Promise(r => setTimeout(() => r('C:\\Users\\you\\AppData\\Roaming\\repakxtra\\sounds\\out\\Custom sounds_9999999_P.pak'), 1500))
+      case 'sounds_make': return new Promise(r => setTimeout(() => r(`C:\\Users\\you\\AppData\\Roaming\\repakxtra\\sounds\\out\\${args?.name?.trim() || 'Custom sounds'}_9999999_P.pak`), 1500))
       default: {
         const vfx = mockVfx(cmd, args) // the Mod Updater window's commands
         if (vfx !== undefined) return vfx

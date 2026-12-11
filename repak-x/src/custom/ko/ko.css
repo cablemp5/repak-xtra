@@ -6,9 +6,7 @@
 /* a narrow window (the 1200px minimum at a 110% or 125% UI scale): slimmer side columns, so the stage keeps its room */
 @media (max-width: 1000px) { .ko-grid { grid-template-columns: 200px minmax(0, 1fr) 280px; } }
 .ko-h { margin: 0; font-size: var(--fs-page); font-weight: 600; color: var(--text-primary); }
-.ko-note { margin: 0; font-size: var(--fs-small); line-height: 1.5; color: var(--text-secondary); }
 .ko-pad { padding: 4px 8px; }
-.ko-label { font-size: var(--fs-small); font-weight: 500; color: var(--text-secondary); }
 
 /* the side columns: flat on the page like the Library's sidebar. No hairline toward the stage: its own box sets it apart */
 .ko-col { display: flex; flex-direction: column; min-height: 0; }
@@ -120,23 +118,11 @@
 .ko-reset:hover:not(:disabled) { background: var(--quiet-active); color: var(--text-primary); }
 .ko-reset:disabled { opacity: 0.35; cursor: default; }
 
-/* the section card's look (.su-card), first in the column so Install never scrolls away under a long color list */
-.ko-out { display: flex; flex-direction: column; gap: 12px; padding: 16px; margin-bottom: 16px; border: 1px solid var(--panel-border); border-radius: 12px; }
-.ko-out .ko-label { margin-bottom: -6px; }
-.ko-input { height: 36px; padding: 0 12px; box-sizing: border-box; border: 1px solid var(--panel-border); border-radius: 8px; background: var(--field-bg); color: var(--text-primary);
-  font: inherit; font-size: var(--fs-body); transition: border-color 150ms ease; }
-/* while it works: quiet, the step's words shimmering, never the dimmed disabled look. Done: green words and a check, no box */
-.lo-text-btn.ko-install.is-working { background: transparent !important; border-color: var(--panel-border) !important; color: var(--text-secondary) !important; opacity: 1 !important; cursor: default; }
-.lo-text-btn.ko-install { display: inline-flex !important; align-items: center; justify-content: center; gap: 8px; height: 36px !important; font-weight: 600 !important; }   /* the Library's Install height */
-
 html[data-motion="off"] .ko, html[data-motion="off"] .ko-shimmer, html[data-motion="off"] .ko-load-step, html[data-motion="off"] .ko-load-bar span, html[data-motion="off"] .ko-track-wait, html[data-motion="off"] .ko-hero.is-ghost, html[data-motion="off"] .ko-role.is-ghost { animation: none; }
 
 /* transitions.dev: Skeleton reveal. The prompt cross-blurs in once its files are read */
 .ko-stage canvas { opacity: 0; filter: blur(var(--reveal-blur)); transition: opacity var(--reveal-dur) var(--reveal-ease), filter var(--reveal-dur) var(--reveal-ease); }
 .ko-stage canvas.is-ready { opacity: 1; filter: blur(0); }
-/* the icon beside its word, centered on it: also while it rises in (t-text-in alone would make it inline-block) */
-.ko-btn-in, .ko-btn-in.t-text-in { display: inline-flex; align-items: center; gap: 8px; line-height: 1; }
-.ko-btn-in svg { flex: none; display: block; }
 html[data-motion="off"] .ko-stage canvas, html[data-motion="off"] .ko-play { animation: none !important; transition: none !important; }
 /* Reset all: the Clear pill's shape without its outline, quiet beside the Colors title */
 .ko-colors .fp-clear { border: 0 !important; }
@@ -165,8 +151,7 @@ html[data-motion="off"] .ko-stage canvas, html[data-motion="off"] .ko-play { ani
 .ko-random-separator { margin: 4px 8px; border-top: 1px solid var(--panel-border); }
 html[data-motion="off"] .ko-random-more .lo-new-chev { transition: none; }
 
-.ko-out, .ko-random, .ko-preview-options { flex-shrink: 0; }
-.ko-out .ko-input, .ko-out .ko-install { flex-shrink: 0; }
+.ko-random, .ko-preview-options { flex-shrink: 0; }
 
 
 .ko-stage .ko-preview-options { position: absolute; z-index: 1; top: 12px; left: 12px; margin: 0; }

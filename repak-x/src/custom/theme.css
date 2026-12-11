@@ -1169,7 +1169,6 @@ html:not([data-view="library"]) .container > :is(.vfx-notice, .gl-notice) { marg
 /* a drag lights the whole row, since the whole row is the drop target */
 .snd-screen { display: flex; flex-direction: column; min-height: 0; animation: t-page-from-right var(--page-slide-dur) var(--page-slide-ease) backwards !important; }
 .snd-screen[hidden] { display: none !important; }
-.snd-screen .snd-make { height: 36px !important; }   /* the KO Editor's Install height: one height for the page's action */
 /* scoped to this page, so the shared head's title row and narrow-window rows never apply */
 section.snd-screen .lo-screen-head.snd-toolbar { padding: 20px 0 16px; grid-template-columns: minmax(160px, 360px) minmax(max-content, 1fr); grid-template-areas: "search tools"; }   /* the search gives way, never the buttons */
 section.snd-screen .snd-toolbar .lo-head-tools { justify-content: flex-end; min-width: 0; gap: 8px; }
@@ -1192,21 +1191,18 @@ section.snd-screen .snd-toolbar .lo-head-tools { justify-content: flex-end; min-
 .snd-group-name { min-width: 0; line-height: 1.1; text-align: left; white-space: normal; }   /* two lines in its 32px row where the column is narrow, never cut */
 .snd-group .lo-group-count { min-width: 0 !important; opacity: 1; font-weight: 600; }
 .snd-main { display: flex; flex-direction: column; min-height: 0; min-width: 0; padding: 12px 0 0 24px; }
-/* the kit's help and Make mod's locked note: one row under the head, which then keeps the head's hairline under both */
+/* the kit's help: one row under the head, which then keeps the head's hairline under it */
 section.snd-screen .snd-toolbar:has(+ .snd-notes:not(:empty)) { border-bottom-color: transparent; }
 .snd-notes:empty { display: none; }
 .snd-notes { display: flex; align-items: center; gap: 16px; padding: 0 0 12px; border-bottom: 1px solid var(--panel-border); animation: t-rise-in var(--reveal-dur) var(--reveal-ease) backwards; }
 html[data-motion="off"] .snd-notes { animation: none; }
-.snd-kit-note, .snd-note { margin: 0; min-width: 0; font-size: var(--fs-small); line-height: 1.5; color: var(--text-secondary); }
-.snd-note { margin-left: auto; text-align: right; }   /* under Make mod at the head's end */
-.snd-make { flex: none; }
+.snd-kit-note { margin: 0; min-width: 0; font-size: var(--fs-small); line-height: 1.5; color: var(--text-secondary); }
+.snd-side .ko-out { margin-bottom: 4px; }   /* with the rail's 12 gap, the KO Editor's 16 under its card */
 .snd-main > .snd-slots { flex: 1 1 auto; padding-top: 4px; }
 .snd-group .lo-group-count { display: inline-flex; align-items: center; flex: none; height: 20px; padding: 0 8px; border-radius: 999px; background: var(--quiet-active); color: var(--text-secondary); font-size: var(--fs-small); font-weight: 400; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .snd-group .lo-group-count.is-some { background: color-mix(in srgb, var(--accent-primary), transparent 86%); color: var(--snd-accent-text, var(--accent-primary)); }
 .snd-screen { --snd-accent-text: var(--accent-primary); }
 :root:not([data-theme="light"]) .snd-screen { --snd-accent-text: color-mix(in srgb, var(--accent-primary), white 30%); }
-.snd-btn-in { display: inline-flex; align-items: center; gap: 8px; line-height: 1; }   /* the KO Editor's Install: icon and words on one center line */
-.snd-btn-in svg { flex: none; display: block; }
 .snd-slots { list-style: none; margin: 0; padding: 0 24px 24px 0; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; min-height: 0;
   scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.12) transparent; }
 .snd-slot { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; min-height: 64px; padding: 12px 14px; box-sizing: border-box; flex: none;
@@ -3659,3 +3655,18 @@ html[data-motion="off"] .ms-cell.is-picked .ms-check { animation: none; }
 .lo-card.is-over:has(.lo-card-placeholder:not(.lo-card-caption)) .lo-card-body { background: none; }   /* a fade only over a picture, never over a plain panel */
 .lo-home .lo-group-rename { height: 36px; font: 600 var(--fs-page)/24px var(--font-primary); letter-spacing: -0.005em; }
 .lo-home .bi-sub { font-size: var(--fs-body); font-weight: 400; letter-spacing: 0; }
+
+/* the action card of the tools that make a mod (KO Editor, Sounds): one look, first in its column so Install never scrolls away */
+.ko-out { display: flex; flex-direction: column; flex-shrink: 0; gap: 12px; padding: 16px; margin-bottom: 16px; border: 1px solid var(--panel-border); border-radius: 12px; }
+.ko-label { font-size: var(--fs-small); font-weight: 500; color: var(--text-secondary); }
+.ko-out .ko-label { margin-bottom: -6px; }
+.ko-note { margin: 0; font-size: var(--fs-small); line-height: 1.5; color: var(--text-secondary); }
+.ko-input { height: 36px; padding: 0 12px; box-sizing: border-box; border: 1px solid var(--panel-border); border-radius: 8px; background: var(--field-bg); color: var(--text-primary);
+  font: inherit; font-size: var(--fs-body); transition: border-color 150ms ease; }
+/* while it works: quiet, the step's words shimmering, never the dimmed disabled look. Done: green words and a check, no box */
+.lo-text-btn.ko-install.is-working { background: transparent !important; border-color: var(--panel-border) !important; color: var(--text-secondary) !important; opacity: 1 !important; cursor: default; }
+.lo-text-btn.ko-install { display: inline-flex !important; align-items: center; justify-content: center; gap: 8px; height: 36px !important; font-weight: 600 !important; }   /* the Library's Install height */
+.ko-out .ko-input, .ko-out .ko-install { flex-shrink: 0; }
+/* the icon beside its word, centered on it: also while it rises in (t-text-in alone would make it inline-block) */
+.ko-btn-in, .ko-btn-in.t-text-in { display: inline-flex; align-items: center; gap: 8px; line-height: 1; }
+.ko-btn-in svg { flex: none; display: block; }
