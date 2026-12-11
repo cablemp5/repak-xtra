@@ -1599,11 +1599,18 @@ fn game_build(paks: &Path) -> GameBuild {
             core.rsplit(|c: char| c == '.' || c == '_').next()?.parse::<u64>().ok()
         })
         .filter(|cl| *cl > 100_000)
-        .max();
+        .max()
+        .max(version_json_cl(paks));
     if let Some(c) = cl {
         LAST_GAME_CL.store(c, std::sync::atomic::Ordering::Relaxed);
     }
     GameBuild { updated: containers.iter().map(|c| c.2).max().unwrap_or(0), cl }
+}
+
+/// The changelist in <game>\MarvelGame\version.json, three folders above Paks: a season rebuild leaves no patch containers to name it.
+pub(crate) fn version_json_cl(paks: &Path) -> Option<u64> {
+    let text = std::fs::read(paks.ancestors().nth(3)?.join("version.json")).ok()?;
+    serde_json::from_slice::<serde_json::Value>(&text).ok()?.get("changelist")?.as_u64().filter(|cl| *cl > 100_000)
 }
 
 /// the installed game's build as last read, which the USMAP check uses since it has no game folder of its own
@@ -2093,6 +2100,19 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(b.cl, Some(3962284));
         assert!(b.updated > 0);
+    }
+
+    #[test]
+    fn game_build_reads_version_json_after_a_season_rebuild() {
+        let game = std::env::temp_dir().join(format!("xvfx-season-{}", std::process::id()));
+        let paks = game.join("MarvelGame").join("Marvel").join("Content").join("Paks");
+        std::fs::create_dir_all(&paks).unwrap();
+        std::fs::write(paks.join("pakchunk0-Windows.utoc"), b"x").unwrap();
+        std::fs::write(game.join("MarvelGame").join("version.json"), br#"{"version": "1.1.4190311", "changelist": 4190311}"#).unwrap();
+        assert_eq!(game_build(&paks).cl, Some(4190311));
+        std::fs::write(paks.join("Patch_-Windows_1.1.4200000_P.utoc"), b"x").unwrap();
+        assert_eq!(game_build(&paks).cl, Some(4200000), "a later patch beats the season's version.json");
+        std::fs::remove_dir_all(&game).unwrap();
     }
 
     fn touch(p: &Path, text: &str) {

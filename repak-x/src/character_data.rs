@@ -980,7 +980,7 @@ mod saved_name_tests {
     fn a_saved_list_has_one_name_per_hero_which_older_builds_know() {
         let skin = |id: &str, n: u32, name: &str| CharacterSkin { name: name.into(), id: id.into(), skinid: format!("{id}{n:03}"), skin_name: "Default".into() };
         let bundled: Vec<CharacterSkin> = serde_json::from_str(include_str!("data/character_data.json")).unwrap();
-        let github = [("1011", "Hulk"), ("1014", "Punisher"), ("1047", "Jeff the Landshark"), ("1052", "Iron Fist (lin Lie)"), ("1067", "Gorr"), ("1026", "Black Panther")];
+        let github = [("1011", "Hulk"), ("1014", "Punisher"), ("1047", "Jeff the Landshark"), ("1052", "Iron Fist (lin Lie)"), ("1067", "Gorr"), ("1071", "Amaranth**"), ("1026", "Black Panther")];
         let mut mixed = under_saved_names(&bundled);
         for (id, name) in github {
             mixed.push(skin(id, 900, name));
