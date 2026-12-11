@@ -4,6 +4,7 @@ import type { useAlert } from '../components/AlertHandler'
 import { flipMods, nameKey } from './loadoutStore'
 import { plural } from './modName'
 import { modBase } from './loadoutIdentity'
+import { changeRows, flipChange } from './optimisticRows'
 
 type Mod = { path: string; enabled?: boolean }
 export type KeepDeps = { alert: ReturnType<typeof useAlert>; isBlocked: () => boolean; reload: () => Promise<unknown> }
@@ -20,7 +21,11 @@ export const setModsBlocked = (f: () => boolean) => { blocked = f }
 
 /** Switches every mod in `mods`; if any is refused, switches the done ones back and returns the refusal. */
 export async function flipAll(mods: Mod[]) {
+  // the rows switch on click (optimisticRows.ts), and any failure puts them all back since the done ones are switched back too
+  const flip = changeRows(mods, mods.map(flipChange))
   const failed = await flipMods(mods)
+  if (failed.length) flip.undo()
+  flip.done()
   if (!failed.length) return null
   // The switched ones have a new extension now: found again by stem in a fresh list
   const done = new Map(mods.filter(m => !failed.includes(m)).map(m => [stem(m.path), m.enabled !== false]))
