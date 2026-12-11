@@ -88,8 +88,8 @@
   border: none !important; border-radius: 999px !important; font-size: var(--fs-small) !important; font-weight: 600 !important; line-height: 1; cursor: pointer;
   color: var(--text-secondary) !important; background: var(--quiet-active) !important; }
 .vf-pill.is-fixed { color: #3ecf6e !important; background: color-mix(in srgb, #3ecf6e, transparent 88%) !important; }
-.vf-pill-icon { flex: none; margin-right: 2px; }   /* a failed one carries the warning mark, so it reads apart from Partial */
-.vf-pill.is-failed, .vf-pill.is-partial, .vf-pill.is-refused { color: #f5d342 !important; background: color-mix(in srgb, #f5d342, transparent 88%) !important; }
+.vf-pill-icon { flex: none; margin-right: 2px; }   /* a failed one carries the warning mark, so it reads apart from Not updated */
+.vf-pill.is-failed, .vf-pill.is-refused { color: #f5d342 !important; background: color-mix(in srgb, #f5d342, transparent 88%) !important; }
 button.vf-pill.is-failed { color: #f59a42 !important; background: color-mix(in srgb, #f59a42, transparent 86%) !important; }   /* the Mod Updater's: its Failed heading's orange (Galacta's span pill stays yellow) */
 .vf-pill:hover { filter: brightness(1.15); }
 .vf-pill, .vf-status { animation: t-swap-in var(--icon-swap-dur) var(--icon-swap-ease) backwards; }
@@ -237,7 +237,7 @@ html[data-motion="off"] .vfx-notice { animation: none; }
 /* light theme: the problem yellow and success green, darkened (text 4.5:1, marks 3:1 on the light window) */
 [data-theme="light"] .vf-pill.is-fixed, [data-theme="light"] .vf-log .is-success { color: #166236 !important; }
 [data-theme="light"] button.vf-pill.is-failed { color: #9a5200 !important; }
-[data-theme="light"] .vf-pill.is-failed, [data-theme="light"] .vf-pill.is-partial, [data-theme="light"] .vf-pill.is-refused,
+[data-theme="light"] .vf-pill.is-failed, [data-theme="light"] .vf-pill.is-refused,
 [data-theme="light"] .vf-counts .is-failed b, [data-theme="light"] .vf-counts .is-unreadable b, [data-theme="light"] .vf-log .is-warning { color: #665400 !important; }
 [data-theme="light"] .vf-warn svg, [data-theme="light"] .vfx-notice-icon { color: #9a7d00; }
 [data-theme="light"] .vfx-notice { border-color: color-mix(in srgb, #9a7d00, transparent 55%); background: color-mix(in srgb, #f5d342, transparent 82%); }
@@ -245,12 +245,12 @@ html[data-motion="off"] .vfx-notice { animation: none; }
 
 /* a mod with Niagara effects (particle systems) */
 .vf-niagara:focus-visible, .vf-partial:focus-visible, .vf-needs:focus-visible { outline-offset: 1px !important; }
-/* made by this updater for the installed game (Row): a quiet green outline, Partly updated amber */
+/* made by this updater for the installed game (Row): a quiet green outline */
 .vf-made { flex: none; height: 24px; display: inline-flex; align-items: center; padding: 0 8px; border-radius: 6px; font-size: var(--fs-small); font-weight: 600;
   color: #3ecf6e; border: 1px solid color-mix(in srgb, #3ecf6e, transparent 60%); cursor: help; white-space: nowrap; }
-.vf-made.is-partial { color: #f5d342; border-color: color-mix(in srgb, #f5d342, transparent 55%); }
 [data-theme="light"] .vf-made { color: #1d7a3f; }
-[data-theme="light"] .vf-made.is-partial { color: #665400; }
+/* a partial update's line, under its Updated pill at the row's end */
+.vf-kept { flex-basis: 100%; margin: -8px 0 0; padding-bottom: 10px; text-align: right; font-size: var(--fs-small); color: var(--text-secondary); }
 .vf-niagara { flex: none; height: 24px; display: inline-flex; align-items: center; padding: 0 8px; border-radius: 6px; font-size: var(--fs-small); font-weight: 600;
   color: #b9a4ff; border: 1px solid color-mix(in srgb, #9b7bff, transparent 55%); cursor: help; white-space: nowrap; }
 [data-theme="light"] .vf-niagara { color: #5b3fc4; }

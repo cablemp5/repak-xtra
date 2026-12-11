@@ -4,7 +4,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { invoke } from '@tauri-apps/api/core'
 import { emit, emitTo, listen } from '@tauri-apps/api/event'
-import { AlertTriangle, Archive, Check, LockOpen, ChevronDown, ChevronRight, Copy, ExternalLink, Eye, Info, FilePlus, Library, Map as MapIcon, Palette, RefreshCw, RotateCcw, ScrollText, Search, Tag, X } from 'lucide-react'
+import { AlertTriangle, Archive, Check, LockOpen, ChevronDown, ChevronRight, Copy, ExternalLink, Eye, Info, FilePlus, Map as MapIcon, Palette, RefreshCw, RotateCcw, ScrollText, Search, Tag, X } from 'lucide-react'
 import TitleBar from '../../components/TitleBar'
 import { useGlobalTooltips } from '../../hooks/useGlobalTooltips'
 import Checkbox from '../../components/ui/Checkbox'
@@ -16,10 +16,10 @@ import { DEFAULT_FILTER, parseWords, readFilter, resetFilter, writeFilter, type 
 import { canonKey } from '../loadoutIdentity'
 import { InLoadouts } from '../LoadoutTag'
 import { modKey, useLoadouts } from '../loadoutStore'
-import { BATCH_DONE_EVENT, DELETED_EVENT, DELETE_EVENT, FIXED_EVENT, onHandoff, openLoadoutInMain, showModInMain, onReport, takeHandoff, takeReport, utocOf, type BatchDone, type Deleted, type Fixed } from './handoff'
+import { BATCH_DONE_EVENT, DELETED_EVENT, DELETE_EVENT, FIXED_EVENT, onHandoff, openLoadoutInMain, onReport, takeHandoff, takeReport, utocOf, type BatchDone, type Deleted, type Fixed } from './handoff'
 import { batchProblem, batchText, plural, readResult, readingText, took } from './updaterText'
 import { KEEP_ENCRYPTED, KEEP_NAME, ORIGINALS, REPAIR_POLICY, SAFE_OFF, claimRun, readKeepEncrypted, newRunToken, onRunChange, readNaming, readOriginals, readRepairPolicy, readSafety, releaseRun, retireUnsafe, runLock, type Naming, type Originals, type RepairPolicy, type RunLock, type Safety } from './prefs'
-import { NEVER_TOUCH, leftOut, neverStates, plainReportError, STEPS, failedNext, fixVfxMod, neverTouched, refusal, repairOutcome, type AssetKind, type VfxReport } from './pipeline'
+import { NEVER_TOUCH, leftOut, neverStates, plainReportError, STEPS, failedNext, fixVfxMod, incompleteAssets, neverTouched, refusal, repairOutcome, type AssetKind, type VfxReport } from './pipeline'
 import { live as dismissals, noticeKey as norm, reasonHash, type Dismissals } from '../updateDismiss'
 import { actionNeeds, addRows, afterDialog, allPicked, bulkPick, dismissedKeys, droppedOnReload, handoffPicks, queueOf, riskyRowVerdicts, shownNeeds } from './queue'
 import { ENCRYPTED, VERDICTS_CHANGED, VERDICTS_RESCAN, isUnsupported, keptVerdict, rescanForced, skipsUpdater, verdictsChanged } from '../brokenMods'
@@ -152,8 +152,15 @@ const KIND_ORDER: AssetKind[] = ['failed', 'left', 'unreadable', 'added', 'updat
 const KIND_LABEL: Record<AssetKind, string> = { updated: 'Rebuilt', same: 'Match the game', added: 'The mod\'s own', passed: 'Kept as they were', left: 'Left out', unreadable: 'Could not be read', failed: 'Not updated' }
 /** An update that left out Niagara files made for an older game build: it works, without those effects' colors */
 const isPartial = (r?: VfxReport) => r?.status === 'fixed' && (r.counts.left + r.counts.ownGame + r.counts.unreadable > 0 || r.assets.some(a => a.kind === 'failed') || Boolean(r.lost))
-const statusText = (r: VfxReport) => (isPartial(r) ? 'Partially updated'
-  : r.turnedOff && r.status !== 'fixed' ? `${r.counts.relaid ? 'Not updated' : 'May crash'}, turned off` : r.status === 'fixed' || r.status === 'failed' || r.status === 'mappings' || r.status === 'refused' ? repairOutcome(r) : STATUS[r.status])
+/** under a partial update's Updated pill: how many of its files the game plays its own version of */
+const keptText = (r: VfxReport) => {
+  const effects = r.counts.left + r.counts.ownGame, files = incompleteAssets(r) - effects + (r.lost ?? 0)
+  const parts = [effects ? plural(effects, 'effect') : '', files ? plural(files, 'file') : ''].filter(Boolean)
+  return `${parts.join(' and ')} ${effects + files === 1 ? 'uses' : 'use'} the game's version`
+}
+console.assert(keptText({ counts: { left: 1, ownGame: 0, unreadable: 0 }, assets: [] } as unknown as VfxReport) === "1 effect uses the game's version"
+  && keptText({ counts: { left: 2, ownGame: 1, unreadable: 0 }, assets: [], lost: 1 } as unknown as VfxReport) === "3 effects and 1 file use the game's version", 'the kept line counts effects, then other files')
+const statusText = (r: VfxReport) => (r.turnedOff && r.status !== 'fixed' ? `${r.counts.relaid ? 'Not updated' : 'May crash'}, turned off` : r.status === 'fixed' || r.status === 'failed' || r.status === 'mappings' || r.status === 'refused' ? repairOutcome(r) : STATUS[r.status])
 const leftText = (r: VfxReport) => `Left out ${plural(r.counts.left, 'effect file')} made for an older game build, so the game uses its own and ${r.counts.left === 1 ? 'that effect shows' : 'those effects show'} their usual colors.`
 /** Niagara files the update could not carry with today's USMAP: the game's own effect, for good (a partial repair). */
 const ownText = (r: VfxReport) => (r.counts.ownGame ? `${plural(r.counts.ownGame, 'asset')} could not be carried, so ${r.counts.ownGame === 1 ? 'that effect shows' : 'those effects show'} the game's own colors.` : '')
@@ -246,22 +253,22 @@ function Row({ mod, rowKey, loadouts, run, needs, partial, waits, made, picked, 
       {/* a May crash mod Update turns off says so */}
       {waits && !run?.report ? <span className="vf-needs is-waiting" tabIndex={0} title={needs}>Waiting for mappings</span>
         : needs && mod.risky && !run && <span className="vf-needs" tabIndex={0} title={`${needs} Update turns it off: nothing here can rebuild it.`}>May crash, turns off</span>}
-      {made !== undefined && !run && !needs && <span className={`vf-made${made ? ' is-partial' : ''}`} tabIndex={0} title={made
+      {made !== undefined && !run && !needs && <span className="vf-made" tabIndex={0} title={made
         ? "Updated here for this game version, without the Niagara files only the game's new mappings can rebuild. They show the game's usual colors until then."
-        : 'Updated here for this game version.'}>{made ? 'Partly updated' : 'Updated'}</span>}
+        : 'Updated here for this game version.'}>Updated</span>}
       {mod.niagara && !partial && <span className="vf-niagara" tabIndex={0} title="Has Niagara effects (particle systems). When a game update changes them, the update rebuilds them on the new game files.">Niagara</span>}
       {partial && !run?.report ? (
         <span className="vf-partial" tabIndex={0} title={`${plural(partial, 'Niagara file')} ${partial === 1 ? 'was' : 'were'} made for an older game build. ${partial === 1 ? 'It' : 'They'} will be left out, so ${partial === 1 ? 'that effect shows' : 'those effects show'} the game's usual colors. The rest still updates, and the original is kept, off.`}>Partial</span>
       ) : null}
       {loadouts.length > 0 && <InLoadouts className="vf-loadouts" held={loadouts} open={id => void openLoadoutInMain(id)} />}
-      {run?.report && <button type="button" className="lo-icon vf-show" title="Show in Library" aria-label={`Show ${mod.name} in the Library`} onClick={() => void showModInMain(run.report?.placed?.fixed ?? mod.path)}><Library size={14} /></button>}
       {run?.report
-        ? <button type="button" className={`vf-pill is-${isPartial(run.report) ? 'partial' : status}`} aria-expanded={open} onClick={onToggle} title={open ? 'Hide the report' : 'Show the report'}>
+        ? <button type="button" className={`vf-pill is-${status}`} aria-expanded={open} onClick={onToggle} title={open ? 'Hide the report' : 'Show the report'}>
             {run.report.status === 'failed' && <AlertTriangle size={12} className="vf-pill-icon" aria-hidden="true" />}
             <span className="vf-pill-label">{statusText(run.report)}{run.report.status === 'fixed' ? ` in ${took(run.report.ms)}` : ''}</span>
             <ChevronDown size={12} className="vf-caret" aria-hidden="true" />
           </button>
         : status && !(running && step) && <span className={`vf-status is-${status}`}>{STATUS[status]}</span>/* running: the bar and its line say it */}
+      {run?.report && isPartial(run.report) && <p className="vf-kept">{keptText(run.report)}</p>}
       {running && step ? (
         <div className="vf-progress">
           <div className="vf-bar" role="progressbar" aria-valuenow={step} aria-valuemin={0} aria-valuemax={STEPS.length} aria-label={`${mod.name} progress`}>
@@ -817,7 +824,7 @@ export function VfxUpdaterPanel() {
       if (isDone(r.status)) pick(jobs.get(key)!, false)
       if (r.status === 'nothing') cleared++
       if (r.turnedOff) turnedOff++
-      if (isPartial(r)) partial++ // installed and verified: a success, its pill says Partially updated
+      if (isPartial(r)) partial++ // installed and verified: a success, its pill says Updated with a line on what uses the game's version
       // a failure leaves the mod as it was, so its row moves to Failed; the footer retries only those another try may pass
       if (r.status === 'failed') { failed++; broke.push(key); pick([key], false); if (failedNext(r) === 'again') retry.push(key) }
       if (r.status === 'cancelled') { stopped.push(key); retry.push(key) }
@@ -1062,7 +1069,6 @@ export function VfxUpdaterPanel() {
   const runningAt = batch.findIndex(k => runs[k]?.status === 'running')
   const reports = Object.values(runs).filter(r => r.report)
   const updated = reports.filter(r => r.status === 'fixed').length
-  const partly = reports.filter(r => isPartial(r.report)).length
   const cl = usmapCl(usmap ? fileName(usmap) : null) // the file in use, not the last download
   const behind = cl && build?.cl && cl < build.cl
   const usmapState = checking ? 'Checking for a newer one…' : !usmap ? 'None chosen' : usmapOk === false ? 'File missing' : usmapInfo?.upToDate || usmapInfo?.updated ? 'Up to date' : 'Ready'
@@ -1089,7 +1095,7 @@ export function VfxUpdaterPanel() {
   })() : undefined
   const state = cancelling ? 'Cancelling. The current step finishes first.'
     : busy ? `Updating ${runningAt + 1} of ${batch.length}${runningMod ? `: ${runningMod.name}` : '…'}${left !== undefined ? `. ${timeLeft(left).replace(/^./, c => c.toUpperCase())} left` : ''}` // its row shows the step
-      : scan ? `Scanning mods: ${scan}` : lock ?? (todo ? '' : reports.length ? `${updated === reports.length ? plural(updated, 'mod') : `${updated} of ${plural(reports.length, 'mod')}`} updated${partly ? ` (${partly === updated ? (updated === 1 ? 'partially' : 'all partially') : `${partly} partially`})` : ''}${lastTook ? ` in ${took(lastTook)}` : ''}` : 'Tick the mods to update')
+      : scan ? `Scanning mods: ${scan}` : lock ?? (todo ? '' : reports.length ? `${updated === reports.length ? plural(updated, 'mod') : `${updated} of ${plural(reports.length, 'mod')}`} updated${lastTook ? ` in ${took(lastTook)}` : ''}` : 'Tick the mods to update')
 
   // the last batch's result, until the ticks change
   const summary = !busy && !scan && !lock && ended && ended.edits === pickEdits ? ended : null
@@ -1198,7 +1204,7 @@ export function VfxUpdaterPanel() {
               <div className="vf-adv-body">
                 <Section icon={<Check size={15} aria-hidden="true" />} title="Repair policy" about="Which checks must pass before an update can replace the original.">
                   <Seg label="Repair policy" value={repairPolicy} disabled={busy}
-                    note={repairPolicy === 'strict' ? 'Strict installs only an update it can prove whole. Anything less is listed under Failed, and the mod stays as it was.' : 'Best effort installs an update that passes the checks, even when part of it could not be rebuilt. Those are listed as Partially updated.'}
+                    note={repairPolicy === 'strict' ? 'Strict installs only an update it can prove whole. Anything less is listed under Failed, and the mod stays as it was.' : 'Best effort installs an update that passes the checks, even when part of it could not be rebuilt. Those parts use the game\'s own version.'}
                     options={[['strict', 'Strict'], ['bestEffort', 'Best effort']]}
                     onChange={v => { setRepairPolicy(v); localStorage.setItem(REPAIR_POLICY, v) }} />
                 </Section>
