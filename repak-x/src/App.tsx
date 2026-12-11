@@ -2961,21 +2961,26 @@ function App() {
     await executeDeleteTag(tag)
   }
 
+  // repakxtra: the tag leaves every row and the tag list at once, and comes back with a toast on a failure (custom/optimisticRows.ts)
   const executeDeleteTag = async (tag: string) => {
+    const rows = changeRows(mods, mods.filter(m => m.custom_tags?.includes(tag)).map(m => ({ path: m.path, set: { custom_tags: m.custom_tags!.filter(t => t !== tag) } })))
+    setAllTags(prev => prev.filter(t => t !== tag))
+    if (filterTag === tag) setFilterTag('')
     try {
       await invoke('delete_tag_from_all_mods', { tag })
-      if (filterTag === tag) setFilterTag('')
-      await loadMods()
-      await loadTags()
     } catch (error) {
+      rows.undo()
       console.error('Error deleting tag:', error)
+      alert.error('Tag not deleted', String(error))
     }
+    rows.done()
+    void loadTags()
   }
 
   const confirmDeleteTag = async () => {
     if (!deleteTagConfirm) return
-    await executeDeleteTag(deleteTagConfirm.tag)
     setDeleteTagConfirm(null)
+    await executeDeleteTag(deleteTagConfirm.tag)
   }
 
   const handleRemoveTag = async (modPath: string, tag: string) => {
