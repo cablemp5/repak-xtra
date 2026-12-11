@@ -31,7 +31,7 @@ export const TOUR_STEPS: TourStep[] = [
   {
     target: '[data-tour="vfx-updater-btn"]',
     title: 'Tools for your mods',
-    description: 'Mod Updater fixes mods after a game update. KO Editor recolors KO prompts, Sounds replaces game sounds, and Galacta Converter makes mods Project Galacta compatible.',
+    description: 'Mod Updater fixes mods after a game update. KO Editor recolors KO prompts, Sound Editor replaces game sounds, and Galacta Converter makes mods Project Galacta compatible.',
     placement: 'bottom',
     onEnter: home,
   },

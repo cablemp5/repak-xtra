@@ -14,7 +14,7 @@ import ConfirmRow from './ConfirmRow'
 // `on`: shown until switched off, since the rest start hidden; `group`: the Settings section it is drawn in
 const PREFS: { key: string; label: string; on?: boolean; group?: 'header' | 'mod' | 'warn' | 'search' }[] = [
   { key: 'ko-tab', label: 'KO Editor tab (Shift+K)', on: true, group: 'header' },
-  { key: 'sounds-tab', label: 'Sounds tab (Shift+U)', on: true, group: 'header' },
+  { key: 'sounds-tab', label: 'Sound Editor tab (Shift+U)', on: true, group: 'header' },
   { key: 'vfx-updater', label: 'Mod Updater (Shift+M)', on: true, group: 'header' },
   { key: 'galacta', label: 'Galacta Converter (Shift+G)', on: true, group: 'header' }, // also in Tools
   { key: 'tools', label: 'Tools (Shift+T)', group: 'header' },

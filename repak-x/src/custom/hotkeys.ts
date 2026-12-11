@@ -7,7 +7,7 @@ export type Shortcut = { keys: string[]; action: string }
 /** each header button's Shift + letter shows or hides it; Shift+C stays the conflict warnings; Shift never fires its plain letter */
 const HEADER = [
   { key: 'k', pref: 'ko-tab', name: 'KO Editor tab' },
-  { key: 'u', pref: 'sounds-tab', name: 'Sounds tab' },
+  { key: 'u', pref: 'sounds-tab', name: 'Sound Editor tab' },
   { key: 'm', pref: 'vfx-updater', name: 'Mod Updater' },
   { key: 'g', pref: 'galacta', name: 'Galacta Converter' },
   { key: 't', pref: 'tools', name: 'Tools' },

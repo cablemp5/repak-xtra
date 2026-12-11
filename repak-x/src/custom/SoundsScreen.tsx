@@ -514,7 +514,7 @@ export default function SoundsScreen({ alert, blocked, onInstall, onReplace }: S
   const inGroup = q ? SLOTS.filter(s => [s.name, ...oldNames(s.name)].some(n => words(`${groupOf(s)} ${n}`).includes(` ${q}`))) : SLOTS.filter(s => s.group === group)
 
   return (
-    <section className="lo-screen snd-screen" hidden={!shown} aria-label="Sounds">
+    <section className="lo-screen snd-screen" hidden={!shown} aria-label="Sound Editor">
       {/* no title row: the page head is one toolbar, with Install as its one filled button at the end */}
       <header className="lo-screen-head snd-toolbar">
         <label className="lp-search lo-search">
