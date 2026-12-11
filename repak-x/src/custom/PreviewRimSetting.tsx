@@ -30,7 +30,7 @@ export function PreviewRimSetting() {
           {changed && <p className="setting-subtext" role="status">Saved. Regenerate your previews to see the change.</p>}
         </div>
         <div className="setting-item">
-          <Checkbox checked={cardsOver} onChange={(next: boolean) => setPref('cards-over', next)}><span>Cleaner loadout cards (N)</span></Checkbox>
+          <Checkbox checked={cardsOver} onChange={(next: boolean) => setPref('cards-over', next)}><span>Cleaner loadout cards</span></Checkbox>
           <p className="setting-subtext">Loadout cards put their names on a fade at the bottom of the picture instead of under it.</p>
         </div>
         {LOOK_SWITCHES && <div className="setting-item">
