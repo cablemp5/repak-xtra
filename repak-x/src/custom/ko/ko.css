@@ -5,7 +5,7 @@
 .ko-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: 300px minmax(0, 1fr) 320px; }
 /* a narrow window (the 1200px minimum at a 110% or 125% UI scale): slimmer side columns, so the stage keeps its room */
 @media (max-width: 1000px) { .ko-grid { grid-template-columns: 200px minmax(0, 1fr) 280px; } }
-.ko-h { margin: 0; font-size: var(--fs-title); font-weight: 600; color: var(--text-primary); }
+.ko-h { margin: 0; font-size: var(--fs-page); font-weight: 600; color: var(--text-primary); }
 .ko-note { margin: 0; font-size: var(--fs-small); line-height: 1.5; color: var(--text-secondary); }
 .ko-pad { padding: 4px 8px; }
 .ko-label { font-size: var(--fs-small); font-weight: 500; color: var(--text-secondary); }

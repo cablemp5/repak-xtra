@@ -1181,7 +1181,7 @@ section.snd-screen .snd-toolbar .lo-head-tools { justify-content: flex-end; min-
 .snd-side { display: flex; flex-direction: column; gap: 12px; padding: 12px 8px 8px; min-height: 0; overflow-y: auto; border-right: 1px solid var(--panel-border);   /* one scroll for both sections, or a short window shows one group */
   scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.12) transparent; }
 .snd-rail-section { display: flex; flex-direction: column; flex: none; }
-.snd-rail-label { display: flex; align-items: center; height: 32px; padding: 0 8px; font-size: var(--fs-group); font-weight: 600; color: var(--text-primary); }
+.snd-rail-label { display: flex; align-items: center; height: 32px; padding: 0 8px; font-size: var(--fs-title); font-weight: 600; color: var(--text-primary); }
 .snd-groups { display: flex; flex-direction: column; gap: 2px; }
 .snd-groups .snd-group { flex: none; }
 .snd-group { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 0 !important; height: 32px !important; padding: 0 8px !important;
