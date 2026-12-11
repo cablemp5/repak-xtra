@@ -233,3 +233,4 @@
 - Fixed game asset lists and the KO Editor missing a change to a game container, and a half-copied mod in Paks breaking the KO Editor
 - Fixed the Mod Updater using an older game mapping or a saved decode it could not prove was current
 - Fixed a failed tag or move staying on a Library row or doubling it after overlapping edits, and tags changing order after a replace
+- Changed Discord's Rich Presence to one line with live stats (mods live, heroes, in a match, installing, and the KO Editor), the version on the logo, and Get repakxtra and Join the Discord buttons

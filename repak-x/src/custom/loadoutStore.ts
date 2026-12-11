@@ -582,6 +582,8 @@ const applyView = () => { document.documentElement.dataset.view = view }
 applyView()
 export const setView = (v: View) => { view = v; localStorage.setItem('repakxtra.view', v); applyView(); notify() }
 export const useView = () => useSyncExternalStore(subscribe, () => view)
+/** the open view now and after every store change, outside React */
+export const watchView = (f: (v: View) => void) => { f(view); return subscribe(() => f(view)) }
 
 /** the loadout page open on Home, or null for the cards; `fresh` starts a new loadout's page with its name selected for typing */
 let openId: string | null = null

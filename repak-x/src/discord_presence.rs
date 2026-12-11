@@ -8,10 +8,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const DISCORD_APP_ID: &str = "1563325728416604231"; // repakxtra: its own Discord app (name, icon and the repakxtra_logo art asset)
 
 // repakxtra: one logo for every accent: its asset key is uploaded under the app's Rich Presence Art Assets
-fn details() -> String {
-    format!("Modding with {}", crate::xtra_edition::APP_NAME)
-}
 const LOGO_ASSET: &str = "repakxtra_logo";
+const GET_URL: &str = "https://github.com/cablemp5/repak-xtra/releases/latest";
+const DISCORD_INVITE: &str = "https://discord.gg/C7geHdWBP5";
 
 // repakxtra: one worker owns the Discord pipe, whose reads have no timeout: a silent Discord stalls only it, and jobs keep their order
 type Job = Box<dyn FnOnce(&mut Option<DiscordIpcClient>) + Send>;
@@ -21,8 +20,7 @@ pub struct DiscordPresenceManager {
     enabled: Arc<AtomicBool>,
     start_timestamp: i64,
     current_theme: Mutex<String>,
-    current_state: Mutex<Option<String>>,
-    current_details: Mutex<Option<String>>,
+    current_line: Mutex<Option<String>>,
 }
 
 fn open(client: &mut Option<DiscordIpcClient>) -> Result<(), String> {
@@ -56,8 +54,7 @@ impl DiscordPresenceManager {
             enabled: Arc::new(AtomicBool::new(false)),
             start_timestamp,
             current_theme: Mutex::new("default".to_string()),
-            current_state: Mutex::new(None),
-            current_details: Mutex::new(None),
+            current_line: Mutex::new(None),
         }
     }
 
@@ -71,11 +68,9 @@ impl DiscordPresenceManager {
         *self.current_theme.lock() = theme.to_string();
         info!("Discord theme set to: {}", theme);
 
-        let state_opt = { self.current_state.lock().clone() };
-        let details_opt = { self.current_details.lock().clone() };
-
-        if let Some(state) = state_opt {
-            let _ = self.set_activity(&state, details_opt.as_deref());
+        let line = { self.current_line.lock().clone() };
+        if let Some(line) = line {
+            let _ = self.set_activity(&line);
         }
     }
 
@@ -100,8 +95,7 @@ impl DiscordPresenceManager {
 
     pub fn disconnect(&self) -> Result<(), String> {
         self.enabled.store(false, Ordering::SeqCst);
-        *self.current_state.lock() = None;
-        *self.current_details.lock() = None;
+        *self.current_line.lock() = None;
         self.queue(|client| {
             if let Some(mut c) = client.take() {
                 info!("Disconnecting from Discord...");
@@ -116,11 +110,10 @@ impl DiscordPresenceManager {
         self.enabled.load(Ordering::SeqCst)
     }
 
-    pub fn set_activity(&self, state: &str, details: Option<&str>) -> Result<(), String> {
-        // Saved for theme updates, and sent on the worker
-        *self.current_state.lock() = Some(state.to_string());
-        *self.current_details.lock() = details.map(|s| s.to_string());
-        let (state, details, start) = (state.to_string(), details.map(str::to_string), self.start_timestamp);
+    /// The one line under the app's name on a profile (the frontend's custom/discordStatus.ts writes it)
+    pub fn set_activity(&self, line: &str) -> Result<(), String> {
+        *self.current_line.lock() = Some(line.to_string());
+        let (line, start) = (line.to_string(), self.start_timestamp);
         let enabled = self.enabled.clone();
         self.queue(move |client| {
             if !enabled.load(Ordering::SeqCst) {
@@ -132,13 +125,14 @@ impl DiscordPresenceManager {
                 return;
             }
             let Some(c) = client.as_mut() else { return };
-            let mut activity_builder = activity::Activity::new()
-                .state(&state)
+            let app = crate::xtra_edition::APP_NAME;
+            let hover = format!("{app} {}, a Marvel Rivals mod manager", crate::xtra_update::version());
+            let get = format!("Get {app}");
+            let activity_builder = activity::Activity::new()
+                .details(&line)
                 .timestamps(activity::Timestamps::new().start(start))
-                .assets(activity::Assets::new().large_image(LOGO_ASSET).large_text(format!("{}, a Marvel Rivals mod manager", crate::xtra_edition::APP_NAME)));
-            if let Some(d) = details.as_deref() {
-                activity_builder = activity_builder.details(d);
-            }
+                .assets(activity::Assets::new().large_image(LOGO_ASSET).large_text(&hover))
+                .buttons(vec![activity::Button::new(&get, GET_URL), activity::Button::new("Join the Discord", DISCORD_INVITE)]);
             // read Discord's reply too: unread replies pile up in the pipe until Discord drops the connection
             if let Err(e) = c.set_activity(activity_builder).and_then(|_| c.recv().map(|_| ())) {
                 *client = None; // reopened on the next update
@@ -148,21 +142,9 @@ impl DiscordPresenceManager {
         Ok(())
     }
 
+    /// Until the library loads and the frontend sends its line
     pub fn set_idle(&self) -> Result<(), String> {
-        self.set_activity("Idle", Some(&details()))
-    }
-
-    pub fn set_managing_mods(&self, mod_count: usize) -> Result<(), String> {
-        let state = format!(
-            "Managing {} mod{}",
-            mod_count,
-            if mod_count == 1 { "" } else { "s" }
-        );
-        self.set_activity(&state, Some(&details()))
-    }
-
-    pub fn set_installing_mod(&self) -> Result<(), String> {
-        self.set_activity("Installing mods", Some(&details()))
+        self.set_activity("Loading the library")
     }
 
     pub fn clear_activity(&self) -> Result<(), String> {
