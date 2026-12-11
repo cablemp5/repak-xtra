@@ -25,7 +25,7 @@
 .ob-choice-text b { display: inline-flex; align-items: center; gap: 8px; font-size: var(--fs-title); font-weight: 700; letter-spacing: -0.01em; }
 .ob-choice-text span { font-size: var(--fs-body); line-height: 1.5; color: var(--text-secondary); text-wrap: pretty; }
 .ob-yes { flex: none; color: #3ecf6e; }
-.ob-no { flex: none; color: var(--text-secondary); }   /* Not yet: a neutral start, never red (it is not a failure) */
+.ob-no { flex: none; color: hsl(358 86% 64%); }   /* the app red (f2555a), a place DESIGN.md section 7 lists */
 .fr-hint { grid-column: 1 / -1; margin: 0; font-size: var(--fs-body); color: var(--text-secondary); }
 /* two cards share the row (the hint spans every column, so auto-fit would keep an empty third one) */
 .ob-choices:has(> .ob-choice:nth-of-type(2)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
