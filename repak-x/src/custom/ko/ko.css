@@ -118,6 +118,10 @@
 .ko-reset:hover:not(:disabled) { background: var(--quiet-active); color: var(--text-primary); }
 .ko-reset:disabled { opacity: 0.35; cursor: default; }
 
+/* the section card's look (.su-card), first in the column so Install never scrolls away under a long color list */
+.ko-out { display: flex; flex-direction: column; gap: 12px; padding: 16px; margin-bottom: 16px; border: 1px solid var(--panel-border); border-radius: 12px; }
+.ko-out .ko-label { margin-bottom: -6px; }
+
 html[data-motion="off"] .ko, html[data-motion="off"] .ko-shimmer, html[data-motion="off"] .ko-load-step, html[data-motion="off"] .ko-load-bar span, html[data-motion="off"] .ko-track-wait, html[data-motion="off"] .ko-hero.is-ghost, html[data-motion="off"] .ko-role.is-ghost { animation: none; }
 
 /* transitions.dev: Skeleton reveal. The prompt cross-blurs in once its files are read */
@@ -151,7 +155,8 @@ html[data-motion="off"] .ko-stage canvas, html[data-motion="off"] .ko-play { ani
 .ko-random-separator { margin: 4px 8px; border-top: 1px solid var(--panel-border); }
 html[data-motion="off"] .ko-random-more .lo-new-chev { transition: none; }
 
-.ko-random, .ko-preview-options { flex-shrink: 0; }
+.ko-out, .ko-random, .ko-preview-options { flex-shrink: 0; }
+.ko-out .ko-input, .ko-out .ko-install { flex-shrink: 0; }
 
 
 .ko-stage .ko-preview-options { position: absolute; z-index: 1; top: 12px; left: 12px; margin: 0; }

@@ -483,6 +483,7 @@ export default function SoundsScreen({ alert, blocked, onInstall, onReplace }: S
   const count = Object.keys(st.names).length
   const [name, setName] = useState(() => savedItem(NAME_KEY) ?? 'Custom sounds')
   const [taken, setTaken] = useState<string | null>(null) // the installed mod under this name: Install asks before replacing it
+  const installBtn = useRef<HTMLButtonElement>(null)
   /** `replace`: the installed mod's file the made one goes in place of. */
   const make = async (replace?: string) => {
     setTaken(null)
@@ -511,7 +512,7 @@ export default function SoundsScreen({ alert, blocked, onInstall, onReplace }: S
 
   return (
     <section className="lo-screen snd-screen" hidden={!shown} aria-label="Sounds">
-      {/* no title row: the page head is one toolbar, and Install sits in the rail card as the KO Editor's does */}
+      {/* no title row: the page head is one toolbar, with Install as its one filled button at the end */}
       <header className="lo-screen-head snd-toolbar">
         <label className="lp-search lo-search">
           <Search size={14} aria-hidden="true" />
@@ -527,31 +528,23 @@ export default function SoundsScreen({ alert, blocked, onInstall, onReplace }: S
             title={making ? 'Wait for the mod being made' : importing ? 'Wait for the sounds being read' : "Put every slot back to the game's sound"}>Clear all</button>}
           {askClear && count > 0 && <ConfirmRow anchor={clearBtn} busy={clearing || importing || Boolean(making)} yes={clearing ? 'Clearing…' : 'Clear all'} onYes={() => void clearAll()} onNo={() => setAskClear(false)}
             text={count === 1 ? "Clear your sound? Its slot plays the game's own again." : `Clear all ${count} sounds? Their slots play the game's own again.`} />}
-        </div>
-      </header>
-      {/* always on the page, so a screen reader hears the notes as they arrive */}
-      <div className="snd-notes" role="status">{previewKitMissing && <p className="snd-kit-note" id={previewKitHelpId}>{PREVIEW_KIT_HELP}</p>}</div>
-      <div className="lo-body snd">
-      <aside className="snd-side" aria-label="Install and sound groups">
-        <div className="ko-out">
           <label className="ko-label" htmlFor="snd-name">Name</label>
           <input id="snd-name" className="ko-input" value={name} maxLength={60} onKeyDown={e => e.stopPropagation()}
             onChange={e => { setName(e.target.value); setTaken(null); localStorage.setItem(NAME_KEY, e.target.value) }} />
-          <button type="button" className={`lo-text-btn ko-install${making ? ' is-working' : why ? ' is-locked' : ' is-primary'}`}
+          {taken && !making && <ConfirmRow anchor={installBtn} danger={false} yes="Replace" onYes={() => void make(taken)} onNo={() => { setTaken(null); cue('close') }}
+            text={`A mod named ${name.trim()} is already installed. Replace it?`} />}
+          <button type="button" ref={installBtn} className={`lo-text-btn ko-install${making ? ' is-working' : why ? ' is-locked' : ' is-primary'}`}
             onClick={() => { if (!making) void make() }} aria-busy={Boolean(making)} aria-disabled={!making && Boolean(why)} disabled={Boolean(making) || Boolean(why)}
             title={why ?? 'Build a mod with every sound you added, then choose how to install it'} aria-describedby={why && !making ? makeWhyId : undefined}>
             {making ? <span className="t-text-in"><span className="t-shimmer">{making}</span></span>
               : <span className="ko-btn-in">{why ? <Lock size={16} aria-hidden /> : <Download size={16} aria-hidden />}Install</span>}
           </button>
-          {why && !making && <p id={makeWhyId} className="ko-note">{why}.</p>}
-          {taken && !making && !why && (
-            <div className="ko-taken" role="alert">
-              <span>A mod named {name.trim()} is already installed. Replace it?</span>
-              <div><button type="button" className="lo-text-btn" onClick={() => { setTaken(null); cue('close') }}>Cancel</button>
-                <button type="button" className="lo-text-btn is-primary" onClick={() => void make(taken)}>Replace</button></div>
-            </div>
-          )}
         </div>
+      </header>
+      {/* always on the page, so a screen reader hears the notes as they arrive */}
+      <div className="snd-notes" role="status">{previewKitMissing && <p className="snd-kit-note" id={previewKitHelpId}>{PREVIEW_KIT_HELP}</p>}{why && !making && <p id={makeWhyId} className="ko-note snd-why">{why}.</p>}</div>
+      <div className="lo-body snd">
+      <aside className="snd-side" aria-label="Sound groups">
         {RAIL.map(sec => (
           <div key={sec.label} className="snd-rail-section">
             <span className="snd-rail-label" id={`snd-rail-${sec.label.replace(/\W+/g, '-')}`}>{sec.label}</span>
