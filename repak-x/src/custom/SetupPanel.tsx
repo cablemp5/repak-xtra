@@ -298,8 +298,7 @@ export function SetupPanel({ alert, onClose, focus, gamePath, onPickInstall }: {
     finish('install-galacta')
     setNotes(wasInstalled ? `Updated to ${g.latest}` : `Installed ${g.latest}`)
   })
-  // repakxtra: Galacta on and off here, not in the Library: the switch renames .pak to .bak_repak and back
-  // it shows the change at once and leaves the other Setup buttons alone; a second click waits for the first, the status read after has the truth
+  // repakxtra: Galacta on and off here (.pak to .bak_repak and back), shown at once, the status read after has the truth
   const flippingGalacta = useRef(false)
   const toggleGalacta = async (on: boolean) => {
     if (flippingGalacta.current || !galacta?.installed) return
