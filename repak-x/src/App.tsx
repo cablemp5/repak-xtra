@@ -3769,11 +3769,7 @@ function App() {
       windowOpacity: newWindowOpacity, // repakxtra
     };
 
-    // 4. Save to backend
-    await invoke('save_app_settings', { settings: payload }).catch(console.warn);
-    if (overrides.galactaMode !== undefined || overrides.bypassGameRunningLock !== undefined) void refreshLock(gameRunning) // repakxtra
-
-    // 5. Update React states immediately
+    // 4. Update React states immediately
     if (overrides.theme !== undefined) {
       setTheme(newTheme);
       document.documentElement.setAttribute('data-theme', newTheme);
@@ -3808,6 +3804,10 @@ function App() {
     if (overrides.launcherType !== undefined) setLauncherType(newLauncherType);
     if (overrides.enableAnimations !== undefined) setEnableAnimations(newEnableAnimations);
     if (overrides.windowOpacity !== undefined) setWindowOpacity(newWindowOpacity); // repakxtra
+
+    // 5. Save to backend
+    await invoke('save_app_settings', { settings: payload }).catch(console.warn);
+    if (overrides.galactaMode !== undefined || overrides.bypassGameRunningLock !== undefined) void refreshLock(gameRunning) // repakxtra
 
     // 6. Handle side effects (DRP connection, theme, etc.)
     if (newEnableDrp && !enableDrp) {
