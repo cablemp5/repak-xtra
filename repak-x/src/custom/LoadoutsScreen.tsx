@@ -12,6 +12,7 @@ import { loadoutNames, matchesLoadout } from './homeSearch'
 import { closeMatches } from './smartSearch'
 import { memberName } from './loadoutIdentity'
 import { everyName, heroName } from './heroAliases'
+import { useHeroPortrait } from './heroFilter'
 import { isTyping } from './hotkeys'
 import { modalOpen } from './dialogFocus'
 import { CardMedia, OnDot } from './loadoutBits'
@@ -155,7 +156,7 @@ const LoadoutCard = memo(function LoadoutCard({ p, l, groupBy, canGenerate, busy
   // counted over installed mods, so the count and the partly-on dot agree; mods that are gone are said apart
   const count = l.on.length === 0 ? 'No mods yet' : present > 0 ? `${onNow} of ${plural(present, 'mod')} on` : ''
   return (
-    <article data-loadout={l.id} className={`lo-card ${active ? 'is-on' : ''}${over ? ' is-over' : ''}${placeholder ? ' is-placeholder' : ''}`}
+    <article data-loadout={l.id} className={`lo-card ${active ? 'is-on' : partial ? 'is-some' : ''}${over ? ' is-over' : ''}${placeholder ? ' is-placeholder' : ''}`}
       onPointerDown={!renaming ? e => onPick(e, l.id) : undefined}
       onPointerDownCapture={() => { renamedAtDown.current = renaming }}
       onKeyDown={e => { if (e.key === 'F2' && !isTyping(e.target)) { e.preventDefault(); onStartRename(l) } }}
@@ -257,6 +258,7 @@ function LoadoutsHome(p: LoadoutProps) {
   const [groupBy, setGroupByState] = useState<GroupBy>(() => (savedItem(GROUP_BY_KEY) === 'hero' ? 'hero' : 'group'))
   const setGroupBy = (g: GroupBy) => { localStorage.setItem(GROUP_BY_KEY, g); setGroupByState(g) }
   const cardStyle: CardStyle = useUiPref('cards-over') ? 'over' : 'below' // Settings > Previews
+  const portrait = useHeroPortrait()
   const [folded, setFolded] = useState(readFolded)
   /** Folds or opens a group saved under any of `ids` (a renamed hero has several), folded under the first. */
   const fold = (ids: string[]) => setFolded(prev => {
@@ -679,7 +681,8 @@ function LoadoutsHome(p: LoadoutProps) {
             {groupBy === 'group'
               ? <GroupHead p={p} name={group} count={list.length} at={savedGroups.findIndex(g => groupKey(g) === groupKey(group))} total={savedGroups.length} folded={isFolded} onFold={() => fold(foldIds)}
                   editing={editingGroup !== null && groupKey(editingGroup) === groupKey(group)} setEditing={setEditingGroup} />
-              : <div className="lo-group-head" data-flip={`head:${group}`}><FoldButton name={group} folded={isFolded} onFold={() => fold(foldIds)} />
+              : <div className="lo-group-head is-hero" data-flip={`head:${group}`}><FoldButton name={group} folded={isFolded} onFold={() => fold(foldIds)} />
+                  {portrait(group, false) && <img className="lo-group-face" src={portrait(group, false)} alt="" />}
                   <span className="lo-group-name" role="heading" aria-level={3} onClick={() => fold(foldIds)} title={`Click to ${isFolded ? 'show' : 'collapse'}`}>{group}</span><span className="lo-group-count">{list.length}</span></div>}
             {isFolded ? null : <>
             {list.length === 0 && <p className="lo-group-empty">Empty. Drag a loadout card here, or pick this collection on a loadout's page.</p>}

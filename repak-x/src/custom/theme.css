@@ -769,6 +769,9 @@ html[data-motion="off"] .lo-screen { animation: none; }
   transition: border-color 0.15s ease;
 }
 .lo-card:hover { border-color: rgba(255, 255, 255, 0.14); }
+/* the tint says the state: every mod on is the accent, some on is grey, off stays plain */
+.lo-card.is-on, .lo-card.is-on:hover { border-color: color-mix(in srgb, var(--accent-primary), transparent 50%); background: color-mix(in srgb, var(--accent-primary) 15%, var(--panel-bg)); }
+.lo-card.is-some, .lo-card.is-some:hover { border-color: rgba(255, 255, 255, 0.32); background: var(--bg-lighter); }
 .lo-card-image {
   display: block !important; aspect-ratio: 16 / 9; width: 100%; padding: 0 !important;
   border: none !important; border-radius: 0 !important; background: var(--bg-dark) !important;
@@ -3629,6 +3632,8 @@ html[data-motion="off"] .ms-cell.is-picked .ms-check { animation: none; }
 .lo-home .lo-zoom-value { height: 36px; border-radius: 8px; font-size: var(--fs-body); font-weight: 500; }
 .lo-home .lo-group-head .lo-icon { width: 36px; height: 36px !important; border-radius: 8px !important; }
 .lo-home .lo-group-fold { width: 36px; height: 36px !important; margin: 0 -8px 0 -12px; border-radius: 8px !important; }
+.lo-group-face { width: 24px; height: 24px; flex: none; border-radius: 50%; object-fit: cover; background: var(--bg-light); }
+.lo-home .lo-group-head.is-hero .lo-group-count { margin-left: 44px; }   /* a collection's 36px pencil and its gap: the count sits as far from the name in both sorts */
 :is(.lo-home, .lo-drag-ghost-inner) .lo-card-title :is(h3, .lo-rename) { font-size: var(--fs-title); }
 /* Loadout cards: the whole card opens the loadout, the pencil shows on hover, and the name and switch sit below the picture
    or, with Over picked in the head, over a fade at the picture's bottom */
