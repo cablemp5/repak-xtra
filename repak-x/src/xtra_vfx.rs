@@ -1585,7 +1585,7 @@ pub async fn xtra_niagara_mods(mod_paths: Vec<String>, state: State<'_, Arc<Mute
 pub struct GameBuild {
     /// When the newest game container was written (seconds): the last update
     updated: u64,
-    /// The changelist in the newest patch container's name (Patch_-Windows_1.1.<cl>_P.utoc)
+    /// The newest of the patch container names' changelist (Patch_-Windows_1.1.<cl>_P.utoc) and version.json's
     cl: Option<u64>,
 }
 
@@ -1616,7 +1616,7 @@ pub(crate) fn version_json_cl(paks: &Path) -> Option<u64> {
 /// the installed game's build as last read, which the USMAP check uses since it has no game folder of its own
 pub(crate) static LAST_GAME_CL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// The installed game's build (its newest patch changelist), when the container names carry one.
+/// The installed game's build (its newest patch changelist or version.json's), when either has one.
 pub(crate) fn game_cl(paks: &Path) -> Option<u64> {
     game_build(paks).cl
 }

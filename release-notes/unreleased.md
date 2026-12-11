@@ -234,6 +234,6 @@
 - Fixed the Mod Updater using an older game mapping or a saved decode it could not prove was current
 - Fixed a failed tag or move staying on a Library row or doubling it after overlapping edits, and tags changing order after a replace
 - Changed Discord's Rich Presence to one line with live stats (mods live, heroes, in a match, installing, and the KO Editor), the version on the logo, and Get repakxtra and Join the Discord buttons
-- Fixed the game build reading as unknown after the Season 11.5 update, which turned off the VFX Updater's mappings check and left the build out of setup and crash reports
+- Fixed the game build reading as unknown after the Season 11.5 update, which turned off the Mod Updater's mappings check and left the build out of setup and crash reports
 - Added Season 11.5's material layout change, so skin and VFX mods made before it are offered to the Mod Updater
 - Added Dracula as a Vanguard

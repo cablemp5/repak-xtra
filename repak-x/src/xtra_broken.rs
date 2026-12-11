@@ -965,7 +965,9 @@ pub(crate) fn changed_since_usmap(paks: &Path, usmap: &str, files: &[String]) ->
     if builds.unread > u {
         return None;
     }
-    Some(changed_in(&builds.by_package, files, u))
+    // shortcut: a season rebuild leaves only base chunks, cooked for version.json's build; once a patch lands on top their build is unknown again (0)
+    let base = if game_containers(paks).iter().any(|(p, ..)| container_cl(p).is_some()) { 0 } else { crate::xtra_vfx::version_json_cl(paks).unwrap_or(0) };
+    Some(changed_in(&builds.by_package, files, u, base))
 }
 
 /// The game's packages' builds (AssetBuilds), read with its asset list.
@@ -1009,8 +1011,9 @@ pub(crate) fn hold_game(paks: &Path) -> Option<Vec<std::fs::File>> {
     held.filter(|_| container_count(paks) == Some(all.len()) && all.iter().all(|(utoc, ..)| whole_toc(utoc).is_ok()))
 }
 
-fn changed_in(by_package: &GameAssets, files: &[String], usmap_build: u64) -> Vec<String> {
-    files.iter().filter(|f| is_package(f) && by_package.get(&match_key(f)).is_some_and(|cl| *cl > usmap_build)).cloned().collect()
+/// `base`: the build the base chunks were cooked for, 0 when not known.
+fn changed_in(by_package: &GameAssets, files: &[String], usmap_build: u64, base: u64) -> Vec<String> {
+    files.iter().filter(|f| is_package(f) && by_package.get(&match_key(f)).is_some_and(|cl| (*cl).max(base) > usmap_build)).cloned().collect()
 }
 
 /// How many of the files the VFX Updater would decode from the mod at `utoc` a patch newer than `usmap` rewrote (all of
@@ -2437,9 +2440,12 @@ mod tests {
         ]
         .into();
         let files = v(&["../../../Marvel/Content/Marvel/A.uasset", "Marvel/Content/Marvel/B.uasset", "Marvel/Content/Marvel/C.uasset"]);
-        assert_eq!(changed_in(&builds, &files, 3962284), v(&["../../../Marvel/Content/Marvel/A.uasset"]), "only what a newer patch holds waits");
-        assert!(changed_in(&builds, &files, 3984769).is_empty(), "the USMAP of the installed build reads everything");
-        assert_eq!(changed_in(&builds, &files, 3939753).len(), 2, "an older USMAP: both newer patches count");
+        assert_eq!(changed_in(&builds, &files, 3962284, 0), v(&["../../../Marvel/Content/Marvel/A.uasset"]), "only what a newer patch holds waits");
+        assert!(changed_in(&builds, &files, 3984769, 0).is_empty(), "the USMAP of the installed build reads everything");
+        assert_eq!(changed_in(&builds, &files, 3939753, 0).len(), 2, "an older USMAP: both newer patches count");
+        let rebuilt: GameAssets = [(match_key("Marvel/Content/Marvel/C.uasset"), 0)].into();
+        assert_eq!(changed_in(&rebuilt, &files, 4159728, 4190311), v(&["Marvel/Content/Marvel/C.uasset"]), "a season rebuild: base chunks are the new build");
+        assert!(changed_in(&rebuilt, &files, 4190311, 4190311).is_empty(), "the rebuild's own USMAP reads them");
         assert!(decoded_by_vfx("Marvel/Content/X/MI_Glow.uasset") && decoded_by_vfx("x/NS_Hit.uasset"));
         assert!(!decoded_by_vfx("x/T_Glow_D.uasset") && !decoded_by_vfx("x/SK_Body.uasset") && !decoded_by_vfx("x/MI_Glow.uexp"));
     }
