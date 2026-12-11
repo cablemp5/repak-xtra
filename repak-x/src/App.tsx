@@ -2399,6 +2399,7 @@ function App() {
       setSelectedMod(now => (now && now.path === modPath ? { ...now, path: newPath, enabled: on } : now)) // the details panel follows, now the file is there
       if (toggleReloadRef.current) clearTimeout(toggleReloadRef.current)
       toggleReloadRef.current = setTimeout(() => { toggleReloadRef.current = null; void loadMods() }, 3000)
+      return true
     } catch (error) {
       putBack()
       const why = blockedReason(error) // repakxtra: turned off because it can crash the game
@@ -3975,7 +3976,7 @@ function App() {
       <OpDialogs />{/* repakxtra: game open, file in use, and name taken, one dialog each */}
       <MergeSoundsHost onDone={() => { void loadMods() }} />{/* repakxtra: the Merge sounds window */}
       <CrashSuspects deps={{ alert, isBlocked: undoBlocked, reload: loadMods }} mods={mods} details={modDetails} heroes={characterData} />{/* repakxtra */}
-      <WhyNotWorking alert={alert} onSetPriority={handleSetPriority} />{/* repakxtra: Why isn't this mod working? Load on top renames through the Library's own priority change */}
+      <WhyNotWorking alert={alert} onSetPriority={handleSetPriority} onToggle={stableToggleMod} />{/* repakxtra: Why isn't this mod working? Load on top renames through the Library's own priority change */}
 
       {panels.settings && (
         <Suspense fallback={null}><SettingsPanel
