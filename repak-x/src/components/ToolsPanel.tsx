@@ -71,7 +71,6 @@ export default function ToolsPanel({ onClose, onOpenAssetExplorer, projectGalact
     const [recompressStatus, setRecompressStatus] = useState('');
     const [recompressResult, setRecompressResult] = useState<any | null>(null);
     const [recompressProgress, setRecompressProgress] = useState<RecompressProgress>({ current: 0, total: 0 });
-    const [isTogglingGalacta, setIsTogglingGalacta] = useState(false);
     const [galactaStatusMsg, setGalactaStatusMsg] = useState('');
 
     // Check skip launcher status on mount
@@ -181,6 +180,8 @@ export default function ToolsPanel({ onClose, onOpenAssetExplorer, projectGalact
     const handleSkipLauncherPatch = async () => {
         setIsSkippingLauncher(true);
         setSkipLauncherStatus('');
+        const was = isLauncherPatchEnabled;
+        setIsLauncherPatchEnabled(!was); // repakxtra: the state flips on click and goes back on a failure
         try {
             // Toggle the skip launcher patch
             const isEnabled = await invoke('skip_launcher_patch') as any;
@@ -193,6 +194,7 @@ export default function ToolsPanel({ onClose, onOpenAssetExplorer, projectGalact
             );
         } catch (error) {
             uiLog.error('Tools', `Could not toggle skip launcher: ${error}`);
+            setIsLauncherPatchEnabled(was);
             setSkipLauncherStatus(`Error: ${error}`);
         } finally {
             setIsSkippingLauncher(false);
@@ -202,6 +204,8 @@ export default function ToolsPanel({ onClose, onOpenAssetExplorer, projectGalact
     const handleToggleSigBypasser = async () => {
         setIsTogglingSigBypasser(true);
         setSigBypasserStatusMsg('');
+        const was = sigBypasserState;
+        if (was === 'Enabled' || was === 'Disabled') setSigBypasserState(was === 'Enabled' ? 'Disabled' : 'Enabled'); // repakxtra: only how the switch shows, the toggle below is unchanged
         try {
             const newStatus = await invoke('toggle_sig_bypasser') as string;
             setSigBypasserState(newStatus);
@@ -213,6 +217,7 @@ export default function ToolsPanel({ onClose, onOpenAssetExplorer, projectGalact
             );
         } catch (error) {
             uiLog.error('Tools', `Could not toggle the signature bypass: ${error}`);
+            setSigBypasserState(was);
             setSigBypasserStatusMsg(`Error: ${error}`);
         } finally {
             setIsTogglingSigBypasser(false);
@@ -246,8 +251,7 @@ export default function ToolsPanel({ onClose, onOpenAssetExplorer, projectGalact
 
     const handleToggleProjectGalacta = async () => {
         if (!projectGalactaMod || !onToggleProjectGalacta) return;
-        setIsTogglingGalacta(true);
-        setGalactaStatusMsg('');
+        setGalactaStatusMsg(''); // repakxtra: no busy state here, the Library's switch flips its row at once
         try {
             const wasEnabled = projectGalactaMod.enabled;
             await onToggleProjectGalacta();
@@ -255,8 +259,6 @@ export default function ToolsPanel({ onClose, onOpenAssetExplorer, projectGalact
         } catch (error) {
             uiLog.error('Tools', `Could not toggle Project Galacta: ${error}`);
             setGalactaStatusMsg(`Error: ${error}`);
-        } finally {
-            setIsTogglingGalacta(false);
         }
     };
 
@@ -291,8 +293,8 @@ export default function ToolsPanel({ onClose, onOpenAssetExplorer, projectGalact
             title: 'Project Galacta',
             description: 'Toggles the Project Galacta mod.',
             onClick: handleToggleProjectGalacta,
-            busy: isTogglingGalacta,
-            disabled: isTogglingGalacta || !projectGalactaMod,
+            busy: false,
+            disabled: !projectGalactaMod,
             disabledReason: !projectGalactaMod ? "Project Galacta isn't in your mods folder" : undefined,
             state: !projectGalactaMod
                 ? { tone: 'unknown', label: 'Not Found' }
