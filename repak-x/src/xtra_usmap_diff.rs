@@ -475,7 +475,10 @@ pub(crate) fn moved_lately() -> std::collections::HashSet<String> {
 
 /// A move known for certain, for a PC that has no older mappings: the struct, the build, and when the build before it and the build
 /// itself were out (Unix seconds, the depot's own commits of their USMAPs).
-const KNOWN_MOVES: &[(&str, u64, u64, u64)] = &[("MaterialInstanceBasePropertyOverrides", 4_042_190, 1_793_895_778, 1_794_569_214)]; // 2026-11-05, 2026-11-13
+const KNOWN_MOVES: &[(&str, u64, u64, u64)] = &[
+    ("MaterialInstanceBasePropertyOverrides", 4_042_190, 1_793_895_778, 1_794_569_214), // 2026-11-05, 2026-11-13
+    ("MaterialInstance", 4_190_311, 1_796_297_564, 1_796_993_287),                      // 2026-12-03, 2026-12-11
+];
 
 /// Whether a file made at `made` (Unix seconds, 0 when not known) is from before a game build that moved one of `names`, or
 /// from after the last one. Older only when it is a day or more older than the mappings of the build before that one, newer only when it
@@ -513,8 +516,8 @@ pub(crate) async fn age(names: &[&str], made: u64) -> (crate::xtra_mi_layout::Ag
     }
 }
 
-/// KNOWN_MOVES has every move up to this build (the 18 mappings from 3006564 on were compared, 2026-12-01).
-const KNOWN_UP_TO: u64 = 4_117_081;
+/// KNOWN_MOVES has every move up to this build (every mapping from 3006564 on was compared).
+const KNOWN_UP_TO: u64 = 4_190_311;
 
 /// Whether each comparison starts where the one before it ended: a mappings file that could not be read leaves a gap.
 fn chained(moves: &[Moved]) -> bool {

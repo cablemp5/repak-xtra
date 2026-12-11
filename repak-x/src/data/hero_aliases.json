@@ -3,5 +3,6 @@
   { "id": "1014", "name": "The Punisher", "old": ["Punisher"] },
   { "id": "1047", "name": "Jeff The Land Shark", "old": ["Jeff the Landshark"] },
   { "id": "1052", "name": "Iron Fist", "old": ["Iron Fist (lin Lie)"] },
-  { "id": "1067", "name": "Gorr The God Butcher", "old": ["Gorr", "Armor**"] }
+  { "id": "1067", "name": "Gorr The God Butcher", "old": ["Gorr", "Armor**"] },
+  { "id": "1071", "name": "Dracula", "old": ["Amaranth**"] }
 ]

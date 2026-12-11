@@ -1585,7 +1585,7 @@ pub async fn xtra_niagara_mods(mod_paths: Vec<String>, state: State<'_, Arc<Mute
 pub struct GameBuild {
     /// When the newest game container was written (seconds): the last update
     updated: u64,
-    /// The changelist in the newest patch container's name (Patch_-Windows_1.1.<cl>_P.utoc)
+    /// The newest of the patch container names' changelist (Patch_-Windows_1.1.<cl>_P.utoc) and version.json's
     cl: Option<u64>,
 }
 
@@ -1599,17 +1599,24 @@ fn game_build(paks: &Path) -> GameBuild {
             core.rsplit(|c: char| c == '.' || c == '_').next()?.parse::<u64>().ok()
         })
         .filter(|cl| *cl > 100_000)
-        .max();
+        .max()
+        .max(version_json_cl(paks));
     if let Some(c) = cl {
         LAST_GAME_CL.store(c, std::sync::atomic::Ordering::Relaxed);
     }
     GameBuild { updated: containers.iter().map(|c| c.2).max().unwrap_or(0), cl }
 }
 
+/// The changelist in <game>\MarvelGame\version.json, three folders above Paks: a season rebuild leaves no patch containers to name it.
+pub(crate) fn version_json_cl(paks: &Path) -> Option<u64> {
+    let text = std::fs::read(paks.ancestors().nth(3)?.join("version.json")).ok()?;
+    serde_json::from_slice::<serde_json::Value>(&text).ok()?.get("changelist")?.as_u64().filter(|cl| *cl > 100_000)
+}
+
 /// the installed game's build as last read, which the USMAP check uses since it has no game folder of its own
 pub(crate) static LAST_GAME_CL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// The installed game's build (its newest patch changelist), when the container names carry one.
+/// The installed game's build (its newest patch changelist or version.json's), when either has one.
 pub(crate) fn game_cl(paks: &Path) -> Option<u64> {
     game_build(paks).cl
 }
@@ -2093,6 +2100,19 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(b.cl, Some(3962284));
         assert!(b.updated > 0);
+    }
+
+    #[test]
+    fn game_build_reads_version_json_after_a_season_rebuild() {
+        let game = std::env::temp_dir().join(format!("xvfx-season-{}", std::process::id()));
+        let paks = game.join("MarvelGame").join("Marvel").join("Content").join("Paks");
+        std::fs::create_dir_all(&paks).unwrap();
+        std::fs::write(paks.join("pakchunk0-Windows.utoc"), b"x").unwrap();
+        std::fs::write(game.join("MarvelGame").join("version.json"), br#"{"version": "1.1.4190311", "changelist": 4190311}"#).unwrap();
+        assert_eq!(game_build(&paks).cl, Some(4190311));
+        std::fs::write(paks.join("Patch_-Windows_1.1.4200000_P.utoc"), b"x").unwrap();
+        assert_eq!(game_build(&paks).cl, Some(4200000), "a later patch beats the season's version.json");
+        std::fs::remove_dir_all(&game).unwrap();
     }
 
     fn touch(p: &Path, text: &str) {

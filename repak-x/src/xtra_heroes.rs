@@ -50,13 +50,14 @@ mod tests {
 
     #[test]
     fn a_renamed_hero_reads_by_its_old_names_and_only_under_its_own_id() {
-        assert!(ALIASES.len() == 5, "the alias file reads");
+        assert!(ALIASES.len() == 6, "the alias file reads");
         for (id, old, new) in [
             ("1011", "Hulk", "Bruce Banner"),
             ("1014", "Punisher", "The Punisher"),
             ("1047", "Jeff the Landshark", "Jeff The Land Shark"),
             ("1052", "Iron Fist (lin Lie)", "Iron Fist"),
             ("1067", "Gorr", "Gorr The God Butcher"),
+            ("1071", "Amaranth**", "Dracula"),
         ] {
             assert_eq!(current_name(id, old), Some(new));
             assert_eq!(current_name(id, &old.to_uppercase()), Some(new), "any case");
