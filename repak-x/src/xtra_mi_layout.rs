@@ -482,7 +482,7 @@ pub(crate) async fn run(mod_path: &str, game_paks: &str, usmap_path: &str, mod_e
     let r = relayout(usmap_path, Path::new(mod_extract), files, age, written, game, None, &work, progress).await;
     // an older mod is decoded with today's USMAP only in part, from a folder without the files older ones settled
     if let (Ok(out), false) = (&r, written < updated) {
-        keep_today(&work.join("now_json"), &kept, files, out);
+        keep_today(&work.join("now_json"), &kept, files, out, usmap_path, Path::new(mod_extract));
     }
     let _ = std::fs::remove_dir_all(&work);
     r
@@ -491,15 +491,34 @@ pub(crate) async fn run(mod_path: &str, game_paks: &str, usmap_path: &str, mod_e
 /// Where relayout leaves its decode with today's USMAP for step 2 (mod_json), beside the list of files it may hand over.
 const TODAY_JSON: &str = "today_json";
 
-/// Keeps today's decode of the files relayout left as they are in the mod: a rewritten or failed one's JSON is of its old
-/// bytes, so it is never listed. Without the list nothing is handed over.
-fn keep_today(now_json: &Path, kept: &Path, files: &[String], out: &Relaid) {
+/// Keeps today's decode of the files relayout left as they are in the mod and read whole: a rewritten or failed one's JSON
+/// is of its old bytes and an unread one's is partial, so neither is listed. Each listed file carries the identity of its
+/// bytes, and the list the identity of the USMAP, so step 2 hands over only what still matches. Without the list nothing is.
+fn keep_today(now_json: &Path, kept: &Path, files: &[String], out: &Relaid, usmap: &str, mod_extract: &Path) {
     let _ = std::fs::remove_dir_all(kept);
-    let changed: HashSet<&String> = out.files.iter().chain(&out.failed).collect();
-    let same: Vec<&str> = files.iter().filter(|f| !changed.contains(f)).map(String::as_str).collect();
-    if std::fs::rename(now_json, kept).is_ok() && std::fs::write(kept.join("same.txt"), same.join("\n")).is_err() {
+    let changed: HashSet<&String> = out.files.iter().chain(&out.failed).chain(&out.unread).collect();
+    let same: Vec<String> = files.iter().filter(|f| !changed.contains(f)).filter_map(|f| Some(format!("{f}\t{}", bytes_id(mod_extract, f)?))).collect();
+    let Some(mapping) = usmap_id(usmap) else { return };
+    if std::fs::rename(now_json, kept).is_ok() && std::fs::write(kept.join("same.txt"), format!("{mapping}\n{}", same.join("\n"))).is_err() {
         let _ = std::fs::remove_dir_all(kept);
     }
+}
+
+/// The USMAP a decode used: its path, size, and write time.
+fn usmap_id(usmap: &str) -> Option<String> {
+    let m = std::fs::metadata(usmap).ok().filter(|m| m.is_file())?;
+    Some(format!("{usmap}\t{}\t{:?}", m.len(), m.modified().ok()?))
+}
+
+/// A hash of a package's bytes, the same files stage_links hands the tool.
+fn bytes_id(dir: &Path, rel: &str) -> Option<u64> {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    std::fs::read(dir.join(format!("{rel}.uasset"))).ok()?.hash(&mut h);
+    for x in ["uexp", "ubulk"] {
+        std::fs::read(dir.join(format!("{rel}.{x}"))).ok().hash(&mut h);
+    }
+    Some(h.finish())
 }
 
 /// Step 2: the mod's listed files (uasset_list.txt) to JSON. With `hand_over`, a file relayout decoded with the same USMAP
@@ -511,7 +530,7 @@ pub(crate) async fn mod_json(usmap_path: &str, mod_extract: &str, output_dir: &s
     let listed = std::fs::read_to_string(&list_path).map_err(|e| e.to_string())?;
     let names: Vec<&str> = listed.lines().map(str::trim).filter(|r| !r.is_empty()).collect();
     let kept = Path::new(stage_dir).join(TODAY_JSON);
-    let same: HashSet<String> = if hand_over { std::fs::read_to_string(kept.join("same.txt")).map(|s| s.lines().map(str::to_string).collect()).unwrap_or_default() } else { HashSet::new() };
+    let same = if hand_over { handed(&kept, usmap_path, Path::new(mod_extract)) } else { HashSet::new() };
     let json = |r: &str| Path::new(output_dir).join(format!("{r}.json"));
     let rest: Vec<&str> = names
         .iter()
@@ -527,6 +546,21 @@ pub(crate) async fn mod_json(usmap_path: &str, mod_extract: &str, output_dir: &s
     }
     // by the list, not the tool's answer: it has no file list, so its fallback lists the whole folder, handed-over files too
     Ok(names.iter().map(|r| json(r)).filter(|p| p.is_file()).map(|p| p.to_string_lossy().replace('\\', "/")).collect())
+}
+
+/// The files keep_today listed that were decoded with this USMAP from the bytes the mod still holds: anything else goes
+/// to the tool as before.
+fn handed(kept: &Path, usmap: &str, mod_extract: &Path) -> HashSet<String> {
+    match (std::fs::read_to_string(kept.join("same.txt")), usmap_id(usmap)) {
+        (Ok(s), Some(now)) if s.lines().next() == Some(now.as_str()) => s
+            .lines()
+            .skip(1)
+            .filter_map(|l| l.split_once('\t'))
+            .filter(|(r, id)| bytes_id(mod_extract, r).is_some_and(|b| b.to_string() == *id))
+            .map(|(r, _)| r.to_string())
+            .collect(),
+        _ => HashSet::new(),
+    }
 }
 
 #[tauri::command]
@@ -780,14 +814,30 @@ mod tests {
             std::fs::write(now.join(format!("{f}.json")), f).unwrap();
         }
         std::fs::create_dir_all(&stage).unwrap();
-        let files: Vec<String> = ["A/a", "A/b", "A/c", "A/d"].map(String::from).to_vec();
-        let relaid = Relaid { files: vec!["A/b".into()], failed: vec!["A/c".into()], ..Default::default() };
-        keep_today(&now, &stage.join(TODAY_JSON), &files, &relaid);
-        assert_eq!(std::fs::read_to_string(stage.join(TODAY_JSON).join("same.txt")).unwrap(), "A/a\nA/d");
+        let files: Vec<String> = ["A/a", "A/b", "A/c", "A/d", "A/e"].map(String::from).to_vec();
+        for f in &files {
+            std::fs::create_dir_all(x.join(f).parent().unwrap()).unwrap();
+            std::fs::write(x.join(format!("{f}.uasset")), f).unwrap();
+        }
+        let usmap = d.path().join("today.usmap");
+        std::fs::write(&usmap, "usmap").unwrap();
+        let usmap = usmap.to_string_lossy().to_string();
+        // rewritten, failed, and unread (its decode is partial) are never handed over
+        let relaid = Relaid { files: vec!["A/b".into()], failed: vec!["A/c".into()], unread: vec!["A/e".into()], ..Default::default() };
+        let kept = stage.join(TODAY_JSON);
+        keep_today(&now, &kept, &files, &relaid, &usmap, &x);
+        let set = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<HashSet<String>>();
+        assert_eq!(handed(&kept, &usmap, &x), set(&["A/a", "A/d"]));
+        // another USMAP, even one of the same size: nothing
+        let other = d.path().join("other.usmap");
+        std::fs::write(&other, "usmap").unwrap();
+        assert!(handed(&kept, &other.to_string_lossy(), &x).is_empty());
+        // a file whose bytes changed after the decode goes to the tool, the rest is still handed over
+        std::fs::write(x.join("A/d.uexp"), "edited").unwrap();
+        assert_eq!(handed(&kept, &usmap, &x), set(&["A/a"]));
         // the tool is never reached: every listed file is handed over
-        std::fs::create_dir_all(&x).unwrap();
         std::fs::write(x.join("uasset_list.txt"), "A/a\n").unwrap();
-        let got = mod_json("", &x.to_string_lossy(), &out.to_string_lossy(), &stage.to_string_lossy(), true, &NoOpProgressSink).await.unwrap();
+        let got = mod_json(&usmap, &x.to_string_lossy(), &out.to_string_lossy(), &stage.to_string_lossy(), true, &NoOpProgressSink).await.unwrap();
         assert_eq!(got, vec![out.join("A/a.json").to_string_lossy().replace('\\', "/")]);
         assert_eq!(std::fs::read_to_string(out.join("A/a.json")).unwrap(), "A/a");
         assert_eq!(std::fs::read_to_string(x.join("uasset_list.txt")).unwrap(), "A/a\n");

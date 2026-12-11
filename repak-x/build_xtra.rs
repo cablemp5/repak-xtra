@@ -20,6 +20,8 @@ pub fn cache_stamps() {
         no_tests("src/xtra_old_layout.rs"),
         part("src/xtra_usmap_diff.rs", "fn any_moved_in("),
         part("src/xtra_usmap_diff.rs", "fn flat("),
+        part("src/xtra_usmap_diff.rs", "fn alike_in("),
+        no_tests("src/xtra_mi_layout.rs"),
     ];
     println!("cargo:rustc-env=REPAKXTRA_DECODE_LOGIC={:016x}", fnv(&(decode.concat() + &native)));
     let details = [
@@ -42,6 +44,9 @@ pub fn cache_stamps() {
         part("src/xtra_broken.rs", "fn read_directly("),
         part("src/xtra_broken.rs", "fn read_by_tool("),
         part("src/xtra_broken.rs", "fn timed<"),
+        part("src/xtra_broken.rs", "fn list_key("),
+        part("src/xtra_broken.rs", "fn gen_of("),
+        part("src/xtra_broken.rs", "fn current_saved("),
         part("src/xtra_broken.rs", "fn stamp_of("),
         part("src/xtra_broken.rs", "fn saved_for<"),
         part("src/xtra_broken.rs", "fn whole_toc("),

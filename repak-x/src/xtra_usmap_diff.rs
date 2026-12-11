@@ -239,16 +239,35 @@ pub(crate) fn reads_alike(a: &Path, b: &Path, classes: &[String]) -> bool {
     alike
 }
 
+/// Proven alike only: a class, struct, parent, or enum either map lacks compares as nothing, so it proves nothing.
 fn alike_in(a: &Structs, b: &Structs, ea: &Enums, eb: &Enums, names: &[&str]) -> bool {
     if names.is_empty() || any_moved_in(a, b, names) {
         return false;
     }
+    if !names.iter().all(|s| a.keys().any(|n| n.starts_with(s)) && b.keys().any(|n| n.starts_with(s))) {
+        return false;
+    }
+    // the struct and every parent it names are in the map (flat() stops quietly at a missing one)
+    let whole = |m: &Structs, n: &str| {
+        let mut chain = vec![n.to_string()];
+        loop {
+            match m.get(chain.last().unwrap()) {
+                None => return false,
+                Some((None, ..)) => return true,
+                Some((Some(p), ..)) if chain.contains(p) => return false,
+                Some((Some(p), ..)) => chain.push(p.clone()),
+            }
+        }
+    };
     // the same structs as any_moved_in reaches, each the same in both: the enums their properties name
     let mut todo: Vec<String> = a.keys().chain(b.keys()).filter(|n| names.iter().any(|s| n.starts_with(s))).cloned().collect();
     let mut seen: std::collections::HashSet<String> = todo.iter().cloned().collect();
     while let Some(n) = todo.pop() {
+        if !whole(a, &n) || !whole(b, &n) {
+            return false;
+        }
         for (_, t) in flat(b, &n).values() {
-            if t.split("Enum<").skip(1).filter_map(|s| s.split(['>', ',']).next()).any(|e| ea.get(e) != eb.get(e)) {
+            if t.split("Enum<").skip(1).filter_map(|s| s.split(['>', ',']).next()).any(|e| ea.get(e).is_none() || ea.get(e) != eb.get(e)) {
                 return false;
             }
             for inner in t.split("Struct<").skip(1).filter_map(|s| s.split(['>', ',']).next()) {
@@ -566,6 +585,33 @@ mod tests {
         inner.insert("MaterialInstanceBasePropertyOverrides".into(), (None, 2, vec![(1, 1, "TwoSided".into(), "Bool".into())]));
         assert!(!alike_in(&base, &inner, &two, &two, &mic), "a struct inside the parent class moved");
         assert!(!alike_in(&base, &base, &two, &two, &[]), "no classes: nothing is known alike");
+        assert!(!alike_in(&base, &later, &two, &two, &["MaterialInstanceConstant", "Absent"]), "a class neither map holds proves nothing");
+        let none: Enums = Default::default();
+        assert!(!alike_in(&base, &base, &none, &none, &mic), "an enum neither map holds proves nothing");
+        let lost_inner = mi("Struct<Gone>", "Enum<EBlendMode>");
+        assert!(!alike_in(&lost_inner, &lost_inner, &two, &two, &mic), "a struct inside it neither map holds proves nothing");
+        let mut orphan = base.clone();
+        orphan.remove("MaterialInstance");
+        assert!(!alike_in(&orphan, &orphan, &two, &two, &mic), "a parent neither map holds proves nothing");
+        let mut one_sided = base.clone();
+        one_sided.insert("MaterialInstanceDynamic".into(), (None, 0, vec![]));
+        assert!(!alike_in(&base, &one_sided, &two, &two, &["MaterialInstance"]), "an empty class only one map holds proves nothing");
+    }
+
+    /// Real mappings still read alike for materials (the skip still fires): the saved USMAPs, skipped where they are absent
+    #[test]
+    #[ignore]
+    fn real_mappings_read_alike_for_materials() {
+        let dir = Path::new(&std::env::var("APPDATA").unwrap_or_default()).join("repakxtra").join("Usmap");
+        let usmap = |b: &str| dir.join(format!("5.3.2-{b}+++depot_marvel+S11.0_release-Marvel.usmap"));
+        let mic = ["MaterialInstanceConstant".to_string()];
+        for (a, b) in [("4117081", "4159728"), ("4066382", "4117081")].map(|(a, b)| (usmap(a), usmap(b))) {
+            if !a.is_file() || !b.is_file() {
+                println!("skipped: {} or {} absent", a.display(), b.display());
+                continue;
+            }
+            assert!(reads_alike(&a, &b, &mic), "{} and {} should read materials alike", a.display(), b.display());
+        }
     }
 
     fn s(entries: &[(&str, Option<&str>, u16, &[(u16, &str, &str)])]) -> Structs {

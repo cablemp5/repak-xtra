@@ -226,3 +226,10 @@
 - Fixed scans giving other badges from one run to the next and reading mods with the same older game mappings again and again, and a material two game layouts both read stays Safety unknown instead of passing as current
 - Made reading the game's own files faster: the file index opens about five times faster, and pictures and large files decode in parallel
 - Made the Mod Updater faster on mods made after the last game update: it reads their materials once instead of twice
+- Added Delete loadout to a loadout card's menu: it asks with the loadout's name first, keeps its mods, and the loadout stays in Recently deleted for 7 days
+- Changed the update dialog to one box with no divider bands or checkmark
+- Changed Crash suspects to say what happened in one line, with the rest folded into Details and a failed check's next step outside it
+- Fixed the Hide names toggle under Mods the game loaded clipping
+- Fixed game asset lists and the KO Editor missing a change to a game container, and a half-copied mod in Paks breaking the KO Editor
+- Fixed the Mod Updater using an older game mapping or a saved decode it could not prove was current
+- Fixed a failed tag or move staying on a Library row or doubling it after overlapping edits, and tags changing order after a replace

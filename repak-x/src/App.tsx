@@ -2912,6 +2912,7 @@ function App() {
     rows.done()
     void loadTags()
     if (failed.length) {
+      void loadMods() // repakxtra: the rows show what the files say, not only what was undone
       setStatus(`Error ${add ? 'adding' : 'removing'} tag: ${error}`)
       alert.error(add ? 'Tag not added' : 'Tag not removed', paths.length > 1 ? `${failed.length} of ${plural(paths.length, 'mod')} kept their tags. ${String(error)}` : String(error))
     }

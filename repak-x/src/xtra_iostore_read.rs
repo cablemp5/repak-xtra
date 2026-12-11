@@ -54,10 +54,10 @@ fn decrypt(key: &[u8; 32], data: &mut [u8]) {
     }
 }
 
-/// Base containers first, then patches oldest first, so a later one wins a path or chunk, as in the game.
+/// Base containers first, then patches oldest first (a later one wins), with or without a .ucas: game_generation refuses one without.
 pub(crate) fn game_containers(paks: &Path) -> Vec<PathBuf> {
     let mut all: Vec<PathBuf> = std::fs::read_dir(paks).into_iter().flatten().flatten().map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("utoc")) && p.with_extension("ucas").is_file())
+        .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("utoc")))
         .collect();
     all.sort_by_key(|p| {
         let name = p.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
@@ -96,7 +96,6 @@ pub(crate) struct ContainerFile {
 /// One container's tables. Block entries are read from the .utoc when a chunk is read, so an open container stays small.
 pub(crate) struct Container {
     utoc: PathBuf,
-    ucas: PathBuf,
     entries: usize,
     ids_at: usize,
     offlen_at: usize,
@@ -113,14 +112,14 @@ pub(crate) struct Container {
     ids: OnceLock<HashMap<ChunkId, u32>>,
     /// The .utoc's size and time written when it was opened: its tables are read again only from that same file.
     stamp: (u64, Option<std::time::SystemTime>),
-    /// The same for the .ucas, checked when a chunk is read from it.
-    ucas_stamp: Option<(u64, Option<std::time::SystemTime>)>,
+    /// The same for the .ucas and each further part (_s1, _s2...), checked when a chunk is read from one: a part not there at open is never read.
+    ucas_stamps: Vec<(u64, Option<std::time::SystemTime>)>,
 }
 
 impl Container {
     pub(crate) fn open(utoc: &Path, key: &[u8; 32]) -> Result<Container, String> {
-        // the .ucas is stamped first and the .utoc's stamp and bytes come from one handle, so a file swapped meanwhile fails its check
-        let ucas_stamp = file_stamp(&utoc.with_extension("ucas"));
+        // the .ucas parts are stamped first and the .utoc's stamp and bytes come from one handle, so a file swapped meanwhile fails its check
+        let ucas_stamps = ucas_parts(utoc).map_while(|p| file_stamp(&p)).collect();
         let mut f = File::open(utoc).map_err(|e| format!("{}: {e}", utoc.display()))?;
         let m = f.metadata().map_err(|e| format!("{}: {e}", utoc.display()))?;
         // only the header, the method names, and the directory index are read: the tables stay in the file until used
@@ -136,7 +135,7 @@ impl Container {
         };
         let mut c = Self::parse(utoc, len, &mut read, key).ok_or_else(|| format!("{} could not be read", utoc.display()))?;
         c.stamp = (len, m.modified().ok());
-        c.ucas_stamp = ucas_stamp;
+        c.ucas_stamps = ucas_stamps;
         Ok(c)
     }
 
@@ -182,8 +181,8 @@ impl Container {
             return None;
         }
         Some(Container {
-            utoc: utoc.to_path_buf(), ucas: utoc.with_extension("ucas"), entries, ids_at, offlen_at, blocks_at, block_count,
-            block_size, partition_size, encrypted, methods, dir, dir_decrypted, ids: OnceLock::new(), stamp: (len, None), ucas_stamp: None,
+            utoc: utoc.to_path_buf(), entries, ids_at, offlen_at, blocks_at, block_count,
+            block_size, partition_size, encrypted, methods, dir, dir_decrypted, ids: OnceLock::new(), stamp: (len, None), ucas_stamps: Vec::new(),
         })
     }
 
@@ -316,13 +315,11 @@ impl Container {
             let (_, file_len, file_left) = match files.entry(part) {
                 std::collections::hash_map::Entry::Occupied(f) => f.into_mut(),
                 std::collections::hash_map::Entry::Vacant(v) => {
-                    let path = if part == 0 { self.ucas.clone() } else {
-                        self.ucas.with_file_name(format!("{}_s{part}.ucas", self.ucas.file_stem()?.to_string_lossy()))
-                    };
+                    let path = ucas_parts(&self.utoc).nth(usize::try_from(part).ok()?)?;
                     let f = File::open(path).ok()?;
                     let m = f.metadata().ok()?;
-                    // the .ucas the tables were opened with, not one written since
-                    if part == 0 && self.ucas_stamp.is_some_and(|was| was != (m.len(), m.modified().ok())) {
+                    // the part the tables were opened with, not one written or added since
+                    if self.ucas_stamps.get(usize::try_from(part).ok()?) != Some(&(m.len(), m.modified().ok())) {
                         return None;
                     }
                     v.insert((f, m.len(), m.len()))
@@ -432,6 +429,54 @@ fn plain_dir(mut dir: Vec<u8>, encrypted: bool, key: &[u8; 32]) -> Vec<u8> {
 fn file_stamp(path: &Path) -> Option<(u64, Option<std::time::SystemTime>)> {
     let m = std::fs::metadata(path).ok()?;
     Some((m.len(), m.modified().ok()))
+}
+
+/// The paths a container's payload may take, in part order: its .ucas, then _s1.ucas, _s2.ucas...
+fn ucas_parts(utoc: &Path) -> impl Iterator<Item = PathBuf> + '_ {
+    let stem = utoc.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    (0u32..).map(move |n| if n == 0 { utoc.with_extension("ucas") } else { utoc.with_file_name(format!("{stem}_s{n}.ucas")) })
+}
+
+/// Size and ns time of the .utoc and each .ucas part, the one identity rule for every game cache, an error without a .ucas.
+pub(crate) fn generation(utoc: &Path) -> Result<Vec<(u64, u64)>, String> {
+    let out = stamps(utoc);
+    let name = utoc.file_name().unwrap_or_default().to_string_lossy();
+    match out.len() {
+        0 => Err(format!("{name} cannot be read")),
+        1 => Err(format!("{name} has no .ucas beside it")),
+        _ => Ok(out),
+    }
+}
+
+/// generation without the check: whatever parts are there, empty when the .utoc cannot be read.
+fn stamps(utoc: &Path) -> Vec<(u64, u64)> {
+    let stamp = |p: &Path| -> Option<(u64, u64)> {
+        let m = std::fs::metadata(p).ok()?;
+        Some((m.len(), u64::try_from(m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos()).ok()?))
+    };
+    std::iter::once(utoc.to_path_buf()).chain(ucas_parts(utoc)).map_while(|p| stamp(&p)).collect()
+}
+
+/// The generation of every container in `paks`, in game order. An error names a game container without its payload.
+pub(crate) fn game_generation(paks: &Path) -> Result<Vec<(PathBuf, Vec<(u64, u64)>)>, String> {
+    game_containers(paks)
+        .into_iter()
+        // a half-copied mod is not mounted, and its .ucas arriving adds it here, so the generation still moves
+        .filter(|p| p.with_extension("ucas").exists() || p.file_name().is_some_and(|n| crate::xtra_broken::is_game_container(&n.to_string_lossy())))
+        .map(|p| generation(&p).map(|g| (p, g)))
+        .collect()
+}
+
+/// Every container's parts as they are, missing ones included: a cache key that moves with any file and never fails.
+pub(crate) fn game_stamps(paks: &Path) -> Vec<(PathBuf, Vec<(u64, u64)>)> {
+    game_containers(paks).into_iter().map(|p| { let s = stamps(&p); (p, s) }).collect()
+}
+
+/// game_generation as one number, for a cache folder's name.
+pub(crate) fn generation_hash(generation: &[(PathBuf, Vec<(u64, u64)>)]) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    generation.hash(&mut h);
+    h.finish()
 }
 
 /// A string of the index, borrowed from it when it is valid UTF-8 (most are), so the walk allocates once per wide name.
@@ -601,7 +646,12 @@ pub(crate) struct Index {
     containers: Vec<Container>,
     /// hashed lookup_key of a .uasset or .umap -> (container, table entry)
     packages: HashMap<u64, (u32, u32)>,
+    /// generation_hash of the files the game index was opened from, 0 for one opened from a list
+    generation: u64,
 }
+
+type Kept = Option<(PathBuf, Vec<(PathBuf, Vec<(u64, u64)>)>, [u8; 32], Result<Arc<Index>, String>, std::time::Instant)>;
+type Opener<'a> = dyn Fn(&[PathBuf], &[u8; 32]) -> Result<Index, String> + Sync + 'a;
 
 impl Index {
     /// The containers in the order given (later wins). A container that cannot be read is an error.
@@ -622,7 +672,7 @@ impl Index {
             }
             Ok((c, packages.into_par_iter().map(|(raw, entry)| (hashed(&lookup_key(&raw)), entry)).collect()))
         }).collect();
-        let mut index = Index { containers: Vec::with_capacity(read.len()), packages: HashMap::new() };
+        let mut index = Index { containers: Vec::with_capacity(read.len()), packages: HashMap::new(), generation: 0 };
         // the first container in order that cannot be read is the error, as when they were read one by one
         let read = read.into_iter().collect::<Result<Vec<_>, String>>()?;
         index.packages.reserve(read.iter().map(|(_, p)| p.len()).sum());
@@ -637,15 +687,15 @@ impl Index {
 
     /// The shared game index, opened without the lock held: a rayon thread waiting on the open could re-enter here.
     pub(crate) fn game(paks: &Path, key: &[u8; 32]) -> Result<Arc<Index>, String> {
-        type Stamp = Vec<(PathBuf, u64, std::time::SystemTime)>;
-        type Kept = Option<(PathBuf, Stamp, [u8; 32], Result<Arc<Index>, String>, std::time::Instant)>;
         static GAME: Mutex<Kept> = Mutex::new(None);
+        Self::game_in(&GAME, paks, key, &|utocs, key| Index::open(utocs, key))
+    }
+
+    /// Kept per game_generation: an index whose files changed while it was opened is neither kept nor handed out.
+    fn game_in(slot: &Mutex<Kept>, paks: &Path, key: &[u8; 32], open: &Opener<'_>) -> Result<Arc<Index>, String> {
         // a failure from a moment's lock on a file is tried again after this
         const RETRY: std::time::Duration = std::time::Duration::from_secs(60);
-        let now: Stamp = game_containers(paks).into_iter().filter_map(|p| {
-            let m = std::fs::metadata(&p).ok()?;
-            Some((p, m.len(), m.modified().ok()?))
-        }).collect();
+        let now = game_generation(paks)?;
         if now.is_empty() {
             return Err(format!("No game containers in {}", paks.display()));
         }
@@ -653,17 +703,30 @@ impl Index {
             let (dir, was, was_key, index, at) = slot.as_ref()?;
             (dir == paks && *was == now && was_key == key && (index.is_ok() || at.elapsed() < RETRY)).then(|| index.clone())
         };
-        if let Some(index) = kept(&GAME.lock().unwrap_or_else(|e| e.into_inner())) {
+        if let Some(index) = kept(&slot.lock().unwrap_or_else(|e| e.into_inner())) {
             return index;
         }
-        let index = Index::open(now.iter().map(|(p, ..)| p), key).map(Arc::new);
-        let mut slot = GAME.lock().unwrap_or_else(|e| e.into_inner());
+        let utocs: Vec<PathBuf> = now.iter().map(|(p, _)| p.clone()).collect();
+        let index = open(&utocs, key).map(|mut i| {
+            i.generation = generation_hash(&now);
+            Arc::new(i)
+        });
+        // an older call that finishes after a newer one never replaces it
+        if game_generation(paks).as_ref() != Ok(&now) {
+            return Err("The game's files changed while they were read".into());
+        }
+        let mut slot = slot.lock().unwrap_or_else(|e| e.into_inner());
         // a call that opened the same files meanwhile: its index is the one every caller shares
         if let Some(Ok(theirs)) = kept(&slot) {
             return Ok(theirs);
         }
         *slot = Some((paks.to_path_buf(), now, *key, index.clone(), std::time::Instant::now()));
         index
+    }
+
+    /// generation_hash of the files the game index was opened from (Index::game), 0 for Index::open.
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
     }
 
     pub(crate) fn containers(&self) -> &[Container] {
@@ -939,7 +1002,7 @@ fn oodle(input: &[u8], output: &mut [u8]) -> Option<usize> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn bc7_package(w: usize, h: usize, trailer_w: u32) -> Vec<u8> {
@@ -1066,15 +1129,15 @@ mod tests {
     }
 
     /// A one-chunk container: the chunk stored (no compression) in blocks of `bs`, listed as Marvel/Content/a.uasset.
-    struct Made {
-        utoc: Vec<u8>,
-        ucas: Vec<u8>,
+    pub(crate) struct Made {
+        pub(crate) utoc: Vec<u8>,
+        pub(crate) ucas: Vec<u8>,
     }
 
     const DATA_AT: usize = 144 + 12 + 10;
     type Damage = Box<dyn Fn(&mut Made)>;
 
-    fn made(data: &[u8], bs: usize) -> Made {
+    pub(crate) fn made(data: &[u8], bs: usize) -> Made {
         made_with(data, bs, None, 0)
     }
 
@@ -1207,6 +1270,81 @@ mod tests {
         assert!(all.iter().all(|i| Arc::ptr_eq(i, &all[0])), "every caller holds the one index");
         assert!(Arc::ptr_eq(&Index::game(tmp.path(), &[0; 32]).unwrap(), &all[0]), "and it is kept");
         assert_eq!(all[0].package("/Game/a", &[0; 32]).unwrap(), data);
+    }
+
+    /// Rewrites `path` with `bytes` and dates it `secs` seconds after the epoch, so a same-size rewrite is told apart.
+    pub(crate) fn rewrite(path: &Path, bytes: &[u8], secs: u64) {
+        std::fs::write(path, bytes).unwrap();
+        let f = File::options().write(true).open(path).unwrap();
+        f.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs)).unwrap();
+    }
+
+    fn opened(utocs: &[PathBuf], key: &[u8; 32]) -> Result<Index, String> {
+        Index::open(utocs, key)
+    }
+
+    #[test]
+    fn a_game_index_follows_a_same_size_payload_or_part_change() {
+        let tmp = tempfile::tempdir().unwrap();
+        let slot = Mutex::new(None);
+        let (one, two): (Vec<u8>, Vec<u8>) = ((0..150u8).collect(), (0..150u8).rev().collect());
+        let utoc = write(tmp.path(), &made(&one, 64));
+        let first = Index::game_in(&slot, tmp.path(), &[0; 32], &opened).unwrap();
+        assert_eq!(first.package("/Game/a", &[0; 32]).unwrap(), one);
+        assert!(Arc::ptr_eq(&first, &Index::game_in(&slot, tmp.path(), &[0; 32], &opened).unwrap()), "unchanged: kept");
+        // the same .utoc, a .ucas of the same size with other bytes
+        rewrite(&utoc.with_extension("ucas"), &made(&two, 64).ucas, 1_000_000);
+        let second = Index::game_in(&slot, tmp.path(), &[0; 32], &opened).unwrap();
+        assert!(!Arc::ptr_eq(&first, &second) && first.generation() != second.generation(), "a new payload is a new index");
+        assert_eq!(second.package("/Game/a", &[0; 32]).unwrap(), two, "and reads the new bytes");
+        assert!(first.package("/Game/a", &[0; 32]).is_none(), "the old one never reads the new payload as its own");
+        rewrite(&tmp.path().join("t_s1.ucas"), b"part", 1_000_000);
+        assert!(!Arc::ptr_eq(&second, &Index::game_in(&slot, tmp.path(), &[0; 32], &opened).unwrap()), "a part that came is a new index");
+    }
+
+    #[test]
+    fn a_game_container_without_its_payload_fails_the_game_index() {
+        let tmp = tempfile::tempdir().unwrap();
+        let slot = Mutex::new(None);
+        write(tmp.path(), &made(&[1, 2, 3], 64));
+        std::fs::write(tmp.path().join("pakchunk9-Windows.utoc"), made(&[4, 5, 6], 64).utoc).unwrap();
+        let e = Index::game_in(&slot, tmp.path(), &[0; 32], &opened).err().expect("never an index without pakchunk9");
+        assert!(e.contains("pakchunk9-Windows.utoc"), "{e}");
+        std::fs::write(tmp.path().join("pakchunk9-Windows.ucas"), made(&[4, 5, 6], 64).ucas).unwrap();
+        assert_eq!(Index::game_in(&slot, tmp.path(), &[0; 32], &opened).unwrap().containers().len(), 2);
+    }
+
+    #[test]
+    fn a_half_copied_mod_in_paks_neither_fails_the_game_index_nor_goes_unseen() {
+        let tmp = tempfile::tempdir().unwrap();
+        let slot = Mutex::new(None);
+        write(tmp.path(), &made(&[1, 2, 3], 64));
+        std::fs::write(tmp.path().join("z_mod_P.utoc"), made(&[4, 5, 6], 64).utoc).unwrap();
+        let first = Index::game_in(&slot, tmp.path(), &[0; 32], &opened).unwrap();
+        assert_eq!(first.containers().len(), 1);
+        let key = generation_hash(&game_stamps(tmp.path()));
+        std::fs::write(tmp.path().join("z_mod_P.ucas"), made(&[4, 5, 6], 64).ucas).unwrap();
+        assert_ne!(generation_hash(&game_stamps(tmp.path())), key, "the KO cache key moves when its .ucas lands");
+        assert_eq!(Index::game_in(&slot, tmp.path(), &[0; 32], &opened).unwrap().containers().len(), 2);
+    }
+
+    #[test]
+    fn a_game_index_opened_while_its_files_changed_is_never_kept() {
+        let tmp = tempfile::tempdir().unwrap();
+        let slot = Mutex::new(None);
+        let (one, two): (Vec<u8>, Vec<u8>) = ((0..150u8).collect(), (0..150u8).rev().collect());
+        let ucas = write(tmp.path(), &made(&one, 64)).with_extension("ucas");
+        // an older call: the files change while it opens them, and it finishes after the newer call below
+        let older = |utocs: &[PathBuf], key: &[u8; 32]| {
+            let index = Index::open(utocs, key);
+            rewrite(&ucas, &made(&two, 64).ucas, 2_000_000);
+            index
+        };
+        assert!(Index::game_in(&slot, tmp.path(), &[0; 32], &older).is_err(), "not handed out");
+        assert!(slot.lock().unwrap().is_none(), "nor kept");
+        let newer = Index::game_in(&slot, tmp.path(), &[0; 32], &opened).unwrap();
+        assert_eq!(newer.package("/Game/a", &[0; 32]).unwrap(), two);
+        assert!(Arc::ptr_eq(&newer, &Index::game_in(&slot, tmp.path(), &[0; 32], &opened).unwrap()));
     }
 
     /// A fixed-seed xorshift, so the random tests run the same every time.
