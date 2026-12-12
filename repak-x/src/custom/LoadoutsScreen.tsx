@@ -421,8 +421,7 @@ function LoadoutsHome(p: LoadoutProps) {
     if (view !== 'home') return
     // Esc on a loadout page goes back to the cards (a text field, an open menu or a dialog takes its own Esc first)
     const onKey = (e: KeyboardEvent) => {
-      // Delete over a card deletes it with the same Undo as its menu, before a focused card's own Delete
-      // the ref can outlive its card (unmounted, or the pointer on its portal menu), so the card must still be under the mouse
+      // the hovered ref can outlive its card or sit under its open menu, so the card must still be under the mouse
       if (e.key === 'Delete' && !e.repeat && !openRef.current && hovered.current && !isTyping(e.target) && !modalOpen()
         && document.querySelector<HTMLElement>('.lo-card:hover')?.dataset.loadout === hovered.current.id
         && !document.querySelector('[role="menu"], .context-menu, .custom-dropdown-menu, .ct-pop')) {
