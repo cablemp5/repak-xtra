@@ -31,7 +31,7 @@ const PREFS: { key: string; label: string; on?: boolean; group?: 'header' | 'mod
   { key: 'new-strip', label: 'New this week on the Loadouts screen' }, // off by default (NewStripPref)
   { key: 'library-sections', label: 'Group mods by loadout (G)' }, // off by default (SectionsPref, librarySections.tsx)
   { key: 'builtins', label: 'Built-in mods on the Loadouts screen and in the Library', on: true }, // shown by default (BuiltinsPref)
-  { key: 'cards-over', label: 'Cleaner loadout cards' }, // Settings > Previews, read by LoadoutsScreen
+  { key: 'clean-loadouts', label: 'Clean mode on Loadouts', on: true },
   { key: 'auto-update', label: 'Install updates automatically', on: true }, // AutoUpdatePref, read by App's start-up check
   // Settings > Interface > Search (SearchSection), read by the Library's and the Loadouts screen's search (smartSearch.ts)
   { key: 'search-exact', label: 'Exact match', group: 'search' },
@@ -59,12 +59,6 @@ export const PACK_ICON: Record<ThemeName, typeof Bell> = { default: Bell, mech: 
 
 const storageKey = (key: string) => `repakxtra.show.${key}`
 const listeners = new Set<() => void>()
-// the Loadouts screen's old card style button saved its own key: a saved 'over' carries into the Settings switch
-const oldCardStyle = savedItem('repakxtra.loadoutCardStyle')
-if (oldCardStyle !== null) {
-  if (oldCardStyle === 'over' && savedItem(storageKey('cards-over')) === null) localStorage.setItem(storageKey('cards-over'), '1')
-  localStorage.removeItem('repakxtra.loadoutCardStyle')
-}
 
 /** A show/hide pref from what is saved: nothing saved is its default, else the saved '1' or '0'. */
 const resolvePref = (key: string, saved: string | null) => saved === null ? Boolean(PREFS.find(p => p.key === key)?.on) : saved === '1'
@@ -489,6 +483,7 @@ if (import.meta.env.DEV) {
   console.assert(resolveLite('0', 2, 2) === false && resolveLite('1', 32, 8) === true, 'a saved 1 or 0 overrides the PC')
   console.assert([864, 1080, 1440, 2160].map(scaleFor).join() === '90,90,100,110', 'scaleFor: 1080p 90, 1440p 100, 4K 110')
   // Galacta Converter, KO Editor, Sounds, and Mod Updater show by default, and a choice already saved stands
+  console.assert(resolvePref('clean-loadouts', null) && !resolvePref('clean-loadouts', '0'), 'Clean mode starts on and remembers off')
   const shownByDefault = ['galacta', 'ko-tab', 'sounds-tab', 'vfx-updater']
   console.assert(shownByDefault.every(k => resolvePref(k, null)), 'Galacta Converter, KO Editor, Sounds, and Mod Updater show by default')
   console.assert(shownByDefault.every(k => !resolvePref(k, '0') && resolvePref(k, '1')), 'a saved choice stands')

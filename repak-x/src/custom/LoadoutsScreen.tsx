@@ -304,7 +304,7 @@ function LoadoutsHome(p: LoadoutProps) {
   const [editingGroup, setEditingGroup] = useState<string | null>(null)
   const [groupBy, setGroupByState] = useState<GroupBy>(() => (savedItem(GROUP_BY_KEY) === 'hero' ? 'hero' : 'group'))
   const setGroupBy = (g: GroupBy) => { localStorage.setItem(GROUP_BY_KEY, g); setGroupByState(g) }
-  const cardStyle: CardStyle = useUiPref('cards-over') ? 'over' : 'below' // Settings > Previews
+  const cardStyle: CardStyle = useUiPref('clean-loadouts') ? 'over' : 'below' // Settings > Previews
   const portrait = useHeroPortrait()
   const [folded, setFolded] = useState(readFolded)
   /** Folds or opens a group saved under any of `ids` (a renamed hero has several), folded under the first. */

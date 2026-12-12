@@ -1,3 +1,6 @@
+- Changed Loadouts to start in Clean mode with an accent fade on active cards
+- Limited the N shortcut to Loadouts
+- Fixed delayed interface sounds playing together when audio resumes
 - Sped up installing a .pak or folder mod by compressing its files on several cores, with the same installed files as before
 - Changed the Loadouts page to the Library and Nexus Mods page scale: 18 point collection titles with a quiet count, taller segmented controls, and 36 pixel buttons and tools
 - Fixed a loadout card's preview covering its type label while it slides in
