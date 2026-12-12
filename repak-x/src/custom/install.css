@@ -56,7 +56,7 @@
   background: var(--field-bg); color: var(--text-primary); font: 500 var(--fs-body) var(--font-primary); outline: none; }
 .ip-modal .custom-dropdown-trigger { height: 32px !important; min-height: 0 !important; font-size: var(--fs-body) !important; }
 .ip-title-wrap { display: flex; align-items: center; gap: 4px; min-width: 0; }
-.ip-title { min-width: 0; margin: 0 -8px; padding: 2px 8px; font: 600 var(--fs-title)/1.2 var(--font-primary); letter-spacing: -0.02em; color: var(--text-primary);
+.ip-title { min-width: 0; margin: 0 -8px; padding: 2px 8px; font: 600 var(--fs-page)/1.2 var(--font-primary); letter-spacing: -0.02em; color: var(--text-primary);
   background: transparent; border: 1px solid transparent; border-radius: 8px; outline: none; }
 .ip-title-wrap .ip-title { flex: 0 1 auto; field-sizing: content; min-width: 4ch; max-width: 100%; }   /* as wide as the name: the pencil follows it */
 /* the name reads as a text box: the quiet outline always, brighter on hover (focused, it keeps its resting border, theme.css) */

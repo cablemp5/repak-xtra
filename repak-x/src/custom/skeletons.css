@@ -6,8 +6,8 @@
   animation: skeleton-pulse 1.6s ease-in-out infinite;
 }
 .ko-hero.is-ghost, .ko-role.is-ghost { background: none; animation: none; margin: 0; pointer-events: none; }
-.ko-hero.is-ghost { height: 32px; }
-.ko-hero.is-ghost::before, .ko-role.is-ghost::before { content: ''; flex: none; width: 20px; height: 20px; border-radius: 50%; }
+.ko-hero.is-ghost { height: 40px; }
+.ko-hero.is-ghost::before, .ko-role.is-ghost::before { content: ''; flex: none; width: 28px; height: 28px; border-radius: 50%; }
 .ko-role.is-ghost::before { width: 28px; height: 28px; border-radius: 6px; }
 .ko-hero.is-ghost::after, .ko-role.is-ghost::after { content: ''; width: 60%; height: 12px; border-radius: 4px; }
 .ko-hero.is-ghost:nth-child(3n)::after, .ko-role.is-ghost:nth-child(3n)::after { width: 45%; }

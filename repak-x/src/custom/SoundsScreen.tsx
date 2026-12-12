@@ -484,7 +484,17 @@ export default function SoundsScreen({ alert, blocked, onInstall, onReplace }: S
   }
 
   const count = Object.keys(st.names).length
-  const [name, setName] = useState(() => savedItem(NAME_KEY) ?? 'Custom sounds')
+  const [typed, setName] = useState(() => savedItem(NAME_KEY) ?? '')
+  // an empty field makes the first Sound Mod N no installed mod has yet
+  const [spare, setSpare] = useState('Sound Mod 1')
+  const findSpare = useCallback(() => void invoke<{ path: string }[]>('get_pak_files').then(installed => {
+    const stems = new Set(installed.map(m => stemOf(m.path)))
+    let n = 1
+    while (stems.has(soundStem(`Sound Mod ${n}`))) n++
+    setSpare(`Sound Mod ${n}`)
+  }).catch(() => {}), [])
+  useEffect(findSpare, [findSpare])
+  const name = typed.trim() ? typed : spare
   const [taken, setTaken] = useState<string | null>(null) // the installed mod under this name: Install asks before replacing it
   const installBtn = useRef<HTMLButtonElement>(null)
   /** `replace`: the installed mod's file the made one goes in place of. */
@@ -500,6 +510,7 @@ export default function SoundsScreen({ alert, blocked, onInstall, onReplace }: S
       // after what was saved or cleared so far, before anything since: what it builds is what the screen shows
       const made = await inOrder(async () => { await refresh(); return invoke<string>('sounds_make', { name }) })
       await (replace ? onReplace(replace, made) : onInstall(made))
+      findSpare()
     } catch (e) {
       cue('warning'); alert.warning('Could not make the sound mod', e instanceof Error ? e.message : String(e))
     } finally {
@@ -507,7 +518,7 @@ export default function SoundsScreen({ alert, blocked, onInstall, onReplace }: S
     }
   }
   const why = blocked ? 'Close Marvel Rivals first' : clearing ? 'Wait for the sounds being cleared' : batches || Object.keys(reading).length ? 'Wait for the sounds being read'
-    : !count ? 'Change a sound first' : !name.trim() ? 'Give it a name first' : null
+    : !count ? 'Change a sound first' : null
   const words = (t: string) => ` ${t.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()} ` // spaces kept: "overtime" is not "over time"
   const q = words(query).trim()
   const groupOf = (s: Slot) => GROUPS.find(g => g.id === s.group)?.name ?? ''
@@ -532,7 +543,7 @@ export default function SoundsScreen({ alert, blocked, onInstall, onReplace }: S
           {askClear && count > 0 && <ConfirmRow anchor={clearBtn} busy={clearing || importing || Boolean(making)} yes={clearing ? 'Clearing…' : 'Clear all'} onYes={() => void clearAll()} onNo={() => setAskClear(false)}
             text={count === 1 ? "Clear your sound? Its slot plays the game's own again." : `Clear all ${count} sounds? Their slots play the game's own again.`} />}
           <label className="ko-label" htmlFor="snd-name">Name</label>
-          <input id="snd-name" className="ko-input" value={name} maxLength={60} onKeyDown={e => e.stopPropagation()}
+          <input id="snd-name" className="ko-input" value={typed} placeholder={spare} maxLength={60} onKeyDown={e => e.stopPropagation()}
             onChange={e => { setName(e.target.value); setTaken(null); localStorage.setItem(NAME_KEY, e.target.value) }} />
           {taken && !making && <ConfirmRow anchor={installBtn} danger={false} yes="Replace" onYes={() => void make(taken)} onNo={() => { setTaken(null); cue('close') }}
             text={`A mod named ${name.trim()} is already installed. Replace it?`} />}

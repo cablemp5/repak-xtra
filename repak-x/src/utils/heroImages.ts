@@ -10,6 +10,7 @@
  * should call `useHeroImages()` so they re-render when the set lands.
  */
 import { convertFileSrc, invoke } from '@tauri-apps/api/core'
+import characterDataStatic from '../data/character_data.json'
 import { useSyncExternalStore } from 'react'
 import { uiLog } from './uiLog'
 import { heroName as currentHero } from '../custom/heroAliases' // repakxtra
@@ -59,7 +60,9 @@ async function loadCache(): Promise<number> {
     if (!ids || ids.length === 0) return 0
 
     const t = Date.now()
-    images = Object.fromEntries(ids.map(id => [id, `${convertFileSrc(dir + '\\' + id + '.png')}?t=${t}`]))
+    images = { ...gameLogos, ...Object.fromEntries(ids.map(id => [id, `${convertFileSrc(dir + '\\' + id + '.png')}?t=${t}`])) }
+    loaded = true
+    askedGame.clear() // a face that failed is asked again once per reload, never per render
     notify()
 
     return Object.keys(images).length
@@ -79,6 +82,7 @@ export async function initHeroImages(): Promise<void> {
   if (!initPromise) {
     initPromise = (async () => {
       const cachedCount = await loadCache()
+      loaded = true
 
       try {
         const result = await invoke<HeroSyncResult>('sync_hero_images', { force: false })
@@ -110,9 +114,29 @@ export async function refreshHeroImages(): Promise<HeroSyncResult | null> {
   }
 }
 
+// repakxtra: heroes newer than the community set (Dracula and others) show their logo from the installed game
+const gameLogos: Record<string, string> = {}
+const askedGame = new Set<string>()
+// only real heroes: an unknown id from a mod's metadata must not start a game extraction
+const knownHeroes = new Set(characterDataStatic.map(c => c.id))
+let loaded = false
+function logoFromGame(id: string) {
+  if (!loaded || askedGame.has(id) || id === FALLBACK_HERO_ID || !knownHeroes.has(id)) return
+  askedGame.add(id)
+  void invoke<{ logo: string }>('xtra_ko_hero_portrait', { hero: id })
+    .then(p => invoke<ArrayBuffer>('xtra_ko_file', { path: p.logo }))
+    .then(bytes => {
+      gameLogos[id] = URL.createObjectURL(new Blob([bytes], { type: 'image/png' }))
+      images = { ...images, [id]: gameLogos[id] }
+      notify()
+    })
+    .catch(e => console.warn('[Hero] No game logo for', id, e))
+}
+
 /** Blob URL for a character id's portrait, or undefined when it is not cached. */
 export function getHeroImageById(id?: string | null): string | undefined {
   if (!id) return undefined
+  if (!images[id]) logoFromGame(id) // repakxtra
   return images[id]
 }
 
