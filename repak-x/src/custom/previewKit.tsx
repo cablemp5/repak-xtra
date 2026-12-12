@@ -52,7 +52,7 @@ const CHECKING: KitProgress = { stage: 'check', done: 0, total: 0 }
 const KIT_RELEASES = 'https://github.com/cablemp5/repak-xtra/releases?q=preview-kit&expanded=true'
 const BY_HAND = { duration: 15000, action: { label: 'Download manually', onClick: () => { openUrl(KIT_RELEASES).catch(() => undefined) } } }
 /** the published kit's checksum or signature was refused (xtra_update.rs refused): the same download by hand would be no safer */
-const refusedKit = (e: unknown) => /publishes no checksum|is not signed|not from the release key/.test(String(e))
+const refusedKit = (e: unknown) => /publishes no checksum|is not signed|not from the release key|does not match its published checksum/.test(String(e))
 
 export function usePreviewKit(alert: Alert) {
   const [kit, setKit] = useState<KitStatus | null>(null)

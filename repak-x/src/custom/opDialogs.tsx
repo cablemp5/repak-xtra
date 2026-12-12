@@ -141,7 +141,7 @@ function KitDialog({ a, k }: { a: Ask; k: KitInfo }) {
           : k.matches === null
           ? <p className="op-body">Could not check it against the published kit.</p>
           : <p className={`op-match ${k.matches ? 'is-match' : 'is-other'}`}><Icon size={14} aria-hidden="true" />
-              {k.matches ? `Matches the published kit v${k.published}` : `Not the published kit v${k.published}. Its contents are not checked.`}</p>}
+              {k.matches ? `Matches the published kit v${k.published}` : `Not the published kit v${k.published}. Install it only if you built it yourself.`}</p>}
         <div className="op-actions">
           <button type="button" className="lo-text-btn" onClick={() => answer(null)}>Cancel</button>
           <button type="button" className="btn-primary" onClick={() => answer('install')}>Install</button>

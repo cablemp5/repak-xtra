@@ -37,10 +37,14 @@ fn release_build() -> Result<(), String> {
     Ok(())
 }
 
+/// its own name, so an update download of the same version never writes it
 fn installed_zip() -> Result<PathBuf, String> {
     let version = semver::Version::parse(crate::xtra_update::version()).map_err(|e| e.to_string())?;
-    Ok(crate::xtra_updater::update_dir().join(crate::xtra_edition::asset_name(&version)))
+    Ok(crate::xtra_updater::update_dir().join(format!("repair-{}", crate::xtra_edition::asset_name(&version))))
 }
+
+/// the SHA-256 the last Check app files verified against the signed checksum; Repair applies only a zip that still has it
+static VERIFIED: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 fn app_dir() -> Result<(PathBuf, PathBuf), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -75,8 +79,8 @@ fn compare(zip: &Path, app: &Path) -> Result<(Diff, usize), String> {
     Ok((diff_files(&files, &installed), files.len()))
 }
 
-/// Downloads this version's release zip into the update folder, checked against its published checksum.
-async fn download(zip: &Path) -> Result<(), String> {
+/// Downloads this version's release zip into the update folder, checked against its published checksum. Returns its SHA-256.
+async fn download(zip: &Path) -> Result<String, String> {
     let client = crate::xtra_update::download_client();
     let tag = format!("{}{}", crate::xtra_edition::TAG_PREFIX, crate::xtra_update::version());
     let offline = |e: reqwest::Error| format!("Could not reach GitHub ({e}). Check your connection and try again.");
@@ -101,7 +105,7 @@ async fn download(zip: &Path) -> Result<(), String> {
     let part = zip.with_extension(format!("{}-{}.part", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     tokio::fs::write(&part, &bytes).await.map_err(|e| e.to_string())?;
     let checked = match crate::xtra_update::verify_checksum(&client, &url, &part).await {
-        Ok(_) => tokio::fs::rename(&part, zip).await.map_err(|e| e.to_string()),
+        Ok(hash) => tokio::fs::rename(&part, zip).await.map(|_| hash).map_err(|e| e.to_string()),
         Err(e) => Err(e),
     };
     if checked.is_err() {
@@ -115,7 +119,8 @@ pub async fn xtra_check_app_files() -> Result<Report, String> {
     release_build()?;
     let zip = installed_zip()?;
     crate::ui_log::info("Repair", format!("Checking the app files against release v{}", crate::xtra_update::version()));
-    download(&zip).await?;
+    let hash = download(&zip).await?;
+    *VERIFIED.lock().unwrap_or_else(|e| e.into_inner()) = Some(hash);
     let (_, app) = app_dir()?;
     let kept = zip.clone();
     let (diff, total) = tokio::task::spawn_blocking(move || compare(&zip, &app)).await.map_err(|e| e.to_string())??;
@@ -141,6 +146,11 @@ pub async fn xtra_repair_app_files(app: tauri::AppHandle) -> Result<(), String> 
     let files: Vec<String> = diff.missing.into_iter().chain(diff.different).collect();
     if files.is_empty() {
         return Err("All app files match. Nothing to repair.".into());
+    }
+    let zip3 = zip.clone();
+    let now = tokio::task::spawn_blocking(move || crate::xtra_update::sha256_file(&zip3)).await.map_err(|e| e.to_string())??;
+    if VERIFIED.lock().unwrap_or_else(|e| e.into_inner()).as_deref() != Some(now.as_str()) {
+        return Err("Run Check app files first.".into());
     }
     crate::ui_log::info("Repair", format!("Repairing {} app files and restarting", files.len()));
     crate::xtra_updater::launch_zip(&zip, &dir, &exe, &files)?;

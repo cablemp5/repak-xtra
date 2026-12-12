@@ -119,10 +119,11 @@ const RELEASE_KEYS: &[(&str, &str)] = &[
 pub const NO_CHECKSUM: &str = "This release publishes no checksum, so the download was not used. Nothing was changed.";
 pub const NOT_SIGNED: &str = "This update is not signed, so it was not used. Nothing was changed.";
 pub const WRONG_KEY: &str = "This update's signature is not from the release key, so it was not used. Nothing was changed.";
+pub const MISMATCH: &str = "The download does not match its published checksum. Nothing was changed. Try again.";
 
-/// the release answered, and its checksum or signature is missing or wrong (not a network failure)
+/// the release answered, and its checksum or signature is missing or wrong, or the file is not the one it signs
 pub fn refused(e: &str) -> bool {
-    [NO_CHECKSUM, NOT_SIGNED, WRONG_KEY].contains(&e)
+    [NO_CHECKSUM, NOT_SIGNED, WRONG_KEY, MISMATCH].contains(&e)
 }
 
 /// `sig` is the .sha256.sig file ("<key id> <base64 signature>"), checked over the exact bytes of the .sha256 file
@@ -169,7 +170,7 @@ pub async fn verify_checksum(client: &reqwest::Client, asset_url: &str, path: &s
     let path = path.to_path_buf();
     let actual = tokio::task::spawn_blocking(move || sha256_file(&path)).await.map_err(|e| e.to_string())??;
     if expected != actual {
-        return Err("The download does not match its published checksum. Nothing was changed. Try again.".into());
+        return Err(MISMATCH.into());
     }
     crate::ui_log::info("Update", "Download matches the release's signed checksum");
     Ok(expected)
@@ -211,7 +212,7 @@ mod tests {
     #[test]
     fn refusals_keep_the_words_the_kit_toast_matches() {
         // previewKit.tsx refusedKit drops the Download manually action on these
-        for (e, words) in [(NO_CHECKSUM, "publishes no checksum"), (NOT_SIGNED, "is not signed"), (WRONG_KEY, "not from the release key")] {
+        for (e, words) in [(NO_CHECKSUM, "publishes no checksum"), (NOT_SIGNED, "is not signed"), (WRONG_KEY, "not from the release key"), (MISMATCH, "does not match its published checksum")] {
             assert!(e.contains(words) && refused(e), "{e}");
         }
         assert!(!refused("Could not download the signature: GitHub returned 502 Bad Gateway"));
