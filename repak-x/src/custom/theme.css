@@ -2639,7 +2639,8 @@ html[data-motion] .hold-delete.holding::after { transition-duration: 2s !importa
 :is(.lo-screen .lo-grid, .lo-drag-ghost-inner) :is(.lo-card-name h3, .lo-card-meta, .lo-skel-label, .lo-media-arrow,
   .lo-media-label, .lo-media-mute, .lo-card-placeholder:not(.lo-card-caption) > span) { zoom: max(1, calc(0.8 / var(--lo-card-zoom, 1))); }
 /* "Nothing to render" stays readable on small cards: both lines undo most of the card size (85%), not only the title */
-:is(.lo-screen .lo-grid, .lo-drag-ghost-inner) .lo-card-placeholder:not(.lo-card-caption) > svg { zoom: max(1, calc(0.8 / var(--lo-card-zoom, 1))); }   /* the icon shrinks no further than the words */.lo-zoom { display: inline-flex; align-items: center; gap: 2px; margin-right: 8px; }
+:is(.lo-screen .lo-grid, .lo-drag-ghost-inner) .lo-card-placeholder:not(.lo-card-caption) > svg { zoom: max(1, calc(0.8 / var(--lo-card-zoom, 1))); }   /* the icon shrinks no further than the words */
+.lo-zoom { display: inline-flex; align-items: center; gap: 2px; margin-right: 8px; }
 .lo-zoom-value { min-width: 44px; height: 28px; padding: 0 4px; border: none; border-radius: 6px; background: none;
   color: var(--text-secondary); font: 600 var(--fs-small) var(--font-primary); font-variant-numeric: tabular-nums; cursor: pointer; }
 .lo-zoom-value:hover { background: var(--quiet-active); color: var(--text-primary); }

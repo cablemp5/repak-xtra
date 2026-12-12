@@ -207,7 +207,7 @@ const LoadoutCard = memo(function LoadoutCard({ p, l, groupBy, canGenerate, busy
       onKeyDown={e => {
         if (isTyping(e.target)) return
         if (e.key === 'F2') { e.preventDefault(); onStartRename(l) }
-        if (e.key === 'Delete') { e.preventDefault(); remove() }
+        if (e.key === 'Delete' && !e.repeat) { e.preventDefault(); remove() }
       }}
       onMouseEnter={() => { hovered.current = { id: l.id, remove } }} onMouseLeave={() => { if (hovered.current?.id === l.id) hovered.current = null }}>
       <CardMedia p={p} l={l} onClick={() => { if (!renamedAtDown.current) openLoadout(l.id); renamedAtDown.current = false }} title={`Open ${l.name}`}
@@ -422,7 +422,10 @@ function LoadoutsHome(p: LoadoutProps) {
     // Esc on a loadout page goes back to the cards (a text field, an open menu or a dialog takes its own Esc first)
     const onKey = (e: KeyboardEvent) => {
       // Delete over a card deletes it with the same Undo as its menu, before a focused card's own Delete
-      if (e.key === 'Delete' && !openRef.current && hovered.current && !isTyping(e.target) && !modalOpen() && !document.querySelector('[role="menu"], .custom-dropdown-menu, .ct-pop')) {
+      // the ref can outlive its card (unmounted, or the pointer on its portal menu), so the card must still be under the mouse
+      if (e.key === 'Delete' && !e.repeat && !openRef.current && hovered.current && !isTyping(e.target) && !modalOpen()
+        && document.querySelector<HTMLElement>('.lo-card:hover')?.dataset.loadout === hovered.current.id
+        && !document.querySelector('[role="menu"], .context-menu, .custom-dropdown-menu, .ct-pop')) {
         e.stopPropagation(); e.preventDefault(); hovered.current.remove(); return
       }
       if (e.key === 'Escape' && openRef.current && !isTyping(e.target) && !modalOpen() && !document.querySelector('[role="menu"], .custom-dropdown-menu, .ct-pop')) { e.stopPropagation(); closePage() }

@@ -3435,7 +3435,7 @@ function App() {
         focusRow(next.path)
       }
       // Delete - delete the mod under the mouse, the checked mods, or the viewed one (undoable, repakxtra)
-      else if (key === 'delete' && (hoveredMod() || selectedMods.size > 0 || (selectedMod && !document.activeElement?.closest('.lib-head') /* repakxtra: on a section's heading it means no mod */))) {
+      else if (key === 'delete' && !e.repeat && (hoveredMod() || selectedMods.size > 0 || (selectedMod && !document.activeElement?.closest('.lib-head') /* repakxtra: on a section's heading it means no mod */))) {
         e.preventDefault()
         { // repakxtra: the deletion key has the same cue as its button, and the delete waits for the game to close
           cue('close', { emphasis: 'strong' })

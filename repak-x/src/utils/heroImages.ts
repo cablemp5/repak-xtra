@@ -80,6 +80,7 @@ export async function initHeroImages(): Promise<void> {
   if (!initPromise) {
     initPromise = (async () => {
       const cachedCount = await loadCache()
+      loaded = true
 
       try {
         const result = await invoke<HeroSyncResult>('sync_hero_images', { force: false })
