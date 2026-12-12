@@ -38,6 +38,7 @@ fn require_idle_update(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+#[allow(clippy::case_sensitive_file_extension_comparisons)] // the names are lowercased first
 pub fn clear_downloads(dir: &Path) -> Result<(), String> {
     require_idle_update(dir)?;
     if !dir.exists() { return Ok(()) }
