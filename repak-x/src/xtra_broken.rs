@@ -957,16 +957,19 @@ pub(crate) fn container_cl(utoc: &Path) -> Option<u64> {
 /// keeps the layout `usmap` reads right. Empty when `usmap` is not behind the game. None when it cannot be told (no game
 /// asset list, a USMAP without a build, a newer patch that could not be read): the caller waits.
 pub(crate) fn changed_since_usmap(paks: &Path, usmap: &str, files: &[String]) -> Option<Vec<String>> {
-    if crate::xtra_niagara::usmap_behind(usmap, paks).is_none() {
+    let Some((u, game)) = crate::xtra_niagara::usmap_behind(usmap, paks) else {
         return Some(Vec::new());
-    }
-    let u = crate::xtra_niagara::usmap_build(usmap)?;
+    };
     let builds = asset_builds(paks)?;
-    if builds.unread > u {
+    // With no numbered patches the installed build belongs to the base chunks.
+    let base = if game_containers(paks).iter().any(|(p, ..)| container_cl(p).is_some()) { 0 } else { game };
+    changes_for(&builds, files, u, base)
+}
+
+fn changes_for(builds: &AssetBuilds, files: &[String], u: u64, base: u64) -> Option<Vec<String>> {
+    if builds.unread > u || (base > u && !builds.complete) {
         return None;
     }
-    // shortcut: a season rebuild leaves only base chunks, cooked for version.json's build; once a patch lands on top their build is unknown again (0)
-    let base = if game_containers(paks).iter().any(|(p, ..)| container_cl(p).is_some()) { 0 } else { crate::xtra_vfx::version_json_cl(paks).unwrap_or(0) };
     Some(changed_in(&builds.by_package, files, u, base))
 }
 
@@ -2539,6 +2542,29 @@ mod tests {
     }
 
     #[test]
+    fn a_newer_base_needs_the_whole_list_before_a_rebuild() {
+        let dir = tempfile::tempdir().unwrap();
+        let cs = lists(dir.path(), &["a", "b"]);
+        let files = v(&["Marvel/Content/X/MI_A.uasset"]);
+        let check = |builds: &AssetBuilds| changes_for(builds, &files, 200001, 200002);
+        let unread = |_: &Path| Some(Err("locked".to_string()));
+        let partial = read_containers(&cs, &HashMap::new(), &|p| {
+            if p == cs[0].0 { Some(Ok(v(&["Marvel/Content/X/MI_Other.uasset"]))) } else { unread(p) }
+        }, &|_| unreachable!());
+        assert!(!partial.1.complete);
+        assert_eq!(judge("m.pak", &facts(&files), &partial.0).unwrap().kind, "broken");
+        assert_eq!(judge("m.pak", &Facts { listed: partial.1.complete, ..facts(&files) }, &partial.0), None);
+        assert_eq!(check(&partial.1), None);
+        let none = read_containers(&cs, &HashMap::new(), &unread, &|_| unreachable!());
+        assert_eq!(check(&none.1), None);
+        let recovered = read_containers(&cs, &partial.3, &|_| Some(Ok(files.clone())), &|_| unreachable!());
+        assert_eq!(check(&recovered.1), Some(files.clone()));
+        assert_eq!(judge("m.pak", &facts(&files), &recovered.0), None);
+        assert_eq!(changes_for(&recovered.1, &files, 200002, 200002), Some(vec![]));
+        assert_eq!(changes_for(&partial.1, &files, 200001, 0), Some(vec![]));
+    }
+
+    #[test]
     fn a_container_that_cannot_be_read_is_not_saved_and_the_list_has_a_gap() {
         let d = tempfile::tempdir().unwrap();
         let cs = lists(d.path(), &["a", "Patch_-Windows_1.1.3962284_P", "c"]);
@@ -2556,6 +2582,8 @@ mod tests {
         assert!(!complete && !builds.complete);
         assert_eq!(builds.lacks, vec![cs[1].0.clone()]);
         assert_eq!(builds.unread, 3962284);
+        assert_eq!(changes_for(&builds, &[], 3962283, 0), None);
+        assert_eq!(changes_for(&builds, &[], 3962284, 0), Some(vec![]));
         assert_eq!(tool_asked.load(std::sync::atomic::Ordering::Relaxed), 1);
         assert!(set.contains_key(&match_key("Marvel/Content/W/T_New.uasset")), "c, by the tool");
         assert_eq!(fresh.len(), 2);
@@ -3138,6 +3166,9 @@ mod tests {
         let mut game = game();
         files.iter().for_each(|f| game.insert(match_key(f), u64::MAX));
         let old = |n| Facts { old_anims: n, ..facts(&files) };
+        let shown = hand_out(judge("m.pak", &old(1), &game).unwrap(), false, None).unwrap();
+        assert_eq!(shown.verdict.kind, "vfx");
+        assert_eq!(shown.verdict.reason, "A game update changed how animations are stored, and its animation is still in the old form, so the emote does not play and the game can crash. The Mod Updater rewrites it in the new layout.");
         let found = judge("m.pak", &old(2), &game).unwrap();
         assert_eq!((found.kind, found.reason.contains("its 2 animations are")), ("vfx", true), "{}", found.reason);
         assert_eq!(judge("m.pak", &old(0), &game), None, "they read whole: whatever the dates say");

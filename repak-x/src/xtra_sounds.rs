@@ -263,6 +263,33 @@ fn read_wav(b: &[u8]) -> Result<(Vec<i16>, u32, u16), String> {
     Ok((pcm, rate, ch))
 }
 
+// A partial Library listing cannot establish that a sound name is free.
+fn installed_paths(mods: &Path) -> Result<Vec<PathBuf>, String> {
+    if !mods.is_dir() {
+        return Err("The mods folder is unavailable.".into());
+    }
+    let mut paths = Vec::new();
+    for entry in walkdir::WalkDir::new(mods).into_iter().filter_entry(crate::xtra_bundle::library_walk) {
+        let entry = entry.map_err(|e| e.to_string())?;
+        if !entry.file_type().is_dir() && crate::xtra_bundle::is_main(entry.path()) && !crate::xtra_builtins::is_own(entry.path()) {
+            paths.push(entry.into_path());
+        }
+    }
+    Ok(paths)
+}
+
+#[tauri::command]
+pub async fn sounds_installed(state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<Vec<PathBuf>, String> {
+    let mods = state.lock().unwrap().game_path.clone();
+    let changed = "The Library is changing. Try again when it finishes.";
+    let era = crate::xtra_mutation::era().ok_or(changed)?;
+    let paths = installed_paths(&mods)?;
+    if crate::xtra_mutation::era() != Some(era) || state.lock().unwrap().game_path != mods {
+        return Err(changed.into());
+    }
+    Ok(paths)
+}
+
 /// Makes a mod from every slot with a sound, for the install card. Returns its path.
 #[tauri::command]
 pub async fn sounds_make(state: State<'_, Arc<Mutex<crate::AppState>>>, name: Option<String>) -> Result<String, String> {
@@ -335,6 +362,21 @@ fn make(paks: PathBuf, stem: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sound_names_include_disabled_and_nested_mods_and_require_a_readable_folder() {
+        let d = tempfile::tempdir().unwrap();
+        let nested = d.path().join("Nested");
+        assert!(installed_paths(&nested).is_err());
+        std::fs::create_dir(&nested).unwrap();
+        let off = nested.join("Sound Mod 1.pak.bak_repak");
+        std::fs::write(&off, b"mod").unwrap();
+        std::fs::write(nested.join("Sound Mod 1.utoc"), b"toc").unwrap();
+        let stage = d.path().join(".repakxtra-installing");
+        std::fs::create_dir(&stage).unwrap();
+        std::fs::write(stage.join("Sound Mod 2.pak"), b"unfinished").unwrap();
+        assert_eq!(installed_paths(d.path()).unwrap(), vec![off]);
+    }
 
     /// A bank with one HIRC of Sound objects and media, the shape put_sounds reads.
     fn bank(sounds: &[(u32, u8, u32)], media: &[(u32, &[u8])]) -> Vec<u8> {

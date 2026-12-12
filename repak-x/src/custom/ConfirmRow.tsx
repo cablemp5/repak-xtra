@@ -109,9 +109,9 @@ export default function ConfirmRow({ text, why, yes, no = 'Cancel', onYes, onNo,
   }, [])
 
   const keys = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    e.stopPropagation()
     if (e.nativeEvent.isComposing) return
     if (e.key === 'Escape') {
-      e.stopPropagation()
       e.preventDefault()
       if (!busy) close(true)
     } else if (e.key === 'Tab') {

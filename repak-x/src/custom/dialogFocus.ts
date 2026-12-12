@@ -46,8 +46,9 @@ export function topModal(): HTMLElement | null {
   for (const el of found) if (!opened.has(el)) opened.set(el, ++seq)
   return pickTop(found, el => opened.get(el) ?? 0)
 }
-/** A dialog is open: background shortcuts stay quiet. */
-export const modalOpen = () => topModal() !== null
+// A manual confirmation owns the keyboard without making its outside-click targets inert.
+export const confirmOpen = () => document.querySelector('.confirm-pop:popover-open') !== null
+export const modalOpen = () => confirmOpen() || topModal() !== null
 /** `el` is the top dialog (or inside it): only the top one takes Esc and Tab. */
 export const ownsTop = (el: Element | null) => {
   const top = topModal()

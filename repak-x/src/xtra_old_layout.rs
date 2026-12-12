@@ -14,6 +14,7 @@ use serde_json::Value;
 use crate::vfx_updater::progress::NoOpProgressSink;
 use crate::vfx_updater::uasset_tool::{run_vfx_uat_request, VfxUatRequest};
 use crate::xtra_niagara::{read_json, stage_links, to_json, usmap_build};
+use crate::xtra_usmap_diff::{any_moved, Mapping};
 
 /// What is asked about: the classes, by how their names start, and packages of the game's that hold one, for a mod's own
 /// package the game has no copy of. One of those that is there has to read whole with today's mappings.
@@ -136,17 +137,8 @@ fn reads_better(raw: &HashSet<usize>, then: &Value, classes: Classes) -> bool {
 /// Whether the mappings at `old` store any of `classes` (or a struct inside one) another way than those at `new`, kept while
 /// the app runs: a comparison takes a moment, and every mod asks for the same few. Files that cannot be compared count as
 /// different, so they are asked.
-fn differ(old: &str, new: &str, classes: Classes) -> bool {
-    type Asked = (String, u64, String, u64, Classes);
-    static KNOWN: std::sync::Mutex<Vec<(Asked, bool)>> = std::sync::Mutex::new(Vec::new());
-    let len = |p: &str| std::fs::metadata(p).map_or(0, |m| m.len());
-    let asked: Asked = (old.to_string(), len(old), new.to_string(), len(new), classes);
-    if let Some((_, known)) = KNOWN.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(a, _)| *a == asked) {
-        return *known;
-    }
-    let Ok(any) = crate::xtra_usmap_diff::any_moved(Path::new(old), Path::new(new), classes) else { return true };
-    KNOWN.lock().unwrap_or_else(|e| e.into_inner()).push((asked, any));
-    any
+fn differ(old: &Mapping, new: &Mapping, classes: Classes) -> bool {
+    any_moved(old, new, classes).unwrap_or(true)
 }
 
 /// Of `rels` (packages of a mod, extracted under `dir`), those stored in an older game build's layout. `one`: the caller only
@@ -197,7 +189,8 @@ async fn older_among(game_paks: &str, usmap: &str, dir: &Path, rels: &[String], 
         }
     }
     let build = usmap_build(usmap).ok_or("the mappings' build is not in their name")?;
-    let (mut old, mut asked): (Vec<(String, HashSet<usize>)>, Vec<String>) = (Vec::new(), Vec::new());
+    let current = Mapping::load(Path::new(usmap)).ok();
+    let (mut old, mut asked): (Vec<(String, HashSet<usize>)>, Vec<Mapping>) = (Vec::new(), Vec::new());
     for older in crate::xtra_niagara::older_usmaps_back(build, None, BACK).await {
         if open.is_empty() {
             break;
@@ -205,13 +198,14 @@ async fn older_among(game_paks: &str, usmap: &str, dir: &Path, rels: &[String], 
         // not to be had now: what is open stays open, never read by an older one in its place (the next try asks it again)
         let Some(u) = older.fetch().await else { break };
         // the classes stored as in mappings already asked: it reads every file the same
-        if !differ(&u, usmap, classes) || asked.iter().any(|a| !differ(&u, a, classes)) {
+        let previous = Mapping::load(Path::new(&u)).ok();
+        if previous.as_ref().is_some_and(|m| current.iter().chain(&asked).any(|a| !differ(m, a, classes))) {
             continue;
         }
         let names: Vec<String> = open.iter().map(|(r, _)| r.clone()).collect();
         let then = decode_alone(dir, &names, &u, work).await?;
         if then.iter().all(Option::is_some) {
-            asked.push(u);
+            asked.extend(previous);
         }
         let (better, rest): (Vec<_>, Vec<_>) = open.into_iter().zip(then).partition(|((_, raw), j)| j.as_ref().is_some_and(|j| reads_better(raw, j, classes)));
         old.extend(better.into_iter().map(|(o, _)| o));
@@ -294,6 +288,20 @@ mod tests {
         let t = |r: bool| if r { "UAssetAPI.ExportTypes.RawExport, UAssetAPI" } else { "UAssetAPI.ExportTypes.NormalExport, UAssetAPI" };
         json!({ "Imports": [{ "ObjectName": "AnimMontage" }, { "ObjectName": "AnimNotifyState_X" }],
             "Exports": [{ "$type": t(raw[0]), "ClassIndex": -1 }, { "$type": t(raw[1]), "ClassIndex": -2 }, { "$type": t(raw[2]), "ClassIndex": -2 }] })
+    }
+
+    #[test]
+    fn same_size_mapping_replacement_changes_the_older_decode_choice() {
+        use crate::xtra_iostore_read::tests::rewrite;
+        use crate::xtra_usmap_diff::tests::mapping;
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("a.usmap"), dir.path().join("b.usmap"));
+        let changed = || differ(&Mapping::load(&a).unwrap(), &Mapping::load(&b).unwrap(), ANIM);
+        rewrite(&a, &mapping(0), 100);
+        rewrite(&b, &mapping(0), 100);
+        assert!(!changed());
+        rewrite(&b, &mapping(1), 100);
+        assert!(changed());
     }
 
     #[test]

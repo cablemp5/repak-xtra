@@ -41,9 +41,17 @@ fn require_idle_update(dir: &Path) -> Result<(), String> {
 pub fn clear_downloads(dir: &Path) -> Result<(), String> {
     require_idle_update(dir)?;
     if !dir.exists() { return Ok(()) }
+    // Both editions share the download folder. Keep the file scheduled for the next start.
+    let pending = match std::fs::read(dir.join("pending.json")) {
+        Ok(bytes) => serde_json::from_slice::<serde_json::Value>(&bytes).ok()
+            .and_then(|p| p["file"].as_str().map(str::to_ascii_lowercase)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(format!("Could not read the pending update: {e}")),
+    };
     for entry in std::fs::read_dir(dir).map_err(|e| e.to_string())? {
         let entry = entry.map_err(|e| e.to_string())?;
         let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if pending.as_ref() == Some(&name) { continue }
         if (name.ends_with(".zip") || name.ends_with("-setup.exe")) && entry.file_type().map_err(|e| e.to_string())?.is_file() {
             std::fs::remove_file(entry.path()).map_err(|e| e.to_string())?;
         }
@@ -1029,6 +1037,18 @@ mod tests {
         fs::write(dir3.join("state.json.next"), b"{\"phase\":\"copy").unwrap();
         assert_eq!(recover_in(&dir3, &app3, "repakxtra.exe", |_, _| false), Recovery::Nothing);
         for r in [r, r2, r3] { let _ = fs::remove_dir_all(r.parent().unwrap()); }
+    }
+
+    #[test]
+    fn download_cleanup_preserves_the_pending_file_only() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path();
+        std::fs::write(dir.join("pending.json"), br#"{"file":"prior-setup.exe"}"#).unwrap();
+        std::fs::write(dir.join("prior-setup.exe"), b"prior").unwrap();
+        std::fs::write(dir.join("unused.zip"), b"unused").unwrap();
+        clear_downloads(dir).unwrap();
+        assert_eq!(std::fs::read(dir.join("prior-setup.exe")).unwrap(), b"prior");
+        assert!(!dir.join("unused.zip").exists());
     }
 
     #[test]

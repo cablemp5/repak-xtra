@@ -1,12 +1,11 @@
 // repakxtra: loadouts in the install panel: a mod can join existing loadouts, and the install saves as a new one unless unticked
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
-import { invoke } from '@tauri-apps/api/core'
 import { Plus, X } from 'lucide-react'
 import Checkbox from '../components/ui/Checkbox'
 import type { useAlert } from '../components/AlertHandler'
 import { normalizeModBaseName } from '../utils/format'
-import { type Mod, displayName, memberName, modKey, nameKey, openLoadout, openLoadoutId, readLoadouts, useLoadouts, withMods, writeLoadouts } from './loadoutStore'
+import { type Mod, displayName, modKey, nameKey, openLoadout, openLoadoutId, readLoadouts, useLoadouts, withMods, writeLoadouts } from './loadoutStore'
 import { plural } from './modName'
 import { PreviewsUnavailable, generatePreviews, previewSetKey, usePreviewsAvailable } from './previews'
 
@@ -14,7 +13,6 @@ import { PreviewsUnavailable, generatePreviews, previewSetKey, usePreviewsAvaila
 type Options = { name: string; preview: boolean; label?: string } | { into: string; preview: boolean }
 let draft: Options | null = null   // what the open panel shows
 let pending: Options | null = null // what the install in progress asked for
-let before: Promise<Set<string> | null> | null = null // the mods folder just before that install
 const draftListeners = new Set<() => void>()
 const setDraft = (next: Options | null) => {
   if (JSON.stringify(next) === JSON.stringify(draft)) return
@@ -22,23 +20,15 @@ const setDraft = (next: Options | null) => {
   draftListeners.forEach(l => l())
 }
 
-/** Install pressed: the panel's choice applies to this install only; the mods folder is listed before the files land */
-export const commitInstallLoadout = () => {
-  pending = draft
-  before = invoke<Mod[]>('get_pak_files').then(l => new Set(l.map(m => modKey(m.path))), () => null)
-}
+export const setInstallDraft = (next: Options | null) => setDraft(next)
+export const commitInstallLoadout = () => { pending = draft }
 
-/** what one pressed install asked for, taken at once, so a second install never replaces the first one's loadout */
-export type InstallTicket = { job: Options | null; before: Promise<Set<string> | null> | null }
+export type InstallTicket = { job: Options | null }
 export const takeInstallLoadout = (): InstallTicket => {
-  const ticket = { job: pending, before }
+  const ticket = { job: pending }
   pending = null
-  before = null
   return ticket
 }
-
-/** The install dialog's choice (custom/InstallPanel.tsx), or null to install without a loadout. */
-export const setInstallDraft = (next: Options | null) => setDraft(next)
 
 /** The new loadout the open panel will make, if any (its footer says so in words). */
 export const useInstallLoadoutDraft = () =>
@@ -115,34 +105,21 @@ export function InstallToLoadouts({ ids, onChange }: { ids: string[]; onChange: 
 export const installedKey = (m: { customName?: string; mod_name?: string }) =>
   nameKey(`${normalizeModBaseName(m.customName || m.mod_name || 'Unnamed_Mod')}.pak`)
 
-type Installed = { path?: string; customName?: string; mod_name?: string; loadouts?: string[] }
+type Installed = { path?: string; outputPath?: string; customName?: string; mod_name?: string; loadouts?: string[] }
 
 /** a mod the install left out as already installed: the name it came as, its Library copy, and the path dropped */
-export type SameMod = { name: string; path: string; source?: string }
+export type SameMod = { index?: number; name: string; path: string; source?: string }
 const samePath = (a = '', b = '') => a.replace(/\\/g, '/').toLowerCase() === b.replace(/\\/g, '/').toLowerCase()
 /** the left-out mod an install row stands for: its own path, or for an archive of several paks, the row's name */
-export const sameRow = (same: SameMod[], rows: Installed[], row: Installed) => {
+export const sameRow = (same: SameMod[], rows: Installed[], row: Installed, index?: number) => {
   const only = rows.filter(r => samePath(r.path, row.path)).length === 1
-  return same.find(s => samePath(s.source, row.path) && (only || s.name === (row.customName || row.mod_name || '')))
+  return same.find(s => s.index != null ? s.index === index : samePath(s.source, row.path) && (only || s.name === (row.customName || row.mod_name || '')))
 }
 type Landed = { keys: string[]; loadouts?: string[] }
 
-/** the backend keeps a name as typed (spaces, '+'), so matching compares letters and digits only */
-export const looseKey = (key: string) => key.toLowerCase().replace(/[^a-z0-9]/g, '')
-
-/** an archive's paks land under their own names, so a multi-pak row keeps only its own pak: the others may be left out */
-const landedKeys = (m: Installed, paks: string[] = []) => {
-  if (m.customName) return [installedKey(m)] // installed under the name typed on the card, never its paks' own names
-  const own = paks.filter(p => looseKey(p) === looseKey(m.mod_name ?? ''))
-  return [...new Set([installedKey(m), ...(own.length ? own : paks).map(p => installedKey({ mod_name: p }))])]
-}
-
-/** a file new since the install started wins a name two folders hold; one source that matched nothing takes the new files */
-export const resolveLanded = (expected: string[], onDisk: Set<string>, fresh: string[]) => {
-  const byLoose = new Map([...onDisk, ...fresh].map(k => [looseKey(memberName(k)), k]))
-  const keys = [...new Set(expected.map(k => byLoose.get(looseKey(k))).filter((k): k is string => Boolean(k)))]
-  return keys.length ? keys : fresh
-}
+/** Only paths returned by this install belong to it, even if another job changed the same folder. */
+export const landedKeys = (outputs: string[], onDisk: Set<string>) =>
+  [...new Set(outputs.map(modKey))].filter(key => onDisk.has(key))
 
 /** Each loadout's id with the keys of the mods that join it (only mods found on disk). Pure. */
 export const joinsByLoadout = (installed: Landed[], onDisk: Set<string>) => {
@@ -158,18 +135,13 @@ export const startingLoadouts = () => { const id = openLoadoutId(); return id &&
 
 /** `listed` is the folder list App's reload shows, so both read the same files */
 export async function finishInstallLoadout(installed: Installed[], alert: ReturnType<typeof useAlert>, kept: { path: string; loadouts?: string[] }[], listed: Promise<Mod[]>, ticket: InstallTicket) {
-  const { job, before } = ticket
+  const { job } = ticket
   const joining = [...installed, ...kept].filter(m => m.loadouts?.length)
   if (!job && joining.length === 0) return
-  const [all, paks, had] = await Promise.all([
-    listed.catch(() => [] as Mod[]),
-    invoke<string[][]>('xtra_install_paks', { paths: installed.map(m => m.path ?? '') }).catch(() => [] as string[][]),
-    before ?? Promise.resolve(null),
-  ])
+  const all = await listed.catch(() => [] as Mod[])
   const here = new Set(all.map(m => modKey(m.path)))
-  const fresh = had ? [...here].filter(k => !had.has(k)) : [] // files the install added, whatever their names
-  const landed = [...installed.map((m, i) => ({ keys: resolveLanded(landedKeys(m, paks[i]), here, installed.length === 1 ? fresh : []), loadouts: m.loadouts })),
-    ...kept.map(m => ({ keys: [modKey(m.path)].filter(k => here.has(k)), loadouts: m.loadouts }))]
+  const landed = [...installed.map(m => ({ keys: landedKeys(m.outputPath ? [m.outputPath] : [], here), loadouts: m.loadouts })),
+    ...kept.map(m => ({ keys: landedKeys([m.path], here), loadouts: m.loadouts }))]
   const found = (l: Landed) => l.keys.length > 0
   if (joining.length) {
     const joins = joinsByLoadout(landed, here)
@@ -186,7 +158,7 @@ export async function finishInstallLoadout(installed: Installed[], alert: Return
     if (error) alert.warning('Preview not started', error)
     return
   }
-  const wanted = new Set([...landed.flatMap(l => l.keys), ...fresh])
+  const wanted = new Set(landed.flatMap(l => l.keys))
   const onDisk = all.filter(m => wanted.has(modKey(m.path)))
   const keys = [...new Set(onDisk.map(m => modKey(m.path)))]
   if (keys.length === 0) {
@@ -209,21 +181,13 @@ if (import.meta.env.DEV) {
   console.assert(installedKey({ mod_name: 'ElectricBluePantherIcons_UPDATED_9999999_P' }) === 'ElectricBluePantherIcons_UPDATED', 'existing priority suffix is dropped')
   const j = joinsByLoadout([{ keys: ['A'], loadouts: ['x', 'y'] }, { keys: ['B'], loadouts: ['x'] }, { keys: ['Gone'], loadouts: ['x'] }], new Set(['A', 'B']))
   console.assert(j.get('x')?.join() === 'A,B' && j.get('y')?.join() === 'A' && j.size === 2, 'mods join their picked loadouts; missing ones are skipped')
-  // a Nexus zip with one pak lands under the pak's name, not the archive's
-  const zip = landedKeys({ mod_name: 'Mialygosa Magik 1.3.1 12984 5 2026-09-21T17-38Z YLrVJSM1X' }, ['MialygosaMagik_9999999_P'])
-  // the backend keeps "+" and spaces that the predicted name drops (bp-inferno-king_mesh+matSwap...)
-  const disk = new Set(['|bp-inferno-king_mesh+matSwap_outline_noPG_v11', 'skins|Other', '|Other'])
-  console.assert(resolveLanded([installedKey({ mod_name: 'bp-inferno-king_mesh+matSwap_outline_noPG_v11.pak' })], disk, []).join() === '|bp-inferno-king_mesh+matSwap_outline_noPG_v11', 'a + in the name still matches')
-  console.assert(resolveLanded(['Nothing_like_it'], disk, ['|New_File']).join() === '|New_File', 'no name match: the new files count')
-  console.assert(resolveLanded(['Other'], disk, ['skins|Other']).join() === 'skins|Other', 'a name in two folders: the new file is the one installed')
-  console.assert(zip.includes('MialygosaMagik') && resolveLanded(zip, new Set(['|MialygosaMagik']), []).join() === '|MialygosaMagik', 'an archive is found by its paks')
-  // a zip of three paks with C left out: the kept rows never reach for C, even when an older C is on disk
-  const three = ['A_9999999_P', 'B_9999999_P', 'C_9999999_P']
-  const kept = [landedKeys({ mod_name: 'A_9999999_P' }, three), landedKeys({ mod_name: 'B_9999999_P' }, three)].flat()
-  console.assert(!kept.includes('C') && resolveLanded(kept, new Set(['|A', '|B', '|C']), []).join() === '|A,|B', 'a mod left out of an archive stays out of the loadout')
+  const output = 'C:/Game/~mods/skins/B2_9999999_P.pak'
+  const disk = new Set(['|A', '|B2', modKey(output)])
+  console.assert(landedKeys([output], disk).join() === modKey(output), 'a renamed install does not claim the preceding job or a duplicate in another folder')
+  console.assert(!landedKeys([], disk).length && !landedKeys(['C:/Game/~mods/Missing.pak'], disk).length, 'no guessing from other files on disk')
   // already installed: a renamed row by its typed name, a single-pak archive's row by its path, never a multi-pak archive's other rows
   const same: SameMod[] = [{ name: 'Mine', path: 'm/Mine_9999999_P.pak', source: 'D:/x.pak' }, { name: 'Inner_P', path: 'm/Inner_P.pak', source: 'D:\\dl\\One.zip' }, { name: 'A', path: 'm/A.pak', source: 'D:/two.zip' }]
   const rows = [{ path: 'D:/x.pak', mod_name: 'x', customName: 'Mine' }, { path: 'D:/dl/one.zip', mod_name: 'One' }, { path: 'D:/two.zip', mod_name: 'A' }, { path: 'D:/two.zip', mod_name: 'B' }, { path: 'D:/loose/Inner_P.pak', mod_name: 'Inner_P' }]
   console.assert(rows.map(r => sameRow(same, rows, r)?.path ?? '-').join() === 'm/Mine_9999999_P.pak,m/Inner_P.pak,m/A.pak,-,-', 'rows left out as already installed', rows.map(r => sameRow(same, rows, r)?.path))
-  console.assert(landedKeys({ customName: 'Renamed', mod_name: 'One' }, ['Inner_P']).join() === 'Renamed', 'a renamed row lands only under its new name')
+  console.assert(sameRow([{ index: 1, name: 'A', path: 'b' }], rows, { path: 'D:/x.pak', mod_name: 'A' }, 0) === undefined, 'the original row index separates same-named copies')
 }

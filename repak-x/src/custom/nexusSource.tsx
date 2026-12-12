@@ -37,8 +37,8 @@ export const sourceOf = (path: string): NexusSource | undefined => read()[norm(n
 /** The saved sources as stored (a string, so it compares by value): changes whenever a source is recorded. */
 export const useNexusSources = () => useSyncExternalStore(subscribe, () => savedItem(STORAGE))
 
-/** after an install, each mod from a Nexus-named archive gets its source, kept under the panel's name and each pak's own name */
-export async function recordSources(installed: { path?: string; customName?: string; mod_name?: string }[]) {
+/** Only files actually written by the installer inherit an archive's source. */
+export async function recordSources(installed: { path?: string; outputPath: string }[]) {
   const fromArchive = installed.filter(m => m.path && /\.(zip|rar|7z)$/i.test(m.path))
   if (!fromArchive.length) return
   const found = await invoke<(Found | null)[]>('xtra_nexus_sources', { paths: fromArchive.map(m => m.path) }).catch(() => [])
@@ -47,8 +47,8 @@ export async function recordSources(installed: { path?: string; customName?: str
   fromArchive.forEach((m, i) => {
     const f = found[i]
     if (!f) return
-    const { paks = [], ...s } = f
-    for (const key of [installedKey(m), ...paks.map(p => installedKey({ mod_name: p }))]) store[norm(key)] = s
+    const { id, uploaded, version } = f
+    store[norm(nameKey(m.outputPath))] = { id, uploaded, version }
     changed = true
   })
   if (changed) write(store)

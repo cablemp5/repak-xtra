@@ -262,6 +262,16 @@ pub fn replace_all_retiring(moves: &[(PathBuf, PathBuf)], retire: &[PathBuf]) ->
 }
 
 fn replace_with(moves: &[(PathBuf, PathBuf)], old: &[&PathBuf], dir: &Path) -> Result<Option<String>, String> {
+    replace_checked(moves, old, dir, &|| Ok(()))
+}
+
+pub fn replace_verified(moves: &[(PathBuf, PathBuf)], owned: &[PathBuf], verify: &dyn Fn() -> Result<(), String>) -> Result<(), String> {
+    crate::xtra_lock::moves(moves, owned)?;
+    let old: Vec<&PathBuf> = owned.iter().collect();
+    replace_checked(moves, &old, &crate::xtra_trash::reserve(None)?, verify).map(|_| ())
+}
+
+fn replace_checked(moves: &[(PathBuf, PathBuf)], old: &[&PathBuf], dir: &Path, verify: &dyn Fn() -> Result<(), String>) -> Result<Option<String>, String> {
     // the files that could not go back
     let put_back = |done: &[&PathBuf]| {
         let stuck: Vec<String> = done.iter().rev().filter(|d| crate::xtra_trash::put_back(dir, d).is_err()).map(|d| d.display().to_string()).collect();
@@ -277,6 +287,10 @@ fn replace_with(moves: &[(PathBuf, PathBuf)], old: &[&PathBuf], dir: &Path) -> R
     };
     // noted first, so a crash in between puts every file back at the next start (xtra_journal.rs)
     let plan = crate::xtra_journal::begin(&crate::xtra_journal::Plan { trash: Some(dir.to_path_buf()), trashed: old.iter().map(|p| p.to_path_buf()).collect(), renames: moves.to_vec(), ..Default::default() })?;
+    if let Err(e) = verify() {
+        crate::xtra_trash::release_if_empty(dir);
+        return Err(e);
+    }
     if let Err((d, e)) = crate::xtra_trash::discard_all(dir, &old.iter().map(|p| p.as_path()).collect::<Vec<_>>()) {
         if e.to_string().contains("Still in Recently deleted") {
             plan.keep();

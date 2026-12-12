@@ -25,7 +25,7 @@ import { AuroraText } from './components/ui/AuroraText'
 import { AlertProvider, useAlert } from './components/AlertHandler'
 import { type SettingsPage, modId, showInLibrary, useScreenLinks } from './custom/showInLibrary' // repakxtra
 import { offerUndoDelete, type TrashedMod } from './custom/undoDelete'
-import { DELETE_EVENT, DELETED_EVENT, type Deleted } from './custom/vfx/handoff' // repakxtra: the Mod Updater's Failed Delete
+import { DELETE_EVENT, DELETED_EVENT, deleteAction, type DeleteMessage } from './custom/vfx/handoff' // repakxtra: the Mod Updater's Failed Delete
 import { checkUnreadable } from './custom/unreadable' // repakxtra
 import { holdKeys } from './custom/holdKeys' // repakxtra
 import InstallButton from './custom/InstallButton' // repakxtra
@@ -35,7 +35,7 @@ import './custom/keyboardClickables'
 import { cue } from './custom/sounds' // repakxtra: direct keyboard actions share the click cues
 import { dialogOpen, hoveredMod } from './custom/hotkeys' // repakxtra: extra shortcuts
 import { useOpacityKeys } from './custom/WindowOpacity' // repakxtra
-import { modalOpen, topModal } from './custom/dialogFocus' // repakxtra: one "a dialog is open" contract for every shortcut
+import { confirmOpen, modalOpen, topModal } from './custom/dialogFocus' // repakxtra: one "a dialog is open" contract for every shortcut
 import './custom/fpsMeter' // repakxtra: F3 frame rate counter
 import './custom/selectionScroll' // repakxtra: the clicked row stays put when the selection bar opens
 import { focusRow, relink, rowElement, useLibraryFocus } from './custom/libraryFocus' // repakxtra: keyboard focus follows the viewed mod
@@ -43,7 +43,7 @@ import FilterPanel, { filterScope } from './custom/FilterPanel'
 import LoadoutHotkeys, { AddToLoadoutField, LoadoutMenuItems } from './custom/Loadouts'
 import LoadoutsScreen, { ViewTabs } from './custom/LoadoutsScreen'
 import KoEditor from './custom/ko/KoView' // repakxtra: the KO Editor view, its code loaded when it first opens
-import SoundsScreen from './custom/SoundsScreen' // repakxtra: the Sounds tab, a sound mod maker
+import SoundsScreen, { type SoundStamp } from './custom/SoundsScreen' // repakxtra: the Sounds tab, a sound mod maker
 import ViewModeMenu from './custom/ViewModeMenu' // repakxtra: view buttons folded into one when narrow
 import { loadoutable, modKey, nameKey, renameModKey, setView, syncLoadoutKeys } from './custom/loadoutStore' // repakxtra
 import { flippedPath, modBase, modStem, modsRoot, rowName, setModsRoot, switchedPath } from './custom/loadoutIdentity' // repakxtra
@@ -117,7 +117,7 @@ import OnboardingTour from './components/OnboardingTour'
 // Utility functions
 import { toTagArray } from './utils/tags'
 import { detectHeroes } from './utils/heroes'
-import { formatFileSize, normalizeModBaseName } from './utils/format'
+import { formatFileSize } from './utils/format'
 import { countModsInPaths, getAdditionalCategories } from './utils/mods'
 
 const ACCENT_COLORS_MAP: Record<string, string> = {
@@ -500,6 +500,7 @@ function App() {
   const [clashes, setClashes] = useState<ClashRecord[]>([])
   const [launchSuccess, setLaunchSuccess] = useState(false)
   const [characterData, setCharacterData] = useState<CharacterDataEntry[]>(characterDataStatic as CharacterDataEntry[])
+  useEffect(() => discordLibrary(mods, modDetails, characterData), [mods, modDetails, characterData]) // repakxtra: count the enabled rows on screen
   const { list: builtinList, busy: builtinBusy } = useBuiltins() // repakxtra: built-in mods, listed in the Library
   const [isDragging, setIsDragging] = useState(false)
   const [renamingModPath, setRenamingModPath] = useState<string | null>(null) // Track which mod should start inline renaming
@@ -1208,9 +1209,10 @@ function App() {
   }, [mods, selectedMod, isModsLoading])
 
   // Bulk Delete Handlers
+  const warnBuiltinDelete = () => alert.warning('Built-in mods are not deleted', 'Turn them off with their switch instead.')
   const handleBulkDelete = async () => {
     if (selectedFiles.size === 0) { // repakxtra: only built-ins checked: they are turned off, never deleted
-      if (selectedMods.size) alert.warning('Built-in mods are not deleted', 'Turn them off with their switch instead.')
+      if (selectedMods.size) warnBuiltinDelete()
       return
     }
     if (gameLocked && !(await gameClosed(`delete ${plural(selectedFiles.size, 'mod')}`))) return // repakxtra: waits for the game to close, then goes on (custom/opDialogs.tsx)
@@ -1449,7 +1451,7 @@ function App() {
   }
 
   // repakxtra: `direct` is a Nexus one-click update (custom/nexus.tsx), with no file picker or dialog
-  const handleConfirmUpdate = async (preserveName: boolean, obfuscate: boolean, direct?: { mod: ModRecord; newSourcePath: string }) => {
+  const handleConfirmUpdate = async (preserveName: boolean, obfuscate: boolean, direct?: { mod: ModRecord; newSourcePath: string; expect?: SoundStamp }) => {
     const { mod, newSourcePath } = direct ?? updateModState
     if (!mod || !newSourcePath) return
 
@@ -1470,7 +1472,8 @@ function App() {
         oldModPath: mod.path,
         newModSource: newSourcePath,
         preserveName: preserveName,
-        obfuscate: obfuscate
+        obfuscate: obfuscate,
+        expect: direct?.expect ?? null,
       }), { modes: false })
       if (!updated) return
       const result = updated.value
@@ -1950,7 +1953,6 @@ function App() {
       // After loading mods, refresh details for each (with progress tracking)
       await preloadModDetails(modList)
 
-      discordLibrary(shownList.current ?? modList) // repakxtra: the list on screen, a newer load may have changed it from a handler that skips Discord
       if (mine !== loadModsSeq.current) return modList as ModRecord[] // repakxtra: a newer load took over: its status stands
 
       // repakxtra: leaves the Galacta loader out of the All count. shortcut: matched by pak name, so a renamed loader counts
@@ -2118,7 +2120,6 @@ function App() {
       adds.forEach((cat: string) => catSet.add(cat))
     })
     setAvailableCharacters(Array.from(charSet).sort((a, b) => a.localeCompare(b)))
-    discordLibrary(modList, charSet.size) // repakxtra
     setAvailableCategories(Array.from(catSet).sort((a, b) => a.localeCompare(b)))
     // Keep multi-selections if still valid; otherwise prune invalids
     const validChars = new Set<string>(charSet)
@@ -2353,13 +2354,21 @@ function App() {
   const stableDeleteMany = useStableCallback(deleteMany)
   // the Mod Updater's Failed Delete comes here (the updater never deletes itself), and hears which went
   useEffect(() => {
-    const un = listen<{ paths?: unknown }>(DELETE_EVENT, async e => {
-      const paths = Array.isArray(e.payload?.paths) ? e.payload.paths.filter((p): p is string => typeof p === 'string') : []
+    let active: string | undefined
+    let last: string | undefined
+    const un = listen<DeleteMessage>(DELETE_EVENT, async e => {
+      const paths = deleteAction(e.payload, active, last)
+      if (paths === 'wait') return
+      const { id } = e.payload
+      let gone: string[] | undefined
+      if (paths !== 'check') {
+        active = id
+        try { gone = await stableDeleteMany(paths, 'delete this mod', paths.length === 1 ? 'delete this mod' : 'delete these mods', n => `${n} mods`) }
+        catch (error) { console.warn('Mod Updater delete interrupted', error) }
+        finally { last = id; active = undefined }
+      }
       const { emitTo } = await import('@tauri-apps/api/event')
-      let gone: string[] = []
-      // the updater stays locked until it hears back, so the reply goes out even when the delete throws
-      try { if (paths.length) gone = await stableDeleteMany(paths, 'delete this mod', paths.length === 1 ? 'delete this mod' : 'delete these mods', n => `${n} mods`) }
-      finally { await emitTo('vfx-updater', DELETED_EVENT, { paths: gone, of: paths.length } satisfies Deleted).catch(() => {}) }
+      await emitTo('vfx-updater', DELETED_EVENT, { id, paths: gone } satisfies DeleteMessage).catch(e => console.warn('Mod Updater delete reply failed', e))
     })
     return () => { void un.then(f => f()) }
   }, [])
@@ -2965,9 +2974,9 @@ function App() {
   const executeDeleteTag = async (tag: string) => {
     const rows = changeRows(mods, mods.filter(m => m.custom_tags?.includes(tag)).map(m => ({ path: m.path, set: { custom_tags: m.custom_tags!.filter(t => t !== tag) } })))
     setAllTags(prev => prev.filter(t => t !== tag))
-    if (filterTag === tag) setFilterTag('')
     try {
       await invoke('delete_tag_from_all_mods', { tag })
+      setFilterTag(current => current === tag ? '' : current)
     } catch (error) {
       rows.undo()
       console.error('Error deleting tag:', error)
@@ -3317,7 +3326,7 @@ function App() {
         return
       }
       // repakxtra: an IME word is no shortcut, and an open dialog passes only Esc and Ctrl+R to the Library's keys
-      if (e.isComposing || (modalOpen() && key !== 'escape' && !(ctrl && key === 'r' && !shift))) return
+      if (e.isComposing || confirmOpen() || (topModal() && key !== 'escape' && !(ctrl && key === 'r' && !shift))) return
       // Ctrl+R - Full React reinit
       else if (ctrl && key === 'r' && !shift) {
         e.preventDefault()
@@ -3434,16 +3443,17 @@ function App() {
         if (next.path !== selectedMod?.path) { cue('select'); setSelectedMod(next) } // repakxtra
         focusRow(next.path)
       }
-      // Delete - delete the mod under the mouse, the checked mods, or the viewed one (undoable, repakxtra)
-      else if (key === 'delete' && !e.repeat && (hoveredMod() || selectedMods.size > 0 || (selectedMod && !document.activeElement?.closest('.lib-head') /* repakxtra: on a section's heading it means no mod */))) {
+      // repakxtra: only the selection toolbar can delete several mods.
+      else if (key === 'delete' && !e.repeat) {
+        const hovered = hoveredMod()
+        if (!hovered && selectedMods.size > 1) return
+        const path = hovered ? hovered.modPath : selectedMods.values().next().value
+          ?? (document.activeElement?.closest('.lib-head') ? undefined : selectedMod?.path)
+        if (!path) return
         e.preventDefault()
-        { // repakxtra: the deletion key has the same cue as its button, and the delete waits for the game to close
-          cue('close', { emphasis: 'strong' })
-          const hovered = hoveredMod()
-          if (hovered && !selectedMods.has(hovered)) handleDeleteMod(hovered)
-          else if (selectedMods.size > 0) handleBulkDelete()
-          else if (selectedMod) handleDeleteMod(selectedMod.path)
-        }
+        if (hovered?.builtin !== undefined || isBuiltin(path)) { warnBuiltinDelete(); return }
+        cue('close', { emphasis: 'strong' })
+        void handleDeleteMod(path)
       }
       // F1 - Show shortcuts help
       else if (key === 'f1') {
@@ -3528,7 +3538,7 @@ function App() {
     const waits = inLine() > 0 // repakxtra: another install or update runs, this one waits its turn (custom/modOpLine.ts)
     let ownTurn = !waits // its turn has come: only then does a progress event belong to it
     let sameSeen: SameMod[] | null = null // repakxtra: the left-out list as this install ended, before the next one clears the shared one
-    const sameOf = (m: InstallModPayload) => sameRow(sameSeen ?? sameMods.current, modsWithSettings, m) // repakxtra: left out as already installed
+    const sameOf = (m: InstallModPayload) => sameRow(sameSeen ?? sameMods.current, modsWithSettings, m, sent.indexOf(m)) // repakxtra: left out as already installed
     const isNew = (m: InstallModPayload) => !sameOf(m)
 
     // Start progress bar (indeterminate until backend sends progress events)
@@ -3550,7 +3560,7 @@ function App() {
     const installed = takeTurn(async () => {
         sameMods.current = [] // repakxtra
         // Create a promise that resolves when install_complete event fires
-        type Outcome = { name: string; source: string; requested?: string; whole?: boolean } // repakxtra
+        type Outcome = { name: string; source: string; requested?: string; whole?: boolean; index?: number; outputPath?: string } // repakxtra
         let stopWaiting = () => {}
         const installCompletePromise = new Promise<{ failed: Outcome[]; done?: Outcome[] }>((resolve, reject) => { // repakxtra: what failed in a partial install
           let unlistenComplete: UnlistenFn | null = null
@@ -3614,16 +3624,17 @@ function App() {
         sameSeen = [...sameMods.current]
         const pathKey = (p: string) => p.replace(/\\/g, '/').toLowerCase()
         const asked = (m: InstallModPayload) => m.customName || m.mod_name || ''
-        const sameSource = (m: InstallModPayload) => modsWithSettings.filter(x => isNew(x) && pathKey(x.path) === pathKey(m.path))
-        // repakxtra: a row counts as installed by the name it asked for, since one archive can hold several rows
-        const installedRow = (m: InstallModPayload) => (doneList ?? []).some(d => pathKey(d.source) === pathKey(m.path) && (sameSource(m).length <= 1 || d.name === asked(m)))
-        // without the done list (an older backend), the failed results by file and name
-        const failedByList = (m: InstallModPayload) => failedList.some(f => pathKey(f.source) === pathKey(m.path) && (f.whole || sameSource(m).length <= 1 || (f.requested ?? f.name) === asked(m)))
-        const failed = modsWithSettings.filter(m => isNew(m) && (doneList ? !installedRow(m) : failedByList(m)))
+        const fresh = (doneList ?? []).flatMap(d => {
+          const row = d.index == null ? undefined : sent[d.index]
+          if (!row || row.enabled === false || !d.outputPath || pathKey(d.source) !== pathKey(row.path)) return []
+          return [{ ...row, outputPath: d.outputPath, row }]
+        })
+        const outputs = new Set(fresh.map(m => m.row))
+        const failed = modsWithSettings.filter(m => isNew(m) && !outputs.has(m))
         // the rows that failed, then any failed result that has no row of its own (an archive pak with no settings row)
         const failedNames = [...failed.map(m => asked(m) || nameKey(m.path)),
           ...failedList.filter(f => !failed.some(m => pathKey(m.path) === pathKey(f.source))).map(f => f.requested || f.name)]
-        return { count: Math.max(0, modsWithSettings.filter(isNew).length - failed.length), failed, failedNames } // repakxtra: without the ones already installed
+        return { count: fresh.length, fresh, failed, failedNames } // repakxtra: without the ones already installed
       }, () => { // its turn: the toast says what it does now, and the Library's bar follows it
         ownTurn = true
         setIsModsLoading(true); setModLoadingProgress(-1)
@@ -3652,24 +3663,13 @@ function App() {
           progressValue: undefined,
         })
       })
-    installed.then(async ({ failed, failedNames }) => {
-        const done = (m: InstallModPayload) => isNew(m) && !failed.includes(m) // repakxtra: a mod that failed gets no tags, loadout or source
-        // Mirror tag assignment flow used by the main list/context menu
-        const typeTracker: Record<string, number> = {}
+    installed.then(async ({ fresh, failedNames }) => {
         let tagsFailed = 0 // repakxtra: said once, not only in the console
         const untagged = new Set<string>()
         let tagged = false // repakxtra
-        for (const mod of modsWithSettings.filter(done)) { // repakxtra: no tags for a mod left out as already installed
-          const modType = mod.mod_type || 'Unknown'
-          const count = typeTracker[modType] || 0
-          const minNines = 7 + count
-          const name = mod.customName || mod.mod_name || 'Unnamed_Mod'
-          const filename = `${normalizeModBaseName(name, minNines)}.pak`
-
+        for (const mod of fresh) {
           if (mod.selectedTags && mod.selectedTags.length > 0) {
-            const separator = gamePath.includes('\\') ? '\\' : '/'
-            const fullPath = `${gamePath}${separator}${filename}`
-
+            const fullPath = mod.outputPath
             for (const tag of mod.selectedTags) {
               try {
                 tagged = true // repakxtra: before the call, which adds the tag in memory even when saving it fails
@@ -3682,12 +3682,10 @@ function App() {
             }
           }
 
-          typeTracker[modType] = count + 1
         }
 
         if (tagsFailed) alert.warning('Tags not added', `${plural(tagsFailed, 'tag')} could not be added to the new mods. Right-click a mod, then Assign tag, to add them.`,
           { action: { label: untagged.size === 1 ? 'Show it' : 'Show them', onClick: () => showInLibrary([...untagged]) } })
-        const fresh = modsWithSettings.filter(done) // repakxtra: a mod left out as already installed has no new file to save or source
         // repakxtra: Save as a loadout, the copies already installed included
         const kept = modsWithSettings.flatMap(m => { const s = sameOf(m); return s ? [{ path: s.path, loadouts: m.loadouts }] : [] })
         const listed = listAfterInstall(request, tagged) // repakxtra: one listing for the loadout step and the reload below
@@ -3703,7 +3701,7 @@ function App() {
         else loadMods()
         loadFolders()
         loadTags()
-        setStatus(failedNames.length ? `Installed ${plural(modsWithSettings.filter(done).length, 'mod')}, ${failedNames.length} failed` : 'Mods installed') // repakxtra
+        setStatus(failedNames.length ? `Installed ${plural(fresh.length, 'mod')}, ${failedNames.length} failed` : 'Mods installed') // repakxtra
 
         whenIdle(() => discordBusy(null)) // repakxtra
 
@@ -4302,12 +4300,12 @@ function App() {
           setModsToInstall(parsed)
           setPanel('install', true)
         }} onReplace={(oldPath, path) => handleConfirmUpdate(true, false, { mod: mods.find(m => m.path === oldPath) ?? { path: oldPath }, newSourcePath: path })} />{/* repakxtra: KO Editor view */}
-        <SoundsScreen alert={alert} blocked={gameLocked} onInstall={async path => {
+        <SoundsScreen alert={alert} blocked={gameLocked} mods={mods} folder={gamePath} onInstall={async path => {
           const parsed = await invoke<DroppedModParse[]>('parse_dropped_files', { paths: [path] })
           if (!parsed.length) throw new Error('The sound mod could not be opened for installation.')
           setModsToInstall(parsed)
           setPanel('install', true)
-        }} onReplace={(oldPath, path) => handleConfirmUpdate(true, false, { mod: mods.find(m => m.path === oldPath) ?? { path: oldPath }, newSourcePath: path })} />{/* repakxtra: Sounds tab, named and installed as the KO Editor's mod is */}
+        }} onReplace={(oldPath, path, expect) => handleConfirmUpdate(true, false, { mod: { path: oldPath }, newSourcePath: path, expect })} />
         {/* repakxtra: Ctrl+1..9 switches pinned loadouts on every view (custom/Loadouts.tsx) */}
         <LoadoutHotkeys mods={mods} scopeMods={folderMods} scopeLabel="all mods" blocked={gameLocked}
           isBlocked={undoBlocked} reload={loadMods} alert={alert} modDetails={modDetails} />

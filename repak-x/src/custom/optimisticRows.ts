@@ -35,9 +35,10 @@ const listDelta = (a: Applied, k: string) => {
   const to = a.set[k] as unknown[], was = a.prev[k] as unknown[]
   return { add: to.filter(x => !was.includes(x)), del: was.filter(x => !to.includes(x)) }
 }
-const patchList = (cur: unknown, drop: unknown[], put: unknown[]) => {
+const patchList = (key: string, cur: unknown, drop: unknown[], put: unknown[]) => {
   const have = isList(cur) ? cur : []
-  return [...have.filter(x => !drop.includes(x)), ...put.filter(x => !have.includes(x))]
+  const merged = [...have.filter(x => !drop.includes(x)), ...put.filter(x => !have.includes(x))]
+  return key === 'custom_tags' ? merged.sort() : merged
 }
 
 /** the rows with each change made (the row still at its old path; one already moved is left as it is, and a move onto a path another row has now is left out) */
@@ -45,24 +46,26 @@ export function applyRows<T extends Row>(rows: T[], applied: readonly Applied[],
   if (!applied.length) return rows
   const by = new Map(applied.map(a => [a.from, a]))
   const taken = new Set(rows.filter(r => !by.has(r.path) || by.get(r.path)!.at.toLowerCase() === r.path.toLowerCase()).map(r => r.path.toLowerCase()))
+  const replaced = new Set<string>()
   let changed = false
   const next = rows.map(r => {
     const a = by.get(r.path)
     if (!a) return r
     const to = a.at.toLowerCase()
     if (to !== r.path.toLowerCase()) {
-      if (taken.has(to) && !done) return r
+      if (taken.has(to)) {
+        if (!done) return r
+        replaced.add(to)
+      }
       taken.add(to)
     }
     changed = true
     const out: Row = { ...r, ...a.set }
-    for (const k of Object.keys(a.set)) if (listField(a, k)) { const d = listDelta(a, k); out[k] = patchList(r[k], d.del, d.add) }
+    for (const k of Object.keys(a.set)) if (listField(a, k)) { const d = listDelta(a, k); out[k] = patchList(k, r[k], d.del, d.add) }
     return out as T
   })
   if (!changed) return rows
-  if (!done) return next
-  const moved = new Set(applied.map(a => a.at.toLowerCase()))
-  return next.filter((r, i) => rows[i] !== r || !moved.has(r.path.toLowerCase())) // a done move took the place of a row there (Replace)
+  return replaced.size ? next.filter((r, i) => rows[i] !== r || !replaced.has(r.path.toLowerCase())) : next
 }
 
 /** puts back each change whose row still shows it (a list field gives back only its own part, a path another row has now is not taken back) */
@@ -78,7 +81,7 @@ export function revertRows<T extends Row>(rows: T[], applied: readonly Applied[]
     if (back && back !== r.path.toLowerCase() && has.has(back)) return r
     changed = true
     const out: Row = { ...r, ...a.prev }
-    for (const k of Object.keys(a.set)) if (listField(a, k)) { const d = listDelta(a, k); out[k] = patchList(r[k], d.add, d.del) }
+    for (const k of Object.keys(a.set)) if (listField(a, k)) { const d = listDelta(a, k); out[k] = patchList(k, r[k], d.add, d.del) }
     return out as T
   })
   return changed ? next : rows
@@ -315,15 +318,37 @@ if (import.meta.env.DEV) {
     h.undo()
   }
   {
-    // a done move onto a row's path (Replace) takes its place on an older list, and tags keep the order they have
+    const before = [{ path: 'A' }, { path: 'B' }]
+    const moves = before.map(r => ({ path: r.path, set: { path: 'new/' + r.path } }))
+    const listing = {}
+    markListing(listing)
+    const batch = changeRows(before, moves)
+    console.assert(same(applyRows(before, batch.applied).map(r => r.path), ['new/A', 'new/B']), 'both moves show before the reply')
+    settleRow('new/A', 'new/A', { folder_id: 'new' })
+    settleRow('new/B', 'new/B', { folder_id: 'new' })
+    batch.done()
+    for (const a of ['A', 'new/A']) for (const b of ['B', 'new/B']) {
+      const replay = withPending([{ path: a }, { path: b }], listing)
+      console.assert(same(replay.map(r => r.path), ['new/A', 'new/B']), 'both moves stay visible', a, b)
+    }
+    const partial = {}
+    markListing(partial)
+    const one = changeRows(before, moves)
+    settleRow('new/A', 'new/A', { folder_id: 'new' })
+    one.undo(p => p === 'B')
+    one.done()
+    console.assert(same(withPending(before, partial).map(r => r.path), ['new/A', 'B']), 'a failed second move restores only its own path')
+  }
+  {
     const early = {}
     markListing(early)
     const h = changeRows([{ path: 'M\\P.pak' }], [{ path: 'M\\P.pak', set: { path: 'M\\PQ.pak' } }])
     settleRow('M\\PQ.pak', 'M\\P2.pak') // Replace: the backend put it where another row was
     h.done()
-    console.assert(withPending([{ path: 'M\\P.pak' }, { path: 'M\\P2.pak' }], early).length === 1, 'a replaced row goes on an older list')
+    const replaced = withPending([{ path: 'M\\P.pak', name: 'source' }, { path: 'M\\P2.pak', name: 'old' }], early)
+    console.assert(same(replaced, [{ path: 'M\\P2.pak', name: 'source' }]), 'a replace keeps the moved row at the new path')
     const t = changeRows([{ path: 'M\\U.pak', custom_tags: ['b', 'a'] }], [{ path: 'M\\U.pak', set: { custom_tags: ['a', 'b', 'c'] } }])
-    console.assert(same(withPending([{ path: 'M\\U.pak', custom_tags: ['b', 'a'] }])[0]?.custom_tags, ['b', 'a', 'c']), 'tags keep the order they have')
+    console.assert(same(withPending([{ path: 'M\\U.pak', custom_tags: ['b', 'a'] }])[0]?.custom_tags, ['a', 'b', 'c']), 'merged custom tags stay sorted')
     t.undo()
   }
   {

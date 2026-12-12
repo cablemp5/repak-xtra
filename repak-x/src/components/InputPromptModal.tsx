@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { VscClose, VscNewFolder } from 'react-icons/vsc';
+import { useDialogFocus } from '../custom/dialogFocus';
 import './InputPromptModal.css';
 
 type InputPromptModalProps = {
@@ -79,11 +80,7 @@ const InputPromptModal = ({
         }
     };
 
-    const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-        if (e.key === 'Escape') {
-            onCancel();
-        }
-    };
+    const dialog = useDialogFocus(isOpen, onCancel);
 
     const handleBackdropClick = (e: React.MouseEvent<HTMLDivElement>) => {
         if (e.target === e.currentTarget) {
@@ -103,7 +100,11 @@ const InputPromptModal = ({
                     exit={{ opacity: 0 }}
                     transition={{ duration: 0.15 }}
                     onClick={handleBackdropClick}
-                    onKeyDown={handleKeyDown}
+                    {...dialog}
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label={title}
+                    tabIndex={-1}
                     style={style}
                 >
                     <motion.div
@@ -156,6 +157,7 @@ const InputPromptModal = ({
                                 <button
                                     type="button"
                                     className="prompt-btn prompt-btn-cancel"
+                                    autoFocus={mode === 'confirm'}
                                     onClick={onCancel}
                                 >
                                     {cancelText}

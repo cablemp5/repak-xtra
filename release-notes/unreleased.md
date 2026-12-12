@@ -256,3 +256,16 @@
 - Fixed the Sound Editor's locked Install reason showing larger than the KO Editor's
 - Fixed missing hero faces for heroes newer than the community icon set, such as Dracula, by reading them from the game
 - Changed the KO Editor hero list to larger rows, faces, and role headings
+- Fixed Delete removing checked mods while a confirmation was open or the pointer was over a built-in mod
+- Fixed queued installs putting files from one archive in another archive's loadout
+- Fixed the Library hiding a moved mod when another mod in the same group was locked
+- Fixed tags changing order after overlapping edits and filters clearing when a tag delete failed
+- Fixed the No hero section reopening after an upgrade
+- Fixed the Mod Updater staying locked after a reload during deletion
+- Fixed the Sound Editor replacing the previous file after you changed the name
+- Fixed unnamed sound mods reusing a name already in the Library
+- Changed sound filters to tell screen readers which groups are selected
+- Fixed scans reusing old results when a mapping file changed but its size and date stayed the same
+- Fixed the Mod Updater treating an older mapping as safe when it could not read the full game file list
+- Fixed download cleanup deleting an app update saved for the next launch
+- Changed Discord to show "Game running" in the menu and count heroes only from enabled mods

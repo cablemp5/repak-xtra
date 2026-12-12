@@ -1,0 +1,156 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import vm from 'node:vm'
+import ts from 'typescript'
+
+// Run the components' handlers against disposable state, including listeners that run before React.
+function declarations(file, names) {
+  const ast = ts.createSourceFile(file, readFileSync(new URL('../src/' + file, import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true)
+  const code = []
+  function visit(node) {
+    if (ts.isVariableStatement(node) && node.declarationList.declarations.some(d => names.includes(d.name.getText(ast)))) {
+      code.push(node.getText(ast))
+    } else ts.forEachChild(node, visit)
+  }
+  visit(ast)
+  assert.equal(code.length, names.length, file)
+  return ts.transpileModule(code.join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+}
+
+export default async function checkLibrary(server) {
+  const hotkeys = await server.ssrLoadModule('/src/custom/hotkeys.ts')
+  const dialogs = await server.ssrLoadModule('/src/custom/dialogFocus.ts')
+  const rows = await server.ssrLoadModule('/src/custom/optimisticRows.ts')
+  const { everyName } = await server.ssrLoadModule('/src/custom/heroAliases.ts')
+  const { toTagArray } = await server.ssrLoadModule('/src/utils/tags.ts')
+  const code = [
+    declarations('App.tsx', ['handleKeyDown', 'warnBuiltinDelete', 'executeDeleteTag']),
+    declarations('custom/LoadoutsScreen.tsx', ['onKey', 'FOLDED_KEY', 'readFolded', 'fold', 'foldIdsOf', 'NO_HERO', 'NO_HERO_ID']),
+    declarations('custom/ConfirmRow.tsx', ['keys']),
+    declarations('custom/uiPrefs.tsx', ['esc']),
+    declarations('custom/WindowOpacity.tsx', ['down']),
+  ].join('\n')
+  const effects = []
+  const cancel = { focus() { doc.activeElement = this }, closest: s => s === '.confirm-pop' }
+  const yes = { ...cancel }
+  const card = { querySelectorAll: () => [cancel, yes] }
+  let open = false, hover, heading = false
+  const doc = {
+    documentElement: { dataset: { view: 'library' } },
+    activeElement: { closest: () => heading },
+    querySelectorAll: () => [],
+    querySelector: s => {
+      if (s === '.confirm-pop:popover-open') return open ? card : null
+      if (s === '.lo-card:hover') return { dataset: { loadout: 'card' } }
+      if (s === '.mod-card:hover') return hover
+      return null
+    },
+  }
+  const state = {
+    ...hotkeys, ...dialogs, ...rows, everyName, document: doc, HTMLElement: class {}, panels: {}, gameLocked: false,
+    selectedMod: { path: 'viewed' }, selectedMods: new Set(), cue() {}, isBuiltin: p => p === 'builtin',
+    handleDeleteMod: p => effects.push(p), handleBulkDelete: () => effects.push('bulk'), handleToggleMod: () => effects.push('toggle'),
+    setSelectedMod: () => effects.push('clear'), alert: { warning: msg => effects.push(msg), error() {} },
+    hovered: { current: { id: 'card', remove: () => effects.push('remove card') } }, openRef: { current: null },
+    busy: false, close: () => effects.push('cancel'), inText: () => false, opacityKey: () => effects.push('opacity'), ctl: {},
+    groupBy: 'hero', groupKey: s => s, localStorage: { setItem: (_, value) => { state.saved = value } },
+    savedItem: () => state.saved, setFolded: update => { state.folded = update(state.folded) },
+    setAllTags() {}, loadTags() {}, console: { error() {} }, setFilterTag: f => { state.filterTag = typeof f === 'function' ? f(state.filterTag) : f },
+  }
+  const actions = vm.runInNewContext(code + '\n;({handleKeyDown, executeDeleteTag, onKey, down, keys, esc, fold, foldIdsOf, readFolded, NO_HERO})', state)
+  const original = globalThis.document
+  try {
+    globalThis.document = doc
+    const press = (key, ctrlKey = false, shiftKey = false) => {
+      const e = { key, ctrlKey, shiftKey, target: doc.activeElement, currentTarget: card, nativeEvent: {},
+        preventDefault() { this.defaultPrevented = true }, stopPropagation() { this.stopped = true } }
+      actions.down(e)
+      if (doc.documentElement.dataset.view === 'home') actions.onKey(e)
+      if (open) actions.esc(e)
+      if (!e.stopped && open && [cancel, yes].includes(e.target)) actions.keys(e)
+      if (!e.stopped) actions.handleKeyDown(e)
+      return effects.splice(0)
+    }
+    for (const checked of [['A'], ['A', 'B']]) {
+      state.selectedMods = new Set(checked)
+      open = true
+      cancel.focus()
+      assert.deepEqual(press('Delete'), [])
+      assert.deepEqual(press('e', true), [])
+      assert.deepEqual(press('ArrowUp', true, true), [])
+      assert.deepEqual(press('Enter'), [])
+      assert.deepEqual(press('Tab'), [])
+      assert.equal(doc.activeElement, yes)
+      press('Tab', false, true)
+      assert.equal(doc.activeElement, cancel)
+      assert.deepEqual(press('Escape'), ['cancel'])
+      doc.activeElement = { closest: () => heading }
+      assert.deepEqual(press('Delete'), [])
+      assert.deepEqual(press('e', true), [])
+      doc.documentElement.dataset.view = 'home'
+      assert.deepEqual(press('Delete'), [])
+      open = false
+      assert.deepEqual(press('Delete'), ['remove card'])
+      doc.documentElement.dataset.view = 'library'
+    }
+    for (const viewed of [null, { path: 'viewed' }]) for (const checked of [[], ['A'], ['A', 'B']]) {
+      state.selectedMod = viewed
+      state.selectedMods = new Set(checked)
+      hover = { dataset: { modPath: 'row', builtin: '' } }
+      assert.deepEqual(press('Delete'), ['Built-in mods are not deleted'])
+      assert.deepEqual([...state.selectedMods], checked)
+      for (const modPath of ['A', 'other']) {
+        hover = { dataset: { modPath } }
+        assert.deepEqual(press('Delete'), [modPath])
+      }
+      hover = null
+      const target = checked.length ? checked[0] : viewed?.path
+      assert.deepEqual(press('Delete'), checked.length > 1 || !target ? [] : [target])
+    }
+    state.selectedMods = new Set(['builtin'])
+    assert.deepEqual(press('Delete'), ['Built-in mods are not deleted'])
+    state.selectedMods = new Set()
+    heading = true
+    assert.deepEqual(press('Delete'), [])
+    assert.deepEqual(press('e', true), ['toggle'])
+  } finally { globalThis.document = original }
+
+  for (const name of ['No Hero', 'No hero']) {
+    state.saved = JSON.stringify(['hero:' + name, 'group:kept'])
+    state.folded = actions.readFolded()
+    const ids = actions.foldIdsOf(actions.NO_HERO)
+    assert.ok(ids.some(id => state.folded.has(id)))
+    actions.fold(['group:other'])
+    state.folded = actions.readFolded()
+    assert.ok(state.folded.has('hero:none'))
+    actions.fold(['group:other'])
+    actions.fold(ids)
+    assert.deepEqual([...actions.readFolded()], ['group:kept'])
+    actions.fold(ids)
+    assert.ok(actions.readFolded().has('hero:none'))
+  }
+
+  const display = declarations('components/ModsList.tsx', ['tags', 'MAX_VISIBLE_TAGS', 'visibleTags'])
+  const visible = () => [...vm.runInNewContext(display + '\n;visibleTags', { mod: state.mods[0], toTagArray })]
+  rows.setRowHooks({ rows: update => { state.mods = update(state.mods) } })
+  try {
+    for (const reject of [false, true]) for (const switchFilter of [false, true]) {
+      state.mods = [{ path: 'A', custom_tags: ['Alpha', 'Zulu'] }]
+      state.filterTag = 'Alpha'
+      let finish
+      state.invoke = () => new Promise((resolve, fail) => { finish = reject ? () => fail('refused') : resolve })
+      const deleting = actions.executeDeleteTag('Alpha')
+      assert.equal(state.filterTag, 'Alpha')
+      if (switchFilter) state.filterTag = 'Zulu'
+      const add = rows.changeRows(state.mods, [{ path: 'A', set: { custom_tags: ['Bravo', 'Zulu'] } }])
+      assert.deepEqual(visible(), ['Bravo', 'Zulu'])
+      add.done()
+      finish()
+      await deleting
+      assert.deepEqual(visible(), reject ? ['Alpha', 'Bravo', 'Zulu'] : ['Bravo', 'Zulu'])
+      assert.equal(state.filterTag, switchFilter ? 'Zulu' : reject ? 'Alpha' : '')
+      rows.withPending(state.mods)
+    }
+  } finally { rows.setRowHooks(null) }
+  console.log('Library keyboard, folded groups, visible tags, and filter changes passed')
+}

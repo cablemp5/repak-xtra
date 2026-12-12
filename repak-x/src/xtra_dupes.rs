@@ -467,7 +467,7 @@ pub fn leave_out_installed(root: &Path, mods: &mut Vec<crate::install_mod::Insta
         }
         match c.same {
             Some(p) => {
-                same.push(serde_json::json!({ "name": m.mod_name, "path": p, "source": m.source }));
+                same.push(serde_json::json!({ "name": m.mod_name, "path": p, "source": m.source, "index": m.request_index }));
                 false
             }
             None => {

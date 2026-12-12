@@ -1,5 +1,5 @@
 // repakxtra: the Sounds tab: drop audio on a slot or a folder, then Install builds one pak from the filled slots
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type React from 'react'
 import { createPortal } from 'react-dom'
 import { invoke } from '@tauri-apps/api/core'
@@ -215,18 +215,44 @@ function PresetMenu({ anchor, current, playing, onPick, onHear, onClose }: { anc
     </div>, document.body)
 }
 
-export type SoundsProps = Pick<LoadoutProps, 'alert' | 'blocked'> & { onInstall: (path: string) => Promise<void>
-  /** Puts the made mod in place of an installed one of the same name, as the KO Editor's Replace does */
-  onReplace: (oldPath: string, path: string) => Promise<void> }
+type FileStamp = { size: number; modified: number; volume: number; file: string }
+export type SoundStamp = FileStamp & { parts: (FileStamp | null)[] }
+type Replacement = { name: string; path: string; expect: SoundStamp }
+export type SoundsProps = Pick<LoadoutProps, 'alert' | 'blocked'> & {
+  mods: { path: string }[]
+  folder: string
+  onInstall: (path: string) => Promise<void>
+  onReplace: (oldPath: string, path: string, expect: SoundStamp) => Promise<void>
+}
 
 const NAME_KEY = 'repakxtra.soundsName'
 /** The name as xtra_sounds.rs mod_stem files it, lowercased: an installed mod with this stem is the one Install would duplicate */
 export const soundStem = (name: string) => (name.replace(/[^A-Za-z0-9 _-]/g, '').trim().split(/\s+/).join(' ') || 'Custom sounds').toLowerCase()
-const stemOf = (p: string) => (p.split(/[\\/]/).pop() ?? '').replace(/(\.pak)?\.(pak|utoc|ucas|bak_repak|pak_disabled)$/i, '').replace(/(_\d+)?_P$/i, '').toLowerCase()
+const stemOf = (p: string) => (p.split(/[\\/]/).pop() ?? '').replace(/^!/, '').replace(/(\.pak)?\.(pak|utoc|ucas|bak_repak|pak_disabled)$/i, '').replace(/(_\d+)?_P$/i, '').toLowerCase()
 console.assert(soundStem('  My  kill/sounds! v2 ') === 'my killsounds v2' && soundStem('?!') === 'custom sounds', 'the same stem as mod_stem')
 console.assert(stemOf('C:\\m\\~mods\\Custom sounds_9999999_P.pak') === 'custom sounds', 'an installed sound mod reads back to its stem')
 
-export default function SoundsScreen({ alert, blocked, onInstall, onReplace }: SoundsProps) {
+function spareName(paths: string[]) {
+  const stems = new Set(paths.map(stemOf))
+  let n = 1
+  while (stems.has(`sound mod ${n}`)) n++
+  return `Sound Mod ${n}`
+}
+
+export async function soundTarget(typed: string, current: () => boolean) {
+  const paths = await invoke<string[]>('sounds_installed')
+  if (!current()) return
+  if (!typed.trim()) return { name: spareName(paths) }
+  const stem = soundStem(typed)
+  const path = paths.find(p => stemOf(p) === stem)
+  if (!path) return { name: typed }
+  const expect = await invoke<SoundStamp | null>('xtra_file_stamp', { path })
+  if (!current()) return
+  if (!expect) throw new Error('The installed copy could not be read.')
+  return { name: typed, replace: { name: typed, path, expect } }
+}
+
+export default function SoundsScreen({ alert, blocked, mods, folder, onInstall, onReplace }: SoundsProps) {
   useHeroImages()
   const shown = useView() === 'sounds'
   const [group, setGroup] = useState(GROUPS[0].id)
@@ -485,40 +511,49 @@ export default function SoundsScreen({ alert, blocked, onInstall, onReplace }: S
 
   const count = Object.keys(st.names).length
   const [typed, setName] = useState(() => savedItem(NAME_KEY) ?? '')
-  // an empty field makes the first Sound Mod N no installed mod has yet
-  const [spare, setSpare] = useState('Sound Mod 1')
-  const findSpare = useCallback(() => void invoke<{ path: string }[]>('get_pak_files').then(installed => {
-    const stems = new Set(installed.map(m => stemOf(m.path)))
-    let n = 1
-    while (stems.has(soundStem(`Sound Mod ${n}`))) n++
-    setSpare(`Sound Mod ${n}`)
-  }).catch(() => {}), [])
-  useEffect(findSpare, [findSpare])
-  const name = typed.trim() ? typed : spare
-  const [taken, setTaken] = useState<string | null>(null) // the installed mod under this name: Install asks before replacing it
+  const spare = useMemo(() => shown && !typed.trim() ? spareName(mods.map(m => m.path)) : '', [mods, shown, typed])
+  const [taken, setTaken] = useState<Replacement | null>(null)
   const installBtn = useRef<HTMLButtonElement>(null)
-  /** `replace`: the installed mod's file the made one goes in place of. */
-  const make = async (replace?: string) => {
+  const pending = useRef(false)
+  const revision = useRef(0)
+  const why = blocked ? 'Close Marvel Rivals first' : clearing ? 'Wait for the sounds being cleared' : importing ? 'Wait for the sounds being read'
+    : !count ? 'Change a sound first' : null
+  useLayoutEffect(() => {
     setTaken(null)
-    if (!replace) { // a remake never lands beside the last one as a (1) copy
-      const installed = await invoke<{ path: string }[]>('get_pak_files').catch(() => [])
-      const hit = installed.find(m => stemOf(m.path) === soundStem(name))
-      if (hit) { setTaken(hit.path); cue('warning'); return }
-    }
-    setMaking('Encoding sounds')
+    return () => { revision.current++ }
+  }, [shown, folder, why])
+  const make = async (replace?: Replacement) => {
+    if (pending.current || !shown || why || (replace && replace.name !== typed)) return
+    pending.current = true
+    const id = ++revision.current
+    const current = () => id === revision.current
+    setTaken(null)
     try {
-      // after what was saved or cleared so far, before anything since: what it builds is what the screen shows
-      const made = await inOrder(async () => { await refresh(); return invoke<string>('sounds_make', { name }) })
-      await (replace ? onReplace(replace, made) : onInstall(made))
-      findSpare()
+      let name = typed
+      if (!replace) {
+        setMaking('Checking name')
+        try {
+          const target = await soundTarget(typed, current)
+          if (!target || !current()) return
+          if (target.replace) { setTaken(target.replace); cue('warning'); return }
+          name = target.name
+        } catch (e) {
+          if (current()) alert.warning('Could not check installed mods', e instanceof Error ? e.message : String(e),
+            { action: { label: 'Try again', onClick: () => { if (current()) installBtn.current?.click() } } })
+          return
+        }
+      }
+      setMaking('Encoding sounds')
+      const made = await inOrder(async () => { await refresh(); return current() ? invoke<string>('sounds_make', { name }) : null })
+      if (made && current()) await (replace ? onReplace(replace.path, made, replace.expect) : onInstall(made))
+      else if (!current()) alert.warning('Sound mod not installed', 'The editor changed during encoding. Check your choices and press Install again.')
     } catch (e) {
       cue('warning'); alert.warning('Could not make the sound mod', e instanceof Error ? e.message : String(e))
     } finally {
+      pending.current = false
       setMaking(null)
     }
   }
-  const why = blocked ? 'Close Marvel Rivals first' : clearing ? 'Wait for the sounds being cleared' : batches || Object.keys(reading).length ? 'Wait for the sounds being read'
-    : !count ? 'Change a sound first' : null
   const words = (t: string) => ` ${t.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()} ` // spaces kept: "overtime" is not "over time"
   const q = words(query).trim()
   const groupOf = (s: Slot) => GROUPS.find(g => g.id === s.group)?.name ?? ''
@@ -544,9 +579,9 @@ export default function SoundsScreen({ alert, blocked, onInstall, onReplace }: S
             text={count === 1 ? "Clear your sound? Its slot plays the game's own again." : `Clear all ${count} sounds? Their slots play the game's own again.`} />}
           <label className="ko-label" htmlFor="snd-name">Name</label>
           <input id="snd-name" className="ko-input" value={typed} placeholder={spare} maxLength={60} onKeyDown={e => e.stopPropagation()}
-            onChange={e => { setName(e.target.value); setTaken(null); localStorage.setItem(NAME_KEY, e.target.value) }} />
-          {taken && !making && <ConfirmRow anchor={installBtn} danger={false} yes="Replace" onYes={() => void make(taken)} onNo={() => { setTaken(null); cue('close') }}
-            text={`A mod named ${name.trim()} is already installed. Replace it?`} />}
+            onChange={e => { revision.current++; setName(e.target.value); setTaken(null); localStorage.setItem(NAME_KEY, e.target.value) }} />
+          {taken && !making && !why && <ConfirmRow anchor={installBtn} danger={false} yes="Replace" onYes={() => void make(taken)} onNo={() => { setTaken(null); cue('close') }}
+            text={`Replace ${taken.name.trim()}?`} why={taken.path} />}
           <button type="button" ref={installBtn} className={`lo-text-btn ko-install${making ? ' is-working' : why ? ' is-locked' : ' is-primary'}`}
             onClick={() => { if (!making) void make() }} aria-busy={Boolean(making)} aria-disabled={!making && Boolean(why)} disabled={Boolean(making) || Boolean(why)}
             title={why ?? 'Build a mod with every sound you added, then choose how to install it'} aria-describedby={why && !making ? makeWhyId : undefined}>
@@ -563,12 +598,12 @@ export default function SoundsScreen({ alert, blocked, onInstall, onReplace }: S
         {RAIL.map(sec => (
           <div key={sec.label} className="snd-rail-section">
             <span className="snd-rail-label" id={`snd-rail-${sec.label.replace(/\W+/g, '-')}`}>{sec.label}</span>
-            <div className="snd-groups" role="tablist" aria-orientation="vertical" aria-labelledby={`snd-rail-${sec.label.replace(/\W+/g, '-')}`}>
+            <div className="snd-groups" role="group" aria-labelledby={`snd-rail-${sec.label.replace(/\W+/g, '-')}`}>
               {sec.groups.map(g => {
                 const all = SLOTS.filter(s => s.group === g.id)
                 const done = all.filter(s => st.names[s.id]).length
                 return (
-                  <button key={g.id} type="button" role="tab" aria-selected={g.id === group && !q} className={`snd-group${g.id === group && !q ? ' is-active' : ''}`} onClick={() => { setGroup(g.id); setQuery('') }}>
+                  <button key={g.id} type="button" aria-pressed={g.id === group && !q} className={`snd-group${g.id === group && !q ? ' is-active' : ''}`} onClick={() => { setGroup(g.id); setQuery('') }}>
                     <span className="snd-group-name">{g.name}</span>
                     <span className={`lo-group-count${done ? ' is-some' : ''}`}><Num id={`snd-${g.id}`} value={done} />/{all.length}</span>
                   </button>
