@@ -82,7 +82,7 @@ export async function initHeroImages(): Promise<void> {
   if (!initPromise) {
     initPromise = (async () => {
       const cachedCount = await loadCache()
-      loaded = true
+      if (!loaded) { loaded = true; notify() }
 
       try {
         const result = await invoke<HeroSyncResult>('sync_hero_images', { force: false })
@@ -120,12 +120,14 @@ const askedGame = new Set<string>()
 // only real heroes: an unknown id from a mod's metadata must not start a game extraction
 const knownHeroes = new Set(characterDataStatic.map(c => c.id))
 let loaded = false
+export const hasGamePortraitFallback = (id: string) => id !== FALLBACK_HERO_ID && knownHeroes.has(id)
 function logoFromGame(id: string) {
-  if (!loaded || askedGame.has(id) || id === FALLBACK_HERO_ID || !knownHeroes.has(id)) return
+  if (!loaded || askedGame.has(id) || !hasGamePortraitFallback(id)) return
   askedGame.add(id)
   void invoke<{ logo: string }>('xtra_ko_hero_portrait', { hero: id })
     .then(p => invoke<ArrayBuffer>('xtra_ko_file', { path: p.logo }))
     .then(bytes => {
+      if (images[id]) return
       gameLogos[id] = URL.createObjectURL(new Blob([bytes], { type: 'image/png' }))
       images = { ...images, [id]: gameLogos[id] }
       notify()

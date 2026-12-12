@@ -10,8 +10,9 @@ use crate::vfx_updater::uasset_tool::{run_vfx_uat_request, VfxUatRequest};
 use crate::AppState;
 
 const WIDGETS: &str = "Marvel/Content/Marvel/UI/Blueprints/Battle/Custom/";
-/// One extraction at a time: they share the cache folders, and a second one would delete what the first is reading.
+/// Serialize each cache separately. build_dir only sweeps folders of the same kind.
 static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+static LOGOS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn root() -> PathBuf {
     std::env::temp_dir().join("repak-x").join("ko")
@@ -215,8 +216,13 @@ pub async fn xtra_ko_load(window: Window, usmap_path: String, widget: String, st
     if !done.exists() {
         let _ = std::fs::remove_dir_all(&base);
         step(1);
-        // with its dependencies: the materials and textures it draws, and the schemas its JSON needs to convert back
-        extract(&paks, &ex, vec![widget.clone()], true).await?;
+        // Prepare the JSON converter while the command line extracts the widget and its dependencies.
+        let (assets, session) = tokio::join!(
+            extract(&paks, &ex, vec![widget.clone()], true),
+            crate::vfx_updater::uasset_tool::ensure_vfx_uat_session(Path::new("")),
+        );
+        assets?;
+        session?;
         let mut files = Vec::new();
         uassets(&ex, &mut files);
         let ui = |p: &PathBuf, dir: &str| rel(&ex, p).starts_with(&format!("Marvel/Content/Marvel/UI/{dir}/"));
@@ -363,7 +369,7 @@ fn game_index(paks: &Path, generation: u64) -> Option<Arc<crate::xtra_iostore_re
 async fn hero_portrait(hero: String, state: &State<'_, Arc<Mutex<AppState>>>) -> Result<KoPortrait, String> {
     let rel = hero_logo_asset(&hero)?;
     let usmap = crate::vfx_updater::commands::saved_usmap_path().ok_or("No game mappings are available to read the hero logo.")?;
-    let _one = ONE.lock().await;
+    let _logos = LOGOS.lock().await;
     hero_logo(&paks(state)?, &usmap, hero, rel).await
 }
 

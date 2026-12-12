@@ -36,16 +36,32 @@ const useCallback = (fn, deps) => {
 }
 const stable = Object.fromEntries(['picked', 'usmap', 'paks', 'originals', 'keepName', 'safety', 'needs', 'actNeeds', 'keepEncrypted', 'addLog'].map(k => [k, {}]))
 const run = declaration('src/custom/vfx/VfxUpdaterWindow.tsx', 'run')
-const render = repairPolicy => vm.runInNewContext(compile(`globalThis.result = ${run}`), { ...stable, repairPolicy, useCallback })
+const scanning = { current: true }
+const render = (repairPolicy, listedAt = 1, incomplete = false) => vm.runInNewContext(compile(`globalThis.result = ${run}`), {
+  incomplete, scanVersion: { current: 0 },
+  ...stable, repairPolicy, useCallback, scanning, listedAt, reload: 1, asking: { current: false }, deletingRef: { current: null },
+  get modsRef() { throw new Error('Repair started while the scan or its final list was pending') },
+})
+await render('strict')()
+scanning.current = false
+await render('strict', 0)()
+await render('strict', 1, true)()
 const strictRun = render('strict')
 assert.equal(render('strict'), strictRun)
 assert.notEqual(render('bestEffort'), strictRun, 'switching policy must update the callback before Update is clicked')
 
 const quick = declaration('src/custom/vfx/quick.ts', 'updateVfxModInPlace')
+{
+  let warned = false
+  const scope = { nameOf: () => 'Fixture', scanPending: () => true }
+  vm.runInNewContext(compile(`globalThis.update = (${quick})`), scope)
+  await scope.update({ path: 'Fixture.pak' }, { warning() { warned = true } })
+  assert.equal(warned, true, 'a right-click waits for the scan to finish too')
+}
 for (const kind of [undefined, 'unknown', 'broken', 'vfx', 'risky']) {
   let options
   const scope = {
-    runOp: async (_what, op) => ({ value: await op() }), ENCRYPTED: 'Encrypted: ',
+    runOp: async (_what, op) => ({ value: await op() }), ENCRYPTED: 'Encrypted: ', scanPending: () => false,
     reserved: false, nameOf: () => 'Fixture', newRunToken: () => 'fixture', findUsmap: async () => 'fixture.usmap',
     runLock: async () => null, opText: String, claimRun: async () => true, setUpdating() {}, readOriginals: () => 'off', readNaming: () => 'broken', readSafeOff: () => true, readSafety: () => 'trash', readKeepEncrypted: () => false, readRepairPolicy: () => 'bestEffort',
     readFilter: () => ({}), verdictOf: () => kind ? { kind } : undefined, rawVerdictOf: () => kind ? { kind } : undefined, utocOf: p => p + '.utoc', STEPS: ['Read'],
@@ -62,7 +78,7 @@ for (const kind of [undefined, 'unknown', 'broken', 'vfx', 'risky']) {
   const asked = []
   let fixed = false
   const scope = {
-    runOp: async (what, op) => { asked.push(what); return { value: await op() } }, ENCRYPTED: 'Encrypted: ',
+    runOp: async (what, op) => { asked.push(what); return { value: await op() } }, ENCRYPTED: 'Encrypted: ', scanPending: () => false,
     reserved: false, nameOf: () => 'Fixture', newRunToken: () => 'fixture', findUsmap: async () => 'fixture.usmap',
     runLock: async () => null, opText: String, claimRun: async () => true, setUpdating() {}, readOriginals: () => 'off', readNaming: () => 'broken', readSafeOff: () => true, readSafety: () => 'trash', readKeepEncrypted: () => false, readRepairPolicy: () => 'bestEffort',
     readFilter: () => ({}), verdictOf: () => undefined, rawVerdictOf: () => undefined, utocOf: p => p + '.utoc', STEPS: ['Read'], NEVER_TOUCH: 'never', NEVER_UNSURE: 'unsure',

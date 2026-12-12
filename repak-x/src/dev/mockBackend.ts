@@ -98,6 +98,13 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
         data.mods.forEach((m: any) => { m.custom_tags = (m.custom_tags ?? []).filter((t: string) => t !== args?.tag) })
         return null
       case 'add_tag_to_catalog': if (!data.tags.includes(args?.tag)) data.tags = [...data.tags, args?.tag].sort(); return null
+      case 'change_mod_tags':
+        for (const [path, tags] of args?.changes ?? []) {
+          const mod = data.mods.find((m: any) => m.path === path)
+          if (args?.add) data.tags = [...new Set([...data.tags, ...tags])].sort()
+          if (mod) mod.custom_tags = args?.add ? [...new Set([...(mod.custom_tags ?? []), ...tags])].sort() : (mod.custom_tags ?? []).filter((t: string) => !tags.includes(t))
+        }
+        return null
       case 'add_custom_tag': {
         const mod = data.mods.find((m: any) => m.path === args?.modPath)
         if (mod && !(mod.custom_tags ?? []).includes(args?.tag)) mod.custom_tags = [...(mod.custom_tags ?? []), args?.tag]
@@ -451,7 +458,7 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
         return args?.judged ? { verdicts: list, judged: args?.modPaths ?? [] } : list
       }
       // VFX-named mods stand in for the VFX type, and UI-named ones for the UI mods group
-      case 'xtra_vfx_mods': return { problems: [], mods: data.mods.filter((m: any) => /vfx|(^|[^a-z])ui([^a-z]|$)/i.test(m.path) && !/_BROKEN(_\d+)?_P\./i.test(m.path)).map((m: any) => ({
+      case 'xtra_vfx_mods': return { problems: [], all: data.mods, mods: data.mods.filter((m: any) => /vfx|(^|[^a-z])ui([^a-z]|$)/i.test(m.path) && !/_BROKEN(_\d+)?_P\./i.test(m.path)).map((m: any) => ({
         ...(/vfx/i.test(m.path) ? {} : { materials: true, ui: true }), path: m.path, utoc: m.utoc_path || m.path.replace(/\.(pak|bak_repak)$/i, '.utoc'), enabled: m.enabled, hero: m.character_name ?? null, modified: m.modified_date ?? 0,
         name: m.custom_name || m.path.split(/[\\/]/).pop().replace(/\.[^.]+$/, '').replace(/(_\d+)?_P$/i, '') })) }
       case 'xtra_made_mods': return []

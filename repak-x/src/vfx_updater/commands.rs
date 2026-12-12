@@ -512,6 +512,9 @@ fn is_in_managed_dir(path: &str) -> bool {
 ///   managed file always becomes the active selection and is persisted.
 #[tauri::command]
 pub async fn vfx_check_usmap_update(force: bool) -> Result<VfxUsmapUpdateResult, String> {
+    // Read the selection after any earlier download has finished saving it.
+    static CHECK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _check = CHECK.lock().await;
     let mut settings = read_vfx_settings_internal();
 
     // repakxtra: automatic checks ask GitHub at most hourly, or every 5 minutes while the saved USMAP is older than the game

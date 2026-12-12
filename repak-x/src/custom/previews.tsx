@@ -64,6 +64,7 @@ const dropCached = (key: string) => {
   if (s) { URL.revokeObjectURL(s); coverStills.delete(u.url) }
   const t = thumbs.get(key)
   if (t && t.url !== u?.url) { URL.revokeObjectURL(t.url); videoUrls.delete(t.url); loopClips.delete(t.url); boosted.delete(t.url) }
+  if (t) clipStills.delete(t.url)
   thumbs.delete(key)
   thumbLoads.delete(key)
   urls.delete(key)
@@ -274,9 +275,9 @@ export const noPreviewPossible = (l: { on: string[] }) => l.on.length > 0 && l.o
 /** The preview names a loadout member may be cached under (previews are by file name, which keeps a priority-zero "!"). */
 const namesOf = (k: string) => { const n = memberName(k); return n.startsWith('!') ? [n] : [n, `!${n}`] }
 /** a loadout's combined render, with the mods it shows and was rendered for; undefined until read, once per revision */
-export function useCovers(setKey: string): Covers | undefined {
+export function useCovers(setKey: string, visible = true): Covers | undefined {
   usePreviewVersion()
-  const rev = revs.get(setKey)
+  const rev = visible ? revs.get(setKey) : undefined
   const cached = covers.get(setKey)
   useEffect(() => {
     if (rev === undefined || covers.get(setKey)?.rev === rev || coverLoads.get(setKey)?.rev === rev) return
@@ -414,20 +415,23 @@ const clipWidth = () => {
   const card = document.querySelector('.lo-card-image')?.clientWidth ?? 0
   return card ? Math.min(THUMB_W, Math.ceil(card * devicePixelRatio / 32) * 32) : THUMB_W
 }
-async function keptClip(blob: Blob, boost: string): Promise<Blob | null> {
+async function fingerprint(blob: Blob) {
+  const sha = new Uint8Array(await crypto.subtle.digest('SHA-1', await blob.arrayBuffer()))
+  return [...sha].map(x => x.toString(16).padStart(2, '0')).join('')
+}
+async function keptCopy(hash: string | undefined, width: number, boost: string, make: () => Promise<Blob | null>, still = false): Promise<Blob | null> {
   let cache: Cache | undefined, name = ''
-  const width = clipWidth()
   try {
-    const sha = new Uint8Array(await crypto.subtle.digest('SHA-1', await blob.arrayBuffer()))
-    name = `/clip/${[...sha].map(x => x.toString(16).padStart(2, '0')).join('')}-${width}-${encodeURIComponent(boost)}`
-    cache = await caches.open(CLIPS)
+    if (!hash) return make()
+    name = `/clip/${hash}-${width}-${encodeURIComponent(boost)}`
+    cache = await caches.open(still ? 'repakxtra-stills-1' : CLIPS)
     const hit = await cache.match(name)
     if (hit) return await hit.blob()
   } catch { cache = undefined }
-  const clip = await smallClipAway(blob, width, boost)
+  const clip = await make()
   if (clip && cache) {
     const c = cache
-    void c.put(name, new Response(clip, { headers: { 'content-type': clip.type || 'video/webm' } }))
+    void c.put(name, new Response(clip, { headers: { 'content-type': clip.type || (still ? 'image/webp' : 'video/webm') } }))
       .then(() => c.keys()).then(keys => { if (keys.length > CLIPS_MOST) return Promise.all(keys.slice(0, 50).map(k => c.delete(k))) })
       .catch(() => undefined)
   }
@@ -452,16 +456,22 @@ function loadThumb(key: string, rev: number): Promise<string | null | undefined>
       // an animated WebP would freeze as its first-frame copy, so the full one plays and its first-frame copy holds while the grid scrolls
       const animated = new TextDecoder().decode(head.subarray(12, 16)) === 'VP8X' && (head[20] & 0x02) !== 0
       const boost = isKoPreview(key) ? '' : BOOST // a kit render: the boost its picture gets is drawn into the copy
-      const small = await smallCopyAway(blob, THUMB_W, animated, animated ? '' : boost) // in a worker: thumbWorker.ts
+      const hash = animated ? await fingerprint(blob).catch(() => undefined) : undefined
+      const width = animated ? clipWidth() : 0
+      const clip = animated ? keptCopy(hash, width, boost, () => smallClipAway(blob, width, boost)).catch(() => null) : null
+      const make = () => smallCopyAway(blob, THUMB_W, animated, animated ? '' : boost)
+      const small = animated ? await keptCopy(hash, THUMB_W, '', make, true) : await make()
       if (small) {
         const copy = URL.createObjectURL(small)
         if (!animated) { url = copy; if (boost) boosted.add(copy) }
-        else if (urls.get(key)?.url === full) { coverStills.set(full, copy); void decode(copy) } // ready before a scroll asks
+        else if (urls.get(key)?.url === full) { coverStills.set(full, copy); url = copy; void decode(copy) }
         else URL.revokeObjectURL(copy) // the preview changed meanwhile
       }
       // an animated one also gets a card-sized looping video, kept between launches: making them all took 15 s of each launch
-      if (animated) void keptClip(blob, boost).then(clip => {
-        if (!clip || thumbs.get(key)?.url !== full || revs.get(key) !== rev) return // changed meanwhile, or no encoder
+      if (clip) void p.then(ready => ready ? clip : undefined).then(clip => {
+        if (clip === undefined) return
+        if (thumbs.get(key)?.url !== url || revs.get(key) !== rev) return
+        if (!clip) { thumbs.set(key, { rev, url: full }); notify(); return }
         const u = URL.createObjectURL(clip)
         videoUrls.add(u); loopClips.add(u); if (boost) boosted.add(u)
         const still = coverStills.get(full)

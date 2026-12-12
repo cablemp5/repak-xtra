@@ -1402,14 +1402,18 @@ fn judge_checked(path: &str, mut facts: Facts<'_>, game: &GameAssets, unknown: O
 
 /// The checks' "not known" for `utoc` goes (every decoder's): a later check settled it without a badge.
 pub(crate) fn forget_uncertain(utoc: &Path) {
+    forget_checks(&checked_store(), &HashSet::from([checked_key(utoc)]));
+}
+
+fn forget_checks(store: &Path, keys: &HashSet<String>) {
+    if keys.is_empty() { return; }
     let _one = CHECKED_WRITING.lock().unwrap_or_else(|e| e.into_inner());
-    let (store, key) = (checked_store(), checked_key(utoc));
-    let mut all = load_checked(&store);
+    let mut all = load_checked(store);
     let before = all.len();
-    all.retain(|k, c| (c.unknown.is_none() && !c.needs_layout_check()) || !k.strip_prefix(key.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with('|')));
+    all.retain(|k, c| c.finding().is_some() || !keys.contains(k.split('|').next().unwrap_or_default()));
     if all.len() != before {
-        if let Err(e) = save_checked(&store, &all) {
-            log::warn!("[vfx check] {}: {e}", utoc.display());
+        if let Err(e) = save_checked(store, &all) {
+            log::warn!("[vfx check] {}: {e}", store.display());
         }
     }
 }
@@ -1722,10 +1726,10 @@ pub fn xtra_vfx_outcomes(mod_paths: Vec<String>, state: State<'_, Arc<Mutex<AppS
 }
 
 /// Drops every record of `utocs` (checked_key, any decoder) from the JSON store at `store`. How many went.
-fn forget_in(store: &Path, utocs: &[String]) -> usize {
+fn forget_in(store: &Path, utocs: &HashSet<String>) -> usize {
     let Some(mut all) = std::fs::read_to_string(store).ok().and_then(|t| serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&t).ok()) else { return 0 };
     let before = all.len();
-    all.retain(|k, _| !utocs.iter().any(|key| k.strip_prefix(key.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with('|'))));
+    all.retain(|k, _| !utocs.contains(k.split('|').next().unwrap_or_default()));
     let gone = before - all.len();
     if gone > 0 {
         let _ = std::fs::write(store, serde_json::Value::Object(all).to_string());
@@ -1748,11 +1752,8 @@ pub async fn xtra_scan_forget(mod_paths: Vec<String>) -> Result<usize, String> {
 fn scan_forget(mod_paths: Vec<String>) -> usize {
     let forgotten: HashSet<PathBuf> = mod_paths.iter().map(|p| companion(Path::new(p), "utoc")).collect();
     UNNAMED.lock().unwrap_or_else(|e| e.into_inner()).retain(|(u, ..), _| !forgotten.contains(u));
-    let utocs: Vec<String> = mod_paths.iter().map(|p| checked_key(&companion(Path::new(p), "utoc"))).collect();
-    // and an earlier "not known": the fresh check decides again (an outdated finding is rewritten by what it finds)
-    for p in &mod_paths {
-        forget_uncertain(&companion(Path::new(p), "utoc"));
-    }
+    let utocs: HashSet<String> = forgotten.iter().map(|p| checked_key(p)).collect();
+    forget_checks(&checked_store(), &utocs);
     crate::xtra_unjudged::forget(&utocs);
     [crate::xtra_vfx_check::scan_store(), crate::xtra_layout::store(), crate::xtra_niagara::layout_store(), crate::xtra_unjudged::store(), crate::xtra_anims::store()]
         .iter()
@@ -2401,8 +2402,25 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = dir.path().join("s.json");
         std::fs::write(&store, r#"{"c:/m/a_p.utoc|x":1,"c:/m/a_p.utoc":2,"c:/m/a_p.utoc|9|8|y":3,"c:/m/a_p2.utoc|x":4}"#).unwrap();
-        assert_eq!(forget_in(&store, &[checked_key(Path::new(r"C:\m\A_P.utoc"))]), 3);
+        assert_eq!(forget_in(&store, &HashSet::from([checked_key(Path::new(r"C:\m\A_P.utoc"))])), 3);
         assert_eq!(std::fs::read_to_string(&store).unwrap(), r#"{"c:/m/a_p2.utoc|x":4}"#, "a name that only starts the same stays");
+    }
+
+    #[test]
+    fn fresh_scan_keeps_confirmed_results_and_other_mods() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path().join("checks.json");
+        let mut records = HashMap::new();
+        let c: Checked = serde_json::from_str(r#"{"game":1,"size":2,"modified":3,"outdated":true}"#).unwrap();
+        records.insert("a.utoc|confirmed".to_owned(), c.clone());
+        records.insert("a.utoc|old|decoder".to_owned(), Checked { old_layout: true, ..c.clone() });
+        for k in ["a.utoc", "b.utoc|x", "b2.utoc|x"] {
+            records.insert(k.to_owned(), Checked { unknown: Some("waiting".into()), ..c.clone() });
+        }
+        save_checked(&store, &records).unwrap();
+        forget_checks(&store, &HashSet::from(["a.utoc".into(), "b.utoc".into()]));
+        records.retain(|k, _| k == "a.utoc|confirmed" || k == "b2.utoc|x");
+        assert_eq!(load_checked(&store), records);
     }
 
     #[test]

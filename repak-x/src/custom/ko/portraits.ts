@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { getHeroImageById, useHeroImages } from '../../utils/heroImages'
+import { getHeroImageById, hasGamePortraitFallback, useHeroImages } from '../../utils/heroImages'
 
 type Portrait = { hero: string; logo: string }
 
@@ -15,7 +15,7 @@ export function useKoHeroPortraits(heroes: readonly { id: string }[] | null) {
   useEffect(() => { live.current = true; return () => { live.current = false; urls.current.forEach(url => URL.revokeObjectURL(url)); urls.current = []; asked.current.clear() } }, [])
   useEffect(() => {
     for (const hero of heroes ?? []) {
-      if (getHeroImageById(hero.id) || asked.current.has(hero.id)) continue
+      if (getHeroImageById(hero.id) || hasGamePortraitFallback(hero.id) || asked.current.has(hero.id)) continue
       asked.current.add(hero.id)
       void invoke<Portrait>('xtra_ko_hero_portrait', { hero: hero.id }).then(async portrait => {
         const bytes = await invoke<ArrayBuffer>('xtra_ko_file', { path: portrait.logo })

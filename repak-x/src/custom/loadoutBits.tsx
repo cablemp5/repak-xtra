@@ -36,10 +36,10 @@ const rank = (c?: string | null) => { const i = TYPE_ORDER.indexOf(c ?? ''); ret
 
 /** a loadout's generated previews in order: animations, combined render, other mods; Older render when made for other mods */
 type Slide = { key: string; label: string; older?: boolean; keys?: string[] }
-function usePreviewSlides(p: LoadoutProps, l: Loadout) {
-  usePreviewVersion()
+function usePreviewSlides(p: LoadoutProps, l: Loadout, visible: boolean): [Slide[], string[]] {
   const set = previewSetKey(l.id)
-  const info = useCovers(set)
+  const info = useCovers(set, visible)
+  if (!visible) return [[], []]
   const byKey = modsByKey(p.mods)
   // Previews are cached by name (nameKey), not by member key: each member's preview is its mod's, by that mod's name
   const members = [...new Set(l.on.map(displayName))]
@@ -47,20 +47,21 @@ function usePreviewSlides(p: LoadoutProps, l: Loadout) {
   // A slide is typed by what its preview shows: an emote animation is Animation even when the mod's files read as Audio
   const categoryOf = (k: string) => { const m = byName.get(k); return isEmoteAnim(k) ? 'Animation' : (m && p.modDetails?.[m.path]?.category) || undefined }
   const mine = [...byName.keys()]
-  const covered = (info?.covers ?? []).filter(k => mine.includes(k))
-  const keys = mine.filter(k => hasPreview(k) && !covered.includes(k))
+  const covered = new Set((info?.covers ?? []).filter(k => byName.has(k)))
+  const keys = mine.filter(k => hasPreview(k) && !covered.has(k))
     .sort((a, b) => rank(categoryOf(a)) - rank(categoryOf(b)))
   // Material and VFX previews each share one slide, however many mods of that type the loadout has
-  const together = (k: string) => { const c = categoryOf(k); return c && SHARED.includes(c) ? keys.filter(x => categoryOf(x) === c) : [k] }
+  const groups = new Map(SHARED.map(c => [c, [] as string[]]))
+  for (const k of keys) groups.get(categoryOf(k) ?? '')?.push(k)
   const slides: Slide[] = keys.flatMap(k => {
-    const g = together(k)
+    const g = groups.get(categoryOf(k) ?? '') ?? [k]
     if (g.length < 2) return [{ key: k, label: categoryOf(k) ?? 'Mod' }]
     return k === g[0] ? [{ key: k, keys: g, label: `${g.length} ${categoryOf(k)}` }] : []
   })
   if (hasPreview(set)) {
     const installed = new Set(mine.filter(k => byName.get(k) && !isKoPreview(k))) // KO prompts never go to the kit's render
     const older = info !== undefined && !(info.members && info.members.length === installed.size && info.members.every(k => installed.has(k)))
-    const kinds = [...new Set(covered.map(categoryOf).filter((c): c is string => Boolean(c)))].sort((a, b) => rank(a) - rank(b))
+    const kinds = [...new Set([...covered].map(categoryOf).filter((c): c is string => Boolean(c)))].sort((a, b) => rank(a) - rank(b))
     const after = slides.findIndex(s => categoryOf(s.key) !== 'Animation')
     slides.splice(after < 0 ? slides.length : after, 0, { key: set, label: older ? 'Older render' : kinds.join(' + ') || 'Character', older }) // e.g. "Mesh + Texture + Material"
   }
@@ -94,17 +95,15 @@ export function CardMedia({ p, l, className = '', title, onClick, onRemoveImage,
 }) {
   usePreviewVersion()
   const page = Boolean(generate)
-  const ownUrl = useMediaUrl(l.id, l.mediaRev)
-  const savedBackground = useMediaUrl(captionBackgroundKey(l.id), l.captionBackgroundRev)
-  const captionBackground = CAPTION_BACKGROUND ? savedBackground : undefined
-  const own = ownUrl ?? l.image
-  const shot = useMediaUrl(captureKey(l.id), l.captureRev)
-  const [previewSlides, previewNames] = usePreviewSlides(p, l)
   const fills = coverFills(l, previewMade(l))
   const auto = pickCover(l, fills)
   // the page shows the picked source even while empty (with its way to fill it); Home shows what there is
   const cover: Cover | null = page ? (l.cover ?? auto ?? 'preview') : auto
-  const slides = cover === 'preview' ? previewSlides : []
+  const ownUrl = useMediaUrl(l.id, cover === 'image' ? l.mediaRev : undefined)
+  const own = ownUrl ?? l.image
+  const shot = useMediaUrl(captureKey(l.id), cover === 'capture' ? l.captureRev : undefined)
+  const captionBackground = useMediaUrl(captionBackgroundKey(l.id), CAPTION_BACKGROUND && cover === 'text' ? l.captionBackgroundRev : undefined)
+  const [slides, previewNames] = usePreviewSlides(p, l, cover === 'preview')
   const [index, setIndex] = useState(() => slideAtById.get(l.id) ?? 0)
   const [dir, setDir] = useState<1 | -1>(1)
   const at = slides.length ? ((index % slides.length) + slides.length) % slides.length : 0

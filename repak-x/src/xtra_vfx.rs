@@ -1374,6 +1374,7 @@ pub async fn xtra_vfx_turn_off(mod_path: String, reason: Option<String>, state: 
 #[serde(rename_all = "camelCase")]
 pub struct VfxMods {
     mods: Vec<VfxMod>,
+    all: Vec<crate::ModEntry>,
     /// what could not be read, so the list may be missing mods when it is not empty
     problems: Vec<String>,
 }
@@ -1435,7 +1436,7 @@ pub async fn xtra_vfx_mods(window: Window, state: State<'_, Arc<Mutex<AppState>>
         }
         let total = mods.len();
         let list = mods
-            .into_iter()
+            .iter()
             .enumerate()
             .take_while(|_| !stop())
             .filter_map(|(i, m)| {
@@ -1482,7 +1483,7 @@ pub async fn xtra_vfx_mods(window: Window, state: State<'_, Arc<Mutex<AppState>>
             .collect::<Vec<_>>();
         problems.extend(unread.into_inner().unwrap());
         if stop() { return Err(LIST_PAUSED.into()); }
-        Ok(VfxMods { mods: list, problems })
+        Ok(VfxMods { mods: list, all: mods, problems })
     })
     .await
     .map_err(|e| e.to_string())?

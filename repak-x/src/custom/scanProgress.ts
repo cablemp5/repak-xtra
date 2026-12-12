@@ -9,6 +9,8 @@ import { modStem } from './loadoutIdentity'
 export type ScanStep = { step: 'classes' | 'effects' | 'materials' | 'blueprints' | 'meshes'; at: number; total: number; path: string }
 /** Sent when a full run of the checks ends (finished, stopped for the game, or failed) */
 export const SCAN_DONE = 'repakxtra-scan-done'
+export const SCAN_STARTED = 'repakxtra-scan-started'
+export const SCAN_QUERY = 'repakxtra-scan-query'
 
 /** "C:/x/Cool Mod_9999999_P.bak_repak" is "Cool Mod". Pure. */
 export const modLabel = (path: string) => modStem(path.split(/[\\/]/).pop() ?? path).replace(/_\d+_P$/i, '')
@@ -51,13 +53,21 @@ export const runPercent = (stage: number, weights: number[], last: { at: number;
 export const stageEnd = (stage: number, weights: number[]) => runPercent(stage + 1, weights, null)
 
 let showTimer: number | undefined
+let pending = false
+export const scanPending = () => pending
 /** Shows the header status once a run has gone on for a moment (a quick run never flashes it). */
 const showSoon = () => {
   if (run.shown || showTimer !== undefined) return
   showTimer = window.setTimeout(() => { showTimer = undefined; if (run.running) set({ shown: true }) }, SHOW_AFTER_MS)
 }
 /** brokenMods.ts: a run of the checks starts, reading the game's files first (step 0). */
-export const scanStarted = () => { set({ running: true, last: null, read: 0, stage: 0, weights: [1], mods: 0, counting: false, pct: 0, started: Date.now() }); run.pct = 0; showSoon() }
+export const scanStarted = () => {
+  pending = true
+  set({ running: true, last: null, read: 0, stage: 0, weights: [1], mods: 0, counting: false, pct: 0, started: Date.now() })
+  run.pct = 0
+  showSoon()
+  void emit(SCAN_STARTED).catch(() => {})
+}
 /** brokenMods.ts: what the run's steps weigh and how many mods it scans, known before its first step counts. */
 export const scanPlan = (weights: number[], mods: number) => set({ weights, mods })
 /** a step of the run starts (its mods counted from 0); `count` is for textures, which the frontend counts itself */
@@ -67,11 +77,12 @@ export const scanStage = (stage: number, weights: number[], mods: number, count?
 }
 /** brokenMods.ts: the run ended. `finished`: false when it stopped with mods left to read, or failed. */
 export const scanEnded = (finished: boolean, whole = finished) => {
+  pending = !finished
   // a whole run teaches the time per unit (the dev copy is a debug build, several times slower than the app)
   if (whole && run.started && run.mods > 0 && !import.meta.env.DEV) learn('scan-unit', (Date.now() - run.started) / units(run.weights))
   set({ running: false, paused: !finished && run.held !== 'cancelled' })
   window.dispatchEvent(new Event(SCAN_DONE))
-  void emit(SCAN_DONE).catch(() => {}) // and the Mod Updater window, which follows the run (its Scan starts one)
+  void emit(SCAN_DONE, finished).catch(() => {}) // A paused scan cannot seed the updater selection.
 }
 
 /** Pause or Cancel: the checks stop even mid-mod, which the next run reads again; Cancel also hides the header status */
@@ -105,8 +116,15 @@ export function useScanProgress() {
       showSoon()
     })
     const done = () => { clearTimeout(showTimer); showTimer = undefined; set({ shown: false, last: null, read: 0, stage: 0 }); run.pct = 0 }
+    const query = listen(SCAN_QUERY, () => {
+      if (run.running) void emit(SCAN_STARTED).catch(() => {})
+      else if (pending) void emit(SCAN_DONE, false).catch(() => {})
+    })
     window.addEventListener(SCAN_DONE, done)
-    return () => { off.then(f => f()).catch(() => undefined); window.removeEventListener(SCAN_DONE, done) }
+    return () => {
+      for (const un of [off, query]) void un.then(f => f()).catch(() => undefined)
+      window.removeEventListener(SCAN_DONE, done)
+    }
   }, [])
 }
 

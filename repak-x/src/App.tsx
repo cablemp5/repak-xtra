@@ -175,6 +175,7 @@ type ModRecord = {
   priority?: number
   mod_type?: string
   modified_date?: number
+  files_stamp?: string
   [key: string]: any
 }
 
@@ -1987,7 +1988,7 @@ function App() {
     // repakxtra: a pass that ends after a folder switch, or while a newer listing is coming, never ends the loading rows
     const root = modsRoot(), seq = loadModsSeq.current
     const markRead = () => { if (root === modsRoot() && seq === loadModsSeq.current) setFiltersReadFor(root) }
-    const turn = () => readModDetails(modList, () => mine === detailsAsked.current, markRead)
+    const turn = () => readModDetails(modList, () => mine === detailsAsked.current && root === modsRoot() && seq === loadModsSeq.current, markRead)
     return (detailsPass.current = detailsPass.current.then(turn, turn))
   }
   const readModDetails = async (modList: ModRecord[], newest: () => boolean, markRead: () => void) => {
@@ -2007,24 +2008,24 @@ function App() {
       // instead of refetching so the hero doesn't flicker
       const stemOf = modBase // repakxtra
       const currentPaths = new Set(modList.map(m => m.path))
-      const orphanedByStem = new Map<string, any>()
-      for (const [p, d] of Object.entries(existing)) {
-        if (!currentPaths.has(p)) orphanedByStem.set(stemOf(p), d)
+      const orphanedByStem = new Map<string, string>()
+      for (const p of Object.keys(existing)) {
+        if (!currentPaths.has(p)) orphanedByStem.set(stemOf(p), p)
       }
       const carried: Record<string, any> = {}
+      const sigOf = (m: ModRecord) => `${m.modified_date ?? 0}:${m.file_size ?? 0}${m.files_stamp ?? ''}`
       const sigs = modDetailsSigRef.current
       for (const m of modList) {
         if (existing[m.path]) continue
-        const stem = stemOf(m.path)
-        const d = orphanedByStem.get(stem)
-        if (d) {
-          carried[m.path] = d
-          const oldPath = Object.keys(sigs).find(p => p !== m.path && stemOf(p) === stem)
-          if (oldPath) sigs[m.path] = sigs[oldPath]
+        const oldPath = orphanedByStem.get(stemOf(m.path))
+        if (oldPath && sigs[oldPath] === sigOf(m)) {
+          carried[m.path] = existing[oldPath]
+          sigs[m.path] = sigs[oldPath]
         }
       }
       // Drop mods that are gone so they stop counting toward the hero filter
       const stalePaths = Object.keys(existing).filter(p => !currentPaths.has(p))
+      for (const m of modList) if (existing[m.path] && sigs[m.path] !== sigOf(m)) stalePaths.push(m.path)
       const changed = stalePaths.length > 0 || Object.keys(carried).length > 0
       const base = changed ? { ...existing, ...carried } : existing
       for (const p of stalePaths) {
@@ -2035,8 +2036,7 @@ function App() {
 
       // Details are keyed by path, so a mod replaced in place (same filename) would
       // keep showing the old version's contents - refetch when the file changed.
-      const sigOf = (m: ModRecord) => `${m.modified_date ?? 0}:${m.file_size ?? 0}`
-      const modsToFetch = modList.filter(m => !base[m.path] || sigs[m.path] !== sigOf(m))
+      const modsToFetch = modList.filter(m => !base[m.path])
       const pathsToFetch = modsToFetch.map(m => m.path)
 
       if (pathsToFetch.length === 0) {
@@ -2054,33 +2054,47 @@ function App() {
       // repakxtra: cached details come back in one call, the rest four at a time, so a big first read keeps the disk free
       const cached = await invoke<Record<string, unknown>>('get_cached_mod_details', { modPaths: pathsToFetch }).catch(() => ({} as Record<string, unknown>))
       if (!newest()) return // repakxtra
-      const results: PromiseSettledResult<unknown>[] = pathsToFetch.map(p => (p in cached ? { status: 'fulfilled' as const, value: cached[p] } : undefined)) as PromiseSettledResult<unknown>[]
-      completedCount = Object.keys(cached).length
+      const missing: ModRecord[] = []
+      const batch: [ModRecord, unknown][] = []
+      const publish = (partial: boolean) => {
+        const map = batch.length ? { ...modDetailsRef.current } : modDetailsRef.current
+        for (const [m, value] of batch) {
+          map[m.path] = value
+          sigs[m.path] = sigOf(m)
+        }
+        if (batch.length) commitModDetails(map)
+        recomputeFilterSources(modList, map, partial)
+        if (partial) markRead()
+        batch.length = 0
+      }
+      for (const m of modsToFetch) {
+        if (!cached[m.path]) { missing.push(m); continue }
+        batch.push([m, cached[m.path]])
+      }
+      completedCount = batch.length
       setModLoadingProgress(Math.round((completedCount / totalCount) * 100))
-      const missing = pathsToFetch.map((_, i) => i).filter(i => !results[i])
+      if (missing.length && (completedCount || modsToFetch.length < modList.length)) publish(true)
       let next = 0
+      let last = performance.now()
       await Promise.all(Array.from({ length: Math.min(4, missing.length) }, async () => {
         while (next < missing.length && newest()) { // repakxtra
-          const i = missing[next++]
-          results[i] = await invoke('get_mod_details', { modPath: pathsToFetch[i] })
-            .then(value => ({ status: 'fulfilled' as const, value }), reason => ({ status: 'rejected' as const, reason }))
-          if (!newest()) return // repakxtra: the progress bar is the newer pass's now
+          const m = missing[next++]
+          const value = await invoke('get_mod_details', { modPath: m.path }).catch(() => null)
+          if (!newest()) return
           completedCount++
+          if (value) {
+            batch.push([m, value])
+            if (completedCount < totalCount && (completedCount === 1 || performance.now() - last >= 200)) {
+              publish(true)
+              last = performance.now()
+            }
+          }
           setModLoadingProgress(Math.round((completedCount / totalCount) * 100))
         }
       }))
 
       if (!newest()) return // repakxtra
-      const newMap = { ...modDetailsRef.current }
-      results.forEach((res, idx) => {
-        const path = pathsToFetch[idx]
-        if (res.status === 'fulfilled' && res.value) {
-          newMap[path] = res.value
-          sigs[path] = sigOf(modsToFetch[idx])
-        }
-      })
-      commitModDetails(newMap)
-      recomputeFilterSources(modList, newMap)
+      publish(false)
     } catch (e) {
       console.error('Failed to preload mod details:', e)
     } finally {
@@ -2090,7 +2104,7 @@ function App() {
     }
   }
 
-  const recomputeFilterSources = (modList: ModRecord[], detailsMap: Record<string, any>) => {
+  const recomputeFilterSources = (modList: ModRecord[], detailsMap: Record<string, any>, partial = false) => {
     const charSet = new Set<string>()
     let hasMulti = false
     modList.forEach(m => {
@@ -2122,6 +2136,7 @@ function App() {
     })
     setAvailableCharacters(Array.from(charSet).sort((a, b) => a.localeCompare(b)))
     setAvailableCategories(Array.from(catSet).sort((a, b) => a.localeCompare(b)))
+    if (partial) return // A selected hero or category may still be in the unread files.
     // Keep multi-selections if still valid; otherwise prune invalids
     const validChars = new Set<string>(charSet)
     setSelectedCharacters(prev => {
@@ -2909,26 +2924,26 @@ function App() {
 
   // repakxtra: a tag shows on the rows at once; a mod the backend could not tag loses it again, with a toast (custom/optimisticRows.ts)
   const tagRows = async (paths: string[], tag: string, add: boolean) => {
+    const byPath = new Map(mods.map(m => [m.path, m.custom_tags]))
     const rows = changeRows(mods, paths.flatMap(path => {
-      const tags: string[] = mods.find(m => m.path === path)?.custom_tags ?? []
+      const tags: string[] = byPath.get(path) ?? []
       const has = tags.includes(tag)
       return add === has ? [] : [{ path, set: { custom_tags: add ? [...tags, tag].sort() : tags.filter(t => t !== tag) } }]
     }))
     if (add) setAllTags(prev => (prev.includes(tag) ? prev : [...prev, tag].sort()))
-    const failed: string[] = []
-    let error: unknown = null
-    for (const modPath of paths) {
-      try { await invoke(add ? 'add_custom_tag' : 'remove_custom_tag', { modPath, tag }) } catch (e) { failed.push(modPath); error = e }
-    }
-    rows.undo(p => failed.includes(p))
-    rows.done()
-    void loadTags()
-    if (failed.length) {
-      void loadMods() // repakxtra: the rows show what the files say, not only what was undone
+    try {
+      await invoke('change_mod_tags', { changes: paths.map(path => [path, [tag]]), add })
+      return paths.length
+    } catch (error) {
+      rows.undo()
       setStatus(`Error ${add ? 'adding' : 'removing'} tag: ${error}`)
-      alert.error(add ? 'Tag not added' : 'Tag not removed', paths.length > 1 ? `${failed.length} of ${plural(paths.length, 'mod')} kept their tags. ${String(error)}` : String(error))
+      alert.error(add ? 'Tag not added' : 'Tag not removed', String(error))
+      void loadMods()
+      return 0
+    } finally {
+      rows.done()
+      void loadTags()
     }
-    return paths.length - failed.length
   }
 
   const handleAddTagToSingleMod = async (modPath: string, tag: string) => {
@@ -3665,24 +3680,18 @@ function App() {
         })
       })
     installed.then(async ({ fresh, failedNames }) => {
-        let tagsFailed = 0 // repakxtra: said once, not only in the console
+        const changes = fresh.flatMap(m => m.selectedTags?.length ? [[m.outputPath, m.selectedTags] as const] : [])
+        let tagged = false
+        let tagsFailed = 0
         const untagged = new Set<string>()
-        let tagged = false // repakxtra
-        for (const mod of fresh) {
-          if (mod.selectedTags && mod.selectedTags.length > 0) {
-            const fullPath = mod.outputPath
-            for (const tag of mod.selectedTags) {
-              try {
-                tagged = true // repakxtra: before the call, which adds the tag in memory even when saving it fails
-                await invoke('add_custom_tag', { modPath: fullPath, tag })
-              } catch (e) {
-                console.error(`Failed to add tag ${tag} to ${fullPath}:`, e)
-                tagsFailed++
-                untagged.add(fullPath)
-              }
-            }
+        if (changes.length) {
+          try {
+            await invoke('change_mod_tags', { changes, add: true })
+            tagged = true
+          } catch (e) {
+            console.error('Failed to save install tags', e)
+            for (const [path, tags] of changes) { tagsFailed += tags.length; untagged.add(path) }
           }
-
         }
 
         if (tagsFailed) alert.warning('Tags not added', `${plural(tagsFailed, 'tag')} could not be added to the new mods. Right-click a mod, then Assign tag, to add them.`,
@@ -3698,8 +3707,7 @@ function App() {
         // repakxtra: no second walk while that listing is still the newest asked for and still the list on screen (a
         // mod switched meanwhile changes its row at once and lists later). A failed listing is tried again
         const list = await listed.catch(() => null)
-        if (list && newestListing.current === listed && shownList.current === list) void showMods(listed)
-        else loadMods()
+        if (!list || newestListing.current !== listed || shownList.current !== list) void loadMods()
         loadFolders()
         loadTags()
         setStatus(failedNames.length ? `Installed ${plural(fresh.length, 'mod')}, ${failedNames.length} failed` : 'Mods installed') // repakxtra
@@ -4369,7 +4377,15 @@ function App() {
                   const trimmed = tag.trim()
                   if (!trimmed) return
                   setAllTags(prev => prev.includes(trimmed) ? prev : [...prev, trimmed].sort())
-                  await invoke('add_tag_to_catalog', { tag: trimmed })
+                  try { await invoke('add_tag_to_catalog', { tag: trimmed }) }
+                  catch (e) {
+                    if (!allTags.includes(trimmed)) {
+                      setAllTags(prev => prev.filter(t => t !== trimmed))
+                      setFilterTag(t => t === trimmed ? '' : t)
+                    }
+                    alert.error('Tag not added', String(e))
+                    void loadTags()
+                  }
                 }
               })}
               addNewLabel="+ New tag"
@@ -4571,11 +4587,7 @@ function App() {
                       onAddNew={() => setNewTagPrompt({
                         callback: async (tag) => {
                           const trimmed = tag.trim()
-                          if (trimmed) {
-                            setAllTags(prev => prev.includes(trimmed) ? prev : [...prev, trimmed].sort())
-                            await invoke('add_tag_to_catalog', { tag: trimmed })
-                            handleBulkAssignTag(trimmed)
-                          }
+                          if (trimmed) await handleBulkAssignTag(trimmed)
                         }
                       })}
                       addNewLabel="+ New tag"

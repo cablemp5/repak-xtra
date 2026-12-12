@@ -6,7 +6,6 @@ import { holdCovers, releaseCovers } from './idlePause'
 export const NEAR_FROM = 40
 const FIRST = 16 // cards mounted before the first measurement (the rest wait one pre-paint pass)
 const REST_MS = 1500 // how long the grid rests after a scroll before the cards far from view are taken out
-const KEEP = 150 // a list of up to this many cards ends up with every card mounted
 const STEP = 2 // new cards put in per scrolled frame: those beyond the view, and those in view too while it scrolls hard
 const HARD = 3 // px per ms: a scroll this fast is a hard one (a wheel notch at a time runs near 1)
 const HOLD_MS = 250 // how long after the last hard frame a scroll still counts as hard (new cards wait their turn)
@@ -26,11 +25,12 @@ export function useNearCards(root: HTMLElement | null, ids: string[], pins: (str
   const [near, setNear] = useState<Set<string> | null>(() => (on ? new Set(ids.slice(0, FIRST)) : null))
   const heights = useRef(new Map<string, number>())
   const width = useRef(0)
-  const mountedNow = useRef(new Set<string>()) // the cards mounted as of the last render, for the idle fill
-  mountedNow.current = near ?? new Set(ids)
+  const mountedNow = useRef(new Set<string>())
+  mountedNow.current = near ?? new Set(on ? ids.slice(0, FIRST) : ids)
   const key = `${ids.join('|')}#${layout}`
   useLayoutEffect(() => {
-    if (!on || !root) { setNear(null); return }
+    if (!on) { setNear(null); return }
+    if (!root) return // Keep the bounded first render while the grid ref is attaching.
     heights.current.clear() // a new layout (card size, folds): the cards measured from now on set every placeholder's height
     // card positions are read only when the layout can change; reading every card on each scrolled frame relaid the grid twice
     let boxes: { id: string; top: number; bottom: number }[] = []
@@ -46,9 +46,7 @@ export function useNearCards(root: HTMLElement | null, ids: string[], pins: (str
         boxes.push({ id, top: b.top - view.top + at, bottom: b.bottom - view.top + at })
       }
     }
-    // near cards stay mounted and far ones come in a few a frame. shortcut: a long scroll keeps every card it passed, cap it if that shows
-    const keepAll = ids.length <= KEEP
-    let rest = 0, idle = 0, queued = 0, lastTop = root.scrollTop, lastAt = performance.now(), hardUntil = 0
+    let rest = 0, queued = 0, lastTop = root.scrollTop, lastAt = performance.now(), hardUntil = 0
     const choose = (was: number, scrolled = false, moved = scrolled) => {
       const at = root.scrollTop, h = root.clientHeight
       const next = nearIds(boxes, at, at + h, scrolled ? 0 : h) // one screen above and below
@@ -70,27 +68,13 @@ export function useNearCards(root: HTMLElement | null, ids: string[], pins: (str
         if (fresh.length > STEP && !queued) queued = requestAnimationFrame(() => { queued = 0; choose(lastHeight, true) }) // the rest, next frame
       }
       setNear(prev => {
-        if ((keepAll || rest) && prev) for (const id of prev) next.add(id)
+        if (rest && prev) for (const id of prev) next.add(id)
         return same(prev, next) && lastHeight === was ? prev : next // a new card height re-renders the placeholders
       })
     }
     const pick = () => { const was = lastHeight; measure(); choose(was) }
     pick()
-    let full = false // every card is in and stays in (keepAll): a scroll has nothing left to pick
-    const fill = () => {
-      idle = 0
-      if (ids.every(id => mountedNow.current.has(id))) { full = true; return } // all in: done
-      setNear(prev => {
-        if (!prev) return prev
-        const next = new Set(prev)
-        for (const id of ids) { if (next.size > prev.size) break; next.add(id) } // one card: a short task a scroll can start behind
-        return next.size === prev.size ? prev : next
-      })
-      idle = requestIdleCallback(fill, { timeout: 1000 })
-    }
-    if (keepAll) idle = requestIdleCallback(fill, { timeout: 1000 })
     const later = () => {
-      if (full) return
       clearTimeout(rest)
       rest = window.setTimeout(() => { rest = 0; choose(lastHeight) }, REST_MS)
       if (!queued) queued = requestAnimationFrame(() => { queued = 0; choose(lastHeight, true) })
@@ -100,7 +84,7 @@ export function useNearCards(root: HTMLElement | null, ids: string[], pins: (str
     const ro = new ResizeObserver(() => { const was = lastHeight; measure(); choose(was, true, false) })
     ro.observe(root)
     for (const child of root.children) ro.observe(child)
-    return () => { root.removeEventListener('scroll', later); ro.disconnect(); cancelAnimationFrame(queued); clearTimeout(rest); cancelIdleCallback(idle) }
+    return () => { root.removeEventListener('scroll', later); ro.disconnect(); cancelAnimationFrame(queued); clearTimeout(rest) }
   }, [on, root, key])
   // any length of list: the animated covers in view cost a hard scroll the same frames in a short one
   useEffect(() => {
@@ -121,7 +105,7 @@ export function useNearCards(root: HTMLElement | null, ids: string[], pins: (str
     root.addEventListener('scroll', onScroll, { passive: true })
     return () => { root.removeEventListener('scroll', onScroll); cancelAnimationFrame(queued); clearTimeout(release); releaseCovers() }
   }, [root])
-  const mounted = (id: string) => !near || near.has(id) || pins.includes(id)
+  const mounted = (id: string) => !on || mountedNow.current.has(id) || pins.includes(id)
   const height = (id: string) => heights.current.get(id) ?? lastHeight
   return { mounted, height }
 }

@@ -2,6 +2,7 @@
 import { useSyncExternalStore } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { emit } from '@tauri-apps/api/event'
+import { scanPending } from '../scanProgress'
 import type { useAlert } from '../../components/AlertHandler'
 import { opText, runOp } from '../opDialogs'
 import { ENCRYPTED, devSeed, rawVerdictOf, verdictLabel, verdictOf, verdictsChanged } from '../brokenMods'
@@ -67,6 +68,12 @@ export async function updateVfxModInPlace(mod: { path: string; utoc_path?: strin
   const name = nameOf(mod.path)
   const open = { label: 'Open Mod Updater', onClick: () => { void openVfxWindow() } }
   const busy = (what?: string | null) => alert.warning(`${name} was not updated`, `${what ?? 'Another mod'} is updating. Try again when it is done.`, { action: open })
+  const waitForScan = () => {
+    if (!scanPending()) return false
+    alert.warning(`${name} was not updated`, 'Finish scanning mods before updating.', { action: open })
+    return true
+  }
+  if (waitForScan()) return
   if (reserved) { busy(); return }
   // repakxtra: the door first, before any dialog: a screen shake or FOV slider mod is left as it is (xtra_never_touch.rs)
   const answer = await invoke<{ path: string; state: string }[]>('xtra_vfx_never_touch', { modPaths: [mod.path] }).catch(() => [])
@@ -96,6 +103,7 @@ export async function updateVfxModInPlace(mod: { path: string; utoc_path?: strin
         { action: paks ? open : { label: 'Open Settings', onClick: () => openSettings('general') } })
       return
     }
+    if (waitForScan()) return
     if (!(await claimRun(token, name))) { busy((await runLock())?.name); return }
     const held = await ask(true).then(() => null, opText) // its files too, now that no scan reads mods
     if (held) { alert.warning(`${name} was not updated`, held, { action: again }); return }

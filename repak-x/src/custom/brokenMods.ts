@@ -1,7 +1,7 @@
 // repakxtra: mods that will not work in the installed game version, checked in the background when installed mods change
 import { useEffect, useSyncExternalStore } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { emit, listen } from '@tauri-apps/api/event'
+import { emit, emitTo, listen } from '@tauri-apps/api/event'
 import { isModLoader } from './loadoutStore'
 import { releaseScan, scanEnded, scanHeld, scanPlan, scanStage, scanStarted, unlessHeld } from './scanProgress'
 import { modBase, modStem } from './loadoutIdentity'
@@ -67,7 +67,8 @@ export const verdictsChanged = () => emit(VERDICTS_CHANGED).catch(() => {})
 /** Scan sends it: the Library runs every check again; force names the mods whose records were dropped and must be read fresh */
 export const VERDICTS_RESCAN = 'xtra-verdicts-rescan'
 export const rescanVerdicts = () => emit(VERDICTS_RESCAN, []).catch(() => {})
-export const rescanForced = (force: string[]) => emit(VERDICTS_RESCAN, force).catch(() => {})
+export const rescanForced = (force: string[]) => emit(VERDICTS_RESCAN, force)
+export const SCAN_FINDINGS = 'repakxtra-scan-findings'
 /** a Mod Updater Scan that stopped with mods left: Resume scans those again; any other run scans every mod and drops them */
 let stoppedScope: string[] = []
 /** The header's Resume: the stopped run again, only its mods when it was a Mod Updater Scan. */
@@ -123,7 +124,19 @@ export function useBrokenWatch(mods: { path: string; modified_date?: number; fil
       const turn = ++checkSeq
       return Promise.all([invoke<{ verdicts: Verdict[]; judged: string[]; material_rechecks?: string[] }>('xtra_broken_mods', { modPaths: paths, judged: true }), invoke<{ path: string; partial: boolean; current: boolean }[]>('xtra_made_mods', { modPaths: paths }).catch(() => [])])
         // every verdict is kept, and a dismissal ends only for mods the check judged and that changed under it
-        .then(([answer, m]) => { const r = answer.verdicts; if (live && turn === checkSeq) { legacyMaterials = new Set((answer.material_rechecks ?? []).map(norm)); dismissals.endStale(r, checkedPaths(answer)); verdicts = indexVerdicts(paths, r.filter(keptVerdict)); made = new Map(m.map(x => [norm(x.path), x])); version++; listeners.forEach(l => l()) } return true })
+        .then(([answer, m]) => {
+          if (live && turn === checkSeq) {
+            legacyMaterials = new Set((answer.material_rechecks ?? []).map(norm))
+            dismissals.endStale(answer.verdicts, checkedPaths(answer))
+            const findings = answer.verdicts.filter(keptVerdict)
+            verdicts = indexVerdicts(paths, findings)
+            made = new Map(m.map(x => [norm(x.path), x]))
+            version++
+            listeners.forEach(l => l())
+            void emitTo('vfx-updater', SCAN_FINDINGS, findings).catch(() => {})
+          }
+          return true
+        })
         // the badges so far stay (the game runs and its file list is not read yet, or the call failed)
         .catch(e => { console.warn('[brokenMods] check failed', e); return false })
     }

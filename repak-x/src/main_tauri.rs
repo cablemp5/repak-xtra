@@ -388,7 +388,7 @@ struct RootFolderInfo {
     subfolder_count: usize,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 struct ModEntry {
     path: PathBuf,
     utoc_path: Option<PathBuf>,
@@ -3168,13 +3168,13 @@ async fn install_mods(
     use crate::install_mod::map_paths_to_mods;
 
     // Deduplicate paths (multi-PAK archives send the same archive path multiple times)
-    let all_paths: Vec<PathBuf> = mods.iter().map(|m| PathBuf::from(&m.path)).collect();
-    let mut seen_paths = std::collections::HashSet::new();
+    let mut by_source = std::collections::HashMap::<&std::path::Path, Vec<usize>>::new();
     let mut unique_paths: Vec<PathBuf> = Vec::new();
-    for p in &all_paths {
-        if seen_paths.insert(p.clone()) {
-            unique_paths.push(p.clone());
-        }
+    for (index, row) in mods.iter().enumerate() {
+        let path = std::path::Path::new(&row.path);
+        let rows = by_source.entry(path).or_default();
+        if rows.is_empty() { unique_paths.push(path.to_owned()); }
+        rows.push(index);
     }
 
     // Log the paths we're trying to install
@@ -3193,21 +3193,19 @@ async fn install_mods(
     xtra_unpacked::forget(); // repakxtra: drops of rows that were left out
     // repakxtra: a path that gave no mod at all (unreadable or gone since the card opened) is a failed one too, so a
     // partial install never reads as complete
-    let unmapped: Vec<serde_json::Value> = unique_paths.iter().filter(|p| !installable_mods.iter().any(|m| &m.source == *p))
+    let mapped: std::collections::HashSet<_> = installable_mods.iter().map(|m| &m.source).collect();
+    let unmapped: Vec<serde_json::Value> = unique_paths.iter().filter(|p| !mapped.contains(*p))
         .map(|p| serde_json::json!({ "name": p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), "source": p.to_string_lossy(), "whole": true })).collect();
     let unmapped_names: Vec<String> = unmapped.iter().filter_map(|u| u["name"].as_str().map(String::from)).collect();
 
     // repakxtra: match within each source before applying names or reserving a destination.
     installable_mods.retain_mut(|item| {
-        let mut rows = mods.iter().enumerate().filter(|(_, m)| std::path::Path::new(&m.path) == item.source);
-        let Some((i, first)) = rows.next() else { return false };
-        let row = if rows.next().is_none() {
-            Some((i, first))
-        } else {
-            mods.iter().enumerate().find(|(_, m)| std::path::Path::new(&m.path) == item.source && m.mod_name == item.mod_name)
+        let Some(rows) = by_source.get(item.source.as_path()) else { return false };
+        item.request_index = match rows.as_slice() {
+            [one] => Some(*one),
+            _ => rows.iter().copied().find(|&i| mods[i].mod_name == item.mod_name),
         };
-        item.request_index = row.map(|(index, _)| index);
-        row.is_some_and(|(_, m)| m.enabled)
+        item.request_index.is_some_and(|i| mods[i].enabled)
     });
 
     // Check if we actually have mods to install
@@ -5554,12 +5552,13 @@ async fn add_tag_to_catalog(
 ) -> Result<(), String> {
     let mut state = state.lock().unwrap();
 
-    if !state.custom_tag_catalog.contains(&tag) {
-        state.custom_tag_catalog.push(tag);
-        state.custom_tag_catalog.sort();
+    if state.custom_tag_catalog.contains(&tag) { return Ok(()); }
+    state.custom_tag_catalog.push(tag.clone());
+    state.custom_tag_catalog.sort();
+    if let Err(e) = save_state(&state) {
+        state.custom_tag_catalog.retain(|t| *t != tag);
+        return Err(e.to_string());
     }
-
-    save_state(&state).map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -7220,9 +7219,11 @@ async fn download_update(
     let mut last_emitted_pct: i32 = -1;
 
     // Create file and stream the download
-    let mut file = tokio::fs::File::create(&download_path)
+    let file = tokio::fs::File::create(&download_path)
         .await
         .map_err(|e| format!("Failed to create download file: {}", e))?;
+    // repakxtra: batch small network chunks before dispatching disk writes.
+    let mut file = tokio::io::BufWriter::with_capacity(256 * 1024, file);
 
     // Read in small fixed-size pieces (64 KB) for smooth progress updates
     let mut body = response;
@@ -9683,6 +9684,7 @@ fn main() {
             rename_folder,
             move_folder,
             assign_mod_to_folder,
+            xtra_tags::change_mod_tags,
             add_custom_tag,
             remove_custom_tag,
             get_all_tags,
