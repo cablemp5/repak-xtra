@@ -501,6 +501,11 @@ fn valid_run_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
+pub(crate) fn repair_stage(id: &str) -> Result<PathBuf, String> {
+    if !valid_run_id(id) { return Err("Invalid VFX run".into()); }
+    Ok(base_dir().join(format!("run-{id}")).join("stage/fixed.utoc"))
+}
+
 /// The file build.ps1 and dev.ps1 write beside the UAssetTool builds: the source they were built from.
 pub(crate) const TOOL_SOURCE: &str = "UAssetTool.source";
 

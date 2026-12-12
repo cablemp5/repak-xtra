@@ -28,6 +28,8 @@ pub struct VfxCheck {
     /// not known for want of a date, mappings, or a container that may be had later: the next scan looks again
     #[serde(skip)]
     again: bool,
+    /// Only the updater requests a staged repair. A manual check never writes a mod.
+    staged: bool,
 }
 
 #[derive(Debug, PartialEq, Clone, Copy)]
@@ -176,9 +178,8 @@ pub(crate) fn alone(container: &Path, bases: &[PathBuf], name: &str) -> Option<P
 /// One check at a time: they share the command line's cached game and their work folders.
 static CHECKING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// deep also walks the game's older containers for the build the shader data matches, the slow part, and only for materials matching no current copy
-/// custom is never said without the search, so the background scan searches too
-async fn check(mod_path: &Path, usmap: &str, state: &Arc<Mutex<AppState>>, deep: bool) -> Result<VfxCheck, String> {
+/// A user check also searches older containers for materials matching no current copy.
+async fn check(mod_path: &Path, usmap: &str, state: &Arc<Mutex<AppState>>, repair_output: Option<PathBuf>) -> Result<VfxCheck, String> {
     let mods_dir = state.lock().unwrap().game_path.clone();
     let paks = mods_dir
         .ancestors()
@@ -191,7 +192,7 @@ async fn check(mod_path: &Path, usmap: &str, state: &Arc<Mutex<AppState>>, deep:
     // beside the game's Paks (never in it: the game reads only Paks), for a game on another drive than the temp folder
     let beside = paks.parent().map(|c| c.join(".repakxtra-check"));
     let bases: Vec<PathBuf> = [Some(work.clone()), beside.clone()].into_iter().flatten().collect();
-    let r = check_in(mod_path, usmap, &mods_dir, &paks, &work, &bases, state, deep, &build).await;
+    let r = check_in(mod_path, usmap, &mods_dir, &paks, &work, &bases, state, repair_output, &build).await;
     // every exit, the early ones too
     let _ = std::fs::remove_dir_all(&work);
     if let Some(b) = beside {
@@ -201,7 +202,7 @@ async fn check(mod_path: &Path, usmap: &str, state: &Arc<Mutex<AppState>>, deep:
 }
 
 fn none() -> VfxCheck {
-    VfxCheck { verdict: "none", outdated: vec![], current: vec![], unknown: vec![], old_layout: vec![], why: None, again: false }
+    VfxCheck { verdict: "none", outdated: vec![], current: vec![], unknown: vec![], old_layout: vec![], why: None, again: false, staged: false }
 }
 
 /// A mod with no material instance found: none, or not known when its file list with classes could not be read.
@@ -216,7 +217,7 @@ fn no_materials(game: u64, utoc: &Path, of: (u64, u64), all_known: bool) -> VfxC
 
 /// `build`: the game as it was when the check was asked for, its mappings picked for it.
 #[allow(clippy::too_many_arguments)]
-async fn check_in(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, work: &Path, bases: &[PathBuf], state: &Arc<Mutex<AppState>>, deep: bool, build: &str) -> Result<VfxCheck, String> {
+async fn check_in(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, work: &Path, bases: &[PathBuf], state: &Arc<Mutex<AppState>>, repair_output: Option<PathBuf>, build: &str) -> Result<VfxCheck, String> {
     let utoc = crate::xtra_bundle::companion(mod_path, "utoc");
     let was = crate::xtra_uat_cli::files_of(&utoc).ok_or("This mod has no .utoc and .ucas to check.")?;
     let details = crate::compute_mod_details(&mod_path.to_path_buf(), state)?;
@@ -228,6 +229,7 @@ async fn check_in(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, wo
     let (names, (mics, all_known)) = tauri::async_runtime::spawn_blocking(move || {
         (crate::xtra_vfx_names::mismatch(&p, &u, &f), crate::xtra_broken::material_instances(&p, &u, &f))
     }).await.map_err(|e| e.to_string())?;
+    let repair_output = repair_output.filter(|_| matches!(names, Ok(true)));
     let checked = |materials: VfxCheck| {
         if materials.verdict == "outdated" { return Ok(materials); }
         match names {
@@ -252,7 +254,17 @@ async fn check_in(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, wo
     }
     let rels = extract(paks, Some(&utoc), &filters_of(&mics, &details.files), &work.join("mod")).await?;
     // never deferred: none is a mod that was replaced meanwhile
-    let materials = finish(mod_path, usmap, mods_dir, paks, work, bases, &details.files, all_known, &rels, deep, false, &was, !details.unlisted, build, None).await?.ok_or_else(|| CHANGED.to_string())?;
+    let mut materials = finish(mod_path, usmap, mods_dir, paks, work, bases, &details.files, all_known, &rels, true, false, &was, !details.unlisted, build, None).await?.ok_or_else(|| CHANGED.to_string())?;
+    // Niagara needs its own Library verdict. Use the shader result here, without saving a general clearance.
+    if let Some(output) = repair_output.filter(|_| all_known && materials.materials_verified()) {
+        let (game, source) = (paks.to_owned(), utoc.clone());
+        materials.staged = tauri::async_runtime::spawn_blocking(move || {
+            crate::xtra_vfx_names::stage(&game, &source, &output, true)
+        }).await.map_err(|e| e.to_string())??;
+        if crate::xtra_uat_cli::files_of(&utoc).as_ref() != Some(&was) || crate::xtra_vfx::build_hash(paks) != build {
+            return Err(CHANGED.into());
+        }
+    }
     checked(materials)
 }
 
@@ -478,7 +490,7 @@ async fn finish(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, work
     let of = crate::xtra_uat_cli::stamp_of(was); // and what is kept is kept of that file, whatever comes in now
     // current or custom clears the date rule's flag only once the layout was read too
     // A clearance covers materials only, never meshes or animations, so the date rule keeps judging those
-    if out.verdict == "outdated" || (matches!(out.verdict, "current" | "custom") && !niagara) {
+    if out.verdict == "outdated" || out.clears_library(niagara) {
         crate::xtra_broken::record_check(game, &utoc, of, out.verdict == "outdated", !out.old_layout.is_empty())?;
     }
     if out.verdict == "unknown" {
@@ -488,11 +500,16 @@ async fn finish(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, work
             "The game's older files could not be read to compare its materials with. Compatibility could not be verified. This is a precaution, not a confirmed fault or a required repair."
         };
         crate::xtra_broken::record_uncertain(game, &utoc, of, reason.into());
-    } else if out.verdict != "outdated" && !(matches!(out.verdict, "current" | "custom") && !niagara) {
+    } else if out.verdict != "outdated" && !out.clears_library(niagara) {
         // an earlier unknown goes, so the date and Niagara checks judge the mod again
         crate::xtra_broken::forget_uncertain(&utoc);
     }
     Ok(Some(out))
+}
+
+impl VfxCheck {
+    fn materials_verified(&self) -> bool { matches!(self.verdict, "current" | "custom") }
+    fn clears_library(&self, niagara: bool) -> bool { self.materials_verified() && !niagara }
 }
 
 static USER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -504,10 +521,11 @@ pub(crate) fn user_checking() -> bool {
 
 /// Check for VFX update: whether the mod at `mod_path` (its .pak or .bak_repak) was built for this game version.
 #[tauri::command]
-pub async fn xtra_vfx_check(mod_path: String, usmap_path: String, state: State<'_, Arc<Mutex<AppState>>>) -> Result<VfxCheck, String> {
+pub async fn xtra_vfx_check(mod_path: String, usmap_path: String, repair_run: Option<String>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<VfxCheck, String> {
+    let repair_output = repair_run.as_deref().map(crate::xtra_vfx::repair_stage).transpose()?;
     let state = state.inner().clone();
     USER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let r = check(Path::new(&mod_path), &usmap_path, &state, true).await;
+    let r = check(Path::new(&mod_path), &usmap_path, &state, repair_output).await;
     USER.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
     r
 }
@@ -853,6 +871,18 @@ impl Drop for Lane {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn verified_materials_do_not_clear_niagara() {
+        for verdict in ["current", "custom", "unknown", "outdated", "none"] {
+            let answer = VfxCheck { verdict, ..none() };
+            let verified = matches!(verdict, "current" | "custom");
+            assert_eq!(answer.materials_verified(), verified);
+            assert_eq!(answer.clears_library(false), verified);
+            assert!(!answer.clears_library(true));
+        }
+        assert!(crate::xtra_vfx::repair_stage("../other").is_err());
+    }
 
     #[test]
     fn shader_data_side_by_side_is_what_one_after_the_other_gave() {

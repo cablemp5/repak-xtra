@@ -43,7 +43,8 @@ fn repair(paks: &Path, toc: &Path, out: &Path) -> Result<(), String> {
 }
 
 // Only publish a complete checked trio. A name-only repair keeps the original .pak and every other chunk byte.
-fn stage(paks: &Path, source: &Path, out: &Path, names_only: bool) -> Result<bool, String> {
+pub(crate) fn stage(paks: &Path, source: &Path, out: &Path, names_only: bool) -> Result<bool, String> {
+    crate::xtra_lock::output(out).map_err(crate::xtra_ops::refusal)?;
     let toc = companion(source, "utoc");
     let key = aes_key();
     let wrong = Index::stock(paks, &key)?.wrong_package_name(&toc, &key)?;
@@ -83,7 +84,6 @@ pub async fn xtra_vfx_names(game_paks: String, source: String, output_base: Stri
             return Ok(false);
         }
         let out = PathBuf::from(format!("{output_base}.utoc"));
-        crate::xtra_lock::output(&out).map_err(crate::xtra_ops::refusal)?;
         stage(Path::new(&game_paks), Path::new(&source), &out, names_only)
     }).await.map_err(|e| e.to_string())?
 }

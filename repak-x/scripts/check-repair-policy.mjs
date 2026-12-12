@@ -137,7 +137,7 @@ async function repair(policy, sameParameters = false, scenario = {}) {
     [dirs.modJson + '/' + rel + '.json', JSON.stringify(mod)],
     [dirs.vanillaJson + '/' + rel + '.json', JSON.stringify(material(1, false))],
   ])
-  let placement, outcome, handOver
+  let placement, outcome, handOver, runId
   const activity = [], copied = []
   async function invoke(cmd, a = {}, options) {
     calls.push(cmd)
@@ -149,7 +149,7 @@ async function repair(policy, sameParameters = false, scenario = {}) {
       case 'xtra_vfx_never_touch': if (scenario.neverFails) throw new Error('the listing could not be read'); return a.modPaths.map(path => ({ path, state: scenario.neverUnknown ? 'unknown' : scenario.protectedOriginal && path.startsWith('Original') ? 'never' : 'ordinary' }))
       case 'xtra_vfx_usmap_wait': return scenario.wait ? { usmap: 1, game: 2, changed: scenario.wait === 'late' ? 0 : 3 } : null
       case 'xtra_game_build': return { updated: scenario.buildMoves && calls.includes('vfx_pack_to_iostore') ? 200 : 100 }
-      case 'xtra_vfx_dirs': return dirs
+      case 'xtra_vfx_dirs': runId = a.runId; return dirs
       case 'vfx_extract_mod_assets': return [dirs.modExtract + '/' + rel + '.uasset', ...(scenario.niagara ? [dirs.modExtract + '/NS_Fixture.uasset'] : []), ...(scenario.unreadable ? [dirs.modExtract + '/' + rel + 'B.uasset'] : []), ...(scenario.mixed ? [dirs.modExtract + '/Marvel/Content/X/SK_Extra.uasset'] : [])]
       case 'xtra_vfx_pak_half': return []
       case 'xtra_vfx_classes': return { [rel.toLowerCase()]: 'MaterialInstanceConstant' }
@@ -157,7 +157,8 @@ async function repair(policy, sameParameters = false, scenario = {}) {
         if (scenario.layout === 'throws') throw Error('Fixture relayout failed')
         return { files: scenario.relayout ? [rel] : [], failed: scenario.layout === 'failed' ? [rel] : [], unread: [], untold: ['untold', 'offline'].includes(scenario.layout) ? [rel] : [],
           complete: !scenario.layout, noUsmap: scenario.layout === 'offline' }
-      case 'xtra_vfx_stale': return ['NS_Fixture.uasset']
+      case 'xtra_vfx_stale': return scenario.niagara === 'current' ? [] : ['NS_Fixture.uasset']
+      case 'xtra_vfx_old_layout': return []
       case 'xtra_vfx_niagara': return { ready: true, files: [{ file: 'NS_Fixture.uasset', error: scenario.niagara === 'rebuilt' ? undefined : 'Fixture omission', edits: 1, retry: scenario.niagara === 'retry' }] }
       case 'xtra_vfx_detect': return { [dirs.modExtract + '/' + rel + '.uasset']: { kind: scenario.passOnly ? 'other' : 'material_instance', class: 'MaterialInstanceConstant' }, ...(scenario.unreadable ? { [dirs.modExtract + '/' + rel + 'B.uasset']: { kind: 'other', class: null, error: 'Fixture unreadable' } } : {}) }
       // what the copy put in the final folder is what the tool lists back after the rebuild (a copy that lost it: absent)
@@ -177,12 +178,13 @@ async function repair(policy, sameParameters = false, scenario = {}) {
         return
       case 'xtra_vfx_check':
         assert.equal(a.modPath, 'Fixture.utoc')
-        return { why: scenario.stale ? 'layout' : 'names' }
+        assert.ok(runId && a.repairRun === runId)
+        return { why: scenario.stale ? 'layout' : 'names', staged: Boolean(scenario.shaderMatch) }
       case 'xtra_vfx_names':
         assert.equal(a.source, a.namesOnly ? 'Fixture.utoc' : '/fixture/fixed.utoc')
         if (scenario.nameFailure && a.namesOnly === scenario.current) throw Error('Invalid package name')
         if (a.outputBase !== dirs.stage + '/fixed') throw Error('Published before verification')
-        return !a.namesOnly || Boolean(scenario.wrongName && (!a.editable || scenario.current || scenario.shaderMatch && calls.includes('xtra_vfx_check')))
+        return !a.namesOnly || Boolean(scenario.wrongName && (!a.editable || scenario.current))
       case 'xtra_vfx_export':
         assert.equal(a.gamePaks, 'fixture')
         assert.equal(a.gameUpdated, 100)
@@ -194,7 +196,7 @@ async function repair(policy, sameParameters = false, scenario = {}) {
         assert.equal(a.source, scenario.retained ? 'Original.utoc' : 'Fixture.utoc')
         assert.equal(a.gamePaks, 'fixture')
         if (!scenario.outputDir) assert.equal(a.staged, dirs.stage + '/fixed.utoc')
-        assert.deepEqual(Array.from(a.omitted), scenario.niagara && scenario.niagara !== 'rebuilt' ? ['NS_Fixture.uasset'] : [])
+        assert.deepEqual(Array.from(a.omitted), scenario.niagara && !['rebuilt', 'current'].includes(scenario.niagara) ? ['NS_Fixture.uasset'] : [])
         assert.deepEqual(Array.from(a.gameBulk), scenario.niagara === 'rebuilt' ? ['NS_Fixture.uasset'] : [])
         if (scenario.unnamed) return 'Some files in the original mod have no names and could not be compared with the update.'
         if (scenario.missingPackage) throw Error('The update is missing FX/NS_Spark.uasset.')
@@ -340,11 +342,14 @@ assert.ok(unresolved.calls.includes('xtra_vfx_verify_names'), unresolved.report.
 assert.equal(unresolved.report.status, 'failed', 'matching parameters cannot clear a known name fault')
 assert.ok(!unresolved.calls.includes('xtra_vfx_no_update'))
 for (const policy of ['strict', 'bestEffort']) {
-  const fresh = await repair(policy, true, { wrongName: true, shaderMatch: true })
-  assert.equal(fresh.report.status, 'fixed', fresh.report.error)
-  assert.ok(fresh.calls.includes('xtra_vfx_check') && !fresh.calls.includes('vfx_pack_to_iostore'))
+  for (const niagara of ['current', undefined]) {
+    const fresh = await repair(policy, true, { wrongName: true, shaderMatch: true, niagara })
+    assert.equal(fresh.report.status, 'fixed', fresh.report.error)
+    assert.ok(fresh.calls.includes('xtra_vfx_check') && !fresh.calls.includes('vfx_pack_to_iostore'))
+    assert.ok(fresh.calls.indexOf('xtra_vfx_check_bundle') > fresh.calls.indexOf('xtra_vfx_check'))
+  }
   for (const stale of [false, true]) {
-    const uncertain = await repair(policy, true, { wrongName: true, stale })
+    const uncertain = await repair(policy, true, { wrongName: true, stale, niagara: 'current' })
     assert.ok(uncertain.calls.includes('xtra_vfx_check') && !uncertain.calls.includes('xtra_vfx_place') && !uncertain.calls.includes('xtra_vfx_stamp'))
   }
 }
