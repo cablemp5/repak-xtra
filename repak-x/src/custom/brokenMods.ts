@@ -176,8 +176,11 @@ export function useBrokenWatch(mods: { path: string; modified_date?: number; fil
       }
       if (live && found) await unlessHeld(check())
     }
-    const chain = (first?: Promise<boolean>): Promise<boolean> => !live ? Promise.resolve(false) : (planned = false, ticked = [], wasForced = [], scanStarted(), invoke('xtra_scan_stopped').catch(() => false))
-      .then(() => (scanHeld() ? first ?? check() : unlessHeld(first ?? check()))) // (held already: the badges all the same)
+    const chain = (): Promise<boolean> => !live ? Promise.resolve(false) : (planned = false, ticked = [], wasForced = [], scanStarted(), invoke<boolean>('xtra_scan_stopped', { start: true }))
+      .then(blocked => {
+        if (blocked) return false
+        return scanHeld() ? check() : unlessHeld(check())
+      })
       .then(ok => { if (!ok) throw new Error('the first check failed') })
       .then(() => {
         // a Mod Updater Scan checks only its mods; a whole run reads every mod, the forced ones included
@@ -220,16 +223,22 @@ export function useBrokenWatch(mods: { path: string; modified_date?: number; fil
       .then(() => (live && (idle || !scanHeld()) ? invoke<boolean>('xtra_scan_stopped').catch(() => false) : true))
       .then(stopped => live && !stopped, e => { if (!scanHeld()) console.warn('[brokenMods] background scan failed', e); return live && planned && idle && scanHeld() })
       // runs take turns, so each run's end is its own; a run the library outdated is not paused, its new run follows
-      .then(finished => {
+      .then(async finished => {
         if (finished && !idle) { (ticked.length ? mine : paths).forEach(p => scope.delete(norm(p))); wasForced.filter(p => !fresh.has(norm(p))).forEach(p => forced.delete(norm(p))); /* asked again meanwhile: kept for the next run */ if (!ticked.length && !asked) whole = false } // a Refresh asked meanwhile still wants its own
-        unfinished = !finished; stoppedScope = finished ? [] : wasForced; if (!finished && live && planned && !ticked.length) asked = true; /* a stopped whole run resumes whole, its forced mods still forced */ scanEnded(finished || !live, finished); void invoke('xtra_scan_release').catch(() => {}); return finished })
+        unfinished = !finished
+        stoppedScope = finished ? [] : wasForced
+        if (!finished && live && planned && !ticked.length) asked = true
+        await invoke('xtra_scan_release').catch(() => {})
+        scanEnded(finished || !live, finished)
+        return finished
+      })
     let unfinished = false
     // one run waiting its turn is enough: a focus, a Rescan and the game update notice asking meanwhile all get that one
     let waiting: Promise<boolean> | null = null
-    const full = (first?: Promise<boolean>) => waiting ?? (waiting = queued(() => { waiting = null; return chain(first) }))
+    const full = () => waiting ?? (waiting = queued(() => { waiting = null; return chain() }))
     runFull = full
     // the quick check runs 1.5 s after the list settles, ahead of any background scan, so new mods get badges at once
-    const t = setTimeout(() => { if (whole || paths.some(p => forced.has(norm(p)) || scope.has(norm(p)))) void full(check()); else void check() }, 1500)
+    const t = setTimeout(() => { if (whole || paths.some(p => forced.has(norm(p)) || scope.has(norm(p)))) void full(); else void check() }, 1500)
     // a stopped run resumes when the window is back, never when nothing changed; a game update is gameUpdate.ts's to start
     let lastResume = 0
     const resume = () => { if (unfinished && !scanHeld() && Date.now() - lastResume > 30_000) { lastResume = Date.now(); stoppedScope.forEach(p => forced.add(norm(p))); void full() } }

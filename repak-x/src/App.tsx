@@ -2156,10 +2156,14 @@ function App() {
     })
   }
 
+  const tagRead = useRef(0)
   const loadTags = async () => {
+    const turn = ++tagRead.current
     try {
-      const tags = await invoke('get_all_tags') as any
+      const tags = await invoke<string[]>('get_all_tags')
+      if (turn !== tagRead.current) return
       setAllTags(tags)
+      setFilterTag(t => t && !tags.includes(t) ? '' : t)
     } catch (error) {
       console.error('Error loading tags:', error)
     }
@@ -2930,7 +2934,10 @@ function App() {
       const has = tags.includes(tag)
       return add === has ? [] : [{ path, set: { custom_tags: add ? [...tags, tag].sort() : tags.filter(t => t !== tag) } }]
     }))
-    if (add) setAllTags(prev => (prev.includes(tag) ? prev : [...prev, tag].sort()))
+    if (add) {
+      tagRead.current++
+      setAllTags(prev => (prev.includes(tag) ? prev : [...prev, tag].sort()))
+    }
     try {
       await invoke('change_mod_tags', { changes: paths.map(path => [path, [tag]]), add })
       return paths.length
@@ -4376,6 +4383,7 @@ function App() {
                 callback: async (tag) => {
                   const trimmed = tag.trim()
                   if (!trimmed) return
+                  tagRead.current++
                   setAllTags(prev => prev.includes(trimmed) ? prev : [...prev, trimmed].sort())
                   try { await invoke('add_tag_to_catalog', { tag: trimmed }) }
                   catch (e) {

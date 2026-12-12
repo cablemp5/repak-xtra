@@ -117,12 +117,13 @@ export async function refreshHeroImages(): Promise<HeroSyncResult | null> {
 // repakxtra: heroes newer than the community set (Dracula and others) show their logo from the installed game
 const gameLogos: Record<string, string> = {}
 const askedGame = new Set<string>()
+const retryGameAt = new Map<string, number>()
 // only real heroes: an unknown id from a mod's metadata must not start a game extraction
 const knownHeroes = new Set(characterDataStatic.map(c => c.id))
 let loaded = false
 export const hasGamePortraitFallback = (id: string) => id !== FALLBACK_HERO_ID && knownHeroes.has(id)
 function logoFromGame(id: string) {
-  if (!loaded || askedGame.has(id) || !hasGamePortraitFallback(id)) return
+  if (!loaded || askedGame.has(id) || !hasGamePortraitFallback(id) || Date.now() < (retryGameAt.get(id) ?? 0)) return
   askedGame.add(id)
   void invoke<{ logo: string }>('xtra_ko_hero_portrait', { hero: id })
     .then(p => invoke<ArrayBuffer>('xtra_ko_file', { path: p.logo }))
@@ -132,7 +133,11 @@ function logoFromGame(id: string) {
       images = { ...images, [id]: gameLogos[id] }
       notify()
     })
-    .catch(e => console.warn('[Hero] No game logo for', id, e))
+    .catch(e => {
+      askedGame.delete(id)
+      retryGameAt.set(id, Date.now() + 5000)
+      console.warn('[Hero] No game logo for', id, e)
+    })
 }
 
 /** Blob URL for a character id's portrait, or undefined when it is not cached. */

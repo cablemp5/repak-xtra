@@ -771,7 +771,7 @@ export function VfxUpdaterPanel() {
   }
 
   const elsewhere = busy || !held || held.token === myToken.current ? null : held
-  const lock = busy ? null : scan ? 'Scanning mods…' : incomplete ? 'Scan stopped. Resume or scan again before updating.' : listedAt !== reload ? loadError ?? 'Reading mods…' : elsewhere ? `Updating ${elsewhere.name ?? 'a mod'} elsewhere. Update waits for it.` : checking ? 'Checking for newer game mappings…' : !usmap ? 'Choose a game mappings file first' : usmapOk === false ? 'The game mappings file is missing' : !paks ? 'Set the game folder in Setup first' : null
+  const lock = busy ? null : scan ? 'Scanning mods…' : incomplete ? 'Scan stopped. Use Scan to finish checking mods before updating.' : listedAt !== reload ? loadError ?? 'Reading mods…' : elsewhere ? `Updating ${elsewhere.name ?? 'a mod'} elsewhere. Update waits for it.` : checking ? 'Checking for newer game mappings…' : !usmap ? 'Choose a game mappings file first' : usmapOk === false ? 'The game mappings file is missing' : !paks ? 'Set the game folder in Setup first' : null
 
   const asking = useRef(false) // the game open dialog is up for a run
   // `handoff`: `keys` came from the Library's banner, checked again for dismissals after the dialog (a retry is not)
@@ -1040,7 +1040,8 @@ export function VfxUpdaterPanel() {
   const stop = (source: 'Cancel button' | 'Escape') => { cancel.current = true; setCancelling(true); addLog(`Cancellation requested by ${source}. Stopping after the current step.`, 'warning') }
 
   // Scan drops these mods' check records and reads them fresh first, then the rest: ticked, Library-on, or all
-  const [scanMenu, setScanMenu] = useState<{ on: string[]; all: string[] } | null>(null)
+  const [menu, setScanMenu] = useState<{ on: string[]; all: string[]; version: number } | null>(null)
+  const scanMenu = menu?.version === reload && listedAt === reload ? menu : null
   const scanRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!scanMenu) return
@@ -1051,14 +1052,14 @@ export function VfxUpdaterPanel() {
     return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', esc, true) }
   }, [scanMenu])
   const openScanMenu = () => {
-    if (scanMenu) { setScanMenu(null); return }
+    if (scanMenu || listedAt !== reload) { setScanMenu(null); return }
     const all = library.current
-    setScanMenu({ on: all.filter(m => m.enabled).map(m => m.path), all: all.map(m => m.path) })
+    setScanMenu({ version: reload, on: all.filter(m => m.enabled).map(m => m.path), all: all.map(m => m.path) })
   }
   const tickedPaths = () => (modsRef.current ?? []).filter(m => picked.has(norm(m.path)) && !addedKeys.has(norm(m.path))).map(m => m.path)
   const scanMods = async (paths: string[], what: string) => {
     setScanMenu(null)
-    if (!paths.length || asking.current || scanning.current) return
+    if (!paths.length || asking.current || scanning.current || !scanMenu) return
     startScan()
     cue('select')
     addLog(`Scanning ${what} again (${plural(paths.length, 'mod')}). Progress also shows in the main window's header.`)
@@ -1240,7 +1241,7 @@ export function VfxUpdaterPanel() {
                       <Row key={key} rowKey={key} mod={m} loadouts={inLoadouts(m)} run={runOf(m)} needs={needsOf(m) ?? uncertain.get(norm(m.path))} partial={behind ? stale.get(key) : undefined} waits={waits.get(key)} made={made.get(norm(m.path))} picked={picked.has(key)} open={open.has(key)} busy={busy}
                         onPick={v => handPick([key], v)} onUsmap={openUsmap}
                         onToggle={() => setOpen(o => { const n = new Set(o); n.has(key) ? n.delete(key) : n.add(key); return n })}
-                        onRetry={() => void run([key])} onRetryBest={() => void run([key], 'bestEffort')} />
+                        onRetry={() => lock ? addLog(lock, 'warning') : void run([key])} onRetryBest={() => lock ? addLog(lock, 'warning') : void run([key], 'bestEffort')} />
                     )
                   })}
                 </ul>
@@ -1362,7 +1363,7 @@ export function VfxUpdaterPanel() {
           {/* the same scan as the header's Scanning mods (Pause and Cancel live there), from scratch for the mods picked
               here: a menu like the Loadouts screen's Generate previews, each choice with its count (Hick: three, no more) */}
           {!busy && <div className="lo-gen" ref={scanRef}>
-            <button type="button" className="lo-text-btn" disabled={Boolean(scan)} aria-haspopup="menu" aria-expanded={Boolean(scanMenu)} onClick={() => void openScanMenu()}
+            <button type="button" className="lo-text-btn" disabled={Boolean(scan) || listedAt !== reload} aria-haspopup="menu" aria-expanded={Boolean(scanMenu)} onClick={() => void openScanMenu()}
               title="Scan mods again from scratch, without changing files. Progress shows in the main window's header too">
               <Eye size={14} aria-hidden="true" />{scan ? <span className="t-shimmer">Scanning</span> : 'Scan'}</button>
             {scanMenu && (

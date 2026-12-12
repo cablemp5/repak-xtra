@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
@@ -138,6 +138,7 @@ pub struct RunLock {
     name: Option<String>,
 }
 static RUN: Mutex<Option<RunLock>> = Mutex::new(None);
+static LIBRARY_SCAN: AtomicBool = AtomicBool::new(false);
 
 fn announce(app: &tauri::AppHandle) {
     let held = RUN.lock().unwrap().clone();
@@ -156,6 +157,7 @@ pub fn xtra_vfx_claim(window: Window, token: String, name: Option<String>) -> bo
                 false
             }
             None => {
+                if LIBRARY_SCAN.load(Ordering::SeqCst) || ENDING.load(Ordering::SeqCst) != 0 { return false; }
                 *run = Some(RunLock { token: token.clone(), window: window.label().to_string(), name });
                 true
             }
@@ -305,7 +307,7 @@ pub(crate) async fn answered(app: tauri::AppHandle, scan: impl std::future::Futu
             let _ = app.emit("xtra-verdicts-changed", ()); // brokenMods.ts VERDICTS_CHANGED
         }
         if stopping() {
-            xtra_scan_release(); // the run's end came before this scan's
+            release_scan_tools(); // the run's end came before this scan's
         }
     });
     Ok(0)
@@ -407,13 +409,26 @@ pub(crate) fn note_stopped() {
 
 /// reports and clears an early stop; unread class listings count however old, since a listing starts before its run
 #[tauri::command(async)]
-pub fn xtra_scan_stopped() -> bool {
+pub fn xtra_scan_stopped(start: Option<bool>) -> bool {
+    if start == Some(true) {
+        // Reserve the full scan under the repair lock, including the gaps between scan stages.
+        let run = RUN.lock().unwrap();
+        if run.is_some() { return true; }
+        LIBRARY_SCAN.store(true, Ordering::SeqCst);
+        STOPPED.store(false, Ordering::Relaxed);
+        return false;
+    }
     STOPPED.swap(false, std::sync::atomic::Ordering::Relaxed) | crate::xtra_broken::marks_left()
 }
 
 /// called when a check run ends: releases the command line and the tool's heap now, not after the idle timeout
 #[tauri::command(async)]
 pub fn xtra_scan_release() {
+    LIBRARY_SCAN.store(false, Ordering::SeqCst);
+    release_scan_tools();
+}
+
+fn release_scan_tools() {
     if RUN.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
         crate::xtra_uat_cli::reset_idle(); // never one at work for someone else: a built-in's build held the whole app here
     }
@@ -1374,9 +1389,19 @@ pub async fn xtra_vfx_turn_off(mod_path: String, reason: Option<String>, state: 
 #[serde(rename_all = "camelCase")]
 pub struct VfxMods {
     mods: Vec<VfxMod>,
-    all: Vec<crate::ModEntry>,
+    all: Vec<ScanRow>,
     /// what could not be read, so the list may be missing mods when it is not empty
     problems: Vec<String>,
+}
+
+#[derive(Serialize, Debug)]
+struct ScanRow {
+    path: PathBuf,
+    utoc_path: Option<PathBuf>,
+    enabled: bool,
+    custom_name: Option<String>,
+    character_name: Option<String>,
+    modified_date: u64,
 }
 
 #[derive(Serialize, Debug)]
@@ -1483,7 +1508,11 @@ pub async fn xtra_vfx_mods(window: Window, state: State<'_, Arc<Mutex<AppState>>
             .collect::<Vec<_>>();
         problems.extend(unread.into_inner().unwrap());
         if stop() { return Err(LIST_PAUSED.into()); }
-        Ok(VfxMods { mods: list, all: mods, problems })
+        let all = mods.into_iter().map(|m| ScanRow {
+            path: m.path, utoc_path: m.utoc_path, enabled: m.enabled, custom_name: m.custom_name,
+            character_name: m.character_name, modified_date: m.modified_date,
+        }).collect();
+        Ok(VfxMods { mods: list, all, problems })
     })
     .await
     .map_err(|e| e.to_string())?

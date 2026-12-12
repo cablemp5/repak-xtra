@@ -388,7 +388,7 @@ struct RootFolderInfo {
     subfolder_count: usize,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct ModEntry {
     path: PathBuf,
     utoc_path: Option<PathBuf>,

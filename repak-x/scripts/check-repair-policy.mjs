@@ -71,6 +71,13 @@ for (const kind of [undefined, 'unknown', 'broken', 'vfx', 'risky']) {
   vm.runInNewContext(compile(`globalThis.update = (${quick})`), scope)
   await scope.update({ path: 'Fixture.pak' }, { warning() {}, info() {}, showAlert: () => 1, dismissAlert() {} }, () => {})
   assert.equal(options.safeOff, ['broken', 'vfx', 'risky'].includes(kind), `${kind}: only actionable warnings authorize disabling`)
+  options = null
+  let released = false
+  scope.claimRun = async () => { scope.scanPending = () => true; return true }
+  scope.releaseRun = async () => { released = true }
+  await scope.update({ path: 'Fixture.pak' }, { warning() {}, showAlert: () => 1, dismissAlert() {} }, () => {})
+  assert.equal(released, true)
+  assert.equal(options, null, 'a scan started during the lock request stops a right-click repair')
 }
 
 // a screen shake or FOV slider mod: refused before the readiness check (the game open dialog) or anything else runs
