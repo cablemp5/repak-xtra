@@ -3646,6 +3646,8 @@ html[data-motion="off"] .ms-cell.is-picked .ms-check { animation: none; }
 /* the words let the pointer through to the picture, so hover keeps playing its video and a click opens it; only the controls catch it */
 .lo-card.is-over .lo-card-body { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; flex: none; padding: 48px 16px 14px !important; pointer-events: none;
   background: linear-gradient(to top, var(--media-fade) 0%, var(--media-fade) 40%, transparent 100%); }
+.lo-card.is-over.is-on .lo-card-body { --pick-fade: color-mix(in srgb, var(--media-fade), var(--accent-primary) 22%);
+  background: linear-gradient(to top, var(--pick-fade) 0%, var(--pick-fade) 40%, transparent 100%); }
 .lo-card.is-over .lo-card-body :is(.lo-rename, .repakx-switch) { pointer-events: auto; }
 .lo-card.is-over .lo-card-meta { color: color-mix(in srgb, var(--text-primary), transparent 30%); }   /* grey under the name, still readable on the fade */
 .lo-card-meta .lo-missing { display: inline-flex; align-items: center; gap: 4px; vertical-align: top; color: #f5a524; }   /* the icon, not a dot, starts the second fact */

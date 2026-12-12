@@ -58,7 +58,7 @@ export const SHORTCUT_GROUPS: { title: string; items: Shortcut[] }[] = [
       { keys: ['I'], action: 'Show / hide the In loadout tag' },
       { keys: ['E'], action: 'Show / hide the Encrypted tag and the Encrypted tab' },
       { keys: ['B'], action: 'Show / hide Broken and May crash warnings and the Problems tab' },
-      { keys: ['N'], action: 'Cleaner loadout cards on or off' },
+      { keys: ['N'], action: 'Clean mode on Loadouts on or off' },
       { keys: ['Shift', 'C'], action: 'Show / hide conflict warnings' },
       { keys: ['Ctrl', '+'], action: 'Zoom in' },
       { keys: ['Ctrl', '-'], action: 'Zoom out' },
@@ -124,7 +124,7 @@ window.addEventListener('keydown', e => {
   const header = e.shiftKey ? HEADER.find(h => h.key === key) : undefined
   if (header) { e.preventDefault(); togglePref(header.pref, `${header.name} button`); return }
   if (e.shiftKey && key === 'i') { e.preventDefault(); togglePref('header-icons', 'Icons only'); return }
-  if (!e.shiftKey && key === 'n') { e.preventDefault(); togglePref('cards-over', 'Cleaner loadout cards'); return }
+  if (!e.shiftKey && !e.repeat && key === 'n' && document.documentElement.dataset.view === 'home') { e.preventDefault(); togglePref('clean-loadouts', 'Clean mode on Loadouts'); return }
   if (dialogOpen()) return
   // / focuses the Library's search, as F1 lists (never typed into it)
   if (key === '/') { // the character, whatever keys type it on this layout
