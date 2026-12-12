@@ -120,7 +120,6 @@ for (const kind of [undefined, 'unknown', 'broken', 'vfx', 'risky']) {
   assert.deepEqual([asked, fixed], [[], false], 'a never-touch mod is refused first: no readiness check, no update')
 }
 
-const rel = 'Marvel/Content/X/MI_A'
 const dirs = { modExtract: '/fixture/mod', modJson: '/fixture/modjson', editedJson: '/fixture/edited', finalUassets: '/fixture/final', stage: '/fixture/stage', vanillaExtract: '/fixture/game', vanillaJson: '/fixture/gamejson', vanillaIndex: '/fixture/index.json' }
 const material = (glow, twoSided) => ({
   Imports: [{ ObjectName: 'MaterialInstanceConstant', ClassName: 'Class', OuterIndex: 0 }],
@@ -131,6 +130,7 @@ const material = (glow, twoSided) => ({
 })
 
 async function repair(policy, sameParameters = false, scenario = {}) {
+  const rel = scenario.wrongName ? 'Marvel/Content/X/MI_A_301' : 'Marvel/Content/X/MI_A'
   const mod = material(sameParameters ? 1 : 2, true)
   if (scenario.relayout) mod.Imports.push({ ObjectName: '/Game/CustomParent', ClassName: 'Package', OuterIndex: 0 })
   const calls = [], files = new Map([
@@ -175,11 +175,14 @@ async function repair(policy, sameParameters = false, scenario = {}) {
         assert.equal(a.source, 'Fixture.utoc')
         if (scenario.wrongName) throw Error('Unresolved mismatch')
         return
+      case 'xtra_vfx_check':
+        assert.equal(a.modPath, 'Fixture.utoc')
+        return { why: scenario.stale ? 'layout' : 'names' }
       case 'xtra_vfx_names':
         assert.equal(a.source, a.namesOnly ? 'Fixture.utoc' : '/fixture/fixed.utoc')
         if (scenario.nameFailure && a.namesOnly === scenario.current) throw Error('Invalid package name')
         if (a.outputBase !== dirs.stage + '/fixed') throw Error('Published before verification')
-        return !a.namesOnly || Boolean(scenario.wrongName && (!a.editable || scenario.current))
+        return !a.namesOnly || Boolean(scenario.wrongName && (!a.editable || scenario.current || scenario.shaderMatch && calls.includes('xtra_vfx_check')))
       case 'xtra_vfx_export':
         assert.equal(a.gamePaks, 'fixture')
         assert.equal(a.gameUpdated, 100)
@@ -336,7 +339,17 @@ const unresolved = await repair('bestEffort', true, { wrongName: true, passOnly:
 assert.ok(unresolved.calls.includes('xtra_vfx_verify_names'), unresolved.report.error)
 assert.equal(unresolved.report.status, 'failed', 'matching parameters cannot clear a known name fault')
 assert.ok(!unresolved.calls.includes('xtra_vfx_no_update'))
+for (const policy of ['strict', 'bestEffort']) {
+  const fresh = await repair(policy, true, { wrongName: true, shaderMatch: true })
+  assert.equal(fresh.report.status, 'fixed', fresh.report.error)
+  assert.ok(fresh.calls.includes('xtra_vfx_check') && !fresh.calls.includes('vfx_pack_to_iostore'))
+  for (const stale of [false, true]) {
+    const uncertain = await repair(policy, true, { wrongName: true, stale })
+    assert.ok(uncertain.calls.includes('xtra_vfx_check') && !uncertain.calls.includes('xtra_vfx_place') && !uncertain.calls.includes('xtra_vfx_stamp'))
+  }
+}
 const names = await repair('strict', true, { current: true, wrongName: true })
+assert.ok(!names.calls.includes('xtra_vfx_check'))
 assert.equal(names.report.status, 'fixed', names.report.error)
 assert.ok(!names.calls.includes('vfx_pack_to_iostore') && names.calls.includes('xtra_vfx_place'))
 assert.ok(!names.calls.includes('xtra_vfx_mod_json'), 'header repair preserves custom material edits')

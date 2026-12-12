@@ -532,7 +532,17 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
 
     const finish = async (source: string, missing: number, namesOnly = false) => {
       const base = `${dirs.stage}/fixed`
-      const staged = await invoke<boolean>('xtra_vfx_names', { gamePaks: o.gamePaksPath, source, outputBase: base, namesOnly, editable: editable.length > 0 })
+      const stage = () => invoke<boolean>('xtra_vfx_names', { gamePaks: o.gamePaksPath, source, outputBase: base, namesOnly, editable: editable.length > 0 })
+      let staged = await stage()
+      // Matching parameters alone say nothing about shader age. Ask the material checker and retry through the same gate.
+      if (!staged && namesOnly && editable.length && manifest.some(p => /_\d+\.uasset$/i.test(p))
+        && await invoke('xtra_vfx_verify_names', { gamePaks: o.gamePaksPath, source }).then(() => false, () => true)) {
+        check()
+        const result = await invoke<{ why?: string }>('xtra_vfx_check', { modPath: source, usmapPath: o.usmapPath })
+          .catch(e => { log(`Could not confirm the materials before repair: ${e}`, 'warning'); return null })
+        check()
+        if (result?.why === 'names') staged = await stage()
+      }
       if (!staged) {
         if (!namesOnly) throw Error('The rebuilt packages could not be checked.')
         return false
