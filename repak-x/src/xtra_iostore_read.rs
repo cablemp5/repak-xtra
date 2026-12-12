@@ -744,6 +744,32 @@ impl Index {
         self.containers.get(at as usize)?.read_entry(entry, key)
     }
 
+    /// Compare the cooked FNames, including the number hidden by the displayed suffix.
+    pub(crate) fn wrong_package_name(&self, toc: &Path, key: &[u8; 32]) -> Result<bool, String> {
+        let packed = Container::open(toc, key)?;
+        let files = packed.files().ok_or("Could not read the package list")?;
+        for file in files {
+            let path = &file.raw;
+            if !numbered_package(path) { continue; }
+            let Some(&(at, entry)) = self.packages.get(&hashed(&lookup_key(path))) else { continue };
+            let game = &self.containers[at as usize];
+            let bad = || format!("Could not check the package name of {path}");
+            if game.chunk_id(entry).ok_or_else(bad)? != packed.chunk_id(file.entry).ok_or_else(bad)? {
+                return Err(bad());
+            }
+            let name = |c: &Container, e| {
+                let prefix = c.read_entry_range(e, 0, c.entry_len(e)?.min(65536), key)?;
+                let len = u32_at(&prefix, 4)? as u64;
+                if len <= prefix.len() as u64 { package_name(&prefix) }
+                else { package_name(&c.read_entry_range(e, 0, len, key)?) }
+            };
+            if name(&packed, file.entry).ok_or_else(bad)? != name(game, entry).ok_or_else(bad)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// A chunk by id, from the last container that holds it.
     pub(crate) fn chunk(&self, id: &ChunkId, key: &[u8; 32]) -> Option<Vec<u8>> {
         for c in self.containers.iter().rev() {
@@ -769,6 +795,17 @@ impl Index {
 
 /// A UE 5.3 zen package summary: five fields, then seven offsets, the last ImportedPackageNamesOffset.
 const SUMMARY: usize = 52;
+
+pub(crate) fn numbered_package(path: &str) -> bool {
+    path.rsplit_once('.').is_some_and(|(stem, ext)| ext.eq_ignore_ascii_case("uasset")
+        && stem.rsplit_once('_').is_some_and(|(_, n)| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit())))
+}
+
+fn package_name(pkg: &[u8]) -> Option<(String, u32)> {
+    let names = package_names(pkg)?;
+    // A non-local map kind sets the high bits, so it cannot resolve in this map.
+    Some((names.get(u32_at(pkg, 8)? as usize)?.to_ascii_lowercase(), u32_at(pkg, 12)?))
+}
 
 /// A zen package's name map, None when the header is not the one checked here.
 pub(crate) fn package_names(pkg: &[u8]) -> Option<Vec<String>> {
@@ -1097,6 +1134,25 @@ pub(crate) mod tests {
         names.iter().for_each(|n| b.extend((n.len() as u16).to_be_bytes()));
         names.iter().for_each(|n| b.extend(n.as_bytes()));
         b
+    }
+
+    #[test]
+    fn displayed_suffix_does_not_identify_a_package_name() {
+        let mut pkg = vec![0; SUMMARY];
+        pkg.extend(batch(&["/Game/Curve_301", "/Game/Curve", "/game/CURVE"]));
+        let len = pkg.len() as u32;
+        pkg[4..8].copy_from_slice(&len.to_le_bytes());
+        let mut name = |index: u32, number: u32| {
+            pkg[8..12].copy_from_slice(&index.to_le_bytes());
+            pkg[12..16].copy_from_slice(&number.to_le_bytes());
+            package_name(&pkg)
+        };
+        assert_eq!(name(0, 0), Some(("/game/curve_301".into(), 0)));
+        assert_ne!(name(0, 0), name(1, 302));
+        assert_eq!(name(1, 302), name(2, 302));
+        assert_eq!(name(1 | (1 << 30), 302), None);
+        assert!(numbered_package("A/Curve_301.UASSET"));
+        assert!(!numbered_package("A_1/Curve.uasset"));
     }
 
     #[test]

@@ -523,8 +523,19 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
         log(report.error, 'warning')
         return
       }
+      const packed = await invoke<string>('vfx_pack_to_iostore', { usmapPath: o.usmapPath, inputDir: dirs.finalUassets, outputBase: `${dirs.stage}/packed`, allowedAssets: manifest })
+      await finish(packed, missing)
+    }
+
+    const finish = async (source: string, missing: number, namesOnly = false) => {
       const base = o.outputDir ? `${slash(o.outputDir)}/${fixedName(o.modPath)}` : `${dirs.stage}/fixed`
-      const utoc = await invoke<string>('vfx_pack_to_iostore', { usmapPath: o.usmapPath, inputDir: dirs.finalUassets, outputBase: base, allowedAssets: manifest })
+      const staged = await invoke<boolean>('xtra_vfx_names', { gamePaks: o.gamePaksPath, source, outputBase: base, namesOnly })
+      if (!staged) {
+        if (!namesOnly) throw Error('The rebuilt packages could not be checked.')
+        return false
+      }
+      const utoc = `${base}.utoc`
+      if (namesOnly) log("Corrected the numbered package names to match the game's copies.")
       // a packed mod is listed again: none may be left that the game cannot load, and a failed listing proves nothing
       const packed = Object.keys(marks).length ? await classMarks(utoc) : {}
       const unsound = packed ? Object.keys(packed).length : -1
@@ -545,9 +556,9 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
         log(report.error, 'warning')
         return // failed: the mod stays as it was
       }
-      const omitted = report.assets.filter(a => a.kind === 'left' || a.kind === 'same' && !stale.has(assetKey(rel(a.path)))).map(a => rel(a.path))
+      const omitted = namesOnly ? [] : report.assets.filter(a => a.kind === 'left' || a.kind === 'same' && !stale.has(assetKey(rel(a.path)))).map(a => rel(a.path))
       try {
-        const warning = await invoke<string | null>('xtra_vfx_check_bundle', { source: from, staged: utoc, omitted, gameBulk })
+        const warning = await invoke<string | null>('xtra_vfx_check_bundle', { source: from, staged: utoc, omitted, gameBulk, gamePaks: o.gamePaksPath })
         if (warning && !o.outputDir) {
           report.status = 'refused'
           report.error = 'Not updated: some files in the original mod have no names, so the updater could not check that it kept them. The mod was not changed. Export the update instead, or install the mod again from where you got it'
@@ -578,6 +589,11 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
       report.status = 'fixed'
       log(`${repairOutcome(report)}: ${fileName(report.output)}`, incompleteAssets(report) || report.warnings.length ? 'warning' : 'success')
     }
+
+    // Current layouts and no other repairs pending. Keep even edits the material rebuild cannot carry.
+    if (layoutsTold && !report.counts.relaid && !incompleteAssets(report) && !report.counts.ownGame && !report.counts.left
+      && !staleTables.length && !Object.keys(marks).length && !report.warnings.length && from === src
+      && await finish(from, 0, true) !== false) return report
 
     if (!editable.length) {
       if (report.counts.unreadable && strict) {

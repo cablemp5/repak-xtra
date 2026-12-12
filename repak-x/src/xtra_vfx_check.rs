@@ -225,7 +225,12 @@ async fn check_in(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, wo
     }
     // classes come from the listing where the name does not tell, run off the async workers
     let (p, u, f) = (paks.to_path_buf(), utoc.clone(), details.files.clone());
-    let (mics, all_known) = tauri::async_runtime::spawn_blocking(move || crate::xtra_broken::material_instances(&p, &u, &f)).await.map_err(|e| e.to_string())?;
+    let Some((mics, all_known)) = tauri::async_runtime::spawn_blocking(move || {
+        if crate::xtra_vfx_names::mismatch(&p, &u, &f)? { return Ok::<_, String>(None); }
+        Ok(Some(crate::xtra_broken::material_instances(&p, &u, &f)))
+    }).await.map_err(|e| e.to_string())?? else {
+        return Ok(VfxCheck { verdict: "outdated", why: Some("names"), ..none() });
+    };
     let all_known = all_known && !details.unlisted;
     if mics.is_empty() {
         let game = crate::xtra_broken::game_updated(mods_dir);

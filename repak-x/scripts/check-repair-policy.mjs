@@ -171,9 +171,14 @@ async function repair(policy, sameParameters = false, scenario = {}) {
       case 'vfx_convert_json_to_uassets': return [dirs.finalUassets + '/' + rel + '.uasset', ...copied]
       case 'xtra_vfx_verify': return scenario.unverified ? [rel] : []
       case 'vfx_pack_to_iostore': return '/fixture/fixed.utoc'
+      case 'xtra_vfx_names':
+        assert.equal(a.source, a.namesOnly ? 'Fixture.utoc' : '/fixture/fixed.utoc')
+        if (scenario.nameFailure && a.namesOnly === scenario.current) throw Error('Invalid package name')
+        return !a.namesOnly || Boolean(scenario.wrongName)
       case 'xtra_vfx_check_bundle':
         assert.equal(a.source, 'Fixture.utoc')
-        assert.equal(a.staged, '/fixture/fixed.utoc')
+        assert.equal(a.gamePaks, 'fixture')
+        if (!scenario.outputDir) assert.equal(a.staged, dirs.stage + '/fixed.utoc')
         assert.deepEqual(Array.from(a.omitted), scenario.niagara && scenario.niagara !== 'rebuilt' ? ['NS_Fixture.uasset'] : [])
         assert.deepEqual(Array.from(a.gameBulk), scenario.niagara === 'rebuilt' ? ['NS_Fixture.uasset'] : [])
         if (scenario.unnamed) return 'Some files in the original mod have no names and could not be compared with the update.'
@@ -299,6 +304,15 @@ for (const policy of ['strict', 'bestEffort']) {
   const late = await repair(policy, false, { wait: 'late', niagara: 'retry' })
   assert.equal(late.report.status, 'mappings', `${policy}: an incomplete rebuild with old mappings waits`)
   assert.ok(!late.calls.includes('xtra_vfx_place'))
+}
+const names = await repair('strict', true, { current: true, wrongName: true })
+assert.equal(names.report.status, 'fixed', names.report.error)
+assert.ok(!names.calls.includes('vfx_pack_to_iostore') && names.calls.includes('xtra_vfx_place'))
+assert.ok(!names.calls.includes('xtra_vfx_mod_json'), 'header repair preserves custom material edits')
+for (const current of [true, false]) {
+  const r = await repair('bestEffort', current, { current, nameFailure: true })
+  assert.equal(r.report.status, 'failed')
+  assert.ok(!r.calls.includes('xtra_vfx_place') && !r.calls.includes('xtra_vfx_no_update'))
 }
 // the game updates while it packs: nothing is installed
 const moved = await repair('bestEffort', false, { buildMoves: true })

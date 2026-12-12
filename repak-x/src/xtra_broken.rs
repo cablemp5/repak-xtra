@@ -1478,6 +1478,10 @@ impl Checked {
     }
 }
 
+pub(crate) fn needs_material_update(paks: &Path, toc: &Path) -> bool {
+    checked_record(&load_checked(&checked_store()), toc, game_updated(paks)).and_then(Checked::finding) == Some(true)
+}
+
 fn checked_store() -> PathBuf {
     crate::app_dir().join("repakxtra-vfx-checked.json")
 }
@@ -1929,7 +1933,17 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
                     old_layout: details.category == "VFX" && crate::xtra_niagara::known_old_layout(&path, &niagara_layouts),
                     layout: crate::xtra_layout::found_now(&layouts, &companion(&path, "utoc"), game_updated, &usmap_id).filter(|_| listed),
                 };
-                judge_checked(p, facts, &game, record.and_then(|c| c.unknown.as_deref()))
+                let check_names = !facts.fixed && (vfx || facts.materials || details.files.iter().any(|f| is_niagara(&match_key(f))));
+                let verdict = judge_checked(p, facts, &game, record.and_then(|c| c.unknown.as_deref()));
+                if check_names && !verdict.as_ref().is_some_and(|v| v.crash || v.kind == "broken" || v.kind == "risky") {
+                    match crate::xtra_vfx_names::mismatch(&paks, &utoc, &details.files) {
+                        Ok(true) => return Some(Verdict { path: p.clone(), kind: "vfx", reason: crate::xtra_vfx_names::REASON.into(),
+                            stale_niagara: 0, usmap_wait: 0, off_only: false, crash: false }),
+                        Err(_) => { incomplete.insert(p.as_str()); }
+                        Ok(false) => {}
+                    }
+                }
+                verdict
                     // last: any other finding says more, and its update comes out unencrypted anyway
                     .or_else(|| (!has_fix(&path) && crate::xtra_encrypt::encrypted(&companion(&path, "utoc"))).then(|| Verdict {
                         path: p.to_string(),
@@ -1952,6 +1966,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
             if v.kind == "unknown" && made.is_some() { return false; }
             v.kind != "vfx"
                 || v.reason == ENCRYPTED // an update kept encrypted (Keep mods encrypted) is still encrypted
+                || v.reason == crate::xtra_vfx_names::REASON
                 || can_finish(p)
                 || crate::xtra_niagara::known_old_layout(p, &niagara_layouts)
                 || checked_record(&checked, &utoc, game_updated).is_some_and(|c| c.finding() == Some(true) && c.old_layout)

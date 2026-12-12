@@ -129,9 +129,10 @@ fn multipart(toc: &[u8]) -> bool {
 }
 
 #[tauri::command]
-pub async fn xtra_vfx_check_bundle(source: String, staged: String, omitted: Vec<String>, game_bulk: Vec<String>) -> Result<Option<String>, String> {
+pub async fn xtra_vfx_check_bundle(source: String, staged: String, omitted: Vec<String>, game_bulk: Vec<String>, game_paks: String) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let packed = Path::new(&staged);
+        crate::xtra_vfx_names::verify(Path::new(&game_paks), packed)?;
         let mut warning = None;
         check(Path::new(&source), packed, &omitted, &game_bulk, |p| inventory(p, |main| list(main, main == packed, &mut warning)))?;
         Ok(warning)

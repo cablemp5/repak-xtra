@@ -1,3 +1,4 @@
+- Fixed scans missing VFX mods that store numbered package names differently from the game and taught the Mod Updater to correct them
 - Sped up Library scans and made filters available while the remaining mod details load
 - Reduced repeat file reads during Mod Updater scans and repairs
 - Kept manual selections in Mod Updater as new scan results arrived
