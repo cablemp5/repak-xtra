@@ -10,12 +10,13 @@ setVolume(0.7)
 
 /** cues landing together are thinned to two, or they stack into one loud pop; a cue while the window is hidden is dropped */
 const STACK_MS = 60
+const MAX_CUE_AGE_MS = 250
 let recent: { at: number; name: SoundName }[] = [] // the cues admitted in the last STACK_MS, each expiring on its own
 // Typing plays every key, but two keys landing a few ms apart (rolled keys) stacked into one loud pop: one per TYPE_MS
 const TYPE_MS = 35
 let lastType = -Infinity
 function admits(name: SoundName, now: number, hidden: boolean, requested = now) {
-  if (hidden || now - requested > STACK_MS) return false
+  if (hidden || now - requested > MAX_CUE_AGE_MS) return false
   if (name === 'type') { if (now - lastType < TYPE_MS) return false; lastType = now; return true }
   recent = recent.filter(c => now - c.at < STACK_MS)
   if (recent.length >= 2 || recent.some(c => c.name === name)) return false
@@ -147,6 +148,7 @@ if (import.meta.env.DEV) {
   m.classList.add('is-disabled')
   console.assert(cueFor(m) === null, 'a disabled menu item is silent')
   recent = []
+  console.assert(admits('tap', 800, false, 600), 'the first click can wait for the audio device')
   console.assert(!admits('tap', 1000, false, 500) && !admits('type', 1000, false, 500), 'resuming audio drops stale clicks and typing')
   console.assert(admits('tap', 1000, false) && admits('success', 1010, false) && !admits('error', 1020, false) && !admits('tap', 1030, true),
     'two different cues together, not a third, none while hidden')
