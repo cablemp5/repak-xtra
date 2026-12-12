@@ -28,7 +28,7 @@ export const kitDrop = (paths: string[], installing = false) =>
 async function askKitFile(file: string, alert: Alert) {
   const id = alert.showAlert({ color: 'default', title: 'Preview kit', description: 'Checking the file…', isLoading: true, duration: 0 })
   try {
-    const info = await invoke<{ size: number; published: string | null; matches: boolean | null }>('preview_kit_check_file', { file }).finally(() => alert.dismissAlert(id))
+    const info = await invoke<{ size: number; published: string | null; matches: boolean | null; refused: boolean }>('preview_kit_check_file', { file }).finally(() => alert.dismissAlert(id))
     return await confirmKitFile(file, info)
   } catch (e) { alert.warning('Preview kit not installed', String(e)); return false }
 }
@@ -51,6 +51,8 @@ const CHECKING: KitProgress = { stage: 'check', done: 0, total: 0 }
 /** A failed kit check's way out: the kit releases page, for the zip by hand (xtra_kit.rs KIT_RELEASES) */
 const KIT_RELEASES = 'https://github.com/cablemp5/repak-xtra/releases?q=preview-kit&expanded=true'
 const BY_HAND = { duration: 15000, action: { label: 'Download manually', onClick: () => { openUrl(KIT_RELEASES).catch(() => undefined) } } }
+/** the published kit's checksum or signature was refused (xtra_update.rs refused): the same download by hand would be no safer */
+const refusedKit = (e: unknown) => /publishes no checksum|is not signed|not from the release key|does not match its published checksum/.test(String(e))
 
 export function usePreviewKit(alert: Alert) {
   const [kit, setKit] = useState<KitStatus | null>(null)
@@ -83,7 +85,7 @@ export function usePreviewKit(alert: Alert) {
   /** A step, its failure as a warning (`warn`: steps that ask GitHub offer the manual download). */
   const run = async <T,>(what: string, f: () => Promise<T>, warn?: typeof BY_HAND): Promise<T | undefined> => {
     setBusy(what)
-    try { return await f() } catch (e) { alert.warning('Preview kit', String(e), warn); return undefined } finally { setBusy(null); setProgress(null); setPlan(null) }
+    try { return await f() } catch (e) { alert.warning('Preview kit', String(e), refusedKit(e) ? undefined : warn); return undefined } finally { setBusy(null); setProgress(null); setPlan(null) }
   }
   /** The newest kit (xtra_kit.rs reuses a recent check unless `force`). A failed check keeps the last answer shown. */
   const fetchLatest = (force = false) => invoke<KitRelease | null>('preview_kit_latest', { force }).then(r => { setLatest(r); return r })

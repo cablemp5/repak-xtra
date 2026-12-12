@@ -3807,6 +3807,7 @@ dependencies = [
  "rayon",
  "regex-lite",
  "reqwest",
+ "ring",
  "semver",
  "serde",
  "serde_json",

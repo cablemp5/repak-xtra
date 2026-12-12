@@ -38,6 +38,7 @@ fn require_idle_update(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+#[allow(clippy::case_sensitive_file_extension_comparisons)] // the names are lowercased first
 pub fn clear_downloads(dir: &Path) -> Result<(), String> {
     require_idle_update(dir)?;
     if !dir.exists() { return Ok(()) }
@@ -52,7 +53,7 @@ pub fn clear_downloads(dir: &Path) -> Result<(), String> {
         let entry = entry.map_err(|e| e.to_string())?;
         let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
         if pending.as_ref() == Some(&name) { continue }
-        if (name.ends_with(".zip") || name.ends_with("-setup.exe")) && entry.file_type().map_err(|e| e.to_string())?.is_file() {
+        if (name.ends_with(".zip") || name.ends_with("-setup.exe") || name.ends_with(".part")) && entry.file_type().map_err(|e| e.to_string())?.is_file() {
             std::fs::remove_file(entry.path()).map_err(|e| e.to_string())?;
         }
     }
@@ -1046,9 +1047,11 @@ mod tests {
         std::fs::write(dir.join("pending.json"), br#"{"file":"prior-setup.exe"}"#).unwrap();
         std::fs::write(dir.join("prior-setup.exe"), b"prior").unwrap();
         std::fs::write(dir.join("unused.zip"), b"unused").unwrap();
+        std::fs::write(dir.join("repair-a.zip.1-0.part"), b"half a repair download").unwrap();
         clear_downloads(dir).unwrap();
         assert_eq!(std::fs::read(dir.join("prior-setup.exe")).unwrap(), b"prior");
         assert!(!dir.join("unused.zip").exists());
+        assert!(!dir.join("repair-a.zip.1-0.part").exists(), "a download a crash left half done");
     }
 
     #[test]
