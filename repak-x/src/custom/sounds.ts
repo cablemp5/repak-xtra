@@ -14,8 +14,8 @@ let recent: { at: number; name: SoundName }[] = [] // the cues admitted in the l
 // Typing plays every key, but two keys landing a few ms apart (rolled keys) stacked into one loud pop: one per TYPE_MS
 const TYPE_MS = 35
 let lastType = -Infinity
-function admits(name: SoundName, now: number, hidden: boolean) {
-  if (hidden) return false
+function admits(name: SoundName, now: number, hidden: boolean, requested = now) {
+  if (hidden || now - requested > STACK_MS) return false
   if (name === 'type') { if (now - lastType < TYPE_MS) return false; lastType = now; return true }
   recent = recent.filter(c => now - c.at < STACK_MS)
   if (recent.length >= 2 || recent.some(c => c.name === name)) return false
@@ -23,7 +23,11 @@ function admits(name: SoundName, now: number, hidden: boolean) {
   return true
 }
 function play(name: SoundName, options?: PlayOptions) {
-  if (admits(name, performance.now(), document.visibilityState === 'hidden')) playNow(name, options)
+  if ((!soundOn && !options?.theme) || document.hidden) return
+  const requested = performance.now()
+  void unlock().then(ready => {
+    if (ready && (soundOn || options?.theme) && admits(name, performance.now(), document.hidden, requested)) playNow(name, options)
+  })
 }
 
 let soundOn = true
@@ -143,6 +147,7 @@ if (import.meta.env.DEV) {
   m.classList.add('is-disabled')
   console.assert(cueFor(m) === null, 'a disabled menu item is silent')
   recent = []
+  console.assert(!admits('tap', 1000, false, 500) && !admits('type', 1000, false, 500), 'resuming audio drops stale clicks and typing')
   console.assert(admits('tap', 1000, false) && admits('success', 1010, false) && !admits('error', 1020, false) && !admits('tap', 1030, true),
     'two different cues together, not a third, none while hidden')
   console.assert(!admits('success', 1040, false) && admits('success', 1100, false) && admits('type', 1101, false) && !admits('type', 1110, false) && admits('type', 1200, false), 'no repeat within the gap, typing one per TYPE_MS')
