@@ -268,6 +268,10 @@ struct AppState {
 type ModFingerprint = [Option<(std::time::SystemTime, u64)>; 3];
 
 fn mod_fingerprint(path: &std::path::Path) -> ModFingerprint {
+    mod_fingerprint_for(path, &crate::xtra_bundle::companion(path, "utoc"))
+}
+
+fn mod_fingerprint_for(path: &std::path::Path, utoc: &std::path::Path) -> ModFingerprint {
     let stat = |p: PathBuf| {
         std::fs::metadata(p)
             .ok()
@@ -275,8 +279,8 @@ fn mod_fingerprint(path: &std::path::Path) -> ModFingerprint {
     };
     [
         stat(path.to_path_buf()),
-        stat(crate::xtra_bundle::companion(path, "utoc")), // repakxtra: an off .pak.bak_repak's too, and everywhere below
-        stat(crate::xtra_bundle::companion(path, "ucas")),
+        stat(utoc.to_owned()),
+        stat(utoc.with_extension("ucas")),
     ]
 }
 
@@ -8360,6 +8364,14 @@ fn compute_mod_details(
     path: &PathBuf,
     state: &Arc<Mutex<AppState>>,
 ) -> Result<ModDetails, String> {
+    compute_mod_details_for(path, crate::xtra_bundle::companion(path, "utoc"), state)
+}
+
+fn compute_mod_details_for(
+    path: &PathBuf,
+    utoc_path: PathBuf,
+    state: &Arc<Mutex<AppState>>,
+) -> Result<ModDetails, String> {
     let path = path.clone();
 
     debug!("Getting details for mod: {}", path.display());
@@ -8369,7 +8381,7 @@ fn compute_mod_details(
     }
 
     // --- Cache check ---
-    let fingerprint = mod_fingerprint(&path);
+    let fingerprint = mod_fingerprint_for(&path, &utoc_path);
 
     {
         let mut state_guard = state.lock().unwrap();
@@ -8393,7 +8405,6 @@ fn compute_mod_details(
     // Check if it's IoStore (has .utoc file) BEFORE trying to open the PAK
     // Obfuscated IoStore mods have encrypted PAK indexes with zeroed EncryptionKeyGuid,
     // which causes repak to fail. For IoStore mods we read the file list from .utoc instead.
-    let utoc_path = crate::xtra_bundle::companion(&path, "utoc"); // repakxtra
     let is_iostore = utoc_path.exists();
 
     // Get file list (plus, for PAK, extra metadata via the new list_pak JSON API)
@@ -8498,7 +8509,7 @@ fn compute_mod_details(
     //   - PAK: prefer the summed uncompressed content size from list_pak (richer than the
     //          on-disk PAK file size, which includes compression + headers)
     //   - Fallback: on-disk file size
-    let ucas_path_for_size = crate::xtra_bundle::companion(&path, "ucas"); // repakxtra
+    let ucas_path_for_size = utoc_path.with_extension("ucas");
     let total_size = if is_iostore && ucas_path_for_size.exists() {
         std::fs::metadata(&ucas_path_for_size)
             .map(|m| m.len())

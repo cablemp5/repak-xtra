@@ -49,6 +49,14 @@ pub(crate) fn main_file(source: &Path) -> Result<PathBuf, String> {
     Ok(pak)
 }
 
+pub(crate) fn checked_files(toc: &Path) -> Result<Files, String> {
+    let mut files = files_of(toc).ok_or("This mod has no .utoc and .ucas to check.")?;
+    let pak = main_file(toc)?;
+    let m = pak.metadata().map_err(|e| e.to_string())?;
+    files.push((pak, m.len(), m.modified().map_err(|e| e.to_string())?));
+    Ok(files)
+}
+
 // Only publish a complete checked trio. A name-only repair keeps the original .pak and every other chunk byte.
 pub(crate) fn stage(paks: &Path, source: &Path, out: &Path, names_only: bool) -> Result<bool, String> {
     crate::xtra_lock::output(out).map_err(crate::xtra_ops::refusal)?;
@@ -56,7 +64,8 @@ pub(crate) fn stage(paks: &Path, source: &Path, out: &Path, names_only: bool) ->
     let key = aes_key();
     let wrong = Index::stock(paks, &key)?.wrong_package_name(&toc, &key)?;
     if names_only && !wrong { return Ok(false); }
-    let pak = main_file(source)?;
+    let files = checked_files(&toc)?;
+    let pak = &files.last().ok_or("Missing companion .pak")?.0;
     let io = |e: std::io::Error| e.to_string();
     let dir = tempfile::tempdir_in(out.parent().ok_or("Missing output folder")?).map_err(io)?;
     let staged = dir.path().join("checked.utoc");
@@ -68,6 +77,7 @@ pub(crate) fn stage(paks: &Path, source: &Path, out: &Path, names_only: bool) ->
         }
     }
     std::fs::copy(pak, companion(&staged, "pak")).map_err(io)?;
+    if checked_files(&toc)? != files { return Err("The mod changed during repair. Run the update again.".into()); }
     publish(&staged, out)?;
     Ok(true)
 }
@@ -85,7 +95,8 @@ fn publish(staged: &Path, out: &Path) -> Result<(), String> {
 #[tauri::command]
 pub async fn xtra_vfx_names(game_paks: String, source: String, output_base: String, names_only: bool, editable: bool) -> Result<bool, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        if names_only && editable && !crate::xtra_broken::materials_current(Path::new(&game_paks), &companion(Path::new(&source), "utoc")) {
+        // Editable packages are staged by the shader check for this exact input.
+        if names_only && editable {
             return Ok(false);
         }
         let out = PathBuf::from(format!("{output_base}.utoc"));
@@ -125,6 +136,23 @@ pub async fn xtra_vfx_export(source: String, output_base: String, game_paks: Str
         publish(&staged, &out)?;
         Ok(out.to_string_lossy().into_owned())
     }).await.map_err(|e| e.to_string())?
+}
+
+#[test]
+fn switching_or_replacing_the_main_changes_the_checked_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let toc = tmp.path().join("mod.utoc");
+    for ext in ["utoc", "ucas", "pak"] { std::fs::write(toc.with_extension(ext), b"one").unwrap(); }
+    let before = checked_files(&toc).unwrap();
+    let pak = toc.with_extension("pak");
+    let off = toc.with_extension("bak_repak");
+    std::fs::rename(&pak, &off).unwrap();
+    let disabled = checked_files(&toc).unwrap();
+    assert_ne!(before, disabled);
+    std::fs::write(&off, b"another").unwrap();
+    assert_ne!(disabled, checked_files(&toc).unwrap());
+    std::fs::write(pak, b"one").unwrap();
+    assert!(checked_files(&toc).is_err());
 }
 
 #[test]

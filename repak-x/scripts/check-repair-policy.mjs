@@ -148,7 +148,7 @@ async function repair(policy, sameParameters = false, scenario = {}) {
       case 'xtra_vfx_trashed_originals': return scenario.protectedOriginal ? ['Original.utoc'] : []
       case 'xtra_vfx_never_touch': if (scenario.neverFails) throw new Error('the listing could not be read'); return a.modPaths.map(path => ({ path, state: scenario.neverUnknown ? 'unknown' : scenario.protectedOriginal && path.startsWith('Original') ? 'never' : 'ordinary' }))
       case 'xtra_vfx_usmap_wait': return scenario.wait ? { usmap: 1, game: 2, changed: scenario.wait === 'late' ? 0 : 3 } : null
-      case 'xtra_game_build': return { updated: scenario.buildMoves && calls.includes('vfx_pack_to_iostore') ? 200 : 100, generation: scenario.payloadMoves && calls.includes('vfx_pack_to_iostore') ? 'new' : 'initial' }
+      case 'xtra_game_build': return { updated: scenario.buildMoves && calls.includes('vfx_pack_to_iostore') ? 200 : 100, generation: scenario.noGeneration ? null : scenario.payloadMoves && calls.includes('vfx_pack_to_iostore') ? 'new' : 'initial' }
       case 'xtra_vfx_dirs': runId = a.runId; return dirs
       case 'vfx_extract_mod_assets': return [dirs.modExtract + '/' + rel + '.uasset', ...(scenario.niagara ? [dirs.modExtract + '/NS_Fixture.uasset'] : []), ...(scenario.unreadable ? [dirs.modExtract + '/' + rel + 'B.uasset'] : []), ...(scenario.mixed ? [dirs.modExtract + '/Marvel/Content/X/SK_Extra.uasset'] : [])]
       case 'xtra_vfx_pak_half': return []
@@ -184,7 +184,7 @@ async function repair(policy, sameParameters = false, scenario = {}) {
         assert.equal(a.source, a.namesOnly ? 'Fixture.utoc' : '/fixture/fixed.utoc')
         if (scenario.nameFailure && a.namesOnly === scenario.current) throw Error('Invalid package name')
         if (a.outputBase !== dirs.stage + '/fixed') throw Error('Published before verification')
-        return !a.namesOnly || Boolean(scenario.wrongName && (!a.editable || scenario.current))
+        return !a.namesOnly || Boolean(scenario.wrongName && !a.editable)
       case 'xtra_vfx_export':
         assert.equal(a.gamePaks, 'fixture')
         assert.equal(a.gameUpdated, 100)
@@ -354,8 +354,12 @@ for (const policy of ['strict', 'bestEffort']) {
     assert.ok(uncertain.calls.includes('xtra_vfx_check') && !uncertain.calls.includes('xtra_vfx_place') && !uncertain.calls.includes('xtra_vfx_stamp'))
   }
 }
-const names = await repair('strict', true, { current: true, wrongName: true })
-assert.ok(!names.calls.includes('xtra_vfx_check'))
+const noProof = await repair('strict', true, { current: true, wrongName: true, stale: true })
+assert.ok(noProof.calls.includes('xtra_vfx_check') && !noProof.calls.includes('xtra_vfx_place'), 'a saved clearance cannot prove the shaders still match')
+const noGeneration = await repair('strict', true, { wrongName: true, shaderMatch: true, noGeneration: true })
+assert.ok(!noGeneration.calls.includes('xtra_vfx_place') && !noGeneration.calls.includes('xtra_vfx_stamp'))
+const names = await repair('strict', true, { current: true, wrongName: true, shaderMatch: true })
+assert.ok(names.calls.includes('xtra_vfx_check'))
 assert.equal(names.report.status, 'fixed', names.report.error)
 assert.ok(!names.calls.includes('vfx_pack_to_iostore') && names.calls.includes('xtra_vfx_place'))
 assert.ok(!names.calls.includes('xtra_vfx_mod_json'), 'header repair preserves custom material edits')

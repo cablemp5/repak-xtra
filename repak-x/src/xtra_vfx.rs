@@ -120,12 +120,9 @@ fn base_dir() -> PathBuf {
     std::env::temp_dir().join("repak-x").join("xvfx")
 }
 
-/// The game's Paks folder's build: changes whenever an update rewrites a container (xtra_broken::build_key).
+/// The decoded files and the export guard must refer to the same stock payloads.
 pub(crate) fn build_hash(game_paks: &Path) -> String {
-    let key = crate::xtra_broken::build_key(&crate::xtra_broken::game_containers(game_paks));
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    key.hash(&mut h);
-    format!("{:016x}", h.finish())
+    crate::xtra_vfx_names::stock_generation(game_paks).unwrap_or_default()
 }
 
 /// the one VFX run app-wide, held in the backend: runs share and clear one folder, so two must never overlap
@@ -1568,7 +1565,7 @@ pub(crate) fn pak_listed(utoc: &Path) -> bool {
 /// extracts a hybrid mod's .pak half into out beside what is there, never over it: packages by .uasset or .umap, raw files as they are
 /// Returns nothing when the .pak holds only the IoStore chunk list. Reading only the .utoc half drops the rest of the mod
 pub(crate) fn pak_half(main: &Path, out: &Path) -> Result<Vec<String>, String> {
-    let pak = crate::xtra_bundle::mains(main).into_iter().find(|p| p.is_file()).ok_or("the mod's .pak is not there")?;
+    let pak = crate::xtra_vfx_names::main_file(main)?;
     let aes = Some(crate::install_mod::AES_KEY_HEX);
     let own = |f: &str| {
         let l = f.to_ascii_lowercase();

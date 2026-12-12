@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use crate::xtra_bundle::companion;
+use crate::xtra_vfx_check::selected_toc;
 use crate::xtra_crash::asset_key;
 use crate::AppState;
 
@@ -345,7 +346,7 @@ fn list_key(paks: &Path, containers: &[(PathBuf, u64, u64)]) -> (String, bool) {
 }
 
 /// xtra_iostore_read::generation as one number (the .utoc and each .ucas part, size and time), 0 when its .ucas is not there.
-fn gen_of(utoc: &Path) -> u64 {
+pub(crate) fn gen_of(utoc: &Path) -> u64 {
     crate::xtra_iostore_read::generation(utoc).map_or(0, |g| fnv(&g.iter().flat_map(|(len, at)| [*len, *at]).flat_map(u64::to_le_bytes).collect::<Vec<u8>>()).max(1))
 }
 
@@ -1483,11 +1484,6 @@ impl Checked {
     }
 }
 
-pub(crate) fn materials_current(paks: &Path, toc: &Path) -> bool {
-    let game = game_updated(paks);
-    game != 0 && checked_record(&load_checked(&checked_store()), toc, game).and_then(Checked::finding) == Some(false)
-}
-
 fn checked_store() -> PathBuf {
     crate::app_dir().join("repakxtra-vfx-checked.json")
 }
@@ -1855,20 +1851,21 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
                 if stop() { return None; }
                 let path = PathBuf::from(p);
                 if crate::xtra_setup::is_managed_loader(&path) || crate::xtra_builtins::in_folder(&path) { return None; }
-                let details = crate::compute_mod_details(&path, &state).ok()?;
-                let utoc = details.files.iter().any(|f| is_package(f)).then(|| companion(&path, "utoc")).filter(|u| u.is_file())?;
+                let utoc = selected_toc(&path).ok().filter(|u| u.is_file())?;
+                let details = crate::compute_mod_details_for(&path, utoc.clone(), &state).ok()?;
+                if !details.files.iter().any(|f| is_package(f)) { return None; }
                 // one without animations whose listing has a class it cannot name (a Project Galacta skin's own) is not listed again at every check
                 let emote = details.files.iter().any(|f| is_package(f) && is_animation(&match_key(f)));
                 (emote || UNNAMED.lock().unwrap_or_else(|e| e.into_inner()).get(&(utoc.clone(), crate::xtra_uat_cli::files_of(&utoc), build_key(&containers))).is_none_or(|n| *n < 2)).then_some(utoc)
             })
             .collect();
-        let asked: Vec<PathBuf> = mod_paths.iter().map(|p| companion(Path::new(p), "utoc")).collect();
+        let asked: Vec<PathBuf> = mod_paths.iter().filter_map(|p| selected_toc(Path::new(p)).ok()).collect();
         let (marked, unread) = class_marks_of(&app, &paks, &mods_dir, &build_key(&containers), &asked, &with_classes, &stop);
         // of a mod without animations only what this very game's listing says: an emote keeps its badge while the listing waits
         // stale only of an animation mod, as main lists only those: proven on emote notifies only (uassettool-patches 0027). Of
         // any other mod a stale package says nothing, and neither do its other marks: the Mod Updater would fail on the stale one
         let marks_of = |utoc: &Path, emote: bool| marked.get(utoc).filter(|&&(_, _, s)| emote || s == 0).copied().filter(|(damaged, moved, stale)| damaged + moved + stale > 0 && (emote || crate::xtra_uat_cli::saved(utoc, &paks).is_some())).unwrap_or_default();
-        let is_emote = |path: &Path| crate::compute_mod_details(&path.to_path_buf(), &state).is_ok_and(|d| d.files.iter().any(|f| is_package(f) && is_animation(&match_key(f))));
+        let is_emote = |path: &Path, toc: &Path| crate::compute_mod_details_for(&path.to_path_buf(), toc.to_owned(), &state).is_ok_and(|d| d.files.iter().any(|f| is_package(f) && is_animation(&match_key(f))));
         let mut incomplete = HashSet::new();
         let mut verdicts = mod_paths
             .iter()
@@ -1884,7 +1881,8 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
                 // a class the game no longer has (stale): before any verdict that offers the Mod Updater, which would fail
                 // on it, and its saved failure would then hide every badge
                 // (of a mod without animations only by this game's own listing, as the other marks: marks_of)
-                let (_, _, stale) = if marked.contains_key(&companion(&path, "utoc")) { marks_of(&companion(&path, "utoc"), is_emote(&path)) } else { (0, 0, 0) };
+                let Ok(utoc) = selected_toc(&path) else { incomplete.insert(p.as_str()); return None };
+                let (_, _, stale) = if marked.contains_key(&utoc) { marks_of(&utoc, is_emote(&path, &utoc)) } else { (0, 0, 0) };
                 if stale > 0 {
                     return Some(stale_verdict(&p, stale));
                 }
@@ -1899,7 +1897,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
                     });
                 }
                 // a check found it built for an older game version: flagged whatever its date says
-                let record = checked_record(&checked, &companion(&path, "utoc"), game_updated);
+                let record = checked_record(&checked, &utoc, game_updated);
                 let found = record.and_then(Checked::finding);
                 let stamped = || crate::xtra_stamp::of_in(&stamps, &path).is_some_and(|s| s.game_updated >= game_updated);
                 if record.is_some_and(|c| c.report_before_names(stamped)) && !has_fix(&path) {
@@ -1917,8 +1915,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
                     });
                 }
                 // its classes are still to be read: no badge yet, never one that lacks what they say
-                let utoc = companion(&path, "utoc");
-                let details = listed_details(p, crate::compute_mod_details(&path, &state), &mut incomplete)?;
+                let details = listed_details(p, crate::compute_mod_details_for(&path, utoc.clone(), &state), &mut incomplete)?;
                 let emote = details.files.iter().any(|f| is_package(f) && is_animation(&match_key(f)));
                 if emote && unread.contains(&utoc) { incomplete.insert(p.as_str()); return None; } // its classes unread: not judged
                 let marks = marks_of(&utoc, emote);
@@ -1929,16 +1926,16 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
                     vfx,
                     materials: !vfx && crate::xtra_vfx::updatable(&details.category, &details.files),
                     // with a container that cannot be read the game's skeleton may be another one by now
-                    mesh: crate::xtra_mesh::found_now(&meshes, &companion(&path, "utoc"), &build).filter(|_| listed),
+                    mesh: crate::xtra_mesh::found_now(&meshes, &utoc, &build).filter(|_| listed),
                     class_marks: marks,
                     // an update found nothing to rebuild in it (this file, this game): judged like one with its fix beside it
                     fixed: has_fix(&path),
                     cleared: found == Some(false),
                     has_blueprint: details.has_blueprint,
-                    old_anims: crate::xtra_anims::found(&anims, &companion(&path, "utoc"), &anims_id),
+                    old_anims: crate::xtra_anims::found(&anims, &utoc, &anims_id),
                     listed: listed && !details.unlisted,
                     old_layout: details.category == "VFX" && crate::xtra_niagara::known_old_layout(&path, &niagara_layouts),
-                    layout: crate::xtra_layout::found_now(&layouts, &companion(&path, "utoc"), game_updated, &usmap_id).filter(|_| listed),
+                    layout: crate::xtra_layout::found_now(&layouts, &utoc, game_updated, &usmap_id).filter(|_| listed),
                 };
                 let check_names = !facts.fixed && (vfx || facts.materials || details.files.iter().any(|f| is_niagara(&match_key(f))));
                 let verdict = judge_checked(p, facts, &game, record.and_then(|c| c.unknown.as_deref()));
@@ -1961,7 +1958,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
                 }
                 verdict
                     // last: any other finding says more, and its update comes out unencrypted anyway
-                    .or_else(|| (!has_fix(&path) && crate::xtra_encrypt::encrypted(&companion(&path, "utoc"))).then(|| Verdict {
+                    .or_else(|| (!has_fix(&path) && crate::xtra_encrypt::encrypted(&utoc)).then(|| Verdict {
                         path: p.to_string(),
                         kind: "vfx",
                         reason: ENCRYPTED.into(),
@@ -1976,7 +1973,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
         // or its class references do not load, each of which can crash the game
         verdicts.retain(|v| {
             let p = Path::new(&v.path);
-            let utoc = companion(p, "utoc");
+            let Ok(utoc) = selected_toc(p) else { return true };
             let made = crate::xtra_stamp::of_in(&stamps, p);
             // an inconclusive check of a mod this updater rebuilt is noise, whichever game it was made for
             if v.kind == "unknown" && made.is_some() { return false; }
@@ -1989,7 +1986,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
                 // its animations read in an older layout only: whoever made it, they do not play
                 || crate::xtra_anims::found(&anims, &utoc, &anims_id) > 0
                 // or an earlier update left its files without a class (or naming a moved one): the game crashes on it
-                || marked.contains_key(&utoc) && { let (damaged, moved, _) = marks_of(&utoc, is_emote(p)); damaged + moved > 0 }
+                || marked.contains_key(&utoc) && { let (damaged, moved, _) = marks_of(&utoc, is_emote(p, &utoc)); damaged + moved > 0 }
                 || !made.is_some_and(|s| s.game_updated >= game_updated)
         });
         // A mod that needs an update can be updated with the saved USMAP when no patch newer than it rewrote the files

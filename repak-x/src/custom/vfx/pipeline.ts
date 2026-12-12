@@ -296,6 +296,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     const initial = await gameBuild()
     buildAt = initial.updated
     generation = initial.generation
+    if (!generation) throw Error('The game files could not be checked. Run the update again when all game files are available.')
 
     // an earlier update starts again from its original beside it, since that update may lack or carry wrong what it left out
     const src = await invoke<string>('xtra_vfx_source', { modPath: o.modPath })
@@ -539,7 +540,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     const finish = async (source: string, missing: number, namesOnly = false) => {
       const base = `${dirs.stage}/fixed`
       let staged = await invoke<boolean>('xtra_vfx_names', { gamePaks: o.gamePaksPath, source, outputBase: base, namesOnly, editable: editable.length > 0 })
-      // A fresh shader check can stage a repair even when Niagara prevents saving a Library clearance.
+      // A saved Library verdict cannot prove this copy still matches the current game payloads.
       if (!staged && namesOnly && editable.length && manifest.some(p => /_\d+\.uasset$/i.test(p))
         && await invoke('xtra_vfx_verify_names', { gamePaks: o.gamePaksPath, source }).then(() => false, () => true)) {
         check()
@@ -588,7 +589,6 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
       if (buildAt && !matchesBuild(packedBuild)) { report.error = 'Not updated: the game updated while this ran, so the update was made from old game files. Update it again.'; log(report.error, 'warning'); return }
       if (o.outputDir) {
         check()
-        if (!generation) throw Error('The game files could not be checked before export. Run the update again.')
         report.output = await invoke<string>('xtra_vfx_export', { source: utoc, outputBase: `${slash(o.outputDir)}/${fixedName(o.modPath)}`, gamePaks: o.gamePaksPath, gameUpdated: buildAt, gameGeneration: generation })
       }
       else {
