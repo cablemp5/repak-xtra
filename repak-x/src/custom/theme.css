@@ -1200,7 +1200,7 @@ section.snd-screen .snd-toolbar:has(+ .snd-notes:not(:empty)) { border-bottom-co
 .snd-notes { display: flex; align-items: center; gap: 16px; padding: 0 0 12px; border-bottom: 1px solid var(--panel-border); animation: t-rise-in var(--reveal-dur) var(--reveal-ease) backwards; }
 html[data-motion="off"] .snd-notes { animation: none; }
 .snd-kit-note { margin: 0; min-width: 0; font-size: var(--fs-small); line-height: 1.5; color: var(--text-secondary); }
-.snd-why { white-space: nowrap; }   /* right of Install, as KO Editor's reason */
+.ko-note.snd-why { white-space: nowrap; font-size: var(--fs-small); }   /* right of Install, as KO Editor's reason, at its size over .lo-screen-head p */
 .snd-toolbar .ko-input { flex: 0 1 180px; min-width: 96px; }
 .snd-toolbar .lo-head-tools .lo-text-btn.ko-install { font-weight: 600 !important; }   /* the KO Editor's Install weight over the toolbar's 500 */
 .snd-main > .snd-slots { flex: 1 1 auto; padding-top: 4px; }
@@ -1742,8 +1742,6 @@ html[data-motion="off"] .t-acc-panel, html[data-motion="off"] .t-acc-panel-inner
 /* Home: collection names and card titles show their pencil at all times, muted */
 .lo-group-pen { width: 24px; height: 24px !important; }
 .lo-card-name { display: flex; align-items: center; gap: 2px; min-width: 0; }
-.lo-card-pen { width: 24px; height: 24px !important; opacity: 0.7; }
-.lo-card-pen:hover { opacity: 1; }
 /* Credits: third-party avatars without their saturated colors (one is red) */
 .credits-panel img, .credits-avatar { filter: grayscale(0.7); }
 
@@ -2641,9 +2639,7 @@ html[data-motion] .hold-delete.holding::after { transition-duration: 2s !importa
 :is(.lo-screen .lo-grid, .lo-drag-ghost-inner) :is(.lo-card-name h3, .lo-card-meta, .lo-skel-label, .lo-media-arrow,
   .lo-media-label, .lo-media-mute, .lo-card-placeholder:not(.lo-card-caption) > span) { zoom: max(1, calc(0.8 / var(--lo-card-zoom, 1))); }
 /* "Nothing to render" stays readable on small cards: both lines undo most of the card size (85%), not only the title */
-:is(.lo-screen .lo-grid, .lo-drag-ghost-inner) .lo-card-placeholder:not(.lo-card-caption) > svg { zoom: max(1, calc(0.8 / var(--lo-card-zoom, 1))); }   /* the icon shrinks no further than the words */
-.lo-screen[data-small] .lo-grid .lo-card-pen, .lo-drag-ghost-inner[data-small] .lo-card-pen { display: none; }
-.lo-zoom { display: inline-flex; align-items: center; gap: 2px; margin-right: 8px; }
+:is(.lo-screen .lo-grid, .lo-drag-ghost-inner) .lo-card-placeholder:not(.lo-card-caption) > svg { zoom: max(1, calc(0.8 / var(--lo-card-zoom, 1))); }   /* the icon shrinks no further than the words */.lo-zoom { display: inline-flex; align-items: center; gap: 2px; margin-right: 8px; }
 .lo-zoom-value { min-width: 44px; height: 28px; padding: 0 4px; border: none; border-radius: 6px; background: none;
   color: var(--text-secondary); font: 600 var(--fs-small) var(--font-primary); font-variant-numeric: tabular-nums; cursor: pointer; }
 .lo-zoom-value:hover { background: var(--quiet-active); color: var(--text-primary); }
@@ -3644,15 +3640,12 @@ html[data-motion="off"] .ms-cell.is-picked .ms-check { animation: none; }
 /* the longest line (collection, count, not installed) takes a second line instead of hiding its end; phrases stay whole */
 :is(.lo-screen, .lo-drag-ghost-inner) .lo-card .lo-card-meta { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
 .lo-card .lo-card-meta > span { white-space: nowrap; }
-.lo-card .lo-card-pen { opacity: 0; transition: opacity 0.15s ease; }
-.lo-card:hover .lo-card-pen, .lo-card:focus-within .lo-card-pen { opacity: 0.7; }
-.lo-card .lo-card-pen:hover, .lo-card .lo-card-pen:focus-visible { opacity: 1; }
 .lo-card.is-over { position: relative; }
 .lo-card.is-over .lo-card-image { border-bottom: none !important; }
 /* the words let the pointer through to the picture, so hover keeps playing its video and a click opens it; only the controls catch it */
 .lo-card.is-over .lo-card-body { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; flex: none; padding: 48px 16px 14px !important; pointer-events: none;
   background: linear-gradient(to top, var(--media-fade) 0%, var(--media-fade) 40%, transparent 100%); }
-.lo-card.is-over .lo-card-body :is(.lo-card-pen, .lo-rename, .repakx-switch) { pointer-events: auto; }
+.lo-card.is-over .lo-card-body :is(.lo-rename, .repakx-switch) { pointer-events: auto; }
 .lo-card.is-over .lo-card-meta { color: color-mix(in srgb, var(--text-primary), transparent 30%); }   /* grey under the name, still readable on the fade */
 .lo-card-meta .lo-missing { display: inline-flex; align-items: center; gap: 4px; vertical-align: top; color: #f5a524; }   /* the icon, not a dot, starts the second fact */
 .lo-card-meta > span:has(+ wbr + .lo-missing) { margin-right: 12px; }   /* the gap trails the first fact, so a wrapped second line starts flush */

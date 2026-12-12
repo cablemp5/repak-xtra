@@ -136,9 +136,10 @@ export function ViewTabs() {
   )
 }
 
+type Hovered = { id: string; remove: () => void }
 type CardProps = {
   p: LoadoutProps; l: Loadout; groupBy: GroupBy; canGenerate: boolean; busy: boolean; anyBusy: boolean; renaming: boolean; draft: string
-  placeholder: boolean; hovered: React.MutableRefObject<string | null>; over: boolean
+  placeholder: boolean; hovered: React.MutableRefObject<Hovered | null>; over: boolean
   onPick: (e: React.PointerEvent<HTMLElement>, id: string) => void; onToggle: (l: Loadout, on: boolean) => void
   onStartRename: (l: Loadout) => void; onDraft: (name: string) => void; onCommit: (l: Loadout) => void; onCancelRename: () => void
 }
@@ -208,7 +209,7 @@ const LoadoutCard = memo(function LoadoutCard({ p, l, groupBy, canGenerate, busy
         if (e.key === 'F2') { e.preventDefault(); onStartRename(l) }
         if (e.key === 'Delete') { e.preventDefault(); remove() }
       }}
-      onMouseEnter={() => { hovered.current = l.id }} onMouseLeave={() => { if (hovered.current === l.id) hovered.current = null }}>
+      onMouseEnter={() => { hovered.current = { id: l.id, remove } }} onMouseLeave={() => { if (hovered.current?.id === l.id) hovered.current = null }}>
       <CardMedia p={p} l={l} onClick={() => { if (!renamedAtDown.current) openLoadout(l.id); renamedAtDown.current = false }} title={`Open ${l.name}`}
         emptyText={canGenerate ? 'No preview yet. Open it to generate one or type text, or hover and paste an image.' : 'No picture yet. Hover and paste an image, or open it to add one or type text.'} />
       {/* the whole card opens the loadout; the picture's button is the keyboard way in, this is the same click on the words */}
@@ -227,9 +228,6 @@ const LoadoutCard = memo(function LoadoutCard({ p, l, groupBy, canGenerate, busy
           ) : (
             <span className="lo-card-name">
               <h3 title={l.name}>{l.name}</h3>
-              <button type="button" className="lo-card-pen lo-icon" title="Rename (F2)" aria-label={`Rename ${l.name}`} onClick={() => onStartRename(l)}>
-                <Pencil size={12} />
-              </button>
             </span>
           )}
           <Switch size="sm" color="primary" checked={active} isDisabled={present === 0} disabled={anyBusy || present === 0}
@@ -359,7 +357,7 @@ function LoadoutsHome(p: LoadoutProps) {
   usePreviewFailureToast(p.alert)
   useUpstreamWatch(p.alert) // Repak X open beside it
   const mediaTarget = useRef<string | null>(null)
-  const hovered = useRef<string | null>(null)
+  const hovered = useRef<Hovered | null>(null)
   const openRef = useRef(openId)
   openRef.current = openId
   const orderRef = useRef<string[]>([]) // the cards' order as shown, for Left and Right on a page
@@ -423,6 +421,10 @@ function LoadoutsHome(p: LoadoutProps) {
     if (view !== 'home') return
     // Esc on a loadout page goes back to the cards (a text field, an open menu or a dialog takes its own Esc first)
     const onKey = (e: KeyboardEvent) => {
+      // Delete over a card deletes it with the same Undo as its menu, before a focused card's own Delete
+      if (e.key === 'Delete' && !openRef.current && hovered.current && !isTyping(e.target) && !modalOpen() && !document.querySelector('[role="menu"], .custom-dropdown-menu, .ct-pop')) {
+        e.stopPropagation(); e.preventDefault(); hovered.current.remove(); return
+      }
       if (e.key === 'Escape' && openRef.current && !isTyping(e.target) && !modalOpen() && !document.querySelector('[role="menu"], .custom-dropdown-menu, .ct-pop')) { e.stopPropagation(); closePage() }
       // Left and Right open the loadout beside it on the cards (their order, groups, folds, and search as shown), not past either end
       if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && openRef.current && !e.ctrlKey && !e.altKey && !e.metaKey && !isTyping(e.target) && !modalOpen()
@@ -448,7 +450,7 @@ function LoadoutsHome(p: LoadoutProps) {
       const file = [...(e.clipboardData?.files ?? [])].find(f => /^(image|video)\//.test(f.type))
       if (!file) return
       e.preventDefault()
-      const id = openRef.current ?? hovered.current
+      const id = openRef.current ?? hovered.current?.id
       if (id) setMedia(id, file)
       else p.alert.info('Hover a card first', 'Point at the loadout card, then paste.')
     }

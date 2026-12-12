@@ -20,11 +20,11 @@
 .ko-search input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; color: var(--text-primary); font: inherit; font-size: var(--fs-body); }
 .ko-search input::placeholder { color: var(--text-secondary); }
 .ko-hero-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; margin: 0 -8px; padding: 0 8px; }   /* the scrollbar sits at the rail's edge, 8px off the rows */   /* the scrollbar is the app's own (theme.css), not scrollbar-width: that brings the arrows back */
-.ko-hero { display: flex; align-items: center; gap: 8px; height: 32px; min-height: 32px; flex: none; padding: 0 8px; border: 0; border-radius: 6px; background: transparent;
-  color: var(--text-secondary); font: inherit; font-size: var(--fs-body); text-align: left; cursor: pointer; transition: background-color 150ms ease, color 150ms ease; }
+.ko-hero { display: flex; align-items: center; gap: 10px; height: 40px; min-height: 40px; flex: none; padding: 0 8px; border: 0; border-radius: 6px; background: transparent;
+  color: var(--text-secondary); font: inherit; font-size: var(--fs-group); text-align: left; cursor: pointer; transition: background-color 150ms ease, color 150ms ease; }
 .ko-hero:hover { background: var(--quiet-hover); color: var(--text-primary); }
 .ko-hero[aria-selected="true"] { background: var(--quiet-active); color: var(--text-primary); font-weight: 600; }
-.ko-hero img { width: 20px; height: 20px; flex: none; border-radius: 50%; object-fit: cover; background: var(--bg-light); }
+.ko-hero img { width: 28px; height: 28px; flex: none; border-radius: 50%; object-fit: cover; background: var(--bg-light); }
 .ko-hero span:not(.ko-dot) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ko-dot { width: 6px; height: 6px; flex: none; margin-right: 2px; border-radius: 50%; background: var(--accent-primary); }
 
@@ -166,6 +166,7 @@ html[data-motion="off"] .ko-random-more .lo-new-chev { transition: none; }
 .ko .ko-col-head { height: 48px; padding-bottom: 12px; }   /* a 36px row and 12 under the title, with or without Reset all */
 .ko .ko-group-head, .ko .ko-hero-group .ko-group-head, .ko .ko-hero-group:first-child .ko-group-head, .ko .ko-roles > .ko-group-head:first-child { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 8px; font-size: var(--fs-group); }
 .ko .ko-group-head { margin-top: 8px; }
+.ko .ko-hero-group .ko-group-head, .ko .ko-hero-group:first-child .ko-group-head { min-height: 40px; font-size: var(--fs-title); }   /* role, then its heroes, one type step apart, as in the Skin Swapper */
 .ko .ko-hero-group:first-child .ko-group-head, .ko .ko-roles > .ko-group-head:first-child { margin-top: 0; }
 .ko .ko-roles { gap: 0; }
 .ko .ko-roles > .ko-role, .ko .ko-roles > .ko-role.is-ghost { min-height: 40px; border-radius: 0; }

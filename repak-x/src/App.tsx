@@ -33,7 +33,7 @@ import { Num } from './custom/motion' // repakxtra
 import ModStateFilter, { matchesState, type ModState } from './custom/ModStateFilter'
 import './custom/keyboardClickables'
 import { cue } from './custom/sounds' // repakxtra: direct keyboard actions share the click cues
-import { dialogOpen } from './custom/hotkeys' // repakxtra: extra shortcuts
+import { dialogOpen, hoveredMod } from './custom/hotkeys' // repakxtra: extra shortcuts
 import { useOpacityKeys } from './custom/WindowOpacity' // repakxtra
 import { modalOpen, topModal } from './custom/dialogFocus' // repakxtra: one "a dialog is open" contract for every shortcut
 import './custom/fpsMeter' // repakxtra: F3 frame rate counter
@@ -3434,12 +3434,14 @@ function App() {
         if (next.path !== selectedMod?.path) { cue('select'); setSelectedMod(next) } // repakxtra
         focusRow(next.path)
       }
-      // Delete - delete the checked mods, or the viewed one (undoable, repakxtra)
-      else if (key === 'delete' && (selectedMods.size > 0 || (selectedMod && !document.activeElement?.closest('.lib-head') /* repakxtra: on a section's heading it means no mod */))) {
+      // Delete - delete the mod under the mouse, the checked mods, or the viewed one (undoable, repakxtra)
+      else if (key === 'delete' && (hoveredMod() || selectedMods.size > 0 || (selectedMod && !document.activeElement?.closest('.lib-head') /* repakxtra: on a section's heading it means no mod */))) {
         e.preventDefault()
         { // repakxtra: the deletion key has the same cue as its button, and the delete waits for the game to close
           cue('close', { emphasis: 'strong' })
-          if (selectedMods.size > 0) handleBulkDelete()
+          const hovered = hoveredMod()
+          if (hovered && !selectedMods.has(hovered)) handleDeleteMod(hovered)
+          else if (selectedMods.size > 0) handleBulkDelete()
           else if (selectedMod) handleDeleteMod(selectedMod.path)
         }
       }

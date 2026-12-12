@@ -249,3 +249,10 @@
 - Renamed the Sounds tab to Sound Editor
 - Changed the first run's Not yet back to a red circled X
 - Moved the reason a locked Sound Editor Install gives to the right of Install, as in KO Editor
+- Changed the Delete key to delete the mod or loadout card under the mouse, with Undo
+- Changed the loadout name in the install window back to one size larger
+- Removed the pencil from loadout cards on hover, right-click or F2 renames
+- Added a free name like Sound Mod 1 as the Sound Editor's name placeholder, so Install works without typing one
+- Fixed the Sound Editor's locked Install reason showing larger than the KO Editor's
+- Fixed missing hero faces for heroes newer than the community icon set, such as Dracula, by reading them from the game
+- Changed the KO Editor hero list to larger rows, faces, and role headings
