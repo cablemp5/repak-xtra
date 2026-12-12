@@ -73,10 +73,6 @@ fn body(raw: &[u8]) -> Result<(u8, Vec<u8>), String> {
 /// Each enum: its members in order, with their values where the file has them.
 pub(crate) type Enums = HashMap<String, Vec<(u64, String)>>;
 
-fn parse(raw: &[u8]) -> Result<Structs, String> {
-    parse_all(raw).map(|(s, _)| s)
-}
-
 fn parse_all(raw: &[u8]) -> Result<(Structs, Enums), String> {
     let (ver, b) = body(raw)?;
     let mut r = Reader { b: &b, o: 0 };
@@ -159,6 +155,16 @@ fn moved_itself(old: &Structs, new: &Structs) -> std::collections::HashSet<Strin
     old.keys()
         .filter(|n| new.contains_key(*n))
         .filter(|n| {
+            // Skip identical declarations and parents. Deep or cyclic chains fall back to comparing property indices.
+            let mut name = n.as_str();
+            for _ in 0..32 {
+                let Some(def) = old.get(name) else { break };
+                if new.get(name) != Some(def) {
+                    break;
+                }
+                let Some(parent) = def.0.as_deref() else { return false };
+                name = parent;
+            }
             let (a, b) = (flat(old, n), flat(new, n));
             a.iter().any(|(i, p)| b.get(i) != Some(p))
         })
@@ -488,10 +494,10 @@ fn moves_in(dir: &Path) -> Vec<Moved> {
         }
     }
     let mut out = Vec::new();
-    let mut prev: Option<(u64, Structs)> = None;
+    let mut prev: Option<(u64, Arc<Structs>)> = None;
     let mut complete = true;
     for ((b, p), mapping) in have.iter().zip(mappings) {
-        match mapping.and_then(|m| parse(&m.bytes)) {
+        match mapping.and_then(|m| layout(&m)) {
             Ok(s) => {
                 if let Some((pb, ps)) = &prev {
                     out.push(Moved { build: *b, from: *pb, structs: moved(ps, &s) });
@@ -752,6 +758,15 @@ pub(crate) mod tests {
             ("Tail", None, 2, &[(0, "A", "Int"), (1, "B", "Int")]),
         ]);
         assert_eq!(moved(&old, &new), vec!["Child".to_string(), "Overrides".to_string()], "inserted, and through a parent; appended moves nothing; a removed struct is not compared");
+    }
+
+    #[test]
+    fn unchanged_child_still_checks_new_parent_and_cycles() {
+        let a = s(&[("Child", Some("Base"), 0, &[]), ("Loop", Some("Loop"), 1, &[(0, "A", "Int")])]);
+        let mut b = a.clone();
+        b.extend(s(&[("Base", None, 1, &[(0, "A", "Int")])]));
+        assert_eq!(moved_itself(&b, &a), ["Child".to_string()].into_iter().collect());
+        assert!(moved_itself(&a, &b).is_empty());
     }
 
     #[test]

@@ -74,6 +74,31 @@ fn alone(dir: &Path, rels: &[String], to: &Path) -> Result<Vec<String>, String> 
     rels.iter().enumerate().map(|(i, r)| stage_links(dir, &to.join(i.to_string()), std::slice::from_ref(r)).map(|()| format!("{i}/{r}"))).collect()
 }
 
+// Only an isolated decode depends on exactly these bytes and mappings.
+fn isolated_key(dir: &Path, rels: &[String], usmap: &str) -> Option<[u8; 32]> {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    hash.update(crate::xtra_usmap_diff::content_id(Path::new(usmap))?);
+    for r in rels {
+        hash.update(r.len().to_le_bytes());
+        hash.update(r.as_bytes());
+        for ext in ["uasset", "uexp", "ubulk"] {
+            match std::fs::File::open(dir.join(format!("{r}.{ext}"))) {
+                Ok(mut f) => {
+                    let size = f.metadata().ok()?.len();
+                    hash.update(size.to_le_bytes());
+                    if std::io::copy(&mut f, &mut hash).ok()? != size {
+                        return None;
+                    }
+                }
+                Err(e) if ext != "uasset" && e.kind() == std::io::ErrorKind::NotFound => hash.update(u64::MAX.to_le_bytes()),
+                Err(_) => return None,
+            }
+        }
+    }
+    Some(hash.finalize().into())
+}
+
 /// Each of `rels` with how many exports `usmap` cannot read, None for one that does not load.
 pub(crate) async fn raw_alone(dir: &Path, rels: &[String], usmap: &str, work: &Path) -> Result<Vec<Option<usize>>, String> {
     let to = work.join("alone");
@@ -146,7 +171,23 @@ fn differ(old: &Mapping, new: &Mapping, classes: Classes) -> bool {
 /// when a file could not be read, or none is found old and one is raw today with nothing to say whether it is (no older
 /// mappings read it, some could not be had, or today's do not read the game's own).
 pub(crate) async fn in_older_layout(game_paks: &str, usmap: &str, dir: &Path, rels: &[String], work: &Path, kind: &'static Kind, one: bool) -> Result<(Vec<String>, Option<String>), String> {
+    // Only complete reads qualify. Final verification and failure retries always call the tool.
+    static WHOLE: std::sync::Mutex<Vec<[u8; 32]>> = std::sync::Mutex::new(Vec::new());
+    let key = isolated_key(dir, rels, usmap);
+    if key.is_some_and(|k| WHOLE.lock().unwrap().contains(&k)) {
+        return Ok((Vec::new(), None));
+    }
     let counts = raw_alone(dir, rels, usmap, work).await?;
+    if counts.iter().all(|n| *n == Some(0)) {
+        if let Some(k) = key.filter(|_| isolated_key(dir, rels, usmap) == key) {
+            let mut whole = WHOLE.lock().unwrap();
+            if whole.len() >= 128 {
+                whole.remove(0);
+            }
+            whole.push(k);
+        }
+        return Ok((Vec::new(), None));
+    }
     if let Some((r, _)) = rels.iter().zip(&counts).find(|(_, n)| n.is_none()) {
         return Err(format!("{r} could not be read"));
     }
@@ -333,6 +374,28 @@ mod tests {
         let lost = json!({ "Imports": [{ "ObjectName": "__ScriptImport_1234__" }], "Exports": [{ "$type": "UAssetAPI.ExportTypes.RawExport, UAssetAPI", "ClassIndex": -1 }] });
         assert_eq!(exports_of(&lost, ANIM).0.len(), 0, "a command line that lost the class names: not known");
         assert_eq!(exports_of(&json!({}), ANIM).0.len(), 0);
+    }
+
+    #[test]
+    fn isolated_read_tracks_the_mapping_and_companion_bytes() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let map = dir.join("test.usmap");
+        let key = || isolated_key(dir, &["A".into()], map.to_str().unwrap());
+        std::fs::write(&map, "one").unwrap();
+        assert!(key().is_none());
+        std::fs::write(dir.join("A.uasset"), "asset").unwrap();
+        let first = key().unwrap();
+        std::fs::write(&map, "two").unwrap();
+        assert_ne!(key().unwrap(), first);
+        std::fs::write(&map, "one").unwrap();
+        for ext in ["uasset", "uexp", "ubulk"] {
+            let path = dir.join(format!("A.{ext}"));
+            std::fs::write(&path, "abc").unwrap();
+            let before = key().unwrap();
+            std::fs::write(&path, "def").unwrap();
+            assert_ne!(before, key().unwrap());
+        }
     }
 
     #[tokio::test]

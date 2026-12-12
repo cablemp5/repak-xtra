@@ -111,7 +111,7 @@ export const waitingCount = () => [...verdicts.values()].filter(v => shown(v) &&
 const entry = (m: { path: string; modified_date?: number; file_size?: number; files_stamp?: string }) => `${norm(m.path)}|${m.modified_date ?? ''}|${m.file_size ?? ''}|${m.files_stamp ?? ''}`
 
 /** re-checks after mods are added, removed or replaced, at each launch and each Scan */
-export function useBrokenWatch(mods: { path: string; modified_date?: number; file_size?: number; files_stamp?: string }[]) {
+export function useBrokenWatch(mods: { path: string; modified_date?: number; file_size?: number; files_stamp?: string }[], details: () => Promise<void>) {
   const key = mods.map(entry).sort().join('\n')
   useEffect(() => {
     if (!key) {
@@ -121,6 +121,7 @@ export function useBrokenWatch(mods: { path: string; modified_date?: number; fil
       return () => { void off.then(f => f()) }
     }
     let live = true
+    const firstList = !seen
     // what this change added or changed waits in `scope` (a second install within the wait below adds to it)
     if (seen) mods.filter(m => !seen!.has(entry(m)) && !isModLoader(m.path)).forEach(m => scope.add(norm(m.path)))
     seen = new Set(mods.map(entry))
@@ -243,8 +244,13 @@ export function useBrokenWatch(mods: { path: string; modified_date?: number; fil
     let waiting: Promise<boolean> | null = null
     const full = () => waiting ?? (waiting = queued(() => { waiting = null; return chain() }))
     runFull = full
-    // the quick check runs 1.5 s after the list settles, ahead of any background scan, so new mods get badges at once
-    const t = setTimeout(() => { if (whole || paths.some(p => forced.has(norm(p)) || scope.has(norm(p)))) void full(); else void check() }, 1500)
+    // Let the Library finish reading the same archives first. Keep batching later installs.
+    const start = () => {
+      if (!live) return
+      if (whole || paths.some(p => forced.has(norm(p)) || scope.has(norm(p)))) void full()
+      else void check()
+    }
+    const t = setTimeout(() => { void details().then(start, start) }, firstList ? 150 : 1500)
     // a stopped run resumes when the window is back, never when nothing changed; a game update is gameUpdate.ts's to start
     let lastResume = 0
     const resume = () => { if (unfinished && !scanHeld() && Date.now() - lastResume > 30_000) { lastResume = Date.now(); stoppedScope.forEach(p => forced.add(norm(p))); void full() } }

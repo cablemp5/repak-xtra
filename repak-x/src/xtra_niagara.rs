@@ -109,17 +109,21 @@ fn same_program(m: &Value, g: &Value) -> bool {
             n.is_some() && name(a) == n && match n.as_deref() {
                 Some("ByteCode") => numbers(a).is_some() && numbers(a) == numbers(b),
                 Some("ScriptLiterals") => numbers(a) == numbers(b),
-                _ => strip_headers(a) == strip_headers(b),
+                _ => same_fields(a, b),
             }
         })
 }
 
-/// A value without the tool's records of property numbering (OriginalUnversionedHeader, OriginalStructHeader).
-fn strip_headers(v: &Value) -> Value {
-    match v {
-        Value::Object(o) => Value::Object(o.iter().filter(|(k, _)| *k != "OriginalUnversionedHeader" && *k != "OriginalStructHeader").map(|(k, v)| (k.clone(), strip_headers(v))).collect()),
-        Value::Array(a) => Value::Array(a.iter().map(strip_headers).collect()),
-        _ => v.clone(),
+/// Compare compile records in place, ignoring only the tool's property numbering.
+fn same_fields(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Object(x), Value::Object(y)) => {
+            let header = |k: &str| matches!(k, "OriginalUnversionedHeader" | "OriginalStructHeader");
+            x.iter().all(|(k, v)| header(k) || y.get(k).is_some_and(|w| same_fields(v, w)))
+                && y.keys().all(|k| header(k) || x.contains_key(k))
+        }
+        (Value::Array(x), Value::Array(y)) => x.len() == y.len() && x.iter().zip(y).all(|(v, w)| same_fields(v, w)),
+        _ => a == b,
     }
 }
 
@@ -1428,6 +1432,15 @@ mod tests {
     }
     fn bytes(v: &[f32]) -> Vec<u8> {
         v.iter().flat_map(|f| f.to_le_bytes()).collect()
+    }
+
+    #[test]
+    fn compile_records_ignore_only_numbering_in_both_directions() {
+        let a = serde_json::json!([{"A": 1, "OriginalStructHeader": 2}]);
+        let b = serde_json::json!([{"A": 1, "OriginalUnversionedHeader": 3}]);
+        let c = serde_json::json!([{"A": 1, "extra": 4}]);
+        assert!(same_fields(&a, &b) && same_fields(&b, &a));
+        assert!(!same_fields(&a, &c) && !same_fields(&c, &a));
     }
 
     #[test]

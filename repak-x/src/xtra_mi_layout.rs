@@ -486,10 +486,20 @@ pub(crate) async fn run(mod_path: &str, game_paks: &str, usmap_path: &str, mod_e
     let age = if written < updated { Age::Older } else { Age::Newer };
     let kept = Path::new(stage_dir).join(TODAY_JSON);
     let _ = std::fs::remove_dir_all(&kept);
+    let before = usmap_id(usmap_path);
     let r = relayout(usmap_path, Path::new(mod_extract), files, age, written, game, None, &work, progress).await;
     // an older mod is decoded with today's USMAP only in part, from a folder without the files older ones settled
-    if let (Ok(out), false) = (&r, written < updated) {
-        keep_today(&work.join("now_json"), &kept, files, out, usmap_path, Path::new(mod_extract));
+    if let Ok(out) = &r {
+        // Reuse verification's decode only for an identical batch, including bulk data. Step 2 still checks outside schemas.
+        if !files.is_empty() && out.files == files && out.complete && before.is_some() && before == usmap_id(usmap_path) {
+            let fixed = work.join("fixed");
+            let exact = files.iter().all(|f| bytes_id(&fixed, f).is_some_and(|b| Some(b) == bytes_id(Path::new(mod_extract), f)));
+            if exact {
+                keep_today(&work.join("check_json"), &kept, files, &Relaid::default(), usmap_path, Path::new(mod_extract));
+            }
+        } else if written >= updated {
+            keep_today(&work.join("now_json"), &kept, files, out, usmap_path, Path::new(mod_extract));
+        }
     }
     let _ = std::fs::remove_dir_all(&work);
     r

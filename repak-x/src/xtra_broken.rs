@@ -1804,20 +1804,20 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
         let niagara_layouts = crate::xtra_niagara::known_layouts(&paks);
         // an update beside it: <name>_UPDATED next to the original, or the original renamed <name>_BROKEN next to the update
         // each folder's stems, so an _UPDATED name that takes the priority (two originals that would clash) is found
-        let mut by_dir: HashMap<PathBuf, HashSet<String>> = HashMap::new();
+        let mut by_dir: HashMap<PathBuf, crate::xtra_vfx::UpdateNames> = HashMap::new();
         for p in &mod_paths {
             let p = Path::new(p);
             if let Some(d) = p.parent() {
-                by_dir.entry(d.to_path_buf()).or_default().insert(crate::xtra_bundle::stem_of(p).to_lowercase());
+                by_dir.entry(d.to_path_buf()).or_default().add(p);
             }
         }
-        let none = HashSet::new();
+        let none = crate::xtra_vfx::UpdateNames::default();
         let has_fix = |path: &Path| {
             let stem = crate::xtra_bundle::stem_of(path);
             let siblings = path.parent().and_then(|d| by_dir.get(d)).unwrap_or(&none);
             // and <name>_ORIGINAL beside its partial update (<name>_PARTIAL): kept for a full update later, not flagged now
             let partial = crate::xtra_vfx::original_stem(&stem).eq_ignore_ascii_case(&stem).then(|| crate::xtra_vfx::partial_stem(&stem));
-            [crate::xtra_vfx::fixed_stem_among(&stem, siblings), crate::xtra_vfx::unbroken_stem(&stem)]
+            [siblings.fixed(&stem), crate::xtra_vfx::unbroken_stem(&stem)]
                 .iter()
                 .chain(partial.iter())
                 .any(|fixed| !fixed.eq_ignore_ascii_case(&stem) && installed_mods.contains(&base(&path.with_file_name(format!("{fixed}.pak")))))

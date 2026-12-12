@@ -785,6 +785,32 @@ fn stems_in(dir: &Path) -> HashSet<String> {
         .collect()
 }
 
+/// Only ambiguous update names need the full folder search for priority and spelling conflicts.
+#[derive(Default)]
+pub(crate) struct UpdateNames {
+    stems: HashSet<String>,
+    plain: HashMap<String, usize>,
+}
+
+impl UpdateNames {
+    pub(crate) fn add(&mut self, path: &Path) {
+        let stem = crate::xtra_bundle::stem_of(path).to_lowercase();
+        if self.stems.insert(stem.clone()) {
+            *self.plain.entry(fixed_stem(&stem).to_ascii_lowercase()).or_default() += 1;
+        }
+    }
+
+    pub(crate) fn fixed(&self, stem: &str) -> String {
+        let name = fixed_stem(stem);
+        let key = name.to_ascii_lowercase();
+        match self.plain.get(&key) {
+            None => name,
+            Some(1) if self.stems.contains(&stem.to_lowercase()) && fixed_stem(&stem.to_lowercase()).eq_ignore_ascii_case(&name) => name,
+            _ => fixed_stem_among(stem, &self.stems),
+        }
+    }
+}
+
 /// fixed_stem, but keeps the priority in the name when another original would get the same update name
 pub(crate) fn fixed_stem_among(stem: &str, siblings: &HashSet<String>) -> String {
     let plain = fixed_stem(stem);
@@ -1453,10 +1479,10 @@ pub async fn xtra_vfx_mods(window: Window, state: State<'_, Arc<Mutex<AppState>>
             .collect();
         let unread = Mutex::new(Vec::<String>::new());
         // each folder's stems: an update counts only beside its own original
-        let mut by_dir: HashMap<PathBuf, HashSet<String>> = HashMap::new();
+        let mut by_dir: HashMap<PathBuf, UpdateNames> = HashMap::new();
         for m in &mods {
             if let Some(d) = m.path.parent() {
-                by_dir.entry(d.to_path_buf()).or_default().insert(crate::xtra_bundle::stem_of(&m.path).to_lowercase());
+                by_dir.entry(d.to_path_buf()).or_default().add(&m.path);
             }
         }
         let total = mods.len();
@@ -1473,8 +1499,8 @@ pub async fn xtra_vfx_mods(window: Window, state: State<'_, Arc<Mutex<AppState>>
                 let stem = crate::xtra_bundle::stem_of(&m.path);
                 let siblings = by_dir.get(m.path.parent()?)?;
                 // an original with its update beside it: <name>_BROKEN, or <name> next to <name>_UPDATED
-                let fixed = fixed_stem_among(&stem, siblings);
-                if !unbroken_stem(&stem).eq_ignore_ascii_case(&stem) || (!fixed.eq_ignore_ascii_case(&stem) && siblings.contains(&fixed.to_lowercase())) {
+                let fixed = siblings.fixed(&stem);
+                if !unbroken_stem(&stem).eq_ignore_ascii_case(&stem) || (!fixed.eq_ignore_ascii_case(&stem) && siblings.stems.contains(&fixed.to_lowercase())) {
                     return None;
                 }
                 let details = match crate::compute_mod_details(&m.path, &state) {
@@ -2039,6 +2065,17 @@ mod tests {
         assert!(!updatable("Audio", &files(&["Marvel/Content/Audio/Mission_MI_01.bnk"])), "MI_ inside another name is not one");
         assert!(updatable("UI", &files(&["Marvel/Content/Marvel/UI/Blueprints/Battle/Custom/1026/WBP_Battle_Kill_1026_V3.uasset"])), "a KO prompt");
         assert!(!updatable("UI", &files(&["Marvel/Content/Marvel/UI/Blueprints/Battle/WBP_Battle_Hud.uasset"])), "another widget");
+    }
+
+    #[test]
+    fn indexed_names_match_a_full_folder_search() {
+        let mut dir = UpdateNames::default();
+        for stem in ["One", "ONE", "A_99_P", "a_999_P", "B C_100_P", "B_C_100_P", "A_UPDATED_9999999_P", "Écho", "écho_12_P"] {
+            dir.add(Path::new(&format!("{stem}.pak")));
+        }
+        for stem in dir.stems.iter().map(String::as_str).chain(["ONE", "Écho", "A_100_P", "One_UPDATED_9999999_P"]) {
+            assert_eq!(dir.fixed(stem), fixed_stem_among(stem, &dir.stems), "{stem}");
+        }
     }
 
     #[test]
