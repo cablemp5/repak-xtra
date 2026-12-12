@@ -78,6 +78,11 @@ for (const kind of [undefined, 'unknown', 'broken', 'vfx', 'risky']) {
   await scope.update({ path: 'Fixture.pak' }, { warning() {}, showAlert: () => 1, dismissAlert() {} }, () => {})
   assert.equal(released, true)
   assert.equal(options, null, 'a scan started during the lock request stops a right-click repair')
+  scope.scanPending = () => false
+  scope.claimRun = async () => false
+  let reason
+  await scope.update({ path: 'Fixture.pak' }, { warning(_title, text) { reason = text } })
+  assert.match(reason, /scan/i, 'an ending scan has no repair lock holder')
 }
 
 // a screen shake or FOV slider mod: refused before the readiness check (the game open dialog) or anything else runs

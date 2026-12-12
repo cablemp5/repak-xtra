@@ -2,6 +2,7 @@
 import { useEffect } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { rescanVerdicts } from './brokenMods'
+import { retryWaitingLogos } from '../utils/heroImages'
 import { refreshBuiltins } from './BuiltinMods'
 
 const EVERY = 10 * 60_000
@@ -21,6 +22,7 @@ export function useUsmapWatch() {
         const r = await invoke<{ waiting: boolean; fetched: boolean }>('xtra_usmap_waiting')
         // a USMAP saved by this check: the mod checks so far used the older one, so they run again
         if (r.fetched) rescanVerdicts()
+        if (r.fetched || !r.waiting) retryWaitingLogos()
         if (r.waiting) { waited = true; first = false; return }
         // the first check of a run also catches a USMAP that came out while the app was closed: a built-in that left files out builds now
         if (!waited && !first && !r.fetched) return

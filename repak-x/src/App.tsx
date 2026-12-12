@@ -2157,13 +2157,25 @@ function App() {
   }
 
   const tagRead = useRef(0)
+  const pendingTags = useRef(new Map<string, number>())
+  const beginTag = (tag: string) => {
+    const pending = pendingTags.current
+    pending.set(tag, (pending.get(tag) ?? 0) + 1)
+    setAllTags(prev => prev.includes(tag) ? prev : [...prev, tag].sort())
+    return () => {
+      const left = (pending.get(tag) ?? 1) - 1
+      if (left) pending.set(tag, left)
+      else pending.delete(tag)
+    }
+  }
   const loadTags = async () => {
     const turn = ++tagRead.current
     try {
       const tags = await invoke<string[]>('get_all_tags')
       if (turn !== tagRead.current) return
-      setAllTags(tags)
-      setFilterTag(t => t && !tags.includes(t) ? '' : t)
+      const visible = pendingTags.current.size ? [...new Set([...tags, ...pendingTags.current.keys()])].sort() : tags
+      setAllTags(visible)
+      setFilterTag(t => t && !visible.includes(t) ? '' : t)
     } catch (error) {
       console.error('Error loading tags:', error)
     }
@@ -2934,10 +2946,7 @@ function App() {
       const has = tags.includes(tag)
       return add === has ? [] : [{ path, set: { custom_tags: add ? [...tags, tag].sort() : tags.filter(t => t !== tag) } }]
     }))
-    if (add) {
-      tagRead.current++
-      setAllTags(prev => (prev.includes(tag) ? prev : [...prev, tag].sort()))
-    }
+    const finishTag = add ? beginTag(tag) : undefined
     try {
       await invoke('change_mod_tags', { changes: paths.map(path => [path, [tag]]), add })
       return paths.length
@@ -2949,6 +2958,7 @@ function App() {
       return 0
     } finally {
       rows.done()
+      finishTag?.()
       void loadTags()
     }
   }
@@ -4383,15 +4393,16 @@ function App() {
                 callback: async (tag) => {
                   const trimmed = tag.trim()
                   if (!trimmed) return
-                  tagRead.current++
-                  setAllTags(prev => prev.includes(trimmed) ? prev : [...prev, trimmed].sort())
+                  const finishTag = beginTag(trimmed)
                   try { await invoke('add_tag_to_catalog', { tag: trimmed }) }
                   catch (e) {
-                    if (!allTags.includes(trimmed)) {
+                    if (!allTags.includes(trimmed) && pendingTags.current.get(trimmed) === 1) {
                       setAllTags(prev => prev.filter(t => t !== trimmed))
                       setFilterTag(t => t === trimmed ? '' : t)
                     }
                     alert.error('Tag not added', String(e))
+                  } finally {
+                    finishTag()
                     void loadTags()
                   }
                 }

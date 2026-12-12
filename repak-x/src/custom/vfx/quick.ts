@@ -104,7 +104,12 @@ export async function updateVfxModInPlace(mod: { path: string; utoc_path?: strin
       return
     }
     if (waitForScan()) return
-    if (!(await claimRun(token, name))) { if (!waitForScan()) busy((await runLock())?.name); return }
+    if (!(await claimRun(token, name))) {
+      const holder = await runLock()
+      if (holder) busy(holder.name)
+      else if (!waitForScan()) alert.warning(`${name} was not updated`, 'Try again when the scan finishes.', { action: open })
+      return
+    }
     if (waitForScan()) return
     const held = await ask(true).then(() => null, opText) // its files too, now that no scan reads mods
     if (held) { alert.warning(`${name} was not updated`, held, { action: again }); return }

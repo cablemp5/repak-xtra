@@ -22,7 +22,7 @@ import { KEEP_ENCRYPTED, KEEP_NAME, ORIGINALS, REPAIR_POLICY, SAFE_OFF, claimRun
 import { NEVER_TOUCH, leftOut, neverStates, plainReportError, STEPS, failedNext, fixVfxMod, incompleteAssets, neverTouched, refusal, repairOutcome, type AssetKind, type VfxReport } from './pipeline'
 import { live as dismissals, noticeKey as norm, reasonHash, type Dismissals } from '../updateDismiss'
 import { actionNeeds, addRows, afterDialog, allPicked, bulkPick, dismissedKeys, droppedOnReload, handoffPicks, queueOf, riskyRowVerdicts, shownNeeds } from './queue'
-import { ENCRYPTED, SCAN_FINDINGS, VERDICTS_CHANGED, VERDICTS_RESCAN, isUnsupported, keptVerdict, rescanForced, skipsUpdater, verdictsChanged } from '../brokenMods'
+import { ENCRYPTED, SCAN_FINDINGS, VERDICTS_CHANGED, VERDICTS_RESCAN, isUnsupported, keptVerdict, rescanForced, resumeScan, skipsUpdater, verdictsChanged } from '../brokenMods'
 import { sourceOf } from '../nexusSource'
 import { openNexusPage } from '../nexus'
 import { OpDialogs, opKind, opText, runOp } from '../opDialogs'
@@ -771,7 +771,8 @@ export function VfxUpdaterPanel() {
   }
 
   const elsewhere = busy || !held || held.token === myToken.current ? null : held
-  const lock = busy ? null : scan ? 'Scanning mods…' : incomplete ? 'Scan stopped. Use Scan to finish checking mods before updating.' : listedAt !== reload ? loadError ?? 'Reading mods…' : elsewhere ? `Updating ${elsewhere.name ?? 'a mod'} elsewhere. Update waits for it.` : checking ? 'Checking for newer game mappings…' : !usmap ? 'Choose a game mappings file first' : usmapOk === false ? 'The game mappings file is missing' : !paks ? 'Set the game folder in Setup first' : null
+  const listPaused = loadError?.startsWith('List paused.')
+  const lock = busy ? null : scan ? 'Scanning mods…' : listPaused ? 'Resume the scan before updating.' : incomplete ? 'Scan stopped. Use Scan to finish checking mods before updating.' : listedAt !== reload ? loadError ?? 'Reading mods…' : elsewhere ? `Updating ${elsewhere.name ?? 'a mod'} elsewhere. Update waits for it.` : checking ? 'Checking for newer game mappings…' : !usmap ? 'Choose a game mappings file first' : usmapOk === false ? 'The game mappings file is missing' : !paks ? 'Set the game folder in Setup first' : null
 
   const asking = useRef(false) // the game open dialog is up for a run
   // `handoff`: `keys` came from the Library's banner, checked again for dismissals after the dialog (a retry is not)
@@ -823,7 +824,7 @@ export function VfxUpdaterPanel() {
     const jobs = runGroups(todo, byKey, quick)
     todo = todo.filter(key => jobs.has(key))
     const token = newRunToken()
-    if (!(await claimRun(token, byKey.get(todo[0])?.name))) { addLog('Another update is running. Try again when it is done.', 'warning'); return }
+    if (!(await claimRun(token, byKey.get(todo[0])?.name))) { addLog(await runLock() ? 'Another update is running. Try again when it is done.' : 'Try again when the scan finishes.', 'warning'); return }
     if (scanning.current || version !== scanVersion.current) { await releaseRun(token); return }
     myToken.current = token
     // the run in view: a filter that hides a mod clears, and Updating, where its mods move, unfolds
@@ -1196,8 +1197,8 @@ export function VfxUpdaterPanel() {
         {again?.phase !== 'reading' && loadError && (
           <p className="vf-warn" role="alert">
             <AlertTriangle size={14} aria-hidden="true" />
-            <span>{loadError.startsWith('List paused.') ? loadError : `The mods folder could not be read${mods?.length ? ', so this is the list from before' : ''}. ${loadError.replace(/[.!]?\s*$/, '.')}`}{' '}
-              <button type="button" className="su-link" disabled={busy} onClick={tryAgain}>Try again</button></span>
+            <span>{listPaused ? 'The scan is paused.' : `The mods folder could not be read${mods?.length ? ', so this is the list from before' : ''}. ${loadError.replace(/[.!]?\s*$/, '.')}`}{' '}
+              <button type="button" className="su-link" disabled={busy || Boolean(scan)} onClick={listPaused ? () => void resumeScan() : tryAgain}>{listPaused ? 'Resume scan' : 'Try again'}</button></span>
           </p>
         )}
         {again?.phase !== 'reading' && scanProblems.length > 0 && !loadError && (

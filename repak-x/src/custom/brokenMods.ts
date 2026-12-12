@@ -72,7 +72,7 @@ export const SCAN_FINDINGS = 'repakxtra-scan-findings'
 /** a Mod Updater Scan that stopped with mods left: Resume scans those again; any other run scans every mod and drops them */
 let stoppedScope: string[] = []
 /** The header's Resume: the stopped run again, only its mods when it was a Mod Updater Scan. */
-export const resumeScan = () => { stoppedScope.forEach(p => forced.add(norm(p))); return emit(VERDICTS_RESCAN, null).catch(() => {}) } // never `fresh`: what it read stays read. null: not a whole run
+export const resumeScan = () => emit(VERDICTS_RESCAN, null).catch(() => {})
 /** Mods a manual Check asked for: checked first, even when the Mod Updater made them, until a run finishes with them. */
 let forced = new Set<string>()
 /** Of those, the ones whose check records the next run drops first (in the run: a scan in flight would write them back). */
@@ -178,7 +178,7 @@ export function useBrokenWatch(mods: { path: string; modified_date?: number; fil
     }
     const chain = (): Promise<boolean> => !live ? Promise.resolve(false) : (planned = false, ticked = [], wasForced = [], scanStarted(), invoke<boolean>('xtra_scan_stopped', { start: true }))
       .then(blocked => {
-        if (blocked) return false
+        if (blocked) return check().then(() => false) // refresh badges only while a repair owns the files
         return scanHeld() ? check() : unlessHeld(check())
       })
       .then(ok => { if (!ok) throw new Error('the first check failed') })
@@ -248,7 +248,13 @@ export function useBrokenWatch(mods: { path: string; modified_date?: number; fil
     })
     const again = listen(VERDICTS_CHANGED, () => { void check() })
     // a Refresh list or Resume: checks the header paused or cancelled run again
-    const rescan = listen<string[] | null>(VERDICTS_RESCAN, e => { for (const p of e.payload ?? []) { forced.add(norm(p)); fresh.add(norm(p)) } if (e.payload && !e.payload.length) whole = asked = true; void releaseScan().then(() => full()) })
+    const rescan = listen<string[] | null>(VERDICTS_RESCAN, e => {
+      // The Library owns the stopped scope even when Resume was clicked in Mod Updater.
+      if (e.payload === null) stoppedScope.forEach(p => forced.add(norm(p)))
+      else if (!e.payload.length) whole = asked = true
+      else for (const p of e.payload) { forced.add(norm(p)); fresh.add(norm(p)) }
+      void releaseScan().then(() => full())
+    })
     return () => { live = false; window.removeEventListener('focus', resume); if (runFull === full) runFull = null; clearTimeout(t); void unlocked.then(f => f()); void again.then(f => f()); void rescan.then(f => f()) }
   }, [key]) // eslint-disable-line react-hooks/exhaustive-deps
 }
