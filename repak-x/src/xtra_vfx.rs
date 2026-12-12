@@ -2915,7 +2915,7 @@ mod tests {
             "xtra_vfx_classes" => json!(xtra_vfx_classes(s(a, "modPath"), s(a, "gamePaks")).await),
             "xtra_vfx_names" => json!(crate::xtra_vfx_names::xtra_vfx_names(s(a, "gamePaks"), s(a, "source"), s(a, "outputBase"), a["namesOnly"] == true, a["editable"] != false).await?),
             "xtra_vfx_verify_names" => json!(crate::xtra_vfx_names::xtra_vfx_verify_names(s(a, "gamePaks"), s(a, "source")).await?),
-            "xtra_vfx_export" => json!(crate::xtra_vfx_names::xtra_vfx_export(s(a, "source"), s(a, "outputBase")).await?),
+            "xtra_vfx_export" => json!(crate::xtra_vfx_names::xtra_vfx_export(s(a, "source"), s(a, "outputBase"), s(a, "gamePaks"), a["gameUpdated"].as_u64().unwrap_or_default()).await?),
             "xtra_vfx_check_bundle" => json!(crate::xtra_vfx_inventory::xtra_vfx_check_bundle(s(a, "source"), s(a, "staged"), list(a, "omitted"), list(a, "gameBulk"), s(a, "gamePaks")).await?),
             "xtra_vfx_class_marks" => json!(xtra_vfx_class_marks(s(a, "modPath"), s(a, "gamePaks")).await),
             // REPAKXTRA_TRASH: a bench's own Recently deleted folder

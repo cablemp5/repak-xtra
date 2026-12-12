@@ -104,6 +104,7 @@ pub(crate) struct Container {
     block_size: u64,
     partition_size: u64,
     encrypted: bool,
+    signed: bool,
     methods: Vec<String>,
     /// The decrypted directory index, empty when the container has none.
     dir: Vec<u8>,
@@ -182,7 +183,7 @@ impl Container {
         }
         Some(Container {
             utoc: utoc.to_path_buf(), entries, ids_at, offlen_at, blocks_at, block_count,
-            block_size, partition_size, encrypted, methods, dir, dir_decrypted, ids: OnceLock::new(), stamp: (len, None), ucas_stamps: Vec::new(),
+            block_size, partition_size, encrypted, signed, methods, dir, dir_decrypted, ids: OnceLock::new(), stamp: (len, None), ucas_stamps: Vec::new(),
         })
     }
 
@@ -697,7 +698,11 @@ impl Index {
         Self::game_in(&STOCK, paks, key, &|paths, key| {
             let mut files = paths.iter().filter(|p| p.file_name().is_some_and(|n| crate::xtra_broken::is_game_container(&n.to_string_lossy()))).peekable();
             if files.peek().is_none() { return Err("No stock game containers found".into()); }
-            Index::open(files, key)
+            let index = Index::open(files, key)?;
+            if let Some(c) = index.containers.iter().find(|c| !c.signed) {
+                return Err(format!("Cannot use an unsigned game container as a reference: {}", c.utoc.display()));
+            }
+            Ok(index)
         })
     }
 
@@ -1353,13 +1358,23 @@ pub(crate) mod tests {
     fn a_loose_mod_cannot_supply_the_stock_reference() {
         let tmp = tempfile::tempdir().unwrap();
         for (stem, bytes) in [("Patch_-Windows_1_P", b"original"), ("zz_Mod_9999999_P", b"override")] {
-            let toc = write(tmp.path(), &made(bytes, 64));
+            let mut fixture = made(bytes, 64);
+            if bytes == b"original" {
+                fixture.utoc[80] |= 4;
+                // One signed block, empty signature fields followed by a 20-byte block hash.
+                fixture.utoc.splice(DATA_AT + 12..DATA_AT + 12, [0; 24]);
+            }
+            let toc = write(tmp.path(), &fixture);
             for ext in ["utoc", "ucas"] {
                 std::fs::rename(toc.with_extension(ext), tmp.path().join(format!("{stem}.{ext}"))).unwrap();
             }
         }
         assert_eq!(Index::game(tmp.path(), &[0; 32]).unwrap().package("/Game/a", &[0; 32]).unwrap(), b"override");
         assert_eq!(Index::stock(tmp.path(), &[0; 32]).unwrap().package("/Game/a", &[0; 32]).unwrap(), b"original");
+        for ext in ["utoc", "ucas"] {
+            std::fs::rename(tmp.path().join(format!("zz_Mod_9999999_P.{ext}")), tmp.path().join(format!("Patch_-Windows_9999999_P.{ext}"))).unwrap();
+        }
+        assert!(Index::stock(tmp.path(), &[0; 32]).is_err_and(|e| e.contains("unsigned")));
     }
 
     #[test]

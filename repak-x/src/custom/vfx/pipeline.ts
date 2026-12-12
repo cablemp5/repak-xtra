@@ -264,6 +264,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     counts: { updated: 0, same: 0, added: 0, passed: 0, left: 0, ownGame: 0, unreadable: 0, changes: 0, relaid: 0 }, ms: 0, steps: [] }
   let step = 0, stepAt = t0
   let correctedNamesOnly = false
+  let checkedSelected = false
   let layoutsTold = false // the layout pass told every file it was given (animations too) and none is unreadable
   const enter = (n: number) => {
     if (o.cancelled?.()) throw new Cancelled()
@@ -337,6 +338,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     if (wait?.changed) { report.status = 'mappings'; report.error = `Not updated yet. ${usmapWaitText(wait)}`; return report }
     runId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
     const dirs = await invoke<Dirs>('xtra_vfx_dirs', { gamePaks: o.gamePaksPath, runId, usmapPath: o.usmapPath }) // the game files' cache is per USMAP too
+    checkedSelected = from === o.modPath
     const extracted = await invoke<string[]>('vfx_extract_mod_assets', { gamePaks: o.gamePaksPath, modPath: from, outputDir: dirs.modExtract })
     check()
     // a hybrid mod's .pak half: raw files like audio banks go along into the update's .pak, or the update would lose them
@@ -572,7 +574,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
       if (buildAt && packedBuild !== buildAt) { report.error = 'Not updated: the game updated while this ran, so the update was made from old game files. Update it again.'; log(report.error, 'warning'); return }
       if (o.outputDir) {
         check()
-        report.output = await invoke<string>('xtra_vfx_export', { source: utoc, outputBase: `${slash(o.outputDir)}/${fixedName(o.modPath)}` })
+        report.output = await invoke<string>('xtra_vfx_export', { source: utoc, outputBase: `${slash(o.outputDir)}/${fixedName(o.modPath)}`, gamePaks: o.gamePaksPath, gameUpdated: buildAt })
       }
       else {
         // turned off earlier because it could crash: the safe update goes in on, as the mod was before
@@ -817,6 +819,10 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     if (report.status === 'nothing' && !report.counts.relaid) {
       try { await invoke('xtra_vfx_verify_names', { gamePaks: o.gamePaksPath, source: o.modPath }) }
       catch (e) { report.status = 'failed'; report.error = `Not updated: ${e} The mod was not changed.` }
+      if (report.status === 'nothing' && !checkedSelected) {
+        report.status = 'refused'
+        report.error = 'The kept original needed no changes. Check the selected copy for VFX updates separately.'
+      }
     }
     // a run that saw a game update records nothing about the new build; a failure or wait says to update it again
     const sameBuild = !buildAt || await invoke<{ updated: number }>('xtra_game_build').then(b => b.updated === buildAt, () => false)

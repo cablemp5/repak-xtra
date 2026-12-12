@@ -96,7 +96,7 @@ pub async fn xtra_vfx_verify_names(game_paks: String, source: String) -> Result<
 }
 
 #[tauri::command]
-pub async fn xtra_vfx_export(source: String, output_base: String) -> Result<String, String> {
+pub async fn xtra_vfx_export(source: String, output_base: String, game_paks: String, game_updated: u64) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let out = PathBuf::from(format!("{output_base}.utoc"));
         let io = |e: std::io::Error| e.to_string();
@@ -106,9 +106,27 @@ pub async fn xtra_vfx_export(source: String, output_base: String) -> Result<Stri
         for ext in ["ucas", "utoc", "pak"] {
             std::fs::copy(companion(Path::new(&source), ext), companion(&staged, ext)).map_err(io)?;
         }
+        if game_updated == 0 || crate::xtra_broken::game_updated(Path::new(&game_paks)) != game_updated {
+            return Err("The game build changed or could not be checked during export. Run the update again.".into());
+        }
         publish(&staged, &out)?;
         Ok(out.to_string_lossy().into_owned())
     }).await.map_err(|e| e.to_string())?
+}
+
+#[test]
+fn a_changed_build_leaves_no_export() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = tmp.path().join("source.utoc");
+    let destination = tmp.path().join("export");
+    for ext in ["ucas", "utoc", "pak"] {
+        std::fs::write(companion(&source, ext), b"copy").unwrap();
+    }
+    let error = tauri::async_runtime::block_on(xtra_vfx_export(
+        source.display().to_string(), destination.display().to_string(), tmp.path().join("Paks").display().to_string(), 1
+    )).unwrap_err();
+    assert!(error.contains("game build changed"), "{error}");
+    assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 3);
 }
 
 #[test]

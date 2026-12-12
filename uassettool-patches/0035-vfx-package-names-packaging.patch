@@ -44,7 +44,7 @@
 +                    byte[] data = Expected(id);
                      if (id.ChunkType == EIoChunkType.ContainerHeader) writer.WriteChunkUncompressed(id, data);
                      else writer.WriteChunk(id, reader.GetChunkPath(id), data);
-@@ -58,8 +72,61 @@
+@@ -58,8 +72,63 @@
 -                if (!reader.ReadChunk(id).AsSpan().SequenceEqual(verify.ReadChunk(id)))
 +                if (!Expected(id).AsSpan().SequenceEqual(verify.ReadChunk(id)))
                      throw new InvalidDataException("Decrypted container changed a chunk payload.");
@@ -75,6 +75,8 @@
 +        {
 +            if (pending.Count == 0) break;
 +            using var stock = new IoStoreReader(file, key);
++            if (!stock.Toc.ContainerFlags.HasFlag(EIoContainerFlags.Signed))
++                throw new InvalidDataException($"Cannot use an unsigned game container as a reference: {Path.GetFileName(file)}.");
 +            foreach (var id in pending.Where(stock.HasChunk).ToArray())
 +            {
 +                pending.Remove(id);

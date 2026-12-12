@@ -1946,7 +1946,10 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
                             v.reason.push_str(crate::xtra_vfx_names::REASON);
                             return Some(v);
                         }
-                        Err(e) => log::warn!("Package names not checked for {}: {e}", utoc.display()),
+                        Err(e) => {
+                            incomplete.insert(p.as_str());
+                            log::warn!("Package names not checked for {}: {e}", utoc.display());
+                        }
                         Ok(false) => {}
                     }
                 }
