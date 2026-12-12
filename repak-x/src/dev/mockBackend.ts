@@ -221,7 +221,7 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
         return v
       })()
       // The confirm before a kit from a file: localStorage 'mock.kitMatch' = 'no' (another file) or 'offline' (GitHub not asked)
-      case 'preview_kit_check_file': { const m = localStorage.getItem('mock.kitMatch'); return { size: 116985301, published: m === 'offline' ? null : '13', matches: m === 'offline' ? null : m !== 'no' } }
+      case 'preview_kit_check_file': { const m = localStorage.getItem('mock.kitMatch'); return { size: 116985301, published: m === 'offline' || m === 'unsigned' ? null : '13', matches: m === 'offline' || m === 'unsigned' ? null : m !== 'no', refused: m === 'unsigned' } }
       case 'preview_kit_remove': localStorage.setItem('mock.noPreviews', '1'); localStorage.removeItem('mock.kit'); return null
       case 'preview_kit_set_blender': return args?.path ?? null
       // localStorage 'mock.shortcut' is '1' once made, 'taken' for a same-named link that opens something else

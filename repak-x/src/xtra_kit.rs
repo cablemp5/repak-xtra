@@ -320,11 +320,12 @@ const MAX_TOTAL_BYTES: u64 = 2 << 30;
 
 #[cfg(test)]
 fn unpack(zip: &[u8], dir: &Path, from: &str) -> Result<String, String> {
-    unpack_from(std::io::Cursor::new(zip), dir, from)
+    unpack_from(std::io::Cursor::new(zip), dir, from, None)
 }
 
 /// unpacks into a side folder so a bad zip leaves the old kit; records its source first, and streams each file to disk
-fn unpack_from(zip: impl Read + Seek, dir: &Path, from: &str) -> Result<String, String> {
+/// `floor`: refuse a kit whose own kit.json is older than this (the release list naming the zip is not signed, the zip is)
+fn unpack_from(zip: impl Read + Seek, dir: &Path, from: &str, floor: Option<u32>) -> Result<String, String> {
     let mut archive = zip::ZipArchive::new(zip).map_err(|e| format!("Not a zip: {e}"))?;
     if archive.len() > MAX_ENTRIES {
         return Err(format!("That zip holds {} files, more than a preview kit can ({MAX_ENTRIES}).", archive.len()));
@@ -362,6 +363,10 @@ fn unpack_from(zip: impl Read + Seek, dir: &Path, from: &str) -> Result<String, 
         let _ = fs::remove_dir_all(&side);
         return Err("That zip is not a repakxtra preview kit (no kit.json, python or generator in it).".into());
     };
+    if let Some(have) = floor.filter(|f| version.parse::<u32>().map_or(true, |v| v < *f)) {
+        let _ = fs::remove_dir_all(&side);
+        return Err(format!("The downloaded kit (v{version}) is older than the kit on this PC (v{have}). Nothing was changed."));
+    }
     if let Err(e) = record_source(&side, from) {
         let _ = fs::remove_dir_all(&side);
         return Err(e);
@@ -438,6 +443,7 @@ pub async fn preview_kit_install(app: AppHandle, file: Option<String>) -> Result
     // Owned from before the download until the kit is in place: no render, check or second install meanwhile
     let hold = crate::xtra_previews::reserve("kit").map_err(crate::xtra_previews::busy_text)?;
     let from = if file.is_some() { "file" } else { "github" };
+    let floor = if file.is_some() { None } else { installed_version() }; // a zip picked by hand may go back on purpose
     fs::create_dir_all(crate::app_dir()).map_err(|e| e.to_string())?;
     let downloaded = crate::app_dir().join("preview-kit-download.zip");
     let zip = match file {
@@ -466,7 +472,7 @@ pub async fn preview_kit_install(app: AppHandle, file: Option<String>) -> Result
     let result = tauri::async_runtime::spawn_blocking(move || {
         let _hold = hold;
         let file = fs::File::open(&zip).map_err(|e| format!("Could not read {}: {e}", zip.display()))?;
-        unpack_from(std::io::BufReader::new(file), &kit_dir(), from)
+        unpack_from(std::io::BufReader::new(file), &kit_dir(), from, floor)
     })
     .await
     .map_err(|e| e.to_string())?;
@@ -481,6 +487,8 @@ pub struct KitFile {
     size: u64,
     published: Option<String>,
     matches: Option<bool>,
+    /// the published kit failed its signature check, so it cannot vouch for this file
+    refused: bool,
 }
 
 #[tauri::command]
@@ -495,9 +503,11 @@ pub async fn preview_kit_check_file(file: String) -> Result<KitFile, String> {
         let text = crate::xtra_update::signed_sum(&client, &release.asset).await?;
         let name = release.asset.rsplit('/').next().unwrap_or_default().to_string();
         Ok::<_, String>((release.version, crate::xtra_update::parse_sha256(&text, &name)?))
-    }.await.ok();
+    }.await;
+    let refused = published.as_ref().is_err_and(|e| crate::xtra_update::refused(e));
+    let published = published.ok();
     let hash = hashing.await.map_err(|e| e.to_string())??;
-    Ok(KitFile { size, matches: published.as_ref().map(|(_, h)| *h == hash), published: published.map(|(v, _)| v) })
+    Ok(KitFile { size, matches: published.as_ref().map(|(_, h)| *h == hash), published: published.map(|(v, _)| v), refused })
 }
 
 /// installs Blender with winget (the official package; Blender's own installer asks for admin once), then finds it; Setup shows the progress
@@ -683,7 +693,20 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("kit-real-{}", std::process::id())).join("preview-kit");
         let _ = fs::remove_dir_all(dir.parent().unwrap());
         let file = std::io::BufReader::new(fs::File::open(zip).unwrap());
-        assert!(unpack_from(file, &dir, "file").is_ok());
+        assert!(unpack_from(file, &dir, "file", None).is_ok());
+        let _ = fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    #[test]
+    fn a_github_kit_older_than_the_installed_one_is_refused_by_its_own_version() {
+        let dir = std::env::temp_dir().join(format!("kit-floor-{}", std::process::id())).join("preview-kit");
+        let _ = fs::remove_dir_all(dir.parent().unwrap());
+        assert_eq!(unpack(&kit_zip(&[]), &dir, "github").unwrap(), "2");
+        let err = unpack_from(Cursor::new(kit_zip(&[])), &dir, "github", Some(3)).unwrap_err();
+        assert!(err.contains("older"), "{err}");
+        assert_eq!(installed(&dir).as_deref(), Some("2"));
+        assert!(!dir.with_extension("new").exists(), "the side folder is removed");
+        assert_eq!(unpack_from(Cursor::new(kit_zip(&[])), &dir, "github", Some(2)).unwrap(), "2", "the same version reinstalls");
         let _ = fs::remove_dir_all(dir.parent().unwrap());
     }
 

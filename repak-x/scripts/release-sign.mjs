@@ -32,8 +32,12 @@ if (cmd === 'keygen') {
   const keyPath = process.env.RX_RELEASE_KEY
   if (!keyPath) fail('RX_RELEASE_KEY is not set: point it at the release private key. Nothing was signed.')
   const key = createPrivateKey(readFileSync(keyPath))
+  const { id, hex } = publicHex(key)
+  // A key the app does not ship would make every copy refuse the release
+  const shipped = readFileSync(resolve(import.meta.dirname, '..', 'src', 'xtra_update.rs'), 'utf8').split('const RELEASE_KEYS')[1]?.split('];')[0] ?? ''
+  if (!shipped.includes(`("${id}", "${hex}")`)) fail(`The key at RX_RELEASE_KEY (${id}) is not in RELEASE_KEYS (repak-x/src/xtra_update.rs). Nothing was signed.`)
   const sig = sign('sha256', readFileSync(arg), { key, dsaEncoding: 'ieee-p1363' })
-  writeFileSync(`${arg}.sig`, `${publicHex(key).id} ${sig.toString('base64')}\n`)
+  writeFileSync(`${arg}.sig`, `${id} ${sig.toString('base64')}\n`)
   console.log(`Signed: ${arg}.sig`)
 } else {
   fail('Usage: release-sign.mjs keygen <path> | sign <file>')

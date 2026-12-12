@@ -116,11 +116,20 @@ const RELEASE_KEYS: &[(&str, &str)] = &[
     ("b137f6678ed2a96b", "0428572bfedbe5f9f091f62a3d1ad94dcf7061db7105217b954aaa2ef2a4d5b872461e29d8492d2a5ef55f1757e78eb3fcaeb2b78195e1b1ef6b34f3e44dd82dc6"),
 ];
 
+pub const NO_CHECKSUM: &str = "This release publishes no checksum, so the download was not used. Nothing was changed.";
+pub const NOT_SIGNED: &str = "This update is not signed, so it was not used. Nothing was changed.";
+pub const WRONG_KEY: &str = "This update's signature is not from the release key, so it was not used. Nothing was changed.";
+
+/// the release answered, and its checksum or signature is missing or wrong (not a network failure)
+pub fn refused(e: &str) -> bool {
+    [NO_CHECKSUM, NOT_SIGNED, WRONG_KEY].contains(&e)
+}
+
 /// `sig` is the .sha256.sig file ("<key id> <base64 signature>"), checked over the exact bytes of the .sha256 file
 fn check_signature(sum: &[u8], sig: Option<&str>, keys: &[(&str, &str)]) -> Result<(), String> {
     use base64::Engine;
-    let sig = sig.ok_or("This update is not signed, so it was not used. Nothing was changed.")?;
-    let wrong = "This update's signature is not from the release key, so it was not used. Nothing was changed.";
+    let sig = sig.ok_or(NOT_SIGNED)?;
+    let wrong = WRONG_KEY;
     let (id, b64) = sig.trim().split_once(' ').ok_or(wrong)?;
     let public = keys.iter().find(|(k, _)| *k == id).and_then(|(_, hex)| {
         (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok()).collect::<Option<Vec<u8>>>()
@@ -135,7 +144,7 @@ pub async fn signed_sum(client: &reqwest::Client, asset_url: &str) -> Result<Str
     let res = client.get(format!("{asset_url}.sha256")).header("User-Agent", "repakxtra").send().await
         .map_err(|e| format!("Could not download the checksum: {e}"))?;
     if res.status() == reqwest::StatusCode::NOT_FOUND {
-        return Err("This release publishes no checksum, so the download was not used. Nothing was changed.".into());
+        return Err(NO_CHECKSUM.into());
     }
     if !res.status().is_success() {
         return Err(format!("Could not download the checksum: GitHub returned {}", res.status()));
@@ -197,6 +206,15 @@ mod tests {
 
     mod legacy {
         include!("../tests/fixtures/legacy_update.rs");
+    }
+
+    #[test]
+    fn refusals_keep_the_words_the_kit_toast_matches() {
+        // previewKit.tsx refusedKit drops the Download manually action on these
+        for (e, words) in [(NO_CHECKSUM, "publishes no checksum"), (NOT_SIGNED, "is not signed"), (WRONG_KEY, "not from the release key")] {
+            assert!(e.contains(words) && refused(e), "{e}");
+        }
+        assert!(!refused("Could not download the signature: GitHub returned 502 Bad Gateway"));
     }
 
     #[test]

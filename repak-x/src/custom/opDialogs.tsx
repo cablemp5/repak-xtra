@@ -21,7 +21,7 @@ export const opText = (e: unknown) => { const s = String(e); const m = s.match(T
 export const silentRefusal = (e: unknown) => /^(A backup or a storage cleanup is running|Repak X is open too|This mod keeps the name and folder)/.test(opText(e))
 
 /** kit: the file's size and whether it is the newest published kit (matches null: GitHub could not be asked) */
-type KitInfo = { size: number; published: string | null; matches: boolean | null }
+type KitInfo = { size: number; published: string | null; matches: boolean | null; refused: boolean }
 type Ask = { kind: OpKind | 'kit'; what: string; text: string; modes: boolean; kit?: KitInfo; resolve: (a: Answer) => void }
 let queue: Ask[] = []
 const subs = new Set<() => void>()
@@ -136,7 +136,9 @@ function KitDialog({ a, k }: { a: Ask; k: KitInfo }) {
           <span className="op-file-name" title={a.what}><span>{a.what}</span></span>
           <span className="op-file-size">{mb}</span>
         </div>
-        {k.matches === null
+        {k.refused
+          ? <p className="op-match is-other"><ShieldAlert size={14} aria-hidden="true" />The published kit failed its signature check, so it may not be the real kit. Install this only if you built it yourself.</p>
+          : k.matches === null
           ? <p className="op-body">Could not check it against the published kit.</p>
           : <p className={`op-match ${k.matches ? 'is-match' : 'is-other'}`}><Icon size={14} aria-hidden="true" />
               {k.matches ? `Matches the published kit v${k.published}` : `Not the published kit v${k.published}. Its contents are not checked.`}</p>}

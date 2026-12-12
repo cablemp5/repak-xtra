@@ -96,12 +96,18 @@ async fn download(zip: &Path) -> Result<(), String> {
     let bytes = res.bytes().await.map_err(offline)?;
     // beside any update download waiting there, never in its place
     tokio::fs::create_dir_all(crate::xtra_updater::update_dir()).await.map_err(|e| e.to_string())?;
-    tokio::fs::write(zip, &bytes).await.map_err(|e| e.to_string())?;
-    if let Err(e) = crate::xtra_update::verify_checksum(&client, &url, zip).await {
-        let _ = tokio::fs::remove_file(zip).await;
-        return Err(e);
+    // Repair reads `zip`, so only checked bytes ever reach that name: each check writes its own side file and renames it
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let part = zip.with_extension(format!("{}-{}.part", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    tokio::fs::write(&part, &bytes).await.map_err(|e| e.to_string())?;
+    let checked = match crate::xtra_update::verify_checksum(&client, &url, &part).await {
+        Ok(_) => tokio::fs::rename(&part, zip).await.map_err(|e| e.to_string()),
+        Err(e) => Err(e),
+    };
+    if checked.is_err() {
+        let _ = tokio::fs::remove_file(&part).await;
     }
-    Ok(())
+    checked
 }
 
 #[tauri::command]
