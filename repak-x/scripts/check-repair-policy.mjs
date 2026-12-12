@@ -148,7 +148,7 @@ async function repair(policy, sameParameters = false, scenario = {}) {
       case 'xtra_vfx_trashed_originals': return scenario.protectedOriginal ? ['Original.utoc'] : []
       case 'xtra_vfx_never_touch': if (scenario.neverFails) throw new Error('the listing could not be read'); return a.modPaths.map(path => ({ path, state: scenario.neverUnknown ? 'unknown' : scenario.protectedOriginal && path.startsWith('Original') ? 'never' : 'ordinary' }))
       case 'xtra_vfx_usmap_wait': return scenario.wait ? { usmap: 1, game: 2, changed: scenario.wait === 'late' ? 0 : 3 } : null
-      case 'xtra_game_build': return { updated: scenario.buildMoves && calls.includes('vfx_pack_to_iostore') ? 200 : 100 }
+      case 'xtra_game_build': return { updated: scenario.buildMoves && calls.includes('vfx_pack_to_iostore') ? 200 : 100, generation: scenario.payloadMoves && calls.includes('vfx_pack_to_iostore') ? 'new' : 'initial' }
       case 'xtra_vfx_dirs': runId = a.runId; return dirs
       case 'vfx_extract_mod_assets': return [dirs.modExtract + '/' + rel + '.uasset', ...(scenario.niagara ? [dirs.modExtract + '/NS_Fixture.uasset'] : []), ...(scenario.unreadable ? [dirs.modExtract + '/' + rel + 'B.uasset'] : []), ...(scenario.mixed ? [dirs.modExtract + '/Marvel/Content/X/SK_Extra.uasset'] : [])]
       case 'xtra_vfx_pak_half': return []
@@ -188,6 +188,7 @@ async function repair(policy, sameParameters = false, scenario = {}) {
       case 'xtra_vfx_export':
         assert.equal(a.gamePaks, 'fixture')
         assert.equal(a.gameUpdated, 100)
+        assert.equal(a.gameGeneration, 'initial')
         if (scenario.patchDuringCopy) throw Error('The game changed during export')
         assert.equal(a.source, dirs.stage + '/fixed.utoc')
         assert.ok(calls.includes('xtra_vfx_check_bundle') && calls.at(-2) === 'xtra_game_build')
@@ -332,7 +333,7 @@ for (const retained of [false, true]) {
   assert.equal(mixed.report.status, 'fixed', mixed.report.error)
   assert.ok(mixed.calls.includes('xtra_vfx_mod_json'), 'no current shader clearance or a different original requires the material pass')
 }
-for (const failure of [{ missingPackage: true }, { buildMoves: true }]) {
+for (const failure of [{ missingPackage: true }, { buildMoves: true }, { payloadMoves: true }]) {
   const rejected = await repair('bestEffort', false, { ...failure, outputDir: '/export' })
   assert.equal(rejected.report.status, 'failed')
   assert.ok(!rejected.calls.includes('xtra_vfx_export') && !rejected.calls.includes('xtra_vfx_place'))

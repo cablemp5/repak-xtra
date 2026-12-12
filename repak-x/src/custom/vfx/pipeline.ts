@@ -284,12 +284,18 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
   let niagaraEarly: Promise<NiagaraRun> | undefined // the Niagara rebuild started before step 7
   const strict = o.policy !== 'bestEffort'
   let buildAt = 0 // the game build the run read (0: not read yet, or not known)
+  let generation: string | null = null
+  type GameBuild = { updated: number; generation: string | null }
+  const gameBuild = () => invoke<GameBuild>('xtra_game_build')
+  const matchesBuild = (b: GameBuild) => b.updated === buildAt && b.generation === generation
   const changePolicy = 'Retry in Best effort installs what could be rebuilt.'
 
   try {
     enter(1)
     // the game build now, before judging: an update landing mid-run makes this run stale, so placing and the outcome check it again
-    buildAt = await invoke<{ updated: number }>('xtra_game_build').then(b => b.updated)
+    const initial = await gameBuild()
+    buildAt = initial.updated
+    generation = initial.generation
 
     // an earlier update starts again from its original beside it, since that update may lack or carry wrong what it left out
     const src = await invoke<string>('xtra_vfx_source', { modPath: o.modPath })
@@ -512,9 +518,9 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
         return
       }
       enter(9)
-      const buildNow = await invoke<{ updated: number }>('xtra_game_build').then(b => b.updated)
+      const buildNow = await gameBuild()
       // 0: the game build could not be read (a mods folder outside Paks), so there is nothing to compare
-      if (buildAt && buildNow !== buildAt) { report.error = 'Not updated: the game updated while this ran, so the update was made from old game files. Update it again.'; log(report.error, 'warning'); return }
+      if (buildAt && !matchesBuild(buildNow)) { report.error = 'Not updated: the game updated while this ran, so the update was made from old game files. Update it again.'; log(report.error, 'warning'); return }
       // rebuilt assets must read back whole with today's USMAP, or the game crashes; Niagara files are checked by their own step
       const verify = (kinds: (a: AssetResult) => boolean, jsonDir: string) => invoke<string[]>('xtra_vfx_verify', { usmapPath: o.usmapPath, dir: dirs.finalUassets, stageDir: dirs.stage, jsonDir,
         rels: report.assets.filter(a => kinds(a) && !NIAGARA_BY_NAME.test(fileName(a.path))).map(a => rel(a.path).replace(/\.uasset$/i, '')) })
@@ -578,11 +584,12 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
         }
         if (warning) warn(warning)
       } catch (e) { report.error = `Not updated: ${e instanceof Error ? e.message : String(e)}`; log(report.error, 'warning'); return }
-      const packedBuild = await invoke<{ updated: number }>('xtra_game_build').then(b => b.updated)
-      if (buildAt && packedBuild !== buildAt) { report.error = 'Not updated: the game updated while this ran, so the update was made from old game files. Update it again.'; log(report.error, 'warning'); return }
+      const packedBuild = await gameBuild()
+      if (buildAt && !matchesBuild(packedBuild)) { report.error = 'Not updated: the game updated while this ran, so the update was made from old game files. Update it again.'; log(report.error, 'warning'); return }
       if (o.outputDir) {
         check()
-        report.output = await invoke<string>('xtra_vfx_export', { source: utoc, outputBase: `${slash(o.outputDir)}/${fixedName(o.modPath)}`, gamePaks: o.gamePaksPath, gameUpdated: buildAt })
+        if (!generation) throw Error('The game files could not be checked before export. Run the update again.')
+        report.output = await invoke<string>('xtra_vfx_export', { source: utoc, outputBase: `${slash(o.outputDir)}/${fixedName(o.modPath)}`, gamePaks: o.gamePaksPath, gameUpdated: buildAt, gameGeneration: generation })
       }
       else {
         // turned off earlier because it could crash: the safe update goes in on, as the mod was before
@@ -833,7 +840,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
       }
     }
     // a run that saw a game update records nothing about the new build; a failure or wait says to update it again
-    const sameBuild = !buildAt || await invoke<{ updated: number }>('xtra_game_build').then(b => b.updated === buildAt, () => false)
+    const sameBuild = !buildAt || await gameBuild().then(matchesBuild, () => false)
     if (!sameBuild && (report.status === 'failed' || report.status === 'mappings' || report.status === 'nothing')) {
       report.status = 'failed'; report.strictOnly = false; report.error = 'Not updated: the game updated while this ran, so what it found was for the old game files. Update it again.'
     }

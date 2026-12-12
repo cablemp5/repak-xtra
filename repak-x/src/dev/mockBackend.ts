@@ -465,7 +465,7 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
       case 'xtra_vfx_outcomes': return Object.fromEntries((args?.modPaths ?? []).filter((p: string) => mockOutcomes()[stemKey(p)]).map((p: string) => [p, mockOutcomes()[stemKey(p)]]))
       case 'xtra_vfx_outcome': { const all = mockOutcomes(); if (args?.status) all[stemKey(args.modPath)] = { status: args.status, error: args.error ?? '', next: args.next ?? '' }; else delete all[stemKey(String(args?.modPath))]; localStorage.setItem('mock.vfxOutcomes', JSON.stringify(all)); return null }
       // the mock USMAP is 3939753: localStorage 'mock.usmapBehind' = '1' puts the game a build ahead of it, so updates wait
-      case 'xtra_game_build': return { updated: MOCK_GAME_UPDATED, cl: localStorage.getItem('mock.usmapBehind') === '1' ? 3962284 : 3939753 }
+      case 'xtra_game_build': return { updated: MOCK_GAME_UPDATED, generation: String(MOCK_GAME_UPDATED), cl: localStorage.getItem('mock.usmapBehind') === '1' ? 3962284 : 3939753 }
       // with mock.usmapBehind, mods whose name has 'wait' in it use files the patch changed
       case 'xtra_vfx_usmap_wait': return localStorage.getItem('mock.usmapBehind') === '1' && /wait/i.test(String(args?.modPath ?? '')) ? { usmap: 3939753, game: 3962284, changed: 3 } : null
       case 'xtra_usmap_waiting': return { waiting: localStorage.getItem('mock.usmapBehind') === '1', fetched: false }

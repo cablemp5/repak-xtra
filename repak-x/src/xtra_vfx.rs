@@ -1651,6 +1651,7 @@ pub async fn xtra_niagara_mods(mod_paths: Vec<String>, state: State<'_, Arc<Mute
 pub struct GameBuild {
     /// When the newest game container was written (seconds): the last update
     updated: u64,
+    generation: Option<String>,
     /// The newest of the patch container names' changelist (Patch_-Windows_1.1.<cl>_P.utoc) and version.json's
     cl: Option<u64>,
 }
@@ -1670,7 +1671,7 @@ fn game_build(paks: &Path) -> GameBuild {
     if let Some(c) = cl {
         LAST_GAME_CL.store(c, std::sync::atomic::Ordering::Relaxed);
     }
-    GameBuild { updated: containers.iter().map(|c| c.2).max().unwrap_or(0), cl }
+    GameBuild { updated: containers.iter().map(|c| c.2).max().unwrap_or(0), generation: crate::xtra_vfx_names::stock_generation(paks), cl }
 }
 
 /// The changelist in <game>\MarvelGame\version.json, three folders above Paks: a season rebuild leaves no patch containers to name it.
@@ -2920,7 +2921,7 @@ mod tests {
             "xtra_vfx_classes" => json!(xtra_vfx_classes(s(a, "modPath"), s(a, "gamePaks")).await),
             "xtra_vfx_names" => json!(crate::xtra_vfx_names::xtra_vfx_names(s(a, "gamePaks"), s(a, "source"), s(a, "outputBase"), a["namesOnly"] == true, a["editable"] != false).await?),
             "xtra_vfx_verify_names" => json!(crate::xtra_vfx_names::xtra_vfx_verify_names(s(a, "gamePaks"), s(a, "source")).await?),
-            "xtra_vfx_export" => json!(crate::xtra_vfx_names::xtra_vfx_export(s(a, "source"), s(a, "outputBase"), s(a, "gamePaks"), a["gameUpdated"].as_u64().unwrap_or_default()).await?),
+            "xtra_vfx_export" => json!(crate::xtra_vfx_names::xtra_vfx_export(s(a, "source"), s(a, "outputBase"), s(a, "gamePaks"), a["gameUpdated"].as_u64().unwrap_or_default(), s(a, "gameGeneration")).await?),
             "xtra_vfx_check_bundle" => json!(crate::xtra_vfx_inventory::xtra_vfx_check_bundle(s(a, "source"), s(a, "staged"), list(a, "omitted"), list(a, "gameBulk"), s(a, "gamePaks")).await?),
             "xtra_vfx_class_marks" => json!(xtra_vfx_class_marks(s(a, "modPath"), s(a, "gamePaks")).await),
             // REPAKXTRA_TRASH: a bench's own Recently deleted folder

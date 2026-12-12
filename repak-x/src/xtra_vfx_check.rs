@@ -215,12 +215,22 @@ fn no_materials(game: u64, utoc: &Path, of: (u64, u64), all_known: bool) -> VfxC
     VfxCheck { verdict: "unknown", why: Some("classes"), ..none() }
 }
 
+// The updater selects a .utoc. The hybrid listing must read its enabled or disabled PAK.
+fn check_details(mod_path: &Path, state: &Arc<Mutex<AppState>>) -> Result<crate::ModDetails, String> {
+    let main = if mod_path.extension().is_some_and(|e| e.eq_ignore_ascii_case("utoc")) {
+        crate::xtra_vfx_names::main_file(mod_path)?
+    } else {
+        mod_path.to_owned()
+    };
+    crate::compute_mod_details(&main, state)
+}
+
 /// `build`: the game as it was when the check was asked for, its mappings picked for it.
 #[allow(clippy::too_many_arguments)]
 async fn check_in(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, work: &Path, bases: &[PathBuf], state: &Arc<Mutex<AppState>>, repair_output: Option<PathBuf>, build: &str) -> Result<VfxCheck, String> {
     let utoc = crate::xtra_bundle::companion(mod_path, "utoc");
     let was = crate::xtra_uat_cli::files_of(&utoc).ok_or("This mod has no .utoc and .ucas to check.")?;
-    let details = crate::compute_mod_details(&mod_path.to_path_buf(), state)?;
+    let details = check_details(mod_path, state)?;
     if details.unread() {
         return Err("The mod's file list could not be read. Close what uses the mod and check it again.".into());
     }
@@ -871,6 +881,26 @@ impl Drop for Lane {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "needs a local VFX trio and the packing library"]
+    fn updater_lists_the_companion_of_the_selected_utoc() {
+        let original = PathBuf::from(std::env::var_os("REPAKXTRA_VFX_UTOC").unwrap());
+        let tmp = tempfile::tempdir().unwrap();
+        let toc = tmp.path().join("mod.v2.utoc");
+        for ext in ["utoc", "ucas", "pak"] {
+            std::fs::copy(original.with_extension(ext), toc.with_extension(ext)).unwrap();
+        }
+        let state = Arc::new(Mutex::new(AppState::default()));
+        let listed = check_details(&toc, &state).unwrap();
+        assert!(!listed.unlisted && !listed.files.is_empty());
+        let pak = toc.with_extension("pak");
+        let off = toc.with_extension("bak_repak");
+        std::fs::rename(&pak, &off).unwrap();
+        assert!(!check_details(&toc, &state).unwrap().unlisted);
+        std::fs::copy(off, pak).unwrap();
+        assert!(check_details(&toc, &state).is_err());
+    }
 
     #[test]
     fn verified_materials_do_not_clear_niagara() {

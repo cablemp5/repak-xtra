@@ -42,6 +42,13 @@ fn repair(paks: &Path, toc: &Path, out: &Path) -> Result<(), String> {
     verify(paks, out)
 }
 
+pub(crate) fn main_file(source: &Path) -> Result<PathBuf, String> {
+    let mut mains = bundle_files(&owner(source).ok_or("Ambiguous mod name")?).into_iter().filter(|p| is_main(p));
+    let pak = mains.next().ok_or("Missing companion .pak")?;
+    if mains.next().is_some() { return Err("Multiple companion .pak files".into()); }
+    Ok(pak)
+}
+
 // Only publish a complete checked trio. A name-only repair keeps the original .pak and every other chunk byte.
 pub(crate) fn stage(paks: &Path, source: &Path, out: &Path, names_only: bool) -> Result<bool, String> {
     crate::xtra_lock::output(out).map_err(crate::xtra_ops::refusal)?;
@@ -49,9 +56,7 @@ pub(crate) fn stage(paks: &Path, source: &Path, out: &Path, names_only: bool) ->
     let key = aes_key();
     let wrong = Index::stock(paks, &key)?.wrong_package_name(&toc, &key)?;
     if names_only && !wrong { return Ok(false); }
-    let mut mains = bundle_files(&owner(source).ok_or("Ambiguous mod name")?).into_iter().filter(|p| is_main(p));
-    let pak = mains.next().ok_or("Missing companion .pak")?;
-    if mains.next().is_some() { return Err("Multiple companion .pak files".into()); }
+    let pak = main_file(source)?;
     let io = |e: std::io::Error| e.to_string();
     let dir = tempfile::tempdir_in(out.parent().ok_or("Missing output folder")?).map_err(io)?;
     let staged = dir.path().join("checked.utoc");
@@ -95,8 +100,15 @@ pub async fn xtra_vfx_verify_names(game_paks: String, source: String) -> Result<
     }).await.map_err(|e| e.to_string())?
 }
 
+// A payload can change without moving the newest settled container timestamp.
+pub(crate) fn stock_generation(paks: &Path) -> Option<String> {
+    let mut files = crate::xtra_iostore_read::game_generation(paks).ok()?;
+    files.retain(|(p, _)| p.file_name().is_some_and(|n| crate::xtra_broken::is_game_container(&n.to_string_lossy())));
+    (!files.is_empty()).then(|| crate::xtra_iostore_read::generation_hash(&files).to_string())
+}
+
 #[tauri::command]
-pub async fn xtra_vfx_export(source: String, output_base: String, game_paks: String, game_updated: u64) -> Result<String, String> {
+pub async fn xtra_vfx_export(source: String, output_base: String, game_paks: String, game_updated: u64, game_generation: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let out = PathBuf::from(format!("{output_base}.utoc"));
         let io = |e: std::io::Error| e.to_string();
@@ -106,7 +118,8 @@ pub async fn xtra_vfx_export(source: String, output_base: String, game_paks: Str
         for ext in ["ucas", "utoc", "pak"] {
             std::fs::copy(companion(Path::new(&source), ext), companion(&staged, ext)).map_err(io)?;
         }
-        if game_updated == 0 || crate::xtra_broken::game_updated(Path::new(&game_paks)) != game_updated {
+        let paks = Path::new(&game_paks);
+        if game_updated == 0 || crate::xtra_broken::game_updated(paks) != game_updated || stock_generation(paks) != Some(game_generation) {
             return Err("The game build changed or could not be checked during export. Run the update again.".into());
         }
         publish(&staged, &out)?;
@@ -122,11 +135,26 @@ fn a_changed_build_leaves_no_export() {
     for ext in ["ucas", "utoc", "pak"] {
         std::fs::write(companion(&source, ext), b"copy").unwrap();
     }
+    let paks = tmp.path().join("Paks");
+    std::fs::create_dir(&paks).unwrap();
+    let payload = paks.join("pakchunk0-Windows.ucas");
+    std::fs::write(payload.with_extension("utoc"), b"toc").unwrap();
+    std::fs::write(&payload, b"before").unwrap();
+    let updated = crate::xtra_broken::game_updated(&paks);
+    let generation = stock_generation(&paks).unwrap();
+    std::fs::write(&payload, b"changed").unwrap();
+    assert!(updated > 0 && updated == crate::xtra_broken::game_updated(&paks));
     let error = tauri::async_runtime::block_on(xtra_vfx_export(
-        source.display().to_string(), destination.display().to_string(), tmp.path().join("Paks").display().to_string(), 1
+        source.display().to_string(), destination.display().to_string(), paks.display().to_string(), updated, generation
     )).unwrap_err();
     assert!(error.contains("game build changed"), "{error}");
-    assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 3);
+    assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 4);
+    tauri::async_runtime::block_on(xtra_vfx_export(
+        source.display().to_string(), destination.display().to_string(), paks.display().to_string(), updated, stock_generation(&paks).unwrap()
+    )).unwrap();
+    for ext in ["ucas", "utoc", "pak"] {
+        assert_eq!(std::fs::read(destination.with_extension(ext)).unwrap(), b"copy");
+    }
 }
 
 #[test]
