@@ -62,6 +62,7 @@ async function loadCache(): Promise<number> {
     const t = Date.now()
     images = { ...gameLogos, ...Object.fromEntries(ids.map(id => [id, `${convertFileSrc(dir + '\\' + id + '.png')}?t=${t}`])) }
     loaded = true
+    askedGame.clear() // a face that failed is asked again once per reload, never per render
     notify()
 
     return Object.keys(images).length
@@ -129,7 +130,7 @@ function logoFromGame(id: string) {
       images = { ...images, [id]: gameLogos[id] }
       notify()
     })
-    .catch(e => { askedGame.delete(id); console.warn('[Hero] No game logo for', id, e) })
+    .catch(e => console.warn('[Hero] No game logo for', id, e))
 }
 
 /** Blob URL for a character id's portrait, or undefined when it is not cached. */
