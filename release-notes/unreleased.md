@@ -272,3 +272,4 @@
 - Fixed the Mod Updater treating an older mapping as safe when it could not read the full game file list
 - Fixed download cleanup deleting an app update saved for the next launch
 - Changed Discord to show "Game running" in the menu and count heroes only from enabled mods
+- Added a signature check so the app only installs updates, repairs, and preview kits signed by the release key

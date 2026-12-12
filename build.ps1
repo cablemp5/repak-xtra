@@ -50,6 +50,8 @@ if ($Release) {
     $changes = "release-notes\v$ver.md"
     if (-not (Test-Path $changes)) { throw "Write $changes first: one '- ' line per change, like '- Added card zoom to the Loadouts screen'." }
     if (-not @(Get-Content $changes | Where-Object { $_ -match '^\s*[-*]\s+\S' }).Count) { throw "$changes has no '- ' lines." }
+    # Installed copies refuse an update whose .sha256 lacks the release key's .sig (xtra_update.rs RELEASE_KEYS)
+    if (-not $env:RX_RELEASE_KEY -or -not (Test-Path -LiteralPath $env:RX_RELEASE_KEY)) { throw 'Set RX_RELEASE_KEY to the release private key file first: every copy refuses an unsigned update. Nothing was built.' }
     # Only what CI passed ships: the newest Checks run on main must be this commit's, finished and green
     $head = (git rev-parse HEAD)
     $runs = (cmd /c "gh run list -R cablemp5/repak-xtra --workflow checks.yml --branch main --limit 1 --json headSha,status,conclusion 2>&1") -join ' '
@@ -240,6 +242,7 @@ if ($Release) {
     $setupHash = (Get-FileHash $setup).Hash.ToLower()
     $setupSum = "$setup.sha256"
     [IO.File]::WriteAllText((Join-Path $PWD $setupSum), "$setupHash  $setupName`n")
+    foreach ($s in $sum, $setupSum) { Run { node repak-x\scripts\release-sign.mjs sign $s } }
     $lines = @(Get-Content $changes | Where-Object { $_ -match '^\s*[-*]\s+\S' } | ForEach-Object { '- ' + ($_ -replace '^\s*[-*]\s+', '') })
     $url = "https://github.com/cablemp5/repak-xtra/releases/download/$tagPrefix$ver"
     $notes = "dist\release-notes-$editionName-v$ver.md"
@@ -251,7 +254,7 @@ if ($Release) {
     Write-Host "Notes: $notes" -ForegroundColor Green
     # On the clipboard as one line: a wrapped terminal line copied by hand can pick up a line break and fail to parse
     $releaseFlags = '--latest'
-    $publish = "gh release create $tagPrefix$ver $setup $setupSum $zip $sum -R cablemp5/repak-xtra --target main $releaseFlags --title `"$appName $ver`" --notes-file $notes"
+    $publish = "gh release create $tagPrefix$ver $setup $setupSum $setupSum.sig $zip $sum $sum.sig -R cablemp5/repak-xtra --target main $releaseFlags --title `"$appName $ver`" --notes-file $notes"
     Set-Clipboard -Value $publish
     # Both scan links (the notes' and Settings > Is it safe?'s) resolve only once each file has been uploaded once
     $exeHash = (Get-FileHash "$out\$exeName").Hash.ToLower()

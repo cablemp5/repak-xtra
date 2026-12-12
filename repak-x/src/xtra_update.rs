@@ -110,9 +110,28 @@ pub fn check_update_zip(path: &std::path::Path) -> Result<(), String> {
     Ok(())
 }
 
-/// the download must match the release's <zip>.sha256 file ("<hex>  <name>"), published from v0.5.0 on, and a release without one (404) is refused
-/// The checksum comes from the same release, so it catches a corrupted or swapped download, not a release someone else published
-pub async fn verify_checksum(client: &reqwest::Client, asset_url: &str, path: &std::path::Path) -> Result<String, String> {
+/// The offline release key's public halves as (key id, uncompressed P-256 point hex). A stolen GitHub login cannot sign.
+/// `node repak-x/scripts/release-sign.mjs keygen <path>` prints a new entry.
+const RELEASE_KEYS: &[(&str, &str)] = &[
+    ("b137f6678ed2a96b", "0428572bfedbe5f9f091f62a3d1ad94dcf7061db7105217b954aaa2ef2a4d5b872461e29d8492d2a5ef55f1757e78eb3fcaeb2b78195e1b1ef6b34f3e44dd82dc6"),
+];
+
+/// `sig` is the .sha256.sig file ("<key id> <base64 signature>"), checked over the exact bytes of the .sha256 file
+fn check_signature(sum: &[u8], sig: Option<&str>, keys: &[(&str, &str)]) -> Result<(), String> {
+    use base64::Engine;
+    let sig = sig.ok_or("This update is not signed, so it was not used. Nothing was changed.")?;
+    let wrong = "This update's signature is not from the release key, so it was not used. Nothing was changed.";
+    let (id, b64) = sig.trim().split_once(' ').ok_or(wrong)?;
+    let public = keys.iter().find(|(k, _)| *k == id).and_then(|(_, hex)| {
+        (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok()).collect::<Option<Vec<u8>>>()
+    }).ok_or(wrong)?;
+    let sig = base64::engine::general_purpose::STANDARD.decode(b64).map_err(|_| wrong)?;
+    ring::signature::UnparsedPublicKey::new(&ring::signature::ECDSA_P256_SHA256_FIXED, public).verify(sum, &sig).map_err(|_| wrong)?;
+    Ok(())
+}
+
+/// the asset's .sha256 text, only when its .sha256.sig checks out against the release key
+pub async fn signed_sum(client: &reqwest::Client, asset_url: &str) -> Result<String, String> {
     let res = client.get(format!("{asset_url}.sha256")).header("User-Agent", "repakxtra").send().await
         .map_err(|e| format!("Could not download the checksum: {e}"))?;
     if res.status() == reqwest::StatusCode::NOT_FOUND {
@@ -121,7 +140,21 @@ pub async fn verify_checksum(client: &reqwest::Client, asset_url: &str, path: &s
     if !res.status().is_success() {
         return Err(format!("Could not download the checksum: GitHub returned {}", res.status()));
     }
-    let text = res.text().await.map_err(|e| format!("Could not read the checksum: {e}"))?;
+    let sum = res.bytes().await.map_err(|e| format!("Could not read the checksum: {e}"))?;
+    let res = client.get(format!("{asset_url}.sha256.sig")).header("User-Agent", "repakxtra").send().await
+        .map_err(|e| format!("Could not download the signature: {e}"))?;
+    let sig = match res.status() {
+        reqwest::StatusCode::NOT_FOUND => None,
+        s if s.is_success() => Some(res.text().await.map_err(|e| format!("Could not read the signature: {e}"))?),
+        s => return Err(format!("Could not download the signature: GitHub returned {s}")),
+    };
+    check_signature(&sum, sig.as_deref(), RELEASE_KEYS)?;
+    String::from_utf8(sum.to_vec()).map_err(|_| "The update's published checksum is unreadable. Nothing was changed.".into())
+}
+
+/// the download must match the release's <zip>.sha256 file ("<hex>  <name>"), and that file must carry the release key's signature
+pub async fn verify_checksum(client: &reqwest::Client, asset_url: &str, path: &std::path::Path) -> Result<String, String> {
+    let text = signed_sum(client, asset_url).await?;
     let name = asset_url.rsplit('/').next().unwrap_or_default(); // the published name (a kit is saved under another)
     let expected = parse_sha256(&text, name)?;
     let path = path.to_path_buf();
@@ -129,7 +162,7 @@ pub async fn verify_checksum(client: &reqwest::Client, asset_url: &str, path: &s
     if expected != actual {
         return Err("The download does not match its published checksum. Nothing was changed. Try again.".into());
     }
-    crate::ui_log::info("Update", "Download matches the release's checksum");
+    crate::ui_log::info("Update", "Download matches the release's signed checksum");
     Ok(expected)
 }
 
@@ -265,6 +298,51 @@ mod tests {
         assert!(ok(String::new()).is_err());
     }
 
+
+    // Signed by `release-sign.mjs sign` with a throwaway key, so these also prove the script's format
+    const SUM: &str = "abababababababababababababababababababababababababababababababab  repak-xtra-standard-v1.0.0-windows.zip\n";
+    const SIG: &str = "d6eab780fd751d1f tsY19z36W3j816Fuza5gnRkleo4+TjQVrN/sgDeiHaKsfYqmiq599yryuQgxG+U1LYy5SRtja9D01T7UimuhhA==\n";
+    const KEYS: &[(&str, &str)] = &[("d6eab780fd751d1f", "0431c5c245935cd099e79e5f66a4bdb9b6eba825f1dd72daf43d6d2d22bacbcdcf18cbfd4eb33caf76e60e1944e4fd803fafdd5346c442ebf7cd40d2d60458cd32")];
+
+    #[test]
+    fn a_signed_checksum_is_accepted() {
+        check_signature(SUM.as_bytes(), Some(SIG), KEYS).unwrap();
+    }
+
+    #[test]
+    fn a_tampered_checksum_is_refused() {
+        let other = SUM.replacen("ab", "cd", 1);
+        assert!(check_signature(other.as_bytes(), Some(SIG), KEYS).unwrap_err().contains("not from the release key"));
+        assert!(check_signature(SUM.trim_end().as_bytes(), Some(SIG), KEYS).is_err(), "the exact bytes are signed");
+    }
+
+    #[test]
+    fn a_missing_signature_is_refused() {
+        assert_eq!(check_signature(SUM.as_bytes(), None, KEYS).unwrap_err(), "This update is not signed, so it was not used. Nothing was changed.");
+        assert!(check_signature(SUM.as_bytes(), Some(""), KEYS).is_err());
+        assert!(check_signature(SUM.as_bytes(), Some("<html>Not Found</html>"), KEYS).is_err());
+    }
+
+    #[test]
+    fn an_unknown_key_id_is_refused() {
+        let other = SIG.replacen("d6eab780fd751d1f", "0000000000000000", 1);
+        assert!(check_signature(SUM.as_bytes(), Some(&other), KEYS).unwrap_err().contains("not from the release key"));
+        assert!(check_signature(SUM.as_bytes(), Some(SIG), &[]).is_err(), "no keys");
+    }
+
+    #[test]
+    fn release_keys_are_p256_points() {
+        assert!(!RELEASE_KEYS.is_empty());
+        for (id, hex) in RELEASE_KEYS {
+            assert!(id.len() == 16 && hex.len() == 130 && hex.starts_with("04"), "{id}");
+        }
+    }
+
+    #[test]
+    fn the_shipped_key_accepts_a_release_key_signature() {
+        let sig = "b137f6678ed2a96b 2fxCqbPX57oHJUeqUDn9C3oCsdtaK7TSYnMoxHsc4V3PDDiXO7sm64jnLAmZBFJV1pNroxshUFhpkoiC5BQv/g==\n";
+        check_signature(b"repakxtra release key check", Some(sig), RELEASE_KEYS).unwrap();
+    }
 
     #[test]
     fn a_release_copy_takes_the_installer_and_others_the_zip() {

@@ -492,8 +492,7 @@ pub async fn preview_kit_check_file(file: String) -> Result<KitFile, String> {
     let published = async {
         let release = preview_kit_latest(None).await?.ok_or("none published")?;
         let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(15)).build().map_err(|e| e.to_string())?;
-        let text = client.get(format!("{}.sha256", release.asset)).header("User-Agent", "repakxtra").send().await
-            .and_then(|r| r.error_for_status()).map_err(|e| e.to_string())?.text().await.map_err(|e| e.to_string())?;
+        let text = crate::xtra_update::signed_sum(&client, &release.asset).await?;
         let name = release.asset.rsplit('/').next().unwrap_or_default().to_string();
         Ok::<_, String>((release.version, crate::xtra_update::parse_sha256(&text, &name)?))
     }.await.ok();
