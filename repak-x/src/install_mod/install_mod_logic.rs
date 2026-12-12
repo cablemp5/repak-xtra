@@ -244,7 +244,12 @@ fn install_staged(output_dir: &Path, base: &str, source: &Path, build: impl FnOn
 }
 
 /// an update is one swap: replaced files move in the same step, so a lock in between leaves the old version intact
+#[cfg(test)]
 pub(crate) fn install_staged_as(output_dir: &Path, base: &str, source: &Path, replaces: &[PathBuf], off: bool, build: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
+    install_staged_guarded(output_dir, base, source, replaces, off, None, build)
+}
+
+fn install_staged_guarded(output_dir: &Path, base: &str, source: &Path, replaces: &[PathBuf], off: bool, guard: Option<&crate::xtra_copy::Guard>, build: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
     let made = crate::xtra_made::made_at(source);
     let staging = crate::xtra_bundle::staging_dir(output_dir, "installing")?;
     let result = build(&staging).and_then(|_| {
@@ -262,6 +267,9 @@ pub(crate) fn install_staged_as(output_dir: &Path, base: &str, source: &Path, re
             return Err("The install produced no files".to_string());
         }
         crate::xtra_made::stamp(&moves.iter().map(|(from, _)| from.as_path()).collect::<Vec<_>>(), made);
+        if let Some(guard) = guard {
+            return guard.replace(&moves);
+        }
         let mut old = existing_mod_variants(output_dir, base);
         old.extend(replaces.iter().cloned());
         crate::xtra_bundle::replace_all_retiring(&moves, &old).map(|_| ())
@@ -474,7 +482,7 @@ pub fn install_mods_in_viewport(
             ];
 
             let mut copy_errors: Vec<String> = Vec::new();
-            let staged = install_staged_as(&output_directory, &base, &source, &installable_mod.replaces.clone(), installable_mod.install_off, |staging| {
+            let staged = install_staged_guarded(&output_directory, &base, &source, &installable_mod.replaces.clone(), installable_mod.install_off, installable_mod.guard.as_ref(), |staging| {
                 for (src, dest_name) in dests {
                     crate::install_mod::write_install_debug(&format!(
                         "  Copying {} -> {}",
@@ -539,7 +547,7 @@ pub fn install_mods_in_viewport(
                 continue;
             }
             // Use optimized path: UAssetTool extracts PAK internally, no Rust-side temp dir
-            let staged = install_staged_as(&output_directory, &base, &source, &installable_mod.replaces.clone(), installable_mod.install_off, |staging| {
+            let staged = install_staged_guarded(&output_directory, &base, &source, &installable_mod.replaces.clone(), installable_mod.install_off, installable_mod.guard.as_ref(), |staging| {
                 pak_files::create_repak_from_pak_fast(installable_mod, staging.to_path_buf(), installed_mods_ptr)
             });
             match staged {
@@ -581,7 +589,7 @@ pub fn install_mods_in_viewport(
             let dest = output_directory.join(format!("{}.pak", &base));
             let src = installable_mod.mod_path.clone();
             let file_name = format!("{}.pak", &base);
-            match install_staged_as(&output_directory, &base, &source, &installable_mod.replaces.clone(), installable_mod.install_off, |staging| {
+            match install_staged_guarded(&output_directory, &base, &source, &installable_mod.replaces.clone(), installable_mod.install_off, installable_mod.guard.as_ref(), |staging| {
                 std::fs::copy(&src, staging.join(&file_name)).map(|_| ()).map_err(|e| e.to_string())
             }) {
                 Ok(_) => {
@@ -658,7 +666,7 @@ pub fn install_mods_in_viewport(
             }
             info!("Copied mod files to temp directory for processing");
 
-            let res = install_staged_as(&output_directory, &base, &source, &installable_mod.replaces.clone(), installable_mod.install_off, |staging| {
+            let res = install_staged_guarded(&output_directory, &base, &source, &installable_mod.replaces.clone(), installable_mod.install_off, installable_mod.guard.as_ref(), |staging| {
                 convert_to_iostore_directory(installable_mod, staging.to_path_buf(), temp_path, installed_mods_ptr)
             });
             // temp_dir is automatically cleaned up when it goes out of scope
@@ -694,6 +702,31 @@ pub fn install_mods_in_viewport(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_guarded_update_checks_its_copy_again_at_the_swap() {
+        let d = tempfile::tempdir().unwrap();
+        let a = d.path().join("A_9999999_P.pak");
+        let other = d.path().join("A_99999999_P.pak");
+        fs::write(&a, b"a").unwrap();
+        fs::write(&other, b"other").unwrap();
+        let guard = crate::xtra_copy::Guard::new(&a, crate::xtra_copy::copy_stamp(&a).unwrap()).unwrap();
+        let replace = |change| install_staged_guarded(d.path(), "A_9999999_P", d.path(), &[], false, Some(&guard), |s| {
+            if change {
+                fs::rename(&a, d.path().join("mine.pak")).unwrap();
+                fs::write(&a, b"b").unwrap();
+            }
+            fs::write(s.join("A_9999999_P.pak"), b"new").unwrap();
+            Ok(())
+        });
+        assert!(replace(true).is_err());
+        assert_eq!(fs::read(&a).unwrap(), b"b");
+        fs::remove_file(&a).unwrap();
+        fs::rename(d.path().join("mine.pak"), &a).unwrap();
+        replace(false).unwrap();
+        assert_eq!(fs::read(&a).unwrap(), b"new");
+        assert_eq!(fs::read(&other).unwrap(), b"other");
+    }
 
     #[test]
     fn an_update_replaces_the_old_version_whole_in_any_folder() {

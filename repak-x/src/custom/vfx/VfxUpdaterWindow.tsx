@@ -16,7 +16,7 @@ import { DEFAULT_FILTER, parseWords, readFilter, resetFilter, writeFilter, type 
 import { canonKey } from '../loadoutIdentity'
 import { InLoadouts } from '../LoadoutTag'
 import { modKey, useLoadouts } from '../loadoutStore'
-import { BATCH_DONE_EVENT, DELETED_EVENT, DELETE_EVENT, FIXED_EVENT, onHandoff, openLoadoutInMain, onReport, takeHandoff, takeReport, utocOf, type BatchDone, type Deleted, type Fixed } from './handoff'
+import { BATCH_DONE_EVENT, DELETED_EVENT, DELETE_EVENT, FIXED_EVENT, onHandoff, openLoadoutInMain, onReport, takeHandoff, takeReport, utocOf, type BatchDone, type DeleteMessage, type Fixed } from './handoff'
 import { batchProblem, batchText, plural, readResult, readingText, took } from './updaterText'
 import { KEEP_ENCRYPTED, KEEP_NAME, ORIGINALS, REPAIR_POLICY, SAFE_OFF, claimRun, readKeepEncrypted, newRunToken, onRunChange, readNaming, readOriginals, readRepairPolicy, readSafety, releaseRun, retireUnsafe, runLock, type Naming, type Originals, type RepairPolicy, type RunLock, type Safety } from './prefs'
 import { NEVER_TOUCH, leftOut, neverStates, plainReportError, STEPS, failedNext, fixVfxMod, incompleteAssets, neverTouched, refusal, repairOutcome, type AssetKind, type VfxReport } from './pipeline'
@@ -486,7 +486,7 @@ export function VfxUpdaterPanel() {
   const myToken = useRef<string | null>(null) // this window's run, while it holds the lock
   const busyRef = useRef(false)
   const [deleting, setDeleting] = useState(false) // Failed's Delete is with the Library (its game-open dialog can hold it): Update and a second Delete wait
-  const deletingRef = useRef(false)
+  const deletingRef = useRef<{ id: string; paths: string[]; timer?: ReturnType<typeof setInterval>; checking?: boolean } | null>(null)
   const [uncertain, setUncertain] = useState(new Map<string, string>())
   const [checkError, setCheckError] = useState(false) // which mods need an update could not be checked
   const [, bump] = useState(0)
@@ -959,23 +959,48 @@ export function VfxUpdaterPanel() {
   const deleteFailed = async (keys: string[]) => {
     const rows = keys.map(k => (modsRef.current ?? []).find(m => rowKey(m) === k)).filter((m): m is Mod => Boolean(m))
     if (!rows.length || busyRef.current || deletingRef.current) return
-    deletingRef.current = true; setDeleting(true)
+    const request = { id: crypto.randomUUID(), paths: rows.map(m => m.path) }
+    deletingRef.current = request; setDeleting(true)
     setEnded({ text: `Deleting ${plural(rows.length, 'mod')}…`, retry: [], edits: pickEditsRef.current })
-    await emitTo('main', DELETE_EVENT, { paths: rows.map(m => m.path) }).catch(e => { addLog(`The Library did not hear the delete: ${e}`, 'error'); setEnded(null); deletingRef.current = false; setDeleting(false) })
+    try {
+      await emitTo('main', DELETE_EVENT, request)
+      if (deletingRef.current !== request || deletingRef.current.checking) return
+      // A game-close question can wait indefinitely. Only an idle Library can end the wait.
+      deletingRef.current.timer = setInterval(() => {
+        void emitTo('main', DELETE_EVENT, { id: request.id }).catch(e => addLog(`Waiting for the Library: ${e}`, 'warning'))
+      }, 2000)
+    } catch (e) {
+      if (deletingRef.current !== request) return
+      addLog(`The Library did not hear the delete: ${e}`, 'error'); setEnded(null); deletingRef.current = null; setDeleting(false)
+    }
   }
   useEffect(() => {
-    const un = listen<Deleted>(DELETED_EVENT, e => {
-      const { paths, of } = e.payload
-      deletingRef.current = false; setDeleting(false)
+    const un = listen<DeleteMessage>(DELETED_EVENT, async e => {
+      const request = deletingRef.current
+      if (!request || request.id !== e.payload?.id || request.checking) return
+      request.checking = true
+      clearInterval(request.timer)
+      const of = request.paths.length
+      const paths = e.payload.paths ?? await invoke<string[]>('xtra_vfx_missing', { paths: request.paths })
+        .catch(error => { addLog(`Could not check the selected mods: ${error}`, 'error'); return [] })
+      if (deletingRef.current !== request) return
+      deletingRef.current = null; setDeleting(false)
       // the reload below keeps the old list while part of the folder cannot be read: the deleted rows leave it here
       const gone = new Set(paths.map(norm))
       if (gone.size) { setMods(ms => (ms ? ms.filter(m => !gone.has(norm(m.path))) : ms)); setAdded(a => a.filter(m => !gone.has(norm(m.path)))) } // handed-over rows come back on every reload otherwise
+      setReload(n => n + 1)
+      if (!e.payload.paths) {
+        pick(request.paths.map(norm), false)
+        const text = 'The Library did not confirm the deletion. Check the list before trying again.'
+        setEnded({ text, retry: [], edits: pickEditsRef.current })
+        addLog(text, 'warning')
+        return
+      }
       if (paths.length) { pick(paths.map(norm), false); addLog(`Deleted ${plural(paths.length, 'mod')}. Settings > Recently deleted keeps ${paths.length === 1 ? 'it' : 'them'} for 7 days.`, 'success') }
       setEnded({ text: paths.length ? `Deleted ${plural(paths.length, 'mod')}${paths.length < of ? `, ${of - paths.length} not deleted` : ''}. Settings > Recently deleted keeps ${paths.length === 1 ? 'it' : 'them'} for 7 days.` : 'Nothing was deleted.', retry: [], edits: pickEditsRef.current })
       cue(paths.length ? 'success' : 'warning', { emphasis: 'subtle' })
-      setReload(n => n + 1) // the list without them (the folder watcher says it too)
     })
-    return () => { void un.then(f => f()) }
+    return () => { clearInterval(deletingRef.current?.timer); deletingRef.current = null; void un.then(f => f()) }
   }, [])
 
   const stop = (source: 'Cancel button' | 'Escape') => { cancel.current = true; setCancelling(true); addLog(`Cancellation requested by ${source}. Stopping after the current step.`, 'warning') }

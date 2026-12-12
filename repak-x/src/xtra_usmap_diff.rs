@@ -8,9 +8,10 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 
 /// Each struct: its parent, its property count, and its serialized properties (index, array size, name, type).
 pub(crate) type Structs = HashMap<String, (Option<String>, u16, Vec<(u16, u8, String, String)>)>;
@@ -193,43 +194,78 @@ fn moved(old: &Structs, new: &Structs) -> Vec<String> {
     out
 }
 
-type Kept = (PathBuf, u64, std::sync::Arc<Structs>, std::sync::Arc<Enums>);
+type Id = [u8; 32];
+
+#[derive(Clone)]
+pub(crate) struct Mapping {
+    id: Id,
+    bytes: Arc<Vec<u8>>,
+}
+
+impl Mapping {
+    pub(crate) fn load(path: &Path) -> Result<Self, String> {
+        // A replacement can preserve every file timestamp, including the change time on a fast rewrite.
+        static RECENT: Mutex<Vec<Mapping>> = Mutex::new(Vec::new());
+        use std::io::Read;
+        let mut options = std::fs::File::options();
+        options.read(true);
+        #[cfg(windows)]
+        std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 1);
+        let mut bytes = Vec::new();
+        options.open(path).and_then(|mut f| f.read_to_end(&mut bytes)).map_err(|e| e.to_string())?;
+        let mut recent = RECENT.lock().unwrap();
+        if let Some(i) = recent.iter().position(|m| *m.bytes == bytes) {
+            let mapping = recent.remove(i);
+            recent.push(mapping.clone());
+            return Ok(mapping);
+        }
+        let mapping = Self { id: Sha256::digest(&bytes).into(), bytes: Arc::new(bytes) };
+        if recent.len() >= 8 {
+            recent.remove(0);
+        }
+        recent.push(mapping.clone());
+        Ok(mapping)
+    }
+}
+
+pub(crate) fn content_id(path: &Path) -> Option<Id> {
+    Mapping::load(path).ok().map(|m| m.id)
+}
+
+type Kept = (Id, Arc<Structs>, Arc<Enums>);
 static LAYOUTS: Mutex<Vec<Kept>> = Mutex::new(Vec::new());
 
-/// The layouts and enums in the USMAP at `path`, read once while the file keeps its size (a few kept: a run asks two or three).
-fn layout_all(path: &Path) -> Result<(std::sync::Arc<Structs>, std::sync::Arc<Enums>), String> {
-    let len = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
-    if let Some((_, _, s, e)) = LAYOUTS.lock().unwrap().iter().find(|(p, l, ..)| p == path && *l == len) {
+fn layout_all(mapping: &Mapping) -> Result<(Arc<Structs>, Arc<Enums>), String> {
+    let id = mapping.id;
+    if let Some((_, s, e)) = LAYOUTS.lock().unwrap().iter().find(|(k, ..)| *k == id) {
         return Ok((s.clone(), e.clone()));
     }
-    let (s, e) = parse_all(&std::fs::read(path).map_err(|e| e.to_string())?)?;
-    let (s, e) = (std::sync::Arc::new(s), std::sync::Arc::new(e));
+    let (s, e) = parse_all(&mapping.bytes)?;
+    let (s, e) = (Arc::new(s), Arc::new(e));
     let mut kept = LAYOUTS.lock().unwrap();
-    kept.retain(|(p, ..)| p != path);
+    kept.retain(|(k, ..)| *k != id);
     if kept.len() >= 3 {
         kept.remove(0);
     }
-    kept.push((path.to_path_buf(), len, s.clone(), e.clone()));
+    kept.push((id, s.clone(), e.clone()));
     Ok((s, e))
 }
 
-/// The layouts in the USMAP at `path` (layout_all).
-pub(crate) fn layout(path: &Path) -> Result<std::sync::Arc<Structs>, String> {
-    layout_all(path).map(|(s, _)| s)
+pub(crate) fn layout(mapping: &Mapping) -> Result<Arc<Structs>, String> {
+    layout_all(mapping).map(|(s, _)| s)
 }
 
 /// Whether `a` and `b` store every struct and enum `classes` reach the same way, so a search that asked one can skip the other.
-pub(crate) fn reads_alike(a: &Path, b: &Path, classes: &[String]) -> bool {
-    type Asked = (PathBuf, u64, PathBuf, u64, Vec<String>);
+pub(crate) fn reads_alike(a: &Mapping, b: &Mapping, classes: &[String]) -> bool {
+    type Asked = (Id, Id, Vec<String>);
     static KNOWN: Mutex<Vec<(Asked, bool)>> = Mutex::new(Vec::new());
-    let len = |p: &Path| std::fs::metadata(p).map_or(0, |m| m.len());
-    let asked: Asked = (a.to_path_buf(), len(a), b.to_path_buf(), len(b), classes.to_vec());
+    let asked = (a.id, b.id, classes.to_vec());
     if let Some((_, alike)) = KNOWN.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(k, _)| *k == asked) {
         return *alike;
     }
     let alike = match (layout_all(a), layout_all(b)) {
         (Ok((sa, ea)), Ok((sb, eb))) => alike_in(&sa, &sb, &ea, &eb, &classes.iter().map(String::as_str).collect::<Vec<_>>()),
-        _ => false,
+        _ => return false,
     };
     let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
     if known.len() >= 64 {
@@ -282,9 +318,20 @@ fn alike_in(a: &Structs, b: &Structs, ea: &Enums, eb: &Enums, names: &[&str]) ->
 
 /// Whether any struct whose name starts with one of `names`, or a struct inside one, is stored another way in the USMAP at `new`
 /// than at `old` (of these alone: all of them take about 2 s a pair). A property added last counts too: the newer one's files use it.
-pub(crate) fn any_moved(old: &Path, new: &Path, names: &[&str]) -> Result<bool, String> {
-    let (a, b) = (layout(old)?, layout(new)?);
-    Ok(any_moved_in(&a, &b, names))
+pub(crate) fn any_moved(a: &Mapping, b: &Mapping, names: &'static [&'static str]) -> Result<bool, String> {
+    type Asked = (Id, Id, &'static [&'static str]);
+    static KNOWN: Mutex<Vec<(Asked, bool)>> = Mutex::new(Vec::new());
+    let asked = (a.id, b.id, names);
+    if let Some((_, known)) = KNOWN.lock().unwrap().iter().find(|(k, _)| *k == asked) {
+        return Ok(*known);
+    }
+    let any = any_moved_in(&layout_all(a)?.0, &layout_all(b)?.0, names);
+    let mut known = KNOWN.lock().unwrap();
+    if known.len() >= 256 {
+        known.remove(0);
+    }
+    known.push((asked, any));
+    Ok(any)
 }
 
 fn any_moved_in(a: &Structs, b: &Structs, names: &[&str]) -> bool {
@@ -305,17 +352,14 @@ fn any_moved_in(a: &Structs, b: &Structs, names: &[&str]) -> bool {
 }
 
 /// The structs whose own layout moved between the USMAPs at `old` and `new`: the ones a rewrite gives new headers.
-/// Kept per pair of files while both keep their size (a few pairs): comparing every struct took about 2 s, on every mod
-/// of a batch, for the same answer.
-pub(crate) fn moved_between(old: &Path, new: &Path) -> Result<std::collections::HashSet<String>, String> {
-    type Pair = ((PathBuf, u64), (PathBuf, u64));
+pub(crate) fn moved_between(old: &Mapping, new: &Mapping) -> Result<std::collections::HashSet<String>, String> {
+    type Pair = (Id, Id);
     static MOVED: Mutex<Vec<(Pair, std::collections::HashSet<String>)>> = Mutex::new(Vec::new());
-    let sized = |p: &Path| std::fs::metadata(p).map(|m| (p.to_path_buf(), m.len())).map_err(|e| e.to_string());
-    let pair: Pair = (sized(old)?, sized(new)?);
+    let pair = (old.id, new.id);
     if let Some((_, m)) = MOVED.lock().unwrap().iter().find(|(p, _)| *p == pair) {
         return Ok(m.clone());
     }
-    let m = moved_itself(&*layout(old)?, &*layout(new)?);
+    let m = moved_itself(&layout_all(old)?.0, &layout_all(new)?.0);
     let mut kept = MOVED.lock().unwrap();
     if kept.len() >= 4 {
         kept.remove(0);
@@ -418,17 +462,17 @@ pub struct Moved {
     structs: Vec<String>,
 }
 
-static SEEN: Mutex<Option<(String, Vec<Moved>)>> = Mutex::new(None);
+static SEEN: Mutex<Option<(Vec<(u64, Option<Id>)>, Vec<Moved>)>> = Mutex::new(None);
 
 /// What each game build moved since the one before it, for the USMAPs in `dir`, oldest first.
 fn moves_in(dir: &Path) -> Vec<Moved> {
-    let mut have: Vec<(u64, PathBuf, u64)> = std::fs::read_dir(dir)
+    let mut have: Vec<(u64, PathBuf)> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
         .filter_map(|e| {
             let p = e.path();
-            Some((crate::xtra_niagara::usmap_build(&p.to_string_lossy())?, p, e.metadata().ok()?.len()))
+            Some((crate::xtra_niagara::usmap_build(&p.to_string_lossy())?, p))
         })
         .collect();
     have.sort();
@@ -436,17 +480,18 @@ fn moves_in(dir: &Path) -> Vec<Moved> {
     // the newest few: what moved long ago is in every update since (each file takes a moment to unpack and read)
     let skip = have.len().saturating_sub(4);
     have.drain(..skip);
-    let key = have.iter().map(|(b, _, len)| format!("{b}:{len}")).collect::<Vec<_>>().join("|");
+    let mappings: Vec<_> = have.iter().map(|(_, p)| Mapping::load(p)).collect();
+    let key = have.iter().zip(&mappings).map(|((b, _), m)| (*b, m.as_ref().ok().map(|m| m.id))).collect::<Vec<_>>();
     if let Some((k, m)) = SEEN.lock().unwrap().as_ref() {
         if *k == key {
             return m.clone();
         }
     }
-    let read = |p: &Path| std::fs::read(p).map_err(|e| e.to_string()).and_then(|b| parse(&b));
     let mut out = Vec::new();
     let mut prev: Option<(u64, Structs)> = None;
-    for (b, p, _) in &have {
-        match read(p) {
+    let mut complete = true;
+    for ((b, p), mapping) in have.iter().zip(mappings) {
+        match mapping.and_then(|m| parse(&m.bytes)) {
             Ok(s) => {
                 if let Some((pb, ps)) = &prev {
                     out.push(Moved { build: *b, from: *pb, structs: moved(ps, &s) });
@@ -455,11 +500,14 @@ fn moves_in(dir: &Path) -> Vec<Moved> {
             }
             Err(e) => {
                 log::warn!("[usmap diff] {}: {e}", p.display());
+                complete = false;
                 prev = None; // a gap: the next one is not compared across it
             }
         }
     }
-    *SEEN.lock().unwrap() = Some((key, out.clone()));
+    if complete {
+        *SEEN.lock().unwrap() = Some((key, out.clone()));
+    }
     out
 }
 
@@ -504,7 +552,7 @@ pub(crate) async fn age(names: &[&str], made: u64) -> (crate::xtra_mi_layout::Ag
     });
     let mut builds: Vec<(Option<u64>, Option<u64>)> = KNOWN_MOVES.iter().filter(|(n, ..)| names.contains(n)).map(|(_, _, before, at)| (Some(*before), Some(*at))).collect();
     let known = |m: &Moved| KNOWN_MOVES.iter().any(|(n, b, ..)| names.contains(n) && *b == m.build);
-    for m in moves().into_iter().filter(|m| m.structs.iter().any(|s| names.contains(&s.as_str())) && !known(m)) {
+    for m in seen.into_iter().filter(|m| m.structs.iter().any(|s| names.contains(&s.as_str())) && !known(m)) {
         builds.push((crate::xtra_niagara::usmap_out(m.from).await, crate::xtra_niagara::usmap_out(m.build).await));
     }
     use crate::xtra_mi_layout::Age;
@@ -565,8 +613,57 @@ pub fn xtra_layout_moves() -> LayoutNews {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    pub(crate) fn mapping(slot: u16) -> Vec<u8> {
+        let mut body = b"\x02\0\0\0\x0bAnimMontage\x04Rate".to_vec();
+        body.extend([0u32, 1, 0, u32::MAX].into_iter().flat_map(u32::to_le_bytes));
+        body.extend([2u16, 1, slot].into_iter().flat_map(u16::to_le_bytes));
+        body.extend([1, 1, 0, 0, 0, 2]);
+        let size = (body.len() as u32).to_le_bytes();
+        [b"\xc4\x30\0\0".as_slice(), &size, &size, &body].concat()
+    }
+
+    fn check_mapping_replacement(warm: bool) {
+        use crate::xtra_iostore_read::tests::rewrite;
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("5.3.2-200001+++test.usmap");
+        let b = dir.path().join("5.3.2-200002+++test.usmap");
+        let class = "AnimMontage";
+        let answers = || {
+            let (a, b) = (Mapping::load(&a).unwrap(), Mapping::load(&b).unwrap());
+            (layout(&b).unwrap()[class].2[0].0, reads_alike(&a, &b, &[class.to_string()]), moved_between(&a, &b).unwrap().contains(class), moves_in(dir.path()))
+        };
+        let expected = |structs| vec![Moved { from: 200001, build: 200002, structs }];
+        rewrite(&a, &mapping(0), 100);
+        if warm {
+            rewrite(&b, &mapping(0), 100);
+            assert_eq!(answers(), (0, true, false, expected(vec![])));
+        }
+        rewrite(&b, &mapping(1), 100);
+        assert_eq!(answers(), (1, false, true, expected(vec![class.to_string()])));
+        let mut invalid = mapping(1);
+        invalid[0] = 0;
+        rewrite(&b, &invalid, 100);
+        let (first, bad) = (Mapping::load(&a).unwrap(), Mapping::load(&b).unwrap());
+        assert!(layout(&bad).is_err());
+        assert!(!reads_alike(&first, &bad, &[class.to_string()]));
+        assert!(moved_between(&first, &bad).is_err());
+        assert!(moves_in(dir.path()).is_empty());
+        rewrite(&b, &mapping(0), 100);
+        assert_eq!(answers(), (0, true, false, expected(vec![])));
+    }
+
+    #[test]
+    fn same_size_mapping_replacement() {
+        check_mapping_replacement(true);
+    }
+
+    #[test]
+    fn cold_mapping_comparison() {
+        check_mapping_replacement(false);
+    }
 
     #[test]
     fn mappings_read_alike_only_with_every_struct_and_enum_the_classes_reach_the_same() {
@@ -613,7 +710,7 @@ mod tests {
                 println!("skipped: {} or {} absent", a.display(), b.display());
                 continue;
             }
-            assert!(reads_alike(&a, &b, &mic), "{} and {} should read materials alike", a.display(), b.display());
+            assert!(reads_alike(&Mapping::load(&a).unwrap(), &Mapping::load(&b).unwrap(), &mic), "{} and {} should read materials alike", a.display(), b.display());
         }
     }
 

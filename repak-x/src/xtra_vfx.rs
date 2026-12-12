@@ -533,12 +533,10 @@ pub(crate) fn usmap_hash(usmap: &str) -> String {
 }
 
 fn decode_key(usmap: &str, parser: &str) -> String {
-    let meta = std::fs::metadata(usmap).ok();
     let mut h = std::collections::hash_map::DefaultHasher::new();
     parser.hash(&mut h);
     usmap.to_lowercase().hash(&mut h);
-    meta.as_ref().map(|m| m.len()).hash(&mut h);
-    meta.and_then(|m| m.modified().ok()).hash(&mut h);
+    crate::xtra_usmap_diff::content_id(Path::new(usmap)).hash(&mut h);
     format!("{:016x}", h.finish())
 }
 
@@ -1402,6 +1400,13 @@ pub struct VfxMod {
     marked_only: bool,
 }
 
+#[tauri::command]
+pub async fn xtra_vfx_missing(paths: Vec<String>) -> Vec<String> {
+    // A Library reload can leave a delete in flight. Wait until its move or rollback finishes.
+    let _one = crate::xtra_trash::ONE_MOVE.lock().await;
+    paths.into_iter().filter(|p| matches!(Path::new(p).try_exists(), Ok(false))).collect()
+}
+
 /// IoStore VFX mods the updater can update, skipping originals that already have an update beside them
 #[tauri::command]
 pub async fn xtra_vfx_mods(window: Window, state: State<'_, Arc<Mutex<AppState>>>) -> Result<VfxMods, String> {
@@ -1828,6 +1833,22 @@ mod tests {
         assert_eq!(files_id(&utoc).unwrap(), off, "on or off is the same mod");
         std::fs::remove_file(utoc.with_extension("ucas")).unwrap();
         assert_eq!(files_id(&utoc), None, "half of it is there");
+    }
+
+    #[tokio::test]
+    async fn lost_delete_reply_waits_for_the_move_and_only_drops_missing_paths() {
+        let d = tempfile::tempdir().unwrap();
+        let path = |name: &str| d.path().join(name).to_string_lossy().into_owned();
+        let (keep, moved) = (path("mod.pak"), path("mod.bak_repak"));
+        std::fs::write(&keep, []).unwrap();
+        std::fs::write(&moved, []).unwrap();
+        let moving = crate::xtra_trash::ONE_MOVE.lock().await;
+        let read = xtra_vfx_missing(vec![keep, moved.clone()]);
+        tokio::pin!(read);
+        tokio::select! { biased; _ = &mut read => panic!("checked during a move"), _ = std::future::ready(()) => {} }
+        std::fs::rename(&moved, path("trash")).unwrap();
+        drop(moving);
+        assert_eq!(read.await, [moved]);
     }
 
     #[tokio::test]
@@ -2747,6 +2768,18 @@ mod tests {
         assert!(placed.replaced && placed.source.ends_with("A_PARTIAL_9999999_P.pak"), "loadouts move from the partial update");
         assert_eq!(std::fs::read_dir(root.join("trash")).unwrap().count(), 1, "the partial update is in Recently deleted");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn same_size_mapping_replacement_invalidates_saved_decodes() {
+        use crate::xtra_iostore_read::tests::rewrite;
+        let dir = tempfile::tempdir().unwrap();
+        let map = dir.path().join("current.usmap");
+        let key = || decode_key(map.to_str().unwrap(), "parser");
+        rewrite(&map, b"abc", 100);
+        let before = key();
+        rewrite(&map, b"xyz", 100);
+        assert_ne!(key(), before);
     }
 
     #[test]

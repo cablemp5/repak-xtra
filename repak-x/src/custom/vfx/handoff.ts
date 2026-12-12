@@ -11,7 +11,14 @@ export const FIXED_EVENT = 'repakxtra:vfx-fixed'
 /** the updater never deletes itself: Failed Delete asks the Library, which hears back which mods went */
 export const DELETE_EVENT = 'repakxtra:vfx-delete'
 export const DELETED_EVENT = 'repakxtra:vfx-deleted'
-export type Deleted = { paths: string[]; of: number }
+// Only the initial request carries paths. An id alone asks for status, or tells the updater to check disk.
+export type DeleteMessage = { id: string; paths?: string[] }
+export function deleteAction(request: DeleteMessage, active?: string, last?: string): 'wait' | 'check' | string[] {
+  if (!request?.id || typeof request.id !== 'string' || active === request.id) return 'wait'
+  if (active || last === request.id || !Array.isArray(request.paths)) return 'check'
+  const paths = request.paths.filter(p => typeof p === 'string')
+  return paths.length ? paths : 'check'
+}
 /** The Mod Updater finished its batch: the main window says so in a toast, since the updater is a window of its own. */
 export type BatchDone = { text: string; problem: boolean }
 export const BATCH_DONE_EVENT = 'repakxtra:vfx-batch-done'
@@ -87,6 +94,11 @@ export const onReport = (fn: (r: VfxReport) => void) => {
 export const utocOf = (path: string) => (/\.utoc$/i.test(path) ? path : `${path.replace(/(\.pak)?(\.bak_repak|\.pak_disabled)?$/i, '')}.utoc`)
 
 if (import.meta.env.DEV) {
+  const request = { id: 'first', paths: ['mod.pak'] }
+  const status = { id: request.id }
+  console.assert(Array.isArray(deleteAction(request)), 'only the first request starts a deletion')
+  console.assert(deleteAction(status, request.id) === 'wait' && deleteAction(request, request.id) === 'wait', 'the game-close prompt keeps the request active')
+  console.assert(deleteAction(status) === 'check' && deleteAction(request, undefined, request.id) === 'check', 'a reload or lost reply checks disk without replaying Delete')
   console.assert(utocOf('C:/m/A_9999999_P.bak_repak') === 'C:/m/A_9999999_P.utoc' && utocOf('C:/m/A_P.pak') === 'C:/m/A_P.utoc', 'utoc beside on and off mods')
   console.assert(utocOf('C:/m/A_P.utoc') === 'C:/m/A_P.utoc', 'a utoc stays')
 }

@@ -193,6 +193,10 @@ fn decode(dir: &Path, rel: &str) -> Option<Value> {
 /// USMAP that reads it whole, else by the mod's age A file that none of these tells stays untold
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn relayout(usmap: &str, mod_extract: &Path, rels: &[String], age: Age, made: u64, game: Game<'_>, today: Option<&Path>, work: &Path, progress: &dyn VfxProgressSink) -> Result<Relaid, String> {
+    relayout_with_moves(usmap, mod_extract, rels, age, made, game, today, work, progress, crate::xtra_usmap_diff::moved_lately).await
+}
+
+async fn relayout_with_moves(usmap: &str, mod_extract: &Path, rels: &[String], age: Age, made: u64, game: Game<'_>, today: Option<&Path>, work: &Path, progress: &dyn VfxProgressSink, moves: fn() -> HashSet<String>) -> Result<Relaid, String> {
     let mut out = Relaid::default();
     let Some(build) = usmap_build(usmap) else { return Ok(out) };
     // what each part took, in the app's log and (REPAKXTRA_TIMING set) on the console: .agent/vfx/bench.mjs reads it
@@ -206,8 +210,7 @@ pub(crate) async fn relayout(usmap: &str, mod_extract: &Path, rels: &[String], a
         clock = std::time::Instant::now();
     };
     // a raw export of a class no update moved reads the same in both layouts, so only moved classes are decoded twice
-    let mut moved = crate::xtra_usmap_diff::moved_lately();
-    let new_layout = crate::xtra_usmap_diff::layout(Path::new(usmap));
+    let mut moved = moves();
     // a repair tries the older reading first for a mod older than the update (only files no older USMAP reads decode twice), and each rewrite must read back the same
     let old_first = today.is_none() && age == Age::Older && matches!(game, Game::None);
     let now_json = match today {
@@ -274,6 +277,9 @@ pub(crate) async fn relayout(usmap: &str, mod_extract: &Path, rels: &[String], a
         out.complete = true;
         return Ok(out);
     }
+    use crate::xtra_usmap_diff::{layout, moved_between, reads_alike, Mapping};
+    let current = Mapping::load(Path::new(usmap))?;
+    let new_layout = layout(&current);
     let fixed_json = work.join("fixed_json");
     let _ = std::fs::remove_dir_all(&fixed_json);
     let mut read_any = false;
@@ -294,7 +300,7 @@ pub(crate) async fn relayout(usmap: &str, mod_extract: &Path, rels: &[String], a
             c.dedup();
             c
         });
-    let mut asked: Vec<String> = Vec::new();
+    let mut asked: Vec<(String, Mapping)> = Vec::new();
     for candidate in older_usmaps(build, (made > 0).then_some(made)).await {
         // what is left read whole in two layouts, held by an older one or with no game copy to tell which: no older USMAP can tell it
         if pending.iter().all(|(r, _, two)| two.is_some_and(|(_, held)| held || game.get(r).and_then(overrides).is_none())) {
@@ -306,12 +312,13 @@ pub(crate) async fn relayout(usmap: &str, mod_extract: &Path, rels: &[String], a
         };
         lap("older mappings fetched");
         read_any = true;
-        if let Some(a) = classes.as_ref().and_then(|c| asked.iter().find(|a| crate::xtra_usmap_diff::reads_alike(Path::new(a.as_str()), Path::new(&old), c))) {
+        let previous = Mapping::load(Path::new(&old))?;
+        if let Some((a, _)) = classes.as_ref().and_then(|c| asked.iter().find(|(_, a)| reads_alike(a, &previous, c))) {
             log::info!("[vfx relayout] {}: reads these files as {} does, not asked again", usmap_build(&old).unwrap_or(0), usmap_build(a).unwrap_or(0));
             continue;
         }
         // what moved between this USMAP and today's: those structs get new headers, the exports' own are remapped
-        let (pair, old_layout) = match (crate::xtra_usmap_diff::moved_between(Path::new(&old), Path::new(usmap)), crate::xtra_usmap_diff::layout(Path::new(&old)), &new_layout) {
+        let (pair, old_layout) = match (moved_between(&previous, &current), layout(&previous), &new_layout) {
             (Ok(m), Ok(l), Ok(_)) => (m, l),
             (a, b, c) => {
                 log::warn!("[vfx relayout] {old}: {:?} {:?} {:?}", a.err(), b.err(), c.as_ref().err());
@@ -326,7 +333,7 @@ pub(crate) async fn relayout(usmap: &str, mod_extract: &Path, rels: &[String], a
         if to_json(&old, &input, &json, progress).await.is_err() {
             continue;
         }
-        asked.push(old.clone());
+        asked.push((old.clone(), previous));
         lap("decode with older mappings");
         // each file is told on its own, several at a time, then taken in list order so the result is the same
         let told: Vec<Told> = pending.par_iter().map(|(r, today, two)| {
@@ -504,10 +511,9 @@ fn keep_today(now_json: &Path, kept: &Path, files: &[String], out: &Relaid, usma
     }
 }
 
-/// The USMAP a decode used: its path, size, and write time.
 fn usmap_id(usmap: &str) -> Option<String> {
-    let m = std::fs::metadata(usmap).ok().filter(|m| m.is_file())?;
-    Some(format!("{usmap}\t{}\t{:?}", m.len(), m.modified().ok()?))
+    let id = crate::xtra_usmap_diff::content_id(Path::new(usmap))?;
+    Some(format!("{usmap}\t{id:02x?}"))
 }
 
 /// A hash of a package's bytes, the same files stage_links hands the tool.
@@ -681,6 +687,22 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn same_size_mapping_replacement_invalidates_a_handed_decode() {
+        use crate::xtra_iostore_read::tests::rewrite;
+        let dir = tempfile::tempdir().unwrap();
+        let map = dir.path().join("current.usmap");
+        let (now, kept) = (dir.path().join("now"), dir.path().join("kept"));
+        let path = map.to_str().unwrap();
+        std::fs::create_dir(&now).unwrap();
+        std::fs::write(dir.path().join("MI.uasset"), b"mod").unwrap();
+        rewrite(&map, b"abc", 100);
+        keep_today(&now, &kept, &["MI".to_string()], &Relaid::default(), path, dir.path());
+        assert!(handed(&kept, path, dir.path()).contains("MI"));
+        rewrite(&map, b"xyz", 100);
+        assert!(handed(&kept, path, dir.path()).is_empty());
+    }
+
+    #[test]
     fn a_raw_export_reads_whole_only_when_its_class_did_not_move() {
         let doc = |second: &str| json!({ "Imports": [{ "ObjectName": "AnimMontage" }, { "ObjectName": "AnimNotifyState_X" }],
             "Exports": [{ "$type": "UAssetAPI.ExportTypes.NormalExport, UAssetAPI", "ClassIndex": -1, "Data": [1], "Extras": "AA==" },
@@ -764,8 +786,8 @@ mod tests {
         std::fs::write(today.join("Own.json"), br#"{"Exports":[{"Data":[]}]}"#).unwrap();
         let usmap = root.join("5.3.2-9999999+++depot_marvel+test.usmap");
         assert_eq!(Age::Older.for_scan(), Age::Unknown);
-        let r = relayout(usmap.to_str().unwrap(), root, &["Own".into()], Age::Newer.for_scan(), 0,
-            Game::Json(&root.join("no-game-copy")), Some(&today), &root.join("work"), &NoOpProgressSink).await.unwrap();
+        let r = relayout_with_moves(usmap.to_str().unwrap(), root, &["Own".into()], Age::Newer.for_scan(), 0,
+            Game::Json(&root.join("no-game-copy")), Some(&today), &root.join("work"), &NoOpProgressSink, HashSet::new).await.unwrap();
         assert!(r.complete && r.files.is_empty() && r.untold.is_empty());
     }
 

@@ -37,7 +37,7 @@ export const SHORTCUT_GROUPS: { title: string; items: Shortcut[] }[] = [
       { keys: ['Space'], action: 'Turn the selected mod on or off (or Ctrl+E)' },
       { keys: ['Enter'], action: 'Open mod details' },
       { keys: ['F2'], action: 'Rename mod' },
-      { keys: ['Del'], action: 'Delete the mod under the mouse, or the selected mods (Undo for 10 s)' },
+      { keys: ['Del'], action: 'Delete one mod (hovered, only checked, or viewed). Use the toolbar for several. Undo for 10 s.' },
       { keys: ['Shift', 'F10'], action: 'Open the right-click menu for the selected mod (or the Menu key)' },
       { keys: ['C'], action: 'Check conflicts' },
       { keys: ['Shift', 'Click'], action: 'Select a range of mods' },
@@ -92,8 +92,7 @@ export const isTyping = (target: EventTarget | null) => {
   return Boolean(el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable))
 }
 
-/** the path of the Library row under the mouse; built-in rows have no Delete */
-export const hoveredMod = () => document.querySelector<HTMLElement>('.mod-card:hover:not([data-builtin])')?.dataset.modPath
+export const hoveredMod = () => document.querySelector<HTMLElement>('.mod-card:hover')?.dataset
 
 /** a dialog is open, or Home or Nexus shows: the Library's plain-letter shortcuts pause */
 export const dialogOpen = () => modalOpen() || document.documentElement.dataset.view !== 'library'

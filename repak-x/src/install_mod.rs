@@ -57,9 +57,13 @@ pub struct InstallableMod {
     pub replaces: Vec<PathBuf>,
     #[serde(skip)]
     pub install_off: bool,
+    #[serde(skip)]
+    pub guard: Option<crate::xtra_copy::Guard>,
     /// repakxtra: the dropped path: a single-pak archive's row is named after the archive, the mod after its pak
     #[serde(skip)]
     pub source: PathBuf,
+    #[serde(skip)]
+    pub request_index: Option<usize>,
 }
 
 impl Default for InstallableMod {
@@ -78,6 +82,7 @@ impl Default for InstallableMod {
             reader: None,
             mod_path: Default::default(),
             source: Default::default(),
+            request_index: None,
             total_files: 0,
             iostore: false,
             is_archived: false,
@@ -92,6 +97,7 @@ impl Default for InstallableMod {
             keep_exact_name: false,
             replaces: Vec::new(),
             install_off: false,
+            guard: None,
         }
     }
 }

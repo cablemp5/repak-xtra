@@ -69,6 +69,15 @@ for (const f of files.filter(f => f.includes(filter))) {
     console.error(`LOAD ${current}: ${e?.message ?? e}`)
   }
 }
+if (!filter || filter === 'library-actions') {
+  try {
+    const { default: checkLibrary } = await import('./check-library-actions.mjs')
+    await checkLibrary(server)
+  } catch (e) {
+    broken++
+    console.error('FAIL scripts/check-library-actions.mjs', e)
+  }
+}
 await server.close()
 if (!filter) {
   try {

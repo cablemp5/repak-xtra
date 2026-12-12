@@ -50,6 +50,7 @@ mod xtra_layout; // repakxtra: May crash from the game classes an update changed
 mod xtra_nexus; // repakxtra: Nexus source from archive names
 mod xtra_offfiles; // repakxtra: .pak.off files install like .pak
 mod xtra_bundle; // repakxtra: a mod's pak/utoc/ucas found and moved as one set
+mod xtra_copy;
 mod xtra_journal; // repakxtra: a swap a crash cut short is put back at the next start
 mod xtra_encrypt;
 mod xtra_lock; // repakxtra: the game lock every mod change asks, Galacta Mode
@@ -3196,35 +3197,18 @@ async fn install_mods(
         .map(|p| serde_json::json!({ "name": p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), "source": p.to_string_lossy(), "whole": true })).collect();
     let unmapped_names: Vec<String> = unmapped.iter().filter_map(|u| u["name"].as_str().map(String::from)).collect();
 
-    // Filter out mods the user disabled in the frontend (multi-PAK selection)
-    // Build a set of enabled mod_names; only keep installable_mods that match
-    let enabled_names: std::collections::HashSet<String> = mods
-        .iter()
-        .filter(|m| m.enabled)
-        .map(|m| m.mod_name.clone())
-        .collect();
-    let disabled_names: Vec<String> = mods
-        .iter()
-        .filter(|m| !m.enabled)
-        .map(|m| m.mod_name.clone())
-        .collect();
-    if !disabled_names.is_empty() {
-        info!(
-            "[Install] User disabled {} mod(s): {:?}",
-            disabled_names.len(),
-            disabled_names
-        );
-        let _ = window.emit(
-            "install_log",
-            format!(
-                "[Install] Skipping {} disabled mod(s): {}",
-                disabled_names.len(),
-                disabled_names.join(", ")
-            ),
-        );
-        // repakxtra: drop only the switched-off names (a single-pak archive's pak is not named after the archive)
-        installable_mods.retain(|m| enabled_names.contains(&m.mod_name) || !disabled_names.contains(&m.mod_name));
-    }
+    // repakxtra: match within each source before applying names or reserving a destination.
+    installable_mods.retain_mut(|item| {
+        let mut rows = mods.iter().enumerate().filter(|(_, m)| std::path::Path::new(&m.path) == item.source);
+        let Some((i, first)) = rows.next() else { return false };
+        let row = if rows.next().is_none() {
+            Some((i, first))
+        } else {
+            mods.iter().enumerate().find(|(_, m)| std::path::Path::new(&m.path) == item.source && m.mod_name == item.mod_name)
+        };
+        item.request_index = row.map(|(index, _)| index);
+        row.is_some_and(|(_, m)| m.enabled)
+    });
 
     // Check if we actually have mods to install
     if installable_mods.is_empty() {
@@ -3249,53 +3233,9 @@ async fn install_mods(
         return Err(format!("Could not install mod: {error_msg}")); // repakxtra: the toast's words, so the two fold into one notice
     }
 
-    // Apply user settings to each installable mod
-    // Match by mod_name since archives expand to multiple mods with the same path
-    // Build a lookup map keyed by mod_name (unique per PAK even in multi-PAK archives)
-    crate::install_mod::write_install_debug(&format!(
-        "=== Building user_settings from {} frontend entries ===",
-        mods.len()
-    ));
-    for (i, m) in mods.iter().enumerate() {
-        crate::install_mod::write_install_debug(&format!(
-            "  frontend[{}]: mod_name='{}', path='{}', to_repak={}",
-            i, m.mod_name, m.path, m.to_repak
-        ));
-    }
-    let user_settings: std::collections::HashMap<String, &ModToInstall> = mods
-        .iter()
-        .map(|m| {
-            // Use mod_name as primary key; fallback to path stem if mod_name is empty
-            let name = if !m.mod_name.is_empty() {
-                m.mod_name.clone()
-            } else {
-                PathBuf::from(&m.path)
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("")
-                    .to_string()
-            };
-            (name, m)
-        })
-        .collect();
-    crate::install_mod::write_install_debug(&format!(
-        "  HashMap keys: {:?}",
-        user_settings.keys().collect::<Vec<_>>()
-    ));
-
     for installable in installable_mods.iter_mut() {
-        // Try to find matching user settings by mod name, then fallback to path match
-        crate::install_mod::write_install_debug(&format!(
-            "  Matching installable '{}' (repak={})...",
-            installable.mod_name, installable.repak
-        ));
-        // repakxtra: a mod unpacked from a single-pak archive: that archive's only row (named after the archive, so the
-        // lookups below miss it). Its name, folder, and switches apply, but repak and legacy stay as detected from the
-        // pak itself (as for every archive-expanded mod, see below)
-        let own_row = (installable.source != installable.mod_path).then(|| {
-            let mut rows = mods.iter().filter(|m| m.enabled && PathBuf::from(&m.path) == installable.source);
-            rows.next().filter(|_| rows.next().is_none())
-        }).flatten().filter(|row| row.mod_name != installable.mod_name); // same name: the lookup below applies it whole
+        let matched = installable.request_index.and_then(|i| mods.get(i));
+        let own_row = matched.filter(|row| installable.source != installable.mod_path && row.mod_name != installable.mod_name);
         if let Some(row) = own_row {
             if let Some(custom) = row.custom_name.as_ref().filter(|c| !c.is_empty()) {
                 installable.mod_name = custom.clone();
@@ -3306,14 +3246,6 @@ async fn install_mods(
             installable.parallel_processing = parallel_processing;
             continue;
         }
-        let by_name = user_settings.get(&installable.mod_name).copied();
-        let matched = by_name.or_else(|| {
-            mods.iter().find(|m| {
-                let m_path = PathBuf::from(&m.path);
-                m_path == installable.mod_path
-            })
-        });
-
         if let Some(mod_to_install) = matched {
             // Apply custom name if provided
             if let Some(ref custom) = mod_to_install.custom_name {
@@ -3484,7 +3416,13 @@ async fn install_mods(
         let mut partly_failed: Vec<serde_json::Value> = Vec::new(); // repakxtra: install_complete names them (and their source), the frontend says it
         match result {
             Ok(install_results) => {
-                done = install_results.iter().filter(|r| r.success).map(|r| serde_json::json!({ "name": r.requested, "source": r.source.to_string_lossy() })).collect();
+                done = installable_mods.iter().filter(|m| m.enabled).zip(&install_results)
+                    .filter(|(m, r)| r.success && m.source == r.source && m.mod_name == r.mod_name)
+                    .map(|(m, r)| {
+                        let pak = mod_directory.join(&m.install_subfolder).join(format!("{}.pak", r.mod_name));
+                        serde_json::json!({ "name": r.requested, "source": r.source, "index": m.request_index,
+                            "outputPath": xtra_update_path(&pak, m.install_off) })
+                    }).collect();
                 let total = install_results.len();
                 let failed: Vec<&crate::install_mod::install_mod_logic::ModInstallResult> =
                     install_results.iter().filter(|r| !r.success).collect();
@@ -3752,11 +3690,13 @@ async fn update_mod(
     new_mod_source: String,
     preserve_name: bool,
     #[allow(non_snake_case)] obfuscate: Option<bool>,
+    expect: Option<crate::xtra_copy::CopyStamp>,
     window: Window,
     state: State<'_, Arc<Mutex<AppState>>>,
 ) -> Result<UpdateModResult, String> {
     crate::xtra_builtins::fixed_place(Path::new(&old_mod_path))?; // repakxtra
-    let _mutation = crate::xtra_mutation::edit()?;
+    let _exclusive = expect.as_ref().map(|_| crate::xtra_mutation::alone("the update")).transpose()?;
+    let _mutation = if expect.is_none() { Some(crate::xtra_mutation::edit()?) } else { None };
     crate::xtra_identity::upstream_guard()?; // repakxtra: not while Repak X is open (both change the same files)
     info!(
         "update_mod called: old={}, new={}, preserve_name={}, obfuscate={:?}",
@@ -3777,6 +3717,7 @@ async fn update_mod(
     // Step 1: Gather metadata from the old mod
     // ========================================================================
 
+    let guard = expect.map(|e| crate::xtra_copy::Guard::new(&old_path, e)).transpose()?;
     // Determine the actual old mod path (handle .pak vs .bak_repak)
     let (actual_old_path, was_disabled) = if old_path.exists() {
         (
@@ -3888,6 +3829,9 @@ async fn update_mod(
 
     let paths = vec![new_source.clone()];
     let mut installable_mods = map_paths_to_mods(&paths);
+    if guard.is_some() && (installable_mods.len() != 1 || !old_path.starts_with(&mod_directory)) {
+        return Err("The installed copy or its replacement changed. Check the Library and try again.".into());
+    }
 
     if installable_mods.is_empty() {
         let err = "Failed to parse new mod source - no valid mods found";
@@ -3904,6 +3848,7 @@ async fn update_mod(
         // repakxtra: the old version goes in the same swap the new one comes in, off when it was off
         installable.replaces = old_files.clone();
         installable.install_off = was_disabled;
+        installable.guard = guard;
     }
 
     // Install synchronously for update operation (we need to know the result)
@@ -9582,6 +9527,7 @@ fn main() {
             xtra_previews::list_preview_files, // repakxtra: pictures load as files (asset protocol)
             xtra_viewer::get_viewer_file, xtra_viewer::viewer_state, xtra_viewer::generate_mod_viewer, xtra_viewer::prepare_mod_viewer, xtra_viewer::generate_default_viewer, xtra_viewer::run_texcheck, // repakxtra: Rotate in 3D, texture check
             xtra_soundmerge::sound_merge_plan, xtra_soundmerge::sound_merge_play, xtra_soundmerge::sound_merge_make, xtra_soundmerge::sound_merge_info, xtra_soundmerge::sound_merge_cleanup, xtra_soundmerge::sound_merge_done, xtra_soundmerge::sound_bank_clashes, // repakxtra: Merge sounds, and the toast that offers it
+            xtra_sounds::sounds_installed,
             xtra_sounds::sounds_state, xtra_sounds::sounds_set, xtra_sounds::sounds_clear, xtra_sounds::sounds_get, xtra_sounds::sounds_read, xtra_sounds::sounds_folder, xtra_sounds::sounds_original, xtra_sounds::sounds_make, // repakxtra: Sounds tab
             xtra_previews::get_preview_covers,
             xtra_previews::generate_mod_previews,
@@ -9655,6 +9601,7 @@ fn main() {
             xtra_vfx_inventory::xtra_vfx_check_bundle,
             xtra_vfx::xtra_game_build,
             xtra_vfx::xtra_vfx_mods,
+            xtra_vfx::xtra_vfx_missing,
             xtra_vfx::xtra_niagara_mods, // repakxtra: setup report
             xtra_builtins::xtra_builtins_list, // repakxtra: built-in mods
             xtra_builtins::xtra_builtins_set,
@@ -9724,6 +9671,7 @@ fn main() {
             set_last_seen_version,
             delete_mod,
             update_mod,
+            xtra_copy::xtra_file_stamp,
             rename_mod,
             open_in_explorer,
             copy_to_clipboard,

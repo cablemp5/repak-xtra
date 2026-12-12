@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { isTyping } from './hotkeys'
+import { confirmOpen } from './dialogFocus'
 import { cue } from './sounds'
 import { APP_NAME } from './edition'
 
@@ -56,7 +57,7 @@ export function useOpacityKeys(value: number, save: (percent: number) => Promise
   })
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
-      if (!e.ctrlKey || !e.shiftKey || e.altKey || e.metaKey || e.isComposing || inText(e.target)) return
+      if (!e.ctrlKey || !e.shiftKey || e.altKey || e.metaKey || e.isComposing || inText(e.target) || confirmOpen()) return
       const next = opacityKey(e.key, ctl.now, ctl.back)
       if (next === null) return
       e.preventDefault()

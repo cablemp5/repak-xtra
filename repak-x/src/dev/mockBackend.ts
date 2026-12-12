@@ -473,24 +473,28 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
         return (args?.paths ?? []).map((path: string) => ({ path, mod_name: path.split('/').pop(), mod_type: raw ? 'Audio' : localStorage.getItem('mock.dropType') || 'Black Panther - Texture',
           is_dir: false, contains_uassets: !raw, contains_raw_assets: false, auto_to_repak: false, file_size: 1048576 }))
       }
-      case 'install_mods':
-        for (const m of args?.mods ?? []) {
+      case 'install_mods': {
+        const done: { index: number; name: string; source: string; outputPath: string }[] = []
+        for (const [index, m] of (args?.mods ?? []).entries()) {
           if (m.enabled === false) continue // left out of an archive: the real backend skips it too
           const back = held.findIndex(x => baseName(x.path) === baseName(m.path ?? m.mod_name ?? ''))
           if (back >= 0) { // a snapshot mod held back by mock.fresh returns, on
             const old = held.splice(back, 1)[0], at = old.path.replace(/\.(bak_repak|pak_disabled)$/i, '.pak')
             data.mods.push({ ...old, path: at, enabled: true, modified_date: Date.now() / 1000 })
             data.details[at] ??= data.details[old.path]
+            done.push({ index, name: m.mod_name, source: m.path, outputPath: at })
             continue
           }
           const path = `${data.gamePath}\\${normalizeModBaseName(m.customName || m.mod_name)}.pak`
+          done.push({ index, name: m.mod_name, source: m.path, outputPath: path })
           if (!data.mods.some((x: any) => x.path === path)) data.mods.push({ ...data.mods[0], path, enabled: true, modified_date: Date.now() / 1000 })
           data.details[path] ??= { ...data.details[data.mods[0].path], mod_name: path.split('\\').pop()?.replace(/\.pak$/, '') } // details open for it
         }
         if (mock.__mockSame) setTimeout(() => emit('xtra_install_same', [{ name: 'Dropped mod', path: data.mods[0].path }]), 200)
         if (slow()) [20, 45, 70, 90, 100].forEach((p, i) => setTimeout(() => emit('install_progress', p), slow() * 0.3 * (i + 1)))
-        setTimeout(() => emit('install_complete', { failed: [], done: [], all_failed: false, request: args?.request }), 300 + slow() * 1.6) // the install's own id, as main_tauri.rs sends it
+        setTimeout(() => emit('install_complete', { failed: [], done, all_failed: false, request: args?.request }), 300 + slow() * 1.6) // the install's own id, as main_tauri.rs sends it
         return null
+      }
       // repakxtra: window.__mockDupes lists duplicates, __mockLocked refuses a toggle, __mockCollision takes a rename's name, __mockSame reports installed
       case 'xtra_find_duplicates': {
         if (!mock.__mockDupes) return wait(0.4).then(() => [])
@@ -517,6 +521,8 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
       }
       // window.__soundNames fills sound slots; localStorage 'mock.soundsLong' gives every slot a very long file name
       case 'sound_bank_clashes': return mock.__bankClash ? [{ mods: args?.on.slice(0, mock.__bankClash), merge: args?.on.slice(0, mock.__bankClash) }] : [] // window.__bankClash = how many mods share a bank
+      case 'xtra_file_stamp': return { size: 1, modified: 1, volume: 1, file: '1', parts: [null, null, null] }
+      case 'sounds_installed': return data.mods.map((m: { path: string }) => m.path)
       case 'sounds_state': {
         const long = localStorage.getItem('mock.soundsLong') ? Object.fromEntries(soundSlots.slots.map(sl => [sl.id, 'an extremely long file name for a sound someone downloaded from a site that names everything verbosely.wav'])) : {}
         return { names: { ...long, ...(mock.__soundNames ?? {}) }, can_play_original: !mock.__soundNoKit } // window.__soundNoKit: no preview kit

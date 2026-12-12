@@ -41,7 +41,14 @@ const GROUP_BY_KEY = 'repakxtra.loadoutGroupBy'
 type CardStyle = 'below' | 'over'
 const ONLY_ON_KEY = 'repakxtra.loadoutsOnlyOn' // All, On (loadouts with any of their mods on), or Off
 const FOLDED_KEY = 'repakxtra.foldedGroups' // collections and hero groups shown as just their heading ("group:<key>", "hero:<name>")
-const readFolded = () => { try { return new Set<string>(JSON.parse(savedItem(FOLDED_KEY) || '[]')) } catch { return new Set<string>() } }
+const NO_HERO_ID = 'hero:none'
+const readFolded = () => {
+  try {
+    const ids = new Set<string>(JSON.parse(savedItem(FOLDED_KEY) || '[]'))
+    for (const old of ['hero:No Hero', 'hero:No hero']) if (ids.delete(old)) ids.add(NO_HERO_ID)
+    return ids
+  } catch { return new Set<string>() }
+}
 
 /** The chevron before a group's name: folds its cards away, or shows them again. */
 function FoldButton({ name, folded, onFold }: { name: string; folded: boolean; onFold: () => void }) {
@@ -205,7 +212,7 @@ const LoadoutCard = memo(function LoadoutCard({ p, l, groupBy, canGenerate, busy
       onPointerDownCapture={() => { renamedAtDown.current = renaming }}
       onContextMenu={e => { e.preventDefault(); if (!renaming) setMenuAt({ x: e.clientX, y: e.clientY }) }}
       onKeyDown={e => {
-        if (isTyping(e.target)) return
+        if (isTyping(e.target) || modalOpen()) return
         if (e.key === 'F2') { e.preventDefault(); onStartRename(l) }
         if (e.key === 'Delete' && !e.repeat) { e.preventDefault(); remove() }
       }}
@@ -565,7 +572,10 @@ function LoadoutsHome(p: LoadoutProps) {
     : groupBy === 'hero' ? movedBeside(loadouts, drag.dragId, besideOf(drag.dragId, spot))
     : placed(loadouts, drag.dragId, spot.group, besideOf(drag.dragId, spot))
   const groups: [string, Loadout[]][] = (groupBy === 'hero' ? heroGroups(shown) : grouped(shown)).filter(([, list]) => !filtered || list.length > 0)
-  const foldIdsOf = (group: string) => groupBy === 'group' ? [`group:${groupKey(group)}`] : everyName(group).map(n => `hero:${n}`) // its old name first, for older builds
+  const foldIdsOf = (group: string) => {
+    if (groupBy === 'group') return [`group:${groupKey(group)}`]
+    return group === NO_HERO ? [NO_HERO_ID] : everyName(group).map(n => `hero:${n}`)
+  }
   const isShut = (group: string) => foldIdsOf(group).some(id => folded.has(id)) && drag.dragId === null && !q // a drag or a search opens every group (the saved folding stays)
   orderRef.current = groups.flatMap(([group, list]) => (isShut(group) ? [] : list.map(l => l.id)))
   // repakxtra: many cards mount only near the viewport, and the focused card always stays mounted so focus is not dropped
