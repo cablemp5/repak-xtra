@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
@@ -138,6 +138,7 @@ pub struct RunLock {
     name: Option<String>,
 }
 static RUN: Mutex<Option<RunLock>> = Mutex::new(None);
+static LIBRARY_SCAN: AtomicBool = AtomicBool::new(false);
 
 fn announce(app: &tauri::AppHandle) {
     let held = RUN.lock().unwrap().clone();
@@ -156,6 +157,7 @@ pub fn xtra_vfx_claim(window: Window, token: String, name: Option<String>) -> bo
                 false
             }
             None => {
+                if LIBRARY_SCAN.load(Ordering::SeqCst) || ENDING.load(Ordering::SeqCst) != 0 { return false; }
                 *run = Some(RunLock { token: token.clone(), window: window.label().to_string(), name });
                 true
             }
@@ -305,7 +307,7 @@ pub(crate) async fn answered(app: tauri::AppHandle, scan: impl std::future::Futu
             let _ = app.emit("xtra-verdicts-changed", ()); // brokenMods.ts VERDICTS_CHANGED
         }
         if stopping() {
-            xtra_scan_release(); // the run's end came before this scan's
+            release_scan_tools(); // the run's end came before this scan's
         }
     });
     Ok(0)
@@ -407,13 +409,26 @@ pub(crate) fn note_stopped() {
 
 /// reports and clears an early stop; unread class listings count however old, since a listing starts before its run
 #[tauri::command(async)]
-pub fn xtra_scan_stopped() -> bool {
+pub fn xtra_scan_stopped(start: Option<bool>) -> bool {
+    if start == Some(true) {
+        // Reserve the full scan under the repair lock, including the gaps between scan stages.
+        let run = RUN.lock().unwrap();
+        if run.is_some() { return true; }
+        LIBRARY_SCAN.store(true, Ordering::SeqCst);
+        STOPPED.store(false, Ordering::Relaxed);
+        return false;
+    }
     STOPPED.swap(false, std::sync::atomic::Ordering::Relaxed) | crate::xtra_broken::marks_left()
 }
 
 /// called when a check run ends: releases the command line and the tool's heap now, not after the idle timeout
 #[tauri::command(async)]
 pub fn xtra_scan_release() {
+    LIBRARY_SCAN.store(false, Ordering::SeqCst);
+    release_scan_tools();
+}
+
+fn release_scan_tools() {
     if RUN.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
         crate::xtra_uat_cli::reset_idle(); // never one at work for someone else: a built-in's build held the whole app here
     }
@@ -768,6 +783,32 @@ fn stems_in(dir: &Path) -> HashSet<String> {
             MOD_EXTS.contains(&x.as_str()).then(|| crate::xtra_bundle::stem_of(&p).to_lowercase())
         })
         .collect()
+}
+
+/// Only ambiguous update names need the full folder search for priority and spelling conflicts.
+#[derive(Default)]
+pub(crate) struct UpdateNames {
+    stems: HashSet<String>,
+    plain: HashMap<String, usize>,
+}
+
+impl UpdateNames {
+    pub(crate) fn add(&mut self, path: &Path) {
+        let stem = crate::xtra_bundle::stem_of(path).to_lowercase();
+        if self.stems.insert(stem.clone()) {
+            *self.plain.entry(fixed_stem(&stem).to_ascii_lowercase()).or_default() += 1;
+        }
+    }
+
+    pub(crate) fn fixed(&self, stem: &str) -> String {
+        let name = fixed_stem(stem);
+        let key = name.to_ascii_lowercase();
+        match self.plain.get(&key) {
+            None => name,
+            Some(1) if self.stems.contains(&stem.to_lowercase()) && fixed_stem(&stem.to_lowercase()).eq_ignore_ascii_case(&name) => name,
+            _ => fixed_stem_among(stem, &self.stems),
+        }
+    }
 }
 
 /// fixed_stem, but keeps the priority in the name when another original would get the same update name
@@ -1374,8 +1415,19 @@ pub async fn xtra_vfx_turn_off(mod_path: String, reason: Option<String>, state: 
 #[serde(rename_all = "camelCase")]
 pub struct VfxMods {
     mods: Vec<VfxMod>,
+    all: Vec<ScanRow>,
     /// what could not be read, so the list may be missing mods when it is not empty
     problems: Vec<String>,
+}
+
+#[derive(Serialize, Debug)]
+struct ScanRow {
+    path: PathBuf,
+    utoc_path: Option<PathBuf>,
+    enabled: bool,
+    custom_name: Option<String>,
+    character_name: Option<String>,
+    modified_date: u64,
 }
 
 #[derive(Serialize, Debug)]
@@ -1427,15 +1479,15 @@ pub async fn xtra_vfx_mods(window: Window, state: State<'_, Arc<Mutex<AppState>>
             .collect();
         let unread = Mutex::new(Vec::<String>::new());
         // each folder's stems: an update counts only beside its own original
-        let mut by_dir: HashMap<PathBuf, HashSet<String>> = HashMap::new();
+        let mut by_dir: HashMap<PathBuf, UpdateNames> = HashMap::new();
         for m in &mods {
             if let Some(d) = m.path.parent() {
-                by_dir.entry(d.to_path_buf()).or_default().insert(crate::xtra_bundle::stem_of(&m.path).to_lowercase());
+                by_dir.entry(d.to_path_buf()).or_default().add(&m.path);
             }
         }
         let total = mods.len();
         let list = mods
-            .into_iter()
+            .iter()
             .enumerate()
             .take_while(|_| !stop())
             .filter_map(|(i, m)| {
@@ -1447,8 +1499,8 @@ pub async fn xtra_vfx_mods(window: Window, state: State<'_, Arc<Mutex<AppState>>
                 let stem = crate::xtra_bundle::stem_of(&m.path);
                 let siblings = by_dir.get(m.path.parent()?)?;
                 // an original with its update beside it: <name>_BROKEN, or <name> next to <name>_UPDATED
-                let fixed = fixed_stem_among(&stem, siblings);
-                if !unbroken_stem(&stem).eq_ignore_ascii_case(&stem) || (!fixed.eq_ignore_ascii_case(&stem) && siblings.contains(&fixed.to_lowercase())) {
+                let fixed = siblings.fixed(&stem);
+                if !unbroken_stem(&stem).eq_ignore_ascii_case(&stem) || (!fixed.eq_ignore_ascii_case(&stem) && siblings.stems.contains(&fixed.to_lowercase())) {
                     return None;
                 }
                 let details = match crate::compute_mod_details(&m.path, &state) {
@@ -1482,7 +1534,11 @@ pub async fn xtra_vfx_mods(window: Window, state: State<'_, Arc<Mutex<AppState>>
             .collect::<Vec<_>>();
         problems.extend(unread.into_inner().unwrap());
         if stop() { return Err(LIST_PAUSED.into()); }
-        Ok(VfxMods { mods: list, problems })
+        let all = mods.into_iter().map(|m| ScanRow {
+            path: m.path, utoc_path: m.utoc_path, enabled: m.enabled, custom_name: m.custom_name,
+            character_name: m.character_name, modified_date: m.modified_date,
+        }).collect();
+        Ok(VfxMods { mods: list, all, problems })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -2009,6 +2065,17 @@ mod tests {
         assert!(!updatable("Audio", &files(&["Marvel/Content/Audio/Mission_MI_01.bnk"])), "MI_ inside another name is not one");
         assert!(updatable("UI", &files(&["Marvel/Content/Marvel/UI/Blueprints/Battle/Custom/1026/WBP_Battle_Kill_1026_V3.uasset"])), "a KO prompt");
         assert!(!updatable("UI", &files(&["Marvel/Content/Marvel/UI/Blueprints/Battle/WBP_Battle_Hud.uasset"])), "another widget");
+    }
+
+    #[test]
+    fn indexed_names_match_a_full_folder_search() {
+        let mut dir = UpdateNames::default();
+        for stem in ["One", "ONE", "A_99_P", "a_999_P", "B C_100_P", "B_C_100_P", "A_UPDATED_9999999_P", "Écho", "écho_12_P"] {
+            dir.add(Path::new(&format!("{stem}.pak")));
+        }
+        for stem in dir.stems.iter().map(String::as_str).chain(["ONE", "Écho", "A_100_P", "One_UPDATED_9999999_P"]) {
+            assert_eq!(dir.fixed(stem), fixed_stem_among(stem, &dir.stems), "{stem}");
+        }
     }
 
     #[test]

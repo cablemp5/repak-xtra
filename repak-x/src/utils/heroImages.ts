@@ -82,7 +82,7 @@ export async function initHeroImages(): Promise<void> {
   if (!initPromise) {
     initPromise = (async () => {
       const cachedCount = await loadCache()
-      loaded = true
+      if (!loaded) { loaded = true; notify() }
 
       try {
         const result = await invoke<HeroSyncResult>('sync_hero_images', { force: false })
@@ -117,20 +117,44 @@ export async function refreshHeroImages(): Promise<HeroSyncResult | null> {
 // repakxtra: heroes newer than the community set (Dracula and others) show their logo from the installed game
 const gameLogos: Record<string, string> = {}
 const askedGame = new Set<string>()
+// A new mapping can fix decode errors too. A routine readiness check only retries missing mappings.
+const waitingLogos = new Map<string, boolean>()
+let mappingVersion = 0
 // only real heroes: an unknown id from a mod's metadata must not start a game extraction
 const knownHeroes = new Set(characterDataStatic.map(c => c.id))
 let loaded = false
+export const hasGamePortraitFallback = (id: string) => id !== FALLBACK_HERO_ID && knownHeroes.has(id)
+export function retryWaitingLogos(changed = false) {
+  if (changed) mappingVersion++
+  let retry = false
+  for (const [id, missing] of waitingLogos) {
+    if (!changed && !missing) continue
+    waitingLogos.delete(id)
+    askedGame.delete(id)
+    retry = true
+  }
+  if (retry) notify()
+}
 function logoFromGame(id: string) {
-  if (!loaded || askedGame.has(id) || id === FALLBACK_HERO_ID || !knownHeroes.has(id)) return
+  if (!loaded || askedGame.has(id) || !hasGamePortraitFallback(id)) return
+  const version = mappingVersion
+  waitingLogos.delete(id)
   askedGame.add(id)
   void invoke<{ logo: string }>('xtra_ko_hero_portrait', { hero: id })
     .then(p => invoke<ArrayBuffer>('xtra_ko_file', { path: p.logo }))
     .then(bytes => {
+      if (images[id]) return
       gameLogos[id] = URL.createObjectURL(new Blob([bytes], { type: 'image/png' }))
       images = { ...images, [id]: gameLogos[id] }
       notify()
     })
-    .catch(e => console.warn('[Hero] No game logo for', id, e))
+    .catch(e => {
+      if (version !== mappingVersion) {
+        askedGame.delete(id)
+        notify()
+      } else waitingLogos.set(id, String(e).includes('No game mappings are available'))
+      console.warn('[Hero] No game logo for', id, e)
+    })
 }
 
 /** Blob URL for a character id's portrait, or undefined when it is not cached. */

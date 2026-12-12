@@ -611,8 +611,9 @@ async fn make(tool: &Path, id: &str, paks: &Path, work: &Path, out_base: &Path) 
     if !IDS.contains(&id) { return Err(format!("No built-in mod called {id}")); }
     let s = |p: &Path| p.to_string_lossy().to_string();
     let tool = tool.to_path_buf();
-    ensure_vfx_uat_session(&tool).await?;
-    let usmap = usmap().await?;
+    let (session, mappings) = tokio::join!(ensure_vfx_uat_session(&tool), usmap());
+    session?;
+    let usmap = mappings?;
     // repakxtra: the game files it reads must be ones no patch newer than the USMAP rewrote
     usmap_ready(paks, &usmap, &[LOGO.to_string(), WARN.to_string()])?;
     let tables: &[&str] = &[LOGO];

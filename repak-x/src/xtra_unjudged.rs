@@ -24,9 +24,9 @@ pub(crate) fn given_up(all: &Unjudged, key: &str) -> bool {
 }
 
 /// The Mod Updater's Scan asks for these mods (checked_key) again: not given up on in this start any more.
-pub(crate) fn forget(utocs: &[String]) {
+pub(crate) fn forget(utocs: &std::collections::HashSet<String>) {
     if let Some(noted) = NOTED.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
-        noted.retain(|k| !utocs.iter().any(|u| k.strip_prefix(u.as_str()).is_some_and(|rest| rest.starts_with('|'))));
+        noted.retain(|k| !k.split_once('|').is_some_and(|(path, _)| utocs.contains(path)));
     }
 }
 
@@ -176,9 +176,9 @@ mod tests {
         assert!(all[&k] == 1 && given_up(&all, &k), "not decoded again in this start");
         all.remove(&k);
         assert!(given_up(&all, &k), "also when the count could not be saved");
-        forget(&["c:/m/a.utoc".into(), "c:/m/a_p.uto".into()]);
+        forget(&std::collections::HashSet::from(["c:/m/a.utoc".into(), "c:/m/a_p.uto".into()]));
         assert!(given_up(&all, &k), "another mod's Scan");
-        forget(&["c:/m/a_p.utoc".into()]);
+        forget(&std::collections::HashSet::from(["c:/m/a_p.utoc".into()]));
         assert!(!given_up(&all, &k), "the Mod Updater's Scan asked for it");
         note(&mut all, k.clone());
         assert_eq!(all[&k], 1);

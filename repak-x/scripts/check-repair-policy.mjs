@@ -26,6 +26,24 @@ const selected = vm.runInNewContext(compile(`${materialPaths}; materialScanPaths
 assert.deepEqual(Array.from(selected), ['ordinary', 'stamped'])
 
 const scanCode = source('src/custom/brokenMods.ts')
+{
+  const src = source('src/custom/vfx/VfxUpdaterWindow.tsx')
+  const body = compile(src.slice(src.indexOf('const automatic = !scanning'), src.indexOf('const failedNow =', src.indexOf('const automatic = !scanning'))))
+  for (const edits of [0, 1]) {
+    const previous = new Map([['waiting', 1]]), selected = []
+    const ctx = {
+      list: [{ path: 'waiting' }], scanning: { current: true }, incomplete: false, pickEditsRef: { current: edits },
+      failed: false, seeded: { current: true }, waitsRef: { current: previous }, autoWaits: { current: previous },
+      nowWaits: new Map(), n: new Set(['waiting']), norm: p => p, rowKey: m => m.path,
+      pick: keys => selected.push(...keys), setWaits: value => { ctx.waitsRef.current = value },
+    }
+    vm.runInNewContext(body, { ...ctx })
+    assert.deepEqual(selected, [])
+    ctx.scanning.current = false
+    vm.runInNewContext(body, { ...ctx })
+    assert.deepEqual(selected, edits ? [] : ['waiting'], 'only an untouched selection gains newly eligible mods after the scan')
+  }
+}
 assert.match(scanCode, /scans\(v, m, materials,.*deep\(materials,/s)
 assert.match(scanCode, /'xtra_vfx_check_scan', \{ modPaths: materials, defer: true/)
 // Each render has a separate closure. Only changed dependencies replace the memoized callback.
@@ -36,16 +54,32 @@ const useCallback = (fn, deps) => {
 }
 const stable = Object.fromEntries(['picked', 'usmap', 'paks', 'originals', 'keepName', 'safety', 'needs', 'actNeeds', 'keepEncrypted', 'addLog'].map(k => [k, {}]))
 const run = declaration('src/custom/vfx/VfxUpdaterWindow.tsx', 'run')
-const render = repairPolicy => vm.runInNewContext(compile(`globalThis.result = ${run}`), { ...stable, repairPolicy, useCallback })
+const scanning = { current: true }
+const render = (repairPolicy, listedAt = 1, incomplete = false) => vm.runInNewContext(compile(`globalThis.result = ${run}`), {
+  incomplete, scanVersion: { current: 0 },
+  ...stable, repairPolicy, useCallback, scanning, listedAt, reload: 1, asking: { current: false }, deletingRef: { current: null },
+  get modsRef() { throw new Error('Repair started while the scan or its final list was pending') },
+})
+await render('strict')()
+scanning.current = false
+await render('strict', 0)()
+await render('strict', 1, true)()
 const strictRun = render('strict')
 assert.equal(render('strict'), strictRun)
 assert.notEqual(render('bestEffort'), strictRun, 'switching policy must update the callback before Update is clicked')
 
 const quick = declaration('src/custom/vfx/quick.ts', 'updateVfxModInPlace')
+{
+  let warned = false
+  const scope = { nameOf: () => 'Fixture', scanPending: () => true }
+  vm.runInNewContext(compile(`globalThis.update = (${quick})`), scope)
+  await scope.update({ path: 'Fixture.pak' }, { warning() { warned = true } })
+  assert.equal(warned, true, 'a right-click waits for the scan to finish too')
+}
 for (const kind of [undefined, 'unknown', 'broken', 'vfx', 'risky']) {
   let options
   const scope = {
-    runOp: async (_what, op) => ({ value: await op() }), ENCRYPTED: 'Encrypted: ',
+    runOp: async (_what, op) => ({ value: await op() }), ENCRYPTED: 'Encrypted: ', scanPending: () => false,
     reserved: false, nameOf: () => 'Fixture', newRunToken: () => 'fixture', findUsmap: async () => 'fixture.usmap',
     runLock: async () => null, opText: String, claimRun: async () => true, setUpdating() {}, readOriginals: () => 'off', readNaming: () => 'broken', readSafeOff: () => true, readSafety: () => 'trash', readKeepEncrypted: () => false, readRepairPolicy: () => 'bestEffort',
     readFilter: () => ({}), verdictOf: () => kind ? { kind } : undefined, rawVerdictOf: () => kind ? { kind } : undefined, utocOf: p => p + '.utoc', STEPS: ['Read'],
@@ -55,6 +89,18 @@ for (const kind of [undefined, 'unknown', 'broken', 'vfx', 'risky']) {
   vm.runInNewContext(compile(`globalThis.update = (${quick})`), scope)
   await scope.update({ path: 'Fixture.pak' }, { warning() {}, info() {}, showAlert: () => 1, dismissAlert() {} }, () => {})
   assert.equal(options.safeOff, ['broken', 'vfx', 'risky'].includes(kind), `${kind}: only actionable warnings authorize disabling`)
+  options = null
+  let released = false
+  scope.claimRun = async () => { scope.scanPending = () => true; return true }
+  scope.releaseRun = async () => { released = true }
+  await scope.update({ path: 'Fixture.pak' }, { warning() {}, showAlert: () => 1, dismissAlert() {} }, () => {})
+  assert.equal(released, true)
+  assert.equal(options, null, 'a scan started during the lock request stops a right-click repair')
+  scope.scanPending = () => false
+  scope.claimRun = async () => false
+  let reason
+  await scope.update({ path: 'Fixture.pak' }, { warning(_title, text) { reason = text } })
+  assert.match(reason, /scan/i, 'an ending scan has no repair lock holder')
 }
 
 // a screen shake or FOV slider mod: refused before the readiness check (the game open dialog) or anything else runs
@@ -62,7 +108,7 @@ for (const kind of [undefined, 'unknown', 'broken', 'vfx', 'risky']) {
   const asked = []
   let fixed = false
   const scope = {
-    runOp: async (what, op) => { asked.push(what); return { value: await op() } }, ENCRYPTED: 'Encrypted: ',
+    runOp: async (what, op) => { asked.push(what); return { value: await op() } }, ENCRYPTED: 'Encrypted: ', scanPending: () => false,
     reserved: false, nameOf: () => 'Fixture', newRunToken: () => 'fixture', findUsmap: async () => 'fixture.usmap',
     runLock: async () => null, opText: String, claimRun: async () => true, setUpdating() {}, readOriginals: () => 'off', readNaming: () => 'broken', readSafeOff: () => true, readSafety: () => 'trash', readKeepEncrypted: () => false, readRepairPolicy: () => 'bestEffort',
     readFilter: () => ({}), verdictOf: () => undefined, rawVerdictOf: () => undefined, utocOf: p => p + '.utoc', STEPS: ['Read'], NEVER_TOUCH: 'never', NEVER_UNSURE: 'unsure',

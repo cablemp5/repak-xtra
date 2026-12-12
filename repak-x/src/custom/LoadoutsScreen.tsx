@@ -580,7 +580,7 @@ function LoadoutsHome(p: LoadoutProps) {
   orderRef.current = groups.flatMap(([group, list]) => (isShut(group) ? [] : list.map(l => l.id)))
   // repakxtra: many cards mount only near the viewport, and the focused card always stays mounted so focus is not dropped
   const focused = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>('.lo-card[data-loadout]')?.dataset.loadout ?? null
-  const near = useNearCards(cardsEl, groups.flatMap(([, list]) => list.map(l => l.id)), [renaming, drag.dragId, focused], `${[...folded].join()}|${cardZoom}|${cardStyle}|${q}|${drag.dragId}`)
+  const near = useNearCards(cardsEl, groups.flatMap(([, list]) => list.map(l => l.id)), [renaming, drag.dragId, focused, closedId.current], `${[...folded].join()}|${cardZoom}|${cardStyle}|${q}|${drag.dragId}`)
   const search = (v: string) => {
     if (!q && v.trim()) scrollBefore.current = cardsEl?.scrollTop ?? 0
     else if (q && !v.trim()) requestAnimationFrame(() => cardsEl?.scrollTo({ top: scrollBefore.current }))

@@ -14,7 +14,7 @@ import { modalOpen } from '../dialogFocus'
 import { type Role, colorsFrom, hexOf, readWidget, shiftHue } from './model'
 import { draw, duration, frameFor } from './render'
 import { type KoStep, buildKo, koStem, readAsset } from './export'
-import { type Hero, type Loaded, type Progress, forgetHero, loadHero, usmapPath } from './load'
+import { type Hero, type Loaded, type Progress, forgetHero, heroCached, loadHero, usmapPath } from './load'
 import sceneBackground from './scene-background.jpg'
 import { randomizeColors } from './randomize'
 import RandomizeButton from './RandomizeButton'
@@ -187,15 +187,28 @@ function Editor({ onInstall, onReplace, alert, blocked, shown }: KoEditorProps &
     return () => { on = false }
   }, [])
 
+  const reading = useRef<Promise<void> | null>(null)
   useEffect(() => {
-    if (!hero || !usmap || loaded?.hero.id === hero.id) return
+    if (!hero || !usmap) return
     let on = true
     localStorage.setItem(`${STORE}.hero`, hero.id)
+    if (loaded?.hero.id === hero.id) { setLoading(null); setLoadError(null); return }
     setLoadError(null); setFocus(null); setTime(0)
     setLoading({ hero, since: Date.now() }); setProgress(null)
     let read = false // a first read of this hero (the bar showed): a ready cue when it lands
-    loadHero(hero, usmap, p => { if (on) { setProgress(p); read = true } }).then(l => { if (on) { setLoaded(l); setPlaying(true); if (read) cue('ready') } }, e => { if (on) { setLoadError(String(e)); cue('warning') } })
-      .finally(() => { if (on) { setLoading(null); first.current = false } })
+    const open = () => {
+      if (!on) return
+      const task = loadHero(hero, usmap, p => { if (on) { setProgress(p); read = true } })
+        .then(l => { if (on) { setLoaded(l); setPlaying(true); if (read) cue('ready') } },
+          e => { if (on) { setLoadError(String(e)); cue('warning') } })
+        .finally(() => {
+          if (reading.current === task) reading.current = null
+          if (on) { setLoading(null); first.current = false }
+        })
+      if (!reading.current) reading.current = task
+    }
+    if (reading.current && !heroCached(hero, usmap)) void reading.current.then(open)
+    else open()
     return () => { on = false }
   }, [hero, usmap, loaded]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -275,7 +288,7 @@ function Editor({ onInstall, onReplace, alert, blocked, shown }: KoEditorProps &
 
   /** `replace`: the installed mod's file the made one goes in place of (the taken row's Replace). */
   const install = async (replace?: string) => {
-    if (!loaded || !hero || !usmap || step) return
+    if (!hero || loaded?.hero.id !== hero.id || !usmap || step) return
     setTaken(null)
     try {
       // an install never overwrites a same-named mod (it would make a (1) copy beside it), so the existing one is asked about first

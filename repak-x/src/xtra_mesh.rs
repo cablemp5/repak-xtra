@@ -83,7 +83,7 @@ fn taken_before(all: &HashMap<String, Done>, utoc: &Path) -> HashSet<String> {
 }
 
 /// the Scan reads these mods again, keeping each one's taken bones as history, since the copy that showed them may be gone
-pub(crate) fn forget(utocs: &[String]) -> usize {
+pub(crate) fn forget(utocs: &HashSet<String>) -> usize {
     let mut all = load_done();
     let n = forget_in(&mut all, utocs);
     if n > 0 {
@@ -92,19 +92,21 @@ pub(crate) fn forget(utocs: &[String]) -> usize {
     n
 }
 
-fn forget_in(all: &mut HashMap<String, Done>, utocs: &[String]) -> usize {
+fn forget_in(all: &mut HashMap<String, Done>, utocs: &HashSet<String>) -> usize {
+    let mut newest = HashMap::new();
     let mut n = 0;
-    for u in utocs {
-        let newest = all.iter().filter(|(k, _)| of_mod(u, k)).max_by_key(|(_, d)| d.read).map(|(k, _)| k.clone());
-        all.retain(|k, d| {
-            if !of_mod(u, k) {
-                return true;
-            }
-            n += 1;
-            (d.build, d.reason, d.skeletons) = (String::new(), None, None);
-            newest.as_ref() == Some(k)
-        });
+    for (k, d) in all.iter() {
+        let Some(u) = utocs.get(k.split('|').next().unwrap_or_default()) else { continue };
+        n += 1;
+        let entry = newest.entry(u.as_str()).or_insert_with(|| (d.read, k.clone()));
+        if d.read >= entry.0 { *entry = (d.read, k.clone()); }
     }
+    all.retain(|k, d| {
+        let Some((_, keep)) = newest.get(k.split('|').next().unwrap_or_default()) else { return true };
+        if k != keep { return false; }
+        (d.build, d.reason, d.skeletons) = (String::new(), None, None);
+        true
+    });
     n
 }
 
@@ -499,10 +501,11 @@ mod tests {
         assert_eq!(taken_before(&all, &utoc), set(&["s|b"]));
         all.insert(at("other"), done("other", "g2", 2, None, &[]));
         assert_eq!(taken_before(&all, &utoc), set(&[]), "a newer reading found none: the older one's word is gone");
-        assert_eq!(forget_in(&mut all, &[crate::xtra_broken::checked_key(&utoc)]), 2);
+        let keys = HashSet::from([crate::xtra_broken::checked_key(&utoc)]);
+        assert_eq!(forget_in(&mut all, &keys), 2);
         assert_eq!((all.len(), taken_before(&all, &utoc)), (1, set(&[])), "Scan keeps the newest reading's word, also when it is none");
         let mut one = HashMap::from([(at(mine), done(mine, "g1", 1, Some("x"), &["s|b"]))]);
-        forget_in(&mut one, &[crate::xtra_broken::checked_key(&utoc)]);
+        forget_in(&mut one, &keys);
         assert_eq!((found_now(&one, &utoc, "g1"), taken_before(&one, &utoc)), (None, set(&["s|b"])), "and it reads the mod again");
         std::fs::write(utoc.with_extension("pak"), b"pak v2").unwrap();
         assert_eq!(taken_before(&one, &utoc), set(&[]), "its .pak was replaced (a hybrid mod's mesh can be in it)");

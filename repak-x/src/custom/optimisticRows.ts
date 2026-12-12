@@ -14,9 +14,14 @@ const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.s
 /** each change against the rows now, leaving out a missing path or a move onto another row's path (undoing it would change that row) */
 export function planRows(rows: readonly Row[], changes: RowChange[]): Applied[] {
   const out: Applied[] = []
-  const taken = new Set(rows.map(r => r.path.toLowerCase()))
+  const taken = new Set<string>()
+  const byPath = new Map<string, Row>()
+  for (const row of rows) {
+    taken.add(row.path.toLowerCase())
+    if (changes.length > 1 && !byPath.has(row.path)) byPath.set(row.path, row)
+  }
   for (const c of changes) {
-    const r = rows.find(x => x.path === c.path)
+    const r = changes.length > 1 ? byPath.get(c.path) : rows.find(x => x.path === c.path)
     if (!r) continue
     const at = typeof c.set.path === 'string' ? c.set.path : c.path
     if (at !== c.path && taken.has(at.toLowerCase())) continue
@@ -210,7 +215,8 @@ export function settleRow(at: string, path: string, also: Record<string, unknown
 /** changes rows now: done() when the backend did it, undo(only?) puts back, settleSkipped(only?) shows a left-out change that went through */
 export function changeRows(rows: readonly Row[], changes: RowChange[]) {
   const applied = planRows(rows, changes)
-  const skipped = changes.filter(c => !applied.some(a => a.from === c.path))
+  const appliedPaths = new Set(applied.map(a => a.from))
+  const skipped = changes.filter(c => !appliedPaths.has(c.path))
   const entry: Pending = { set: applied }
   pending.add(entry)
   hooks?.rows(r => applyRows(r, applied))
@@ -220,7 +226,8 @@ export function changeRows(rows: readonly Row[], changes: RowChange[]) {
     done: () => { entry.doneAt = ++clock },
     undo: (only?: (from: string) => boolean) => {
       const back = only ? applied.filter(a => only(a.from)) : applied
-      entry.set = entry.set?.filter(a => !back.includes(a))
+      const undoing = new Set(back)
+      entry.set = entry.set?.filter(a => !undoing.has(a))
       if (!entry.set?.length) pending.delete(entry)
       hooks?.rows(r => revertRows(r, back))
       for (const a of back) if (a.at !== a.from) hooks?.move?.(a.at, a.from)

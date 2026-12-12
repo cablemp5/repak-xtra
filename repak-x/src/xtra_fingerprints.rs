@@ -104,7 +104,9 @@ fn hash_if(path: &Path, free: &dyn Fn() -> bool) -> Option<String> {
         l.push(format!("\0ucas\0{ucas}"));
         l
     } else {
-        let listing = uasset_toolkit::list_pak(path.to_str()?, Some(crate::install_mod::AES_KEY_HEX), None).ok()?;
+        // The Library reader falls back to the tool for unsupported indexes.
+        path.to_str()?;
+        let listing = crate::xtra_details_direct::pak_list(path).ok()?;
         listing.files.into_iter().map(|e| format!("{}\0{}", e.path.to_lowercase(), e.size)).collect()
     };
     lines.sort();

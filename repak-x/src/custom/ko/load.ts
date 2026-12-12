@@ -18,6 +18,7 @@ export async function usmapPath(): Promise<string> {
 }
 
 const cache = new Map<string, Promise<Loaded>>() // heroes opened this session, by hero and USMAP, shared while they load
+export const heroCached = (hero: Hero, usmap: string) => cache.has(`${hero.id}|${usmap}`)
 /** Drops a hero's cached load (the game updated under it): the next loadHero reads the game again. */
 export const forgetHero = (id: string) => { for (const k of cache.keys()) if (k.startsWith(`${id}|`)) cache.delete(k) }
 

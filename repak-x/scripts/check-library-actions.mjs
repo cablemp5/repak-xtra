@@ -18,6 +18,24 @@ function declarations(file, names) {
 }
 
 export default async function checkLibrary(server) {
+  {
+    const code = declarations('App.tsx', ['tagRead', 'pendingTags', 'beginTag', 'loadTags'])
+    let filter = 'pending', tags = []
+    const ctx = {
+      invoke: async () => ['saved'], useRef: current => ({ current }),
+      setAllTags: next => { tags = typeof next === 'function' ? next(tags) : next },
+      setFilterTag: change => { filter = change(filter) },
+    }
+    vm.runInNewContext(code + '\nglobalThis.edit = beginTag; globalThis.read = loadTags', ctx)
+    const first = ctx.edit('pending'), second = ctx.edit('pending')
+    first()
+    await ctx.read()
+    assert.equal(filter, 'pending')
+    assert.deepEqual([...tags], ['pending', 'saved'])
+    second()
+    await ctx.read()
+    assert.equal(filter, '', 'only the last failed save can clear the pending filter')
+  }
   const hotkeys = await server.ssrLoadModule('/src/custom/hotkeys.ts')
   const dialogs = await server.ssrLoadModule('/src/custom/dialogFocus.ts')
   const rows = await server.ssrLoadModule('/src/custom/optimisticRows.ts')

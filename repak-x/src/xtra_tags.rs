@@ -3,6 +3,38 @@
 
 use std::path::Path;
 
+#[tauri::command]
+pub async fn change_mod_tags(state: tauri::State<'_, std::sync::Arc<std::sync::Mutex<crate::AppState>>>, changes: Vec<(std::path::PathBuf, Vec<String>)>, add: bool) -> Result<(), String> {
+    let mut s = state.lock().unwrap();
+    change(&mut s, changes, add, crate::save_state).map_err(|e| e.to_string())
+}
+
+fn change(s: &mut crate::AppState, changes: Vec<(std::path::PathBuf, Vec<String>)>, add: bool, save: impl FnOnce(&crate::AppState) -> std::io::Result<()>) -> std::io::Result<()> {
+    if changes.is_empty() { return Ok(()); }
+    let before = (s.custom_tag_catalog.clone(), s.mod_tags_by_key.clone(), s.mod_tags.clone(), s.mod_tags_migrated.clone());
+    for (path, edits) in changes {
+        let mut tags = of(s, &path);
+        if add {
+            s.custom_tag_catalog.extend(edits.iter().cloned());
+            tags.extend(edits);
+            tags.sort();
+            tags.dedup();
+        } else {
+            tags.retain(|t| !edits.contains(t));
+        }
+        set(s, &path, tags);
+    }
+    if add {
+        s.custom_tag_catalog.sort();
+        s.custom_tag_catalog.dedup();
+    }
+    if let Err(e) = save(s) {
+        (s.custom_tag_catalog, s.mod_tags_by_key, s.mod_tags, s.mod_tags_migrated) = before;
+        return Err(e);
+    }
+    Ok(())
+}
+
 /// The tags key of a mod path: xtra_dupes::key under the mods folder.
 pub fn key(s: &crate::AppState, path: &Path) -> String {
     crate::xtra_dupes::key(&s.game_path, path)
@@ -188,6 +220,24 @@ mod tests {
     }
     fn tags(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn batch_tags_keep_namesakes_separate_and_undo_a_failed_save() {
+        let mut s = st();
+        let (a, b) = (p("A/Skin.pak"), p("B/Skin.pak"));
+        let edits = || vec![(a.clone(), tags(&["red", "red"])), (b.clone(), tags(&["blue"]))];
+        let mut saves = 0;
+        change(&mut s, edits(), true, |_| { saves += 1; Ok(()) }).unwrap();
+        assert_eq!(saves, 1);
+        assert_eq!(of(&s, &a), tags(&["red"]));
+        assert_eq!(of(&s, &b), tags(&["blue"]));
+        assert_eq!(s.custom_tag_catalog, tags(&["blue", "red"]));
+        let before = serde_json::to_value(&s).unwrap();
+        assert!(change(&mut s, edits(), false, |_| Err(std::io::Error::other("full"))).is_err());
+        assert_eq!(serde_json::to_value(&s).unwrap(), before);
+        change(&mut s, edits(), false, |_| Ok(())).unwrap();
+        assert!(of(&s, &a).is_empty() && of(&s, &b).is_empty());
     }
 
     #[test]

@@ -1,7 +1,7 @@
 // repakxtra: mods that will not work in the installed game version, checked in the background when installed mods change
 import { useEffect, useSyncExternalStore } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { emit, listen } from '@tauri-apps/api/event'
+import { emit, emitTo, listen } from '@tauri-apps/api/event'
 import { isModLoader } from './loadoutStore'
 import { releaseScan, scanEnded, scanHeld, scanPlan, scanStage, scanStarted, unlessHeld } from './scanProgress'
 import { modBase, modStem } from './loadoutIdentity'
@@ -63,15 +63,17 @@ const subscribe = (l: () => void) => { listeners.add(l); return () => { listener
 /** what changes a verdict without changing a mod's file, so any window sends it and the Library checks again */
 export const VERDICTS_CHANGED = 'xtra-verdicts-changed'
 export const verdictsChanged = () => emit(VERDICTS_CHANGED).catch(() => {})
+export const mappingsChanged = () => emit(VERDICTS_CHANGED, 'mappings').catch(() => {})
 
 /** Scan sends it: the Library runs every check again; force names the mods whose records were dropped and must be read fresh */
 export const VERDICTS_RESCAN = 'xtra-verdicts-rescan'
 export const rescanVerdicts = () => emit(VERDICTS_RESCAN, []).catch(() => {})
-export const rescanForced = (force: string[]) => emit(VERDICTS_RESCAN, force).catch(() => {})
+export const rescanForced = (force: string[]) => emit(VERDICTS_RESCAN, force)
+export const SCAN_FINDINGS = 'repakxtra-scan-findings'
 /** a Mod Updater Scan that stopped with mods left: Resume scans those again; any other run scans every mod and drops them */
 let stoppedScope: string[] = []
 /** The header's Resume: the stopped run again, only its mods when it was a Mod Updater Scan. */
-export const resumeScan = () => { stoppedScope.forEach(p => forced.add(norm(p))); return emit(VERDICTS_RESCAN, null).catch(() => {}) } // never `fresh`: what it read stays read. null: not a whole run
+export const resumeScan = () => emit(VERDICTS_RESCAN, null).catch(() => {})
 /** Mods a manual Check asked for: checked first, even when the Mod Updater made them, until a run finishes with them. */
 let forced = new Set<string>()
 /** Of those, the ones whose check records the next run drops first (in the run: a scan in flight would write them back). */
@@ -88,7 +90,7 @@ let seen: Set<string> | null = null
 /** the game's mappings, fetched one at a time: a resumed run waits for a fetch still downloading, or it uses old ones */
 let fetching: Promise<void> | null = null
 const mappings = () => (fetching ??= invoke<{ updated?: boolean }>('vfx_check_usmap_update', { force: false }).catch(() => null)
-  .then(u => { fetching = null; if (u?.updated) void verdictsChanged() })) // the Library and an open Mod Updater both read them again
+  .then(u => { fetching = null; if (u?.updated) void mappingsChanged() })) // the Library and an open Mod Updater both read them again
 
 /** The records a Mod Updater Scan asked to drop, being dropped: a run waits for it, whichever asked. */
 let forgetting: Promise<unknown> = Promise.resolve()
@@ -109,11 +111,17 @@ export const waitingCount = () => [...verdicts.values()].filter(v => shown(v) &&
 const entry = (m: { path: string; modified_date?: number; file_size?: number; files_stamp?: string }) => `${norm(m.path)}|${m.modified_date ?? ''}|${m.file_size ?? ''}|${m.files_stamp ?? ''}`
 
 /** re-checks after mods are added, removed or replaced, at each launch and each Scan */
-export function useBrokenWatch(mods: { path: string; modified_date?: number; file_size?: number; files_stamp?: string }[]) {
+export function useBrokenWatch(mods: { path: string; modified_date?: number; file_size?: number; files_stamp?: string }[], details: () => Promise<void>) {
   const key = mods.map(entry).sort().join('\n')
   useEffect(() => {
-    if (!key) { if (seen) seen = new Set(); return } // the last mod went: putting it back counts as new (not the empty list before the first)
+    if (!key) {
+      if (seen) seen = new Set()
+      // A cancelled scan can outlive the last mod. Resume must still release the backend hold.
+      const off = listen(VERDICTS_RESCAN, () => { void releaseScan().then(() => scanEnded(true, false)) })
+      return () => { void off.then(f => f()) }
+    }
     let live = true
+    const firstList = !seen
     // what this change added or changed waits in `scope` (a second install within the wait below adds to it)
     if (seen) mods.filter(m => !seen!.has(entry(m)) && !isModLoader(m.path)).forEach(m => scope.add(norm(m.path)))
     seen = new Set(mods.map(entry))
@@ -123,7 +131,19 @@ export function useBrokenWatch(mods: { path: string; modified_date?: number; fil
       const turn = ++checkSeq
       return Promise.all([invoke<{ verdicts: Verdict[]; judged: string[]; material_rechecks?: string[] }>('xtra_broken_mods', { modPaths: paths, judged: true }), invoke<{ path: string; partial: boolean; current: boolean }[]>('xtra_made_mods', { modPaths: paths }).catch(() => [])])
         // every verdict is kept, and a dismissal ends only for mods the check judged and that changed under it
-        .then(([answer, m]) => { const r = answer.verdicts; if (live && turn === checkSeq) { legacyMaterials = new Set((answer.material_rechecks ?? []).map(norm)); dismissals.endStale(r, checkedPaths(answer)); verdicts = indexVerdicts(paths, r.filter(keptVerdict)); made = new Map(m.map(x => [norm(x.path), x])); version++; listeners.forEach(l => l()) } return true })
+        .then(([answer, m]) => {
+          if (live && turn === checkSeq) {
+            legacyMaterials = new Set((answer.material_rechecks ?? []).map(norm))
+            dismissals.endStale(answer.verdicts, checkedPaths(answer))
+            const findings = answer.verdicts.filter(keptVerdict)
+            verdicts = indexVerdicts(paths, findings)
+            made = new Map(m.map(x => [norm(x.path), x]))
+            version++
+            listeners.forEach(l => l())
+            void emitTo('vfx-updater', SCAN_FINDINGS, findings).catch(() => {})
+          }
+          return true
+        })
         // the badges so far stay (the game runs and its file list is not read yet, or the call failed)
         .catch(e => { console.warn('[brokenMods] check failed', e); return false })
     }
@@ -163,8 +183,11 @@ export function useBrokenWatch(mods: { path: string; modified_date?: number; fil
       }
       if (live && found) await unlessHeld(check())
     }
-    const chain = (first?: Promise<boolean>): Promise<boolean> => !live ? Promise.resolve(false) : (planned = false, ticked = [], wasForced = [], scanStarted(), invoke('xtra_scan_stopped').catch(() => false))
-      .then(() => (scanHeld() ? first ?? check() : unlessHeld(first ?? check()))) // (held already: the badges all the same)
+    const chain = (): Promise<boolean> => !live ? Promise.resolve(false) : (planned = false, ticked = [], wasForced = [], scanStarted(), invoke<boolean>('xtra_scan_stopped', { start: true }))
+      .then(blocked => {
+        if (blocked) return check().then(() => false) // refresh badges only while a repair owns the files
+        return scanHeld() ? check() : unlessHeld(check())
+      })
       .then(ok => { if (!ok) throw new Error('the first check failed') })
       .then(() => {
         // a Mod Updater Scan checks only its mods; a whole run reads every mod, the forced ones included
@@ -207,16 +230,27 @@ export function useBrokenWatch(mods: { path: string; modified_date?: number; fil
       .then(() => (live && (idle || !scanHeld()) ? invoke<boolean>('xtra_scan_stopped').catch(() => false) : true))
       .then(stopped => live && !stopped, e => { if (!scanHeld()) console.warn('[brokenMods] background scan failed', e); return live && planned && idle && scanHeld() })
       // runs take turns, so each run's end is its own; a run the library outdated is not paused, its new run follows
-      .then(finished => {
+      .then(async finished => {
         if (finished && !idle) { (ticked.length ? mine : paths).forEach(p => scope.delete(norm(p))); wasForced.filter(p => !fresh.has(norm(p))).forEach(p => forced.delete(norm(p))); /* asked again meanwhile: kept for the next run */ if (!ticked.length && !asked) whole = false } // a Refresh asked meanwhile still wants its own
-        unfinished = !finished; stoppedScope = finished ? [] : wasForced; if (!finished && live && planned && !ticked.length) asked = true; /* a stopped whole run resumes whole, its forced mods still forced */ scanEnded(finished || !live, finished); void invoke('xtra_scan_release').catch(() => {}); return finished })
+        unfinished = !finished
+        stoppedScope = finished ? [] : wasForced
+        if (!finished && live && planned && !ticked.length) asked = true
+        await invoke('xtra_scan_release').catch(() => {})
+        scanEnded(finished || !live, finished)
+        return finished
+      })
     let unfinished = false
     // one run waiting its turn is enough: a focus, a Rescan and the game update notice asking meanwhile all get that one
     let waiting: Promise<boolean> | null = null
-    const full = (first?: Promise<boolean>) => waiting ?? (waiting = queued(() => { waiting = null; return chain(first) }))
+    const full = () => waiting ?? (waiting = queued(() => { waiting = null; return chain() }))
     runFull = full
-    // the quick check runs 1.5 s after the list settles, ahead of any background scan, so new mods get badges at once
-    const t = setTimeout(() => { if (whole || paths.some(p => forced.has(norm(p)) || scope.has(norm(p)))) void full(check()); else void check() }, 1500)
+    // Let the Library finish reading the same archives first. Keep batching later installs.
+    const start = () => {
+      if (!live) return
+      if (whole || paths.some(p => forced.has(norm(p)) || scope.has(norm(p)))) void full()
+      else void check()
+    }
+    const t = setTimeout(() => { void details().then(start, start) }, firstList ? 150 : 1500)
     // a stopped run resumes when the window is back, never when nothing changed; a game update is gameUpdate.ts's to start
     let lastResume = 0
     const resume = () => { if (unfinished && !scanHeld() && Date.now() - lastResume > 30_000) { lastResume = Date.now(); stoppedScope.forEach(p => forced.add(norm(p))); void full() } }
@@ -226,7 +260,13 @@ export function useBrokenWatch(mods: { path: string; modified_date?: number; fil
     })
     const again = listen(VERDICTS_CHANGED, () => { void check() })
     // a Refresh list or Resume: checks the header paused or cancelled run again
-    const rescan = listen<string[] | null>(VERDICTS_RESCAN, e => { for (const p of e.payload ?? []) { forced.add(norm(p)); fresh.add(norm(p)) } if (e.payload && !e.payload.length) whole = asked = true; void releaseScan().then(() => full()) })
+    const rescan = listen<string[] | null>(VERDICTS_RESCAN, e => {
+      // The Library owns the stopped scope even when Resume was clicked in Mod Updater.
+      if (e.payload === null) stoppedScope.forEach(p => forced.add(norm(p)))
+      else if (!e.payload.length) whole = asked = true
+      else for (const p of e.payload) { forced.add(norm(p)); fresh.add(norm(p)) }
+      void releaseScan().then(() => full())
+    })
     return () => { live = false; window.removeEventListener('focus', resume); if (runFull === full) runFull = null; clearTimeout(t); void unlocked.then(f => f()); void again.then(f => f()); void rescan.then(f => f()) }
   }, [key]) // eslint-disable-line react-hooks/exhaustive-deps
 }

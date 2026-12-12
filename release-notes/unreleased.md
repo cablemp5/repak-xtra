@@ -1,3 +1,10 @@
+- Sped up Library scans and made filters available while the remaining mod details load
+- Reduced repeat file reads during Mod Updater scans and repairs
+- Kept manual selections in Mod Updater as new scan results arrived
+- Added a Resume scan button to Mod Updater
+- Changed Library tags to appear immediately and revert if saving fails
+- Prioritized visible loadout covers and showed the saved image while a video loads
+- Fixed the KO Editor showing the previous hero's prompt after switching heroes quickly
 - Changed Loadouts to start in Clean mode with an accent fade on active cards
 - Limited the N shortcut to Loadouts
 - Fixed delayed interface sounds playing together when audio resumes
