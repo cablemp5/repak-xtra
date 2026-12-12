@@ -117,19 +117,27 @@ export async function refreshHeroImages(): Promise<HeroSyncResult | null> {
 // repakxtra: heroes newer than the community set (Dracula and others) show their logo from the installed game
 const gameLogos: Record<string, string> = {}
 const askedGame = new Set<string>()
-const waitingLogos = new Set<string>()
+// A new mapping can fix decode errors too. A routine readiness check only retries missing mappings.
+const waitingLogos = new Map<string, boolean>()
+let mappingVersion = 0
 // only real heroes: an unknown id from a mod's metadata must not start a game extraction
 const knownHeroes = new Set(characterDataStatic.map(c => c.id))
 let loaded = false
 export const hasGamePortraitFallback = (id: string) => id !== FALLBACK_HERO_ID && knownHeroes.has(id)
-export function retryWaitingLogos() {
-  if (!waitingLogos.size) return
-  for (const id of waitingLogos) askedGame.delete(id)
-  waitingLogos.clear()
-  notify()
+export function retryWaitingLogos(changed = false) {
+  if (changed) mappingVersion++
+  let retry = false
+  for (const [id, missing] of waitingLogos) {
+    if (!changed && !missing) continue
+    waitingLogos.delete(id)
+    askedGame.delete(id)
+    retry = true
+  }
+  if (retry) notify()
 }
 function logoFromGame(id: string) {
   if (!loaded || askedGame.has(id) || !hasGamePortraitFallback(id)) return
+  const version = mappingVersion
   waitingLogos.delete(id)
   askedGame.add(id)
   void invoke<{ logo: string }>('xtra_ko_hero_portrait', { hero: id })
@@ -141,7 +149,10 @@ function logoFromGame(id: string) {
       notify()
     })
     .catch(e => {
-      if (String(e).includes('No game mappings are available')) waitingLogos.add(id)
+      if (version !== mappingVersion) {
+        askedGame.delete(id)
+        notify()
+      } else waitingLogos.set(id, String(e).includes('No game mappings are available'))
       console.warn('[Hero] No game logo for', id, e)
     })
 }

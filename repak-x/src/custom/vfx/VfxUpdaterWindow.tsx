@@ -22,7 +22,7 @@ import { KEEP_ENCRYPTED, KEEP_NAME, ORIGINALS, REPAIR_POLICY, SAFE_OFF, claimRun
 import { NEVER_TOUCH, leftOut, neverStates, plainReportError, STEPS, failedNext, fixVfxMod, incompleteAssets, neverTouched, refusal, repairOutcome, type AssetKind, type VfxReport } from './pipeline'
 import { live as dismissals, noticeKey as norm, reasonHash, type Dismissals } from '../updateDismiss'
 import { actionNeeds, addRows, afterDialog, allPicked, bulkPick, dismissedKeys, droppedOnReload, handoffPicks, queueOf, riskyRowVerdicts, shownNeeds } from './queue'
-import { ENCRYPTED, SCAN_FINDINGS, VERDICTS_CHANGED, VERDICTS_RESCAN, isUnsupported, keptVerdict, rescanForced, resumeScan, skipsUpdater, verdictsChanged } from '../brokenMods'
+import { ENCRYPTED, SCAN_FINDINGS, VERDICTS_CHANGED, VERDICTS_RESCAN, isUnsupported, keptVerdict, mappingsChanged, rescanForced, resumeScan, skipsUpdater, verdictsChanged } from '../brokenMods'
 import { sourceOf } from '../nexusSource'
 import { openNexusPage } from '../nexus'
 import { OpDialogs, opKind, opText, runOp } from '../opDialogs'
@@ -399,6 +399,7 @@ export function VfxUpdaterPanel() {
   const [stale, setStale] = useState<Map<string, number>>(new Map()) // a mod's .utoc (norm) -> its Niagara files an update will leave out
   // a mod's .utoc (norm) -> files it rebuilds that a patch newer than the USMAP changed: it waits for that patch's USMAP
   const [waits, setWaits] = useState<Map<string, number>>(new Map())
+  const autoWaits = useRef(waits)
   const waitsRef = useRef(waits)
   waitsRef.current = waits
   const [runs, setRuns] = useState<Record<string, Run>>({}) // by norm(path)
@@ -628,7 +629,10 @@ export function VfxUpdaterPanel() {
         const nowWaits = failed ? waitsRef.current : new Map(verdicts.filter(v => v.kind !== 'broken' && v.usmapWait && present.has(norm(v.path))).map(v => [norm(v.path), v.usmapWait!]))
         // mods the new mappings let through move to Needs an update, ticked like the rest there
         const automatic = !scanning.current && !incomplete && !pickEditsRef.current && !failed
-        if (automatic && seeded.current) pick(list.filter(m => waitsRef.current.has(norm(m.path)) && !nowWaits.has(norm(m.path)) && n.has(norm(m.path))).map(rowKey), true)
+        if (automatic) {
+          if (seeded.current) pick(list.filter(m => autoWaits.current.has(norm(m.path)) && !nowWaits.has(norm(m.path)) && n.has(norm(m.path))).map(rowKey), true)
+          autoWaits.current = nowWaits
+        }
         setWaits(nowWaits)
         const failedNow = new Map(Object.entries(outcomes).filter(([, o]) => o.status === 'failed').map(([p, o]) => [norm(p), o]))
         const was = savedRef.current // read before the batch: the runs updater below runs after this render's saved
@@ -741,7 +745,7 @@ export function VfxUpdaterPanel() {
       const r = await invoke<Usmap>('vfx_check_usmap_update', { force })
       setUsmapInfo(r)
       if (r.localPath && !r.skipped) setUsmap(r.localPath)
-      if (r.updated) { setReload(n => n + 1); void verdictsChanged() } // the same path can hold new mappings
+      if (r.updated) { setReload(n => n + 1); void mappingsChanged() } // the same path can hold new mappings
       addLog(r.message, r.updated || r.upToDate ? 'success' : 'warning')
     } catch (e) { addLog(`USMAP fetch failed: ${e}`, 'warning') } finally { setChecking(false) }
   }
@@ -757,7 +761,7 @@ export function VfxUpdaterPanel() {
     }
     setUsmapInfo(null) // its version, date and Up to date described the downloaded file, not this one
     setUsmap(p) // after the save: the checks it starts read the saved USMAP
-    setReload(n => n + 1); void verdictsChanged() // the same path, or a first one, can hold new mappings too
+    setReload(n => n + 1); void mappingsChanged() // the same path, or a first one, can hold new mappings too
   }
 
   // any mod by its .utoc, ticked: one in the list is just ticked, any other joins it under Chosen files

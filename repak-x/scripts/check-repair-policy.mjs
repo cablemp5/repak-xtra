@@ -26,6 +26,24 @@ const selected = vm.runInNewContext(compile(`${materialPaths}; materialScanPaths
 assert.deepEqual(Array.from(selected), ['ordinary', 'stamped'])
 
 const scanCode = source('src/custom/brokenMods.ts')
+{
+  const src = source('src/custom/vfx/VfxUpdaterWindow.tsx')
+  const body = compile(src.slice(src.indexOf('const automatic = !scanning'), src.indexOf('const failedNow =', src.indexOf('const automatic = !scanning'))))
+  for (const edits of [0, 1]) {
+    const previous = new Map([['waiting', 1]]), selected = []
+    const ctx = {
+      list: [{ path: 'waiting' }], scanning: { current: true }, incomplete: false, pickEditsRef: { current: edits },
+      failed: false, seeded: { current: true }, waitsRef: { current: previous }, autoWaits: { current: previous },
+      nowWaits: new Map(), n: new Set(['waiting']), norm: p => p, rowKey: m => m.path,
+      pick: keys => selected.push(...keys), setWaits: value => { ctx.waitsRef.current = value },
+    }
+    vm.runInNewContext(body, { ...ctx })
+    assert.deepEqual(selected, [])
+    ctx.scanning.current = false
+    vm.runInNewContext(body, { ...ctx })
+    assert.deepEqual(selected, edits ? [] : ['waiting'], 'only an untouched selection gains newly eligible mods after the scan')
+  }
+}
 assert.match(scanCode, /scans\(v, m, materials,.*deep\(materials,/s)
 assert.match(scanCode, /'xtra_vfx_check_scan', \{ modPaths: materials, defer: true/)
 // Each render has a separate closure. Only changed dependencies replace the memoized callback.

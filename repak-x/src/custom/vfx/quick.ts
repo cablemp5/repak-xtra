@@ -5,7 +5,7 @@ import { emit } from '@tauri-apps/api/event'
 import { scanPending } from '../scanProgress'
 import type { useAlert } from '../../components/AlertHandler'
 import { opText, runOp } from '../opDialogs'
-import { ENCRYPTED, devSeed, rawVerdictOf, verdictLabel, verdictOf, verdictsChanged } from '../brokenMods'
+import { ENCRYPTED, devSeed, mappingsChanged, rawVerdictOf, verdictLabel, verdictOf, verdictsChanged } from '../brokenMods'
 import { noticeKey, reasonHash } from '../updateDismiss'
 import { modKey, nameKey, renameModKey } from '../loadoutStore'
 import { renameSource } from '../nexusSource'
@@ -60,7 +60,9 @@ async function findUsmap(): Promise<string | null> {
   const set = await invoke<{ usmapPath?: string | null }>('vfx_get_settings').then(s => s?.usmapPath ?? null).catch(() => null)
   if (set && await invoke<boolean>('vfx_usmap_exists', { path: set }).catch(() => false)) return set
   const r = await invoke<{ localPath?: string | null; skipped?: boolean }>('vfx_check_usmap_update', { force: false }).catch(() => null)
-  return r?.localPath && !r.skipped ? r.localPath : null
+  if (!r?.localPath || r.skipped) return null
+  void mappingsChanged()
+  return r.localPath
 }
 
 /** Updates one VFX mod in place, with a toast for progress and one for the result. */

@@ -4396,10 +4396,6 @@ function App() {
                   const finishTag = beginTag(trimmed)
                   try { await invoke('add_tag_to_catalog', { tag: trimmed }) }
                   catch (e) {
-                    if (!allTags.includes(trimmed) && pendingTags.current.get(trimmed) === 1) {
-                      setAllTags(prev => prev.filter(t => t !== trimmed))
-                      setFilterTag(t => t === trimmed ? '' : t)
-                    }
                     alert.error('Tag not added', String(e))
                   } finally {
                     finishTag()

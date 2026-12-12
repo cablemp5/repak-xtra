@@ -63,6 +63,7 @@ const subscribe = (l: () => void) => { listeners.add(l); return () => { listener
 /** what changes a verdict without changing a mod's file, so any window sends it and the Library checks again */
 export const VERDICTS_CHANGED = 'xtra-verdicts-changed'
 export const verdictsChanged = () => emit(VERDICTS_CHANGED).catch(() => {})
+export const mappingsChanged = () => emit(VERDICTS_CHANGED, 'mappings').catch(() => {})
 
 /** Scan sends it: the Library runs every check again; force names the mods whose records were dropped and must be read fresh */
 export const VERDICTS_RESCAN = 'xtra-verdicts-rescan'
@@ -89,7 +90,7 @@ let seen: Set<string> | null = null
 /** the game's mappings, fetched one at a time: a resumed run waits for a fetch still downloading, or it uses old ones */
 let fetching: Promise<void> | null = null
 const mappings = () => (fetching ??= invoke<{ updated?: boolean }>('vfx_check_usmap_update', { force: false }).catch(() => null)
-  .then(u => { fetching = null; if (u?.updated) void verdictsChanged() })) // the Library and an open Mod Updater both read them again
+  .then(u => { fetching = null; if (u?.updated) void mappingsChanged() })) // the Library and an open Mod Updater both read them again
 
 /** The records a Mod Updater Scan asked to drop, being dropped: a run waits for it, whichever asked. */
 let forgetting: Promise<unknown> = Promise.resolve()
@@ -113,7 +114,12 @@ const entry = (m: { path: string; modified_date?: number; file_size?: number; fi
 export function useBrokenWatch(mods: { path: string; modified_date?: number; file_size?: number; files_stamp?: string }[]) {
   const key = mods.map(entry).sort().join('\n')
   useEffect(() => {
-    if (!key) { if (seen) seen = new Set(); return } // the last mod went: putting it back counts as new (not the empty list before the first)
+    if (!key) {
+      if (seen) seen = new Set()
+      // A cancelled scan can outlive the last mod. Resume must still release the backend hold.
+      const off = listen(VERDICTS_RESCAN, () => { void releaseScan().then(() => scanEnded(true, false)) })
+      return () => { void off.then(f => f()) }
+    }
     let live = true
     // what this change added or changed waits in `scope` (a second install within the wait below adds to it)
     if (seen) mods.filter(m => !seen!.has(entry(m)) && !isModLoader(m.path)).forEach(m => scope.add(norm(m.path)))
