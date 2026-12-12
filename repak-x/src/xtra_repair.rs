@@ -37,10 +37,20 @@ fn release_build() -> Result<(), String> {
     Ok(())
 }
 
-/// its own name, so an update download of the same version never writes it
-fn installed_zip() -> Result<PathBuf, String> {
+fn installed_zip() -> Result<(String, PathBuf), String> {
     let version = semver::Version::parse(crate::xtra_update::version()).map_err(|e| e.to_string())?;
-    Ok(crate::xtra_updater::update_dir().join(format!("repair-{}", crate::xtra_edition::asset_name(&version))))
+    Ok(repair_names(&crate::xtra_updater::update_dir(), &version))
+}
+
+/// the release asset's published name, and the local copy under its own name so an update download of the same version never writes it
+fn repair_names(dir: &Path, version: &semver::Version) -> (String, PathBuf) {
+    let asset = crate::xtra_edition::asset_name(version);
+    let local = dir.join(format!("repair-{asset}"));
+    (asset, local)
+}
+
+fn asset_url(release: &serde_json::Value, name: &str) -> Option<String> {
+    release["assets"].as_array()?.iter().find(|x| x["name"].as_str() == Some(name))?["browser_download_url"].as_str().map(str::to_string)
 }
 
 /// the SHA-256 the last Check app files verified against the signed checksum; Repair applies only a zip that still has it
@@ -79,8 +89,8 @@ fn compare(zip: &Path, app: &Path) -> Result<(Diff, usize), String> {
     Ok((diff_files(&files, &installed), files.len()))
 }
 
-/// Downloads this version's release zip into the update folder, checked against its published checksum. Returns its SHA-256.
-async fn download(zip: &Path) -> Result<String, String> {
+/// Downloads this version's release zip (`asset`) to `zip`, checked against its published checksum. Returns its SHA-256.
+async fn download(asset: &str, zip: &Path) -> Result<String, String> {
     let client = crate::xtra_update::download_client();
     let tag = format!("{}{}", crate::xtra_edition::TAG_PREFIX, crate::xtra_update::version());
     let offline = |e: reqwest::Error| format!("Could not reach GitHub ({e}). Check your connection and try again.");
@@ -90,9 +100,7 @@ async fn download(zip: &Path) -> Result<String, String> {
         return Err(format!("No release {tag} was found on GitHub ({}).", res.status()));
     }
     let release: serde_json::Value = res.json().await.map_err(|e| e.to_string())?;
-    let name = zip.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-    let url = release["assets"].as_array().and_then(|a| a.iter().find(|x| x["name"].as_str() == Some(name)))
-        .and_then(|x| x["browser_download_url"].as_str()).ok_or(format!("Release {tag} has no {name}."))?.to_string();
+    let url = asset_url(&release, asset).ok_or(format!("Release {tag} has no {asset}."))?;
     let res = client.get(&url).header("User-Agent", "repakxtra").send().await.map_err(offline)?;
     if !res.status().is_success() {
         return Err(format!("The download failed: GitHub returned {}", res.status()));
@@ -117,9 +125,9 @@ async fn download(zip: &Path) -> Result<String, String> {
 #[tauri::command]
 pub async fn xtra_check_app_files() -> Result<Report, String> {
     release_build()?;
-    let zip = installed_zip()?;
+    let (asset, zip) = installed_zip()?;
     crate::ui_log::info("Repair", format!("Checking the app files against release v{}", crate::xtra_update::version()));
-    let hash = download(&zip).await?;
+    let hash = download(&asset, &zip).await?;
     *VERIFIED.lock().unwrap_or_else(|e| e.into_inner()) = Some(hash);
     let (_, app) = app_dir()?;
     let kept = zip.clone();
@@ -136,7 +144,7 @@ pub async fn xtra_check_app_files() -> Result<Report, String> {
 #[tauri::command]
 pub async fn xtra_repair_app_files(app: tauri::AppHandle) -> Result<(), String> {
     release_build()?;
-    let zip = installed_zip()?;
+    let (_, zip) = installed_zip()?;
     if !zip.is_file() {
         return Err("Run Check app files first.".into());
     }
@@ -161,6 +169,17 @@ pub async fn xtra_repair_app_files(app: tauri::AppHandle) -> Result<(), String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_release_is_searched_for_its_published_name_and_the_copy_kept_as_repair() {
+        let v = semver::Version::new(1, 2, 3);
+        let (asset, local) = repair_names(Path::new("U"), &v);
+        assert_eq!(asset, crate::xtra_edition::asset_name(&v));
+        assert_eq!(local, Path::new("U").join(format!("repair-{asset}")));
+        let release = serde_json::json!({ "assets": [{ "name": asset, "browser_download_url": "https://x/a.zip" }] });
+        assert_eq!(asset_url(&release, &asset).as_deref(), Some("https://x/a.zip"));
+        assert_eq!(asset_url(&release, local.file_name().unwrap().to_str().unwrap()), None, "no release publishes the local name");
+    }
 
     fn map<const N: usize>(pairs: [(&str, &str); N]) -> BTreeMap<String, String> {
         pairs.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()
