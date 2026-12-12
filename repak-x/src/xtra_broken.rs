@@ -1476,6 +1476,11 @@ impl Checked {
     fn finding(&self) -> Option<bool> {
         (self.unknown.is_none() && !self.needs_layout_check()).then_some(self.outdated)
     }
+
+    // A current updater stamp suppresses a shader-only verdict below. Still scan its package names.
+    fn report_before_names(&self, stamped: impl FnOnce() -> bool) -> bool {
+        self.finding() == Some(true) && (self.old_layout || !stamped())
+    }
 }
 
 pub(crate) fn materials_current(paks: &Path, toc: &Path) -> bool {
@@ -1896,7 +1901,8 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
                 // a check found it built for an older game version: flagged whatever its date says
                 let record = checked_record(&checked, &companion(&path, "utoc"), game_updated);
                 let found = record.and_then(Checked::finding);
-                if found == Some(true) && !has_fix(&path) {
+                let stamped = || crate::xtra_stamp::of_in(&stamps, &path).is_some_and(|s| s.game_updated >= game_updated);
+                if record.is_some_and(|c| c.report_before_names(stamped)) && !has_fix(&path) {
                     return Some(Verdict {
                         path: p.clone(),
                         kind: "vfx",
@@ -2429,6 +2435,16 @@ mod tests {
         std::fs::write(&store, r#"{"c:/m/a_p.utoc|x":1,"c:/m/a_p.utoc":2,"c:/m/a_p.utoc|9|8|y":3,"c:/m/a_p2.utoc|x":4}"#).unwrap();
         assert_eq!(forget_in(&store, &HashSet::from([checked_key(Path::new(r"C:\m\A_P.utoc"))])), 3);
         assert_eq!(std::fs::read_to_string(&store).unwrap(), r#"{"c:/m/a_p2.utoc|x":4}"#, "a name that only starts the same stays");
+    }
+
+    #[test]
+    fn stamped_shader_findings_still_reach_the_package_check() {
+        let mut c: Checked = serde_json::from_str(r#"{"game":1,"size":2,"modified":3,"outdated":true}"#).unwrap();
+        assert!(c.report_before_names(|| false));
+        assert!(!c.report_before_names(|| true));
+        c.old_layout = true;
+        c.layout_evidence = true;
+        assert!(c.report_before_names(|| true));
     }
 
     #[test]
