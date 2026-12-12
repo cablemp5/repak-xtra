@@ -142,7 +142,7 @@ async function repair(policy, sameParameters = false, scenario = {}) {
   async function invoke(cmd, a = {}, options) {
     calls.push(cmd)
     switch (cmd) {
-      case 'xtra_vfx_source': return a.modPath
+      case 'xtra_vfx_source': return scenario.retained ? 'Original.utoc' : a.modPath
       // a damaged mod whose class-clean original in Recently deleted is a screen shake or FOV slider mod
       case 'xtra_vfx_class_marks': return scenario.protectedOriginal ? (a.modPath === 'Fixture.utoc' ? { 'Marvel/Content/X/MI_A': 'damaged' } : {}) : null
       case 'xtra_vfx_trashed_originals': return scenario.protectedOriginal ? ['Original.utoc'] : []
@@ -159,7 +159,7 @@ async function repair(policy, sameParameters = false, scenario = {}) {
           complete: !scenario.layout, noUsmap: scenario.layout === 'offline' }
       case 'xtra_vfx_stale': return ['NS_Fixture.uasset']
       case 'xtra_vfx_niagara': return { ready: true, files: [{ file: 'NS_Fixture.uasset', error: scenario.niagara === 'rebuilt' ? undefined : 'Fixture omission', edits: 1, retry: scenario.niagara === 'retry' }] }
-      case 'xtra_vfx_detect': return { [dirs.modExtract + '/' + rel + '.uasset']: { kind: 'material_instance', class: 'MaterialInstanceConstant' }, ...(scenario.unreadable ? { [dirs.modExtract + '/' + rel + 'B.uasset']: { kind: 'other', class: null, error: 'Fixture unreadable' } } : {}) }
+      case 'xtra_vfx_detect': return { [dirs.modExtract + '/' + rel + '.uasset']: { kind: scenario.passOnly ? 'other' : 'material_instance', class: 'MaterialInstanceConstant' }, ...(scenario.unreadable ? { [dirs.modExtract + '/' + rel + 'B.uasset']: { kind: 'other', class: null, error: 'Fixture unreadable' } } : {}) }
       // what the copy put in the final folder is what the tool lists back after the rebuild (a copy that lost it: absent)
       case 'vfx_copy_uasset_files': if (scenario.mixed !== 'dropped') copied.push(...a.sourcePaths.map(p => p.replace(a.sourceBaseDir, a.destBaseDir))); return []
       // the raw body is the file's bytes and its path is a header, like the real commands
@@ -171,12 +171,21 @@ async function repair(policy, sameParameters = false, scenario = {}) {
       case 'vfx_convert_json_to_uassets': return [dirs.finalUassets + '/' + rel + '.uasset', ...copied]
       case 'xtra_vfx_verify': return scenario.unverified ? [rel] : []
       case 'vfx_pack_to_iostore': return '/fixture/fixed.utoc'
+      case 'xtra_vfx_verify_names':
+        assert.equal(a.source, 'Fixture.utoc')
+        if (scenario.wrongName) throw Error('Unresolved mismatch')
+        return
       case 'xtra_vfx_names':
         assert.equal(a.source, a.namesOnly ? 'Fixture.utoc' : '/fixture/fixed.utoc')
         if (scenario.nameFailure && a.namesOnly === scenario.current) throw Error('Invalid package name')
-        return !a.namesOnly || Boolean(scenario.wrongName)
+        if (a.outputBase !== dirs.stage + '/fixed') throw Error('Published before verification')
+        return !a.namesOnly || Boolean(scenario.wrongName && (!a.editable || scenario.current))
+      case 'xtra_vfx_export':
+        assert.equal(a.source, dirs.stage + '/fixed.utoc')
+        assert.ok(calls.includes('xtra_vfx_check_bundle') && calls.at(-2) === 'xtra_game_build')
+        return a.outputBase + '.utoc'
       case 'xtra_vfx_check_bundle':
-        assert.equal(a.source, 'Fixture.utoc')
+        assert.equal(a.source, scenario.retained ? 'Original.utoc' : 'Fixture.utoc')
         assert.equal(a.gamePaks, 'fixture')
         if (!scenario.outputDir) assert.equal(a.staged, dirs.stage + '/fixed.utoc')
         assert.deepEqual(Array.from(a.omitted), scenario.niagara && scenario.niagara !== 'rebuilt' ? ['NS_Fixture.uasset'] : [])
@@ -305,6 +314,20 @@ for (const policy of ['strict', 'bestEffort']) {
   assert.equal(late.report.status, 'mappings', `${policy}: an incomplete rebuild with old mappings waits`)
   assert.ok(!late.calls.includes('xtra_vfx_place'))
 }
+for (const retained of [false, true]) {
+  const mixed = await repair('bestEffort', false, { wrongName: true, retained, current: retained })
+  assert.equal(mixed.report.status, 'fixed', mixed.report.error)
+  assert.ok(mixed.calls.includes('xtra_vfx_mod_json'), 'no current shader clearance or a different original requires the material pass')
+}
+for (const failure of [{ missingPackage: true }, { buildMoves: true }]) {
+  const rejected = await repair('bestEffort', false, { ...failure, outputDir: '/export' })
+  assert.equal(rejected.report.status, 'failed')
+  assert.ok(!rejected.calls.includes('xtra_vfx_export') && !rejected.calls.includes('xtra_vfx_place'))
+}
+const unresolved = await repair('bestEffort', true, { wrongName: true, passOnly: true, retained: true })
+assert.ok(unresolved.calls.includes('xtra_vfx_verify_names'), unresolved.report.error)
+assert.equal(unresolved.report.status, 'failed', 'matching parameters cannot clear a known name fault')
+assert.ok(!unresolved.calls.includes('xtra_vfx_no_update'))
 const names = await repair('strict', true, { current: true, wrongName: true })
 assert.equal(names.report.status, 'fixed', names.report.error)
 assert.ok(!names.calls.includes('vfx_pack_to_iostore') && names.calls.includes('xtra_vfx_place'))

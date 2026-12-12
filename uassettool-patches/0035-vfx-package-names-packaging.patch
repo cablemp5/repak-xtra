@@ -44,7 +44,7 @@
 +                    byte[] data = Expected(id);
                      if (id.ChunkType == EIoChunkType.ContainerHeader) writer.WriteChunkUncompressed(id, data);
                      else writer.WriteChunk(id, reader.GetChunkPath(id), data);
-@@ -58,8 +72,56 @@
+@@ -58,8 +72,61 @@
 -                if (!reader.ReadChunk(id).AsSpan().SequenceEqual(verify.ReadChunk(id)))
 +                if (!Expected(id).AsSpan().SequenceEqual(verify.ReadChunk(id)))
                      throw new InvalidDataException("Decrypted container changed a chunk payload.");
@@ -63,6 +63,11 @@
 +        var pending = mod.GetChunks().Where(id => id.ChunkType == EIoChunkType.ExportBundleData &&
 +            Regex.IsMatch(mod.GetChunkPath(id)!, @"_[0-9]+\.uasset$", RegexOptions.IgnoreCase)).ToHashSet();
 +        var files = Directory.GetFiles(game, "*.utoc")
++            .Where(f =>
++            {
++                string n = Path.GetFileName(f).ToLowerInvariant();
++                return n.StartsWith("pakchunk") || n.StartsWith("patch_") || n == "global.utoc";
++            })
 +            .OrderByDescending(f => f.EndsWith("_P.utoc", StringComparison.OrdinalIgnoreCase))
 +            .ThenByDescending(f => Regex.Replace(f, "[0-9]+", m => m.Value.PadLeft(20, '0')), StringComparer.OrdinalIgnoreCase).ToArray();
 +        if (files.Length == 0) throw new InvalidDataException("No game containers found.");

@@ -225,11 +225,19 @@ async fn check_in(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, wo
     }
     // classes come from the listing where the name does not tell, run off the async workers
     let (p, u, f) = (paks.to_path_buf(), utoc.clone(), details.files.clone());
-    let Some((mics, all_known)) = tauri::async_runtime::spawn_blocking(move || {
-        if crate::xtra_vfx_names::mismatch(&p, &u, &f)? { return Ok::<_, String>(None); }
-        Ok(Some(crate::xtra_broken::material_instances(&p, &u, &f)))
-    }).await.map_err(|e| e.to_string())?? else {
-        return Ok(VfxCheck { verdict: "outdated", why: Some("names"), ..none() });
+    let (names, (mics, all_known)) = tauri::async_runtime::spawn_blocking(move || {
+        (crate::xtra_vfx_names::mismatch(&p, &u, &f), crate::xtra_broken::material_instances(&p, &u, &f))
+    }).await.map_err(|e| e.to_string())?;
+    let checked = |materials: VfxCheck| {
+        if materials.verdict == "outdated" { return Ok(materials); }
+        match names {
+            Ok(true) => Ok(VfxCheck { verdict: "outdated", why: Some("names"), ..materials }),
+            Ok(false) => Ok(materials),
+            Err(e) => {
+                log::warn!("Package names not checked: {e}");
+                Ok(VfxCheck { verdict: "unknown", why: Some("names_unread"), ..materials })
+            }
+        }
     };
     let all_known = all_known && !details.unlisted;
     if mics.is_empty() {
@@ -240,11 +248,12 @@ async fn check_in(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, wo
         if details.unlisted {
             return Ok(VfxCheck { verdict: "unknown", why: Some("classes"), ..none() }); // nothing is kept of it
         }
-        return Ok(no_materials(game, &utoc, crate::xtra_uat_cli::stamp_of(&was), all_known));
+        return checked(no_materials(game, &utoc, crate::xtra_uat_cli::stamp_of(&was), all_known));
     }
     let rels = extract(paks, Some(&utoc), &filters_of(&mics, &details.files), &work.join("mod")).await?;
     // never deferred: none is a mod that was replaced meanwhile
-    finish(mod_path, usmap, mods_dir, paks, work, bases, &details.files, all_known, &rels, deep, false, &was, !details.unlisted, build, None).await?.ok_or_else(|| CHANGED.to_string())
+    let materials = finish(mod_path, usmap, mods_dir, paks, work, bases, &details.files, all_known, &rels, deep, false, &was, !details.unlisted, build, None).await?.ok_or_else(|| CHANGED.to_string())?;
+    checked(materials)
 }
 
 const CHANGED: &str = "The mod or the game changed while it was checked. Check it again.";

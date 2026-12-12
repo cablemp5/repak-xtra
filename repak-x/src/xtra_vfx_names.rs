@@ -3,7 +3,7 @@ use crate::xtra_iostore_read::{aes_key, numbered_package, Index};
 use crate::xtra_uat_cli::{files_of, Files};
 use std::path::{Path, PathBuf};
 
-pub(crate) const REASON: &str = "A numbered package name is stored differently from the game's copy. The Mod Updater can correct it.";
+pub(crate) const REASON: &str = "A numbered package name differs from the game's copy. Try the Mod Updater or get a corrected copy from the author.";
 
 // Independent of the shader check and update stamp. Both can be current on an affected mod.
 pub(crate) fn mismatch(paks: &Path, toc: &Path, files: &[String]) -> Result<bool, String> {
@@ -13,7 +13,7 @@ pub(crate) fn mismatch(paks: &Path, toc: &Path, files: &[String]) -> Result<bool
     if !files.iter().any(|p| numbered_package(p)) || !toc.is_file() { return Ok(false); }
     let before = files_of(toc).ok_or("Could not read the mod's container")?;
     let key = aes_key();
-    let game = Index::game(paks, &key)?;
+    let game = Index::stock(paks, &key)?;
     let cache = || CACHE.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((parts, generation, wrong)) = cache().as_ref().and_then(|m| m.get(toc)) {
         if parts == &before && *generation == game.generation() { return Ok(*wrong); }
@@ -26,7 +26,7 @@ pub(crate) fn mismatch(paks: &Path, toc: &Path, files: &[String]) -> Result<bool
 
 pub(crate) fn verify(paks: &Path, toc: &Path) -> Result<(), String> {
     let key = aes_key();
-    if Index::game(paks, &key)?.wrong_package_name(toc, &key)? {
+    if Index::stock(paks, &key)?.wrong_package_name(toc, &key)? {
         return Err("The update still has a different package name from the game's copy.".into());
     }
     Ok(())
@@ -46,8 +46,8 @@ fn repair(paks: &Path, toc: &Path, out: &Path) -> Result<(), String> {
 fn stage(paks: &Path, source: &Path, out: &Path, names_only: bool) -> Result<bool, String> {
     let toc = companion(source, "utoc");
     let key = aes_key();
-    let wrong = Index::game(paks, &key)?.wrong_package_name(&toc, &key)?;
-    if names_only && (!wrong || crate::xtra_broken::needs_material_update(paks, &toc)) { return Ok(false); }
+    let wrong = Index::stock(paks, &key)?.wrong_package_name(&toc, &key)?;
+    if names_only && !wrong { return Ok(false); }
     let mut mains = bundle_files(&owner(source).ok_or("Ambiguous mod name")?).into_iter().filter(|p| is_main(p));
     let pak = mains.next().ok_or("Missing companion .pak")?;
     if mains.next().is_some() { return Err("Multiple companion .pak files".into()); }
@@ -62,22 +62,52 @@ fn stage(paks: &Path, source: &Path, out: &Path, names_only: bool) -> Result<boo
         }
     }
     std::fs::copy(pak, companion(&staged, "pak")).map_err(io)?;
+    publish(&staged, out)?;
+    Ok(true)
+}
+
+fn publish(staged: &Path, out: &Path) -> Result<(), String> {
     let mut moves = Vec::new();
     for ext in ["ucas", "utoc", "pak"] {
         let dest = companion(out, ext);
         crate::xtra_lock::output(&dest).map_err(crate::xtra_ops::refusal)?;
-        moves.push((companion(&staged, ext), dest));
+        moves.push((companion(staged, ext), dest));
     }
-    crate::xtra_bundle::move_all(&moves)?;
-    Ok(true)
+    crate::xtra_bundle::move_all(&moves)
 }
 
 #[tauri::command]
-pub async fn xtra_vfx_names(game_paks: String, source: String, output_base: String, names_only: bool) -> Result<bool, String> {
+pub async fn xtra_vfx_names(game_paks: String, source: String, output_base: String, names_only: bool, editable: bool) -> Result<bool, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        if names_only && editable && !crate::xtra_broken::materials_current(Path::new(&game_paks), &companion(Path::new(&source), "utoc")) {
+            return Ok(false);
+        }
         let out = PathBuf::from(format!("{output_base}.utoc"));
         crate::xtra_lock::output(&out).map_err(crate::xtra_ops::refusal)?;
         stage(Path::new(&game_paks), Path::new(&source), &out, names_only)
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn xtra_vfx_verify_names(game_paks: String, source: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        verify(Path::new(&game_paks), &companion(Path::new(&source), "utoc"))
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn xtra_vfx_export(source: String, output_base: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let out = PathBuf::from(format!("{output_base}.utoc"));
+        let io = |e: std::io::Error| e.to_string();
+        crate::xtra_lock::output(&out).map_err(crate::xtra_ops::refusal)?;
+        let dir = tempfile::tempdir_in(out.parent().ok_or("Missing output folder")?).map_err(io)?;
+        let staged = dir.path().join("checked.utoc");
+        for ext in ["ucas", "utoc", "pak"] {
+            std::fs::copy(companion(Path::new(&source), ext), companion(&staged, ext)).map_err(io)?;
+        }
+        publish(&staged, &out)?;
+        Ok(out.to_string_lossy().into_owned())
     }).await.map_err(|e| e.to_string())?
 }
 
@@ -88,6 +118,13 @@ fn repairs_only_the_package_names() {
     let paks = path("REPAKXTRA_PAKS");
     let toc = path("REPAKXTRA_VFX_UTOC");
     let tmp = tempfile::tempdir().unwrap();
+    let fresh = tmp.path().join("unrecorded.utoc");
+    for ext in ["ucas", "utoc", "pak"] {
+        std::fs::copy(companion(&toc, ext), companion(&fresh, ext)).unwrap();
+    }
+    assert!(!tauri::async_runtime::block_on(xtra_vfx_names(
+        paks.display().to_string(), fresh.display().to_string(), tmp.path().join("unchecked").display().to_string(), true, true
+    )).unwrap());
     let out = tmp.path().join("repair.utoc");
     assert!(stage(&paks, &toc, &out, true).unwrap());
     verify(&paks, &out).unwrap();

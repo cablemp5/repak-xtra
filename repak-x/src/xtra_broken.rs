@@ -1478,8 +1478,9 @@ impl Checked {
     }
 }
 
-pub(crate) fn needs_material_update(paks: &Path, toc: &Path) -> bool {
-    checked_record(&load_checked(&checked_store()), toc, game_updated(paks)).and_then(Checked::finding) == Some(true)
+pub(crate) fn materials_current(paks: &Path, toc: &Path) -> bool {
+    let game = game_updated(paks);
+    game != 0 && checked_record(&load_checked(&checked_store()), toc, game).and_then(Checked::finding) == Some(false)
 }
 
 fn checked_store() -> PathBuf {
@@ -1935,11 +1936,17 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
                 };
                 let check_names = !facts.fixed && (vfx || facts.materials || details.files.iter().any(|f| is_niagara(&match_key(f))));
                 let verdict = judge_checked(p, facts, &game, record.and_then(|c| c.unknown.as_deref()));
-                if check_names && !verdict.as_ref().is_some_and(|v| v.crash || v.kind == "broken" || v.kind == "risky") {
+                if check_names && verdict.as_ref().is_none_or(|v| !v.crash && matches!(v.kind, "vfx" | "unknown")) {
                     match crate::xtra_vfx_names::mismatch(&paks, &utoc, &details.files) {
-                        Ok(true) => return Some(Verdict { path: p.clone(), kind: "vfx", reason: crate::xtra_vfx_names::REASON.into(),
-                            stale_niagara: 0, usmap_wait: 0, off_only: false, crash: false }),
-                        Err(_) => { incomplete.insert(p.as_str()); }
+                        Ok(true) => {
+                            let mut v = verdict.unwrap_or_else(|| Verdict { path: p.clone(), kind: "vfx", reason: String::new(),
+                                stale_niagara: 0, usmap_wait: 0, off_only: false, crash: false });
+                            v.kind = "vfx";
+                            if !v.reason.is_empty() { v.reason.push(' '); }
+                            v.reason.push_str(crate::xtra_vfx_names::REASON);
+                            return Some(v);
+                        }
+                        Err(e) => log::warn!("Package names not checked for {}: {e}", utoc.display()),
                         Ok(false) => {}
                     }
                 }
@@ -1966,7 +1973,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
             if v.kind == "unknown" && made.is_some() { return false; }
             v.kind != "vfx"
                 || v.reason == ENCRYPTED // an update kept encrypted (Keep mods encrypted) is still encrypted
-                || v.reason == crate::xtra_vfx_names::REASON
+                || v.reason.ends_with(crate::xtra_vfx_names::REASON)
                 || can_finish(p)
                 || crate::xtra_niagara::known_old_layout(p, &niagara_layouts)
                 || checked_record(&checked, &utoc, game_updated).is_some_and(|c| c.finding() == Some(true) && c.old_layout)

@@ -691,6 +691,16 @@ impl Index {
         Self::game_in(&GAME, paks, key, &|utocs, key| Index::open(utocs, key))
     }
 
+    /// A loose mod in Paks must never supply its own reference name.
+    pub(crate) fn stock(paks: &Path, key: &[u8; 32]) -> Result<Arc<Index>, String> {
+        static STOCK: Mutex<Kept> = Mutex::new(None);
+        Self::game_in(&STOCK, paks, key, &|paths, key| {
+            let mut files = paths.iter().filter(|p| p.file_name().is_some_and(|n| crate::xtra_broken::is_game_container(&n.to_string_lossy()))).peekable();
+            if files.peek().is_none() { return Err("No stock game containers found".into()); }
+            Index::open(files, key)
+        })
+    }
+
     /// Kept per game_generation: an index whose files changed while it was opened is neither kept nor handed out.
     fn game_in(slot: &Mutex<Kept>, paks: &Path, key: &[u8; 32], open: &Opener<'_>) -> Result<Arc<Index>, String> {
         // a failure from a moment's lock on a file is tried again after this
@@ -1337,6 +1347,19 @@ pub(crate) mod tests {
 
     fn opened(utocs: &[PathBuf], key: &[u8; 32]) -> Result<Index, String> {
         Index::open(utocs, key)
+    }
+
+    #[test]
+    fn a_loose_mod_cannot_supply_the_stock_reference() {
+        let tmp = tempfile::tempdir().unwrap();
+        for (stem, bytes) in [("Patch_-Windows_1_P", b"original"), ("zz_Mod_9999999_P", b"override")] {
+            let toc = write(tmp.path(), &made(bytes, 64));
+            for ext in ["utoc", "ucas"] {
+                std::fs::rename(toc.with_extension(ext), tmp.path().join(format!("{stem}.{ext}"))).unwrap();
+            }
+        }
+        assert_eq!(Index::game(tmp.path(), &[0; 32]).unwrap().package("/Game/a", &[0; 32]).unwrap(), b"override");
+        assert_eq!(Index::stock(tmp.path(), &[0; 32]).unwrap().package("/Game/a", &[0; 32]).unwrap(), b"original");
     }
 
     #[test]
