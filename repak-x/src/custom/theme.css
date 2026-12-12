@@ -1739,7 +1739,7 @@ html[data-motion="off"] .t-acc-panel, html[data-motion="off"] .t-acc-panel-inner
   border: 1px solid rgba(255, 255, 255, 0.12) !important; color: var(--text-primary) !important; opacity: 0; transition: opacity 0.15s ease, background 0.15s ease; }
 .lo-media:hover .lo-media-remove, .lo-media-remove:focus-visible { opacity: 1; }
 .lo-media-remove:hover { background: rgba(10, 11, 14, 0.85) !important; }
-/* Home: collection names and card titles show their pencil at all times, muted */
+/* Home: collection names show their pencil at all times, muted */
 .lo-group-pen { width: 24px; height: 24px !important; }
 .lo-card-name { display: flex; align-items: center; gap: 2px; min-width: 0; }
 /* Credits: third-party avatars without their saturated colors (one is red) */
