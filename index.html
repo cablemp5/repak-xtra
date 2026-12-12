@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; connect-src https://discord.com https://api.github.com; font-src 'self'; img-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>repakxtra, the free mod manager for Marvel Rivals</title>
+<meta name="description" content="repakxtra, a free and open source mod manager for Marvel Rivals. Loadouts, mod previews rendered on their hero, a Mod Updater for game patches, and conflict and crash checks.">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#07060a">
+<meta name="referrer" content="no-referrer">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="repakxtra">
+<meta property="og:title" content="repakxtra, the free mod manager for Marvel Rivals">
+<meta property="og:description" content="Free and open source. Loadouts, mod previews rendered on their hero, a Mod Updater for game patches, and conflict and crash checks.">
+<meta name="twitter:card" content="summary">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/Geist-Variable.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="stylesheet" href="styles.css?v=52">
+<script src="site.js?v=15" defer></script>
+</head>
+<body class="xt-page">
+<svg class="sprite" aria-hidden="true">
+  <symbol id="i-discord" viewBox="0 0 24 24"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></symbol>
+  <symbol id="i-github" viewBox="0 0 24 24"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></symbol>
+  <symbol id="i-windows" viewBox="0 0 24 24"><path d="M0 3.449 9.75 2.1v9.451H0m10.949-9.602L24 0v11.4H10.949M0 12.6h9.75v9.451L0 20.699M10.949 12.6H24V24l-12.9-1.801"/></symbol>
+<symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="7" r="4.5"/><path d="M3.5 21.5a8.5 8 0 0 1 17 0z"/></symbol></svg>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap">
+    <a class="wm" href="./" aria-label="repakxtra home">repak<b>xtra</b></a>
+    <nav aria-label="Sections">
+      <a href="#get">Features</a>
+      <a href="#install">Get started</a>
+      <a href="#faq">FAQ</a>
+    </nav>
+    <a class="mark-link" href="https://discord.gg/C7geHdWBP5" aria-label="Discord server"><svg class="mk"><use href="#i-discord"/></svg></a>
+    <a class="mark-link" href="https://github.com/cablemp5/repak-xtra" aria-label="repakxtra on GitHub"><svg class="mk"><use href="#i-github"/></svg></a>
+    <a class="buy buy-sm" href="https://github.com/cablemp5/repak-xtra/releases/latest"><span class="buy-label">Download</span></a>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="wrap">
+      <div class="hero-row">
+        <h1 id="hero-title">Marvel Rivals modding made braindead easy.</h1>
+        <div class="hero-side">
+          <p class="pitch">Group your mods into loadouts, see every skin on its hero before you play, and fix the mods a game update broke.</p>
+          <div class="actions">
+            <a class="buy" href="https://github.com/cablemp5/repak-xtra/releases/latest"><svg class="mk"><use href="#i-windows"/></svg><span class="buy-label">Download repakxtra</span></a>
+            <a class="free" href="https://github.com/cablemp5/repak-xtra"><svg class="mk"><use href="#i-github"/></svg>View the source<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg></a>
+          </div>
+          <p class="note"><svg class="mk"><use href="#i-windows"/></svg><span>Windows 10 or 11. Free and open source, <span class="nw">no account.</span></span></p>
+          <ul class="nums live" role="list">
+            <li data-live="downloads"><a class="pill" href="https://github.com/cablemp5/repak-xtra/releases"><svg class="mk"><use href="#i-github"/></svg><b></b>downloads</a></li>
+            <li data-live="members"><a class="pill" href="https://discord.gg/C7geHdWBP5"><svg class="mk"><use href="#i-discord"/></svg><b></b>members</a></li>
+            <li data-live="online"><span class="pill"><svg class="mk"><use href="#i-user"/></svg><b></b>online now</span></li>
+          </ul>
+        </div>
+      </div>
+      <div class="hero-media">
+        <figure class="shot"><img class="shot-img" src="screenshots/xtra/library.webp" width="1400" height="950" alt="The Library in repakxtra with a full mod list"></figure>
+      </div>
+    </div>
+  </section>
+
+  <section class="get" id="get" aria-labelledby="get-title">
+    <div class="wrap">
+      <h2 id="get-title">What makes repak<b class="xt">xtra</b> special?</h2>
+      <article class="row chap">
+        <div class="row-text"><p class="stepn">01</p><h3>Switch a whole look with one click</h3><p>A loadout groups a hero's mods behind one switch. Sort loadouts into collections, pin them to Ctrl+1 to Ctrl+9, and export one as a zip.</p></div>
+        <div class="row-media rv"><figure class="shot"><img loading="lazy" class="shot-img" src="screenshots/xtra/loadout-page.webp" width="1400" height="950" alt="A loadout's page in repakxtra with its preview, its mods, and the mods to add"></figure></div>
+      </article>
+      <article class="row chap flip">
+        <div class="row-text"><p class="stepn">02</p><h3>Sort a messy mods folder in one click</h3><p>Smart loadouts groups every loose mod by look. A skin's mesh, effects, icons, and textures become one loadout, filed under its hero.</p></div>
+        <div class="row-media rv"><figure class="shot"><img loading="lazy" class="shot-img" src="screenshots/xtra/smart-loadouts.webp" width="1400" height="950" alt="Smart loadouts in repakxtra listing the loadouts it found"></figure></div>
+      </article>
+      <article class="row chap">
+        <div class="row-text"><p class="stepn">03</p><h3>See every mod on its hero</h3><p>Skins render in the lobby pose with the mod's own materials. Rotate in 3D plays the lobby idle with hair and cloth physics, and emotes get a looping clip with sound.</p></div>
+        <div class="row-media rv"><!-- TODO: video. Save it as public/media/xtra-rotate.mp4 (1600 by 1000 px) and replace the shot-slot div below with:
+             <video class="shot-img" src="media/xtra-rotate.mp4" width="1600" height="1000" autoplay muted loop playsinline preload="metadata" aria-label="A modded skin turning in 3D in repakxtra's preview"></video> -->
+<figure class="shot">
+          <div class="shot-slot">
+            <p>Video to add: Rotate in 3D on a modded skin</p>
+            <p class="mono">public/media/xtra-rotate.mp4</p>
+          </div>
+        </figure></div>
+      </article>
+      <article class="row chap flip">
+        <div class="row-text"><p class="stepn">04</p><h3>Fix the mods a patch broke</h3><p>A game update can break VFX, material, UI, emote, and KO prompt mods. The Mod Updater rebuilds them on the new game files, many at once, and keeps their names and loadouts.</p></div>
+        <div class="row-media rv"><figure class="shot"><img loading="lazy" class="shot-img" src="screenshots/xtra/mod-updater.webp" width="1400" height="950" alt="The Mod Updater in repakxtra with four mods ticked under Needs an update"></figure></div>
+      </article>
+      <article class="row chap">
+        <div class="row-text"><p class="stepn">05</p><h3>Find the mod that clashes or crashes</h3><p>Check Conflicts groups mods that change the same files. After a crash, See suspects lists the mods involved, and Find the crashing mod narrows it to one in a few launches.</p></div>
+        <div class="row-media rv"><figure class="shot"><img loading="lazy" class="shot-img" src="screenshots/xtra/conflicts.webp" width="1400" height="950" alt="Check Conflicts in repakxtra showing two groups of clashing mods"></figure></div>
+      </article>
+      <article class="row chap flip">
+        <div class="row-text"><p class="stepn">06</p><h3>Make your own KO prompt</h3><p>The KO Editor recolors a hero's KO prompt and installs it as a mod.</p></div>
+        <div class="row-media rv"><!-- TODO: screenshot. Save it as public/screenshots/xtra/ko-editor.webp (1600 by 1000 px) and replace the shot-slot div below with:
+             <img class="shot-img" src="screenshots/xtra/ko-editor.webp" width="1600" height="1000" alt="The KO Editor in repakxtra with a recolored KO prompt"> -->
+<figure class="shot">
+          <div class="shot-slot">
+            <p>Screenshot to add: the KO Editor with a recolored prompt</p>
+            <p class="mono">public/screenshots/xtra/ko-editor.webp</p>
+          </div>
+        </figure></div>
+      </article>
+      <article class="row chap">
+        <div class="row-text"><p class="stepn">07</p><h3>Swap the game's sounds for your own</h3><p>Sound Editor replaces 149 game sounds: hit and kill sounds, killstreaks, the announcer, and every hero's ult voice lines. Drop a file on a slot, play the game's sound next to it, and Make mod installs them all as one mod. Merge sounds combines two sound mods that change the same sounds.</p></div>
+        <div class="row-media rv"><!-- TODO: screenshot. Save it as public/screenshots/xtra/sound-editor.webp (1600 by 1000 px) and replace the shot-slot div below with:
+             <img class="shot-img" src="screenshots/xtra/sound-editor.webp" width="1600" height="1000" alt="Sound Editor in repakxtra with custom sounds in the Killstreaks group"> -->
+<figure class="shot">
+          <div class="shot-slot">
+            <p>Screenshot to add: Sound Editor with a few slots filled</p>
+            <p class="mono">public/screenshots/xtra/sound-editor.webp</p>
+          </div>
+        </figure></div>
+      </article>
+    </div>
+  </section>
+
+  <section class="band" id="extras" aria-labelledby="extras-title">
+    <div class="wrap">
+      <div><h2 id="extras-title">Small tools that save a patch day</h2><p class="sec-lead">Backups put your mods back after a Steam verify, and deleted mods wait 7 days before they are gone.</p></div>
+      <ul class="nums" role="list"><li><span class="pill">Backups</span></li><li><span class="pill">Recently deleted</span></li><li><span class="pill">Ban risk check</span></li><li><span class="pill">Galacta Converter</span></li><li><span class="pill">Sound packs</span></li><li><span class="pill">Keyboard shortcuts</span></li></ul>
+    </div>
+  </section>
+
+  <section class="faq-sec" id="faq" aria-labelledby="faq-title">
+    <div class="wrap faq-grid">
+      <div>
+        <h2 id="faq-title">FAQ</h2>
+        <p class="sub">Something else? Ask in the <a href="https://discord.gg/C7geHdWBP5">Discord</a> or open an issue on <a href="https://github.com/cablemp5/repak-xtra/issues">GitHub</a>.</p>
+      </div>
+      <div class="faq">
+        <details id="install">
+          <summary>How do I get started?<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+          <div class="a">
+            <ol>
+              <li>Download the file ending in <code>-windows-setup.exe</code> from the <a href="https://github.com/cablemp5/repak-xtra/releases/latest">newest release</a>.</li>
+              <li>Close Marvel Rivals and run the setup. It needs no admin rights.</li>
+              <li>Click Set up repakxtra. In about two minutes it finds the game, installs the signature bypass and Project Galacta, and adds your first mod as a loadout.</li>
+              <li>Click Launch. Your mods load with the game.</li>
+            </ol>
+            <a class="buy buy-sm" href="https://github.com/cablemp5/repak-xtra/releases/latest"><svg class="mk"><use href="#i-windows"/></svg><span class="buy-label">Download repakxtra</span></a>
+          </div>
+        </details>
+        <details>
+          <summary>Is it really free?<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+          <div class="a">
+            <p>Yes. repakxtra is open source under the GPL-3.0 license, with no account, key, or ads.</p>
+          </div>
+        </details>
+        <details id="risk">
+          <summary>Can using mods get my account in trouble?<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+          <div class="a">
+            <p><strong>It can.</strong> Any mod can trip the game's anti-cheat, so use mods only if you accept that risk. The app puts a Ban risk badge on files known to trip it, but it cannot make any mod safe.</p>
+          </div>
+        </details>
+        <details>
+          <summary>Do previews need anything extra?<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+          <div class="a">
+            <p>Previews need the free preview kit and Blender. Setup, then Mod previews, installs both in one click.</p>
+          </div>
+        </details>
+        <details>
+          <summary>Who made it?<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+          <div class="a">
+            <p>repakxtra is a fork of <a href="https://github.com/X-zant/Repak-X">Repak X</a> by Xzant and Saturn. Installing, conflict checks, the Asset Explorer, and the rest of the core are their work.</p>
+          </div>
+        </details>
+        <details>
+          <summary>Will Windows warn about the app?<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+          <div class="a">
+            <p>It may, because the app is not code-signed yet. If Windows SmartScreen stops the installer, click More info, then Run anyway. If your antivirus blocks the app, add an exception for its folder (<code>%LOCALAPPDATA%\Programs\repakxtra</code>).</p>
+          </div>
+        </details>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <a class="wm" href="./">repak<b>xtra</b></a>
+    <nav aria-label="Footer">
+      <a href="https://github.com/cablemp5/repak-xtra"><svg class="mk"><use href="#i-github"/></svg>Source on GitHub</a>
+      <a href="https://github.com/cablemp5/repak-xtra/releases">Releases</a>
+      <a href="https://discord.gg/C7geHdWBP5"><svg class="mk"><use href="#i-discord"/></svg>Join the Discord</a>
+      <a href="https://github.com/cablemp5/repak-xtra/blob/main/LICENSE">GPL-3.0 license</a>
+    </nav>
+    <p>repakxtra is a fork of Repak X by Xzant and Saturn. It is not made by, endorsed by, or connected to the makers of Marvel Rivals. This page asks Discord and GitHub for its public counts and uses no cookies, analytics, or trackers.</p>
+  </div>
+</footer>
+</body>
+</html>
