@@ -6,8 +6,8 @@ export const REPAKXTRA_VERSION = '1.0.2'
 export const BUILD: 'dev' | 'test' | '' = import.meta.env.DEV ? 'dev' : import.meta.env.VITE_REPAKXTRA_TEST === '1' ? 'test' : ''
 if (BUILD) document.documentElement.dataset.build = BUILD
 
-/** The header's and Credits' version line: "v0.3.1 by cable" (dev and test copies add "dev build" or "test build"). */
-export const versionTag = () => `v${REPAKXTRA_VERSION}${BUILD ? ` ${BUILD} build` : ''} by cable`
+/** The header's and Credits' version line: "v0.3.1 by cable" (dev and test copies add "dev build" or "test build", unless Release look is on). */
+export const versionTag = () => `v${REPAKXTRA_VERSION}${BUILD && document.documentElement.dataset.build === BUILD ? ` ${BUILD} build` : ''} by cable`
 
 /** the newest app release from the GitHub list, since releases/latest skips pre-releases and the list does not */
 export async function latestRelease(): Promise<{ tag_name: string; body?: string } | null> {

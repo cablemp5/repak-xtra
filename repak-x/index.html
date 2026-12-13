@@ -208,6 +208,7 @@
     // repakxtra: test and dev copies mark the splash like the header (custom/version.ts). Vite fills in %MODE% and
     // %VITE_REPAKXTRA_TEST% when it serves or builds this page (an unset one stays as written, so it never matches)
     var BUILD = '%MODE%' === 'development' ? 'dev' : '%VITE_REPAKXTRA_TEST%' === '1' ? 'test' : '';
+    if (BUILD === 'test' && localStorage.getItem('repakxtra.releaseLook') === '1') BUILD = ''; // Settings > Release look (custom/uiPrefs.tsx)
     if (BUILD) {
       document.documentElement.setAttribute('data-build', BUILD);
       document.querySelector('.splash-build').textContent = BUILD + ' build';
