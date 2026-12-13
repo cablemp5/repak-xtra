@@ -1,5 +1,6 @@
 - Fixed scans missing VFX mods that store numbered package names differently from the game and taught the Mod Updater to correct them
 - Fixed stale VFX checks after game or mod files changed. The Library rescans VFX mods once after upgrading. Older repairs may lose the Updated tag or show Safety unknown until you update them again
+- Removed the yellow dot beside the enabled mod count on Loadouts cards
 - Sped up Library scans and made filters available while the remaining mod details load
 - Reduced repeat file reads during Mod Updater scans and repairs
 - Kept manual selections in Mod Updater as new scan results arrived
