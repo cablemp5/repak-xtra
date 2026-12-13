@@ -88,7 +88,7 @@ export function RendererOptions({ blender, checking, ready, choose, onThree }: {
 
 export function PreviewSelector() {
   const blender = usePreviewChoice() === '1'
-  const { checking, error, choose } = useBlenderCheck()
+  const { checking, error, choose, clearError } = useBlenderCheck()
   const [kit, setKit] = useState<KitStatus | null>()
   useEffect(() => {
     let request = 0
@@ -113,7 +113,7 @@ export function PreviewSelector() {
     <p className="setting-hint">Choose which previews to create and show first. Both versions are kept.</p>
     <div className="segmented-control" role="group" aria-label="Preview renderer" style={{ maxWidth: '520px' }}>
       <button type="button" className={`segment-btn${!blender ? ' active' : ''}`} aria-pressed={!blender}
-        disabled={checking} onClick={() => select(false)}>
+        disabled={checking} onClick={() => { clearError(); select(false) }}>
         <ThreeLogo /> Three.js
       </button>
       <button type="button" className={`segment-btn${blender ? ' active' : ''}`} aria-pressed={blender}

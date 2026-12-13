@@ -13,7 +13,7 @@ if (!$archive) {
         try {
             Invoke-WebRequest -UseBasicParsing "https://github.com/cablemp5/repak-xtra/releases/download/preview-kit-v22/$asset" -OutFile $part
             if ((Get-FileHash -LiteralPath $part).Hash -ne $hash) { throw 'Unexpected preview reader archive.' }
-            [IO.File]::Move($part, $archive, $true)
+            Move-Item -LiteralPath $part -Destination $archive -Force # Windows PowerShell 5.1 has no 3-argument File.Move
         } finally { [IO.File]::Delete($part) }
     }
 }

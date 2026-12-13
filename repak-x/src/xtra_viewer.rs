@@ -194,8 +194,11 @@ pub fn viewer_state(key: String, paths: Vec<String>) -> &'static str {
     if none.is_file() && (paths.is_empty() || read(none) == stamp_of(&paths)) {
         return "none";
     }
-    let kind = read(dir.join("index.json"))[&key]["kind"].as_str().map(str::to_string).unwrap_or_default();
-    if kind == "overridden" || read(dir.join(format!("{key}.json")))["overridden"] == true {
+    // each renderer keeps its own catalog: the first one that knows this key answers
+    let folders = ["three", "", "blender"].map(|f| dir.join(f));
+    let kind = folders.iter().find_map(|d| read(d.join("index.json"))[&key]["kind"].as_str().map(str::to_string)).unwrap_or_default();
+    let record = folders.iter().map(|d| read(d.join(format!("{key}.json")))).find(|r| !r.is_null()).unwrap_or_default();
+    if kind == "overridden" || record["overridden"] == true {
         return "overridden";
     }
     // the kit already found this mod is no character (or has nothing to show): no 3D either
@@ -203,7 +206,7 @@ pub fn viewer_state(key: String, paths: Vec<String>) -> &'static str {
         return "none";
     }
     // the kit found a character it changes (a mod's preview kind, or a loadout preview's target mesh): none made yet
-    if kind == "character" || read(dir.join(format!("{key}.json")))["target"].is_string() {
+    if kind == "character" || record["target"].is_string() {
         return "character";
     }
     "missing"
@@ -551,6 +554,13 @@ pub(crate) fn texcheck_reasons(mod_paths: &[String]) -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_drawn_poster_lands_where_the_viewer_reads_its_draw() {
+        let key = format!("draw-{}", "a".repeat(32));
+        let read = viewer_path(&format!("draw:{key}"), "poster.png").unwrap();
+        assert_eq!(read, crate::xtra_previews::draw_work_dir().join(format!("{key}.3d")).join("poster.png"));
+    }
 
     #[test]
     fn only_spider_mans_stand_idle_hangs() {

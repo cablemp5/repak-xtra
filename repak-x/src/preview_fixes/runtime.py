@@ -567,8 +567,11 @@ def _build_patched():
 _fp = _fingerprint()
 _cache_dir = Path(os.environ.get("REPAKXTRA_WORK") or (kit / "work")) / "cache"
 _cache_file = _cache_dir / f"mod_previews_{_fp}.py"
-if not _cache_file.is_file() or (not skip_blender_patch and not patched.is_file()):
+_patched_for = runtime / "render_preview.fp"   # the fingerprint render_preview.py and render_anim.py were last written for
+if not _cache_file.is_file() or (not skip_blender_patch and not (patched.is_file() and _patched_for.is_file() and _patched_for.read_text(encoding="utf-8") == _fp)):
     _source = _build_patched()
+    if not skip_blender_patch:
+        _patched_for.write_text(_fp, encoding="utf-8")
     _cache_dir.mkdir(parents=True, exist_ok=True)
     _tmp = _cache_dir / f"mod_previews_{_fp}.{os.getpid()}.tmp"
     _tmp.write_text(_source, encoding="utf-8")

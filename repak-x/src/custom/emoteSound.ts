@@ -105,6 +105,7 @@ export async function playEmoteSound(sound: Sound, loopSeconds: number, introSec
   const node = ctx.createBufferSource()
   node.buffer = loopSeconds > 0 ? fitted(b, introSeconds + loopSeconds) : b
   node.loopStart = introSeconds
+  node.loopEnd = introSeconds + loopSeconds // at 0, Web Audio ignores loopStart and replays the intro each loop
   node.loop = loopSeconds > 0
   const gain = ctx.createGain()
   // 60%: a hover preview, quieter than the game. Ramped in and out: a sound that starts or stops at full level clicks

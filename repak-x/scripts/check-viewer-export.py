@@ -560,6 +560,8 @@ if __name__ == "__main__":
         os.environ["REPAKXTRA_DRAW"] = "three"
         sys.argv.append("--viewer")
         reader = runpy.run_path(str(runtime / "runtime.py"))["main"].__globals__
+        lobby = reader["lobby_export_viewer"]
+        assert reader["_kit_export_viewer"] is lobby and reader["export_viewer"] is not lobby, "a blueprint skin's export wraps the lobby export"
         check_textures(reader, root)
         check_audio(reader, root)
         check_forms(reader, root)

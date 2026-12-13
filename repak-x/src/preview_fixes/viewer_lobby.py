@@ -811,7 +811,13 @@ def _try_cached_prop(work, prop, pkgs, own_mi, tmp):
     return _prop_entry(prop, name, pidle)
 
 
-def export_viewer(work, target, pkgs, meshes, dest):
+def _with_swaps(visible):
+    """A blueprint skin's own materials stand in for its mesh's slots (skin_blueprint.py VIEWER_SWAPS)."""
+    sw = globals().get("VIEWER_SWAPS")
+    return visible | {s.replace(sw["from"], sw["to"]) for s in visible} if sw else visible
+
+
+def lobby_export_viewer(work, target, pkgs, meshes, dest):
     """The 3D viewer's files for one mesh (repakxtra's Rotate in 3D), in dest (written in the work folder, then moved in).
     Caches vanilla .glb meshes, material JSONs and textures in vanilla_dir(work) via link_or_copy, and skips slots that
     scene.ts unconditionally hides (M_Hide, Armour/Armor, Shell, LOD, Rim)."""
@@ -827,7 +833,7 @@ def export_viewer(work, target, pkgs, meshes, dest):
     out = work / "vout"
     if base:
         stage("export")
-        visible = {s for s in glb_materials(base_dir / "model.glb") if s and s != "None" and not viewer_slot_hidden(s)}
+        visible = _with_swaps({s for s in glb_materials(base_dir / "model.glb") if s and s != "None" and not viewer_slot_hidden(s)})
         mat_paths = [p for p in dict.fromkeys([*base["materials"], *own_mi]) if p.rsplit("/", 1)[-1] in visible]
         stage("materials")
         viewer_materials(work, out, mat_paths, pkgs, own_tex)
@@ -848,7 +854,7 @@ def export_viewer(work, target, pkgs, meshes, dest):
     tmp.mkdir(parents=True)
     link_or_copy(glb, tmp / "model.glb")
     named = named_slots(work, out, tmp / "model.glb", lobby, pkgs, tmp, export_mats=False) or {}
-    visible = {s for s in glb_materials(tmp / "model.glb") if s and s != "None" and not viewer_slot_hidden(s)}
+    visible = _with_swaps({s for s in glb_materials(tmp / "model.glb") if s and s != "None" and not viewer_slot_hidden(s)})
     mesh_mats = mesh_material_paths(work, lobby, pkgs)
     mat_paths = [p for p in dict.fromkeys([*mesh_mats, *named.values(), *own_mi]) if p.rsplit("/", 1)[-1] in visible]
     stage("materials")
@@ -965,6 +971,12 @@ def export_viewer(work, target, pkgs, meshes, dest):
     (tmp / "model.json").write_text(json.dumps({**model, **extra}, indent=1), encoding="utf-8")
     viewer_lobby(work, target, tmp, pkgs)
     place_viewer(tmp, dest)
+
+
+if "VIEWER_SWAPS" in globals():
+    _kit_export_viewer = lobby_export_viewer   # skin_blueprint.py's export_viewer, injected first, wraps this one
+else:
+    export_viewer = lobby_export_viewer
 
 
 def cached_idle(work, lobby, pkgs, clips, glb_path, tmp_dir):

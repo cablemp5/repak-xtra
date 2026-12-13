@@ -231,8 +231,9 @@ fn migrate_key_in(dir: &Path, old: &str, new: &str, keep_old: bool) -> Result<Op
     let mut index_val = old_index_bytes
         .as_ref()
         .and_then(|b| serde_json::from_slice::<serde_json::Value>(b).ok());
+    // the new key has previews of its own (another copy, or a leftover): both stay, the rename goes ahead without moving any
     if index_val.as_ref().and_then(|v| v.as_object()).is_some_and(|m| m.contains_key(new)) {
-        return Err(format!("A saved preview already uses {new}. Choose a different name."));
+        return Ok(None);
     }
     const ENDS: [&str; 10] = [".png", ".webp", ".webm", ".effects.webm", ".json", ".3d", ".3d-none.json", ".audio", ".dance", ".dance2"];
     let ours = |rest: &str| {
@@ -248,7 +249,7 @@ fn migrate_key_in(dir: &Path, old: &str, new: &str, keep_old: bool) -> Result<Op
         if !old.eq_ignore_ascii_case(new) && name.get(..new.len()).is_some_and(|s| s.eq_ignore_ascii_case(new))
             && name.get(new.len()..).is_some_and(|r| ours(r))
             && !Path::new(&name).extension().is_some_and(|e| e.eq_ignore_ascii_case("webm")) {
-            return Err(format!("A saved preview already uses {new}. Choose a different name."));
+            return Ok(None);
         }
         let Some(rest) = name.strip_prefix(old).filter(|r| ours(r)) else { continue };
         let to = dir.join(format!("{new}{rest}"));
@@ -582,8 +583,13 @@ pub async fn save_preview_draw_bytes(request: tauri::ipc::Request<'_>) -> Result
             (key, name, bytes)
         }
     };
-    let work = previews_dir().join("work");
+    let work = draw_work_dir();
     crate::blocking(move || write_preview_draw_bytes(&work, &key, &name, &bytes)).await
+}
+
+/// The kit's own WORK folder: REPAKXTRA_WORK (generator_command) plus "work", where three_preview.py stages each draw
+pub(crate) fn draw_work_dir() -> PathBuf {
+    previews_dir().join("work").join("work")
 }
 
 // Only the generator chooses paths. Array messages carry effect frames, then one final poster or error.
@@ -672,7 +678,7 @@ pub fn generate_mod_previews(app: AppHandle, jobs: Vec<(String, String)>, set: O
             static LAST_USMAP_CHECK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
             let prev = LAST_USMAP_CHECK.load(std::sync::atomic::Ordering::Relaxed);
-            if prev == 0 || now.saturating_sub(prev) >= 3600 {
+            if prev == 0 || now.saturating_sub(prev) >= 3600 || app_usmap().is_none() {
                 LAST_USMAP_CHECK.store(now, std::sync::atomic::Ordering::Relaxed);
                 let _ = tauri::async_runtime::block_on(crate::vfx_updater::commands::vfx_check_usmap_update(false));
             }
@@ -1238,12 +1244,12 @@ mod tests {
             std::fs::write(dir.join("Skin.vanilla.png"), "before").unwrap();
         }
         std::fs::write(root.join("blender/index.json"), r#"{"New":{}}"#).unwrap();
-        assert!(migrate_all(root, "Skin", "New", false).is_err());
+        assert!(migrate_all(root, "Skin", "New", false).unwrap().is_none(), "a collision in one folder moves nothing anywhere");
         assert_eq!(catalog(root, false)["files"]["Skin"][2], "three:dance2:Skin");
         std::fs::write(root.join("blender/index.json"), "{}").unwrap();
         let stale = root.join("blender/New@2.png");
         std::fs::write(&stale, "keep").unwrap();
-        assert!(migrate_all(root, "Skin", "New", false).is_err());
+        assert!(migrate_all(root, "Skin", "New", false).unwrap().is_none());
         assert_eq!(std::fs::read_to_string(&stale).unwrap(), "keep");
         std::fs::remove_file(stale).unwrap();
         let change = migrate_all(root, "Skin", "New", false).unwrap().unwrap();
@@ -1312,8 +1318,14 @@ mod tests {
         let d2 = tempfile::tempdir().unwrap();
         std::fs::write(d2.path().join("Skin.png"), "x").unwrap();
         std::fs::write(d2.path().join("index.json"), r#"{"Skin":{},"!Skin":{}}"#).unwrap();
-        assert!(migrate_key_in(d2.path(), "Skin", "!Skin", false).is_err());
+        assert!(migrate_key_in(d2.path(), "Skin", "!Skin", false).unwrap().is_none(), "a priority change still goes ahead");
         assert!(d2.path().join("Skin.png").exists() && !d2.path().join("!Skin.png").exists(), "existing dest index entry prevents moving asset files");
+
+        // a second copy made Special while the first copy's previews already sit at !Skin
+        let d3 = tempfile::tempdir().unwrap();
+        for f in ["Skin.png", "!Skin.png"] { std::fs::write(d3.path().join(f), f).unwrap(); }
+        assert!(migrate_key_in(d3.path(), "Skin", "!Skin", true).unwrap().is_none());
+        assert_eq!(std::fs::read_to_string(d3.path().join("!Skin.png")).unwrap(), "!Skin.png", "the other copy's preview stays");
     }
 
     #[test]
