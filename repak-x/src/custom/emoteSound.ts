@@ -1,16 +1,20 @@
 // repakxtra: an emote's sound plays over its animation preview, cut to the clip and looping with it, while sound effects are on
 import { useSyncExternalStore } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { listen } from '@tauri-apps/api/event'
 import { isSoundOn } from './sounds'
 
 type Emotes = { anim: Record<string, string[]>; audio: Record<string, string[]> }
-type Sound = { key: string; emote: string }
+type Sound = { key: string; emote: string; folder?: string }
 let emotes: Emotes = { anim: {}, audio: {} }
 const listeners = new Set<() => void>()
 const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l) } }
-const load = () => invoke<Emotes>('get_preview_emotes').then(e => { emotes = { anim: e?.anim ?? {}, audio: e?.audio ?? {} }; listeners.forEach(l => l()) }).catch(() => undefined)
-load()
+let folders: Record<string, string> = {}
+export function setPreviewSounds(anim: Emotes['anim'] = {}, audio: Record<string, [string, string[]]> = {}) {
+  decoded.clear()
+  folders = Object.fromEntries(Object.entries(audio).map(([key, [folder]]) => [key, folder]))
+  emotes = { anim, audio: Object.fromEntries(Object.entries(audio).map(([key, [, ids]]) => [key, ids])) }
+  listeners.forEach(l => l())
+}
 
 /** Same emote: same item index, and the same hero or a universal emote (hero 9999) on either side. */
 export const sameEmote = (a: string, b: string) => {
@@ -27,7 +31,7 @@ export function emoteSoundFor(slideKey: string | undefined, keys: string[], e: E
   if (!shown?.length) return null
   for (const key of keys) {
     const emote = e.audio[key]?.find(s => shown.some(a => sameEmote(a, s)))
-    if (emote) return { key, emote }
+    if (emote) return { key, emote, folder: folders[key] }
   }
   return null
 }
@@ -53,16 +57,14 @@ export function webpSeconds(buf: ArrayBuffer) {
 let ctx: AudioContext | null = null
 const decoded = new Map<string, Promise<AudioBuffer | null>>()
 const soundBuffer = (s: Sound) => {
-  const id = `${s.key}/${s.emote}`
+  const id = `${s.folder}/${s.key}/${s.emote}`
   if (!decoded.has(id)) {
-    decoded.set(id, invoke<ArrayBuffer>('get_preview_audio', { key: s.key, emote: s.emote })
+    decoded.set(id, invoke<ArrayBuffer>('get_preview_audio', { key: s.key, emote: s.emote, folder: s.folder })
       .then(bytes => ctx!.decodeAudioData(bytes))
       .catch(() => { decoded.delete(id); return null }))
   }
   return decoded.get(id)!
 }
-listen('mod-previews-done', () => { decoded.clear(); load() }).catch(() => undefined) // a run may have changed them
-listen('repakxtra-previews-relinked', () => { decoded.clear(); load() }).catch(() => undefined) // so may a relink (xtra_respace.rs)
 
 /** exactly `seconds` long, cut or padded; the ends fade a few ms, since a mid-wave cut pops on every loop */
 function fitted(b: AudioBuffer, seconds: number) {
@@ -78,18 +80,31 @@ function fitted(b: AudioBuffer, seconds: number) {
 const FADE = 0.01
 
 let playing: { node: AudioBufferSourceNode; gain: GainNode } | null = null
+let owner: object | undefined
 let turn = 0 // a stop (or a newer play) while the sound is still loading cancels it
 /** Plays the sound from its start, looping every `loopSeconds` with the clip (once, whole, without a length). */
-export async function playEmoteSound(sound: Sound, loopSeconds: number) {
+export async function playEmoteSound(sound: Sound, loopSeconds: number, introSeconds: number, card: object, restart?: () => void | Promise<void>) {
   stopEmoteSound()
   if (!isSoundOn() || document.hidden || !document.hasFocus()) return // a hover preview plays only in the focused app
+  owner = card
   const mine = turn
   ctx ??= new AudioContext()
   ctx.resume().catch(() => undefined) // refused before the first click in the app: then it stays silent
   const b = await soundBuffer(sound)
   if (!b || mine !== turn) return
+  if (restart) {
+    // A new audio device can take several display frames to begin advancing.
+    const start = ctx.currentTime, deadline = performance.now() + 2500
+    while (mine === turn && ctx.currentTime <= start && performance.now() < deadline && !document.hidden && document.hasFocus()) {
+      await new Promise(requestAnimationFrame)
+    }
+    if (mine !== turn || ctx.currentTime <= start || !isSoundOn() || document.hidden || !document.hasFocus()) return
+    await restart()
+    if (mine !== turn || !isSoundOn() || document.hidden || !document.hasFocus()) return
+  }
   const node = ctx.createBufferSource()
-  node.buffer = loopSeconds > 0 ? fitted(b, loopSeconds) : b
+  node.buffer = loopSeconds > 0 ? fitted(b, introSeconds + loopSeconds) : b
+  node.loopStart = introSeconds
   node.loop = loopSeconds > 0
   const gain = ctx.createGain()
   // 60%: a hover preview, quieter than the game. Ramped in and out: a sound that starts or stops at full level clicks
@@ -99,7 +114,9 @@ export async function playEmoteSound(sound: Sound, loopSeconds: number) {
   node.start()
   playing = { node, gain }
 }
-export function stopEmoteSound() {
+export function stopEmoteSound(card?: object) {
+  if (card && card !== owner) return
+  owner = undefined
   turn++
   if (playing && ctx) {
     const { node, gain } = playing, t = ctx.currentTime

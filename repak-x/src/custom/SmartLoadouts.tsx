@@ -292,7 +292,7 @@ export default function SmartLoadouts({ p, onBack }: { p: LoadoutProps; onBack: 
             {/* beside Create: it says whether Create also renders previews */}
             {canGenerate
               ? <Checkbox checked={preview} onChange={v => setPreview(v)} size="sm" color="primary" className="sl-preview" title="Each new loadout renders a preview, one after another">Generate previews</Checkbox>
-              : <button type="button" className="sl-link sl-preview" onClick={openPreviewSetup} title="Previews need the preview kit">Set up previews</button>}
+              : <button type="button" className="sl-link sl-preview" onClick={openPreviewSetup} title="The preview reader is missing. Reinstall the app or use the optional Blender setup.">Preview setup</button>}
             <button type="button" className="btn-primary sl-create" onClick={create} disabled={chosen.length === 0}
               title={chosen.length ? `${plural(total, 'mod')}, each loadout in a collection named for its hero` : 'Tick a loadout to make it'}>
               <Shapes size={14} aria-hidden="true" />

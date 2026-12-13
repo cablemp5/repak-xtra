@@ -9672,6 +9672,7 @@ fn main() {
             xtra_previews::preview_rim_get, // repakxtra: Settings > Previews rim light on or off
             xtra_previews::preview_rim_set,
             xtra_previews::cancel_mod_previews,
+            xtra_previews::save_preview_draw_bytes,
             xtra_capture::capture_game_status, // repakxtra: capture preview in game
             xtra_capture::capture_game_now,
             xtra_capture::capture_game_hotkey,

@@ -10,9 +10,10 @@ import {
 type Rgba = { R: number; G: number; B: number; A?: number }
 /** A slot's material file (viewer_files in mod_previews.py): the kit's simplified material with its parents' values. */
 export type Mat = {
-  Textures?: Record<string, string>; Parameters?: { IsTranslucent?: boolean; BlendMode?: number; Switches?: Record<string, boolean> }; Parent?: string; ParentChain?: string[]
+  Textures?: Record<string, string>; Parameters?: { Properties?: { BasePropertyOverrides?: { OpacityMaskClipValue?: number } }; IsTranslucent?: boolean; BlendMode?: number; Switches?: Record<string, boolean> }; Parent?: string; ParentChain?: string[]
   TwoSided?: boolean; BlendMode?: string; Vectors?: Record<string, Rgba>; Scalars?: Record<string, number>
 }
+export const maskClip = (m: Mat) => Math.max(0, Math.min(1, m.Parameters?.Properties?.BasePropertyOverrides?.OpacityMaskClipValue ?? .3333))
 export type Recipe = 'eye' | 'hair' | 'body' | 'generic'
 export type Node = ReturnType<typeof float>
 export type Tex = InstanceType<typeof THREE.Texture> | null
@@ -26,7 +27,7 @@ export function normalTex(t: NonNullable<Tex>) {
 /** The textures a slot draws, by role (scene.ts loads them). */
 export type Maps = { base: Tex; normal: Tex; orm: Tex; emissive: Tex; spec: Tex; cube: Tex; cubeMask: Tex; rimMask: Tex; shadow: Tex; opacity: Tex; shift: Tex; fx?: Record<string, Tex> }
 /** One viewer's shared state: GPU objects to free on dispose, ramps by band values, the outline switch. */
-export type Kit = { owned: { dispose?: () => void }[]; ramps: Map<string, unknown>; outline: Node; outlineDist: Node; rim: ShowRim; shells: { visible: boolean }[]; cosmic?: boolean }
+export type Kit = { effectClock?: ReturnType<typeof uniform>; rates?: Set<number>; studio?: boolean; owned: { dispose?: () => void }[]; ramps: Map<string, unknown>; outline: Node; outlineDist: Node; rim: ShowRim; shells: { visible: boolean }[]; cosmic?: boolean }
 /** the skin's show rim light values the post material reads (direction in view space, colors linear) */
 export type ShowRim = { direction: number[]; fresnelPower: number; range: number; separation: number; color: number[]; outline: number[]; offset: number[] }
 // Black Panther's default skin; its RimColor and TintColor overrides are ignored, since the master no longer reads them
@@ -55,22 +56,37 @@ export function rimSlotMaterial() {
 
 /** The extra textures the glow layers below read, by material texture name. */
 export const FX_TEXTURES = ['FX_FlowMask', 'FX_FlowTex', 'GalaxyMask', 'GalaxyTex1', 'GalaxyTex2', 'StarTex1', 'StarTex2', 'StarTex3', 'StarTex4',
-  'IrisBaseColor', 'IrisBaseAO', 'ScleraBaseColor', 'HighlightMask', 'ToothBaseColor', 'Matcap - Tex', 'SubSurfaceNoise1', 'CubeMap', 'GalaxyColorTex', 'Unique_Hair_Value', 'AnisotropyBrightness',
+  'IrisBaseColor', 'IrisBaseColorLeft', 'IrisBaseColorRight', 'IrisBaseAO', 'ScleraBaseColor', 'HighlightMask', 'ToothBaseColor', 'Matcap - Tex', 'SubSurfaceNoise1', 'CubeMap', 'GalaxyColorTex', 'Unique_Hair_Value', 'AnisotropyBrightness',
   'BackBaseColor', 'BaseTex', 'DiaColorTex', 'CrystalNormal', 'BaseNormal', 'Snow - EmissiveFlickerMap']
 /** Of those, the ones sampled as color (sRGB): the rest are masks. */
-export const FX_COLOR = /^(IrisBaseColor|ScleraBaseColor|ToothBaseColor|Matcap - Tex|BackBaseColor)$/ // (the jelly's CubeMap is data: linear)
+const FX_COLOR = /^(IrisBaseColor(?:Left|Right)?|ScleraBaseColor|ToothBaseColor|Matcap - Tex|BackBaseColor)$/
+// A diffuse filename can also be bound to a data slot. Decode by role first.
+export const fxColor = (role: string, path: string) => FX_COLOR.test(role) ||
+  (role === 'BaseTex' || role === 'DiaColorTex') && /_D(?:\.|$)/i.test(path)
+
+if (import.meta.env.DEV) {
+  console.assert(fxColor('IrisBaseColorLeft', '/Game/Left') && fxColor('BaseTex', '/Game/Coat_D.Coat_D'))
+  console.assert(!['GalaxyMask', 'IrisBaseAO', 'FX_FlowTex', 'CubeMap', 'BaseNormal'].some(k => fxColor(k, '/Game/Coat_D')))
+}
 
 /** a galaxy master by name; other masters list galaxy textures among their defaults with the layer off, so a texture check misfires */
 export const isGalaxy = (m: Mat) => [m.Parent, ...(m.ParentChain ?? [])].some(p => p && /galax|starry|cosmic|blackhole|_Tie|crystal/i.test(p))
 export const isJellyGalaxy = (m: Mat) => [m.Parent, ...(m.ParentChain ?? [])].some(p => p && /jellygalaxy|^M_1060302_Tie$/i.test(p))
 
-/** the lobby glow layers: flow glow and jelly galaxy. shortcut: the 0.5 flow scale and galaxy units are picked by eye, the graphs are not read */
-export function fxGlow(m: Mat, fx: Record<string, Tex>) {
+// A zero tint disables the extra colored lobe. The linear mask still describes the fabric weave.
+export function fabricGlow(m: Mat) {
+  const tint = m.Vectors?.ExtraSpecularTint
+  return Boolean(m.Parent === 'M_Common_Body' && m.Scalars?.FlowNoiseSwitch === 1 && m.Textures?.FX_FlowMask
+    && m.Textures.SpecularTexture && tint && tint.R === 0 && tint.G === 0 && tint.B === 0)
+}
+
+// shortcut: Flow and galaxy scales are tuned by eye until the material graphs are available.
+export function fxGlow(m: Mat, fx: Record<string, Tex>, clock = time, rates?: Set<number>) {
   let glow: Node | null = null
   const add = (n: Node) => { glow = glow ? glow.add(n) : n }
   if (num(m, ['FlowNoiseSwitch'], 0) > 0 && fx.FX_FlowMask) {
     // only the lines' cores glow, and a noise pulse travels along them at the master's pan speed
-    const c = vec(m, ['FX_FlowNoiseColor', 'EmissiveColor'], [1, 1, 1]), peak = Math.max(c[0], c[1], c[2], 1e-3)
+    const [cr = 1, cg = 1, cb = 1] = vec(m, ['FX_FlowNoiseColor', 'EmissiveColor'], [1, 1, 1]), peak = Math.max(cr, cg, cb, 1e-3)
     if (peak > 0.01) {
       const mt = vec(m, ['FX_FlowMask_UVTile'], [1, 1, 0, 0]), nt = vec(m, ['FlowTex_UVTile'], [1, 1, 0, 0])
       const mask = texture(fx.FX_FlowMask, uv().mul(vec2(mt[0] || 1, mt[1] || 1))).rgb
@@ -78,19 +94,22 @@ export function fxGlow(m: Mat, fx: Record<string, Tex>) {
       const lines = mask.div(max(top, 1e-3)).mul(smoothstep(0.28, 0.75, top))
       let pulse: Node = float(1)
       if (fx.FX_FlowTex) {
+        rates?.add(nt[2]).add(nt[3] || (nt[2] ? 0 : .05))
         const pan = nt[2] || nt[3] ? vec2(nt[2], nt[3]) : vec2(0, 0.05) // no pan: down the body, as the previews move it
-        const noise = texture(fx.FX_FlowTex, uv().mul(vec2(nt[0] || 1, nt[1] || 1)).add(pan.mul(time))).r
+        const phase = uv().mul(vec2(nt[0] || 1, nt[1] || 1)).add(pan.mul(clock))
+        const coord = fabricGlow(m) ? vec2(phase.x, phase.y.add(1 - (nt[1] || 1))) : phase
+        const noise = texture(fx.FX_FlowTex, coord).r
         pulse = smoothstep(0.15, 0.85, pow(noise, Math.max(1, num(m, ['FlowNoisePower'], 1) * 0.6)))
       }
       const strength = Math.min(4, Math.max(1, num(m, ['FlowMaskIntensity'], 1) * num(m, ['FlowNoiseIntensity', 'FX_FlowNoise_Strength'], 1) * 0.6))
       // line colors over white feed the bloom as stops over white, so the halo matches. shortcut: stops, not the master's own scaling
       const hdr = Math.max(1, Math.log2(1 + peak))
-      add(lines.mul(col([c[0] / peak, c[1] / peak, c[2] / peak])).mul(pulse).mul(strength * 0.5 * hdr))
+      add(lines.mul(col([cr / peak, cg / peak, cb / peak])).mul(pulse).mul(strength * .5 * hdr * (fabricGlow(m) ? 1.2 : 1)))
     }
   }
   // glitter stars barely visible, as in the game's lobby. shortcut: the 0.06 is picked by eye, the flicker timing is not read
   if (fx['Snow - EmissiveFlickerMap']) add(texture(fx['Snow - EmissiveFlickerMap'], uv()).rgb.mul(0.06))
-  if ((fx.StarTex3 || fx.GalaxyTex1) && isGalaxy(m) && !isJellyGalaxy(m)) {
+  if ((fx.StarTex1 || fx.StarTex2 || fx.StarTex3 || fx.StarTex4 || fx.GalaxyTex1 || fx.GalaxyTex2) && isGalaxy(m) && !isJellyGalaxy(m)) {
     // only where the GalaxyMask is white (Nebucy's silver hair and armor have none): every layer below goes through it
     const inMask = fx.GalaxyMask ? texture(fx.GalaxyMask, uv()).r : null
     const put = (n: Node) => add(inMask ? n.mul(inMask) : n)
@@ -107,33 +126,40 @@ export function fxGlow(m: Mat, fx: Record<string, Tex>) {
     }
     for (const [i, k] of ['StarTex1', 'StarTex2'].entries()) {
       // a quarter of the size: as many stars as the game shows
-      if (fx[k]) put(scatter(s.div(size(k, 0.3) * 0.25), fx[k], num(m, [`${k}_Density`], 0.1), 31 * i + 7).mul(col(vec(m, [`${k}_Color`], [1, 1, 1]))))
+      if (fx[k]) put(scatter(s.div(size(k, 0.3) * 0.25), fx[k], num(m, [`${k}_Density`], 0.1), 31 * i + 7, clock).mul(col(vec(m, [`${k}_Color`], [1, 1, 1]))))
     }
   }
   return glow
 }
 
 /** single stars, at most one per cell, at random spots; a density of 1 or more drew an even grid. shortcut: the 0.3 cap is picked by eye */
-function scatter(p: Node, tex: Tex, density: number, seed: number) {
+function scatter(p: Node, tex: Tex, density: number, seed: number, clock?: Node) {
   const a = 0.5 + seed * 0.61, c = Math.cos(a), s = Math.sin(a)
   const r = vec2(p.x.mul(c).sub(p.y.mul(s)), p.x.mul(s).add(p.y.mul(c)))
   // cells shifted positive, since hash() takes a uint and negative sums all became 0 (one spot, always lit)
   const cell = floor(r).add(4096), h = (k: number) => hash(cell.x.mul(127.1).add(cell.y.mul(311.7)).add(seed + k))
-  const size = h(5).mul(0.25).add(0.2)
-  const center = vec2(h(1), h(2)).mul(float(1).sub(size)).add(size.mul(0.5))
+  // Each sprite fades in and out at its own rate. The center stays fixed as the glow grows.
+  // Still renders and the jelly shader retain their original size and brightness.
+  const base = h(5).mul(0.25).add(0.2)
+  const age = clock === time ? fract(clock.mul(h(6).mul(.24).add(.16)).add(h(7))) : null
+  const pulse = age ? smoothstep(0, .35, age).mul(float(1).sub(smoothstep(.52, 1, age))) : null
+  const size = pulse ? base.mul(pulse.mul(.25).add(.75)) : base
+  const center = vec2(h(1), h(2)).mul(float(1).sub(base)).add(base.mul(0.5))
   const q = fract(r).sub(center).div(size).add(0.5) // the sprite's own coordinates
-  const inside = smoothstep(0.5, 0.3, length(q.sub(0.5))) // round: the sprite's glow does not reach 0 at its square's edge
-  return texture(tex, q).r.mul(inside).mul(step(h(3), Math.min(density, 0.3))).mul(h(4).mul(0.7).add(0.3))
+  const inside = float(1).sub(smoothstep(0.3, 0.5, length(q.sub(0.5))))
+  const glow = texture(tex, q).r.mul(inside).mul(step(h(3), Math.min(density, 0.3))).mul(h(4).mul(0.7).add(0.3))
+  return pulse ? glow.mul(pulse.mul(.7).add(.3)) : glow
 }
 
 /** whether a slot is a flipbook fire: a SequencesTex with U and V sequence counts */
 export const isFire = (m: Mat) => Boolean(m.Textures?.SequencesTex) && num(m, ['USequences'], 0) > 0 && num(m, ['VSequences'], 0) > 0
 
 /** a flipbook fire, times its mask and colored by the master's three steps, added as light. shortcut: frame rate and steps are picked by eye */
-export function fireMaterial(m: Mat, seq: Tex, mask: Tex, cloud: Tex = null) {
+export function fireMaterial(m: Mat, seq: Tex, mask: Tex, cloud: Tex = null, clock = time, rates?: Set<number>) {
   const mat = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending })
   const cols = num(m, ['USequences'], 1), rows = num(m, ['VSequences'], 1)
-  const frame = floor(time.mul(num(m, ['BP_PlaySpeed'], 1) * 8)).mod(cols * rows)
+  rates?.add(num(m, ['BP_PlaySpeed'], 1) * 8 / (cols * rows))
+  const frame = floor(clock.mul(num(m, ['BP_PlaySpeed'], 1) * 8)).mod(cols * rows)
   const cell = vec2(frame.mod(cols), floor(frame.div(cols)))
   const fuv = uv().fract().add(cell).div(vec2(cols, rows))
   let v: Node = texture(seq, fuv).r.mul(num(m, ['SequencesTex_Strength'], 1))
@@ -142,7 +168,8 @@ export function fireMaterial(m: Mat, seq: Tex, mask: Tex, cloud: Tex = null) {
   if (m.Vectors?.FireColor01 && cloud) {
     // a body fire: the flipbook breaks up a drifting noise, deep red where thin, yellow in the hottest licks
     const sp = vec(m, ['FireSpeed01'], [0.1, 0.1, 0, 0])
-    const n = texture(cloud, uv().add(vec2(sp[0], sp[1]).mul(time))).r
+    rates?.add(sp[0]).add(sp[1])
+    const n = texture(cloud, uv().add(vec2(sp[0], sp[1]).mul(clock))).r
     const heat = saturate(v.mul(n).mul(2))
     const c = (k: string, d: number[]) => col(vec(m, [k], d))
     color = mix(mix(c('FireColor03', [0.6, 0.1, 0]), c('FireColor01', [1, 0.14, 0.05]), smoothstep(0.1, 0.45, heat)), c('FireColor02', [1, 0.58, 0.11]), smoothstep(0.45, 0.9, heat))
@@ -161,7 +188,7 @@ export function fireMaterial(m: Mat, seq: Tex, mask: Tex, cloud: Tex = null) {
 
 /** the eye built as its master does on the eyeball UV; without it the iris image stretched over the ball, a black sphere */
 export function proceduralEye(mat: InstanceType<typeof THREE.MeshStandardNodeMaterial>, m: Mat, fx: Record<string, Tex>) {
-  if (!fx.IrisBaseColor || /body/i.test(m.Parent ?? '')) return
+  if (/body/i.test(m.Parent ?? '')) return
   const R = Math.max(num(m, ['IrisUVRadius'], 0.15), 1e-3), W = Math.max(num(m, ['IrisBorderWidth'], 0.04), 1e-4)
   const d = uv().sub(0.5)
   const irisMask = smoothstep(0, 1, saturate(float(R).sub(length(d)).div(W)))
@@ -173,7 +200,11 @@ export function proceduralEye(mat: InstanceType<typeof THREE.MeshStandardNodeMat
   const ao = fx.IrisBaseAO ? pow(max(texture(fx.IrisBaseAO, irisUV).r, 1e-4), num(m, ['AOPower'], 0.25)) : float(1)
   const c = irisUV.sub(0.5)
   const limbus = saturate(float(1).sub(pow(length(c).mul(num(m, ['LimbusDarkScale'], 2)), num(m, ['LimbusDarkPower'], 4))))
-  const iris = texture(fx.IrisBaseColor, irisUV).rgb.mul(ao).mul(col(vec(m, ['IrisBaseColorMulti'], [1, 1, 1]))).mul(limbus).mul(num(m, ['IrisBrightness'], 1))
+  const pair = fx.IrisBaseColorLeft && fx.IrisBaseColorRight
+  const pigment = pair
+    ? mix(texture(fx.IrisBaseColorRight!, irisUV).rgb, texture(fx.IrisBaseColorLeft!, irisUV).rgb, step(0, attribute('position', 'vec3').x))
+    : fx.IrisBaseColor ? texture(fx.IrisBaseColor, irisUV).rgb : col(vec(m, ['IrisBleedTint'], [.1, .1, .1]))
+  const iris = pigment.mul(ao).mul(col(vec(m, ['IrisBaseColorMulti'], [1, 1, 1]))).mul(limbus).mul(num(m, ['IrisBrightness'], 1))
   const ss = Math.max(num(m, ['ScleraScale'], 1), 1e-3)
   const sclera = (fx.ScleraBaseColor ? texture(fx.ScleraBaseColor, d.div(ss).add(0.5)).rgb : vec3(1)).mul(col(vec(m, ['ScleraTint'], [1, 1, 1])))
   const bleed = mix(sclera, sclera.mul(col(vec(m, ['IrisBleedTint'], [1, 1, 1]))), irisMask)
@@ -259,7 +290,7 @@ export function jellyGalaxyMaterial(m: Mat, base: Tex, fx: Record<string, Tex>, 
   const galaxy = galaxyLayer(m, fx)
   mat.colorNode = vec4(sum.add(galaxy).mul(num(m, ['FakeSpecularNormalStrength'], 1)), 1)
   mat.emissiveNode = galaxy
-  if (masked && opacity) { mat.opacityNode = texture(opacity, uv()).r; mat.alphaTest = 0.3333 }
+  if (masked && opacity) { mat.opacityNode = texture(opacity, uv()).r; mat.alphaTest = maskClip(m) }
   mat.mrtNode = CHARACTER
   return mat
 }
@@ -267,7 +298,7 @@ export function jellyGalaxyMaterial(m: Mat, base: Tex, fx: Record<string, Tex>, 
 /** The recipe the game's master material asks for (its match rules, highest priority first). */
 export function recipeOf(m: Mat): Recipe {
   const p = m.Parent ?? '', t = m.Textures ?? {}
-  if (/eye/i.test(p) && (t.IrisBaseColor || t.ScleraBaseColor || m.Scalars?.IrisUVRadius !== undefined)) return 'eye'
+  if (/eye/i.test(p) && (t.IrisBaseColor || t.IrisBaseColorLeft || t.ScleraBaseColor || m.Scalars?.IrisUVRadius !== undefined)) return 'eye'
   if (/hair|_Fur\b/i.test(p)) return 'hair'
   if (/fluff|body|skin|\bM_\d+_Arms\w*\b|\bM_Common_Show\b|\bM_\d+\w*Weapons?\w*\b/i.test(p)) return 'body'
   return 'generic'
@@ -328,6 +359,7 @@ function ggx(N: Node, L: Node, a: Node, f0: Node) {
 }
 
 type Look = {
+  studio?: boolean
   lut: unknown; scale?: Node; spec?: (L: Node, band: Node) => Node; indirect?: Node; ao?: Node; finish?: Node
   /** band 2's tone: the deep shadow fill a shadow casting light adds where the ramp falls to black */
   fill?: Node
@@ -342,15 +374,17 @@ class ToonModel extends THREE.LightingModel {
   direct({ lightDirection: L, lightColor, reflectedLight, lightNode }: { lightDirection: Node; lightColor: Node; reflectedLight: Node; lightNode: { light?: { castShadow?: boolean; isDirectionalLight?: boolean; userData?: { specularScale?: number } }; shadowNode?: Node; baseColorNode?: Node } }) {
     // the unshadowed color: directional lights only (three keeps a spot's cone and distance falloff in lightColor)
     const casts = Boolean(lightNode?.light?.castShadow && lightNode.light.isDirectionalLight && lightNode.shadowNode && lightNode.baseColorNode)
-    const shadow = casts ? lightNode.shadowNode : float(1)
+    const shadow = !casts ? float(1) : this.look.studio ? mix(float(1), lightNode.shadowNode, .53) : lightNode.shadowNode
     const full = casts ? lightNode.baseColorNode : lightColor // the light without its shadow
-    const band = rampAt(this.look.lut, max(dot(normalView, L), 0).mul(shadow))
+    const nd = dot(normalView, L)
+    const game = rampAt(this.look.lut, max(nd, 0).mul(shadow))
+    const band = this.look.studio ? mix(vec4(vec3(saturate(nd.add(.1).div(1.1)).mul(shadow)), 0), game, .79) : game
     let d = diffuseColor.rgb.mul(band.rgb).mul(full)
     if (lightNode?.light?.castShadow && this.look.fill) d = d.add(diffuseColor.rgb.mul(this.look.fill).mul(band.a).mul(1 / Math.PI).mul(saturate(length(full).mul(10))))
     reflectedLight.directDiffuse.addAssign(this.look.scale ? d.mul(this.look.scale) : d)
     if (this.look.spec) {
       const scale = lightNode?.light?.userData?.specularScale ?? 1
-      reflectedLight.directSpecular.addAssign(clamp(this.look.spec(L, band.rgb).mul(full).mul(scale * Math.PI), 0, 8)) // 16 let single pixels spike
+      reflectedLight.directSpecular.addAssign(clamp(this.look.spec(L, band.rgb).mul(full).mul(scale * Math.PI * (this.look.studio ? .84 : 1)), 0, 8)) // 16 let single pixels spike
     }
   }
   indirect(builder: { context: { irradiance?: Node; radiance?: Node; reflectedLight?: Node } }) {
@@ -358,7 +392,7 @@ class ToonModel extends THREE.LightingModel {
     if (!irradiance || !reflectedLight) return
     const d = diffuseColor.rgb.mul(irradiance)
     reflectedLight.indirectDiffuse.addAssign(this.look.ao ? d.mul(this.look.ao) : d)
-    if (this.look.indirect) reflectedLight.indirectSpecular.addAssign(this.look.indirect)
+    if (this.look.indirect) reflectedLight.indirectSpecular.addAssign(this.look.indirect.mul(this.look.studio ? .858 : 1))
     if (this.look.env && radiance) reflectedLight.indirectSpecular.addAssign(this.look.env(radiance))
   }
   finish(builder: { context: { outgoingLight?: Node } }) {
@@ -381,7 +415,7 @@ function envBrdf(f0: Node, rough: Node) {
   return f0.mul(ab.x).add(saturate(f0.y.mul(50)).mul(ab.y))
 }
 
-/** The material for one slot. `masked`: cut by alpha at the game's 0.3333. */
+/** The material for one slot. `masked`: cut by alpha at the material's threshold. */
 export function toonMaterial(kit: Kit, m: Mat, recipe: Recipe, maps: Maps, tint: number[], masked: boolean) {
   const mat = new THREE.MeshStandardNodeMaterial()
   const outside = maps.base ? texture(maps.base, uv()) : vec4(0.6, 0.6, 0.6, 1)
@@ -390,10 +424,10 @@ export function toonMaterial(kit: Kit, m: Mat, recipe: Recipe, maps: Maps, tint:
   const ndv = max(dot(normalView, V()), 0)
   const bands = (d: number[][]) => ramp(kit, vec(m, ['MC_Shade_0'], d[0]), vec(m, ['MC_Shade_1'], d[1]), vec(m, ['MC_Shade_2'], d[2]), vec(m, ['MC_ShadeSmoothness_3'], d[3]))
   // a missing NormalIntensity counts as 1, not the recipes' 0: only exports from before the kit wrote the master's defaults lack it
-  const normalIntensity = num(m, ['NormalIntensity', 'NormalIntensity_b'], 1)
+  const normalIntensity = num(m, ['NormalIntensity', 'NormalIntensity_b'], 1) * (kit.studio ? .803 : 1)
   if (maps.normal) mat.normalNode = normalMap(normalTex(maps.normal), uniform(new THREE.Vector2(normalIntensity, -normalIntensity))) // Unreal's green is flipped
   const opacity = maps.opacity ? texture(maps.opacity, uv()).r : base.a
-  if (masked) { mat.opacityNode = opacity; mat.alphaTest = 0.3333 }
+  if (masked) { mat.opacityNode = opacity; mat.alphaTest = maskClip(m) }
   mat.side = m.TwoSided ? THREE.DoubleSide : THREE.FrontSide
 
   if (recipe === 'eye') {
@@ -403,14 +437,17 @@ export function toonMaterial(kit: Kit, m: Mat, recipe: Recipe, maps: Maps, tint:
     const lut = bands([[0.5, 0.5, 0.5, 0.5], [0.5, 0.5, 0.5, 0.5], [0.5, 0.5, 0.5, 0.5], [0.02, 0.02, 0.02, 0]])
     mat.mrtNode = CHARACTER
     // the shadow side's fill, as the body has it (MC_Shade_2's color): without it eyes in shadow went black
-    mat.setupLightingModel = () => new ToonModel({ lut, fill: col(vec(m, ['MC_Shade_2'], [0.5, 0.5, 0.5, 0.5])) })
+    mat.setupLightingModel = () => new ToonModel({ studio: kit.studio, lut, fill: col(vec(m, ['MC_Shade_2'], [0.5, 0.5, 0.5, 0.5])) })
     return mat
   }
 
-  if (recipe === 'hair') return hair(mat, m, maps, base, ndv, bands)
+  if (recipe === 'hair') return hair(mat, m, maps, base, ndv, bands, kit.studio)
 
   const generic = recipe === 'generic'
-  const albedo = base.rgb.mul(col(tint))
+  const torch = m.Parent === 'M_1017001_Body_FX' && maps.fx?.['0-Tex'] && maps.fx['2-Tex_01'] && maps.fx['2-Tex_02']
+  const dye = base.rgb.mul(col(tint))
+  const albedo = torch ? dye.add(col(vec(m, ['Color_Transition'], [.6, .03, 0])).mul(.12)).add(vec3(.007, .004, .005)) : dye
+  const weave = maps.spec && fabricGlow(m) ? dot(texture(maps.spec, uv()).rgb, vec3(.2126, .7152, .0722)) : null
   // edge darken: darker toward the silhouette, only when the material sets it
   const edge = num(m, ['EdgeDarken'], NaN), edgeF = num(m, ['EdgeDarkenFresnel'], NaN)
   const color = Number.isFinite(edge) && Number.isFinite(edgeF) ? albedo.mul(mix(1, 1 - edge, pow(float(1).sub(ndv), Math.max(edgeF, 1e-3)))) : albedo
@@ -427,14 +464,14 @@ export function toonMaterial(kit: Kit, m: Mat, recipe: Recipe, maps: Maps, tint:
 
   // specular: a GGX lobe from the ORM roughness, plus the specular map's lobe at its own roughness, both banded
   let spec: Look['spec'], env: Look['env']
-  const specMul = num(m, ['SpecularMultiplier'], 1)
+  const specMul = torch ? .67 : num(m, ['SpecularMultiplier'], 1)
   mat.roughnessNode = rough // the roughness three blurs the environment by
   if (specMul > 0 || maps.spec) {
     const w = /skin/i.test(m.Parent ?? '') ? saturate(smooth.mul(specMul)) : float(Math.min(1, Math.max(0, specMul * 0.5)))
-    const f0 = mix(vec3(0.08).mul(w), color, cleanMetal)
+    const f0 = mix(vec3(0.08).mul(weave ? weave.mul(1.2).add(.45) : w), color, cleanMetal)
     const r = max(rough, 0.02), a = r.mul(r)
     const st = Math.min(1, Math.max(0.05, num(m, ['ExtraSpecularRoughness'], 1))), st2 = st * st
-    const mask = maps.spec ? (() => {
+    const mask = maps.spec && !weave ? (() => {
       const k = saturate(saturate(texture(maps.spec, uv()).rgb.mul(col(vec(m, ['ExtraSpecularTint'], [0, 0, 0])))).sub(0.01).mul(1.0101))
       return k.mul(k).mul(vec3(3).sub(k.mul(2)))
     })() : null
@@ -476,21 +513,49 @@ export function toonMaterial(kit: Kit, m: Mat, recipe: Recipe, maps: Maps, tint:
   const backSide = dl ? float(1).sub(smoothstep(0, 1, saturate(facing.add(1)))) : float(1)
   const back = col(vec(m, ['BackRimColor'], [0, 0, 0])).mul(band01(fres, num(m, ['BackFresnelPower'], 5), num(m, ['BackRimRange'], 0.4))).mul(backSide)
   let finish = front.add(back).mul(rimMask).mul(steady())
+  if (weave) {
+    const ref = reflect(V().negate(), normalView)
+    const light = (x: number, y: number, z: number, power: number) => pow(max(dot(ref, normalize(vec3(x, y, z))), 0), power)
+    const soft = light(-.86, .63, .24, 3).mul(.86).add(light(.94, .3, -.24, 4).mul(.65)).add(light(0, 1, -.2, 5).mul(.55)).add(.14)
+    const sheen = weave.mul(.185).add(.014).mul(soft).mul(smooth.mul(.9).add(.8)).mul(orm ? orm.r : 1)
+    finish = finish.add(vec3(.92, .97, 1).mul(sheen))
+  }
 
   // base glow (the albedo lit by itself) and emissive: the material's emissive map times its color and strength
   const strength = num(m, ['EmissiveStrength', 'EmissiveStrengthR'], 0), glowPower = num(m, ['BaseGlowPower'], 0)
   const emissiveColor = vec(m, ['EmissiveColor', 'EmissiveColorR'], generic ? [0, 0, 0, 0] : [1, 1, 1, 0])
   const glowColor = strength > 1 ? vec(m, ['BaseGlowColor', 'EmissiveColor'], [1, 1, 1]) : vec(m, ['BaseGlowColor'], [0, 0, 0])
+  if (torch && maps.fx) {
+    // Bind-pose coordinates keep the heat attached to the suit as the skeleton moves.
+    const p = attribute('position', 'vec3'), clock = kit.effectClock ?? (kit.studio ? float(0) : time)
+    const coord = vec2(p.x.add(p.z.mul(.42)), p.y.negate())
+    const a = texture(maps.fx['2-Tex_01'], coord.mul(13 / num(m, ['2ObjectTextureScale01'], 13)).add(vec2(.16, clock.mul(.2)))).r
+    const b = texture(maps.fx['2-Tex_02'], coord.mul(13 / num(m, ['2ObjectTextureScale02'], 8)).add(vec2(.23, clock.mul(.3)))).r
+    const swirls = texture(maps.fx['0-Tex'], coord.mul(1.3).add(vec2(.28, clock.mul(.2)))).r
+    const edge = pow(saturate(float(1).sub(ndv)), 2.7)
+    const zone = float(1).sub(smoothstep(.045, .216, abs(p.y.sub(1.06)))).mul(float(1).sub(smoothstep(.31, .5, abs(p.x)).mul(.79)))
+    const side = smoothstep(.24, .42, abs(p.x))
+    const legs = smoothstep(.42, .7, p.y).mul(float(1).sub(smoothstep(.78, .95, p.y)))
+    const heat = a.mul(b).mul(.43).add(swirls.mul(.22)).add(zone.mul(.39)).add(side.mul(.10)).add(edge.mul(.34)).add(legs.mul(.145))
+    const ember = col(vec(m, ['0_BaseColor01'], [1, .19, 0])).mul(vec3(1, .42, .4))
+    const core = col(vec(m, ['3BaseColor_02'], [2, .75, .12]))
+    const fire = mix(ember.mul(1.35), core.mul(vec3(1.18, 1.13, .52)), smoothstep(.68, .715, heat)).mul(smoothstep(.49, .54, heat))
+    const kick = col(vec(m, ['Color_Fresnel'], [1.5, .55, .075])).mul(vec3(1, .52, .19)).mul(edge.mul(1.22))
+    const gloss = pow(saturate(dot(reflect(V().negate(), normalView), normalize(vec3(-.53, .65, .42)))), 5)
+    const reflectivity = gloss.mul(.26).add(.04).mul(smooth.add(.09)).mul(orm ? orm.r : 1)
+    const hot = vec3(.17, .008, .001).mul(zone.add(side).add(swirls.mul(.6)))
+    finish = vec3(.024, .0006, .0004).add(hot).add(kick).add(fire).add(vec3(1, .92, .84).mul(reflectivity))
+  }
   if (glowPower > 0) finish = finish.add(albedo.mul(col(glowColor)).mul(float(1).sub(metal)))
   if (strength > 0 && maps.emissive) mat.emissiveNode = texture(maps.emissive, uv()).rgb.mul(col(emissiveColor)).mul(strength)
 
   mat.mrtNode = CHARACTER
-  mat.setupLightingModel = () => new ToonModel({ lut, scale, spec, indirect, ao, finish, env, fill })
+  mat.setupLightingModel = () => new ToonModel({ studio: kit.studio, lut, scale, spec, indirect, ao, finish, env, fill })
   return mat
 }
 
 /** hair: anisotropic GGX along strands shifted by the shift map, its energy capped by the specular limit */
-function hair(mat: InstanceType<typeof THREE.MeshStandardNodeMaterial>, m: Mat, maps: Maps, base: Node, ndv: Node, bands: (d: number[][]) => unknown) {
+function hair(mat: InstanceType<typeof THREE.MeshStandardNodeMaterial>, m: Mat, maps: Maps, base: Node, ndv: Node, bands: (d: number[][]) => unknown, studio?: boolean) {
   // the strand id map (Unique_Hair_Value): picks one of eight ColorIdTint colors, and turns the strands' tangent
   const idMap = maps.fx?.Unique_Hair_Value
   const id = idMap ? texture(idMap, uv()).r : float(1)
@@ -560,7 +625,7 @@ function hair(mat: InstanceType<typeof THREE.MeshStandardNodeMaterial>, m: Mat, 
   if (strength > 0 && maps.emissive) mat.emissiveNode = texture(maps.emissive, uv(1)).rgb.mul(col(vec(m, ['EmissiveColor'], [1, 1, 1]))).mul(strength)
 
   mat.mrtNode = CHARACTER
-  mat.setupLightingModel = () => new ToonModel({ lut, scale: float(keep), spec, ao, finish, fill })
+  mat.setupLightingModel = () => new ToonModel({ studio, lut, scale: float(keep), spec, ao, finish, fill })
   return mat
 }
 

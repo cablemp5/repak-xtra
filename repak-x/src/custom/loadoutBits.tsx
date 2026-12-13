@@ -4,6 +4,7 @@ import { KO_BEAT } from './ko/render'
 import { useEffect, useRef, useState } from 'react'
 import { Ban, Camera, ChevronLeft, ChevronRight, Image as ImageIcon, ImagePlus, Library, Lock, Pencil, Type, Volume2, VolumeX, WandSparkles, X } from 'lucide-react'
 import Switch from '../components/ui/Switch'
+import { useStableCallback } from '../hooks/useStableCallback'
 import type { LoadoutProps } from './Loadouts'
 import { showInLibrary } from './showInLibrary'
 import { useMediaUrl } from './loadoutMedia'
@@ -11,8 +12,9 @@ import { COVERS, type Cover, type Loadout, type Mod, captureKey, coverFills, dis
 import { ModName, ordinal } from './modName'
 import { predecode, revealOnLoad, SwapText } from './motion'
 import { isIdle } from './idlePause'
-import { BeatVideo, cachedPreviewUrl, clipStill, formKeys, hasPreview, isBoosted, isDecoded, isKoPreview, isLoopClip, isVideoPreview, noPreviewPossible, previewMade, previewSetKey, previewsListed, readyPreview, useCovers, usePreviewStage, usePreviewsAvailable, usePreviewState, usePreviewUrl, usePreviewVersion } from './previews'
+import { BeatVideo, cachedPreviewUrl, clipStill, formKeys, hasPreview, isBoosted, isDecoded, isKoPreview, isLoopClip, isVideoPreview, noPreviewPossible, previewMade, previewEngine, previewSetKey, previewsListed, readyPreview, useCovers, usePreviewStage, usePreviewsAvailable, usePreviewState, usePreviewUrl, usePreviewVersion } from './previews'
 import { isEmoteAnim, playEmoteSound, stopEmoteSound, useEmoteSound, webpSeconds } from './emoteSound'
+import { Dance, dances, warmDance, type Player } from './viewer3d/Dance'
 import { useVerdict } from './brokenMods'
 import { VerdictBadge } from './VerdictBadge'
 import { useVfxUpdating } from './vfx/quick'
@@ -26,11 +28,20 @@ import './support.css'
 import { captionBackgroundKey } from './loadoutStore'
 import { changeRows, flipChange } from './optimisticRows'
 import { modBase } from './loadoutIdentity'
+import { SiBlender } from 'react-icons/si'
+import { ThreeLogo } from './icons/ThreeLogo'
 
 /** The home screen's badge color class for a mod type (theme.css *-badge sets --badge-dot). */
 export const typeClass = (category?: string | null) => `${(category || 'unknown').toLowerCase().replace(/\s+/g, '-')}-badge`
 
 const TYPE_ORDER = ['Animation', 'Mesh', 'Texture', 'Material', 'VFX', 'UI', 'Text', 'Audio']   // Audio: the generator's list of changed sounds
+function RendererMark({ engine }: { engine: 'three' | 'blender' }) {
+  const label = engine === 'three' ? 'Rendered with Three.js' : 'Rendered with Blender'
+  return <span className="lo-renderer" role="img" title={label} aria-label={label}>
+    {engine === 'three' ? <ThreeLogo /> : <SiBlender aria-hidden="true" size={17} />}
+  </span>
+}
+
 const SHARED = ['Material', 'VFX'] // types whose previews go on one slide together
 const rank = (c?: string | null) => { const i = TYPE_ORDER.indexOf(c ?? ''); return i < 0 ? TYPE_ORDER.length : i }
 
@@ -111,6 +122,7 @@ export function CardMedia({ p, l, className = '', title, onClick, onRemoveImage,
   const slideAt = (i: number) => slides[((i % slides.length) + slides.length) % slides.length]
   const ready = (i: number) => Promise.all((slideAt(i)?.keys ?? [slideAt(i)?.key]).map(k => readyPreview(k || undefined, !page)))
   const target = useRef(index)
+  const picture = useRef<HTMLButtonElement>(null)
   const turn = (d: 1 | -1) => {
     const to = target.current = target.current + d
     void ready(to).then(() => { if (target.current === to) { setDir(d); setIndex(to); slideAtById.set(l.id, to) } })
@@ -119,6 +131,8 @@ export function CardMedia({ p, l, className = '', title, onClick, onRemoveImage,
   // a card draws the card-sized copy, a loadout's page the full picture
   const generated = usePreviewUrl(cover === 'preview' ? slide?.key || undefined : undefined, !page)
   const src = cover === 'image' ? own : cover === 'capture' ? shot : cover === 'preview' ? generated : undefined
+  const engines = cover === 'preview' && src && slide
+    ? [...new Set((slide.keys ?? [slide.key]).map(previewEngine))].filter((e): e is 'three' | 'blender' => !!e) : []
   const video = cover === 'image' && l.mediaType === 'video' ? ownUrl : undefined
   const [warm] = useState(src) // already cached when the card mounted: shown at once, without the blur-in
   // the loaded picture is kept in state: a render that changes className drops the class revealOnLoad adds by hand
@@ -150,32 +164,54 @@ export function CardMedia({ p, l, className = '', title, onClick, onRemoveImage,
   const audible = l.muted || working ? null : sound
   const [restart, setRestart] = useState<{ key: string; url: string; seconds: number } | null>(null)
   const hovering = useRef(false)
+  const deliberate = useRef(false)
+  const dancer = useRef<Player | null>(null)
   const shownKey = useRef(slideKey)
   shownKey.current = slideKey
   const dropRestart = () => {
-    stopEmoteSound()
+    stopEmoteSound(hovering)
     // revoked later: a card picked up to drag carries a copy of this image for a while
     setRestart(r => { if (r) setTimeout(() => URL.revokeObjectURL(r.url), 30000); return null })
   }
-  const startRestart = () => {
+  const startRestart = useStableCallback(() => {
     // not while another window has focus: the pointer can rest on a card behind it, and no sound should play then
-    if (!hovering.current || !audible || !src || !slideKey || isIdle() || document.documentElement.classList.contains('is-dragging-card')) return
+    if (!deliberate.current || !audible || !src || !slideKey || isIdle() || document.documentElement.classList.contains('is-dragging-card')) return
+    if (dances.has(src)) {
+      if (dancer.current?.src === src) {
+        void playEmoteSound(audible, dancer.current.loop, dancer.current.intro, hovering, dancer.current.restart)
+      }
+      return
+    }
     const key = slideKey
     fetch(cachedPreviewUrl(key) ?? src).then(r => r.arrayBuffer()).then(buf => { // the animated picture itself, not the card's video of it
       if (!hovering.current || shownKey.current !== key) return // paged on, or left, while it loaded
       setRestart({ key, url: URL.createObjectURL(new Blob([buf], { type: 'image/webp' })), seconds: webpSeconds(buf) })
     }).catch(() => undefined)
-  }
-  useEffect(() => { dropRestart(); startRestart() }, [slideKey, src, audible?.key, audible?.emote]) // eslint-disable-line react-hooks/exhaustive-deps
+  })
+  useEffect(() => { dropRestart(); startRestart() }, [slideKey, src, audible?.key, audible?.emote, startRestart])
   // The sound waits for a deliberate hover (HOVER_MS): sliding the cursor across a card plays nothing
   const hoverTimer = useRef<ReturnType<typeof setTimeout>>()
-  useEffect(() => () => { clearTimeout(hoverTimer.current); if (hovering.current) stopEmoteSound() }, []) // this card's sound ends with it, no other card's
+  useEffect(() => () => { clearTimeout(hoverTimer.current); stopEmoteSound(hovering) }, [])
   const live = restart && restart.key === slideKey ? restart : null
   const enter = () => {
-    hovering.current = true; clearTimeout(hoverTimer.current); hoverTimer.current = setTimeout(startRestart, HOVER_MS)
-    if (slides.length > 1) { void ready(index + 1); void ready(index - 1) } // the neighbors decode while the pointer is on its way to an arrow
+    hovering.current = true; clearTimeout(hoverTimer.current); hoverTimer.current = setTimeout(() => { deliberate.current = true; startRestart() }, HOVER_MS)
+    warmNeighbors()
   }
-  const leave = () => { hovering.current = false; clearTimeout(hoverTimer.current); dropRestart() }
+  useEffect(() => {
+    if (hovering.current) warmNeighbors()
+  }, [at])
+  function warmNeighbors() {
+    if (slides.length < 2) return
+    for (const i of slides.length === 2 ? [index + 1] : [index + 1, index - 1]) {
+      const key = slideAt(i)?.key
+      void ready(i).then(() => {
+        if (!hovering.current || !key || !picture.current) return
+        const url = cachedPreviewUrl(key, !page)
+        if (url) warmDance(url, picture.current)
+      })
+    }
+  }
+  const leave = () => { hovering.current = deliberate.current = false; clearTimeout(hoverTimer.current); dropRestart() }
   // focus leaving the app ends the hover, since no mouseleave comes: the restarted clip and its sound stop
   useEffect(() => {
     const blur = () => { if (hovering.current) leave() }
@@ -208,7 +244,7 @@ export function CardMedia({ p, l, className = '', title, onClick, onRemoveImage,
           </span>
         </span>
       )}
-      <button type="button" className={`lo-card-image${cardClick ? '' : ' is-still'}`} onClick={cardClick} title={cardTitle} tabIndex={cardClick ? undefined : -1}>
+      <button ref={picture} type="button" className={`lo-card-image${cardClick ? '' : ' is-still'}`} onClick={cardClick} title={cardTitle} tabIndex={cardClick ? undefined : -1}>
         {cover === 'text' && captionBackground && <span className={`caption-background${l.captionBlur ? ' is-blur' : ''}`} aria-hidden="true">
           <img src={captionBackground} alt="" className="is-loaded" />
           {l.captionDark && <span className="caption-background-tint" />}
@@ -225,6 +261,8 @@ export function CardMedia({ p, l, className = '', title, onClick, onRemoveImage,
                 : <span className="lo-card-placeholder"><ImagePlus size={28} aria-hidden="true" /><span>{emptyText}</span></span>
           : slide?.keys
             ? <CarouselSlide slide={at} dir={dir}><span className="lo-media-multi">{slide.keys.map(k => <SlideImage key={k} k={k} thumb={!page} />)}</span></CarouselSlide>
+          : dances.has(src)
+            ? <CarouselSlide slide={slides.length > 1 ? at : 0} dir={dir}><Dance key={src} src={src} player={dancer} ready={startRestart} onStop={() => stopEmoteSound(hovering)} /></CarouselSlide>
           : video
             ? l.mediaBeat ? <BeatVideo src={video} beat={l.mediaBeat} card /> : <LoopClip src={video} />
             : <CarouselSlide slide={slides.length > 1 ? at : 0} dir={dir}>
@@ -232,7 +270,7 @@ export function CardMedia({ p, l, className = '', title, onClick, onRemoveImage,
                     with one key left the clip in place, a second figure under the restarted one */}
                 {live && loaded === live.url ? null : isLoopClip(src) ? <LoopClip key={`clip:${src}`} src={src} /> : isVideoPreview(src) ? <BeatVideo key={`clip:${src}`} src={src} beat={KO_BEAT} card /> : null}
                 {(live || !isVideoPreview(src)) && <img key={src} src={live?.url ?? src} alt="" className={`${cover === 'preview' && slide?.key && !isKoPreview(slide.key) && !isBoosted(live?.url ?? src) ? 'pv-kit' : ''}${src === warm || isDecoded(src) || loaded === src || (live && loaded === live.url) ? ' is-loaded' : ''}${live ? ' is-restart' : ''}`} decoding="async" crossOrigin="anonymous"
-                  onLoad={e => { revealOnLoad(e); setLoaded(e.currentTarget.getAttribute('src')); predecode(e.currentTarget); if (audible && live && hovering.current && !isIdle() && e.currentTarget.src === live.url) playEmoteSound(audible, live.seconds) }} />}
+                  onLoad={e => { revealOnLoad(e); setLoaded(e.currentTarget.getAttribute('src')); predecode(e.currentTarget); if (audible && live && hovering.current && !isIdle() && e.currentTarget.src === live.url) playEmoteSound(audible, live.seconds, 0, hovering) }} />}
               </CarouselSlide>}
       </button>
       {/* before and after, once the kit has the hero's vanilla render (before the arrows, so they stay on top) */}
@@ -245,17 +283,20 @@ export function CardMedia({ p, l, className = '', title, onClick, onRemoveImage,
           <button type="button" className="lo-media-arrow is-next" title="Next preview" aria-label="Next preview" onClick={() => turn(1)}>
             <ChevronRight size={16} />
           </button>
-          <span className="lo-media-label">{slide.label}</span>
         </>
       )}
-      {slides.length === 1 && slide.older && <span className="lo-media-label">{slide.label}</span>}
+      {!working && engines.length > 0 && <span className="lo-renderers">
+        {engines.map(engine => <RendererMark key={engine} engine={engine} />)}
+      </span>}
+      {cover === 'preview' && !working && slide && (slides.length > 1 || slide.older) &&
+        <span className="lo-media-label"><span className="lo-slide-name">{slide.label}</span></span>}
       {/* The page's empty source, one build for every option: a line on what it does, then its one
           button with an icon. An option that cannot work here says why, its button locked (as Capture is while the game
           is closed) */}
       {page && empty && !working && !editing && (
         <div className="lo-media-cta">
           {/* "Nothing to show" is remembered from the last run, which an older preview kit made: it can always try again */}
-          {cover === 'preview' && <><small>{impossible ? 'The last run found nothing to render here.' : canGenerate ? 'Renders this loadout on its hero, on this PC.' : 'Renders this loadout on its hero, once the free preview kit is set up.'}</small>{generate!(ctaButton)}</>}
+          {cover === 'preview' && <><small>{impossible ? 'The last run found nothing to render here.' : canGenerate ? 'Renders this loadout on its hero, on this PC.' : 'The preview reader is missing from this installation.'}</small>{generate!(ctaButton)}</>}
           {cover === 'capture' && (capture?.show
             ? capture.button(ctaButton, 'Capture screenshot', true)
             : <><small>Capture needs a skin, mesh, or texture mod in this loadout.</small>
@@ -356,15 +397,11 @@ function SlideImage({ k, thumb }: { k: string; thumb: boolean }) {
   const src = usePreviewUrl(k, thumb)
   const [warm] = useState(src)
   const [loaded, setLoaded] = useState<string | null>(null)
+  if (src && dances.has(src)) return <Dance key={src} src={src} />
   return !src ? <span /> : isLoopClip(src) ? <LoopClip src={src} /> : isVideoPreview(src) ? <BeatVideo src={src} beat={KO_BEAT} card />
     : <img src={src} alt="" className={`${isKoPreview(k) || isBoosted(src) ? '' : 'pv-kit'}${src === warm || isDecoded(src) || loaded === src ? ' is-loaded' : ''}`} onLoad={e => { revealOnLoad(e); setLoaded(src) }} crossOrigin="anonymous" />
 }
 
-/** How many of a loadout's installed mods are on: green all, yellow some, red none. */
-export function OnDot({ on, of }: { on: number; of: number }) {
-  const state = on === 0 ? '' : on < of ? ' is-some' : ' is-on'
-  return <span className={`lo-on-dot${state}`} title={on === 0 ? 'None of its mods are on' : on < of ? `${on} of its ${of} mods are on` : 'All of its mods are on'} />
-}
 
 const switching = new Set<string>()
 /** Turns single mods on or off from Home, with the same game-running guard as loadouts. */

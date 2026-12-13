@@ -116,11 +116,13 @@ function showRim(color: Node, rimMask: Node, normals: Node, bands: RimBand[], r:
 }
 
 /** The post chain for this scene and camera. `resize()` keeps the bloom's reach the same share of the frame. */
-export function postChain(renderer: InstanceType<typeof THREE.WebGPURenderer>, scene: unknown, camera: { projectionMatrixInverse: unknown; matrixWorld: unknown }, rim: ShowRim, rimOn: Node, bands: RimBand[]) {
+export function postChain(renderer: InstanceType<typeof THREE.WebGPURenderer>, scene: unknown, camera: { projectionMatrixInverse: unknown; matrixWorld: unknown }, rim: ShowRim, rimOn: Node, bands: RimBand[], studio = false, dance = false) {
   const scenePass = pass(scene, camera, { samples: 4 })
-  // rimMask and normal: written by the model's materials (toon.ts CHARACTER), empty everywhere else
-  scenePass.setMRT(mrt({ output, emissive: vec4(emissive, output.a), rimMask: vec4(0), normal: vec4(0.5, 0.5, 1, 1) }))
-  for (const t of ['rimMask', 'normal']) scenePass.getTexture(t).type = THREE.UnsignedByteType // 8 bits do: a quarter less memory
+  // Gray dancers have neither glow nor rim masks. Skip their extra targets and blur passes.
+  if (!dance) {
+    scenePass.setMRT(mrt({ output, emissive: vec4(emissive, output.a), rimMask: vec4(0), normal: vec4(0.5, 0.5, 1, 1) }))
+    for (const t of ['rimMask', 'normal']) scenePass.getTexture(t).type = THREE.UnsignedByteType // 8 bits do: a quarter less memory
+  }
   // the sharpen stage's texture renders this pass inside three's state reset, which clears opaque black: keep it clear
   const drawPass = scenePass.updateBefore.bind(scenePass)
   scenePass.updateBefore = (frame: unknown) => {
@@ -129,12 +131,12 @@ export function postChain(renderer: InstanceType<typeof THREE.WebGPURenderer>, s
     drawPass(frame)
     renderer.setClearAlpha(alpha)
   }
-  const color = showRim(scenePass.getTextureNode('output'), scenePass.getTextureNode('rimMask'), scenePass.getTextureNode('normal'), bands, rim, rimOn)
-  const glowSrc = scenePass.getTextureNode('emissive')
+  const color = dance ? scenePass.getTextureNode() : showRim(scenePass.getTextureNode('output'), scenePass.getTextureNode('rimMask'), scenePass.getTextureNode('normal'), bands, rim, rimOn)
   const h0 = Math.max(1, renderer.getDrawingBufferSize(new THREE.Vector2()).y), reach = uniform(1)
   let bloom: Node = vec3(0)
   const targets: { dispose: () => void }[] = [scenePass] // render targets freed on dispose (the shared GPU device outlives the view)
-  BLOOM.forEach(([tint, size], i) => {
+  if (!dance) BLOOM.forEach(([tint, size], i) => {
+    const glowSrc = scenePass.getTextureNode('emissive')
     const scale = 0.5 ** (BLOOM.length - i)
     const sigma = Math.max(0.5, (h0 * scale * 4 * size * 0.005) / Math.sqrt(33.4))
     const blur = gaussianBlur(glowSrc, reach, sigma, { resolutionScale: scale })
@@ -151,12 +153,19 @@ export function postChain(renderer: InstanceType<typeof THREE.WebGPURenderer>, s
   const l = float(1).sub(saturate(x.mul(y).mul(float(1).sub(x)).mul(float(1).sub(y)).mul(0.7 * 20)))
   rgb = rgb.mul(float(1).sub(l.pow(1.5).mul(0.5 * 0.5)))
   rgb = rgb.mul(saturate(float(1).sub(length(screenUV.sub(0.5)).pow(2).mul(0.1))))
-  const graded = convertToTexture(vec4(tonemap(rgb), 1))
-  targets.push(graded)
-  const sharp = cas(graded, 0.8, color.a)
-  const noise = fract(float(52.9829189).mul(fract(dot(screenCoordinate.xy, vec2(0.06711056, 0.00583715))))).sub(0.5).div(255)
+  const soft = rgb.mul(1.15).div(rgb.add(.87))
+  const neutral = mix(vec3(dot(soft, vec3(.2126, .7152, .0722))), soft, 1.16)
+  const graded = vec4(studio ? mix(neutral, tonemap(rgb), .71) : tonemap(rgb), 1)
   const pipeline = new THREE.RenderPipeline(renderer)
-  pipeline.outputNode = vec4(sharp.rgb.add(noise.mul(sharp.a)), sharp.a)
+  if (dance) {
+    pipeline.outputNode = vec4(graded.rgb, color.a)
+  } else {
+    const texture = convertToTexture(graded)
+    targets.push(texture)
+    const sharp = cas(texture, studio ? .12 : .8, color.a)
+    const noise = fract(float(52.9829189).mul(fract(dot(screenCoordinate.xy, vec2(0.06711056, 0.00583715))))).sub(0.5).div(255)
+    pipeline.outputNode = vec4(studio ? sharp.rgb : sharp.rgb.add(noise.mul(sharp.a)), sharp.a)
+  }
   return {
     render: () => pipeline.render(),
     /** builds the shaders before the first frame: built on the first frame, the GPU stalled 1 to 3 s and froze every open view */

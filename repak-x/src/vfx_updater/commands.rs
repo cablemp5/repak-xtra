@@ -326,32 +326,39 @@ pub async fn vfx_list_json_files(dir: String) -> Result<Vec<String>, String> {
 
 #[tauri::command(async)]
 pub fn vfx_get_settings(_app: AppHandle) -> Result<VfxSettings, String> {
-    let settings_path = vfx_app_dir().join("vfx_settings.json");
+    load_vfx_settings()
+}
 
-    if settings_path.exists() {
-        let content = std::fs::read_to_string(&settings_path)
-            .map_err(|e| format!("[VFX] Failed to read settings: {}", e))?;
-        serde_json::from_str(&content).map_err(|e| format!("[VFX] Failed to parse settings: {}", e))
-    } else {
-        Ok(VfxSettings::default())
+fn load_vfx_settings() -> Result<VfxSettings, String> {
+    settings_from(&vfx_app_dir().join("vfx_settings.json"), false)
+}
+
+fn settings_from(path: &Path, recover: bool) -> Result<VfxSettings, String> {
+    let content = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(VfxSettings::default()),
+        Err(e) => return Err(format!("[VFX] Failed to read settings: {e}")),
+    };
+    match serde_json::from_slice(&content) {
+        Ok(settings) => Ok(settings),
+        Err(e) if recover => {
+            let backup = path.with_extension(format!("json.bad-{}", uuid::Uuid::new_v4()));
+            std::fs::write(&backup, content).map_err(|e| format!("[VFX] Could not back up damaged settings: {e}"))?;
+            vfx_warn(&format!("Saved damaged settings to {} ({e})", backup.display()));
+            Ok(VfxSettings::default())
+        }
+        Err(e) => Err(format!("[VFX] Failed to parse settings: {e}")),
     }
 }
 
 #[tauri::command(async)]
 pub fn vfx_save_settings(_app: AppHandle, settings: VfxSettings) -> Result<(), String> {
-    let app_dir = vfx_app_dir();
-    std::fs::create_dir_all(&app_dir)
-        .map_err(|e| format!("[VFX] Failed to create app data dir: {}", e))?;
+    update_vfx_settings(|current| browse_mapping(current, settings.usmap_path)).map(|_| ())
+}
 
-    let settings_path = app_dir.join("vfx_settings.json");
-    let content = serde_json::to_string_pretty(&settings)
-        .map_err(|e| format!("[VFX] Failed to serialize settings: {}", e))?;
-
-    std::fs::write(&settings_path, content)
-        .map_err(|e| format!("[VFX] Failed to write settings: {}", e))?;
-
-    vfx_info(&format!("Settings saved to {:?}", settings_path));
-    Ok(())
+fn browse_mapping(current: &mut VfxSettings, path: Option<String>) {
+    current.usmap_path = path;
+    current.usmap_revision = current.usmap_revision.wrapping_add(1);
 }
 
 // ============================================================================
@@ -386,25 +393,28 @@ pub struct VfxUsmapUpdateResult {
 }
 
 fn read_vfx_settings_internal() -> VfxSettings {
-    let p = vfx_app_dir().join("vfx_settings.json");
-    if !p.exists() {
-        return VfxSettings::default();
-    }
-    match std::fs::read_to_string(&p) {
-        Ok(c) => serde_json::from_str(&c).unwrap_or_default(),
-        Err(_) => VfxSettings::default(),
-    }
+    load_vfx_settings().unwrap_or_default()
 }
 
-fn write_vfx_settings_internal(settings: &VfxSettings) -> Result<(), String> {
+// Browse and the refresh worker may finish in either order. Never hold this lock over HTTP.
+fn update_vfx_settings(update: impl FnOnce(&mut VfxSettings)) -> Result<VfxSettings, String> {
+    static SAVE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = SAVE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut current = settings_from(&vfx_app_dir().join("vfx_settings.json"), true)?;
+    update(&mut current);
     let dir = vfx_app_dir();
-    std::fs::create_dir_all(&dir)
-        .map_err(|e| format!("[VFX] Failed to create app data dir: {}", e))?;
-    let p = dir.join("vfx_settings.json");
-    let content = serde_json::to_string_pretty(settings)
-        .map_err(|e| format!("[VFX] Failed to serialize settings: {}", e))?;
-    std::fs::write(&p, content).map_err(|e| format!("[VFX] Failed to write settings: {}", e))?;
-    Ok(())
+    std::fs::create_dir_all(&dir).map_err(|e| format!("[VFX] Failed to create app data dir: {e}"))?;
+    let content = serde_json::to_vec_pretty(&current).map_err(|e| format!("[VFX] Failed to serialize settings: {e}"))?;
+    crate::hero_assets::write_whole(&dir.join("vfx_settings.json"), &content)
+        .map_err(|e| format!("[VFX] Failed to write settings: {e}"))?;
+    Ok(current)
+}
+
+fn select_mapping(current: &mut VfxSettings, original: &VfxSettings, managed: &Path, force: bool) {
+    let custom = current.usmap_path.as_deref().is_some_and(|p| !p.is_empty() && !is_in_managed_dir(p));
+    if current.usmap_revision == original.usmap_revision && current.usmap_path == original.usmap_path && (force || !custom) {
+        current.usmap_path = Some(managed.to_string_lossy().into_owned());
+    }
 }
 
 /// Extract the build/changelist number from a depot usmap filename like
@@ -475,6 +485,58 @@ fn usmap_dir() -> PathBuf {
 pub(crate) fn managed_usmap_dir() -> PathBuf {
     usmap_dir()
 }
+// GitHub's contents API identifies the file by its Git blob hash, including the length prefix.
+fn matches_depot(bytes: &[u8], expected: &str) -> bool {
+    use sha1::{Digest, Sha1};
+    let hash = Sha1::new().chain_update(format!("blob {}\0", bytes.len())).chain_update(bytes).finalize();
+    format!("{hash:x}") == expected
+}
+
+// The package-version block precedes compression in UAssetAPI's Usmap reader.
+fn complete_mapping(bytes: &[u8]) -> bool {
+    let word = |i: usize| bytes.get(i..i + 4).and_then(|b| b.try_into().ok()).map(u32::from_le_bytes);
+    if bytes.len() < 12 || !bytes.starts_with(&[0xc4, 0x30]) || bytes[2] > 4 {
+        return false;
+    }
+    let offset = if bytes[2] == 0 {
+        3
+    } else if word(3) == Some(0) {
+        7
+    } else {
+        let Some(count) = word(15) else { return false };
+        if count as usize > bytes.len() / 20 { return false }
+        23 + count as usize * 20
+    };
+    let (Some(packed), Some(raw)) = (word(offset + 1), word(offset + 5)) else { return false };
+    if packed == 0 || raw < 12 || bytes.len() - offset - 9 != packed as usize {
+        return false;
+    }
+    match bytes[offset] {
+        0 => packed == raw,
+        1 => true,
+        3 => bytes[offset + 9..].starts_with(&[0x28, 0xb5, 0x2f, 0xfd]),
+        _ => false,
+    }
+}
+
+pub(crate) fn usable_mapping(path: &Path) -> bool {
+    let Ok(bytes) = std::fs::read(path) else { return false };
+    if !complete_mapping(&bytes) {
+        return false;
+    }
+    match std::fs::read_to_string(path.with_extension("usmap.sha1")) {
+        Ok(sha) => return matches_depot(&bytes, &sha),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return false,
+    }
+    // Earlier installations saved a digest only for the current file.
+    let saved = read_vfx_settings_internal();
+    match (saved.usmap_filename, saved.usmap_sha) {
+        (Some(name), Some(sha)) if path.file_name() == Some(name.as_ref()) => matches_depot(&bytes, &sha),
+        _ => true,
+    }
+}
+
 pub(crate) fn saved_usmap_path() -> Option<String> {
     read_vfx_settings_internal().usmap_path.filter(|p| !p.is_empty())
 }
@@ -495,7 +557,7 @@ fn is_in_managed_dir(path: &str) -> bool {
     // normalized comparison so a managed file picked through Browse is not
     // mistaken for a custom selection.
     let normalize = |s: &str| s.replace('/', "\\").to_lowercase();
-    normalize(path).starts_with(&normalize(&managed.to_string_lossy()))
+    Path::new(&normalize(path)).starts_with(normalize(&managed.to_string_lossy()))
 }
 
 /// Check rivals-depot on GitHub for a newer USMAP and apply it.
@@ -509,19 +571,25 @@ fn is_in_managed_dir(path: &str) -> bool {
 /// - On an automatic check (`force = false`) a custom file the user picked
 ///   outside the managed directory is left alone — availability is only
 ///   reported. On a manual Fetch (`force = true`) the freshly downloaded
-///   managed file always becomes the active selection and is persisted.
+///   managed file becomes active unless Browse saved a newer choice.
 #[tauri::command]
 pub async fn vfx_check_usmap_update(force: bool) -> Result<VfxUsmapUpdateResult, String> {
-    // Read the selection after any earlier download has finished saving it.
+    // Browse wins even while Fetch waits in line. Refresh depot metadata after taking the lock.
+    let revision = read_vfx_settings_internal().usmap_revision;
     static CHECK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _check = CHECK.lock().await;
     let mut settings = read_vfx_settings_internal();
 
     // repakxtra: automatic checks ask GitHub at most hourly, or every 5 minutes while the saved USMAP is older than the game
     static LAST_ASKED: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
-    if !force && settings.usmap_path.as_deref().is_some_and(|p| Path::new(p).exists()) {
-        let game = crate::xtra_vfx::LAST_GAME_CL.load(std::sync::atomic::Ordering::Relaxed);
-        let behind = settings.usmap_filename.as_deref().and_then(extract_usmap_build_number).is_some_and(|u| u < game);
+    // A valid custom selection does not mean the preview reader has a usable managed copy.
+    let game = crate::xtra_vfx::LAST_GAME_CL.load(std::sync::atomic::Ordering::Relaxed);
+    let build = settings.usmap_filename.as_deref().and_then(extract_usmap_build_number);
+    let cached = !force && build.is_some_and(|cl| game == 0 || cl <= game)
+        && settings.usmap_filename.as_deref().and_then(|n| usmap_file(n).ok())
+        .is_some_and(|p| usable_mapping(&p));
+    if cached && settings.usmap_path.as_deref().is_some_and(|p| Path::new(p).exists()) {
+        let behind = build.is_some_and(|u| u < game);
         let window = std::time::Duration::from_secs(if behind { 5 * 60 } else { 60 * 60 });
         if LAST_ASKED.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|t| t.elapsed() < window) {
             return Ok(VfxUsmapUpdateResult {
@@ -549,7 +617,7 @@ pub async fn vfx_check_usmap_update(force: bool) -> Result<VfxUsmapUpdateResult,
         .get(USMAP_REPO_API)
         .header("Accept", "application/vnd.github+json")
         .header("X-GitHub-Api-Version", "2022-11-28");
-    if !force {
+    if cached && (game == 0 || build == Some(game)) {
         if let Some(etag) = settings.usmap_etag.as_ref() {
             req = req.header("If-None-Match", etag.clone());
         }
@@ -589,7 +657,13 @@ pub async fn vfx_check_usmap_update(force: bool) -> Result<VfxUsmapUpdateResult,
                 (Some(date), _) => Some(date),
                 (None, Some(file_name)) => {
                     settings.usmap_commit_date = fetch_usmap_commit_date(&client, &file_name).await;
-                    let _ = write_vfx_settings_internal(&settings);
+                    if let Ok(saved) = update_vfx_settings(|current| {
+                        if current.usmap_filename == settings.usmap_filename {
+                            current.usmap_commit_date = settings.usmap_commit_date.clone();
+                        }
+                    }) {
+                        settings = saved;
+                    }
                     settings.usmap_commit_date.clone()
                 }
                 _ => None,
@@ -618,7 +692,7 @@ pub async fn vfx_check_usmap_update(force: bool) -> Result<VfxUsmapUpdateResult,
             .send()
             .await
             .map_err(|e| format!("[VFX] Refetch failed after 304: {}", e))?;
-        return apply_listing(client.clone(), resp2, &mut settings, force).await;
+        return apply_listing(client.clone(), resp2, &settings, revision, force).await;
     }
 
     if !status.is_success() {
@@ -632,13 +706,14 @@ pub async fn vfx_check_usmap_update(force: bool) -> Result<VfxUsmapUpdateResult,
         });
     }
 
-    apply_listing(client, resp, &mut settings, force).await
+    apply_listing(client, resp, &settings, revision, force).await
 }
 
 async fn apply_listing(
     client: reqwest::Client,
     resp: reqwest::Response,
-    settings: &mut VfxSettings,
+    settings: &VfxSettings,
+    revision: u64,
     force: bool,
 ) -> Result<VfxUsmapUpdateResult, String> {
     // Capture ETag before consuming the body.
@@ -656,7 +731,8 @@ async fn apply_listing(
         .as_array()
         .ok_or_else(|| "[VFX] Unexpected listing format".to_string())?;
 
-    // Find the .usmap entry with the highest build/CL number.
+    // A manual Fetch still asks for the latest depot file.
+    let game = crate::xtra_vfx::LAST_GAME_CL.load(std::sync::atomic::Ordering::Relaxed);
     let latest = entries
         .iter()
         .filter(|e| e.get("type").and_then(|t| t.as_str()) == Some("file"))
@@ -666,7 +742,7 @@ async fn apply_listing(
                 return None;
             }
             let cl = extract_usmap_build_number(name)?;
-            Some((cl, e))
+            (force || game == 0 || cl <= game).then_some((cl, e))
         })
         .max_by_key(|(cl, _)| *cl)
         .map(|(_, e)| e);
@@ -675,7 +751,11 @@ async fn apply_listing(
         Some(e) => e,
         None => {
             return Ok(VfxUsmapUpdateResult {
-                message: "No usmap files found in rivals-depot".to_string(),
+                message: if !force && game != 0 {
+                    format!("No compatible mappings found for game build {game}.")
+                } else {
+                    "No usmap files found in rivals-depot".to_string()
+                },
                 local_path: settings.usmap_path.clone(),
                 filename: settings.usmap_filename.clone(),
                 ..Default::default()
@@ -713,120 +793,56 @@ async fn apply_listing(
         Some(date) if settings.usmap_filename.as_deref() == Some(latest_name.as_str()) => Some(date.clone()),
         _ => fetch_usmap_commit_date(&client, &latest_name).await,
     };
-    settings.usmap_commit_date = commit_date.clone();
-
-    // Determine whether the user is currently using a managed path or a
-    // custom one. Don't overwrite a custom file silently.
-    let user_has_custom = match settings.usmap_path.as_deref() {
-        Some(p) => !p.is_empty() && !is_in_managed_dir(p),
-        None => false,
-    };
-    // A manual Fetch is an explicit request for the latest depot file, so it
-    // always takes over the selection — including over a custom one.
-    let adopt_managed = force || !user_has_custom;
-
     let managed_target = usmap_file(&latest_name)?;
-    let local_managed_ok =
-        managed_target.exists() && settings.usmap_sha.as_deref() == Some(latest_sha.as_str());
-
-    // Always persist the new etag (cheap), even when nothing else changes.
-    if let Some(et) = etag.as_ref() {
-        settings.usmap_etag = Some(et.clone());
-    }
-
-    if local_managed_ok {
-        // The managed copy already matches the depot, so the tracked filename
-        // is correct regardless of which file is currently selected.
-        settings.usmap_filename = Some(latest_name.clone());
-        if adopt_managed {
-            settings.usmap_path = Some(managed_target.to_string_lossy().to_string());
+    let local_managed_ok = std::fs::read(&managed_target).is_ok_and(|bytes| complete_mapping(&bytes) && matches_depot(&bytes, &latest_sha));
+    if !local_managed_ok {
+        std::fs::create_dir_all(usmap_dir()).map_err(|e| format!("[VFX] Failed to create usmap dir: {e}"))?;
+        vfx_info(&format!("Downloading latest USMAP: {latest_name}"));
+        let bytes = client.get(&download_url).send().await
+            .map_err(|e| format!("[VFX] Download failed: {e}"))?
+            .error_for_status().map_err(|e| format!("[VFX] Download HTTP error: {e}"))?
+            .bytes().await.map_err(|e| format!("[VFX] Download body error: {e}"))?;
+        if !complete_mapping(&bytes) || !matches_depot(&bytes, &latest_sha) {
+            return Err("[VFX] Downloaded game mappings did not match the depot. Try again.".into());
         }
-        write_vfx_settings_internal(settings)?;
-        vfx_info(&format!("USMAP up to date: {}", latest_name));
-        return Ok(VfxUsmapUpdateResult {
-            up_to_date: true,
-            skipped: !adopt_managed,
-            local_path: if adopt_managed {
-                Some(managed_target.to_string_lossy().to_string())
-            } else {
-                settings.usmap_path.clone()
-            },
-            filename: Some(latest_name),
-            version: version_label,
-            build_number,
-            commit_date,
-            message: "USMAP is up to date".to_string(),
-            ..Default::default()
-        });
+        // An older installed game may still need the previous managed file.
+        crate::hero_assets::write_whole(&managed_target, &bytes)
+            .map_err(|e| format!("[VFX] Failed to write usmap: {e}"))?;
     }
 
-    // Need to download. Stream raw bytes to disk.
-    std::fs::create_dir_all(usmap_dir())
-        .map_err(|e| format!("[VFX] Failed to create usmap dir: {}", e))?;
-
-    vfx_info(&format!("Downloading latest USMAP: {}", latest_name));
-    let bytes = client
-        .get(&download_url)
-        .send()
-        .await
-        .map_err(|e| format!("[VFX] Download failed: {}", e))?
-        .error_for_status()
-        .map_err(|e| format!("[VFX] Download HTTP error: {}", e))?
-        .bytes()
-        .await
-        .map_err(|e| format!("[VFX] Download body error: {}", e))?;
-
-    crate::hero_assets::write_whole(&managed_target, &bytes) // repakxtra: never half a usmap under its name
-        .map_err(|e| format!("[VFX] Failed to write usmap: {}", e))?;
-
-    // Clean up the previous managed file if it has a different name.
-    if let Some(old_name) = settings.usmap_filename.clone() {
-        if old_name != latest_name {
-            if let Some(old_path) = usmap_file(&old_name).ok().filter(|p| p.exists()) {
-                let _ = std::fs::remove_file(&old_path);
-            }
+    let digest = managed_target.with_extension("usmap.sha1");
+    if std::fs::read_to_string(&digest).ok().as_ref() != Some(&latest_sha) {
+        crate::hero_assets::write_whole(&digest, latest_sha.as_bytes())
+            .map_err(|e| format!("[VFX] Failed to save mapping checksum: {e}"))?;
+    }
+    let saved = update_vfx_settings(|current| {
+        if revision == settings.usmap_revision {
+            select_mapping(current, settings, &managed_target, force);
         }
-    }
-
-    settings.usmap_sha = Some(latest_sha);
-    settings.usmap_filename = Some(latest_name.clone());
-    if adopt_managed {
-        settings.usmap_path = Some(managed_target.to_string_lossy().to_string());
-    }
-    write_vfx_settings_internal(settings)?;
-
-    vfx_info(&format!(
-        "USMAP updated to {} ({} bytes)",
-        latest_name,
-        bytes.len()
-    ));
-
+        current.usmap_commit_date = commit_date.clone();
+        current.usmap_etag = etag;
+        current.usmap_sha = Some(latest_sha);
+        current.usmap_filename = Some(latest_name.clone());
+    })?;
+    let adopted = saved.usmap_path.as_deref().map(Path::new) == Some(managed_target.as_path());
+    let message = if !adopted {
+        format!("USMAP ready ({latest_name}). Your selection was kept.")
+    } else if local_managed_ok {
+        "USMAP is up to date".to_string()
+    } else {
+        format!("USMAP updated to {latest_name}")
+    };
+    vfx_info(&message);
     Ok(VfxUsmapUpdateResult {
-        updated: true,
-        skipped: !adopt_managed,
-        local_path: if adopt_managed {
-            Some(managed_target.to_string_lossy().to_string())
-        } else {
-            settings.usmap_path.clone()
-        },
-        filename: Some(latest_name.clone()),
+        updated: !local_managed_ok,
+        up_to_date: local_managed_ok,
+        skipped: !adopted,
+        local_path: saved.usmap_path,
+        filename: Some(latest_name),
         version: version_label,
         build_number,
         commit_date,
-        message: if !adopt_managed {
-            format!(
-                "Latest USMAP downloaded ({}). Custom selection kept; click Fetch to switch.",
-                latest_name
-            )
-        } else if user_has_custom {
-            format!(
-                "USMAP updated to {} (replaced custom selection)",
-                latest_name
-            )
-        } else {
-            format!("USMAP updated to {}", latest_name)
-        },
-        ..Default::default()
+        message,
     })
 }
 
@@ -994,6 +1010,53 @@ pub async fn vfx_recover_raw_materials(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_save_can_recover_damaged_mapping_settings() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let path = dir.join("vfx_settings.json");
+        std::fs::write(&path, b"{bad").unwrap();
+        assert!(settings_from(&path, false).is_err());
+        assert_eq!(std::fs::read_dir(dir).unwrap().count(), 1);
+        assert!(settings_from(&path, true).unwrap().usmap_path.is_none());
+        let backup = std::fs::read_dir(dir).unwrap().flatten().find(|e| e.path() != path).unwrap();
+        assert_eq!(std::fs::read(backup.path()).unwrap(), b"{bad");
+        assert!(settings_from(dir, true).is_err(), "A read error must never reset the settings");
+    }
+
+    #[test]
+    fn browse_wins_over_an_in_flight_mapping_refresh() {
+        let mut current = VfxSettings::default();
+        let original = current.clone();
+        let managed = usmap_dir().join("current.usmap");
+        current.usmap_path = Some("custom/mine.usmap".to_owned());
+        select_mapping(&mut current, &original, &managed, false);
+        assert_eq!(current.usmap_path.as_deref(), Some("custom/mine.usmap"));
+        let before_fetch = current.clone();
+        browse_mapping(&mut current, before_fetch.usmap_path.clone());
+        let mut current: VfxSettings = serde_json::from_slice(&serde_json::to_vec(&current).unwrap()).unwrap();
+        select_mapping(&mut current, &before_fetch, &managed, true);
+        assert_eq!(current.usmap_path.as_deref(), Some("custom/mine.usmap"));
+        let before_fetch = current.clone();
+        select_mapping(&mut current, &before_fetch, &managed, true);
+        assert_eq!(current.usmap_path.as_deref().map(Path::new), Some(managed.as_path()));
+    }
+
+    #[test]
+    fn a_custom_mapping_beside_the_managed_directory_stays_custom() {
+        let custom = format!("{}-backup/other.usmap", usmap_dir().display());
+        assert!(!is_in_managed_dir(&custom));
+        assert!(is_in_managed_dir(&usmap_dir().join("current.usmap").to_string_lossy()));
+    }
+
+    #[test]
+    fn a_short_or_changed_download_cannot_replace_the_saved_mapping() {
+        let expected = "ce013625030ba8dba906f756967f9e9ca394464a";
+        assert!(matches_depot(b"hello\n", expected));
+        assert!(!matches_depot(b"hello", expected));
+        assert!(!matches_depot(b"hellO\n", expected));
+    }
 
     #[test]
     fn a_depot_listing_never_names_a_file_outside_the_usmap_folder() {

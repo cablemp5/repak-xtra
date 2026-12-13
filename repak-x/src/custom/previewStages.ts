@@ -16,6 +16,8 @@ const STEPS: Record<string, string> = {
   blender: 'Loading the model into Blender',
   shading: 'Building the materials',
   render: 'Rendering in Blender',
+  draw: 'Drawing in Three.js',
+  tracks: 'Reading animation tracks',
   glow: 'Rendering the glow',
   finish: 'Finishing the image',
   ui: 'Reading the UI images',

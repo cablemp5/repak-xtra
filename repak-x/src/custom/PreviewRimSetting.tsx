@@ -4,6 +4,7 @@ import { invoke } from '@tauri-apps/api/core'
 import Checkbox from '../components/ui/Checkbox'
 import { LOOK_SWITCHES, setViewerOutline, viewerOutlineOn } from './viewerOutline'
 import { setPref, useUiPref } from './uiPrefs'
+import { PreviewSelector } from './PreviewEngine'
 
 export function PreviewRimSetting() {
   const [on, setOn] = useState(false)
@@ -24,6 +25,7 @@ export function PreviewRimSetting() {
     <div className="setting-section">
       <h3>Previews</h3>
       <div className="setting-group">
+        <PreviewSelector />
         <div className="setting-item">
           <Checkbox checked={on} onChange={change}><span>Rim lighting</span></Checkbox>
           <p className="setting-subtext">A bright edge light along the model's right side, like the in-game model viewer. It applies to previews made from now on.</p>

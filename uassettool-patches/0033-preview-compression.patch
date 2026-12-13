@@ -1,0 +1,10 @@
+--- a/src/UAssetTool/Program.cs
++++ b/src/UAssetTool/Program.cs
+@@ -48,6 +48,7 @@
+         {
+             return command switch
+             {
++                "ensure_oodle" => IoStore.OodleCompression.IsAvailable ? 0 : 1,
+                 "detect" => CliDetect(args),
+                 "fix" => CliFix(args),
+                 "batch_detect" => CliBatchDetect(args),

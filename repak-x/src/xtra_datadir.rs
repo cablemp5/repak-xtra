@@ -387,7 +387,7 @@ fn copy_over(from: &Path, to: &Path) -> io::Result<()> {
 fn rewrite_paths(old: &Path, new: &Path, name: &str) -> bool {
     let files: Vec<PathBuf> = match name {
         "vfx_settings.json" => vec![new.join(name)],
-        "previews" => vec![new.join(r"previews\index.json")],
+        "previews" => ["", "three", "blender"].map(|d| new.join("previews").join(d).join("index.json")).to_vec(),
         "swap-journal" => match fs::read_dir(new.join(name)) {
             Ok(list) => match list.map(|e| e.map(|e| e.path())).collect::<io::Result<Vec<_>>>() {
                 Ok(files) => files.into_iter().filter(|p| !p.is_dir()).collect(), // not the plans set aside

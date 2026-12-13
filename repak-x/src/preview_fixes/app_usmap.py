@@ -8,4 +8,6 @@ def cue_config():
     usmap = os.environ.get("REPAKXTRA_USMAP")
     if usmap and Path(usmap).is_file():
         cfg["usmap"] = usmap
+    if oodle := os.environ.get("REPAKXTRA_OODLE"):
+        cfg["oodle"] = oodle
     return cfg

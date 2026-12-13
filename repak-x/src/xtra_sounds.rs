@@ -171,7 +171,9 @@ fn media_dir(bank_key: &str) -> String {
     if lang.is_empty() { "wwiseaudio/media/".into() } else { format!("wwiseaudio/media/{lang}/") }
 }
 
-fn vgmstream() -> PathBuf { crate::xtra_kit::kit_dir().join("vgmstream").join("vgmstream-cli.exe") }
+pub(crate) fn vgmstream() -> PathBuf {
+    crate::xtra_previews::generator(false).unwrap_or_else(crate::xtra_kit::kit_dir).join("vgmstream/vgmstream-cli.exe")
+}
 
 #[tauri::command(async)]
 pub fn sounds_state() -> Result<SoundsState, String> {
@@ -228,7 +230,7 @@ pub async fn sounds_original(slot: String, state: State<'_, Arc<Mutex<crate::App
     let paks = paks_of(&state).ok_or("The game folder is not set.")?;
     tauri::async_runtime::spawn_blocking(move || {
         let exe = vgmstream();
-        if !exe.is_file() { return Err("Playing the game's sounds needs the preview kit. Install it in Setup.".to_string()) }
+        if !exe.is_file() { return Err("The sound decoder is missing. Reinstall the app.".to_string()) }
         let s = slots().into_iter().find(|s| s.id == slot).ok_or("Not a sound slot")?;
         let files = game_files(&paks);
         let (pak, entry) = files.get(&s.banks[0]).ok_or("The game's sound bank was not found.")?;

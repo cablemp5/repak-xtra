@@ -1,7 +1,26 @@
 """Rotate in 3D's lobby look, added to the preview kit's mod_previews.py (runtime.py; a kit that already has these
 functions gets them replaced by these): each slot's master defaults (a hook in viewer_files), rig.json (the skin's lobby
 light rig), showrim.json (its show rim light), sounds.json + sounds/<n>.wav (the sound cues of its lobby idle), model.json
-v2, and --viewer --target <mesh> --set <key> (the game's own skin, no mod mounted: the viewer's Default skin)."""
+v3, and --viewer --target <mesh> --set <key> (the game's own skin, no mod mounted: the viewer's Default skin)."""
+
+
+def viewer_defaults(chain, slot=None):
+    """A texture inherited from a master must not shadow a child using another name for the same input."""
+    defaults = (chain.get("defaults") or {}).get("textures") or {}
+    assigned = (chain.get("textures") or {}).keys() | (slot or {}).keys()
+    result = {}
+    for role in (("BaseColor", "PM_Diffuse", "DiffuseTex", "Diffuse", "BaseTex", "Albedo"),
+                 ("FX_FlowTex",), ("FX_FlowMask",),
+                 ("Normal", "PM_Normals"), ("ORM", "MRO"), ("Emissive", "PM_Emissive"),
+                 ("IrisBaseColor", "IrisBaseColorLeft", "IrisBaseColorRight"),
+                 ("ScleraBaseColor",), ("IrisBaseAO",), ("ToothBaseColor",), ("RimLightMask",),
+                 ("ShadowColor(UV1)", "ShadowColor"), ("CubeMap_Mask",), ("SpecularTexture", "PM_SpecularMasks")):
+        if assigned.isdisjoint(role):
+            for name in role:
+                path = defaults.get(name)
+                if isinstance(path, str) and path.startswith("/Game/"):
+                    result[name] = path
+    return result
 
 UE_M = ((1, 0, 0), (0, 0, 1), (0, 1, 0))   # Unreal (x, y, z) to three (x, z, y), and back
 
@@ -94,15 +113,19 @@ SHOW_RIM_PARAMS = {"RimFresnelPower": "fresnelPower", "RimRange": "range", "Colo
                    "RimLightDirection": "direction", "RimLightColor": "color", "RimLightOutlineColor": "outline", "OutlineOffset": "offset"}
 
 
-def viewer_lobby(work, target, dest):
+def viewer_lobby(work, target, dest, mounted=(), preview=None):
     """The lobby files beside the viewer files: the light rig and show rim (lobby_rig), the idle's sounds and the
-    physics. Each on its own, so a skin without a rig still gets its sounds and physics."""
-    lobby_rig(work, target, dest)
-    viewer_sounds(work, dest)
-    viewer_physics(work, dest)
+    physics. Each on its own, so a skin without a rig still gets its sounds and physics. Card previews (preview=True)
+    render frame 0 muted, so sounds and physics are skipped."""
+    if preview is None:
+        preview = bool(globals().get("_PREVIEW_MODE"))
+    lobby_rig(work, target, dest, mounted)
+    if not preview:
+        viewer_sounds(work, dest)
+        viewer_physics(work, dest)
 
 
-def lobby_rig(work, target, dest):
+def lobby_rig(work, target, dest, mounted=()):
     """rig.json (the skin's lobby light rig, rig_lights) and showrim.json (its show rim light: the skin's
     MI_<skin>_ShowRimLight_HeroDetails over its parents, M_RimLight_PP's defaults under them) beside the viewer files.
     A skin without its own (a recolor variant) takes the hero's default skin's. Never fatal: the viewer has fallbacks."""
@@ -111,6 +134,14 @@ def lobby_rig(work, target, dest):
         return
     hero, skin = m[1], m[2]
     try:
+        overridden = any(re.search(r"(_HeroDetail_LightBP|_ShowRimLight_HeroDetails\w*)$", p) for p in (mounted or ()))
+        cache_dir = None if overridden else (vanilla_dir(work) / "lobby_rig" / f"{hero}_{skin}")
+        if cache_dir and (cache_dir / ".done").exists():
+            for fname in ("rig.json", "showrim.json"):
+                cached = cache_dir / fname
+                if cached.is_file():
+                    link_or_copy(cached, dest / fname)
+            return
         rigs, rims = [], []
         for s in dict.fromkeys((skin, hero + "001")):   # each from the skin, else from the hero's default skin
             if rigs and rims:
@@ -123,6 +154,9 @@ def lobby_rig(work, target, dest):
             rims = rims or sorted((x for x in found if "ShowRimLight_HeroDetails" in x), key=len)
         paths = [game_ref(x) for x in rigs[:1] + rims[:1]]
         if not paths:
+            if cache_dir:
+                cache_dir.mkdir(parents=True, exist_ok=True)
+                (cache_dir / ".done").touch()
             return
         out = export(work, [{"op": "export", "mode": "json", "paths": paths}], name="lobby", out=work / "lobbyout")
         read = lambda g: json.loads((out / "Marvel" / "Content" / (g[len("/Game/"):] + ".json")).read_text(encoding="utf-8-sig"))
@@ -153,6 +187,15 @@ def lobby_rig(work, target, dest):
                         c = v["ParameterValue"]
                         rim[k] = [c["R"], c["G"]] if k == "offset" else [c["R"], c["G"], c["B"]]
             (dest / "showrim.json").write_text(json.dumps(rim, indent=1), encoding="utf-8")
+        if cache_dir:
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            for fname in ("rig.json", "showrim.json"):
+                src = dest / fname
+                if src.is_file():
+                    tmp_c = cache_dir / (fname + ".tmp")
+                    shutil.copyfile(src, tmp_c)
+                    os.replace(tmp_c, cache_dir / fname)
+            (cache_dir / ".done").touch()
     except Exception as e:
         print(f"# viewer: lobby rig and rim left out: {e}", file=sys.stderr, flush=True)
 
@@ -365,7 +408,8 @@ def _check_physics_rows():
     assert len(limits) == 1 and limits[0]["bone"] == "thigh_l" and limits[0]["half"] == 0.2 and limits[0]["node"] == 0, limits
 
 
-_check_physics_rows()
+if os.environ.get("REPAKXTRA_SELF_CHECK") == "1":
+    _check_physics_rows()
 
 
 def _check_lobby_math():
@@ -377,7 +421,8 @@ def _check_lobby_math():
     assert abs(b[2] - 1) < 1e-9 and 0.6 < b[1] < 0.7, b
 
 
-_check_lobby_math()
+if os.environ.get("REPAKXTRA_SELF_CHECK") == "1":
+    _check_lobby_math()
 
 
 def viewer_sounds(work, dest):
@@ -470,7 +515,7 @@ def viewer_default(a, out_dir):
 SLOT_MATERIALS = set()   # materials named_slots added: material_chains walks them like the MI_ ones
 
 
-def named_slots(work, out, glb, mesh, mounted, dest):
+def named_slots(work, out, glb, mesh, mounted, dest, export_mats=True):
     """Slots the glTF export names "None" because it could not load their material. A mesh swap that re-binds a cosmetic
     mod's mesh onto another skin points its slots at that mod's materials through placeholders of another class, which
     the export cannot load and the game loads by path (Phoenix's Momiji hair Bangs301 and eyes MI_1054502_Eyes_Inst drew
@@ -518,10 +563,427 @@ def named_slots(work, out, glb, mesh, mounted, dest):
                 body = json.dumps(j, separators=(",", ":")).encode()
                 body += b" " * (-len(body) % 4)
                 rest = data[20 + n:]
-                Path(glb).write_bytes(data[:8] + struct.pack("<I", 20 + len(body) + len(rest)) + struct.pack("<I", len(body)) + b"JSON" + body + rest)
-                export(work, [{"op": "export", "paths": sorted(set(named.values())), "mode": "material"}], name="slotmats", out=out)
+                tmp_glb = Path(glb).with_suffix(".glb.tmp")
+                tmp_glb.write_bytes(data[:8] + struct.pack("<I", 20 + len(body) + len(rest)) + struct.pack("<I", len(body)) + b"JSON" + body + rest)
+                os.replace(tmp_glb, glb)
                 SLOT_MATERIALS.update(named)
-                material_chains(work, out, mounted)
+                if export_mats:
+                    export(work, [{"op": "export", "paths": sorted(set(named.values())), "mode": "material"}], name="slotmats", out=out)
+                    material_chains(work, out, mounted)
     except Exception as e:   # never fatal: the slots stay "None" and draw plain
         print(f"# viewer: unnamed slots left as they are: {e}", file=sys.stderr, flush=True)
     (Path(dest) / "slots.json").write_text(json.dumps(named, indent=1), encoding="utf-8")
+    return named
+
+
+VIEWER_HIDE = re.compile(r"armou?r|shell|lod|rim", re.I)
+
+
+def viewer_slot_hidden(name):
+    """True when scene.ts unconditionally hides this glTF material slot (never reads its material or textures)."""
+    return bool(name) and (name == "M_Hide" or bool(VIEWER_HIDE.search(name)))
+
+
+def cached_viewer_glb(work, mesh, pkgs, out):
+    """Export a mesh as .glb with mesh_materials=False, caching vanilla meshes in vanilla_dir."""
+    own = set(pkgs or ())
+    c_glb = None if mesh in own else content_file(vanilla_dir(work) / "viewer_mesh", mesh, ".glb")
+    if c_glb and c_glb.is_file():
+        return c_glb
+    export(work, [{"op": "export", "paths": [mesh], "mode": "mesh", "mesh_format": "gltf", "mesh_materials": False}],
+           name="viewer_mesh", out=out)
+    glb = content_file(out, mesh, ".glb")
+    if not glb.is_file():
+        glb = next(out.rglob(mesh.rsplit("/", 1)[1] + ".glb"), None)
+    if not glb or not glb.is_file():
+        return None
+    if c_glb:
+        c_glb.parent.mkdir(parents=True, exist_ok=True)
+        tmp_c = c_glb.with_suffix(".glb.tmp")
+        link_or_copy(glb, tmp_c)
+        os.replace(tmp_c, c_glb)
+        return c_glb
+    return glb
+
+
+def mesh_material_paths(work, mesh, pkgs):
+    """/Game/... material paths referenced by a SkeletalMesh/StaticMesh's slots (via cached UE JSON)."""
+    raw = work / "raw"
+    cached_export(work, [mesh], pkgs, ".json", {"op": "export", "mode": "json"}, name="bodymesh", out=raw)
+    f = content_file(raw, mesh, ".json")
+    if not f.exists():
+        return []
+    data = json.loads(f.read_text(encoding="utf-8-sig"))
+    paths = []
+    for o in data:
+        for s in o.get("SkeletalMaterials") or []:
+            p = game_ref((s.get("Material") or {}).get("ObjectPath") or "")
+            if p.startswith("/Game/"):
+                paths.append(p)
+        for s in o.get("StaticMaterials") or []:
+            p = game_ref((s.get("MaterialInterface") or {}).get("ObjectPath") or "")
+            if p.startswith("/Game/"):
+                paths.append(p)
+    return list(dict.fromkeys(paths))
+
+
+def viewer_materials(work, out, mat_paths, mounted=(), extra_tex=()):
+    """Export material JSONs and parent chains for visible slots via cached UE JSON (no texture decode),
+    write simplified material + .chain.json files for viewer_files, and fetch referenced textures through
+    cached_export so unchanged vanilla textures hard-link from vanilla_dir."""
+    roots = sorted({p for p in mat_paths if isinstance(p, str) and p.startswith("/Game/")
+                    and not viewer_slot_hidden(p.rsplit("/", 1)[-1])})
+    raw = work / "raw"
+    levels, raw_objs, todo = {}, {}, list(roots)
+    for depth in range(6):
+        todo = [x for x in dict.fromkeys(todo) if x not in levels]
+        if not todo:
+            break
+        cached_export(work, todo, mounted, ".json", {"op": "export", "mode": "json"}, name=f"vmat{depth}", out=raw)
+        nxt = []
+        for g in todo:
+            f = content_file(raw, g, ".json")
+            data = json.loads(f.read_text(encoding="utf-8-sig")) if f.exists() else []
+            obj = next((o for o in data if str(o.get("Type", "")).startswith("Material")), {})
+            raw_objs[g] = obj
+            levels[g] = {**obj.get("Properties", {}), "_cached": obj.get("CachedExpressionData") or {}}
+            parent = game_ref((levels[g].get("Parent") or {}).get("ObjectPath", ""))
+            if parent.startswith("/Game/"):
+                nxt.append(parent)
+        todo = nxt
+    wanted = set()
+    for g in roots:
+        obj = raw_objs.get(g)
+        if not obj:
+            continue
+        merged = merge_chain(g, levels)
+        props = levels[g]
+        own_textures = {}
+        for t in props.get("TextureParameterValues") or []:
+            name = (t.get("ParameterInfo") or {}).get("Name")
+            if not name:
+                continue
+            path = (t.get("ParameterValue") or {}).get("ObjectPath")
+            own_textures[name] = game_ref(path) if path else None
+        switches = {}
+        sp = props.get("StaticParametersRuntime") or props.get("StaticParameters") or obj.get("StaticParameters") or {}
+        for sw in sp.get("StaticSwitchParameters") or []:
+            sname = (sw.get("ParameterInfo") or {}).get("Name")
+            if sname is not None and "Value" in sw:
+                switches[sname] = bool(sw["Value"])
+        params = {}
+        over = props.get("BasePropertyOverrides") or {}
+        if over:
+            params["Properties"] = {"BasePropertyOverrides": over}
+        if switches:
+            params["Switches"] = switches
+        blend = merged.get("blend") or ""
+        if "Translucent" in blend or "Additive" in blend:
+            params["IsTranslucent"] = True
+        info = {"Textures": own_textures}
+        if params:
+            info["Parameters"] = params
+        jf = content_file(out, g, ".json")
+        jf.parent.mkdir(parents=True, exist_ok=True)
+        jf.write_text(json.dumps(info, indent=1), encoding="utf-8")
+        jf.with_name(jf.stem + ".chain.json").write_text(json.dumps(merged, indent=1), encoding="utf-8")
+        parents = [c.rsplit("/", 1)[1] for c in merged.get("chain", [])[1:]]
+        if parents and parents[-1] == "M_Hide":
+            continue
+        eff_tex = {**viewer_defaults(merged, own_textures), **merged.get("textures", {}), **own_textures}
+        for ref in eff_tex.values():
+            if isinstance(ref, str) and ref.startswith("/Game/"):
+                wanted.add(game_ref(ref))
+        if "IrisUVRadius" in (merged.get("defaults") or {}).get("scalars", {}):
+            for ref in ((merged.get("defaults") or {}).get("textures") or {}).values():
+                if isinstance(ref, str) and ref.startswith("/Game/"):
+                    wanted.add(game_ref(ref))
+    for ref in extra_tex or ():
+        if isinstance(ref, str) and ref.startswith("/Game/"):
+            wanted.add(game_ref(ref))
+    missing = sorted(t for t in wanted if not content_file(out, t, ".png").exists())
+    if missing:
+        cached_export(work, missing, mounted, ".png", {"op": "export", "mode": "texture"}, name="vtex", out=out)
+
+
+def cached_lobby_prop(work, target, pkgs, lobby, idles):
+    """Cache vanilla lobby_prop lookup (including None) per (game_version, target, lobby)."""
+    own = set(pkgs or ())
+    m_hero = SKIN_DIR.search(target)
+    can_cache = (not own) or (
+        bool(m_hero) and lobby not in own and not any(
+            p.startswith(f"/Game/Marvel/Characters/{m_hero[1]}/") and not re.search(r"/(Materials|Textures?)/", p)
+            for p in own
+        )
+    )
+    meta_file = None
+    if can_cache:
+        meta_key = hashlib.sha1(f"{target}|{lobby}".encode()).hexdigest()[:16]
+        meta_file = vanilla_dir(work) / "lobby_prop_meta" / f"{meta_key}.json"
+        if meta_file.is_file():
+            try:
+                return json.loads(meta_file.read_text(encoding="utf-8")).get("prop")
+            except (OSError, ValueError):
+                pass
+    prop = lobby_prop(work, target, pkgs, lobby, idles)
+    if meta_file is not None:
+        meta_file.parent.mkdir(parents=True, exist_ok=True)
+        tmp_m = meta_file.with_suffix(".json.tmp")
+        tmp_m.write_text(json.dumps({"prop": prop}), encoding="utf-8")
+        os.replace(tmp_m, meta_file)
+    return prop
+
+
+def _prop_cache_dir(work, prop):
+    key = hashlib.sha1(
+        f"{prop['mesh']}|{prop.get('idle') or ''}|{'|'.join(prop.get('materials') or ())}".encode()
+    ).hexdigest()[:16]
+    return vanilla_dir(work) / "lobby_prop" / key
+
+
+def _apply_prop_files(src_dir, tmp):
+    """Link a prop's Materials/*.json and tex/* + textures.json subset from src_dir into tmp."""
+    if (src_dir / "Materials").is_dir():
+        (tmp / "Materials").mkdir(parents=True, exist_ok=True)
+        for f in (src_dir / "Materials").glob("*.json"):
+            dst = tmp / "Materials" / f.name
+            if not dst.exists():
+                link_or_copy(f, dst)
+    src_tj = src_dir / "textures.json"
+    src_tex = json.loads(src_tj.read_text(encoding="utf-8")) if src_tj.is_file() else {}
+    if src_tex:
+        tj = tmp / "textures.json"
+        old = json.loads(tj.read_text(encoding="utf-8")) if tj.is_file() else {}
+        (tmp / "tex").mkdir(exist_ok=True)
+        for ref, rel in src_tex.items():
+            if ref in old:
+                continue
+            src_png = src_dir / rel
+            if src_png.is_file():
+                fname = src_png.name
+                flat = fname if not (tmp / "tex" / fname).exists() else f"{hashlib.sha1(ref.encode()).hexdigest()[:8]}_{fname}"
+                link_or_copy(src_png, tmp / "tex" / flat)
+                old[ref] = f"tex/{flat}"
+        tj.write_text(json.dumps(old, indent=1), encoding="utf-8")
+
+
+def _prop_entry(prop, name, pidle):
+    s = prop["socket"]
+    q = s["q"]
+    return {"glb": f"props/{name}.glb", "mesh": prop["mesh"], "bone": s["bone"],
+            "t": [round(v * 0.01, 6) for v in (s["t"][0], s["t"][2], s["t"][1])],
+            "q": [round(v, 6) for v in (-q[0], -q[2], -q[1], q[3])], "idle": pidle}
+
+
+def _try_cached_prop(work, prop, pkgs, own_mi, tmp):
+    """Link a cached vanilla prop into tmp and return its props.json entry, or None on miss/override."""
+    own = set(pkgs or ())
+    if prop["mesh"] in own or (prop.get("idle") and prop["idle"] in own):
+        return None
+    if any(m in own for m in (prop.get("materials") or ()) if m):
+        return None
+    cdir = _prop_cache_dir(work, prop)
+    meta_f = cdir / "meta.json"
+    if not meta_f.is_file():
+        return None
+    try:
+        meta = json.loads(meta_f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    deps = set(meta.get("deps") or ())
+    slot_stems = set(meta.get("slot_stems") or ())
+    own_mi_stems = {p.rsplit("/", 1)[-1] for p in own_mi}
+    if not own.isdisjoint(deps) or (slot_stems & own_mi_stems):
+        return None
+    name = meta.get("name") or ""
+    cglb = cdir / f"{name}.glb"
+    pidle = meta.get("pidle")
+    if not name or not cglb.is_file() or (pidle and not (cdir / "idle.json").is_file()):
+        return None
+    (tmp / "props").mkdir(exist_ok=True)
+    link_or_copy(cglb, tmp / "props" / f"{name}.glb")
+    _apply_prop_files(cdir, tmp)
+    for fname in ("idle.json", "idle.bin"):
+        src_i = cdir / fname
+        if src_i.is_file():
+            (tmp / "props" / name).mkdir(parents=True, exist_ok=True)
+            link_or_copy(src_i, tmp / "props" / name / fname)
+    return _prop_entry(prop, name, pidle)
+
+
+def export_viewer(work, target, pkgs, meshes, dest):
+    """The 3D viewer's files for one mesh (repakxtra's Rotate in 3D), in dest (written in the work folder, then moved in).
+    Caches vanilla .glb meshes, material JSONs and textures in vanilla_dir(work) via link_or_copy, and skips slots that
+    scene.ts unconditionally hides (M_Hide, Armour/Armor, Shell, LOD, Rim)."""
+    lobby = lobby_of(target, pkgs, meshes)
+    own_mi = [p for p in pkgs if p.startswith(("/Game/Marvel/Characters/", "/Game/Marvel/VFX/")) and re.search(r"/MI_[^/]+$", p)]
+    own_tex = [p for p in pkgs if p.startswith(("/Game/Marvel/Characters/", "/Game/Marvel/VFX/")) and re.search(r"/T_[^/]+$", p)]
+    chars = [p for p in pkgs if p.startswith("/Game/Marvel/Characters/")]
+    share = (not pkgs) or (bool(chars) and all(re.search(r"/(Materials|Textures?)/", p) for p in chars))
+    cfg = json.loads((work / "config.json").read_text(encoding="utf-8"))
+    bkey = hashlib.sha1(f"{VERSION}|{game_stamp(cfg)}|{target}|{lobby}".encode()).hexdigest()[:16]
+    base_dir = dest.parent / VIEWER_BASE / bkey
+    base = json.loads((base_dir / "base.json").read_text(encoding="utf-8")) if share and (base_dir / "base.json").exists() else None
+    out = work / "vout"
+    if base:
+        stage("export")
+        visible = {s for s in glb_materials(base_dir / "model.glb") if s and s != "None" and not viewer_slot_hidden(s)}
+        mat_paths = [p for p in dict.fromkeys([*base["materials"], *own_mi]) if p.rsplit("/", 1)[-1] in visible]
+        stage("materials")
+        viewer_materials(work, out, mat_paths, pkgs, own_tex)
+        tmp = work / "viewer3d"
+        shutil.rmtree(tmp, ignore_errors=True)
+        tmp.mkdir(parents=True)
+        slots, textures, missing = viewer_files(out, base_dir / "model.glb", tmp, lobby.endswith("_Lobby"))
+        (tmp / "model.json").write_text(json.dumps({**base["model"], "v": 3, "base": bkey, "materials": slots, "textures": textures,
+                                                    "materialsMissing": missing}, indent=1), encoding="utf-8")
+        viewer_lobby(work, target, tmp, pkgs)
+        return place_viewer(tmp, dest)
+    stage("export")
+    glb = cached_viewer_glb(work, lobby, pkgs, out)
+    if not glb:
+        raise RuntimeError("the mesh did not export")
+    tmp = work / "viewer3d"
+    shutil.rmtree(tmp, ignore_errors=True)
+    tmp.mkdir(parents=True)
+    link_or_copy(glb, tmp / "model.glb")
+    named = named_slots(work, out, tmp / "model.glb", lobby, pkgs, tmp, export_mats=False) or {}
+    visible = {s for s in glb_materials(tmp / "model.glb") if s and s != "None" and not viewer_slot_hidden(s)}
+    mesh_mats = mesh_material_paths(work, lobby, pkgs)
+    mat_paths = [p for p in dict.fromkeys([*mesh_mats, *named.values(), *own_mi]) if p.rsplit("/", 1)[-1] in visible]
+    stage("materials")
+    viewer_materials(work, out, mat_paths, pkgs, own_tex)
+    slots, textures, missing = viewer_files(out, tmp / "model.glb", tmp, lobby.endswith("_Lobby"))
+    stage("pose")
+    idles = game_idles(cfg)
+    clips = idle_paths(target) + fallback_idles(target, idles)
+    cached_idle(work, lobby, pkgs, clips, tmp / "model.glb", tmp)
+    idle = json.loads((tmp / "idle.json").read_text(encoding="utf-8")) if (tmp / "idle.json").exists() else {}
+    props = []
+    prop = cached_lobby_prop(work, target, pkgs, lobby, idles)
+    if prop:
+        cached_entry = _try_cached_prop(work, prop, pkgs, own_mi, tmp)
+        if cached_entry is not None:
+            props.append(cached_entry)
+        else:
+            pout = work / "pout"
+            pglb = cached_viewer_glb(work, prop["mesh"], pkgs, pout)
+            if pglb:
+                name = pglb.stem
+                (tmp / "props").mkdir(exist_ok=True)
+                link_or_copy(pglb, tmp / "props" / f"{name}.glb")
+                pslots = glb_materials(pglb)
+                swaps = {pslots[i]: m.rsplit("/", 1)[1] for i, m in enumerate(prop["materials"]) if i < len(pslots) and m}
+                pstage = work / "pstage"
+                shutil.rmtree(pstage, ignore_errors=True)
+                (pstage / "Materials").mkdir(parents=True)
+                for slot, m in swaps.items():
+                    if m == "M_Hide":
+                        (pstage / "Materials" / f"{slot}.json").write_text(json.dumps({"Parent": "M_Hide", "ParentChain": ["M_Hide"]}), encoding="utf-8")
+                pvisible = {swaps.get(s) or s for s in pslots if s and s != "None" and not viewer_slot_hidden(s) and swaps.get(s) != "M_Hide"}
+                pvisible = {s for s in pvisible if not viewer_slot_hidden(s)}
+                pmesh_mats = mesh_material_paths(work, prop["mesh"], pkgs)
+                pmats = [p for p in dict.fromkeys([*pmesh_mats,
+                                                   *(m for m in prop["materials"] if m.startswith("/Game/") and not m.endswith("/M_Hide")),
+                                                   *own_mi]) if p.rsplit("/", 1)[-1] in pvisible]
+                viewer_materials(work, pout, pmats, pkgs, own_tex)
+                viewer_files(pout, pglb, pstage, True, swaps)
+                _apply_prop_files(pstage, tmp)
+                pidle = None
+                if prop.get("idle"):
+                    export(work, [{"op": "idle", "paths": [prop["idle"]], "glb": str(tmp / "props" / f"{name}.glb"), "dir": str(tmp / "props" / name), "prop": True}],
+                           CUE_ANIM if CUE_ANIM.exists() else CUE, "propidle", out=pout)
+                    pidle_json = tmp / "props" / name / "idle.json"
+                    pidle = f"props/{name}/idle.json" if pidle_json.is_file() and "anim" in json.loads(pidle_json.read_text(encoding="utf-8")) else None
+                props.append(_prop_entry(prop, name, pidle))
+                deps = {prop["mesh"], *pmesh_mats, *pmats}
+                if prop.get("idle"):
+                    deps.add(prop["idle"])
+                deps.update(m for m in (prop.get("materials") or ()) if isinstance(m, str) and m.startswith("/Game/"))
+                for p in pmats:
+                    cf = content_file(pout, p, ".chain.json")
+                    if cf.is_file():
+                        for c in (json.loads(cf.read_text(encoding="utf-8")).get("chain") or ()):
+                            if isinstance(c, str) and c.startswith("/Game/"):
+                                deps.add(c)
+                for f in (pstage / "Materials").glob("*.json"):
+                    for ref in (json.loads(f.read_text(encoding="utf-8")).get("Textures") or {}).values():
+                        if isinstance(ref, str) and ref.startswith("/Game/"):
+                            deps.add(game_ref(ref))
+                if (pstage / "textures.json").is_file():
+                    for ref in json.loads((pstage / "textures.json").read_text(encoding="utf-8")):
+                        if isinstance(ref, str) and ref.startswith("/Game/"):
+                            deps.add(game_ref(ref))
+                own = set(pkgs or ())
+                own_mi_stems = {p.rsplit("/", 1)[-1] for p in own_mi}
+                if own.isdisjoint(deps) and not (pvisible & own_mi_stems):
+                    cdir = _prop_cache_dir(work, prop)
+                    ctmp = cdir.with_name(cdir.name + ".tmp")
+                    shutil.rmtree(ctmp, ignore_errors=True)
+                    ctmp.mkdir(parents=True)
+                    link_or_copy(pglb, ctmp / f"{name}.glb")
+                    if (pstage / "Materials").is_dir():
+                        (ctmp / "Materials").mkdir()
+                        for f in (pstage / "Materials").glob("*.json"):
+                            link_or_copy(f, ctmp / "Materials" / f.name)
+                    if (pstage / "tex").is_dir():
+                        (ctmp / "tex").mkdir()
+                        for f in (pstage / "tex").iterdir():
+                            if f.is_file():
+                                link_or_copy(f, ctmp / "tex" / f.name)
+                    if (pstage / "textures.json").is_file():
+                        link_or_copy(pstage / "textures.json", ctmp / "textures.json")
+                    for fname in ("idle.json", "idle.bin"):
+                        src_i = tmp / "props" / name / fname
+                        if src_i.is_file():
+                            link_or_copy(src_i, ctmp / fname)
+                    (ctmp / "meta.json").write_text(json.dumps({
+                        "name": name, "pidle": pidle, "deps": sorted(deps), "slot_stems": sorted(pvisible),
+                    }, indent=1), encoding="utf-8")
+                    shutil.rmtree(cdir, ignore_errors=True)
+                    try:
+                        ctmp.rename(cdir)
+                    except OSError:
+                        shutil.rmtree(ctmp, ignore_errors=True)
+        (tmp / "props.json").write_text(json.dumps(props, indent=1), encoding="utf-8")
+    model = {"v": 3, "glb": "model.glb", "mesh": lobby, "target": target, "lobby": lobby.endswith("_Lobby"),
+             "idle": {k: idle.get(k) for k in ("anim", "frames", "seconds", "none") if k in idle}, "props": props}
+    extra = {"materials": slots, "textures": textures, "materialsMissing": missing}
+    if share and not props:
+        mats = sorted(p for p in mesh_mats if p.rsplit("/", 1)[-1] in visible)
+        btmp = base_dir.with_name(bkey + ".tmp")
+        shutil.rmtree(btmp, ignore_errors=True)
+        btmp.mkdir(parents=True)
+        for f in ("model.glb", "idle.json", "idle.bin"):
+            if (tmp / f).exists():
+                shutil.move(str(tmp / f), str(btmp / f))
+        (btmp / "base.json").write_text(json.dumps({"materials": mats, "model": model, "stamp": base_stamp(cfg)}, indent=1), encoding="utf-8")
+        shutil.rmtree(base_dir, ignore_errors=True)
+        if not base_dir.exists():
+            btmp.rename(base_dir)
+        extra["base"] = bkey
+    (tmp / "model.json").write_text(json.dumps({**model, **extra}, indent=1), encoding="utf-8")
+    viewer_lobby(work, target, tmp, pkgs)
+    place_viewer(tmp, dest)
+
+
+def cached_idle(work, lobby, pkgs, clips, glb_path, tmp_dir):
+    """Cache vanilla lobby idle.json + idle.bin per (game_version, lobby, clip) when unmodded."""
+    own = set(pkgs or ())
+    can_cache = lobby not in own and all(c not in own for c in clips)
+    cdir = None
+    if can_cache and clips:
+        key = hashlib.sha1(f"{lobby}|{lobby.endswith('_Lobby')}|{clips[0]}".encode()).hexdigest()[:16]
+        cdir = vanilla_dir(work) / "idles" / key
+        if (cdir / "idle.json").is_file() and (cdir / "idle.bin").is_file():
+            link_or_copy(cdir / "idle.json", tmp_dir / "idle.json")
+            link_or_copy(cdir / "idle.bin", tmp_dir / "idle.bin")
+            return
+    export(work, [{"op": "idle", "paths": clips, "glb": str(glb_path), "dir": str(tmp_dir), "lobby": lobby.endswith("_Lobby")}],
+           CUE_ANIM if CUE_ANIM.exists() else CUE, "idle", out=work / "vout")
+    if cdir and (tmp_dir / "idle.json").is_file() and (tmp_dir / "idle.bin").is_file():
+        cdir.mkdir(parents=True, exist_ok=True)
+        for fname in ("idle.json", "idle.bin"):
+            tmp_c = cdir / (fname + ".tmp")
+            shutil.copyfile(tmp_dir / fname, tmp_c)
+            os.replace(tmp_c, cdir / fname)

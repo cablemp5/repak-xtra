@@ -195,3 +195,7 @@ and stored blocks, every path, and the container header entries equal the build 
 request alone, 5 alternating runs per side on a 12-thread desktop that was also running other builds, median: mesh 866 to 447 ms, material
 swap 850 to 547 ms, texture 4413 to 2801 ms, the VFX and audio mods the same (their chunks are mostly one block). Packaging only, so it is
 left out of the read id and the scan cache stamps.
+
+`0033-preview-compression.patch` adds `ensure_oodle` to the asset tool. It uses the same checked
+download as the game reader when the compression library is missing. The app checks the file hash
+again before handing its path to the preview reader.

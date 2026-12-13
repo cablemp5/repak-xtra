@@ -4,7 +4,57 @@ import {
   float, vec2, vec3, vec4, texture, uv, dot, max, pow, saturate, mix, smoothstep, step, normalize, reflect, abs, atan, clamp,
   floor, fract, time, cameraPosition, positionWorld, positionLocal, normalLocal, normalWorld, normalView, positionView, tangentWorld, luminance, normalMap, uniform, attribute,
 } from 'three/tsl'
-import { num, vec, col, galaxyLayer, normalTex, CHARACTER, NO_RIM, type Mat, type Tex, type Node, type Kit } from './toon'
+import { maskClip, num, vec, col, galaxyLayer, normalTex, CHARACTER, NO_RIM, type Mat, type Tex, type Node, type Kit } from './toon'
+
+function recordPan(rates: Set<number> | undefined, u: number, v: number, angle: number) {
+  const c = Math.cos(angle), s = Math.sin(angle)
+  rates?.add(u * c - v * s).add(u * s + v * c)
+}
+
+export function flameSheet(m: Mat, noise: Tex, mask: Tex, tile: Tex, edge: Tex, still: boolean, clock?: Node, rates?: Set<number>) {
+  const u = uv().x, v = float(1).sub(uv().y)
+  const phase = (clock ?? (still ? float(0) : time)).mul(num(m, ['Frequency'], 1))
+  function pan(tex: Tex, key: string, x: number, y: number, atX: Node, atY: Node) {
+    const get = (part: string, axis: string, d: number) => num(m, [key + part + '-' + axis, key + part + '\u2014' + axis], d)
+    const angle = num(m, [key + 'Rotator'], 0) * Math.PI * 2, cs = Math.cos(angle), sn = Math.sin(angle)
+    const speed = num(m, ['Frequency'], 1)
+    recordPan(rates, speed * get('Speed', 'U', 0), -speed * get('Speed', 'V', 0), angle)
+    const a = atX.mul(get('Tiling', 'U', 1)).add(x).add(phase.mul(get('Speed', 'U', 0)))
+    const b = atY.mul(get('Tiling', 'V', 1)).add(y).sub(phase.mul(get('Speed', 'V', 0)))
+    return texture(tex, vec2(a.mul(cs).sub(b.mul(sn)), float(1).sub(a.mul(sn).add(b.mul(cs))))).r
+  }
+  const drift = pan(noise, 'FireTEX_UV', .13, .31, u, v)
+  const flex = drift.sub(.5).mul(num(m, ['WpoDistort'], .25)).mul(v)
+  const x = u.add(flex)
+  const streak = pan(tile, '（BLACK）FireTEX02', .23, .64, x, v)
+  const detail = pan(noise, 'FireTEX_Detail', .57, .12, x, v)
+  const wave = pan(mask, 'Mask_TEX01', .41, .07, x, v)
+  const border = texture(edge, uv()).r.mul(num(m, ['Mask_TEX02_Multiply'], 1))
+  const root = smoothstep(0, .16, v), tip = float(1).sub(smoothstep(.62, 1, v))
+  const field = drift.mul(.43).add(detail.mul(.27)).add(wave.mul(.30))
+  const body = field.mul(.71).add(streak.mul(.29)).mul(.88).add(.095)
+  const heat = saturate(body.sub(v.mul(v).mul(num(m, ['Outer-Subtract_UP'], .7) * .69))).mul(root).mul(tip).mul(border)
+  const shade = (k: string) => {
+    const c = vec(m, [k], [0, .7, 1])
+    return col(c.map(z => z / Math.max(1, ...c.slice(0, 3))))
+  }
+  let c = shade('Outer-A')
+  for (const [a, b, k] of [[.28, .43, 'Outer-B'], [.43, .54, 'Middle-A'], [.54, .74, 'Middle-B-BInner-A'], [.74, .98, 'Inner-B']] as const)
+    c = mix(c, shade(k), smoothstep(a, b, heat))
+  const facing = saturate(float(1).sub(abs(dot(normalView, normalize(positionView)))))
+  const alpha = smoothstep(.29, .62, heat).mul(mix(.025, .64, smoothstep(.32, .9, facing))).mul(mix(.42, 1, smoothstep(.18, .8, wave)))
+  const mat = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide })
+  const anchored = v.mul(root).mul(num(m, ['WP_Strength'], .1))
+  mat.positionNode = positionLocal.add(normalLocal.mul(anchored).mul(drift.sub(.47))).add(vec3(flex.mul(anchored), 0, 0))
+  mat.colorNode = vec4(c.mul(heat.mul(2.4).add(.9)), 1)
+  mat.opacityNode = alpha
+  mat.emissiveNode = c.mul(alpha).mul(heat).mul(.88)
+  mat.mrtNode = NO_RIM
+  mat.forceSinglePass = true
+  mat.userData.order = 3
+  mat.userData.fire = true
+  return mat
+}
 
 /** A static switch of the instance, else `d` (the kit writes only the switches an instance sets itself). */
 const on = (m: Mat, name: string, d: boolean) => m.Parameters?.Switches?.[name] ?? d
@@ -26,7 +76,10 @@ const along = (t: NonNullable<Tex>, R: Node) => {
 export const isCrystal = (m: Mat) => /^M_(Common|\d+)_(Crystal|Gem)/i.test(m.Parent ?? '') && !/^M_Common_Crystal$/i.test(m.Parent ?? '')
 export const isFoxTail = (m: Mat) => /^M_\d+FoxTail$/i.test(m.Parent ?? '') && Boolean(m.Textures?.SequencesTex)
 export const isFlipbook = (m: Mat) => Boolean(m.Textures?.SequencesTex) && num(m, ['USequences'], 0) > 0 && num(m, ['VSequences'], 0) > 0
-export const isHairCard = (m: Mat, name: string) => translucent(m) && /eyeshadow|translucent/i.test(m.Parent ?? '') && /hair/i.test(name + ' ' + (m.Parent ?? ''))
+export const isHairCard = (m: Mat, name: string) => translucent(m) && (
+  /eyeshadow|translucent/i.test(m.Parent ?? '') && /hair/i.test(name + ' ' + (m.Parent ?? '')) ||
+  (/translucent/i.test(m.Parent ?? '') && Boolean(m.Textures?.BaseColor && m.Textures.OpacityMask) &&
+    !/(^|_)(head|face|eye\w*|teeth|tooth|lash\w*|brow\w*|tongue|mouth)(_|\d|$)/i.test(name)))
 export const isEyeShadow = (m: Mat) => /fakeeyeshadow/i.test(m.Parent ?? '')
 export const isEyeGlint = (m: Mat) => /eyes?highlight|simpleglass.*eye/i.test(m.Parent ?? '')
 
@@ -54,24 +107,26 @@ export function crystalMaterial(m: Mat, t: { diffuse: Tex; normal: Tex; cube: Te
       extra = extra.add(col(vec(m, ['Cyr_BaseColor'], [1, 1, 1]).map(x => Math.min(x, 1))).mul(saturate(luminance(along(t.cube, reflect(V.negate(), N2))))))
     }
   }
-  const rc = vec(m, ['RimLightColor'], [1, 1, 1]), top = Math.max(rc[0], rc[1], rc[2], 1e-4)
+  const [rr = 1, rg = 1, rb = 1] = vec(m, ['RimLightColor'], [1, 1, 1]), top = Math.max(rr, rg, rb, 1e-4)
   const rimShape = t.rimLine ? texture(t.rimLine, uv()).r : pow(max(edge, 1e-4), Math.max(num(m, ['RimFresnelPower'], 5), 1.5))
-  extra = extra.add(col([rc[0] / top, rc[1] / top, rc[2] / top]).mul(rimShape).mul(Math.max(num(m, ['RimRange'], 0.4), 0) * Math.min(top, 1)))
+  extra = extra.add(col([rr / top, rg / top, rb / top]).mul(rimShape).mul(Math.max(num(m, ['RimRange'], 0.4), 0) * Math.min(top, 1)))
   const e = num(m, ['EmissionWeight'], 0.4), hi = num(m, ['Cyr_Base_High'], e), lo = num(m, ['Cyr_Base_Low'], e)
   const bright = pow(max(mask.g, 1e-8), num(m, ['Cyr_DarkNum'], 0.5)).mul(hi).add(lo)
   let glow: Node = albedo.add(extra.mul(bright))
   if (fx.GalaxyTex1) glow = glow.add(galaxyLayer(m, fx))
   mat.emissiveNode = glow
-  if (masked) { mat.opacityNode = d.a; mat.alphaTest = 0.3333 }
+  if (masked) { mat.opacityNode = d.a; mat.alphaTest = maskClip(m) }
   mat.mrtNode = CHARACTER
   return mat
 }
 
 /** the flipbook frame at the master's rate, one frame faded into the next, read inside each cell */
-function sheet(m: Mat, seq: NonNullable<Tex>, local: Node, speed: number) {
+function sheet(m: Mat, seq: NonNullable<Tex>, local: Node, speed: number, clock: Node, rates?: Set<number>) {
   const U = Math.max(1, Math.round(num(m, ['USequences'], 1))), W = Math.max(1, Math.round(num(m, ['VSequences'], 1)))
   const N = U * W, P = Math.max(N - num(m, ['LastBlankNumber'], 0), 1)
-  const pos = fract(time.mul((num(m, ['BP_PlaySpeed'], speed) * 0.25 * N) / P)).mul(P)
+  const rate = num(m, ['BP_PlaySpeed'], speed) * .25 * N / P
+  rates?.add(rate)
+  const pos = fract(clock.mul(rate)).mul(P)
   const cell = (i: Node) => vec2(i.mod(U).add(local.x).div(U), floor(i.div(U)).add(local.y).div(W))
   const a = floor(pos), b = a.add(1).mod(P)
   return mix(texture(seq, cell(a)), texture(seq, cell(b)), fract(pos))
@@ -106,7 +161,7 @@ function effect(color: Node, alpha: Node, m: Mat, cut: boolean) {
   if (cut) { // an opaque or masked effect: its glow as the color, cut where it fades out
     mat.colorNode = vec4(color, 1)
     mat.opacityNode = alpha
-    mat.alphaTest = 0.3333
+    mat.alphaTest = maskClip(m)
   } else { // a translucent one: added on top as light
     mat.colorNode = vec4(color.mul(alpha), 1)
     mat.transparent = true
@@ -120,14 +175,15 @@ function effect(color: Node, alpha: Node, m: Mat, cut: boolean) {
 }
 
 /** fox tail flame: two turned flipbook copies, lit only where they overlap. shortcut: its flow noise and fire rim are not drawn, no textures exported */
-export function foxTailMaterial(m: Mat, seq: NonNullable<Tex>) {
+export function foxTailMaterial(m: Mat, seq: NonNullable<Tex>, clock = time, rates?: Set<number>) {
   seq.wrapS = seq.wrapT = THREE.RepeatWrapping
   seq.needsUpdate = true
   const tile = vec(m, ['UVS_BaseTexture'], [1, 0.9, 0, 0]), scope = num(m, ['UseRepeatTile_Scope'], 0.55), sharp = num(m, ['UseRepeatTile_Sharpness'], 1)
   const layer = (key: string, d: number[]) => {
     const o = vec(m, [key], d)
-    const p = fract(turned(uv().mul(vec2(tile[0], tile[1])).add(vec2(tile[2], tile[3]).mul(time)).add(vec2(o[0], o[1])), o[2]))
-    const s = sheet(m, seq, p, 2.5)
+    const p = fract(turned(uv().mul(vec2(tile[0], tile[1])).add(vec2(tile[2], tile[3]).mul(clock)).add(vec2(o[0], o[1])), o[2]))
+    recordPan(rates, tile[2], tile[3], o[2] * Math.PI / 180)
+    const s = sheet(m, seq, p, 2.5, clock, rates)
     const win = (e: Node) => saturate(float(1).sub(abs(float(0.5).sub(e)).mul(scope)).mul(sharp))
     return s.g.add(s.a).mul(0.5).mul(win(p.x)).mul(win(p.y))
   }
@@ -148,10 +204,10 @@ export function foxTailMaterial(m: Mat, seq: NonNullable<Tex>) {
 }
 
 /** a flipbook effect: the sheet's green drives a tint or the step ramp, cut by length fade and mask. shortcut: no dissolve, depth fade or vertex offset */
-export function flipbookMaterial(m: Mat, seq: NonNullable<Tex>, mask: Tex, hasVertexColor: boolean) {
+export function flipbookMaterial(m: Mat, seq: NonNullable<Tex>, mask: Tex, hasVertexColor: boolean, clock = time, rates?: Set<number>) {
   const tile = vec(m, ['UVS_BaseTexture'], [1, 1, 0, 0]), o = vec(m, ['UV_OffsetR_BaseTexture'], [0, 0, 0, 0])
   const local = turned(uv().mul(vec2(tile[0], tile[1])).add(vec2(o[0], o[1])), o[2])
-  const p = pow(max(sheet(m, seq, local, 3).g, 1e-7), num(m, ['SequencesTex_Power'], 1)).mul(num(m, ['SequencesTex_Strength'], 1))
+  const p = pow(max(sheet(m, seq, local, 3, clock, rates).g, 1e-7), num(m, ['SequencesTex_Power'], 1)).mul(num(m, ['SequencesTex_Strength'], 1))
   let color: Node, alpha: Node
   if (on(m, 'Use3Smooth', true)) {
     const k = steps(m, float(1).sub(p)), c = (i: number, d: number[]) => vec(m, [`Step${i}Color`], d)
@@ -170,7 +226,8 @@ export function flipbookMaterial(m: Mat, seq: NonNullable<Tex>, mask: Tex, hasVe
   }
   if (mask && on(m, 'UseMask', false)) {
     const mt = vec(m, ['UV_TilingR_Mask'], [1, 1, 0, 0]), ms = vec(m, ['UV_S_O_Mask'], [0, 0, 0, 0])
-    const muv = turned(uv().mul(vec2(mt[0], mt[1])).add(vec2(ms[2], ms[3])).add(vec2(ms[0], ms[1]).mul(time)), mt[2])
+    recordPan(rates, ms[0], ms[1], mt[2] * Math.PI / 180)
+    const muv = turned(uv().mul(vec2(mt[0], mt[1])).add(vec2(ms[2], ms[3])).add(vec2(ms[0], ms[1]).mul(clock)), mt[2])
     alpha = alpha.mul(pow(max(texture(mask, muv).g, 1e-7), num(m, ['Mask_Power'], 1)).mul(num(m, ['Mask_Strength'], 1)))
   }
   const see = translucent(m)

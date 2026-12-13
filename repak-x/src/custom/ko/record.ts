@@ -1,57 +1,8 @@
 // repakxtra: a KO prompt's Library clip as WebM: video, not an animated image, so cards start it on the shared beat (KO_BEAT)
 import { type Scene, drawClear, duration, frameFor } from './render'
-import { type Frame, muxWebm } from './webm'
+import { encodeClip } from './encodeClip'
 
 const FPS = 60
-/** A turn of the event loop that a hidden or minimized window does not throttle (its timers wait up to a second). */
-const yieldNow = () => new Promise<void>(r => { const c = new MessageChannel(); c.port1.onmessage = () => r(); c.port2.postMessage(0) })
-
-/** rendered offline so a busy window never drops frames; WebCodecs cannot keep alpha, so color and alpha are two VP8 streams */
-async function encodeClip(ctx: CanvasRenderingContext2D, size: { w: number; h: number }, length: number, paint: (t: number) => void): Promise<Blob | null> {
-  if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined') return null
-  const config: VideoEncoderConfig = { codec: 'vp8', width: size.w, height: size.h, framerate: FPS, bitrate: 4_000_000, alpha: 'discard' }
-  if (!(await VideoEncoder.isConfigSupported(config).catch(() => null))?.supported) return null
-  const made: { color: EncodedVideoChunk[]; alpha: EncodedVideoChunk[] } = { color: [], alpha: [] }
-  let failed: unknown = null
-  const encoder = (into: EncodedVideoChunk[], bitrate: number) => {
-    const e = new VideoEncoder({ output: c => into.push(c), error: err => { failed = err } })
-    e.configure({ ...config, bitrate })
-    return e
-  }
-  const encoders: VideoEncoder[] = []
-  try {
-    const color = encoder(made.color, 4_000_000)
-    encoders.push(color)
-    const alpha = encoder(made.alpha, 1_000_000)
-    encoders.push(alpha)
-    const count = Math.ceil(length * FPS) + 1
-    for (let i = 0; i < count && !failed; i++) {
-      paint(Math.min(i / FPS, length))
-      // straight (not premultiplied) color, so edges keep their color when the alpha is put back
-      const rgba = ctx.getImageData(0, 0, size.w, size.h).data
-      const gray = new Uint8ClampedArray(rgba.length)
-      for (let p = 0; p < rgba.length; p += 4) gray[p] = gray[p + 1] = gray[p + 2] = rgba[p + 3]
-      const timestamp = Math.round(i * 1e6 / FPS), key = i % FPS === 0 // both streams keyed on the same frames
-      for (const [enc, data] of [[color, rgba], [alpha, gray]] as const) {
-        if (enc.state !== 'configured') continue // failed: its error ends the loop
-        const frame = new VideoFrame(data, { format: 'RGBX', codedWidth: size.w, codedHeight: size.h, timestamp })
-        try { enc.encode(frame, { keyFrame: key }) } finally { frame.close() }
-      }
-      // backpressure, and a breath for the page: wait for the encoders, not the display clock
-      while (!failed && color.encodeQueueSize + alpha.encodeQueueSize > 6) await yieldNow()
-      if (i % 10 === 9) await yieldNow()
-    }
-    await Promise.all([color.flush(), alpha.flush()])
-  } finally {
-    encoders.forEach(e => { if (e.state !== 'closed') e.close() })
-  }
-  if (failed) throw failed
-  // a keyframe in one stream only would leave alpha referencing the cluster before: the realtime recorder then
-  if (!made.color.length || made.color.length !== made.alpha.length || made.color.some((c, i) => c.type !== made.alpha[i].type)) return null
-  const bytes = (c: EncodedVideoChunk) => { const b = new Uint8Array(c.byteLength); c.copyTo(b); return b }
-  const frames: Frame[] = made.color.map((c, i) => ({ ms: Math.round(c.timestamp / 1000), key: c.type === 'key', color: bytes(c), alpha: bytes(made.alpha[i]) }))
-  return new Blob([muxWebm(frames, size.w, size.h, Math.round(length * 1000))], { type: 'video/webm' })
-}
 
 /** one play at full speed, then a rest; falls back to a realtime recorder, and null when this WebView can do neither */
 export async function recordClip(scene: Scene, size: { w: number; h: number }, kills: number, colors: Map<string, string>): Promise<Blob | null> {

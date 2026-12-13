@@ -6,7 +6,88 @@ import ts from 'typescript'
 
 const source = readFileSync(new URL('../src/custom/previews.tsx', import.meta.url), 'utf8')
 const ast = ts.createSourceFile('previews.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
-const names = new Set(`queue active batchDone run runPaths version listeners notify subscribe current leftArmed leftSaved leftPending LEFT_KEY
+const thumb = ts.transpileModule(source.slice(source.indexOf('function loadThumb('), source.indexOf('/** The cached URL')), {
+  compilerOptions: { target: ts.ScriptTarget.ES2022 },
+}).outputText
+const card = vm.createContext({ thumbs: new Map(), thumbLoads: new Map(), had: new Set(), revs: new Map([['mod', 1]]),
+  videoUrls: new Set(), dances: new Map([['poster', 'mod']]), loadUrl: async () => 'poster' })
+assert.equal(await vm.runInContext(thumb + "\nloadThumb('mod', 1)", card), 'poster')
+assert.equal(card.thumbs.get('mod')?.url, 'poster', 'A remounted dance must have a poster immediately')
+assert.equal(card.thumbLoads.size, 0)
+
+// A long Three.js effect must play on the grid before its card video finishes encoding.
+for (const outcome of ['ready', 'failed', 'replaced']) {
+  const key = 'glow', full = 'animated.webp'
+  let finish
+  const clip = new Promise(resolve => { finish = resolve })
+  const header = new Uint8Array(21)
+  header.set(new TextEncoder().encode('VP8X'), 12)
+  header[20] = 2
+  const grid = vm.createContext({
+    thumbs: new Map(), thumbLoads: new Map(), had: new Set(), revs: new Map([[key, 1]]),
+    urls: new Map([[key, { rev: 1, url: full }]]), loadUrl: async () => full,
+    videoUrls: new Set(), dances: new Map(), coverStills: new Map(), clipStills: new Map(),
+    loopClips: new Set(), boosted: new Set(), TextDecoder, BOOST: '', THUMB_W: 400,
+    fetch: async () => ({ blob: async () => new Blob([header]) }),
+    isKoPreview: () => false, previewEngine: () => 'three', fingerprint: async () => 'id',
+    clipWidth: () => 256, keptCopy: (_, w, b, make) => make(), smallClipAway: () => clip,
+    smallCopyAway: async () => 'poster', URL: { createObjectURL: data => data },
+    notify() {}, decode: async () => {},
+  })
+  const result = await vm.runInContext(thumb + "\nloadThumb('glow', 1)", grid)
+  assert.equal(result, full, 'Grid must show the animated source while encoding')
+  assert.equal(grid.coverStills.get(full), 'poster', 'Keep a still for scrolling')
+  if (outcome === 'replaced') grid.revs.set(key, 2)
+  finish(outcome === 'failed' ? null : 'clip')
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(grid.thumbs.get(key)?.url, outcome === 'ready' ? 'clip' : full)
+  if (outcome === 'ready') assert.equal(grid.clipStills.get('clip'), 'poster')
+}
+
+{
+  const catalogCode = ts.transpileModule(source.slice(source.indexOf('let catalog:'), source.indexOf('onPreviewChoice(syncPreviewList)')).replaceAll('export ', ''), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText
+  const replies = []
+  const saved = vm.createContext({
+    invoke: (command, { blender }) => {
+      assert.equal(command, 'list_preview_files')
+      return new Promise(resolve => replies.push({ blender, resolve }))
+    },
+    blenderPreviews: () => saved.blender, blender: true, revs: new Map(), lastRev: 0,
+    notify() {}, dropCached() {}, setPreviewSounds() {}, listed: false,
+  })
+  vm.runInContext(catalogCode, saved)
+  const refresh = () => vm.runInContext('syncPreviewList()', saved)
+  const first = refresh()
+  saved.blender = false
+  const second = refresh()
+  assert.deepEqual(replies.map(r => r.blender), [true, false])
+  replies[1].resolve({ files: { skin: ['three/skin.png', 1, null, 'three'], other: ['blender/other.png', 1, null, 'blender'] } })
+  await second
+  replies[0].resolve({ files: {} })
+  await first
+  assert.equal(vm.runInContext("previewEngine('skin')", saved), 'three')
+  assert.equal(vm.runInContext("previewEngine('other')", saved), 'blender')
+  const oldRev = saved.revs.get('skin')
+  saved.blender = true
+  const switched = refresh()
+  replies[2].resolve({ files: { skin: ['blender/skin.png', 1, null, 'blender'] } })
+  await switched
+  assert.ok(saved.revs.get('skin') > oldRev, 'equal timestamps across engines must still invalidate thumbnails')
+  assert.ok(!saved.revs.has('other'))
+  assert.equal(vm.runInContext("previewEngine('skin')", saved), 'blender')
+  for (const slot of ['dance', 'dance2']) {
+    const revision = saved.revs.get('skin@2')
+    const pending = refresh()
+    assert.equal(saved.revs.get('skin@2'), revision)
+    replies.at(-1).resolve({ files: { 'skin@2': ['three/skin@2.webp', 1, 'three:' + slot + ':skin@2', 'three'] } })
+    await pending
+    assert.notEqual(saved.revs.get('skin@2'), revision, 'a changed active track slot invalidates the poster')
+  }
+}
+
+const names = new Set(`queue active generatingWithBlender batchDone run runPaths version listeners notify subscribe current leftArmed leftSaved leftPending LEFT_KEY
 readLeft unfinished saveLeft armLeft running generatePreviews refuse start startNext finish stop usePreviewFailureToast
 resuming retryAt tries RETRY_MS TRIES retryLater launched asking earlyDone gaveUp batchStart`.split(/\s+/))
 const declarations = ast.statements.filter(n => names.has(n.name?.text) || n.declarationList?.declarations.some(d => names.has(d.name.text)))
@@ -14,18 +95,38 @@ assert.equal(declarations.length, names.size, 'Every queue declaration must be e
 const code = ts.transpileModule(declarations.map(n => n.getText(ast).replace(/^export /, '')).join('\n'), {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
 }).outputText
+// A late update on a neighboring card must not cancel this card's sound while it decodes.
+const sound = readFileSync(new URL('../src/custom/emoteSound.ts', import.meta.url), 'utf8')
+const audio = ts.transpileModule(sound.slice(sound.indexOf('let playing:'), sound.indexOf('if (import.meta.env.DEV)')).replaceAll('export ', ''), {
+  compilerOptions: { target: ts.ScriptTarget.ES2022 },
+}).outputText
+const startsAt = []
+const context = vm.createContext({
+  ctx: {
+    resume: async () => {}, createBufferSource: () => ({ connect: () => ({ connect() {} }), start() { startsAt.push(this.loopStart) } }),
+    createGain: () => ({ gain: { setValueAtTime() {}, linearRampToValueAtTime() {} } }),
+  },
+  document: { hasFocus: () => true }, isSoundOn: () => true, FADE: .01, fitted: b => b, soundBuffer: async () => ({}),
+})
+vm.runInContext(audio, context)
+const loading = context.playEmoteSound({}, 13, 2, 'hovered')
+context.stopEmoteSound('neighbor')
+await loading
+assert.deepEqual(startsAt, [2], 'intro plays once, then only the dance loops')
 const KEY = 'repakxtra.previewQueue'
 const storage = new Map()
 const job = n => ({ paths: [`C:/zz/${n}.pak`], name: n, force: true })
 function session(available = true, early = false) {
   const calls = [], toasts = [], cleanups = []
   const context = vm.createContext({
+    blenderPreviews: () => storage.get('repakxtra.show.blender-previews') === '1',
+    revs: new Map(), lastRev: 1, dropCached() {}, previewFiles: {}, reread: new Map(),
     console, Date, setTimeout: () => 0, pending: new Set(), outcome: new Map(), failureListeners: new Set(), warnListeners: new Set(), koKeys: new Set(),
     available, FAILED: 'failed', SET_FAILED: 'set failed', APP_NAME: 'test', KO_KEYS: 'ko',
     localStorage: { getItem: k => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, v), removeItem: k => storage.delete(k) },
     jobId: j => j.set ?? j.paths.join(), nameKey: p => p.split('/').at(-1), keysOf: j => j.paths,
     koPreview: async () => false, invoke: async (command, args) => { calls.push({ command, args }); if (early && command === 'generate_mod_previews') vm.runInContext('if (asking) earlyDone = true', context); return true },
-    play() {}, learn() {}, showPreviewCover() {}, verdictOf() {}, syncPreviewList() {},
+    play() {}, learn() {}, showPreviewCover() {}, verdictOf() {}, syncPreviewList() { context.refreshes++ }, refreshes: 0,
     useEffect: fn => cleanups.push(fn()), plural: (n, word) => `${n} ${word}`, previewSetKey: n => `loadout-${n}`,
     alert: { info: (...args) => { toasts.push(args); return 1 }, dismissAlert() {}, error() {}, warning() {} },
   })
@@ -57,16 +158,24 @@ assert.equal(s.calls.filter(c => c.command === 'generate_mod_previews').length, 
 assert.equal(s.toasts.length, 1)
 assert.equal(saved().done, 1)
 assert.equal(s.calls.find(c => c.command === 'generate_mod_previews').args.force, true)
+assert.equal(s.calls.find(c => c.command === 'generate_mod_previews').args.blender, false)
 assert.equal(s.calls[0].command, 'cancel_mod_previews', 'a generator the closed session left running is told to stop first')
 s.run('stop()')
 assert.equal(saved(), null)
+s.run("revs.set([...runPaths.keys()][0] + '@2', 0)")
+const refreshes = s.run('refreshes')
 s.run('finish(false)')
+assert.ok(s.run('refreshes') > refreshes, 'Stopped after save must reread the active track slot')
+assert.equal(s.run("[...revs.values()][0]"), 0, 'do not reload the stale catalog before the reply')
 assert.equal(saved(), null)
+storage.set('repakxtra.show.blender-previews', '1')
 // Startup failure keeps the entire batch for the next launch.
 storage.set(KEY, JSON.stringify({ jobs: [job('a'), job('b')], done: 7 }))
 s = session()
 s.mount()
 await s.flush()
+assert.equal(s.calls.find(c => c.command === 'generate_mod_previews').args.blender, true)
+storage.delete('repakxtra.show.blender-previews')
 s.run("refuse(current, 'generator unavailable')")
 assert.deepEqual(saved().jobs.map(j => j.name), ['a', 'b'])
 assert.equal(saved().done, 7)

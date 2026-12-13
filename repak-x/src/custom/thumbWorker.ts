@@ -35,9 +35,10 @@ export function toI420(rgba: Uint8ClampedArray, w: number, h: number, out: Uint8
 }
 const BT601: VideoColorSpaceInit = { matrix: 'smpte170m', primaries: 'smpte170m', transfer: 'smpte170m', fullRange: false }
 
-/** a card's clip as WebM: video frames skip the page's tiles; capped at CLIP_FPS, since 60 a second held frames under load */
+/** Keep ordinary cards at 30 fps under grid load. Three.js material loops use their native 60 fps. */
 export const CLIP_FPS = 30
-export async function smallClip(blob: Blob, width: number, boost = ''): Promise<Blob | null> {
+export async function smallClip(blob: Blob, width: number, boost = '', effects = false): Promise<Blob | null> {
+  const fps = effects ? 60 : CLIP_FPS
   if (typeof ImageDecoder === 'undefined' || typeof VideoEncoder === 'undefined') return null
   const decoder = new ImageDecoder({ data: await blob.arrayBuffer(), type: 'image/webp' })
   const made: { color: EncodedVideoChunk[]; alpha: EncodedVideoChunk[] } = { color: [], alpha: [] }
@@ -55,7 +56,7 @@ export async function smallClip(blob: Blob, width: number, boost = ''): Promise<
       if (!ctx) {
         w = Math.min(width, image.displayWidth) & ~1 // even sizes for the encoder
         h = Math.round(image.displayHeight * w / image.displayWidth) & ~1
-        const config: VideoEncoderConfig = { codec: 'vp8', width: w, height: h, alpha: 'discard' }
+        const config: VideoEncoderConfig = { codec: 'vp8', width: w, height: h, alpha: 'discard', framerate: fps }
         if (!(await VideoEncoder.isConfigSupported(config).catch(() => null))?.supported) { image.close(); return null }
         for (const [into, bitrate] of [[made.color, 1_500_000], [made.alpha, 400_000]] as const) {
           const e = new VideoEncoder({ output: c => into.push(c), error: err => { failed = err } })
@@ -68,9 +69,9 @@ export async function smallClip(blob: Blob, width: number, boost = ''): Promise<
         yuv = new Uint8Array(w * h * 3 / 2)
       }
       const length = image.duration ?? 41_667
-      // left out: the frame before it has not shown for a CLIP_FPS-th of a second yet, so it shows on through this one
+      // WebP timestamps round to milliseconds. Accept both 16 and 17 ms frames at 60 fps.
       if (us < due - 1000) { image.close(); us += length; continue }
-      due = us + 1e6 / CLIP_FPS
+      due = us + 1e6 / fps
       kept++
       ctx.clearRect(0, 0, w, h)
       ctx.drawImage(image, 0, 0, w, h)
@@ -102,40 +103,46 @@ export async function smallClip(blob: Blob, width: number, boost = ''): Promise<
   }
 }
 
-type Ask = { id: number; blob: Blob; width: number; animated: boolean; boost: string; clip?: boolean }
-const run = (a: Ask) => (a.clip ? smallClip(a.blob, a.width, a.boost) : smallCopy(a.blob, a.width, a.animated, a.boost))
+type Ask = { id: number; blob: Blob; width: number; animated: boolean; boost: string; clip?: boolean; effects?: boolean }
+const run = (a: Ask) => (a.clip ? smallClip(a.blob, a.width, a.boost, a.effects) : smallCopy(a.blob, a.width, a.animated, a.boost))
 if (typeof document === 'undefined') { // in the worker
   self.onmessage = (e: MessageEvent<Ask>) => {
     run(e.data).then(copy => self.postMessage({ id: e.data.id, copy }), () => self.postMessage({ id: e.data.id, failed: true }))
   }
 }
 
-let worker: Worker | null | undefined
+type Slot = {
+  worker: Worker | null | undefined
+  waiting: Map<number, { ask: Ask; done: (copy: Blob | null) => void; fail: (e: unknown) => void }>
+}
+const stillSlot: Slot = { worker: undefined, waiting: new Map() }
+const clipSlot: Slot = { worker: undefined, waiting: new Map() }
 let asked = 0
-const waiting = new Map<number, { ask: Ask; done: (copy: Blob | null) => void; fail: (e: unknown) => void }>()
+
 function away(job: Omit<Ask, 'id'>): Promise<Blob | null> {
-  if (worker === undefined) {
+  const slot = job.clip ? clipSlot : stillSlot
+  if (slot.worker === undefined) {
     try {
-      worker = new Worker(new URL('./thumbWorker.ts', import.meta.url), { type: 'module' })
-      worker.onmessage = (e: MessageEvent<{ id: number; copy?: Blob | null; failed?: boolean }>) => {
-        const w = waiting.get(e.data.id)
+      slot.worker = new Worker(new URL('./thumbWorker.ts', import.meta.url), { type: 'module' })
+      slot.worker.onmessage = (e: MessageEvent<{ id: number; copy?: Blob | null; failed?: boolean }>) => {
+        const w = slot.waiting.get(e.data.id)
         if (!w) return
-        waiting.delete(e.data.id)
+        slot.waiting.delete(e.data.id)
         if (e.data.failed) w.fail(new Error('no copy'))
         else w.done(e.data.copy ?? null)
       }
-      worker.onerror = () => {
-        worker = null
-        for (const w of waiting.values()) run(w.ask).then(w.done, w.fail)
-        waiting.clear()
+      slot.worker.onerror = () => {
+        slot.worker = null
+        for (const w of slot.waiting.values()) run(w.ask).then(w.done, w.fail)
+        slot.waiting.clear()
       }
-    } catch { worker = null }
+    } catch { slot.worker = null }
   }
   const ask = { ...job, id: ++asked }
-  if (!worker) return run(ask)
-  return new Promise((done, fail) => { waiting.set(ask.id, { ask, done, fail }); worker!.postMessage(ask) })
+  if (!slot.worker) return run(ask)
+  return new Promise((done, fail) => { slot.waiting.set(ask.id, { ask, done, fail }); slot.worker!.postMessage(ask) })
 }
 /** smallCopy off the page's thread. A worker that cannot start or dies hands what it was asked back to the page. */
 export const smallCopyAway = (blob: Blob, width: number, animated: boolean, boost = '') => away({ blob, width, animated, boost })
 /** smallClip off the page's thread, the same way. */
-export const smallClipAway = (blob: Blob, width: number, boost = '') => away({ blob, width, animated: true, boost, clip: true })
+export const smallClipAway = (blob: Blob, width: number, boost = '', effects = false) => away({ blob, width, animated: true, boost, clip: true, effects })
