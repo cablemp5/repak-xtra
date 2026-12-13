@@ -10,6 +10,7 @@ import Checkbox from '../components/ui/Checkbox'
 import { SOUND_PACKS, type ThemeName, cue, setSoundOn, setSoundPack, soundPackOf, unlockSound } from './sounds'
 import { savedItem } from './storageCarryOver'
 import ConfirmRow from './ConfirmRow'
+import { BUILD } from './version'
 
 // `on`: shown until switched off, since the rest start hidden; `group`: the Settings section it is drawn in
 const PREFS: { key: string; label: string; on?: boolean; group?: 'header' | 'mod' | 'warn' | 'search' }[] = [
@@ -53,6 +54,7 @@ const MINIMAL_TOASTS_KEY = 'repakxtra.minimalToasts' // off by default: '1' = on
 const DEFAULTS_KEY = 'repakxtra.defaults.v2'
 const PLAIN_INSTALL_KEY = 'repakxtra.install.plain' // off by default: '1' = the install dialog starts without a loadout
 const TAGS_OFF_KEY = 'repakxtra.tagsOff' // tag features hidden by default: '0' = shown
+const RELEASE_LOOK_KEY = 'repakxtra.releaseLook' // test copies only: '1' = release colors and no test build label, for screenshots
 
 /** Each sound pack's icon, the same in Settings and the welcome screen (FirstRun.tsx). */
 export const PACK_ICON: Record<ThemeName, typeof Bell> = { default: Bell, mech: Keyboard, bubble: Droplets, press: Music }
@@ -81,6 +83,8 @@ export const fewerPopups = minimalToasts
 const tagsOff = () => savedItem(TAGS_OFF_KEY) !== '0'
 /** Settings > Install mods without a loadout: the install dialog opens on Install without a loadout. */
 export const installsPlain = () => savedItem(PLAIN_INSTALL_KEY) === '1'
+export const releaseLook = () => BUILD === 'test' && savedItem(RELEASE_LOOK_KEY) === '1'
+export const useReleaseLook = () => useSyncExternalStore(subscribe, releaseLook)
 
 /** settings whose default changed reach installs made before the change, once: applied to loaded settings, then saved */
 export function newDefaultsOnce<T extends { autoOpenDetails?: boolean; holdToDelete?: boolean }>(settings: T): T {
@@ -106,6 +110,7 @@ const apply = () => {
   // Motion off: theme.css zeroes every CSS transition and animation, framer-motion jumps to the end state
   document.documentElement.setAttribute('data-motion', motionOn() ? 'on' : 'off')
   document.documentElement.toggleAttribute('data-lite', liteOn()) // theme.css drops blur and glass
+  if (BUILD) document.documentElement.dataset.build = releaseLook() ? 'release' : BUILD // theme.css colors only "test" and "dev"
   MotionGlobalConfig.skipAnimations = !motionOn()
   setSoundOn(soundOn())
   setSoundPack(savedItem(SOUND_PACK_KEY))
@@ -261,7 +266,7 @@ function PrefBox({ k, label }: { k: string; label: string }) {
     </div>
   )
 }
-const useAll = () => useSyncExternalStore(subscribe, () => PREFS.map(p => (isOn(p.key) ? 1 : 0)).join('') + '|' + getScale() + '|' + soundOn() + soundPack() + motionOn() + liteOn() +minimalToasts() + installsPlain() + tagsOff())
+const useAll = () => useSyncExternalStore(subscribe, () => PREFS.map(p => (isOn(p.key) ? 1 : 0)).join('') + '|' + getScale() + '|' + soundOn() + soundPack() + motionOn() + liteOn() +minimalToasts() + installsPlain() + tagsOff() + releaseLook())
 
 export function UiScaleSection() {
   useAll()
@@ -320,6 +325,12 @@ export function MotionSection({ extra }: { extra?: React.ReactNode }) {
           </Checkbox>
           <p className="setting-subtext">Skips the small messages after everyday actions like switching loadouts or installing mods. Errors, warnings, updates, and deletions you can undo still show.</p>
         </div>
+        {BUILD === 'test' && <div className="setting-item">
+          <Checkbox checked={releaseLook()} onChange={(checked: boolean) => update(RELEASE_LOOK_KEY, checked ? '1' : '0')}>
+            <span>Release look</span>
+          </Checkbox>
+          <p className="setting-subtext">Test builds only. Shows the release colors and hides “test build” in the header and Credits, for screenshots.</p>
+        </div>}
       </div>
     </div>
   )

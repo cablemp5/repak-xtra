@@ -58,7 +58,7 @@ const quickInstall = async (args: Record<string, unknown>) => {
   if (!r.value) throw new Error('Nothing was installed')
   return r.value
 }
-import { TagsToggle, useTagsOff, useUiPref } from './custom/uiPrefs'
+import { TagsToggle, useReleaseLook, useTagsOff, useUiPref } from './custom/uiPrefs'
 import { closeMatches, directMatch } from './custom/smartSearch' // repakxtra
 import { useConflictCount, useConflictWatch } from './custom/conflicts' // repakxtra: red conflict dot and badges
 import { useSoundBankToast } from './custom/soundBanks' // repakxtra
@@ -3181,6 +3181,7 @@ function App() {
 
   // repakxtra: search matches every typed word in any order, or the exact phrase; close matches only when nothing matches
   const exactSearch = useUiPref('search-exact')
+  useReleaseLook() // the version line drops "test build" while Release look is on
   const libraryName = (m: ModRecord) => { const { name, suffix } = rowName(m); return hideSuffix ? name : name + suffix } // the name a row shows
   // repakxtra: withSearch false keeps every other filter for close matches; `only` keeps just that one filter (unhide)
   const keepMod = useCallback((mod: ModRecord, withSearch: boolean, only?: 'tag' | 'heroes' | 'types') => {

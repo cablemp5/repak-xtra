@@ -8,6 +8,7 @@ import { open } from '@tauri-apps/plugin-shell';
 import mrmLogo from '../assets/extra/mrm_logo.webp';
 import cableAvatar from '../custom/cable.jpg'; // repakxtra
 import { versionTag } from '../custom/version'; // repakxtra
+import { useReleaseLook } from '../custom/uiPrefs'; // repakxtra
 import Wordmark from '../custom/Wordmark' // repakxtra: the logo
 import './CreditsPanel.css';
 
@@ -124,6 +125,7 @@ const SPECIAL_THANKS: Contributor[] = [
 
 export default function CreditsPanel({ onClose, version }: CreditsPanelProps) {
     const focus = useDialogFocus(true, onClose); // repakxtra
+    useReleaseLook(); // repakxtra: the version line follows Release look
     const handleLinkClick = (e: React.MouseEvent<HTMLElement>, link?: string) => {
         e.preventDefault();
         e.stopPropagation();
