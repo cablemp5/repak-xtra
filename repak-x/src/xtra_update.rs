@@ -5,7 +5,14 @@ const ASSETS: &str = "https://github.com/cablemp5/repak-xtra/releases/download/"
 
 /// shortcut: a fixture build (RX_FIXTURE_URL at compile time, this PC's loopback only) reads a local release server, for the update move test. build.ps1 refuses it for a release
 fn fixture() -> Option<&'static str> {
-    option_env!("RX_FIXTURE_URL").filter(|u| u.starts_with("http://127.0.0.1:"))
+    option_env!("RX_FIXTURE_URL").filter(|u| loopback(u))
+}
+
+/// This PC's own test server only: http, 127.0.0.1 and a port, no user name that would send it elsewhere.
+fn loopback(u: &str) -> bool {
+    reqwest::Url::parse(u).is_ok_and(|p| {
+        p.scheme() == "http" && p.host_str() == Some("127.0.0.1") && p.port().is_some() && p.username().is_empty() && p.password().is_none() && p.path() == "/"
+    })
 }
 
 fn releases_url() -> String {
@@ -71,7 +78,7 @@ pub fn allowed_version(update: &semver::Version, current: &semver::Version, allo
 }
 
 pub async fn releases() -> Result<Vec<serde_json::Value>, String> {
-    let res = reqwest::Client::new()
+    let res = download_client()
         .get(releases_url())
         .header("User-Agent", "repakxtra")
         .send()
@@ -432,6 +439,10 @@ mod tests {
         if option_env!("RX_FIXTURE_URL").is_none() {
             assert_eq!(releases_url(), RELEASES);
             assert_eq!(asset_prefix(), ASSETS);
+        }
+        assert!(loopback("http://127.0.0.1:47613"));
+        for u in ["http://127.0.0.1:1@evil.example", "http://127.0.0.1:47613@evil.example:80", "https://127.0.0.1:47613", "http://127.0.0.1", "http://127.0.0.1:47613/x", "http://localhost:47613"] {
+            assert!(!loopback(u), "{u}");
         }
     }
 

@@ -1,5 +1,4 @@
-//! repakxtra: a zip copy the previous release just updated moves itself to the installed app once, right after that update
-//! Only a release copy started by a full zip update the old updater accepted. Anything unsure leaves the zip copy alone.
+//! repakxtra: a release zip copy the old updater just updated moves itself to the installed app once, anything unsure stays put
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -35,10 +34,8 @@ fn read_record(path: &Path) -> Option<Record> {
 
 /// whole or not at all: a cut-off write must never read as no attempt
 fn write_record(path: &Path, r: &Record) -> Result<(), String> {
-    let next = path.with_extension("json.next");
     if let Some(dir) = path.parent() { std::fs::create_dir_all(dir).map_err(|e| e.to_string())? }
-    std::fs::write(&next, serde_json::to_vec(r).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    std::fs::rename(&next, path).map_err(|e| e.to_string())
+    crate::xtra_datadir::write_atomic(path, &serde_json::to_string(r).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
 }
 
 fn set_result(result: &str, shown: bool) {
@@ -95,10 +92,6 @@ fn processes() -> sysinfo::System {
     System::new_with_specifics(RefreshKind::new().with_processes(ProcessRefreshKind::new()))
 }
 
-fn running(pid: u32, started: u64) -> bool {
-    processes().process(sysinfo::Pid::from_u32(pid)).is_some_and(|p| p.start_time().abs_diff(started) <= 2)
-}
-
 fn installed_here(dir: &Path) -> bool {
     dir.join("uninstall.exe").exists() || crate::xtra_updater::install_dir().is_some_and(|d| same(&d, dir))
 }
@@ -151,7 +144,7 @@ fn after(r: &Record, me: &Path, version: &semver::Version, installed: bool, move
     if r.version != version.to_string() || r.result == "done" { return None }
     if installed {
         // the installer moved this copy here: Update complete, once
-        return moved.is_some_and(|m| same(m, &r.exe)).then_some(("done", true, Some(Phase::Complete)));
+        return (r.result == "launched" && moved.is_some_and(|m| same(m, &r.exe))).then_some(("done", true, Some(Phase::Complete)));
     }
     if !same(&r.exe, me) { return None }
     match r.result.as_str() {
@@ -183,24 +176,20 @@ pub fn start(app: tauri::AppHandle) {
 
 async fn run(app: &tauri::AppHandle, (pid, started): (u32, u64)) -> Result<(), String> {
     // the old updater keeps its backups until this window loads, then deletes its folder, where the installer goes
-    let gone = tauri::async_runtime::spawn_blocking(move || {
-        let end = std::time::Instant::now() + Duration::from_secs(180);
-        while running(pid, started) {
-            if std::time::Instant::now() >= end { return false }
-            std::thread::sleep(Duration::from_millis(300));
-        }
-        true
-    }).await.map_err(|e| e.to_string())?;
-    if !gone { return Err("The previous update did not finish in time".into()) }
+    let script = tauri::async_runtime::spawn_blocking(move || {
+        let s = processes();
+        if let Some(p) = s.process(sysinfo::Pid::from_u32(pid)).filter(|p| p.start_time().abs_diff(started) <= 2) { p.wait() }
+    });
+    tokio::time::timeout(Duration::from_secs(180), script).await.map_err(|_| "The previous update did not finish in time")?.map_err(|e| e.to_string())?;
     let version = semver::Version::parse(crate::xtra_update::version()).map_err(|e| e.to_string())?;
+    check_target(&version)?;
     let list = crate::xtra_update::releases().await?;
     let (url, name) = crate::xtra_update::exact_setup(&list, &version).ok_or("This release has no signed installer")?;
     set(Phase::Downloading, None);
     let window = app.get_webview_window("main").ok_or("No window")?;
     let path = crate::fetch_update(url, name, Some(false), window.as_ref().window()).await?;
-    check_target(&version)?;
     *INSTALLER.lock().unwrap() = Some(PathBuf::from(path));
-    let at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64) + 5000;
+    let at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0)) + 5000;
     set(Phase::Ready, Some(at));
     tokio::time::sleep(Duration::from_secs(5)).await;
     restart(app)
@@ -231,9 +220,10 @@ fn restart(app: &tauri::AppHandle) -> Result<(), String> {
 
 fn fail(app: &tauri::AppHandle, e: &str) {
     crate::ui_log::warn("Update", format!("repakxtra stayed in its current folder: {e}"));
-    let visible = app.get_webview_window("main").is_some_and(|w| w.is_visible().unwrap_or(false));
     set_result("failed", false);
     set(Phase::Failed, None);
+    // read after Failed: a close from here on closes for real (main_tauri.rs), one before has hidden the window
+    let visible = app.get_webview_window("main").is_some_and(|w| w.is_visible().unwrap_or(false));
     if !visible { app.exit(0) } // closed during the move: the next start says it once
 }
 
@@ -325,6 +315,7 @@ mod tests {
         assert_eq!(after(&r("launched", false), &c.me, v, false, None), Some(("failed", true, None)), "the installer script reopened this copy and said why");
         assert_eq!(after(&r("launched", false), &installed, v, true, Some(&c.me)), Some(("done", true, Some(Phase::Complete))));
         assert_eq!(after(&r("launched", false), &installed, v, true, None), None, "an installed copy started by hand");
+        assert_eq!(after(&r("failed", true), &installed, v, true, Some(&c.me)), None, "only the installer this move started says complete");
         assert_eq!(after(&r("done", true), &installed, v, true, Some(&c.me)), None, "Update complete only once");
         let old = Record { version: "1.0.2".into(), ..r("started", false) };
         assert_eq!(after(&old, &c.me, v, false, None), None, "another version's attempt");

@@ -43,7 +43,7 @@ export default function ZipMoveGate({ children }: { children: ReactNode }) {
 
   if (status === undefined) return null
   if (!status) return <>{children}</>
-  const dismiss = () => { void invoke('xtra_zip_move_dismiss').finally(() => setStatus(null)) }
+  const dismiss = () => { void invoke('xtra_zip_move_dismiss').catch(() => {}).finally(() => setStatus(null)) }
   if (status.phase === 'failed') return (
     <div className="crash-screen zip-move" role="alert">
       <h2>Update installed</h2>
@@ -59,7 +59,8 @@ export default function ZipMoveGate({ children }: { children: ReactNode }) {
       <div className="crash-screen-actions"><button type="button" className="btn-primary" onClick={dismiss}>Continue</button></div>
     </div>
   )
-  const secondsLeft = status.restartAt ? Math.max(0, Math.ceil((status.restartAt - now) / 1000)) : 0
+  // never above 5: the poll's clock can read a moment before the backend set the restart time
+  const secondsLeft = status.restartAt ? Math.min(5, Math.max(0, Math.ceil((status.restartAt - now) / 1000))) : 0
   const fill = status.phase === 'downloading' ? Math.min(100, percent) : status.phase === 'waiting' ? 0 : 100
   return (
     <div className="crash-screen zip-move" role="status" aria-live="polite">
@@ -71,7 +72,7 @@ export default function ZipMoveGate({ children }: { children: ReactNode }) {
       <p className="zip-move-line">{moveLine(status.phase, percent, secondsLeft)}</p>
       {status.phase === 'ready' && (
         <div className="crash-screen-actions">
-          <button type="button" className="btn-primary" onClick={() => { void invoke('xtra_zip_move_restart') }}>Restart now</button>
+          <button type="button" className="btn-primary" onClick={() => { void invoke('xtra_zip_move_restart').catch(() => {}) }}>Restart now</button>
         </div>
       )}
     </div>

@@ -7633,6 +7633,7 @@ async fn set_auto_update_enabled(
 /// Cancel an ongoing update download (cleanup temp files)
 #[tauri::command]
 async fn cancel_update_download() -> Result<(), String> {
+    xtra_zip_move::idle()?; // its download is the move's installer
     crate::xtra_updater::clear_downloads(&crate::xtra_updater::update_dir())
 }
 
@@ -9444,6 +9445,7 @@ fn main() {
 
             // Focus the main window
             if let Some(window) = app.get_webview_window("main") {
+                if xtra_zip_move::keeps_running() { let _ = window.show(); } // repakxtra: closed during the move, it only hid
                 let _ = window.set_focus();
                 let _ = window.unminimize();
             }
@@ -9820,6 +9822,8 @@ fn main() {
                 if window.label() == "main" && xtra_zip_move::keeps_running() {
                     api.prevent_close();
                     let _ = window.hide();
+                    // a move that failed while this hid has nothing left to show: end as the close asked
+                    if !xtra_zip_move::keeps_running() { window.app_handle().exit(0) }
                     return;
                 }
                 if window.label() == "main" {
