@@ -885,12 +885,26 @@ pub(crate) fn layout_store() -> PathBuf {
 
 /// The mod file, game build, mappings, and parser must all match before reusing a layout verdict.
 fn layout_key(mod_path: &Path, usmap: &str, game_paks: &Path) -> Option<String> {
-    layout_key_in(mod_path, &layout_build(usmap, game_paks))
+    layout_key_in(mod_path, &layout_build(usmap, game_paks)?)
+}
+
+#[test]
+fn incomplete_stock_has_no_scan_key() {
+    let tmp = tempfile::tempdir().unwrap();
+    let toc = tmp.path().join("pakchunk0-Windows.utoc");
+    std::fs::write(&toc, b"toc").unwrap();
+    assert!(layout_key(&toc, "", tmp.path()).is_none());
+    assert!(crate::xtra_anims::scan_id(tmp.path()).is_none());
+    assert!(crate::xtra_vfx::vanilla_dir(&tmp.path().to_string_lossy(), "").is_none());
+    std::fs::write(toc.with_extension("ucas"), b"payload").unwrap();
+    assert!(layout_key(&toc, "", tmp.path()).is_some());
+    assert!(crate::xtra_anims::scan_id(tmp.path()).is_some());
+    assert!(crate::xtra_vfx::vanilla_dir(&tmp.path().to_string_lossy(), "").is_some());
 }
 
 /// The mappings', parser's and game build's part of a layout key: the same for every mod, so a scan works it out once.
-fn layout_build(usmap: &str, game_paks: &Path) -> String {
-    format!("{}|{}", crate::xtra_vfx::usmap_hash(usmap), crate::xtra_vfx::build_hash(game_paks))
+fn layout_build(usmap: &str, game_paks: &Path) -> Option<String> {
+    Some(format!("{}|{}", crate::xtra_vfx::usmap_hash(usmap), crate::xtra_vfx::build_hash(game_paks)?))
 }
 
 fn layout_key_in(mod_path: &Path, build: &str) -> Option<String> {
@@ -910,7 +924,7 @@ fn save_layouts(cache: &HashMap<String, bool>) {
 /// What known_old_layout reads, once per command: the saved USMAP's and the game's part of the key, and the answers.
 pub(crate) fn known_layouts(paks: &Path) -> Option<(String, HashMap<String, bool>)> {
     let usmap = crate::vfx_updater::commands::saved_usmap_path()?;
-    Some((layout_build(&usmap, paks), load_layouts()))
+    Some((layout_build(&usmap, paks)?, load_layouts()))
 }
 
 /// Whether a mod (its .pak, .bak_repak or .utoc) was found to carry Niagara files in an older layout, under the saved
@@ -1036,10 +1050,11 @@ pub async fn xtra_vfx_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>,
     let Some(paks) = mods_dir.ancestors().find(|p| p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("Paks"))).map(Path::to_path_buf) else { return Ok(0) };
     let Some(usmap) = crate::vfx_updater::commands::saved_usmap_path().filter(|u| Path::new(u).is_file() && usmap_matches(u, &paks)) else { return Ok(0) };
     let game_paks = paks.to_string_lossy().to_string();
-    let vanilla = crate::xtra_vfx::vanilla_dir(&game_paks, &usmap);
+    let Some(generation) = crate::xtra_vfx::build_hash(&paks) else { return Ok(0) };
+    let vanilla = crate::xtra_vfx::vanilla_for(&generation, &usmap);
     let mut cache = load_layouts();
     let mut unjudged = crate::xtra_unjudged::load(&crate::xtra_unjudged::store());
-    let build = layout_build(&usmap, &paks);
+    let build = format!("{}|{generation}", crate::xtra_vfx::usmap_hash(&usmap));
     let mut found = 0;
     // First the mods with work left (cheap: file dates and cached details), so the progress counts those and not the list
     let mut todo = Vec::new();
@@ -1083,7 +1098,7 @@ pub async fn xtra_vfx_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>,
         let _ = std::fs::remove_dir_all(&work); // nothing of the mod before it
         let Some(outcome) = crate::xtra_vfx::unless_stopped(old_layout_of(&game_paks, &usmap, &utoc, &probes, None, &work)).await else { break };
         match outcome {
-            Ok(_) if layout_build(&usmap, &paks) != build => break, // the game was updated meanwhile: the next scan reads the rest in it
+            Ok(_) if layout_build(&usmap, &paks).as_ref() != Some(&build) => break, // the next scan reads the rest
             Ok(old) => {
                 found += usize::from(old);
                 if old || (whole && keep(old, &paks) && crate::xtra_vfx::pak_listed(&utoc)) {
@@ -1135,9 +1150,9 @@ pub async fn xtra_vfx_old_layout(mod_path: String, game_paks: String, usmap_path
     if probes.is_empty() {
         return Ok(Vec::new());
     }
-    let key = layout_key(&utoc, &usmap_path, paks);
+    let key = layout_key(&utoc, &usmap_path, paks).ok_or("The mod or game files are incomplete.")?;
     let mut cache = load_layouts();
-    let old = match key.as_ref().and_then(|k| cache.get(k)) {
+    let old = match cache.get(&key) {
         Some(v) => *v,
         None => {
             let work = std::env::temp_dir().join("repak-x").join("xlayout-run");
@@ -1145,8 +1160,8 @@ pub async fn xtra_vfx_old_layout(mod_path: String, game_paks: String, usmap_path
             let _ = std::fs::remove_dir_all(&work);
             match v {
                 Ok(v) => {
-                    if let Some(k) = key.filter(|_| keep(v, paks)) {
-                        settle(&mut cache, k, v);
+                    if keep(v, paks) && layout_key(&utoc, &usmap_path, paks).as_ref() == Some(&key) {
+                        settle(&mut cache, key, v);
                         save_layouts(&cache);
                     }
                     v

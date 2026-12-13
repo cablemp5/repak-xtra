@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use crate::xtra_bundle::companion;
+use crate::xtra_vfx_check::selected_toc;
 use crate::xtra_crash::asset_key;
 use crate::AppState;
 
@@ -345,7 +346,7 @@ fn list_key(paks: &Path, containers: &[(PathBuf, u64, u64)]) -> (String, bool) {
 }
 
 /// xtra_iostore_read::generation as one number (the .utoc and each .ucas part, size and time), 0 when its .ucas is not there.
-fn gen_of(utoc: &Path) -> u64 {
+pub(crate) fn gen_of(utoc: &Path) -> u64 {
     crate::xtra_iostore_read::generation(utoc).map_or(0, |g| fnv(&g.iter().flat_map(|(len, at)| [*len, *at]).flat_map(u64::to_le_bytes).collect::<Vec<u8>>()).max(1))
 }
 
@@ -1433,7 +1434,7 @@ fn legacy_checks(records: &HashMap<String, Checked>, include_old_unknowns: bool)
 
 /// Only a note for the flag: a store that cannot be written never fails the check that found it.
 /// `game`: the game it was checked in (game_updated).
-pub(crate) fn record_uncertain(game: u64, utoc: &Path, of: (u64, u64), reason: String) {
+pub(crate) fn record_uncertain(game: (u64, &str), utoc: &Path, of: (u64, u64), reason: String) {
     if let Err(e) = remember_checked(&checked_store(), utoc, Some(of), game, false, false, Some(reason)) {
         log::warn!("[vfx check] {}: {e}", utoc.display());
     }
@@ -1444,6 +1445,8 @@ pub(crate) fn record_uncertain(game: u64, utoc: &Path, of: (u64, u64), reason: S
 /// not flagged, or, when the check found it `outdated`, flagged whatever its date.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 struct Checked {
+    #[serde(default)]
+    generation: String,
     #[serde(default)]
     unknown: Option<String>,
     #[serde(default)]
@@ -1475,6 +1478,11 @@ impl Checked {
 
     fn finding(&self) -> Option<bool> {
         (self.unknown.is_none() && !self.needs_layout_check()).then_some(self.outdated)
+    }
+
+    // A current updater stamp suppresses a shader-only verdict below. Still scan its package names.
+    fn report_before_names(&self, stamped: impl FnOnce() -> bool) -> bool {
+        self.finding() == Some(true) && (self.old_layout || !stamped())
     }
 }
 
@@ -1511,19 +1519,21 @@ pub(crate) fn file_stamp(utoc: &Path) -> Option<(u64, u64)> {
 /// What was found about `utoc` as the file it is now and in this game: Some(outdated), or None (nothing yet, or it changed).
 #[cfg(test)]
 fn checked_now(store: &HashMap<String, Checked>, utoc: &Path, game_updated: u64) -> Option<bool> {
-    checked_record(store, utoc, game_updated).map(|c| c.outdated)
+    checked_record(store, utoc, (game_updated, "stock")).map(|c| c.outdated)
 }
 
 /// The record of `utoc` as it is now, for this game: kept per decoder (decoder_key), this decoder's own first, else a
 /// clearance any decoder wrote, else a finding any decoder wrote.
-fn checked_record<'a>(store: &'a HashMap<String, Checked>, utoc: &Path, game_updated: u64) -> Option<&'a Checked> {
-    let (key, stamp, parser) = (checked_key(utoc), file_stamp(utoc), crate::xtra_vfx::parser_id());
+fn checked_record<'a>(store: &'a HashMap<String, Checked>, utoc: &Path, (game_updated, generation): (u64, &str)) -> Option<&'a Checked> {
+    let (key, parser) = (checked_key(utoc), crate::xtra_vfx::parser_id());
+    let stamp = std::cell::OnceCell::new();
     let of_mod = || {
         store
             .iter()
             .filter(|(k, _)| k.strip_prefix(key.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with('|')))
             .map(|(_, c)| c)
-            .filter(|c| stamp == Some((c.size, c.modified)) && game_updated <= c.game)
+            .filter(|c| game_updated <= c.game && c.generation == generation
+                && *stamp.get_or_init(|| crate::xtra_vfx_names::current_stamp(utoc)) == Some((c.size, c.modified)))
     };
     // this decoder's own record first, else another's (the other edition, or the app before its last update): a mod
     // found built for an older game keeps its badge through an app update, until this decoder's own scan looks again
@@ -1533,7 +1543,7 @@ fn checked_record<'a>(store: &'a HashMap<String, Checked>, utoc: &Path, game_upd
 /// A "nothing to update" for `utoc` as it is now, from an update that rewrites older material layouts.
 #[cfg(test)]
 fn layout_cleared(store: &HashMap<String, Checked>, utoc: &Path, game_updated: u64) -> bool {
-    checked_record(store, utoc, game_updated).is_some_and(|c| !c.outdated && c.unknown.is_none() && c.material_layout)
+    checked_record(store, utoc, (game_updated, "stock")).is_some_and(|c| !c.outdated && c.unknown.is_none() && c.material_layout)
 }
 
 /// The user's Nothing to update and the background check can write the Checked store at once: one read-modify-write at a time.
@@ -1547,14 +1557,15 @@ fn save_checked(store: &Path, all: &HashMap<String, Checked>) -> Result<(), Stri
 
 /// What a check found about the mod at `utoc` in the game update at `from` (or later), carried to `to`: the scan found the
 /// game rewrote none of its packages since, so the same files give the same answer.
-pub(crate) fn carry_checked(utoc: &Path, from: u64, to: u64) {
+pub(crate) fn carry_checked(utoc: &Path, from: (u64, &str), to: (u64, &str)) {
     let _one = CHECKED_WRITING.lock().unwrap_or_else(|e| e.into_inner());
-    let (store, key, stamp) = (checked_store(), checked_key(utoc), file_stamp(utoc));
+    let (store, key, stamp) = (checked_store(), checked_key(utoc), crate::xtra_vfx_names::current_stamp(utoc));
     let mut all = load_checked(&store);
     let mut moved = false;
     for (k, c) in all.iter_mut() {
-        if k.strip_prefix(key.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with('|')) && stamp == Some((c.size, c.modified)) && c.game >= from && c.game < to {
-            c.game = to;
+        if k.strip_prefix(key.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with('|')) && stamp == Some((c.size, c.modified)) && (c.game, c.generation.as_str()) == from {
+            c.game = to.0;
+            c.generation = to.1.to_owned();
             moved = true;
         }
     }
@@ -1565,16 +1576,32 @@ pub(crate) fn carry_checked(utoc: &Path, from: u64, to: u64) {
     }
 }
 
-/// `of`: the file the check read (its size and time), where that was a while ago: nothing is said of one replaced since.
-fn remember_checked(store: &Path, utoc: &Path, of: Option<(u64, u64)>, game_updated: u64, outdated: bool, old_layout: bool, unknown: Option<String>) -> Result<(), String> {
+/// Keep the result only for the bundle that the scan read.
+fn remember_checked(store: &Path, utoc: &Path, of: Option<(u64, u64)>, game: (u64, &str), outdated: bool, old_layout: bool, unknown: Option<String>) -> Result<(), String> {
+    save_finding(store, utoc, Evidence::Scan(of), game, outdated, old_layout, unknown)
+}
+
+enum Evidence<'a> {
+    Scan(Option<(u64, u64)>),
+    Update { snapshot: &'a str, anims_told: bool },
+}
+
+fn save_finding(store: &Path, utoc: &Path, evidence: Evidence<'_>, game: (u64, &str), outdated: bool, old_layout: bool, unknown: Option<String>) -> Result<(), String> {
     let _one = CHECKED_WRITING.lock().unwrap_or_else(|e| e.into_inner());
-    let (size, modified) = file_stamp(utoc).ok_or_else(|| format!("{} is not there", utoc.display()))?;
-    if of.is_some_and(|of| of != (size, modified)) {
-        return Ok(());
-    }
+    let ((size, modified), anims_told) = match evidence {
+        Evidence::Scan(of) => {
+            let Some(now) = crate::xtra_vfx_names::current_stamp(utoc) else { return Ok(()) };
+            if of.is_some_and(|read| read != now) { return Ok(()); }
+            (now, false)
+        }
+        Evidence::Update { snapshot, anims_told } => {
+            let files = crate::xtra_vfx_names::confirm_snapshot(utoc, snapshot)?;
+            (crate::xtra_vfx_names::bundle_stamp(&files), anims_told)
+        }
+    };
     let mut all = load_checked(store);
     // An inconclusive scan cannot replace a verified repair or a confirmed fault in the same file and game.
-    if unknown.is_some() && checked_record(&all, utoc, game_updated).and_then(Checked::finding).is_some() { return Ok(()); }
+    if unknown.is_some() && checked_record(&all, utoc, game).and_then(Checked::finding).is_some() { return Ok(()); }
     // both writers read the material layout first (pipeline.ts relayout, xtra_vfx_check.rs): a "nothing" from them holds for it
     // Older apps do not understand unknown: retain their warning rather than granting a false clearance.
     let outdated = outdated || unknown.is_some();
@@ -1582,7 +1609,7 @@ fn remember_checked(store: &Path, utoc: &Path, of: Option<(u64, u64)>, game_upda
     let key = checked_key(utoc);
     all.retain(|k, c| (outdated && !c.needs_layout_check()) || !k.strip_prefix(key.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with('|')));
     let parser = crate::xtra_vfx::parser_id();
-    all.insert(decoder_key(utoc, parser), Checked { unknown, parser: parser.to_string(), size, modified, game: game_updated, outdated, material_layout: true, old_layout, layout_evidence: true, anims_told: false });
+    all.insert(decoder_key(utoc, parser), Checked { unknown, parser: parser.to_string(), size, modified, game: game.0, generation: game.1.to_owned(), outdated, material_layout: true, old_layout, layout_evidence: true, anims_told });
     save_checked(store, &all)
 }
 
@@ -1601,7 +1628,7 @@ pub(crate) fn game_updated(mods_dir: &Path) -> u64 {
 /// What a check found about the mod at `utoc` (xtra_vfx_check.rs), kept until the mod or the game changes. `old_layout`:
 /// it is outdated for material instances in an older property layout.
 /// `of`: the file it read (remember_checked). `game`: the game it was checked in (game_updated).
-pub(crate) fn record_check(game: u64, utoc: &Path, of: (u64, u64), outdated: bool, old_layout: bool) -> Result<(), String> {
+pub(crate) fn record_check(game: (u64, &str), utoc: &Path, of: (u64, u64), outdated: bool, old_layout: bool) -> Result<(), String> {
     remember_checked(&checked_store(), utoc, Some(of), game, outdated, old_layout, None)
 }
 
@@ -1609,19 +1636,14 @@ pub(crate) fn record_check(game: u64, utoc: &Path, of: (u64, u64), outdated: boo
 /// `anims_told`: the update's layout pass told every file's layout and none needed rewriting, its animations included.
 #[tauri::command(async)]
 /// `game`: the game build the update read (pipeline.ts), else the one installed now: a patch after its last check gets no clearance.
-pub fn xtra_vfx_no_update(mod_path: String, anims_told: Option<bool>, game: Option<u64>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<(), String> {
+pub fn xtra_vfx_no_update(mod_path: String, snapshot: String, anims_told: Option<bool>, game: Option<u64>, generation: String, state: State<'_, Arc<Mutex<AppState>>>) -> Result<(), String> {
     let mods_dir = state.lock().unwrap().game_path.clone();
-    let utoc = companion(Path::new(&mod_path), "utoc");
-    remember_checked(&checked_store(), &utoc, None, game.unwrap_or_else(|| game_updated(&mods_dir)), false, false, None)?;
-    if anims_told == Some(true) {
-        let _one = CHECKED_WRITING.lock().unwrap_or_else(|e| e.into_inner());
-        let (store, mut all) = (checked_store(), load_checked(&checked_store()));
-        if let Some(c) = all.get_mut(&decoder_key(&utoc, crate::xtra_vfx::parser_id())) {
-            c.anims_told = true;
-            save_checked(&store, &all)?;
-        }
+    if paks_dir(&mods_dir).and_then(|p| crate::xtra_vfx::build_hash(&p)).as_ref() != Some(&generation) {
+        return Err(GAME_CHANGED.to_owned());
     }
-    Ok(())
+    let utoc = selected_toc(Path::new(&mod_path))?;
+    let evidence = Evidence::Update { snapshot: &snapshot, anims_told: anims_told == Some(true) };
+    save_finding(&checked_store(), &utoc, evidence, (game.unwrap_or_else(|| game_updated(&mods_dir)), &generation), false, false, None)
 }
 
 /// The Mod Updater's last finished attempt that left a mod as it was: "failed", or "waiting" when it found the mod needs
@@ -1630,6 +1652,10 @@ pub fn xtra_vfx_no_update(mod_path: String, anims_told: Option<bool>, game: Opti
 /// and a new game build, a new copy of the mod or new mappings let the checks judge it again.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 pub struct Outcome {
+    #[serde(default)]
+    decrypt_only: bool,
+    #[serde(default)]
+    generation: String,
     pub status: String,
     #[serde(default)]
     pub error: String,
@@ -1667,17 +1693,32 @@ fn usmap_name() -> String {
     crate::vfx_updater::commands::saved_usmap_path().map(|u| usmap_id(&u)).unwrap_or_default()
 }
 
-/// The mod's files as one stamp: its .utoc, .ucas and .pak (on or off) together, sizes summed and the newest time, so a
-/// new copy of any of them (a hybrid mod's .pak half too) is a new mod.
-fn mod_stamp(utoc: &Path) -> Option<(u64, u64)> {
-    let (size, modified) = file_stamp(utoc)?;
-    let more = std::iter::once(companion(utoc, "ucas")).chain(crate::xtra_bundle::mains(utoc)).filter_map(|p| file_stamp(&p));
-    Some(more.fold((size, modified), |(s, m), (s2, m2)| (s + s2, m.max(m2))))
+// A retry from a kept original depends on both bundles, even when the selected partial is unchanged.
+fn outcome_stamp(utoc: &Path, expected: Option<(&str, &str)>, decrypt_only: bool) -> Result<(u64, u64), String> {
+    use crate::xtra_vfx_names::{bundle_stamp, checked_files, confirm_snapshot};
+    let mut files = match expected {
+        Some((selection, _)) => confirm_snapshot(utoc, selection)?,
+        None => checked_files(utoc)?,
+    };
+    if decrypt_only { return Ok(bundle_stamp(&files)); }
+    if let Some(original) = crate::xtra_vfx::original_of(utoc) {
+        files.extend(match expected {
+            Some((_, source)) => confirm_snapshot(&original, source)?,
+            None => checked_files(&original)?,
+        });
+    } else if expected.is_some_and(|(selection, source)| selection != source) {
+        return Err("The original changed during repair. Run the update again.".into());
+    }
+    Ok(bundle_stamp(&files))
+}
+
+fn mod_stamp(utoc: &Path, decrypt_only: bool) -> Option<(u64, u64)> {
+    outcome_stamp(utoc, None, decrypt_only).ok()
 }
 
 /// Whether `o` still describes the mod: the same file, game build and mappings it was recorded with.
-fn outcome_holds(o: &Outcome, stamp: Option<(u64, u64)>, game: u64, usmap: &str) -> bool {
-    stamp == Some((o.size, o.modified)) && o.game == game && o.usmap == usmap
+fn outcome_holds(o: &Outcome, stamp: Option<(u64, u64)>, (game, generation): (u64, &str), usmap: &str) -> bool {
+    stamp == Some((o.size, o.modified)) && o.game == game && o.usmap == usmap && !generation.is_empty() && o.generation == generation
 }
 
 static OUTCOMES_WRITING: Mutex<()> = Mutex::new(());
@@ -1686,24 +1727,28 @@ static OUTCOMES_WRITING: Mutex<()> = Mutex::new(());
 #[tauri::command(async)]
 /// `usmap` and `game`: the mappings and game build the run read (else the ones now): a run that ends after a new download
 /// or a game patch keeps its own, so its outcome does not hold for the new ones.
-pub fn xtra_vfx_outcome(mod_path: String, status: Option<String>, error: Option<String>, next: Option<String>, usmap: Option<String>, game: Option<u64>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<(), String> {
+pub fn xtra_vfx_outcome(mod_path: String, status: Option<String>, error: Option<String>, next: Option<String>, usmap: Option<String>, game: Option<u64>, generation: Option<String>, snapshot: Option<String>, source_snapshot: Option<String>, decrypt_only: Option<bool>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<(), String> {
     let mods_dir = state.lock().unwrap().game_path.clone();
-    let utoc = companion(Path::new(&mod_path), "utoc");
+    let utoc = crate::xtra_vfx_check::selected_toc(Path::new(&mod_path))?;
     let _one = OUTCOMES_WRITING.lock().unwrap_or_else(|e| e.into_inner());
     let store = outcome_store();
+    let current = || paks_dir(&mods_dir).and_then(|p| crate::xtra_vfx::build_hash(&p)).unwrap_or_default();
     let mut all = load_outcomes(&store);
     match status {
         None => { if all.remove(&checked_key(&utoc)).is_none() { return Ok(()); } }
         Some(status) => {
-            let (size, modified) = mod_stamp(&utoc).ok_or_else(|| format!("{} is not there", utoc.display()))?;
-            all.insert(checked_key(&utoc), Outcome { status, error: error.unwrap_or_default(), next: next.unwrap_or_default(), size, modified, game: game.unwrap_or_else(|| game_updated(&mods_dir)),
+            let selection = snapshot.as_deref().ok_or("No checked mod files")?;
+            let decrypt_only = decrypt_only.unwrap_or(false);
+            let (size, modified) = outcome_stamp(&utoc, Some((selection, source_snapshot.as_deref().unwrap_or(selection))), decrypt_only)?;
+            all.insert(checked_key(&utoc), Outcome { decrypt_only, generation: generation.unwrap_or_else(current), status, error: error.unwrap_or_default(), next: next.unwrap_or_default(), size, modified, game: game.unwrap_or_else(|| game_updated(&mods_dir)),
                 usmap: usmap.map(|u| usmap_id(&u)).unwrap_or_else(usmap_name) });
         }
     }
     // bounded: outcomes that no longer hold go first (a mod updated, removed or made for an older game)
     if all.len() > 1000 {
         let (game, usmap) = (game_updated(&mods_dir), usmap_name());
-        all.retain(|k, o| outcome_holds(o, mod_stamp(Path::new(k)), game, &usmap));
+        let build = current();
+        all.retain(|k, o| outcome_holds(o, mod_stamp(Path::new(k), o.decrypt_only), (game, &build), &usmap));
     }
     let tmp = store.with_extension("json.tmp");
     std::fs::write(&tmp, serde_json::to_string(&all).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
@@ -1715,11 +1760,12 @@ pub fn xtra_vfx_outcome(mod_path: String, status: Option<String>, error: Option<
 pub fn xtra_vfx_outcomes(mod_paths: Vec<String>, state: State<'_, Arc<Mutex<AppState>>>) -> HashMap<String, Outcome> {
     let mods_dir = state.lock().unwrap().game_path.clone();
     let (all, game, usmap) = (load_outcomes(&outcome_store()), game_updated(&mods_dir), usmap_name());
+    let Some(build) = paks_dir(&mods_dir).and_then(|p| crate::xtra_vfx::build_hash(&p)) else { return HashMap::new() };
     mod_paths
         .into_iter()
         .filter_map(|p| {
-            let utoc = companion(Path::new(&p), "utoc");
-            let o = all.get(&checked_key(&utoc)).filter(|o| outcome_holds(o, mod_stamp(&utoc), game, &usmap))?.clone();
+            let utoc = crate::xtra_vfx_check::selected_toc(Path::new(&p)).ok()?;
+            let o = all.get(&checked_key(&utoc)).filter(|o| outcome_holds(o, mod_stamp(&utoc, o.decrypt_only), (game, &build), &usmap))?.clone();
             Some((p, o))
         })
         .collect()
@@ -1798,8 +1844,9 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
         let installed_mods: HashSet<String> = mod_paths.iter().map(|p| base(Path::new(p))).collect();
         let checked = load_checked(&checked_store());
         let (layouts, usmap_id) = (crate::xtra_layout::load_done(), crate::xtra_layout::usmap_id());
-        let (meshes, build) = (crate::xtra_mesh::load_done(), crate::xtra_vfx::build_hash(&paks));
-        let (anims, anims_id) = (crate::xtra_anims::load_done(), crate::xtra_anims::scan_id(&paks));
+        let build = crate::xtra_vfx::build_hash(&paks).ok_or(GAME_CHANGED)?;
+        let meshes = crate::xtra_mesh::load_done();
+        let (anims, anims_id) = (crate::xtra_anims::load_done(), crate::xtra_anims::scan_id(&paks).ok_or(GAME_CHANGED)?);
         let listed = whole_list(&game);
         let niagara_layouts = crate::xtra_niagara::known_layouts(&paks);
         // an update beside it: <name>_UPDATED next to the original, or the original renamed <name>_BROKEN next to the update
@@ -1825,7 +1872,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
                 // each run made <name> again and left this one flagged, back under Needs an update with nothing said
                 || crate::xtra_vfx::update_base_stem(&stem).is_some_and(|b| {
                     let newer = path.with_file_name(format!("{b}.pak"));
-                    installed_mods.contains(&base(&newer)) && crate::xtra_stamp::of_in(&stamps, &newer).is_some_and(|s| s.game_updated >= game_updated)
+                    installed_mods.contains(&base(&newer)) && crate::xtra_stamp::of_in(&stamps, &newer).is_some_and(|s| s.current(game_updated, &build))
                 })
         };
         // a partial update whose original was kept: once the USMAP matches the game, the original's Niagara files can be
@@ -1845,20 +1892,21 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
                 if stop() { return None; }
                 let path = PathBuf::from(p);
                 if crate::xtra_setup::is_managed_loader(&path) || crate::xtra_builtins::in_folder(&path) { return None; }
-                let details = crate::compute_mod_details(&path, &state).ok()?;
-                let utoc = details.files.iter().any(|f| is_package(f)).then(|| companion(&path, "utoc")).filter(|u| u.is_file())?;
+                let utoc = selected_toc(&path).ok().filter(|u| u.is_file())?;
+                let details = crate::compute_mod_details_for(&path, utoc.clone(), &state).ok()?;
+                if !details.files.iter().any(|f| is_package(f)) { return None; }
                 // one without animations whose listing has a class it cannot name (a Project Galacta skin's own) is not listed again at every check
                 let emote = details.files.iter().any(|f| is_package(f) && is_animation(&match_key(f)));
                 (emote || UNNAMED.lock().unwrap_or_else(|e| e.into_inner()).get(&(utoc.clone(), crate::xtra_uat_cli::files_of(&utoc), build_key(&containers))).is_none_or(|n| *n < 2)).then_some(utoc)
             })
             .collect();
-        let asked: Vec<PathBuf> = mod_paths.iter().map(|p| companion(Path::new(p), "utoc")).collect();
+        let asked: Vec<PathBuf> = mod_paths.iter().filter_map(|p| selected_toc(Path::new(p)).ok()).collect();
         let (marked, unread) = class_marks_of(&app, &paks, &mods_dir, &build_key(&containers), &asked, &with_classes, &stop);
         // of a mod without animations only what this very game's listing says: an emote keeps its badge while the listing waits
         // stale only of an animation mod, as main lists only those: proven on emote notifies only (uassettool-patches 0027). Of
         // any other mod a stale package says nothing, and neither do its other marks: the Mod Updater would fail on the stale one
         let marks_of = |utoc: &Path, emote: bool| marked.get(utoc).filter(|&&(_, _, s)| emote || s == 0).copied().filter(|(damaged, moved, stale)| damaged + moved + stale > 0 && (emote || crate::xtra_uat_cli::saved(utoc, &paks).is_some())).unwrap_or_default();
-        let is_emote = |path: &Path| crate::compute_mod_details(&path.to_path_buf(), &state).is_ok_and(|d| d.files.iter().any(|f| is_package(f) && is_animation(&match_key(f))));
+        let is_emote = |path: &Path, toc: &Path| crate::compute_mod_details_for(&path.to_path_buf(), toc.to_owned(), &state).is_ok_and(|d| d.files.iter().any(|f| is_package(f) && is_animation(&match_key(f))));
         let mut incomplete = HashSet::new();
         let mut verdicts = mod_paths
             .iter()
@@ -1874,7 +1922,8 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
                 // a class the game no longer has (stale): before any verdict that offers the Mod Updater, which would fail
                 // on it, and its saved failure would then hide every badge
                 // (of a mod without animations only by this game's own listing, as the other marks: marks_of)
-                let (_, _, stale) = if marked.contains_key(&companion(&path, "utoc")) { marks_of(&companion(&path, "utoc"), is_emote(&path)) } else { (0, 0, 0) };
+                let Ok(utoc) = selected_toc(&path) else { incomplete.insert(p.as_str()); return None };
+                let (_, _, stale) = if marked.contains_key(&utoc) { marks_of(&utoc, is_emote(&path, &utoc)) } else { (0, 0, 0) };
                 if stale > 0 {
                     return Some(stale_verdict(&p, stale));
                 }
@@ -1889,9 +1938,10 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
                     });
                 }
                 // a check found it built for an older game version: flagged whatever its date says
-                let record = checked_record(&checked, &companion(&path, "utoc"), game_updated);
+                let record = checked_record(&checked, &utoc, (game_updated, &build));
                 let found = record.and_then(Checked::finding);
-                if found == Some(true) && !has_fix(&path) {
+                let stamped = || crate::xtra_stamp::of_in(&stamps, &path).is_some_and(|s| s.current(game_updated, &build));
+                if record.is_some_and(|c| c.report_before_names(stamped)) && !has_fix(&path) {
                     return Some(Verdict {
                         path: p.clone(),
                         kind: "vfx",
@@ -1906,8 +1956,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
                     });
                 }
                 // its classes are still to be read: no badge yet, never one that lacks what they say
-                let utoc = companion(&path, "utoc");
-                let details = listed_details(p, crate::compute_mod_details(&path, &state), &mut incomplete)?;
+                let details = listed_details(p, crate::compute_mod_details_for(&path, utoc.clone(), &state), &mut incomplete)?;
                 let emote = details.files.iter().any(|f| is_package(f) && is_animation(&match_key(f)));
                 if emote && unread.contains(&utoc) { incomplete.insert(p.as_str()); return None; } // its classes unread: not judged
                 let marks = marks_of(&utoc, emote);
@@ -1918,20 +1967,39 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
                     vfx,
                     materials: !vfx && crate::xtra_vfx::updatable(&details.category, &details.files),
                     // with a container that cannot be read the game's skeleton may be another one by now
-                    mesh: crate::xtra_mesh::found_now(&meshes, &companion(&path, "utoc"), &build).filter(|_| listed),
+                    mesh: crate::xtra_mesh::found_now(&meshes, &utoc, &build).filter(|_| listed),
                     class_marks: marks,
                     // an update found nothing to rebuild in it (this file, this game): judged like one with its fix beside it
                     fixed: has_fix(&path),
                     cleared: found == Some(false),
                     has_blueprint: details.has_blueprint,
-                    old_anims: crate::xtra_anims::found(&anims, &companion(&path, "utoc"), &anims_id),
+                    old_anims: crate::xtra_anims::found(&anims, &utoc, &anims_id),
                     listed: listed && !details.unlisted,
                     old_layout: details.category == "VFX" && crate::xtra_niagara::known_old_layout(&path, &niagara_layouts),
-                    layout: crate::xtra_layout::found_now(&layouts, &companion(&path, "utoc"), game_updated, &usmap_id).filter(|_| listed),
+                    layout: crate::xtra_layout::found_now(&layouts, &utoc, game_updated, &usmap_id, &build).filter(|_| listed),
                 };
-                judge_checked(p, facts, &game, record.and_then(|c| c.unknown.as_deref()))
+                let check_names = !facts.fixed && (vfx || facts.materials || details.files.iter().any(|f| is_niagara(&match_key(f))));
+                let verdict = judge_checked(p, facts, &game, record.and_then(|c| c.unknown.as_deref()));
+                if check_names && verdict.as_ref().is_none_or(|v| !v.crash && matches!(v.kind, "vfx" | "unknown")) {
+                    match crate::xtra_vfx_names::mismatch(&paks, &utoc, &details.files) {
+                        Ok(true) => {
+                            let mut v = verdict.unwrap_or_else(|| Verdict { path: p.clone(), kind: "vfx", reason: String::new(),
+                                stale_niagara: 0, usmap_wait: 0, off_only: false, crash: false });
+                            v.kind = "vfx";
+                            if !v.reason.is_empty() { v.reason.push(' '); }
+                            v.reason.push_str(crate::xtra_vfx_names::REASON);
+                            return Some(v);
+                        }
+                        Err(e) => {
+                            incomplete.insert(p.as_str());
+                            log::warn!("Package names not checked for {}: {e}", utoc.display());
+                        }
+                        Ok(false) => {}
+                    }
+                }
+                verdict
                     // last: any other finding says more, and its update comes out unencrypted anyway
-                    .or_else(|| (!has_fix(&path) && crate::xtra_encrypt::encrypted(&companion(&path, "utoc"))).then(|| Verdict {
+                    .or_else(|| (!has_fix(&path) && crate::xtra_encrypt::encrypted(&utoc)).then(|| Verdict {
                         path: p.to_string(),
                         kind: "vfx",
                         reason: ENCRYPTED.into(),
@@ -1946,20 +2014,21 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
         // or its class references do not load, each of which can crash the game
         verdicts.retain(|v| {
             let p = Path::new(&v.path);
-            let utoc = companion(p, "utoc");
+            let Ok(utoc) = selected_toc(p) else { return true };
             let made = crate::xtra_stamp::of_in(&stamps, p);
-            // an inconclusive check of a mod this updater rebuilt is noise, whichever game it was made for
-            if v.kind == "unknown" && made.is_some() { return false; }
+            // Only a repair made for these game files can supersede an inconclusive check.
+            if v.kind == "unknown" && made.is_some_and(|s| s.current(game_updated, &build)) { return false; }
             v.kind != "vfx"
                 || v.reason == ENCRYPTED // an update kept encrypted (Keep mods encrypted) is still encrypted
+                || v.reason.ends_with(crate::xtra_vfx_names::REASON)
                 || can_finish(p)
                 || crate::xtra_niagara::known_old_layout(p, &niagara_layouts)
-                || checked_record(&checked, &utoc, game_updated).is_some_and(|c| c.finding() == Some(true) && c.old_layout)
+                || checked_record(&checked, &utoc, (game_updated, &build)).is_some_and(|c| c.finding() == Some(true) && c.old_layout)
                 // its animations read in an older layout only: whoever made it, they do not play
                 || crate::xtra_anims::found(&anims, &utoc, &anims_id) > 0
                 // or an earlier update left its files without a class (or naming a moved one): the game crashes on it
-                || marked.contains_key(&utoc) && { let (damaged, moved, _) = marks_of(&utoc, is_emote(p)); damaged + moved > 0 }
-                || !made.is_some_and(|s| s.game_updated >= game_updated)
+                || marked.contains_key(&utoc) && { let (damaged, moved, _) = marks_of(&utoc, is_emote(p, &utoc)); damaged + moved > 0 }
+                || !made.is_some_and(|s| s.current(game_updated, &build))
         });
         // A mod that needs an update can be updated with the saved USMAP when no patch newer than it rewrote the files
         // the update decodes. Otherwise it waits for the USMAP of the installed build, and its reason says which
@@ -1979,15 +2048,15 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
         // waits for the mappings whatever the per-file check above found. Broken, May crash and Safety unknown stay
         let (outcomes, usmap_now) = (load_outcomes(&outcome_store()), usmap_name());
         let failed = |p: &str| {
-            let utoc = companion(Path::new(p), "utoc");
-            outcomes.get(&checked_key(&utoc)).is_some_and(|o| o.status == "failed" && outcome_holds(o, mod_stamp(&utoc), game_updated, &usmap_now))
+            let Ok(utoc) = crate::xtra_vfx_check::selected_toc(Path::new(p)) else { return false; };
+            outcomes.get(&checked_key(&utoc)).is_some_and(|o| o.status == "failed" && outcome_holds(o, mod_stamp(&utoc, o.decrypt_only), (game_updated, &build), &usmap_now))
         };
         apply_outcomes(&mut verdicts, &|p| crate::xtra_never_touch::no_needs_update(crate::xtra_never_touch::never_touch_at(Path::new(p))), &failed);
         // a waiting one: its verdict waits (a May crash or Safety unknown keeps its badge, the Mod Updater keeps it out of
         // Update), and one with no verdict of its own (updated from All mods, or Add .utoc) gets a Waiting one
         for p in &mod_paths {
-            let utoc = companion(Path::new(p), "utoc");
-            if !outcomes.get(&checked_key(&utoc)).is_some_and(|o| o.status == "waiting" && outcome_holds(o, mod_stamp(&utoc), game_updated, &usmap_now)) { continue; }
+            let Ok(utoc) = crate::xtra_vfx_check::selected_toc(Path::new(p)) else { continue; };
+            if !outcomes.get(&checked_key(&utoc)).is_some_and(|o| o.status == "waiting" && outcome_holds(o, mod_stamp(&utoc, o.decrypt_only), (game_updated, &build), &usmap_now)) { continue; }
             if let Some(v) = verdicts.iter_mut().find(|v| v.path == *p) {
                 if v.kind != "broken" && v.usmap_wait == 0 {
                     v.usmap_wait = 1;
@@ -2009,7 +2078,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
         }
         if stop() { return Err(crate::xtra_vfx::LIST_PAUSED.into()); }
         // by a list the game has been updated from meanwhile a new file looks gone: the badges so far stay, and the next check asks again
-        if build_key(&game_containers(&paks)) != build_key(&containers) {
+        if build_key(&game_containers(&paks)) != build_key(&containers) || crate::xtra_vfx::build_hash(&paks).as_ref() != Some(&build) {
             crate::xtra_vfx::note_stopped();
             return Err(GAME_CHANGED.to_string());
         }
@@ -2388,13 +2457,59 @@ mod tests {
     }
 
     #[test]
+    fn a_retained_original_is_part_of_the_outcome() {
+        let tmp = tempfile::tempdir().unwrap();
+        let selected = tmp.path().join("A_PARTIAL_9999999_P.utoc");
+        let original = tmp.path().join("A_ORIGINAL_9999999_P.utoc");
+        for path in [&selected, &original] {
+            for ext in ["utoc", "ucas", "pak"] { std::fs::write(path.with_extension(ext), b"initial").unwrap(); }
+        }
+        assert_eq!(crate::xtra_vfx::original_of(&selected).as_ref(), Some(&original));
+        let before = mod_stamp(&selected, false).unwrap();
+        let selection = crate::xtra_vfx_names::snapshot_at(&selected).unwrap();
+        let source = crate::xtra_vfx_names::snapshot_at(&original).unwrap();
+        let decrypt = || outcome_stamp(&selected, Some((&selection, &selection)), true);
+        assert_eq!(decrypt().unwrap(), crate::xtra_vfx_names::current_stamp(&selected).unwrap());
+        let save = || outcome_stamp(&selected, Some((&selection, &source)), false);
+        assert_eq!(save().unwrap(), before);
+        std::fs::write(original.with_extension("pak"), b"replacement").unwrap();
+        assert!(save().is_err());
+        assert_ne!(mod_stamp(&selected, false), Some(before));
+        assert_eq!(mod_stamp(&selected, true), Some(decrypt().unwrap()));
+        std::fs::write(selected.with_extension("pak"), b"changed").unwrap();
+        assert!(decrypt().is_err());
+    }
+
+    #[test]
+    fn a_newer_payload_cannot_mask_a_changed_pak_in_an_outcome() {
+        let tmp = tempfile::tempdir().unwrap();
+        let toc = tmp.path().join("mod.utoc");
+        let pak = toc.with_extension("pak");
+        let write = |path: &Path, data: &[u8], time| {
+            std::fs::write(path, data).unwrap();
+            std::fs::File::options().write(true).open(path).unwrap()
+                .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(time)).unwrap();
+        };
+        write(&toc, b"index", 200);
+        write(&toc.with_extension("ucas"), b"payload", 300);
+        write(&pak, b"old", 100);
+        let (size, modified) = mod_stamp(&toc, false).unwrap();
+        let outcome = Outcome { size, modified, game: 100, generation: "stock".into(), ..Default::default() };
+        let holds = || outcome_holds(&outcome, mod_stamp(&toc, false), (100, "stock"), "");
+        assert!(holds());
+        write(&pak, b"new", 101);
+        assert!(!holds(), "the newer UCAS cannot hide a PAK replacement");
+    }
+
+    #[test]
     fn an_outcome_holds_until_the_mod_the_game_or_the_mappings_change() {
-        let o = Outcome { status: "failed".into(), size: 10, modified: 20, game: 100, usmap: "a.usmap".into(), ..Default::default() };
-        assert!(outcome_holds(&o, Some((10, 20)), 100, "a.usmap"));
-        assert!(!outcome_holds(&o, Some((11, 20)), 100, "a.usmap"), "a new copy of the mod");
-        assert!(!outcome_holds(&o, Some((10, 20)), 200, "a.usmap"), "a new game build");
-        assert!(!outcome_holds(&o, Some((10, 20)), 100, "b.usmap"), "new mappings");
-        assert!(!outcome_holds(&o, None, 100, "a.usmap"), "the mod is gone");
+        let o = Outcome { generation: "stock".into(), status: "failed".into(), size: 10, modified: 20, game: 100, usmap: "a.usmap".into(), ..Default::default() };
+        assert!(outcome_holds(&o, Some((10, 20)), (100, "stock"), "a.usmap"));
+        assert!(!outcome_holds(&o, Some((10, 20)), (100, "other"), "a.usmap"), "a payload changed without a date change");
+        assert!(!outcome_holds(&o, Some((11, 20)), (100, "stock"), "a.usmap"), "a new copy of the mod");
+        assert!(!outcome_holds(&o, Some((10, 20)), (200, "stock"), "a.usmap"), "a new game build");
+        assert!(!outcome_holds(&o, Some((10, 20)), (100, "stock"), "b.usmap"), "new mappings");
+        assert!(!outcome_holds(&o, None, (100, "stock"), "a.usmap"), "the mod is gone");
     }
 
     #[test]
@@ -2404,6 +2519,16 @@ mod tests {
         std::fs::write(&store, r#"{"c:/m/a_p.utoc|x":1,"c:/m/a_p.utoc":2,"c:/m/a_p.utoc|9|8|y":3,"c:/m/a_p2.utoc|x":4}"#).unwrap();
         assert_eq!(forget_in(&store, &HashSet::from([checked_key(Path::new(r"C:\m\A_P.utoc"))])), 3);
         assert_eq!(std::fs::read_to_string(&store).unwrap(), r#"{"c:/m/a_p2.utoc|x":4}"#, "a name that only starts the same stays");
+    }
+
+    #[test]
+    fn stamped_shader_findings_still_reach_the_package_check() {
+        let mut c: Checked = serde_json::from_str(r#"{"game":1,"size":2,"modified":3,"outdated":true}"#).unwrap();
+        assert!(c.report_before_names(|| false));
+        assert!(!c.report_before_names(|| true));
+        c.old_layout = true;
+        c.layout_evidence = true;
+        assert!(c.report_before_names(|| true));
     }
 
     #[test]
@@ -3059,10 +3184,10 @@ mod tests {
     fn another_decoders_finding_stands_until_this_one_looks() {
         let dir = tempfile::tempdir().unwrap();
         let (utoc, store) = (dir.path().join("mod.utoc"), dir.path().join("checked.json"));
-        std::fs::write(&utoc, b"toc").unwrap();
-        remember_checked(&store, &utoc, Some((1, 1)), 200, true, true, None).unwrap();
+        for ext in ["utoc", "ucas", "pak"] { std::fs::write(utoc.with_extension(ext), b"toc").unwrap(); }
+        remember_checked(&store, &utoc, Some((1, 1)), (200, "stock"), true, true, None).unwrap();
         assert!(!store.exists(), "nothing is kept for a mod replaced while it was read");
-        remember_checked(&store, &utoc, None, 200, true, true, None).unwrap();
+        remember_checked(&store, &utoc, None, (200, "stock"), true, true, None).unwrap();
         let theirs: HashMap<String, Checked> = load_checked(&store).into_iter().map(|(k, mut c)| { c.parser = "other".into(); (format!("{k}|other"), c) }).collect();
         assert_eq!(checked_now(&theirs, &utoc, 200), Some(true), "found outdated by another decoder: still flagged");
         assert_eq!(checked_now(&theirs, &utoc, 300), None, "not after the game updated again");
@@ -3080,24 +3205,46 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let utoc = dir.path().join("mod.utoc");
         let store = dir.path().join("checked.json");
-        std::fs::write(&utoc, b"toc").unwrap();
-        remember_checked(&store, &utoc, None, 200, false, false, Some("Unknown".into())).unwrap();
+        for ext in ["utoc", "ucas", "pak"] { std::fs::write(utoc.with_extension(ext), b"toc").unwrap(); }
+        remember_checked(&store, &utoc, None, (200, "stock"), false, false, Some("Unknown".into())).unwrap();
         let saved = load_checked(&store);
-        assert_eq!(checked_record(&saved, &utoc, 200).unwrap().unknown.as_deref(), Some("Unknown"));
+        assert_eq!(checked_record(&saved, &utoc, (200, "stock")).unwrap().unknown.as_deref(), Some("Unknown"));
         assert!(!layout_cleared(&saved, &utoc, 200));
-        assert!(checked_record(&saved, &utoc, 300).is_none());
+        assert!(checked_record(&saved, &utoc, (300, "stock")).is_none());
+    }
+
+    #[test]
+    fn a_changed_pak_cannot_get_the_previous_copys_clearance() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, toc) = (dir.path().join("checked.json"), dir.path().join("mod.utoc"));
+        for ext in ["pak", "utoc", "ucas"] { std::fs::write(toc.with_extension(ext), b"before").unwrap(); }
+        let input = crate::xtra_vfx_names::xtra_vfx_snapshot(toc.display().to_string()).unwrap();
+        let save = || save_finding(&store, &toc, Evidence::Update { snapshot: &input, anims_told: true }, (200, "stock"), false, false, None);
+        std::fs::write(toc.with_extension("pak"), b"changed").unwrap();
+        assert!(save().is_err());
+        assert!(!store.exists());
+        let now = crate::xtra_vfx_names::xtra_vfx_snapshot(toc.display().to_string()).unwrap();
+        save_finding(&store, &toc, Evidence::Update { snapshot: &now, anims_told: false }, (200, "stock"), false, false, None).unwrap();
+        let saved = load_checked(&store);
+        assert_eq!(checked_now(&saved, &toc, 200), Some(false));
+        std::fs::write(toc.with_extension("pak"), b"after the successful save").unwrap();
+        assert_eq!(checked_now(&saved, &toc, 200), None);
     }
 
     #[test]
     fn nothing_to_update_holds_until_the_mod_or_the_game_changes() {
         let dir = tempfile::tempdir().unwrap();
         let (store, utoc) = (dir.path().join("checked.json"), dir.path().join("Swap_9999999_P.utoc"));
-        std::fs::write(&utoc, b"toc").unwrap();
-        remember_checked(&store, &utoc, None, 200, false, false, None).unwrap();
-        remember_checked(&store, &utoc, None, 200, false, false, Some("Custom shader data".into())).unwrap();
+        for ext in ["utoc", "ucas", "pak"] { std::fs::write(utoc.with_extension(ext), b"toc").unwrap(); }
+        remember_checked(&store, &utoc, None, (200, "stock"), false, false, None).unwrap();
+        remember_checked(&store, &utoc, None, (200, "stock"), false, false, Some("Custom shader data".into())).unwrap();
         let all = load_checked(&store);
         assert!(layout_cleared(&all, &utoc, 200), "an inconclusive scan must retain a successful repair's clearance");
         assert_eq!(checked_now(&all, &utoc, 200), Some(false), "the same file, the same game");
+        assert!(checked_record(&all, &utoc, (200, "changed payload")).is_none());
+        let mut legacy = all.clone();
+        legacy.values_mut().for_each(|c| c.generation.clear());
+        assert!(checked_record(&legacy, &utoc, (200, "stock")).is_none(), "a pre-generation clearance needs a new check");
         assert_eq!(checked_now(&all, Path::new(&utoc.to_string_lossy().to_uppercase()), 200), Some(false), "any spelling of the path");
         assert_eq!(checked_now(&all, &utoc, 300), None, "the game updated since");
         let mut other = all.clone();
@@ -3105,12 +3252,12 @@ mod tests {
         assert!(layout_cleared(&other, &utoc, 200), "a clearance outlives a parser change, a legacy one too");
         other.values_mut().for_each(|c| c.outdated = true);
         assert_eq!(checked_now(&other, &utoc, 200), Some(true), "a finding outlives a parser change too, until this decoder looks");
-        remember_checked(&store, &utoc, None, 200, true, true, None).unwrap();
-        remember_checked(&store, &utoc, None, 200, false, false, Some("Unknown".into())).unwrap();
+        remember_checked(&store, &utoc, None, (200, "stock"), true, true, None).unwrap();
+        remember_checked(&store, &utoc, None, (200, "stock"), false, false, Some("Unknown".into())).unwrap();
         assert_eq!(checked_now(&load_checked(&store), &utoc, 200), Some(true), "a check found it outdated");
-        assert!(checked_record(&load_checked(&store), &utoc, 200).unwrap().unknown.is_none(), "uncertainty cannot replace a confirmed fault");
-        remember_checked(&store, &utoc, None, 300, false, false, Some("New game".into())).unwrap();
-        assert_eq!(checked_record(&load_checked(&store), &utoc, 300).unwrap().unknown.as_deref(), Some("New game"), "a new game invalidates the previous evidence");
+        assert!(checked_record(&load_checked(&store), &utoc, (200, "stock")).unwrap().unknown.is_none(), "uncertainty cannot replace a confirmed fault");
+        remember_checked(&store, &utoc, None, (300, "stock"), false, false, Some("New game".into())).unwrap();
+        assert_eq!(checked_record(&load_checked(&store), &utoc, (300, "stock")).unwrap().unknown.as_deref(), Some("New game"), "a new game invalidates the previous evidence");
         std::fs::write(&utoc, b"toc v2").unwrap();
         assert_eq!(checked_now(&all, &utoc, 200), None, "the mod changed");
     }
@@ -3255,7 +3402,7 @@ mod tests {
         let game = game_assets(&paks).expect("game assets");
         let state = Arc::new(Mutex::new(crate::AppState { game_path: paks.join("~mods"), ..Default::default() }));
         let work = std::env::temp_dir().join("repak-x").join("xclass-test");
-        let vanilla = crate::xtra_vfx::vanilla_dir(&paks.to_string_lossy(), &usmap);
+        let vanilla = crate::xtra_vfx::vanilla_dir(&paks.to_string_lossy(), &usmap).unwrap();
         let niagara_layouts = crate::xtra_niagara::known_layouts(&paks);
         let mut mods: Vec<PathBuf> = std::fs::read_dir(paks.join("~mods")).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "pak" || x == "bak_repak")).collect();
         mods.sort();

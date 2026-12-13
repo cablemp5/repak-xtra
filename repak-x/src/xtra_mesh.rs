@@ -14,6 +14,8 @@ use crate::AppState;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub(crate) struct Done {
+    #[serde(default)]
+    game: u64,
     /// the mod's files as they were read (xtra_vfx.rs files_id)
     #[serde(default)]
     files: String,
@@ -372,8 +374,10 @@ pub async fn xtra_mesh_scan(app: tauri::AppHandle, mod_paths: Vec<String>, state
     // only reading meshes needs the USMAP to match the game: earlier answers carry over without it
     let Some(usmap) = crate::vfx_updater::commands::saved_usmap_path() else { return Ok(0) };
     let reads = crate::xtra_niagara::usmap_matches(&usmap, &paks);
-    let build = crate::xtra_vfx::build_hash(&paks);
-    let vanilla = crate::xtra_vfx::vanilla_dir(&paks.to_string_lossy(), &usmap);
+    let Some(build) = crate::xtra_vfx::build_hash(&paks) else { return Ok(0) };
+    let vanilla = crate::xtra_vfx::vanilla_for(&build, &usmap);
+    let game = crate::xtra_broken::game_updated(&mods_dir);
+    let mut prior = HashMap::new();
     let parser = crate::xtra_vfx::parser_id();
     let mut all = load_done();
     let mut n = 0;
@@ -394,7 +398,7 @@ pub async fn xtra_mesh_scan(app: tauri::AppHandle, mod_paths: Vec<String>, state
             continue;
         }
         let Some(parts) = files_id(&utoc) else { continue }; // half of it is there: not now
-        let earlier = record(&all, &utoc).cloned();
+        let earlier = record(&all, &utoc).filter(|d| crate::xtra_vfx_names::can_carry(&paks, &mut prior, d.game, &d.build, game, &build)).cloned();
         let (st, pc, pk) = (state.clone(), path.clone(), paks.clone());
         let Some(looked) = crate::xtra_vfx::unless_held(tauri::async_runtime::spawn_blocking(move || {
             let d = crate::compute_mod_details(&pc, &st).ok().filter(|d| !d.unlisted)?;
@@ -406,7 +410,8 @@ pub async fn xtra_mesh_scan(app: tauri::AppHandle, mod_paths: Vec<String>, state
         .await else { continue };
         let (meshes, kept, own) = looked.ok().flatten().unwrap_or_default();
         if let Some(e) = kept {
-            all.insert(crate::xtra_broken::decoder_key(&utoc, parser), Done { build: build.clone(), ..e });
+            if crate::xtra_vfx::build_hash(&paks).as_ref() != Some(&build) { break; }
+            all.insert(crate::xtra_broken::decoder_key(&utoc, parser), Done { game, build: build.clone(), ..e });
             n += 1; // the Library reads the verdicts again: a carried finding shows only then
             continue;
         }
@@ -432,10 +437,10 @@ pub async fn xtra_mesh_scan(app: tauri::AppHandle, mod_paths: Vec<String>, state
         let taken = taken_before(&all, &utoc);
         let Some(outcome) = crate::xtra_vfx::unless_stopped(check_mod(&paks, &usmap, &utoc, &meshes, &own, &taken, &work, &vanilla)).await else { break };
         match outcome {
-            Ok(_) if crate::xtra_vfx::build_hash(&paks) != build => break, // the game was updated meanwhile: the next scan reads the rest in it
+            Ok(_) if crate::xtra_vfx::build_hash(&paks).as_ref() != Some(&build) => break, // the next scan reads the rest
             Ok(_) if files_id(&utoc).as_ref() != Some(&parts) => {} // replaced meanwhile: the next scan reads what came in
             Ok((reason, skeletons, taken)) => {
-                all.insert(crate::xtra_broken::decoder_key(&utoc, parser), Done { files: parts, build: build.clone(), parser: parser.to_string(), reason, skeletons: Some(skeletons), taken, read: now() });
+                all.insert(crate::xtra_broken::decoder_key(&utoc, parser), Done { game, files: parts, build: build.clone(), parser: parser.to_string(), reason, skeletons: Some(skeletons), taken, read: now() });
                 save(&all);
                 n += 1;
             }
@@ -464,7 +469,7 @@ mod tests {
             let files: Vec<String> = crate::utoc_utils::try_read_utoc(&utoc).unwrap().into_iter().map(|e| e.file_path).collect();
             let meshes = meshes_in(&files);
             let t = std::time::Instant::now();
-            let vanilla = crate::xtra_vfx::vanilla_dir(&paks.to_string_lossy(), &usmap);
+            let vanilla = crate::xtra_vfx::vanilla_dir(&paks.to_string_lossy(), &usmap).unwrap();
             let own = files.iter().map(|f| crate::xtra_broken::match_key(f)).collect();
             let r = check_mod(&paks, &usmap, &utoc, &meshes, &own, &HashSet::new(), &std::env::temp_dir().join("repakxtra-mesh-test"), &vanilla).await;
             println!("{name}: {meshes:?} -> {r:?} in {:?}", t.elapsed()); // Err when nothing was compared
@@ -490,13 +495,17 @@ mod tests {
         }
         let files = files_id(&utoc).unwrap();
         let mine = crate::xtra_vfx::parser_id();
-        let done = |parser: &str, build: &str, read, reason: Option<&str>, taken: &[&str]| Done { files: files.clone(), build: build.into(), parser: parser.into(), reason: reason.map(Into::into), skeletons: Some(vec![("s".into(), (100, 5))]), taken: taken.iter().map(|s| s.to_string()).collect(), read };
+        let done = |parser: &str, build: &str, read, reason: Option<&str>, taken: &[&str]| Done { game: 200, files: files.clone(), build: build.into(), parser: parser.into(), reason: reason.map(Into::into), skeletons: Some(vec![("s".into(), (100, 5))]), taken: taken.iter().map(|s| s.to_string()).collect(), read };
         let at = |parser: &str| crate::xtra_broken::decoder_key(&utoc, parser);
         let set = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<HashSet<_>>();
         let mut all = HashMap::from([(at(mine), done(mine, "g1", 1, Some("x"), &["s|b"]))]);
         assert_eq!(found_now(&all, &utoc, "g1").as_deref(), Some("x"));
         assert_eq!(found_now(&all, &utoc, "g2"), None, "another game, newer or older: nothing is said until it was read there");
         assert!(holds(&all[&at(mine)], |_| Some((100, 5))), "its skeleton is where it was");
+        let d = &all[&at(mine)];
+        let can_keep = |build| crate::xtra_vfx_names::can_carry(dir.path(), &mut HashMap::new(), d.game, &d.build, 200, build);
+        assert!(can_keep("g1"));
+        assert!(!can_keep("g2"), "the skeleton date alone cannot carry a changed payload");
         assert!(!holds(&all[&at(mine)], |_| Some((90, 6))) && !holds(&all[&at(mine)], |_| None), "another copy, or gone");
         assert_eq!(taken_before(&all, &utoc), set(&["s|b"]));
         all.insert(at("other"), done("other", "g2", 2, None, &[]));

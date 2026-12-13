@@ -465,7 +465,7 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
       case 'xtra_vfx_outcomes': return Object.fromEntries((args?.modPaths ?? []).filter((p: string) => mockOutcomes()[stemKey(p)]).map((p: string) => [p, mockOutcomes()[stemKey(p)]]))
       case 'xtra_vfx_outcome': { const all = mockOutcomes(); if (args?.status) all[stemKey(args.modPath)] = { status: args.status, error: args.error ?? '', next: args.next ?? '' }; else delete all[stemKey(String(args?.modPath))]; localStorage.setItem('mock.vfxOutcomes', JSON.stringify(all)); return null }
       // the mock USMAP is 3939753: localStorage 'mock.usmapBehind' = '1' puts the game a build ahead of it, so updates wait
-      case 'xtra_game_build': return { updated: MOCK_GAME_UPDATED, cl: localStorage.getItem('mock.usmapBehind') === '1' ? 3962284 : 3939753 }
+      case 'xtra_game_build': return { updated: MOCK_GAME_UPDATED, generation: String(MOCK_GAME_UPDATED), cl: localStorage.getItem('mock.usmapBehind') === '1' ? 3962284 : 3939753 }
       // with mock.usmapBehind, mods whose name has 'wait' in it use files the patch changed
       case 'xtra_vfx_usmap_wait': return localStorage.getItem('mock.usmapBehind') === '1' && /wait/i.test(String(args?.modPath ?? '')) ? { usmap: 3939753, game: 3962284, changed: 3 } : null
       case 'xtra_usmap_waiting': return { waiting: localStorage.getItem('mock.usmapBehind') === '1', fetched: false }
@@ -604,6 +604,10 @@ function mockVfx(cmd: string, args: any): unknown {
     case 'xtra_vfx_old_layout': return []
     // repakxtra: rebuilt files read back whole, and turning off says it did (the mock's files stay as they are)
     case 'xtra_vfx_verify': return []
+    case 'xtra_vfx_names': return !args.namesOnly
+    case 'xtra_vfx_snapshot': return String(args.modPath)
+    case 'xtra_vfx_verify_names': return
+    case 'xtra_vfx_export': return `${args.outputBase}.utoc`
     case 'xtra_vfx_check_bundle': return null
     case 'xtra_safe_off_kept': return null
     case 'xtra_vfx_merge_tables': return (args?.files ?? []).map((file: string) => ({ file, carried: 2, added: 1, kept: 0 }))
@@ -612,7 +616,7 @@ function mockVfx(cmd: string, args: any): unknown {
     case 'xtra_vfx_stamp': return null
     case 'xtra_layout_moves': return { newest: { build: 3984769, from: 3962284, structs: ['MaterialInstanceBasePropertyOverrides', 'MassSummonedPawnBase'] }, notHandled: ['MassSummonedPawnBase'] }
     case 'xtra_safe_off_allow': return null
-    case 'xtra_vfx_turn_on': return String(args?.modPath ?? '').replace(/\.bak_repak$/i, '.pak')
+    case 'xtra_vfx_turn_on': return args?.snapshot
     case 'xtra_vfx_turn_off': return /\.pak$/i.test(String(args?.modPath ?? '')) ? String(args.modPath).replace(/\.pak$/i, '.bak_repak') : null
     // repakxtra: materials in an older layout (xtra_mi_layout.rs): mock.relayout = 'rewrote', 'failed' or 'error'
     case 'xtra_vfx_relayout': {
@@ -683,9 +687,9 @@ function mockVfx(cmd: string, args: any): unknown {
       const [, base, prio = ''] = stem.match(/^(.*?)((?:_\d+)?_P)?$/i) ?? [stem, stem]
       const keep = args.keepName !== false, partial = Boolean(args.partial)
       const source = `${dir}\\${stem}.pak`
-      if (partial) return { fixed: `${dir}\\${base}_PARTIAL${prio}.pak`, source, original: `${dir}\\${base}_ORIGINAL${prio}.bak_repak`, turnedOff: true, replaced: false, trashed: false }
+      if (partial) return { fixedSnapshot: 'placed', originalSnapshot: 'kept', fixed: `${dir}\\${base}_PARTIAL${prio}.pak`, source, original: `${dir}\\${base}_ORIGINAL${prio}.bak_repak`, turnedOff: true, replaced: false, trashed: false }
       const fixed = keep ? `${dir}\\${stem}.pak` : `${dir}\\${base}_UPDATED_9999999_P.pak`
-      return { fixed, source, original: `${dir}\\${keep ? `${base}_BROKEN${prio}` : stem}.bak_repak`, turnedOff: Boolean(args.turnOffOriginal || args.trashOriginal), replaced: false, trashed: Boolean(args.trashOriginal) }
+      return { fixedSnapshot: 'placed', originalSnapshot: 'kept', fixed, source, original: `${dir}\\${keep ? `${base}_BROKEN${prio}` : stem}.bak_repak`, turnedOff: Boolean(args.turnOffOriginal || args.trashOriginal), replaced: false, trashed: Boolean(args.trashOriginal) }
     }
     default: return undefined
   }

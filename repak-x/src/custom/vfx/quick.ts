@@ -181,7 +181,7 @@ function resultToast(r: VfxReport, name: string, alert: Alert, path: string) {
 }
 
 /** What Check for VFX update found (xtra_vfx_check.rs): the mod's material instances by the game version they were built for. */
-export type VfxCheck = { verdict: 'outdated' | 'current' | 'custom' | 'unknown' | 'none'; outdated: string[]; current: string[]; unknown: string[]; oldLayout?: string[]; why?: 'empty' | 'unreadable' | 'elsewhere' | 'layout' | 'classes' | null }
+export type VfxCheck = { verdict: 'outdated' | 'current' | 'custom' | 'unknown' | 'none'; outdated: string[]; current: string[]; unknown: string[]; oldLayout?: string[]; why?: 'empty' | 'unreadable' | 'elsewhere' | 'layout' | 'classes' | 'names' | 'names_unread' | null }
 
 /** Why a check could not tell, for one material and for several, in words that never guess past what it saw. */
 const WHY = {
@@ -201,6 +201,8 @@ export async function checkVfxMod(path: string): Promise<VfxCheck> {
 
 /** What a check means, in words: a toast's title and text (the VFX Updater's log uses them too). */
 export function checkWords(c: VfxCheck, name: string): { title: string; text: string; color: 'warning' | 'success' | 'default' } {
+  if (c.why === 'names') return { color: 'warning', title: `${name} needs a VFX update`, text: "A numbered package name differs from the game's copy. Try the Mod Updater or get a corrected copy from the author." }
+  if (c.why === 'names_unread') return { color: 'warning', title: `${verdictLabel('unknown')}: ${name}`, text: "The numbered package names could not be compared with the game's copies." }
   const all = c.outdated.length + c.current.length + c.unknown.length
   const some = (n: number) => (n === all ? (all === 1 ? 'Its material is' : `All ${all} of its materials are`) : `${n} of its ${all} materials ${n === 1 ? 'is' : 'are'}`)
   const layout = c.oldLayout?.length ?? 0

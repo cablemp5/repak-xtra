@@ -56,7 +56,7 @@ export function plainReportError(error: string): { text: string; tip?: string } 
 /** The same for the main window, which has no Advanced section to point at. */
 export const plainToastError = (error: string) => plainReportError(error).text.replace(/ in Advanced\b/g, '')
 
-export type Placed = { fixed: string; source: string; original: string; turnedOff: boolean; replaced: boolean; trashed?: boolean; warning?: string | null }
+export type Placed = { fixed: string; fixedSnapshot?: string | null; originalSnapshot?: string | null; source: string; original: string; turnedOff: boolean; replaced: boolean; trashed?: boolean; warning?: string | null }
 export type VfxReport = {
   mod: string
   name: string
@@ -233,6 +233,7 @@ export async function fixVfxMod(o: FixOptions): Promise<VfxReport> {
   }
   if (typeof encrypted === 'string') { report.status = 'refused'; report.error = encrypted; o.log?.(encrypted, 'warning') }
   if (encrypted !== true) { await forget(); return report }
+  const beforeDecrypt = await invoke<string>('xtra_vfx_snapshot', { modPath: o.modPath }).catch(() => null)
   const log = o.log ?? (() => {})
   try {
     report.output = await invoke<string>('xtra_decrypt_mod', { modPath: o.modPath })
@@ -248,7 +249,7 @@ export async function fixVfxMod(o: FixOptions): Promise<VfxReport> {
     report.status = 'failed'
     report.error = `Not decrypted: ${String(e).replace(/[.!]?\s*$/, '')}. The mod was not changed. Try again later.`
     log(report.error, 'warning')
-    await invoke('xtra_vfx_outcome', { modPath: o.modPath, status: 'failed', error: report.error, next: 'again', usmap: o.usmapPath, game: null }).then(() => { report.kept = true }, () => {})
+    if (beforeDecrypt) await invoke('xtra_vfx_outcome', { modPath: o.modPath, snapshot: beforeDecrypt, decryptOnly: true, status: 'failed', error: report.error, next: 'again', usmap: o.usmapPath, game: null }).then(() => { report.kept = true }, () => {})
     void recordActivity('update_failed', [], [o.modPath])
   }
   // only a decrypt that worked says how long it took: a failed one never counts as a rebuild's time (ms 0 is never recorded)
@@ -263,6 +264,15 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
   const report: VfxReport = { mod: o.mainPath ?? o.modPath, name: stem(o.modPath).replace(/(_\d+)?_P$/i, ''), status: 'failed', assets: [], warnings: [],
     counts: { updated: 0, same: 0, added: 0, passed: 0, left: 0, ownGame: 0, unreadable: 0, changes: 0, relaid: 0 }, ms: 0, steps: [] }
   let step = 0, stepAt = t0
+  let correctedNamesOnly = false
+  let checkedSelected = false
+  const snapshot = (modPath: string) => invoke<string>('xtra_vfx_snapshot', { modPath })
+  let input: string | undefined
+  let selectedSnapshot: string | undefined
+  let sourceSnapshot: string | undefined
+  const checkInput = async (modPath: string) => {
+    if (!input || await snapshot(modPath) !== input) throw Error('The mod changed during repair. Run the update again.')
+  }
   let layoutsTold = false // the layout pass told every file it was given (animations too) and none is unreadable
   const enter = (n: number) => {
     if (o.cancelled?.()) throw new Cancelled()
@@ -282,19 +292,29 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
   let niagaraEarly: Promise<NiagaraRun> | undefined // the Niagara rebuild started before step 7
   const strict = o.policy !== 'bestEffort'
   let buildAt = 0 // the game build the run read (0: not read yet, or not known)
+  let generation: string | null = null
+  type GameBuild = { updated: number; generation: string | null }
+  const gameBuild = () => invoke<GameBuild>('xtra_game_build')
+  const matchesBuild = (b: GameBuild) => b.updated === buildAt && b.generation === generation
   const changePolicy = 'Retry in Best effort installs what could be rebuilt.'
 
   try {
     enter(1)
     // the game build now, before judging: an update landing mid-run makes this run stale, so placing and the outcome check it again
-    buildAt = await invoke<{ updated: number }>('xtra_game_build').then(b => b.updated)
+    const initial = await gameBuild()
+    buildAt = initial.updated
+    generation = initial.generation
+    if (!generation) throw Error('The game files could not be checked. Run the update again when all game files are available.')
 
     // an earlier update starts again from its original beside it, since that update may lack or carry wrong what it left out
+    selectedSnapshot = await snapshot(o.modPath)
     const src = await invoke<string>('xtra_vfx_source', { modPath: o.modPath })
     if (src !== o.modPath) log(`Starting from its original, ${stem(src)}.`)
     // class marks: damaged reads the original from Recently deleted instead, moved is repointed and packed, null means not listed
     const classMarks = (modPath: string) => invoke<Record<string, string> | null>('xtra_vfx_class_marks', { modPath, gamePaks: o.gamePaksPath }).catch(() => null)
     const damagedIn = (m: Record<string, string>) => Object.values(m).filter(v => v === 'damaged').length
+    sourceSnapshot = src === o.modPath ? selectedSnapshot : await snapshot(src)
+    input = sourceSnapshot
     let from = src, marks = await classMarks(src) ?? {}
     // a class check that could not be made: nothing changed or kept, never Nothing to update
     const unsureIn = (m: Record<string, string>) => Object.values(m).some(v => v.endsWith('unsure'))
@@ -309,9 +329,11 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     if (damaged) {
       let sound: string | undefined, unsure = false
       for (const original of await invoke<string[]>('xtra_vfx_trashed_originals', { modPath: o.modPath }).catch(() => [] as string[])) {
+        const originalInput = await snapshot(original).catch(() => null)
+        if (!originalInput) { unsure = true; continue }
         const m = await classMarks(original)
         unsure ||= Boolean(m && unsureIn(m))
-        if (m && !damagedIn(m) && !unsureIn(m)) { sound = original; marks = m; break } // one that cannot be listed is not known to be sound
+        if (m && !damagedIn(m) && !unsureIn(m)) { sound = original; input = originalInput; marks = m; break } // one that cannot be listed is not known to be sound
       }
       if (!sound) {
         // an original that is there but could not be checked: Try again, never "no longer in Recently deleted"
@@ -336,6 +358,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     if (wait?.changed) { report.status = 'mappings'; report.error = `Not updated yet. ${usmapWaitText(wait)}`; return report }
     runId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
     const dirs = await invoke<Dirs>('xtra_vfx_dirs', { gamePaks: o.gamePaksPath, runId, usmapPath: o.usmapPath }) // the game files' cache is per USMAP too
+    checkedSelected = from === o.modPath
     const extracted = await invoke<string[]>('vfx_extract_mod_assets', { gamePaks: o.gamePaksPath, modPath: from, outputDir: dirs.modExtract })
     check()
     // a hybrid mod's .pak half: raw files like audio banks go along into the update's .pak, or the update would lose them
@@ -509,9 +532,9 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
         return
       }
       enter(9)
-      const buildNow = await invoke<{ updated: number }>('xtra_game_build').then(b => b.updated)
+      const buildNow = await gameBuild()
       // 0: the game build could not be read (a mods folder outside Paks), so there is nothing to compare
-      if (buildAt && buildNow !== buildAt) { report.error = 'Not updated: the game updated while this ran, so the update was made from old game files. Update it again.'; log(report.error, 'warning'); return }
+      if (buildAt && !matchesBuild(buildNow)) { report.error = 'Not updated: the game updated while this ran, so the update was made from old game files. Update it again.'; log(report.error, 'warning'); return }
       // rebuilt assets must read back whole with today's USMAP, or the game crashes; Niagara files are checked by their own step
       const verify = (kinds: (a: AssetResult) => boolean, jsonDir: string) => invoke<string[]>('xtra_vfx_verify', { usmapPath: o.usmapPath, dir: dirs.finalUassets, stageDir: dirs.stage, jsonDir,
         rels: report.assets.filter(a => kinds(a) && !NIAGARA_BY_NAME.test(fileName(a.path))).map(a => rel(a.path).replace(/\.uasset$/i, '')) })
@@ -523,8 +546,29 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
         log(report.error, 'warning')
         return
       }
-      const base = o.outputDir ? `${slash(o.outputDir)}/${fixedName(o.modPath)}` : `${dirs.stage}/fixed`
-      const utoc = await invoke<string>('vfx_pack_to_iostore', { usmapPath: o.usmapPath, inputDir: dirs.finalUassets, outputBase: base, allowedAssets: manifest })
+      const packed = await invoke<string>('vfx_pack_to_iostore', { usmapPath: o.usmapPath, inputDir: dirs.finalUassets, outputBase: `${dirs.stage}/packed`, allowedAssets: manifest })
+      await finish(packed, missing)
+    }
+
+    const finish = async (source: string, missing: number, namesOnly = false) => {
+      await checkInput(from)
+      const base = `${dirs.stage}/fixed`
+      let staged = await invoke<boolean>('xtra_vfx_names', { gamePaks: o.gamePaksPath, source, outputBase: base, namesOnly, editable: editable.length > 0 })
+      // A saved Library verdict cannot prove this copy still matches the current game payloads.
+      if (!staged && namesOnly && editable.length && manifest.some(p => /_\d+\.uasset$/i.test(p))
+        && await invoke('xtra_vfx_verify_names', { gamePaks: o.gamePaksPath, source }).then(() => false, () => true)) {
+        check()
+        const result = await invoke<{ staged: boolean }>('xtra_vfx_check', { modPath: source, usmapPath: o.usmapPath, repairRun: runId })
+        check()
+        staged = result.staged
+      }
+      if (!staged) {
+        if (!namesOnly) throw Error('The rebuilt packages could not be checked.')
+        return false
+      }
+      const utoc = `${base}.utoc`
+      let stagedSnapshot = await snapshot(utoc)
+      if (namesOnly) log("Corrected the numbered package names to match the game's copies.")
       // a packed mod is listed again: none may be left that the game cannot load, and a failed listing proves nothing
       const packed = Object.keys(marks).length ? await classMarks(utoc) : {}
       const unsound = packed ? Object.keys(packed).length : -1
@@ -536,8 +580,14 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
       }
       // Keep mods encrypted: an encrypted mod's update is encrypted too, in the run's folder before anything is placed
       if (o.keepEncrypted && !o.outputDir && await invoke<boolean>('xtra_mod_encrypted', { modPath: src })) {
-        const failed = await invoke('xtra_encrypt_staged', { utoc }).then(() => null, e => { if (refusal(e)) throw e; return String(e) })
-        if (failed) { report.error = `Not updated: the update could not be encrypted like the mod (${failed}). The mod was not changed.`; log(report.error, 'warning'); return }
+        try {
+          stagedSnapshot = await invoke<string>('xtra_encrypt_staged', { utoc, stagedSnapshot })
+        } catch (e) {
+          if (refusal(e)) throw e
+          report.error = `Not updated: the update could not be encrypted like the mod (${e}). The mod was not changed.`
+          log(report.error, 'warning')
+          return
+        }
       }
       const unchecked = uncheckedAssets(report)
       if (o.policy === 'bestEffort' && !o.outputDir && unchecked) {
@@ -545,9 +595,9 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
         log(report.error, 'warning')
         return // failed: the mod stays as it was
       }
-      const omitted = report.assets.filter(a => a.kind === 'left' || a.kind === 'same' && !stale.has(assetKey(rel(a.path)))).map(a => rel(a.path))
+      const omitted = namesOnly ? [] : report.assets.filter(a => a.kind === 'left' || a.kind === 'same' && !stale.has(assetKey(rel(a.path)))).map(a => rel(a.path))
       try {
-        const warning = await invoke<string | null>('xtra_vfx_check_bundle', { source: from, staged: utoc, omitted, gameBulk })
+        const warning = await invoke<string | null>('xtra_vfx_check_bundle', { source: from, staged: utoc, omitted, gameBulk, gamePaks: o.gamePaksPath })
         if (warning && !o.outputDir) {
           report.status = 'refused'
           report.error = 'Not updated: some files in the original mod have no names, so the updater could not check that it kept them. The mod was not changed. Export the update instead, or install the mod again from where you got it'
@@ -556,28 +606,43 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
         }
         if (warning) warn(warning)
       } catch (e) { report.error = `Not updated: ${e instanceof Error ? e.message : String(e)}`; log(report.error, 'warning'); return }
-      const packedBuild = await invoke<{ updated: number }>('xtra_game_build').then(b => b.updated)
-      if (buildAt && packedBuild !== buildAt) { report.error = 'Not updated: the game updated while this ran, so the update was made from old game files. Update it again.'; log(report.error, 'warning'); return }
-      if (o.outputDir) report.output = utoc
+      await checkInput(from)
+      const packedBuild = await gameBuild()
+      if (buildAt && !matchesBuild(packedBuild)) { report.error = 'Not updated: the game updated while this ran, so the update was made from old game files. Update it again.'; log(report.error, 'warning'); return }
+      if (o.outputDir) {
+        check()
+        report.output = await invoke<string>('xtra_vfx_export', { source: utoc, stagedSnapshot, outputBase: `${slash(o.outputDir)}/${fixedName(o.modPath)}`, gamePaks: o.gamePaksPath, gameUpdated: buildAt, gameGeneration: generation })
+      }
       else {
         // turned off earlier because it could crash: the safe update goes in on, as the mod was before
         const kept = await invoke<string | null>('xtra_safe_off_kept', { modPath: src }).catch(() => null)
         check() // the last moment a cancel keeps the original as it was
         // assets not rebuilt keep the original, turned off, since a later update starts from it; a damaged copy never becomes the original
         const retainOriginal = missing > 0
-        report.placed = await invoke<Placed>('xtra_vfx_place', { source: src, stagedBase: base, turnOffOriginal: retainOriginal || (o.turnOffOriginal ?? true), keepName: o.keepName ?? true, trashOriginal: !retainOriginal && (from !== src || (o.trashOriginal ?? false)), partial: report.counts.left > 0 })
-        if (kept && /\.bak_repak$/i.test(report.placed.fixed) && await invoke('xtra_vfx_turn_on', { modPath: report.placed.fixed }).then(() => true, e => { log(`It stays off: ${refusal(e) ?? String(e)}`, 'warning'); return false })) { // its door (xtra_never_touch guarded)
+        report.placed = await invoke<Placed>('xtra_vfx_place', { source: src, sourceSnapshot, selected: o.modPath, selectedSnapshot, stagedBase: base, stagedSnapshot, turnOffOriginal: retainOriginal || (o.turnOffOriginal ?? true), keepName: o.keepName ?? true, trashOriginal: !retainOriginal && (from !== src || (o.trashOriginal ?? false)), partial: report.counts.left > 0 })
+        const installed = report.placed
+        const enabledSnapshot = kept && installed.fixedSnapshot && /\.bak_repak$/i.test(installed.fixed)
+          ? await invoke<string>('xtra_vfx_turn_on', { modPath: installed.fixed, snapshot: installed.fixedSnapshot }).catch(e => { log(`It stays off: ${refusal(e) ?? String(e)}`, 'warning'); return null })
+          : null
+        if (enabledSnapshot) {
+          installed.fixedSnapshot = enabledSnapshot
           report.placed.fixed = flippedPath(report.placed.fixed)
           log('It was off because it could crash the game: the update is on.')
         }
         report.output = report.placed.fixed
         // what it was made for, so a copy or repack later never looks older than this game (xtra_stamp.rs)
-        await invoke('xtra_vfx_stamp', { modPath: report.placed.fixed, gamePaks: o.gamePaksPath, usmapPath: o.usmapPath, gameUpdated: buildAt || null }).catch(e => log(`Could not stamp the update: ${e}`, 'warning'))
+        if (installed.fixedSnapshot) await invoke('xtra_vfx_stamp', { modPath: installed.fixed, snapshot: installed.fixedSnapshot, gamePaks: o.gamePaksPath, usmapPath: o.usmapPath, gameUpdated: buildAt || null, generation }).catch(e => log(`Could not stamp the update: ${e}`, 'warning'))
         if (report.placed.warning) warn(report.placed.warning)
       }
+      correctedNamesOnly = namesOnly
       report.status = 'fixed'
       log(`${repairOutcome(report)}: ${fileName(report.output)}`, incompleteAssets(report) || report.warnings.length ? 'warning' : 'success')
     }
+
+    // Current layouts and no other repairs pending. Keep even edits the material rebuild cannot carry.
+    if (layoutsTold && !report.counts.relaid && !incompleteAssets(report)
+      && !staleTables.length && !Object.keys(marks).length && !report.warnings.length && from === src && src === o.modPath
+      && await finish(from, 0, true) !== false) return report
 
     if (!editable.length) {
       if (report.counts.unreadable && strict) {
@@ -792,18 +857,37 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     // a run that stopped before step 7 (a cancel, a failure): its early Niagara rebuild still writes in the work folder
     await niagaraEarly?.catch(() => {})
     if (runId) await invoke('xtra_vfx_run_done', { runId }).catch(() => {})
+    // A kept original can need no material edits while the selected copy still has a bad name.
+    if (report.status === 'nothing' && !report.counts.relaid) {
+      try {
+        await invoke('xtra_vfx_verify_names', { gamePaks: o.gamePaksPath, source: o.modPath })
+        if (checkedSelected) await checkInput(o.modPath)
+      }
+      catch (e) { report.status = 'failed'; report.error = `Not updated: ${e} The mod was not changed.` }
+      if (report.status === 'nothing' && !checkedSelected) {
+        report.status = 'refused'
+        report.error = 'The kept original needed no changes. Check the selected copy for VFX updates separately.'
+      }
+    }
     // a run that saw a game update records nothing about the new build; a failure or wait says to update it again
-    const sameBuild = !buildAt || await invoke<{ updated: number }>('xtra_game_build').then(b => b.updated === buildAt, () => false)
+    const sameBuild = !buildAt || await gameBuild().then(matchesBuild, () => false)
     if (!sameBuild && (report.status === 'failed' || report.status === 'mappings' || report.status === 'nothing')) {
       report.status = 'failed'; report.strictOnly = false; report.error = 'Not updated: the game updated while this ran, so what it found was for the old game files. Update it again.'
     }
     // Needs VFX update stops flagging it until the mod or game changes, but not when its materials were rewritten, since they still need turning off
-    if (sameBuild && report.status === 'nothing' && !report.counts.relaid) await invoke('xtra_vfx_no_update', { modPath: o.modPath, animsTold: layoutsTold, game: buildAt || null }).catch(e => log(`Could not note that it needs nothing: ${e}`, 'warning'))
+    if (sameBuild && report.status === 'nothing' && !report.counts.relaid) await invoke('xtra_vfx_no_update', { modPath: o.modPath, snapshot: input, animsTold: layoutsTold, game: buildAt || null, generation }).catch(e => log(`Could not note that it needs nothing: ${e}`, 'warning'))
     if (!sameBuild && report.status === 'fixed') { const w = 'The game updated while this update was installed, so it is flagged for the new game version. Update it again.'; report.warnings.push(w); log(w, 'warning') }
     for (const modPath of sameBuild ? repairedPaths(report) : []) { // installed during a patch: it stays flagged for the new build
       // the original: kept off by xtra_safe_off.rs first (Turn on anyway still works), so a later switch-on warns
-      if (modPath !== report.placed!.fixed && !await invoke('xtra_vfx_turn_off', { modPath, reason: 'Its update replaced it. It was made for an older game build and can crash the game.' }).then(() => true, () => false)) continue
-      await invoke('xtra_vfx_no_update', { modPath, game: buildAt || null }).catch(e => {
+      const reason = correctedNamesOnly ? "Its update corrected a numbered package name that differed from the game's copy." : 'Its update replaced it. It was made for an older game build and can crash the game.'
+      const placed = report.placed!
+      const saved = modPath === placed.fixed ? placed.fixedSnapshot : placed.originalSnapshot
+      if (!saved) {
+        report.warnings.push('Could not verify the installed files. Recheck the mod in the Mod Updater.')
+        continue
+      }
+      if (modPath !== placed.fixed && !await invoke('xtra_vfx_turn_off', { modPath, reason, snapshot: saved }).then(() => true, () => false)) continue
+      await invoke('xtra_vfx_no_update', { modPath, snapshot: saved, game: buildAt || null, generation }).catch(e => {
         const message = `The mod was updated, but its compatibility status could not be saved: ${e}. Recheck it in the Mod Updater.`
         report.warnings.push(message); log(message, 'warning')
       })
@@ -811,7 +895,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     // a failed or cancelled run leaves the files as they were; only a proven crash turns the original off, never deletes it
     if (report.status === 'nothing' && report.counts.relaid > 0 && o.safeOff !== false && !o.outputDir) {
       // the container, not the picked copy: the copy the game loads must go off even when the off copy was the one ticked
-      const out = await retireUnsafe(o.modPath, report.error ?? 'It was made for an older game build and can crash it.')
+      const out = await retireUnsafe(o.modPath, report.error ?? 'It was made for an older game build and can crash it.', selectedSnapshot)
         .catch(e => {
           const why = refusal(e)
           if (why) { report.status = 'refused'; report.error = why; if (neverTouched(e)) report.never = true } else report.offError = String(e)
@@ -823,10 +907,11 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
       if (out) log(`Turned ${stem(o.modPath)} off, so it cannot crash the game. Turn it back on in the Library to use it anyway.`, 'warning')
     }
     // a kept attempt that left the mod as it was: Failed stops the flag, Waiting shows Waiting for mappings; any other result forgets it
-    if (!o.outputDir && !['cancelled', 'refused', 'nothing'].includes(report.status) && sameBuild && !/game updated (while|during)/.test(report.error ?? '') && !GAME_UNREAD.test(report.error ?? '')) {
+    const canRecord = report.status === 'fixed' || (sourceSnapshot && input === sourceSnapshot)
+    if (selectedSnapshot && canRecord && !o.outputDir && !['cancelled', 'refused', 'nothing'].includes(report.status) && sameBuild && !/game updated (while|during)/.test(report.error ?? '') && !GAME_UNREAD.test(report.error ?? '')) {
       const failed = report.status === 'failed'
       await invoke('xtra_vfx_outcome', failed || report.status === 'mappings'
-        ? { modPath: o.modPath, status: failed ? 'failed' : 'waiting', error: report.error ?? null, next: failed ? failedNext(report) : null, usmap: o.usmapPath, game: buildAt || null }
+        ? { modPath: o.modPath, snapshot: selectedSnapshot, sourceSnapshot, status: failed ? 'failed' : 'waiting', error: report.error ?? null, next: failed ? failedNext(report) : null, usmap: o.usmapPath, game: buildAt || null, generation }
         : { modPath: o.modPath, status: null, error: null, next: null, usmap: null, game: null }).then(() => { report.kept = failed || report.status === 'mappings' }, e => log(`Could not save how the update ended: ${e}`, 'warning'))
     }
     // What changed? before a crash (crashTimeline.ts): an installed update, or an attempt that left the mod as it was

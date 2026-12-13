@@ -136,18 +136,27 @@ pub async fn xtra_decrypt_mod(mod_path: String) -> Result<String, String> {
 
 /// the packed update in the run's folder is encrypted again before it replaces the plain copy in the mods folder
 #[tauri::command]
-pub async fn xtra_encrypt_staged(utoc: String) -> Result<(), String> {
+pub async fn xtra_encrypt_staged(utoc: String, staged_snapshot: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let toc = PathBuf::from(utoc);
+        use crate::xtra_vfx_names::{confirm_snapshot, snapshot};
+        let mut files = confirm_snapshot(&toc, &staged_snapshot)?;
+        if files.len() != 3 { return Err("Expected a single staged payload.".into()); }
         crate::xtra_lock::output(&toc).map_err(crate::xtra_ops::refusal)?;
         let dir = tempfile::Builder::new().prefix("encrypt-").tempdir_in(toc.parent().ok_or("No folder")?).map_err(|e| e.to_string())?;
         let out = dir.path().join(toc.file_name().ok_or("No file name")?);
         tool("encrypt_iostore", &toc, &out)?;
         crate::xtra_lock::output(&toc).map_err(crate::xtra_ops::refusal)?; // the tool took a while
-        for x in ["utoc", "ucas"] {
-            std::fs::rename(companion(&out, x), companion(&toc, x)).map_err(|e| e.to_string())?;
+        confirm_snapshot(&toc, &staged_snapshot)?;
+        // Preserve the verified PAK and give the two new files their destination paths before the moves.
+        let encrypted = crate::xtra_uat_cli::files_of(&out).filter(|f| f.len() == 2).ok_or("Incomplete encrypted update")?;
+        for ((path, size, modified), (from, len, time)) in files.iter_mut().zip(encrypted) {
+            std::fs::rename(from, &*path).map_err(|e| e.to_string())?;
+            (*size, *modified) = (len, time);
         }
-        Ok(())
+        let token = snapshot(&files);
+        confirm_snapshot(&toc, &token)?;
+        Ok(token)
     })
     .await
     .map_err(|e| e.to_string())?

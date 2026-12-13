@@ -1,0 +1,111 @@
+--- a/src/UAssetTool/Program.cs
++++ b/src/UAssetTool/Program.cs
+@@ -2799,3 +2799,4 @@
+                 "decrypt_iostore" => DecryptIoStore(request.FilePath, request.OutputPath, request.AesKey),
++                "repair_package_names" => DecryptIoStore(request.FilePath, request.OutputPath, IoStore.IoStoreDeobfuscator.DefaultAesKey, request.GamePaks ?? ""),
+                 "extract_iostore" => ExtractIoStoreJson(request.FilePath, request.OutputPath, request.AesKey),
+                 "extract_iostore_legacy" => ExtractIoStoreLegacyJson(request.GamePaks, request.ModPath, request.OutputPath, request.FilterPatterns, request.AesKey, request.WithDeps),
+--- a/src/UAssetTool/Decryption.cs
++++ b/src/UAssetTool/Decryption.cs
+@@ -1,3 +1,6 @@
+ using System;
++using System.Buffers.Binary;
++using System.Collections.Generic;
++using System.Text.RegularExpressions;
+ using System.IO;
+ using System.Linq;
+@@ -12,3 +15,3 @@
+-    private static UAssetResponse DecryptIoStore(string? input, string? output, string? aesKeyHex)
++    private static UAssetResponse DecryptIoStore(string? input, string? output, string? aesKeyHex, string? game = null)
+     {
+         try
+@@ -23,3 +26,5 @@
+-            if (!toc.IsEncrypted) throw new InvalidDataException("The container is not encrypted.");
++            if (game == null && !toc.IsEncrypted) throw new InvalidDataException("The container is not encrypted.");
++            if (game != null && (File.Exists(output) || File.Exists(Path.ChangeExtension(output, ".ucas"))))
++                throw new IOException("Package name repair needs a new output.");
+             if (toc.PartitionCount > 1 || toc.ContainerFlags.HasFlag(EIoContainerFlags.Signed))
+                 throw new NotSupportedException("Signed or multi-part containers cannot be decrypted here.");
+@@ -36,3 +41,12 @@
+                 throw new InvalidDataException("A file in it has no name in its file list, so it cannot be decrypted.");
++            var changes = game == null ? null : PackageNames(reader, game, key);
++            byte[] Expected(FIoChunkId id)
++            {
++                var data = reader.ReadChunk(id);
++                if (changes != null && changes.TryGetValue(id, out var name))
++                    name.CopyTo(data, 8);
++                return data;
++            }
++
+             using (var writer = new IoStoreWriter(output, toc.Version, null, toc.MountPoint,
+                 enableCompression: true, enableEncryption: false, aesKeyHex: null,
+@@ -43,3 +57,3 @@
+-                    byte[] data = reader.ReadChunk(id);
++                    byte[] data = Expected(id);
+                     if (id.ChunkType == EIoChunkType.ContainerHeader) writer.WriteChunkUncompressed(id, data);
+                     else writer.WriteChunk(id, reader.GetChunkPath(id), data);
+@@ -58,8 +72,63 @@
+-                if (!reader.ReadChunk(id).AsSpan().SequenceEqual(verify.ReadChunk(id)))
++                if (!Expected(id).AsSpan().SequenceEqual(verify.ReadChunk(id)))
+                     throw new InvalidDataException("Decrypted container changed a chunk payload.");
+             }
++            if (changes != null)
++                return new UAssetResponse { Success = true, Message = $"Repaired {changes.Count} package names and verified all chunks" };
+             return new UAssetResponse { Success = true, Message = "Decrypted and verified all chunks" };
+         }
+         catch (Exception e) { return new UAssetResponse { Success = false, Message = e.Message }; }
+     }
++
++    // The same displayed path can have different FNames. Only change the summary's two words.
++    private static Dictionary<FIoChunkId, byte[]> PackageNames(IoStoreReader mod, string game, byte[] key)
++    {
++        var changes = new Dictionary<FIoChunkId, byte[]>();
++        var pending = mod.GetChunks().Where(id => id.ChunkType == EIoChunkType.ExportBundleData &&
++            Regex.IsMatch(mod.GetChunkPath(id)!, @"_[0-9]+\.uasset$", RegexOptions.IgnoreCase)).ToHashSet();
++        var files = Directory.GetFiles(game, "*.utoc")
++            .Where(f =>
++            {
++                string n = Path.GetFileName(f).ToLowerInvariant();
++                return n.StartsWith("pakchunk") || n.StartsWith("patch_") || n == "global.utoc";
++            })
++            .OrderByDescending(f => f.EndsWith("_P.utoc", StringComparison.OrdinalIgnoreCase))
++            .ThenByDescending(f => Regex.Replace(f, "[0-9]+", m => m.Value.PadLeft(20, '0')), StringComparer.OrdinalIgnoreCase).ToArray();
++        if (files.Length == 0) throw new InvalidDataException("No game containers found.");
++        foreach (var file in files)
++        {
++            if (pending.Count == 0) break;
++            using var stock = new IoStoreReader(file, key);
++            if (!stock.Toc.ContainerFlags.HasFlag(EIoContainerFlags.Signed))
++                throw new InvalidDataException($"Cannot use an unsigned game container as a reference: {Path.GetFileName(file)}.");
++            foreach (var id in pending.Where(stock.HasChunk).ToArray())
++            {
++                pending.Remove(id);
++                var original = Header(stock, id);
++                var packed = Header(mod, id);
++                var name = original.Summary.Name;
++                var current = packed.Summary.Name;
++                var wanted = original.NameMap[(int)name.Index];
++                if (!original.PackageName().Equals(packed.PackageName(), StringComparison.OrdinalIgnoreCase))
++                    throw new InvalidDataException($"Different packages for {mod.GetChunkPath(id)}.");
++                if (name.Number == current.Number && wanted.Equals(packed.NameMap[(int)current.Index], StringComparison.OrdinalIgnoreCase)) continue;
++                int index = packed.NameMap.FindIndex(s => wanted.Equals(s, StringComparison.OrdinalIgnoreCase));
++                if (index < 0) throw new InvalidDataException($"Missing package name {wanted} in {packed.PackageName()}.");
++                var bytes = new byte[8];
++                BinaryPrimitives.WriteUInt32LittleEndian(bytes, (uint)index);
++                BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(4), name.Number);
++                changes.Add(id, bytes);
++            }
++        }
++        return changes; // packages unique to the mod have no game name to match
++    }
++
++    private static ZenPackage.FZenPackageHeader Header(IoStoreReader store, FIoChunkId id)
++    {
++        var data = store.ReadChunk(id);
++        var h = ZenPackage.FZenPackageHeader.Deserialize(data, ZenPackage.EIoContainerHeaderVersion.NoExportInfo);
++        if (BinaryPrimitives.ReadUInt32LittleEndian(data) != 0 || h.Summary.Name.Type != ZenPackage.EMappedNameType.Package ||
++            h.Summary.Name.Index >= h.NameMap.Count || FPackageId.FromName(h.PackageName()).Value != id.Id)
++            throw new InvalidDataException($"Invalid package name in {store.GetChunkPath(id)}.");
++        return h;
++    }
+ }

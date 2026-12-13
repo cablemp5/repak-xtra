@@ -120,7 +120,6 @@ for (const kind of [undefined, 'unknown', 'broken', 'vfx', 'risky']) {
   assert.deepEqual([asked, fixed], [[], false], 'a never-touch mod is refused first: no readiness check, no update')
 }
 
-const rel = 'Marvel/Content/X/MI_A'
 const dirs = { modExtract: '/fixture/mod', modJson: '/fixture/modjson', editedJson: '/fixture/edited', finalUassets: '/fixture/final', stage: '/fixture/stage', vanillaExtract: '/fixture/game', vanillaJson: '/fixture/gamejson', vanillaIndex: '/fixture/index.json' }
 const material = (glow, twoSided) => ({
   Imports: [{ ObjectName: 'MaterialInstanceConstant', ClassName: 'Class', OuterIndex: 0 }],
@@ -131,25 +130,31 @@ const material = (glow, twoSided) => ({
 })
 
 async function repair(policy, sameParameters = false, scenario = {}) {
+  const rel = scenario.wrongName ? 'Marvel/Content/X/MI_A_301' : 'Marvel/Content/X/MI_A'
   const mod = material(sameParameters ? 1 : 2, true)
   if (scenario.relayout) mod.Imports.push({ ObjectName: '/Game/CustomParent', ClassName: 'Package', OuterIndex: 0 })
   const calls = [], files = new Map([
     [dirs.modJson + '/' + rel + '.json', JSON.stringify(mod)],
     [dirs.vanillaJson + '/' + rel + '.json', JSON.stringify(material(1, false))],
   ])
-  let placement, outcome, handOver
-  const activity = [], copied = []
+  let placement, outcome, handOver, runId
+  const activity = [], copied = [], clearances = []
   async function invoke(cmd, a = {}, options) {
     calls.push(cmd)
     switch (cmd) {
-      case 'xtra_vfx_source': return a.modPath
+      case 'xtra_vfx_source': return scenario.retained ? 'Original.utoc' : a.modPath
       // a damaged mod whose class-clean original in Recently deleted is a screen shake or FOV slider mod
       case 'xtra_vfx_class_marks': return scenario.protectedOriginal ? (a.modPath === 'Fixture.utoc' ? { 'Marvel/Content/X/MI_A': 'damaged' } : {}) : null
       case 'xtra_vfx_trashed_originals': return scenario.protectedOriginal ? ['Original.utoc'] : []
       case 'xtra_vfx_never_touch': if (scenario.neverFails) throw new Error('the listing could not be read'); return a.modPaths.map(path => ({ path, state: scenario.neverUnknown ? 'unknown' : scenario.protectedOriginal && path.startsWith('Original') ? 'never' : 'ordinary' }))
       case 'xtra_vfx_usmap_wait': return scenario.wait ? { usmap: 1, game: 2, changed: scenario.wait === 'late' ? 0 : 3 } : null
-      case 'xtra_game_build': return { updated: scenario.buildMoves && calls.includes('vfx_pack_to_iostore') ? 200 : 100 }
-      case 'xtra_vfx_dirs': return dirs
+      case 'xtra_game_build': return { updated: scenario.buildMoves && calls.includes('vfx_pack_to_iostore') ? 200 : 100, generation: scenario.noGeneration ? null : scenario.payloadMoves && calls.includes('vfx_pack_to_iostore') ? 'new' : 'initial' }
+      case 'xtra_vfx_dirs': runId = a.runId; return dirs
+      case 'xtra_vfx_snapshot':
+        if (scenario.ambiguous) throw Error('Multiple companion .pak files')
+        if (a.modPath === dirs.stage + '/fixed.utoc') return 'verified output'
+        if (a.modPath === 'Original.utoc') return 'retained original'
+        return scenario.replaceAfter && calls.includes(scenario.replaceAfter) ? 'replacement' : 'listed'
       case 'vfx_extract_mod_assets': return [dirs.modExtract + '/' + rel + '.uasset', ...(scenario.niagara ? [dirs.modExtract + '/NS_Fixture.uasset'] : []), ...(scenario.unreadable ? [dirs.modExtract + '/' + rel + 'B.uasset'] : []), ...(scenario.mixed ? [dirs.modExtract + '/Marvel/Content/X/SK_Extra.uasset'] : [])]
       case 'xtra_vfx_pak_half': return []
       case 'xtra_vfx_classes': return { [rel.toLowerCase()]: 'MaterialInstanceConstant' }
@@ -157,9 +162,10 @@ async function repair(policy, sameParameters = false, scenario = {}) {
         if (scenario.layout === 'throws') throw Error('Fixture relayout failed')
         return { files: scenario.relayout ? [rel] : [], failed: scenario.layout === 'failed' ? [rel] : [], unread: [], untold: ['untold', 'offline'].includes(scenario.layout) ? [rel] : [],
           complete: !scenario.layout, noUsmap: scenario.layout === 'offline' }
-      case 'xtra_vfx_stale': return ['NS_Fixture.uasset']
+      case 'xtra_vfx_stale': return scenario.niagara === 'current' ? [] : ['NS_Fixture.uasset']
+      case 'xtra_vfx_old_layout': return []
       case 'xtra_vfx_niagara': return { ready: true, files: [{ file: 'NS_Fixture.uasset', error: scenario.niagara === 'rebuilt' ? undefined : 'Fixture omission', edits: 1, retry: scenario.niagara === 'retry' }] }
-      case 'xtra_vfx_detect': return { [dirs.modExtract + '/' + rel + '.uasset']: { kind: 'material_instance', class: 'MaterialInstanceConstant' }, ...(scenario.unreadable ? { [dirs.modExtract + '/' + rel + 'B.uasset']: { kind: 'other', class: null, error: 'Fixture unreadable' } } : {}) }
+      case 'xtra_vfx_detect': return { [dirs.modExtract + '/' + rel + '.uasset']: { kind: scenario.passOnly ? 'other' : 'material_instance', class: 'MaterialInstanceConstant' }, ...(scenario.unreadable ? { [dirs.modExtract + '/' + rel + 'B.uasset']: { kind: 'other', class: null, error: 'Fixture unreadable' } } : {}) }
       // what the copy put in the final folder is what the tool lists back after the rebuild (a copy that lost it: absent)
       case 'vfx_copy_uasset_files': if (scenario.mixed !== 'dropped') copied.push(...a.sourcePaths.map(p => p.replace(a.sourceBaseDir, a.destBaseDir))); return []
       // the raw body is the file's bytes and its path is a header, like the real commands
@@ -171,24 +177,56 @@ async function repair(policy, sameParameters = false, scenario = {}) {
       case 'vfx_convert_json_to_uassets': return [dirs.finalUassets + '/' + rel + '.uasset', ...copied]
       case 'xtra_vfx_verify': return scenario.unverified ? [rel] : []
       case 'vfx_pack_to_iostore': return '/fixture/fixed.utoc'
-      case 'xtra_vfx_check_bundle':
+      case 'xtra_vfx_verify_names':
         assert.equal(a.source, 'Fixture.utoc')
-        assert.equal(a.staged, '/fixture/fixed.utoc')
-        assert.deepEqual(Array.from(a.omitted), scenario.niagara && scenario.niagara !== 'rebuilt' ? ['NS_Fixture.uasset'] : [])
+        if (scenario.wrongName) throw Error('Unresolved mismatch')
+        return
+      case 'xtra_vfx_check':
+        assert.equal(a.modPath, 'Fixture.utoc')
+        assert.ok(runId && a.repairRun === runId)
+        return { why: scenario.stale ? 'layout' : 'names', staged: Boolean(scenario.shaderMatch) }
+      case 'xtra_vfx_names':
+        assert.equal(a.source, a.namesOnly ? 'Fixture.utoc' : '/fixture/fixed.utoc')
+        if (scenario.nameFailure && a.namesOnly === scenario.current) throw Error('Invalid package name')
+        if (a.outputBase !== dirs.stage + '/fixed') throw Error('Published before verification')
+        return !a.namesOnly || Boolean(scenario.wrongName && !a.editable)
+      case 'xtra_vfx_export':
+        assert.equal(a.stagedSnapshot, 'verified output')
+        assert.equal(a.gamePaks, 'fixture')
+        assert.equal(a.gameUpdated, 100)
+        assert.equal(a.gameGeneration, 'initial')
+        if (scenario.patchDuringCopy) throw Error('The game changed during export')
+        assert.equal(a.source, dirs.stage + '/fixed.utoc')
+        assert.ok(calls.includes('xtra_vfx_check_bundle') && calls.at(-2) === 'xtra_game_build')
+        return a.outputBase + '.utoc'
+      case 'xtra_vfx_check_bundle':
+        assert.equal(a.source, scenario.retained ? 'Original.utoc' : 'Fixture.utoc')
+        assert.equal(a.gamePaks, 'fixture')
+        if (!scenario.outputDir) assert.equal(a.staged, dirs.stage + '/fixed.utoc')
+        assert.deepEqual(Array.from(a.omitted), scenario.niagara && !['rebuilt', 'current'].includes(scenario.niagara) ? ['NS_Fixture.uasset'] : [])
         assert.deepEqual(Array.from(a.gameBulk), scenario.niagara === 'rebuilt' ? ['NS_Fixture.uasset'] : [])
         if (scenario.unnamed) return 'Some files in the original mod have no names and could not be compared with the update.'
         if (scenario.missingPackage) throw Error('The update is missing FX/NS_Spark.uasset.')
         return
       case 'xtra_safe_off_kept': return null
-      case 'xtra_vfx_place': if (scenario.refused) throw scenario.refused
-        placement = a; return { fixed: 'Fixture.pak', source: 'Fixture.pak', original: 'Fixture.bak_repak' }
-      case 'xtra_vfx_stamp': return
-      case 'xtra_vfx_no_update': assert.ok(['Fixture.pak', 'Fixture.bak_repak'].includes(a.modPath), 'clear the placed output and its original'); return
+      case 'xtra_vfx_place':
+        assert.equal(a.stagedSnapshot, scenario.keep ? 'encrypted output' : 'verified output')
+        assert.equal(a.sourceSnapshot, scenario.retained ? 'retained original' : 'listed')
+        if (scenario.refused) throw scenario.refused
+        placement = a; return { fixed: 'Fixture.pak', source: 'Fixture.pak', original: 'Fixture.bak_repak', fixedSnapshot: 'placed', originalSnapshot: 'kept' }
+      case 'xtra_vfx_stamp': clearances.push(a.snapshot); assert.equal(a.generation, 'initial'); return
+      case 'xtra_vfx_no_update':
+        clearances.push(a.snapshot)
+        assert.equal(a.generation, 'initial')
+        assert.ok(['Fixture.pak', 'Fixture.bak_repak'].includes(a.modPath), 'clear the placed output and its original'); return
       case 'xtra_vfx_run_done': return
       case 'xtra_mod_encrypted': if (scenario.held) throw scenario.refused
         return Boolean(scenario.decrypt || scenario.keep)
       case 'xtra_decrypt_mod': throw scenario.refused
-      case 'xtra_encrypt_staged': throw scenario.refused
+      case 'xtra_encrypt_staged':
+        if (scenario.refused) throw scenario.refused
+        assert.equal(a.stagedSnapshot, 'verified output')
+        return 'encrypted output'
       case 'xtra_activity_record': activity.push(a.kind); return
       case 'xtra_vfx_outcome': outcome = a; return
       case 'xtra_vfx_turn_off': calls.push('turn_off:' + a.modPath); return null
@@ -211,7 +249,7 @@ async function repair(policy, sameParameters = false, scenario = {}) {
   const report = await fixVfxMod({ modPath: 'Fixture.utoc', usmapPath: 'fixture.usmap', gamePaksPath: 'fixture', policy, safeOff: Boolean(scenario.safeOff),
     outputDir: scenario.outputDir, trashOriginal: true, turnOffOriginal: false, decryptOnly: Boolean(scenario.decrypt), keepEncrypted: Boolean(scenario.keep),
     cancelled: () => Boolean(scenario.cancel) && calls.includes('xtra_mod_encrypted') })
-  return { report, calls, placement, outcome, activity, handOver, files }
+  return { report, calls, placement, outcome, activity, handOver, files, clearances }
 }
 
 // one the check cannot tell (unknown, the call itself fine) leaves the mod as it is, with Try again
@@ -242,6 +280,7 @@ for (const same of [false, true]) {
   // a rebuilt material Best effort would install is strict-only, a match alone is not (Best effort refuses it too)
   assert.equal(Boolean(result.report.strictOnly), !same, 'strict-only only when Best effort would install it')
   assert.deepEqual([result.outcome.status, result.outcome.next], ['failed', same ? 'page' : 'best'], 'the failure is kept with the next step that fits')
+  assert.equal(result.outcome.snapshot, 'listed', 'a failed run stays tied to its selected bundle')
   assert.ok(!result.calls.some(c => c.startsWith('turn_off:')) && !result.calls.includes('rename_mod'), 'a failure never renames or turns off the mod')
 }
 // Best effort: a candidate that passes the checks goes in without asking, and clears the kept outcome
@@ -250,6 +289,11 @@ const accepted = await repair('bestEffort')
 const unnamed = await repair('bestEffort', false, { unnamed: true })
 assert.equal(unnamed.placement, undefined, 'unnamed source files prevent placement')
 assert.match(unnamed.report.error, /Export the update instead/)
+const unexamined = await repair('bestEffort', true, { passOnly: true, retained: true })
+assert.ok(!unexamined.calls.includes('xtra_vfx_no_update'), 'a kept original cannot clear the selected copy')
+const interruptedExport = await repair('bestEffort', false, { outputDir: '/export', patchDuringCopy: true })
+assert.equal(interruptedExport.report.status, 'failed')
+assert.ok(!interruptedExport.report.output)
 const unnamedExport = await repair('bestEffort', false, { unnamed: true, outputDir: '/export' })
 assert.equal(unnamedExport.report.status, 'fixed')
 assert.ok(unnamedExport.report.warnings.some(w => w.includes('no names')))
@@ -289,7 +333,7 @@ for (const policy of ['bestEffort']) {
 }
 // an unread asset blocks Best effort too, and leaves even a flagged mod as it was, on
 // a proven crash turns off the container the game loads, never just the picked copy (an off copy beside an on one sharing a .utoc)
-assert.match(source('src/custom/vfx/pipeline.ts'), /retireUnsafe\(o\.modPath, report\.error/, 'the proven-crash turn-off acts on the container')
+assert.match(source('src/custom/vfx/pipeline.ts'), /retireUnsafe\(o\.modPath, report\.error[^\n]+, selectedSnapshot\)/, 'the proven-crash turn-off acts on the container')
 const unsafe = await repair('bestEffort', false, { unreadable: true, safeOff: true })
 assert.equal(unsafe.report.status, 'failed')
 assert.ok(!unsafe.calls.includes('xtra_vfx_place'), 'an unread asset blocks placement')
@@ -300,6 +344,60 @@ for (const policy of ['strict', 'bestEffort']) {
   assert.equal(late.report.status, 'mappings', `${policy}: an incomplete rebuild with old mappings waits`)
   assert.ok(!late.calls.includes('xtra_vfx_place'))
 }
+for (const retained of [false, true]) {
+  const mixed = await repair('bestEffort', false, { wrongName: true, retained, current: retained })
+  assert.equal(mixed.report.status, 'fixed', mixed.report.error)
+  assert.ok(mixed.calls.includes('xtra_vfx_mod_json'), 'no current shader clearance or a different original requires the material pass')
+}
+for (const failure of [{ missingPackage: true }, { buildMoves: true }, { payloadMoves: true }]) {
+  const rejected = await repair('bestEffort', false, { ...failure, outputDir: '/export' })
+  assert.equal(rejected.report.status, 'failed')
+  assert.ok(!rejected.calls.includes('xtra_vfx_export') && !rejected.calls.includes('xtra_vfx_place'))
+}
+const unresolved = await repair('bestEffort', true, { wrongName: true, passOnly: true, retained: true })
+assert.ok(unresolved.calls.includes('xtra_vfx_verify_names'), unresolved.report.error)
+assert.equal(unresolved.report.status, 'failed', 'matching parameters cannot clear a known name fault')
+assert.ok(!unresolved.calls.includes('xtra_vfx_no_update'))
+for (const policy of ['strict', 'bestEffort']) {
+  for (const niagara of ['current', undefined]) {
+    const fresh = await repair(policy, true, { wrongName: true, shaderMatch: true, niagara })
+    assert.equal(fresh.report.status, 'fixed', fresh.report.error)
+    assert.ok(fresh.calls.includes('xtra_vfx_check') && !fresh.calls.includes('vfx_pack_to_iostore'))
+    assert.ok(fresh.calls.indexOf('xtra_vfx_check_bundle') > fresh.calls.indexOf('xtra_vfx_check'))
+  }
+  for (const stale of [false, true]) {
+    const uncertain = await repair(policy, true, { wrongName: true, stale, niagara: 'current' })
+    assert.ok(uncertain.calls.includes('xtra_vfx_check') && !uncertain.calls.includes('xtra_vfx_place') && !uncertain.calls.includes('xtra_vfx_stamp'))
+  }
+}
+const noProof = await repair('strict', true, { current: true, wrongName: true, stale: true })
+for (const replaceAfter of ['xtra_vfx_pak_half', 'xtra_vfx_check_bundle']) {
+  const r = await repair('strict', true, { wrongName: true, passOnly: true, replaceAfter })
+  assert.equal(r.report.status, 'failed', 'a PAK replaced after ' + replaceAfter + ' cannot be installed')
+  assert.ok(!r.calls.includes('xtra_vfx_place') && !r.calls.includes('xtra_vfx_stamp') && !r.calls.includes('xtra_vfx_no_update'))
+}
+const direct = await repair('strict', true, { wrongName: true, passOnly: true })
+const changedAfter = await repair('strict', true, { wrongName: true, passOnly: true, replaceAfter: 'xtra_vfx_place' })
+assert.deepEqual(changedAfter.clearances, ['placed', 'placed', 'kept'], 'a replacement cannot inherit the placement evidence')
+assert.equal(direct.placement.selected, 'Fixture.utoc')
+assert.equal(direct.placement.selectedSnapshot, 'listed')
+assert.equal(direct.placement.stagedSnapshot, 'verified output')
+assert.ok(direct.calls.indexOf('xtra_vfx_snapshot') < direct.calls.indexOf('xtra_vfx_source'))
+assert.equal(direct.report.status, 'fixed', direct.report.error)
+assert.ok(direct.calls.indexOf('xtra_vfx_snapshot') >= 0 && direct.calls.indexOf('xtra_vfx_snapshot') < direct.calls.indexOf('vfx_extract_mod_assets'))
+assert.ok(noProof.calls.includes('xtra_vfx_check') && !noProof.calls.includes('xtra_vfx_place'), 'a saved clearance cannot prove the shaders still match')
+const noGeneration = await repair('strict', true, { wrongName: true, shaderMatch: true, noGeneration: true })
+assert.ok(!noGeneration.calls.includes('xtra_vfx_place') && !noGeneration.calls.includes('xtra_vfx_stamp'))
+const names = await repair('strict', true, { current: true, wrongName: true, shaderMatch: true })
+assert.ok(names.calls.includes('xtra_vfx_check'))
+assert.equal(names.report.status, 'fixed', names.report.error)
+assert.ok(!names.calls.includes('vfx_pack_to_iostore') && names.calls.includes('xtra_vfx_place'))
+assert.ok(!names.calls.includes('xtra_vfx_mod_json'), 'header repair preserves custom material edits')
+for (const current of [true, false]) {
+  const r = await repair('bestEffort', current, { current, nameFailure: true })
+  assert.equal(r.report.status, 'failed')
+  assert.ok(!r.calls.includes('xtra_vfx_place') && !r.calls.includes('xtra_vfx_no_update'))
+}
 // the game updates while it packs: nothing is installed
 const moved = await repair('bestEffort', false, { buildMoves: true })
 assert.equal(moved.report.status, 'failed')
@@ -308,6 +406,11 @@ assert.ok(!moved.calls.includes('xtra_vfx_place') && /game updated/.test(moved.r
 const waits = await repair('bestEffort', false, { wait: true })
 assert.equal(waits.report.status, 'mappings')
 assert.equal(waits.outcome.status, 'waiting', 'kept as Waiting for mappings')
+assert.equal(waits.outcome.snapshot, 'listed')
+const waitingPartial = await repair('bestEffort', false, { wait: true, retained: true })
+assert.equal(waitingPartial.outcome.sourceSnapshot, 'retained original')
+const ambiguous = await repair('bestEffort', false, { ambiguous: true })
+assert.ok(!ambiguous.calls.includes('xtra_vfx_outcome'), 'an unidentified mod cannot keep a failure')
 assert.ok(!waits.calls.includes('vfx_extract_mod_assets') && !waits.calls.includes('xtra_vfx_place'), 'a waiting mod is left alone')
 // refused for the moment (xtra_ops.rs refused): never Failed, whatever refuses it, at either place. Nothing is saved, so
 // Needs update stays, and it can be tried again
@@ -324,6 +427,13 @@ for (const why of ['Marvel Rivals is running. Close it, then try again. Nothing 
     assert.ok(!r.calls.includes('xtra_vfx_no_update'), at + ': no clearance either')
   }
 }
+const encryptedUpdate = await repair('bestEffort', false, { keep: true })
+assert.equal(encryptedUpdate.report.status, 'fixed', encryptedUpdate.report.error)
+assert.equal(encryptedUpdate.placement.stagedSnapshot, 'encrypted output')
+assert.ok(encryptedUpdate.calls.indexOf('xtra_encrypt_staged') < encryptedUpdate.calls.indexOf('xtra_vfx_check_bundle'))
+const decryptPartial = await repair('bestEffort', false, { decrypt: true, retained: true, refused: 'disk full' })
+assert.equal(decryptPartial.outcome.decryptOnly, true)
+assert.equal(decryptPartial.outcome.snapshot, 'listed')
 const held = await repair('bestEffort', false, { decrypt: true, held: true, refused: '[refused] Another program is using this mod file.' })
 assert.deepEqual([held.report.status, held.calls.includes('xtra_decrypt_mod'), held.calls.includes('xtra_vfx_outcome')], ['refused', false, false], 'a file that cannot be read is not "not encrypted"')
 // Cancel while it is asked whether the mod is encrypted: nothing was done, so it is cancelled, never "Nothing to update"
@@ -335,6 +445,7 @@ for (const held of [false, true]) {
 for (const decrypt of [false, true]) {
   const r = await repair('bestEffort', false, { decrypt, refused: 'Could not put the update in place: disk full. The mod is as it was.' })
   assert.deepEqual([r.report.status, r.outcome.status, r.activity], ['failed', 'failed', ['update_failed']])
+  assert.equal(r.outcome.snapshot, 'listed')
 }
 // missing or unusable older mappings, a material relayout could not rewrite, or relayout itself failing: never placed,
 // never turned off, kept as Failed, under either policy

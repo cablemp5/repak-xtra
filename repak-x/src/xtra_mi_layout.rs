@@ -651,7 +651,7 @@ pub(crate) async fn verify(usmap_path: &str, dir: &str, rels: &[String], json_di
 /// the game's copies are cached per build, USMAP and parser, and only missing ones are fetched; an extract's gaps are asked again next run
 /// keep false (the table merger) fetches fresh into its own folder each run, since its structs are read from the files beside them
 pub(crate) async fn game_copies(game_paks: &str, usmap: &str, rels: &[String], work: &Path, keep: bool) -> Result<std::path::PathBuf, &'static str> {
-    let cache = crate::xtra_vfx::vanilla_dir(game_paks, usmap).join("layout_json");
+    let cache = crate::xtra_vfx::vanilla_dir(game_paks, usmap).ok_or("The game's files are incomplete.")?.join("layout_json");
     let ask: Vec<String> = rels.iter().filter(|r| !keep || !cache.join(format!("{r}.json")).is_file()).cloned().collect();
     if ask.is_empty() {
         return Ok(cache);

@@ -516,6 +516,8 @@ async fn compare_part(paks: &Path, usmap: &str, utoc: &Path, rels: &[String], wo
 /// some of them (`partial`: clean so far, which clears nothing).
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub(crate) struct Done {
+    #[serde(default)]
+    generation: String,
     size: u64,
     modified: u64,
     game: u64,
@@ -556,9 +558,9 @@ fn again(d: &Done, key: &str) -> bool {
     d.partial && d.reason.is_none() && !PARTLY.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|k| k == key)
 }
 
-fn current<'a>(all: &'a HashMap<String, Done>, utoc: &Path, game_updated: u64, usmap: &str) -> Option<&'a Done> {
+fn current<'a>(all: &'a HashMap<String, Done>, utoc: &Path, game_updated: u64, usmap: &str, generation: &str) -> Option<&'a Done> {
     crate::xtra_broken::record_of(all, utoc, usmap)
-        .filter(|d| crate::xtra_broken::file_stamp(utoc) == Some((d.size, d.modified)) && game_updated <= d.game && d.usmap == usmap)
+        .filter(|d| crate::xtra_broken::file_stamp(utoc) == Some((d.size, d.modified)) && game_updated <= d.game && d.usmap == usmap && d.generation == generation)
 }
 
 /// This decoder's newest record for the mod at `utoc` as the file it is now, from an earlier game or USMAP: it carries
@@ -577,8 +579,8 @@ fn earlier(all: &HashMap<String, Done>, utoc: &Path) -> Option<Done> {
 /// What the check found about the mod at `utoc` as the file it is now, in this game, under this USMAP (`usmap_id`):
 /// Some(None) its copies match the game's (or it replaces none of the game's classes), Some(Some(reason)) they lack what
 /// the game's have, None not checked (or only partly, with nothing found).
-pub(crate) fn found_now(all: &HashMap<String, Done>, utoc: &Path, game_updated: u64, usmap: &str) -> Option<Option<String>> {
-    current(all, utoc, game_updated, usmap).filter(|d| d.reason.is_some() || !d.partial).map(|d| d.reason.clone())
+pub(crate) fn found_now(all: &HashMap<String, Done>, utoc: &Path, game_updated: u64, usmap: &str, generation: &str) -> Option<Option<String>> {
+    current(all, utoc, game_updated, usmap, generation).filter(|d| d.reason.is_some() || !d.partial).map(|d| d.reason.clone())
 }
 
 fn remember(store: &Path, all: &mut HashMap<String, Done>, utoc: &Path, done: Done) {
@@ -613,7 +615,9 @@ pub async fn xtra_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>, sta
     let Some(usmap) = crate::vfx_updater::commands::saved_usmap_path() else { return Ok(0) };
     let usmap_id = crate::xtra_vfx::usmap_hash(&usmap);
     let game = crate::xtra_broken::game_updated(&mods_dir);
-    let vanilla = crate::xtra_vfx::vanilla_dir(&paks.to_string_lossy(), &usmap);
+    let Some(generation) = crate::xtra_vfx::build_hash(&paks) else { return Ok(0) };
+    let vanilla = crate::xtra_vfx::vanilla_for(&generation, &usmap);
+    let mut prior = HashMap::new();
     let store = store();
     let mut all = load(&store);
     let mut checked = 0;
@@ -632,7 +636,7 @@ pub async fn xtra_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>, sta
         let utoc = crate::xtra_bundle::companion(&path, "utoc");
         // the file as it is before it is read: a mod replaced meanwhile is not given this one's result
         let Some((size, modified)) = crate::xtra_broken::file_stamp(&utoc) else { continue };
-        if current(&all, &utoc, game, &usmap_id).is_some_and(|d| !again(d, &crate::xtra_broken::decoder_key(&utoc, &usmap_id))) {
+        if current(&all, &utoc, game, &usmap_id, &generation).is_some_and(|d| !again(d, &crate::xtra_broken::decoder_key(&utoc, &usmap_id))) {
             continue;
         }
         let (st, pc) = (state.clone(), path.clone());
@@ -641,11 +645,13 @@ pub async fn xtra_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>, sta
         if !details.has_blueprint || details.unread() {
             continue;
         }
-        let (pk, files, before) = (paks.clone(), details.files.clone(), earlier(&all, &utoc).filter(|_| !details.unlisted));
+        let before = earlier(&all, &utoc).filter(|d| !details.unlisted && crate::xtra_vfx_names::can_carry(&paks, &mut prior, d.game, &d.generation, game, &generation));
+        let (pk, files) = (paks.clone(), details.files.clone());
         let Some(kept) = crate::xtra_vfx::unless_held(tauri::async_runtime::spawn_blocking(move || before.filter(|d| crate::xtra_broken::untouched_since(&pk, &files, d.game)))).await else { continue };
         let kept = kept.ok().flatten();
         if let Some(d) = kept {
-            all.insert(crate::xtra_broken::decoder_key(&utoc, &usmap_id), Done { game, usmap: usmap_id.clone(), ..d });
+            if crate::xtra_vfx::build_hash(&paks).as_ref() != Some(&generation) { break; }
+            all.insert(crate::xtra_broken::decoder_key(&utoc, &usmap_id), Done { game, generation: generation.clone(), usmap: usmap_id.clone(), ..d });
             checked += 1; // the Library reads the verdicts again: a carried finding shows only then
             continue;
         }
@@ -676,13 +682,13 @@ pub async fn xtra_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>, sta
             Ok(o) => {
                 let said = if o.reason.is_some() { "older than the game" } else if o.complete { "matches" } else { "partly read or unreadable, date rule stays" };
                 log::info!("[layout] {p}: {:.1}s, {said}", t.elapsed().as_secs_f64());
-                if crate::xtra_broken::game_updated(&mods_dir) != game {
+                if crate::xtra_broken::game_updated(&mods_dir) != game || crate::xtra_vfx::build_hash(&paks).as_ref() != Some(&generation) {
                     break; // the game was updated meanwhile: the next scan reads the rest in it
                 }
                 if crate::xtra_broken::file_stamp(&utoc) == Some((size, modified)) {
                     checked += 1;
                     PARTLY.lock().unwrap_or_else(|e| e.into_inner()).push(crate::xtra_broken::decoder_key(&utoc, &usmap_id));
-                    remember(&store, &mut all, &utoc, Done { size, modified, game, usmap: usmap_id.clone(), partial: !(o.complete && whole), reason: o.reason, parser: crate::xtra_vfx::parser_id().to_string() });
+                    remember(&store, &mut all, &utoc, Done { size, modified, game, generation: generation.clone(), usmap: usmap_id.clone(), partial: !(o.complete && whole), reason: o.reason, parser: crate::xtra_vfx::parser_id().to_string() });
                 }
             }
             Err(e) => log::warn!("[layout] {p}: {e}"), // tried again by the next scan
@@ -891,29 +897,31 @@ mod tests {
         let (store, utoc) = (dir.path().join("layout.json"), dir.path().join("Bp_9999999_P.utoc"));
         std::fs::write(&utoc, b"toc").unwrap();
         let (size, modified) = crate::xtra_broken::file_stamp(&utoc).unwrap();
-        let done = |reason: Option<&str>, partial| Done { size, modified, game: 200, usmap: "u1".into(), reason: reason.map(Into::into), partial, parser: String::new() };
+        let done = |reason: Option<&str>, partial| Done { size, modified, game: 200, generation: "stock".into(), usmap: "u1".into(), reason: reason.map(Into::into), partial, parser: String::new() };
         let mut all = HashMap::new();
-        assert_eq!(found_now(&all, &utoc, 200, "u1"), None, "never checked");
+        assert_eq!(found_now(&all, &utoc, 200, "u1", "stock"), None, "never checked");
         remember(&store, &mut all, &utoc, done(Some("why"), false));
-        assert_eq!(found_now(&load(&store), &utoc, 200, "u1"), Some(Some("why".into())));
-        assert_eq!(found_now(&load(&store), &utoc, 300, "u1"), None, "the game updated since");
-        assert_eq!(found_now(&load(&store), &utoc, 200, "u2"), None, "another USMAP since");
+        assert_eq!(found_now(&load(&store), &utoc, 200, "u1", "stock"), Some(Some("why".into())));
+        assert_eq!(found_now(&load(&store), &utoc, 200, "u1", "changed"), None, "a new payload retires a warning");
+        assert_eq!(found_now(&load(&store), &utoc, 300, "u1", "stock"), None, "the game updated since");
+        assert_eq!(found_now(&load(&store), &utoc, 200, "u2", "stock"), None, "another USMAP since");
         remember(&store, &mut all, &utoc, Done { usmap: "u2".into(), ..done(None, false) });
-        assert_eq!(found_now(&load(&store), &utoc, 200, "u2"), Some(None), "another decoder's own answer");
-        assert_eq!(found_now(&load(&store), &utoc, 200, "u1"), Some(Some("why".into())), "kept beside the first one, never over it");
+        assert_eq!(found_now(&load(&store), &utoc, 200, "u2", "stock"), Some(None), "another decoder's own answer");
+        assert_eq!(found_now(&load(&store), &utoc, 200, "u1", "stock"), Some(Some("why".into())), "kept beside the first one, never over it");
         remember(&store, &mut all, &utoc, done(None, false));
-        assert_eq!(found_now(&load(&store), &utoc, 200, "u1"), Some(None), "checked and clean");
+        assert_eq!(found_now(&load(&store), &utoc, 200, "u1", "stock"), Some(None), "checked and clean");
+        assert_eq!(found_now(&load(&store), &utoc, 200, "u1", "changed"), None, "a new payload retires a clean result");
         remember(&store, &mut all, &utoc, done(None, true));
-        assert_eq!(found_now(&load(&store), &utoc, 200, "u1"), None, "clean on part of it clears nothing");
+        assert_eq!(found_now(&load(&store), &utoc, 200, "u1", "stock"), None, "clean on part of it clears nothing");
         let (kept, key) = (load(&store), crate::xtra_broken::decoder_key(&utoc, "u1"));
-        let partly = current(&kept, &utoc, 200, "u1").expect("kept");
+        let partly = current(&kept, &utoc, 200, "u1", "stock").expect("kept");
         assert!(again(partly, &key), "a part that could not be read is read again by the next start");
         assert!(!again(&Done { reason: Some("why".into()), ..partly.clone() }, &key), "found already");
         PARTLY.lock().unwrap().push(key.clone());
         assert!(!again(partly, &key), "this start has read it");
         remember(&store, &mut all, &utoc, done(Some("why"), true));
-        assert_eq!(found_now(&load(&store), &utoc, 200, "u1"), Some(Some("why".into())), "what part of it shows is enough to flag it");
+        assert_eq!(found_now(&load(&store), &utoc, 200, "u1", "stock"), Some(Some("why".into())), "what part of it shows is enough to flag it");
         std::fs::write(&utoc, b"toc v2").unwrap();
-        assert_eq!(found_now(&load(&store), &utoc, 200, "u1"), None, "the mod changed");
+        assert_eq!(found_now(&load(&store), &utoc, 200, "u1", "stock"), None, "the mod changed");
     }
 }
