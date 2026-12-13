@@ -204,10 +204,13 @@ async function repair(policy, sameParameters = false, scenario = {}) {
         if (scenario.missingPackage) throw Error('The update is missing FX/NS_Spark.uasset.')
         return
       case 'xtra_safe_off_kept': return null
-      case 'xtra_vfx_place': if (scenario.refused) throw scenario.refused
+      case 'xtra_vfx_place':
+        assert.equal(a.sourceSnapshot, 'listed')
+        if (scenario.refused) throw scenario.refused
         placement = a; return { fixed: 'Fixture.pak', source: 'Fixture.pak', original: 'Fixture.bak_repak' }
-      case 'xtra_vfx_stamp': return
+      case 'xtra_vfx_stamp': assert.equal(a.generation, 'initial'); return
       case 'xtra_vfx_no_update':
+        assert.equal(a.snapshot, 'listed')
         assert.equal(a.generation, 'initial')
         assert.ok(['Fixture.pak', 'Fixture.bak_repak'].includes(a.modPath), 'clear the placed output and its original'); return
       case 'xtra_vfx_run_done': return

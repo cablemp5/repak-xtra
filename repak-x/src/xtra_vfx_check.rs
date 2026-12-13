@@ -572,8 +572,7 @@ fn earlier(done: &Scanned, utoc: &Path, game: u64, paks: &Path, prior: &mut Hash
     let key = crate::xtra_broken::decoder_key(utoc, crate::xtra_vfx::parser_id());
     let &(size, at, from, ref generation) = done.get(&key)?;
     if from >= game || crate::xtra_broken::file_stamp(utoc)? != (size, at) { return None; }
-    let previous = prior.entry(from).or_insert_with(|| crate::xtra_vfx_names::stock_generation_through(paks, Some(from)));
-    (previous.as_ref() == Some(generation)).then(|| (from, generation.clone()))
+    crate::xtra_vfx_names::can_carry(paks, prior, from, generation, game, "").then(|| (from, generation.clone()))
 }
 
 static SCAN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());

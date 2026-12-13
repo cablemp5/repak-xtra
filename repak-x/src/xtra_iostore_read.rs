@@ -438,6 +438,43 @@ fn ucas_parts(utoc: &Path) -> impl Iterator<Item = PathBuf> + '_ {
     (0u32..).map(move |n| if n == 0 { utoc.with_extension("ucas") } else { utoc.with_file_name(format!("{stem}_s{n}.ucas")) })
 }
 
+#[test]
+fn a_missing_declared_partition_blocks_game_scans() {
+    let dir = tempfile::tempdir().unwrap();
+    let toc = dir.path().join("pakchunk0-Windows.utoc");
+    let mut header = [0u8; 144];
+    header[..16].copy_from_slice(MAGIC);
+    header[16] = 5;
+    header[52..56].copy_from_slice(&2u32.to_le_bytes());
+    std::fs::write(&toc, header).unwrap();
+    std::fs::write(toc.with_extension("ucas"), b"primary").unwrap();
+    let stock = || crate::xtra_vfx::build_hash(dir.path());
+    assert!(stock().is_none(), "the header requires another partition");
+    let part = dir.path().join("pakchunk0-Windows_s1.ucas");
+    std::fs::write(&part, b"secondary").unwrap();
+    assert!(stock().is_some());
+    std::fs::remove_file(&part).unwrap();
+    assert!(stock().is_none(), "a warm header lookup must still check the payloads");
+}
+
+// Cache only the header count. Payload presence must be checked again even when the index stays the same.
+fn required_parts(utoc: &Path, stamp: (u64, u64)) -> Result<usize, String> {
+    static PARTS: OnceLock<Mutex<HashMap<PathBuf, ((u64, u64), usize)>>> = OnceLock::new();
+    let cache = || PARTS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, count)) = cache().get(utoc).filter(|(s, _)| *s == stamp) {
+        return Ok(*count);
+    }
+    let mut header = [0u8; 56];
+    let n = usize::try_from(stamp.0).unwrap_or(usize::MAX).min(header.len());
+    File::open(utoc).and_then(|mut f| f.read_exact(&mut header[..n])).map_err(|e| e.to_string())?;
+    let count = if header.starts_with(MAGIC) && header[16] >= 3 {
+        if n < header.len() { return Err("Incomplete partition header".into()); }
+        u32::from_le_bytes(header[52..56].try_into().unwrap()).max(1) as usize
+    } else { 1 };
+    cache().insert(utoc.to_owned(), (stamp, count));
+    Ok(count)
+}
+
 /// Size and ns time of the .utoc and each .ucas part, the one identity rule for every game cache, an error without a .ucas.
 pub(crate) fn generation(utoc: &Path) -> Result<Vec<(u64, u64)>, String> {
     let out = stamps(utoc);
@@ -445,6 +482,7 @@ pub(crate) fn generation(utoc: &Path) -> Result<Vec<(u64, u64)>, String> {
     match out.len() {
         0 => Err(format!("{name} cannot be read")),
         1 => Err(format!("{name} has no .ucas beside it")),
+        n if n - 1 < required_parts(utoc, out[0])? => Err(format!("{name} is missing a payload partition")),
         _ => Ok(out),
     }
 }

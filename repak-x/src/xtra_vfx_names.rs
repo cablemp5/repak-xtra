@@ -70,6 +70,13 @@ pub fn xtra_vfx_snapshot(mod_path: String) -> Result<String, String> {
     Ok(snapshot(&checked_files(&toc)?))
 }
 
+pub(crate) fn confirm_snapshot(toc: &Path, expected: &str) -> Result<(), String> {
+    if snapshot(&checked_files(toc)?) != expected {
+        return Err(crate::xtra_ops::refused("The mod changed during repair. Run the update again."));
+    }
+    Ok(())
+}
+
 // Only publish a complete checked trio. A name-only repair keeps the original .pak and every other chunk byte.
 pub(crate) fn stage(paks: &Path, source: &Path, out: &Path, names_only: bool) -> Result<bool, String> {
     crate::xtra_lock::output(out).map_err(crate::xtra_ops::refusal)?;
@@ -130,7 +137,13 @@ pub(crate) fn stock_generation(paks: &Path) -> Option<String> {
 }
 
 // A later patch can append containers. Reuse an earlier scan only if all of its files still match.
-pub(crate) fn stock_generation_through(paks: &Path, through: Option<u64>) -> Option<String> {
+pub(crate) fn can_carry(paks: &Path, prior: &mut std::collections::HashMap<u64, Option<String>>, from: u64, saved: &str, game: u64, build: &str) -> bool {
+    if saved.is_empty() || from > game { return false; }
+    if from == game { return saved == build; }
+    prior.entry(from).or_insert_with(|| stock_generation_through(paks, Some(from))).as_deref() == Some(saved)
+}
+
+fn stock_generation_through(paks: &Path, through: Option<u64>) -> Option<String> {
     let mut files = crate::xtra_iostore_read::game_generation(paks).ok()?;
     files.retain(|(p, _)| p.file_name().is_some_and(|n| crate::xtra_broken::is_game_container(&n.to_string_lossy())));
     if let Some(at) = through {
