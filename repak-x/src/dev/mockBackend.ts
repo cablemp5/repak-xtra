@@ -139,6 +139,10 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
         return null
       // Setup panel: fake bypass files and a fake Galacta release (no game folder, no network)
       case 'setup_bypass_status': return setupBypass()
+      // localStorage mock.zipMove = waiting, downloading, ready, failed or complete: the ZIP copy's move screen (xtra_zip_move.rs)
+      case 'xtra_zip_move_status': { const phase = localStorage.getItem('mock.zipMove'); return phase ? { phase, restartAt: phase === 'ready' ? Date.now() + 5000 : null } : null }
+      case 'xtra_zip_move_dismiss': localStorage.removeItem('mock.zipMove'); return null
+      case 'xtra_zip_move_restart': return null
       case 'snapshot_list': return mockSnapshots
       case 'xtra_storage_sections': return [['caches', 3.5e7], ['preview-work', 6.1e8], ['vfx', 1.9e9], ['browser', 1.2e8], ['previews', 1.4e9], ['kit', 2.7e8], ['trash', 5.2e8], ['snapshots', 2.6e9], ['encryption', 4e7], ['plugins', 0]].map(([id, bytes]) => ({ id, bytes, pending: clearAtStart.has(id as string) }))
       case 'xtra_storage_clear': return wait(0.6).then(() => 1e9)

@@ -476,6 +476,7 @@ fn powershell(script: &str) -> std::process::Command {
 /// starts a hidden helper that applies the zip after this process exits, keeping the replaced files until the new window loads
 pub fn launch_zip(zip: &Path, app_dir: &Path, exe: &Path, only: &[String]) -> Result<(), String> {
     let temp = zip.parent().ok_or("The update has no folder")?;
+    crate::xtra_zip_move::idle()?; // a repair, too
     require_idle_update(temp)?;
     // the kept command line holds uassettool-cli.exe, which the update replaces, so it is stopped first
     crate::xtra_uat_cli::reset();
@@ -637,6 +638,19 @@ pub fn install_dir() -> Option<PathBuf> {
         }
     }
     dirs::data_local_dir().map(|d| d.join("Programs").join(crate::xtra_edition::APP_NAME))
+}
+
+/// The version the Installed apps entry names (installer.nsi DisplayVersion).
+pub fn installed_version() -> Option<semver::Version> {
+    #[cfg(windows)]
+    {
+        use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+        let key = format!(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{}", crate::xtra_edition::APP_NAME);
+        let v = RegKey::predef(HKEY_CURRENT_USER).open_subkey(key).and_then(|k| k.get_value::<String, _>("DisplayVersion")).ok()?;
+        return semver::Version::parse(v.trim()).ok();
+    }
+    #[allow(unreachable_code)]
+    None
 }
 
 /// starts a hidden helper that installs the new copy after this process exits, restoring the old one if that fails

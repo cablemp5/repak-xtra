@@ -1,6 +1,28 @@
 //! repakxtra: the self-updater reads the release list, not releases/latest, since preview kit releases share the repo
 
 const RELEASES: &str = "https://api.github.com/repos/cablemp5/repak-xtra/releases?per_page=30";
+const ASSETS: &str = "https://github.com/cablemp5/repak-xtra/releases/download/";
+
+/// shortcut: a fixture build (RX_FIXTURE_URL at compile time, this PC's loopback only) reads a local release server, for the update move test. build.ps1 refuses it for a release
+fn fixture() -> Option<&'static str> {
+    option_env!("RX_FIXTURE_URL").filter(|u| loopback(u))
+}
+
+/// This PC's own test server only: http, 127.0.0.1 and a port, no user name that would send it elsewhere.
+fn loopback(u: &str) -> bool {
+    reqwest::Url::parse(u).is_ok_and(|p| {
+        p.scheme() == "http" && p.host_str() == Some("127.0.0.1") && p.port().is_some() && p.username().is_empty() && p.password().is_none() && p.path() == "/"
+    })
+}
+
+fn releases_url() -> String {
+    fixture().map_or(RELEASES.into(), |u| format!("{u}/releases"))
+}
+
+/// Where this edition's release files download from: download_update fetches nothing else.
+pub fn asset_prefix() -> String {
+    fixture().map_or(ASSETS.into(), |u| format!("{u}/download/"))
+}
 
 /// repakxtra's version, read from the frontend's custom/version.ts so it is bumped in one place.
 pub fn version() -> &'static str {
@@ -55,11 +77,9 @@ pub fn allowed_version(update: &semver::Version, current: &semver::Version, allo
     Ok(())
 }
 
-/// The newest release when it is newer than this build, with its app zip (never the preview kit's).
-pub async fn check() -> Result<Option<crate::UpdateInfo>, String> {
-    crate::ui_log::info("Update", "Checking for a newer repakxtra release...");
-    let res = reqwest::Client::new()
-        .get(RELEASES)
+pub async fn releases() -> Result<Vec<serde_json::Value>, String> {
+    let res = download_client()
+        .get(releases_url())
         .header("User-Agent", "repakxtra")
         .send()
         .await
@@ -67,7 +87,22 @@ pub async fn check() -> Result<Option<crate::UpdateInfo>, String> {
     if !res.status().is_success() {
         return Err(format!("GitHub returned {}", res.status()));
     }
-    let list: Vec<serde_json::Value> = res.json().await.map_err(|e| e.to_string())?;
+    res.json().await.map_err(|e| e.to_string())
+}
+
+/// This exact version's installer (url, name), only when its release publishes the signed checksum beside it. Never a newer one, never the zip.
+pub fn exact_setup(list: &[serde_json::Value], version: &semver::Version) -> Option<(String, String)> {
+    let tag = format!("{}{version}", crate::xtra_edition::TAG_PREFIX);
+    let r = list.iter().find(|r| !r["draft"].as_bool().unwrap_or(false) && r["tag_name"].as_str() == Some(tag.as_str()))?;
+    let name = crate::xtra_edition::setup_name(version);
+    let url = named(r, &name)?["browser_download_url"].as_str()?.to_string();
+    (named(r, &format!("{name}.sha256")).is_some() && named(r, &format!("{name}.sha256.sig")).is_some()).then_some((url, name))
+}
+
+/// The newest release when it is newer than this build, with its app zip (never the preview kit's).
+pub async fn check() -> Result<Option<crate::UpdateInfo>, String> {
+    crate::ui_log::info("Update", "Checking for a newer repakxtra release...");
+    let list = releases().await?;
     let current = semver::Version::parse(version()).map_err(|e| e.to_string())?;
     let Some((latest, r)) = newest(&list).filter(|(v, _)| *v > current) else {
         crate::ui_log::success("Update", format!("repakxtra v{current} is up to date"));
@@ -158,7 +193,9 @@ pub async fn signed_sum(client: &reqwest::Client, asset_url: &str) -> Result<Str
         s if s.is_success() => Some(res.text().await.map_err(|e| format!("Could not read the signature: {e}"))?),
         s => return Err(format!("Could not download the signature: GitHub returned {s}")),
     };
-    check_signature(&sum, sig.as_deref(), RELEASE_KEYS)?;
+    // a fixture build also trusts its throwaway key ("<id> <hex>"), and only reads the loopback server signed with it
+    let test_key = fixture().and(option_env!("RX_FIXTURE_KEY")).and_then(|k| k.split_once(' '));
+    check_signature(&sum, sig.as_deref(), &[RELEASE_KEYS, test_key.as_slice()].concat())?;
     String::from_utf8(sum.to_vec()).map_err(|_| "The update's published checksum is unreadable. Nothing was changed.".into())
 }
 
@@ -376,6 +413,37 @@ mod tests {
         let zip_only = serde_json::json!({"tag_name": "v1.2.0", "assets": [{"name": zip, "browser_download_url": "https://example.com/app.zip"}]});
         assert_eq!(download(&zip_only, &v, true).unwrap()["name"], zip.as_str(), "a release without an installer still updates");
         assert!(setup.ends_with("-setup.exe"), "apply_update routes it by this ending");
+    }
+
+    #[test]
+    fn the_move_takes_only_this_versions_signed_installer() {
+        let v = semver::Version::parse("1.0.3").unwrap();
+        let setup = crate::xtra_edition::setup_name(&v);
+        let tag = format!("{}{v}", crate::xtra_edition::TAG_PREFIX);
+        let release = |tag: &str, names: &[String]| serde_json::json!({"tag_name": tag, "assets":
+            names.iter().map(|n| serde_json::json!({"name": n, "browser_download_url": format!("https://example.com/{n}")})).collect::<Vec<_>>()});
+        let full = [setup.clone(), format!("{setup}.sha256"), format!("{setup}.sha256.sig"), crate::xtra_edition::asset_name(&v)];
+        let newer = semver::Version::parse("1.0.4").unwrap();
+        let list = vec![release(&format!("{}{newer}", crate::xtra_edition::TAG_PREFIX), &[crate::xtra_edition::setup_name(&newer)]), release(&tag, &full)];
+        assert_eq!(exact_setup(&list, &v), Some((format!("https://example.com/{setup}"), setup.clone())), "this version even when a newer one exists");
+        assert_eq!(exact_setup(&[release(&tag, &full[..2])], &v), None, "no signature");
+        assert_eq!(exact_setup(&[release(&tag, &[full[0].clone(), full[2].clone()])], &v), None, "no checksum");
+        assert_eq!(exact_setup(&[release(&tag, &full[1..])], &v), None, "only the zip: never a fallback");
+        let mut draft = release(&tag, &full);
+        draft["draft"] = true.into();
+        assert_eq!(exact_setup(&[draft], &v), None);
+    }
+
+    #[test]
+    fn a_release_build_never_reads_a_fixture_server() {
+        if option_env!("RX_FIXTURE_URL").is_none() {
+            assert_eq!(releases_url(), RELEASES);
+            assert_eq!(asset_prefix(), ASSETS);
+        }
+        assert!(loopback("http://127.0.0.1:47613"));
+        for u in ["http://127.0.0.1:1@evil.example", "http://127.0.0.1:47613@evil.example:80", "https://127.0.0.1:47613", "http://127.0.0.1", "http://127.0.0.1:47613/x", "http://localhost:47613"] {
+            assert!(!loopback(u), "{u}");
+        }
     }
 
     #[test]

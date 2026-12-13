@@ -125,6 +125,7 @@ async fn download(asset: &str, zip: &Path) -> Result<String, String> {
 #[tauri::command]
 pub async fn xtra_check_app_files() -> Result<Report, String> {
     release_build()?;
+    crate::xtra_zip_move::idle()?; // both download into the update folder
     let (asset, zip) = installed_zip()?;
     crate::ui_log::info("Repair", format!("Checking the app files against release v{}", crate::xtra_update::version()));
     let hash = download(&asset, &zip).await?;
@@ -144,6 +145,7 @@ pub async fn xtra_check_app_files() -> Result<Report, String> {
 #[tauri::command]
 pub async fn xtra_repair_app_files(app: tauri::AppHandle) -> Result<(), String> {
     release_build()?;
+    crate::xtra_zip_move::idle()?;
     let (_, zip) = installed_zip()?;
     if !zip.is_file() {
         return Err("Run Check app files first.".into());

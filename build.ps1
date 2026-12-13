@@ -23,6 +23,8 @@ $tagPrefix = 'v'
 if (-not $Test -and -not $Release) { throw 'Stable apps update only through the app. Use -Test for local builds, or -Release to prepare separate update artifacts.' }
 if ($Test -and $Release) { throw 'Choose -Test or -Release, not both.' }
 if ($Release -and $SkipTools) { throw 'Release builds require clean main and freshly built tools.' }
+# a release never reads the update move test's local release server (xtra_update.rs fixture)
+if ($Release -and ($env:RX_FIXTURE_URL -or $env:RX_FIXTURE_KEY)) { throw 'Clear RX_FIXTURE_URL and RX_FIXTURE_KEY before a release build.' }
 if ($Installer -and -not $Test) { throw '-Installer is for test builds: a release always makes its installer.' }
 
 if ($Release) {

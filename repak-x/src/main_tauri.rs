@@ -59,6 +59,7 @@ mod xtra_unjudged;
 mod xtra_updater; // repakxtra: applies an update without string-built shell commands
 mod xtra_repair; // repakxtra: Settings > Check app files and Repair
 mod xtra_migrate; // repakxtra: a zip copy's move to the installed copy (shortcuts, the old folder's note)
+mod xtra_zip_move; // repakxtra: the zip copy's one move to the installed app, right after the old updater's update
 mod xtra_conflicts; // repakxtra: conflict comparison by normalized asset path, cached file lists
 mod xtra_container; // repakxtra: the check a decrypted mod passes before it goes in
 mod xtra_iostore_read; // repakxtra: IoStore containers read directly (file lists, chunks, imports, textures)
@@ -7132,12 +7133,20 @@ struct ExtractionProgress {
     status: String, // "extracting", "complete", "error"
 }
 
-const UPDATE_ASSET_URL_PREFIX: &str = "https://github.com/cablemp5/repak-xtra/releases/download/"; // repakxtra: its own releases
-
 /// Download an update from the given URL
 /// Returns the path to the downloaded file
 #[tauri::command]
 async fn download_update(
+    asset_url: String,
+    asset_name: String,
+    allow_older: Option<bool>,
+    window: Window,
+) -> Result<String, String> {
+    xtra_zip_move::idle()?; // repakxtra: the move's installer is in the same folder
+    fetch_update(asset_url, asset_name, allow_older, window).await
+}
+
+pub(crate) async fn fetch_update(
     asset_url: String,
     asset_name: String,
     allow_older: Option<bool>,
@@ -7148,11 +7157,12 @@ async fn download_update(
     info!("Starting update download from: {}", asset_url);
 
     // Both values arrive from the UI: only fetch our own release assets (the name is checked below)
-    if !asset_url.starts_with(UPDATE_ASSET_URL_PREFIX) {
+    let prefix = xtra_update::asset_prefix(); // repakxtra: its own releases
+    if !asset_url.starts_with(&prefix) {
         return Err(format!("Refusing update from unexpected URL: {}", asset_url));
     }
     // repakxtra: never back to an older version unless asked (the tag in the URL is the release's version)
-    let update = xtra_update::asset_version(&asset_url, UPDATE_ASSET_URL_PREFIX).ok_or("The update's release has no version tag")?;
+    let update = xtra_update::asset_version(&asset_url, &prefix).ok_or("The update's release has no version tag")?;
     let current = semver::Version::parse(xtra_update::version()).map_err(|e| e.to_string())?;
     xtra_update::allowed_version(&update, &current, allow_older.unwrap_or(false))?;
 
@@ -7327,6 +7337,7 @@ async fn download_update(
 #[tauri::command]
 async fn apply_update(downloaded_path: String, window: Window) -> Result<(), String> {
     info!("Applying update from: {}", downloaded_path);
+    xtra_zip_move::idle()?; // repakxtra
 
     // repakxtra: only a file this app downloaded into its own update folder, never any path the page passes
     let download_path = crate::xtra_updater::owned_download(Path::new(&downloaded_path))?;
@@ -7622,6 +7633,7 @@ async fn set_auto_update_enabled(
 /// Cancel an ongoing update download (cleanup temp files)
 #[tauri::command]
 async fn cancel_update_download() -> Result<(), String> {
+    xtra_zip_move::idle()?; // its download is the move's installer
     crate::xtra_updater::clear_downloads(&crate::xtra_updater::update_dir())
 }
 
@@ -9245,6 +9257,7 @@ fn main() {
     // repakxtra: an update cut off part way is finished or undone before anything loads or runs the app's files, and a
     // start while one is copying ends here (the update starts the app itself once it is done)
     let me = std::env::current_exe().ok(); // before a recovery can rename it
+    xtra_zip_move::capture(); // repakxtra: reads the old updater's record before anything can change it
     let recovered = match xtra_updater::recover_killed_update() {
         xtra_updater::Recovery::Busy => return,
         xtra_updater::Recovery::Restart(_) => {
@@ -9432,6 +9445,7 @@ fn main() {
 
             // Focus the main window
             if let Some(window) = app.get_webview_window("main") {
+                if xtra_zip_move::keeps_running() { let _ = window.show(); } // repakxtra: closed during the move, it only hid
                 let _ = window.set_focus();
                 let _ = window.unminimize();
             }
@@ -9455,6 +9469,7 @@ fn main() {
             // void. Entries land in a replay buffer until the webview mounts.
             ui_log::init(app.handle().clone());
             if let Some(done) = &recovered { ui_log::warn("Update", done.clone()) } // repakxtra: said once the log can show it
+            xtra_zip_move::start(app.handle().clone()); // repakxtra
             emit_session_banner(app);
             // Plugin initialization has established that this is the primary instance. Secondary opens must not sweep live work.
             let mods = app.state::<Arc<Mutex<AppState>>>().lock().unwrap().game_path.clone();
@@ -9794,12 +9809,23 @@ fn main() {
             hero_assets::sync_hero_images,
             hero_assets::get_hero_image_ids,
             hero_assets::get_hero_image,
-            hero_assets::get_hero_cache_dir
+            hero_assets::get_hero_cache_dir,
+            xtra_zip_move::xtra_zip_move_status,
+            xtra_zip_move::xtra_zip_move_restart,
+            xtra_zip_move::xtra_zip_move_dismiss
         ])
         .on_window_event(|window, event| {
             // When the main window is closed, also close any auxiliary
             // windows (e.g. the VFX Updater) so the app exits cleanly.
-            if let tauri::WindowEvent::CloseRequested { .. } = event {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                // repakxtra: the move to the installed app goes on with its window hidden, then restarts
+                if window.label() == "main" && xtra_zip_move::keeps_running() {
+                    api.prevent_close();
+                    let _ = window.hide();
+                    // a move that failed while this hid has nothing left to show: end as the close asked
+                    if !xtra_zip_move::keeps_running() { window.app_handle().exit(0) }
+                    return;
+                }
                 if window.label() == "main" {
                     let app = window.app_handle();
                     for (label, other) in app.webview_windows() {
