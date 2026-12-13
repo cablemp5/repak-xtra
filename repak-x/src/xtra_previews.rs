@@ -231,10 +231,9 @@ fn migrate_key_in(dir: &Path, old: &str, new: &str, keep_old: bool) -> Result<Op
     let mut index_val = old_index_bytes
         .as_ref()
         .and_then(|b| serde_json::from_slice::<serde_json::Value>(b).ok());
-    // another copy keeps the old key, so both keep their own previews and the rename moves none
-    let collision = || if keep_old { Ok(None) } else { Err(format!("A saved preview already uses {new}. Choose a different name.")) };
+    // the new key has previews of its own (another copy, or a leftover): both stay and the rename moves none, as main does, since no caller lets the user pick the key
     if index_val.as_ref().and_then(|v| v.as_object()).is_some_and(|m| m.contains_key(new)) {
-        return collision();
+        return Ok(None);
     }
     const ENDS: [&str; 10] = [".png", ".webp", ".webm", ".effects.webm", ".json", ".3d", ".3d-none.json", ".audio", ".dance", ".dance2"];
     let ours = |rest: &str| {
@@ -250,7 +249,7 @@ fn migrate_key_in(dir: &Path, old: &str, new: &str, keep_old: bool) -> Result<Op
         if !old.eq_ignore_ascii_case(new) && name.get(..new.len()).is_some_and(|s| s.eq_ignore_ascii_case(new))
             && name.get(new.len()..).is_some_and(|r| ours(r))
             && !Path::new(&name).extension().is_some_and(|e| e.eq_ignore_ascii_case("webm")) {
-            return collision();
+            return Ok(None);
         }
         let Some(rest) = name.strip_prefix(old).filter(|r| ours(r)) else { continue };
         let to = dir.join(format!("{new}{rest}"));
@@ -1245,12 +1244,12 @@ mod tests {
             std::fs::write(dir.join("Skin.vanilla.png"), "before").unwrap();
         }
         std::fs::write(root.join("blender/index.json"), r#"{"New":{}}"#).unwrap();
-        assert!(migrate_all(root, "Skin", "New", false).is_err());
+        assert!(migrate_all(root, "Skin", "New", false).unwrap().is_none(), "a collision in one folder moves nothing anywhere");
         assert_eq!(catalog(root, false)["files"]["Skin"][2], "three:dance2:Skin");
         std::fs::write(root.join("blender/index.json"), "{}").unwrap();
         let stale = root.join("blender/New@2.png");
         std::fs::write(&stale, "keep").unwrap();
-        assert!(migrate_all(root, "Skin", "New", false).is_err());
+        assert!(migrate_all(root, "Skin", "New", false).unwrap().is_none());
         assert_eq!(std::fs::read_to_string(&stale).unwrap(), "keep");
         std::fs::remove_file(stale).unwrap();
         let change = migrate_all(root, "Skin", "New", false).unwrap().unwrap();
@@ -1319,7 +1318,7 @@ mod tests {
         let d2 = tempfile::tempdir().unwrap();
         std::fs::write(d2.path().join("Skin.png"), "x").unwrap();
         std::fs::write(d2.path().join("index.json"), r#"{"Skin":{},"!Skin":{}}"#).unwrap();
-        assert!(migrate_key_in(d2.path(), "Skin", "!Skin", false).is_err());
+        assert!(migrate_key_in(d2.path(), "Skin", "!Skin", false).unwrap().is_none(), "a lone mod's priority change still goes ahead");
         assert!(d2.path().join("Skin.png").exists() && !d2.path().join("!Skin.png").exists(), "existing dest index entry prevents moving asset files");
 
         // a second copy made Special while the first copy's previews already sit at !Skin
