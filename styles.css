@@ -65,6 +65,7 @@ svg.mk { width: 16px; height: 16px; flex: none; fill: currentColor; }
 .mark-link:hover { color: var(--text); background: var(--hover); }
 .mark-link svg.mk { width: 18px; height: 18px; }
 .top .buy { margin-left: 8px; max-width: 120px; overflow: hidden; }
+.home-top .buy { flex-shrink: 0; }
 .top.io-ready .buy { transition: opacity 0.2s var(--ease-out), max-width 0.25s var(--ease-out), padding 0.25s var(--ease-out), margin 0.25s var(--ease-out), visibility 0.2s; }
 .top.hero-buy-on .buy { opacity: 0; visibility: hidden; max-width: 0; padding: 0; gap: 0; border: 0; margin-left: -8px; }
 .top.io-ready .mark-link + .mark-link { transition: margin-right 0.25s var(--ease-out); }
@@ -272,8 +273,14 @@ b.xo { color: var(--accent); }
   .vs :is(td, thead th:not(:first-child)) { width: 25%; text-align: center; }
   .vs td svg { margin-inline: auto; }
 }
+@media (max-width: 900px) {
+  .home-top .mark-link { display: none; }
+}
+@media (max-width: 440px) {
+  .home-top nav a[href="#buying"] { display: none; }
+}
 @media (max-width: 640px) {
-  .top .mark-link, .top nav a[href="#get"], .top nav a[href="#compare"], .top nav a[href="./"], .top nav a.to-xtra { display: none; }
+  .top .mark-link, .top nav a[href="#get"], .top nav a[href="#compare"], .top nav a[href="./"] { display: none; }
   .top .wrap { gap: 4px; }
   .top nav { gap: 0; margin-right: 0; }
   .top nav a { padding: 6px 5px; font-size: 13px; white-space: nowrap; }
