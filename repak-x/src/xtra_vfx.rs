@@ -1024,8 +1024,7 @@ pub(crate) fn place_with(source: &Path, staged_base: &Path, turn_off_original: b
     // a temporary name whose file went in under its final name is no longer this run's, unless a rollback returns it
     let published: std::cell::RefCell<Vec<PathBuf>> = std::cell::RefCell::new(Vec::new());
     let drop_temps = || temps.iter().filter(|t| !published.borrow().contains(t)).for_each(|t| own_out(t));
-    // Predict the installed identity from the temporary files. Reading the destinations after
-    // publication could give a replacement credit for this repair.
+    // Reading the destinations after publication could give a replacement credit for this repair.
     let main = at(&dest, if update_on { "pak" } else { "bak_repak" });
     let finals = [(tmp("utoc"), dir.join(format!("{dest}.utoc"))), (tmp("ucas"), dir.join(format!("{dest}.ucas"))), (tmp("pak"), main.clone())];
     let pending = || -> Option<String> {
