@@ -6,6 +6,7 @@ import type { LoadoutProps } from './Loadouts'
 
 export function previewCanvas(root: ParentNode): HTMLCanvasElement {
   const media = [...root.querySelectorAll('.lp-media .lo-card-image img, .lp-media .lo-card-image video')]
+    .filter(el => !el.matches('.dance-host video')) // one full-resolution poster per dance, regardless of playback
     .filter((el): el is HTMLImageElement | HTMLVideoElement => !el.closest('.is-out') && (el instanceof HTMLImageElement || el instanceof HTMLVideoElement))
   if (!media.length) throw new Error('Choose a preview, capture, or image first.')
   const sizes = media.map(el => ({ w: el instanceof HTMLImageElement ? el.naturalWidth : el.videoWidth, h: el instanceof HTMLImageElement ? el.naturalHeight : el.videoHeight }))

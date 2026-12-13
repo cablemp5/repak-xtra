@@ -415,6 +415,7 @@ export function VfxUpdaterPanel() {
   const [build, setBuild] = useState<GameBuild | null>(null)
   const [usmap, setUsmap] = useState<string | null>(null)
   const usmapRef = useRef(usmap)
+  const selection = useRef(0)
   usmapRef.current = usmap
   const [usmapInfo, setUsmapInfo] = useState<Usmap | null>(null)
   const [usmapOk, setUsmapOk] = useState<boolean | null>(null)
@@ -500,7 +501,8 @@ export function VfxUpdaterPanel() {
   useEffect(() => {
     // the USMAP in use follows at once, a run in progress too (its next mod reads it); the list waits for the run's end
     const again = () => {
-      void invoke<{ usmapPath?: string | null }>('vfx_get_settings').then(s => { if (s?.usmapPath) setUsmap(s.usmapPath) }).catch(() => {})
+      const before = selection.current
+      void invoke<{ usmapPath?: string | null }>('vfx_get_settings').then(s => { if (before === selection.current && s?.usmapPath) setUsmap(s.usmapPath) }).catch(() => {})
       setReload(n => n + 1)
     }
     // VERDICTS_RESCAN: the main window's USMAP watch downloaded new mappings (usmapWatch.ts)
@@ -553,9 +555,10 @@ export function VfxUpdaterPanel() {
       setPaks(paksOf(dir))
     }).catch(() => {})
     invoke<GameBuild>('xtra_game_build').then(setBuild).catch(() => {})
-    invoke<{ usmapPath?: string | null }>('vfx_get_settings').then(s => { if (s?.usmapPath) setUsmap(s.usmapPath) }).catch(() => {})
+    const before = selection.current
+    invoke<{ usmapPath?: string | null }>('vfx_get_settings').then(s => { if (before === selection.current && s?.usmapPath) setUsmap(s.usmapPath) }).catch(() => {})
     invoke<Usmap>('vfx_check_usmap_update', { force: false })
-      .then(r => { setUsmapInfo(r); if (r.localPath && !r.skipped) setUsmap(r.localPath) })
+      .then(r => { if (before !== selection.current) return; setUsmapInfo(r); if (r.localPath && !r.skipped) setUsmap(r.localPath) })
       .catch(e => addLog(`USMAP check failed: ${e}`, 'warning'))
       .finally(() => setChecking(false))
   }, [addLog])
@@ -740,9 +743,11 @@ export function VfxUpdaterPanel() {
   }, [])
 
   const usmapCheck = async (force: boolean) => {
+    const before = selection.current
     setChecking(true)
     try {
       const r = await invoke<Usmap>('vfx_check_usmap_update', { force })
+      if (before !== selection.current) return
       setUsmapInfo(r)
       if (r.localPath && !r.skipped) setUsmap(r.localPath)
       if (r.updated) { setReload(n => n + 1); void mappingsChanged() } // the same path can hold new mappings
@@ -759,6 +764,7 @@ export function VfxUpdaterPanel() {
     try { await invoke('vfx_save_settings', { settings: { ...current, usmapPath: p } }) } catch (e) {
       addLog(`The game mappings choice was not saved. Choose it again: ${e}`, 'error'); return
     }
+    selection.current++
     setUsmapInfo(null) // its version, date and Up to date described the downloaded file, not this one
     setUsmap(p) // after the save: the checks it starts read the saved USMAP
     setReload(n => n + 1); void mappingsChanged() // the same path, or a first one, can hold new mappings too

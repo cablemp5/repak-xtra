@@ -1,3 +1,10 @@
+- Made Three.js the default for mod and loadout previews and kept Blender as an option in Settings
+- Kept separate Three.js and Blender previews and added a logo on hover to show which one you’re viewing
+- Added automatic Blender setup detection and improved framing for wide characters
+- Fixed the header switching back and forth between layouts at some window widths
+- Restored inherited textures in Rotate in 3D and added a soft twinkle to star effects
+- Added full-length dances to Loadouts with a saved picture for cards that cannot play
+- Restored suit patterns under glowing lines and added moving flames to Rotate in 3D
 - Removed the setting that requested developer tools in release builds
 - Fixed scans missing VFX mods that store numbered package names differently from the game and taught the Mod Updater to correct them
 - Fixed stale VFX checks after game or mod files changed. The Library rescans VFX mods once after upgrading. Older repairs may lose the Updated tag or show Safety unknown until you update them again

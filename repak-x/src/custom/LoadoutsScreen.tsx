@@ -7,6 +7,8 @@ import Switch from '../components/ui/Switch'
 import { type LoadoutProps, deleteWithUndo, runChanges } from './Loadouts'
 import { useMenuKeys } from './menuKeys'
 import LoadoutPage from './LoadoutPage'
+import { PreviewNotice } from './PreviewEngine'
+import { firstLaunch } from './FirstRun'
 import NewStrip from './NewStrip'
 import SmartLoadouts from './SmartLoadouts' // repakxtra
 import BuiltinMods from './BuiltinMods'
@@ -699,6 +701,7 @@ function LoadoutsHome(p: LoadoutProps) {
         </div>
       </header>
       <div className="lo-body" ref={setCardsEl}>
+        {!firstLaunch() && <PreviewNotice />}
         {loadouts.length === 0 && (
           <div className="lo-first-run">
             <h3>No loadouts yet</h3>

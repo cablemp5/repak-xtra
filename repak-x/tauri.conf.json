@@ -57,7 +57,7 @@
       "assetProtocol": {
         "enable": true,
         "scope": {
-          "allow": ["$CONFIG/repakxtra/previews/*", "$CONFIG/repakxtra/hero/*"],
+          "allow": ["$CONFIG/repakxtra/previews/*", "$CONFIG/repakxtra/previews/three/*", "$CONFIG/repakxtra/previews/blender/*", "$CONFIG/repakxtra/hero/*"],
           "requireLiteralLeadingDot": false
         }
       },

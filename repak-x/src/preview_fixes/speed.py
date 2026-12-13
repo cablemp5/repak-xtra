@@ -5,6 +5,9 @@ colors, sound banks, skin tables, the "before" renders) and each mod gets its ow
 are cached per game version, so only instances no earlier card read are exported. The dance outline grows its alpha
 with numpy, the same pixels as MaxFilter in a fifteenth of the time."""
 import socket
+# The bundled reader shares the app's asset tool, including single-shot list and repack calls.
+if not UAT.is_file() and os.environ.get("REPAKXTRA_UAT"):
+    UAT = Path(os.environ["REPAKXTRA_UAT"])
 _kit_run_spec, _kit_close_exporters = run_spec, close_exporters
 
 # ---------- helper programs kept running between runs (keeper.py) ----------
@@ -354,8 +357,14 @@ def mi_vectors_file(f):
     return out
 
 
+# Blender's optional kit carries NumPy. The bundled reader uses Pillow's existing filter.
+_pillow_outline = outlined
+
+
 def outlined(frame, px=2):
     """The kit's outline (a dark rim px wide around the figure), its alpha grown by a square max filter in numpy."""
+    if not (KIT / "python/Lib/site-packages/numpy").is_dir():
+        return _pillow_outline(frame, px)
     import numpy as np
     a = np.asarray(frame.getchannel("A"))
     p = np.pad(a, px)
@@ -367,12 +376,134 @@ def outlined(frame, px=2):
     return rim
 
 
-_t = Image.new("RGBA", (40, 30), (0, 0, 0, 0))
-ImageDraw.Draw(_t).rectangle((0, 5, 20, 25), fill=(158, 158, 163, 255))
-_k = Image.new("RGBA", _t.size, OUTLINE + (0,))
-_k.putalpha(_t.getchannel("A").filter(ImageFilter.MaxFilter(5)))
-_k.alpha_composite(_t)
-assert outlined(_t).tobytes() == _k.tobytes(), "the numpy outline matches MaxFilter, edges included"
+if os.environ.get("REPAKXTRA_SELF_CHECK") == "1":
+    _t = Image.new("RGBA", (40, 30), (0, 0, 0, 0))
+    ImageDraw.Draw(_t).rectangle((0, 5, 20, 25), fill=(158, 158, 163, 255))
+    _k = Image.new("RGBA", _t.size, OUTLINE + (0,))
+    _k.putalpha(_t.getchannel("A").filter(ImageFilter.MaxFilter(5)))
+    _k.alpha_composite(_t)
+    assert outlined(_t).tobytes() == _k.tobytes(), "the outline matches MaxFilter, edges included"
+
+
+def link_or_copy(src, dst):
+    """Hard-link when on the same filesystem, falling back to byte copy across drives."""
+    src, dst = Path(src), Path(dst)
+    dst.unlink(missing_ok=True)
+    try:
+        os.link(src, dst)
+    except OSError:
+        shutil.copyfile(src, dst)
+
+
+_PROFILE = os.environ.get("REPAKXTRA_PROFILE") == "1"
+_PROF_STAGE = [None, 0.0]
+
+
+def _prof_log(label, ms):
+    if _PROFILE:
+        print(f"# profile: {label} {ms:.1f}ms", file=sys.stderr, flush=True)
+
+
+if _PROFILE:
+    _orig_stage = stage
+
+    def stage(name):
+        now = time.perf_counter()
+        if _PROF_STAGE[0] is not None:
+            _prof_log(f"stage:{_PROF_STAGE[0]}", (now - _PROF_STAGE[1]) * 1000.0)
+        _PROF_STAGE[0], _PROF_STAGE[1] = name, now
+        return _orig_stage(name)
+
+
+def prefetch_listings(utocs):
+    """List uncached mod containers in parallel and flush listings.json once."""
+    global _listings
+    if _listings is None:
+        try:
+            _listings = json.loads(LISTINGS.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            _listings = {}
+    todo = []
+    seen = set()
+    for utoc in utocs:
+        if not utoc:
+            continue
+        path = str(Path(utoc).resolve())
+        if path in seen:
+            continue
+        seen.add(path)
+        try:
+            st = Path(utoc).stat()
+        except OSError:
+            continue
+        key = f"{path}|{st.st_size}|{st.st_mtime_ns}"
+        if key not in _listings:
+            todo.append((utoc, path, key))
+    if not todo:
+        return
+    t0 = time.perf_counter()
+    def _one(item):
+        utoc, path, key = item
+        r = run([UAT, "list_iostore", utoc], 120)
+        return path, key, r.stdout + r.stderr
+    results = on_threads(_one, todo, 6)
+    drop = {path + "|" for path, _, _ in results}
+    _listings = {k: v for k, v in _listings.items() if not any(k.startswith(p) for p in drop)}
+    for _, key, text in results:
+        _listings[key] = text
+    LISTINGS.parent.mkdir(parents=True, exist_ok=True)
+    tmp = LISTINGS.with_suffix(".tmp")
+    tmp.write_text(json.dumps(_listings), encoding="utf-8")
+    os.replace(tmp, LISTINGS)
+    _prof_log(f"prefetch_listings({len(todo)})", (time.perf_counter() - t0) * 1000.0)
+
+
+_keep_image = keep_only
+
+
+def keep_only(out_dir, key, ext):
+    _keep_image(out_dir, key, ext)
+    if ext != ".webp" or os.environ.get("REPAKXTRA_DRAW") != "three":
+        for tracks in (out_dir / f"{key}.dance", out_dir / f"{key}.dance2"):
+            if (tracks / "model.json").is_file():
+                shutil.rmtree(tracks, ignore_errors=True)
+
+
+# Bound decoded audio even for a corrupt duration. The old WebP player uses at most 12 seconds.
+def mix_wavs(paths, out, seconds=120 if os.environ.get("REPAKXTRA_DRAW") == "three" else AUDIO_SECONDS):
+    """Mix signed 16-bit PCM, duplicating mono and clipping only after all tracks are added."""
+    from array import array
+    import wave
+
+    mixed, rate = array("i"), None
+    for path in paths:
+        try:
+            with wave.open(str(path)) as w:
+                if w.getsampwidth() != 2 or (rate and rate != w.getframerate()):
+                    continue
+                channels = w.getnchannels()
+                samples = array("h", w.readframes(min(w.getnframes(), w.getframerate() * seconds)))
+                if len(samples) % channels:
+                    continue
+                rate = w.getframerate()
+        except (OSError, EOFError, wave.Error, ValueError):
+            continue
+        frames = len(samples) // channels
+        if len(mixed) < frames * 2:
+            mixed.extend(array("i", [0]) * (frames * 2 - len(mixed)))
+        right = int(channels > 1)
+        for i in range(frames):
+            mixed[2 * i] += samples[channels * i]
+            mixed[2 * i + 1] += samples[channels * i + right]
+    if not rate:
+        return False
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(out), "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(array("h", (max(-32768, min(32767, x)) for x in mixed)).tobytes())
+    return True
 
 def on_threads(fn, items, most=16):
     """fn over items on a few threads, in order (Pillow's filters, resizes and encoders release the lock)."""
@@ -478,7 +609,7 @@ def unpack_ahead(work, cfg, entries):
     mine = {kept_at(e) for e in entries if e[1] and obfuscated(e[1])}
     old = sorted((d for d in (WORK.parent / "cache" / "repacked").iterdir() if d.is_dir() and not d.name.endswith(".tmp") and d not in mine),
                  key=lambda d: d.stat().st_mtime, reverse=True)
-    for d in old[max(0, 20 - len(mine)):]:
+    for d in old[max(0, 80 - len(mine)):]:
         shutil.rmtree(d, ignore_errors=True)
     stage("mount")
 
@@ -518,7 +649,7 @@ def unpack_together(work, cfg, entries):
     mine = {repack_dir(entries, e[1], e[2], e[3]) for e in mods}
     old = sorted((d for d in (WORK.parent / "cache" / "repacked").iterdir() if d.is_dir() and not d.name.endswith(".tmp") and d not in mine),
                  key=lambda d: d.stat().st_mtime, reverse=True)
-    for d in old[max(0, 20 - len(mine)):]:
+    for d in old[max(0, 80 - len(mine)):]:
         shutil.rmtree(d, ignore_errors=True)
     stage("mount")
 

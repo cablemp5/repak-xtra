@@ -37,7 +37,7 @@ export const isNewerKit = (latest: string, installed?: string | null) =>
   !installed || (Number.isFinite(+latest) && Number.isFinite(+installed) ? +latest > +installed : latest > installed)
 const mb = (n: number) => `${Math.round(n / 1048576)} MB`
 /** a run that gives no answer twice is no verdict (null): a false warning beside ready read as broken on a fresh PC */
-const checkPc = () => invoke<Doctor>('previews_doctor').catch((e): Doctor | null => /gave no answer/.test(String(e)) ? null : { ok: false, problems: [String(e)] })
+export const checkPc = () => invoke<Doctor>('previews_doctor').catch((e): Doctor | null => /gave no answer/.test(String(e)) ? null : { ok: false, problems: [String(e)] })
 /** "38 MB of 108 MB", "Unpacking", "Downloading Blender · 120 MB of 345 MB" */
 export const progressText = (p: KitProgress | null) =>
   !p ? '' : p.stage === 'unpack' ? 'Unpacking' : p.stage === 'check' ? 'Checking this PC'
@@ -177,7 +177,8 @@ export function usePreviewKit(alert: Alert) {
         if (!now.blender) { setProgress(BLENDER_START); await blender() }
       }
       const d = await checkAfter()
-      if (d?.ok !== false) { alert.success('Mod previews', 'Ready. Generate previews from a loadout.'); finish('Previews are ready on this PC') }
+      if (d?.ok) finish('Blender setup complete')
+      else if (!d) alert.warning('Blender previews', 'The check did not finish. Check again before using Blender.')
       return d
     }, BY_HAND),
   }

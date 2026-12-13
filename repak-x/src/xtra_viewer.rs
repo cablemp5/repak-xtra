@@ -12,7 +12,22 @@ use crate::xtra_previews::{app_usmap, busy_text, generator_command, log_generato
 /// a file of a viewer export, a relative path of plain names, so it never leaves that folder
 fn viewer_path(key: &str, file: &str) -> Option<PathBuf> {
     let plain = |p: &str| !p.is_empty() && p != "." && p != ".." && p.chars().all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c));
-    (valid_key(key) && file.split('/').all(plain)).then(|| previews_dir().join(format!("{key}.3d")).join(file.replace('/', "\\")))
+    if let Some(name) = key.strip_prefix("draw:") {
+        let id = name.strip_prefix("draw-")?;
+        return (id.len() == 32 && id.bytes().all(|c| c.is_ascii_hexdigit()) && file.split('/').all(plain))
+            .then(|| previews_dir().join("work/work").join(format!("{name}.3d")).join(file));
+    }
+    let (dir, key) = match key.split_once(':') {
+        Some((engine @ ("three" | "blender"), rest)) if rest.starts_with("dance:") || rest.starts_with("dance2:") =>
+            (previews_dir().join(engine), rest),
+        _ => (previews_dir(), key),
+    };
+    let (name, ext) = match key.split_once(':') {
+        Some(("dance", name)) => (name, "dance"),
+        Some(("dance2", name)) => (name, "dance2"),
+        _ => (key, "3d"),
+    };
+    (valid_key(name) && file.split('/').all(plain)).then(|| dir.join(format!("{name}.{ext}")).join(file.replace('/', "\\")))
 }
 
 /// a file lives in its own export folder, or in the shared 3d-base folder that mods on one mesh share
@@ -21,8 +36,40 @@ fn viewer_file(key: &str, file: &str) -> Option<PathBuf> {
     if own.is_file() || file == "model.json" {
         return Some(own);
     }
-    let model: serde_json::Value = serde_json::from_slice(&std::fs::read(viewer_path(key, "model.json")?).ok()?).ok()?;
-    Some(previews_dir().join("3d-base").join(base_of(&model)?).join(file.replace('/', "\\")))
+    let model_path = viewer_path(key, "model.json")?;
+    let base = cached_model_base(&model_path)?;
+    let base_dir = if key.starts_with("draw:") { previews_dir() }
+        else { model_path.parent()?.parent()?.to_path_buf() };
+    Some(base_dir.join("3d-base").join(base).join(file.replace('/', "\\")))
+}
+
+fn cached_model_base(model_path: &std::path::Path) -> Option<String> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, (u128, Option<String>)>>> = OnceLock::new();
+    let mtime = std::fs::metadata(model_path)
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let map = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = map.lock() {
+        if let Some((cached_mtime, cached_base)) = guard.get(model_path) {
+            if *cached_mtime == mtime && mtime != 0 {
+                return cached_base.clone();
+            }
+        }
+    }
+    let model: serde_json::Value = serde_json::from_slice(&std::fs::read(model_path).ok()?).ok()?;
+    let base = base_of(&model).map(str::to_string);
+    if let Ok(mut guard) = map.lock() {
+        if guard.len() > 512 {
+            guard.clear();
+        }
+        guard.insert(model_path.to_path_buf(), (mtime, base.clone()));
+    }
+    base
 }
 
 /// model.json's base must be a kit base key (16 hex digits), so it never names a path outside 3d-base
@@ -51,7 +98,7 @@ fn base_of(model: &serde_json::Value) -> Option<&str> {
 #[tauri::command(async)]
 pub fn get_viewer_file(key: String, file: String) -> Result<tauri::ipc::Response, String> {
     let path = viewer_file(&key, &file).ok_or_else(|| format!("Invalid viewer file: {key} {file}"))?;
-    if file == "model.json" {
+    if file == "model.json" && !key.contains(':') {
         // the viewer reads this first: the export counts as opened now (prune_exports keeps the latest opened)
         let _ = std::fs::write(path.with_file_name("used"), b"");
     }
@@ -99,7 +146,7 @@ fn prune_exports(current: &str) {
 /// made again when its physics.json is missing or older than v 2 (the KawaiiPhysics chains)
 /// A Spider-Man export whose idle hangs him upside down is made again with kit 21 or newer, which picks a standing idle. An older kit would make the same one
 fn hangs(model: &serde_json::Value) -> bool {
-    crate::xtra_kit::installed_version().is_some_and(|v| v >= 21) && hangs_upside_down(model)
+    crate::xtra_previews::reader_version().is_some_and(|v| v >= 21) && hangs_upside_down(model)
 }
 fn hangs_upside_down(model: &serde_json::Value) -> bool {
     model["target"].as_str().is_some_and(|t| t.contains("/Characters/1036/")) && model["idle"]["anim"].as_str().is_some_and(|a| a.ends_with("/Lobby_Stand_Idle"))
@@ -135,10 +182,10 @@ pub fn viewer_state(key: String, paths: Vec<String>) -> &'static str {
         // kit 20: the skin's shared part it reads can be gone (the kit removes bases from an older game build): made again
         let model = read(export.join("model.json"));
         let base_gone = base_of(&model).is_some_and(|b| !dir.join("3d-base").join(b).join("model.glb").is_file());
-        // model.json v2: the export carries the lobby rig, the show rim and the master's defaults; older ones are made again
-        let old = model["v"].as_u64().unwrap_or(1) < 2;
+        // v3 includes inherited texture files as well as the master's numeric defaults.
+        let old = model["v"].as_u64().unwrap_or(1) < 3;
         // made again once when a glb slot is unnamed (the kit names such slots in slots.json), or when a lobby model predates the kit's physics
-        // Physics v 2 adds the KawaiiPhysics chains, v 3 adds additive pose assets and how far a chain lags a turn, and a model.json below v 2 is made again
+        // Physics v 2 adds KawaiiPhysics chains, v 3 adds additive pose assets and how far a chain lags a turn.
         let no_physics = model["lobby"] == true && !physics_current(&export);
         let unnamed = || !export.join("slots.json").is_file() && glb_has_unnamed_slot(&export.join("model.glb")); // last: it reads the file
         return if !base_gone && !old && !no_physics && !hangs(&model) && !unnamed() && (paths.is_empty() || read(export.join("stamp.json")) == stamp_of(&paths)) { "ready" } else { "stale" };
@@ -147,8 +194,11 @@ pub fn viewer_state(key: String, paths: Vec<String>) -> &'static str {
     if none.is_file() && (paths.is_empty() || read(none) == stamp_of(&paths)) {
         return "none";
     }
-    let kind = read(dir.join("index.json"))[&key]["kind"].as_str().map(str::to_string).unwrap_or_default();
-    if kind == "overridden" || read(dir.join(format!("{key}.json")))["overridden"] == true {
+    // each renderer keeps its own catalog: the first one that knows this key answers
+    let folders = ["three", "", "blender"].map(|f| dir.join(f));
+    let kind = folders.iter().find_map(|d| read(d.join("index.json"))[&key]["kind"].as_str().map(str::to_string)).unwrap_or_default();
+    let record = folders.iter().map(|d| read(d.join(format!("{key}.json")))).find(|r| !r.is_null()).unwrap_or_default();
+    if kind == "overridden" || record["overridden"] == true {
         return "overridden";
     }
     // the kit already found this mod is no character (or has nothing to show): no 3D either
@@ -156,7 +206,7 @@ pub fn viewer_state(key: String, paths: Vec<String>) -> &'static str {
         return "none";
     }
     // the kit found a character it changes (a mod's preview kind, or a loadout preview's target mesh): none made yet
-    if kind == "character" || read(dir.join(format!("{key}.json")))["target"].is_string() {
+    if kind == "character" || record["target"].is_string() {
         return "character";
     }
     "missing"
@@ -198,10 +248,12 @@ fn run_kit(who: &'static str, extra: &str, jobs: &[(String, String)], set: Optio
         cmd.arg("--set").arg(s);
     }
     cmd.args(more);
-    if let Some(usmap) = app_usmap() {
-        cmd.env("REPAKXTRA_USMAP", usmap);
+    if app_usmap().is_none() {
+        let _ = tauri::async_runtime::block_on(crate::vfx_updater::commands::vfx_check_usmap_update(false));
     }
-    let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("The preview kit did not start: {e}"))?;
+    crate::xtra_previews::prepare_reader(&mut cmd).map_err(|e| e.to_string())?;
+
+    let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("The preview reader did not start: {e}"))?;
     let logger = child.stderr.take().map(|err| std::thread::spawn(move || log_generator(err, None)));
     if let Some(out) = child.stdout.take() {
         for l in BufReader::new(out).lines().map_while(Result::ok) {
@@ -284,7 +336,7 @@ fn paks_of(state: &State<'_, Arc<Mutex<crate::AppState>>>) -> Option<PathBuf> {
 /// makes the 3D export and returns ready, none (nothing to show in 3D), overridden (the game's own mesh wins) or failed (the error is in Logs)
 /// Its steps come as mod-viewer-stage events. Err when busy or without a kit, said plainly
 #[tauri::command]
-pub async fn generate_mod_viewer(app: AppHandle, paths: Vec<String>, set: Option<String>, state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<String, String> {
+pub async fn generate_mod_viewer(app: AppHandle, paths: Vec<String>, set: Option<String>, blender: Option<bool>, state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<String, String> {
     let jobs = jobs_of(&paths);
     let paks = paks_of(&state);
     tauri::async_runtime::spawn_blocking(move || {
@@ -311,9 +363,13 @@ pub async fn generate_mod_viewer(app: AppHandle, paths: Vec<String>, set: Option
         } else if result == "none" {
             let _ = std::fs::write(none, stamp_of(&paths).to_string());
             // a skin table swap draws no mesh of its own, but its preview found the game skin it puts on: that one
-            let index: serde_json::Value = std::fs::read(previews_dir().join("index.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-            if let Some(t) = jobs.iter().find_map(|(_, k)| index[k]["vanilla_target"].as_str()) {
-                return Ok(format!("skin:{t}"));
+            let folders = if blender == Some(true) { ["blender", "", "three"] } else { ["three", "", "blender"] };
+            for folder in folders {
+                let index: serde_json::Value = std::fs::read(previews_dir().join(folder).join("index.json")).ok()
+                    .and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+                if let Some(t) = jobs.iter().find_map(|(_, k)| index[k]["vanilla_target"].as_str()) {
+                    return Ok(format!("skin:{t}"));
+                }
             }
         }
         Ok(result.to_string())
@@ -338,7 +394,7 @@ pub async fn prepare_mod_viewer(paths: Vec<String>, set: Option<String>, state: 
     .map_err(|e| e.to_string())
 }
 
-/// exports the game's own skin of a mesh once, as default-<mesh>.3d; a model.json older than v2 is made again
+/// exports the game's own skin of a mesh once, as default-<mesh>.3d; a model.json older than v3 is made again
 #[tauri::command]
 pub async fn generate_default_viewer(app: AppHandle, target: String, state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<String, String> {
     let name = target.rsplit('/').next().unwrap_or_default().to_string();
@@ -349,7 +405,7 @@ pub async fn generate_default_viewer(app: AppHandle, target: String, state: Stat
     let model: serde_json::Value = std::fs::read(previews_dir().join(format!("{key}.3d")).join("model.json")).ok()
         .and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
     let has_physics = model["lobby"] != true || physics_current(&previews_dir().join(format!("{key}.3d")));
-    if model["v"].as_u64().unwrap_or(0) >= 2 && has_physics && !hangs(&model) {
+    if model["v"].as_u64().unwrap_or(0) >= 3 && has_physics && !hangs(&model) {
         let _ = std::fs::write(previews_dir().join(format!("{key}.3d")).join("used"), b""); // opened now: prune keeps it
         return Ok(key);
     }
@@ -500,6 +556,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_drawn_poster_lands_where_the_viewer_reads_its_draw() {
+        let key = format!("draw-{}", "a".repeat(32));
+        let read = viewer_path(&format!("draw:{key}"), "poster.png").unwrap();
+        assert_eq!(read, crate::xtra_previews::draw_work_dir().join(format!("{key}.3d")).join("poster.png"));
+    }
+
+    #[test]
     fn only_spider_mans_stand_idle_hangs() {
         let m = |target: &str, anim: &str| serde_json::json!({ "target": target, "idle": { "anim": anim } });
         assert!(hangs_upside_down(&m("/Game/Marvel/Characters/1036/1036001/Meshes/SK_1036_1036001", "/Game/Marvel/Characters/1036/1036001/Animations/HeroDetails/Lobby_Stand_Idle")));
@@ -510,11 +573,21 @@ mod tests {
 
     #[test]
     fn viewer_files_stay_inside() {
+        assert!(viewer_path("three:dance2:Mod", "1/idle.bin").unwrap().ends_with("three/Mod.dance2/1/idle.bin"));
+        assert!(viewer_path("three:dance:../Mod", "model.json").is_none());
+        assert!(viewer_path("blender:dance:Mod", "../index.json").is_none());
+        assert!(viewer_path("other:dance:Mod", "model.glb").is_none());
         assert!(viewer_path("Mod", "model.glb").is_some() && viewer_path("Mod", "tex/T_a.png").is_some() && viewer_path("Mod", "props/SK_x/idle.bin").is_some());
         for bad in ["../x", "tex/../../a", "/abs", "a\\b", "C:/x", "", "tex//a", "a b"] {
             assert!(viewer_path("Mod", bad).is_none(), "{bad}");
         }
         assert!(viewer_path("../Mod", "model.glb").is_none());
+        assert!(viewer_path("dance:../Mod", "idle.bin").is_none());
+        assert!(viewer_path("dance:Mod@2", "0/idle.bin").unwrap().ends_with("Mod@2.dance/0/idle.bin"));
+        assert!(viewer_path("dance2:Mod@2", "0/idle.bin").unwrap().ends_with("Mod@2.dance2/0/idle.bin"));
+        let draw = "draw:draw-0123456789abcdef0123456789abcdef";
+        assert!(viewer_path(draw, "model.json").unwrap().ends_with("work/work/draw-0123456789abcdef0123456789abcdef.3d/model.json"));
+        assert!(viewer_path(draw, "../cache").is_none() && viewer_path("draw:other", "model.json").is_none());
         assert_eq!(base_of(&serde_json::json!({"base": "936e846268379a8f"})), Some("936e846268379a8f"));
         for bad in ["..", "936e846268379a8", "936e846268379a8f0", "936e846268379a8g", "../../../../../x"] {
             assert_eq!(base_of(&serde_json::json!({ "base": bad })), None, "{bad}");

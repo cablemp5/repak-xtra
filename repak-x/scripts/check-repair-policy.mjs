@@ -21,6 +21,23 @@ function declaration(file, name) {
   return found
 }
 
+// The updater may finish a failed check with the path it read before Browse completed.
+{
+  const file = 'src/custom/vfx/VfxUpdaterWindow.tsx'
+  const check = declaration(file, 'usmapCheck')
+  const browse = declaration(file, 'browseUsmap').replace("await import('@tauri-apps/plugin-dialog')", "dialog")
+  let finish, choice = 'A'
+  const api = { selection: { current: 0 }, dialog: { open: async () => 'B' },
+    invoke: async name => name === 'vfx_check_usmap_update' ? new Promise(resolve => { finish = resolve }) : {},
+    setChecking() {}, setUsmapInfo() {}, setReload() {}, mappingsChanged() {}, addLog() {}, setUsmap(path) { choice = path } }
+  const ui = vm.runInNewContext(compile(`({check: ${check}, browse: ${browse}})`), api)
+  const pending = ui.check(false)
+  await ui.browse()
+  finish({ localPath: 'A', message: 'offline' })
+  await pending
+  assert.equal(choice, 'B', 'A late refresh cannot undo Browse')
+}
+
 const materialPaths = declaration('src/custom/brokenMods.ts', 'materialScanPaths')
 const selected = vm.runInNewContext(compile(`${materialPaths}; materialScanPaths(['ordinary'], ['ordinary', 'stamped', 'current'], new Set(['stamped']))`), { norm: p => p })
 assert.deepEqual(Array.from(selected), ['ordinary', 'stamped'])

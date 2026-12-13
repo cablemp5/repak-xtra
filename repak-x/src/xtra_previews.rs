@@ -4,7 +4,7 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Listener, State};
 
 /// one owner at a time in the kit's folders, so an install never replaces files a render or check is using
 /// The reservation lasts until it is dropped, on every path, panics included
@@ -91,17 +91,27 @@ pub(crate) fn previews_dir() -> PathBuf {
     crate::app_dir().join("previews")
 }
 
-/// the installed kit's folder, python and script; without a kit no PC makes previews, the developer's included
-fn generator() -> Option<(PathBuf, PathBuf, PathBuf)> {
-    let kit = crate::xtra_kit::installed_kit()?;
-    Some((kit.clone(), kit.join(r"python\python.exe"), kit.join(r"previews\mod_previews.py")))
+/// Blender and its doctor always use the optional kit. Development builds can use its reader too.
+pub(crate) fn generator(blender: bool) -> Option<PathBuf> {
+    if !blender {
+        if let Some(dir) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|p| p.join("data/preview-reader"))) {
+            if crate::xtra_kit::installed(&dir).is_some() {
+                return Some(dir);
+            }
+        }
+    }
+    crate::xtra_kit::installed_kit()
+}
+
+pub(crate) fn reader_version() -> Option<u32> {
+    crate::xtra_kit::installed(&generator(false)?)?.parse().ok()
 }
 
 
 /// Whether previews can be generated here; without it the app hides its Generate buttons and keeps showing previews it has.
 #[tauri::command(async)]
 pub fn previews_available() -> bool {
-    generator().is_some()
+    generator(false).is_some()
 }
 
 /// A mod key is a bare file stem from the frontend: never let it leave the previews folder.
@@ -135,10 +145,12 @@ pub struct PreviewMigration {
     moved: Vec<(PathBuf, PathBuf)>,
     keep_old: bool,
     old_index: Option<Vec<u8>>,
+    siblings: Vec<PreviewMigration>,
 }
 
 impl PreviewMigration {
     pub fn rollback(self) {
+        for other in self.siblings { other.rollback() }
         for (src, dst) in self.moved.into_iter().rev() {
             if self.keep_old {
                 if dst.is_dir() { let _ = std::fs::remove_dir_all(&dst); } else { let _ = std::fs::remove_file(&dst); }
@@ -162,7 +174,23 @@ pub fn migrate_key_with_hold(_hold: &Hold, old: &str, new: &str, keep_old: bool)
     if old == new || !valid_key(old) || !valid_key(new) {
         return Ok(None);
     }
-    migrate_key_in(&previews_dir(), old, new, keep_old)
+    migrate_all(&previews_dir(), old, new, keep_old)
+}
+
+fn migrate_all(root: &Path, old: &str, new: &str, keep_old: bool) -> Result<Option<PreviewMigration>, String> {
+    let mut changes = Vec::new();
+    for folder in ["", "three", "blender"] {
+        let dir = root.join(folder);
+        if !dir.is_dir() { continue }
+        match migrate_key_in(&dir, old, new, keep_old) {
+            Ok(Some(change)) => changes.push(change),
+            other => {
+                for change in changes { change.rollback() }
+                return other;
+            }
+        }
+    }
+    Ok(changes.pop().map(|mut last| { last.siblings = changes; last }))
 }
 
 fn copy_entry(src: &Path, dst: &Path) -> Result<(), String> {
@@ -203,19 +231,26 @@ fn migrate_key_in(dir: &Path, old: &str, new: &str, keep_old: bool) -> Result<Op
     let mut index_val = old_index_bytes
         .as_ref()
         .and_then(|b| serde_json::from_slice::<serde_json::Value>(b).ok());
+    // the new key has previews of its own (another copy, or a leftover): both stay and the rename moves none, as main does, since no caller lets the user pick the key
     if index_val.as_ref().and_then(|v| v.as_object()).is_some_and(|m| m.contains_key(new)) {
         return Ok(None);
     }
-    const ENDS: [&str; 7] = [".png", ".webp", ".webm", ".json", ".3d", ".3d-none.json", ".audio"];
+    const ENDS: [&str; 10] = [".png", ".webp", ".webm", ".effects.webm", ".json", ".3d", ".3d-none.json", ".audio", ".dance", ".dance2"];
     let ours = |rest: &str| {
         let rest = rest.strip_prefix('@').map_or(Some(rest), |r| r.find('.').filter(|&i| i > 0 && r[..i].bytes().all(|c| c.is_ascii_digit())).map(|i| &r[i..]));
-        rest.is_some_and(|r| ENDS.contains(&r))
+        rest.is_some_and(|r| ENDS.contains(&r) || matches!(r, ".vanilla.png" | ".vanilla.webp"))
     };
     let mut ops: Vec<(PathBuf, PathBuf)> = Vec::new();
     for e in std::fs::read_dir(dir).map_err(|e| format!("Could not read previews folder: {e}"))? {
         let e = e.map_err(|e| format!("Could not read previews entry: {e}"))?;
         let Some(name) = e.file_name().to_str().map(str::to_string) else { continue };
         if name.eq_ignore_ascii_case("index.json") { continue }
+        // A KO recording has its own owner. Leave both copies alone on a KO collision.
+        if !old.eq_ignore_ascii_case(new) && name.get(..new.len()).is_some_and(|s| s.eq_ignore_ascii_case(new))
+            && name.get(new.len()..).is_some_and(|r| ours(r))
+            && !Path::new(&name).extension().is_some_and(|e| e.eq_ignore_ascii_case("webm")) {
+            return Ok(None);
+        }
         let Some(rest) = name.strip_prefix(old).filter(|r| ours(r)) else { continue };
         let to = dir.join(format!("{new}{rest}"));
         if !to.exists() {
@@ -251,7 +286,7 @@ fn migrate_key_in(dir: &Path, old: &str, new: &str, keep_old: bool) -> Result<Op
                 let moved: Vec<String> = forms.keys().filter(|k| k.strip_prefix(old).is_some_and(|r| r.starts_with('@'))).cloned().collect();
                 for k in moved {
                     let val = forms.remove(&k).unwrap_or_default();
-                    forms.insert(format!("{new}{}", &k[old.len()..]), val);
+                    forms.insert(format!("{new}{}", k.get(old.len()..).unwrap_or_default()), val);
                 }
             }
             map.insert(new.to_string(), entry);
@@ -275,6 +310,7 @@ fn migrate_key_in(dir: &Path, old: &str, new: &str, keep_old: bool) -> Result<Op
     Ok(Some(PreviewMigration {
         dir: dir.to_path_buf(),
         moved: done,
+        siblings: Vec::new(),
         keep_old,
         old_index: if wrote_index { old_index_bytes } else { None },
     }))
@@ -282,18 +318,26 @@ fn migrate_key_in(dir: &Path, old: &str, new: &str, keep_old: bool) -> Result<Op
 
 /// PNG, animated WebP for animation mods, or WebM for KO prompt mods, which the app records so they play on one clock
 const PREVIEW_EXTS: [&str; 3] = [".png", ".webp", ".webm"];
+/// Direct looping WebM clips for animated material effects, stored beside `<key>.png`.
+const EFFECTS_EXT: &str = ".effects.webm";
+
+/// Sibling looping material effect videos (`<key>.effects.webm`), keyed by preview stem.
+fn effects_in(dir: &Path) -> std::collections::HashMap<String, (u64, String)> {
+    let mut out = std::collections::HashMap::new();
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let Some(name) = e.file_name().to_str().map(str::to_string) else { continue };
+        let Some(key) = name.strip_suffix(EFFECTS_EXT) else { continue };
+        let Ok(t) = e.metadata().and_then(|m| m.modified()) else { continue };
+        let stamp = t.duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+        out.insert(key.to_string(), (stamp, name));
+    }
+    out
+}
 
 #[tauri::command(async)]
 pub fn list_mod_previews() -> Vec<String> {
-    let mut keys: Vec<String> = std::fs::read_dir(previews_dir())
-        .map(|it| {
-            it.filter_map(|e| {
-                let name = e.ok()?.file_name().to_str()?.to_string();
-                PREVIEW_EXTS.iter().find_map(|x| name.strip_suffix(x).map(str::to_string))
-            })
-            .collect()
-        })
-        .unwrap_or_default();
+    let mut keys: Vec<_> = ["", "three", "blender"].iter()
+        .flat_map(|folder| newest_previews(&previews_dir().join(folder)).into_keys()).collect();
     keys.sort();
     keys.dedup();
     keys
@@ -304,6 +348,7 @@ fn newest_previews(dir: &std::path::Path) -> std::collections::BTreeMap<String, 
     let mut newest = std::collections::BTreeMap::new();
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let Some(name) = e.file_name().to_str().map(str::to_string) else { continue };
+        if name.ends_with(EFFECTS_EXT) { continue }
         let Some((i, key)) = PREVIEW_EXTS.iter().enumerate().find_map(|(i, x)| Some((i, name.strip_suffix(x)?.to_string()))) else { continue };
         let Ok(t) = e.metadata().and_then(|m| m.modified()) else { continue };
         if newest.get(&key).map_or(true, |(ot, oi, _): &(std::time::SystemTime, usize, String)| (t, i) > (*ot, *oi)) {
@@ -316,7 +361,10 @@ fn newest_previews(dir: &std::path::Path) -> std::collections::BTreeMap<String, 
 /// removes the combined renders of deleted loadouts only, never a mod's preview; returns how many files went
 #[tauri::command(async)]
 pub fn delete_loadout_previews(keys: Vec<String>) -> usize {
-    let dir = previews_dir();
+    ["", "three", "blender"].iter().map(|folder| delete_sets(&previews_dir().join(folder), &keys)).sum()
+}
+
+fn delete_sets(dir: &Path, keys: &[String]) -> usize {
     let keys: Vec<&String> = keys.iter().filter(|k| valid_key(k) && k.starts_with("loadout-") && !k.contains(['.', '@'])).collect();
     let Ok(entries) = std::fs::read_dir(&dir) else { return 0 };
     entries
@@ -330,25 +378,84 @@ pub fn delete_loadout_previews(keys: Vec<String>) -> usize {
 /// pictures load as files, not bytes through the bridge, and their change time goes in the address so a re-render is never served from cache
 /// The asset protocol scope in tauri.conf.json must cover this folder
 #[tauri::command(async)]
-pub fn list_preview_files() -> serde_json::Value {
-    let dir = previews_dir();
-    let files: serde_json::Map<String, serde_json::Value> = newest_previews(&dir)
-        .into_iter()
-        .filter_map(|(key, (t, _, name))| Some((key, serde_json::json!([name, t.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64]))))
-        .collect();
-    // each loadout render's covers and members (get_preview_covers), so the cards need no call each
-    let covers: serde_json::Map<String, serde_json::Value> = files.keys()
-        .filter(|k| k.starts_with("loadout-") && !k.contains(['.', '@']))
-        .map(|k| (k.clone(), get_preview_covers(k.clone())))
-        .collect();
-    serde_json::json!({ "dir": dir.to_string_lossy(), "files": files, "covers": covers })
+pub fn list_preview_files(blender: Option<bool>) -> serde_json::Value {
+    catalog(&previews_dir(), blender == Some(true))
+}
+
+fn family(key: &str) -> &str {
+    let key = key.strip_suffix(".vanilla").unwrap_or(key);
+    key.rsplit_once('@').filter(|(_, n)| matches!(*n, "2" | "3" | "4" | "5" | "6" | "7" | "8")).map_or(key, |(base, _)| base)
+}
+
+// Select the whole family together so a missing form never comes from a different render.
+fn catalog(root: &Path, blender: bool) -> serde_json::Value {
+    let mut files = serde_json::Map::new();
+    let mut effects = serde_json::Map::new();
+    let mut covers = serde_json::Map::new();
+    let mut audio = serde_json::Map::new();
+    let mut anim = serde_json::Map::new();
+    let mut owners = std::collections::HashSet::new();
+    // Original previews came from Blender. A linked dance identifies an early Three.js poster.
+    let (preferred, other) = if blender { ("blender", "three") } else { ("three", "blender") };
+    let fallback = newest_previews(&root.join(other));
+    let mut legacy = newest_previews(root);
+    let dances: std::collections::HashSet<_> = legacy.iter().filter_map(|(key, (_, ext, name))| {
+        (PREVIEW_EXTS[*ext] == ".webp" && dance_poster(root, key, name).is_some()).then(|| family(key).to_owned())
+    }).collect();
+    let superseded: std::collections::HashSet<_> = fallback.keys().filter(|key| {
+        family(key) == *key && dances.contains(*key) == blender
+    }).cloned().collect();
+    legacy.retain(|key, _| !superseded.contains(family(key)));
+    for (folder, images) in [(preferred, newest_previews(&root.join(preferred))), ("", legacy), (other, fallback)] {
+        let dir = root.join(folder);
+        let sounds = emotes_in(&dir);
+        let clips = effects_in(&dir);
+        for (key, (time, ext, name)) in &images {
+            let base = family(key);
+            if owners.contains(base) || (key != base && !images.contains_key(base)) { continue }
+            let live = (PREVIEW_EXTS[*ext] == ".webp").then(|| dance_poster(&dir, key, name)).flatten();
+            let engine = match folder {
+                "" if dances.contains(base) => "three",
+                "" => "blender",
+                _ => folder,
+            };
+            let live = live.map(|id| if folder.is_empty() { id } else { format!("{folder}:{id}") });
+            let relative = Path::new(folder).join(name);
+            let stamp = time.duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+            let renderer = (PREVIEW_EXTS[*ext] != ".webm").then_some(engine);
+            files.insert(key.clone(), serde_json::json!([relative, stamp, live, renderer]));
+            if PREVIEW_EXTS[*ext] == ".png" {
+                if let Some((fx_stamp, fx_name)) = clips.get(key) {
+                    effects.insert(key.clone(), serde_json::json!([Path::new(folder).join(fx_name), fx_stamp]));
+                }
+            }
+            if key.starts_with("loadout-") && key == base {
+                covers.insert(key.clone(), covers_in(&dir, key));
+            }
+            if let Some(ids) = sounds["anim"].get(key) { anim.insert(key.clone(), ids.clone()); }
+        }
+        if let Some(entries) = sounds["audio"].as_object() {
+            for (key, ids) in entries {
+                if folder.is_empty() && superseded.contains(family(key)) { continue }
+                if !owners.contains(key) && !audio.contains_key(key) {
+                    audio.insert(key.clone(), serde_json::json!([folder, ids]));
+                }
+            }
+        }
+        owners.extend(images.into_keys().filter(|k| family(k) == k));
+    }
+    serde_json::json!({ "dir": root, "files": files, "effects": effects, "covers": covers, "anim": anim, "audio": audio })
 }
 
 /// a loadout's combined render: covers are the mods it shows, members the installed mods it was made for (null for older renders)
 #[tauri::command(async)]
 pub fn get_preview_covers(key: String) -> serde_json::Value {
-    let v = if valid_key(&key) {
-        std::fs::read_to_string(previews_dir().join(format!("{key}.json")))
+    covers_in(&previews_dir(), &key)
+}
+
+fn covers_in(dir: &Path, key: &str) -> serde_json::Value {
+    let v = if valid_key(key) {
+        std::fs::read_to_string(dir.join(format!("{key}.json")))
             .ok()
             .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
             .unwrap_or_default()
@@ -362,7 +469,11 @@ pub fn get_preview_covers(key: String) -> serde_json::Value {
 /// maps animation and sound previews to emotes as '<hero>-<item index>'; sound mods only when they saved the emote's sounds
 #[tauri::command(async)]
 pub fn get_preview_emotes() -> serde_json::Value {
-    let index: serde_json::Value = std::fs::read_to_string(previews_dir().join("index.json"))
+    emotes_in(&previews_dir())
+}
+
+fn emotes_in(dir: &Path) -> serde_json::Value {
+    let index: serde_json::Value = std::fs::read_to_string(dir.join("index.json"))
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_default();
@@ -387,11 +498,13 @@ fn valid_emote(emote: &str) -> bool {
 
 /// A sound mod's emote sound (WAV), saved by the generator as <key>.audio/<emote>.wav.
 #[tauri::command(async)]
-pub fn get_preview_audio(key: String, emote: String) -> Result<tauri::ipc::Response, String> {
+pub fn get_preview_audio(key: String, emote: String, folder: Option<String>) -> Result<tauri::ipc::Response, String> {
     if !valid_key(&key) || !valid_emote(&emote) {
         return Err(format!("Invalid emote sound: {key} {emote}"));
     }
-    std::fs::read(previews_dir().join(format!("{key}.audio")).join(format!("{emote}.wav")))
+    let folder = folder.as_deref().unwrap_or_default();
+    if !matches!(folder, "" | "three" | "blender") { return Err("Invalid preview source".into()) }
+    std::fs::read(previews_dir().join(folder).join(format!("{key}.audio")).join(format!("{emote}.wav")))
         .map(tauri::ipc::Response::new)
         .map_err(|e| e.to_string())
 }
@@ -413,10 +526,113 @@ fn parse_line(line: &str) -> Option<(&'static str, Option<String>)> {
     .find_map(|(prefix, event)| line.strip_prefix(prefix).map(|k| (event, Some(k.trim().to_string()))))
 }
 
+// A Blender WebP can replace a poster without changing the mod's key.
+fn dance_poster(dir: &Path, key: &str, name: &str) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    if !dir.join(format!("{key}.dance")).is_dir() && !dir.join(format!("{key}.dance2")).is_dir() {
+        return None;
+    }
+    let mut marker = [0; 4];
+    let mut poster = std::fs::File::open(dir.join(name)).ok()?;
+    poster.seek(SeekFrom::End(-4)).ok()?;
+    poster.read_exact(&mut marker).ok()?;
+    let slot = match &marker {
+        b"RXD1" => "dance",
+        b"RXD2" => "dance2",
+        _ => return None,
+    };
+    dir.join(format!("{key}.{slot}/model.json")).is_file().then(|| format!("{slot}:{key}"))
+}
+
+fn valid_draw_key(key: &str) -> bool {
+    key.strip_prefix("draw-").is_some_and(|s| s.len() == 32 && s.bytes().all(|c| c.is_ascii_hexdigit()))
+}
+
+fn write_preview_draw_bytes(work: &Path, key: &str, name: &str, bytes: &[u8]) -> Result<(), String> {
+    if !valid_draw_key(key) {
+        return Err("Invalid preview draw key".into());
+    }
+    if !matches!(name, "poster.png" | "effects.webm") {
+        return Err("Invalid preview draw file name".into());
+    }
+    if bytes.is_empty() || bytes.len() > 64 * 1024 * 1024 {
+        return Err("Invalid preview draw payload size".into());
+    }
+    let dir = work.join(format!("{key}.3d"));
+    if !dir.is_dir() {
+        return Err("Preview draw folder does not exist".into());
+    }
+    std::fs::write(dir.join(name), bytes).map_err(|e| format!("Could not write preview draw bytes: {e}"))
+}
+
+/// Writes raw PNG/WebM bytes from the Three.js preview drawer into its active `work/work/draw-<hex>.3d/` folder.
+/// Accepts raw binary IPC (`InvokeBody::Raw` with `key` + `name` headers) or JSON `{ key, name, bytes }`.
+#[tauri::command]
+pub async fn save_preview_draw_bytes(request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let (key, name, bytes) = match request.body() {
+        tauri::ipc::InvokeBody::Raw(raw) => {
+            let header = |h: &str| request.headers().get(h).and_then(|v| v.to_str().ok()).unwrap_or_default().to_owned();
+            (header("key"), header("name"), raw.clone())
+        }
+        tauri::ipc::InvokeBody::Json(v) => {
+            let key = v.get("key").and_then(|s| s.as_str()).unwrap_or_default().to_owned();
+            let name = v.get("name").and_then(|s| s.as_str()).unwrap_or_default().to_owned();
+            let bytes: Vec<u8> = v.get("bytes")
+                .and_then(|b| serde_json::from_value(b.clone()).ok())
+                .ok_or_else(|| "Missing preview draw bytes".to_string())?;
+            (key, name, bytes)
+        }
+    };
+    let work = draw_work_dir();
+    crate::blocking(move || write_preview_draw_bytes(&work, &key, &name, &bytes)).await
+}
+
+/// The kit's own WORK folder: REPAKXTRA_WORK (generator_command) plus "work", where three_preview.py stages each draw
+pub(crate) fn draw_work_dir() -> PathBuf {
+    previews_dir().join("work").join("work")
+}
+
+// Only the generator chooses paths. Array messages carry effect frames, then one final poster or error.
+fn draw_preview(app: &AppHandle, key: &str, child: &mut std::process::Child) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::time::{Duration, Instant};
+    let Some(id) = key.strip_prefix("draw-").filter(|_| valid_draw_key(key)) else {
+        return Err(std::io::Error::other("Invalid render request"));
+    };
+    let (send, recv) = std::sync::mpsc::channel();
+    let input = child.stdin.take().ok_or_else(|| std::io::Error::other("Missing preview pipe"))?;
+    let listener = app.listen(format!("preview-drawn-{id}"), move |event| {
+        let payload = event.payload();
+        if payload.len() <= 32 * 1024 * 1024 && !payload.contains(['\r', '\n']) {
+            let _ = send.send(payload.to_owned());
+        }
+    });
+    let mut input = input;
+    let mut until = Instant::now() + Duration::from_secs(120);
+    let mut reply = None;
+    if app.emit_to("main", "mod-preview-draw", key).is_ok() {
+        while Instant::now() < until && !STOPPED.load(std::sync::atomic::Ordering::SeqCst) {
+            match recv.recv_timeout(Duration::from_millis(250)) {
+                Ok(frame) if frame.starts_with('[') => {
+                    if writeln!(input, "{frame}").is_err() { break }
+                    until = Instant::now() + Duration::from_secs(120);
+                }
+                Ok(frame) => { reply = Some(frame); break }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) if matches!(child.try_wait(), Ok(None)) => continue,
+                _ => break,
+            }
+        }
+    }
+    app.unlisten(listener);
+    let result = writeln!(input, "{}", reply.as_deref().unwrap_or("null"));
+    child.stdin = Some(input);
+    result
+}
+
 /// renders the picked mods one after another, replacing existing ones; a loadout's mods render once together; unchanged ones are reused unless forced
 /// Returns Ok(false) when this app already runs one; progress arrives as the mod-preview-* events
 #[tauri::command(async)]
-pub fn generate_mod_previews(app: AppHandle, jobs: Vec<(String, String)>, set: Option<String>, force: Option<bool>, state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<bool, String> {
+pub fn generate_mod_previews(app: AppHandle, jobs: Vec<(String, String)>, set: Option<String>, force: Option<bool>, blender: Option<bool>, state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<bool, String> {
     if let Some(bad) = jobs.iter().map(|(_, k)| k).chain(set.iter()).find(|k| !valid_key(k)) {
         return Err(format!("Invalid preview key: {bad}"));
     }
@@ -426,10 +642,16 @@ pub fn generate_mod_previews(app: AppHandle, jobs: Vec<(String, String)>, set: O
         Err(other) => return Err(busy_text(other)),
     };
     let paks = state.lock().unwrap().game_path.parent().map(|p| p.to_path_buf());
-    let mut cmd = generator_command(paks, true)?;
+    let three = blender != Some(true);
+    let mut cmd = generator_command(paks, !three)?;
+    if three {
+        cmd.env("REPAKXTRA_DRAW", "three").env_remove("REPAKXTRA_BLENDER").stdin(Stdio::piped());
+    }
     STOPPED.store(false, std::sync::atomic::Ordering::SeqCst); // a Stop from before this run does not count
     // One generator run over every folder the mods sit in (a loadout's combined render needs all of them at once)
-    cmd.arg("--out").arg(previews_dir());
+    let output = previews_dir().join(if three { "three" } else { "blender" });
+    std::fs::create_dir_all(&output).map_err(|e| e.to_string())?;
+    cmd.arg("--out").arg(output);
     if force == Some(true) {
         cmd.arg("--force");
     }
@@ -451,14 +673,23 @@ pub fn generate_mod_previews(app: AppHandle, jobs: Vec<(String, String)>, set: O
     std::thread::spawn(move || {
         let hold = hold; // the run owns the kit until its generator exits
         let mut ok = false;
-        // the kit's own mappings go stale at each game update and misread changed tables, so the newest game mappings are fetched first
-        let _ = tauri::async_runtime::block_on(crate::vfx_updater::commands::vfx_check_usmap_update(false));
-        if let Some(usmap) = app_usmap() {
-            cmd.env("REPAKXTRA_USMAP", usmap);
+        // the kit's own mappings go stale at each game update and misread changed tables; throttle checks to once per hour
+        {
+            static LAST_USMAP_CHECK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+            let prev = LAST_USMAP_CHECK.load(std::sync::atomic::Ordering::Relaxed);
+            if prev == 0 || now.saturating_sub(prev) >= 3600 || app_usmap().is_none() {
+                LAST_USMAP_CHECK.store(now, std::sync::atomic::Ordering::Relaxed);
+                let _ = tauri::async_runtime::block_on(crate::vfx_updater::commands::vfx_check_usmap_update(false));
+            }
         }
+
         clear_stale_work(&previews_dir().join("work"));
         // A Stop while the check above waited: there is no process to kill yet, so it must not start
-        let started = if STOPPED.load(std::sync::atomic::Ordering::SeqCst) { Err(None) } else { cmd.spawn().map_err(Some) };
+        let ready = if !STOPPED.load(std::sync::atomic::Ordering::SeqCst) { prepare_reader(&mut cmd) } else { Ok(()) };
+        let started = if STOPPED.load(std::sync::atomic::Ordering::SeqCst) { Err(None) } else {
+            ready.and_then(|_| cmd.spawn()).map_err(Some)
+        };
         match started {
             Err(None) => {}
             Err(Some(e)) => {
@@ -471,11 +702,18 @@ pub fn generate_mod_previews(app: AppHandle, jobs: Vec<(String, String)>, set: O
                 crate::ui_log::error("Previews", text);
             }
             Ok(mut child) => {
-                *RUNNING.lock().unwrap() = Some(child.id());
+                *RUNNING.lock().unwrap() = Some(Arc::new(child.id()));
                 // stderr drains on its own thread so both pipes are read at once; joined before done, so the next run cannot truncate the log
                 let logger = child.stderr.take().map(|err| std::thread::spawn(move || log_generator(err, log)));
                 if let Some(out) = child.stdout.take() {
                     for line in BufReader::new(out).lines().map_while(Result::ok) {
+                        if let Some(key) = line.strip_prefix("PREVIEW_DRAW ").filter(|_| three) {
+                            if let Err(e) = draw_preview(&app, key, &mut child) {
+                                crate::ui_log::error("Previews", format!("Could not return the preview: {e}"));
+                                child.stdin.take();
+                            }
+                            continue;
+                        }
                         match parse_line(&line) {
                             Some((event, Some(key))) => {
                                 let _ = app.emit(event, key);
@@ -591,7 +829,7 @@ fn hide_key(text: &str) -> String {
 /// a line that reports a failure is an error; a count like '0 failed' stays a note
 fn generator_error(text: &str) -> bool {
     let t = text.to_lowercase();
-    let exit = t.find(" exit ").map(|i| &t[i + 6..]).is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit() && c != '0'));
+    let exit = t.split_once(" exit ").map(|(_, rest)| rest).is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit() && c != '0'));
     t.contains(": error") || t.contains("export failed") || t.starts_with("error") || t.contains("exception") || exit
 }
 
@@ -631,9 +869,14 @@ static STOPPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 /// the newest downloaded USMAP not newer than the installed game (the newest of all while the build is unknown); None leaves the kit's own, including when
 /// the game is older than every download newer mappings would misread an older game's structs
 pub(crate) fn app_usmap() -> Option<PathBuf> {
-    use crate::vfx_updater::commands::{extract_usmap_build_number, managed_usmap_dir};
+    use crate::vfx_updater::commands::managed_usmap_dir;
     let game = crate::xtra_vfx::LAST_GAME_CL.load(std::sync::atomic::Ordering::Relaxed);
-    let all: Vec<(u64, PathBuf)> = std::fs::read_dir(managed_usmap_dir()).ok()?
+    compatible_mapping(&managed_usmap_dir(), game)
+}
+
+fn compatible_mapping(dir: &Path, game: u64) -> Option<PathBuf> {
+    use crate::vfx_updater::commands::extract_usmap_build_number;
+    let mut all: Vec<(u64, PathBuf)> = std::fs::read_dir(dir).ok()?
         .filter_map(|e| {
             let p = e.ok()?.path();
             let name = p.file_name()?.to_str()?;
@@ -643,26 +886,60 @@ pub(crate) fn app_usmap() -> Option<PathBuf> {
             Some((extract_usmap_build_number(name)?, p.clone()))
         })
         .collect();
-    let fits = |b: u64| game == 0 || b <= game;
-    all.iter().filter(|(b, _)| fits(*b)).max_by_key(|(b, _)| *b).map(|(_, p)| p.clone())
+    all.sort_unstable_by_key(|(build, _)| std::cmp::Reverse(*build));
+    all.into_iter().find(|(b, p)| (game == 0 || *b <= game) && crate::vfx_updater::commands::usable_mapping(p))
+        .map(|(_, p)| p)
+}
+
+/// Called on the generator worker. UAssetTool owns the download and verifies its pinned build.
+pub(crate) fn prepare_reader(cmd: &mut Command) -> std::io::Result<()> {
+    let bundled = cmd.get_current_dir().is_some_and(|p| p.ends_with("preview-reader"));
+    if let Some(usmap) = app_usmap() {
+        cmd.env("REPAKXTRA_USMAP", usmap);
+    } else if bundled {
+        return Err(std::io::Error::other("Connect to the internet to get game mappings for this version of the game."));
+    }
+    if !bundled {
+        return Ok(());
+    }
+    let mut oodle = crate::xtra_iostore_read::verified_oodle();
+    if oodle.is_none() {
+        let exe = crate::xtra_uat_cli::cli().ok_or_else(|| std::io::Error::other("Missing asset tool"))?;
+        let mut tool = crate::hidden_command(exe);
+        if tool.arg("ensure_oodle").output()?.status.success() {
+            oodle = crate::xtra_iostore_read::verified_oodle();
+        }
+    }
+    cmd.env("REPAKXTRA_OODLE", oodle.ok_or_else(|| std::io::Error::other(
+        "Could not get a verified copy of the game's compression library. Check your internet connection and try again."
+    ))?);
+    Ok(())
 }
 
 /// the generator's command, or an error that says what to install
 pub(crate) fn generator_command(paks: Option<PathBuf>, need_blender: bool) -> Result<Command, String> {
-    let Some((root, python, _script)) = generator() else {
-        return Err("Previews need the preview kit: install it in Setup.".into());
-    };
-    // every kit start goes through here, so the version check gives one clear sentence instead of a fix that cannot find its line
-    if let Some(v) = crate::xtra_kit::installed_version().filter(|v| *v < crate::xtra_kit::MIN_KIT) {
-        return Err(format!("This version needs preview kit {} or newer. Yours is {v}.", crate::xtra_kit::MIN_KIT));
-    }
-    if need_blender && crate::xtra_kit::blender().is_none() {
-        return Err("Previews need Blender: install it in Setup (or from blender.org), or pick blender.exe there.".into());
+    let blender = if need_blender {
+        Some(crate::xtra_kit::blender().ok_or("Blender is selected. Install it in Setup or select Three.js in Settings.")?)
+    } else { None };
+    reader_command(paks, need_blender, blender)
+}
+
+fn reader_command(paks: Option<PathBuf>, optional_kit: bool, blender: Option<PathBuf>) -> Result<Command, String> {
+    let root = generator(optional_kit).ok_or(if optional_kit {
+        "Blender needs the preview kit. Install it in Setup."
+    } else {
+        "The preview reader is missing. Reinstall the app."
+    })?;
+    let python = root.join(r"python\python.exe");
+    let minimum = if optional_kit { crate::xtra_kit::MIN_KIT } else { 22 };
+    if crate::xtra_kit::installed(&root).and_then(|v| v.parse::<u32>().ok()).unwrap_or_default() < minimum {
+        return Err(format!("This version needs preview tools v{minimum} or newer."));
     }
     let runtime = previews_dir().join("runtime");
     std::fs::create_dir_all(&runtime).map_err(|e| format!("Could not prepare preview fixes: {e}"))?;
-    for (name, contents) in [
+    const FIXES: [(&str, &str); 19] = [
         ("runtime.py", include_str!("preview_fixes/runtime.py")),
+        ("three_preview.py", include_str!("preview_fixes/three_preview.py")),
         ("galactic_mane.py", include_str!("preview_fixes/galactic_mane.py")),
         ("material_rim.py", include_str!("preview_fixes/material_rim.py")),
         ("translucent_layers.py", include_str!("preview_fixes/translucent_layers.py")),
@@ -680,23 +957,47 @@ pub(crate) fn generator_command(paks: Option<PathBuf>, need_blender: bool) -> Re
         ("keeper.py", include_str!("preview_fixes/keeper.py")),
         ("viewer_lobby.py", include_str!("preview_fixes/viewer_lobby.py")),
         ("wwise_refresh.py", include_str!("preview_fixes/wwise_refresh.py")),
-    ] {
-        let path = runtime.join(name);
-        if std::fs::read_to_string(&path).ok().as_deref() != Some(contents) {
-            std::fs::write(path, contents).map_err(|e| format!("Could not write preview fixes: {e}"))?;
+    ];
+    static FIXES_STAMP: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let stamp = FIXES_STAMP.get_or_init(|| {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        let mut total: usize = 0;
+        for (name, contents) in FIXES {
+            for b in name.bytes().chain([0]).chain(contents.bytes()).chain([0]) {
+                h ^= u64::from(b);
+                h = h.wrapping_mul(0x0100_0000_01b3);
+            }
+            total += contents.len();
         }
+        format!("{h:016x}-{total}")
+    });
+    let stamp_path = runtime.join(".stamp");
+    if !runtime.join("runtime.py").is_file()
+        || std::fs::read_to_string(&stamp_path).ok().as_deref() != Some(stamp.as_str())
+    {
+        for (name, contents) in FIXES {
+            let path = runtime.join(name);
+            if std::fs::read_to_string(&path).ok().as_deref() != Some(contents) {
+                std::fs::write(path, contents).map_err(|e| format!("Could not write preview fixes: {e}"))?;
+            }
+        }
+        let _ = std::fs::write(&stamp_path, stamp);
     }
     let mut cmd = Command::new(&python);
-    cmd.arg(runtime.join("runtime.py")).current_dir(&root).env("PYTHONUTF8", "1");
+    let pycache = previews_dir().join("work").join("pycache");
+    let _ = std::fs::create_dir_all(&pycache);
+    cmd.args(["-I", "-X", "utf8", "-X"]).arg(format!("pycache_prefix={}", pycache.display())).arg(runtime.join("runtime.py")).current_dir(&root).env("PYTHONUTF8", "1").env("PYTHONPYCACHEPREFIX", &pycache).env_remove("REPAKXTRA_DRAW").env_remove("REPAKXTRA_OODLE").env_remove("REPAKXTRA_USMAP");
     // the kit's contract from build_kit.py: its folder, the game's Paks folder, a writable work folder, and Blender
     cmd.env("REPAKXTRA_KIT", &root).env("REPAKXTRA_WORK", previews_dir().join("work"));
     if let Some(tool) = crate::xtra_uat_cli::cli() {
         cmd.env("REPAKXTRA_UAT", tool);
+    } else if !root.join("uassettool/UAssetTool.exe").is_file() {
+        return Err("The app's asset tool is missing. Reinstall the app.".into());
     }
     if let Some(p) = &paks {
         cmd.env("REPAKXTRA_PAKS", p);
     }
-    if let Some(b) = crate::xtra_kit::blender() {
+    if let Some(b) = blender {
         cmd.env("REPAKXTRA_BLENDER", b);
     }
     // The game's key comes from the app (the same one it installs mods with), so the kit carries none
@@ -717,7 +1018,7 @@ pub(crate) fn generator_command(paks: Option<PathBuf>, need_blender: bool) -> Re
 pub async fn previews_doctor(state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<serde_json::Value, String> {
     let hold = reserve("doctor").map_err(busy_text)?;
     let paks = state.lock().unwrap().game_path.parent().map(|p| p.to_path_buf());
-    let mut cmd = generator_command(paks, false)?; // without Blender the check itself says it is missing
+    let mut cmd = reader_command(paks, true, crate::xtra_kit::blender())?;
     cmd.arg("--doctor");
     // the hold lives in the worker, and a run with no DOCTOR line is retried once, since a fresh install can exit early
     tauri::async_runtime::spawn_blocking(move || {
@@ -742,8 +1043,15 @@ fn doctor_line(stdout: &str) -> Option<serde_json::Value> {
     stdout.lines().find_map(|l| serde_json::from_str(l.trim().strip_prefix("DOCTOR ")?).ok())
 }
 
-/// The running generator's process id, so Stop can end it (and the Blender it started) at once.
-static RUNNING: std::sync::Mutex<Option<u32>> = std::sync::Mutex::new(None);
+// A delayed Stop must not target a later generator even if Windows reused the PID.
+static RUNNING: Mutex<Option<Arc<u32>>> = Mutex::new(None);
+
+fn lock_forms_for_stop(path: &Path) -> std::io::Result<std::fs::File> {
+    if let Some(parent) = path.parent() { std::fs::create_dir_all(parent)?; }
+    let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path)?;
+    file.lock()?;
+    Ok(file)
+}
 
 /// ends the generator's whole process tree; safe mid-render since renders go to a temp file first, with the cancel file as fallback
 #[tauri::command]
@@ -751,7 +1059,7 @@ pub fn cancel_mod_previews() -> Result<(), String> {
     STOPPED.store(true, std::sync::atomic::Ordering::SeqCst);
     std::fs::create_dir_all(previews_dir()).map_err(|e| e.to_string())?;
     std::fs::write(previews_dir().join("cancel"), b"").map_err(|e| e.to_string())?;
-    let running = *RUNNING.lock().unwrap();
+    let running = RUNNING.lock().unwrap().clone();
     if let Some(pid) = running {
         let mut kill = Command::new("taskkill");
         kill.args(["/PID", &pid.to_string(), "/T", "/F"]).stdout(Stdio::null()).stderr(Stdio::null());
@@ -761,7 +1069,15 @@ pub fn cancel_mod_previews() -> Result<(), String> {
             kill.creation_flags(0x08000000);
         }
         // it can take a second: never on the window's thread, which this runs on (so a Stop is never late to the next run)
-        std::thread::spawn(move || { let _ = kill.status(); });
+        std::thread::spawn(move || {
+            // Wait off the UI thread until publication or rollback has finished.
+            let path = previews_dir().join("work/forms.lock");
+            let Ok(_lock) = lock_forms_for_stop(&path) else { return };
+            let running = RUNNING.lock().unwrap();
+            if running.as_ref().is_some_and(|active| Arc::ptr_eq(active, &pid)) {
+                let _ = kill.status();
+            }
+        });
     }
     Ok(())
 }
@@ -791,6 +1107,59 @@ mod tests {
     use super::*;
 
     #[test]
+    fn stop_waits_for_form_publication() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("forms.lock");
+        let saving = lock_forms_for_stop(&path).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || tx.send(lock_forms_for_stop(&path)).unwrap());
+        let early = rx.recv_timeout(std::time::Duration::from_millis(100));
+        drop(saving);
+        assert!(matches!(early, Err(std::sync::mpsc::RecvTimeoutError::Timeout)), "{early:?}");
+        let _held = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap().unwrap();
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn a_newer_download_cannot_displace_the_last_usable_mapping() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let old = dir.join("5.3.2-100+++game.usmap");
+        let newer = dir.join("5.3.2-200+++game.usmap");
+        let bytes = [0xc4, 0x30, 0, 0, 12, 0, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        std::fs::write(&old, bytes).unwrap();
+        std::fs::write(&newer, bytes).unwrap();
+        assert_eq!(compatible_mapping(dir, 150), Some(old.clone()));
+        assert_eq!(compatible_mapping(dir, 200), Some(newer.clone()));
+        std::fs::write(&newer, &bytes[..12]).unwrap();
+        assert_eq!(compatible_mapping(dir, 200), Some(old.clone()));
+        std::fs::write(&newer, bytes).unwrap();
+        std::fs::write(newer.with_extension("usmap.sha1"), "wrong").unwrap();
+        assert_eq!(compatible_mapping(dir, 200), Some(old));
+        assert_eq!(compatible_mapping(dir, 99), None);
+    }
+
+    #[test]
+    fn a_cached_webp_only_plays_live_with_its_matching_tracks() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path();
+        let poster = path.join("Emote@2.webp");
+        std::fs::write(&poster, b"WEBPRXD1").unwrap();
+        let live = || dance_poster(path, "Emote@2", "Emote@2.webp").is_some();
+        assert!(!live());
+        std::fs::create_dir(path.join("Emote@2.dance")).unwrap();
+        std::fs::write(path.join("Emote@2.dance/model.json"), "{}").unwrap();
+        assert!(live());
+        std::fs::write(&poster, b"WEBPRXD2").unwrap();
+        assert!(!live());
+        std::fs::create_dir(path.join("Emote@2.dance2")).unwrap();
+        std::fs::write(path.join("Emote@2.dance2/model.json"), "{}").unwrap();
+        assert_eq!(dance_poster(path, "Emote@2", "Emote@2.webp").as_deref(), Some("dance2:Emote@2"));
+        std::fs::write(&poster, b"legacy webp").unwrap();
+        assert!(!live());
+    }
+
+    #[test]
     fn sound_name_refresh_ships_with_its_hook() {
         // runtime.py reads wwise_refresh.py from the runtime folder: one without the other fails every generator start
         let hook = include_str!("preview_fixes/runtime.py");
@@ -812,6 +1181,85 @@ mod tests {
         drop(held);
         clear_stale_work(d.path());
         assert!(!work.exists() && cache.exists(), "a stale one goes, the cache stays");
+    }
+
+    #[test]
+    fn renderer_families_survive_regeneration_switches_and_restarts() {
+        for first in ["three", "blender"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path();
+            std::fs::write(root.join("legacy.png"), "unmarked").unwrap();
+            let second = if first == "three" { "blender" } else { "three" };
+            for folder in [first, second] {
+                let dir = root.join(folder);
+                std::fs::create_dir(&dir).unwrap();
+                std::fs::write(dir.join("loadout-a.png"), folder).unwrap();
+                std::fs::write(dir.join("loadout-a.json"), format!(r#"{{"covers":["{folder}"],"members":["A"]}}"#)).unwrap();
+                std::fs::write(dir.join("index.json"), format!(r#"{{"Song":{{"emote_sounds":["{folder}"]}}}}"#)).unwrap();
+                if folder == first {
+                    std::fs::write(dir.join("loadout-a@2.png"), "form").unwrap();
+                    std::fs::write(dir.join("loadout-a.vanilla.png"), "before").unwrap();
+                    std::fs::write(dir.join("loadout-b.png"), "another").unwrap();
+                    assert_eq!(catalog(root, second == "blender")["files"]["loadout-a"][3], first);
+                }
+            }
+            std::fs::write(root.join("loadout-b.png"), "older").unwrap();
+            let alternate = catalog(root, second == "blender");
+            let chosen = &alternate["files"]["loadout-b"];
+            assert_eq!(chosen[3], "blender");
+            assert_eq!(root.join(chosen[0].as_str().unwrap()), if first == "blender" {
+                root.join("blender/loadout-b.png")
+            } else { root.join("loadout-b.png") });
+            for preferred in [second, first, second] {
+                let data = catalog(root, preferred == "blender");
+                let files = &data["files"];
+                assert_eq!(files["loadout-a"][3], preferred);
+                if preferred == first { assert_eq!(files["loadout-b"][3], first); }
+                assert_eq!(files["legacy"][3], "blender");
+                assert_eq!(files.get("loadout-a@2").is_some(), preferred == first);
+                assert_eq!(files.get("loadout-a.vanilla").is_some(), preferred == first);
+                assert_eq!(data["covers"]["loadout-a"]["covers"][0], preferred);
+                assert_eq!(data["audio"]["Song"][0], preferred);
+                assert_eq!(std::fs::read_to_string(root.join(files["loadout-a"][0].as_str().unwrap())).unwrap(), preferred);
+            }
+            std::fs::write(root.join(second).join("loadout-a.png.tmp"), "interrupted").unwrap();
+            std::fs::write(root.join(first).join("loadout-a.png"), "new").unwrap();
+            assert_eq!(std::fs::read_to_string(root.join(second).join("loadout-a.png")).unwrap(), second);
+            for dir in [root.join(first), root.join(second)] { delete_sets(&dir, &["loadout-a".to_owned()]); }
+            let files = &catalog(root, false)["files"];
+            assert!(files.get("loadout-a").is_none() && files.get("loadout-b").is_some());
+            assert_eq!(std::fs::read_to_string(root.join("legacy.png")).unwrap(), "unmarked");
+        }
+    }
+
+    #[test]
+    fn renderer_rename_rolls_back_all_folders_and_restores_dance_links() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        for folder in ["", "three", "blender"] {
+            let dir = root.join(folder);
+            std::fs::create_dir_all(dir.join("Skin.dance2")).unwrap();
+            std::fs::write(dir.join("Skin.dance2/model.json"), "{}").unwrap();
+            std::fs::write(dir.join("Skin.webp"), "testRXD2").unwrap();
+            std::fs::write(dir.join("Skin.vanilla.png"), "before").unwrap();
+        }
+        std::fs::write(root.join("blender/index.json"), r#"{"New":{}}"#).unwrap();
+        assert!(migrate_all(root, "Skin", "New", false).unwrap().is_none(), "a collision in one folder moves nothing anywhere");
+        assert_eq!(catalog(root, false)["files"]["Skin"][2], "three:dance2:Skin");
+        std::fs::write(root.join("blender/index.json"), "{}").unwrap();
+        let stale = root.join("blender/New@2.png");
+        std::fs::write(&stale, "keep").unwrap();
+        assert!(migrate_all(root, "Skin", "New", false).unwrap().is_none());
+        assert_eq!(std::fs::read_to_string(&stale).unwrap(), "keep");
+        std::fs::remove_file(stale).unwrap();
+        let change = migrate_all(root, "Skin", "New", false).unwrap().unwrap();
+        assert_eq!(catalog(root, true)["files"]["New"][2], "blender:dance2:New");
+        change.rollback();
+        for folder in ["", "three", "blender"] {
+            let dir = root.join(folder);
+            assert!(dir.join("Skin.webp").exists() && dir.join("Skin.vanilla.png").exists());
+            assert!(dir.join("Skin.dance2/model.json").exists() && !dir.join("New.webp").exists());
+        }
     }
 
     #[test]
@@ -870,8 +1318,14 @@ mod tests {
         let d2 = tempfile::tempdir().unwrap();
         std::fs::write(d2.path().join("Skin.png"), "x").unwrap();
         std::fs::write(d2.path().join("index.json"), r#"{"Skin":{},"!Skin":{}}"#).unwrap();
-        migrate_key_in(d2.path(), "Skin", "!Skin", false).unwrap();
+        assert!(migrate_key_in(d2.path(), "Skin", "!Skin", false).unwrap().is_none(), "a lone mod's priority change still goes ahead");
         assert!(d2.path().join("Skin.png").exists() && !d2.path().join("!Skin.png").exists(), "existing dest index entry prevents moving asset files");
+
+        // a second copy made Special while the first copy's previews already sit at !Skin
+        let d3 = tempfile::tempdir().unwrap();
+        for f in ["Skin.png", "!Skin.png"] { std::fs::write(d3.path().join(f), f).unwrap(); }
+        assert!(migrate_key_in(d3.path(), "Skin", "!Skin", true).unwrap().is_none());
+        assert_eq!(std::fs::read_to_string(d3.path().join("!Skin.png")).unwrap(), "!Skin.png", "the other copy's preview stays");
     }
 
     #[test]
@@ -964,5 +1418,32 @@ mod tests {
     fn emote_ids_stay_in_their_folder() {
         assert!(valid_emote("1026-205") && valid_emote("9999-297"));
         assert!(!valid_emote("../x-205") && !valid_emote("1026205") && !valid_emote("1026-20a") && !valid_emote("1026-2050"));
+    }
+
+    #[test]
+    fn preview_draw_bytes_are_validated_and_effects_cataloged() {
+        let tmp = tempfile::tempdir().unwrap();
+        let work = tmp.path().join("work");
+        let key = "draw-0123456789abcdef0123456789abcdef";
+        std::fs::create_dir_all(work.join(format!("{key}.3d"))).unwrap();
+        assert!(write_preview_draw_bytes(&work, key, "poster.png", b"\x89PNG").is_ok());
+        assert!(write_preview_draw_bytes(&work, key, "effects.webm", b"\x1a\x45\xdf\xa3").is_ok());
+        assert!(write_preview_draw_bytes(&work, key, "evil.txt", b"x").is_err());
+        assert!(write_preview_draw_bytes(&work, "../bad", "poster.png", b"x").is_err());
+        assert!(write_preview_draw_bytes(&work, "draw-short", "poster.png", b"x").is_err());
+        assert!(write_preview_draw_bytes(&work, key, "poster.png", b"").is_err());
+
+        let root = tmp.path().join("previews");
+        let three = root.join("three");
+        std::fs::create_dir_all(&three).unwrap();
+        std::fs::write(three.join("Glow.png"), b"png").unwrap();
+        std::fs::write(three.join("Glow.effects.webm"), b"webm").unwrap();
+        std::fs::write(three.join("Ko.webm"), b"ko").unwrap();
+        let cat = catalog(&root, false);
+        assert!(cat["files"].get("Glow").is_some());
+        assert!(cat["files"].get("Glow.effects").is_none(), "effects.webm must not create a separate preview key");
+        assert!(cat["files"].get("Ko").is_some());
+        assert_eq!(cat["effects"]["Glow"][0], "three\\Glow.effects.webm");
+        assert!(cat["effects"].get("Ko").is_none());
     }
 }

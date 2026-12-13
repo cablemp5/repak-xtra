@@ -5,12 +5,12 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { open as pick } from '@tauri-apps/plugin-dialog'
 import { motion } from 'framer-motion'
-import { ArrowRight, Bell, Check, ChevronDown, CircleAlert, CircleCheck, CircleX, Gamepad2, ExternalLink, FileCode, FolderOpen, LoaderCircle, Lock, MousePointerClick, Package, Plus, ShieldCheck, ToggleRight, Upload, VolumeX } from 'lucide-react'
+import { ArrowRight, Bell, Check, ChevronDown, CircleAlert, CircleCheck, CircleX, Gamepad2, ExternalLink, FileCode, FolderOpen, LoaderCircle, Lock, MousePointerClick, Package, Plus, ToggleRight, Upload, VolumeX } from 'lucide-react'
 import type { useAlert } from '../components/AlertHandler'
 import Switch from '../components/ui/Switch'
-import { DoctorProblems } from './SetupPanel'
-import { BypassTrack, GalactaTrack, InstallTrack, KitTrack, type GalactaStep, galactaWords, useFinished, useGalactaStep } from './installTrack'
-import { expectMods, kitDrop, usePreviewKit } from './previewKit'
+import { BypassTrack, GalactaTrack, InstallTrack, type GalactaStep, galactaWords, useFinished, useGalactaStep } from './installTrack'
+import { expectMods, kitDrop } from './previewKit'
+import { BlenderLink } from './PreviewEngine'
 import { OFF_EXT } from './offFiles'
 import WelcomeIntro, { MiniCard } from './WelcomeIntro'
 import catboy from './covers/welcome/catboy.webp'
@@ -28,11 +28,11 @@ import { freeMods, smartRules } from './SmartLoadouts'
 import { type Proposal, propose } from './smartGroups'
 import { silhouetteOf } from './silhouettes'
 import InstallRows, { type Install, recommended, useInstalls } from './InstallPicker'
-import { generatePreviews, hasPreview, refreshPreviewsAvailable, usePreviewUrl, usePreviewVersion } from './previews'
+import { generatePreviews, hasPreview, refreshPreviewsAvailable, usePreviewsAvailable, usePreviewUrl, usePreviewVersion } from './previews'
 import { nameKey } from './loadoutIdentity'
 import { plural } from './modName'
 import { SOUND_PACKS, type SoundName, cue, tryCue } from './sounds'
-import { PACK_ICON, holdToasts, setSoundChoice, useSoundChoice } from './uiPrefs'
+import { PACK_ICON, holdToasts, previewChoice, setPref, setSoundChoice, upgradePreviewRenderer, useSoundChoice, useUiPref } from './uiPrefs'
 import './onboarding.css'
 
 type Alert = ReturnType<typeof useAlert>
@@ -48,7 +48,7 @@ const TOUR_AFTER = 'repakxtra.tourAfterInstall' // set when the flow closes: the
 /** Mods a person installed: not the loader pak or built-ins. */
 const realMods = (mods: Mod[]) => mods.filter(m => loadoutable(modKey(m.path)) && !isBuiltin(m.path))
 const openUrl = (url: string) => import('@tauri-apps/plugin-shell').then(m => m.open(url)).catch(() => window.open(url, '_blank'))
-const firstLaunch = () => !localStorage.getItem(ONBOARDED)
+export const firstLaunch = () => !localStorage.getItem(ONBOARDED)
 
 /** Everything a page reads and does: the flow's state lives in FirstRun, so Back and Next keep it. */
 export type Flow = {
@@ -59,7 +59,7 @@ export type Flow = {
   installBypass: () => void; installGalacta: () => void; setUpAll: () => Promise<void>; setUpMissing: () => Promise<string[] | null>
   onAutoDetect: () => Promise<void>; onBrowse: () => Promise<void>; addFiles: () => void
   installs: Install[]; picking: string | null; pickInstall: (i: Install) => Promise<void> // the installs to pick from, when there are several
-  kit: ReturnType<typeof usePreviewKit>; shortcut: ReturnType<typeof useShortcut>
+  shortcut: ReturnType<typeof useShortcut>
   enableDrp: boolean; onSetDrp: (on: boolean) => void
   finish: (p?: Pending) => void
   answer: (yes: boolean) => void; next: () => void; back: () => void; close: () => void
@@ -397,25 +397,13 @@ function Pref({ stage, title, children, action }: { stage?: React.ReactNode; tit
     </section>
   )
 }
-/** Make it yours: four settings, each already in Settings (previews, Discord, the shortcut, the sound pack), all optional. */
+/** Optional settings and a first look at local previews. */
 function Yours({ f }: { f: Flow }) {
-  const kitReady = Boolean(f.kit.kit?.version && f.kit.kit?.blender)
-  const size = f.kit.latest?.size ? `${Math.round(f.kit.latest.size / 1048576)} MB, plus Blender` : 'a download, plus Blender'
-  // repakxtra: winget's install has started, so the admin prompt shows now, not while winget looks Blender up
-  const bp = f.kit.beside ?? f.kit.progress // Blender's own track while it installs beside the kit
-  const blenderWaits = bp?.stage === 'blender' && !bp.total && /package install/i.test(bp.text ?? '')
+  const blender = useUiPref('blender-previews')
   return (
     <div className="ob-prefs">
-      <Pref title="Pictures of your mods" stage={<MiniCard name="Catboy" src={catboy} className="wi-reveal ob-shot"><span className="wi-render"><span>Rendering</span></span></MiniCard>}
-        action={kitReady ? <span className="ob-ok"><Check size={14} strokeWidth={2.75} /> Previews are ready on this PC</span>
-          : !f.kit.plan && <StepButton className="btn-primary" working={f.kit.busy === 'setup' && 'Starting'} label="Set up previews" disabled={Boolean(f.kit.busy) || (f.kit.latest === null && !f.kit.kit?.version)} onClick={() => f.kit.setUp()}
-            title={f.kit.latest === null ? 'No kit published yet: drop a kit zip on the window' : 'Downloads the preview kit and installs Blender if it is missing'} />}>
-        <p>Every mod and loadout as a picture of how it looks in game, rendered on your PC ({size}).</p>
-        {!kitReady && !f.kit.kit?.blender && <p className={`fr-admin${blenderWaits ? ' is-waiting' : ''}`} title={blenderWaits ? 'It may wait in the taskbar' : 'Windows asks once, when Blender installs'}>
-          <ShieldCheck size={13} aria-hidden="true" />{blenderWaits ? 'Approve the Windows prompt.' : 'Blender needs admin rights once.'}</p>}
-        <KitTrack plan={f.kit.plan} p={f.kit.progress} />
-        {f.kit.beside && <KitTrack plan={['Blender']} p={f.kit.beside} />}
-        <DoctorProblems d={f.kit.doctor} />
+      <Pref title="Pictures of your mods" action={<BlenderLink selected={blender} />} stage={<MiniCard name="Catboy" src={catboy} className="wi-reveal ob-shot"><span className="wi-render"><span>Rendering</span></span></MiniCard>}>
+        <p>{blender ? 'Blender will make new previews.' : 'Three.js is built in. No preview kit needed.'} The first preview may need an internet connection.</p>
       </Pref>
       <Pref title="Show it on Discord" stage={<span className="ob-presence"><AppMark /><span><small>Playing</small><b>{APP_NAME}</b><small className="ob-activity"><Gamepad2 size={12} aria-hidden="true" />Switching loadouts</small></span></span>}
         action={<Switch size="sm" checked={f.enableDrp} onChange={f.onSetDrp} aria-label={`Show ${APP_NAME} in your Discord status`} />}>
@@ -471,7 +459,7 @@ export default function FirstRun({ alert, gamePath, mods: allMods, details, inst
   const [busy, setBusy] = useState<string | null>(null)
   const { finished, finish } = useFinished() // a step that just installed, said in it for a moment
   const galactaStep = useGalactaStep(busy === 'galacta')
-  const kit = usePreviewKit(alert)
+  const canPreview = usePreviewsAvailable()
   const shortcut = useShortcut(open && at === 'yours') // the flow stays mounted: ask only while its step is on screen
   const detected = useRef(false)
   const [installs, findInstalls] = useInstalls(gamePath, open)
@@ -495,17 +483,20 @@ export default function FirstRun({ alert, gamePath, mods: allMods, details, inst
   const previews = usePreviewVersion()
   const shots = useMemo(() => smartShots(smart, allMods, details), [smart, allMods, details, previews])
   // repakxtra: with previews set up, the Smart card's two mods render in the background, each pair asked once
-  const kitReady = Boolean(kit.kit?.version && kit.kit?.blender)
   const rendered = useRef('')
   useEffect(() => {
     const paths = shots.map(s => s.path).filter(p => !hasPreview(nameKey(p)))
     const pair = paths.join('|')
-    if (!open || !kitReady || !paths.length || rendered.current === pair) return
+    if (!open || !canPreview || !paths.length || rendered.current === pair) return
     rendered.current = pair
     void refreshPreviewsAvailable().then(() => generatePreviews({ paths, name: 'Smart loadouts', quiet: true }))
-  }, [open, kitReady, shots])
+  }, [open, canPreview, shots])
   const begin = () => { startMods.current = new Set(installed.map(m => m.path)) } // leaving the welcome: what is there now is not "just added"
   const page = PAGES.find(p => p.id === at) ?? welcome
+  useEffect(() => {
+    if (!firstLaunch()) upgradePreviewRenderer()
+  }, [])
+
   const railAt = RAIL.indexOf(page.step ?? '')
   const move = (d: 1 | -1, list = ids) => setAt(list[Math.max(0, Math.min(list.length - 1, list.indexOf(at) + d))])
 
@@ -515,6 +506,7 @@ export default function FirstRun({ alert, gamePath, mods: allMods, details, inst
     return () => window.removeEventListener('repakxtra-first-run', show)
   }, [hasMods])
   const close = () => {
+    if (firstLaunch() && previewChoice() === null) setPref('blender-previews', false)
     localStorage.setItem(ONBOARDED, '1')
     if (!localStorage.getItem('hasSeenOnboarding')) localStorage.setItem(TOUR_AFTER, '1')
     setOpen(false)
@@ -564,7 +556,7 @@ export default function FirstRun({ alert, gamePath, mods: allMods, details, inst
   useEffect(() => {
     if (!open) return
     checkStatus()
-    kit.peek()
+    void refreshPreviewsAvailable()
     if (!gamePath && !detected.current) { detected.current = true; onAutoDetect().catch(() => undefined) } // most installs are found, and their mods are known by the question
     // repakxtra: mods dropped on the window go to the install panel; a kit zip stays here, except on the loadout page
     const off = listen<{ paths?: string[] } | string[]>('tauri://drag-drop', e => {
@@ -643,7 +635,7 @@ export default function FirstRun({ alert, gamePath, mods: allMods, details, inst
 
   const f: Flow = {
     alert, gamePath, hasMods, installedCount: installed.length, smart, shots, freeCount: free.length, newMods, made, auto, setAuto, busy, finished, bypass, bypassError, galacta, galactaStep, checkStatus, run, installBypass, installGalacta,
-    setUpAll, setUpMissing, onAutoDetect: async () => { await onAutoDetect(); findInstalls() }, onBrowse, installs, picking, pickInstall, addFiles, kit, shortcut, enableDrp, onSetDrp, finish: finishFlow, answer,
+    setUpAll, setUpMissing, onAutoDetect: async () => { await onAutoDetect(); findInstalls() }, onBrowse, installs, picking, pickInstall, addFiles, shortcut, enableDrp, onSetDrp, finish: finishFlow, answer,
     next: () => move(1), back: () => move(-1), close,
   }
   const last = at === ids[ids.length - 1]

@@ -598,7 +598,12 @@ html[data-show-header-icons] .header-actions-right .btn-vfx svg { margin-right: 
 .fr-welcome { display: flex; align-items: baseline; gap: 0.3em; }
 .fr-welcome .wm { align-self: baseline; transform: translateY(18.5%); }
 /* The header lines the version tag up with the logo's bottom edge; the same shift puts the logo's baseline on the tag's */
-.header .wm { transform: translateY(18.5%); }
+.header .wm { position: relative; top: 4px; }
+.header[data-compact] .wm { top: 3px; }
+.header[data-measuring] *, .header[data-measuring] { transition: none !important; }
+.header .header-branding, .header .btn-settings, .header .scan-status {
+  transition-property: color, background-color, border-color, box-shadow, opacity !important;
+}
 .header-title-group { gap: 4px !important; }   /* the version tag close beside the logo */
 
 /* ---------- optional controls, off unless enabled in Settings > Interface (custom/uiPrefs.tsx) ---------- */
@@ -765,7 +770,8 @@ html[data-motion="off"] .lo-screen { animation: none; }
   display: flex; flex-direction: column; overflow: hidden;
   background: var(--panel-bg);
   border: 1px solid var(--panel-border);
-  border-radius: 12px;
+  --lo-card-radius: 12px;
+  border-radius: var(--lo-card-radius);
   transition: border-color 0.15s ease;
 }
 .lo-card:hover { border-color: rgba(255, 255, 255, 0.14); }
@@ -1885,6 +1891,11 @@ html[data-motion="off"] .lo-skel, html[data-motion="off"] .lo-media.is-running .
 .su-meta code { font: 12px var(--font-mono); color: var(--text-primary); }
 .su-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .su-actions .btn-primary { width: auto !important; flex: none; }
+.beta-note.preview-change { flex: none; }
+.preview-change strong { font-weight: 500; color: var(--text-primary); }
+.preview-change .su-actions { margin-top: 8px; }
+.settings-content .preview-choice .segmented-control { width: 100%; margin-top: 8px; }
+.settings-content .preview-choice .segmented-control + .setting-subtext { margin-top: 8px !important; padding-left: 0 !important; }
 .su-main { min-width: 96px; }
 /* fixed, so no parent clips the confirm card */
 .confirm-pop { --pop-bg: var(--bg-dark); --pop-edge: rgba(255, 255, 255, 0.09);
@@ -2044,10 +2055,6 @@ html[data-motion="off"] .lo-skel, html[data-motion="off"] .lo-media.is-running .
   box-shadow: none !important; outline: none; transition: border-color 120ms ease; }
 .mod-rename-input::selection, .lo-rename::selection { background: color-mix(in srgb, var(--accent-primary), transparent 55%); color: var(--text-primary); }
 
-/* Loadout count: a dot, green when all its installed mods are on, yellow when some are, red when none is */
-.lo-on-dot { display: inline-block; width: 8px; height: 8px; margin-left: 8px; border-radius: 50%; vertical-align: 1px; background: #f2555a; }
-.lo-on-dot.is-on { background: #3ecf6e; }
-.lo-on-dot.is-some { background: #e3b341; }
 
 /* A loadout whose mods have nothing to render: two short lines, large enough to read on a small card */
 .lo-card-placeholder small { font-size: var(--fs-small); opacity: 0.7; }
@@ -2115,13 +2122,11 @@ html[data-motion="off"] .t-matrix i { animation: none; opacity: 0.6; }
 .row-add:hover { background: var(--quiet-hover) !important; color: var(--text-primary) !important; }
 
 /* on and partly-on rows list first, with a hairline above the first off one */
-.lo-row .fp-lead .lo-on-dot { margin: 0; vertical-align: middle; transition: background-color 0.15s ease, box-shadow 0.15s ease; }
+
 .lo-row.is-some .fp-row { color: var(--text-primary) !important; }
 .lo-row.is-empty .fp-label { opacity: 0.55; }
 .lo-row .fp-row:disabled { cursor: progress; }
-.lo-row .fp-lead.is-busy .lo-on-dot { animation: lo-busy 0.9s ease-in-out infinite alternate; }
-@keyframes lo-busy { to { opacity: 0.25; } }
-html[data-motion="off"] .lo-row .fp-lead.is-busy .lo-on-dot { animation: none; }
+
 .lo-row.is-first-off { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--panel-border); }
 .lo-row .fp-row[aria-pressed="true"]:not(:hover) { background: transparent !important; }
 .lo-row > .lo-hover { display: inline-flex; opacity: 0; transition: opacity 0.12s ease; } /* keeps its space: the numbers never shift */
@@ -2261,8 +2266,11 @@ html[data-motion="off"] .lo-row .fp-lead.is-busy .lo-on-dot { animation: none; }
 /* the accent dot sits right after the name of a mod that is on */
 .on-dot { flex: none; align-self: center; display: inline-block; width: 8px; height: 8px; margin-left: 8px; border-radius: 50%; background: var(--accent-primary); }
 .mod-row-main .on-dot { margin-left: 4px; }   /* + the row's 2px gap: 6px from the name, as in the VFX Updater */
-.lo-media-label { opacity: 0; transition: opacity 0.15s ease; }
-.lo-media:hover .lo-media-label, .lo-media:focus-within .lo-media-label { opacity: 1; }
+/* The preview button can keep focus after a click. Only the pointer reveals the badge. */
+.lo-renderers { opacity: 0; pointer-events: none; }
+.lo-media:hover .lo-renderers { opacity: 1; transition: opacity 0.15s ease; }
+/* Keep the slide name for assistive technology without flashing it on pointer exit. */
+.lo-card .lo-media-label { opacity: 0; pointer-events: none; }
 /* one line keeps every card the same height, including the New loadout card */
 .lo-card-meta { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Capture dialog: the + between keys in the step text's color (the dialog's steps are one color) */
@@ -2637,7 +2645,7 @@ html[data-motion] .hold-delete.holding::after { transition-duration: 2s !importa
 .lo-screen .lo-grid { zoom: var(--lo-card-zoom, 1); }
 /* a counter zoom keeps the words at 80% of their size when a card is zoomed far out */
 :is(.lo-screen .lo-grid, .lo-drag-ghost-inner) :is(.lo-card-name h3, .lo-card-meta, .lo-skel-label, .lo-media-arrow,
-  .lo-media-label, .lo-media-mute, .lo-card-placeholder:not(.lo-card-caption) > span) { zoom: max(1, calc(0.8 / var(--lo-card-zoom, 1))); }
+  .lo-media-label, .lo-media-mute, .lo-renderers, .ct-btn, .lo-card-placeholder:not(.lo-card-caption) > span) { zoom: max(1, calc(0.8 / var(--lo-card-zoom, 1))); }
 /* "Nothing to render" stays readable on small cards: both lines undo most of the card size (85%), not only the title */
 :is(.lo-screen .lo-grid, .lo-drag-ghost-inner) .lo-card-placeholder:not(.lo-card-caption) > svg { zoom: max(1, calc(0.8 / var(--lo-card-zoom, 1))); }   /* the icon shrinks no further than the words */
 .lo-zoom { display: inline-flex; align-items: center; gap: 2px; margin-right: 8px; }
@@ -2790,14 +2798,31 @@ html.is-dragging-mods .folder-tree .node-content { transition: background-color 
 /* Redo and Edit text sit in the bottom left on hover (the page shows no type tag) */
 .lo-media-gen { position: absolute; bottom: 6px; left: 6px; right: 40px; z-index: 2; display: flex; opacity: 0; transition: opacity 0.15s ease; }
 /* No type tag on a loadout's page, and none on any card while a new preview renders */
-.lp-media .lo-media-label { display: none !important; }
+.lo-media-label { gap: 6px; max-width: calc(100% - 46px); }
+.lo-renderers { --mark-inset: 6px; position: absolute; left: var(--mark-inset); top: var(--mark-inset); display: flex; gap: 4px; z-index: 2; }
+/* Concentric with the card, allowing for its 1px border. */
+.lo-media :is(.lo-renderer, .lo-media-arrow, .lo-media-mute, .ct-btn) {
+  display: grid; place-items: center; box-sizing: border-box;
+  width: 28px !important; height: 28px !important; min-width: 0 !important; padding: 0 !important;
+  border-radius: calc(var(--lo-card-radius, 12px) - 7px) !important;
+  background: rgba(10, 11, 14, .72) !important; color: #fff !important;
+  border: 1px solid rgba(255, 255, 255, .16) !important;
+}
+.lo-media :is(.lo-media-arrow, .lo-media-mute, .ct-btn):hover { background: rgba(10, 11, 14, .92) !important; }
+.lo-media :is(.lo-media-arrow, .lo-media-mute, .ct-btn) svg { width: 16px !important; height: 16px !important; }
+.lo-media .lo-media-arrow.is-prev { left: 6px; }
+.lo-media .lo-media-arrow.is-next { right: 6px; }
+.lo-slide-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lp-media .lo-media-label { display: none; }
 .lo-media.is-running .lo-media-label, .lo-media.is-queued .lo-media-label { display: none; }
 .lo-media:hover .lo-media-gen, .lo-media-gen:focus-within { opacity: 1; }   /* Stop too shows only on hover while a preview renders */
 .lo-media-chip { display: inline-flex !important; align-items: center; gap: 8px; min-width: 0; height: 28px !important; min-height: 0 !important;
   padding: 0 12px !important; border-radius: 999px !important; font-size: var(--fs-small) !important; font-weight: 500 !important; white-space: nowrap;
   background: rgba(10, 11, 14, 0.72) !important; border: 1px solid rgba(255, 255, 255, 0.12) !important; color: var(--text-primary) !important; }
 .lo-media-chip:hover { background: rgba(10, 11, 14, 0.9) !important; }
-.lo-media-chip svg.lucide { width: 12px !important; height: 12px !important; }
+.lo-media :is(.lo-media-chip, .lo-media-mute) svg.lucide {
+  flex: none; width: 16px !important; height: 16px !important; stroke-width: 2; color: inherit !important;
+}
 .lo-media-chip .bulk-num { display: none; }
 .lo-media-gen { gap: 6px; flex-direction: column; align-items: flex-start; }   /* Rotate in 3D above Regenerate: side by side they overlapped on narrow cards */
 
@@ -2891,7 +2916,6 @@ html[data-motion="off"] .hdr-count { animation: none; }
 .lo-media:hover .lo-media-mute, .lo-media-mute:focus-visible, .lo-media-mute.is-muted { opacity: 1; }
 .lo-media-mute.is-muted { color: var(--text-secondary) !important; }
 .lo-media-mute:hover { color: #fff !important; background: rgba(10, 11, 14, 0.85) !important; }
-.lo-media-mute svg.lucide { width: 16px !important; height: 16px !important; }
 
 .center-header .header-title h2 { font-size: var(--fs-page) !important; font-weight: 600 !important; letter-spacing: -0.01em; }
 .settings-content .setting-section h3 { font-size: var(--fs-group) !important; letter-spacing: -0.01em !important; margin-bottom: 4px !important; }
@@ -3503,6 +3527,10 @@ html[data-toasts-held] .toast-container { display: none; }   /* the welcome flow
 .v3d-canvas { cursor: grab; opacity: 0; transition: opacity var(--reveal-dur) var(--reveal-ease); touch-action: none; }
 .v3d-canvas:active { cursor: grabbing; }
 .v3d.is-ready .v3d-canvas { opacity: 1; }
+.dance-host .v3d-canvas { object-fit: contain; pointer-events: none; transition: none; }
+.dance-host[data-playing] .v3d-canvas { opacity: 1; }
+.dance-host[data-playing] > img { visibility: hidden; }
+.lo-card-image .dance-host > img { object-fit: contain; }
 /* transitions.dev: Texts reveal. Each state's words rise in once */
 .v3d-state { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 18px;
   text-align: center; font-size: var(--fs-small); color: var(--text-secondary); animation: t-rise-in var(--stagger-dur) var(--stagger-ease) backwards; }
@@ -3639,7 +3667,6 @@ html[data-motion="off"] .ms-cell.is-picked .ms-check { animation: none; }
 .lo-home .lo-group-head .lo-icon { width: 36px; height: 36px !important; border-radius: 8px !important; }
 .lo-home .lo-group-fold { width: 36px; height: 36px !important; margin: 0 -8px 0 -12px; border-radius: 8px !important; }
 .lo-group-face { width: 24px; height: 24px; flex: none; border-radius: 50%; object-fit: cover; background: var(--bg-light); }
-.lo-home .lo-group-head.is-hero .lo-group-count { margin-left: 44px; }   /* a collection's 36px pencil and its gap: the count sits as far from the name in both sorts */
 :is(.lo-home, .lo-drag-ghost-inner) .lo-card-title :is(h3, .lo-rename) { font-size: var(--fs-title); }
 /* Loadout cards: the whole card opens the loadout, the pencil shows on hover, and the name and switch sit below the picture
    or, with Over picked in the head, over a fade at the picture's bottom */
@@ -3661,6 +3688,7 @@ html[data-motion="off"] .ms-cell.is-picked .ms-check { animation: none; }
 .lo-card-meta > span:has(+ wbr + .lo-missing) { margin-right: 12px; }   /* the gap trails the first fact, so a wrapped second line starts flush */
 [data-theme="light"] .lo-card-meta .lo-missing { color: #a35d00; }
 .lo-card.is-over :is(.lo-media-label, .lo-media-mute) { top: 6px; bottom: auto; }
+.lo-card.is-over .lo-media-label { top: 38px; }
 .lo-card.is-over .lo-card-placeholder { box-sizing: border-box; padding-bottom: 96px; }   /* centered above the name, not under it */
 .lo-card.is-over:has(.lo-card-placeholder:not(.lo-card-caption)) .lo-card-body { background: none; }   /* a fade only over a picture, never over a plain panel */
 .lo-home .lo-group-rename { height: 36px; font: 600 var(--fs-page)/24px var(--font-primary); letter-spacing: -0.005em; }

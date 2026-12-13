@@ -384,9 +384,9 @@ pub async fn sound_merge_plan(paths: Vec<String>, state: State<'_, Arc<Mutex<cra
 #[tauri::command]
 pub async fn sound_merge_play(path: String, key: String, id: u32) -> Result<tauri::ipc::Response, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let exe = crate::xtra_kit::kit_dir().join("vgmstream").join("vgmstream-cli.exe");
+        let exe = crate::xtra_sounds::vgmstream();
         if !exe.is_file() {
-            return Err("Playing sounds needs the preview kit. Install it in Setup.".to_string());
+            return Err("The sound decoder is missing. Reinstall the app.".to_string());
         }
         let src = sources(&[path]);
         let s = src.first().ok_or("This mod has no sound files.")?;

@@ -39,7 +39,7 @@ const RAIL = [
 const MAX_SECONDS = 30
 const AUDIO = ['wav', 'mp3', 'ogg', 'flac', 'm4a']
 const EMPTY_STATE: State = { names: {}, can_play_original: false }
-const PREVIEW_KIT_HELP = 'Install the preview kit in Setup to preview game sounds.'
+const PREVIEW_KIT_HELP = 'The sound decoder is missing. Reinstall the app or install the optional kit in Setup.'
 
 const norm = (s: string) => s.toLowerCase().replace(/\.[a-z0-9]+$/, '').replace(/[^a-z0-9]/g, '')
 const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p
@@ -639,7 +639,7 @@ export default function SoundsScreen({ alert, blocked, mods, folder, onInstall, 
                 <span className="snd-text">
                   <span className="snd-name">{s.name}{q && <span className="snd-in"> · {groupOf(s)}</span>}</span>
                   {busy ? <span className="snd-hint"><span className="t-shimmer">Reading {busy}</span></span>
-                    : needsKit ? <span className="snd-hint snd-kit-line">In-game sound<button type="button" className="snd-kit-link" onClick={openPreviewSetup} title="Previews need the preview kit">Set up previews</button></span>
+                    : needsKit ? <span className="snd-hint snd-kit-line">In-game sound<button type="button" className="snd-kit-link" onClick={openPreviewSetup} title={PREVIEW_KIT_HELP}>Preview setup</button></span>
                     // transitions.dev: Icon swap. Play becomes Stop from the click on
                     : <button type="button" className={`snd-listen t-icon-swap${name ? ' is-yours' : ''}`} data-state={phase === 'rest' ? 'a' : 'b'} onClick={() => void play(s, kind)}
                       disabled={held || clearing} aria-busy={phase === 'load'} aria-label={previewLabel} title={previewLabel}>

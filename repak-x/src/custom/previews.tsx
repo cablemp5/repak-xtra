@@ -1,7 +1,10 @@
 // repakxtra: mod previews from xtra_previews.rs; one run at a time (the generator holds a lock), later requests queue behind it
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { convertFileSrc, invoke } from '@tauri-apps/api/core'
-import { listen } from '@tauri-apps/api/event'
+import { emit, listen } from '@tauri-apps/api/event'
+import { blenderPreviews, onPreviewChoice } from './uiPrefs'
+import { setPreviewSounds } from './emoteSound'
+import { Dance, dances } from './viewer3d/Dance'
 import { ListPlus, WandSparkles, X } from 'lucide-react'
 import { play } from 'cuelume'
 import { useAlert } from '../components/AlertHandler'
@@ -30,9 +33,12 @@ const pending = new Set<string>()       // mod keys still waiting in the current
 const outcome = new Map<string, string>() // key (mod or set) -> message from its last render
 export type Covers = { covers: string[]; members: string[] | null } // members is null when the render did not record it
 // Mods whose last render had nothing to show, kept across restarts: a loadout of only those counts as done, not missing
-const NONE_KEY = 'repakxtra.previewNone'
+const NONE_KEY = 'repakxtra.previewNoneByRenderer'
+let generatingWithBlender = false
+const noneKey = (key: string, blender: boolean) => (blender ? 'blender:' : 'three:') + key
 const none = new Set<string>((() => { try { return JSON.parse(localStorage.getItem(NONE_KEY) ?? '[]') as string[] } catch { return [] } })())
-const markNone = (key: string, on: boolean) => {
+const markNone = (name: string, on: boolean) => {
+  const key = noneKey(name, generatingWithBlender)
   if (none.has(key) === on) return
   if (on) none.add(key); else none.delete(key)
   try { localStorage.setItem(NONE_KEY, JSON.stringify([...none])) } catch { /* storage full or off: only this session knows */ }
@@ -48,18 +54,16 @@ const showPreviewCover = (setKey: string, show: boolean) => {
   const l = loadoutOf(setKey)
   if (l && l.cover !== 'preview' && (show || pickCover(l, coverFills(l, false)) === null)) patchLoadout(l.id, { cover: 'preview' }, false)
 }
-const covers = new Map<string, Covers & { rev: number }>() // loadout render key -> the mods it shows and the mods it was rendered for
 // entries belong to one revision: a read finishing after its revision changed is dropped, so old images never come back
 const urls = new Map<string, { rev: number; url: string }>() // preview key -> object URL of its PNG
 const urlLoads = new Map<string, { rev: number; p: Promise<string | null | undefined> }>()
-const coverLoads = new Map<string, { rev: number; p: Promise<unknown> }>()
 // Card-sized copies (loadThumb), cached and dropped with the full ones
 const thumbs = new Map<string, { rev: number; url: string }>()
 const thumbLoads = new Map<string, { rev: number; p: Promise<string | null | undefined> }>()
 /** Forget a key's cached image and covers (its revision changed, or it has none now). */
 const dropCached = (key: string) => {
   const u = urls.get(key)
-  if (u) { URL.revokeObjectURL(u.url); videoUrls.delete(u.url); animatedUrls.delete(u.url) }
+  if (u) { URL.revokeObjectURL(u.url); videoUrls.delete(u.url); loopClips.delete(u.url); boosted.delete(u.url); clipStills.delete(u.url); animatedUrls.delete(u.url); dances.delete(u.url) }
   const s = u && coverStills.get(u.url)
   if (s) { URL.revokeObjectURL(s); coverStills.delete(u.url) }
   const t = thumbs.get(key)
@@ -69,8 +73,6 @@ const dropCached = (key: string) => {
   thumbLoads.delete(key)
   urls.delete(key)
   urlLoads.delete(key)
-  covers.delete(key)
-  coverLoads.delete(key)
 }
 /** a run's mods, the loadout's combined render key, a name to show, and force (render even when nothing changed) */
 type Job = { paths: string[]; set?: string; name: string; force?: boolean; show?: boolean; quiet?: boolean } // quiet: ends without a summary or failure toast (a background render)
@@ -82,7 +84,7 @@ const queue: QueuedJob[] = []
 /** deletes renders of loadouts gone for good; one in Recently deleted keeps its render, so Restore brings the picture back */
 const dropLoadoutPreviews = (gone: string[]) => {
   if (!gone.length) return
-  invoke<number>('delete_loadout_previews', { keys: gone }).then(() => { gone.forEach(k => { revs.delete(k); dropCached(k) }); notify() }).catch(() => undefined)
+  invoke<number>('delete_loadout_previews', { keys: gone }).then(() => { void syncPreviewList() }).catch(() => undefined)
 }
 /** The loadout render keys among preview keys, one per loadout (its before picture and other forms fold into it). */
 export const loadoutRenderKeys = (keys: string[]) => [...new Set(keys.filter(k => k.startsWith('loadout-')).map(k => k.split(/[.@]/)[0]))]
@@ -112,13 +114,45 @@ const subscribe = (l: () => void) => { listeners.add(l); return () => listeners.
 /** reads which previews exist; drops the @2 images a run deleted, since nothing else reports them gone */
 let listed = false // the saved previews are known: until then a card with none shows a skeleton, not "No preview yet"
 export const previewsListed = () => listed
-const syncPreviewList = () => invoke<string[]>('list_mod_previews').then(keys => {
-  listed = true
-  const now = new Set(keys)
-  for (const k of [...revs.keys()]) if (k.includes('@') && !now.has(k)) { revs.delete(k); dropCached(k) }
-  keys.forEach(k => { if (!revs.has(k)) revs.set(k, 0) })
-  notify()
-}).catch(() => { listed = true; notify() })
+type Engine = 'three' | 'blender'
+type PreviewFiles = {
+  dir: string
+  files: Record<string, [string, number, (string | null)?, (Engine | null)?]>
+  effects?: Record<string, [string, number]>
+  covers: Record<string, Covers>
+  anim?: Record<string, string[]>
+  audio?: Record<string, [string, string[]]>
+}
+let catalog: PreviewFiles = { dir: '', files: {}, covers: {} }
+let listing = 0
+export const previewEngine = (key: string) => catalog.files[key]?.[3]
+async function syncPreviewList() {
+  const mine = ++listing
+  try {
+    const next = await invoke<PreviewFiles>('list_preview_files', { blender: blenderPreviews() })
+    if (mine !== listing || !next?.files) return
+    for (const k of revs.keys()) {
+      if (!Object.prototype.hasOwnProperty.call(next.files, k)) { revs.delete(k); dropCached(k) }
+    }
+    for (const [k, file] of Object.entries(next.files)) {
+      const prev = catalog.files[k]
+      const prevFx = catalog.effects?.[k]
+      const nextFx = next.effects?.[k]
+      const fxChanged = Boolean(prevFx) !== Boolean(nextFx) || (prevFx && nextFx && (prevFx[0] !== nextFx[0] || prevFx[1] !== nextFx[1]))
+      if (!revs.has(k) || !prev || file.some((part, i) => prev[i] !== part) || fxChanged || next.dir !== catalog.dir) {
+        dropCached(k)
+        revs.set(k, ++lastRev)
+      }
+    }
+    catalog = next
+    setPreviewSounds(next.anim, next.audio)
+  } catch (error) {
+    console.warn('Could not read saved previews', error)
+  } finally {
+    if (mine === listing) { listed = true; notify() }
+  }
+}
+onPreviewChoice(syncPreviewList)
 syncPreviewList()
 /** Refreshes the in-memory preview cache after a Special (!) rename moved files on disk. */
 export const refreshPreviewsAfterRename = (oldKey: string, newKey: string) => refreshPreviewsAfterRenames([[oldKey, newKey]])
@@ -133,17 +167,7 @@ const refreshPreviewsAfterRenames = (pairs: [string, string][]) => {
     dropCached(base)
     for (let n = 2; n <= 8; n++) { const fk = `${base}@${n}`; revs.delete(fk); dropCached(fk) }
   }
-  void invoke<string[]>('list_mod_previews').then(keys => {
-    listed = true
-    const now = new Set(keys)
-    for (const [, newKey] of moved) {
-      for (const k of [newKey, ...[2, 3, 4, 5, 6, 7, 8].map(n => `${newKey}@${n}`)]) {
-        if (now.has(k)) revs.set(k, ++lastRev)
-      }
-    }
-    keys.forEach(k => { if (!revs.has(k)) revs.set(k, 0) })
-    notify()
-  }).catch(() => notify())
+  void syncPreviewList()
 }
 // a scan moved the previews of mods renamed outside the app (spaces to "_", xtra_respace.rs) to their new names
 listen<[string, string][]>('repakxtra-previews-relinked', e => refreshPreviewsAfterRenames(e.payload)).catch(() => undefined)
@@ -156,9 +180,21 @@ export const refreshPreviewsAvailable = () => invoke<boolean>('previews_availabl
 refreshPreviewsAvailable()
 export const usePreviewsAvailable = () => useSyncExternalStore(subscribe, () => available)
 let lastRev = 0 // one counter for every key, so a key deleted and rendered again never gets back a revision it had
+listen<string>('mod-preview-draw', async ({ payload: key }) => {
+  if (!/^draw-[a-f0-9]{32}$/.test(key)) return
+  const event = 'preview-drawn-' + key.slice(5)
+  try {
+    const { drawPoster } = await import('./viewer3d/draw')
+    const rim = await invoke<boolean>('preview_rim_get')
+    await emit(event, await drawPoster('draw:' + key, rim, batch => emit(event, batch)))
+  } catch (error) {
+    await emit(event, { error: 'Three.js could not draw the preview. ' + String(error).slice(0, 300) })
+  }
+}).catch(error => console.error('Preview renderer unavailable', error))
+
 listen<string>('mod-preview-ready', e => {
-  dropCached(e.payload)
-  revs.set(e.payload, ++lastRev)
+  // The catalog owns the filename, tracks and revision. Refresh them together.
+  void syncPreviewList()
   outcome.delete(e.payload)
   markNone(e.payload, false)
   // The loadout's own render is done: its card shows it now, not after the mods it does not cover render one by one
@@ -177,8 +213,7 @@ listen<string>('mod-preview-in', e => { // shown in the loadout's combined rende
   notify()
 }).catch(() => undefined)
 listen<string>('mod-preview-none', e => {
-  dropCached(e.payload)
-  revs.delete(e.payload) // the generator deleted its old image
+  void syncPreviewList()
   if (e.payload.startsWith(previewSetKey(''))) { // a loadout render with nothing to combine: its mods render one by one
     if (active && e.payload === run.set) run.setResult = 'none'
     outcome.delete(e.payload)
@@ -253,7 +288,7 @@ function finish(ok: boolean) {
   notify()
   syncPreviewList()
   startNext()
-  if (!running()) { batchDone = 0; batchMods = 0; batchStart = 0 }
+  if (!running()) { batchDone = 0; batchMods = 0; batchStart = 0; void import('./viewer3d/draw').then(m => m.disposePosterRenderer()).catch(() => undefined) }
 }
 
 export const usePreviewVersion = () => useSyncExternalStore(subscribe, () => version)
@@ -265,53 +300,38 @@ export const isKoPreview = (key: string) => koKeys.has(key)
 /** Key of a loadout's combined character render. */
 export const previewSetKey = (loadoutId: string) => `loadout-${loadoutId}`
 /** a loadout has previews when its combined render or any mod's own exists; VFX, UI or sound-only loadouts never get a combined render */
-export const loadoutHasPreview = (l: { id: string; on: string[] }) => previewMade(l) || noPreviewPossible(l)
+export const loadoutHasPreview = (l: { id: string; on: string[] }) => {
+  const set = previewSetKey(l.id)
+  const covered = new Set(hasPreview(set) ? catalog.covers[set]?.covers : [])
+  const keys = [set, ...l.on.flatMap(namesOf).filter(k => !covered.has(k))].filter(hasPreview)
+  const engine = blenderPreviews() ? 'blender' : 'three'
+  return keys.length ? keys.every(k => isKoPreview(k) || previewEngine(k) === engine) : noPreviewPossible(l)
+}
 /** A loadout's previews exist: its combined render, or any of its mods' own. */
 export const previewMade = (l: { id: string; on: string[] }) => hasPreview(previewSetKey(l.id)) || l.on.some(k => namesOf(k).some(hasPreview))
 /** What a loadout's card shows (loadoutStore.ts pickCover), with its previews as they are now. */
 export const coverOf = (l: Loadout) => pickCover(l, coverFills(l, previewMade(l)))
 /** Every mod of the loadout rendered with nothing to show (sounds, unknown types): there is no preview to make. */
-export const noPreviewPossible = (l: { on: string[] }) => l.on.length > 0 && l.on.every(k => namesOf(k).some(n => none.has(n)))
+export const noPreviewPossible = (l: { on: string[] }) => l.on.length > 0 && l.on.every(k => namesOf(k).some(n => none.has(noneKey(n, blenderPreviews()))))
 /** The preview names a loadout member may be cached under (previews are by file name, which keeps a priority-zero "!"). */
 const namesOf = (k: string) => { const n = memberName(k); return n.startsWith('!') ? [n] : [n, `!${n}`] }
 /** a loadout's combined render, with the mods it shows and was rendered for; undefined until read, once per revision */
 export function useCovers(setKey: string, visible = true): Covers | undefined {
   usePreviewVersion()
-  const rev = visible ? revs.get(setKey) : undefined
-  const cached = covers.get(setKey)
-  useEffect(() => {
-    if (rev === undefined || covers.get(setKey)?.rev === rev || coverLoads.get(setKey)?.rev === rev) return
-    const p: Promise<unknown> = listFor(setKey, rev).then(list => list.covers[setKey] ?? { covers: [], members: null }).then(c => {
-      if (coverLoads.get(setKey)?.p !== p || revs.get(setKey) !== rev) return // dropped or replaced meanwhile
-      coverLoads.delete(setKey)
-      covers.set(setKey, { ...c, rev })
-      notify()
-    }, () => { if (coverLoads.get(setKey)?.p === p) coverLoads.delete(setKey) })
-    coverLoads.set(setKey, { rev, p })
-  }, [setKey, rev])
-  return rev !== undefined && cached?.rev === rev ? cached : undefined
+  return visible && hasPreview(setKey) ? catalog.covers[setKey] : undefined
 }
 
-/** pictures load as files through the asset protocol, never as bytes; the listing is read again when a key is missing or a render made one newer */
-type PreviewFiles = { dir: string; files: Record<string, [string, number]>; covers: Record<string, Covers> }
-let previewFiles: Promise<PreviewFiles> | null = null
-const listFiles = (fresh = false): Promise<PreviewFiles> => {
-  if (fresh || !previewFiles) previewFiles = invoke<PreviewFiles>('list_preview_files').catch(() => { previewFiles = null; return { dir: '', files: {}, covers: {} } })
-  return previewFiles
-}
-const reread = new Map<string, Promise<PreviewFiles>>() // key@rev -> the listing read again for it, shared by every caller
-/** a key the listing lacks, or one rendered this session, reads the listing once more; the change time in the query keeps a new render from being cached */
-const listFor = async (key: string, rev: number) => {
-  const list = await listFiles()
-  if (list.files[key] && rev === 0) return list
-  const k = `${key}@${rev}`
-  if (!reread.has(k)) reread.set(k, listFiles(true))
-  return reread.get(k)!
-}
-const fileOf = async (key: string, rev: number) => {
-  const list = await listFor(key, rev)
+const fileOf = async (key: string) => {
+  const list = catalog
   const f = list.files[key]
-  return f ? { url: `${convertFileSrc(list.dir + '\\' + f[0])}?t=${f[1]}`, name: f[0] } : null
+  if (!f) return null
+  const fx = list.effects?.[key]
+  return {
+    url: `${convertFileSrc(list.dir + '\\' + f[0])}?t=${f[1]}`,
+    name: f[0],
+    dance: f[2],
+    effectsUrl: fx ? `${convertFileSrc(list.dir + '\\' + fx[0])}?t=${fx[1]}` : undefined,
+  }
 }
 const videoUrls = new Set<string>()
 // boosted: the preview boost is drawn into the copy, so the card needs no CSS filter (theme.css pv-kit), one less surface per card
@@ -385,15 +405,24 @@ function loadUrl(key: string, rev: number): Promise<string | null | undefined> {
   if (c?.rev === rev) return Promise.resolve(c.url)
   const f = urlLoads.get(key)
   if (f?.rev === rev) return f.p
-  const p: Promise<string | null | undefined> = fileOf(key, rev).then(async file => {
+  const p: Promise<string | null | undefined> = fileOf(key).then(async file => {
     const stale = () => urlLoads.get(key)?.p !== p || revs.get(key) !== rev
     if (stale()) return undefined // dropped unused
     if (!file) { urlLoads.delete(key); return null }
-    const { url, name } = file
-    if (name.endsWith('.webm')) videoUrls.add(url) // a KO prompt mod's recording
-    if (name.endsWith('.webp')) animatedUrls.add(url) // idlePause.ts shows it still while the window is in the background
+    const { url: stillUrl, name, effectsUrl } = file
+    const url = effectsUrl ?? stillUrl
+    if (effectsUrl) {
+      videoUrls.add(effectsUrl)
+      loopClips.add(effectsUrl)
+      if (!isKoPreview(key)) boosted.add(effectsUrl)
+      clipStills.set(effectsUrl, stillUrl)
+    } else if (name.endsWith('.webm')) {
+      videoUrls.add(url) // a KO prompt mod's recording
+    }
+    if (file.dance) dances.set(url, file.dance)
+    else if (!effectsUrl && name.endsWith('.webp')) animatedUrls.add(url) // idlePause.ts shows it still while the window is in the background
     // a picture made again is decoded first, so it takes the old one's place in the same frame instead of blanking the card
-    if (had.has(key) && !name.endsWith('.webm')) { await decode(url); if (stale()) return undefined }
+    if (had.has(key) && !effectsUrl && !name.endsWith('.webm')) { await decode(url); if (stale()) return undefined }
     urlLoads.delete(key)
     had.add(key)
     urls.set(key, { rev, url })
@@ -407,9 +436,10 @@ function loadUrl(key: string, rev: number): Promise<string | null | undefined> {
   return p
 }
 /** a looping clip kept in Cache storage under the picture's SHA-1, width and boost, so a re-made preview never gets an old clip */
-const CLIPS = 'repakxtra-clips-3' // cache version: 3 means at most 30 frames a second (thumbWorker.ts CLIP_FPS); older versions are made again
+const CLIPS = 'repakxtra-clips-3' // Material clips have a separate key so ordinary cards keep their cached copies.
 for (const old of ['repakxtra-clips-1', 'repakxtra-clips-2']) void globalThis.caches?.delete(old).catch(() => undefined) // the 60 a second ones: never read again
 const CLIPS_MOST = 300 // past this many, the 50 kept longest ago go
+const STILLS_MOST = 600 // still thumbnails are tiny (~15-30 KB each), keep more so large libraries stay hot
 /** card width in 32 px steps, max 400: wider decoded pixels nobody sees. shortcut: read when made, a zoom keeps old clips until next launch */
 const clipWidth = () => {
   const card = document.querySelector('.lo-card-image')?.clientWidth ?? 0
@@ -431,8 +461,9 @@ async function keptCopy(hash: string | undefined, width: number, boost: string, 
   const clip = await make()
   if (clip && cache) {
     const c = cache
+    const limit = still ? STILLS_MOST : CLIPS_MOST
     void c.put(name, new Response(clip, { headers: { 'content-type': clip.type || (still ? 'image/webp' : 'video/webm') } }))
-      .then(() => c.keys()).then(keys => { if (keys.length > CLIPS_MOST) return Promise.all(keys.slice(0, 50).map(k => c.delete(k))) })
+      .then(() => c.keys()).then(keys => { if (keys.length > limit) return Promise.all(keys.slice(0, 50).map(k => c.delete(k))) })
       .catch(() => undefined)
   }
   return clip
@@ -448,37 +479,69 @@ function loadThumb(key: string, rev: number): Promise<string | null | undefined>
   if (f?.rev === rev) return f.p
   const again = had.has(key) // a replacement: its card-sized copy is decoded before it is handed over too
   const p: Promise<string | null | undefined> = loadUrl(key, rev).then(async full => {
-    if (!full || videoUrls.has(full)) return full
+    if (!full || videoUrls.has(full) || dances.has(full)) {
+      if (thumbLoads.get(key)?.p !== p || revs.get(key) !== rev) return undefined
+      thumbLoads.delete(key)
+      if (full) thumbs.set(key, { rev, url: full })
+      return full
+    }
     let url = full
     try {
-      const blob = await (await fetch(full)).blob()
-      const head = new Uint8Array(await blob.slice(0, 21).arrayBuffer())
-      // an animated WebP would freeze as its first-frame copy, so the full one plays and its first-frame copy holds while the grid scrolls
-      const animated = new TextDecoder().decode(head.subarray(12, 16)) === 'VP8X' && (head[20] & 0x02) !== 0
+      const entry = typeof catalog !== 'undefined' ? catalog.files[key] : undefined
       const boost = isKoPreview(key) ? '' : BOOST // a kit render: the boost its picture gets is drawn into the copy
-      const hash = animated ? await fingerprint(blob).catch(() => undefined) : undefined
-      const width = animated ? clipWidth() : 0
-      const clip = animated ? keptCopy(hash, width, boost, () => smallClipAway(blob, width, boost)).catch(() => null) : null
-      const make = () => smallCopyAway(blob, THUMB_W, animated, animated ? '' : boost)
-      const small = animated ? await keptCopy(hash, THUMB_W, '', make, true) : await make()
-      if (small) {
-        const copy = URL.createObjectURL(small)
-        if (!animated) { url = copy; if (boost) boosted.add(copy) }
-        else if (urls.get(key)?.url === full) { coverStills.set(full, copy); url = copy; void decode(copy) }
-        else URL.revokeObjectURL(copy) // the preview changed meanwhile
+      // Still PNGs: look up persisted card-sized thumbnail by [relativePath, mtime] before fetching the full PNG.
+      if (entry && !entry[0].endsWith('.webp')) {
+        const stillKey = `still-${encodeURIComponent(entry[0])}-${entry[1]}`
+        const small = await keptCopy(stillKey, THUMB_W, boost, async () => {
+          const blob = await (await fetch(full)).blob()
+          return smallCopyAway(blob, THUMB_W, false, boost)
+        }, true)
+        if (small) {
+          const copy = URL.createObjectURL(small)
+          url = copy
+          if (boost) boosted.add(copy)
+        }
+      } else {
+        const blob = await (await fetch(full)).blob()
+        const head = new Uint8Array(await blob.slice(0, 21).arrayBuffer())
+        // an animated WebP would freeze as its first-frame copy, so the full one plays and its first-frame copy holds while the grid scrolls
+        const animated = new TextDecoder().decode(head.subarray(12, 16)) === 'VP8X' && (head[20] & 0x02) !== 0
+        const effects = animated && previewEngine(key) === 'three' && !isKoPreview(key)
+        // Play the same source as the detail page while a long effect is hashed and converted.
+        if (effects) {
+          if (thumbLoads.get(key)?.p !== p || revs.get(key) !== rev) return undefined
+          thumbs.set(key, { rev, url: full })
+          notify()
+        }
+        const hash = animated ? await fingerprint(blob).catch(() => undefined) : undefined
+        const width = animated ? clipWidth() : 0
+        const clipHash = effects && hash ? `effects60-${hash}` : hash
+        const clip = animated ? keptCopy(clipHash, width, boost, () => smallClipAway(blob, width, boost, effects)).catch(() => null) : null
+        const make = () => smallCopyAway(blob, THUMB_W, animated, animated ? '' : boost)
+        const small = animated ? await keptCopy(hash, THUMB_W, '', make, true) : await make()
+        if (small) {
+          const copy = URL.createObjectURL(small)
+          if (!animated) { url = copy; if (boost) boosted.add(copy) }
+          else if (urls.get(key)?.url === full) {
+            coverStills.set(full, copy)
+            if (!effects) url = copy
+            void decode(copy)
+          }
+          else URL.revokeObjectURL(copy) // the preview changed meanwhile
+        }
+        // an animated one also gets a card-sized looping video, kept between launches: making them all took 15 s of each launch
+        if (clip) void p.then(ready => ready ? clip : undefined).then(clip => {
+          if (clip === undefined) return
+          if (thumbs.get(key)?.url !== url || revs.get(key) !== rev) return
+          if (!clip) { thumbs.set(key, { rev, url: full }); notify(); return }
+          const u = URL.createObjectURL(clip)
+          videoUrls.add(u); loopClips.add(u); if (boost) boosted.add(u)
+          const still = coverStills.get(full)
+          if (still) clipStills.set(u, still)
+          thumbs.set(key, { rev, url: u })
+          notify()
+        }, () => undefined)
       }
-      // an animated one also gets a card-sized looping video, kept between launches: making them all took 15 s of each launch
-      if (clip) void p.then(ready => ready ? clip : undefined).then(clip => {
-        if (clip === undefined) return
-        if (thumbs.get(key)?.url !== url || revs.get(key) !== rev) return
-        if (!clip) { thumbs.set(key, { rev, url: full }); notify(); return }
-        const u = URL.createObjectURL(clip)
-        videoUrls.add(u); loopClips.add(u); if (boost) boosted.add(u)
-        const still = coverStills.get(full)
-        if (still) clipStills.set(u, still)
-        thumbs.set(key, { rev, url: u })
-        notify()
-      }, () => undefined)
     } catch { /* the full picture then */ }
     if (again) await decode(url)
     if (thumbLoads.get(key)?.p !== p || revs.get(key) !== rev) { if (url !== full) { URL.revokeObjectURL(url); boosted.delete(url) } return undefined }
@@ -511,15 +574,15 @@ export function usePreviewUrl(key: string | undefined, thumb = false) {
   usePreviewVersion()
   const rev = key !== undefined ? revs.get(key) : undefined
   const cached = cachedPreviewUrl(key, thumb)
-  const [shown, setShown] = useState<{ key?: string; url: string | null }>({ key, url: cached })
+  const [shown, setShown] = useState<{ key?: string; rev?: number; url: string | null }>({ key, rev, url: cached })
   useEffect(() => {
     if (key === undefined || rev === undefined) { setShown({ key, url: null }); return }
     let live = true
-    ;(thumb ? loadThumb : loadUrl)(key, rev).then(url => { if (live && url !== undefined) setShown({ key, url }) })
+    ;(thumb ? loadThumb : loadUrl)(key, rev).then(url => { if (live && url !== undefined) setShown({ key, rev, url }) })
     return () => { live = false }
   }, [key, rev, thumb])
-  // A re-rendered preview keeps showing its last image until the new one is read
-  return cached ?? (shown.key === key && rev !== undefined ? shown.url : null)
+  const keep = shown.url && !shown.url.startsWith('blob:') && !catalog.files[key ?? '']?.[2] && !/\.webm\?/i.test(shown.url)
+  return cached ?? (shown.key === key && rev !== undefined && (rev === shown.rev || keep) ? shown.url : null)
 }
 
 // Only the main window owns the journal. An interrupted job repeats, but finished jobs stay finished.
@@ -651,7 +714,8 @@ const start = async (job: QueuedJob): Promise<string | null> => {
   try {
     asking = true
     earlyDone = null
-    const took = await invoke<boolean>('generate_mod_previews', { jobs: kit, set: job.set ?? null, force: Boolean(job.force) }).finally(() => { asking = false })
+    generatingWithBlender = blenderPreviews()
+    const took = await invoke<boolean>('generate_mod_previews', { jobs: kit, set: job.set ?? null, force: Boolean(job.force), blender: generatingWithBlender }).finally(() => { asking = false })
     if (took) {
       launched = true
       if (earlyDone !== null) finish(earlyDone)
@@ -806,12 +870,12 @@ export function usePreviewFailureToast(alert: ReturnType<typeof useAlert>) {
   }, [alert])
 }
 
-/** stands in for Generate without the kit: one quiet button that points to Setup; a label and a tag did not fit its smallest homes */
+/** A missing reader still leaves cached previews and the optional Blender route available. */
 export function PreviewsUnavailable({ className }: { className: string }) {
   return (
     <button type="button" className={`${className} is-unavailable`} onClick={openPreviewSetup}
-      title="Previews need the preview kit and Blender (both free). Click to set them up in Setup > Mod previews.">
-      <WandSparkles size={16} /><span className="bulk-btn-label">Set up previews</span>
+      title="The preview reader is missing. Reinstall the app, or open Setup for optional Blender previews.">
+      <WandSparkles size={16} /><span className="bulk-btn-label">Preview setup</span>
     </button>
   )
 }
@@ -847,7 +911,7 @@ export function ModPreview({ path, categories = [] }: { path: string; categories
       {threeD && <div className="mod-preview-frame is-3d"><Viewer3D viewKey={key} paths={[path]} name={modStem(path.split(/[\\/]/).pop()!).replace(/_\d+_P$/i, '')} /></div>}
       {!threeD && url && (
         <div className={`mod-preview-frame${forms.length ? ' has-forms' : ''}`}>
-          {isVideoPreview(url) ? <BeatVideo src={url} beat={KO_BEAT} /> : <img className={isKoPreview(key) ? undefined : 'pv-kit'} src={url} alt="Generated preview" onLoad={revealOnLoad} crossOrigin="anonymous" />}
+          {dances.has(url) ? <Dance key={url} src={url} /> : isLoopClip(url) ? <video className={isBoosted(url) ? undefined : 'pv-kit'} src={url} poster={clipStill(url)} autoPlay loop muted playsInline crossOrigin="anonymous" /> : isVideoPreview(url) ? <BeatVideo src={url} beat={KO_BEAT} /> : <img className={isKoPreview(key) ? undefined : 'pv-kit'} src={url} alt="Generated preview" onLoad={revealOnLoad} crossOrigin="anonymous" />}
           {forms.map(k => <FormImage key={k} k={k} />)}
         </div>
       )}
@@ -870,6 +934,8 @@ export function ModPreview({ path, categories = [] }: { path: string; categories
 /** Another form's image beside the first in the details panel. */
 function FormImage({ k }: { k: string }) {
   const src = usePreviewUrl(k)
+  if (src && dances.has(src)) return <Dance key={src} src={src} />
+  if (src && isLoopClip(src)) return <video className={isBoosted(src) ? undefined : 'pv-kit'} src={src} poster={clipStill(src)} autoPlay loop muted playsInline crossOrigin="anonymous" />
   return src ? <img className={isKoPreview(k) ? undefined : 'pv-kit'} src={src} alt="Generated preview, another form" onLoad={revealOnLoad} crossOrigin="anonymous" /> : null
 }
 

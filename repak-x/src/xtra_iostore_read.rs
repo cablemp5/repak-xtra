@@ -1024,6 +1024,10 @@ fn oodle_files() -> Vec<PathBuf> {
     out
 }
 
+pub(crate) fn verified_oodle() -> Option<PathBuf> {
+    oodle_files().into_iter().find(|path| known_oodle(path))
+}
+
 fn known_oodle(path: &Path) -> bool {
     use sha2::{Digest, Sha256};
     let Ok(bytes) = std::fs::read(path) else { return false };

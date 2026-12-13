@@ -164,6 +164,20 @@ export const setSoundChoice = (c: SoundChoice) => {
 export const useUiPref = (key: string) => useSyncExternalStore(subscribe, () => isOn(key))
 /** Broken mod warnings are on (Settings > On each mod): read where a hook cannot be (runChanges' toasts). */
 export const brokenShown = () => isOn('broken')
+export function onPreviewChoice(change: () => void) {
+  let last = blenderPreviews()
+  return subscribe(() => {
+    const current = blenderPreviews()
+    if (current !== last) { last = current; change() }
+  })
+}
+export const blenderPreviews = () => isOn('blender-previews')
+export const previewChoice = () => savedItem(storageKey('blender-previews'))
+export const usePreviewChoice = () => useSyncExternalStore(subscribe, previewChoice)
+// Only '1' selects Blender. 'auto' uses Three.js immediately and keeps the upgrade notice until acknowledged.
+export function upgradePreviewRenderer() {
+  if (previewChoice() === null) update(storageKey('blender-previews'), 'auto')
+}
 
 /** a show/hide flip says so in a toast, and that toast's Undo flips it back */
 export const PREF_TOGGLED = 'repakxtra-pref-toggled'

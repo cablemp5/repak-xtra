@@ -26,7 +26,7 @@ fn blender_setting() -> PathBuf {
 }
 
 /// The kit's version from its kit.json, when a complete kit is installed.
-fn installed(dir: &Path) -> Option<String> {
+pub(crate) fn installed(dir: &Path) -> Option<String> {
     if !dir.join(r"python\python.exe").exists() || !dir.join(r"previews\mod_previews.py").exists() {
         return None;
     }

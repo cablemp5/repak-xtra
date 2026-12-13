@@ -1,3 +1,4 @@
+import { blenderPreviews } from '../uiPrefs'
 // repakxtra: Rotate in 3D: a button that swaps a mod's preview for its model in 3D, loaded through the preview kit's export
 import { useEffect, useRef, useState, type MutableRefObject } from 'react'
 import { createPortal } from 'react-dom'
@@ -95,7 +96,7 @@ export function Viewer3D({ viewKey, paths, set, control, hint = true, name, onRe
       if (state === 'overridden' && attempt === 0) { setPhase('overridden'); return }
       setPhase('making')
       void import('./scene').catch(() => undefined) // three.js fetched and parsed while the kit makes the model, not after
-      const made = await invoke<string>('generate_mod_viewer', { paths, set: set ?? null })
+      const made = await invoke<string>('generate_mod_viewer', { paths, set: set ?? null, blender: blenderPreviews() })
       if (!live) return
       if (made === 'ready') return open()
       if (made.startsWith('skin:')) { // a skin table swap: the game skin it puts on, exported like Default skin
@@ -185,7 +186,7 @@ export function Viewer3D({ viewKey, paths, set, control, hint = true, name, onRe
         <div className="v3d-loading">
           <ProgressLoader key={showAlt ? 'alt' : 'mod'} title={showAlt ? 'Opening the default skin in 3D' : name ? `Opening ${name} in 3D` : 'Opening the model in 3D'}
             pct={pct} next={shown === 'loading' ? undefined : Math.min(...Object.values(PCT).filter(v => v > pct))}
-            step={shown === 'loading' ? text || 'Loading the model' : step || (shown === 'making' ? 'Starting the preview kit' : 'Looking for the 3D files')} />
+            step={shown === 'loading' ? text || 'Loading the model' : step || (shown === 'making' ? 'Starting the preview reader' : 'Looking for the 3D files')} />
         </div>
       )}
       {shown === 'overridden' && (

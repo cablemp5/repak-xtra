@@ -1,4 +1,6 @@
 import ConfirmRow from './ConfirmRow'
+import { blenderPreviews, useUiPref } from './uiPrefs'
+import { PreviewWarning, RendererOptions, useBlenderCheck } from './PreviewEngine'
 import { LOADER_NAME, LOADER_PAK, APP_NAME } from './edition'
 // repakxtra: Setup, what the game needs to load mods. The signature bypass ships inside the app; Galacta comes from GitHub
 import { useEffect, useRef, useState } from 'react'
@@ -121,12 +123,17 @@ const PartMark = ({ ok }: { ok: boolean }) => (
 
 
 /** repakxtra: the preview kit's two parts (kit and Blender) are one row each; one main button sets up what is missing */
-function PreviewKitCard({ alert, primary, onNeedsAction }: { alert: Alert; primary: boolean; onNeedsAction?: (needs: boolean) => void }) {
+function PreviewKitCard({ alert, primary, onNeedsAction, onDone }: { alert: Alert; primary: boolean; onNeedsAction?: (needs: boolean) => void; onDone?: () => void }) {
   const k = usePreviewKit(alert)
-  const { kit, latest, busy, update } = k
+  const { checking, choose, error, clearError } = useBlenderCheck(onDone)
+  const selected = useUiPref('blender-previews')
+  const [requested, setRequested] = useState(Boolean(onDone))
+  const showBlender = selected || requested
+  const { kit, latest, update } = k
+  const busy = checking ? 'doctor' : k.busy
   const [notes, setNotes] = useState<string | null>(null)
   const [asking, setAsking] = useState(false)
-  useEffect(() => { k.peek() }, [])   // the newest kit and its notes, so Set up says what it gets
+  useEffect(() => { if (showBlender) k.peek() }, [showBlender])
   const fromFile = async () => {
     const f = await pickFile({ title: 'The preview kit zip', filters: [{ name: 'Preview kit', extensions: ['zip'] }] }).catch(() => null)
     if (typeof f === 'string') k.install(f)
@@ -136,9 +143,11 @@ function PreviewKitCard({ alert, primary, onNeedsAction }: { alert: Alert; prima
     if (typeof f === 'string') k.pickBlender(f)
   }
   const ready = Boolean(kit?.version && kit?.blender)
-  const chip = !kit ? 'Checking…' : ready ? (update ? 'Update available' : latest ? 'Up to date' : 'Installed') : 'Not set up'
   const missing = kit && !ready
-  useEffect(() => { onNeedsAction?.(Boolean(missing || update)) }, [missing, update, onNeedsAction])
+  const failed = !!error || k.doctor?.ok === false
+  const chip = !kit || checking ? 'Checking…' : missing ? 'Needs setup'
+    : failed ? 'Check failed' : update ? 'Update available' : selected ? 'In use' : 'Installed'
+  useEffect(() => { onNeedsAction?.(selected && Boolean(missing || update)) }, [selected, missing, update, onNeedsAction])
   const kitOk = Boolean(kit?.version)
   const from = kit?.source === 'github' ? 'Downloaded from GitHub' : kit?.source === 'file' ? 'Loaded from a file' : null
   const size = latest?.size ? Math.round(latest.size / 1048576) : null
@@ -150,10 +159,18 @@ function PreviewKitCard({ alert, primary, onNeedsAction }: { alert: Alert; prima
     <section className="su-card su-previews">
       <div className="su-card-head">
         <div>
-          <h3>Mod previews</h3>
-          <p>Renders of each mod and loadout, made on this PC. Needs two free parts: the preview kit and Blender.</p>
+          <h3>Preview renderer</h3>
+          <p>{showBlender && !selected ? 'Three.js stays active until Blender passes its check.' :
+            `${selected ? 'Blender' : 'Built-in Three.js'} creates new previews. Both versions are kept.`}</p>
         </div>
-        <span className={`su-chip ${update ? 'is-update' : ready ? (latest ? 'is-current' : 'is-installed') : 'is-missing'}`}>{chip}</span>
+      </div>
+      <RendererOptions blender={showBlender} checking={Boolean(busy)} ready={ready}
+        onThree={() => { setRequested(false); setAsking(false); clearError() }}
+        choose={() => { setRequested(true); if (ready) void choose() }} />
+      {showBlender && <>
+      <div className="su-card-head">
+        <div><h3>Blender setup</h3><p>Only Blender needs the two parts below.</p></div>
+        <span className={`su-chip ${failed ? 'is-warn' : update ? 'is-update' : ready ? (latest ? 'is-current' : 'is-installed') : 'is-missing'}`}>{chip}</span>
       </div>
       <ul className="su-parts">
         <li className="su-part">
@@ -193,18 +210,21 @@ function PreviewKitCard({ alert, primary, onNeedsAction }: { alert: Alert; prima
       {(kit && !kit.blender || installingBlender) && <BlenderTrust />}
       <KitTrack plan={k.plan} p={k.progress} done={k.finished ?? undefined} />
       {k.beside && <KitTrack plan={['Blender']} p={k.beside} />}
-      <DoctorProblems d={k.doctor} />
-      {(missing || update || (k.doctor?.ok && !busy && !k.finished)) && <div className="su-actions">
+      {error ? <PreviewWarning>{error}</PreviewWarning> : <DoctorProblems d={k.doctor} />}
+      <div className="su-actions">
+        {ready && !selected && !checking && <button type="button" className={mainBtn(primary)} disabled={Boolean(busy)} onClick={choose}>Use Blender</button>}
         {(missing || update) && (
           <button type="button" className={mainBtn(primary)} disabled={Boolean(busy) || (!kit?.version && latest === null)} onClick={() => k.setUp()}
             title={update ? 'Downloads the newest kit from GitHub' : 'Installs what is missing: the kit (from GitHub) and Blender (with winget), then checks this PC'}>
-            {busy === 'setup' ? (k.beside ? 'Installing kit and Blender…' : installingBlender ? 'Installing Blender…' : k.progress ? 'Installing kit…' : 'Setting up…') : busy === 'blender' ? 'Installing Blender…' : update ? `Update to v${latest!.version}` : 'Set up previews'}
+            {busy === 'setup' ? (k.beside ? 'Installing kit and Blender…' : installingBlender ? 'Installing Blender…' : k.progress ? 'Installing kit…' : 'Setting up…') : busy === 'blender' ? 'Installing Blender…'
+              : !kit?.blender ? (!kitOk ? 'Install kit and Blender' : update ? 'Update kit and install Blender' : 'Install Blender')
+              : update ? `Update to v${latest!.version}` : 'Install preview kit'}
           </button>
         )}
-        {k.doctor?.ok && !busy && !k.finished && <span className="su-meta su-ok">This PC can make previews</span>}{/* not twice: the finished line says it first */}
-      </div>}
+      </div>
       {notes && latest && <Changelog product="Preview kit" g={{ latest: `v${latest.version}`, published: latest.published, notes: latest.notes, url: latest.url }}
         title={notes} onClose={() => setNotes(null)} />}
+      </>}
     </section>
   )
 }
@@ -469,7 +489,7 @@ export function SetupPanel({ alert, onClose, focus, gamePath, onPickInstall }: {
             )}
           </section>
 
-          <PreviewKitCard alert={alert} primary={!bypassNext && !galactaNext} onNeedsAction={setPreviewNext} />
+          <PreviewKitCard alert={alert} primary={previewNext && !bypassNext && !galactaNext} onNeedsAction={setPreviewNext} />
 
           {/* repakxtra: optional tools under what every player needs, folded away (Progressive Disclosure) */}
           <button type="button" className="su-group" aria-expanded={advanced} onClick={() => setAdvanced(v => !v)}>
@@ -495,6 +515,22 @@ export function SetupPanel({ alert, onClose, focus, gamePath, onPickInstall }: {
 }
 
 let startupChecked = false
+function BlenderDialog({ alert, onClose }: { alert: Alert; onClose: () => void }) {
+  const trap = useDialogFocus(true, onClose)
+  return createPortal(
+    <div className="modal-overlay su-changelog-overlay" onClick={onClose}>
+      <motion.div ref={trap.ref} onKeyDown={trap.onKeyDown} tabIndex={-1} className="modal-content su-modal" role="dialog" aria-modal="true" aria-label="Mod setup" onClick={e => e.stopPropagation()}
+        initial={{ opacity: 0, scale: 0.97 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.15 }}>
+        <div className="modal-header">
+          <h2>Mod setup</h2>
+          <button className="modal-close" onClick={onClose} aria-label="Close">×</button>
+        </div>
+        <div className="modal-body su-body"><PreviewKitCard alert={alert} primary onDone={onClose} /></div>
+      </motion.div>
+    </div>, document.querySelector('.app') ?? document.body,
+  )
+}
+
 let bypassToastShown = false
 
 /** Header button. Shows a dot when the bypass is missing or Galacta has an update, and checks once at start. */
@@ -544,8 +580,9 @@ export default function SetupButton({ alert, gamePath, onPickInstall }: { alert:
       })
     }).catch(() => {})   // offline: no update check, no noise
     // An installed preview kit with a newer release: the same kind of toast, opening Setup at its card
+    if (!blenderPreviews()) return
     Promise.all([invoke<{ version: string | null }>('preview_kit_status'), invoke<{ version: string } | null>('preview_kit_latest')]).then(([k, r]) => {
-      if (!k.version || !r || !isNewerKit(r.version, k.version)) return
+      if (!blenderPreviews() || !k.version || !r || !isNewerKit(r.version, k.version)) return
       setAttention(true)
       const id = alert.info('Preview kit update', `Kit v${r.version} is out (you have v${k.version}).`, {
         duration: 12000,
@@ -559,7 +596,9 @@ export default function SetupButton({ alert, gamePath, onPickInstall }: { alert:
       <button type="button" className="btn-settings su-btn" data-tour="setup-btn" data-hotkey="Ctrl+S" onClick={() => setOpen(true)} title="What the game needs to load mods" aria-label={attention || warn ? "Setup, needs attention" : "Setup"}>
         <Wrench size={16} /> <span className="hdr-label">Setup</span> {(attention || warn) && <i className={`su-dot${warn ? ' is-warn' : ''}`} aria-label="Needs attention" />}
       </button>
-      {open && <SetupPanel alert={alert} focus={focus} gamePath={gamePath} onPickInstall={onPickInstall} onClose={() => { setOpen(false); setFocus(null); recheck(); checkLoader() }} />}
+      {open && (focus === 'blender'
+        ? <BlenderDialog alert={alert} onClose={() => { setOpen(false); setFocus(null) }} />
+        : <SetupPanel alert={alert} focus={focus} gamePath={gamePath} onPickInstall={onPickInstall} onClose={() => { setOpen(false); setFocus(null); recheck(); checkLoader() }} />)}
     </>
   )
 }

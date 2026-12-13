@@ -70,7 +70,7 @@ const DECOR = /^(rainbow-scroll|heartbeat|dropzone-|border-beam-|aurora-text-flo
 
 function update() {
   if (isIdle()) {
-    document.querySelectorAll('video').forEach(v => { if (v.loop && !v.paused) { v.pause(); videos.add(v) } })
+    document.querySelectorAll('video').forEach(v => { if (v.loop && !v.paused && !v.closest('.dance-host')) { v.pause(); videos.add(v) } })
     document.querySelectorAll('img').forEach(img => void freeze(img))
     document.getAnimations().forEach(a => {
       // Not one under the pointer: pause() and play() pin a CSS animation's state, and the hero art drift runs on hover only
@@ -131,19 +131,32 @@ const inView = new IntersectionObserver(entries => {
 }, { rootMargin: '200px' })
 window.addEventListener('scroll', () => settleIn(150), { capture: true, passive: true })
 
-// a card's clip draws onto a canvas, since a page video cost a scroll its frames; each screen frame draws the current one
-const canvasOf = (v: HTMLVideoElement) => (v.previousElementSibling instanceof HTMLCanvasElement ? v.previousElementSibling : null)
+// a card's clip draws onto a canvas, since a page video cost a scroll its frames; repaint only when a new video frame lands
+const targetCache = new WeakMap<HTMLVideoElement, { c: HTMLCanvasElement; g: CanvasRenderingContext2D }>()
+const lastPaintedTime = new WeakMap<HTMLVideoElement, number>()
+const targetOf = (v: HTMLVideoElement) => {
+  const hit = targetCache.get(v)
+  if (hit && hit.c.isConnected && hit.c === v.previousElementSibling) return hit
+  const c = v.previousElementSibling instanceof HTMLCanvasElement ? v.previousElementSibling : null
+  const g = c?.getContext('2d') ?? null
+  if (!c || !g) return null
+  const entry = { c, g }
+  targetCache.set(v, entry)
+  return entry
+}
+const canvasOf = (v: HTMLVideoElement) => targetOf(v)?.c ?? (v.previousElementSibling instanceof HTMLCanvasElement ? v.previousElementSibling : null)
 const paint = (v: HTMLVideoElement) => {
-  const c = canvasOf(v)
-  if (!c || v.readyState < 2) return
+  const t = targetOf(v)
+  if (!t || v.readyState < 2) return
+  const { c, g } = t
   if (c.width !== v.videoWidth || c.height !== v.videoHeight) { c.width = v.videoWidth; c.height = v.videoHeight }
-  const g = c.getContext('2d')
-  if (!g) return
   g.globalCompositeOperation = 'copy' // a video with transparency: the frame before must not show through
   g.drawImage(v, 0, 0)
+  lastPaintedTime.set(v, v.currentTime)
   if (!c.classList.contains('is-drawn')) c.classList.add('is-drawn') // from now its still is hidden (theme.css)
 }
-const clips = new Set<HTMLVideoElement>() // the videos drawn onto a canvas (data-poster), looping or not
+const clips = new Set<HTMLVideoElement>() // fallback RAF set when requestVideoFrameCallback is unavailable
+const vfcActive = new WeakSet<HTMLVideoElement>()
 let drawing = 0
 const draw = () => {
   drawing = 0
@@ -152,11 +165,26 @@ const draw = () => {
     if (!v.isConnected) { clips.delete(v); continue }
     if (v.paused) continue // out of view, or the window is in the background (settle, update)
     any = true
-    paint(v)
+    if (lastPaintedTime.get(v) !== v.currentTime) paint(v)
   }
   if (any) drawing = requestAnimationFrame(draw) // ends with the last clip that plays
 }
-const follow = (v: HTMLVideoElement) => { clips.add(v); if (!drawing) drawing = requestAnimationFrame(draw) }
+const follow = (v: HTMLVideoElement) => {
+  const rvfc = (v as HTMLVideoElement & { requestVideoFrameCallback?: (cb: () => void) => number }).requestVideoFrameCallback
+  if (typeof rvfc === 'function') {
+    if (vfcActive.has(v)) return
+    vfcActive.add(v)
+    const tick = () => {
+      if (!v.isConnected || v.paused) { vfcActive.delete(v); return }
+      paint(v)
+      rvfc.call(v, tick)
+    }
+    rvfc.call(v, tick)
+    return
+  }
+  clips.add(v)
+  if (!drawing) drawing = requestAnimationFrame(draw)
+}
 // a clip that is not playing still shows where it stands: its first frame once loaded, the frame a seek lands on
 for (const type of ['loadeddata', 'seeked']) document.addEventListener(type, e => {
   if (e.target instanceof HTMLVideoElement && e.target.dataset.poster !== undefined) paint(e.target)
@@ -166,7 +194,7 @@ document.addEventListener('play', e => {
   const v = e.target
   if (!(v instanceof HTMLVideoElement)) return
   if (v.dataset.poster !== undefined) follow(v)
-  if (!v.loop) return
+  if (!v.loop || v.closest('.dance-host')) return
   if (!seen.has(v)) {
     seen.add(v)
     const box = v.parentElement ?? v
