@@ -1,3 +1,4 @@
+- Removed the setting that requested developer tools in release builds
 - Fixed scans missing VFX mods that store numbered package names differently from the game and taught the Mod Updater to correct them
 - Fixed stale VFX checks after game or mod files changed. The Library rescans VFX mods once after upgrading. Older repairs may lose the Updated tag or show Safety unknown until you update them again
 - Removed the yellow dot beside the enabled mod count on Loadouts cards
