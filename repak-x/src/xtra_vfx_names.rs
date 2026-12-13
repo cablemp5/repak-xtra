@@ -184,17 +184,39 @@ fn stock_generation_through(paks: &Path, through: Option<u64>) -> Option<String>
     (!files.is_empty()).then(|| crate::xtra_iostore_read::generation_hash(&files).to_string())
 }
 
+// A drive can round the copied file's timestamp. Accept its local time only after comparing the bytes.
+pub(crate) fn copied_time(from: &Path, to: &Path, len: u64, modified: std::time::SystemTime) -> std::io::Result<std::time::SystemTime> {
+    use crate::xtra_update::sha256_file;
+    use std::io::Error;
+    let stamp = |p: &Path| -> std::io::Result<_> {
+        let m = p.metadata()?;
+        Ok((m.is_file(), m.len(), m.modified()?))
+    };
+    let dest = stamp(to)?;
+    if !dest.0 || dest.1 != len || stamp(from)? != (true, len, modified) {
+        return Err(Error::other("The update changed while it was copied."));
+    }
+    if dest.2 != modified && (sha256_file(from).map_err(Error::other)? != sha256_file(to).map_err(Error::other)?
+        || stamp(from)? != (true, len, modified) || stamp(to)? != dest) {
+        return Err(Error::other("The copied update differs from its source."));
+    }
+    Ok(dest.2)
+}
+
 #[tauri::command]
 pub async fn xtra_vfx_export(source: String, staged_snapshot: String, output_base: String, game_paks: String, game_updated: u64, game_generation: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let out = PathBuf::from(format!("{output_base}.utoc"));
         let io = |e: std::io::Error| e.to_string();
         crate::xtra_lock::output(&out).map_err(crate::xtra_ops::refusal)?;
-        let checked = confirm_snapshot(Path::new(&source), &staged_snapshot)?;
+        let mut checked = confirm_snapshot(Path::new(&source), &staged_snapshot)?;
+        if checked.len() != 3 { return Err("Expected one complete staged update.".into()); }
         let dir = tempfile::tempdir_in(out.parent().ok_or("Missing output folder")?).map_err(io)?;
         let staged = dir.path().join("checked.utoc");
-        for ext in ["ucas", "utoc", "pak"] {
-            crate::xtra_bundle::copy_new(&companion(Path::new(&source), ext), &companion(&staged, ext)).map_err(io)?;
+        for ((from, len, modified), ext) in checked.iter_mut().zip(["utoc", "ucas", "pak"]) {
+            let to = companion(&staged, ext);
+            crate::xtra_bundle::copy_new(from, &to).map_err(io)?;
+            *modified = copied_time(from, &to, *len, *modified).map_err(io)?;
         }
         let paks = Path::new(&game_paks);
         if game_updated == 0 || crate::xtra_broken::game_updated(paks) != game_updated || stock_generation(paks) != Some(game_generation) {
@@ -207,6 +229,27 @@ pub async fn xtra_vfx_export(source: String, staged_snapshot: String, output_bas
         publish(&staged, &out)?;
         Ok(out.to_string_lossy().into_owned())
     }).await.map_err(|e| e.to_string())?
+}
+
+#[test]
+fn a_rounded_copy_time_requires_identical_bytes() {
+    use std::time::{Duration, UNIX_EPOCH};
+    let tmp = tempfile::tempdir().unwrap();
+    let from = tmp.path().join("source");
+    let to = tmp.path().join("copy");
+    let write = |path: &Path, bytes: &[u8], time| {
+        std::fs::write(path, bytes).unwrap();
+        std::fs::File::options().write(true).open(path).unwrap().set_modified(time).unwrap();
+    };
+    let rounded = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    let precise = rounded + Duration::from_millis(137);
+    write(&from, b"original", precise);
+    write(&to, b"original", rounded);
+    assert_eq!(copied_time(&from, &to, 8, precise).unwrap(), rounded);
+    write(&to, b"replaced", rounded);
+    assert!(copied_time(&from, &to, 8, precise).is_err());
+    write(&from, b"replaced", rounded);
+    assert!(copied_time(&from, &to, 8, precise).is_err());
 }
 
 #[test]
@@ -287,4 +330,17 @@ fn repairs_only_the_package_names() {
     verify(&paks, &out).unwrap();
     assert!(!stage(&paks, &out, &tmp.path().join("again.utoc"), true).unwrap());
     assert_eq!(std::fs::read(companion(&toc, "pak")).unwrap(), std::fs::read(companion(&out, "pak")).unwrap());
+    let selected = snapshot_at(&fresh).unwrap();
+    let plain = snapshot_at(&out).unwrap();
+    let encrypt = |token| tauri::async_runtime::block_on(crate::xtra_encrypt::xtra_encrypt_staged(out.display().to_string(), token));
+    assert!(encrypt(selected.clone()).is_err());
+    let encrypted = encrypt(plain.clone()).unwrap();
+    assert_ne!(plain, encrypted);
+    assert_eq!(snapshot_at(&out).unwrap(), encrypted);
+    assert!(crate::xtra_encrypt::encrypted(&out));
+    crate::xtra_vfx::place_with(&fresh, &tmp.path().join("repair"), true, true, false, false, &tmp.path().join("trash"),
+        Some((&selected, &fresh, &selected, &encrypted)), &|_, _| Ok(crate::xtra_never_touch::pass_for_tests())).unwrap();
+    assert!(crate::xtra_encrypt::encrypted(&fresh));
+    verify(&paks, &fresh).unwrap();
+    assert_eq!(std::fs::read(companion(&toc, "pak")).unwrap(), std::fs::read(companion(&fresh, "pak")).unwrap());
 }

@@ -249,7 +249,7 @@ export async function fixVfxMod(o: FixOptions): Promise<VfxReport> {
     report.status = 'failed'
     report.error = `Not decrypted: ${String(e).replace(/[.!]?\s*$/, '')}. The mod was not changed. Try again later.`
     log(report.error, 'warning')
-    if (beforeDecrypt) await invoke('xtra_vfx_outcome', { modPath: o.modPath, snapshot: beforeDecrypt, status: 'failed', error: report.error, next: 'again', usmap: o.usmapPath, game: null }).then(() => { report.kept = true }, () => {})
+    if (beforeDecrypt) await invoke('xtra_vfx_outcome', { modPath: o.modPath, snapshot: beforeDecrypt, decryptOnly: true, status: 'failed', error: report.error, next: 'again', usmap: o.usmapPath, game: null }).then(() => { report.kept = true }, () => {})
     void recordActivity('update_failed', [], [o.modPath])
   }
   // only a decrypt that worked says how long it took: a failed one never counts as a rebuild's time (ms 0 is never recorded)
@@ -567,7 +567,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
         return false
       }
       const utoc = `${base}.utoc`
-      const stagedSnapshot = await snapshot(utoc)
+      let stagedSnapshot = await snapshot(utoc)
       if (namesOnly) log("Corrected the numbered package names to match the game's copies.")
       // a packed mod is listed again: none may be left that the game cannot load, and a failed listing proves nothing
       const packed = Object.keys(marks).length ? await classMarks(utoc) : {}
@@ -580,8 +580,14 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
       }
       // Keep mods encrypted: an encrypted mod's update is encrypted too, in the run's folder before anything is placed
       if (o.keepEncrypted && !o.outputDir && await invoke<boolean>('xtra_mod_encrypted', { modPath: src })) {
-        const failed = await invoke('xtra_encrypt_staged', { utoc }).then(() => null, e => { if (refusal(e)) throw e; return String(e) })
-        if (failed) { report.error = `Not updated: the update could not be encrypted like the mod (${failed}). The mod was not changed.`; log(report.error, 'warning'); return }
+        try {
+          stagedSnapshot = await invoke<string>('xtra_encrypt_staged', { utoc, stagedSnapshot })
+        } catch (e) {
+          if (refusal(e)) throw e
+          report.error = `Not updated: the update could not be encrypted like the mod (${e}). The mod was not changed.`
+          log(report.error, 'warning')
+          return
+        }
       }
       const unchecked = uncheckedAssets(report)
       if (o.policy === 'bestEffort' && !o.outputDir && unchecked) {

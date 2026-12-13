@@ -210,6 +210,7 @@ async function repair(policy, sameParameters = false, scenario = {}) {
         return
       case 'xtra_safe_off_kept': return null
       case 'xtra_vfx_place':
+        assert.equal(a.stagedSnapshot, scenario.keep ? 'encrypted output' : 'verified output')
         assert.equal(a.sourceSnapshot, scenario.retained ? 'retained original' : 'listed')
         if (scenario.refused) throw scenario.refused
         placement = a; return { fixed: 'Fixture.pak', source: 'Fixture.pak', original: 'Fixture.bak_repak', fixedSnapshot: 'placed', originalSnapshot: 'kept' }
@@ -222,7 +223,10 @@ async function repair(policy, sameParameters = false, scenario = {}) {
       case 'xtra_mod_encrypted': if (scenario.held) throw scenario.refused
         return Boolean(scenario.decrypt || scenario.keep)
       case 'xtra_decrypt_mod': throw scenario.refused
-      case 'xtra_encrypt_staged': throw scenario.refused
+      case 'xtra_encrypt_staged':
+        if (scenario.refused) throw scenario.refused
+        assert.equal(a.stagedSnapshot, 'verified output')
+        return 'encrypted output'
       case 'xtra_activity_record': activity.push(a.kind); return
       case 'xtra_vfx_outcome': outcome = a; return
       case 'xtra_vfx_turn_off': calls.push('turn_off:' + a.modPath); return null
@@ -423,6 +427,13 @@ for (const why of ['Marvel Rivals is running. Close it, then try again. Nothing 
     assert.ok(!r.calls.includes('xtra_vfx_no_update'), at + ': no clearance either')
   }
 }
+const encryptedUpdate = await repair('bestEffort', false, { keep: true })
+assert.equal(encryptedUpdate.report.status, 'fixed', encryptedUpdate.report.error)
+assert.equal(encryptedUpdate.placement.stagedSnapshot, 'encrypted output')
+assert.ok(encryptedUpdate.calls.indexOf('xtra_encrypt_staged') < encryptedUpdate.calls.indexOf('xtra_vfx_check_bundle'))
+const decryptPartial = await repair('bestEffort', false, { decrypt: true, retained: true, refused: 'disk full' })
+assert.equal(decryptPartial.outcome.decryptOnly, true)
+assert.equal(decryptPartial.outcome.snapshot, 'listed')
 const held = await repair('bestEffort', false, { decrypt: true, held: true, refused: '[refused] Another program is using this mod file.' })
 assert.deepEqual([held.report.status, held.calls.includes('xtra_decrypt_mod'), held.calls.includes('xtra_vfx_outcome')], ['refused', false, false], 'a file that cannot be read is not "not encrypted"')
 // Cancel while it is asked whether the mod is encrypted: nothing was done, so it is cancelled, never "Nothing to update"

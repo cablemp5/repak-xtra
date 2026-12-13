@@ -1653,6 +1653,8 @@ pub fn xtra_vfx_no_update(mod_path: String, snapshot: String, anims_told: Option
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 pub struct Outcome {
     #[serde(default)]
+    decrypt_only: bool,
+    #[serde(default)]
     generation: String,
     pub status: String,
     #[serde(default)]
@@ -1692,12 +1694,13 @@ fn usmap_name() -> String {
 }
 
 // A retry from a kept original depends on both bundles, even when the selected partial is unchanged.
-fn outcome_stamp(utoc: &Path, expected: Option<(&str, &str)>) -> Result<(u64, u64), String> {
+fn outcome_stamp(utoc: &Path, expected: Option<(&str, &str)>, decrypt_only: bool) -> Result<(u64, u64), String> {
     use crate::xtra_vfx_names::{bundle_stamp, checked_files, confirm_snapshot};
     let mut files = match expected {
         Some((selection, _)) => confirm_snapshot(utoc, selection)?,
         None => checked_files(utoc)?,
     };
+    if decrypt_only { return Ok(bundle_stamp(&files)); }
     if let Some(original) = crate::xtra_vfx::original_of(utoc) {
         files.extend(match expected {
             Some((_, source)) => confirm_snapshot(&original, source)?,
@@ -1709,8 +1712,8 @@ fn outcome_stamp(utoc: &Path, expected: Option<(&str, &str)>) -> Result<(u64, u6
     Ok(bundle_stamp(&files))
 }
 
-fn mod_stamp(utoc: &Path) -> Option<(u64, u64)> {
-    outcome_stamp(utoc, None).ok()
+fn mod_stamp(utoc: &Path, decrypt_only: bool) -> Option<(u64, u64)> {
+    outcome_stamp(utoc, None, decrypt_only).ok()
 }
 
 /// Whether `o` still describes the mod: the same file, game build and mappings it was recorded with.
@@ -1724,7 +1727,7 @@ static OUTCOMES_WRITING: Mutex<()> = Mutex::new(());
 #[tauri::command(async)]
 /// `usmap` and `game`: the mappings and game build the run read (else the ones now): a run that ends after a new download
 /// or a game patch keeps its own, so its outcome does not hold for the new ones.
-pub fn xtra_vfx_outcome(mod_path: String, status: Option<String>, error: Option<String>, next: Option<String>, usmap: Option<String>, game: Option<u64>, generation: Option<String>, snapshot: Option<String>, source_snapshot: Option<String>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<(), String> {
+pub fn xtra_vfx_outcome(mod_path: String, status: Option<String>, error: Option<String>, next: Option<String>, usmap: Option<String>, game: Option<u64>, generation: Option<String>, snapshot: Option<String>, source_snapshot: Option<String>, decrypt_only: Option<bool>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<(), String> {
     let mods_dir = state.lock().unwrap().game_path.clone();
     let utoc = crate::xtra_vfx_check::selected_toc(Path::new(&mod_path))?;
     let _one = OUTCOMES_WRITING.lock().unwrap_or_else(|e| e.into_inner());
@@ -1735,8 +1738,9 @@ pub fn xtra_vfx_outcome(mod_path: String, status: Option<String>, error: Option<
         None => { if all.remove(&checked_key(&utoc)).is_none() { return Ok(()); } }
         Some(status) => {
             let selection = snapshot.as_deref().ok_or("No checked mod files")?;
-            let (size, modified) = outcome_stamp(&utoc, Some((selection, source_snapshot.as_deref().unwrap_or(selection))))?;
-            all.insert(checked_key(&utoc), Outcome { generation: generation.unwrap_or_else(current), status, error: error.unwrap_or_default(), next: next.unwrap_or_default(), size, modified, game: game.unwrap_or_else(|| game_updated(&mods_dir)),
+            let decrypt_only = decrypt_only.unwrap_or(false);
+            let (size, modified) = outcome_stamp(&utoc, Some((selection, source_snapshot.as_deref().unwrap_or(selection))), decrypt_only)?;
+            all.insert(checked_key(&utoc), Outcome { decrypt_only, generation: generation.unwrap_or_else(current), status, error: error.unwrap_or_default(), next: next.unwrap_or_default(), size, modified, game: game.unwrap_or_else(|| game_updated(&mods_dir)),
                 usmap: usmap.map(|u| usmap_id(&u)).unwrap_or_else(usmap_name) });
         }
     }
@@ -1744,7 +1748,7 @@ pub fn xtra_vfx_outcome(mod_path: String, status: Option<String>, error: Option<
     if all.len() > 1000 {
         let (game, usmap) = (game_updated(&mods_dir), usmap_name());
         let build = current();
-        all.retain(|k, o| outcome_holds(o, mod_stamp(Path::new(k)), (game, &build), &usmap));
+        all.retain(|k, o| outcome_holds(o, mod_stamp(Path::new(k), o.decrypt_only), (game, &build), &usmap));
     }
     let tmp = store.with_extension("json.tmp");
     std::fs::write(&tmp, serde_json::to_string(&all).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
@@ -1761,7 +1765,7 @@ pub fn xtra_vfx_outcomes(mod_paths: Vec<String>, state: State<'_, Arc<Mutex<AppS
         .into_iter()
         .filter_map(|p| {
             let utoc = crate::xtra_vfx_check::selected_toc(Path::new(&p)).ok()?;
-            let o = all.get(&checked_key(&utoc)).filter(|o| outcome_holds(o, mod_stamp(&utoc), (game, &build), &usmap))?.clone();
+            let o = all.get(&checked_key(&utoc)).filter(|o| outcome_holds(o, mod_stamp(&utoc, o.decrypt_only), (game, &build), &usmap))?.clone();
             Some((p, o))
         })
         .collect()
@@ -2045,14 +2049,14 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
         let (outcomes, usmap_now) = (load_outcomes(&outcome_store()), usmap_name());
         let failed = |p: &str| {
             let Ok(utoc) = crate::xtra_vfx_check::selected_toc(Path::new(p)) else { return false; };
-            outcomes.get(&checked_key(&utoc)).is_some_and(|o| o.status == "failed" && outcome_holds(o, mod_stamp(&utoc), (game_updated, &build), &usmap_now))
+            outcomes.get(&checked_key(&utoc)).is_some_and(|o| o.status == "failed" && outcome_holds(o, mod_stamp(&utoc, o.decrypt_only), (game_updated, &build), &usmap_now))
         };
         apply_outcomes(&mut verdicts, &|p| crate::xtra_never_touch::no_needs_update(crate::xtra_never_touch::never_touch_at(Path::new(p))), &failed);
         // a waiting one: its verdict waits (a May crash or Safety unknown keeps its badge, the Mod Updater keeps it out of
         // Update), and one with no verdict of its own (updated from All mods, or Add .utoc) gets a Waiting one
         for p in &mod_paths {
             let Ok(utoc) = crate::xtra_vfx_check::selected_toc(Path::new(p)) else { continue; };
-            if !outcomes.get(&checked_key(&utoc)).is_some_and(|o| o.status == "waiting" && outcome_holds(o, mod_stamp(&utoc), (game_updated, &build), &usmap_now)) { continue; }
+            if !outcomes.get(&checked_key(&utoc)).is_some_and(|o| o.status == "waiting" && outcome_holds(o, mod_stamp(&utoc, o.decrypt_only), (game_updated, &build), &usmap_now)) { continue; }
             if let Some(v) = verdicts.iter_mut().find(|v| v.path == *p) {
                 if v.kind != "broken" && v.usmap_wait == 0 {
                     v.usmap_wait = 1;
@@ -2461,14 +2465,19 @@ mod tests {
             for ext in ["utoc", "ucas", "pak"] { std::fs::write(path.with_extension(ext), b"initial").unwrap(); }
         }
         assert_eq!(crate::xtra_vfx::original_of(&selected).as_ref(), Some(&original));
-        let before = mod_stamp(&selected).unwrap();
+        let before = mod_stamp(&selected, false).unwrap();
         let selection = crate::xtra_vfx_names::snapshot_at(&selected).unwrap();
         let source = crate::xtra_vfx_names::snapshot_at(&original).unwrap();
-        let save = || outcome_stamp(&selected, Some((&selection, &source)));
+        let decrypt = || outcome_stamp(&selected, Some((&selection, &selection)), true);
+        assert_eq!(decrypt().unwrap(), crate::xtra_vfx_names::current_stamp(&selected).unwrap());
+        let save = || outcome_stamp(&selected, Some((&selection, &source)), false);
         assert_eq!(save().unwrap(), before);
         std::fs::write(original.with_extension("pak"), b"replacement").unwrap();
         assert!(save().is_err());
-        assert_ne!(mod_stamp(&selected), Some(before));
+        assert_ne!(mod_stamp(&selected, false), Some(before));
+        assert_eq!(mod_stamp(&selected, true), Some(decrypt().unwrap()));
+        std::fs::write(selected.with_extension("pak"), b"changed").unwrap();
+        assert!(decrypt().is_err());
     }
 
     #[test]
@@ -2484,9 +2493,9 @@ mod tests {
         write(&toc, b"index", 200);
         write(&toc.with_extension("ucas"), b"payload", 300);
         write(&pak, b"old", 100);
-        let (size, modified) = mod_stamp(&toc).unwrap();
+        let (size, modified) = mod_stamp(&toc, false).unwrap();
         let outcome = Outcome { size, modified, game: 100, generation: "stock".into(), ..Default::default() };
-        let holds = || outcome_holds(&outcome, mod_stamp(&toc), (100, "stock"), "");
+        let holds = || outcome_holds(&outcome, mod_stamp(&toc, false), (100, "stock"), "");
         assert!(holds());
         write(&pak, b"new", 101);
         assert!(!holds(), "the newer UCAS cannot hide a PAK replacement");

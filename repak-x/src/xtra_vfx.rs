@@ -906,14 +906,17 @@ const TMP: &str = ".repakxtra-tmp";
 
 /// moves the update into a temporary name only, by rename or a copy across drives, so a name another program holds fails untouched
 /// Ok means this run made the file there, so the run removes it
-fn own_in(from: &Path, to: &Path) -> std::io::Result<()> {
+fn own_in(from: &Path, to: &Path, len: u64, modified: std::time::SystemTime) -> std::io::Result<std::time::SystemTime> {
     if !to.to_string_lossy().ends_with(TMP) {
         return Err(std::io::Error::other("not a temporary name"));
     }
     match crate::xtra_bundle::move_new(from, to) {
-        Ok(()) => Ok(()),
+        Ok(()) => Ok(modified),
         Err(e) if to.exists() => Err(e),
-        Err(_) => crate::xtra_bundle::copy_new(from, to),
+        Err(_) => {
+            crate::xtra_bundle::copy_new(from, to)?;
+            crate::xtra_vfx_names::copied_time(from, to, len, modified).inspect_err(|_| own_out(to))
+        }
     }
 }
 
@@ -1018,12 +1021,12 @@ pub(crate) fn place_with(source: &Path, staged_base: &Path, turn_off_original: b
     };
     if output.len() != 3 || output[2].0 != staged("pak") { return Err("Expected one complete staged update.".into()); }
     let mut temps: Vec<PathBuf> = Vec::new();
-    for x in ["utoc", "ucas", "pak"] {
+    for ((from, len, modified), x) in output.iter_mut().zip(["utoc", "ucas", "pak"]) {
         let to = tmp(x);
-        if let Err(e) = own_in(&staged(x), &to) {
-            temps.iter().for_each(|t| own_out(t)); // only the ones this run made (own_in removes a partial copy itself)
-            return Err(format!("Could not copy the update into the mods folder: {e}. Nothing in the mods folder changed."));
-        }
+        *modified = own_in(from, &to, *len, *modified).map_err(|e| {
+            temps.iter().for_each(|t| own_out(t));
+            format!("Could not copy the update into the mods folder: {e}. Nothing in the mods folder changed.")
+        })?;
         temps.push(to); // this run's now
     }
     // a temporary name whose file went in under its final name is no longer this run's, unless a rollback returns it
@@ -1265,7 +1268,7 @@ pub(crate) fn place_with(source: &Path, staged_base: &Path, turn_off_original: b
         let door = || {
             let pass = guard(&gone, &[]).map_err(|e| e.trim_start_matches("[refused] ").trim_start_matches("[never] ").to_string())?;
             let saved = original_snapshot.as_deref().ok_or("Could not verify the original")?;
-            let checked = crate::xtra_vfx_names::confirm_snapshot(&original, saved)?;
+            let checked = crate::xtra_vfx_names::confirm_snapshot(&original, saved).map_err(|e| e.trim_start_matches("[refused] ").to_string())?;
             if gone.len() != checked.len() || !checked.iter().all(|(p, _, _)| gone.iter().any(|g| crate::xtra_bundle::same_name(g, p))) {
                 return Err("The original files changed during the update".to_string());
             }
@@ -2533,6 +2536,7 @@ mod tests {
         };
         let (placed, ..) = place_with(&source, &root.join("stage/out"), true, true, true, false, &root.join("trash"), Some((&input, &source, &input, &crate::xtra_vfx_names::snapshot_at(&root.join("stage/out.utoc")).unwrap())), &guard).unwrap();
         assert!(!placed.trashed && placed.warning.is_some());
+        assert!(!placed.warning.unwrap().contains("[refused]"));
         assert_eq!(std::fs::read(off).unwrap(), b"replacement");
         assert_eq!(std::fs::read(source).unwrap(), b"new");
         let _ = std::fs::remove_dir_all(&root);
