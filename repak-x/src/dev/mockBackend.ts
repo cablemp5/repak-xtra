@@ -616,7 +616,7 @@ function mockVfx(cmd: string, args: any): unknown {
     case 'xtra_vfx_stamp': return null
     case 'xtra_layout_moves': return { newest: { build: 3984769, from: 3962284, structs: ['MaterialInstanceBasePropertyOverrides', 'MassSummonedPawnBase'] }, notHandled: ['MassSummonedPawnBase'] }
     case 'xtra_safe_off_allow': return null
-    case 'xtra_vfx_turn_on': return String(args?.modPath ?? '').replace(/\.bak_repak$/i, '.pak')
+    case 'xtra_vfx_turn_on': return args?.snapshot
     case 'xtra_vfx_turn_off': return /\.pak$/i.test(String(args?.modPath ?? '')) ? String(args.modPath).replace(/\.pak$/i, '.bak_repak') : null
     // repakxtra: materials in an older layout (xtra_mi_layout.rs): mock.relayout = 'rewrote', 'failed' or 'error'
     case 'xtra_vfx_relayout': {
@@ -687,9 +687,9 @@ function mockVfx(cmd: string, args: any): unknown {
       const [, base, prio = ''] = stem.match(/^(.*?)((?:_\d+)?_P)?$/i) ?? [stem, stem]
       const keep = args.keepName !== false, partial = Boolean(args.partial)
       const source = `${dir}\\${stem}.pak`
-      if (partial) return { fixed: `${dir}\\${base}_PARTIAL${prio}.pak`, source, original: `${dir}\\${base}_ORIGINAL${prio}.bak_repak`, turnedOff: true, replaced: false, trashed: false }
+      if (partial) return { fixedSnapshot: 'placed', originalSnapshot: 'kept', fixed: `${dir}\\${base}_PARTIAL${prio}.pak`, source, original: `${dir}\\${base}_ORIGINAL${prio}.bak_repak`, turnedOff: true, replaced: false, trashed: false }
       const fixed = keep ? `${dir}\\${stem}.pak` : `${dir}\\${base}_UPDATED_9999999_P.pak`
-      return { fixed, source, original: `${dir}\\${keep ? `${base}_BROKEN${prio}` : stem}.bak_repak`, turnedOff: Boolean(args.turnOffOriginal || args.trashOriginal), replaced: false, trashed: Boolean(args.trashOriginal) }
+      return { fixedSnapshot: 'placed', originalSnapshot: 'kept', fixed, source, original: `${dir}\\${keep ? `${base}_BROKEN${prio}` : stem}.bak_repak`, turnedOff: Boolean(args.turnOffOriginal || args.trashOriginal), replaced: false, trashed: Boolean(args.trashOriginal) }
     }
     default: return undefined
   }

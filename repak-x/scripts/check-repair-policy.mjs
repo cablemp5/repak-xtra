@@ -138,7 +138,7 @@ async function repair(policy, sameParameters = false, scenario = {}) {
     [dirs.vanillaJson + '/' + rel + '.json', JSON.stringify(material(1, false))],
   ])
   let placement, outcome, handOver, runId
-  const activity = [], copied = []
+  const activity = [], copied = [], clearances = []
   async function invoke(cmd, a = {}, options) {
     calls.push(cmd)
     switch (cmd) {
@@ -207,10 +207,10 @@ async function repair(policy, sameParameters = false, scenario = {}) {
       case 'xtra_vfx_place':
         assert.equal(a.sourceSnapshot, 'listed')
         if (scenario.refused) throw scenario.refused
-        placement = a; return { fixed: 'Fixture.pak', source: 'Fixture.pak', original: 'Fixture.bak_repak' }
-      case 'xtra_vfx_stamp': assert.equal(a.generation, 'initial'); return
+        placement = a; return { fixed: 'Fixture.pak', source: 'Fixture.pak', original: 'Fixture.bak_repak', fixedSnapshot: 'placed', originalSnapshot: 'kept' }
+      case 'xtra_vfx_stamp': clearances.push(a.snapshot); assert.equal(a.generation, 'initial'); return
       case 'xtra_vfx_no_update':
-        assert.equal(a.snapshot, 'listed')
+        clearances.push(a.snapshot)
         assert.equal(a.generation, 'initial')
         assert.ok(['Fixture.pak', 'Fixture.bak_repak'].includes(a.modPath), 'clear the placed output and its original'); return
       case 'xtra_vfx_run_done': return
@@ -240,7 +240,7 @@ async function repair(policy, sameParameters = false, scenario = {}) {
   const report = await fixVfxMod({ modPath: 'Fixture.utoc', usmapPath: 'fixture.usmap', gamePaksPath: 'fixture', policy, safeOff: Boolean(scenario.safeOff),
     outputDir: scenario.outputDir, trashOriginal: true, turnOffOriginal: false, decryptOnly: Boolean(scenario.decrypt), keepEncrypted: Boolean(scenario.keep),
     cancelled: () => Boolean(scenario.cancel) && calls.includes('xtra_mod_encrypted') })
-  return { report, calls, placement, outcome, activity, handOver, files }
+  return { report, calls, placement, outcome, activity, handOver, files, clearances }
 }
 
 // one the check cannot tell (unknown, the call itself fine) leaves the mod as it is, with Try again
@@ -367,6 +367,11 @@ for (const replaceAfter of ['xtra_vfx_pak_half', 'xtra_vfx_check_bundle']) {
   assert.ok(!r.calls.includes('xtra_vfx_place') && !r.calls.includes('xtra_vfx_stamp') && !r.calls.includes('xtra_vfx_no_update'))
 }
 const direct = await repair('strict', true, { wrongName: true, passOnly: true })
+const changedAfter = await repair('strict', true, { wrongName: true, passOnly: true, replaceAfter: 'xtra_vfx_place' })
+assert.deepEqual(changedAfter.clearances, ['placed', 'placed', 'kept'], 'a replacement cannot inherit the placement evidence')
+assert.equal(direct.placement.selected, 'Fixture.utoc')
+assert.equal(direct.placement.selectedSnapshot, 'listed')
+assert.ok(direct.calls.indexOf('xtra_vfx_snapshot') < direct.calls.indexOf('xtra_vfx_source'))
 assert.equal(direct.report.status, 'fixed', direct.report.error)
 assert.ok(direct.calls.indexOf('xtra_vfx_snapshot') >= 0 && direct.calls.indexOf('xtra_vfx_snapshot') < direct.calls.indexOf('vfx_extract_mod_assets'))
 assert.ok(noProof.calls.includes('xtra_vfx_check') && !noProof.calls.includes('xtra_vfx_place'), 'a saved clearance cannot prove the shaders still match')

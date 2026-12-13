@@ -248,7 +248,7 @@ fn listing_key(utoc: &Path, paks: &Path, parser: &str) -> Option<ListingKey> {
 
 /// The container's files, each with its size and time: the .utoc, the .ucas, and every further part.
 pub(crate) type Files = Vec<(PathBuf, u64, SystemTime)>;
-/// The .utoc's size and time of `files`, as the checks' stores keep them (xtra_broken.rs file_stamp).
+#[cfg(test)]
 pub(crate) fn stamp_of(files: &Files) -> (u64, u64) {
     files.first().map_or((0, 0), |f| (f.1, f.2.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())))
 }

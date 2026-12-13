@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub(crate) struct Stamp {
     #[serde(default)]
+    bundle: Option<(u64, u64)>,
+    #[serde(default)]
     generation: String,
     /// the game's newest patch build then (0 when its containers name none)
     pub game_build: u64,
@@ -47,7 +49,7 @@ fn put(store: &Path, mod_path: &Path, s: Stamp) -> Result<(), String> {
 }
 
 fn get(store: &Path, mod_path: &Path) -> Option<Stamp> {
-    load(store).remove(&key(mod_path)?)
+    of_in(&load(store), mod_path).cloned()
 }
 
 /// The stamp of the mod at `mod_path`, if repakxtra made it.
@@ -62,7 +64,8 @@ pub(crate) fn load_all() -> HashMap<String, Stamp> {
 
 /// `of`, from stamps load_all read.
 pub(crate) fn of_in<'a>(all: &'a HashMap<String, Stamp>, mod_path: &Path) -> Option<&'a Stamp> {
-    all.get(&key(mod_path)?)
+    let stamp = all.get(&key(mod_path)?)?;
+    stamp.bundle.is_none_or(|saved| crate::xtra_vfx_names::current_stamp(mod_path) == Some(saved)).then_some(stamp)
 }
 
 /// its file's time, or the game update it was stamped for when that is later, so a copied update never looks older than its game
@@ -73,9 +76,11 @@ pub(crate) fn made(mod_path: &Path, written: u64) -> u64 {
 /// pipeline.ts, once an update is placed: stamps it with the game and the USMAP it was made with.
 #[tauri::command(async)]
 /// `game_updated`: the game build the update was made from (pipeline.ts reads it first), else the one installed now.
-pub fn xtra_vfx_stamp(mod_path: String, game_paks: String, usmap_path: String, game_updated: Option<u64>, generation: String) -> Result<(), String> {
+pub fn xtra_vfx_stamp(mod_path: String, snapshot: String, game_paks: String, usmap_path: String, game_updated: Option<u64>, generation: String) -> Result<(), String> {
     let paks = Path::new(&game_paks);
+    let files = crate::xtra_vfx_names::confirm_snapshot(Path::new(&mod_path), &snapshot)?;
     let s = Stamp {
+        bundle: Some(crate::xtra_vfx_names::bundle_stamp(&files)),
         generation,
         game_build: crate::xtra_vfx::game_cl(paks).unwrap_or(0),
         game_updated: game_updated.unwrap_or_else(|| crate::xtra_broken::game_containers(paks).iter().map(|c| c.2).max().unwrap_or(0)),
@@ -130,11 +135,17 @@ mod tests {
         let store = dir.path().join("made.json");
         let a = dir.path().join("A_9999999_P.pak");
         std::fs::write(a.with_extension("utoc"), b"toc").unwrap();
-        let s = Stamp { game_build: 3984769, game_updated: 500, usmap_build: 3984769, generation: "stock".into() };
+        std::fs::write(&a, b"pak").unwrap();
+        std::fs::write(a.with_extension("ucas"), b"payload").unwrap();
+        let s = Stamp { bundle: Some(crate::xtra_vfx_names::current_stamp(&a).unwrap()), game_build: 3984769, game_updated: 500, usmap_build: 3984769, generation: "stock".into() };
         put(&store, &a, s.clone()).unwrap();
         let b = dir.path().join("A_BROKEN_9999999_P.bak_repak");
         std::fs::rename(a.with_extension("utoc"), b.with_extension("utoc")).unwrap();
+        std::fs::rename(a.with_extension("ucas"), b.with_extension("ucas")).unwrap();
+        std::fs::rename(a, &b).unwrap();
         assert_eq!(get(&store, &b), Some(s), "renamed and switched off");
+        std::fs::write(&b, b"replacement").unwrap();
+        assert_eq!(get(&store, &b), None, "a changed PAK is not the one stamped");
         std::fs::write(b.with_extension("utoc"), b"toc, another version").unwrap();
         assert_eq!(get(&store, &b), None, "a changed file is not the one stamped");
     }

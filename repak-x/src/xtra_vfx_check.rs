@@ -264,7 +264,7 @@ async fn check_in(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, wo
         if details.unlisted {
             return Ok(VfxCheck { verdict: "unknown", why: Some("classes"), ..none() }); // nothing is kept of it
         }
-        return checked(no_materials((game, build), &utoc, crate::xtra_uat_cli::stamp_of(&was), all_known));
+        return checked(no_materials((game, build), &utoc, crate::xtra_vfx_names::bundle_stamp(&was), all_known));
     }
     let rels = extract(paks, Some(&utoc), &filters_of(&mics, &details.files), &work.join("mod")).await?;
     // never deferred: none is a mod that was replaced meanwhile
@@ -501,7 +501,7 @@ async fn finish(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, work
         // nothing is said of it, and nothing kept: the half that could not be listed may be there the next time
         return Ok(Some(out));
     }
-    let of = crate::xtra_uat_cli::stamp_of(was); // and what is kept is kept of that file, whatever comes in now
+    let of = crate::xtra_vfx_names::bundle_stamp(was); // and what is kept is kept of that file, whatever comes in now
     // current or custom clears the date rule's flag only once the layout was read too
     // A clearance covers materials only, never meshes or animations, so the date rule keeps judging those
     if out.verdict == "outdated" || out.clears_library(niagara) {
@@ -551,7 +551,7 @@ pub(crate) fn scan_store() -> PathBuf {
     crate::app_dir().join("repakxtra-vfx-check-scan-v2.json") // v2: reads the layout too, so every mod is looked at again once
 }
 
-/// Per mod and decoder, keep the .utoc size and time, game update time and stock generation.
+/// Per mod and decoder, keep the bundle stamp, game update time and stock generation.
 type Scanned = HashMap<String, (u64, u64, u64, String)>;
 
 fn load_scanned(store: &Path) -> Scanned {
@@ -561,7 +561,7 @@ fn load_scanned(store: &Path) -> Scanned {
 /// needs a look when never checked as this file, or not since the game's last update. Kept per decoder
 fn needs_scan(done: &Scanned, utoc: &Path, game: u64, build: &str) -> bool {
     let parser = crate::xtra_vfx::parser_id();
-    match crate::xtra_broken::file_stamp(utoc) {
+    match crate::xtra_vfx_names::current_stamp(utoc) {
         Some((size, at)) => done.get(&crate::xtra_broken::decoder_key(utoc, parser)) != Some(&(size, at, game, build.to_owned())),
         None => false,
     }
@@ -571,8 +571,8 @@ fn needs_scan(done: &Scanned, utoc: &Path, game: u64, build: &str) -> bool {
 fn earlier(done: &Scanned, utoc: &Path, game: u64, paks: &Path, prior: &mut HashMap<u64, Option<String>>) -> Option<(u64, String)> {
     let key = crate::xtra_broken::decoder_key(utoc, crate::xtra_vfx::parser_id());
     let &(size, at, from, ref generation) = done.get(&key)?;
-    if from >= game || crate::xtra_broken::file_stamp(utoc)? != (size, at) { return None; }
-    crate::xtra_vfx_names::can_carry(paks, prior, from, generation, game, "").then(|| (from, generation.clone()))
+    if from >= game || crate::xtra_vfx_names::current_stamp(utoc)? != (size, at) { return None; }
+    crate::xtra_vfx_names::matches_earlier(paks, prior, from, generation).then(|| (from, generation.clone()))
 }
 
 static SCAN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -700,7 +700,7 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
     // a 'layout' answer is kept like any other, since asking again each launch costs a minute of CPU per mod
     // A change to the file, game or parser asks again. The answer is kept for the file it was read from, not the one there now
     let remember = |done: &mut Scanned, utoc: &Path, of: &crate::xtra_uat_cli::Files| {
-        let (size, at) = crate::xtra_uat_cli::stamp_of(of);
+        let (size, at) = crate::xtra_vfx_names::bundle_stamp(of);
         done.insert(crate::xtra_broken::decoder_key(utoc, parser), (size, at, game, build.clone()));
         let _ = std::fs::write(&store, serde_json::to_string(&*done).unwrap_or_default()); // each mod: a closed app keeps its progress
     };
@@ -766,7 +766,7 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
             if crate::xtra_vfx::build_hash(&paks).as_ref() != Some(&build) {
                 break; // the game was updated meanwhile: the next scan reads the rest in it
             }
-            no_materials((game, &build), &utoc, crate::xtra_uat_cli::stamp_of(&parts), all_known); // no tool to run
+            no_materials((game, &build), &utoc, crate::xtra_vfx_names::bundle_stamp(&parts), all_known); // no tool to run
             if all_known {
                 remember(&mut done, &utoc, &parts);
             }
@@ -900,7 +900,8 @@ mod tests {
         let cache = || crate::xtra_vfx::vanilla_dir(&paks.to_string_lossy(), "");
         let before = (cache(), found_key(&toc, ""), crate::xtra_broken::game_updated(&paks));
         let mut done = Scanned::new();
-        let (size, at) = crate::xtra_broken::file_stamp(&toc).unwrap();
+        std::fs::write(toc.with_extension("pak"), b"pak").unwrap();
+        let (size, at) = crate::xtra_vfx_names::current_stamp(&toc).unwrap();
         done.insert(crate::xtra_broken::decoder_key(&toc, crate::xtra_vfx::parser_id()), (size, at, before.2, crate::xtra_vfx::build_hash(&paks).unwrap()));
         assert!(!needs_scan(&done, &toc, before.2, &crate::xtra_vfx::build_hash(&paks).unwrap()));
         assert!(earlier(&done, &toc, before.2, &paks, &mut HashMap::new()).is_none(), "never carry a same-timestamp record");
@@ -1055,7 +1056,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let utoc = dir.path().join("Aqua_9999999_P.utoc");
         std::fs::write(&utoc, b"toc").unwrap();
-        let (size, at) = crate::xtra_broken::file_stamp(&utoc).unwrap();
+        for ext in ["pak", "ucas"] { std::fs::write(utoc.with_extension(ext), b"part").unwrap(); }
+        let (size, at) = crate::xtra_vfx_names::current_stamp(&utoc).unwrap();
         let mut done = Scanned::new();
         assert!(needs_scan(&done, &utoc, 200, "stock"), "never looked at");
         done.insert(crate::xtra_broken::decoder_key(&utoc, crate::xtra_vfx::parser_id()), (size, at, 200, "stock".into()));
@@ -1065,6 +1067,8 @@ mod tests {
         done.insert(crate::xtra_broken::decoder_key(&utoc, "old-parser"), record.clone());
         assert!(needs_scan(&done, &utoc, 200, "stock"), "the parser changed without a game update");
         done.insert(crate::xtra_broken::decoder_key(&utoc, crate::xtra_vfx::parser_id()), record);
+        std::fs::write(utoc.with_extension("pak"), b"other archive").unwrap();
+        assert!(needs_scan(&done, &utoc, 200, "stock"), "the PAK alone changed");
         std::fs::write(&utoc, b"toc v2").unwrap();
         assert!(needs_scan(&done, &utoc, 200, "stock"), "the mod changed");
         assert!(!needs_scan(&done, &dir.path().join("gone.utoc"), 200, "stock"), "no file, nothing to look at");

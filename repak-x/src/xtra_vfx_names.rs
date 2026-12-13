@@ -57,7 +57,23 @@ pub(crate) fn checked_files(toc: &Path) -> Result<Files, String> {
     Ok(files)
 }
 
-fn snapshot(files: &Files) -> String {
+// A saved check follows a rename or toggle, but expires when any part changes.
+pub(crate) fn bundle_stamp(files: &Files) -> (u64, u64) {
+    use std::hash::{Hash, Hasher};
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    for (_, size, modified) in files {
+        (size, modified).hash(&mut hash);
+    }
+    (files[0].1, hash.finish())
+}
+
+pub(crate) fn current_stamp(path: &Path) -> Option<(u64, u64)> {
+    let toc = crate::xtra_vfx_check::selected_toc(path).ok()?;
+    checked_files(&toc).ok().map(|files| bundle_stamp(&files))
+}
+
+// A running update also needs the exact paths that it read.
+pub(crate) fn snapshot(files: &Files) -> String {
     use std::hash::{Hash, Hasher};
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     files.hash(&mut hash);
@@ -66,15 +82,21 @@ fn snapshot(files: &Files) -> String {
 
 #[tauri::command(async)]
 pub fn xtra_vfx_snapshot(mod_path: String) -> Result<String, String> {
-    let toc = crate::xtra_vfx_check::selected_toc(Path::new(&mod_path))?;
+    snapshot_at(Path::new(&mod_path))
+}
+
+pub(crate) fn snapshot_at(path: &Path) -> Result<String, String> {
+    let toc = crate::xtra_vfx_check::selected_toc(path)?;
     Ok(snapshot(&checked_files(&toc)?))
 }
 
-pub(crate) fn confirm_snapshot(toc: &Path, expected: &str) -> Result<(), String> {
-    if snapshot(&checked_files(toc)?) != expected {
+pub(crate) fn confirm_snapshot(path: &Path, expected: &str) -> Result<Files, String> {
+    let toc = crate::xtra_vfx_check::selected_toc(path)?;
+    let files = checked_files(&toc)?;
+    if snapshot(&files) != expected {
         return Err(crate::xtra_ops::refused("The mod changed during repair. Run the update again."));
     }
-    Ok(())
+    Ok(files)
 }
 
 // Only publish a complete checked trio. A name-only repair keeps the original .pak and every other chunk byte.
@@ -140,12 +162,15 @@ pub(crate) fn stock_generation(paks: &Path) -> Option<String> {
 pub(crate) fn can_carry(paks: &Path, prior: &mut std::collections::HashMap<u64, Option<String>>, from: u64, saved: &str, game: u64, build: &str) -> bool {
     if saved.is_empty() || from > game { return false; }
     if from == game { return saved == build; }
+    matches_earlier(paks, prior, from, saved)
+}
+
+pub(crate) fn matches_earlier(paks: &Path, prior: &mut std::collections::HashMap<u64, Option<String>>, from: u64, saved: &str) -> bool {
     prior.entry(from).or_insert_with(|| stock_generation_through(paks, Some(from))).as_deref() == Some(saved)
 }
 
 fn stock_generation_through(paks: &Path, through: Option<u64>) -> Option<String> {
-    let mut files = crate::xtra_iostore_read::game_generation(paks).ok()?;
-    files.retain(|(p, _)| p.file_name().is_some_and(|n| crate::xtra_broken::is_game_container(&n.to_string_lossy())));
+    let mut files = crate::xtra_iostore_read::game_generation(paks, true).ok()?;
     if let Some(at) = through {
         let previous: std::collections::HashSet<_> = crate::xtra_broken::game_containers(paks).into_iter()
             .filter_map(|(path, _, time)| (time <= at).then_some(path)).collect();
@@ -187,6 +212,7 @@ fn switching_or_replacing_the_main_changes_the_checked_files() {
     assert_ne!(before, disabled);
     let read = || xtra_vfx_snapshot(toc.display().to_string()).unwrap();
     let original = read();
+    assert!(confirm_snapshot(&toc.with_extension("UTOC"), &original).is_ok());
     std::fs::write(&off, b"two").unwrap();
     std::fs::File::options().write(true).open(&off).unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
     assert_ne!(original, read());
