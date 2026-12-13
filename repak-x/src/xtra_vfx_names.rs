@@ -59,12 +59,17 @@ pub(crate) fn checked_files(toc: &Path) -> Result<Files, String> {
 
 // A saved check follows a rename or toggle, but expires when any part changes.
 pub(crate) fn bundle_stamp(files: &Files) -> (u64, u64) {
-    use std::hash::{Hash, Hasher};
-    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    use sha2::{Digest, Sha256};
+    use std::time::UNIX_EPOCH;
+    // Persist a fixed encoding across toolchain updates, including subsecond and pre-epoch times.
+    let mut hash = Sha256::new();
     for (_, size, modified) in files {
-        (size, modified).hash(&mut hash);
+        hash.update(size.to_le_bytes());
+        let offset = modified.duration_since(UNIX_EPOCH);
+        hash.update([u8::from(offset.is_err())]);
+        hash.update(offset.unwrap_or_else(|e| e.duration()).as_nanos().to_le_bytes());
     }
-    (files[0].1, hash.finish())
+    (files[0].1, u64::from_le_bytes(hash.finalize()[..8].try_into().unwrap()))
 }
 
 pub(crate) fn current_stamp(path: &Path) -> Option<(u64, u64)> {

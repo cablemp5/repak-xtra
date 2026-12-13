@@ -233,6 +233,7 @@ export async function fixVfxMod(o: FixOptions): Promise<VfxReport> {
   }
   if (typeof encrypted === 'string') { report.status = 'refused'; report.error = encrypted; o.log?.(encrypted, 'warning') }
   if (encrypted !== true) { await forget(); return report }
+  const beforeDecrypt = await invoke<string>('xtra_vfx_snapshot', { modPath: o.modPath }).catch(() => null)
   const log = o.log ?? (() => {})
   try {
     report.output = await invoke<string>('xtra_decrypt_mod', { modPath: o.modPath })
@@ -248,7 +249,7 @@ export async function fixVfxMod(o: FixOptions): Promise<VfxReport> {
     report.status = 'failed'
     report.error = `Not decrypted: ${String(e).replace(/[.!]?\s*$/, '')}. The mod was not changed. Try again later.`
     log(report.error, 'warning')
-    await invoke('xtra_vfx_outcome', { modPath: o.modPath, status: 'failed', error: report.error, next: 'again', usmap: o.usmapPath, game: null }).then(() => { report.kept = true }, () => {})
+    if (beforeDecrypt) await invoke('xtra_vfx_outcome', { modPath: o.modPath, snapshot: beforeDecrypt, status: 'failed', error: report.error, next: 'again', usmap: o.usmapPath, game: null }).then(() => { report.kept = true }, () => {})
     void recordActivity('update_failed', [], [o.modPath])
   }
   // only a decrypt that worked says how long it took: a failed one never counts as a rebuild's time (ms 0 is never recorded)
@@ -267,6 +268,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
   let checkedSelected = false
   const snapshot = (modPath: string) => invoke<string>('xtra_vfx_snapshot', { modPath })
   let input: string | undefined
+  let selectedSnapshot: string | undefined
   const checkInput = async (modPath: string) => {
     if (!input || await snapshot(modPath) !== input) throw Error('The mod changed during repair. Run the update again.')
   }
@@ -304,7 +306,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     if (!generation) throw Error('The game files could not be checked. Run the update again when all game files are available.')
 
     // an earlier update starts again from its original beside it, since that update may lack or carry wrong what it left out
-    const selectedSnapshot = await snapshot(o.modPath)
+    selectedSnapshot = await snapshot(o.modPath)
     const src = await invoke<string>('xtra_vfx_source', { modPath: o.modPath })
     if (src !== o.modPath) log(`Starting from its original, ${stem(src)}.`)
     // class marks: damaged reads the original from Recently deleted instead, moved is repointed and packed, null means not listed
@@ -885,7 +887,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     // a failed or cancelled run leaves the files as they were; only a proven crash turns the original off, never deletes it
     if (report.status === 'nothing' && report.counts.relaid > 0 && o.safeOff !== false && !o.outputDir) {
       // the container, not the picked copy: the copy the game loads must go off even when the off copy was the one ticked
-      const out = await retireUnsafe(o.modPath, report.error ?? 'It was made for an older game build and can crash it.')
+      const out = await retireUnsafe(o.modPath, report.error ?? 'It was made for an older game build and can crash it.', selectedSnapshot)
         .catch(e => {
           const why = refusal(e)
           if (why) { report.status = 'refused'; report.error = why; if (neverTouched(e)) report.never = true } else report.offError = String(e)
@@ -900,7 +902,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     if (!o.outputDir && !['cancelled', 'refused', 'nothing'].includes(report.status) && sameBuild && !/game updated (while|during)/.test(report.error ?? '') && !GAME_UNREAD.test(report.error ?? '')) {
       const failed = report.status === 'failed'
       await invoke('xtra_vfx_outcome', failed || report.status === 'mappings'
-        ? { modPath: o.modPath, status: failed ? 'failed' : 'waiting', error: report.error ?? null, next: failed ? failedNext(report) : null, usmap: o.usmapPath, game: buildAt || null, generation }
+        ? { modPath: o.modPath, snapshot: selectedSnapshot, status: failed ? 'failed' : 'waiting', error: report.error ?? null, next: failed ? failedNext(report) : null, usmap: o.usmapPath, game: buildAt || null, generation }
         : { modPath: o.modPath, status: null, error: null, next: null, usmap: null, game: null }).then(() => { report.kept = failed || report.status === 'mappings' }, e => log(`Could not save how the update ended: ${e}`, 'warning'))
     }
     // What changed? before a crash (crashTimeline.ts): an installed update, or an attempt that left the mod as it was

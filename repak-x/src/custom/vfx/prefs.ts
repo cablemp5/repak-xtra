@@ -13,8 +13,8 @@ export type Safety = 'off' | 'on'
 /** a known crasher nothing rebuilds is off by default or left on; never deleted, and a failed update is never turned off */
 export const readSafety = (): Safety => (localStorage.getItem(SAFE_OFF) === '0' ? 'on' : 'off')
 /** turns the mod off (xtra_safe_off.rs) and returns its new path, or null if already off; its Needs update flag stays */
-export async function retireUnsafe(modPath: string, reason: string): Promise<string | null> {
-  return invoke<string | null>('xtra_vfx_turn_off', { modPath, reason })
+export async function retireUnsafe(modPath: string, reason: string, snapshot?: string): Promise<string | null> {
+  return invoke<string | null>('xtra_vfx_turn_off', { modPath, reason, snapshot })
 }
 export const REPAIR_POLICY = 'repakxtra.vfx.repairPolicy'
 export type RepairPolicy = 'strict' | 'bestEffort'

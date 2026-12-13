@@ -1024,6 +1024,23 @@ pub(crate) fn place_with(source: &Path, staged_base: &Path, turn_off_original: b
     // a temporary name whose file went in under its final name is no longer this run's, unless a rollback returns it
     let published: std::cell::RefCell<Vec<PathBuf>> = std::cell::RefCell::new(Vec::new());
     let drop_temps = || temps.iter().filter(|t| !published.borrow().contains(t)).for_each(|t| own_out(t));
+    // Predict the installed identity from the temporary files. Reading the destinations after
+    // publication could give a replacement credit for this repair.
+    let main = at(&dest, if update_on { "pak" } else { "bak_repak" });
+    let finals = [(tmp("utoc"), dir.join(format!("{dest}.utoc"))), (tmp("ucas"), dir.join(format!("{dest}.ucas"))), (tmp("pak"), main.clone())];
+    let pending = || -> Option<String> {
+        let files = finals.iter().map(|(from, to)| {
+            let m = from.metadata().ok()?;
+            if !m.is_file() { return None; }
+            Some((to.clone(), m.len(), m.modified().ok()?))
+        }).collect::<Option<crate::xtra_uat_cli::Files>>()?;
+        Some(crate::xtra_vfx_names::snapshot(&files))
+    };
+    let fixed_snapshot = pending();
+    if fixed_snapshot.is_none() {
+        drop_temps();
+        return Err("Could not verify the temporary update files.".into());
+    }
     let back = |done: &Path, t: &Path| own_back(done, t).inspect(|()| published.borrow_mut().retain(|p| p != t));
 
     // 2. what stands in the way: the names the fix and the original move to, unless the original is already there
@@ -1050,8 +1067,6 @@ pub(crate) fn place_with(source: &Path, staged_base: &Path, turn_off_original: b
     };
     // every change is noted in the journal first, so a crash part way is put back at the next start
     // The note is cleared once the update is in or undone, and the original moves to Recently deleted only after the update is in
-    let main = at(&dest, if update_on { "pak" } else { "bak_repak" });
-    let finals = [(tmp("utoc"), dir.join(format!("{dest}.utoc"))), (tmp("ucas"), dir.join(format!("{dest}.ucas"))), (tmp("pak"), main.clone())];
     let originals: Vec<(PathBuf, PathBuf)> = if replace { Vec::new() } else { files(&stem) }
         .into_iter()
         .map(|from| {
@@ -1138,17 +1153,25 @@ pub(crate) fn place_with(source: &Path, staged_base: &Path, turn_off_original: b
         }
     };
     // The slow copies and the guard can outlive the files the updater read.
-    let confirm = |pass, before_discard| {
-        if let Some((input, selected, selection)) = expected {
-            crate::xtra_vfx_names::confirm_snapshot(source, input)?;
+    let confirm = |pass, before_discard: bool| {
+        if pending() != fixed_snapshot {
+            return Err(crate::xtra_ops::refused("The temporary update changed. Run the update again."));
+        }
+        if !before_discard && replace {
+            return Ok((pass, None)); // source already in Recently deleted
+        }
+        let files = if let Some((input, selected, selection)) = expected {
             // A partial update may be retired here even though the kept original supplied the bytes.
             if before_discard && selected != source {
                 crate::xtra_vfx_names::confirm_snapshot(selected, selection)?;
             }
-        }
-        Ok(pass)
+            Some(crate::xtra_vfx_names::confirm_snapshot(source, input)?)
+        } else {
+            crate::xtra_vfx_names::checked_files(source).ok()
+        };
+        Ok((pass, files))
     };
-    let pass = match crate::xtra_lock::change(&touched).and_then(|()| foreign()).and_then(|()| guard(&first, &[])).and_then(|pass| confirm(pass, true)) {
+    let (pass, _) = match crate::xtra_lock::change(&touched).and_then(|()| foreign()).and_then(|()| guard(&first, &[])).and_then(|pass| confirm(pass, true)) {
         Ok(p) => p,
         Err(e) => {
             drop_temps();
@@ -1171,7 +1194,7 @@ pub(crate) fn place_with(source: &Path, staged_base: &Path, turn_off_original: b
     let froms: Vec<PathBuf> = originals.iter().map(|(f, _)| f.clone()).collect();
     let tos: Vec<PathBuf> = originals.iter().map(|(_, t)| t.clone()).chain(finals.iter().map(|(_, t)| t.clone())).filter(|t| !froms.iter().any(|f| crate::xtra_bundle::same_name(f, t))).collect();
     // A self-replacement already moved its source to Recently deleted above.
-    let renames = match crate::xtra_lock::change(&touched).and_then(|()| guard(&froms, &tos)).and_then(|pass| if replace { Ok(pass) } else { confirm(pass, false) }) {
+    let (renames, verified) = match crate::xtra_lock::change(&touched).and_then(|()| guard(&froms, &tos)).and_then(|pass| confirm(pass, false)) {
         Ok(p) => p,
         Err(e) => {
             drop_temps();
@@ -1181,6 +1204,16 @@ pub(crate) fn place_with(source: &Path, staged_base: &Path, turn_off_original: b
     };
 
     // 3. the original to its new name, and off
+    let original_snapshot = if replace { fixed_snapshot.clone() } else {
+        verified.map(|mut parts| {
+            for (path, _, _) in &mut parts {
+                if let Some((_, to)) = originals.iter().find(|(from, _)| crate::xtra_bundle::same_name(path, from)) {
+                    *path = to.clone();
+                }
+            }
+            crate::xtra_vfx_names::snapshot(&parts)
+        })
+    };
     for (from, to) in originals {
         if let Err(e) = renames.rename(&from, &to) {
             drop_temps();
@@ -1216,9 +1249,6 @@ pub(crate) fn place_with(source: &Path, staged_base: &Path, turn_off_original: b
 
     drop(plan); // the update is in
     let original = if replace { main.clone() } else { at(&kept, if was_on && !turn_off { "pak" } else { "bak_repak" }) };
-    // Once placement succeeds, a later replacement must never inherit this repair's clearance.
-    let fixed_snapshot = crate::xtra_vfx_names::snapshot_at(&main).ok();
-    let original_snapshot = crate::xtra_vfx_names::snapshot_at(&original).ok();
     // the original goes to Recently deleted as its own deletion; the update is in either way, and a failure is named
     let mut warning = None;
     let gone_word = |e: &str| format!("The original could not go to Recently deleted ({}), so it stays in the mods folder, off.", e.trim_end_matches('.'));
@@ -1357,7 +1387,7 @@ pub async fn xtra_vfx_place(source: String, source_snapshot: String, selected: S
 }
 
 /// the door for switching a mod to its other name: reads the mod and frees the names it could clash with
-fn switch_door(main: &Path, guard: &dyn Fn(&[PathBuf], &[PathBuf]) -> Result<crate::xtra_never_touch::Pass, String>) -> Result<crate::xtra_never_touch::Pass, String> {
+fn switch_door(main: &Path, expected: Option<&str>, guard: &dyn Fn(&[PathBuf], &[PathBuf]) -> Result<crate::xtra_never_touch::Pass, String>) -> Result<crate::xtra_never_touch::Pass, String> {
     // the mod is found by xtra_bundle::owner, so only its own files are touched, never another mod's under a like name
     // A file whose mod cannot be told is unknown to the door
     let mut touched: Vec<PathBuf> = crate::xtra_bundle::owner(main).map(|b| crate::xtra_bundle::bundle_files(&b)).unwrap_or_default();
@@ -1369,11 +1399,14 @@ fn switch_door(main: &Path, guard: &dyn Fn(&[PathBuf], &[PathBuf]) -> Result<cra
     if main.extension().is_some_and(|x| x == "pak") && !taken.contains(&older) {
         taken.push(older);
     }
-    guard(&touched, &taken)
+    let pass = guard(&touched, &taken)?;
+    crate::xtra_lock::change(&[main, &taken[0]]).map_err(crate::xtra_ops::refusal)?;
+    if let Some(token) = expected { crate::xtra_vfx_names::confirm_snapshot(main, token)?; }
+    Ok(pass)
 }
 
 /// switches a mod on or off through the door right before the rename, never replacing a file. A crash-risk mod stays off
-fn switch(main: &Path, state: &Arc<Mutex<AppState>>) -> Result<PathBuf, String> {
+fn switch(main: &Path, state: &Arc<Mutex<AppState>>, expected: Option<&str>) -> Result<PathBuf, String> {
     let _mutation = crate::xtra_mutation::edit().map_err(crate::xtra_ops::refused)?;
     crate::xtra_identity::upstream_guard().map_err(crate::xtra_ops::refused)?;
     let on = main.extension().is_some_and(|x| x == "pak");
@@ -1384,8 +1417,7 @@ fn switch(main: &Path, state: &Arc<Mutex<AppState>>) -> Result<PathBuf, String> 
         }
     }
     let to = crate::xtra_bundle::flipped(main);
-    let pass = switch_door(main, &crate::xtra_never_touch::guarded)?;
-    crate::xtra_lock::change(&[main, &to]).map_err(crate::xtra_ops::refusal)?; // the last thing before the rename
+    let pass = switch_door(main, expected, &crate::xtra_never_touch::guarded)?;
     pass.rename(main, &to).map_err(|e| crate::xtra_ops::refusal(crate::xtra_ops::io(&e).unwrap_or_else(|| format!("Could not switch it: {e}"))))?;
     crate::move_details(&mut state.lock().unwrap(), main, &to); // its cached details follow, as a switch in the Library
     crate::xtra_activity::record(if on { "disable" } else { "enable" }, &[main.to_string_lossy().to_string()], &[], "");
@@ -1395,7 +1427,7 @@ fn switch(main: &Path, state: &Arc<Mutex<AppState>>) -> Result<PathBuf, String> 
 /// turns on the update the run just placed, which was kept off because its original could crash the game
 #[tauri::command]
 pub async fn xtra_vfx_turn_on(mod_path: String, snapshot: String, state: State<'_, Arc<Mutex<AppState>>>) -> Result<String, String> {
-    let mut files = crate::xtra_vfx_names::confirm_snapshot(Path::new(&mod_path), &snapshot)?;
+    let files = crate::xtra_vfx_names::confirm_snapshot(Path::new(&mod_path), &snapshot)?;
     let pak = crate::xtra_bundle::companion(Path::new(&mod_path), "pak");
     if pak.is_file() {
         return Ok(snapshot);
@@ -1403,9 +1435,13 @@ pub async fn xtra_vfx_turn_on(mod_path: String, snapshot: String, state: State<'
     let off = crate::xtra_bundle::mains(&pak).into_iter().find(|p| p.is_file()).ok_or("The mod is not in the mods folder")?;
     crate::xtra_lock::change(&[&off]).map_err(crate::xtra_ops::refusal)?;
     let st = state.inner().clone();
-    let enabled = crate::blocking(move || switch(&off, &st)).await?;
+    let enabled = crate::blocking(move || switch(&off, &st, Some(&snapshot))).await?;
+    Ok(after_switch(files, enabled))
+}
+
+fn after_switch(mut files: crate::xtra_uat_cli::Files, enabled: PathBuf) -> String {
     files.last_mut().unwrap().0 = enabled;
-    Ok(crate::xtra_vfx_names::snapshot(&files))
+    crate::xtra_vfx_names::snapshot(&files)
 }
 
 fn enabled_for_turn_off(requested: &Path, pak: &Path) -> bool {
@@ -1417,7 +1453,7 @@ fn enabled_for_turn_off(requested: &Path, pak: &Path) -> bool {
 #[tauri::command]
 pub async fn xtra_vfx_turn_off(mod_path: String, reason: Option<String>, snapshot: Option<String>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Option<String>, String> {
     repairable(Path::new(&mod_path))?;
-    if let Some(expected) = snapshot { crate::xtra_vfx_names::confirm_snapshot(Path::new(&mod_path), &expected)?; }
+    if let Some(expected) = snapshot.as_deref() { crate::xtra_vfx_names::confirm_snapshot(Path::new(&mod_path), expected)?; }
     let pak = crate::xtra_bundle::companion(Path::new(&mod_path), "pak");
     // main: only the exact on copy asked about is turned off, never the one beside an off copy that was asked
     let on = enabled_for_turn_off(Path::new(&mod_path), &pak);
@@ -1426,7 +1462,7 @@ pub async fn xtra_vfx_turn_off(mod_path: String, reason: Option<String>, snapsho
         crate::xtra_lock::change(&[&pak]).map_err(crate::xtra_ops::refusal)?; // toggle_file asks again
         // repakxtra: through the Mod Updater's one door (xtra_never_touch guarded): one it cannot read stays on, with Try again
         let (p, st) = (pak.clone(), state.inner().clone());
-        crate::blocking(move || switch(&p, &st)).await?;
+        crate::blocking(move || switch(&p, &st, snapshot.as_deref())).await?;
     }
     if let Some(why) = reason.as_deref() {
         crate::xtra_safe_off::remember(&mods_dir, &pak, why); // off already too: it stays off (known by its .utoc, so by either name)
@@ -2448,6 +2484,25 @@ mod tests {
     }
 
     #[test]
+    fn placement_refuses_changed_temporary_files_before_renaming() {
+        let files = [("A_9999999_P.pak", "old"), ("A_9999999_P.utoc", "old"), ("A_9999999_P.ucas", "old")];
+        let (root, mods) = folder("changed-temporary", &files);
+        let source = mods.join("A_9999999_P.utoc");
+        let input = crate::xtra_vfx_names::snapshot_at(&source).unwrap();
+        let guard = |first: &[PathBuf], taken: &[PathBuf]| {
+            let pass = door_of(first, taken)?;
+            if !taken.is_empty() {
+                std::fs::write(mods.join(format!("A_9999999_P.pak{TMP}")), b"replacement").unwrap();
+            }
+            Ok(pass)
+        };
+        let result = place_with(&source, &root.join("stage/out"), true, true, false, false, &root.join("trash"), Some((&input, &source, &input)), &guard);
+        assert!(result.is_err());
+        untouched(&root, &mods, &files);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn placement_rechecks_the_selected_partial_before_retiring_it() {
         let files = [
             ("A_ORIGINAL_9999999_P.bak_repak", "old"), ("A_ORIGINAL_9999999_P.utoc", "old"), ("A_ORIGINAL_9999999_P.ucas", "old"),
@@ -2510,7 +2565,7 @@ mod tests {
         let r = place_with(&mods.join("A_9999999_P.utoc"), &root.join("stage/out"), true, false, true, false, &root.join("trash"), None, &door_of);
         assert!(r.is_err(), "refused: {r:?}");
         untouched(&root, &mods, &files);
-        assert_eq!(switch_door(&mods.join("A_UPDATED_9999999_P.pak.bak_repak"), &door_of).err(), Some(crate::xtra_never_touch::refusal()));
+        assert_eq!(switch_door(&mods.join("A_UPDATED_9999999_P.pak.bak_repak"), None, &door_of).err(), Some(crate::xtra_never_touch::refusal()));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -2633,18 +2688,38 @@ mod tests {
     }
 
     #[test]
+    fn a_switch_rechecks_the_file_after_the_guard() {
+        let dir = tempfile::tempdir().unwrap();
+        let main = dir.path().join("A.bak_repak");
+        for ext in ["utoc", "ucas", "bak_repak"] { touch(&main.with_extension(ext), "old"); }
+        let expected = crate::xtra_vfx_names::snapshot_at(&main).unwrap();
+        let changed = |t: &[PathBuf], d: &[PathBuf]| {
+            let pass = door_of(t, d)?;
+            touch(&main, "replacement");
+            Ok(pass)
+        };
+        assert!(switch_door(&main, Some(&expected), &changed).is_err(), "replacement after {expected} must stay disabled");
+        let token = crate::xtra_vfx_names::snapshot_at(&main).unwrap();
+        let files = crate::xtra_vfx_names::confirm_snapshot(&main, &token).unwrap();
+        let pass = switch_door(&main, Some(&token), &door_of).unwrap();
+        let on = crate::xtra_bundle::flipped(&main);
+        pass.rename(&main, &on).unwrap();
+        assert_eq!(after_switch(files, on.clone()), crate::xtra_vfx_names::snapshot_at(&on).unwrap());
+    }
+
+    #[test]
     fn a_switch_never_lands_on_a_taken_name() {
         // Allow mod overwrite or not: turning an ordinary on copy off never replaces the off copy beside it
         let d = tempfile::tempdir().unwrap();
         let on = d.path().join("A_9999999_P.pak");
         touch(&on, "ok");
         touch(&d.path().join("A_9999999_P.bak_repak"), FOV);
-        assert_eq!(switch_door(&on, &door_of).err(), Some(crate::xtra_ops::refused(crate::xtra_never_touch::OCCUPIED)));
+        assert_eq!(switch_door(&on, None, &door_of).err(), Some(crate::xtra_ops::refused(crate::xtra_never_touch::OCCUPIED)));
         std::fs::remove_file(d.path().join("A_9999999_P.bak_repak")).unwrap();
-        assert!(switch_door(&on, &door_of).is_ok());
+        assert!(switch_door(&on, None, &door_of).is_ok());
         // a May crash mod whose files cannot be read stays on, with Try again
         std::fs::write(&on, "!").unwrap();
-        assert_eq!(switch_door(&on, &door_of).err(), Some(crate::xtra_ops::refused(crate::xtra_never_touch::UNSURE)));
+        assert_eq!(switch_door(&on, None, &door_of).err(), Some(crate::xtra_ops::refused(crate::xtra_never_touch::UNSURE)));
     }
 
     #[test]
@@ -2653,7 +2728,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let on = d.path().join("A_9999999_P.pak");
         touch(&on, "ok");
-        let pass = switch_door(&on, &door_of).unwrap();
+        let pass = switch_door(&on, None, &door_of).unwrap();
         let off = crate::xtra_bundle::flipped(&on);
         touch(&off, "came later");
         assert!(pass.rename(&on, &off).is_err(), "never a replacing rename");
@@ -2722,7 +2797,7 @@ mod tests {
             (vfx, "xtra_vfx_place", "&crate::xtra_never_touch::guarded"),
             (vfx, "xtra_vfx_turn_off", "switch(&"),
             (vfx, "xtra_vfx_turn_on", "switch(&"),
-            (vfx, "switch", "switch_door(main, &crate::xtra_never_touch::guarded)"),
+            (vfx, "switch", "switch_door(main, expected, &crate::xtra_never_touch::guarded)"),
             (vfx, "xtra_vfx_source", "crate::xtra_never_touch::guarded("),
             (enc, "xtra_decrypt_mod", "&crate::xtra_never_touch::guarded"),
         ] {

@@ -271,6 +271,7 @@ for (const same of [false, true]) {
   // a rebuilt material Best effort would install is strict-only, a match alone is not (Best effort refuses it too)
   assert.equal(Boolean(result.report.strictOnly), !same, 'strict-only only when Best effort would install it')
   assert.deepEqual([result.outcome.status, result.outcome.next], ['failed', same ? 'page' : 'best'], 'the failure is kept with the next step that fits')
+  assert.equal(result.outcome.snapshot, 'listed', 'a failed run stays tied to its selected bundle')
   assert.ok(!result.calls.some(c => c.startsWith('turn_off:')) && !result.calls.includes('rename_mod'), 'a failure never renames or turns off the mod')
 }
 // Best effort: a candidate that passes the checks goes in without asking, and clears the kept outcome
@@ -323,7 +324,7 @@ for (const policy of ['bestEffort']) {
 }
 // an unread asset blocks Best effort too, and leaves even a flagged mod as it was, on
 // a proven crash turns off the container the game loads, never just the picked copy (an off copy beside an on one sharing a .utoc)
-assert.match(source('src/custom/vfx/pipeline.ts'), /retireUnsafe\(o\.modPath, report\.error/, 'the proven-crash turn-off acts on the container')
+assert.match(source('src/custom/vfx/pipeline.ts'), /retireUnsafe\(o\.modPath, report\.error[^\n]+, selectedSnapshot\)/, 'the proven-crash turn-off acts on the container')
 const unsafe = await repair('bestEffort', false, { unreadable: true, safeOff: true })
 assert.equal(unsafe.report.status, 'failed')
 assert.ok(!unsafe.calls.includes('xtra_vfx_place'), 'an unread asset blocks placement')
@@ -395,6 +396,7 @@ assert.ok(!moved.calls.includes('xtra_vfx_place') && /game updated/.test(moved.r
 const waits = await repair('bestEffort', false, { wait: true })
 assert.equal(waits.report.status, 'mappings')
 assert.equal(waits.outcome.status, 'waiting', 'kept as Waiting for mappings')
+assert.equal(waits.outcome.snapshot, 'listed')
 assert.ok(!waits.calls.includes('vfx_extract_mod_assets') && !waits.calls.includes('xtra_vfx_place'), 'a waiting mod is left alone')
 // refused for the moment (xtra_ops.rs refused): never Failed, whatever refuses it, at either place. Nothing is saved, so
 // Needs update stays, and it can be tried again
@@ -422,6 +424,7 @@ for (const held of [false, true]) {
 for (const decrypt of [false, true]) {
   const r = await repair('bestEffort', false, { decrypt, refused: 'Could not put the update in place: disk full. The mod is as it was.' })
   assert.deepEqual([r.report.status, r.outcome.status, r.activity], ['failed', 'failed', ['update_failed']])
+  assert.equal(r.outcome.snapshot, 'listed')
 }
 // missing or unusable older mappings, a material relayout could not rewrite, or relayout itself failing: never placed,
 // never turned off, kept as Failed, under either policy

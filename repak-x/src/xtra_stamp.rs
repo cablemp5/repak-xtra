@@ -22,7 +22,7 @@ pub(crate) struct Stamp {
 
 impl Stamp {
     pub(crate) fn current(&self, now: u64, generation: &str) -> bool {
-        now > 0 && self.game_updated >= now && !generation.is_empty() && self.generation == generation
+        self.bundle.is_some() && now > 0 && self.game_updated >= now && !generation.is_empty() && self.generation == generation
     }
 }
 
@@ -120,7 +120,9 @@ mod tests {
 
     #[test]
     fn the_same_update_time_cannot_clear_a_changed_stock_payload() {
-        let stamp: Stamp = serde_json::from_str(r#"{"game_build":1,"game_updated":500,"usmap_build":1,"generation":"123"}"#).unwrap();
+        let mut stamp: Stamp = serde_json::from_str(r#"{"game_build":1,"game_updated":500,"usmap_build":1,"generation":"123"}"#).unwrap();
+        assert!(!stamp.current(500, "123"), "a game generation alone cannot identify the repaired bundle");
+        stamp.bundle = Some((3, 4));
         let current = |generation: &str| stamp.current(500, generation);
         assert!(current("123"));
         assert!(!current("124"));
