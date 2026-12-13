@@ -17,7 +17,7 @@ import { everyName, heroName } from './heroAliases'
 import { useHeroPortrait } from './heroFilter'
 import { isTyping } from './hotkeys'
 import { modalOpen } from './dialogFocus'
-import { CardMedia, OnDot } from './loadoutBits'
+import { CardMedia } from './loadoutBits'
 import { CardZoomControl, useCardZoom, useWheelZoom } from './cardZoom'
 import { type Spot, playFlip, snapshotCards, useCardDrag } from './cardDrag'
 import { prepareMedia, putMedia } from './loadoutMedia'
@@ -196,7 +196,7 @@ const LoadoutCard = memo(function LoadoutCard({ p, l, groupBy, canGenerate, busy
   const label = present === 0 ? 'No installed mods' : active || partial ? `Turn ${l.name} off` : `Turn ${l.name} on`
   const renamedAtDown = useRef(false)
   const missing = l.on.length - present
-  // counted over installed mods, so the count and the partly-on dot agree; mods that are gone are said apart
+  // Missing mods have their own warning and don't count toward the installed total.
   const count = l.on.length === 0 ? 'No mods yet' : present > 0 ? `${onNow} of ${plural(present, 'mod')} on` : ''
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null)
   const closeMenu = useCallback(() => setMenuAt(null), [])
@@ -244,8 +244,7 @@ const LoadoutCard = memo(function LoadoutCard({ p, l, groupBy, canGenerate, busy
           {busy ? 'Switching mods…' : p.mods.length === 0 ? 'Loading mods…' : <>
             {/* a phrase holds the separator after it and never splits, so a long line breaks only after a separator (<wbr>) */}
             {groupBy === 'hero' && <><span>{l.label}<span className="lo-sep">·</span></span><wbr /></>}
-            {/* the switch shows off while some are on: the dot is the only sign */}
-            {count && <><span>{count}{partial && <OnDot on={onNow} of={present} />}</span><wbr /></>}
+            {count && <><span>{count}</span><wbr /></>}
             {missing > 0 && <span className="lo-missing"><CircleAlert size={12} aria-hidden="true" />{missing} not installed</span>}
           </>}
         </p>
