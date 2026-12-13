@@ -1691,7 +1691,27 @@ fn usmap_name() -> String {
     crate::vfx_updater::commands::saved_usmap_path().map(|u| usmap_id(&u)).unwrap_or_default()
 }
 
-use crate::xtra_vfx_names::current_stamp as mod_stamp;
+// A retry from a kept original depends on both bundles, even when the selected partial is unchanged.
+fn outcome_stamp(utoc: &Path, expected: Option<(&str, &str)>) -> Result<(u64, u64), String> {
+    use crate::xtra_vfx_names::{bundle_stamp, checked_files, confirm_snapshot};
+    let mut files = match expected {
+        Some((selection, _)) => confirm_snapshot(utoc, selection)?,
+        None => checked_files(utoc)?,
+    };
+    if let Some(original) = crate::xtra_vfx::original_of(utoc) {
+        files.extend(match expected {
+            Some((_, source)) => confirm_snapshot(&original, source)?,
+            None => checked_files(&original)?,
+        });
+    } else if expected.is_some_and(|(selection, source)| selection != source) {
+        return Err("The original changed during repair. Run the update again.".into());
+    }
+    Ok(bundle_stamp(&files))
+}
+
+fn mod_stamp(utoc: &Path) -> Option<(u64, u64)> {
+    outcome_stamp(utoc, None).ok()
+}
 
 /// Whether `o` still describes the mod: the same file, game build and mappings it was recorded with.
 fn outcome_holds(o: &Outcome, stamp: Option<(u64, u64)>, (game, generation): (u64, &str), usmap: &str) -> bool {
@@ -1704,7 +1724,7 @@ static OUTCOMES_WRITING: Mutex<()> = Mutex::new(());
 #[tauri::command(async)]
 /// `usmap` and `game`: the mappings and game build the run read (else the ones now): a run that ends after a new download
 /// or a game patch keeps its own, so its outcome does not hold for the new ones.
-pub fn xtra_vfx_outcome(mod_path: String, status: Option<String>, error: Option<String>, next: Option<String>, usmap: Option<String>, game: Option<u64>, generation: Option<String>, snapshot: Option<String>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<(), String> {
+pub fn xtra_vfx_outcome(mod_path: String, status: Option<String>, error: Option<String>, next: Option<String>, usmap: Option<String>, game: Option<u64>, generation: Option<String>, snapshot: Option<String>, source_snapshot: Option<String>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<(), String> {
     let mods_dir = state.lock().unwrap().game_path.clone();
     let utoc = crate::xtra_vfx_check::selected_toc(Path::new(&mod_path))?;
     let _one = OUTCOMES_WRITING.lock().unwrap_or_else(|e| e.into_inner());
@@ -1714,8 +1734,8 @@ pub fn xtra_vfx_outcome(mod_path: String, status: Option<String>, error: Option<
     match status {
         None => { if all.remove(&checked_key(&utoc)).is_none() { return Ok(()); } }
         Some(status) => {
-            let files = crate::xtra_vfx_names::confirm_snapshot(&utoc, snapshot.as_deref().ok_or("No checked mod files")?)?;
-            let (size, modified) = crate::xtra_vfx_names::bundle_stamp(&files);
+            let selection = snapshot.as_deref().ok_or("No checked mod files")?;
+            let (size, modified) = outcome_stamp(&utoc, Some((selection, source_snapshot.as_deref().unwrap_or(selection))))?;
             all.insert(checked_key(&utoc), Outcome { generation: generation.unwrap_or_else(current), status, error: error.unwrap_or_default(), next: next.unwrap_or_default(), size, modified, game: game.unwrap_or_else(|| game_updated(&mods_dir)),
                 usmap: usmap.map(|u| usmap_id(&u)).unwrap_or_else(usmap_name) });
         }
@@ -2430,6 +2450,25 @@ mod tests {
         // an updated mod is another file: what was found in the old one is never said of it
         let (marks, unread, _) = settle_marks(&mut known, "g1", vec![Read { utoc: &a, marks: None, before: at(2), after: at(2) }]);
         assert!(marks.is_empty() && unread.contains(&a));
+    }
+
+    #[test]
+    fn a_retained_original_is_part_of_the_outcome() {
+        let tmp = tempfile::tempdir().unwrap();
+        let selected = tmp.path().join("A_PARTIAL_9999999_P.utoc");
+        let original = tmp.path().join("A_ORIGINAL_9999999_P.utoc");
+        for path in [&selected, &original] {
+            for ext in ["utoc", "ucas", "pak"] { std::fs::write(path.with_extension(ext), b"initial").unwrap(); }
+        }
+        assert_eq!(crate::xtra_vfx::original_of(&selected).as_ref(), Some(&original));
+        let before = mod_stamp(&selected).unwrap();
+        let selection = crate::xtra_vfx_names::snapshot_at(&selected).unwrap();
+        let source = crate::xtra_vfx_names::snapshot_at(&original).unwrap();
+        let save = || outcome_stamp(&selected, Some((&selection, &source)));
+        assert_eq!(save().unwrap(), before);
+        std::fs::write(original.with_extension("pak"), b"replacement").unwrap();
+        assert!(save().is_err());
+        assert_ne!(mod_stamp(&selected), Some(before));
     }
 
     #[test]

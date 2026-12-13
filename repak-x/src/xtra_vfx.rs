@@ -955,7 +955,7 @@ fn without_unsupported(stem: &str) -> Option<String> {
 
 /// every change goes through the Mod Updater's guard right before it, and a refusal changes nothing
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn place_with(source: &Path, staged_base: &Path, turn_off_original: bool, keep_name: bool, trash_original: bool, partial: bool, trash_root: &Path, expected: Option<(&str, &Path, &str)>, guard: &dyn Fn(&[PathBuf], &[PathBuf]) -> Result<crate::xtra_never_touch::Pass, String>) -> Result<(Placed, String, Vec<String>), String> {
+pub(crate) fn place_with(source: &Path, staged_base: &Path, turn_off_original: bool, keep_name: bool, trash_original: bool, partial: bool, trash_root: &Path, expected: Option<(&str, &Path, &str, &str)>, guard: &dyn Fn(&[PathBuf], &[PathBuf]) -> Result<crate::xtra_never_touch::Pass, String>) -> Result<(Placed, String, Vec<String>), String> {
     let dir = source.parent().ok_or("The mod has no folder")?;
     let stem = source.file_stem().ok_or("The mod has no name")?.to_string_lossy().to_string();
     let at = |s: &str, x: &str| crate::xtra_bundle::companion(&dir.join(format!("{s}.pak")), x); // the one place that names a mod's files
@@ -1012,6 +1012,11 @@ pub(crate) fn place_with(source: &Path, staged_base: &Path, turn_off_original: b
 
     // the update is copied under temporary names the game does not load, so a failed copy leaves only those
     let tmp = |x: &str| dir.join(format!("{dest}.{x}{TMP}"));
+    let mut output = match expected {
+        Some((_, _, _, token)) => crate::xtra_vfx_names::confirm_snapshot(&staged("utoc"), token)?,
+        None => crate::xtra_vfx_names::checked_files(&staged("utoc"))?,
+    };
+    if output.len() != 3 || output[2].0 != staged("pak") { return Err("Expected one complete staged update.".into()); }
     let mut temps: Vec<PathBuf> = Vec::new();
     for x in ["utoc", "ucas", "pak"] {
         let to = tmp(x);
@@ -1035,8 +1040,11 @@ pub(crate) fn place_with(source: &Path, staged_base: &Path, turn_off_original: b
         }).collect::<Option<crate::xtra_uat_cli::Files>>()?;
         Some(crate::xtra_vfx_names::snapshot(&files))
     };
-    let fixed_snapshot = pending();
-    if fixed_snapshot.is_none() {
+    for ((path, _, _), (_, destination)) in output.iter_mut().zip(&finals) {
+        *path = destination.clone();
+    }
+    let fixed_snapshot = Some(crate::xtra_vfx_names::snapshot(&output));
+    if pending() != fixed_snapshot {
         drop_temps();
         return Err("Could not verify the temporary update files.".into());
     }
@@ -1159,7 +1167,7 @@ pub(crate) fn place_with(source: &Path, staged_base: &Path, turn_off_original: b
         if !before_discard && replace {
             return Ok((pass, None)); // source already in Recently deleted
         }
-        let files = if let Some((input, selected, selection)) = expected {
+        let files = if let Some((input, selected, selection, _)) = expected {
             // A partial update may be retired here even though the kept original supplied the bytes.
             if before_discard && selected != source {
                 crate::xtra_vfx_names::confirm_snapshot(selected, selection)?;
@@ -1254,7 +1262,15 @@ pub(crate) fn place_with(source: &Path, staged_base: &Path, turn_off_original: b
     let trashed = trash_original && !replace && {
         let gone = files(&kept);
         // the door right before it (the original read now): an original that was off already moved nowhere before this
-        let door = || guard(&gone, &[]).map_err(|e| e.trim_start_matches("[refused] ").trim_start_matches("[never] ").to_string());
+        let door = || {
+            let pass = guard(&gone, &[]).map_err(|e| e.trim_start_matches("[refused] ").trim_start_matches("[never] ").to_string())?;
+            let saved = original_snapshot.as_deref().ok_or("Could not verify the original")?;
+            let checked = crate::xtra_vfx_names::confirm_snapshot(&original, saved)?;
+            if gone.len() != checked.len() || !checked.iter().all(|(p, _, _)| gone.iter().any(|g| crate::xtra_bundle::same_name(g, p))) {
+                return Err("The original files changed during the update".to_string());
+            }
+            Ok(pass)
+        };
         match crate::xtra_lock::change(&gone).map_err(crate::xtra_lock::plain).and_then(|()| door()).and_then(|p| crate::xtra_trash::reserve_in(trash_root, None).map(|t| (p, t))) {
             Ok((pass, t)) => {
                 let mut moved = Vec::new();
@@ -1359,7 +1375,7 @@ fn ready(rebuild: &[String], decrypt: &[String], run: Option<std::time::Duration
 
 /// A refusal comes marked as one (xtra_ops refused): pipeline.ts then counts no failure.
 #[tauri::command]
-pub async fn xtra_vfx_place(source: String, source_snapshot: String, selected: String, selected_snapshot: String, staged_base: String, turn_off_original: bool, keep_name: Option<bool>, trash_original: Option<bool>, partial: Option<bool>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Placed, String> {
+pub async fn xtra_vfx_place(source: String, source_snapshot: String, selected: String, selected_snapshot: String, staged_base: String, staged_snapshot: String, turn_off_original: bool, keep_name: Option<bool>, trash_original: Option<bool>, partial: Option<bool>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Placed, String> {
     repairable(Path::new(&source))?;
     // repakxtra: file moves on a blocking thread, never on the async workers every other command shares
     let state = state.inner().clone();
@@ -1369,7 +1385,7 @@ pub async fn xtra_vfx_place(source: String, source_snapshot: String, selected: S
     crate::xtra_identity::upstream_guard().map_err(crate::xtra_ops::refused)?;
     // renaming or replacing containers the game has loaded: never, as every other mod change (place asks the lock)
     let trash_original = trash_original.unwrap_or(false);
-    let expected = (&*source_snapshot, Path::new(&selected), &*selected_snapshot);
+    let expected = (&*source_snapshot, Path::new(&selected), &*selected_snapshot, &*staged_snapshot);
     let (placed, from, to) = place_with(Path::new(&source), Path::new(&staged_base), turn_off_original, keep_name.unwrap_or(true), trash_original, partial.unwrap_or(false), &crate::xtra_trash::trash_dir(), Some(expected), &crate::xtra_never_touch::guarded).map_err(crate::xtra_ops::refusal)?;
     let mut s = state.lock().unwrap();
     // the tags by folder + name, the old map mirrored (xtra_tags.rs)
@@ -2483,6 +2499,46 @@ mod tests {
     }
 
     #[test]
+    fn placement_rejects_a_replacement_during_the_first_copy() {
+        let files = [("A_9999999_P.pak", "old"), ("A_9999999_P.utoc", "old"), ("A_9999999_P.ucas", "old")];
+        let (root, mods) = folder("during-copy", &files);
+        let source = mods.join("A_9999999_P.utoc");
+        let input = crate::xtra_vfx_names::snapshot_at(&source).unwrap();
+        let pak = mods.join(format!("A_9999999_P.pak{TMP}"));
+        let payload = mods.join(format!("A_9999999_P.ucas{TMP}"));
+        crate::xtra_bundle::RACE.with(|r| *r.borrow_mut() = Some(Box::new(move |to| {
+            if to == pak {
+                assert_eq!(std::fs::read(&payload).unwrap(), b"new");
+                std::fs::write(&payload, b"replacement").unwrap();
+            }
+        })));
+        let result = place_with(&source, &root.join("stage/out"), true, true, false, false, &root.join("trash"), Some((&input, &source, &input, &crate::xtra_vfx_names::snapshot_at(&root.join("stage/out.utoc")).unwrap())), &door_of);
+        crate::xtra_bundle::RACE.with(|r| *r.borrow_mut() = None);
+        assert!(result.is_err(), "the new PAK cannot give an unchecked payload credit");
+        untouched(&root, &mods, &files);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn placement_leaves_a_replaced_original_out_of_trash() {
+        let files = [("A_9999999_P.pak", "old"), ("A_9999999_P.utoc", "old"), ("A_9999999_P.ucas", "old")];
+        let (root, mods) = folder("before-trash", &files);
+        let source = mods.join("A_9999999_P.utoc");
+        let input = crate::xtra_vfx_names::snapshot_at(&source).unwrap();
+        let off = mods.join("A_BROKEN_9999999_P.bak_repak");
+        let guard = |first: &[PathBuf], taken: &[PathBuf]| {
+            let pass = door_of(first, taken)?;
+            if taken.is_empty() && first.contains(&off) { std::fs::write(&off, b"replacement").unwrap(); }
+            Ok(pass)
+        };
+        let (placed, ..) = place_with(&source, &root.join("stage/out"), true, true, true, false, &root.join("trash"), Some((&input, &source, &input, &crate::xtra_vfx_names::snapshot_at(&root.join("stage/out.utoc")).unwrap())), &guard).unwrap();
+        assert!(!placed.trashed && placed.warning.is_some());
+        assert_eq!(std::fs::read(off).unwrap(), b"replacement");
+        assert_eq!(std::fs::read(source).unwrap(), b"new");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn placement_refuses_changed_temporary_files_before_renaming() {
         let files = [("A_9999999_P.pak", "old"), ("A_9999999_P.utoc", "old"), ("A_9999999_P.ucas", "old")];
         let (root, mods) = folder("changed-temporary", &files);
@@ -2495,7 +2551,7 @@ mod tests {
             }
             Ok(pass)
         };
-        let result = place_with(&source, &root.join("stage/out"), true, true, false, false, &root.join("trash"), Some((&input, &source, &input)), &guard);
+        let result = place_with(&source, &root.join("stage/out"), true, true, false, false, &root.join("trash"), Some((&input, &source, &input, &crate::xtra_vfx_names::snapshot_at(&root.join("stage/out.utoc")).unwrap())), &guard);
         assert!(result.is_err());
         untouched(&root, &mods, &files);
         let _ = std::fs::remove_dir_all(&root);
@@ -2518,7 +2574,7 @@ mod tests {
             if taken.is_empty() { std::fs::write(&pak, b"replacement").unwrap(); }
             Ok(pass)
         };
-        let result = place_with(&source, &root.join("stage/out"), true, true, false, false, &root.join("trash"), Some((&before, &selected, &selected_before)), &guard);
+        let result = place_with(&source, &root.join("stage/out"), true, true, false, false, &root.join("trash"), Some((&before, &selected, &selected_before, &crate::xtra_vfx_names::snapshot_at(&root.join("stage/out.utoc")).unwrap())), &guard);
         assert!(result.is_err(), "the selected partial changed since {selected_before}");
         assert_eq!(std::fs::read(&pak).unwrap(), b"replacement");
         assert_eq!(std::fs::read(source).unwrap(), b"old");
@@ -2537,7 +2593,7 @@ mod tests {
             if !taken.is_empty() { std::fs::write(&pak, b"replacement").unwrap(); }
             Ok(pass)
         };
-        let result = place_with(&source, &root.join("stage/out"), true, true, false, false, &root.join("trash"), Some((&before, &source, &before)), &guard);
+        let result = place_with(&source, &root.join("stage/out"), true, true, false, false, &root.join("trash"), Some((&before, &source, &before, &crate::xtra_vfx_names::snapshot_at(&root.join("stage/out.utoc")).unwrap())), &guard);
         assert!(result.is_err(), "a replacement after the frontend check must block placement: {before}");
         assert_eq!(std::fs::read(pak).unwrap(), b"replacement");
         assert_eq!(std::fs::read(source).unwrap(), b"ok");
@@ -3063,7 +3119,7 @@ mod tests {
             "xtra_vfx_names" => json!(crate::xtra_vfx_names::xtra_vfx_names(s(a, "gamePaks"), s(a, "source"), s(a, "outputBase"), a["namesOnly"] == true, a["editable"] != false).await?),
             "xtra_vfx_snapshot" => json!(crate::xtra_vfx_names::xtra_vfx_snapshot(s(a, "modPath"))?),
             "xtra_vfx_verify_names" => json!(crate::xtra_vfx_names::xtra_vfx_verify_names(s(a, "gamePaks"), s(a, "source")).await?),
-            "xtra_vfx_export" => json!(crate::xtra_vfx_names::xtra_vfx_export(s(a, "source"), s(a, "outputBase"), s(a, "gamePaks"), a["gameUpdated"].as_u64().unwrap_or_default(), s(a, "gameGeneration")).await?),
+            "xtra_vfx_export" => json!(crate::xtra_vfx_names::xtra_vfx_export(s(a, "source"), s(a, "stagedSnapshot"), s(a, "outputBase"), s(a, "gamePaks"), a["gameUpdated"].as_u64().unwrap_or_default(), s(a, "gameGeneration")).await?),
             "xtra_vfx_check_bundle" => json!(crate::xtra_vfx_inventory::xtra_vfx_check_bundle(s(a, "source"), s(a, "staged"), list(a, "omitted"), list(a, "gameBulk"), s(a, "gamePaks")).await?),
             "xtra_vfx_class_marks" => json!(xtra_vfx_class_marks(s(a, "modPath"), s(a, "gamePaks")).await),
             // REPAKXTRA_TRASH: a bench's own Recently deleted folder

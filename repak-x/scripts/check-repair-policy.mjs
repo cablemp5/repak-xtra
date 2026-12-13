@@ -150,7 +150,11 @@ async function repair(policy, sameParameters = false, scenario = {}) {
       case 'xtra_vfx_usmap_wait': return scenario.wait ? { usmap: 1, game: 2, changed: scenario.wait === 'late' ? 0 : 3 } : null
       case 'xtra_game_build': return { updated: scenario.buildMoves && calls.includes('vfx_pack_to_iostore') ? 200 : 100, generation: scenario.noGeneration ? null : scenario.payloadMoves && calls.includes('vfx_pack_to_iostore') ? 'new' : 'initial' }
       case 'xtra_vfx_dirs': runId = a.runId; return dirs
-      case 'xtra_vfx_snapshot': return scenario.replaceAfter && calls.includes(scenario.replaceAfter) ? 'replacement' : 'listed'
+      case 'xtra_vfx_snapshot':
+        if (scenario.ambiguous) throw Error('Multiple companion .pak files')
+        if (a.modPath === dirs.stage + '/fixed.utoc') return 'verified output'
+        if (a.modPath === 'Original.utoc') return 'retained original'
+        return scenario.replaceAfter && calls.includes(scenario.replaceAfter) ? 'replacement' : 'listed'
       case 'vfx_extract_mod_assets': return [dirs.modExtract + '/' + rel + '.uasset', ...(scenario.niagara ? [dirs.modExtract + '/NS_Fixture.uasset'] : []), ...(scenario.unreadable ? [dirs.modExtract + '/' + rel + 'B.uasset'] : []), ...(scenario.mixed ? [dirs.modExtract + '/Marvel/Content/X/SK_Extra.uasset'] : [])]
       case 'xtra_vfx_pak_half': return []
       case 'xtra_vfx_classes': return { [rel.toLowerCase()]: 'MaterialInstanceConstant' }
@@ -187,6 +191,7 @@ async function repair(policy, sameParameters = false, scenario = {}) {
         if (a.outputBase !== dirs.stage + '/fixed') throw Error('Published before verification')
         return !a.namesOnly || Boolean(scenario.wrongName && !a.editable)
       case 'xtra_vfx_export':
+        assert.equal(a.stagedSnapshot, 'verified output')
         assert.equal(a.gamePaks, 'fixture')
         assert.equal(a.gameUpdated, 100)
         assert.equal(a.gameGeneration, 'initial')
@@ -205,7 +210,7 @@ async function repair(policy, sameParameters = false, scenario = {}) {
         return
       case 'xtra_safe_off_kept': return null
       case 'xtra_vfx_place':
-        assert.equal(a.sourceSnapshot, 'listed')
+        assert.equal(a.sourceSnapshot, scenario.retained ? 'retained original' : 'listed')
         if (scenario.refused) throw scenario.refused
         placement = a; return { fixed: 'Fixture.pak', source: 'Fixture.pak', original: 'Fixture.bak_repak', fixedSnapshot: 'placed', originalSnapshot: 'kept' }
       case 'xtra_vfx_stamp': clearances.push(a.snapshot); assert.equal(a.generation, 'initial'); return
@@ -372,6 +377,7 @@ const changedAfter = await repair('strict', true, { wrongName: true, passOnly: t
 assert.deepEqual(changedAfter.clearances, ['placed', 'placed', 'kept'], 'a replacement cannot inherit the placement evidence')
 assert.equal(direct.placement.selected, 'Fixture.utoc')
 assert.equal(direct.placement.selectedSnapshot, 'listed')
+assert.equal(direct.placement.stagedSnapshot, 'verified output')
 assert.ok(direct.calls.indexOf('xtra_vfx_snapshot') < direct.calls.indexOf('xtra_vfx_source'))
 assert.equal(direct.report.status, 'fixed', direct.report.error)
 assert.ok(direct.calls.indexOf('xtra_vfx_snapshot') >= 0 && direct.calls.indexOf('xtra_vfx_snapshot') < direct.calls.indexOf('vfx_extract_mod_assets'))
@@ -397,6 +403,10 @@ const waits = await repair('bestEffort', false, { wait: true })
 assert.equal(waits.report.status, 'mappings')
 assert.equal(waits.outcome.status, 'waiting', 'kept as Waiting for mappings')
 assert.equal(waits.outcome.snapshot, 'listed')
+const waitingPartial = await repair('bestEffort', false, { wait: true, retained: true })
+assert.equal(waitingPartial.outcome.sourceSnapshot, 'retained original')
+const ambiguous = await repair('bestEffort', false, { ambiguous: true })
+assert.ok(!ambiguous.calls.includes('xtra_vfx_outcome'), 'an unidentified mod cannot keep a failure')
 assert.ok(!waits.calls.includes('vfx_extract_mod_assets') && !waits.calls.includes('xtra_vfx_place'), 'a waiting mod is left alone')
 // refused for the moment (xtra_ops.rs refused): never Failed, whatever refuses it, at either place. Nothing is saved, so
 // Needs update stays, and it can be tried again

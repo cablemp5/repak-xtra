@@ -21,6 +21,10 @@ pub(crate) struct Stamp {
 }
 
 impl Stamp {
+    fn made(&self, written: u64) -> u64 {
+        if self.bundle.is_some() { written.max(self.game_updated) } else { written }
+    }
+
     pub(crate) fn current(&self, now: u64, generation: &str) -> bool {
         self.bundle.is_some() && now > 0 && self.game_updated >= now && !generation.is_empty() && self.generation == generation
     }
@@ -70,7 +74,7 @@ pub(crate) fn of_in<'a>(all: &'a HashMap<String, Stamp>, mod_path: &Path) -> Opt
 
 /// its file's time, or the game update it was stamped for when that is later, so a copied update never looks older than its game
 pub(crate) fn made(mod_path: &Path, written: u64) -> u64 {
-    of(mod_path).map_or(written, |s| written.max(s.game_updated))
+    of(mod_path).map_or(written, |s| s.made(written))
 }
 
 /// pipeline.ts, once an update is placed: stamps it with the game and the USMAP it was made with.
@@ -117,6 +121,15 @@ pub fn xtra_made_mods(mod_paths: Vec<String>, state: tauri::State<'_, std::sync:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_stamps_cannot_advance_the_material_age() {
+        let mut s: Stamp = serde_json::from_str(r#"{"game_build":1,"game_updated":500,"usmap_build":1,"generation":"stock"}"#).unwrap();
+        assert_eq!(s.made(100), 100);
+        s.bundle = Some((4, 5));
+        assert_eq!(s.made(100), 500);
+        assert_eq!(s.made(600), 600);
+    }
 
     #[test]
     fn the_same_update_time_cannot_clear_a_changed_stock_payload() {
