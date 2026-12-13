@@ -121,9 +121,7 @@ fn base_dir() -> PathBuf {
 }
 
 /// The decoded files and the export guard must refer to the same stock payloads.
-pub(crate) fn build_hash(game_paks: &Path) -> String {
-    crate::xtra_vfx_names::stock_generation(game_paks).unwrap_or_default()
-}
+pub(crate) use crate::xtra_vfx_names::stock_generation as build_hash;
 
 /// the one VFX run app-wide, held in the backend: runs share and clear one folder, so two must never overlap
 /// Held with no time limit until its owner lets go, and let go when the window that took it closes
@@ -558,8 +556,12 @@ fn decode_key(usmap: &str, parser: &str) -> String {
 }
 
 /// The game's own assets for this game build and USMAP, shared by every run (and the Niagara layout check).
-pub(crate) fn vanilla_dir(game_paks: &str, usmap: &str) -> PathBuf {
-    base_dir().join(format!("vanilla-{}-{}", build_hash(Path::new(game_paks)), usmap_hash(usmap)))
+pub(crate) fn vanilla_dir(game_paks: &str, usmap: &str) -> Option<PathBuf> {
+    Some(vanilla_for(&build_hash(Path::new(game_paks))?, usmap))
+}
+
+pub(crate) fn vanilla_for(build: &str, usmap: &str) -> PathBuf {
+    base_dir().join(format!("vanilla-{build}-{}", usmap_hash(usmap)))
 }
 
 fn sweep_caches(base: &Path, vanilla: &Path) {
@@ -577,7 +579,7 @@ fn make_dirs(game_paks: &str, run_id: &str, usmap: &str) -> Result<VfxDirs, Stri
     }
     let base = base_dir();
     let run = base.join(format!("run-{run_id}"));
-    let vanilla = vanilla_dir(game_paks, usmap);
+    let vanilla = vanilla_dir(game_paks, usmap).ok_or("The game's files are incomplete. Finish updating the game first.")?;
     // other game builds and USMAPs are swept, since their decodes would hand out wrong files. Other runs stay, as a batch's packed update waits in its folder
     // Each run removes its own folder when it ends (xtra_vfx_run_done), and retire_stale_vfx clears what a closed app left
     sweep_caches(&base, &vanilla);
@@ -2917,6 +2919,7 @@ mod tests {
             // repakxtra 0.39: the commands the pipeline gained
             "xtra_vfx_classes" => json!(xtra_vfx_classes(s(a, "modPath"), s(a, "gamePaks")).await),
             "xtra_vfx_names" => json!(crate::xtra_vfx_names::xtra_vfx_names(s(a, "gamePaks"), s(a, "source"), s(a, "outputBase"), a["namesOnly"] == true, a["editable"] != false).await?),
+            "xtra_vfx_snapshot" => json!(crate::xtra_vfx_names::xtra_vfx_snapshot(s(a, "modPath"))?),
             "xtra_vfx_verify_names" => json!(crate::xtra_vfx_names::xtra_vfx_verify_names(s(a, "gamePaks"), s(a, "source")).await?),
             "xtra_vfx_export" => json!(crate::xtra_vfx_names::xtra_vfx_export(s(a, "source"), s(a, "outputBase"), s(a, "gamePaks"), a["gameUpdated"].as_u64().unwrap_or_default(), s(a, "gameGeneration")).await?),
             "xtra_vfx_check_bundle" => json!(crate::xtra_vfx_inventory::xtra_vfx_check_bundle(s(a, "source"), s(a, "staged"), list(a, "omitted"), list(a, "gameBulk"), s(a, "gamePaks")).await?),

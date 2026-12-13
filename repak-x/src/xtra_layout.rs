@@ -613,7 +613,7 @@ pub async fn xtra_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>, sta
     let Some(usmap) = crate::vfx_updater::commands::saved_usmap_path() else { return Ok(0) };
     let usmap_id = crate::xtra_vfx::usmap_hash(&usmap);
     let game = crate::xtra_broken::game_updated(&mods_dir);
-    let vanilla = crate::xtra_vfx::vanilla_dir(&paks.to_string_lossy(), &usmap);
+    let Some(vanilla) = crate::xtra_vfx::vanilla_dir(&paks.to_string_lossy(), &usmap) else { return Ok(0) };
     let store = store();
     let mut all = load(&store);
     let mut checked = 0;

@@ -57,14 +57,27 @@ pub(crate) fn checked_files(toc: &Path) -> Result<Files, String> {
     Ok(files)
 }
 
+fn snapshot(files: &Files) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    files.hash(&mut hash);
+    hash.finish().to_string()
+}
+
+#[tauri::command(async)]
+pub fn xtra_vfx_snapshot(mod_path: String) -> Result<String, String> {
+    let toc = crate::xtra_vfx_check::selected_toc(Path::new(&mod_path))?;
+    Ok(snapshot(&checked_files(&toc)?))
+}
+
 // Only publish a complete checked trio. A name-only repair keeps the original .pak and every other chunk byte.
 pub(crate) fn stage(paks: &Path, source: &Path, out: &Path, names_only: bool) -> Result<bool, String> {
     crate::xtra_lock::output(out).map_err(crate::xtra_ops::refusal)?;
-    let toc = companion(source, "utoc");
+    let toc = crate::xtra_vfx_check::selected_toc(source)?;
+    let files = checked_files(&toc)?;
     let key = aes_key();
     let wrong = Index::stock(paks, &key)?.wrong_package_name(&toc, &key)?;
     if names_only && !wrong { return Ok(false); }
-    let files = checked_files(&toc)?;
     let pak = &files.last().ok_or("Missing companion .pak")?.0;
     let io = |e: std::io::Error| e.to_string();
     let dir = tempfile::tempdir_in(out.parent().ok_or("Missing output folder")?).map_err(io)?;
@@ -113,8 +126,18 @@ pub async fn xtra_vfx_verify_names(game_paks: String, source: String) -> Result<
 
 // A payload can change without moving the newest settled container timestamp.
 pub(crate) fn stock_generation(paks: &Path) -> Option<String> {
+    stock_generation_through(paks, None)
+}
+
+// A later patch can append containers. Reuse an earlier scan only if all of its files still match.
+pub(crate) fn stock_generation_through(paks: &Path, through: Option<u64>) -> Option<String> {
     let mut files = crate::xtra_iostore_read::game_generation(paks).ok()?;
     files.retain(|(p, _)| p.file_name().is_some_and(|n| crate::xtra_broken::is_game_container(&n.to_string_lossy())));
+    if let Some(at) = through {
+        let previous: std::collections::HashSet<_> = crate::xtra_broken::game_containers(paks).into_iter()
+            .filter_map(|(path, _, time)| (time <= at).then_some(path)).collect();
+        files.retain(|(path, _)| previous.contains(path));
+    }
     (!files.is_empty()).then(|| crate::xtra_iostore_read::generation_hash(&files).to_string())
 }
 
@@ -149,7 +172,11 @@ fn switching_or_replacing_the_main_changes_the_checked_files() {
     std::fs::rename(&pak, &off).unwrap();
     let disabled = checked_files(&toc).unwrap();
     assert_ne!(before, disabled);
-    std::fs::write(&off, b"another").unwrap();
+    let read = || xtra_vfx_snapshot(toc.display().to_string()).unwrap();
+    let original = read();
+    std::fs::write(&off, b"two").unwrap();
+    std::fs::File::options().write(true).open(&off).unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
+    assert_ne!(original, read());
     assert_ne!(disabled, checked_files(&toc).unwrap());
     std::fs::write(pak, b"one").unwrap();
     assert!(checked_files(&toc).is_err());

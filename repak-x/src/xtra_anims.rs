@@ -53,8 +53,8 @@ pub(crate) fn found(all: &HashMap<String, Done>, utoc: &Path, id: &str) -> usize
 }
 
 /// The saved mappings and the game a scan reads with, as its records are kept.
-pub(crate) fn scan_id(paks: &Path) -> String {
-    format!("{}|{}", crate::xtra_layout::usmap_id(), crate::xtra_vfx::build_hash(paks))
+pub(crate) fn scan_id(paks: &Path) -> Option<String> {
+    Some(format!("{}|{}", crate::xtra_layout::usmap_id(), crate::xtra_vfx::build_hash(paks)?))
 }
 
 fn found_in(all: &HashMap<String, Done>, key: &str, files: &str, parser: &str) -> usize {
@@ -96,7 +96,8 @@ async fn check(paks: &Path, usmap: &str, utoc: &Path, anims: &[String], work: &P
 
 /// reads the animations of mods not yet read and returns the count; usmap must match the game
 pub(crate) async fn scan(app: &tauri::AppHandle, mod_paths: &[String], paks: &Path, usmap: &str, state: &Arc<Mutex<AppState>>) -> Result<usize, String> {
-    let (id, parser) = (scan_id(paks), crate::xtra_vfx::parser_id());
+    let Some(id) = scan_id(paks) else { return Ok(0) };
+    let parser = crate::xtra_vfx::parser_id();
     let mut all = load_done();
     let mut todo = Vec::new();
     for p in mod_paths {
@@ -149,7 +150,7 @@ pub(crate) async fn scan(app: &tauri::AppHandle, mod_paths: &[String], paks: &Pa
             r
         };
         match old {
-            Ok(_) if scan_id(paks) != id => break, // the game was updated meanwhile: the next scan reads the rest in it
+            Ok(_) if scan_id(paks).as_ref() != Some(&id) => break, // the next scan reads the rest
             // of the files it read, never of what came in meanwhile
             Ok((old, mut untold)) if files_id(&utoc).as_ref() == Some(&files) => {
                 untold = untold.or(apart);

@@ -372,8 +372,8 @@ pub async fn xtra_mesh_scan(app: tauri::AppHandle, mod_paths: Vec<String>, state
     // only reading meshes needs the USMAP to match the game: earlier answers carry over without it
     let Some(usmap) = crate::vfx_updater::commands::saved_usmap_path() else { return Ok(0) };
     let reads = crate::xtra_niagara::usmap_matches(&usmap, &paks);
-    let build = crate::xtra_vfx::build_hash(&paks);
-    let vanilla = crate::xtra_vfx::vanilla_dir(&paks.to_string_lossy(), &usmap);
+    let Some(build) = crate::xtra_vfx::build_hash(&paks) else { return Ok(0) };
+    let vanilla = crate::xtra_vfx::vanilla_for(&build, &usmap);
     let parser = crate::xtra_vfx::parser_id();
     let mut all = load_done();
     let mut n = 0;
@@ -432,7 +432,7 @@ pub async fn xtra_mesh_scan(app: tauri::AppHandle, mod_paths: Vec<String>, state
         let taken = taken_before(&all, &utoc);
         let Some(outcome) = crate::xtra_vfx::unless_stopped(check_mod(&paks, &usmap, &utoc, &meshes, &own, &taken, &work, &vanilla)).await else { break };
         match outcome {
-            Ok(_) if crate::xtra_vfx::build_hash(&paks) != build => break, // the game was updated meanwhile: the next scan reads the rest in it
+            Ok(_) if crate::xtra_vfx::build_hash(&paks).as_ref() != Some(&build) => break, // the next scan reads the rest
             Ok(_) if files_id(&utoc).as_ref() != Some(&parts) => {} // replaced meanwhile: the next scan reads what came in
             Ok((reason, skeletons, taken)) => {
                 all.insert(crate::xtra_broken::decoder_key(&utoc, parser), Done { files: parts, build: build.clone(), parser: parser.to_string(), reason, skeletons: Some(skeletons), taken, read: now() });
@@ -464,7 +464,7 @@ mod tests {
             let files: Vec<String> = crate::utoc_utils::try_read_utoc(&utoc).unwrap().into_iter().map(|e| e.file_path).collect();
             let meshes = meshes_in(&files);
             let t = std::time::Instant::now();
-            let vanilla = crate::xtra_vfx::vanilla_dir(&paks.to_string_lossy(), &usmap);
+            let vanilla = crate::xtra_vfx::vanilla_dir(&paks.to_string_lossy(), &usmap).unwrap();
             let own = files.iter().map(|f| crate::xtra_broken::match_key(f)).collect();
             let r = check_mod(&paks, &usmap, &utoc, &meshes, &own, &HashSet::new(), &std::env::temp_dir().join("repakxtra-mesh-test"), &vanilla).await;
             println!("{name}: {meshes:?} -> {r:?} in {:?}", t.elapsed()); // Err when nothing was compared

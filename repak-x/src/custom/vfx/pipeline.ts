@@ -265,6 +265,11 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
   let step = 0, stepAt = t0
   let correctedNamesOnly = false
   let checkedSelected = false
+  const snapshot = (modPath: string) => invoke<string>('xtra_vfx_snapshot', { modPath })
+  let input: string | undefined
+  const checkInput = async (modPath: string) => {
+    if (!input || await snapshot(modPath) !== input) throw Error('The mod changed during repair. Run the update again.')
+  }
   let layoutsTold = false // the layout pass told every file it was given (animations too) and none is unreadable
   const enter = (n: number) => {
     if (o.cancelled?.()) throw new Cancelled()
@@ -304,6 +309,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     // class marks: damaged reads the original from Recently deleted instead, moved is repointed and packed, null means not listed
     const classMarks = (modPath: string) => invoke<Record<string, string> | null>('xtra_vfx_class_marks', { modPath, gamePaks: o.gamePaksPath }).catch(() => null)
     const damagedIn = (m: Record<string, string>) => Object.values(m).filter(v => v === 'damaged').length
+    input = await snapshot(src)
     let from = src, marks = await classMarks(src) ?? {}
     // a class check that could not be made: nothing changed or kept, never Nothing to update
     const unsureIn = (m: Record<string, string>) => Object.values(m).some(v => v.endsWith('unsure'))
@@ -318,9 +324,11 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     if (damaged) {
       let sound: string | undefined, unsure = false
       for (const original of await invoke<string[]>('xtra_vfx_trashed_originals', { modPath: o.modPath }).catch(() => [] as string[])) {
+        const originalInput = await snapshot(original).catch(() => null)
+        if (!originalInput) { unsure = true; continue }
         const m = await classMarks(original)
         unsure ||= Boolean(m && unsureIn(m))
-        if (m && !damagedIn(m) && !unsureIn(m)) { sound = original; marks = m; break } // one that cannot be listed is not known to be sound
+        if (m && !damagedIn(m) && !unsureIn(m)) { sound = original; input = originalInput; marks = m; break } // one that cannot be listed is not known to be sound
       }
       if (!sound) {
         // an original that is there but could not be checked: Try again, never "no longer in Recently deleted"
@@ -538,6 +546,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     }
 
     const finish = async (source: string, missing: number, namesOnly = false) => {
+      await checkInput(from)
       const base = `${dirs.stage}/fixed`
       let staged = await invoke<boolean>('xtra_vfx_names', { gamePaks: o.gamePaksPath, source, outputBase: base, namesOnly, editable: editable.length > 0 })
       // A saved Library verdict cannot prove this copy still matches the current game payloads.
@@ -585,6 +594,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
         }
         if (warning) warn(warning)
       } catch (e) { report.error = `Not updated: ${e instanceof Error ? e.message : String(e)}`; log(report.error, 'warning'); return }
+      await checkInput(from)
       const packedBuild = await gameBuild()
       if (buildAt && !matchesBuild(packedBuild)) { report.error = 'Not updated: the game updated while this ran, so the update was made from old game files. Update it again.'; log(report.error, 'warning'); return }
       if (o.outputDir) {
@@ -832,7 +842,10 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     if (runId) await invoke('xtra_vfx_run_done', { runId }).catch(() => {})
     // A kept original can need no material edits while the selected copy still has a bad name.
     if (report.status === 'nothing' && !report.counts.relaid) {
-      try { await invoke('xtra_vfx_verify_names', { gamePaks: o.gamePaksPath, source: o.modPath }) }
+      try {
+        await invoke('xtra_vfx_verify_names', { gamePaks: o.gamePaksPath, source: o.modPath })
+        if (checkedSelected) await checkInput(o.modPath)
+      }
       catch (e) { report.status = 'failed'; report.error = `Not updated: ${e} The mod was not changed.` }
       if (report.status === 'nothing' && !checkedSelected) {
         report.status = 'refused'
@@ -845,13 +858,13 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
       report.status = 'failed'; report.strictOnly = false; report.error = 'Not updated: the game updated while this ran, so what it found was for the old game files. Update it again.'
     }
     // Needs VFX update stops flagging it until the mod or game changes, but not when its materials were rewritten, since they still need turning off
-    if (sameBuild && report.status === 'nothing' && !report.counts.relaid) await invoke('xtra_vfx_no_update', { modPath: o.modPath, animsTold: layoutsTold, game: buildAt || null }).catch(e => log(`Could not note that it needs nothing: ${e}`, 'warning'))
+    if (sameBuild && report.status === 'nothing' && !report.counts.relaid) await invoke('xtra_vfx_no_update', { modPath: o.modPath, animsTold: layoutsTold, game: buildAt || null, generation }).catch(e => log(`Could not note that it needs nothing: ${e}`, 'warning'))
     if (!sameBuild && report.status === 'fixed') { const w = 'The game updated while this update was installed, so it is flagged for the new game version. Update it again.'; report.warnings.push(w); log(w, 'warning') }
     for (const modPath of sameBuild ? repairedPaths(report) : []) { // installed during a patch: it stays flagged for the new build
       // the original: kept off by xtra_safe_off.rs first (Turn on anyway still works), so a later switch-on warns
       const reason = correctedNamesOnly ? "Its update corrected a numbered package name that differed from the game's copy." : 'Its update replaced it. It was made for an older game build and can crash the game.'
       if (modPath !== report.placed!.fixed && !await invoke('xtra_vfx_turn_off', { modPath, reason }).then(() => true, () => false)) continue
-      await invoke('xtra_vfx_no_update', { modPath, game: buildAt || null }).catch(e => {
+      await invoke('xtra_vfx_no_update', { modPath, game: buildAt || null, generation }).catch(e => {
         const message = `The mod was updated, but its compatibility status could not be saved: ${e}. Recheck it in the Mod Updater.`
         report.warnings.push(message); log(message, 'warning')
       })

@@ -150,6 +150,7 @@ async function repair(policy, sameParameters = false, scenario = {}) {
       case 'xtra_vfx_usmap_wait': return scenario.wait ? { usmap: 1, game: 2, changed: scenario.wait === 'late' ? 0 : 3 } : null
       case 'xtra_game_build': return { updated: scenario.buildMoves && calls.includes('vfx_pack_to_iostore') ? 200 : 100, generation: scenario.noGeneration ? null : scenario.payloadMoves && calls.includes('vfx_pack_to_iostore') ? 'new' : 'initial' }
       case 'xtra_vfx_dirs': runId = a.runId; return dirs
+      case 'xtra_vfx_snapshot': return scenario.replaceAfter && calls.includes(scenario.replaceAfter) ? 'replacement' : 'listed'
       case 'vfx_extract_mod_assets': return [dirs.modExtract + '/' + rel + '.uasset', ...(scenario.niagara ? [dirs.modExtract + '/NS_Fixture.uasset'] : []), ...(scenario.unreadable ? [dirs.modExtract + '/' + rel + 'B.uasset'] : []), ...(scenario.mixed ? [dirs.modExtract + '/Marvel/Content/X/SK_Extra.uasset'] : [])]
       case 'xtra_vfx_pak_half': return []
       case 'xtra_vfx_classes': return { [rel.toLowerCase()]: 'MaterialInstanceConstant' }
@@ -206,7 +207,9 @@ async function repair(policy, sameParameters = false, scenario = {}) {
       case 'xtra_vfx_place': if (scenario.refused) throw scenario.refused
         placement = a; return { fixed: 'Fixture.pak', source: 'Fixture.pak', original: 'Fixture.bak_repak' }
       case 'xtra_vfx_stamp': return
-      case 'xtra_vfx_no_update': assert.ok(['Fixture.pak', 'Fixture.bak_repak'].includes(a.modPath), 'clear the placed output and its original'); return
+      case 'xtra_vfx_no_update':
+        assert.equal(a.generation, 'initial')
+        assert.ok(['Fixture.pak', 'Fixture.bak_repak'].includes(a.modPath), 'clear the placed output and its original'); return
       case 'xtra_vfx_run_done': return
       case 'xtra_mod_encrypted': if (scenario.held) throw scenario.refused
         return Boolean(scenario.decrypt || scenario.keep)
@@ -355,6 +358,14 @@ for (const policy of ['strict', 'bestEffort']) {
   }
 }
 const noProof = await repair('strict', true, { current: true, wrongName: true, stale: true })
+for (const replaceAfter of ['xtra_vfx_pak_half', 'xtra_vfx_check_bundle']) {
+  const r = await repair('strict', true, { wrongName: true, passOnly: true, replaceAfter })
+  assert.equal(r.report.status, 'failed', 'a PAK replaced after ' + replaceAfter + ' cannot be installed')
+  assert.ok(!r.calls.includes('xtra_vfx_place') && !r.calls.includes('xtra_vfx_stamp') && !r.calls.includes('xtra_vfx_no_update'))
+}
+const direct = await repair('strict', true, { wrongName: true, passOnly: true })
+assert.equal(direct.report.status, 'fixed', direct.report.error)
+assert.ok(direct.calls.indexOf('xtra_vfx_snapshot') >= 0 && direct.calls.indexOf('xtra_vfx_snapshot') < direct.calls.indexOf('vfx_extract_mod_assets'))
 assert.ok(noProof.calls.includes('xtra_vfx_check') && !noProof.calls.includes('xtra_vfx_place'), 'a saved clearance cannot prove the shaders still match')
 const noGeneration = await repair('strict', true, { wrongName: true, shaderMatch: true, noGeneration: true })
 assert.ok(!noGeneration.calls.includes('xtra_vfx_place') && !noGeneration.calls.includes('xtra_vfx_stamp'))

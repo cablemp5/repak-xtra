@@ -605,6 +605,7 @@ function mockVfx(cmd: string, args: any): unknown {
     // repakxtra: rebuilt files read back whole, and turning off says it did (the mock's files stay as they are)
     case 'xtra_vfx_verify': return []
     case 'xtra_vfx_names': return !args.namesOnly
+    case 'xtra_vfx_snapshot': return String(args.modPath)
     case 'xtra_vfx_verify_names': return
     case 'xtra_vfx_export': return `${args.outputBase}.utoc`
     case 'xtra_vfx_check_bundle': return null
