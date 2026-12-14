@@ -4,9 +4,9 @@ import { ArrowRight } from 'lucide-react'
 import Wordmark from './Wordmark'
 import BetaNote from './BetaNote'
 import './welcome.css'
-import flames from './covers/welcome/flames.webp'
-import unmasked from './covers/welcome/unmasked.webp'
-import nebula from './covers/welcome/nebula.webp'
+import galacticGrape from './covers/welcome/galactic-grape.webp'
+import momijiPhoenix from './covers/welcome/momiji-phoenix.webp'
+import flareonPhoenix from './covers/welcome/flareon-phoenix.webp'
 
 /** A loadout card in miniature, drawn like the Loadouts page's: its Three.js preview, the name and switch over a fade at its foot.
  *  Spans, so it also fits inside the flow's choice buttons. */
@@ -19,7 +19,7 @@ export function MiniCard({ name, src, className = '', children }: { name: string
   )
 }
 
-const ROWS = [['Flaming Panther mesh', 'Mesh'], ['Fire trail and hits', 'VFX'], ['Torch KO prompt', 'UI'], ['Ember skin texture', 'Texture']]
+const ROWS = [['DiamondSpearMesh', 'Mesh'], ['InvisibleTrailVFX', 'VFX'], ['MinecraftHudIcons', 'UI'], ['BlockySkinTexture', 'Texture']]
 
 const COUNT = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight']
 /** The footer's promise, from the rail's real length (about half a minute a step), so another page never leaves it stale. */
@@ -32,22 +32,22 @@ export default function WelcomeIntro({ steps, onNext, onSkip }: { steps: number;
     <div className="wi">
       <div className="wi-head">
         <h2 className="wi-title">Welcome to <Wordmark height={26} /></h2>
-        <p className="wi-lede">Group mods into loadouts. One switch turns a whole look on or off, and you see it before you play.</p>
+        <p className="wi-lede">Install mods, see how they look, and switch whole skins on and off.</p>
       </div>
 
       <div className="wi-demos">
         <figure className="wi-demo">
           <div className="wi-stage">
-            <MiniCard name="Flames" src={flames} className="wi-reveal">
+            <MiniCard name="Grape" src={galacticGrape} className="wi-reveal">
               <span className="wi-render"><span>Rendering</span></span>
             </MiniCard>
           </div>
-          <figcaption><b>See it first</b><span>A preview of the look, made on your PC.</span></figcaption>
+          <figcaption><b>See it first</b><span>Every mod gets a picture, made on your PC.</span></figcaption>
         </figure>
 
         <figure className="wi-demo">
           <div className="wi-stage wi-set">
-            <div className="wi-set-head"><b>Flames</b><i className="wi-switch" /></div>
+            <div className="wi-set-head"><b>Steve</b><i className="wi-switch" /></div>
             <ul>
               {ROWS.map(([name, type], i) => (
                 <li key={name} style={{ '--i': i } as React.CSSProperties}><i className="wi-dot" /><span>{name}</span><small>{type}</small></li>
@@ -59,10 +59,10 @@ export default function WelcomeIntro({ steps, onNext, onSkip }: { steps: number;
 
         <figure className="wi-demo">
           <div className="wi-stage wi-swap">
-            <MiniCard name="Unmasked" src={unmasked} className="wi-a" />
-            <MiniCard name="Nebula" src={nebula} className="wi-b" />
+            <MiniCard name="Momiji" src={momijiPhoenix} className="wi-a" />
+            <MiniCard name="Flareon" src={flareonPhoenix} className="wi-b" />
           </div>
-          <figcaption><b>Swap in a click</b><span>Flip between looks, or pin one to Ctrl+1.</span></figcaption>
+          <figcaption><b>Swap in a click</b><span>Switch between looks, or pin one to Ctrl+1.</span></figcaption>
         </figure>
       </div>
 

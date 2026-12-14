@@ -5,16 +5,15 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { open as pick } from '@tauri-apps/plugin-dialog'
 import { motion } from 'framer-motion'
-import { ArrowRight, Bell, Check, ChevronDown, CircleAlert, Gamepad2, ExternalLink, FileCode, FolderOpen, LoaderCircle, Lock, MousePointerClick, Package, ToggleRight, Upload, VolumeX } from 'lucide-react'
+import { ArrowRight, Bell, Check, ChevronDown, CircleAlert, Gamepad2, ExternalLink, FileCode, FolderOpen, LoaderCircle, Lock, MousePointerClick, Package, Plus, ToggleRight, Upload, VolumeX } from 'lucide-react'
 import type { useAlert } from '../components/AlertHandler'
 import Switch from '../components/ui/Switch'
 import { BypassTrack, GalactaTrack, InstallTrack, type GalactaStep, useFinished, useGalactaStep } from './installTrack'
 import { expectMods, kitDrop } from './previewKit'
 import { OFF_EXT } from './offFiles'
 import WelcomeIntro, { MiniCard } from './WelcomeIntro'
-import flames from './covers/welcome/flames.webp'
-import unmasked from './covers/welcome/unmasked.webp'
-import galacticGrape from './covers/welcome/galactic-grape.webp'
+import esuBlack from './covers/welcome/esu-black.webp'
+import pjMagik from './covers/welcome/pj-magik.webp'
 import silhouette from './covers/silhouettes/1011.webp'
 import { ShortcutButton, useShortcut } from './shortcut'
 import { useDialogFocus } from './dialogFocus'
@@ -101,15 +100,19 @@ type Row = 'done' | 'busy' | 'todo' | 'kept' | 'off'
 /** The game folder in miniature, each file lit as it goes in: what setup actually changes, shown, not described. */
 function Folder({ f }: { f: Flow }) {
   const b = f.bypass?.state
-  const rows: [string, string, Row][] = [
-    ['Marvel Rivals', f.gamePath ? 'Found' : 'Not found yet', f.busy === 'find' ? 'busy' : f.gamePath ? 'done' : 'todo'],
-    ['dsound.dll', b === 'other' ? 'Your own bypass, kept' : 'The signature bypass, next to the game', f.busy === 'bypass' ? 'busy' : b === 'installed' ? 'done' : b === 'other' ? 'kept' : 'todo'],
-    [LOADER_PAK, `${LOADER_NAME}, in ~mods`, f.busy === 'galacta' ? 'busy' : !f.galacta?.installed ? 'todo' : f.galacta.disabled ? 'off' : 'done'],
+  const bypass: Row = f.busy === 'bypass' ? 'busy' : b === 'installed' ? 'done' : b === 'other' ? 'kept' : 'todo'
+  // the bypass setup.rs installs: Ultimate ASI Loader as dsound.dll, and the bypass .asi it loads from plugins
+  const all: [string, string, Row][] = [
+    ['Marvel Rivals', '', f.busy === 'find' ? 'busy' : f.gamePath ? 'done' : 'todo'],
+    ['dsound.dll', b === 'other' ? 'Your own bypass, kept' : 'Bypass loader, in Win64', bypass],
+    ['MarvelRivalsUTOCSignatureBypass.asi', 'Signature bypass, in plugins', bypass],
+    [LOADER_PAK, 'Mod loader, in ~mods', f.busy === 'galacta' ? 'busy' : !f.galacta?.installed ? 'todo' : f.galacta.disabled ? 'off' : 'done'],
   ]
+  const rows = b === 'other' ? all.filter(([name]) => !name.endsWith('.asi')) : all // someone else's bypass: its files are not ours to name
   // Windows Explorer's navigation pane (option 1): typed icons, a bar on the row going in
   const row = ([name, note, state]: [string, string, Row], i: number) => (
     <li key={name} className={`is-${state}`} style={{ '--d': i } as React.CSSProperties}>
-      {i ? (i === 1 ? <FileCode size={15} className="ob-dll" /> : <Package size={15} className="ob-pak" />)
+      {i ? (name.endsWith('.pak') ? <Package size={15} className="ob-pak" /> : <FileCode size={15} className="ob-dll" />)
         : <><ChevronDown size={14} className="ob-caret" /><FolderOpen size={15} className="ob-dir" /></>}
       <span title={name}><b>{name}</b>{i > 0 && <small>{state === 'busy' ? 'Installing' : state === 'off' ? 'Switched off' : note}</small>}</span>
       <i className="ob-end">{state === 'busy' ? <LoaderCircle size={13} className="ob-spin" /> : (state === 'done' || state === 'kept') && <Check size={14} strokeWidth={2.75} />}</i>
@@ -127,13 +130,14 @@ function Folder({ f }: { f: Flow }) {
 const findGame = (f: Flow) => {
   const where = '…\\' + f.gamePath.split(/[\\/]/).filter(Boolean).slice(-2).join('\\') // the last two folders, the whole path in its tooltip
   return (
-    <Step n={1} done={Boolean(f.gamePath)} title="Find the game"
-      action={!f.gamePath && !f.installs.length && <>
+    <div className="ob-find">
+      <h3>{f.gamePath ? 'Game found' : f.installs.length ? 'Which copy do you play?' : 'Where is Marvel Rivals?'}</h3>
+      <p>{!f.gamePath ? (f.installs.length ? <>Marvel Rivals is installed more than once. Pick one, or <button type="button" className="su-link" onClick={() => f.onBrowse()}>browse to another folder</button>.</> : 'Find it looks in Steam, Epic Games, and Loading Bay. Browse lets you pick the folder.') : <>Mods go to <code title={f.gamePath}>{where}</code></>}</p>
+      {!f.gamePath && !f.installs.length && <div className="ob-find-actions">
         <StepButton className="btn-primary" working={f.busy === 'find' && 'Looking'} label="Find it" disabled={Boolean(f.busy)} onClick={() => f.run('find', f.onAutoDetect)} />
-        <button type="button" className="lo-text-btn" onClick={() => f.onBrowse()}>Browse…</button></>}>
-      <p>{!f.gamePath ? (f.installs.length ? <>Installed more than once. Pick the one you play, or <button type="button" className="su-link" onClick={() => f.onBrowse()}>browse for another folder</button>.</> : 'Not found yet. Find it searches your Steam, Epic Games, and Loading Bay installs.') : <>Found. Mods go to <code title={f.gamePath}>{where}</code></>}</p>
+        <button type="button" className="lo-text-btn" onClick={() => f.onBrowse()}>Browse…</button></div>}
       {f.installs.length > 0 && <InstallRows installs={f.installs} busy={f.picking} disabled={Boolean(f.busy)} onPick={i => void f.pickInstall(i)} />}
-    </Step>
+    </div>
   )
 }
 
@@ -167,30 +171,33 @@ function AutoSetup({ f }: { f: Flow }) {
     })()
     return () => { live = false }
   }, [f.gamePath, again])
-  const other = f.bypass?.state === 'other' ? ' Your own bypass was left as it is.' : ''
+  const other = f.bypass?.state === 'other' ? ' Your own bypass stays as it is.' : ''
   // switched off on purpose (Setup turns it on), so it stays off: said, never called set up
-  const off = f.galacta?.installed && f.galacta.disabled ? ` ${LOADER_NAME} is switched off. Turn it on in Setup, on its card.` : ''
+  const off = f.galacta?.installed && f.galacta.disabled ? ` ${LOADER_NAME} is off. Turn it on in Setup.` : ''
   const status = state === 'checking' ? <InstallTrack text="Checking the game" share={null} />
     : state === 'game-open' ? <>
-        <p>Marvel Rivals is open. Close it first, setup changes files the game holds.</p>
+        <p>Marvel Rivals is open. Close the game, then check again.</p>
         <button type="button" className="btn-primary" onClick={() => setAgain(a => a + 1)}>Check again</button></>
-    : state === 'no-game' ? <ol className="fr-steps">{findGame(f)}</ol>
+    : state === 'no-game' ? findGame(f)
     : state === 'failed' ? <>
-        <p>Setup did not finish. The message below says why.</p>
-        <button type="button" className="btn-primary" onClick={() => setAgain(a => a + 1)}>Retry</button></>
+        <p>Setup did not finish. The note below says why.</p>
+        <button type="button" className="btn-primary" onClick={() => setAgain(a => a + 1)}>Try again</button></>
     : state === 'working' ? <>
-        <p>Installing only what is missing. Nothing else changes.</p>
+        <p>Adding what is missing.</p>
         <BypassTrack on={f.busy === 'bypass'} done={f.finished === 'bypass' ? 'Signature bypass installed' : undefined} />
         <GalactaTrack on={f.busy === 'galacta'} done={f.finished === 'galacta' ? `${LOADER_NAME} is in your mods folder` : undefined} /></>
     : <p className="ob-done"><Check size={16} strokeWidth={2.75} aria-hidden="true" />
-        <span>{did.length ? `Installed ${did.join(' and ')}.` : off ? '' : 'Everything mods need is already set up.'}{other}{off}
+        <span>{did.length ? `Installed ${did.join(' and ')}.` : off ? '' : 'Everything was already set up.'}{other}{off}
 </span></p>
   return <div className="ob-split"><div className="ob-col ob-status" aria-live="polite">{status}</div><Folder f={f} /></div>
 }
-const auto: Page = { id: 'auto', title: 'Setting up mods', step: 'Setup', body: f => <AutoSetup f={f} /> }
+const auto: Page = {
+  id: 'auto', title: f => f.auto === 'done' ? 'Ready for mods' : 'Setting up mods', step: 'Setup', body: f => <AutoSetup f={f} />,
+  sub: f => f.auto === 'done' ? 'Mods load the next time you start Marvel Rivals.' : 'Adds only the files mods need. The game\'s own files stay as they are.',
+}
 
 /** Smart loadouts in miniature: loose mods, each dot the color of the look it belongs to, sorted into two loadouts. */
-const SMART_ROWS: [string, string, number][] = [['Flaming Panther', 'Mesh', 0], ['Unmasked Panther', 'Mesh', 1], ['Fire trail', 'VFX', 0], ['Unmasked face', 'Texture', 1]]
+const SMART_ROWS: [string, string, number][] = [['EsuFistMesh', 'Mesh', 0], ['MagikPjMesh', 'Mesh', 1], ['EsuFistVFX', 'VFX', 0], ['MagikPjIcons', 'UI', 1]]
 /** repakxtra: a miniature of the Smart loadouts card: two mods from each of the first two loadouts it would make */
 function Smart({ f }: { f: Flow }) {
   const two = pickTwo(f)
@@ -240,34 +247,38 @@ const SampleSmart = () => (
   <span className="ob-smart">
     <span className="ob-smart-mods">{SMART_ROWS.map(([name, type, g], i) => <span key={name} className={`is-g${g}`} style={{ '--i': i } as React.CSSProperties}><i />{name}<small>{type}</small></span>)}</span>
     <ArrowRight size={16} className="ob-smart-arrow" />
-    <span className="ob-smart-out"><MiniCard name="Flames" src={flames} className="is-g0" /><MiniCard name="Unmasked" src={unmasked} className="is-g1" /></span>
+    <span className="ob-smart-out"><MiniCard name="ESU Black" src={esuBlack} className="is-g0" /><MiniCard name="PJ Magik" src={pjMagik} className="is-g1" /></span>
   </span>
 )
 
 const loadout: Page = {
-  id: 'loadout', title: f => f.hasMods ? `${plural(f.installedCount, 'mod')} found` : 'Your first mod', step: 'Loadout', choice: true,
-  sub: () => 'A loadout is a set of mods that turn on and off together.',
+  id: 'loadout', title: f => f.hasMods ? `${plural(f.installedCount, 'mod')} found` : 'Add your first mod', step: 'Loadouts', choice: true,
+  sub: f => f.hasMods ? 'A loadout turns a whole skin on with one switch. Loadouts are optional.'
+    : 'Pick a mod file below, or drop one anywhere on this window.',
   body: f => (
     <div className="ob-choices">
       {f.hasMods && (
         <Choice onClick={() => f.finish('smart')} stage={<Smart f={f} />}
-          title="Make loadouts" text={f.smart.length
-            ? `Sorts your ${plural(f.freeCount, 'mod')} into ${plural(f.smart.length, 'loadout')} by look, so one switch turns a whole skin on. You keep the ones you want.`
-            : 'Sorts your mods into loadouts by look, so one switch turns a whole skin on. You keep the ones you want.'} />
+          title="Sort them for me" text={f.smart.length
+            ? `Groups your ${plural(f.freeCount, 'mod')} into ${plural(f.smart.length, 'loadout')} by look. You keep the ones you want.`
+            : 'Groups your mods into loadouts by look. You keep the ones you want.'} />
       )}
       {f.made ? (
         <Choice onClick={() => f.finish(f.made!.id)} stage={<MiniCard name={f.made.name} src={silhouette} />}
-          title={`Continue with ${f.made.name}`} text="The install saved your new mods as this loadout. Opens it now." />
+          title={`Open ${f.made.name}`} text="Your new mods were saved as this loadout." />
       ) : f.newMods.length > 0 ? (
         <Choice onClick={() => f.finish(createFromMods(f.newMods).id)} stage={<MiniCard name="New loadout" src={silhouette} />}
-          title={`From the ${plural(f.newMods.length, 'mod')} you added`} text="Made now and opened, ready to switch on." />
-      ) : !f.hasMods && (
+          title={`Group the ${plural(f.newMods.length, 'mod')} you added`} text="Makes one loadout from them and opens it." />
+      ) : f.hasMods ? (
+        <Choice onClick={() => f.finish(createFromMods([]).id)} stage={<span className="ob-fan ob-ghosts ob-one"><i><Plus size={22} /></i></span>}
+          title="I will make my own" text="Starts one empty loadout. Add mods to it from its page." />
+      ) : (
         <Choice onClick={f.addFiles} disabled={!f.gamePath} hint={f.gamePath ? undefined : 'Find the game in Setup first'}
           stage={<span className="ob-fan ob-ghosts"><i /><i><Upload size={22} /></i><i /></span>}
-          title="Install a new mod" text="Pick a mod file. It installs and becomes your first loadout, ready to switch on." />
+          title="Install a mod" text="Pick a .pak, .zip, .rar, or .7z file. It installs right away." />
       )}
-      <p className="fr-hint">Mod files dropped anywhere on this window install too. Need one? <a className="su-link ob-out" href={NEXUS}
-        onClick={e => { e.preventDefault(); openUrl(NEXUS) }}>Find mods on Nexus Mods<ExternalLink size={13} aria-hidden="true" /></a></p>
+      <p className="fr-hint">{f.hasMods ? 'Not now? Skip keeps your mods as they are. ' : ''}Need mods? <a className="su-link ob-out" href={NEXUS}
+        onClick={e => { e.preventDefault(); openUrl(NEXUS) }}>Browse Nexus Mods<ExternalLink size={13} aria-hidden="true" /></a></p>
     </div>
   ),
 }
@@ -317,26 +328,23 @@ function Pref({ stage, title, children, action }: { stage?: React.ReactNode; tit
     </section>
   )
 }
-/** Optional settings and a first look at local previews. */
+/** The optional settings, each with its control. */
 function Yours({ f }: { f: Flow }) {
   return (
     <div className="ob-prefs">
-      <Pref title="Pictures of your mods" stage={<MiniCard name="Galactic Grape" src={galacticGrape} className="wi-reveal ob-shot"><span className="wi-render"><span>Rendering</span></span></MiniCard>}>
-        <p>Built in and made on your PC, nothing to install. The first picture may need an internet connection.</p>
-      </Pref>
-      <Pref title="Show it on Discord" stage={<span className="ob-presence"><AppMark /><span><small>Playing</small><b>{APP_NAME}</b><small className="ob-activity"><Gamepad2 size={12} aria-hidden="true" />Switching loadouts</small></span></span>}
+      <Pref title="Discord status" stage={<span className="ob-presence"><AppMark /><span><small>Playing</small><b>{APP_NAME}</b><small className="ob-activity"><Gamepad2 size={12} aria-hidden="true" />Switching loadouts</small></span></span>}
         action={<Switch size="sm" checked={f.enableDrp} onChange={f.onSetDrp} aria-label={`Show ${APP_NAME} in your Discord status`} />}>
-        <p>Your Discord status shows {APP_NAME} while it is open. Off keeps it to yourself.</p>
+        <p>Friends see {APP_NAME} in your Discord status while it is open.</p>
       </Pref>
       <Pref title="Desktop shortcut" stage={<span className="ob-icon"><AppMark /><small>{APP_NAME}</small></span>}
         action={f.shortcut.exists ? <span className="ob-ok"><Check size={14} strokeWidth={2.75} /> On your desktop</span> : <ShortcutButton s={f.shortcut} />}>
-        <p>Start {APP_NAME} from your desktop.</p>
+        <p>Open {APP_NAME} from your desktop.</p>
       </Pref>
       <Sounds />
     </div>
   )
 }
-const yours: Page = { id: 'yours', title: 'Make it yours', step: 'Make it yours', sub: () => 'All optional. Change these later in Setup and Settings.', body: f => <Yours f={f} /> }
+const yours: Page = { id: 'yours', title: 'Make it yours', step: 'Make it yours', sub: () => 'All optional. You can change these later in Settings.', body: f => <Yours f={f} /> }
 
 /** repakxtra: the flow in order; another edition's pages go before the first loadout, which always ends it */
 export const PAGES: Page[] = [
