@@ -1,7 +1,8 @@
 # Stage only the game reader from the version used to test the app's generator hooks.
 param([Parameter(Mandatory)][string]$DataDir)
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.IO.Compression.FileSystem
+# Windows PowerShell 5.1 keeps ZipArchive in System.IO.Compression, which the FileSystem assembly does not load
+Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 $asset = 'repakxtra-preview-kit-v22.zip'
 $hash = '3d438600870c559201552630eb64a5fc652e104f2b2090939a661501821108a0'
 $archive = $env:REPAKXTRA_READER_ARCHIVE
