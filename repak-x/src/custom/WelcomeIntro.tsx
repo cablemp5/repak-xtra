@@ -4,11 +4,12 @@ import { ArrowRight } from 'lucide-react'
 import Wordmark from './Wordmark'
 import BetaNote from './BetaNote'
 import './welcome.css'
-import catboy from './covers/welcome/catboy.webp'
-import ultimate from './covers/welcome/ultimate.webp'
-import godspeed from './covers/welcome/godspeed.webp'
+import flames from './covers/welcome/flames.webp'
+import unmasked from './covers/welcome/unmasked.webp'
+import nebula from './covers/welcome/nebula.webp'
 
-/** A loadout card in miniature: its preview, name and switch. Spans, so it also fits inside the flow's choice buttons. */
+/** A loadout card in miniature, drawn like the Loadouts page's: its Three.js preview, the name and switch over a fade at its foot.
+ *  Spans, so it also fits inside the flow's choice buttons. */
 export function MiniCard({ name, src, className = '', children }: { name: string; src: string; className?: string; children?: React.ReactNode }) {
   return (
     <span className={`wi-card ${className}`}>
@@ -18,7 +19,7 @@ export function MiniCard({ name, src, className = '', children }: { name: string
   )
 }
 
-const ROWS = [['Catboy Panther mesh', 'Mesh'], ['Body lights and trail', 'VFX'], ['Catboy icons and text', 'UI'], ['Blush texture', 'Texture']]
+const ROWS = [['Flaming Panther mesh', 'Mesh'], ['Fire trail and hits', 'VFX'], ['Torch KO prompt', 'UI'], ['Ember skin texture', 'Texture']]
 
 const COUNT = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight']
 /** The footer's promise, from the rail's real length (about half a minute a step), so another page never leaves it stale. */
@@ -37,7 +38,7 @@ export default function WelcomeIntro({ steps, onNext, onSkip }: { steps: number;
       <div className="wi-demos">
         <figure className="wi-demo">
           <div className="wi-stage">
-            <MiniCard name="Catboy" src={catboy} className="wi-reveal">
+            <MiniCard name="Flames" src={flames} className="wi-reveal">
               <span className="wi-render"><span>Rendering</span></span>
             </MiniCard>
           </div>
@@ -46,7 +47,7 @@ export default function WelcomeIntro({ steps, onNext, onSkip }: { steps: number;
 
         <figure className="wi-demo">
           <div className="wi-stage wi-set">
-            <div className="wi-set-head"><b>Catboy</b><i className="wi-switch" /></div>
+            <div className="wi-set-head"><b>Flames</b><i className="wi-switch" /></div>
             <ul>
               {ROWS.map(([name, type], i) => (
                 <li key={name} style={{ '--i': i } as React.CSSProperties}><i className="wi-dot" /><span>{name}</span><small>{type}</small></li>
@@ -58,8 +59,8 @@ export default function WelcomeIntro({ steps, onNext, onSkip }: { steps: number;
 
         <figure className="wi-demo">
           <div className="wi-stage wi-swap">
-            <MiniCard name="Ultimate" src={ultimate} className="wi-a" />
-            <MiniCard name="Godspeed" src={godspeed} className="wi-b" />
+            <MiniCard name="Unmasked" src={unmasked} className="wi-a" />
+            <MiniCard name="Nebula" src={nebula} className="wi-b" />
           </div>
           <figcaption><b>Swap in a click</b><span>Flip between looks, or pin one to Ctrl+1.</span></figcaption>
         </figure>

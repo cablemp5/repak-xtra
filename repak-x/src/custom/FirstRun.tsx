@@ -10,11 +10,11 @@ import type { useAlert } from '../components/AlertHandler'
 import Switch from '../components/ui/Switch'
 import { BypassTrack, GalactaTrack, InstallTrack, type GalactaStep, useFinished, useGalactaStep } from './installTrack'
 import { expectMods, kitDrop } from './previewKit'
-import { BlenderLink } from './PreviewEngine'
 import { OFF_EXT } from './offFiles'
 import WelcomeIntro, { MiniCard } from './WelcomeIntro'
-import catboy from './covers/welcome/catboy.webp'
-import ultimate from './covers/welcome/ultimate.webp'
+import flames from './covers/welcome/flames.webp'
+import unmasked from './covers/welcome/unmasked.webp'
+import galacticGrape from './covers/welcome/galactic-grape.webp'
 import silhouette from './covers/silhouettes/1011.webp'
 import { ShortcutButton, useShortcut } from './shortcut'
 import { useDialogFocus } from './dialogFocus'
@@ -29,7 +29,7 @@ import { generatePreviews, hasPreview, refreshPreviewsAvailable, usePreviewsAvai
 import { nameKey } from './loadoutIdentity'
 import { plural } from './modName'
 import { SOUND_PACKS, type SoundName, cue, tryCue } from './sounds'
-import { PACK_ICON, holdToasts, previewChoice, setPref, setSoundChoice, upgradePreviewRenderer, useSoundChoice, useUiPref } from './uiPrefs'
+import { PACK_ICON, holdToasts, previewChoice, setPref, setSoundChoice, upgradePreviewRenderer, useSoundChoice } from './uiPrefs'
 import './onboarding.css'
 
 type Alert = ReturnType<typeof useAlert>
@@ -190,7 +190,7 @@ function AutoSetup({ f }: { f: Flow }) {
 const auto: Page = { id: 'auto', title: 'Setting up mods', step: 'Setup', body: f => <AutoSetup f={f} /> }
 
 /** Smart loadouts in miniature: loose mods, each dot the color of the look it belongs to, sorted into two loadouts. */
-const SMART_ROWS: [string, string, number][] = [['Catboy Mesh', 'Mesh', 0], ['Ultimate Suit', 'Mesh', 1], ['Catboy Trail', 'VFX', 0], ['Ultimate Icons', 'UI', 1]]
+const SMART_ROWS: [string, string, number][] = [['Flaming Panther', 'Mesh', 0], ['Unmasked Panther', 'Mesh', 1], ['Fire trail', 'VFX', 0], ['Unmasked face', 'Texture', 1]]
 /** repakxtra: a miniature of the Smart loadouts card: two mods from each of the first two loadouts it would make */
 function Smart({ f }: { f: Flow }) {
   const two = pickTwo(f)
@@ -240,7 +240,7 @@ const SampleSmart = () => (
   <span className="ob-smart">
     <span className="ob-smart-mods">{SMART_ROWS.map(([name, type, g], i) => <span key={name} className={`is-g${g}`} style={{ '--i': i } as React.CSSProperties}><i />{name}<small>{type}</small></span>)}</span>
     <ArrowRight size={16} className="ob-smart-arrow" />
-    <span className="ob-smart-out"><MiniCard name="Catboy" src={catboy} className="is-g0" /><MiniCard name="Ultimate" src={ultimate} className="is-g1" /></span>
+    <span className="ob-smart-out"><MiniCard name="Flames" src={flames} className="is-g0" /><MiniCard name="Unmasked" src={unmasked} className="is-g1" /></span>
   </span>
 )
 
@@ -319,11 +319,10 @@ function Pref({ stage, title, children, action }: { stage?: React.ReactNode; tit
 }
 /** Optional settings and a first look at local previews. */
 function Yours({ f }: { f: Flow }) {
-  const blender = useUiPref('blender-previews')
   return (
     <div className="ob-prefs">
-      <Pref title="Pictures of your mods" action={<BlenderLink selected={blender} />} stage={<MiniCard name="Catboy" src={catboy} className="wi-reveal ob-shot"><span className="wi-render"><span>Rendering</span></span></MiniCard>}>
-        <p>{blender ? 'Blender will make new previews.' : 'Three.js is built in. No preview kit needed.'} The first preview may need an internet connection.</p>
+      <Pref title="Pictures of your mods" stage={<MiniCard name="Galactic Grape" src={galacticGrape} className="wi-reveal ob-shot"><span className="wi-render"><span>Rendering</span></span></MiniCard>}>
+        <p>Built in and made on your PC, nothing to install. The first picture may need an internet connection.</p>
       </Pref>
       <Pref title="Show it on Discord" stage={<span className="ob-presence"><AppMark /><span><small>Playing</small><b>{APP_NAME}</b><small className="ob-activity"><Gamepad2 size={12} aria-hidden="true" />Switching loadouts</small></span></span>}
         action={<Switch size="sm" checked={f.enableDrp} onChange={f.onSetDrp} aria-label={`Show ${APP_NAME} in your Discord status`} />}>
