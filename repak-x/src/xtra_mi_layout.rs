@@ -92,12 +92,79 @@ fn bare(v: &mut Value) {
 fn bare_moved(v: &mut Value, moved: &HashSet<String>) -> bool {
     match v {
         Value::Object(m) => {
-            let here = m.get("StructType").and_then(Value::as_str).is_some_and(|t| moved.contains(t)) && m.remove("OriginalStructHeader").is_some();
+            let here = m.get("StructType").and_then(Value::as_str).is_some_and(|t| moved.contains(t));
+            if here {
+                m.remove("OriginalStructHeader");
+            }
             m.values_mut().fold(here, |any, v| bare_moved(v, moved) | any)
         }
         Value::Array(a) => a.iter_mut().fold(false, |any, v| bare_moved(v, moved) | any),
         _ => false,
     }
+}
+
+/// Copies a rewritten .uasset/.uexp pair through temp files with backup rollback so a failed rename never leaves a mixed pair.
+fn copy_pair_atomically(from_dir: &Path, to_dir: &Path, rel: &str) -> bool {
+    let entries: [(std::path::PathBuf, std::path::PathBuf, std::path::PathBuf, std::path::PathBuf); 2] = ["uasset", "uexp"].map(|x| {
+        (
+            from_dir.join(format!("{rel}.{x}")),
+            to_dir.join(format!("{rel}.{x}.relayout_tmp")),
+            to_dir.join(format!("{rel}.{x}.relayout_bak")),
+            to_dir.join(format!("{rel}.{x}")),
+        )
+    });
+    if !entries.iter().all(|(src, tmp, _, _)| src.is_file() && std::fs::copy(src, tmp).is_ok()) {
+        entries.iter().for_each(|(_, tmp, _, _)| { let _ = std::fs::remove_file(tmp); });
+        return false;
+    }
+    let mut backed_up = [false; 2];
+    let mut placed = [false; 2];
+    let rollback = |backed_up: &[bool; 2], placed: &[bool; 2]| {
+        for (i, (_, tmp, bak, dst)) in entries.iter().enumerate() {
+            let _ = std::fs::remove_file(tmp);
+            if backed_up[i] {
+                let _ = std::fs::rename(bak, dst);
+            } else if placed[i] {
+                let _ = std::fs::remove_file(dst);
+            }
+        }
+    };
+    for (i, (_, _, bak, dst)) in entries.iter().enumerate() {
+        if dst.is_file() {
+            if std::fs::rename(dst, bak).is_err() {
+                rollback(&backed_up, &placed);
+                return false;
+            }
+            backed_up[i] = true;
+        }
+    }
+    for (i, (_, tmp, _, dst)) in entries.iter().enumerate() {
+        if std::fs::rename(tmp, dst).is_err() {
+            rollback(&backed_up, &placed);
+            return false;
+        }
+        placed[i] = true;
+    }
+    for (i, (_, _, bak, _)) in entries.iter().enumerate() {
+        if backed_up[i] {
+            let _ = std::fs::remove_file(bak);
+        }
+    }
+    true
+}
+
+/// In old_first mode, drops failed rewrites whose original already decodes identically under today's USMAP.
+fn settle_unchanged_failures(failed: &mut Vec<String>, orig_json: &Path, fixed_json: &Path, moved: &HashSet<String>) {
+    failed.retain(|r| {
+        let same = matches!(
+            (decode(orig_json, r), decode(fixed_json, r)),
+            (Some(a), Some(b)) if decoded(&a, moved).is_some_and(|x| decoded(&b, moved) == Some(x))
+        );
+        if same {
+            log::info!("[vfx relayout] {r}: already matches today's layout, kept as is");
+        }
+        !same
+    });
 }
 
 /// every name's base goes in the NameMap, since the tool cannot write a numbered name when only the whole string is listed
@@ -441,11 +508,7 @@ async fn relayout_with_moves(usmap: &str, mod_extract: &Path, rels: &[String], a
             (None, _) => Some("was not written"),
             _ => Some("its rewrite could not be read"),
         };
-        let copied = why.is_none()
-            && ["uasset", "uexp"].iter().all(|x| {
-                let (from, to) = (fixed.join(format!("{r}.{x}")), mod_extract.join(format!("{r}.{x}")));
-                from.is_file() && std::fs::copy(&from, &to).is_ok()
-            });
+        let copied = why.is_none() && copy_pair_atomically(&fixed, mod_extract, &r);
         (r, why, copied)
     }).collect();
     for (r, why, copied) in checked {
@@ -458,6 +521,15 @@ async fn relayout_with_moves(usmap: &str, mod_extract: &Path, rels: &[String], a
         if copied { kept.push(r) } else { out.failed.push(r) }
     }
     out.files = kept;
+    // In old_first mode, a file whose rewrite failed readback may already decode identically under today's USMAP.
+    if old_first && !out.failed.is_empty() {
+        let (orig_now, orig_json) = (work.join("orig_now"), work.join("orig_now_json"));
+        if stage_links(mod_extract, &orig_now, &out.failed).is_ok()
+            && to_json(usmap, &orig_now, &orig_json, progress).await.is_ok()
+        {
+            settle_unchanged_failures(&mut out.failed, &orig_json, &fixed_json, &moved);
+        }
+    }
     lap("compare and copy into the mod");
     Ok(out)
 }
@@ -835,6 +907,66 @@ mod tests {
         let again = relayout(&usmap, &x, std::slice::from_ref(&rel), Age::Newer, now, Game::None, None, &work.join("w2"), &NoOpProgressSink).await.unwrap();
         assert!(again.files.is_empty() && again.unread.is_empty() && again.failed.is_empty(), "{again:?}");
         let _ = std::fs::remove_dir_all(&work);
+    }
+
+    #[test]
+    fn bare_moved_counts_moved_struct_even_with_null_header() {
+        let moved = HashSet::from(["BodyInstance".to_string()]);
+        let mut null_hdr = serde_json::json!({ "StructType": "BodyInstance", "OriginalStructHeader": null });
+        assert!(bare_moved(&mut null_hdr, &moved), "moved struct must not skip rewrite/readback when header is null");
+        assert!(null_hdr.get("OriginalStructHeader").is_none());
+        let mut no_hdr = serde_json::json!({ "StructType": "BodyInstance" });
+        assert!(bare_moved(&mut no_hdr, &moved), "moved struct must not skip rewrite/readback when header key is absent");
+        let mut unmoved = serde_json::json!({ "StructType": "OtherStruct", "OriginalStructHeader": null });
+        assert!(!bare_moved(&mut unmoved, &moved));
+    }
+
+    #[test]
+    fn old_first_settle_keeps_different_and_unread_failures() {
+        let d = tempfile::tempdir().unwrap();
+        let (orig, fixed) = (d.path().join("orig"), d.path().join("fixed"));
+        std::fs::create_dir_all(&orig).unwrap();
+        std::fs::create_dir_all(&fixed).unwrap();
+        let doc = |val: i32| serde_json::json!({
+            "Imports": [{ "ObjectName": "BodyInstance" }],
+            "Exports": [{ "$type": "UAssetAPI.ExportTypes.NormalExport, UAssetAPI", "ClassIndex": -1, "Data": [{ "Value": val }], "Extras": "AA==" }]
+        }).to_string();
+        std::fs::write(orig.join("same.json"), doc(1)).unwrap();
+        std::fs::write(fixed.join("same.json"), doc(1)).unwrap();
+        std::fs::write(orig.join("diff.json"), doc(2)).unwrap();
+        std::fs::write(fixed.join("diff.json"), doc(1)).unwrap();
+        std::fs::write(fixed.join("unread.json"), doc(1)).unwrap();
+        let moved = HashSet::from(["BodyInstance".to_string()]);
+        let mut failed = vec!["same".to_string(), "diff".to_string(), "unread".to_string()];
+        settle_unchanged_failures(&mut failed, &orig, &fixed, &moved);
+        assert_eq!(failed, vec!["diff".to_string(), "unread".to_string()]);
+    }
+
+    #[test]
+    fn copy_pair_atomically_does_not_overwrite_when_uexp_is_missing() {
+        let d = tempfile::tempdir().unwrap();
+        let (from, to) = (d.path().join("from"), d.path().join("to"));
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::create_dir_all(&to).unwrap();
+        std::fs::write(to.join("MI_A.uasset"), b"old_uasset").unwrap();
+        std::fs::write(to.join("MI_A.uexp"), b"old_uexp").unwrap();
+        std::fs::write(from.join("MI_A.uasset"), b"new_uasset").unwrap();
+        assert!(!copy_pair_atomically(&from, &to, "MI_A"));
+        assert_eq!(std::fs::read(to.join("MI_A.uasset")).unwrap(), b"old_uasset");
+        assert_eq!(std::fs::read(to.join("MI_A.uexp")).unwrap(), b"old_uexp");
+        // Second rename failure (directory at .uexp target) must roll back the already-renamed .uasset.
+        std::fs::write(from.join("MI_A.uexp"), b"new_uexp").unwrap();
+        std::fs::remove_file(to.join("MI_A.uexp")).unwrap();
+        std::fs::create_dir(to.join("MI_A.uexp")).unwrap();
+        assert!(!copy_pair_atomically(&from, &to, "MI_A"));
+        assert_eq!(std::fs::read(to.join("MI_A.uasset")).unwrap(), b"old_uasset", "rolled back .uasset after .uexp rename failed");
+        assert!(!to.join("MI_A.uasset.relayout_bak").exists() && !to.join("MI_A.uasset.relayout_tmp").exists());
+        std::fs::remove_dir(to.join("MI_A.uexp")).unwrap();
+        std::fs::write(to.join("MI_A.uexp"), b"old_uexp").unwrap();
+        assert!(copy_pair_atomically(&from, &to, "MI_A"));
+        assert_eq!(std::fs::read(to.join("MI_A.uasset")).unwrap(), b"new_uasset");
+        assert_eq!(std::fs::read(to.join("MI_A.uexp")).unwrap(), b"new_uexp");
+        assert!(!to.join("MI_A.uasset.relayout_bak").exists() && !to.join("MI_A.uexp.relayout_bak").exists());
     }
 
     #[tokio::test]

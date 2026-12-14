@@ -117,6 +117,45 @@ async fn extract(paks: &Path, mod_utoc: Option<&Path>, names: &[String], out: &P
     Ok(packages(out, &names.iter().map(|n| bare(n)).collect()))
 }
 
+/// Bare-name mod extracts also pull same-named vanilla files; drop same-named vanilla copies per name and return None if any name only extracted a vanilla copy or nothing matched.
+fn mod_extracted_only(extracted: Vec<String>, mod_files: &[String]) -> Option<Vec<String>> {
+    if extracted.is_empty() {
+        return Some(extracted);
+    }
+    let owned: HashSet<String> = mod_files
+        .iter()
+        .filter(|f| crate::xtra_broken::is_package(f))
+        .map(|f| crate::xtra_unjudged::written_rel(&crate::xtra_niagara::package_rel(f)).to_lowercase())
+        .collect();
+    let mut owned_by_name: HashMap<String, HashSet<String>> = HashMap::new();
+    for p in &owned {
+        owned_by_name.entry(bare(p)).or_default().insert(p.clone());
+    }
+    let owned_names: HashSet<String> = extracted
+        .iter()
+        .filter(|r| owned.contains(&r.to_lowercase()))
+        .map(|r| bare(r))
+        .collect();
+    if owned_names.is_empty() {
+        return None;
+    }
+    let mut out = Vec::with_capacity(extracted.len());
+    for r in extracted {
+        let rl = r.to_lowercase();
+        let bn = bare(&r);
+        if owned.contains(&rl) {
+            out.push(r);
+        } else if owned_names.contains(&bn) {
+            continue;
+        } else if rl.starts_with("marvel/content/") && owned_by_name.get(&bn).is_some_and(|paths| !paths.contains(&rl)) {
+            return None;
+        } else {
+            out.push(r);
+        }
+    }
+    Some(out)
+}
+
 /// "Marvel/Content/X/MI_A.uasset" or "MI_A" is "mi_a": what packages() matches extracted files by.
 fn bare(name: &str) -> String {
     let n = name.rsplit(['/', '\\']).next().unwrap_or(name).to_lowercase();
@@ -266,7 +305,10 @@ async fn check_in(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, wo
         }
         return checked(no_materials((game, build), &utoc, crate::xtra_vfx_names::bundle_stamp(&was), all_known));
     }
-    let rels = extract(paks, Some(&utoc), &filters_of(&mics, &details.files), &work.join("mod")).await?;
+    let extracted = extract(paks, Some(&utoc), &filters_of(&mics, &details.files), &work.join("mod")).await?;
+    let Some(rels) = mod_extracted_only(extracted, &details.files) else {
+        return checked(VfxCheck { verdict: "unknown", why: Some("classes"), ..none() });
+    };
     // never deferred: none is a mod that was replaced meanwhile
     let mut materials = finish(mod_path, usmap, mods_dir, paks, work, bases, &details.files, all_known, &rels, true, false, &was, !details.unlisted, build, None).await?.ok_or_else(|| CHANGED.to_string())?;
     // Niagara needs its own Library verdict. Use the shader result here, without saving a general clearance.
@@ -1082,6 +1124,43 @@ mod tests {
         let alias = vec!["MarvelGAS/Marvel/VFX/MI_Hit.uasset".to_string()];
         assert_eq!(filters_of(&[crate::xtra_broken::match_key(&alias[0])], &alias), vec!["mi_hit".to_string()], "a mount alias goes as its bare name");
         assert_eq!((bare("Marvel/Content/Marvel/VFX/MI_Glow.uasset"), bare("MI_Glow")), ("mi_glow".to_string(), "mi_glow".to_string()));
+    }
+
+    #[test]
+    fn bare_name_extract_drops_same_named_vanilla_copies_per_name_and_refuses_unmatched() {
+        let mod_files = vec![
+            "../../../Content/Marvel/VFX/MI_Glow.uasset".to_string(),
+            "CustomRoot/Sub/MI_Other.uasset".to_string(),
+        ];
+        let extracted = vec![
+            "Content/Marvel/VFX/MI_Glow".to_string(),
+            "Marvel/Content/Marvel/VFX/MI_Glow".to_string(),
+            "WeirdMount/MI_Other".to_string(),
+        ];
+        assert_eq!(
+            mod_extracted_only(extracted, &mod_files),
+            Some(vec!["Content/Marvel/VFX/MI_Glow".to_string(), "WeirdMount/MI_Other".to_string()]),
+            "drops only the same-named vanilla copy, keeps a mixed-mount second material"
+        );
+        let unmatched = vec!["Marvel/Content/Marvel/VFX/MI_Glow".to_string()];
+        assert_eq!(
+            mod_extracted_only(unmatched, &mod_files),
+            None,
+            "when nothing matches the mod's paths, return None so check yields unknown instead of judging vanilla"
+        );
+        let mod_two = vec![
+            "../../../Content/Marvel/VFX/MI_Glow.uasset".to_string(),
+            "../../../Content/Marvel/VFX/MI_Second.uasset".to_string(),
+        ];
+        let vanilla_second = vec![
+            "Content/Marvel/VFX/MI_Glow".to_string(),
+            "Marvel/Content/Marvel/VFX/MI_Second".to_string(),
+        ];
+        assert_eq!(
+            mod_extracted_only(vanilla_second, &mod_two),
+            None,
+            "when a second material only extracted its vanilla Marvel/Content copy, return None instead of judging vanilla as the mod's"
+        );
     }
 
     #[test]

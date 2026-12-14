@@ -379,12 +379,17 @@ fn stage_as(from: &Path, to: &Path, rels: &[String], fresh: bool, link: bool) ->
     std::fs::create_dir_all(to).map_err(|e| e.to_string())?;
     // by this call's own list, not by what is on disk: a file left from a folder that could not be cleared is replaced
     let mut linked = std::collections::HashSet::new();
+    let mut present = Vec::new();
     for r in rels {
+        let mut staged = false;
         for x in ["uasset", "uexp", "ubulk"] {
             let src = from.join(format!("{r}.{x}"));
             if src.exists() {
                 let dst = to.join(format!("{r}.{x}"));
                 std::fs::create_dir_all(dst.parent().unwrap_or(to)).map_err(|e| e.to_string())?;
+                if x == "uasset" {
+                    staged = true;
+                }
                 if link && !linked.insert(dst.clone()) {
                     continue; // named twice in `rels`: linked in this call already, and a copy onto its own link fails
                 }
@@ -393,8 +398,11 @@ fn stage_as(from: &Path, to: &Path, rels: &[String], fresh: bool, link: bool) ->
                 }
             }
         }
+        if staged {
+            present.push(r.as_str());
+        }
     }
-    std::fs::write(to.join("uasset_list.txt"), rels.join("\n")).map_err(|e| e.to_string())
+    std::fs::write(to.join("uasset_list.txt"), present.join("\n")).map_err(|e| e.to_string())
 }
 
 pub(crate) async fn to_json(usmap: &str, input: &Path, output: &Path, progress: &dyn VfxProgressSink) -> Result<(), String> {
@@ -1357,6 +1365,16 @@ mod tests {
         stage_links(&from, &to, &["MI_A".to_string(), "MI_A".to_string()]).unwrap();
         assert_eq!(std::fs::read(to.join("MI_A.uasset")).unwrap(), b"asset");
         assert_eq!(std::fs::read(from.join("MI_A.uasset")).unwrap(), b"asset", "the source is untouched");
+    }
+
+    #[test]
+    fn stage_lists_only_existing_uassets() {
+        let dir = tempfile::tempdir().unwrap();
+        let (from, to) = (dir.path().join("from"), dir.path().join("to"));
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::write(from.join("MI_A.uasset"), b"asset").unwrap();
+        stage(&from, &to, &["MI_A".to_string(), "Content/Missing".to_string()], true).unwrap();
+        assert_eq!(std::fs::read_to_string(to.join("uasset_list.txt")).unwrap(), "MI_A");
     }
 
     #[test]

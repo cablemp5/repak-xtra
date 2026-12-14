@@ -1,3 +1,5 @@
+- Fixed Mod Updater batch conversions failing on mods packed under Content/ instead of Marvel/Content/ and stopped previously failed mods from flashing Failed during a batch before moving to Updated
+- Fixed Mod Updater relayout failing on assets that already match the current game layout and stopped custom-only mods from triggering false vanilla filter warnings
 - Made Three.js the default for mod and loadout previews and kept Blender as an option in Settings
 - Kept separate Three.js and Blender previews and added a logo on hover to show which one you’re viewing
 - Added automatic Blender setup detection and improved framing for wide characters

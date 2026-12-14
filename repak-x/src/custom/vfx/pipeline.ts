@@ -136,6 +136,8 @@ class Cancelled extends Error {}
 const slash = (p: string) => p.replace(/\\/g, '/')
 /** Comparison key: forward slashes, no leading slash or extension, lowercase. */
 export const assetKey = (rel: string) => slash(rel).replace(/^\/+/, '').replace(/\.(uasset|json)$/i, '').toLowerCase()
+/** Maps a mod's relative path to the game's vanilla cache path (bare Content/ lives under Marvel/Content/ in the game). */
+export const vanillaRel = (rel: string) => (/^content\//i.test(slash(rel).replace(/^\/+/, '')) ? `Marvel/${slash(rel).replace(/^\/+/, '')}` : slash(rel).replace(/^\/+/, ''))
 /** `path` relative to `base`, tolerant of mixed slashes and case. */
 export function relativeTo(path: string, base: string) {
   const p = slash(path), b = slash(base).replace(/\/+$/, '')
@@ -173,6 +175,7 @@ export const neverTouched = (e: unknown) => /\[refused\] \[never\] /.test(String
 if (import.meta.env.DEV) {
   console.assert(neverTouched('[refused] [never] The Mod Updater never changes a screen shake or FOV slider mod, so it left this one as it is.') && !neverTouched('[refused] The game is running.'), 'the never-touch refusal is told apart by its tag')
   console.assert(refusal('[refused] [never] Left as it is.') === 'Left as it is.', 'its tag is never shown')
+  console.assert(vanillaRel('Content/Marvel/VFX/MI_A.uasset') === 'Marvel/Content/Marvel/VFX/MI_A.uasset' && vanillaRel('Marvel/Content/Marvel/VFX/MI_A.uasset') === 'Marvel/Content/Marvel/VFX/MI_A.uasset', 'bare Content/ maps to Marvel/Content/ for vanilla cache lookups')
 }
 
 /** What the Mod Updater says when it refuses a screen shake or FOV slider mod (xtra_never_touch.rs REFUSED). */
@@ -710,7 +713,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     try { index = await readJsonFile(dirs.vanillaIndex) } catch { /* first run on this game build */ }
     // only extracted files are kept between runs: a file one extract missed is asked for again, never saved as absent for the build
     const have = new Set(index.have), absent = new Set<string>()
-    const wanted = editable.map(p => assetKey(rel(p)))
+    const wanted = editable.map(p => assetKey(vanillaRel(rel(p))))
     const missing = editable.filter((p, i) => !have.has(wanted[i]) && !absent.has(wanted[i]))
     let fresh: string[] = []
     if (missing.length) {
@@ -718,7 +721,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
       // material instances extract without dependencies, most of the extract's time; blueprints keep theirs, as parent properties may live elsewhere
       const noDeps = missing.filter(p => types.get(assetKey(slash(p)))?.kind === 'material_instance').map(p => rel(p).replace(/\.uasset$/i, ''))
       const got = await invoke<string[]>('vfx_extract_vanilla_assets', { gamePaks: o.gamePaksPath, outputDir: dirs.vanillaExtract, filterPatterns: missing.map(p => rel(p).replace(/\.uasset$/i, '')), noDeps })
-      const asked = new Set(missing.map(p => assetKey(rel(p))))
+      const asked = new Set(missing.map(p => assetKey(vanillaRel(rel(p)))))
       fresh = [...new Set(got.map(p => assetKey(relativeTo(p, dirs.vanillaExtract))).filter(k => asked.has(k)))]
       for (const k of asked) if (!fresh.includes(k)) absent.add(k)
     } else log(`All ${plural(wanted.length, 'game file')} already extracted.`)
@@ -738,15 +741,16 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     let done = 0, lost = false, swapped = 0 // swapped: kept for references an update cannot carry
     await mapLimit(editable, 6, async p => {
       check()
-      const r = rel(p), key = assetKey(r)
+      const r = rel(p), key = assetKey(r), vRel = vanillaRel(r), vKey = assetKey(vRel)
       const e = edits.get(key)
       const jsonRel = r.replace(/\.uasset$/i, '.json')
-      const json = have.has(key) && e ? await readJsonFile(`${dirs.vanillaJson}/${jsonRel}`).catch(() => null) : null
-      if (absent.has(key)) { own.push(p); asset(p, 'added', 'Not in the game: the mod\'s own, kept as it was.') }
+      const vJsonRel = vRel.replace(/\.uasset$/i, '.json')
+      const json = have.has(vKey) && e ? await readJsonFile(`${dirs.vanillaJson}/${vJsonRel}`).catch(() => null) : null
+      if (absent.has(vKey)) { own.push(p); asset(p, 'added', 'Not in the game: the mod\'s own, kept as it was.') }
       else if (!e) { own.push(p); asset(p, 'failed', 'Its JSON could not be read: the mod\'s copy is kept, unfixed.') }
       else if (!json) {
         // gone from the cache (a temp folder cleanup): extracted again by the next try, not trusted from the index
-        if (have.delete(key)) lost = true
+        if (have.delete(vKey)) lost = true
         own.push(p); asset(p, 'failed', 'The game\'s copy could not be read: the mod\'s copy is kept, unfixed.')
       }
       else if (uncarriedPackages(e.packages, json, e.params).length) {
