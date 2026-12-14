@@ -287,9 +287,10 @@ export function eyeShadowMaterial(m: Mat) {
 
 /** the eye's catchlight: a white glint from its mask, added over the eye. shortcut: steady, the master also slides and dims it */
 export function eyeGlintMaterial(m: Mat, mask: Tex) {
+  if (!mask) return new THREE.MeshBasicMaterial({ visible: false })
   const mat = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide })
   const o = vec(m, ['UVOffset'], [0, 0, 0])
-  const k = (mask ? texture(mask, vec2(uv().x.add(o[0]).mul(num(m, ['TileX'], 1)), uv().y.add(o[1]).mul(num(m, ['TileY'], 1)))).r : float(1)).mul(num(m, ['HighlightIntensity'], 1))
+  const k = texture(mask, vec2(uv().x.add(o[0]).mul(num(m, ['TileX'], 1)), uv().y.add(o[1]).mul(num(m, ['TileY'], 1)))).r.mul(num(m, ['HighlightIntensity'], 1))
   mat.colorNode = vec4(vec3(k).mul(num(m, ['Opacity_HighLight'], 0.5)), 1)
   mat.emissiveNode = vec3(0)
   mat.polygonOffset = true
@@ -298,4 +299,11 @@ export function eyeGlintMaterial(m: Mat, mask: Tex) {
   mat.userData.fire = true
   mat.userData.order = 1
   return mat
+}
+
+if (import.meta.env.DEV) {
+  console.assert(eyeGlintMaterial({}, null).visible === false, 'missing eye highlight mask stays hidden')
+  const dummy = new THREE.Texture()
+  console.assert(eyeGlintMaterial({}, dummy).visible === true, 'eye highlight mask stays visible')
+  dummy.dispose()
 }

@@ -1,3 +1,5 @@
+- Fixed human eyes rendering as solid white in Three.js previews when an eye highlight layer has no mask texture
+- Fixed dark metallic suits rendering as pure black silhouettes in Three.js previews by scaling metalness with the material's metallic factor
 - Made Three.js the default for mod and loadout previews and kept Blender as an option in Settings
 - Kept separate Three.js and Blender previews and added a logo on hover to show which one you’re viewing
 - Added automatic Blender setup detection and improved framing for wide characters

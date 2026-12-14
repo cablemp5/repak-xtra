@@ -455,7 +455,7 @@ export function toonMaterial(kit: Kit, m: Mat, recipe: Recipe, maps: Maps, tint:
   // ORM: red AO, green roughness, blue metal; a missing RoughnessPower counts as 0, not the recipes' 1
   const orm = maps.orm ? texture(maps.orm, uv()) : null
   const rough = orm ? clamp(saturate(orm.g.add(num(m, ['RoughnessPower'], 0))), 0.04, 1) : float(1)
-  const metal = orm ? orm.b : float(0)
+  const metal = orm ? saturate(orm.b.mul(num(m, ['Metailic', 'Metallic'], 1))) : float(0)
   const ao = orm ? mix(1, orm.r, num(m, ['AOIntensity'], 0)) : undefined
   const cleanMetal = smoothstep(0.25, 0.5, metal), smooth = float(1).sub(rough)
   const scale = float(1).sub(cleanMetal.mul(0.85)).mul(smooth.mul(smooth).mul(0.25).add(1))
@@ -468,7 +468,7 @@ export function toonMaterial(kit: Kit, m: Mat, recipe: Recipe, maps: Maps, tint:
   mat.roughnessNode = rough // the roughness three blurs the environment by
   if (specMul > 0 || maps.spec) {
     const w = /skin/i.test(m.Parent ?? '') ? saturate(smooth.mul(specMul)) : float(Math.min(1, Math.max(0, specMul * 0.5)))
-    const f0 = mix(vec3(0.08).mul(weave ? weave.mul(1.2).add(.45) : w), color, cleanMetal)
+    const f0 = mix(vec3(0.08).mul(weave ? weave.mul(1.2).add(.45) : w), color, metal)
     const r = max(rough, 0.02), a = r.mul(r)
     const st = Math.min(1, Math.max(0.05, num(m, ['ExtraSpecularRoughness'], 1))), st2 = st * st
     const mask = maps.spec && !weave ? (() => {
