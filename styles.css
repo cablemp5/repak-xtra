@@ -137,6 +137,22 @@ a.pill:hover { color: var(--text); background: var(--hover); }
 .live .pill { color: var(--text); gap: 8px; font-weight: 600; }
 .live .pill b { font-size: inherit; font-weight: inherit; margin-right: -4px; }
 .band .pill.more { padding: 0 18px; color: var(--muted); }
+.xt-page .live { display: inline-flex; flex-wrap: nowrap; gap: 0; margin-top: 28px; border: 1px solid var(--line-strong); border-radius: 12px; overflow: hidden; }
+.xt-page .live:not(:has(.on)) { display: none; }
+.xt-page .live li.on ~ li.on { border-left: 1px solid var(--line-strong); }
+.xt-page .stat { display: flex; flex-direction: column; gap: 6px; height: 100%; padding: 14px 22px 13px; color: var(--muted); font-size: 13px; font-weight: 500; line-height: 1; text-decoration: none; white-space: nowrap; transition: background-color 0.15s, color 0.15s; }
+.xt-page a.stat:hover { background: var(--hover); color: var(--text); }
+.xt-page .stat b { color: var(--text); font-size: 22px; font-weight: 650; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.xt-page .stat span { display: flex; align-items: center; gap: 6px; }
+.xt-page .stat svg.mk { width: 13px; height: 13px; color: currentColor; }
+.xt-page .stat .dot { width: 7px; height: 7px; margin: 0 3px; border-radius: 50%; background: #3ecf72; }
+@media (max-width: 560px) {
+  .xt-page .live { display: flex; }
+  .xt-page .live li { flex: 1 1 0; min-width: 0; }
+  .xt-page .stat { padding: 12px 12px 11px; font-size: 12px; }
+  .xt-page .stat b { font-size: 19px; }
+}
+.tm-used .tm-who b { font-size: 22px; }
 .mod-list { text-align: right; }
 .mod-list summary { cursor: pointer; margin: 10px 0; list-style: none; }
 .mod-list summary::-webkit-details-marker { display: none; }
