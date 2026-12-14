@@ -2,10 +2,16 @@
 
 use std::path::{Path, PathBuf};
 
-static VERIFIED_INSTALLER: std::sync::Mutex<Option<(PathBuf, String)>> = std::sync::Mutex::new(None);
+static VERIFIED_DOWNLOAD: std::sync::Mutex<Option<(PathBuf, String)>> = std::sync::Mutex::new(None);
 
-pub fn remember_installer(path: &Path, digest: String) {
-    *VERIFIED_INSTALLER.lock().unwrap() = Some((path.to_owned(), digest));
+pub fn remember_download(path: &Path, digest: String) {
+    *VERIFIED_DOWNLOAD.lock().unwrap() = Some((path.to_owned(), digest));
+}
+
+/// The digest checked when `path` downloaded: the update script checks the file against it again before using it.
+pub fn verified(path: &Path) -> Result<String, String> {
+    VERIFIED_DOWNLOAD.lock().unwrap().as_ref().filter(|(p, _)| p == path).map(|(_, digest)| digest.clone())
+        .ok_or_else(|| "Download and verify the update before applying it.".into())
 }
 
 /// Where downloads land. apply_update only accepts a file directly inside it.
@@ -148,8 +154,14 @@ foreach ($left in @($extracted, (Join-Path $temp 'previous'))) {
     Remove-Item -LiteralPath $left -Recurse -Force -ErrorAction SilentlyContinue
     if (Test-Path -LiteralPath $left) { Fail "An earlier update's files are still in use, so nothing was changed. Restart Windows, then update again." }
 }
+# Hold a read-only handle from the digest check through unpacking so the checked zip cannot be replaced.
+try {
+    $lock = [IO.File]::Open($zip, 'Open', 'Read', 'Read')
+    if ((Get-FileHash -InputStream $lock -Algorithm SHA256).Hash -ne $env:RX_SHA256) { throw 'checksum mismatch' }
+} catch { Fail "The update could not be verified, so nothing was changed. Download it again." }
 try { Expand-Archive -LiteralPath $zip -DestinationPath $extracted -Force }
 catch { Fail "The update could not be unpacked, so nothing was changed. Download it from github.com/cablemp5/repak-xtra/releases" }
+$lock.Dispose()
 
 # A zip with one top folder holding the app is used from inside that folder
 # Its long path, as Get-ChildItem reports files: a short (8.3) temp path like RUNNER~1 would cut the wrong length below
@@ -474,7 +486,7 @@ fn powershell(script: &str) -> std::process::Command {
 }
 
 /// starts a hidden helper that applies the zip after this process exits, keeping the replaced files until the new window loads
-pub fn launch_zip(zip: &Path, app_dir: &Path, exe: &Path, only: &[String]) -> Result<(), String> {
+pub fn launch_zip(zip: &Path, digest: &str, app_dir: &Path, exe: &Path, only: &[String]) -> Result<(), String> {
     let temp = zip.parent().ok_or("The update has no folder")?;
     crate::xtra_zip_move::idle()?; // a repair, too
     require_idle_update(temp)?;
@@ -483,6 +495,7 @@ pub fn launch_zip(zip: &Path, app_dir: &Path, exe: &Path, only: &[String]) -> Re
     powershell(APPLY_ZIP)
         .env("RX_PID", std::process::id().to_string())
         .env("RX_ZIP", zip)
+        .env("RX_SHA256", digest)
         .env("RX_TEMP", temp)
         .env("RX_APP", app_dir)
         .env("RX_EXE", exe)
@@ -658,8 +671,7 @@ pub fn launch_installer(installer: &Path, app_dir: &Path, exe: &Path) -> Result<
     let temp = installer.parent().ok_or("The update has no folder")?;
     require_idle_update(temp)?;
     let target = install_dir().ok_or("Could not find the folder for installed apps")?;
-    let digest = VERIFIED_INSTALLER.lock().unwrap().as_ref().filter(|(path, _)| path == installer)
-        .map(|(_, digest)| digest.clone()).ok_or("Download and verify the installer before applying it.")?;
+    let digest = verified(installer)?;
     crate::xtra_uat_cli::reset();
     powershell(RUN_INSTALLER)
         .env("RX_PID", std::process::id().to_string())
@@ -737,6 +749,7 @@ mod tests {
         let alias = temp.join("..").join("update");
         let code = fixture_powershell(APPLY_ZIP)
             .env("RX_PID", exited_pid())
+            .env("RX_SHA256", crate::xtra_update::sha256_file(&zip).unwrap())
             .env("RX_ZIP", alias.join("repak-xtra-v9.9.9-windows.zip"))
             .env("RX_TEMP", &alias)
             .env("RX_APP", &app)
@@ -1169,6 +1182,7 @@ mod tests {
         files.push(("repakxtra.exe", b"new exe"));
         zip_with(&temp.join("u.zip"), &files);
         let mut script = powershell(APPLY_ZIP).env("RX_PID", exited_pid()).env("RX_ZIP", temp.join("u.zip")).env("RX_TEMP", &temp)
+            .env("RX_SHA256", crate::xtra_update::sha256_file(&temp.join("u.zip")).unwrap())
             .env("RX_APP", &app).env("RX_EXE", app.join("repakxtra.exe")).env("RX_TEST", "1").spawn().unwrap();
         // the signal: the state file says at least 20 files are under way
         let state = temp.join("state.json");
@@ -1233,6 +1247,16 @@ mod tests {
             .env("RX_TEST", "2").env("RX_WAIT", "2").env("RX_HEALTH", "5")
             .spawn().unwrap();
         (script, app, target, kept)
+    }
+
+    #[test]
+    fn a_zip_swapped_after_its_check_is_refused_before_unpacking() {
+        let r = plain_root("zip-checksum");
+        let (code, app) = run(&r, &[("repakxtra.exe", b"swapped exe")], "repakxtra.exe", &[("RX_TEST", "1"), ("RX_SHA256", &"0".repeat(64))]);
+        assert_eq!(code, Some(1));
+        assert_eq!(fs::read(app.join("repakxtra.exe")).unwrap(), b"old exe");
+        assert!(!r.join("update").join("extracted").exists(), "never unpacked");
+        let _ = fs::remove_dir_all(r.parent().unwrap());
     }
 
     #[test]

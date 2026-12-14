@@ -163,7 +163,7 @@ pub async fn xtra_repair_app_files(app: tauri::AppHandle) -> Result<(), String> 
         return Err("Run Check app files first.".into());
     }
     crate::ui_log::info("Repair", format!("Repairing {} app files and restarting", files.len()));
-    crate::xtra_updater::launch_zip(&zip, &dir, &exe, &files)?;
+    crate::xtra_updater::launch_zip(&zip, &now, &dir, &exe, &files)?;
     app.exit(0);
     Ok(())
 }
