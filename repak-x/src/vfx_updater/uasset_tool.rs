@@ -765,7 +765,7 @@ fn filter_extracted_vanilla(base: &Path, assets: &[String], package_patterns: &[
 
 /// Extract-dir path back to the UE package path the extractor filters on — the inverse of
 /// the tool's ResolveGamePathToContent (`/Game/X` <-> `Marvel/Content/X`, other mounts as-is).
-pub(crate) fn to_package_path(relative_path: &str) -> String { // repakxtra: pub(crate) for xtra_niagara's extracts
+fn to_package_path(relative_path: &str) -> String {
     let p = relative_path.replace('\\', "/");
     let p = p.trim_start_matches('/');
     let lower = p.to_ascii_lowercase();

@@ -92,7 +92,10 @@ fn bare(v: &mut Value) {
 fn bare_moved(v: &mut Value, moved: &HashSet<String>) -> bool {
     match v {
         Value::Object(m) => {
-            let here = m.get("StructType").and_then(Value::as_str).is_some_and(|t| moved.contains(t)) && m.remove("OriginalStructHeader").is_some();
+            let here = m.get("StructType").and_then(Value::as_str).is_some_and(|t| moved.contains(t));
+            if here {
+                m.remove("OriginalStructHeader");
+            }
             m.values_mut().fold(here, |any, v| bare_moved(v, moved) | any)
         }
         Value::Array(a) => a.iter_mut().fold(false, |any, v| bare_moved(v, moved) | any),
@@ -100,20 +103,54 @@ fn bare_moved(v: &mut Value, moved: &HashSet<String>) -> bool {
     }
 }
 
-/// Copies a rewritten .uasset/.uexp pair through temp files so a failed copy never leaves a mixed pair.
+/// Copies a rewritten .uasset/.uexp pair through temp files with backup rollback so a failed rename never leaves a mixed pair.
 fn copy_pair_atomically(from_dir: &Path, to_dir: &Path, rel: &str) -> bool {
-    let pairs: [(std::path::PathBuf, std::path::PathBuf, std::path::PathBuf); 2] = ["uasset", "uexp"].map(|x| {
-        (from_dir.join(format!("{rel}.{x}")), to_dir.join(format!("{rel}.{x}.relayout_tmp")), to_dir.join(format!("{rel}.{x}")))
+    let entries: [(std::path::PathBuf, std::path::PathBuf, std::path::PathBuf, std::path::PathBuf); 2] = ["uasset", "uexp"].map(|x| {
+        (
+            from_dir.join(format!("{rel}.{x}")),
+            to_dir.join(format!("{rel}.{x}.relayout_tmp")),
+            to_dir.join(format!("{rel}.{x}.relayout_bak")),
+            to_dir.join(format!("{rel}.{x}")),
+        )
     });
-    if !pairs.iter().all(|(src, tmp, _)| src.is_file() && std::fs::copy(src, tmp).is_ok()) {
-        pairs.iter().for_each(|(_, tmp, _)| { let _ = std::fs::remove_file(tmp); });
+    if !entries.iter().all(|(src, tmp, _, _)| src.is_file() && std::fs::copy(src, tmp).is_ok()) {
+        entries.iter().for_each(|(_, tmp, _, _)| { let _ = std::fs::remove_file(tmp); });
         return false;
     }
-    let ok = pairs.iter().all(|(_, tmp, dst)| std::fs::rename(tmp, dst).is_ok());
-    if !ok {
-        pairs.iter().for_each(|(_, tmp, _)| { let _ = std::fs::remove_file(tmp); });
+    let mut backed_up = [false; 2];
+    let mut placed = [false; 2];
+    let rollback = |backed_up: &[bool; 2], placed: &[bool; 2]| {
+        for (i, (_, tmp, bak, dst)) in entries.iter().enumerate() {
+            let _ = std::fs::remove_file(tmp);
+            if backed_up[i] {
+                let _ = std::fs::rename(bak, dst);
+            } else if placed[i] {
+                let _ = std::fs::remove_file(dst);
+            }
+        }
+    };
+    for (i, (_, _, bak, dst)) in entries.iter().enumerate() {
+        if dst.is_file() {
+            if std::fs::rename(dst, bak).is_err() {
+                rollback(&backed_up, &placed);
+                return false;
+            }
+            backed_up[i] = true;
+        }
     }
-    ok
+    for (i, (_, tmp, _, dst)) in entries.iter().enumerate() {
+        if std::fs::rename(tmp, dst).is_err() {
+            rollback(&backed_up, &placed);
+            return false;
+        }
+        placed[i] = true;
+    }
+    for (i, (_, _, bak, _)) in entries.iter().enumerate() {
+        if backed_up[i] {
+            let _ = std::fs::remove_file(bak);
+        }
+    }
+    true
 }
 
 /// In old_first mode, drops failed rewrites whose original already decodes identically under today's USMAP.
@@ -878,6 +915,8 @@ mod tests {
         let mut null_hdr = serde_json::json!({ "StructType": "BodyInstance", "OriginalStructHeader": null });
         assert!(bare_moved(&mut null_hdr, &moved), "moved struct must not skip rewrite/readback when header is null");
         assert!(null_hdr.get("OriginalStructHeader").is_none());
+        let mut no_hdr = serde_json::json!({ "StructType": "BodyInstance" });
+        assert!(bare_moved(&mut no_hdr, &moved), "moved struct must not skip rewrite/readback when header key is absent");
         let mut unmoved = serde_json::json!({ "StructType": "OtherStruct", "OriginalStructHeader": null });
         assert!(!bare_moved(&mut unmoved, &moved));
     }
@@ -915,10 +954,19 @@ mod tests {
         assert!(!copy_pair_atomically(&from, &to, "MI_A"));
         assert_eq!(std::fs::read(to.join("MI_A.uasset")).unwrap(), b"old_uasset");
         assert_eq!(std::fs::read(to.join("MI_A.uexp")).unwrap(), b"old_uexp");
+        // Second rename failure (directory at .uexp target) must roll back the already-renamed .uasset.
         std::fs::write(from.join("MI_A.uexp"), b"new_uexp").unwrap();
+        std::fs::remove_file(to.join("MI_A.uexp")).unwrap();
+        std::fs::create_dir(to.join("MI_A.uexp")).unwrap();
+        assert!(!copy_pair_atomically(&from, &to, "MI_A"));
+        assert_eq!(std::fs::read(to.join("MI_A.uasset")).unwrap(), b"old_uasset", "rolled back .uasset after .uexp rename failed");
+        assert!(!to.join("MI_A.uasset.relayout_bak").exists() && !to.join("MI_A.uasset.relayout_tmp").exists());
+        std::fs::remove_dir(to.join("MI_A.uexp")).unwrap();
+        std::fs::write(to.join("MI_A.uexp"), b"old_uexp").unwrap();
         assert!(copy_pair_atomically(&from, &to, "MI_A"));
         assert_eq!(std::fs::read(to.join("MI_A.uasset")).unwrap(), b"new_uasset");
         assert_eq!(std::fs::read(to.join("MI_A.uexp")).unwrap(), b"new_uexp");
+        assert!(!to.join("MI_A.uasset.relayout_bak").exists() && !to.join("MI_A.uexp.relayout_bak").exists());
     }
 
     #[tokio::test]

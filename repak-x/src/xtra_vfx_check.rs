@@ -117,7 +117,7 @@ async fn extract(paks: &Path, mod_utoc: Option<&Path>, names: &[String], out: &P
     Ok(packages(out, &names.iter().map(|n| bare(n)).collect()))
 }
 
-/// Bare-name mod extracts also pull same-named vanilla files; drop only same-named copies when the mod's own path was extracted, or return None if nothing matched.
+/// Bare-name mod extracts also pull same-named vanilla files; drop same-named vanilla copies per name and return None if any name only extracted a vanilla copy or nothing matched.
 fn mod_extracted_only(extracted: Vec<String>, mod_files: &[String]) -> Option<Vec<String>> {
     if extracted.is_empty() {
         return Some(extracted);
@@ -127,6 +127,10 @@ fn mod_extracted_only(extracted: Vec<String>, mod_files: &[String]) -> Option<Ve
         .filter(|f| crate::xtra_broken::is_package(f))
         .map(|f| crate::xtra_unjudged::written_rel(&crate::xtra_niagara::package_rel(f)).to_lowercase())
         .collect();
+    let mut owned_by_name: HashMap<String, HashSet<String>> = HashMap::new();
+    for p in &owned {
+        owned_by_name.entry(bare(p)).or_default().insert(p.clone());
+    }
     let owned_names: HashSet<String> = extracted
         .iter()
         .filter(|r| owned.contains(&r.to_lowercase()))
@@ -135,12 +139,21 @@ fn mod_extracted_only(extracted: Vec<String>, mod_files: &[String]) -> Option<Ve
     if owned_names.is_empty() {
         return None;
     }
-    Some(
-        extracted
-            .into_iter()
-            .filter(|r| owned.contains(&r.to_lowercase()) || !owned_names.contains(&bare(r)))
-            .collect(),
-    )
+    let mut out = Vec::with_capacity(extracted.len());
+    for r in extracted {
+        let rl = r.to_lowercase();
+        let bn = bare(&r);
+        if owned.contains(&rl) {
+            out.push(r);
+        } else if owned_names.contains(&bn) {
+            continue;
+        } else if rl.starts_with("marvel/content/") && owned_by_name.get(&bn).is_some_and(|paths| !paths.contains(&rl)) {
+            return None;
+        } else {
+            out.push(r);
+        }
+    }
+    Some(out)
 }
 
 /// "Marvel/Content/X/MI_A.uasset" or "MI_A" is "mi_a": what packages() matches extracted files by.
@@ -1134,6 +1147,19 @@ mod tests {
             mod_extracted_only(unmatched, &mod_files),
             None,
             "when nothing matches the mod's paths, return None so check yields unknown instead of judging vanilla"
+        );
+        let mod_two = vec![
+            "../../../Content/Marvel/VFX/MI_Glow.uasset".to_string(),
+            "../../../Content/Marvel/VFX/MI_Second.uasset".to_string(),
+        ];
+        let vanilla_second = vec![
+            "Content/Marvel/VFX/MI_Glow".to_string(),
+            "Marvel/Content/Marvel/VFX/MI_Second".to_string(),
+        ];
+        assert_eq!(
+            mod_extracted_only(vanilla_second, &mod_two),
+            None,
+            "when a second material only extracted its vanilla Marvel/Content copy, return None instead of judging vanilla as the mod's"
         );
     }
 
