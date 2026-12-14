@@ -1,3 +1,5 @@
+- Fixed human eyes rendering as solid white in Three.js previews when an eye highlight layer has no mask texture
+- Fixed dark metallic suits rendering as pure black silhouettes in Three.js previews by scaling metalness with the material's metallic factor
 - Fixed Mod Updater batch conversions failing on mods packed under Content/ instead of Marvel/Content/ and stopped previously failed mods from flashing Failed during a batch before moving to Updated
 - Fixed Mod Updater relayout failing on assets that already match the current game layout and stopped custom-only mods from triggering false vanilla filter warnings
 - Made Three.js the default for mod and loadout previews and kept Blender as an option in Settings

@@ -347,15 +347,15 @@ const rampAt = (lut: unknown, x: Node) => {
 }
 
 /** GGX with a Hammon visibility term and Schlick fresnel (f90 from f0's green), roughness widened by curvature. */
-function ggx(N: Node, L: Node, a: Node, f0: Node) {
+function ggx(N: Node, L: Node, a: Node, f0: Node, f90Floor = 0) {
   const v = V(), H = normalize(L.add(v))
   const NoH = max(dot(N, H), 0), VoH = max(dot(v, H), 0), NoL = max(dot(N, L), 0), NoV = saturate(abs(dot(N, v)).add(1e-5))
   // specular antialiasing widens roughness where the normal turns within a pixel; twice the game's, since its value sparkled zoomed out
   const dx = dFdx(N), dy = dFdy(N), a2 = saturate(a.mul(a).add(min(dot(dx, dx).add(dot(dy, dy)).mul(4), 0.5)))
   const d = NoH.mul(NoH).mul(a2.sub(1)).add(1), D = a2.div(d.mul(d).mul(Math.PI))
   const vis = float(0.5).div(max(mix(a, 1, NoV).mul(NoL).add(mix(a, 1, NoL).mul(NoV)), 1e-4))
-  const fc = pow(float(1).sub(VoH), 5)
-  return D.mul(vis).mul(vec3(saturate(f0.y.mul(50))).mul(fc).add(f0.mul(float(1).sub(fc))))
+  const fc = pow(float(1).sub(VoH), 5), f90 = f90Floor > 0 ? max(saturate(f0.y.mul(50)), f90Floor) : saturate(f0.y.mul(50))
+  return D.mul(vis).mul(vec3(f90).mul(fc).add(f0.mul(float(1).sub(fc))))
 }
 
 type Look = {
@@ -407,12 +407,13 @@ const steady = () => { const dx = dFdx(normalView), dy = dFdy(normalView); retur
 const band01 = (fres: Node, power: number, range: number) => smoothstep(0, 1, saturate(pow(fres, power).div(Math.max(1 - range, 1e-4))))
 
 /** Karis's fit of the split-sum environment BRDF: how much of the environment a surface reflects at its f0. */
-function envBrdf(f0: Node, rough: Node) {
+function envBrdf(f0: Node, rough: Node, f90Floor = 0) {
   const r = rough.mul(vec4(-1, -0.0275, -0.572, 0.022)).add(vec4(1, 0.0425, 1.04, -0.04))
   const nv = saturate(abs(dot(normalView, V())).add(1e-5))
   const a004 = min(r.x.mul(r.x), exp2(nv.mul(-9.28))).mul(r.x).add(r.y)
   const ab = vec2(-1.04, 1.04).mul(a004).add(r.zw)
-  return f0.mul(ab.x).add(saturate(f0.y.mul(50)).mul(ab.y))
+  const f90 = f90Floor > 0 ? max(saturate(f0.y.mul(50)), f90Floor) : saturate(f0.y.mul(50))
+  return f0.mul(ab.x).add(f90.mul(ab.y))
 }
 
 /** The material for one slot. `masked`: cut by alpha at the material's threshold. */
@@ -455,10 +456,12 @@ export function toonMaterial(kit: Kit, m: Mat, recipe: Recipe, maps: Maps, tint:
   // ORM: red AO, green roughness, blue metal; a missing RoughnessPower counts as 0, not the recipes' 1
   const orm = maps.orm ? texture(maps.orm, uv()) : null
   const rough = orm ? clamp(saturate(orm.g.add(num(m, ['RoughnessPower'], 0))), 0.04, 1) : float(1)
-  const metal = orm ? orm.b : float(0)
+  const metalScale = Math.min(1, Math.max(0, num(m, ['Metailic', 'Metallic'], 1)))
+  const rawMetal = orm ? saturate(orm.b.mul(metalScale)) : float(0)
+  const metal = orm ? smoothstep(0.25, 0.5, orm.b).mul(metalScale) : float(0)
   const ao = orm ? mix(1, orm.r, num(m, ['AOIntensity'], 0)) : undefined
-  const cleanMetal = smoothstep(0.25, 0.5, metal), smooth = float(1).sub(rough)
-  const scale = float(1).sub(cleanMetal.mul(0.85)).mul(smooth.mul(smooth).mul(0.25).add(1))
+  const smooth = float(1).sub(rough)
+  const scale = float(1).sub(metal.mul(0.85)).mul(smooth.mul(smooth).mul(0.25).add(1))
   const lut = bands([[0.76042, 0.76042, 0.76042, 0.8], [0.19792, 0.19792, 0.19792, 0.5], [0.03646, 0.03646, 0.03646, 0.2], [0.2, 0.2, 0.2, 0]])
   const fill = col(vec(m, ['MC_Shade_2'], [0.03646, 0.03646, 0.03646, 0.2]))
 
@@ -468,7 +471,7 @@ export function toonMaterial(kit: Kit, m: Mat, recipe: Recipe, maps: Maps, tint:
   mat.roughnessNode = rough // the roughness three blurs the environment by
   if (specMul > 0 || maps.spec) {
     const w = /skin/i.test(m.Parent ?? '') ? saturate(smooth.mul(specMul)) : float(Math.min(1, Math.max(0, specMul * 0.5)))
-    const f0 = mix(vec3(0.08).mul(weave ? weave.mul(1.2).add(.45) : w), color, cleanMetal)
+    const f0 = mix(vec3(0.08).mul(weave ? weave.mul(1.2).add(.45) : w), color, metal)
     const r = max(rough, 0.02), a = r.mul(r)
     const st = Math.min(1, Math.max(0.05, num(m, ['ExtraSpecularRoughness'], 1))), st2 = st * st
     const mask = maps.spec && !weave ? (() => {
@@ -476,10 +479,10 @@ export function toonMaterial(kit: Kit, m: Mat, recipe: Recipe, maps: Maps, tint:
       return k.mul(k).mul(vec3(3).sub(k.mul(2)))
     })() : null
     spec = (L, band) => {
-      const main = ggx(normalView, L, a, f0)
+      const main = ggx(normalView, L, a, f0, specMul > 0 ? 0.2 : 0)
       return (mask ? main.add(ggx(normalView, L, float(st2), mask)) : main).mul(band)
     }
-    if (specMul > 0) env = radiance => radiance.mul(envBrdf(f0, rough))
+    if (specMul > 0) env = radiance => radiance.mul(envBrdf(f0, rough, 0.2))
   }
 
   // cubemap reflection: the equirect image along the reflection turned about up, at the material's mip, shaped by N.V
@@ -546,7 +549,7 @@ export function toonMaterial(kit: Kit, m: Mat, recipe: Recipe, maps: Maps, tint:
     const hot = vec3(.17, .008, .001).mul(zone.add(side).add(swirls.mul(.6)))
     finish = vec3(.024, .0006, .0004).add(hot).add(kick).add(fire).add(vec3(1, .92, .84).mul(reflectivity))
   }
-  if (glowPower > 0) finish = finish.add(albedo.mul(col(glowColor)).mul(float(1).sub(metal)))
+  if (glowPower > 0) finish = finish.add(albedo.mul(col(glowColor)).mul(float(1).sub(rawMetal)))
   if (strength > 0 && maps.emissive) mat.emissiveNode = texture(maps.emissive, uv()).rgb.mul(col(emissiveColor)).mul(strength)
 
   mat.mrtNode = CHARACTER
