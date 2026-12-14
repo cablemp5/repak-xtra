@@ -89,10 +89,12 @@ files, many at once.
 
 1. Click **Mod Updater** at the top. Mods that need an update are ticked already.
 2. Click **Update**. The bottom line says how long it will take.
-3. The updated copy keeps the mod's name, loadouts, and tags. A mod that cannot be updated moves to **Failed** and
-   is turned off.
+3. The updated copy keeps the mod's name, loadouts, and tags. In **Best effort**, a mod that could only be rebuilt in
+   part installs as **Partially updated**. A mod that cannot be updated moves to **Failed** and keeps its name,
+   loadouts, and on or off state, with **Retry** on its row.
 
-A scan that stops early, for example when the game starts, keeps its place: **Resume scan** checks only the mods that
+Mods that need the game's new mappings wait under **Waiting for game mappings** and are never counted as failed. A
+scan that stops early, for example when the game starts, keeps its place: **Resume scan** checks only the mods that
 are left.
 
 <img src=".github/screenshots/mod-updater.png" alt="The Mod Updater with four mods ticked under Needs an update" width="100%">
@@ -102,7 +104,10 @@ are left.
 - **Check Conflicts** groups mods that change the same files and says what they replace. **Keep this one** turns the
   others off.
 - After a crash, **See suspects** lists the mods that hold what crashed. **Find the crashing mod** narrows it down to
-  one mod in a few game launches.
+  one mod in a few game launches. It tests the newest crash's mods first.
+- **Settings > Crash reports** shows where the game crashed, as which hero, and which mods it loaded. **What changed?**
+  lists the installs, updates, and switches since the launch before the crash. **Copy log** leaves out your user name,
+  account ids, and tokens.
 - **Why isn't it working?** on a mod's right-click menu checks it and offers a fix where there is one.
 
 <img src=".github/screenshots/conflicts.png" alt="Check Conflicts showing two groups of clashing mods" width="100%">
@@ -110,11 +115,15 @@ are left.
 ### Everything else
 
 - **Library:** hero and type filters, Nexus tags that open a mod's page, and a 7-day **Recently deleted** for mods.
+  Search matches words in any order, shows close matches for a typo, and finds a loadout by one of its mods.
+- **Sounds:** replace hit, kill, killstreak, healing, kill feed, alert, match, announcer, and ult voice sounds with your
+  own `.wav`, `.mp3`, or `.ogg` files or 12 built-in sounds, then install them as one mod.
 - **Setup:** the signature bypass (with an "Is it safe?" report), Project Galacta, the preview kit, **Backups** that
   restore missing mods after a Steam verify, and a **Ban risk** check.
-- **More:** the KO Editor (recolor a hero's KO prompt and install it as a mod), the Galacta Converter, and Merge sounds
-  for two sound mods that change the same sounds.
-- **Make it yours:** sound packs, UI scale, lighter graphics for slower PCs, and Skip startup logos.
+- **More:** the KO Editor (recolor a hero's KO prompt and install it as a mod, or right-click a KO prompt mod in the
+  Library and pick **Open in KO Editor** to change it), the Galacta Converter, and Merge sounds for two sound mods that
+  change the same sounds.
+- **Settings:** click sound packs, UI scale, lighter graphics for slower PCs, and Skip startup logos.
 
 <table>
   <tr>
@@ -152,7 +161,7 @@ game memory. The source is public, and releases are built from it.
 
 It only talks to GitHub (updates, Project Galacta, the preview kit, game mappings), Discord (the server widget), Nexus
 Mods and imgur (mod images), and blender.org (only when installing Blender). The optional Discord role claim goes
-through a small Cloudflare Worker that only grants the role. No account, ads, analytics, or telemetry.
+through a small Cloudflare Worker that only grants the role. repakxtra has no account, ads, analytics, or telemetry.
 
 The exe is not code-signed, so SmartScreen may warn the first time. Each release links its VirusTotal scan, and
 **Settings > Help & Community > Is repakxtra safe?** checks the copy you are running. Mods break the game's terms, and
@@ -208,7 +217,7 @@ Open the **Mod Updater** and update the mods it ticks. If it still crashes, use 
 <summary><strong>How do I update repakxtra?</strong></summary>
 <br>
 
-Updates download by themselves: click **Restart now** when it says one is ready. Or use **Settings > Updates >
+Updates download by themselves: click **Restart now** when repakxtra says one is ready. Or use **Settings > Updates >
 Check now**. Loadouts, settings, and pictures carry over. A copy unzipped from an older release moves itself to the
 installed location during that update: it shows **Finishing your update**, restarts once more, and opens as the
 installed app. Its shortcuts follow, and its old folder gets a `MOVED.txt` saying where it went.
@@ -220,7 +229,7 @@ To remove repakxtra, uninstall it from Windows' **Installed apps**. Your setting
 <summary><strong>I found a bug. Where do I report it?</strong></summary>
 <br>
 
-Update first, a newer release may already fix it. Then click **Copy setup report** (in **Setup** or **Settings > Help &
+Update first. A newer release may already fix it. Then click **Copy setup report** (in **Setup** or **Settings > Help &
 Community**) and paste it on [Discord](https://discord.gg/C7geHdWBP5) with what happened. The report has no folder
 paths or user name.
 
