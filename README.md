@@ -64,17 +64,17 @@ there is nothing to install.
 
 ### Mod Updater
 
-A game update can break VFX, material, UI, emote, and KO prompt mods. Click **Mod Updater**, then **Update**, and it
-rebuilds the ticked mods on the new game files. Updated mods keep their names, loadouts, and tags.
+A game update can break VFX, material, UI, emote, and KO prompt mods. Click the **Mod Updater** button, then **Update**,
+and it rebuilds the ticked mods on the new game files. Updated mods keep their names, loadouts, and tags.
 
-<img src=".github/screenshots/mod-updater.png" alt="The Mod Updater with five mods ticked under Needs an update" width="100%">
+<img src=".github/screenshots/mod-updater.png" alt="The Mod Updater with eight mods ticked under Needs an update" width="100%">
 
 ### Conflicts and crashes
 
-**Check Conflicts** finds mods that change the same files and lets you pick one. After a crash, **See suspects** lists
+**Check conflicts** finds mods that change the same files and lets you pick one. After a crash, **See suspects** lists
 the mods that may have caused it, and **Find the crashing mod** narrows it down to one.
 
-<img src=".github/screenshots/conflicts.png" alt="Check Conflicts showing two groups of clashing mods" width="100%">
+<img src=".github/screenshots/conflicts.png" alt="Conflicts showing a group of three effects mods with Use this one beside each" width="100%">
 
 ### Everything else
 
