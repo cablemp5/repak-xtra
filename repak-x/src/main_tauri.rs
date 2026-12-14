@@ -6072,6 +6072,7 @@ async fn extract_mod_assets_inner(
 #[tauri::command]
 async fn check_game_running(state: State<'_, Arc<Mutex<AppState>>>) -> Result<bool, String> {
     let running = is_game_process_running();
+    crate::xtra_vfx::note_game(running); // repakxtra
     // repakxtra: the mods on as the game starts, and when it ends, so a crash report names only those (xtra_crash.rs).
     // This is the app's game poll (App.tsx, every 5 s)
     static WAS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
