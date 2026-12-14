@@ -5,19 +5,16 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { open as pick } from '@tauri-apps/plugin-dialog'
 import { motion } from 'framer-motion'
-import { ArrowRight, Bell, Check, ChevronDown, CircleAlert, CircleCheck, CircleX, Gamepad2, ExternalLink, FileCode, FolderOpen, LoaderCircle, Lock, MousePointerClick, Package, Plus, ToggleRight, Upload, VolumeX } from 'lucide-react'
+import { ArrowRight, Bell, Check, ChevronDown, CircleAlert, Gamepad2, ExternalLink, FileCode, FolderOpen, LoaderCircle, Lock, MousePointerClick, Package, ToggleRight, Upload, VolumeX } from 'lucide-react'
 import type { useAlert } from '../components/AlertHandler'
 import Switch from '../components/ui/Switch'
-import { BypassTrack, GalactaTrack, InstallTrack, type GalactaStep, galactaWords, useFinished, useGalactaStep } from './installTrack'
+import { BypassTrack, GalactaTrack, InstallTrack, type GalactaStep, useFinished, useGalactaStep } from './installTrack'
 import { expectMods, kitDrop } from './previewKit'
 import { BlenderLink } from './PreviewEngine'
 import { OFF_EXT } from './offFiles'
 import WelcomeIntro, { MiniCard } from './WelcomeIntro'
 import catboy from './covers/welcome/catboy.webp'
 import ultimate from './covers/welcome/ultimate.webp'
-import godspeed from './covers/welcome/godspeed.webp'
-import jiraSnow from './covers/welcome/jira-snow.webp'
-import esuBlack from './covers/welcome/esu-black.webp'
 import silhouette from './covers/silhouettes/1011.webp'
 import { ShortcutButton, useShortcut } from './shortcut'
 import { useDialogFocus } from './dialogFocus'
@@ -27,7 +24,7 @@ import { isBuiltin } from './builtinRows'
 import { freeMods, smartRules } from './SmartLoadouts'
 import { type Proposal, propose } from './smartGroups'
 import { silhouetteOf } from './silhouettes'
-import InstallRows, { type Install, recommended, useInstalls } from './InstallPicker'
+import InstallRows, { type Install, useInstalls } from './InstallPicker'
 import { generatePreviews, hasPreview, refreshPreviewsAvailable, usePreviewsAvailable, usePreviewUrl, usePreviewVersion } from './previews'
 import { nameKey } from './loadoutIdentity'
 import { plural } from './modName'
@@ -56,20 +53,16 @@ export type Flow = {
   busy: string | null; finished: string | null; bypass: Bypass | null; bypassError: string | null; galacta: Galacta | null; galactaStep: GalactaStep | null
   auto: Auto; setAuto: (a: Auto) => void
   checkStatus: () => void; run: (what: string, f: () => Promise<void>) => Promise<void>
-  installBypass: () => void; installGalacta: () => void; setUpAll: () => Promise<void>; setUpMissing: () => Promise<string[] | null>
+  setUpMissing: () => Promise<string[] | null>
   onAutoDetect: () => Promise<void>; onBrowse: () => Promise<void>; addFiles: () => void
   installs: Install[]; picking: string | null; pickInstall: (i: Install) => Promise<void> // the installs to pick from, when there are several
   shortcut: ReturnType<typeof useShortcut>
   enableDrp: boolean; onSetDrp: (on: boolean) => void
   finish: (p?: Pending) => void
-  answer: (yes: boolean) => void; next: () => void; back: () => void; close: () => void
+  next: () => void; back: () => void; close: () => void
 }
-/** Which pages apply: guided (no mods on hand, or "Not yet") or the background setup, and whether mods are installed. */
-export type Branch = { guided: boolean; hasMods: boolean }
-/** A page: `when` leaves it out of the sequence, a `choice` page moves on by a pick (its footer offers Skip, not Next). */
-export type Page = { id: string; title: string; step?: string; sub?: (f: Flow) => React.ReactNode | undefined; choice?: boolean; when?: (b: Branch) => boolean; body: (f: Flow) => React.ReactNode }
-/** The ids of the pages that apply, in order. Pure. */
-export const sequence = (pages: Page[], b: Branch) => pages.filter(p => !p.when || p.when(b)).map(p => p.id)
+/** A page: a `choice` page moves on by a pick (its footer offers Skip, not Next). */
+export type Page = { id: string; title: string | ((f: Flow) => string); step?: string; sub?: (f: Flow) => React.ReactNode | undefined; choice?: boolean; body: (f: Flow) => React.ReactNode }
 
 /** One numbered step (or an icon's row): its number (a check once done), title, text and its action on the right. */
 export function Step({ n, icon, done, title, optional, children, action }: {
@@ -97,19 +90,13 @@ export function Choice({ stage, title, text, icon, onClick, disabled, hint }: { 
   )
 }
 /** repakxtra: the button's working words shimmer inside while it runs, then a green Installed for a moment */
-function StepButton({ working, done, label, className = 'lo-text-btn', ...rest }: { working?: string | false | null; done?: boolean; label: string } & React.ButtonHTMLAttributes<HTMLButtonElement>) {
-  // a status, not a button: the Make it yours page's green "ready" line
-  if (done) return <span key="done" className="ob-ok t-text-in"><Check size={14} strokeWidth={2.75} aria-hidden="true" />Installed</span>
+function StepButton({ working, label, className = 'lo-text-btn', ...rest }: { working?: string | false | null; label: string } & React.ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
     <button type="button" {...rest} className={`${className}${working ? ' is-working' : ''}`} aria-busy={Boolean(working)} disabled={rest.disabled || Boolean(working)}>
       {working ? <span key={working} className="t-text-in"><span className="t-shimmer">{working}</span></span> : label}
     </button>
   )
 }
-const SHOTS: [string, string][] = [['Jira Snow', jiraSnow], ['Godspeed', godspeed], ['ESU Black', esuBlack]]
-/** Three loadout cards fanned out, Godspeed in front: mods that became loadouts. */
-const Fan = () => <span className="ob-fan">{SHOTS.map(([name, src]) => <MiniCard key={name} name={name} src={src} />)}</span>
-
 type Row = 'done' | 'busy' | 'todo' | 'kept' | 'off'
 /** The game folder in miniature, each file lit as it goes in: what setup actually changes, shown, not described. */
 function Folder({ f }: { f: Flow }) {
@@ -136,7 +123,7 @@ function Folder({ f }: { f: Flow }) {
   )
 }
 
-/** Step 1 of the guided setup, also the fallback when the background setup cannot find the game. */
+/** Shown only when the background setup cannot find the game, or finds more than one install. */
 const findGame = (f: Flow) => {
   const where = '…\\' + f.gamePath.split(/[\\/]/).filter(Boolean).slice(-2).join('\\') // the last two folders, the whole path in its tooltip
   return (
@@ -151,68 +138,6 @@ const findGame = (f: Flow) => {
 }
 
 const welcome: Page = { id: 'welcome', title: 'Welcome', body: () => null } // drawn by WelcomeIntro, below
-
-const ask: Page = {
-  id: 'ask', title: 'Got mods already?', step: 'Your mods', choice: true,
-  sub: f => f.hasMods ? `Your game folder already has ${plural(f.installedCount, 'mod')}.` : undefined,
-  body: f => (
-    <div className="ob-choices">
-      <Choice icon={<CircleCheck size={18} className="ob-yes" aria-hidden="true" />} onClick={() => f.answer(true)} stage={<Fan />}
-        title="Yes, I have mods" text="Setup runs by itself, then your mods become loadouts." />
-      <Choice icon={<CircleX size={18} className="ob-no" aria-hidden="true" />} onClick={() => f.answer(false)} title="Not yet" text="Three short steps get mods working, then your first mod and loadout."
-        stage={<span className="ob-fan ob-ghosts"><i /><i><Plus size={22} /></i><i /></span>} />
-    </div>
-  ),
-}
-
-const setup: Page = {
-  id: 'setup', title: 'Get mods working', step: 'Setup', when: b => b.guided,
-  sub: f => {
-    const n = [f.gamePath, f.bypass?.state === 'installed', f.galacta?.installed && !f.galacta.disabled].filter(Boolean).length
-    return n === 3 ? 'Mods are ready to go.' : <>Three steps, <b className="fr-progress">{n} of 3 done</b>. Close the game first.</>
-  },
-  body: f => {
-    const noGame = !f.gamePath
-    const bypassOn = f.bypass?.state === 'installed'
-    const galactaOn = Boolean(f.galacta?.installed && !f.galacta.disabled)
-    const all = Boolean(f.gamePath && bypassOn && galactaOn)
-    const mustPick = noGame && f.installs.length > 0 && !recommended(f.installs)
-    const bypassText = bypassOn ? 'Installed. Mods load from the next game launch.'
-      : f.bypass?.state === 'disabled' ? 'Installed but turned off. Mods that need it will not load.'
-      : f.bypass?.state === 'outdated' ? 'An older version is installed. Update it so mods also load in the performance DLC launcher.'
-      : f.bypass?.state === 'other' ? 'A different loader or bypass is installed. Installing keeps it next to the new one as a .repakxtra-backup file.'
-      : f.bypass?.state === 'partial' ? 'Part of it is missing. Repair puts the missing files back.'
-      : 'Lets the game load mods. Every mod needs it.'
-    return (
-      <div className="ob-split">
-        <div className="ob-col">
-          <ol className="fr-steps">
-            {findGame(f)}
-            <Step n={2} done={bypassOn} title="Install the signature bypass"
-              action={f.bypassError
-                ? <button type="button" className="lo-text-btn" onClick={f.checkStatus}>Retry</button>
-                : (!bypassOn || f.finished === 'bypass') && <StepButton done={bypassOn} working={f.busy === 'bypass' && 'Installing'} disabled={noGame || !f.bypass || Boolean(f.busy)}
-                    onClick={f.installBypass} title={noGame ? 'Find the game first' : undefined}
-                    label={f.bypass?.state === 'disabled' ? 'Turn on' : f.bypass?.state === 'outdated' ? 'Update' : f.bypass?.state === 'partial' ? 'Repair' : 'Install'} />}>
-              <p>{f.bypassError ? `Could not check it: ${f.bypassError}` : bypassText}</p>
-            </Step>
-            <Step n={3} done={galactaOn} title={`Install ${LOADER_NAME}`}
-              action={(!f.galacta?.installed || f.finished === 'galacta') && <StepButton done={galactaOn} working={f.busy === 'galacta' && galactaWords(f.galactaStep)}
-                disabled={noGame || Boolean(f.busy)} onClick={f.installGalacta} label="Install"
-                title={noGame ? 'Find the game first' : 'Downloads the newest release from GitHub'} />}>
-              <p>{f.galacta?.installed && !galactaOn ? `Installed but switched off. Turn it on in Setup, on the ${LOADER_NAME} card.` : galactaOn ? 'Installed.' : 'Most skin mods need it. It also lets you switch mods in game.'}</p>
-            </Step>
-          </ol>
-          {/* One click for the three steps, in order, each showing its own progress, as frictionless as possible */}
-          {!all && <StepButton className="btn-primary ob-all" disabled={Boolean(f.busy || f.picking) || (f.bypass === null && !f.bypassError) || mustPick} onClick={f.setUpAll} label="Set up all three"
-            working={f.busy === 'find' ? 'Finding the game' : f.busy === 'bypass' ? 'Installing the bypass' : f.busy === 'galacta' ? `Installing ${LOADER_NAME}` : null}
-            title={mustPick ? 'Pick the install first' : `Finds the game, installs the signature bypass and ${LOADER_NAME}, one after another`} />}
-        </div>
-        <Folder f={f} />
-      </div>
-    )
-  },
-}
 
 /** repakxtra: installs what is missing by itself; waits while the game is open, and leaves another loader or bypass alone */
 function AutoSetup({ f }: { f: Flow }) {
@@ -262,7 +187,7 @@ function AutoSetup({ f }: { f: Flow }) {
 </span></p>
   return <div className="ob-split"><div className="ob-col ob-status" aria-live="polite">{status}</div><Folder f={f} /></div>
 }
-const auto: Page = { id: 'auto', title: 'Setting up mods', step: 'Setup', when: b => !b.guided, body: f => <AutoSetup f={f} /> }
+const auto: Page = { id: 'auto', title: 'Setting up mods', step: 'Setup', body: f => <AutoSetup f={f} /> }
 
 /** Smart loadouts in miniature: loose mods, each dot the color of the look it belongs to, sorted into two loadouts. */
 const SMART_ROWS: [string, string, number][] = [['Catboy Mesh', 'Mesh', 0], ['Ultimate Suit', 'Mesh', 1], ['Catboy Trail', 'VFX', 0], ['Ultimate Icons', 'UI', 1]]
@@ -319,16 +244,14 @@ const SampleSmart = () => (
   </span>
 )
 
-/** One empty loadout: the Not yet page's dashed card, alone. */
-const EmptyCard = () => <span className="ob-fan ob-ghosts ob-one"><i><Plus size={22} /></i></span>
 const loadout: Page = {
-  id: 'loadout', title: 'Your first loadout', step: 'Loadout', choice: true,
-  sub: () => 'A set of mods that turn on and off together.',
+  id: 'loadout', title: f => f.hasMods ? `${plural(f.installedCount, 'mod')} found` : 'Your first mod', step: 'Loadout', choice: true,
+  sub: () => 'A loadout is a set of mods that turn on and off together.',
   body: f => (
     <div className="ob-choices">
       {f.hasMods && (
         <Choice onClick={() => f.finish('smart')} stage={<Smart f={f} />}
-          title="Automatically make loadouts from my mods" text={f.smart.length
+          title="Make loadouts" text={f.smart.length
             ? `Sorts your ${plural(f.freeCount, 'mod')} into ${plural(f.smart.length, 'loadout')} by look, so one switch turns a whole skin on. You keep the ones you want.`
             : 'Sorts your mods into loadouts by look, so one switch turns a whole skin on. You keep the ones you want.'} />
       )}
@@ -338,10 +261,7 @@ const loadout: Page = {
       ) : f.newMods.length > 0 ? (
         <Choice onClick={() => f.finish(createFromMods(f.newMods).id)} stage={<MiniCard name="New loadout" src={silhouette} />}
           title={`From the ${plural(f.newMods.length, 'mod')} you added`} text="Made now and opened, ready to switch on." />
-      ) : f.hasMods ? (
-        <Choice onClick={() => f.finish(createFromMods([]).id)} stage={<EmptyCard />}
-          title="Make my first loadout myself" text="Starts one empty loadout. Add mods to it from its page." />
-      ) : (
+      ) : !f.hasMods && (
         <Choice onClick={f.addFiles} disabled={!f.gamePath} hint={f.gamePath ? undefined : 'Find the game in Setup first'}
           stage={<span className="ob-fan ob-ghosts"><i /><i><Upload size={22} /></i><i /></span>}
           title="Install a new mod" text="Pick a mod file. It installs and becomes your first loadout, ready to switch on." />
@@ -422,13 +342,11 @@ const yours: Page = { id: 'yours', title: 'Make it yours', step: 'Make it yours'
 /** repakxtra: the flow in order; another edition's pages go before the first loadout, which always ends it */
 export const PAGES: Page[] = [
   welcome,
-  ask,
-  setup,
   auto,
   yours,
   loadout,
 ]
-/** repakxtra: the rail's four step names stay fixed whatever the answers, so the flow never looks longer */
+/** repakxtra: the rail's step names, one per page after the welcome */
 const RAIL = [...new Set(PAGES.flatMap(p => p.step ? [p.step] : []))]
 
 export default function FirstRun({ alert, gamePath, mods: allMods, details, installing, enableDrp, onSetDrp, onAutoDetect, onPickInstall, onBrowse, onAddFiles, onTour }: {
@@ -447,7 +365,6 @@ export default function FirstRun({ alert, gamePath, mods: allMods, details, inst
 }) {
   const [open, setOpen] = useState(firstLaunch)
   const [at, setAt] = useState('welcome')
-  const [path, setPath] = useState<'yes' | 'no' | null>(null) // the answer; unasked, mods on hand mean yes
   const [bypass, setBypass] = useState<Bypass | null>(null)
   const [bypassError, setBypassError] = useState<string | null>(null)
   const [galacta, setGalacta] = useState<Galacta | null>(null)
@@ -474,8 +391,7 @@ export default function FirstRun({ alert, gamePath, mods: allMods, details, inst
   const atNow = useRef(at)
   atNow.current = at
   const hasMods = installed.length > 0
-  const guided = (path ?? (hasMods ? 'yes' : 'no')) !== 'yes'
-  const ids = sequence(PAGES, { guided, hasMods })
+  const ids = PAGES.map(p => p.id)
   const newMods = startMods.current ? installed.map(m => m.path).filter(p => !startMods.current!.has(p)) : []
   const made = newMods.length ? loadouts.find(l => newMods.every(p => l.scope.includes(modKey(p)))) : undefined
   const free = useMemo(() => freeMods(allMods, details, loadouts), [allMods, details, loadouts])
@@ -498,13 +414,13 @@ export default function FirstRun({ alert, gamePath, mods: allMods, details, inst
   }, [])
 
   const railAt = RAIL.indexOf(page.step ?? '')
-  const move = (d: 1 | -1, list = ids) => setAt(list[Math.max(0, Math.min(list.length - 1, list.indexOf(at) + d))])
+  const move = (d: 1 | -1) => setAt(ids[Math.max(0, Math.min(ids.length - 1, ids.indexOf(at) + d))])
 
   useEffect(() => {
-    const show = () => { begin(); setPath(null); setAt(sequence(PAGES, { guided: !hasMods, hasMods })[1]); setOpen(true) } // Setup > Guided setup
+    const show = () => { begin(); setAt('auto'); setOpen(true) } // Setup > Guided setup
     window.addEventListener('repakxtra-first-run', show)
     return () => window.removeEventListener('repakxtra-first-run', show)
-  }, [hasMods])
+  }, [allMods])
   const close = () => {
     if (firstLaunch() && previewChoice() === null) setPref('blender-previews', false)
     localStorage.setItem(ONBOARDED, '1')
@@ -557,7 +473,7 @@ export default function FirstRun({ alert, gamePath, mods: allMods, details, inst
     if (!open) return
     checkStatus()
     void refreshPreviewsAvailable()
-    if (!gamePath && !detected.current) { detected.current = true; onAutoDetect().catch(() => undefined) } // most installs are found, and their mods are known by the question
+    if (!gamePath && !detected.current) { detected.current = true; onAutoDetect().catch(() => undefined) } // most installs are found, and their mods counted by the loadout page
     // repakxtra: mods dropped on the window go to the install panel; a kit zip stays here, except on the loadout page
     const off = listen<{ paths?: string[] } | string[]>('tauri://drag-drop', e => {
       const paths = Array.isArray(e.payload) ? e.payload : e.payload?.paths ?? []
@@ -576,11 +492,6 @@ export default function FirstRun({ alert, gamePath, mods: allMods, details, inst
   // a failed one (an antivirus took a file) still shows where the files stand, so the row's next try is the right action
   const bypassAct = (action: string) => invoke<Bypass>('setup_bypass', { action })
     .catch(e => { invoke<Bypass>('setup_bypass_status').then(setBypass, () => undefined); throw e })
-  const installBypass = () => run('bypass', async () => {
-    setBypass(await bypassAct(bypassAction(bypass?.state)))
-    window.dispatchEvent(new Event('bypass-changed')) // the Setup button's dot
-  })
-  const installGalacta = () => run('galacta', async () => { setGalacta(await invoke<Galacta>('setup_galacta_install', { folder: null })) })
   /** repakxtra: installs the bypass and loader only when missing; another loader is replaced only by its row's Install */
   const setUpMissing = async (): Promise<string[] | null> => {
     const did: string[] = []
@@ -612,11 +523,6 @@ export default function FirstRun({ alert, gamePath, mods: allMods, details, inst
       if (there !== undefined) startMods.current = there && new Set(there) // what the install already holds is not "just added" (unread: nothing is)
     } finally { setPicking(null); setBusy(b => (b === 'find' ? null : b)) } // the background setup may have begun its own step
   }
-  const setUpAll = async () => {
-    const best = recommended(installs) // several installs: the recommended one (without one the button waits for a pick)
-    if (!gamePath) { setBusy('find'); await (best ? pickInstall(best) : onAutoDetect().catch(() => undefined)) }
-    await setUpMissing()
-  }
   const addFiles = async () => {
     const got = await pick({ multiple: true, title: 'Mods to install', filters: [{ name: 'Mod files', extensions: ['pak', 'zip', 'rar', '7z', OFF_EXT] }] }).catch(() => null)
     const paths = Array.isArray(got) ? got : got ? [got] : []
@@ -631,18 +537,16 @@ export default function FirstRun({ alert, gamePath, mods: allMods, details, inst
     if (pending === 'smart') { sessionStorage.setItem('repakxtra.smartPending', '1'); window.dispatchEvent(new Event('repakxtra-smart-loadouts')) } // Loadouts home may mount after this event
     else if (pending) openLoadout(pending)
   }
-  const answer = (yes: boolean) => { const p = yes ? 'yes' : 'no'; setPath(p); move(1, sequence(PAGES, { guided: !yes, hasMods })) }
 
   const f: Flow = {
-    alert, gamePath, hasMods, installedCount: installed.length, smart, shots, freeCount: free.length, newMods, made, auto, setAuto, busy, finished, bypass, bypassError, galacta, galactaStep, checkStatus, run, installBypass, installGalacta,
-    setUpAll, setUpMissing, onAutoDetect: async () => { await onAutoDetect(); findInstalls() }, onBrowse, installs, picking, pickInstall, addFiles, shortcut, enableDrp, onSetDrp, finish: finishFlow, answer,
+    alert, gamePath, hasMods, installedCount: installed.length, smart, shots, freeCount: free.length, newMods, made, auto, setAuto, busy, finished, bypass, bypassError, galacta, galactaStep, checkStatus, run,
+    setUpMissing, onAutoDetect: async () => { await onAutoDetect(); findInstalls() }, onBrowse, installs, picking, pickInstall, addFiles, shortcut, enableDrp, onSetDrp, finish: finishFlow,
     next: () => move(1), back: () => move(-1), close,
   }
   const last = at === ids[ids.length - 1]
-  const coreDone = Boolean(gamePath && bypass?.state === 'installed' && galacta?.installed && !galacta.disabled)
   // Next waits while something runs. With setup unfinished, moving on is a quiet Skip for now, so it never reads as done
   const working = Boolean(busy) || (at === 'auto' && (auto === 'checking' || auto === 'working'))
-  const unfinished = (at === 'setup' && !coreDone) || (at === 'auto' && auto !== 'done' && !working)
+  const unfinished = at === 'auto' && auto !== 'done' && !working
 
   return (
     <div className="modal-overlay fr-overlay" onClick={close}>
@@ -656,7 +560,7 @@ export default function FirstRun({ alert, gamePath, mods: allMods, details, inst
         </> : <>
         <button className="modal-close fr-intro-close" onClick={close} aria-label="Close">×</button>
         <div className="wi-head ob-head">
-          <h2 className="wi-title fr-welcome" id="fr-title" ref={title} tabIndex={-1}>{page.title}</h2>
+          <h2 className="wi-title fr-welcome" id="fr-title" ref={title} tabIndex={-1}>{typeof page.title === 'string' ? page.title : page.title(f)}</h2>
           {page.sub?.(f) && <p className="wi-lede">{page.sub(f)}</p>}
         </div>
         {/* transitions.dev: each page rises in; the key remounts it so Back and Next both play it */}
@@ -668,7 +572,7 @@ export default function FirstRun({ alert, gamePath, mods: allMods, details, inst
           {/* Back and one way on: the X above closes for later, a choice page moves on
               by its cards, and the last page can end without a pick */}
           <button type="button" className="lo-text-btn" onClick={() => move(-1)}>Back</button>
-          {last ? <button type="button" className="lo-text-btn" onClick={() => finishFlow()}>Finish without one</button>
+          {last ? <button type="button" className="lo-text-btn" onClick={() => finishFlow()}>Skip</button>
             : unfinished ? <button type="button" className="lo-text-btn" disabled={working} onClick={() => move(1)}>Skip for now</button>
             : !page.choice && <button type="button" className="btn-primary ob-next" disabled={working} onClick={() => move(1)}>Next <ArrowRight size={15} aria-hidden="true" /></button>}
         </div>
@@ -694,8 +598,6 @@ if (import.meta.env.DEV) {
     const one = smartShots(smart, mods, details).slice(0, 1)
     console.assert(pickTwo({ shots: one, smart }).map(x => x.id).join() === 'a,b', 'pickTwo: the pictured one, then the next suggestion, never twice')
   }
-  const shared = (ids: string[]) => ids.filter(id => ['welcome', 'ask', 'setup', 'auto', 'yours', 'loadout'].includes(id)).join() // another edition's pages left out
-  console.assert(shared(sequence(PAGES, { guided: true, hasMods: false })) === 'welcome,ask,setup,yours,loadout', 'no mods, not yet: the guided path')
-  console.assert(shared(sequence(PAGES, { guided: false, hasMods: true })) === 'welcome,ask,auto,yours,loadout', 'mods installed: still asked, then the background setup')
-  console.assert(shared(sequence(PAGES, { guided: false, hasMods: false })) === 'welcome,ask,auto,yours,loadout', 'yes but nothing installed: the mod comes on the loadout page')
+  const shared = PAGES.map(p => p.id).filter(id => ['welcome', 'auto', 'yours', 'loadout'].includes(id)).join() // another edition's pages left out
+  console.assert(shared === 'welcome,auto,yours,loadout', 'no question first: setup runs by itself, then Make it yours, then the loadout page')
 }

@@ -10,7 +10,6 @@
 .ob-head .wi-lede { margin-top: 4px; font-size: 15px; }
 .fr-body .fr-text h3 { font-size: var(--fs-group); }
 .fr-body .fr-text p { font-size: var(--fs-body); }   /* clear of the close button */
-.ob-head .fr-progress { color: var(--text-primary); }
 .app .fr-welcome[tabindex="-1"]:focus-visible, .fr-welcome:focus { outline: none !important; }   /* the title takes focus on each page for screen readers, no ring for a heading */
 
 /* Question pages: big cards with a picture on top, one pick moves on (Hick: two or three choices) */
@@ -24,25 +23,16 @@
 .ob-choice-text { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; width: 100%; box-sizing: border-box; padding: 14px 16px 16px; text-align: left; }
 .ob-choice-text b { display: inline-flex; align-items: center; gap: 8px; font-size: var(--fs-title); font-weight: 700; letter-spacing: -0.01em; }
 .ob-choice-text span { font-size: var(--fs-body); line-height: 1.5; color: var(--text-secondary); text-wrap: pretty; }
-.ob-yes { flex: none; color: #3ecf6e; }
-.ob-no { flex: none; color: hsl(358 86% 64%); }   /* the app red (f2555a), a place DESIGN.md section 7 lists */
 .fr-hint { grid-column: 1 / -1; margin: 0; font-size: var(--fs-body); color: var(--text-secondary); }
 /* two cards share the row (the hint spans every column, so auto-fit would keep an empty third one) */
 .ob-choices:has(> .ob-choice:nth-of-type(2)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-/* one card alone (the first loadout page with no mods yet): centered, its hint under it centered too */
+/* one card alone (Make loadouts, or Install a new mod): centered, its hint under it centered too. 400px fits the Smart picture */
 .ob-choices:has(> .ob-choice:only-of-type) { display: flex; flex-direction: column; align-items: center; }
-.ob-choices:has(> .ob-choice:only-of-type) > .ob-choice { width: min(100%, 308px); }
+.ob-choices:has(> .ob-choice:only-of-type) > .ob-choice { width: min(100%, 400px); }
 .ob-choices:has(> .ob-choice:only-of-type) > .fr-hint { text-align: center; }
 
-/* pictures only: fanned loadouts have no switches */
+/* three dashed cards fanned out: the Install a new mod pick */
 .ob-fan { display: flex; align-items: center; justify-content: center; }
-.ob-fan .wi-card { width: 86px; margin: 0 -12px; box-shadow: 0 8px 18px -10px rgba(0, 0, 0, 0.8); transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1); }
-.ob-fan .wi-card-body { display: none; }
-.ob-fan .wi-card:nth-child(1) { transform: rotate(-8deg) translateY(6px); }
-.ob-fan .wi-card:nth-child(2) { position: relative; z-index: 1; width: 98px; }
-.ob-fan .wi-card:nth-child(3) { transform: rotate(8deg) translateY(6px); }
-.ob-choice:hover .ob-fan .wi-card:nth-child(1) { transform: rotate(-12deg) translate(-8px, 4px); }
-.ob-choice:hover .ob-fan .wi-card:nth-child(3) { transform: rotate(12deg) translate(8px, 4px); }
 .ob-choice .ob-stage > .wi-card { width: 88px; }
 .ob-ghosts i { display: grid; place-items: center; width: 86px; aspect-ratio: 1358 / 1920; margin: 0 -12px; box-sizing: border-box; border-radius: 9px;
   border: 1px dashed color-mix(in srgb, var(--text-secondary), transparent 55%); background: var(--bg-dark); color: var(--accent-primary);
@@ -54,8 +44,6 @@
 .ob-choice:hover .ob-ghosts i:nth-child(1) { transform: rotate(-12deg) translate(-8px, 4px); }
 .ob-choice:hover .ob-ghosts i:nth-child(3) { transform: rotate(12deg) translate(8px, 4px); }
 .ob-choice:hover .ob-ghosts i:nth-child(2) { border-color: var(--accent-primary); }
-.ob-ghosts.ob-one i { transform: none; width: 98px; border-color: color-mix(in srgb, var(--accent-primary), transparent 35%); background: color-mix(in srgb, var(--accent-primary) 12%, var(--bg-dark)); }   /* Make my first loadout myself: the middle card alone */
-.ob-choice:hover .ob-ghosts.ob-one i { transform: none; border-color: var(--accent-primary); }
 .wi-card.ob-empty { display: grid !important; place-items: center; width: var(--ob-card) !important; aspect-ratio: 1358 / 1920; border: 1.5px dashed rgba(255, 255, 255, 0.28); background: transparent; color: var(--text-secondary); }   /* thin and finely dashed, like the New loadout card */
 
 .ob-smart { --g0: var(--accent-primary); --g1: #3ecf6e; display: flex; align-items: center; gap: 12px; }
@@ -88,7 +76,6 @@
 .ob-col .fr-step { padding: 12px 0; align-items: start; }
 /* the number or check sits centered in its step, since theme.css draws the line through the row's middle */
 .ob-col .fr-step :is(.fr-num, .fr-action) { align-self: center; }
-.ob-all { align-self: flex-start; width: auto !important; height: 36px !important; min-height: 0 !important; padding: 0 18px !important; }
 /* the game folder reads like Windows Explorer's navigation pane: open folder, indented files, status column */
 .ob-tree, .ob-tree ul { list-style: none; margin: 0; padding: 0; }
 .ob-tree { align-self: center; display: flex; flex-direction: column; gap: 2px; padding: 14px 12px; border: 1px solid var(--panel-border); border-radius: 12px; background: var(--bg-darker); }
