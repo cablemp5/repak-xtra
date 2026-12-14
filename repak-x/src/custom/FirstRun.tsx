@@ -146,7 +146,6 @@ const welcome: Page = { id: 'welcome', title: 'Welcome', body: () => null } // d
 /** repakxtra: installs what is missing by itself; waits while the game is open, and leaves another loader or bypass alone */
 function AutoSetup({ f }: { f: Flow }) {
   const { auto: state, setAuto: setState } = f // in FirstRun: the footer's Next waits for it
-  const [did, setDid] = useState<string[]>([])
   const [again, setAgain] = useState(0) // Check again, once the game is closed
   const looked = useRef(false) // one search for the game, then the Find it and Browse buttons
   // repakxtra: only the newest run acts, so Strict Mode's double mount and an older run never install twice
@@ -165,7 +164,6 @@ function AutoSetup({ f }: { f: Flow }) {
       const done = await f.setUpMissing()
       if (!live) return
       if (!done) { setState('failed'); return } // the warning says why: Retry, never a check mark
-      setDid(done)
       setState('done')
       if (done.length) cue('success')
     })()
@@ -187,7 +185,7 @@ function AutoSetup({ f }: { f: Flow }) {
         <BypassTrack on={f.busy === 'bypass'} done={f.finished === 'bypass' ? 'Signature bypass installed' : undefined} />
         <GalactaTrack on={f.busy === 'galacta'} done={f.finished === 'galacta' ? `${LOADER_NAME} is in your mods folder` : undefined} /></>
     : <p className="ob-done"><Check size={16} strokeWidth={2.75} aria-hidden="true" />
-        <span>{did.length ? `Installed ${did.join(' and ')}.` : off ? '' : 'Everything was already set up.'}{other}{off}
+        <span>{off ? '' : 'Modding is set up.'}{other}{off}
 </span></p>
   return <div className="ob-split"><div className="ob-col ob-status" aria-live="polite">{status}</div><Folder f={f} /></div>
 }

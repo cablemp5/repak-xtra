@@ -6,7 +6,7 @@ import BetaNote from './BetaNote'
 import './welcome.css'
 import galacticGrape from './covers/welcome/galactic-grape.webp'
 import momijiPhoenix from './covers/welcome/momiji-phoenix.webp'
-import flareonPhoenix from './covers/welcome/flareon-phoenix.webp'
+import kowCosmic from './covers/welcome/kow-cosmic.webp'
 
 /** A loadout card in miniature, drawn like the Loadouts page's: its Three.js preview, the name and switch over a fade at its foot.
  *  Spans, so it also fits inside the flow's choice buttons. */
@@ -19,7 +19,7 @@ export function MiniCard({ name, src, className = '', children }: { name: string
   )
 }
 
-const ROWS = [['DiamondSpearMesh', 'Mesh'], ['InvisibleTrailVFX', 'VFX'], ['MinecraftHudIcons', 'UI'], ['BlockySkinTexture', 'Texture']]
+const ROWS = [['NeonMagikMesh', 'Mesh'], ['NeonPortalVFX', 'VFX'], ['NeonMagikIcons', 'UI'], ['NeonHairTexture', 'Texture']]
 
 const COUNT = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight']
 /** The footer's promise, from the rail's real length (about half a minute a step), so another page never leaves it stale. */
@@ -47,7 +47,7 @@ export default function WelcomeIntro({ steps, onNext, onSkip }: { steps: number;
 
         <figure className="wi-demo">
           <div className="wi-stage wi-set">
-            <div className="wi-set-head"><b>Steve</b><i className="wi-switch" /></div>
+            <div className="wi-set-head"><b>Neon Magik</b><i className="wi-switch" /></div>
             <ul>
               {ROWS.map(([name, type], i) => (
                 <li key={name} style={{ '--i': i } as React.CSSProperties}><i className="wi-dot" /><span>{name}</span><small>{type}</small></li>
@@ -60,7 +60,7 @@ export default function WelcomeIntro({ steps, onNext, onSkip }: { steps: number;
         <figure className="wi-demo">
           <div className="wi-stage wi-swap">
             <MiniCard name="Momiji" src={momijiPhoenix} className="wi-a" />
-            <MiniCard name="Flareon" src={flareonPhoenix} className="wi-b" />
+            <MiniCard name="Cosmic" src={kowCosmic} className="wi-b" />
           </div>
           <figcaption><b>Swap in a click</b><span>Switch between looks, or pin one to Ctrl+1.</span></figcaption>
         </figure>
