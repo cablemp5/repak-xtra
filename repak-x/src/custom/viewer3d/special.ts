@@ -287,6 +287,7 @@ export function eyeShadowMaterial(m: Mat) {
 
 /** the eye's catchlight: a white glint from its mask, added over the eye. shortcut: steady, the master also slides and dims it */
 export function eyeGlintMaterial(m: Mat, mask: Tex) {
+  // Instances that clear HighlightMask to null disable the catchlight.
   if (!mask) return new THREE.MeshBasicMaterial({ visible: false })
   const mat = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide })
   const o = vec(m, ['UVOffset'], [0, 0, 0])
@@ -302,8 +303,12 @@ export function eyeGlintMaterial(m: Mat, mask: Tex) {
 }
 
 if (import.meta.env.DEV) {
-  console.assert(eyeGlintMaterial({}, null).visible === false, 'missing eye highlight mask stays hidden')
+  const hidden = eyeGlintMaterial({}, null)
+  console.assert(hidden.visible === false, 'missing eye highlight mask stays hidden')
+  hidden.dispose()
   const dummy = new THREE.Texture()
-  console.assert(eyeGlintMaterial({}, dummy).visible === true, 'eye highlight mask stays visible')
+  const glint = eyeGlintMaterial({}, dummy)
+  console.assert(glint.visible === true, 'eye highlight mask stays visible')
+  glint.dispose()
   dummy.dispose()
 }

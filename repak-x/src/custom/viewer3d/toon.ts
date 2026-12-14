@@ -354,8 +354,8 @@ function ggx(N: Node, L: Node, a: Node, f0: Node) {
   const dx = dFdx(N), dy = dFdy(N), a2 = saturate(a.mul(a).add(min(dot(dx, dx).add(dot(dy, dy)).mul(4), 0.5)))
   const d = NoH.mul(NoH).mul(a2.sub(1)).add(1), D = a2.div(d.mul(d).mul(Math.PI))
   const vis = float(0.5).div(max(mix(a, 1, NoV).mul(NoL).add(mix(a, 1, NoL).mul(NoV)), 1e-4))
-  const fc = pow(float(1).sub(VoH), 5)
-  return D.mul(vis).mul(vec3(saturate(f0.y.mul(50))).mul(fc).add(f0.mul(float(1).sub(fc))))
+  const fc = pow(float(1).sub(VoH), 5), f90 = max(saturate(f0.y.mul(50)), 0.2)
+  return D.mul(vis).mul(vec3(f90).mul(fc).add(f0.mul(float(1).sub(fc))))
 }
 
 type Look = {
@@ -412,7 +412,8 @@ function envBrdf(f0: Node, rough: Node) {
   const nv = saturate(abs(dot(normalView, V())).add(1e-5))
   const a004 = min(r.x.mul(r.x), exp2(nv.mul(-9.28))).mul(r.x).add(r.y)
   const ab = vec2(-1.04, 1.04).mul(a004).add(r.zw)
-  return f0.mul(ab.x).add(saturate(f0.y.mul(50)).mul(ab.y))
+  const f90 = max(saturate(f0.y.mul(50)), 0.2)
+  return f0.mul(ab.x).add(f90.mul(ab.y))
 }
 
 /** The material for one slot. `masked`: cut by alpha at the material's threshold. */
@@ -455,10 +456,10 @@ export function toonMaterial(kit: Kit, m: Mat, recipe: Recipe, maps: Maps, tint:
   // ORM: red AO, green roughness, blue metal; a missing RoughnessPower counts as 0, not the recipes' 1
   const orm = maps.orm ? texture(maps.orm, uv()) : null
   const rough = orm ? clamp(saturate(orm.g.add(num(m, ['RoughnessPower'], 0))), 0.04, 1) : float(1)
-  const metal = orm ? saturate(orm.b.mul(num(m, ['Metailic', 'Metallic'], 1))) : float(0)
+  const metal = orm ? smoothstep(0.25, 0.5, orm.b).mul(Math.min(1, Math.max(0, num(m, ['Metailic', 'Metallic'], 1)))) : float(0)
   const ao = orm ? mix(1, orm.r, num(m, ['AOIntensity'], 0)) : undefined
-  const cleanMetal = smoothstep(0.25, 0.5, metal), smooth = float(1).sub(rough)
-  const scale = float(1).sub(cleanMetal.mul(0.85)).mul(smooth.mul(smooth).mul(0.25).add(1))
+  const smooth = float(1).sub(rough)
+  const scale = float(1).sub(metal.mul(0.85)).mul(smooth.mul(smooth).mul(0.25).add(1))
   const lut = bands([[0.76042, 0.76042, 0.76042, 0.8], [0.19792, 0.19792, 0.19792, 0.5], [0.03646, 0.03646, 0.03646, 0.2], [0.2, 0.2, 0.2, 0]])
   const fill = col(vec(m, ['MC_Shade_2'], [0.03646, 0.03646, 0.03646, 0.2]))
 
