@@ -2000,8 +2000,6 @@ html[data-motion="off"] .lo-skel, html[data-motion="off"] .lo-media.is-running .
 .fr-text p { margin: 0; font-size: var(--fs-body); line-height: 1.5; color: var(--text-secondary); }
 .fr-text code { font: 12px var(--font-mono); color: var(--text-primary); }
 .fr-step.is-done .fr-text h3 { color: var(--text-secondary); }
-/* The guided setup's "1 of 3 done" */
-.fr-progress { font-weight: 600; color: var(--text-primary); font-variant-numeric: tabular-nums; }
 .fr-optional { padding: 1px 8px; border-radius: 999px; font-size: var(--fs-small); font-weight: 600; color: var(--text-secondary); background: var(--bg-lighter); }
 .fr-action { display: flex; align-items: center; gap: 8px; }
 .fr-text .fr-drop { margin-top: 8px; }

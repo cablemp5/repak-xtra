@@ -15,10 +15,14 @@
 .wi-demo figcaption b { font-size: var(--fs-body); font-weight: 700; color: var(--text-primary); }
 .wi-demo figcaption span { font-size: var(--fs-small); line-height: 1.45; color: var(--text-secondary); text-wrap: pretty; }
 
-.wi-card { display: block; width: 108px; border-radius: 9px; overflow: hidden; border: 1px solid var(--panel-border); background: var(--bg-darker); }
-.wi-card-img { display: block; position: relative; aspect-ratio: 1358 / 1920; background: var(--bg-dark); overflow: hidden; }
+/* the Loadouts page's card (theme.css .lo-card.is-over): a see-through render on the card's color, an on card in the accent tint,
+   the name and switch over a fade at its foot */
+.wi-card { position: relative; display: block; width: 108px; border-radius: 10px; overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--accent-primary), transparent 50%); background: color-mix(in srgb, var(--accent-primary) 15%, var(--panel-bg)); }
+.wi-card-img { display: block; position: relative; aspect-ratio: 1358 / 1920; overflow: hidden; }
 .wi-shot { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.wi-card-body { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 6px 7px; }
+.wi-card-body { position: absolute; left: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 20px 7px 7px;
+  background: linear-gradient(to top, var(--media-fade) 0%, var(--media-fade) 40%, transparent 100%); }
 .wi-card-body b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 9.5px; font-weight: 700; color: var(--text-primary); }
 
 /* A switch, on by default; .is-off or the demo's keyframes turn it off */
@@ -54,13 +58,18 @@
 /* 3. Swap sets in a click: one card on, then the other */
 .wi-swap { display: flex; gap: 8px; justify-content: center; align-items: center; }
 .wi-swap .wi-card { width: 96px; animation: wi-on 6s ease infinite; }
-.wi-swap .wi-b { animation-name: wi-off; opacity: 0.5; }
+.wi-swap .wi-b { animation-name: wi-off; opacity: 0.6; }
 .wi-swap .wi-switch { animation: wi-track-a 6s ease infinite; }
 .wi-swap .wi-switch::after { animation: wi-knob-a 6s ease infinite; }
 .wi-swap .wi-b .wi-switch { animation-name: wi-track-b; background: rgba(255, 255, 255, 0.18); }
 .wi-swap .wi-b .wi-switch::after { animation-name: wi-knob-b; transform: none; }
-@keyframes wi-on { 0%, 44% { opacity: 1; border-color: color-mix(in srgb, var(--accent-primary), transparent 40%); } 52%, 94% { opacity: 0.5; border-color: var(--panel-border); } 100% { opacity: 1; border-color: color-mix(in srgb, var(--accent-primary), transparent 40%); } }
-@keyframes wi-off { 0%, 44% { opacity: 0.5; border-color: var(--panel-border); } 52%, 94% { opacity: 1; border-color: color-mix(in srgb, var(--accent-primary), transparent 40%); } 100% { opacity: 0.5; border-color: var(--panel-border); } }
+.wi-swap .wi-b { border-color: var(--panel-border); background: var(--panel-bg); }
+@keyframes wi-on { 0%, 44% { opacity: 1; border-color: color-mix(in srgb, var(--accent-primary), transparent 50%); background-color: color-mix(in srgb, var(--accent-primary) 15%, var(--panel-bg)); }
+  52%, 94% { opacity: 0.6; border-color: var(--panel-border); background-color: var(--panel-bg); }
+  100% { opacity: 1; border-color: color-mix(in srgb, var(--accent-primary), transparent 50%); background-color: color-mix(in srgb, var(--accent-primary) 15%, var(--panel-bg)); } }
+@keyframes wi-off { 0%, 44% { opacity: 0.6; border-color: var(--panel-border); background-color: var(--panel-bg); }
+  52%, 94% { opacity: 1; border-color: color-mix(in srgb, var(--accent-primary), transparent 50%); background-color: color-mix(in srgb, var(--accent-primary) 15%, var(--panel-bg)); }
+  100% { opacity: 0.6; border-color: var(--panel-border); background-color: var(--panel-bg); } }
 @keyframes wi-track-a { 0%, 44% { background: var(--accent-primary); } 50%, 94% { background: rgba(255, 255, 255, 0.18); } 100% { background: var(--accent-primary); } }
 @keyframes wi-knob-a { 0%, 44% { transform: translateX(10px); } 50%, 94% { transform: none; } 100% { transform: translateX(10px); } }
 @keyframes wi-track-b { 0%, 46% { background: rgba(255, 255, 255, 0.18); } 52%, 94% { background: var(--accent-primary); } 100% { background: rgba(255, 255, 255, 0.18); } }

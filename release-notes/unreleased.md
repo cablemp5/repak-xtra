@@ -1,3 +1,4 @@
+- Changed the first-launch setup to three screens. It finds the game and installs what mods need on its own, asks only when the game is missing or installed more than once, and shows each file it adds. The last screen sorts your mods into loadouts, starts an empty one, or skips loadouts
 - Fixed human eyes rendering as solid white in Three.js previews when an eye highlight layer has no mask texture
 - Fixed dark metallic suits rendering as pure black silhouettes in Three.js previews by scaling metalness with the material's metallic factor
 - Fixed Mod Updater batch conversions failing on mods packed under Content/ instead of Marvel/Content/ and stopped previously failed mods from flashing Failed during a batch before moving to Updated
