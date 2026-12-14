@@ -117,6 +117,17 @@ async fn extract(paks: &Path, mod_utoc: Option<&Path>, names: &[String], out: &P
     Ok(packages(out, &names.iter().map(|n| bare(n)).collect()))
 }
 
+/// Bare-name mod extracts also pull same-named vanilla files from other folders; keep only paths the mod itself lists.
+fn mod_extracted_only(extracted: Vec<String>, mod_files: &[String]) -> Vec<String> {
+    let owned: HashSet<String> = mod_files
+        .iter()
+        .filter(|f| crate::xtra_broken::is_package(f))
+        .map(|f| crate::xtra_unjudged::written_rel(&crate::xtra_niagara::package_rel(f)).to_lowercase())
+        .collect();
+    let mine: Vec<String> = extracted.iter().filter(|r| owned.contains(&r.to_lowercase())).cloned().collect();
+    if mine.is_empty() { extracted } else { mine }
+}
+
 /// "Marvel/Content/X/MI_A.uasset" or "MI_A" is "mi_a": what packages() matches extracted files by.
 fn bare(name: &str) -> String {
     let n = name.rsplit(['/', '\\']).next().unwrap_or(name).to_lowercase();
@@ -266,7 +277,10 @@ async fn check_in(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, wo
         }
         return checked(no_materials((game, build), &utoc, crate::xtra_vfx_names::bundle_stamp(&was), all_known));
     }
-    let rels = extract(paks, Some(&utoc), &filters_of(&mics, &details.files), &work.join("mod")).await?;
+    let rels = {
+        let extracted = extract(paks, Some(&utoc), &filters_of(&mics, &details.files), &work.join("mod")).await?;
+        mod_extracted_only(extracted, &details.files)
+    };
     // never deferred: none is a mod that was replaced meanwhile
     let mut materials = finish(mod_path, usmap, mods_dir, paks, work, bases, &details.files, all_known, &rels, true, false, &was, !details.unlisted, build, None).await?.ok_or_else(|| CHANGED.to_string())?;
     // Niagara needs its own Library verdict. Use the shader result here, without saving a general clearance.
@@ -1082,6 +1096,16 @@ mod tests {
         let alias = vec!["MarvelGAS/Marvel/VFX/MI_Hit.uasset".to_string()];
         assert_eq!(filters_of(&[crate::xtra_broken::match_key(&alias[0])], &alias), vec!["mi_hit".to_string()], "a mount alias goes as its bare name");
         assert_eq!((bare("Marvel/Content/Marvel/VFX/MI_Glow.uasset"), bare("MI_Glow")), ("mi_glow".to_string(), "mi_glow".to_string()));
+    }
+
+    #[test]
+    fn bare_name_extract_drops_same_named_vanilla_copies() {
+        let mod_files = vec!["../../../Content/Marvel/VFX/MI_Glow.uasset".to_string()];
+        let extracted = vec![
+            "Content/Marvel/VFX/MI_Glow".to_string(),
+            "Marvel/Content/Marvel/VFX/MI_Glow".to_string(),
+        ];
+        assert_eq!(mod_extracted_only(extracted, &mod_files), vec!["Content/Marvel/VFX/MI_Glow".to_string()]);
     }
 
     #[test]

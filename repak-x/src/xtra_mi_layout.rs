@@ -92,7 +92,8 @@ fn bare(v: &mut Value) {
 fn bare_moved(v: &mut Value, moved: &HashSet<String>) -> bool {
     match v {
         Value::Object(m) => {
-            let here = m.get("StructType").and_then(Value::as_str).is_some_and(|t| moved.contains(t)) && m.remove("OriginalStructHeader").is_some();
+            let here = m.get("StructType").and_then(Value::as_str).is_some_and(|t| moved.contains(t))
+                && m.remove("OriginalStructHeader").is_some_and(|h| !h.is_null());
             m.values_mut().fold(here, |any, v| bare_moved(v, moved) | any)
         }
         Value::Array(a) => a.iter_mut().fold(false, |any, v| bare_moved(v, moved) | any),
@@ -458,6 +459,24 @@ async fn relayout_with_moves(usmap: &str, mod_extract: &Path, rels: &[String], a
         if copied { kept.push(r) } else { out.failed.push(r) }
     }
     out.files = kept;
+    // In old_first mode, a file whose rewrite failed readback may already decode identically under today's USMAP.
+    if old_first && !out.failed.is_empty() {
+        let (orig_now, orig_json) = (work.join("orig_now"), work.join("orig_now_json"));
+        if stage_links(mod_extract, &orig_now, &out.failed).is_ok()
+            && to_json(usmap, &orig_now, &orig_json, progress).await.is_ok()
+        {
+            out.failed.retain(|r| {
+                let same = matches!(
+                    (decode(&orig_json, r), decode(&fixed_json, r)),
+                    (Some(a), Some(b)) if decoded(&a, &moved).is_some_and(|x| decoded(&b, &moved) == Some(x))
+                );
+                if same {
+                    log::info!("[vfx relayout] {r}: already matches today's layout, kept as is");
+                }
+                !same
+            });
+        }
+    }
     lap("compare and copy into the mod");
     Ok(out)
 }
@@ -835,6 +854,16 @@ mod tests {
         let again = relayout(&usmap, &x, std::slice::from_ref(&rel), Age::Newer, now, Game::None, None, &work.join("w2"), &NoOpProgressSink).await.unwrap();
         assert!(again.files.is_empty() && again.unread.is_empty() && again.failed.is_empty(), "{again:?}");
         let _ = std::fs::remove_dir_all(&work);
+    }
+
+    #[test]
+    fn bare_moved_ignores_null_struct_headers() {
+        let moved = HashSet::from(["BodyInstance".to_string()]);
+        let mut null_hdr = serde_json::json!({ "StructType": "BodyInstance", "OriginalStructHeader": null });
+        assert!(!bare_moved(&mut null_hdr, &moved));
+        let mut real_hdr = serde_json::json!({ "StructType": "BodyInstance", "OriginalStructHeader": { "Fragments": [] } });
+        assert!(bare_moved(&mut real_hdr, &moved));
+        assert!(real_hdr.get("OriginalStructHeader").is_none());
     }
 
     #[tokio::test]

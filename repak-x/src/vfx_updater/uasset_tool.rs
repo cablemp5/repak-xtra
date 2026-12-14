@@ -379,8 +379,28 @@ pub async fn convert_uassets_to_json(
                     file_paths.len()
                 ));
             } else {
+                let sample = response
+                    .data
+                    .as_ref()
+                    .and_then(|d| d.get("errors"))
+                    .and_then(|e| e.as_array())
+                    .map(|arr| {
+                        for e in arr.iter().filter_map(|e| e.as_str()).take(10) {
+                            vfx_error(&format!("to_json: {}", e));
+                        }
+                        arr.iter()
+                            .filter_map(|e| e.as_str())
+                            .take(3)
+                            .collect::<Vec<_>>()
+                            .join(" || ")
+                    })
+                    .unwrap_or_default();
                 vfx_error(&format!("Batch to_json failed: {}", response.message));
-                return Err(format!("Batch conversion failed: {}", response.message));
+                return Err(if sample.is_empty() {
+                    format!("Batch conversion failed: {}", response.message)
+                } else {
+                    format!("Batch conversion failed: {} (first errors: {})", response.message, sample)
+                });
             }
         }
         Err(e) => {
@@ -721,14 +741,16 @@ pub async fn extract_vanilla_assets_split(
 
     let dependencies = assets.len() - requested.len();
 
+    let list_path = Path::new(output_dir).join("uasset_list.txt");
     if requested.is_empty() {
-        vfx_warn(&format!(
-            "No extracted vanilla asset matched a filter pattern ({} files extracted); converting all of them",
+        let _ = fs::write(&list_path, "");
+        vfx_info(&format!(
+            "Vanilla extract: none of the {} requested assets exist in the game ({} cached files in output dir)",
+            normalized_patterns.len(),
             assets.len()
         ));
     } else {
         list_lines.sort();
-        let list_path = Path::new(output_dir).join("uasset_list.txt");
         let _ = fs::write(&list_path, list_lines.join("\n"));
         vfx_info(&format!(
             "Vanilla extract: {} requested assets, {} dependencies kept on disk for schema resolution",
@@ -737,7 +759,7 @@ pub async fn extract_vanilla_assets_split(
         ));
     }
 
-    let assets = if requested.is_empty() { assets } else { requested };
+    let assets = requested;
 
     progress.emit(VfxPipelineProgress {
         stage: "Extract Vanilla Assets".to_string(),
@@ -755,9 +777,13 @@ pub async fn extract_vanilla_assets_split(
 pub(crate) fn to_package_path(relative_path: &str) -> String { // repakxtra: pub(crate) for xtra_niagara's extracts
     let p = relative_path.replace('\\', "/");
     let p = p.trim_start_matches('/');
-    match p.strip_prefix("Marvel/Content/") {
-        Some(rest) => format!("/Game/{}", rest),
-        None => format!("/{}", p),
+    let lower = p.to_ascii_lowercase();
+    if lower.starts_with("marvel/content/") {
+        format!("/Game/{}", &p["Marvel/Content/".len()..])
+    } else if lower.starts_with("content/") {
+        format!("/Game/{}", &p["Content/".len()..])
+    } else {
+        format!("/{}", p)
     }
 }
 
@@ -1266,5 +1292,12 @@ mod tests {
         assert!(!uses_outside_schemas(&file("mi.uasset", b"MaterialInstanceConstant /Script/Engine Texture2D")));
         assert!(!uses_outside_schemas(&dir.join("missing.uasset")), "nothing extracted, nothing to add");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn to_package_path_maps_marvel_content_and_bare_content_to_game() {
+        assert_eq!(to_package_path("Marvel/Content/Marvel/VFX/MI_A"), "/Game/Marvel/VFX/MI_A");
+        assert_eq!(to_package_path("Content/Marvel/VFX/MI_A"), "/Game/Marvel/VFX/MI_A");
+        assert_eq!(to_package_path("Marvel/Plugins/MarvelGAS/Content/A"), "/Marvel/Plugins/MarvelGAS/Content/A");
     }
 }
