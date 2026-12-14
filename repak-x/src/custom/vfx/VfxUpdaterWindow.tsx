@@ -21,7 +21,7 @@ import { batchProblem, batchText, plural, readResult, readingText, took } from '
 import { KEEP_ENCRYPTED, KEEP_NAME, ORIGINALS, REPAIR_POLICY, SAFE_OFF, claimRun, readKeepEncrypted, newRunToken, onRunChange, readNaming, readOriginals, readRepairPolicy, readSafety, releaseRun, retireUnsafe, runLock, type Naming, type Originals, type RepairPolicy, type RunLock, type Safety } from './prefs'
 import { NEVER_TOUCH, leftOut, neverStates, plainReportError, STEPS, failedNext, fixVfxMod, incompleteAssets, neverTouched, refusal, repairOutcome, type AssetKind, type VfxReport } from './pipeline'
 import { live as dismissals, noticeKey as norm, reasonHash, type Dismissals } from '../updateDismiss'
-import { actionNeeds, addRows, afterDialog, allPicked, bulkPick, dismissedKeys, droppedOnReload, handoffPicks, queueOf, riskyRowVerdicts, shownNeeds } from './queue'
+import { actionNeeds, addRows, afterDialog, allPicked, bulkPick, dismissedKeys, droppedOnReload, handoffPicks, moveModRow, queueOf, riskyRowVerdicts, shownNeeds } from './queue'
 import { ENCRYPTED, SCAN_FINDINGS, VERDICTS_CHANGED, VERDICTS_RESCAN, isUnsupported, keptVerdict, mappingsChanged, rescanForced, resumeScan, skipsUpdater, verdictsChanged } from '../brokenMods'
 import { sourceOf } from '../nexusSource'
 import { openNexusPage } from '../nexus'
@@ -858,6 +858,7 @@ export function VfxUpdaterPanel() {
       setOpen(o => { if (!o.has(key)) return o; const n = new Set(o); n.delete(key); n.add(moved); return n })
       setBatch(b => b.map(x => (x === key ? moved : x)))
       retry.forEach((x, i) => { if (x === key) retry[i] = moved })
+      setMods(ms => (ms ? moveModRow(ms, key, file, rowKey) : ms))
       setAdded(a => a.map(m => (norm(m.path) === key ? chosenMod(utocOf(file), file) : m))) // a chosen mod's update stays in the list
     }
     // what a finished update changes: its row, the counts and the main window
@@ -866,7 +867,10 @@ export function VfxUpdaterPanel() {
       // a decrypt alone says nothing about how long a rebuild takes, so it is not timed
       if (r.status !== 'cancelled' && r.ms > 0 && !r.decrypted) rememberTime(r.assets.some(a => /^(NS|NE)_/i.test(a.name)), r.ms)
       if (r.status === 'fixed') fixed++
-      if (isDone(r.status)) pick(jobs.get(key)!, false)
+      if (isDone(r.status)) {
+        pick(jobs.get(key)!, false)
+        setSaved(s => { if (!s.has(key)) return s; const n = new Map(s); n.delete(key); return n })
+      }
       if (r.status === 'nothing') cleared++
       if (r.turnedOff) turnedOff++
       if (isPartial(r)) partial++ // installed and verified: a success, its pill says Updated with a line on what uses the game's version

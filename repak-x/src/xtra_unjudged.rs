@@ -55,7 +55,7 @@ pub(crate) fn written_rel(rel: &str) -> String {
     let rel = rel.trim_start_matches("../");
     match rel.split_once('/') {
         Some((mount, rest)) if mount.eq_ignore_ascii_case("Game") => format!("Marvel/Content/{rest}"),
-        Some((mount, rest)) if !["marvel", "engine"].contains(&mount.to_ascii_lowercase().as_str()) => format!("Marvel/Plugins/{mount}/Content/{rest}"),
+        Some((mount, rest)) if !["marvel", "engine", "content"].contains(&mount.to_ascii_lowercase().as_str()) => format!("Marvel/Plugins/{mount}/Content/{rest}"),
         _ => rel.to_string(),
     }
 }
@@ -100,6 +100,14 @@ fn only_the_mods_fail(json: &Path, probes: &[String]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn written_rel_keeps_content_root_without_wrapping_as_plugin() {
+        assert_eq!(written_rel("../../../Content/Marvel/VFX/Particles/NS_Foo"), "Content/Marvel/VFX/Particles/NS_Foo");
+        assert_eq!(written_rel("Marvel/Content/Marvel/VFX/Particles/NS_Foo"), "Marvel/Content/Marvel/VFX/Particles/NS_Foo");
+        assert_eq!(written_rel("Game/Marvel/VFX/Particles/NS_Foo"), "Marvel/Content/Marvel/VFX/Particles/NS_Foo");
+        assert_eq!(written_rel("MarvelGAS/Marvel/VFX/Particles/NS_Foo"), "Marvel/Plugins/MarvelGAS/Content/Marvel/VFX/Particles/NS_Foo");
+    }
 
     #[test]
     fn an_error_is_kept_only_when_the_games_copies_decode_beside_it() {

@@ -47,6 +47,15 @@ export const bulkPick = (keys: string[], dismissed: { has: (k: string) => boolea
 /** Whether a group has nothing left for Select all to tick (its Select all then shows done). */
 export const allPicked = (keys: string[], picked: Set<string>, dismissed: { has: (k: string) => boolean }) => keys.length > 0 && bulkPick(keys, dismissed).every(k => picked.has(k))
 
+/** Updates a mod row's path in place when a batch renames or toggles it before the end-of-batch reload. */
+export function moveModRow<M extends { path: string; utoc: string; enabled: boolean }>(rows: M[], key: string, file: string, rowKey: (m: M) => string): M[] {
+  const moved = noticeKey(file)
+  if (moved === key) return rows
+  if (rows.some(m => rowKey(m) === moved)) return rows.filter(m => rowKey(m) !== key)
+  const utoc = file.replace(/\.(pak|bak_repak)$/i, '.utoc')
+  return rows.map(m => (rowKey(m) === key ? { ...m, path: file, utoc, enabled: /\.pak$/i.test(file) } : m))
+}
+
 if (import.meta.env.DEV) {
   // a tick from before the dismissal, and Update pressed while the reload that unticks it is still on its way
   const dismissed = new Map([['glow', 'A']]), none = new Map<string, string>()
@@ -82,4 +91,13 @@ if (import.meta.env.DEV) {
   const v = [glow]
   const saved = { [noticeKey(glow.path)]: { stamp: 's', kind: 'vfx', reason: reasonHash('Encrypted: x') } }
   console.assert(shownNeeds(v, saved).size === 0 && actionNeeds(v, saved).size === 1, 'a dismissed mod leaves Needs an update, its safety and decrypt-only facts stay')
+  // moveModRow keeps a renamed or re-enabled mod visible under its new path during a batch
+  {
+    const off = { path: 'C:/m/A_9999999_P.bak_repak', utoc: 'C:/m/A_9999999_P.utoc', enabled: false }
+    const moved = moveModRow([off], noticeKey(off.path), 'C:/m/A_UPDATED_9999999_P.pak', m => noticeKey(m.path))
+    console.assert(moved.length === 1 && moved[0]?.path === 'C:/m/A_UPDATED_9999999_P.pak' && moved[0]?.utoc === 'C:/m/A_UPDATED_9999999_P.utoc' && moved[0]?.enabled, 'moveModRow rewrites path, utoc and enabled in place')
+    const on = { path: 'C:/m/A_9999999_P.pak', utoc: 'C:/m/A_9999999_P.utoc', enabled: true }
+    const dedup = moveModRow([off, on], noticeKey(off.path), on.path, m => noticeKey(m.path))
+    console.assert(dedup.length === 1 && dedup[0]?.path === on.path, 'moveModRow drops the old row instead of duplicating an existing target row')
+  }
 }
