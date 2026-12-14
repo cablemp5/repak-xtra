@@ -62,11 +62,11 @@ import { TagsToggle, useReleaseLook, useTagsOff, useUiPref } from './custom/uiPr
 import { closeMatches, directMatch } from './custom/smartSearch' // repakxtra
 import { useConflictCount, useConflictWatch } from './custom/conflicts' // repakxtra: red conflict dot and badges
 import { useSoundBankToast } from './custom/soundBanks' // repakxtra
-import { rescanVerdicts, useBrokenVersion, useBrokenWatch } from './custom/brokenMods' // repakxtra: Broken and May crash badges
+import { rescanVerdicts, resumeScan, useBrokenVersion, useBrokenWatch } from './custom/brokenMods' // repakxtra: Broken and May crash badges
 import { MergeSoundsButton, MergeSoundsHost } from './custom/MergeSounds' // repakxtra
 import { useSafetyWatch } from './custom/safetyScan' // repakxtra
 import { WhyNotWorking } from './custom/WhyNotWorking' // repakxtra
-import { useScanProgress } from './custom/scanProgress' // repakxtra
+import { scanGame, useScanProgress } from './custom/scanProgress' // repakxtra
 import ScanStatus from './custom/ScanStatus' // repakxtra
 import { useGameUpdateWatch } from './custom/gameUpdate' // repakxtra
 import { useUsmapWatch } from './custom/usmapWatch' // repakxtra
@@ -2194,6 +2194,7 @@ function App() {
     try {
       const running = await invoke('check_game_running') as any
       setGameRunning(running)
+      if (scanGame(Boolean(running))) void resumeScan() // repakxtra: the scan the game stopped goes on once it closes
       discordGame(Boolean(running)) // repakxtra
       void refreshLock(Boolean(running)) // repakxtra
       // repakxtra: a crash's toast shows once the game is gone; each closed-game poll checks, since a crash can end between polls

@@ -24,10 +24,13 @@ export default function ScanStatus() {
   if (!shown) return null
   const pct = r.pct
   const stopping = r.running && r.held !== null // Pause or Cancel pressed: what runs ends within a second or two
+  // stopped by the running game, not by Pause: it goes on by itself once the game closes (App.tsx)
+  const waits = !r.running && r.held === null && r.game
   const status = stopping ? `${r.held === 'cancelled' ? 'Cancelling' : 'Pausing'} the mod being scanned`
     : r.running ? (r.last?.step === 'classes' ? `Reading game classes: ${modLabel(r.last.path)} (${r.last.at} of ${r.last.total})`
       : r.last?.path && r.mods ? progressLine(r.last.path, pct, r.mods) : "Reading the game's files")
     : r.held === 'paused' ? 'Paused by you, with mods left to scan'
+    : waits ? 'The game is running. The scan goes on once it closes.'
     : 'Stopped with mods left to scan (the game ran, or the Mod Updater needed the tools)'
   const left = r.running && !stopping ? scanLeft(r) : undefined
   return (
@@ -37,12 +40,12 @@ export default function ScanStatus() {
         {/* running: an eye and its words, shimmering together (t-shimmer-all: an SVG cannot take the text gradient) */}
         {r.running
           ? <span className="scan-status-in t-shimmer-all"><Eye size={14} aria-hidden="true" />{stopping ? (r.held === 'paused' ? 'Pausing scan' : 'Stopping scan') : 'Scanning mods'}</span>
-          : <span className="scan-status-in"><span className="pause-glyph" aria-hidden="true" />Scan paused</span>}
+          : <span className="scan-status-in"><span className="pause-glyph" aria-hidden="true" />{waits ? 'Scan waits for game' : 'Scan paused'}</span>}
       </button>
       {open && (
         <div className="xtra-menu lo-gen-menu scan-menu" role="menu">
           <div className="lo-gen-status" role="status">
-            <b>{r.running ? 'Scanning mods for this game version' : 'Mod scan paused'}</b>
+            <b>{r.running ? 'Scanning mods for this game version' : waits ? 'Mod scan waiting' : 'Mod scan paused'}</b>
             <span>{status}</span>
             {r.running && !stopping && <span>{left !== undefined ? leftText(left) : 'Working out the time left…'}</span>}
             {/* the whole run: the stages done and this one's share, never stepping back; a stage with no count yet creeps
@@ -59,8 +62,8 @@ export default function ScanStatus() {
                   <span className="lo-gen-stop"><span className="stop-glyph" aria-hidden="true" />Cancel</span></button>
               </>
             : <>
-                <button type="button" role="menuitem" className="xtra-item" onClick={() => { setOpen(false); void resumeScan() }}
-                  title="Scan the mods left now">
+                <button type="button" role="menuitem" className="xtra-item" disabled={waits} onClick={() => { setOpen(false); void resumeScan() }}
+                  title={waits ? 'Close the game first. The scan goes on by itself then' : 'Scan the mods left now'}>
                   <span className="lo-gen-stop"><span className="play-glyph" aria-hidden="true" />Resume</span></button>
                 <button type="button" role="menuitem" className="xtra-item run-stop-btn" onClick={() => { setOpen(false); void holdScan('cancelled') }}
                   title="Leave the rest unscanned and hide this until the scan runs again">

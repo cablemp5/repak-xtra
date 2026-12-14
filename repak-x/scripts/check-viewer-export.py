@@ -160,6 +160,22 @@ def check_staging(reader, root):
         reader["generate"](None, root / "three")
 
 
+def check_index_lock(reader, root):
+    index = root / "lock" / "index.json"
+    index.parent.mkdir()
+    index.write_text("{}")
+    replace, tries = os.replace, []
+
+    def held(src, dest):
+        tries.append(dest)
+        if len(tries) < 3:
+            raise PermissionError("the app is reading it")
+        return replace(src, dest)
+    with patch("os.replace", side_effect=held), patch("time.sleep"):
+        reader["write_atomic"](index, '{"A":{}}')
+    assert index.read_text() == '{"A":{}}' and len(tries) == 3, "A briefly held index.json must be written after a retry"
+
+
 def check_dance(reader, root):
     try:
         reader["pick_clips"]({"Dance": (0, "")})
@@ -568,6 +584,7 @@ if __name__ == "__main__":
         check_effects(reader, root)
         check_dance(reader, root)
         check_staging(reader, root)
+        check_index_lock(reader, root)
         check_optimizations(reader, root)
         check_phase21_cache_and_hidden(reader, root)
         check_lobby_prop_cache(reader, root)

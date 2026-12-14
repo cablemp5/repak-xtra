@@ -231,6 +231,18 @@ def _build_patched():
             raise RuntimeError("This preview kit does not support the app's preview fixes. Update it in Setup.")
         for old, new in kit_fixes:
             source = source.replace(old, new, 1)
+    # Windows refuses a rename over a file another reader has open (the app reading index.json): wait for it, up to 5 s
+    source = source.replace('''    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+''', '''    tmp.write_text(text, encoding="utf-8")
+    for wait in (0.05, 0.1, 0.2, 0.4, 0.8, 1.6, 2.0, 0):
+        try:
+            return os.replace(tmp, path)
+        except PermissionError:
+            if not wait:
+                raise
+            time.sleep(wait)
+''', 1)
     # The game's sound names after a patch (wwise_refresh.py): a stalled shared exporter is tried once more alone, written whole
     # or not at all, cached names count only with this code's marker, and a dance whose names failed is an error, not silent
     wwise_hooks = [

@@ -21,8 +21,8 @@ export const progressLine = (path: string, pct: number, mods: number) => `${modL
 const SHOW_AFTER_MS = 1500
 
 /** `shown`: the run has read mods for a moment; `paused`: the last run stopped with mods left; `held`: Pause or Cancel stopped it until Resume */
-export type ScanRun = { running: boolean; shown: boolean; paused: boolean; last: ScanStep | null; read: number; held: 'paused' | 'cancelled' | null; stage: number; weights: number[]; mods: number; counting: boolean; pct: number; started: number }
-let run: ScanRun = { running: false, shown: false, paused: false, last: null, read: 0, held: null, stage: 0, weights: [1], mods: 0, counting: false, pct: 0, started: 0 }
+export type ScanRun = { running: boolean; shown: boolean; paused: boolean; last: ScanStep | null; read: number; held: 'paused' | 'cancelled' | null; stage: number; weights: number[]; mods: number; counting: boolean; pct: number; started: number; game: boolean }
+let run: ScanRun = { running: false, shown: false, paused: false, last: null, read: 0, held: null, stage: 0, weights: [1], mods: 0, counting: false, pct: 0, started: 0, game: false }
 const units = (weights: number[]) => weights.reduce((a, w) => a + w, 0)
 /** the run's time left in ms: this PC's time per unit of work from finished runs, else the run's own pace once 2% in */
 export const scanLeft = (r: ScanRun, now = Date.now()) => {
@@ -95,6 +95,12 @@ export const releaseScan = () => {
   if (run.held) set({ held: null })
   return invoke('xtra_scan_hold', { on: false }).catch(() => undefined)
 }
+/** App.tsx's game poll. True when the game just closed on a scan it stopped, which the caller then resumes. */
+export const scanGame = (on: boolean) => {
+  const resume = run.game && !on && run.paused && !run.running && run.held === null
+  if (run.game !== on) set({ game: on })
+  return resume
+}
 /** The person stopped the checks: a focus does not start them again. */
 export const scanHeld = () => run.held !== null
 /** `work`, unless Pause or Cancel comes first: then it ends with an error. For parts that cannot stop midway, like a download */
@@ -142,6 +148,11 @@ if (import.meta.env.DEV) {
   const before = run.pct
   scanStage(1, w, 205)
   console.assert(before === 0 && run.pct < 5, 'priority mods move nothing', before, run.pct)
+  // a scan the game stopped resumes when it closes, one the person paused does not
+  run = { ...keep, running: false, paused: true, held: null, game: false }
+  console.assert(!scanGame(true) && scanGame(false) && !scanGame(false), 'scanGame: resumes once when the game closes')
+  run = { ...keep, running: false, paused: true, held: 'paused', game: true }
+  console.assert(!scanGame(false), 'scanGame: Pause stays paused')
   run = keep
   // Pause ends a wait that cannot end by itself, and what it waited for still lands
   void (async () => {

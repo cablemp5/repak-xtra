@@ -30,6 +30,8 @@ type Run = { status: 'waiting' | 'running' | 'done' | 'failed'; error?: string; 
 const FOLDED = 'repakxtra.galacta.folded'
 const norm = (p: string) => p.replace(/\//g, '\\').toLowerCase()
 
+// shortcut: skin card portraits do not work yet, so conversions skip them, turn back on with the after-release portrait fix
+const PORTRAITS_ON = false
 type Mode = 'on' | 'own' | 'off'
 const MODES: Mode[] = ['on', 'own', 'off']
 const MODE_NAMES: Record<Mode, string> = { on: 'Always', own: "Mod's own", off: 'Off' }
@@ -339,7 +341,7 @@ function GalactaPanel() {
       try {
         usmap ??= await usmapPath()
         const m = byKey.get(k)!
-        const requested = effective(m, prefs)
+        const requested = PORTRAITS_ON ? effective(m, prefs) : 'off'
         const preserveActivation = m.made
         const latestBefore = readPortraits()
         if (effective(m, latestBefore) === requested) {
@@ -414,7 +416,7 @@ function GalactaPanel() {
           <HeroFilter heroes={heroes} value={hero} onChange={setHero} always />
           <button type="button" className="su-link gal-about" onClick={() => setWelcome(true)} title="What Project Galacta is and what converting does"><Info size={14} aria-hidden="true" />About</button>
         </div>
-        <div className="gal-portrait-setting">
+        {PORTRAITS_ON && <div className="gal-portrait-setting">
           <span id="gal-portraits-label">Skin card portraits</span>
           <div className="mod-state-filter gal-portrait-seg" role="group" aria-labelledby="gal-portraits-label">
             {MODES.map(m => (
@@ -423,7 +425,7 @@ function GalactaPanel() {
             ))}
           </div>
           <span key={portraits.mode} className="gal-portrait-line t-text-in">{MODE_LINES[portraits.mode]}</span>
-        </div>
+        </div>}
         {portraitError && (
           <p className="vf-warn" role="alert">
             <AlertTriangle size={14} aria-hidden="true" />
@@ -457,7 +459,7 @@ function GalactaPanel() {
                               <span className={`vf-row-name${r?.status === 'running' ? ' t-shimmer' : ''}`} title={m.path}>{m.name}</span>
                               {m.enabled && <span className="on-dot" role="img" aria-label="On now" title="This mod is on now" />}
                             </Checkbox>
-                            <CardMenu mod={m} prefs={portraits} disabled={busy || saving} onPick={mode => overridePortrait(m, mode)} />
+                            {PORTRAITS_ON && <CardMenu mod={m} prefs={portraits} disabled={busy || saving} onPick={mode => overridePortrait(m, mode)} />}
                             {lo.length > 0 && (
                               <InLoadouts className="vf-loadouts" held={lo} open={id => void openLoadoutInMain(id)} />
                             )}
