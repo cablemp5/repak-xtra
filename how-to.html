@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; connect-src https://discord.com https://api.github.com; font-src 'self'; img-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How-to guides | repakxtra</title>
+<meta name="description" content="Step-by-step guides with pictures: set up repakxtra, install your first mod, make a loadout, generate previews, and update mods after a patch.">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#07060a">
+<meta name="referrer" content="no-referrer">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="repakxtra">
+<meta property="og:title" content="How-to guides | repakxtra">
+<meta property="og:description" content="Step-by-step guides with pictures: set up repakxtra, install your first mod, make a loadout, generate previews, and update mods after a patch.">
+<meta name="twitter:card" content="summary">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/Geist-Variable.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="stylesheet" href="styles.css?v=59">
+<script src="site.js?v=16" defer></script>
+</head>
+<body class="xt-page">
+<svg class="sprite" aria-hidden="true">
+  <symbol id="i-discord" viewBox="0 0 24 24"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></symbol>
+  <symbol id="i-github" viewBox="0 0 24 24"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></symbol>
+  <symbol id="i-windows" viewBox="0 0 24 24"><path d="M0 3.449 9.75 2.1v9.451H0m10.949-9.602L24 0v11.4H10.949M0 12.6h9.75v9.451L0 20.699M10.949 12.6H24V24l-12.9-1.801"/></symbol>
+<symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="7" r="4.5"/><path d="M3.5 21.5a8.5 8 0 0 1 17 0z"/></symbol></svg>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap">
+    <a class="wm" href="./" aria-label="repakxtra home">repak<b>xtra</b></a>
+    <nav aria-label="Sections">
+      <a href="./#get">Features</a>
+      <a href="xtra-install.html">Install guide</a>
+      <a href="how-to.html" aria-current="page">How-to</a>
+      <a href="./#faq">FAQ</a>
+    </nav>
+    <a class="mark-link" href="https://discord.gg/C7geHdWBP5" aria-label="Discord server"><svg class="mk"><use href="#i-discord"/></svg></a>
+    <a class="mark-link" href="https://github.com/cablemp5/repak-xtra" aria-label="repakxtra on GitHub"><svg class="mk"><use href="#i-github"/></svg></a>
+    <a class="buy buy-sm" href="https://github.com/cablemp5/repak-xtra/releases/latest"><span class="buy-label">Download</span></a>
+  </div>
+</header>
+
+<main id="main" class="dl">
+  <div class="wrap">
+    <header class="dl-head">
+      <h1>How-to guides</h1>
+      <p>New to mods? Start with the <a href="xtra-install.html">installation guide</a>, then follow these in order.</p>
+      <ul>
+        <li><a href="#setup">Set up repakxtra the first time</a></li>
+        <li><a href="#first-mod">Install your first mod and make its loadout</a></li>
+        <li><a href="#previews">Generate previews</a></li>
+        <li><a href="#mod-updater">Update mods after a game patch</a></li>
+        <li><a href="#conflicts">Fix mods that clash</a></li>
+      </ul>
+    </header>
+    <section id="setup" aria-labelledby="setup-title">
+      <h2 id="setup-title">Set up repakxtra the first time</h2>
+      <p>Do this once, right after you install repakxtra. Close Marvel Rivals first.</p>
+      <ol class="steps" role="list">
+      <li class="row">
+        <div class="row-text"><h3><span aria-hidden="true">1.</span> Start the setup</h3><p>Open repakxtra and click “Set up repakxtra”. It finds Marvel Rivals and installs the signature bypass and Project Galacta, the two parts every mod needs. If it finds more than one copy of the game, it asks which one to use.</p></div>
+      </li>
+      <li class="row">
+        <div class="row-text"><h3><span aria-hidden="true">2.</span> Check that modding is set up</h3><p>When the screen says “Modding is set up”, every part has a green check. Click Next.</p></div>
+        <div class="row-media"><figure class="shot"><img loading="lazy" class="shot-img" src="screenshots/xtra/onboarding.webp" width="1400" height="950" alt="The setup screen saying Modding is set up, with green checks beside each part"></figure></div>
+      </li>
+      <li class="row">
+        <div class="row-text"><h3><span aria-hidden="true">3.</span> Choose what to do with your mods</h3><p>On the last screen, “Sort them for me” turns the mods you already have into loadouts. “I will make my own” starts one empty loadout. No mods yet? Click Skip and follow the next guide.</p></div>
+        <div class="row-media"><figure class="shot"><img loading="lazy" class="shot-img" src="screenshots/xtra/onboarding-loadouts.webp" width="1400" height="950" alt="The last setup screen with Sort them for me and I will make my own"></figure></div>
+      </li>
+      </ol>
+    </section>
+    <section id="first-mod" aria-labelledby="first-mod-title">
+      <h2 id="first-mod-title">Install your first mod and make its loadout</h2>
+      <p>A mod is a file that changes how a hero looks or sounds. A loadout is a group of mods that turns on or off with one switch.</p>
+      <ol class="steps" role="list">
+      <li class="row">
+        <div class="row-text"><h3><span aria-hidden="true">1.</span> Get a mod from Nexus Mods</h3><p>Open the <a href="https://www.nexusmods.com/games/marvelrivals/mods">Marvel Rivals mods on Nexus Mods</a>. Sort by most endorsed and pick the last 30 days to see the top mods of the month. Open a mod, go to its Files tab, and click Manual download. Read its description first: some mods need another mod to work.</p></div>
+      </li>
+      <li class="row">
+        <div class="row-text"><h3><span aria-hidden="true">2.</span> Or get a mod from the Discord server</h3><p>Join the <a href="https://discord.gg/C7geHdWBP5">repakxtra Discord server</a> and open the released-mods channel. Each post is one mod or pack. Click a zip file to download it.</p></div>
+        <div class="row-media"><figure class="shot"><img loading="lazy" class="shot-img" src="screenshots/xtra/discord-post.webp" width="1400" height="950" alt="A post in the released-mods channel with three zip files to download"></figure></div>
+      </li>
+      <li class="row">
+        <div class="row-text"><h3><span aria-hidden="true">3.</span> Install the mod</h3><p>Close Marvel Rivals. In repakxtra, open Library and click Install, then pick the file you downloaded. A .pak, .zip, .rar, or .7z all work, so there is no need to unzip it.</p></div>
+        <div class="row-media"><figure class="shot"><img loading="lazy" class="shot-img" src="screenshots/xtra/library.webp" width="1400" height="950" alt="The Library with the blue Install button at the top right"></figure></div>
+      </li>
+      <li class="row">
+        <div class="row-text"><h3><span aria-hidden="true">4.</span> Make a loadout for it</h3><p>Open Loadouts, click New, then Smart loadouts. It groups every mod that is in no loadout by look, so a skin and its effects end up together. Untick what you do not want and click Create.</p></div>
+        <div class="row-media"><figure class="shot"><img loading="lazy" class="shot-img" src="screenshots/xtra/smart-loadouts.webp" width="1400" height="950" alt="Smart loadouts listing the loadouts it found, with Create at the top right"></figure></div>
+      </li>
+      <li class="row">
+        <div class="row-text"><h3><span aria-hidden="true">5.</span> Turn it on and play</h3><p>Turn on the loadout with the switch on its card, then click Launch. To change mods later, close the game first.</p></div>
+        <div class="row-media"><figure class="shot"><img loading="lazy" class="shot-img" src="screenshots/xtra/loadouts.webp" width="1400" height="1368" alt="The Loadouts screen with switches on each card and Launch in the top bar"></figure></div>
+      </li>
+      </ol>
+    </section>
+    <section id="previews" aria-labelledby="previews-title">
+      <h2 id="previews-title">Generate previews</h2>
+      <p>A preview is a picture of the skin on its hero, so you can see a loadout before you launch the game.</p>
+      <ol class="steps" role="list">
+      <li class="row">
+        <div class="row-text"><h3><span aria-hidden="true">1.</span> Open a loadout</h3><p>On Loadouts, click a card to open its page. The picture on the left is its preview.</p></div>
+        <div class="row-media"><figure class="shot"><img loading="lazy" class="shot-img" src="screenshots/xtra/loadout-page.webp" width="1400" height="950" alt="A loadout page with its preview on the left and its mods on the right"></figure></div>
+      </li>
+      <li class="row">
+        <div class="row-text"><h3><span aria-hidden="true">2.</span> Draw the preview</h3><p>Click Preview under the picture. repakxtra draws the skin on its hero, which takes a few seconds. The first preview may need an internet connection.</p></div>
+        <div class="row-media"><figure class="shot"><img loading="lazy" class="shot-img" src="screenshots/xtra/generating.webp" width="1400" height="950" alt="A loadout page showing Generating the preview"></figure></div>
+      </li>
+      <li class="row">
+        <div class="row-text"><h3><span aria-hidden="true">3.</span> Do every loadout at once</h3><p>Back on Loadouts, click “Generate all previews”. It works in the background and says how long is left.</p></div>
+      </li>
+      </ol>
+    </section>
+    <section id="mod-updater" aria-labelledby="mod-updater-title">
+      <h2 id="mod-updater-title">Update mods after a game patch</h2>
+      <p>A game update can break VFX, material, UI, emote, and KO prompt mods. The Mod Updater rebuilds them for the new game version.</p>
+      <ol class="steps" role="list">
+      <li class="row">
+        <div class="row-text"><h3><span aria-hidden="true">1.</span> Open the Mod Updater</h3><p>Close Marvel Rivals and click Mod Updater at the top. It checks your mods. The ones that need an update are ticked already.</p></div>
+        <div class="row-media"><figure class="shot"><img loading="lazy" class="shot-img" src="screenshots/xtra/mod-updater.webp" width="1400" height="560" alt="The Mod Updater with five mods ticked under Needs an update"></figure></div>
+      </li>
+      <li class="row">
+        <div class="row-text"><h3><span aria-hidden="true">2.</span> Update them</h3><p>Click the blue Update button. The line at the bottom says how long it will take. Updated mods keep their names, loadouts, and tags.</p></div>
+      </li>
+      <li class="row">
+        <div class="row-text"><h3><span aria-hidden="true">3.</span> If a mod fails</h3><p>A mod that cannot be updated moves to Failed and keeps its place in your loadouts. Click Retry on its row later, or ask the mod’s author for a new version.</p></div>
+      </li>
+      </ol>
+    </section>
+    <section id="conflicts" aria-labelledby="conflicts-title">
+      <h2 id="conflicts-title">Fix mods that clash</h2>
+      <p>Two mods that change the same files cannot both show in game. Only one of them wins.</p>
+      <ol class="steps" role="list">
+      <li class="row">
+        <div class="row-text"><h3><span aria-hidden="true">1.</span> Check for conflicts</h3><p>In Library, click “Check conflicts”. It groups the mods that change the same files.</p></div>
+      </li>
+      <li class="row">
+        <div class="row-text"><h3><span aria-hidden="true">2.</span> Pick one in each group</h3><p>Click “Use only this one” on the mod you want. The others in that group turn off.</p></div>
+        <div class="row-media"><figure class="shot"><img loading="lazy" class="shot-img" src="screenshots/xtra/conflicts.webp" width="1400" height="950" alt="Check Conflicts showing two groups of clashing mods"></figure></div>
+      </li>
+      </ol>
+    </section>
+    <p id="help">Need help? <a href="https://discord.gg/C7geHdWBP5">Ask on Discord</a> or <a href="https://github.com/cablemp5/repak-xtra/issues">open an issue on GitHub</a>.</p>
+  </div>
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <a class="wm" href="./">repak<b>xtra</b></a>
+    <nav aria-label="Footer">
+      <a href="xtra-install.html">Installation guide</a>
+      <a href="how-to.html">How-to guides</a>
+      <a href="https://github.com/cablemp5/repak-xtra"><svg class="mk"><use href="#i-github"/></svg>Source on GitHub</a>
+      <a href="https://github.com/cablemp5/repak-xtra/releases">Releases</a>
+      <a href="https://discord.gg/C7geHdWBP5"><svg class="mk"><use href="#i-discord"/></svg>Join the Discord</a>
+      <a href="https://github.com/cablemp5/repak-xtra/blob/main/LICENSE">GPL-3.0 license</a>
+    </nav>
+    <p>repakxtra is a fork of Repak X by Xzant and Saturn. It is not made by, endorsed by, or connected to the makers of Marvel Rivals. This page asks Discord and GitHub for its public counts and uses no cookies, analytics, or trackers.</p>
+  </div>
+</footer>
+</body>
+</html>
