@@ -36,7 +36,7 @@ export default function ScanStatus() {
   return (
     <div className="lo-gen scan-gen" ref={ref}>
       <button type="button" className="btn-ghost scan-status" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(v => !v)}
-        title={r.running ? 'Show the mod scan: pause or cancel it' : 'The mod scan is paused: resume or cancel it'}>
+        title={r.running ? 'Show the mod scan: pause or cancel it' : waits ? 'The mod scan waits for the game to close' : 'The mod scan is paused: resume or cancel it'}>
         {/* running: an eye and its words, shimmering together (t-shimmer-all: an SVG cannot take the text gradient) */}
         {r.running
           ? <span className="scan-status-in t-shimmer-all"><Eye size={14} aria-hidden="true" />{stopping ? (r.held === 'paused' ? 'Pausing scan' : 'Stopping scan') : 'Scanning mods'}</span>

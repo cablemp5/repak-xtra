@@ -174,6 +174,13 @@ def check_index_lock(reader, root):
     with patch("os.replace", side_effect=held), patch("time.sleep"):
         reader["write_atomic"](index, '{"A":{}}')
     assert index.read_text() == '{"A":{}}' and len(tries) == 3, "A briefly held index.json must be written after a retry"
+    with patch("os.replace", side_effect=PermissionError("held")), patch("time.sleep"):
+        try:
+            reader["write_atomic"](index, '{"B":{}}')
+            raise AssertionError("An index.json held past every retry must raise")
+        except PermissionError:
+            pass
+    assert index.read_text() == '{"A":{}}', "A refused write must leave the old index.json"
 
 
 def check_dance(reader, root):

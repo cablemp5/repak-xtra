@@ -344,10 +344,11 @@ pub(crate) fn background_free() -> bool {
     xtra_vfx_lock().is_none() && !crate::xtra_vfx_check::user_checking() && !game_running()
 }
 
+static GAME_SEEN: Mutex<Option<(std::time::Instant, bool)>> = Mutex::new(None);
+
 /// listing every process per mod was slow for a 200-mod scan, so the answer is reused for 2 s
 pub(crate) fn game_running() -> bool {
-    static LAST: Mutex<Option<(std::time::Instant, bool)>> = Mutex::new(None);
-    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let mut last = GAME_SEEN.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((at, running)) = *last {
         if at.elapsed() < std::time::Duration::from_secs(2) {
             return running;
@@ -356,6 +357,11 @@ pub(crate) fn game_running() -> bool {
     let running = crate::is_game_process_running();
     *last = Some((std::time::Instant::now(), running));
     running
+}
+
+/// the app's game poll shares its fresh answer, so the scan it resumes on a close never reads a stale "running"
+pub(crate) fn note_game(running: bool) {
+    *GAME_SEEN.lock().unwrap_or_else(|e| e.into_inner()) = Some((std::time::Instant::now(), running));
 }
 
 /// A mod file Windows reports in use (os error 32), in plain words: the game holds every mod it loaded open.

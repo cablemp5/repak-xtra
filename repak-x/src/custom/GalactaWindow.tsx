@@ -310,7 +310,7 @@ function GalactaPanel() {
   const inLoadouts = (m: Mod) => { const k = canonKey(modKey(m.path)); return loadouts.filter(l => l.on.some(x => canonKey(x) === k)).map(l => ({ id: l.id, name: l.name })) }
   const byKey = new Map(all.map(m => [norm(m.path), m]))
   const todo = [...picked].filter(k => byKey.has(k))
-  const pending = all.filter(m => m.made && isPending(m, portraits)).map(m => norm(m.path))
+  const pending = PORTRAITS_ON ? all.filter(m => m.made && isPending(m, portraits)).map(m => norm(m.path)) : []
   const hiddenTicked = todo.filter(k => !shown.some(m => norm(m.path) === k)).length
 
   // one mod at a time, so each row shows its own state and Cancel stops after the one in flight
@@ -344,7 +344,7 @@ function GalactaPanel() {
         const requested = PORTRAITS_ON ? effective(m, prefs) : 'off'
         const preserveActivation = m.made
         const latestBefore = readPortraits()
-        if (effective(m, latestBefore) === requested) {
+        if (PORTRAITS_ON && effective(m, latestBefore) === requested) {
           void savePortraits(confirmPortrait(m, latestBefore, 1)).catch(() => {})
         }
         const made = await invoke<Made>('xtra_galacta_make', {
@@ -352,7 +352,7 @@ function GalactaPanel() {
         })
         changed = true
         const latest = readPortraits()
-        if (effective(m, latest) === effective(m, prefs)) {
+        if (PORTRAITS_ON && effective(m, latest) === effective(m, prefs)) {
           void savePortraits(confirmPortrait(m, latest, made.missingPortraits)).catch(() => {})
         }
         setRuns(r => ({ ...r, [k]: { status: 'done', made } }))
