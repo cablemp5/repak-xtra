@@ -117,15 +117,30 @@ async fn extract(paks: &Path, mod_utoc: Option<&Path>, names: &[String], out: &P
     Ok(packages(out, &names.iter().map(|n| bare(n)).collect()))
 }
 
-/// Bare-name mod extracts also pull same-named vanilla files from other folders; keep only paths the mod itself lists.
-fn mod_extracted_only(extracted: Vec<String>, mod_files: &[String]) -> Vec<String> {
+/// Bare-name mod extracts also pull same-named vanilla files; drop only same-named copies when the mod's own path was extracted, or return None if nothing matched.
+fn mod_extracted_only(extracted: Vec<String>, mod_files: &[String]) -> Option<Vec<String>> {
+    if extracted.is_empty() {
+        return Some(extracted);
+    }
     let owned: HashSet<String> = mod_files
         .iter()
         .filter(|f| crate::xtra_broken::is_package(f))
         .map(|f| crate::xtra_unjudged::written_rel(&crate::xtra_niagara::package_rel(f)).to_lowercase())
         .collect();
-    let mine: Vec<String> = extracted.iter().filter(|r| owned.contains(&r.to_lowercase())).cloned().collect();
-    if mine.is_empty() { extracted } else { mine }
+    let owned_names: HashSet<String> = extracted
+        .iter()
+        .filter(|r| owned.contains(&r.to_lowercase()))
+        .map(|r| bare(r))
+        .collect();
+    if owned_names.is_empty() {
+        return None;
+    }
+    Some(
+        extracted
+            .into_iter()
+            .filter(|r| owned.contains(&r.to_lowercase()) || !owned_names.contains(&bare(r)))
+            .collect(),
+    )
 }
 
 /// "Marvel/Content/X/MI_A.uasset" or "MI_A" is "mi_a": what packages() matches extracted files by.
@@ -277,9 +292,9 @@ async fn check_in(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, wo
         }
         return checked(no_materials((game, build), &utoc, crate::xtra_vfx_names::bundle_stamp(&was), all_known));
     }
-    let rels = {
-        let extracted = extract(paks, Some(&utoc), &filters_of(&mics, &details.files), &work.join("mod")).await?;
-        mod_extracted_only(extracted, &details.files)
+    let extracted = extract(paks, Some(&utoc), &filters_of(&mics, &details.files), &work.join("mod")).await?;
+    let Some(rels) = mod_extracted_only(extracted, &details.files) else {
+        return checked(VfxCheck { verdict: "unknown", why: Some("classes"), ..none() });
     };
     // never deferred: none is a mod that was replaced meanwhile
     let mut materials = finish(mod_path, usmap, mods_dir, paks, work, bases, &details.files, all_known, &rels, true, false, &was, !details.unlisted, build, None).await?.ok_or_else(|| CHANGED.to_string())?;
@@ -1099,13 +1114,27 @@ mod tests {
     }
 
     #[test]
-    fn bare_name_extract_drops_same_named_vanilla_copies() {
-        let mod_files = vec!["../../../Content/Marvel/VFX/MI_Glow.uasset".to_string()];
+    fn bare_name_extract_drops_same_named_vanilla_copies_per_name_and_refuses_unmatched() {
+        let mod_files = vec![
+            "../../../Content/Marvel/VFX/MI_Glow.uasset".to_string(),
+            "CustomRoot/Sub/MI_Other.uasset".to_string(),
+        ];
         let extracted = vec![
             "Content/Marvel/VFX/MI_Glow".to_string(),
             "Marvel/Content/Marvel/VFX/MI_Glow".to_string(),
+            "WeirdMount/MI_Other".to_string(),
         ];
-        assert_eq!(mod_extracted_only(extracted, &mod_files), vec!["Content/Marvel/VFX/MI_Glow".to_string()]);
+        assert_eq!(
+            mod_extracted_only(extracted, &mod_files),
+            Some(vec!["Content/Marvel/VFX/MI_Glow".to_string(), "WeirdMount/MI_Other".to_string()]),
+            "drops only the same-named vanilla copy, keeps a mixed-mount second material"
+        );
+        let unmatched = vec!["Marvel/Content/Marvel/VFX/MI_Glow".to_string()];
+        assert_eq!(
+            mod_extracted_only(unmatched, &mod_files),
+            None,
+            "when nothing matches the mod's paths, return None so check yields unknown instead of judging vanilla"
+        );
     }
 
     #[test]

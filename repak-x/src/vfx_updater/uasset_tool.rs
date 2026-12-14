@@ -670,7 +670,7 @@ pub async fn extract_vanilla_assets_split(
     // PullSchemasFromAnotherAsset), so imports missing from the tree degrade the JSON.
     let plain: std::collections::HashSet<String> = no_deps.iter().map(|p| to_package_path(p.replace('\\', "/").trim_end_matches(".uasset")).to_lowercase()).collect();
     let (bare, deep): (Vec<(&String, String)>, Vec<(&String, String)>) =
-        normalized_patterns.iter().zip(package_patterns).partition(|(_, p)| plain.contains(&p.to_lowercase()));
+        normalized_patterns.iter().zip(package_patterns.iter().cloned()).partition(|(_, p)| plain.contains(&p.to_lowercase()));
     let extract = |patterns: Vec<String>, with_deps: bool| async move {
         if patterns.is_empty() {
             return Ok(());
@@ -709,43 +709,14 @@ pub async fn extract_vanilla_assets_split(
 
     // The deps stay on disk for schema resolution but are not themselves converted:
     // uasset_list.txt narrows the next step back down to the assets that were asked for.
-    let base = Path::new(output_dir);
-    // repakxtra: the exact assets asked for: a substring match also took dependencies whose names start the same (M_Foo_02)
-    let lowered_patterns: std::collections::HashSet<String> = normalized_patterns
-        .iter()
-        .map(|p| p.replace('\\', "/").trim_start_matches('/').to_lowercase())
-        .collect();
-
-    let mut requested = Vec::new();
-    let mut list_lines = Vec::new();
-    for asset in &assets {
-        let path = Path::new(asset);
-        let relative = path
-            .strip_prefix(base)
-            .map(|p| p.to_string_lossy().replace('\\', "/"))
-            .unwrap_or_else(|_| asset.clone());
-
-        let lowered = relative.to_lowercase();
-        if !lowered_patterns.contains(lowered.strip_suffix(".uasset").unwrap_or(&lowered).trim_start_matches('/')) {
-            continue;
-        }
-
-        requested.push(asset.clone());
-        list_lines.push(
-            relative
-                .strip_suffix(".uasset")
-                .unwrap_or(&relative)
-                .to_string(),
-        );
-    }
-
+    let (requested, mut list_lines) = filter_extracted_vanilla(Path::new(output_dir), &assets, &package_patterns);
     let dependencies = assets.len() - requested.len();
 
     let list_path = Path::new(output_dir).join("uasset_list.txt");
     if requested.is_empty() {
         let _ = fs::write(&list_path, "");
         vfx_info(&format!(
-            "Vanilla extract: none of the {} requested assets exist in the game ({} cached files in output dir)",
+            "Vanilla extract: none of the {} requested assets matched by path ({} cached files in output dir)",
             normalized_patterns.len(),
             assets.len()
         ));
@@ -770,6 +741,26 @@ pub async fn extract_vanilla_assets_split(
     });
 
     Ok(assets)
+}
+
+/// Matches extracted vanilla paths against requested package paths so Content/ and Marvel/Content/ both resolve via /Game/.
+fn filter_extracted_vanilla(base: &Path, assets: &[String], package_patterns: &[String]) -> (Vec<String>, Vec<String>) {
+    let wanted: std::collections::HashSet<String> = package_patterns.iter().map(|p| p.to_lowercase()).collect();
+    let mut requested = Vec::new();
+    let mut list_lines = Vec::new();
+    for asset in assets {
+        let relative = Path::new(asset)
+            .strip_prefix(base)
+            .map(|p| p.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_else(|_| asset.clone());
+        let rel_no_ext = relative.strip_suffix(".uasset").unwrap_or(&relative);
+        if !wanted.contains(&to_package_path(rel_no_ext).to_lowercase()) {
+            continue;
+        }
+        requested.push(asset.clone());
+        list_lines.push(rel_no_ext.to_string());
+    }
+    (requested, list_lines)
 }
 
 /// Extract-dir path back to the UE package path the extractor filters on — the inverse of
@@ -1299,5 +1290,18 @@ mod tests {
         assert_eq!(to_package_path("Marvel/Content/Marvel/VFX/MI_A"), "/Game/Marvel/VFX/MI_A");
         assert_eq!(to_package_path("Content/Marvel/VFX/MI_A"), "/Game/Marvel/VFX/MI_A");
         assert_eq!(to_package_path("Marvel/Plugins/MarvelGAS/Content/A"), "/Marvel/Plugins/MarvelGAS/Content/A");
+    }
+
+    #[test]
+    fn filter_extracted_vanilla_matches_content_request_against_marvel_content_output() {
+        let base = Path::new("C:/cache/vanilla");
+        let assets = vec![
+            "C:/cache/vanilla/Marvel/Content/Marvel/VFX/MI_A.uasset".to_string(),
+            "C:/cache/vanilla/Marvel/Content/Marvel/VFX/MI_Other.uasset".to_string(),
+        ];
+        let patterns = vec![to_package_path("Content/Marvel/VFX/MI_A")];
+        let (req, list) = filter_extracted_vanilla(base, &assets, &patterns);
+        assert_eq!(req, vec!["C:/cache/vanilla/Marvel/Content/Marvel/VFX/MI_A.uasset".to_string()]);
+        assert_eq!(list, vec!["Marvel/Content/Marvel/VFX/MI_A".to_string()]);
     }
 }
