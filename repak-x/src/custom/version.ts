@@ -1,6 +1,6 @@
 import { RELEASE_PREFIX } from './edition'
 // repakxtra: repakxtra's own version, bumped per repakxtra release; the Repak X version it is built on still comes from Cargo
-export const REPAKXTRA_VERSION = '1.0.2'
+export const REPAKXTRA_VERSION = '1.1.0'
 
 /** which copy this is: dev from Vite, test from a -Test build; the app name's color and the version line mark both */
 export const BUILD: 'dev' | 'test' | '' = import.meta.env.DEV ? 'dev' : import.meta.env.VITE_REPAKXTRA_TEST === '1' ? 'test' : ''
