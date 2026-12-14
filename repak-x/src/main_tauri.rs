@@ -7303,8 +7303,7 @@ pub(crate) async fn fetch_update(
     }
     // repakxtra: a corrupted or swapped download never reaches apply_update
     match crate::xtra_update::verify_checksum(&client, &asset_url, &download_path).await {
-        Ok(digest) if setup => crate::xtra_updater::remember_installer(&download_path, digest),
-        Ok(_) => (),
+        Ok(digest) => crate::xtra_updater::remember_download(&download_path, digest),
         Err(error) => {
             let _ = std::fs::remove_file(&download_path);
             return Err(error);
@@ -7373,7 +7372,7 @@ async fn apply_update(downloaded_path: String, window: Window) -> Result<(), Str
         // repakxtra: a fixed PowerShell script gets every path through environment variables (xtra_updater.rs), so
         // no folder name can change the command, and a failed copy puts the old files back
         if is_zip {
-            crate::xtra_updater::launch_zip(&download_path, app_dir, &exe_path, &[])?;
+            crate::xtra_updater::launch_zip(&download_path, &crate::xtra_updater::verified(&download_path)?, app_dir, &exe_path, &[])?;
         } else if downloaded_path.to_ascii_lowercase().ends_with("-setup.exe") && crate::xtra_updater::installs_itself() {
             // repakxtra: this edition's installer, run silently over the installed copy (or moving this zip copy there)
             crate::xtra_updater::launch_installer(&download_path, app_dir, &exe_path)?;
