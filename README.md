@@ -19,7 +19,7 @@
   <a href="https://discord.gg/C7geHdWBP5">Discord</a>
 </p>
 
-<img src=".github/screenshots/loadouts.png" alt="The Loadouts screen with nine loadouts in two collections" width="100%">
+<img src=".github/screenshots/loadouts.png" alt="The Loadouts screen with ten loadouts in two collections, Panther Looks and Other Heroes" width="100%">
 
 repakxtra is a fork of **[Repak X](https://github.com/X-zant/Repak-X)** by **Xzant** (backend, founder) and **Saturn**
 (frontend), with thanks to **Trumank**, **Krisan Thyme**, **Natimerry**, **amMatt**, and the **Marvel Rivals Modding
@@ -38,14 +38,14 @@ You need Windows, Marvel Rivals, and a mod (`.pak`, `.zip`, `.rar`, or `.7z`, no
 2. **Close Marvel Rivals**, then run the setup. If Windows says "Windows protected your PC", click **More info**, then
    **Run anyway**. It needs no admin rights and installs to `%LOCALAPPDATA%\Programs\repakxtra`, with a Start menu and a
    desktop shortcut. Leave **Run repakxtra** checked and click **Finish**.
-3. **Click Set up repakxtra.** Four short steps, about two minutes: it finds the game, installs the signature bypass and
-   Project Galacta, and adds your first mod as a loadout.
+3. **Click Set up repakxtra.** It finds the game, installs the signature bypass and Project Galacta, and asks whether
+   you have mods already. With **Not yet**, you pick a mod file and it becomes your first loadout.
 4. **Click Launch.** Your mods load with the game.
 
 <img src=".github/screenshots/onboarding.png" alt="The first-launch setup asking Got mods already?" width="100%">
 
 **Already have mods?** Click **Yes, I have mods** in the setup. It installs only what is missing, then
-**Group my mods into loadouts** sorts every mod into a loadout per look.
+**Automatically make loadouts from my mods** sorts every mod into a loadout per look.
 
 > [!WARNING]
 > Close the game before you install, switch, or delete mods, or change anything in **Setup**.
@@ -74,10 +74,13 @@ become one loadout, in a collection named for its hero. Untick what you do not w
 
 - Skins render on their hero in the lobby pose, with the mods' own materials. Heroes with forms get a picture per form.
 - **Rotate in 3D** shows the mod on its hero playing the lobby idle, with hair and cloth physics.
-- Emotes and dances get a looping clip with their sound, VFX mods a palette of their colors, and UI mods an icon sheet.
+- Dances play at full length with their sound. A card that cannot play video shows a saved picture.
+- VFX mods get a palette of their colors, and UI mods an icon sheet.
 - **Generate all previews** renders every loadout in the background and says how long is left.
 
-Previews need the free preview kit and Blender. **Setup > Mod previews** installs both in one click.
+Previews draw with Three.js, which is built in, so there is nothing to install. The first preview may need an internet
+connection. To render with Blender instead, pick it under **Setup > Preview renderer**, which installs Blender and its
+preview kit. A hover logo on each preview shows which one drew it.
 
 ### Mod Updater
 
@@ -88,6 +91,9 @@ files, many at once.
 2. Click **Update**. The bottom line says how long it will take.
 3. The updated copy keeps the mod's name, loadouts, and tags. A mod that cannot be updated moves to **Failed** and
    is turned off.
+
+A scan that stops early, for example when the game starts, keeps its place: **Resume scan** checks only the mods that
+are left.
 
 <img src=".github/screenshots/mod-updater.png" alt="The Mod Updater with four mods ticked under Needs an update" width="100%">
 
@@ -116,7 +122,7 @@ files, many at once.
     <td width="50%"><img src=".github/screenshots/generating.png" alt="A loadout's preview generating"><br><sub>A preview generating</sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src=".github/screenshots/setup.png" alt="Mod setup"><br><sub>Setup</sub></td>
+    <td width="50%"><img src=".github/screenshots/setup.png" alt="Mod setup with the signature bypass, Project Galacta, and the preview renderer"><br><sub>Setup</sub></td>
     <td width="50%"><img src=".github/screenshots/settings.png" alt="Settings, Interface"><br><sub>Settings</sub></td>
   </tr>
 </table>
