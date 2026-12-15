@@ -60,11 +60,17 @@ def save_effects(folder, batch):
 _PREVIEW_MODE = False
 
 
-def draw_preview(folder, raw=False):
-    stage("draw")
-    t0 = time.perf_counter()
-    print("PREVIEW_DRAW " + folder.stem, flush=True)
-    reply = json.loads(sys.stdin.readline())
+def check_poster(folder):
+    poster_path = folder / "poster.png"
+    if not poster_path.is_file() or poster_path.stat().st_size == 0:
+        raise ValueError("Missing preview poster")
+    with Image.open(poster_path, formats=["PNG"]) as image:
+        if not (0 < image.width <= 2048 and 0 < image.height <= 3072):
+            raise ValueError("Invalid preview dimensions")
+    return poster_path
+
+
+def finish_reply(folder, reply):
     if isinstance(reply, list):
         t_fx = time.perf_counter()
         reply = save_effects(folder, reply)
@@ -77,16 +83,40 @@ def draw_preview(folder, raw=False):
         effects_path = folder / "effects.webm"
         if not effects_path.is_file() or effects_path.stat().st_size == 0:
             raise ValueError("Missing effect video")
+    return reply
+
+
+def draw_preview(folder, raw=False, early=None):
+    stage("draw")
+    t0 = time.perf_counter()
+    print("PREVIEW_DRAW " + folder.stem, flush=True)
+    reply = json.loads(sys.stdin.readline())
+    if isinstance(reply, dict) and reply.get("still"):
+        # The poster is saved and effects are still recording. early() publishes it; when it does, a failed or stopped
+        # recording keeps that still and only drops the effects. The reply that ends the draw is always read.
+        shown = False
+        if early:
+            try:
+                shown = early(check_poster(folder))
+            except Exception as e:
+                print(f"# {folder.stem}: early still skipped: {e}", file=sys.stderr, flush=True)
+        try:
+            reply = finish_reply(folder, json.loads(sys.stdin.readline()))
+        except Exception as e:
+            if not shown:
+                raise
+            print(f"# {folder.stem}: effects skipped: {e}", file=sys.stderr, flush=True)
+            (folder / "effects.webm").unlink(missing_ok=True)
+            (folder / "effects.webp").unlink(missing_ok=True)
+            reply = {"savedPoster": True}
+    else:
+        reply = finish_reply(folder, reply)
     if reply.get("savedPoster"):
-        poster_path = folder / "poster.png"
-        if not poster_path.is_file() or poster_path.stat().st_size == 0:
-            raise ValueError("Missing preview poster")
+        poster_path = check_poster(folder)
+        _prof_log("three_draw", (time.perf_counter() - t0) * 1000.0)
+        if raw:
+            return poster_path, reply.get("camera")
         with Image.open(poster_path, formats=["PNG"]) as image:
-            if not (0 < image.width <= 2048 and 0 < image.height <= 3072):
-                raise ValueError("Invalid preview dimensions")
-            _prof_log("three_draw", (time.perf_counter() - t0) * 1000.0)
-            if raw:
-                return poster_path, reply.get("camera")
             return image.convert("RGBA"), reply.get("camera")
     stream = io.BytesIO(base64.b64decode(reply["image"], validate=True))
     with Image.open(stream, formats=["PNG"]) as image:
@@ -120,10 +150,23 @@ def three_character(work, targets, pkgs, out_png, bl, meshes=()):
                 info = json.loads(manifest.read_text(encoding="utf-8"))
                 info["effects"] = True
                 manifest.write_text(json.dumps(info), encoding="utf-8")
-            image, _ = draw_preview(folder, raw=True)
+            live = []
+
+            def early(poster):
+                # One form only: a set of forms is published together after the last one is drawn.
+                shown = work / "form-early.png"
+                shutil.copyfile(poster, shown)
+                publish(work, out_png, [out_png], [(shown, out_png)])
+                live.append(out_png)
+                print(f"PREVIEW {out_png.stem}", flush=True)
+                return True
+
+            image, _ = draw_preview(folder, raw=True, early=early if len(targets) == 1 else None)
             path = out_png if not made else extra_png(out_png, len(made) + 1)
             tmp = work / f"form-{len(made)}.png"
-            if isinstance(image, Path):
+            if live:
+                tmp = None
+            elif isinstance(image, Path):
                 os.replace(image, tmp)
             else:
                 image.save(tmp, compress_level=2)
@@ -139,49 +182,54 @@ def three_character(work, targets, pkgs, out_png, bl, meshes=()):
                 motion.append((clip, path.with_suffix(".webp")))
         finally:
             shutil.rmtree(folder, ignore_errors=True)
-    if made:
-        # Stop takes the same lock before ending the process. Keep the previous set until all moves succeed.
-        lock = acquire_lock(WORK.parent / "forms.lock")
-        if lock is None:
-            raise RuntimeError("Preview save interrupted")
-        replaced = []
-        try:
-            published = {path for _, path in made + motion}
-            for tmp, path in made + motion:
-                backup = tmp.with_suffix(".old") if path.is_file() else None
-                if backup:
-                    shutil.copyfile(path, backup)
-                os.replace(tmp, path)
-                replaced.append((path, backup))
-            # Remove stale effect clips for the forms we just wrote (e.g. old .webp or removed .effects.webm).
-            for _, png_path in made:
-                for stale in (png_path.with_name(f"{png_path.stem}.effects.webm"), png_path.with_suffix(".webp")):
-                    if stale not in published and stale.is_file():
-                        backup = work / f"stale-{uuid.uuid4().hex}.old"
-                        os.replace(stale, backup)
-                        replaced.append((stale, backup))
-            # Obsolete forms must also be reversible until the entire set is published.
-            for path in out_png.parent.glob(f"{glob.escape(out_png.stem)}@*.*"):
-                stem = path.name[:-len(".effects.webm")] if path.name.endswith(".effects.webm") else path.stem
-                number = stem[len(out_png.stem) + 1:]
-                if not number.isascii() or not number.isdecimal() or int(number) <= len(made):
-                    continue
-                poster = (path.suffix in (".png", ".webp") or path.name.endswith(".effects.webm")) and path.is_file()
-                tracks = path.suffix in (".dance", ".dance2") and (path / "model.json").is_file()
-                if poster or tracks:
-                    backup = work / f"extra-{uuid.uuid4().hex}.old"
-                    os.replace(path, backup)
-                    replaced.append((path, backup))
-        except OSError:
-            for path, backup in reversed(replaced):
-                if backup:
-                    os.replace(backup, path)
-                else:
-                    path.unlink(missing_ok=True)
-            raise
-        finally:
-            release_lock(lock)
+    moves = [(tmp, path) for tmp, path in made if tmp] + motion
+    if moves:
+        publish(work, out_png, [path for _, path in made], moves)
     return len(made)
+
+
+def publish(work, out_png, posters, moves):
+    # Stop takes the same lock before ending the process. Keep the previous set until all moves succeed.
+    lock = acquire_lock(WORK.parent / "forms.lock")
+    if lock is None:
+        raise RuntimeError("Preview save interrupted")
+    replaced = []
+    try:
+        published = {path for _, path in moves}
+        for tmp, path in moves:
+            backup = tmp.with_suffix(".old") if path.is_file() else None
+            if backup:
+                shutil.copyfile(path, backup)
+            os.replace(tmp, path)
+            replaced.append((path, backup))
+        # Remove stale effect clips for the forms we just wrote (e.g. old .webp or removed .effects.webm).
+        for png_path in posters:
+            for stale in (png_path.with_name(f"{png_path.stem}.effects.webm"), png_path.with_suffix(".webp")):
+                if stale not in published and stale.is_file():
+                    backup = work / f"stale-{uuid.uuid4().hex}.old"
+                    os.replace(stale, backup)
+                    replaced.append((stale, backup))
+        # Obsolete forms must also be reversible until the entire set is published.
+        for path in out_png.parent.glob(f"{glob.escape(out_png.stem)}@*.*"):
+            stem = path.name[:-len(".effects.webm")] if path.name.endswith(".effects.webm") else path.stem
+            number = stem[len(out_png.stem) + 1:]
+            if not number.isascii() or not number.isdecimal() or int(number) <= len(posters):
+                continue
+            poster = (path.suffix in (".png", ".webp") or path.name.endswith(".effects.webm")) and path.is_file()
+            tracks = path.suffix in (".dance", ".dance2") and (path / "model.json").is_file()
+            if poster or tracks:
+                backup = work / f"extra-{uuid.uuid4().hex}.old"
+                os.replace(path, backup)
+                replaced.append((path, backup))
+    except OSError:
+        for path, backup in reversed(replaced):
+            if backup:
+                os.replace(backup, path)
+            else:
+                path.unlink(missing_ok=True)
+        raise
+    finally:
+        release_lock(lock)
 
 
 _pick_clips = pick_clips

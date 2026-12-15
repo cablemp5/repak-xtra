@@ -592,8 +592,14 @@ pub(crate) fn draw_work_dir() -> PathBuf {
     previews_dir().join("work").join("work")
 }
 
+/// Effect frames and the "still saved" notice go on to the generator, anything else ends the draw.
+fn relays(frame: &str) -> bool {
+    frame.starts_with('[') || frame.starts_with("{\"still\":true")
+}
+
 // Only the generator chooses paths. Array messages carry effect frames, then one final poster or error.
-fn draw_preview(app: &AppHandle, key: &str, child: &mut std::process::Child) -> std::io::Result<()> {
+// The generator's own lines (its early PREVIEW for a saved still) are handled here too, as the line loop waits on this.
+fn draw_preview(app: &AppHandle, key: &str, child: &mut std::process::Child, lines: &std::sync::mpsc::Receiver<String>, on_line: &dyn Fn(&str)) -> std::io::Result<()> {
     use std::io::Write;
     use std::time::{Duration, Instant};
     let Some(id) = key.strip_prefix("draw-").filter(|_| valid_draw_key(key)) else {
@@ -612,8 +618,11 @@ fn draw_preview(app: &AppHandle, key: &str, child: &mut std::process::Child) -> 
     let mut reply = None;
     if app.emit_to("main", "mod-preview-draw", key).is_ok() {
         while Instant::now() < until && !STOPPED.load(std::sync::atomic::Ordering::SeqCst) {
+            while let Ok(line) = lines.try_recv() {
+                on_line(&line);
+            }
             match recv.recv_timeout(Duration::from_millis(250)) {
-                Ok(frame) if frame.starts_with('[') => {
+                Ok(frame) if relays(&frame) => {
                     if writeln!(input, "{frame}").is_err() { break }
                     until = Instant::now() + Duration::from_secs(120);
                 }
@@ -706,23 +715,30 @@ pub fn generate_mod_previews(app: AppHandle, jobs: Vec<(String, String)>, set: O
                 // stderr drains on its own thread so both pipes are read at once; joined before done, so the next run cannot truncate the log
                 let logger = child.stderr.take().map(|err| std::thread::spawn(move || log_generator(err, log)));
                 if let Some(out) = child.stdout.take() {
-                    for line in BufReader::new(out).lines().map_while(Result::ok) {
+                    let (tx, lines) = std::sync::mpsc::channel();
+                    std::thread::spawn(move || {
+                        for line in BufReader::new(out).lines().map_while(Result::ok) {
+                            if tx.send(line).is_err() { break }
+                        }
+                    });
+                    let report = |line: &str| match parse_line(line) {
+                        Some((event, Some(key))) => {
+                            let _ = app.emit(event, key);
+                        }
+                        Some((event, None)) => {
+                            let _ = app.emit(event, ());
+                        }
+                        None => {}
+                    };
+                    for line in lines.iter() {
                         if let Some(key) = line.strip_prefix("PREVIEW_DRAW ").filter(|_| three) {
-                            if let Err(e) = draw_preview(&app, key, &mut child) {
+                            if let Err(e) = draw_preview(&app, key, &mut child, &lines, &report) {
                                 crate::ui_log::error("Previews", format!("Could not return the preview: {e}"));
                                 child.stdin.take();
                             }
                             continue;
                         }
-                        match parse_line(&line) {
-                            Some((event, Some(key))) => {
-                                let _ = app.emit(event, key);
-                            }
-                            Some((event, None)) => {
-                                let _ = app.emit(event, ());
-                            }
-                            None => {}
-                        }
+                        report(&line);
                     }
                 }
                 ok = child.wait().map(|s| s.success()).unwrap_or(false);
@@ -1398,6 +1414,15 @@ mod tests {
         let v = doctor_line("# a note\nDOCTOR {\"ok\": false, \"problems\": [\"Blender was not found.\"]}\r\n").unwrap();
         assert_eq!((v["ok"].as_bool(), v["problems"][0].as_str()), (Some(false), Some("Blender was not found.")));
         assert!(doctor_line("PREVIEW_BUSY").is_none());
+    }
+
+    #[test]
+    fn draw_messages_that_go_on_to_the_generator() {
+        assert!(relays("[384,0,\"AAAA\"]"));
+        assert!(relays("{\"still\":true}"));
+        assert!(!relays("{\"camera\":null,\"savedPoster\":true,\"hasEffects\":true}"));
+        assert!(!relays("{\"error\":\"Three.js could not draw the preview.\"}"));
+        assert!(!relays("null"));
     }
 
     #[test]

@@ -68,13 +68,13 @@ function isBlankPoster(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D)
 let posterQueue: Promise<unknown> = Promise.resolve()
 
 /** Draw offscreen at twice the saved resolution. Read the canvas in the same frame it was rendered. */
-export function drawPoster(key: string, rim: boolean, send: (batch: (number | string)[]) => Promise<void>) {
+export function drawPoster(key: string, rim: boolean, send: (batch: unknown) => Promise<void>) {
   const run = posterQueue.catch(() => undefined).then(() => drawPosterSerial(key, rim, send))
   posterQueue = run
   return run
 }
 
-async function drawPosterSerial(key: string, rim: boolean, send: (batch: (number | string)[]) => Promise<void>) {
+async function drawPosterSerial(key: string, rim: boolean, send: (batch: unknown) => Promise<void>) {
   const canvas = document.createElement('canvas')
   canvas.width = 640
   canvas.height = 905
@@ -108,6 +108,8 @@ async function drawPosterSerial(key: string, rim: boolean, send: (batch: (number
     if (!viewer.effectFrame || !seconds) return savedPoster ? { camera, savedPoster } : { image, camera }
     const count = Math.max(2, Math.round(seconds * 60))
     if (count > 7200) throw new Error('Material cycle exceeds the two-minute recording limit')
+    // the saved still can show now: the generator publishes it while the effects record
+    if (savedPoster) await send({ still: true })
     viewer.pause(true)
     const tFx = profile ? performance.now() : 0
     if (savedPoster && typeof VideoEncoder !== 'undefined') {

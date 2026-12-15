@@ -583,6 +583,8 @@ def unpack_ahead(work, cfg, entries):
     slots pointing at a material only an encrypted mod ships) are written by package hash, and the repacked encrypted mod
     hashes its packages differently from the tool that made the original, so a mod left as shipped lost them: the
     HonnasPhoenix loadout rendered bald (its four hair slots read as no material, 2026-11-13)."""
+    if not any(e[1] and unreadable(e[1]) for e in entries):
+        warm_exporter(cfg)   # beside the unpack and the mounts, so the first export finds it mounted (1.6 s)
     TOGETHER[0] = len([e for e in entries if e[1]]) > 1 and any(e[1] and obfuscated(e[1]) for e in entries)
     if TOGETHER[0]:
         return unpack_together(work, cfg, entries)
@@ -591,7 +593,6 @@ def unpack_ahead(work, cfg, entries):
     todo = [e for e in entries if obfuscated(e[1]) and not (kept_at(e) / (e[0] + ".utoc")).exists()]
     if not todo:
         return
-    warm_exporter(cfg)
     stage("unpack")
     def one(e):
         stem, utoc = e[0], e[1]
@@ -621,9 +622,8 @@ def unpack_together(work, cfg, entries):
     todo = [e for e in mods if not (repack_dir(entries, e[1], e[2], e[3]) / (e[0] + ".utoc")).exists()]
     if not todo:
         return
-    warm_exporter(cfg)
     stage("unpack")
-    legacy = work / "legacy" / "_set"
+    legacy =work / "legacy" / "_set"
     shutil.rmtree(legacy, ignore_errors=True)
     uat_extract(["extract_iostore_legacy", cfg["paks"], legacy, "--mod", *[e[1] for e in mods], "--aes", cfg["aes"]])
     def one(e):
