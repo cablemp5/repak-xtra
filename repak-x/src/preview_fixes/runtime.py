@@ -284,6 +284,10 @@ def _build_patched():
     if source.count(vfx_vanilla) != 1:
         raise RuntimeError("This preview kit does not support the app's faster previews. Update it in Setup.")
     source = source.replace(vfx_vanilla, '    bands = palette(changed_colors(mi_vectors(work / "vfx_raw"), vanilla_vectors(work, mis)))', 1)
+    # The mod's instances: only their vector parameters are read (a kit that words this line differently keeps the full export)
+    raw_export = '    export(work, [{"op": "export", "mode": "json", "paths": mis}], name="vfx", out=work / "vfx_raw")\n'
+    if source.count(raw_export) == 1:
+        source = source.replace(raw_export, '    export_vectors(work, mis, "vfx", work / "vfx_raw")\n', 1)
     source = source.replace(main_guard, (runtime / "speed.py").read_text(encoding="utf-8") + "\n" + main_guard, 1)
     dispatch = "viewer(a, out_dir) if a.viewer else"
     if prepare and source.count(dispatch) == 1:

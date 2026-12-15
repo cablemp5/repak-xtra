@@ -334,6 +334,22 @@ def close_shared_exporters():
 atexit.register(close_shared_exporters)
 
 
+_NO_VECTORS = set()   # exporters that do not know mode mi_vectors
+
+
+def export_vectors(work, mis, name, out, config="config.json"):
+    """The instances' JSON for mi_vectors: with only their vector parameters when the exporter can write that (mode
+    mi_vectors, the same file names), else the full export of an older one."""
+    if str(CUE) not in _NO_VECTORS:
+        try:
+            return export(work, [{"op": "export", "mode": "mi_vectors", "paths": mis}], name=name, out=out, config=config)
+        except RuntimeError as e:
+            if "unknown mode" not in str(e):
+                raise
+            _NO_VECTORS.add(str(CUE))
+    return export(work, [{"op": "export", "mode": "json", "paths": mis}], name=name, out=out, config=config)
+
+
 def vanilla_vectors(work, mis):
     """mi_vectors of the game's own copy of these instances, from the per game version cache; the rest exported with only
     the game mounted and cached (an instance the game lacks as missing: a mod's own adds no game colors)."""
@@ -347,7 +363,7 @@ def vanilla_vectors(work, mis):
     if todo:
         cfg.pop("extra_paks", None)
         (work / "vanilla.json").write_text(json.dumps(cfg), encoding="utf-8")
-        out = export(work, [{"op": "export", "mode": "json", "paths": todo}], name="vfx_vanilla", out=work / "vfx_vanilla", config="vanilla.json")
+        out = export_vectors(work, todo, "vfx_vanilla", work / "vfx_vanilla", "vanilla.json")
         cache.mkdir(parents=True, exist_ok=True)
         for g in todo:
             f = content_file(out, g, ".json")
