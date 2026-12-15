@@ -174,11 +174,12 @@ export function postChain(renderer: InstanceType<typeof THREE.WebGPURenderer>, s
       const p = scenePass as unknown as { renderTarget: unknown; getMRT: () => unknown }
       const pipes = (renderer as unknown as { _pipelines: { getForRender: (o: unknown, p?: Promise<void>[] | null) => unknown } })._pipelines
       const getForRender = pipes.getForRender, pending: Promise<void>[] = []
-      // compileAsync waits for each object's pipeline before starting the next, which serializes the driver's shader compiles: start them all, then wait once
-      pipes.getForRender = (o, p) => getForRender.call(pipes, o, p && pending)
+      // compileAsync waits for each object's pipeline before starting the next, which serializes the driver's shader compiles: start them all, then wait once.
+      // A throwaway frame starts the shadow and post pipelines too (an object whose pipeline is not ready is skipped, and the real frame redraws everything)
+      pipes.getForRender = (o) => getForRender.call(pipes, o, pending)
       r.setRenderTarget(p.renderTarget); r.setMRT(p.getMRT())
       // Settle every started pipeline even when compileAsync throws, so none still holds a device error scope
-      try { await r.compileAsync(scene, camera); await Promise.all(pending) } finally { pipes.getForRender = getForRender; await Promise.allSettled(pending); r.setMRT(null); r.setRenderTarget(null) }
+      try { await r.compileAsync(scene, camera); r.setMRT(null); r.setRenderTarget(null); pipeline.render(); await Promise.all(pending) } finally { pipes.getForRender = getForRender; await Promise.allSettled(pending); r.setMRT(null); r.setRenderTarget(null) }
     },
     resize: () => { reach.value = Math.max(1, renderer.getDrawingBufferSize(new THREE.Vector2()).y) / h0 },
     dispose: () => { pipeline.dispose(); targets.forEach(t => t.dispose()) },
