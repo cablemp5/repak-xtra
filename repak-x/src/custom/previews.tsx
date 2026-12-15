@@ -445,6 +445,11 @@ const clipWidth = () => {
   const card = document.querySelector('.lo-card-image')?.clientWidth ?? 0
   return card ? Math.min(THUMB_W, Math.ceil(card * devicePixelRatio / 32) * 32) : THUMB_W
 }
+/** a WebP's first 21 bytes (its kind and animation flag), read by range so a large file is not read whole */
+async function headOf(url: string) {
+  const bytes = new Uint8Array(await (await fetch(url, { headers: { Range: 'bytes=0-20' } })).arrayBuffer())
+  return bytes.subarray(0, 21)
+}
 async function fingerprint(blob: Blob) {
   const sha = new Uint8Array(await crypto.subtle.digest('SHA-1', await blob.arrayBuffer()))
   return [...sha].map(x => x.toString(16).padStart(2, '0')).join('')
@@ -502,22 +507,29 @@ function loadThumb(key: string, rev: number): Promise<string | null | undefined>
           if (boost) boosted.add(copy)
         }
       } else {
-        const blob = await (await fetch(full)).blob()
-        const head = new Uint8Array(await blob.slice(0, 21).arrayBuffer())
+        const head = await headOf(full)
         // an animated WebP would freeze as its first-frame copy, so the full one plays and its first-frame copy holds while the grid scrolls
         const animated = new TextDecoder().decode(head.subarray(12, 16)) === 'VP8X' && (head[20] & 0x02) !== 0
         const effects = animated && previewEngine(key) === 'three' && !isKoPreview(key)
-        // Play the same source as the detail page while a long effect is hashed and converted.
-        if (effects) {
-          if (thumbLoads.get(key)?.p !== p || revs.get(key) !== rev) return undefined
-          thumbs.set(key, { rev, url: full })
-          notify()
-        }
-        const hash = animated ? await fingerprint(blob).catch(() => undefined) : undefined
+        let read: Promise<Blob> | undefined
+        const whole = () => read ??= fetch(full).then(r => r.blob())
+        // kept copies are found by file and revision, so a launch with them reads no whole animation (an old effect one is 300 MB)
+        const hash = animated && entry ? `${encodeURIComponent(entry[0])}-${entry[1]}` : animated ? await fingerprint(await whole()).catch(() => undefined) : undefined
+        // Play the same source as the detail page while a long effect is converted (never while a kept clip is read: it costs seconds to show).
+        const showFull = () => { if (thumbLoads.get(key)?.p === p && revs.get(key) === rev) { thumbs.set(key, { rev, url: full }); notify() } }
         const width = animated ? clipWidth() : 0
         const clipHash = effects && hash ? `effects60-${hash}` : hash
-        const clip = animated ? keptCopy(clipHash, width, boost, () => smallClipAway(blob, width, boost, effects)).catch(() => null) : null
-        const make = () => smallCopyAway(blob, THUMB_W, animated, animated ? '' : boost)
+        let converting!: () => void
+        const missed = new Promise<undefined>(r => { converting = () => r(undefined) })
+        const clip = animated ? keptCopy(clipHash, width, boost, async () => { if (effects) { showFull(); converting() } return smallClipAway(await whole(), width, boost, effects) }).catch(() => null) : null
+        const clipUrl = (made: Blob) => {
+          const u = URL.createObjectURL(made)
+          videoUrls.add(u); loopClips.add(u); if (boost) boosted.add(u)
+          const still = coverStills.get(full)
+          if (still) clipStills.set(u, still)
+          return u
+        }
+        const make = async () => smallCopyAway(await whole(), THUMB_W, animated, animated ? '' : boost)
         const small = animated ? await keptCopy(hash, THUMB_W, '', make, true) : await make()
         if (small) {
           const copy = URL.createObjectURL(small)
@@ -529,22 +541,20 @@ function loadThumb(key: string, rev: number): Promise<string | null | undefined>
           }
           else URL.revokeObjectURL(copy) // the preview changed meanwhile
         }
+        // a kept effect clip is the card's first picture: the full animation never mounts for it
+        if (effects && clip) { const made = await Promise.race([clip, missed]); if (made) url = clipUrl(made) }
         // an animated one also gets a card-sized looping video, kept between launches: making them all took 15 s of each launch
-        if (clip) void p.then(ready => ready ? clip : undefined).then(clip => {
+        if (clip && !loopClips.has(url)) void p.then(ready => ready ? clip : undefined).then(clip => {
           if (clip === undefined) return
           if (thumbs.get(key)?.url !== url || revs.get(key) !== rev) return
           if (!clip) { thumbs.set(key, { rev, url: full }); notify(); return }
-          const u = URL.createObjectURL(clip)
-          videoUrls.add(u); loopClips.add(u); if (boost) boosted.add(u)
-          const still = coverStills.get(full)
-          if (still) clipStills.set(u, still)
-          thumbs.set(key, { rev, url: u })
+          thumbs.set(key, { rev, url: clipUrl(clip) })
           notify()
         }, () => undefined)
       }
     } catch { /* the full picture then */ }
-    if (again) await decode(url)
-    if (thumbLoads.get(key)?.p !== p || revs.get(key) !== rev) { if (url !== full) { URL.revokeObjectURL(url); boosted.delete(url) } return undefined }
+    if (again && !videoUrls.has(url)) await decode(url)
+    if (thumbLoads.get(key)?.p !== p || revs.get(key) !== rev) { if (url !== full) { URL.revokeObjectURL(url); boosted.delete(url); videoUrls.delete(url); loopClips.delete(url) } return undefined }
     thumbLoads.delete(key)
     thumbs.set(key, { rev, url })
     return url

@@ -28,7 +28,7 @@ for (const outcome of ['ready', 'failed', 'replaced']) {
     urls: new Map([[key, { rev: 1, url: full }]]), loadUrl: async () => full,
     videoUrls: new Set(), dances: new Map(), coverStills: new Map(), clipStills: new Map(),
     loopClips: new Set(), boosted: new Set(), TextDecoder, BOOST: '', THUMB_W: 400,
-    fetch: async () => ({ blob: async () => new Blob([header]) }),
+    fetch: async () => ({ blob: async () => new Blob([header]) }), headOf: async () => header,
     isKoPreview: () => false, previewEngine: () => 'three', fingerprint: async () => 'id',
     clipWidth: () => 256, keptCopy: (_, w, b, make) => make(), smallClipAway: () => clip,
     smallCopyAway: async () => 'poster', URL: { createObjectURL: data => data },
@@ -42,6 +42,32 @@ for (const outcome of ['ready', 'failed', 'replaced']) {
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(grid.thumbs.get(key)?.url, outcome === 'ready' ? 'clip' : full)
   if (outcome === 'ready') assert.equal(grid.clipStills.get('clip'), 'poster')
+}
+
+// A kept effect clip shows first, found by file and revision: the whole animation (one was 300 MB) is never read or mounted.
+{
+  const key = 'glow', full = 'animated.webp'
+  const header = new Uint8Array(21)
+  header.set(new TextEncoder().encode('VP8X'), 12)
+  header[20] = 2
+  const names = []
+  const shown = []
+  const grid = vm.createContext({
+    thumbs: new Map(), thumbLoads: new Map(), had: new Set(), revs: new Map([[key, 1]]),
+    urls: new Map([[key, { rev: 1, url: full }]]), loadUrl: async () => full,
+    catalog: { files: { [key]: ['three\\glow.webp', 7] } },
+    videoUrls: new Set(), dances: new Map(), coverStills: new Map(), clipStills: new Map(),
+    loopClips: new Set(), boosted: new Set(), TextDecoder, BOOST: '', THUMB_W: 400,
+    fetch: async () => { throw new Error('read the whole animation') }, headOf: async () => header,
+    isKoPreview: () => false, previewEngine: () => 'three', fingerprint: async () => { throw new Error('hashed') },
+    clipWidth: () => 256, keptCopy: async (name, w, b, make, still) => { names.push(name); return still ? 'poster' : 'clip' },
+    smallClipAway: () => null, smallCopyAway: async () => null, URL: { createObjectURL: data => data },
+    notify() { shown.push(grid.thumbs.get(key)?.url) }, decode: async () => {},
+  })
+  assert.equal(await vm.runInContext(thumb + "\nloadThumb('glow', 1)", grid), 'clip')
+  assert.deepEqual(names.sort(), ['effects60-three%5Cglow.webp-7', 'three%5Cglow.webp-7'])
+  assert.ok(!shown.includes(full), 'The full animation must not mount while a kept clip is read')
+  assert.equal(grid.clipStills.get('clip'), 'poster')
 }
 
 {
