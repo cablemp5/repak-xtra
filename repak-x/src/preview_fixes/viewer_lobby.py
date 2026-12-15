@@ -535,10 +535,11 @@ def named_slots(work, out, glb, mesh, mounted, dest, export_mats=True):
             lobby = mesh.endswith("_Lobby")
             donors = sorted((p for p in mounted if p != mesh and re.search(r"/Meshes/SK_\w+$", p) and p.endswith("_Lobby") == lobby), key=len)
             raw = work / "raw"
-            cached_export(work, [mesh, *donors], mounted, ".json", {"op": "export", "mode": "json"}, name="slots", out=raw)
+            ready = {m for m in (mesh, *donors) if content_file(raw, m, ".slots.json").is_file()}
+            cached_export(work, [m for m in (mesh, *donors) if m not in ready], mounted, ".json", {"op": "export", "mode": "json"}, name="slots", out=raw)
 
             def slots_of(m):
-                f = content_file(raw, m, ".json")
+                f = content_file(raw, m, ".slots.json" if m in ready else ".json")
                 obj = next((o for o in json.loads(f.read_text(encoding="utf-8")) if o.get("Type") == "SkeletalMesh"), {}) if f.exists() else {}
                 return [(s.get("MaterialSlotName"), game_ref((s.get("Material") or {}).get("ObjectPath") or "")) for s in obj.get("SkeletalMaterials") or []]
             own = slots_of(mesh)
@@ -590,8 +591,18 @@ def cached_viewer_glb(work, mesh, pkgs, out):
     c_glb = None if mesh in own else content_file(vanilla_dir(work) / "viewer_mesh", mesh, ".glb")
     if c_glb and c_glb.is_file():
         return c_glb
-    export(work, [{"op": "export", "paths": [mesh], "mode": "mesh", "mesh_format": "gltf", "mesh_materials": False}],
+    # A mod's own mesh also returns its slot references from the same load (mesh_slots, an older reader ignores it), which
+    # saves the full JSON export mesh_material_paths and named_slots would run
+    slots = content_file(out, mesh, ".slots.json")
+    kept = content_file(work / "raw", mesh, ".slots.json")
+    slots.unlink(missing_ok=True)
+    kept.unlink(missing_ok=True)
+    export(work, [{"op": "export", "paths": [mesh], "mode": "mesh", "mesh_format": "gltf", "mesh_materials": False,
+                   **({"mesh_slots": True} if mesh in own else {})}],
            name="viewer_mesh", out=out)
+    if mesh in own and slots.is_file():
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(slots, kept)
     glb = content_file(out, mesh, ".glb")
     if not glb.is_file():
         glb = next(out.rglob(mesh.rsplit("/", 1)[1] + ".glb"), None)
@@ -609,8 +620,10 @@ def cached_viewer_glb(work, mesh, pkgs, out):
 def mesh_material_paths(work, mesh, pkgs):
     """/Game/... material paths referenced by a SkeletalMesh/StaticMesh's slots (via cached UE JSON)."""
     raw = work / "raw"
-    cached_export(work, [mesh], pkgs, ".json", {"op": "export", "mode": "json"}, name="bodymesh", out=raw)
-    f = content_file(raw, mesh, ".json")
+    f = content_file(raw, mesh, ".slots.json")   # cached_viewer_glb's, when the reader returned it
+    if not f.is_file():
+        cached_export(work, [mesh], pkgs, ".json", {"op": "export", "mode": "json"}, name="bodymesh", out=raw)
+        f = content_file(raw, mesh, ".json")
     if not f.exists():
         return []
     data = json.loads(f.read_text(encoding="utf-8-sig"))
