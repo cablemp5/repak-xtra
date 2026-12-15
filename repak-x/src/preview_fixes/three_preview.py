@@ -35,18 +35,26 @@ def save_effects(folder, batch):
         out.write(b"RIFF" + bytes(4) + b"WEBP")
         out.write(chunk(b"VP8X", bytes([0x12, 0, 0, 0]) + dimensions))
         out.write(chunk(b"ANIM", bytes(6)))
-        while isinstance(batch, list):
-            if batch[:2] != [count, index] or not 2 <= count <= 7200 or not 3 <= len(batch) <= 14:
-                raise ValueError("Invalid effect batch")
-            for data in batch[2:]:
-                frame = pixels(data)
-                first = first or frame
-                changed |= frame != first
-                # 17, 16, 17 ms per three samples. Replace all pixels, including transparent ones.
-                duration = (17, 16, 17)[index % 3]
-                out.write(chunk(b"ANMF", bytes(6) + dimensions + bytes([duration, 0, 0, 2]) + frame))
-                index += 1
-            batch = json.loads(sys.stdin.readline())
+        line = "["
+        try:
+            while isinstance(batch, list):
+                if batch[:2] != [count, index] or not 2 <= count <= 7200 or not 3 <= len(batch) <= 14:
+                    raise ValueError("Invalid effect batch")
+                for data in batch[2:]:
+                    frame = pixels(data)
+                    first = first or frame
+                    changed |= frame != first
+                    # 17, 16, 17 ms per three samples. Replace all pixels, including transparent ones.
+                    duration = (17, 16, 17)[index % 3]
+                    out.write(chunk(b"ANMF", bytes(6) + dimensions + bytes([duration, 0, 0, 2]) + frame))
+                    index += 1
+                line = sys.stdin.readline()
+                batch = json.loads(line)
+        except Exception:
+            # Read through the reply that ends this draw, or the next draw would read this draw's leftover frames
+            while line.startswith("["):
+                line = sys.stdin.readline()
+            raise
         if not batch or batch.get("count") != count or index != count:
             raise ValueError((batch or {}).get("error") or "Incomplete effect loop")
         size = out.tell() - 8
