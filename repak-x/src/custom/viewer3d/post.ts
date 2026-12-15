@@ -172,8 +172,12 @@ export function postChain(renderer: InstanceType<typeof THREE.WebGPURenderer>, s
     compile: async () => {
       const r = renderer as unknown as { setRenderTarget: (t: unknown) => void; setMRT: (m: unknown) => void; compileAsync: (s: unknown, c: unknown) => Promise<void> }
       const p = scenePass as unknown as { renderTarget: unknown; getMRT: () => unknown }
+      const pipes = (renderer as unknown as { _pipelines: { getForRender: (o: unknown, p?: Promise<void>[] | null) => unknown } })._pipelines
+      const getForRender = pipes.getForRender, pending: Promise<void>[] = []
+      // compileAsync waits for each object's pipeline before starting the next, which serializes the driver's shader compiles: start them all, then wait once
+      pipes.getForRender = (o, p) => getForRender.call(pipes, o, p && pending)
       r.setRenderTarget(p.renderTarget); r.setMRT(p.getMRT())
-      try { await r.compileAsync(scene, camera) } finally { r.setMRT(null); r.setRenderTarget(null) }
+      try { await r.compileAsync(scene, camera); await Promise.all(pending) } finally { pipes.getForRender = getForRender; r.setMRT(null); r.setRenderTarget(null) }
     },
     resize: () => { reach.value = Math.max(1, renderer.getDrawingBufferSize(new THREE.Vector2()).y) / h0 },
     dispose: () => { pipeline.dispose(); targets.forEach(t => t.dispose()) },
