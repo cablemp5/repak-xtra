@@ -426,25 +426,48 @@ fn all_cached<V>(needed: &std::collections::BTreeSet<String>, cached: &std::coll
     needed.iter().all(|p| cached.contains_key(&norm(p)))
 }
 
-/// A hard link, or a copy when the volumes differ: the game's containers are too big to copy, a cached package is not
-fn link_or_copy(from: &Path, to: &Path) -> Option<()> {
+/// A hard link, or with `copy` a copy when linking fails: the game's containers are too big to copy, a cached package is not.
+/// The destination is always unlinked first and never written through, so a link into a cache cannot be changed by a later write.
+fn place(from: &Path, to: &Path, link: &dyn Fn(&Path, &Path) -> std::io::Result<()>, copy: bool) -> Option<()> {
     std::fs::create_dir_all(to.parent()?).ok()?;
-    let _ = std::fs::remove_file(to);
-    std::fs::hard_link(from, to).or_else(|_| std::fs::copy(from, to).map(|_| ())).ok()
+    if std::fs::symlink_metadata(to).is_ok() && std::fs::remove_file(to).is_err() {
+        return None;
+    }
+    link(from, to).or_else(|e| if copy { std::fs::copy(from, to).map(|_| ()) } else { Err(e) }).ok()
 }
 
-/// a container's .utoc and its .ucas parts (name.ucas, name_s1.ucas...) linked into `into`
-fn link_container(paks: &Path, utoc: &Path, into: &Path) -> Option<()> {
+fn link_or_copy(from: &Path, to: &Path) -> Option<()> {
+    place(from, to, &|a, b| std::fs::hard_link(a, b), true)
+}
+
+/// a container's .utoc and its .ucas parts (name.ucas, name_s1.ucas...) hard-linked into `into`, never copied
+fn link_container(paks: &Path, utoc: &Path, into: &Path, link: &dyn Fn(&Path, &Path) -> std::io::Result<()>) -> Option<()> {
     let stem = norm(&utoc.file_stem()?.to_string_lossy());
     for e in std::fs::read_dir(paks).ok()?.flatten() {
         let name = norm(&e.file_name().to_string_lossy());
         let Some(rest) = name.strip_prefix(&stem) else { continue };
         let part = rest.strip_suffix(".ucas").is_some_and(|p| p.is_empty() || p.strip_prefix("_s").is_some_and(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit())));
         if rest == ".utoc" || part {
-            link_or_copy(&e.path(), &into.join(e.file_name()))?;
+            place(&e.path(), &into.join(e.file_name()), link, false)?;
         }
     }
     Some(())
+}
+
+/// A new folder for one request, so no earlier request's files (or links into a cache) are ever reused.
+/// Older folders of the same kind are removed when they can be and left alone when they cannot.
+fn fresh_base(dir: &Path, name: &str) -> Option<PathBuf> {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let n = e.file_name().to_string_lossy().to_string();
+        if n == name || n.starts_with(&format!("{name}.")) {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let base = dir.join(format!("{name}.{nanos}.{}", N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    std::fs::create_dir_all(base.join("extract")).ok()?;
+    Some(base)
 }
 
 /// The mod's own packages extracted with only the game containers they need, the game's packages they import taken from the
@@ -470,10 +493,9 @@ async fn read_own(paks: &Path, generation: u64, utoc: &Path, heroes: &Path, ex: 
         }
         from.insert(key, cache.clone());
     }
-    let _ = std::fs::remove_dir_all(slim);
     std::fs::create_dir_all(slim).ok()?;
     for utoc in needed.containers.iter().chain([&paks.join("global.utoc")]) {
-        link_container(paks, utoc, slim)?;
+        link_container(paks, utoc, slim, &|a, b| std::fs::hard_link(a, b))?;
     }
     // not named Paks: the long-lived command line keeps only the whole game
     let request = VfxUatRequest { action: "extract_iostore_legacy", game_paks: Some(slim.to_string_lossy().to_string()), mod_path: Some(utoc.to_string_lossy().to_string()), output_path: Some(ex.to_string_lossy().to_string()), with_deps: Some(false), ..Default::default() };
@@ -541,14 +563,16 @@ pub async fn xtra_ko_mod(usmap_path: String, mod_path: String, colors_only: Opti
     let paks = paks(&state)?;
     // the editor's read has its own folder, so a preview reading its files at the same time keeps them
     let (dir, generation) = build_dir(&paks, &usmap_path, "");
-    let base = dir.join(if colors_only == Some(true) { "mod-open" } else { "mod" });
-    let _ = std::fs::remove_dir_all(&base);
-    let (ex, json, png) = (base.join("extract"), base.join("json"), base.join("png"));
-    std::fs::create_dir_all(&ex).map_err(|e| e.to_string())?;
-    let cached = read_own(&paks, generation, &utoc, &dir.join("hero"), &ex, &dir.join("slim")).await;
+    let name = if colors_only == Some(true) { "mod-open" } else { "mod" };
+    let mut base = fresh_base(&dir, name).ok_or("The mod's folder could not be made")?;
+    let cached = read_own(&paks, generation, &utoc, &dir.join("hero"), &base.join("extract"), &base.join("slim")).await;
     if cached.is_none() {
-        let _ = std::fs::remove_dir_all(&ex);
-        std::fs::create_dir_all(&ex).map_err(|e| e.to_string())?;
+        // the failed try may hold links into the caches: a new folder, never the same one
+        let _ = std::fs::remove_dir_all(&base);
+        base = fresh_base(&dir, name).ok_or("The mod's folder could not be made")?;
+    }
+    let (ex, json, png) = (base.join("extract"), base.join("json"), base.join("png"));
+    if cached.is_none() {
         uat(VfxUatRequest { action: "extract_iostore_legacy", game_paks: Some(paks.to_string_lossy().to_string()), mod_path: Some(utoc.to_string_lossy().to_string()), output_path: Some(ex.to_string_lossy().to_string()), with_deps: Some(true), ..Default::default() }, "Reading the mod").await?;
     }
     let from = cached.unwrap_or_default();
@@ -838,5 +862,63 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(list.len(), 2);
         assert!(list.iter().any(|h| h.id == "1026" && h.widget.ends_with("_V4")));
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("ko-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn containers_are_linked_never_copied() {
+        let (paks, slim) = (scratch("paks"), scratch("slim"));
+        for f in ["pakchunk0-WindowsClient.utoc", "pakchunk0-WindowsClient.ucas", "pakchunk0-WindowsClient_s1.ucas", "other.ucas"] {
+            std::fs::write(paks.join(f), b"container").unwrap();
+        }
+        let utoc = paks.join("pakchunk0-WindowsClient.utoc");
+        let broken = |_: &Path, _: &Path| Err(std::io::Error::other("different volume"));
+        assert!(link_container(&paks, &utoc, &slim, &broken).is_none());
+        assert_eq!(std::fs::read_dir(&slim).unwrap().count(), 0, "a failed link must not fall back to a copy");
+        assert!(link_container(&paks, &utoc, &slim, &|a, b| std::fs::hard_link(a, b)).is_some());
+        assert_eq!(std::fs::read_dir(&slim).unwrap().count(), 3);
+        let _ = (std::fs::remove_dir_all(&paks), std::fs::remove_dir_all(&slim));
+    }
+
+    #[test]
+    fn a_cached_file_is_copied_when_linking_fails() {
+        let d = scratch("copy");
+        std::fs::write(d.join("a.json"), b"cached").unwrap();
+        let broken = |_: &Path, _: &Path| Err(std::io::Error::other("different volume"));
+        assert!(place(&d.join("a.json"), &d.join("out/a.json"), &broken, true).is_some());
+        assert_eq!(std::fs::read(d.join("out/a.json")).unwrap(), b"cached");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn placing_over_a_link_never_writes_into_the_cache() {
+        let d = scratch("through");
+        let (cache, other, dest) = (d.join("cache.json"), d.join("other.json"), d.join("ex/a.json"));
+        std::fs::write(&cache, b"cached").unwrap();
+        std::fs::write(&other, b"new").unwrap();
+        assert!(link_or_copy(&cache, &dest).is_some());
+        assert!(place(&other, &dest, &|_, _| Err(std::io::Error::other("no links")), true).is_some());
+        assert_eq!(std::fs::read(&dest).unwrap(), b"new");
+        assert_eq!(std::fs::read(&cache).unwrap(), b"cached");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn each_request_gets_a_new_folder_and_old_ones_go() {
+        let d = scratch("fresh");
+        let a = fresh_base(&d, "mod").unwrap();
+        std::fs::write(a.join("extract/x"), b"1").unwrap();
+        std::fs::create_dir_all(d.join("mod-open.1")).unwrap();
+        let b = fresh_base(&d, "mod").unwrap();
+        assert_ne!(a, b);
+        assert!(!a.exists() && b.join("extract").is_dir());
+        assert!(d.join("mod-open.1").exists(), "the editor's folder is not this kind");
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
