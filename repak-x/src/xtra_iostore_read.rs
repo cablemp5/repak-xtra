@@ -797,6 +797,12 @@ impl Index {
         self.packages.contains_key(&hashed(&lookup_key(path)))
     }
 
+    /// The container that holds a package (the last one that does), None when it is not there.
+    pub(crate) fn container_of(&self, path: &str) -> Option<&Container> {
+        let &(at, _) = self.packages.get(&hashed(&lookup_key(path)))?;
+        self.containers.get(at as usize)
+    }
+
     /// The package's bytes (its package chunk), None when it is not there.
     pub(crate) fn package(&self, path: &str, key: &[u8; 32]) -> Option<Vec<u8>> {
         let &(at, entry) = self.packages.get(&hashed(&lookup_key(path)))?;
