@@ -188,7 +188,7 @@ fn class_marks_of(app: &tauri::AppHandle, paks: &Path, mods_dir: &Path, game: &s
     let before: Vec<Stamp> = utocs.iter().map(|u| crate::xtra_uat_cli::files_of(u)).collect();
     let saved: Vec<Option<Option<Marks>>> = utocs.par_iter().map(|u| crate::xtra_uat_cli::saved(u, paks).map(|l| told(l).and_then(marks_in))).collect();
     let todo: Vec<&PathBuf> = utocs.iter().zip(&saved).filter(|(_, s)| s.is_none()).map(|(u, _)| u).collect();
-    let mut read = read_marks(&todo, || !stop() && crate::xtra_vfx::background_may_run(), |at, u| {
+    let mut read = read_marks(&todo, || { crate::xtra_vfx::yield_to_preview(&|| stop() || crate::xtra_vfx::stopping()); !stop() && crate::xtra_vfx::background_may_run() }, |at, u| {
         scan_progress(app, "classes", at, todo.len(), u);
         let at = crate::xtra_uat_cli::files_of(u);
         let read = crate::xtra_uat_cli::listing_until(u, paks, &|| stop() || !crate::xtra_vfx::background_may_run())?;

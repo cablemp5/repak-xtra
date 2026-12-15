@@ -650,6 +650,7 @@ pub fn generate_mod_previews(app: AppHandle, jobs: Vec<(String, String)>, set: O
         Err("previews") => return Ok(false),
         Err(other) => return Err(busy_text(other)),
     };
+    let open = crate::xtra_vfx::preview_open();
     let paks = state.lock().unwrap().game_path.parent().map(|p| p.to_path_buf());
     let three = blender != Some(true);
     let mut cmd = generator_command(paks, !three)?;
@@ -680,7 +681,7 @@ pub fn generate_mod_previews(app: AppHandle, jobs: Vec<(String, String)>, set: O
     let mut log = std::fs::create_dir_all(previews_dir()).and_then(|_| std::fs::File::create(previews_dir().join("generator.log"))).ok();
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
     std::thread::spawn(move || {
-        let hold = hold; // the run owns the kit until its generator exits
+        let (hold, _open) = (hold, open); // the run owns the kit until its generator exits
         let mut ok = false;
         // the kit's own mappings go stale at each game update and misread changed tables; throttle checks to once per hour
         {
