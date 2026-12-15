@@ -15,7 +15,7 @@ import { ordinal, plural } from './modName'
 import { blend, forText, learn, leftText, typical } from './eta'
 import { animatedUrls, coverStills, isIdle } from './idlePause'
 import { smallClipAway, smallCopyAway } from './thumbWorker'
-import { koPreview } from './ko/koPreview'
+import { prepareKo } from './ko/koPreview'
 import { verdictOf } from './brokenMods'
 import { APP_NAME } from './edition'
 import { fixInVfxWindow } from './vfx/handoff'
@@ -688,11 +688,20 @@ const start = async (job: QueuedJob): Promise<string | null> => {
   notify()
   // KO prompt mods: the KO Editor's renderer plays theirs into an animated WebP (custom/ko/koPreview.ts), the kit the rest
   const kit: typeof jobs = []
-  for (const [dir, k] of jobs) {
-    if (run.stopping) break
-    const path = job.paths.find(p => nameKey(p) === k)!
+  const mine = run
+  // the next mod is read while this one records: one never waits on the other
+  const read = (at: number) => {
+    const k = jobs[at]?.[1], path = job.paths.find(p => nameKey(p) === k)
+    return k && path ? prepareKo(path, k, () => { if (run === mine) { run.step = 'ko'; notify() } }, Boolean(job.force)).then(ready => ({ ready }), error => ({ error })) : undefined
+  }
+  let ahead = read(0)
+  for (const [i, [dir, k]] of jobs.entries()) {
+    const got = await ahead
+    if (!got || run.stopping) break
+    ahead = read(i + 1)
     try {
-      const ko = await koPreview(path, k, () => { run.step = 'ko'; notify() }, Boolean(job.force))
+      if ('error' in got) throw got.error
+      const ko = typeof got.ready === 'function' ? await got.ready() : got.ready
       if (!ko) kit.push([dir, k])
       else {
         koKeys.add(k); localStorage.setItem(KO_KEYS, JSON.stringify([...koKeys]))

@@ -1,5 +1,5 @@
 // repakxtra: a KO prompt's Library clip as WebM: video, not an animated image, so cards start it on the shared beat (KO_BEAT)
-import { type Scene, drawClear, duration, frameFor } from './render'
+import { type Scene, drawClear, duration, frameFor, frameKey } from './render'
 import { encodeClip } from './encodeClip'
 
 const FPS = 60
@@ -12,7 +12,13 @@ export async function recordClip(scene: Scene, size: { w: number; h: number }, k
   // with alpha: the video keeps it, so the card shows its own background behind the prompt
   const ctx = c.getContext('2d')!
   const frame = frameFor(scene.core, size), length = duration(scene) + 0.5
-  const paint = (t: number) => drawClear(ctx, scene, t, size, { kills, colors, frame })
+  let drawn = ''
+  const paint = (t: number) => {
+    const key = frameKey(scene, t)
+    if (key === drawn) return // the canvas still holds exactly this frame
+    drawClear(ctx, scene, t, size, { kills, colors, frame })
+    drawn = key
+  }
   try {
     const clip = await encodeClip(ctx, size, length, paint)
     if (clip) { c.remove(); return clip }

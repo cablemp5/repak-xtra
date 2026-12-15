@@ -50,6 +50,9 @@ function stateAt(s: Scene, t: number): State {
   return st
 }
 
+/** a frame is drawn from this alone: two times with one key draw the same pixels */
+export const frameKey = (s: Scene, t: number) => { const st = stateAt(s, t); return JSON.stringify([[...st.opacity], [...st.tx], [...st.params]]) }
+
 const v2 = (v: any, d: number) => ({ x: v?.X ?? d, y: v?.Y ?? d })
 /** A panel's children back to front: a canvas panel's by their slots' ZOrder, in slot order within one. */
 const ordered = (w: KoWidget, l: Layer) => l.children
@@ -167,7 +170,9 @@ export function drawClear(ctx: CanvasRenderingContext2D, s: Scene, t: number, si
   }
   const b = read('black'), w = read('white')
   const out = ctx.createImageData(size.w, size.h), px = out.data
+  const b32 = new Uint32Array(b.buffer), w32 = new Uint32Array(w.buffer)
   for (let i = 0; i < px.length; i += 4) {
+    if (b32[i >> 2] === 0xFF000000 && w32[i >> 2] === 0xFFFFFFFF) continue // both grounds bare (little endian): opacity 0
     const a = 255 - Math.min(w[i] - b[i], w[i + 1] - b[i + 1], w[i + 2] - b[i + 2])
     if (a <= 0) continue
     const k = 255 / a

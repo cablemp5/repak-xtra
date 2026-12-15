@@ -13,8 +13,9 @@ let heroes: Promise<Hero[]> | null = null
 const VERSIONS = 'repakxtra.koPreviewVersion', CLIP = 3 // 2: encoded offline at 60 fps (record.ts), 3: draws another hero's sheets the widget uses
 const versions = (): Record<string, number> => { try { return JSON.parse(localStorage.getItem(VERSIONS) || '{}') } catch { return {} } }
 
-/** returns made, or kept when the saved one is newer and not forced; false when the kit should render it, throws on a failed KO render */
-export async function koPreview(modPath: string, key: string, onKo: () => void, force: boolean): Promise<false | 'made' | 'kept'> {
+/** reads what a KO mod's clip needs, so the next mod can read while this one records: false when the kit should render it,
+ * 'kept' when the saved one is newer and not forced, else the recording (throws on a failed KO render) */
+export async function prepareKo(modPath: string, key: string, onKo: () => void, force: boolean): Promise<false | 'kept' | (() => Promise<'made'>)> {
   if (!await invoke<boolean>('xtra_ko_is_mod', { modPath })) return false
   if (!force && versions()[key] === CLIP && await invoke<boolean>('xtra_ko_preview_fresh', { modPath, key })) return 'kept'
   const usmap = await usmapPath()
@@ -29,9 +30,11 @@ export async function koPreview(modPath: string, key: string, onKo: () => void, 
   const materials = new Map(game.scene.materials), images = new Map(game.scene.images)
   await readFiles(m, materials, images)
   const scene = makeScene(readWidget(await readAsset(m.widgetJson)), materials, images)
-  const clip = await recordClip(scene, SIZE, 4, new Map())
-  if (!clip) throw new Error('This WebView cannot record video.')
-  await invoke('xtra_ko_save_preview', new Uint8Array(await clip.arrayBuffer()), { headers: { key: encodeURIComponent(key) } })
-  try { localStorage.setItem(VERSIONS, JSON.stringify({ ...versions(), [key]: CLIP })) } catch { /* recorded again next time */ }
-  return 'made'
+  return async () => {
+    const clip = await recordClip(scene, SIZE, 4, new Map())
+    if (!clip) throw new Error('This WebView cannot record video.')
+    await invoke('xtra_ko_save_preview', new Uint8Array(await clip.arrayBuffer()), { headers: { key: encodeURIComponent(key) } })
+    try { localStorage.setItem(VERSIONS, JSON.stringify({ ...versions(), [key]: CLIP })) } catch { /* recorded again next time */ }
+    return 'made'
+  }
 }
