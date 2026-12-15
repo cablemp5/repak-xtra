@@ -4,6 +4,7 @@ mounting the game again (about 2.3 s). An older one serves every "game alone" ex
 colors, sound banks, skin tables, the "before" renders) and each mod gets its own, as before. A VFX card's game colors
 are cached per game version, so only instances no earlier card read are exported. The dance outline grows its alpha
 with numpy, the same pixels as MaxFilter in a fifteenth of the time."""
+import ctypes
 import socket
 # The bundled reader shares the app's asset tool, including single-shot list and repack calls.
 if not UAT.is_file() and os.environ.get("REPAKXTRA_UAT"):
@@ -15,6 +16,24 @@ _kit_run_spec, _kit_close_exporters = run_spec, close_exporters
 # processing on, 60 with it off: a 3D view opened after that loads the game again, 17 s instead of 4, and until then the
 # helpers hold about 3 GB). The app ends them when the game starts (stop_kept)
 KEEP_IDLE = int(v) if (v := os.environ.get("REPAKXTRA_KEEP_IDLE", "")).isdigit() else 90
+
+
+def _running(pid):
+    """Whether a process with this id is still running (true when it cannot tell: the connection then decides)."""
+    try:
+        k = ctypes.windll.kernel32
+        h = k.OpenProcess(0x1000, False, pid)   # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return False
+        code = ctypes.c_ulong()
+        ok = k.GetExitCodeProcess(h, ctypes.byref(code))
+        k.CloseHandle(h)
+        return not ok or code.value == 259   # STILL_ACTIVE
+    except Exception:
+        return True
+
+
+assert os.name != "nt" or (_running(os.getpid()) and not _running(0x7FFFFFF0))
 
 
 class _Lines:
@@ -85,6 +104,8 @@ class _Kept:
         goes to stdout as if just printed); None without a keeper that answers."""
         try:
             st = json.loads(state.read_text(encoding="utf-8"))
+            if not _running(int(st["pid"])):   # a killed keeper's port refuses only after about 2 s on Windows
+                return None
             sock = socket.create_connection(("127.0.0.1", int(st["port"])), timeout=3)
             sock.settimeout(10)
             sock.sendall((st["token"] + "\n").encode("utf-8"))
