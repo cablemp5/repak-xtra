@@ -177,7 +177,8 @@ export function postChain(renderer: InstanceType<typeof THREE.WebGPURenderer>, s
       // compileAsync waits for each object's pipeline before starting the next, which serializes the driver's shader compiles: start them all, then wait once
       pipes.getForRender = (o, p) => getForRender.call(pipes, o, p && pending)
       r.setRenderTarget(p.renderTarget); r.setMRT(p.getMRT())
-      try { await r.compileAsync(scene, camera); await Promise.all(pending) } finally { pipes.getForRender = getForRender; r.setMRT(null); r.setRenderTarget(null) }
+      // Settle every started pipeline even when compileAsync throws, so none still holds a device error scope
+      try { await r.compileAsync(scene, camera); await Promise.all(pending) } finally { pipes.getForRender = getForRender; await Promise.allSettled(pending); r.setMRT(null); r.setRenderTarget(null) }
     },
     resize: () => { reach.value = Math.max(1, renderer.getDrawingBufferSize(new THREE.Vector2()).y) / h0 },
     dispose: () => { pipeline.dispose(); targets.forEach(t => t.dispose()) },
