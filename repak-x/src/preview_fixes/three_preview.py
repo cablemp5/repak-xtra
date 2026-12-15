@@ -30,13 +30,14 @@ def save_effects(folder, batch):
 
     path = folder / "effects.webp"
     dimensions = (383).to_bytes(3, "little") + (542).to_bytes(3, "little")
-    count, index, first, changed = batch[0], 0, None, False
-    with path.open("wb") as out:
-        out.write(b"RIFF" + bytes(4) + b"WEBP")
-        out.write(chunk(b"VP8X", bytes([0x12, 0, 0, 0]) + dimensions))
-        out.write(chunk(b"ANIM", bytes(6)))
-        line = "["
-        try:
+    # The reply that ends this draw is not a list. A failure anywhere reads through it, or the next draw would read leftover frames.
+    line = "[" if isinstance(batch, list) else ""
+    try:
+        count, index, first, changed = batch[0], 0, None, False
+        with path.open("wb") as out:
+            out.write(b"RIFF" + bytes(4) + b"WEBP")
+            out.write(chunk(b"VP8X", bytes([0x12, 0, 0, 0]) + dimensions))
+            out.write(chunk(b"ANIM", bytes(6)))
             while isinstance(batch, list):
                 if batch[:2] != [count, index] or not 2 <= count <= 7200 or not 3 <= len(batch) <= 14:
                     raise ValueError("Invalid effect batch")
@@ -50,16 +51,15 @@ def save_effects(folder, batch):
                     index += 1
                 line = sys.stdin.readline()
                 batch = json.loads(line)
-        except Exception:
-            # Read through the reply that ends this draw, or the next draw would read this draw's leftover frames
-            while line.startswith("["):
-                line = sys.stdin.readline()
-            raise
-        if not batch or batch.get("count") != count or index != count:
-            raise ValueError((batch or {}).get("error") or "Incomplete effect loop")
-        size = out.tell() - 8
-        out.seek(4)
-        out.write(size.to_bytes(4, "little"))
+            if not batch or batch.get("count") != count or index != count:
+                raise ValueError((batch or {}).get("error") or "Incomplete effect loop")
+            size = out.tell() - 8
+            out.seek(4)
+            out.write(size.to_bytes(4, "little"))
+    except Exception:
+        while line.startswith("["):
+            line = sys.stdin.readline()
+        raise
     if not changed:
         path.unlink()
     return batch
@@ -114,6 +114,7 @@ def draw_preview(folder, raw=False, early=None):
             if not shown:
                 raise
             print(f"# {folder.stem}: effects skipped: {e}", file=sys.stderr, flush=True)
+            EXTRA["no_effects"] = True   # kept in its index entry so the next run records it again
             (folder / "effects.webm").unlink(missing_ok=True)
             (folder / "effects.webp").unlink(missing_ok=True)
             reply = {"savedPoster": True}
@@ -164,7 +165,7 @@ def three_character(work, targets, pkgs, out_png, bl, meshes=()):
                 # One form only: a set of forms is published together after the last one is drawn.
                 shown = work / "form-early.png"
                 shutil.copyfile(poster, shown)
-                publish(work, out_png, [out_png], [(shown, out_png)])
+                publish(work, out_png, [out_png], [(shown, out_png)], stale=False)
                 live.append(out_png)
                 print(f"PREVIEW {out_png.stem}", flush=True)
                 return True
@@ -191,12 +192,12 @@ def three_character(work, targets, pkgs, out_png, bl, meshes=()):
         finally:
             shutil.rmtree(folder, ignore_errors=True)
     moves = [(tmp, path) for tmp, path in made if tmp] + motion
-    if moves:
+    if moves or live:
         publish(work, out_png, [path for _, path in made], moves)
     return len(made)
 
 
-def publish(work, out_png, posters, moves):
+def publish(work, out_png, posters, moves, stale=True):
     # Stop takes the same lock before ending the process. Keep the previous set until all moves succeed.
     lock = acquire_lock(WORK.parent / "forms.lock")
     if lock is None:
@@ -211,12 +212,13 @@ def publish(work, out_png, posters, moves):
             os.replace(tmp, path)
             replaced.append((path, backup))
         # Remove stale effect clips for the forms we just wrote (e.g. old .webp or removed .effects.webm).
-        for png_path in posters:
-            for stale in (png_path.with_name(f"{png_path.stem}.effects.webm"), png_path.with_suffix(".webp")):
-                if stale not in published and stale.is_file():
+        # An early still keeps the previous clip, so a run that is stopped while recording leaves its last complete set.
+        for png_path in posters if stale else ():
+            for old in (png_path.with_name(f"{png_path.stem}.effects.webm"), png_path.with_suffix(".webp")):
+                if old not in published and old.is_file():
                     backup = work / f"stale-{uuid.uuid4().hex}.old"
-                    os.replace(stale, backup)
-                    replaced.append((stale, backup))
+                    os.replace(old, backup)
+                    replaced.append((old, backup))
         # Obsolete forms must also be reversible until the entire set is published.
         for path in out_png.parent.glob(f"{glob.escape(out_png.stem)}@*.*"):
             stem = path.name[:-len(".effects.webm")] if path.name.endswith(".effects.webm") else path.stem
@@ -343,6 +345,15 @@ def commit_dance(folder, image, poster):
 
 
 _kit_render_character = three_character
+_cache_hit_effects = cache_hit
+
+
+def cache_hit(last, sig, out_dir, key):
+    """A still published without the effects it should have is rendered again."""
+    return None if last.get("no_effects") else _cache_hit_effects(last, sig, out_dir, key)
+
+
+assert cache_hit({"no_effects": True, "sig": "s", "kind": "character"}, "s", None, "K") is None
 _generate = generate
 
 
