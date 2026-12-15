@@ -208,6 +208,58 @@ pub(crate) fn background_may_run() -> bool {
     ok
 }
 
+/// Preview runs a user waits for. A background scan pauses between mods while one is open, at most `cap` from the first one
+/// opening, so a scan still ends under previews that keep coming.
+#[derive(Default)]
+pub(crate) struct Busy(Mutex<(usize, Option<std::time::Instant>)>, std::sync::Condvar);
+
+impl Busy {
+    fn enter(&self) {
+        let mut s = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        s.0 += 1;
+        s.1.get_or_insert_with(std::time::Instant::now);
+    }
+
+    fn leave(&self) {
+        let mut s = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        s.0 = s.0.saturating_sub(1);
+        if s.0 == 0 {
+            s.1 = None;
+            self.1.notify_all();
+        }
+    }
+
+    /// Returns once no preview is open, `cap` is spent, or `gone` says the scan ends.
+    fn wait(&self, cap: std::time::Duration, gone: &dyn Fn() -> bool) {
+        let mut s = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        // woken when the last preview closes, and every 25 ms to ask `gone`
+        while !s.1.is_none_or(|t| t.elapsed() >= cap) && !gone() {
+            s = self.1.wait_timeout(s, std::time::Duration::from_millis(25)).unwrap_or_else(|e| e.into_inner()).0;
+        }
+    }
+}
+
+static PREVIEWS: Busy = Busy(Mutex::new((0, None)), std::sync::Condvar::new());
+
+/// Held while a preview the user asked for runs.
+pub(crate) struct PreviewOpen;
+
+pub(crate) fn preview_open() -> PreviewOpen {
+    PREVIEWS.enter();
+    PreviewOpen
+}
+
+impl Drop for PreviewOpen {
+    fn drop(&mut self) {
+        PREVIEWS.leave();
+    }
+}
+
+/// A background scan's pause before its next mod (never mid-mod) while a preview runs.
+pub(crate) fn yield_to_preview(gone: &dyn Fn() -> bool) {
+    PREVIEWS.wait(std::time::Duration::from_secs(15), gone);
+}
+
 #[derive(Default)]
 pub(crate) struct Scan {
     /// set once the Library was answered without it, so the scan ends even if a Resume comes first
@@ -1943,6 +1995,42 @@ pub async fn xtra_vfx_stale(mod_path: String, game_paks: String, files: Vec<Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_scan_yields_to_a_preview_for_at_most_the_cap_and_ends_on_cancel() {
+        use std::time::{Duration, Instant};
+        let busy = Busy::default();
+        let t = Instant::now();
+        busy.wait(Duration::from_secs(5), &|| false);
+        assert!(t.elapsed() < Duration::from_millis(100), "no preview: no pause");
+        busy.enter();
+        let t = Instant::now();
+        busy.wait(Duration::from_millis(200), &|| false);
+        assert!(t.elapsed() >= Duration::from_millis(200), "pauses while a preview runs");
+        let t = Instant::now();
+        busy.wait(Duration::from_millis(200), &|| false);
+        assert!(t.elapsed() < Duration::from_millis(100), "the cap is spent for the whole open period, so the scan goes on");
+        busy.enter();
+        busy.leave();
+        let t = Instant::now();
+        busy.wait(Duration::from_millis(200), &|| false);
+        assert!(t.elapsed() < Duration::from_millis(100), "a second preview does not restart the cap");
+        busy.leave();
+        busy.enter();
+        let (t, flag) = (Instant::now(), std::sync::atomic::AtomicBool::new(false));
+        std::thread::scope(|s| {
+            s.spawn(|| { std::thread::sleep(Duration::from_millis(100)); flag.store(true, std::sync::atomic::Ordering::SeqCst); });
+            busy.wait(Duration::from_secs(30), &|| flag.load(std::sync::atomic::Ordering::SeqCst));
+        });
+        assert!(t.elapsed() < Duration::from_secs(2), "a cancel ends the pause");
+        let t = Instant::now();
+        let busy = std::sync::Arc::new(busy);
+        let b = busy.clone();
+        let ender = std::thread::spawn(move || { std::thread::sleep(Duration::from_millis(100)); b.leave(); });
+        busy.wait(Duration::from_secs(30), &|| false);
+        ender.join().unwrap();
+        assert!(t.elapsed() < Duration::from_secs(2), "the scan resumes when the preview ends");
+    }
 
     #[test]
     fn turning_off_a_disabled_main_leaves_its_enabled_sibling_alone() {

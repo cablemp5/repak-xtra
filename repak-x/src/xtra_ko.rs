@@ -201,6 +201,7 @@ pub(crate) fn game_path(r: &str) -> String {
 /// The hero's widget with its materials and textures: JSON and PNGs, made once per game build (about 20 s).
 #[tauri::command]
 pub async fn xtra_ko_load(window: Window, usmap_path: String, widget: String, state: State<'_, Arc<Mutex<AppState>>>) -> Result<KoLoaded, String> {
+    let _open = crate::xtra_vfx::preview_open();
     let _one = ONE.lock().await;
     // the editor's loading bar: which of the three slow steps runs now (custom/ko/KoEditor.tsx)
     let step = |n: u8| { let _ = window.emit("ko-progress", n); };
@@ -533,6 +534,7 @@ pub struct KoMod {
 /// None for any other mod, which the preview kit renders; colors_only skips the texture PNGs, which the KO Editor does not need
 #[tauri::command]
 pub async fn xtra_ko_mod(usmap_path: String, mod_path: String, colors_only: Option<bool>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Option<KoMod>, String> {
+    let _open = crate::xtra_vfx::preview_open();
     let _one = ONE.lock().await;
     let Some((utoc, assets)) = mod_assets(&mod_path).await else { return Ok(None) };
     if !is_ko_only(&assets) {
