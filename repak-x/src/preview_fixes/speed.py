@@ -211,16 +211,33 @@ def paks_stamp(cfg):
     return max((f.stat().st_mtime for f in paks.iterdir() if f.is_file()), default=0) if paks.is_dir() else 0
 
 
+def _game_exporter(exe, text):
+    """The exporter serving this game config: the one the last run left mounted, when there is one and the game has not
+    changed since (a patched game: a new one)."""
+    config = WORK / "_game" / (hashlib.sha1(text.encode()).hexdigest()[:16] + ".json")
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text(text, encoding="utf-8")
+    return kept([str(exe), "--serve", str(config)], {"REPAKXTRA_GAME": str(paks_stamp(json.loads(text)))}, merge=True)
+
+
+def start_exporter(cfg):
+    """--warm (xtra_previews.rs warm_preview_reader): the exporter started with the game alone and handed to its keeper
+    at once, still mounting, so the app's warm-up ends in under a second and the next run's first export waits only for
+    what is left of the mount. One already kept is only touched, which restarts its idle time."""
+    text = json.dumps({k: v for k, v in cfg.items() if k != "extra_paks"}, sort_keys=True)
+    proc = _game_exporter(CUE, text)
+    if isinstance(proc, _Kept):
+        proc.release()
+    else:   # no keeper: nothing would hold it for the next run
+        stop(proc)
+
+
 def _shared_exporter(exe, text):
     key = (str(exe), text)
     s = _SHARED.get(key)
     if s and s["server"][0].poll() is None:
         return s
-    config = WORK / "_game" / (hashlib.sha1(text.encode()).hexdigest()[:16] + ".json")
-    config.parent.mkdir(parents=True, exist_ok=True)
-    config.write_text(text, encoding="utf-8")
-    # the one the last run left mounted, when there is one and the game has not changed since (a patched game: a new one)
-    proc = kept([str(exe), "--serve", str(config)], {"REPAKXTRA_GAME": str(paks_stamp(json.loads(text)))}, merge=True)
+    proc = _game_exporter(exe, text)
     q = queue.Queue()
 
     def pump():

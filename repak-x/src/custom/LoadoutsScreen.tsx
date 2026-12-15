@@ -25,7 +25,7 @@ import { type Spot, playFlip, snapshotCards, useCardDrag } from './cardDrag'
 import { prepareMedia, putMedia } from './loadoutMedia'
 import { plural } from './modName'
 import { type OnOff, OnOffFilter, readOnOff } from './ModStateFilter'
-import { PreviewsUnavailable, dismissPreviewSummary, generateAllLoadouts, loadoutHasPreview, loadoutsTake, stopPreviews, usePreviewFailureToast, usePreviewsAvailable, usePreviewBatch, usePreviewStage, usePreviewSummary, usePreviewVersion } from './previews'
+import { PreviewsUnavailable, dismissPreviewSummary, generateAllLoadouts, loadoutHasPreview, loadoutsTake, stopPreviews, usePreviewFailureToast, usePreviewsAvailable, usePreviewBatch, usePreviewStage, usePreviewSummary, usePreviewVersion, warmPreviews } from './previews'
 import {
   type Loadout, type Mod, OTHER, OTHER_LABEL, addGroup, captureKey, changesToTurnOff, changesToTurnOn, deleteGroup, displayName, duplicateLoadout, groupKey,
   inGroup, isActive, modKey, moveGroup, moveLoadout, movedBeside, nextLoadoutName, openLoadout, patchLoadout, placeLoadout, placed, readLoadouts, renameGroup,
@@ -673,6 +673,7 @@ function LoadoutsHome(p: LoadoutProps) {
             <button type="button" className="lo-text-btn" disabled={loadouts.length === 0 && !batch} aria-haspopup={batch || withPreview > 0 ? 'menu' : undefined}
               aria-expanded={batch || withPreview > 0 ? genMenu : undefined}
               title={batch ? `Generating previews for ${batch.name}` : 'Render a preview for every loadout, one after another (each card shows its progress)'}
+              onPointerEnter={warmPreviews} onFocus={warmPreviews}
               onClick={() => (batch || withPreview > 0 ? setGenMenu(v => !v) : generate('all'))}>
               {batch
                 ? <span className="lo-gen-label t-shimmer-all"><WandSparkles size={14} />{batch.jobs > 1 ? `Generating preview ${batch.job} of ${batch.jobs}` : 'Generating preview'}</span>

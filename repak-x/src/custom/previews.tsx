@@ -179,6 +179,14 @@ let available = false
 export const refreshPreviewsAvailable = () => invoke<boolean>('previews_available').then(v => { available = v; notify() }).catch(() => undefined)
 refreshPreviewsAvailable()
 export const usePreviewsAvailable = () => useSyncExternalStore(subscribe, () => available)
+let warmedAt = -Infinity
+/** Starts the preview reader ahead of a likely Generate (its control in view or pointed at, an install that will get a
+ *  preview), so the first export skips most of the game's 2 to 3 s mount. Never at launch, at most every 20 s, quiet. */
+export const warmPreviews = () => {
+  if (!available || running() || performance.now() - warmedAt < 20_000) return
+  warmedAt = performance.now()
+  void invoke('warm_preview_reader', { blender: blenderPreviews() }).catch(() => undefined)
+}
 let lastRev = 0 // one counter for every key, so a key deleted and rendered again never gets back a revision it had
 listen<string>('mod-preview-draw', async ({ payload: key }) => {
   if (!/^draw-[a-f0-9]{32}$/.test(key)) return
@@ -925,6 +933,12 @@ export function ModPreview({ path, categories = [] }: { path: string; categories
   useEffect(() => setThreeD(false), [key])
   const can3d = use3dPossible(key, usePreviewVersion()) && shows3d(categories) // a mesh, retexture, or material mod
   usePrepare3d(can3d, key, [path], null)
+  const unmade = canGenerate && !hasPreview(key)
+  useEffect(() => { // its Generate preview in view for a second: likely the next click
+    if (!unmade) return
+    const t = setTimeout(warmPreviews, 1000)
+    return () => clearTimeout(t)
+  }, [key, unmade])
   return (
     <div className="detail-section mod-preview">
       {threeD && <div className="mod-preview-frame is-3d"><Viewer3D viewKey={key} paths={[path]} name={modStem(path.split(/[\\/]/).pop()!).replace(/_\d+_P$/i, '')} /></div>}
@@ -937,7 +951,7 @@ export function ModPreview({ path, categories = [] }: { path: string; categories
       {!canGenerate && <div className="mod-preview-bar"><PreviewsUnavailable className="mod-preview-btn" /></div>}
       {canGenerate && <div className="mod-preview-bar">
         {(can3d || threeD) && <Rotate3DButton on={threeD} hasImage={Boolean(url)} onClick={() => setThreeD(v => !v)} className="mod-preview-btn" />}
-        <button type="button" className="mod-preview-btn" disabled={busy}
+        <button type="button" className="mod-preview-btn" disabled={busy} onPointerEnter={warmPreviews} onFocus={warmPreviews}
           onClick={() => (queued ? unqueue(id) : ask(alert, { paths: [path], name: key, force: Boolean(url) }))}
           title={queued ? 'Remove from the preview queue' : running() ? `Queue it: previews for ${run.name} are generating` : 'Render this mod on its character in the lobby look (about 10 to 40 seconds)'}>
           {queued ? <X size={14} /> : running() && !busy ? <ListPlus size={14} /> : <WandSparkles size={14} />}
@@ -1011,7 +1025,7 @@ export function GeneratePreviewsButton({ paths, set, name, className = 'btn-ghos
     )
   }
   return (
-    <button type="button" className={className} disabled={n === 0} onClick={() => ask(alert, job)}
+    <button type="button" className={className} disabled={n === 0} onClick={() => ask(alert, job)} onPointerEnter={warmPreviews} onFocus={warmPreviews}
       title={run.summary ? `Last run: ${run.summary}` : again ? `Render this loadout's previews again (${previewsTake(n)})` : `Render previews for these ${n} mods (${previewsTake(n)})`}>
       <WandSparkles size={16} />
       <span className="bulk-btn-label">{text}</span>

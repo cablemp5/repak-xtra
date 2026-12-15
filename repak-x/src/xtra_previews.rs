@@ -755,6 +755,32 @@ pub fn generate_mod_previews(app: AppHandle, jobs: Vec<(String, String)>, set: O
     Ok(true)
 }
 
+/// starts the preview reader with the game mounted on the user's intent (a generate control, an install that will get a
+/// preview), so the click's first export skips most of the 2 to 3 s mount; the kit hands it to its keeper and the next run
+/// reuses it. Quiet: busy, missing, or with the game running, nothing starts
+#[tauri::command]
+pub async fn warm_preview_reader(blender: Option<bool>, state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<(), String> {
+    if crate::is_game_process_running() || app_usmap().is_none() {
+        return Ok(()); // without the app's mappings the run downloads them first and mounts with those
+    }
+    let paks = state.lock().unwrap().game_path.parent().map(|p| p.to_path_buf());
+    tauri::async_runtime::spawn_blocking(move || {
+        let Ok(_hold) = crate::xtra_viewer::reserve_waiting("prepare") else { return };
+        let three = blender != Some(true);
+        let Ok(mut cmd) = generator_command(paks, !three) else { return };
+        if three {
+            cmd.env("REPAKXTRA_DRAW", "three").env_remove("REPAKXTRA_BLENDER");
+        }
+        cmd.arg("--out").arg(previews_dir().join(if three { "three" } else { "blender" })).arg("--warm");
+        cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        if prepare_reader(&mut cmd).is_ok() {
+            let _ = cmd.spawn().and_then(|mut c| c.wait());
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 /// removes the work folders a stopped run left, only while no generator holds its lock, so a manual run's folders stay
 /// The cache (repacked mods, game renders) stays, since it makes the next run fast
 pub(crate) fn sweep_stale_work() {

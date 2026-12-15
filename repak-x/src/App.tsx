@@ -88,7 +88,7 @@ import { installedReleaseNotes } from './custom/releaseNotes'
 import { APP_NAME } from './custom/edition'
 import FirstRun from './custom/FirstRun' // repakxtra: first-launch setup
 import { installDroppedKit } from './custom/previewKit'
-import { refreshPreviewsAfterRename } from './custom/previews' // repakxtra: reload preview cache after a Special (!) rename
+import { refreshPreviewsAfterRename, warmPreviews } from './custom/previews' // repakxtra: reload preview cache after a Special (!) rename
 import { useGlobalTooltips } from './hooks/useGlobalTooltips'
 import { useAprilFools } from './hooks/useAprilFools'
 import Switch from './components/ui/Switch'
@@ -3562,6 +3562,7 @@ function App() {
     const modsWithSettings = sent.filter(m => m.enabled !== false) // repakxtra: left-out archive mods go to the backend only, to be skipped
     setPanel('install', false)
     window.dispatchEvent(new Event('repakxtra-install-started')) // repakxtra: Install was pressed, the first-run tour starts now (FirstRun.tsx)
+    if (ticket.job?.preview) warmPreviews() // repakxtra: the reader mounts the game while the install runs
     // Deliberately not cleared: the startup diagnostics above are exactly the
     // context a failed install needs, and wiping them here meant a bug report
     // never contained them. The user can still clear the drawer by hand.

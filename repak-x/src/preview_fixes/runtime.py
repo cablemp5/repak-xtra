@@ -13,6 +13,10 @@ runtime = Path(__file__).resolve().parent
 prepare = "--prepare" in sys.argv
 if prepare:
     sys.argv.remove("--prepare")
+# --warm (xtra_previews.rs warm_preview_reader): only the exporter is started (speed.py start_exporter), the kit's main never runs
+warm = "--warm" in sys.argv
+if warm:
+    sys.argv.remove("--warm")
 original = kit / "previews" / "mod_previews.py"
 draw_three = os.environ.get("REPAKXTRA_DRAW") == "three"
 viewer_mode = "--viewer" in sys.argv
@@ -598,11 +602,13 @@ if not _cache_file.is_file() or (not skip_blender_patch and not (patched.is_file
         if not _cache_file.is_file():
             raise
     _prune_cache(_cache_dir, _cache_file)
-_mod_name = "__main__" if __name__ == "__main__" else f"_mod_previews_{_fp}"
+_mod_name = "__main__" if __name__ == "__main__" and not warm else f"_mod_previews_{_fp}"
 _spec = importlib.util.spec_from_file_location(_mod_name, _cache_file)
 _mod = importlib.util.module_from_spec(_spec)
 _mod.__file__ = str(original)
 _mod.runtime = runtime
 _spec.loader.exec_module(_mod)
-if __name__ != "__main__":
+if warm:
+    _mod.start_exporter(_mod.cue_config())
+elif __name__ != "__main__":
     globals().update(_mod.__dict__)
