@@ -936,6 +936,7 @@ export function ModPreview({ path, categories = [] }: { path: string; categories
   const unmade = canGenerate && !hasPreview(key)
   useEffect(() => { // its Generate preview in view for a second: likely the next click
     if (!unmade) return
+    // oxlint-disable-next-line no-restricted-globals -- a real delay: a mod only passed over never starts the reader
     const t = setTimeout(warmPreviews, 1000)
     return () => clearTimeout(t)
   }, [key, unmade])
