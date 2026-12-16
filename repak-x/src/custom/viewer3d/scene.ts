@@ -658,13 +658,16 @@ export async function createViewer(host: HTMLElement | null, key: string, still:
       if (pool) pool.onLost = finish
       else void (renderer.backend as { device?: { lost?: Promise<unknown> } }).device?.lost?.then(finish)
     })
-    // Three updates skinned meshes once per display frame. Offline encoding draws several poses per frame.
-    const paint = dance && preview?.poster ? (dt: number) => {
-      check()
+    // Three redraws the scene pass and skinned meshes once per display frame. Offline encoding draws several frames per display frame.
+    const nextFrame = () => {
       const frame = renderer._nodes?.nodeFrame
       if (!frame?.update) throw new Error('Offline animation unavailable')
       frame.update()
       renderer.info.frame = frame.frameId
+    }
+    const paint = dance && preview?.poster ? (dt: number) => {
+      check()
+      nextFrame()
       dance.update(dt)
       post!.render()
       return renderer.domElement
@@ -681,6 +684,7 @@ export async function createViewer(host: HTMLElement | null, key: string, still:
         camera.updateProjectionMatrix()
         post!.resize()
       }
+      nextFrame()
       timer.value = seconds
       post!.render()
       return renderer.domElement
