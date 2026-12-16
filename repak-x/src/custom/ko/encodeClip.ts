@@ -4,11 +4,26 @@ const FPS = 60
 /** A turn of the event loop that a hidden or minimized window does not throttle (its timers wait up to a second). */
 const yieldNow = () => new Promise<void>(r => { const c = new MessageChannel(); c.port1.onmessage = () => r(); c.port2.postMessage(0) })
 
+const vp8 = (size: { w: number; h: number }): VideoEncoderConfig => ({ codec: 'vp8', width: size.w, height: size.h, framerate: FPS, bitrate: 4_000_000, alpha: 'discard' })
+const support = new Map<string, Promise<boolean>>()
+/** Whether this WebView encodes the clip. The first answer takes about 1 s, so a caller can ask early, while it reads. */
+export function encoderSupported(size: { w: number; h: number }): Promise<boolean> {
+  if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined') return Promise.resolve(false)
+  const key = `${size.w}x${size.h}`
+  let p = support.get(key)
+  if (!p) {
+    p = VideoEncoder.isConfigSupported(vp8(size)).then(r => Boolean(r.supported), () => false)
+    p.then(ok => { if (!ok) support.delete(key) }) // asked again next time, as before
+    support.set(key, p)
+  }
+  return p
+}
+
 /** rendered offline so a busy window never drops frames; WebCodecs cannot keep alpha, so color and alpha are two VP8 streams */
 export async function encodeClip(ctx: CanvasRenderingContext2D | null, size: { w: number; h: number }, length: number, paint: (t: number) => void | Promise<Uint8ClampedArray>, dance = false, resume?: () => Promise<void>): Promise<Blob | null> {
   if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined') return null
-  const config: VideoEncoderConfig = { codec: 'vp8', width: size.w, height: size.h, framerate: FPS, bitrate: 4_000_000, alpha: 'discard' }
-  if (!(await VideoEncoder.isConfigSupported(config).catch(() => null))?.supported) return null
+  const config = vp8(size)
+  if (!await encoderSupported(size)) return null
   const made: { color: EncodedVideoChunk[]; alpha: EncodedVideoChunk[] } = { color: [], alpha: [] }
   let failed: unknown = null
   const encoder = (into: EncodedVideoChunk[], bitrate: number) => {

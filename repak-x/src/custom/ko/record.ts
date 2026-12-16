@@ -10,7 +10,7 @@ export async function recordClip(scene: Scene, size: { w: number; h: number }, k
   c.style.cssText = 'position:fixed;left:-10000px;top:0;pointer-events:none' // a stream is only drawn from a canvas in the page
   document.body.appendChild(c)
   // with alpha: the video keeps it, so the card shows its own background behind the prompt
-  const ctx = c.getContext('2d')!
+  const ctx = c.getContext('2d', { willReadFrequently: true })! // every frame is read back for the encoder
   const frame = frameFor(scene.core, size), length = duration(scene) + 0.5
   let drawn = ''
   const paint = (t: number) => {

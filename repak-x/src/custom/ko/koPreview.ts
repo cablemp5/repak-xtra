@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { readWidget } from './model'
 import { makeScene } from './render'
 import { recordClip } from './record'
+import { encoderSupported } from './encodeClip'
 import { readAsset } from './export'
 import { type Hero, loadHero, readFiles, usmapPath } from './load'
 
@@ -18,11 +19,14 @@ const versions = (): Record<string, number> => { try { return JSON.parse(localSt
 export async function prepareKo(modPath: string, key: string, onKo: () => void, force: boolean): Promise<false | 'kept' | (() => Promise<'made'>)> {
   if (!await invoke<boolean>('xtra_ko_is_mod', { modPath })) return false
   if (!force && versions()[key] === CLIP && await invoke<boolean>('xtra_ko_preview_fresh', { modPath, key })) return 'kept'
+  void encoderSupported(SIZE)
   const usmap = await usmapPath()
+  // the hero list is read beside the mod, not after it
+  const list = heroes ??= invoke<Hero[]>('xtra_ko_heroes', { usmapPath: usmap }).catch(e => { heroes = null; throw e })
+  list.catch(() => undefined) // awaited below, unless the mod's read fails first
   const m = await invoke<{ hero: string; widgetJson: string; materials: [string, string][]; textures: [string, string][] } | null>('xtra_ko_mod', { usmapPath: usmap, modPath })
   if (!m) throw new Error('This KO prompt mod could not be read.')
-  heroes ??= invoke<Hero[]>('xtra_ko_heroes', { usmapPath: usmap }).catch(e => { heroes = null; throw e })
-  const hero = (await heroes).find(h => h.id === m.hero)
+  const hero = (await list).find(h => h.id === m.hero)
   if (!hero) return false
   onKo()
   const game = await loadHero(hero, usmap, () => undefined)

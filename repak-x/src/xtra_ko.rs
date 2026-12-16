@@ -139,10 +139,7 @@ fn version(widget: &str) -> u32 {
 /// Every hero with a KO prompt in the installed game, by name.
 #[tauri::command]
 pub async fn xtra_ko_heroes(usmap_path: String, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Vec<KoHero>, String> {
-    let paks = paks(&state)?;
-    // warms the file index while a hero is picked, so the first hero's load does not wait about 6 s for it
-    tauri::async_runtime::spawn(crate::xtra_vfx::xtra_vfx_warm(paks.to_string_lossy().into_owned()));
-    list_heroes(&paks, &usmap_path).await
+    list_heroes(&paks(&state)?, &usmap_path).await
 }
 
 async fn list_heroes(paks: &Path, usmap_path: &str) -> Result<Vec<KoHero>, String> {

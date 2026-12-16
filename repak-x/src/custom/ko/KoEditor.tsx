@@ -180,6 +180,8 @@ function Editor({ onInstall, onReplace, alert, blocked, shown }: KoEditorProps &
   // the heroes the installed game has, read once the page is first shown
   useEffect(() => {
     let on = true
+    // the first hero's load skips about 6 s of file index; only the editor warms, a warm holds a Library KO preview's read
+    void invoke('xtra_tool_warm').catch(() => {})
     usmapPath().then(u => { if (!on) return null; setUsmap(u); setInit(i => ({ step: 'Finding the heroes in your game files', at: i?.at ?? Date.now() })); return invoke<Hero[]>('xtra_ko_heroes', { usmapPath: u }) })
       .then(list => { if (on && list) { setHeroes(list); setHeroId(id => (id && list.some(h => h.id === id) ? id : list[0]?.id ?? null)) } })
       .catch(e => on && setListError(String(e)))
