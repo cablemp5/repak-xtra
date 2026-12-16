@@ -151,7 +151,7 @@ function session(available = true, early = false) {
     available, FAILED: 'failed', SET_FAILED: 'set failed', APP_NAME: 'test', KO_KEYS: 'ko',
     localStorage: { getItem: k => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, v), removeItem: k => storage.delete(k) },
     jobId: j => j.set ?? j.paths.join(), nameKey: p => p.split('/').at(-1), keysOf: j => j.paths,
-    prepareKo: async () => false, warmDraw() {}, invoke: async (command, args) => { calls.push({ command, args }); if (early && command === 'generate_mod_previews') vm.runInContext('if (asking) earlyDone = true', context); return true },
+    prepareKo: async () => false, invoke: async (command, args) => { calls.push({ command, args }); if (early && command === 'generate_mod_previews') vm.runInContext('if (asking) earlyDone = true', context); return true },
     play() {}, learn() {}, showPreviewCover() {}, verdictOf() {}, syncPreviewList() { context.refreshes++ }, refreshes: 0,
     useEffect: fn => cleanups.push(fn()), plural: (n, word) => `${n} ${word}`, previewSetKey: n => `loadout-${n}`,
     alert: { info: (...args) => { toasts.push(args); return 1 }, dismissAlert() {}, error() {}, warning() {} },

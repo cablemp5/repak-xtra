@@ -186,10 +186,12 @@ export const warmPreviews = () => {
   if (!available || running() || performance.now() - warmedAt < 20_000) return
   warmedAt = performance.now()
   void invoke('warm_preview_reader', { blender: blenderPreviews() }).catch(() => undefined)
-  warmDraw()
 }
-/** The shaders of recent draws compile while the generator exports (viewer3d/gpuWarm.ts). */
-const warmDraw = () => { if (!blenderPreviews()) void import('./viewer3d/gpuWarm').then(m => m.warmPipelines()).catch(() => undefined) }
+/** A still's or a dance's recent shaders compile from its first export stage on, ahead of its draw (viewer3d/gpuWarm.ts). */
+const warmDraw = (stage: string) => {
+  const draw = stage === 'export' ? 'still' : stage === 'clips' ? 'dance' : null
+  if (draw && !generatingWithBlender) void import('./viewer3d/gpuWarm').then(m => m.warmPipelines(draw)).catch(() => undefined)
+}
 let lastRev = 0 // one counter for every key, so a key deleted and rendered again never gets back a revision it had
 listen<string>('mod-preview-draw', async ({ payload: key }) => {
   if (!/^draw-[a-f0-9]{32}$/.test(key)) return
@@ -216,6 +218,7 @@ listen<string>('mod-preview-ready', e => {
 }).catch(() => undefined)
 listen<string>('mod-preview-stage', e => { // what the generator is doing now (previewStages.ts)
   if (!active || run.step === e.payload) return
+  warmDraw(e.payload)
   run.step = e.payload
   notify()
 }).catch(() => undefined)
@@ -742,7 +745,6 @@ const start = async (job: QueuedJob): Promise<string | null> => {
     return null
   }
   run.step = undefined
-  warmDraw()
   try {
     asking = true
     earlyDone = null

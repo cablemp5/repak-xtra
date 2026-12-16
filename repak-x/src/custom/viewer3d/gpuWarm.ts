@@ -13,13 +13,17 @@ type Device = {
   lost: Promise<unknown>
 }
 type Kind = 'render' | 'compute'
+/** The kind of draw a pipeline was made for: a warm-up makes only that kind's, the others' compiles would hold up the GPU */
+export type Draw = 'still' | 'dance'
+type Recipe = { kind: Kind; draw: Draw }
 
-const STORE = 'preview-pipelines-1'
+const STORE = 'preview-pipelines-2'
 const PATH = '/pipelines'
-const KEEP = 160 // about six skin draws
+const KEEP = 80 // per kind of draw: about two skin draws
 
 const codes = new Map<string, string>() // code hash -> WGSL
-const recipes = new Map<string, Kind>() // descriptor JSON (modules as code hashes) -> kind, oldest first
+const recipes = new Map<string, Recipe>() // descriptor JSON (modules as code hashes), oldest first
+let drawing: Draw = 'still'
 let loaded: Promise<void> | null = null
 let raw: Device | null = null
 const made = new Set<string>()
@@ -35,18 +39,24 @@ function load() {
   return loaded ??= (async () => {
     const saved = await (await caches.open(STORE)).match(PATH)
     if (!saved) return
-    const store = await saved.json() as { codes: Record<string, string>; recipes: [string, Kind][] }
+    const store = await saved.json() as { codes: Record<string, string>; recipes: [string, Recipe][] }
     for (const [h, code] of Object.entries(store.codes)) if (!codes.has(h)) codes.set(h, code)
     const fresh = [...recipes]
     recipes.clear()
-    for (const [json, kind] of [...store.recipes, ...fresh]) { recipes.delete(json); recipes.set(json, kind) }
+    for (const [json, r] of [...store.recipes, ...fresh]) { recipes.delete(json); recipes.set(json, r) }
   })().catch(() => undefined)
+}
+
+/** The newest KEEP recipes of each kind of draw, oldest first. */
+const kept = () => {
+  const count = new Map<Draw, number>()
+  return [...recipes].reverse().filter(([, r]) => { const n = (count.get(r.draw) ?? 0) + 1; count.set(r.draw, n); return n <= KEEP }).reverse()
 }
 
 /** Saves the recipes of recent draws for the next launch. */
 export async function savePipelines() {
   await load()
-  const list = [...recipes].slice(-KEEP)
+  const list = kept()
   const used = new Set(list.flatMap(([json]) => [...json.matchAll(/"\$code":"(\w+)"/g)].map(m => m[1]!)))
   await (await caches.open(STORE)).put(PATH, new Response(JSON.stringify({ codes: Object.fromEntries([...codes].filter(([h]) => used.has(h))), recipes: list })))
 }
@@ -87,8 +97,8 @@ function record(device: Device) {
     })
     if (!known) return
     recipes.delete(json)
-    recipes.set(json, kind)
-    if (recipes.size > KEEP * 2) recipes.delete(recipes.keys().next().value!)
+    recipes.set(json, { kind, draw: drawing })
+    if (recipes.size > KEEP * 4) recipes.delete(recipes.keys().next().value!)
   }
   for (const [name, kind] of [['createRenderPipeline', 'render'], ['createRenderPipelineAsync', 'render'],
     ['createComputePipeline', 'compute'], ['createComputePipelineAsync', 'compute']] as const) {
@@ -114,15 +124,16 @@ export const gpuDevice = () => sharedDevice ??= (async () => {
   return device
 })().catch(() => { sharedDevice = null; return undefined })
 
-/** Makes the recorded pipelines this device has not made yet, newest first, without waiting for their compiles. */
-export async function warmPipelines() {
+/** Makes `draw`'s recorded pipelines not made yet, newest first, unawaited, and files the next ones made under `draw`. */
+export async function warmPipelines(draw: Draw) {
+  drawing = draw
   await Promise.all([load(), gpuDevice()])
   const device = raw
   if (!device) return
   const modules = new Map<string, object>()
   device.pushErrorScope('validation')
-  for (const [json, kind] of [...recipes].reverse()) {
-    if (made.has(json)) continue
+  for (const [json, { kind, draw: was }] of [...recipes].reverse()) {
+    if (was !== draw || made.has(json)) continue
     made.add(json)
     const d = rebuild(device, json, modules)
     if (d) void (kind === 'render' ? device.createRenderPipelineAsync(d) : device.createComputePipelineAsync(d)).then(p => { held.push(p) }, () => undefined)
