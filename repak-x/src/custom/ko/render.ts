@@ -157,18 +157,25 @@ export type DrawOptions = { kills: number; colors: Map<string, string>; focus?: 
 const srgb = (c: number) => Math.round(255 * Math.min(1, Math.max(0, c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055)))
 
 const grounds: Partial<Record<'black' | 'white', CanvasRenderingContext2D>> = {}
+const BOTH_GROUNDS = 'black and white grounds'
 /** transparent by drawing over black and over white: additive layers need a ground, and a glow's brightness becomes its opacity */
 export function drawClear(ctx: CanvasRenderingContext2D, s: Scene, t: number, size: { w: number; h: number }, o: DrawOptions) {
-  const read = (ground: 'black' | 'white') => {
-    let g = grounds[ground]
+  const ground = (k: 'black' | 'white') => {
+    let g = grounds[k]
     if (!g || g.canvas.width !== size.w || g.canvas.height !== size.h) {
       const c = document.createElement('canvas'); c.width = size.w; c.height = size.h
-      g = grounds[ground] = c.getContext('2d', { willReadFrequently: true })!
+      g = grounds[k] = c.getContext('2d', { willReadFrequently: true })!
     }
-    draw(g, s, t, size, { ...o, checker: false, ground })
-    return g.getImageData(0, 0, size.w, size.h).data
+    return g
   }
-  const b = read('black'), w = read('white')
+  const gb = ground('black'), gw = ground('white')
+  // one pass draws both grounds, so each layer's tinted sheet (drawImage's scratch) is made once, not once per ground
+  const both = new Proxy(gb, {
+    get: (c, k) => { const v = (c as any)[k]; return typeof v === 'function' ? (...a: unknown[]) => { (gw as any)[k](...a); return (gb as any)[k](...a) } : v },
+    set: (_, k, v) => { (gb as any)[k] = k === 'fillStyle' && v === BOTH_GROUNDS ? 'black' : v; (gw as any)[k] = k === 'fillStyle' && v === BOTH_GROUNDS ? 'white' : v; return true },
+  })
+  draw(both, s, t, size, { ...o, checker: false, ground: BOTH_GROUNDS })
+  const b = gb.getImageData(0, 0, size.w, size.h).data, w = gw.getImageData(0, 0, size.w, size.h).data
   const out = ctx.createImageData(size.w, size.h), px = out.data
   const b32 = new Uint32Array(b.buffer), w32 = new Uint32Array(w.buffer)
   for (let i = 0; i < px.length; i += 4) {
