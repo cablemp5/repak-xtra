@@ -81,7 +81,7 @@ for (const outcome of ['ready', 'failed', 'replaced']) {
       return new Promise(resolve => replies.push({ blender, resolve }))
     },
     blenderPreviews: () => saved.blender, blender: true, revs: new Map(), lastRev: 0,
-    notify() {}, dropCached() {}, setPreviewSounds() {}, listed: false,
+    notify() {}, dropCached() {}, setPreviewSounds() {}, listed: false, nextRedraw() {},
   })
   vm.runInContext(catalogCode, saved)
   const refresh = () => vm.runInContext('syncPreviewList()', saved)
@@ -115,7 +115,8 @@ for (const outcome of ['ready', 'failed', 'replaced']) {
 
 const names = new Set(`queue active generatingWithBlender batchDone run runPaths version listeners notify subscribe current leftArmed leftSaved leftPending LEFT_KEY
 readLeft unfinished saveLeft armLeft running generatePreviews refuse start startNext finish stop usePreviewFailureToast
-resuming retryAt tries RETRY_MS TRIES retryLater launched asking earlyDone gaveUp batchStart`.split(/\s+/))
+resuming retryAt tries RETRY_MS TRIES retryLater launched asking earlyDone gaveUp batchStart settle
+REDRAW_AFTER_MS REDRAW_RETRY_MS redrawWanted redrawTried redrawArmed redrawAt redrawTimer redrawIfOlderLook nextRedraw redrawRefused`.split(/\s+/))
 const declarations = ast.statements.filter(n => names.has(n.name?.text) || n.declarationList?.declarations.some(d => names.has(d.name.text)))
 assert.equal(declarations.length, names.size, 'Every queue declaration must be exercised')
 const code = ts.transpileModule(declarations.map(n => n.getText(ast).replace(/^export /, '')).join('\n'), {
@@ -142,23 +143,25 @@ assert.deepEqual(startsAt, [2], 'intro plays once, then only the dance loops')
 const KEY = 'repakxtra.previewQueue'
 const storage = new Map()
 const job = n => ({ paths: [`C:/zz/${n}.pak`], name: n, force: true })
+const clock = { now: 0 }
 function session(available = true, early = false) {
-  const calls = [], toasts = [], cleanups = []
+  const calls = [], toasts = [], cleanups = [], sounds = []
   const context = vm.createContext({
+    window: { setTimeout: () => 1 }, performance: { now: () => clock.now }, olderLook: new Set(), isKoPreview: () => false, took: true,
     blenderPreviews: () => storage.get('repakxtra.show.blender-previews') === '1',
     revs: new Map(), lastRev: 1, dropCached() {}, previewFiles: {}, reread: new Map(),
     console, Date, setTimeout: () => 0, pending: new Set(), outcome: new Map(), failureListeners: new Set(), warnListeners: new Set(), koKeys: new Set(),
     available, FAILED: 'failed', SET_FAILED: 'set failed', APP_NAME: 'test', KO_KEYS: 'ko',
     localStorage: { getItem: k => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, v), removeItem: k => storage.delete(k) },
     jobId: j => j.set ?? j.paths.join(), nameKey: p => p.split('/').at(-1), keysOf: j => j.paths,
-    prepareKo: async () => false, invoke: async (command, args) => { calls.push({ command, args }); if (early && command === 'generate_mod_previews') vm.runInContext('if (asking) earlyDone = true', context); return true },
-    play() {}, learn() {}, showPreviewCover() {}, verdictOf() {}, syncPreviewList() { context.refreshes++ }, refreshes: 0,
+    prepareKo: async () => false, invoke: async (command, args) => { calls.push({ command, args }); if (early && command === 'generate_mod_previews') vm.runInContext('if (asking) earlyDone = true', context); return command !== 'generate_mod_previews' || context.took },
+    play: cue => sounds.push(cue), learn() {}, showPreviewCover() {}, verdictOf() {}, syncPreviewList() { context.refreshes++ }, refreshes: 0,
     useEffect: fn => cleanups.push(fn()), plural: (n, word) => `${n} ${word}`, previewSetKey: n => `loadout-${n}`,
     alert: { info: (...args) => { toasts.push(args); return 1 }, dismissAlert() {}, error() {}, warning() {} },
   })
   vm.runInContext(code, context)
   const run = text => vm.runInContext(text, context)
-  return { calls, toasts, run, mount: () => run('usePreviewFailureToast(alert)'), flush: async () => { await Promise.resolve(); await Promise.resolve() } }
+  return { calls, toasts, sounds, context, run, mount: () => run('usePreviewFailureToast(alert)'), flush: async () => { await Promise.resolve(); await Promise.resolve() } }
 }
 const saved = () => JSON.parse(storage.get(KEY) ?? 'null')
 let s = session()
@@ -267,4 +270,55 @@ s = session()
 s.mount()
 await s.run(`generatePreviews(${JSON.stringify({ ...job('quiet'), quiet: true })})`)
 assert.equal(saved(), null)
-console.log('Preview queue: restart, a generator left running, startup race, unavailable kit, remount, counts, stop, failure, completion, invalid data, and quiet jobs passed')
+
+// A preview drawn in an older look redraws in the background: never in the first minute, unseen, giving way to a click, once a session
+{
+  const s = session()
+  s.mount()
+  const kit = () => s.calls.filter(c => c.command === 'generate_mod_previews')
+  const ask = n => s.run(`redrawIfOlderLook(['C:/zz/${n}.pak'], ${JSON.stringify(job(n))})`)
+  s.context.olderLook.add('C:/zz/old.pak')
+  clock.now = 1000
+  ask('old')
+  await s.flush()
+  assert.equal(kit().length, 0, 'nothing redraws at launch')
+  clock.now = 61_000
+  s.run('nextRedraw()')
+  await s.flush()
+  assert.deepEqual([kit().length, kit()[0].args.background, kit()[0].args.force], [1, true, false])
+  assert.equal(s.run('running()'), false, 'a redraw is not a run the user sees')
+  await s.run(`generatePreviews(${JSON.stringify(job('mine'))})`)
+  assert.ok(s.calls.some(c => c.command === 'cancel_mod_previews'), 'a Generate ends the redraw')
+  assert.equal(kit().length, 1)
+  s.run('finish(false)')
+  await s.flush()
+  assert.deepEqual([kit().length, kit()[1].args.jobs[0][1], kit()[1].args.background], [2, 'mine.pak', false], 'the Generate goes first')
+  assert.equal(s.run('running()'), true)
+  s.run('pending.clear(); run.made = 1; finish(true)')
+  s.run('nextRedraw()')
+  await s.flush()
+  assert.equal(kit().length, 3, 'the redraw that gave way runs after it')
+  const sounds = s.sounds.length
+  s.run('finish(false)')
+  assert.equal(s.sounds.length, sounds, 'a failed redraw is silent')
+  assert.equal(s.run('run.summary'), '1 made', 'the last run the user asked for keeps its line')
+  assert.equal(s.context.outcome.size, 0, 'and its mod shows no failure')
+  ask('old')
+  s.run('nextRedraw()')
+  await s.flush()
+  assert.equal(kit().length, 3, 'a failed redraw is not tried again this session')
+  s.context.olderLook.add('C:/zz/busy.pak')
+  s.context.took = false
+  ask('busy')
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual([kit().length, s.run('active'), s.context.outcome.size], [4, false, 0], 'a busy reader refuses quietly')
+  s.context.took = true
+  s.run('nextRedraw()')
+  await s.flush()
+  assert.equal(kit().length, 4, 'and the redraw waits a while')
+  s.run('redrawAt = 0; nextRedraw()')
+  await s.flush()
+  assert.equal(kit().length, 5)
+  assert.equal(saved(), null, 'redraws never enter the saved queue')
+}
+console.log('Preview queue: restart, a generator left running, startup race, unavailable kit, remount, counts, stop, failure, completion, invalid data, quiet jobs, and redraws passed')

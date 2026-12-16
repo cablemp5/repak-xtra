@@ -82,6 +82,7 @@ pub fn busy_text(who: &str) -> String {
         "texcheck" => "The preview kit is checking textures. Try again in a moment.", // repakxtra
         "viewer" | "prepare" => "The 3D model is being prepared. Try again in a moment.", // repakxtra
         "rename" => "Another mod is updating its previews. Try again in a moment.", // repakxtra
+        "redraw" => "A saved preview is being redrawn in the current look. Try again in a moment.",
         _ => "This PC is being checked for previews. Try again in a moment.",
     }
     .into()
@@ -379,7 +380,44 @@ fn delete_sets(dir: &Path, keys: &[String]) -> usize {
 /// The asset protocol scope in tauri.conf.json must cover this folder
 #[tauri::command(async)]
 pub fn list_preview_files(blender: Option<bool>) -> serde_json::Value {
-    catalog(&previews_dir(), blender == Some(true))
+    let root = previews_dir();
+    let mut listed = catalog(&root, blender == Some(true));
+    let stale = three_look().zip(listed["files"].as_object()).map(|(look, files)| stale_previews(&root, files, look));
+    if let Some(stale) = stale { listed["stale"] = stale.into(); }
+    listed
+}
+
+/// The fingerprint runtime.py adds to the kit's VERSION for Three.js previews (its `revision`). Raise both together when
+/// the Three.js look changes: saved previews with an older stamp then redraw when they come into view (previews.tsx)
+const THREE_REVISION: u64 = 10009;
+
+/// The look stamp a Three.js preview drawn now carries in its signature: the kit's VERSION plus THREE_REVISION.
+fn three_look() -> Option<u64> {
+    let kit = std::fs::File::open(generator(false)?.join("previews/mod_previews.py")).ok()?;
+    BufReader::new(kit).lines().take(400).map_while(Result::ok)
+        .find_map(|l| l.strip_prefix("VERSION = ")?.split(|c: char| !c.is_ascii_digit()).next()?.parse::<u64>().ok())
+        .map(|v| v + THREE_REVISION)
+}
+
+/// A character render drawn in an older look: its stamp (the signature's first field) is older than `look`, or unreadable.
+/// Other kinds (dances, icons, sounds) and failed renders keep their look, so they never redraw for it
+fn drawn_in_older_look(kind: Option<&str>, sig: Option<&str>, sep: char, look: u64) -> bool {
+    if kind.is_some_and(|k| k != "character") { return false }
+    sig.and_then(|s| s.split(sep).next()?.parse::<u64>().ok()).map_or(true, |stamp| stamp < look)
+}
+
+/// The shown Three.js previews (a family's first key) drawn in an older look; Blender previews never are.
+fn stale_previews(root: &Path, files: &serde_json::Map<String, serde_json::Value>, look: u64) -> Vec<String> {
+    let read = |p: PathBuf| std::fs::read_to_string(p).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).unwrap_or_default();
+    let mut indexes = std::collections::HashMap::new();
+    files.iter().filter(|(key, file)| file[3] == "three" && family(key) == key.as_str()).filter(|(key, file)| {
+        let dir = root.join(file[0].as_str().unwrap_or_default()).parent().map(Path::to_path_buf).unwrap_or_default();
+        if key.starts_with("loadout-") {
+            return drawn_in_older_look(None, read(dir.join(format!("{key}.json")))["sig"].as_str(), '|', look);
+        }
+        let entry = &indexes.entry(dir.clone()).or_insert_with(|| read(dir.join("index.json")))[key.as_str()];
+        drawn_in_older_look(entry["kind"].as_str(), entry["sig"].as_str(), ':', look)
+    }).map(|(key, _)| key.clone()).collect()
 }
 
 fn family(key: &str) -> &str {
@@ -641,16 +679,22 @@ fn draw_preview(app: &AppHandle, key: &str, child: &mut std::process::Child, lin
 /// renders the picked mods one after another, replacing existing ones; a loadout's mods render once together; unchanged ones are reused unless forced
 /// Returns Ok(false) when this app already runs one; progress arrives as the mod-preview-* events
 #[tauri::command(async)]
-pub fn generate_mod_previews(app: AppHandle, jobs: Vec<(String, String)>, set: Option<String>, force: Option<bool>, blender: Option<bool>, state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<bool, String> {
+pub fn generate_mod_previews(app: AppHandle, jobs: Vec<(String, String)>, set: Option<String>, force: Option<bool>, blender: Option<bool>, background: Option<bool>, state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<bool, String> {
     if let Some(bad) = jobs.iter().map(|(_, k)| k).chain(set.iter()).find(|k| !valid_key(k)) {
         return Err(format!("Invalid preview key: {bad}"));
     }
-    let hold = match crate::xtra_viewer::reserve_waiting("previews") { // repakxtra: waits out a background texture check
+    // background: a redraw of a preview in an older look, which gives way to anything else and never runs beside the game
+    let background = background == Some(true);
+    if background && crate::is_game_process_running() {
+        return Ok(false);
+    }
+    let hold = match crate::xtra_viewer::reserve_waiting(if background { "redraw" } else { "previews" }) { // repakxtra: waits out a background texture check
         Ok(h) => h,
+        Err(_) if background => return Ok(false),
         Err("previews") => return Ok(false),
         Err(other) => return Err(busy_text(other)),
     };
-    let open = crate::xtra_vfx::preview_open();
+    let open = (!background).then(crate::xtra_vfx::preview_open);
     let paks = state.lock().unwrap().game_path.parent().map(|p| p.to_path_buf());
     let three = blender != Some(true);
     let mut cmd = generator_command(paks, !three)?;
@@ -1209,6 +1253,33 @@ mod tests {
         assert!(hook.contains("'        wwise_export(work, steps, cfg)\\n'") && hook.contains("(runtime / \"wwise_refresh.py\")"));
         assert!(include_str!("preview_fixes/wwise_refresh.py").contains("def wwise_export(work, steps, cfg):"));
         assert!(include_str!("xtra_previews.rs").contains(&format!("(\"wwise_refresh.py\", include_str!(\"preview_fixes/{}.py\"))", "wwise_refresh")));
+    }
+
+    #[test]
+    fn older_look_three_previews_are_stale_and_blender_ones_never() {
+        assert!(include_str!("preview_fixes/runtime.py").contains(&format!("revision = {THREE_REVISION} if draw_three")), "the stamp the kit writes");
+        assert!(drawn_in_older_look(Some("character"), Some("6:1:2"), ':', 7), "old stamp");
+        assert!(drawn_in_older_look(None, None, ':', 7) && drawn_in_older_look(Some("character"), Some(""), ':', 7), "missing stamp");
+        assert!(!drawn_in_older_look(Some("character"), Some("7:1:2"), ':', 7), "current stamp");
+        assert!(!drawn_in_older_look(Some("anim"), Some("6:1"), ':', 7) && !drawn_in_older_look(Some("error: x"), Some("7:1"), ':', 7));
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        for folder in ["three", "blender"] {
+            let dir = root.join(folder);
+            std::fs::create_dir(&dir).unwrap();
+            for name in ["Old.png", "Unlisted.png", "Now.png", "Dance.webp", "Failed.png", "Both.png", "Old@2.png", "loadout-a.png", "loadout-b.png"] {
+                std::fs::write(dir.join(name), folder).unwrap();
+            }
+            std::fs::write(dir.join("index.json"), r#"{"Old":{"sig":"6:1","kind":"character"},"Now":{"sig":"7:1","kind":"character"},
+                "Dance":{"sig":"6:1","kind":"anim"},"Failed":{"sig":"7:1","kind":"error: draw"},"Both":{"sig":"6:1","kind":"character"}}"#).unwrap();
+            std::fs::write(dir.join("loadout-a.json"), r#"{"sig":"6|/Game/Mesh|Old=6:1"}"#).unwrap();
+            std::fs::write(dir.join("loadout-b.json"), r#"{"sig":"7|/Game/Mesh|Now=7:1"}"#).unwrap();
+        }
+        std::fs::remove_file(root.join("three/Both.png")).unwrap();
+        let stale = |blender| { let c = catalog(root, blender); stale_previews(root, c["files"].as_object().unwrap(), 7) };
+        assert_eq!(stale(false), ["Old", "Unlisted", "loadout-a"], "Both shows its Blender preview");
+        assert!(stale(true).is_empty(), "a Blender preview never redraws");
     }
 
     #[test]

@@ -12,7 +12,7 @@ import { COVERS, type Cover, type Loadout, type Mod, captureKey, coverFills, dis
 import { ModName, ordinal } from './modName'
 import { predecode, revealOnLoad, SwapText } from './motion'
 import { isIdle } from './idlePause'
-import { BeatVideo, cachedPreviewUrl, clipStill, formKeys, hasPreview, isBoosted, isDecoded, isKoPreview, isLoopClip, isVideoPreview, noPreviewPossible, previewMade, previewEngine, previewSetKey, previewsListed, readyPreview, useCovers, usePreviewStage, usePreviewsAvailable, usePreviewState, usePreviewUrl, usePreviewVersion } from './previews'
+import { BeatVideo, cachedPreviewUrl, clipStill, formKeys, hasPreview, isBoosted, isDecoded, isKoPreview, isLoopClip, isOlderLook, redrawLoadoutIfOlderLook, isVideoPreview, noPreviewPossible, previewMade, previewEngine, previewSetKey, previewsListed, readyPreview, useCovers, usePreviewStage, usePreviewsAvailable, usePreviewState, usePreviewUrl, usePreviewVersion } from './previews'
 import { isEmoteAnim, playEmoteSound, stopEmoteSound, useEmoteSound, webpSeconds } from './emoteSound'
 import { Dance, dances, warmDance, type Player } from './viewer3d/Dance'
 import { useVerdict } from './brokenMods'
@@ -155,6 +155,14 @@ export function CardMedia({ p, l, className = '', title, onClick, onRemoveImage,
   // picking Text goes straight into its field, the cursor in it ready to type (also when the field was already showing)
   const captionRef = useRef<HTMLTextAreaElement>(null)
   useEffect(() => { if (typing) captionRef.current?.focus() }, [typing, cover])
+  const older = cover === 'preview' && [previewSetKey(l.id), ...previewNames].some(isOlderLook)
+  useEffect(() => { // a preview drawn in an older look redraws once its card is in view
+    const card = picture.current
+    if (!older || !card) return
+    const seen = new IntersectionObserver(entries => { if (entries.some(e => e.isIntersecting)) { seen.disconnect(); redrawLoadoutIfOlderLook(l, p.mods) } })
+    seen.observe(card)
+    return () => seen.disconnect()
+  }, [older, l, p.mods])
   const pick = (c: Cover) => { setTyping(c === 'text'); setIndex(0); target.current = 0; slideAtById.delete(l.id); if (l.cover !== c) patchLoadout(l.id, { cover: c }) }
   const tint = l.captionColor ? { '--cap': l.captionColor } as React.CSSProperties : undefined
   // an emote with a sound: hover restarts the clip and plays the sound once it is on screen; paging ends both

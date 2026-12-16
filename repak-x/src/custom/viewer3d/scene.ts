@@ -461,12 +461,12 @@ export async function createViewer(host: HTMLElement | null, key: string, still:
     const skin = /\/Characters\/(\d+)\/(\d+)\//.exec(model.target ?? model.mesh ?? '')
     const sky: RigLight[] = skin && skin[2] !== skin[1] + '001' ? [{ name: 'sky', kind: 'hemisphere', color: [1, 1, 1], groundColor: [0.1458, 0.139, 0.142], intensity: 0.4775 }] : []
     const rig = [...(Array.isArray(rigData) && rigData.length ? rigData : RIG), ...sky].map(l => {
-      // a rim light lights no surface: it only draws its band on the edges facing it, as the game does (post.ts showRim)
+      // a rim light also draws its band on the edges facing it (post.ts showRim). Stills and clips keep the studio lamps in its place
       if (l.kind === 'directional' && /rim/i.test(l.name ?? '')) {
         const to = new THREE.Vector3(-1, 0, 0).applyQuaternion(new THREE.Quaternion().fromArray(l.quaternion ?? [0, 0, 0, 1])).normalize()
         // color capped at full strength and scaled 0.75: the game's bands read at about 0.6 of the light's color on screen
         bands.push({ to, dir: uniform(to.clone()), color: l.color.map(c => c * Math.min(l.intensity, 1) * 0.75) })
-        return null
+        if (preview) return null
       }
       const color = new THREE.Color().setRGB(l.color[0], l.color[1], l.color[2], THREE.LinearSRGBColorSpace)
       if (l.kind === 'hemisphere') {
@@ -647,13 +647,16 @@ export async function createViewer(host: HTMLElement | null, key: string, still:
       if (pool) pool.onLost = finish
       else void (renderer.backend as { device?: { lost?: Promise<unknown> } }).device?.lost?.then(finish)
     })
-    // Three updates skinned meshes once per display frame. Offline encoding draws several poses per frame.
-    const paint = dance && preview?.poster ? (dt: number) => {
-      check()
+    // Three redraws the scene pass and skinned meshes once per display frame. Offline encoding draws several frames per display frame.
+    const nextFrame = () => {
       const frame = renderer._nodes?.nodeFrame
       if (!frame?.update) throw new Error('Offline animation unavailable')
       frame.update()
       renderer.info.frame = frame.frameId
+    }
+    const paint = dance && preview?.poster ? (dt: number) => {
+      check()
+      nextFrame()
       dance.update(dt)
       post!.render()
       return renderer.domElement
@@ -670,6 +673,7 @@ export async function createViewer(host: HTMLElement | null, key: string, still:
         camera.updateProjectionMatrix()
         post!.resize()
       }
+      nextFrame()
       timer.value = seconds
       post!.render()
       return renderer.domElement
@@ -793,7 +797,7 @@ async function dress(root: InstanceType<typeof THREE.Object3D>, matOf: (name: st
       const [baseMap, normal, orm, emissive, spec, cube, cubeMask, rimMask, shadow, opacity, shift] = await Promise.all([
         tex(base, true), tex(pick(t, ['Normal', 'PM_Normals'], /Normal/i, /_N$/), false, true), tex(pick(t, ['ORM', 'MRO'], /ORM|MRA/i, /_ORM$/), false),
         tex(pick(t, ['Emissive', 'PM_Emissive'], /Emissive/i, /_E$/), true), tex(t.SpecularTexture ?? t.PM_SpecularMasks, !!t.SpecularTexture && !fabricGlow(m)), tex(t.CubeMap_Tex, true),
-        tex(t.CubeMap_Mask, false), tex(t.RimLightMask, false), tex(t['ShadowColor(UV1)'] ?? t.ShadowColor, true, false, 1),
+        tex(t.CubeMap_Mask, true), tex(t.RimLightMask, false), tex(t['ShadowColor(UV1)'] ?? t.ShadowColor, true, false, 1),
         tex(t.OpacityMask ?? t.OpacityTexture, false), tex(t.SpecularShift, false, false, 2),
       ]) as never[]
       // BaseTint multiplies the base color: a gray one at full strength, a colored one at half (the kit's values)

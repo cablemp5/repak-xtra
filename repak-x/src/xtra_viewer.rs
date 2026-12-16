@@ -272,8 +272,8 @@ fn run_kit(who: &'static str, extra: &str, jobs: &[(String, String)], set: Optio
 pub(crate) fn reserve_waiting(who: &'static str) -> Result<crate::xtra_previews::Hold, &'static str> {
     use std::sync::atomic::Ordering;
     // a background prepare gets the kit now or not at all: never ahead of a waiting click, never stopping a texture check
-    if who == "prepare" {
-        return if WAITERS.load(Ordering::SeqCst) > 0 { Err("prepare") } else { crate::xtra_previews::reserve(who) };
+    if who == "prepare" || who == "redraw" {
+        return if WAITERS.load(Ordering::SeqCst) > 0 { Err(who) } else { crate::xtra_previews::reserve(who) };
     }
     // someone else (a click) is waiting: the texture check steps aside instead of taking its next batch first
     if who == "texcheck" && WAITERS.load(Ordering::SeqCst) > 0 {
@@ -300,8 +300,13 @@ pub(crate) fn reserve_waiting(who: &'static str) -> Result<crate::xtra_previews:
                 }
                 std::thread::sleep(std::time::Duration::from_millis(200))
             }
-            // a click waits its turn behind the default skin's background export, instead of failing
-            Err("viewer" | "prepare") if who != "texcheck" && std::time::Instant::now() < until => std::thread::sleep(std::time::Duration::from_millis(200)),
+            // a click waits its turn behind the default skin's background export, and ends a background redraw (its old preview stays)
+            Err(busy @ ("viewer" | "prepare" | "redraw")) if who != "texcheck" && std::time::Instant::now() < until => {
+                if busy == "redraw" && !stopped {
+                    stopped = crate::xtra_previews::cancel_mod_previews().is_ok();
+                }
+                std::thread::sleep(std::time::Duration::from_millis(200))
+            }
             other => {
                 if stopped {
                     let _ = std::fs::remove_file(&stop); // only the Stop this click wrote, before its own run starts
@@ -320,7 +325,7 @@ fn reserve_texcheck(wanted: &dyn Fn() -> bool) -> Result<crate::xtra_previews::H
             return Err("texcheck");
         }
         match reserve("texcheck") {
-            Err("texcheck") if wanted() && std::time::Instant::now() < until => std::thread::sleep(std::time::Duration::from_millis(200)),
+            Err("texcheck" | "redraw") if wanted() && std::time::Instant::now() < until => std::thread::sleep(std::time::Duration::from_millis(200)),
             other => return other,
         }
     }

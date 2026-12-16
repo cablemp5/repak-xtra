@@ -502,8 +502,9 @@ def _build_patched():
     # the setting must not render every preview again
     # (10001: painted galaxy skins, flow lines and their animation. 10002: blueprint skins, galaxy masks and sprites, borrowed
     # idles, no shell outline: cached previews and before pictures render again once. 10003: mesh swaps fitted to another
-    # body keep their own proportions in the lobby pose, borrowed_pose.py)
-    revision = 10008 if draw_three else 10003
+    # body keep their own proportions in the lobby pose, borrowed_pose.py. Three.js 10009: metal trims reflect as in game,
+    # glow loops move every frame. xtra_previews.rs THREE_REVISION matches it, so older Three.js stills redraw in view)
+    revision = 10009 if draw_three else 10003
     source = re.sub(r"(?m)^VERSION = (\d+)", lambda m: "VERSION = " + str(int(m[1]) + revision), source, count=1)
     # Phase 1 & 2 pre-draw optimizations: hard-link instead of byte-copy, widen repacked cache,
     # gate kit's import-time self-check, parallelize cold mod listings, share 3d-base for vanilla,
