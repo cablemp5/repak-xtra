@@ -24,6 +24,11 @@ export async function prepareKo(modPath: string, key: string, onKo: () => void, 
   // the hero list is read beside the mod, not after it
   const list = heroes ??= invoke<Hero[]>('xtra_ko_heroes', { usmapPath: usmap }).catch(e => { heroes = null; throw e })
   list.catch(() => undefined) // awaited below, unless the mod's read fails first
+  // its hero from the file list alone: the game's prompt loads while the mod is read (loadHero shares that read below)
+  void invoke<string | null>('xtra_ko_mod_hero', { modPath }).then(async id => {
+    const h = (await list).find(x => x.id === id)
+    if (h) await loadHero(h, usmap, () => undefined)
+  }).catch(() => undefined)
   const m = await invoke<{ hero: string; widgetJson: string; materials: [string, string][]; textures: [string, string][] } | null>('xtra_ko_mod', { usmapPath: usmap, modPath })
   if (!m) throw new Error('This KO prompt mod could not be read.')
   const hero = (await list).find(h => h.id === m.hero)
@@ -33,9 +38,10 @@ export async function prepareKo(modPath: string, key: string, onKo: () => void, 
   // the mod's widget (its colors and timing) with its own textures and materials over the game's
   const materials = new Map(game.scene.materials), images = new Map(game.scene.images)
   await readFiles(m, materials, images)
-  const scene = makeScene(readWidget(await readAsset(m.widgetJson)), materials, images)
+  const asset = await readAsset(m.widgetJson)
+  const scene = makeScene(readWidget(asset), materials, images)
   return async () => {
-    const clip = await recordClip(scene, SIZE, 4, new Map())
+    const clip = await recordClip(scene, SIZE, 4, new Map(), asset)
     if (!clip) throw new Error('This WebView cannot record video.')
     await invoke('xtra_ko_save_preview', new Uint8Array(await clip.arrayBuffer()), { headers: { key: encodeURIComponent(key) } })
     try { localStorage.setItem(VERSIONS, JSON.stringify({ ...versions(), [key]: CLIP })) } catch { /* recorded again next time */ }

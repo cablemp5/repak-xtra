@@ -4,6 +4,7 @@ import { listen } from '@tauri-apps/api/event'
 import { type Material, readMaterial, readWidget } from './model'
 import { type Images, type Scene, KO_FONT, makeScene } from './render'
 import { readAsset } from './export'
+import './koFont.css' // the kill text's face, for the editor and the Library's KO previews (a worker loads its own, clipWorker.ts)
 import { APP_NAME } from '../edition'
 
 export type Hero = { id: string; name: string; widget: string }

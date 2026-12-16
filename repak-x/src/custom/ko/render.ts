@@ -1,6 +1,5 @@
 // repakxtra: draws a KO prompt at any moment; approximate where the game uses its own materials, so for judging colors, not a capture
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import './koFont.css'
 import { type Animation, type KoWidget, type Layer, type Material, type Rgba, evaluate, linearOf, runtimeColor, siteKey } from './model'
 
 export type Rect = { x: number; y: number; w: number; h: number }
@@ -65,10 +64,14 @@ export const KO_BEAT = 3.5
 export const KO_FONT = 'Refrigerator KO' // ko.css: the game's kill text face, Refrigerator Deluxe Heavy
 const TEXT_FONT = (size: number) => `${size}px "${KO_FONT}", Geist, sans-serif`
 const TEXT_SQUEEZE = 1 // the face is narrow itself
+/** A canvas: the page's, or an offscreen one in a worker (custom/ko/clipWorker.ts) */
+const canvas = (w: number, h: number): HTMLCanvasElement | OffscreenCanvas | null =>
+  typeof document !== 'undefined' ? Object.assign(document.createElement('canvas'), { width: w, height: h }) : typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(w, h) : null
+const context = (c: HTMLCanvasElement | OffscreenCanvas | null, o?: CanvasRenderingContext2DSettings) => c?.getContext('2d', o) as CanvasRenderingContext2D | null ?? null
 let measure: CanvasRenderingContext2D | null = null
 /** The text's size as drawn: what a scale box fits. */
 function textBox(word: string, size: number) {
-  measure ??= typeof document !== 'undefined' ? document.createElement('canvas').getContext('2d') : null
+  measure ??= context(canvas(300, 150))
   if (!measure) return { x: size * 2.6, y: size }
   measure.font = TEXT_FONT(size)
   const m = measure.measureText(word)
@@ -163,8 +166,7 @@ export function drawClear(ctx: CanvasRenderingContext2D, s: Scene, t: number, si
   const ground = (k: 'black' | 'white') => {
     let g = grounds[k]
     if (!g || g.canvas.width !== size.w || g.canvas.height !== size.h) {
-      const c = document.createElement('canvas'); c.width = size.w; c.height = size.h
-      g = grounds[k] = c.getContext('2d', { willReadFrequently: true })!
+      g = grounds[k] = context(canvas(size.w, size.h), { willReadFrequently: true })!
     }
     return g
   }
@@ -275,8 +277,7 @@ const opaqueCache = new WeakMap<object, boolean>()
 function opaque(img: CanvasImageSource & { width: number; height: number }) {
   let v = opaqueCache.get(img)
   if (v === undefined) {
-    const c = document.createElement('canvas'); c.width = 32; c.height = 32
-    const x = c.getContext('2d', { willReadFrequently: true })!
+    const x = context(canvas(32, 32), { willReadFrequently: true })!
     x.drawImage(img, 0, 0, 32, 32)
     const d = x.getImageData(0, 0, 32, 32).data
     v = true
@@ -286,7 +287,7 @@ function opaque(img: CanvasImageSource & { width: number; height: number }) {
   return v
 }
 
-const scratch = typeof document !== 'undefined' ? document.createElement('canvas') : null
+const scratch = canvas(300, 150)
 function drawImage(ctx: CanvasRenderingContext2D, s: Scene, l: Layer, r: Rect, op: number, params: Record<string, number> | undefined,
   swapRef: number | undefined, color: (w: string, p: string, b: Rgba | undefined) => Rgba) {
   const ref = swapRef ? s.w.resolve(swapRef) : l.brush
@@ -311,7 +312,7 @@ function drawImage(ctx: CanvasRenderingContext2D, s: Scene, l: Layer, r: Rect, o
   const [sx, sy, sw, sh] = mask ? [0, 0, img.width, img.height] : frame(img.width, img.height)
   const W = Math.max(1, Math.round(Math.min(sw, 1024))), H = Math.max(1, Math.round(sh * (W / sw)))
   if (scratch.width !== W || scratch.height !== H) { scratch.width = W; scratch.height = H }
-  const sc = scratch.getContext('2d')!
+  const sc = context(scratch)!
   // the shape: the textures are white, their alpha is the shape (a mask cuts it further)
   sc.globalAlpha = 1; sc.globalCompositeOperation = 'copy'; sc.drawImage(img, sx, sy, sw, sh, 0, 0, W, H)
   if (mask) { const [mx, my, mw, mh] = frame(mask.width, mask.height); sc.globalCompositeOperation = 'destination-in'; sc.drawImage(mask, mx, my, mw, mh, 0, 0, W, H) }

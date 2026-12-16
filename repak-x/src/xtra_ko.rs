@@ -26,14 +26,19 @@ pub(crate) fn paks(state: &State<'_, Arc<Mutex<AppState>>>) -> Result<PathBuf, S
 /// per game files (any part of any container rewritten, even to the same size), USMAP and `kind`, so other files never hand
 /// out stale results and two USMAPs never purge each other's folder. With the generation the reader must have opened.
 fn build_dir(paks: &Path, usmap: &str, kind: &str) -> (PathBuf, u64) {
-    let g = crate::xtra_iostore_read::generation_hash(&crate::xtra_iostore_read::game_stamps(paks));
-    let dir = root().join(format!("{kind}{g:016x}-{}", crate::xtra_vfx::usmap_hash(usmap)));
+    let (dir, g) = dir_of(paks, usmap, kind);
     if let Ok(entries) = std::fs::read_dir(root()) {
         for e in entries.flatten().filter(|e| e.path() != dir && e.file_name().to_string_lossy().starts_with("logos-") == kind.starts_with("logos-")) {
             let _ = std::fs::remove_dir_all(e.path());
         }
     }
     (dir, g)
+}
+
+/// build_dir's folder without the sweep, for a look that takes no lock
+fn dir_of(paks: &Path, usmap: &str, kind: &str) -> (PathBuf, u64) {
+    let g = crate::xtra_iostore_read::generation_hash(&crate::xtra_iostore_read::game_stamps(paks));
+    (root().join(format!("{kind}{g:016x}-{}", crate::xtra_vfx::usmap_hash(usmap))), g)
 }
 
 pub(crate) async fn uat(request: VfxUatRequest<'_>, what: &str) -> Result<serde_json::Value, String> {
@@ -199,7 +204,6 @@ pub(crate) fn game_path(r: &str) -> String {
 #[tauri::command]
 pub async fn xtra_ko_load(window: Window, usmap_path: String, widget: String, state: State<'_, Arc<Mutex<AppState>>>) -> Result<KoLoaded, String> {
     let _open = crate::xtra_vfx::preview_open();
-    let _one = ONE.lock().await;
     // the editor's loading bar: which of the three slow steps runs now (custom/ko/KoEditor.tsx)
     let step = |n: u8| { let _ = window.emit("ko-progress", n); };
     // case-insensitive: the game's file lists and a patch can spell a folder differently
@@ -208,7 +212,10 @@ pub async fn xtra_ko_load(window: Window, usmap_path: String, widget: String, st
     }
     let paks = paks(&state)?;
     let stem = widget.rsplit('/').next().unwrap_or("widget").to_string();
-    let base = build_dir(&paks, &usmap_path, "").0.join("hero").join(&stem);
+    // a finished cache is only read, so it never waits for a mod's read under way
+    let cached = dir_of(&paks, &usmap_path, "").0.join("hero").join(&stem).join(".done").exists();
+    let _one = if cached { None } else { Some(ONE.lock().await) };
+    let base = if cached { dir_of(&paks, &usmap_path, "") } else { build_dir(&paks, &usmap_path, "") }.0.join("hero").join(&stem);
     let (ex, json, png) = (base.join("extract"), base.join("json"), base.join("png"));
     let done = base.join(".done");
     if !done.exists() {
@@ -314,6 +321,12 @@ pub(crate) fn ko_only_files(files: &[String]) -> bool {
 #[tauri::command]
 pub async fn xtra_ko_is_mod(mod_path: String) -> bool {
     mod_assets(&mod_path).await.is_some_and(|(_, assets)| is_ko_only(&assets))
+}
+
+/// A KO-only mod's hero id from its file list alone, so its hero loads while the mod itself is read
+#[tauri::command]
+pub async fn xtra_ko_mod_hero(mod_path: String) -> Option<String> {
+    portrait_hero(&mod_assets(&mod_path).await?.1)
 }
 
 fn portrait_hero(assets: &[String]) -> Option<String> {

@@ -1,11 +1,67 @@
 // repakxtra: a KO prompt's Library clip as WebM: video, not an animated image, so cards start it on the shared beat (KO_BEAT)
 import { type Scene, drawClear, duration, frameFor, frameKey } from './render'
 import { encodeClip } from './encodeClip'
+import type { Asset } from './model'
+import type { ClipInit } from './clipWorker'
 
 const FPS = 60
 
-/** one play at full speed, then a rest; falls back to a realtime recorder, and null when this WebView can do neither */
-export async function recordClip(scene: Scene, size: { w: number; h: number }, kills: number, colors: Map<string, string>): Promise<Blob | null> {
+type Pool = { draw: (t: number) => Promise<Uint8ClampedArray>; end: () => void }
+/** Workers that draw the frames side by side, or null when this WebView cannot (no OffscreenCanvas, a worker or its font failing) */
+export async function workers(scene: Scene, asset: Asset, size: { w: number; h: number }, kills: number, colors: Map<string, string>): Promise<Pool | null> {
+  if (typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined') return null
+  const all: Worker[] = []
+  const end = () => all.forEach(w => w.terminate())
+  try {
+    const init: ClipInit = { asset, materials: [...scene.materials], images: [...scene.images] as [string, ImageBitmap][], size, kills, colors: [...colors] }
+    const n = Math.max(2, Math.min(4, (navigator.hardwareConcurrency || 4) - 1))
+    const ready = await Promise.all(Array.from({ length: n }, () => new Promise<Worker>((ok, no) => {
+      const w = new Worker(new URL('./clipWorker.ts', import.meta.url), { type: 'module' })
+      all.push(w)
+      w.onmessage = e => (e.data.ready ? ok(w) : no(new Error(e.data.error)))
+      w.onerror = e => no(new Error(e.message || 'The KO clip worker did not start.'))
+      w.postMessage({ init })
+    })))
+    const idle = [...ready], waiting: (() => void)[] = [], pending = new Map<number, [(d: Uint8ClampedArray) => void, (e: Error) => void]>()
+    let next = 0
+    for (const w of ready) {
+      w.onmessage = e => {
+        const p = pending.get(e.data.id)
+        pending.delete(e.data.id); idle.push(w); waiting.shift()?.()
+        if (e.data.error) p?.[1](new Error(e.data.error)); else p?.[0](e.data.data)
+      }
+      w.onerror = e => { const err = new Error(e.message || 'A KO clip worker failed.'); pending.forEach(p => p[1](err)); pending.clear() }
+    }
+    const draw = async (t: number) => {
+      while (!idle.length) await new Promise<void>(r => waiting.push(r))
+      const w = idle.shift()!, id = ++next
+      return new Promise<Uint8ClampedArray>((ok, no) => { pending.set(id, [ok, no]); w.postMessage({ id, t }) })
+    }
+    return { draw, end }
+  } catch (e) {
+    console.warn('KO clip: no drawing workers, the page draws it:', e)
+    end()
+    return null
+  }
+}
+
+/** one play at full speed, then a rest; falls back to a realtime recorder, and null when this WebView can do neither.
+ * With the widget's asset the frames are drawn by workers, the page drawing them when those cannot. */
+export async function recordClip(scene: Scene, size: { w: number; h: number }, kills: number, colors: Map<string, string>, asset?: Asset): Promise<Blob | null> {
+  const pool = asset ? await workers(scene, asset, size, kills, colors) : null
+  if (pool) {
+    try {
+      let key = '', last: Promise<Uint8ClampedArray> | null = null
+      // a frame like the one before is the same pixels: drawn once, as the page's paint skips it below
+      const length = duration(scene) + 0.5
+      const clip = await encodeClip(null, size, length, at => {
+        const t = Math.min(at, length), k = frameKey(scene, t)
+        if (k !== key || !last) { key = k; last = pool.draw(t) }
+        return last
+      })
+      if (clip) return clip
+    } catch (e) { console.warn('KO clip: the drawing workers failed, the page draws it:', e) } finally { pool.end() }
+  }
   const c = document.createElement('canvas'); c.width = size.w; c.height = size.h // even sizes for the encoder
   c.style.cssText = 'position:fixed;left:-10000px;top:0;pointer-events:none' // a stream is only drawn from a canvas in the page
   document.body.appendChild(c)

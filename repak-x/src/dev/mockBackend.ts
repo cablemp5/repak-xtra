@@ -633,6 +633,7 @@ function mockVfx(cmd: string, args: any): unknown {
     case 'xtra_vfx_source': return String(args.modPath)
     case 'xtra_skin_table_hero': return null
     case 'xtra_ko_portrait': return null
+    case 'xtra_ko_mod_hero': return null
     case 'xtra_ko_heroes': return [...new Map(characters.filter(c => Number(c.id) < 4000).map(c => [c.id, { id: c.id, name: c.name, widget: `Marvel/Content/Marvel/UI/Blueprints/Battle/Custom/${c.id}/WBP_Battle_Kill_${c.id}` }])).values()].sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase())) // xtra_ko.rs sorts by name
     // the mock's USMAP is older than its game: Niagara files stay left out, as in a real run before a matching USMAP
     case 'xtra_vfx_niagara': return { ready: false, why: 'The USMAP is older than the game', files: [] }
