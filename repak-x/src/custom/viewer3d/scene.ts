@@ -804,7 +804,7 @@ async function dress(root: InstanceType<typeof THREE.Object3D>, matOf: (name: st
       const [baseMap, normal, orm, emissive, spec, cube, cubeMask, rimMask, shadow, opacity, shift] = await Promise.all([
         tex(base, true), tex(pick(t, ['Normal', 'PM_Normals'], /Normal/i, /_N$/), false, true), tex(pick(t, ['ORM', 'MRO'], /ORM|MRA/i, /_ORM$/), false),
         tex(pick(t, ['Emissive', 'PM_Emissive'], /Emissive/i, /_E$/), true), tex(t.SpecularTexture ?? t.PM_SpecularMasks, !!t.SpecularTexture && !fabricGlow(m)), tex(t.CubeMap_Tex, true),
-        tex(t.CubeMap_Mask, false), tex(t.RimLightMask, false), tex(t['ShadowColor(UV1)'] ?? t.ShadowColor, true, false, 1),
+        tex(t.CubeMap_Mask, true), tex(t.RimLightMask, false), tex(t['ShadowColor(UV1)'] ?? t.ShadowColor, true, false, 1),
         tex(t.OpacityMask ?? t.OpacityTexture, false), tex(t.SpecularShift, false, false, 2),
       ]) as never[]
       // BaseTint multiplies the base color: a gray one at full strength, a colored one at half (the kit's values)
