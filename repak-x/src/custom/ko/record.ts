@@ -12,17 +12,23 @@ export async function recordClip(scene: Scene, size: { w: number; h: number }, k
   // with alpha: the video keeps it, so the card shows its own background behind the prompt
   const ctx = c.getContext('2d', { willReadFrequently: true })! // every frame is read back for the encoder
   const frame = frameFor(scene.core, size), length = duration(scene) + 0.5
-  let drawn = ''
+  let drawn = '', pixels: Uint8ClampedArray | undefined
+  const read = (t: number) => {
+    const key = frameKey(scene, t)
+    if (key !== drawn || !pixels) { pixels = drawClear(ctx, scene, t, size, { kills, colors, frame }, true); drawn = key }
+    return pixels
+  }
+  try {
+    const clip = await encodeClip(ctx, size, length, read)
+    if (clip) { c.remove(); return clip }
+  } catch (e) { console.warn('KO clip: the frame-by-frame encoder failed, recording in real time instead:', e) }
+  drawn = '' // the encoder's frames may never have reached the canvas
   const paint = (t: number) => {
     const key = frameKey(scene, t)
     if (key === drawn) return // the canvas still holds exactly this frame
     drawClear(ctx, scene, t, size, { kills, colors, frame })
     drawn = key
   }
-  try {
-    const clip = await encodeClip(ctx, size, length, paint)
-    if (clip) { c.remove(); return clip }
-  } catch (e) { console.warn('KO clip: the frame-by-frame encoder failed, recording in real time instead:', e) }
   const type = typeof MediaRecorder === 'undefined' ? undefined : ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t))
   if (!type) { c.remove(); return null }
   const stream = c.captureStream(60)

@@ -20,7 +20,7 @@ export function encoderSupported(size: { w: number; h: number }): Promise<boolea
 }
 
 /** rendered offline so a busy window never drops frames; WebCodecs cannot keep alpha, so color and alpha are two VP8 streams */
-export async function encodeClip(ctx: CanvasRenderingContext2D | null, size: { w: number; h: number }, length: number, paint: (t: number) => void | Promise<Uint8ClampedArray>, dance = false, resume?: () => Promise<void>): Promise<Blob | null> {
+export async function encodeClip(ctx: CanvasRenderingContext2D | null, size: { w: number; h: number }, length: number, paint: (t: number) => void | Uint8ClampedArray | Promise<Uint8ClampedArray>, dance = false, resume?: () => Promise<void>): Promise<Blob | null> {
   if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined') return null
   const config = vp8(size)
   if (!await encoderSupported(size)) return null
@@ -43,17 +43,18 @@ export async function encodeClip(ctx: CanvasRenderingContext2D | null, size: { w
     const gray = dance ? new Uint8Array(size.w * size.h * 1.5).fill(128) : new Uint8ClampedArray(size.w * size.h * 4)
     for (let i = 0; i < count && !failed; i++) {
       if (ctx && resume) await resume()
-      if (ctx) paint(Math.min(i / FPS, length))
+      let painted: ReturnType<typeof paint> = undefined
+      if (ctx) painted = paint(Math.min(i / FPS, length))
       else {
         await resume?.()
         while (reads.length < 4 && i + reads.length < count) {
           const next = paint((i + reads.length) / FPS)
           if (!next) return null
-          reads.push(next.catch(() => null))
+          reads.push(Promise.resolve(next).catch(() => null))
         }
       }
       // straight (not premultiplied) color, so edges keep their color when the alpha is put back
-      const rgba = ctx ? ctx.getImageData(0, 0, size.w, size.h).data : await reads.shift()
+      const rgba = ctx ? (painted instanceof Uint8ClampedArray ? painted : ctx.getImageData(0, 0, size.w, size.h).data) : await reads.shift()
       if (!rgba || rgba.length !== size.w * size.h * 4) return null
       // WebM uses the luma plane as opacity, including its full 0 to 255 range.
       if (dance) {
