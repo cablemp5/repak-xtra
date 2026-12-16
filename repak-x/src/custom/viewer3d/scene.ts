@@ -472,12 +472,12 @@ export async function createViewer(host: HTMLElement | null, key: string, still:
     const skin = /\/Characters\/(\d+)\/(\d+)\//.exec(model.target ?? model.mesh ?? '')
     const sky: RigLight[] = skin && skin[2] !== skin[1] + '001' ? [{ name: 'sky', kind: 'hemisphere', color: [1, 1, 1], groundColor: [0.1458, 0.139, 0.142], intensity: 0.4775 }] : []
     const rig = [...(Array.isArray(rigData) && rigData.length ? rigData : RIG), ...sky].map(l => {
-      // a rim light lights no surface: it only draws its band on the edges facing it, as the game does (post.ts showRim)
+      // a rim light also draws its band on the edges facing it (post.ts showRim). Stills and clips keep the studio lamps in its place
       if (l.kind === 'directional' && /rim/i.test(l.name ?? '')) {
         const to = new THREE.Vector3(-1, 0, 0).applyQuaternion(new THREE.Quaternion().fromArray(l.quaternion ?? [0, 0, 0, 1])).normalize()
         // color capped at full strength and scaled 0.75: the game's bands read at about 0.6 of the light's color on screen
         bands.push({ to, dir: uniform(to.clone()), color: l.color.map(c => c * Math.min(l.intensity, 1) * 0.75) })
-        return null
+        if (preview) return null
       }
       const color = new THREE.Color().setRGB(l.color[0], l.color[1], l.color[2], THREE.LinearSRGBColorSpace)
       if (l.kind === 'hemisphere') {
