@@ -38,10 +38,9 @@ export async function prepareKo(modPath: string, key: string, onKo: () => void, 
   // the mod's widget (its colors and timing) with its own textures and materials over the game's
   const materials = new Map(game.scene.materials), images = new Map(game.scene.images)
   await readFiles(m, materials, images)
-  const asset = await readAsset(m.widgetJson)
-  const scene = makeScene(readWidget(asset), materials, images)
+  const scene = makeScene(readWidget(await readAsset(m.widgetJson)), materials, images)
   return async () => {
-    const clip = await recordClip(scene, SIZE, 4, new Map(), asset)
+    const clip = await recordClip(scene, SIZE, 4, new Map())
     if (!clip) throw new Error('This WebView cannot record video.')
     await invoke('xtra_ko_save_preview', new Uint8Array(await clip.arrayBuffer()), { headers: { key: encodeURIComponent(key) } })
     try { localStorage.setItem(VERSIONS, JSON.stringify({ ...versions(), [key]: CLIP })) } catch { /* recorded again next time */ }

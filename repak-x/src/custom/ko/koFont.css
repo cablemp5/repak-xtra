@@ -1,2 +1,2 @@
-/* repakxtra: the game's kill-text face, imported by load.ts, shared by the editor and the Library's KO previews */
+/* repakxtra: the game's kill-text face, imported by render.ts so the Library's KO previews get it too */
 @font-face { font-family: 'Refrigerator KO'; src: url('../fonts/RefrigeratorDeluxe-Heavy.woff2') format('woff2'); font-weight: 400 900; font-display: block; }
