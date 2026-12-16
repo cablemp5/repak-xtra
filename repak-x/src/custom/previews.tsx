@@ -186,7 +186,10 @@ export const warmPreviews = () => {
   if (!available || running() || performance.now() - warmedAt < 20_000) return
   warmedAt = performance.now()
   void invoke('warm_preview_reader', { blender: blenderPreviews() }).catch(() => undefined)
+  warmDraw()
 }
+/** The shaders of recent draws compile while the generator exports (viewer3d/gpuWarm.ts). */
+const warmDraw = () => { if (!blenderPreviews()) void import('./viewer3d/gpuWarm').then(m => m.warmPipelines()).catch(() => undefined) }
 let lastRev = 0 // one counter for every key, so a key deleted and rendered again never gets back a revision it had
 listen<string>('mod-preview-draw', async ({ payload: key }) => {
   if (!/^draw-[a-f0-9]{32}$/.test(key)) return
@@ -195,6 +198,7 @@ listen<string>('mod-preview-draw', async ({ payload: key }) => {
     const { drawPoster } = await import('./viewer3d/draw')
     const rim = await invoke<boolean>('preview_rim_get')
     await emit(event, await drawPoster('draw:' + key, rim, batch => emit(event, batch)))
+    void import('./viewer3d/gpuWarm').then(m => m.savePipelines()).catch(() => undefined)
   } catch (error) {
     await emit(event, { error: 'Three.js could not draw the preview. ' + String(error).slice(0, 300) })
   }
@@ -738,6 +742,7 @@ const start = async (job: QueuedJob): Promise<string | null> => {
     return null
   }
   run.step = undefined
+  warmDraw()
   try {
     asking = true
     earlyDone = null

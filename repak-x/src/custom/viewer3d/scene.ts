@@ -9,6 +9,7 @@ import { studioLights, portrait, fittedLegs, danceCrop, dancePlayer, type Crop }
 import { lobbyPhysics, type PhysicsData } from './physics'
 import { flameSheet, isCrystal, isFoxTail, isFlipbook, isHairCard, isEyeShadow, isEyeGlint, crystalMaterial, foxTailMaterial, flipbookMaterial, asHairCard, eyeShadowMaterial, eyeGlintMaterial, furShells } from './special'
 import { postChain, type RimBand } from './post'
+import { gpuDevice } from './gpuWarm'
 import { viewerLook, OUTLINE_EVENT } from '../viewerOutline'
 
 type Track = { b: string; m: number; q: number; qo: number; t: number; to: number; rq: number[]; rt: number[] }
@@ -50,18 +51,6 @@ const pick = (t: Record<string, string>, keys: string[], byParam: RegExp, byName
   return keys.map(k => t[k]).find(v => v && ok(['', v]))
     ?? rows.find(([k]) => byParam.test(k))?.[1] ?? rows.find(([, v]) => byName.test(v.split('/').pop() ?? ''))?.[1]
 }
-
-/** one GPU device for every view: a view compiling its own shaders stalled the GPU process 2 to 3 s; the driver keeps what it compiled */
-let sharedDevice: Promise<unknown> | null = null
-const gpuDevice = () => sharedDevice ??= (async () => {
-  type Adapter = { features: Set<string>; requestDevice: (d: unknown) => Promise<{ lost: Promise<unknown> }> }
-  const gpu = (navigator as unknown as { gpu?: { requestAdapter: (o: unknown) => Promise<Adapter | null> } }).gpu
-  const adapter = await gpu?.requestAdapter({ powerPreference: 'high-performance', featureLevel: 'compatibility' })
-  if (!adapter) return undefined
-  const device = await adapter.requestDevice({ requiredFeatures: [...adapter.features] }) // as three asks for its own
-  void device.lost.then(() => { sharedDevice = null })
-  return device
-})().catch(() => { sharedDevice = null; return undefined })
 
 type PosterPool = {
   host: HTMLDivElement
