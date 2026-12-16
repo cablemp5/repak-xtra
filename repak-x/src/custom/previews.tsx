@@ -22,6 +22,8 @@ import { fixInVfxWindow } from './vfx/handoff'
 import { KO_BEAT } from './ko/render'
 import { Rotate3DButton, Viewer3D, shows3d, use3dPossible, usePrepare3d } from './viewer3d/Rotate3D'
 import { modStem } from './loadoutIdentity'
+import { scanRunning } from './scanProgress'
+import { inLine } from './modOpLine'
 
 const NOTHING = 'Nothing to show for this mod: previews cover skins, meshes, textures, animations, UI icons, VFX colors, and sounds.'
 const FAILED = 'The last render failed. The full error is in Logs.'
@@ -181,19 +183,43 @@ export const formKeys = (key: string) => [2, 3, 4, 5, 6, 7, 8].map(n => `${key}@
 let available = false
 /** Asks the backend again (after the preview kit was installed or removed in Setup). */
 export const refreshPreviewsAvailable = () => invoke<boolean>('previews_available').then(v => { available = v; notify() }).catch(() => undefined)
-refreshPreviewsAvailable()
+const firstLook = refreshPreviewsAvailable()
 export const usePreviewsAvailable = () => useSyncExternalStore(subscribe, () => available)
 let warmedAt = -Infinity
 /** Starts the preview reader ahead of a likely Generate (its control in view or pointed at, an install that will get a
- *  preview), so the first export skips most of the game's 2 to 3 s mount. Never at launch, at most every 20 s, quiet. */
+ *  preview, the app idle after launch), so the first export skips most of the game's 2 to 3 s mount. At most every 20 s, quiet. */
 export const warmPreviews = () => {
   if (!available || active || performance.now() - warmedAt < 20_000) return
   warmedAt = performance.now()
   void invoke('warm_preview_reader', { blender: blenderPreviews() }).catch(() => undefined)
 }
-/** A dance's recent shaders compile while its clips export (viewer3d/gpuWarm.ts). Stills skip it: their compiles slowed the export or pose as much as they saved. */
+/** A dance's shaders compile while its clips export. A still's only at idle: during its export they cost what they saved. */
 const warmDraw = (stage: string) => {
-  if (stage === 'clips' && !generatingWithBlender) void import('./viewer3d/gpuWarm').then(m => m.warmPipelines()).catch(() => undefined)
+  if (generatingWithBlender || (stage !== 'read' && stage !== 'clips')) return
+  void import('./viewer3d/gpuWarm').then(m => {
+    m.recordDraw(stage === 'clips' ? 'dance' : 'still')
+    if (stage === 'clips') void m.warmPipelines('dance')
+  }).catch(() => undefined)
+}
+/** Heavier work the idle warm-up gives way to: a preview run, a scan, or an install or update in line. */
+const busyForWarm = () => active || scanRunning() || inLine() > 0
+/** Once the app is idle after launch the reader mounts the game and recent shaders compile, so an early Generate skips both. */
+const warmWhenIdle = () => {
+  // oxlint-disable-next-line no-restricted-properties -- a real delay: busy has three sources with no shared end event, checked again shortly
+  if (busyForWarm()) { window.setTimeout(warmWhenIdle, IDLE_RETRY_MS); return }
+  warmPreviews()
+  if (blenderPreviews()) return
+  void import('./viewer3d/draw').catch(() => undefined) // three and the scene code load now, not at the first draw
+  void import('./viewer3d/gpuWarm').then(m => m.warmPipelines(undefined, busyForWarm)).catch(() => undefined)
+}
+const IDLE_WARM_MS = 3000, IDLE_RETRY_MS = 2000
+let idleArmed = false
+/** The main window (App.tsx), once: the idle warm-up a few seconds after launch, when this PC can make previews. */
+export const warmPreviewsWhenIdle = () => {
+  if (idleArmed) return
+  idleArmed = true
+  // oxlint-disable-next-line no-restricted-properties -- a real delay: the window's own start-up work goes first
+  void firstLook.then(() => { if (available) window.setTimeout(warmWhenIdle, IDLE_WARM_MS) })
 }
 let lastRev = 0 // one counter for every key, so a key deleted and rendered again never gets back a revision it had
 listen<string>('mod-preview-draw', async ({ payload: key }) => {

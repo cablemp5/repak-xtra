@@ -55,6 +55,7 @@ export const stageEnd = (stage: number, weights: number[]) => runPercent(stage +
 let showTimer: number | undefined
 let pending = false
 export const scanPending = () => pending
+export const scanRunning = () => run.running
 /** Shows the header status once a run has gone on for a moment (a quick run never flashes it). */
 const showSoon = () => {
   if (run.shown || showTimer !== undefined) return
