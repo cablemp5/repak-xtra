@@ -187,9 +187,9 @@ export const warmPreviews = () => {
   warmedAt = performance.now()
   void invoke('warm_preview_reader', { blender: blenderPreviews() }).catch(() => undefined)
 }
-/** A still's or a dance's recent shaders compile from its first export stage on, ahead of its draw (viewer3d/gpuWarm.ts). */
+/** Recent shaders compile just ahead of the draw: earlier, during a still's export, they slow the generator more than they save (viewer3d/gpuWarm.ts). */
 const warmDraw = (stage: string) => {
-  const draw = stage === 'export' ? 'still' : stage === 'clips' ? 'dance' : null
+  const draw = stage === 'pose' ? 'still' : stage === 'clips' ? 'dance' : null
   if (draw && !generatingWithBlender) void import('./viewer3d/gpuWarm').then(m => m.warmPipelines(draw)).catch(() => undefined)
 }
 let lastRev = 0 // one counter for every key, so a key deleted and rendered again never gets back a revision it had
