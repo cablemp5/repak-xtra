@@ -47,7 +47,7 @@ def check_effects(reader, root):
         folder.mkdir()
         (folder / "model.json").write_text("{}")
 
-    def draw(folder, raw=False):
+    def draw(folder, raw=False, early=None):
         assert json.loads((folder / "model.json").read_text())["effects"]
         batches = [[600, i, *(frames * 6)] for i in range(0, 600, 12)]
         with patch.object(sys, "stdin", io.StringIO("\n".join(map(json.dumps, batches[1:] + [{"count": 600}])))):
@@ -148,6 +148,26 @@ def check_forms(reader, root):
         for path in neighbors:
             assert path.is_file() and path.read_bytes() == b"keep", f"Changed unrelated preview {path.name}"
         assert lock.exists() and released == [(count == 2, False)], "Stop can see obsolete forms at unlock"
+
+
+def check_failed_redraw(reader, root):
+    # A preview drawn in an older look is drawn again, and a failed redraw keeps its still and glow loop
+    poster = root / "redraw" / "Skin.png"
+    poster.parent.mkdir()
+    clip = poster.with_name("Skin.effects.webm")
+    poster.write_bytes(b"older look")
+    clip.write_bytes(b"older loop")
+    assert reader["cache_hit"]({"sig": "1:x", "kind": "character"}, "2:x", poster.parent, "Skin") is None
+
+    def fail(*a, **kw):
+        raise RuntimeError("draw failed")
+    with patch.dict(reader, WORK=root / "scratch", export_viewer=lambda *a: None, draw_preview=fail):
+        try:
+            reader["three_character"](root, ["A"], ["mod"], poster, None)
+            raise AssertionError("Expected the redraw to fail")
+        except RuntimeError as e:
+            assert str(e) == "draw failed"
+    assert poster.read_bytes() == b"older look" and clip.read_bytes() == b"older loop", "A failed redraw must keep the old preview"
 
 
 def check_staging(reader, root):
@@ -588,6 +608,7 @@ if __name__ == "__main__":
         check_textures(reader, root)
         check_audio(reader, root)
         check_forms(reader, root)
+        check_failed_redraw(reader, root)
         check_effects(reader, root)
         check_dance(reader, root)
         check_staging(reader, root)
