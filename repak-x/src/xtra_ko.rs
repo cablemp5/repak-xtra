@@ -559,6 +559,8 @@ pub struct KoMod {
     /// the mod's materials and textures replace the game's at the same package path, since its widget draws them
     materials: Vec<(String, String)>,
     textures: Vec<(String, String)>,
+    /// Which of those are the game's own packages, the hero caches' files: a caller holding the hero's read has them already
+    game: Vec<String>,
     /// The mod ships its own textures or materials: the KO Editor, which colors the game's prompt, leaves them out
     own_parts: bool,
 }
@@ -567,17 +569,32 @@ pub struct KoMod {
 #[tauri::command]
 pub async fn xtra_ko_mod(usmap_path: String, mod_path: String, colors_only: Option<bool>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Option<KoMod>, String> {
     let _open = crate::xtra_vfx::preview_open();
+    read_mod(paks(&state), &usmap_path, &mod_path, colors_only).await
+}
+
+async fn read_mod(paks: Result<PathBuf, String>, usmap_path: &str, mod_path: &str, colors_only: Option<bool>) -> Result<Option<KoMod>, String> {
     let _one = ONE.lock().await;
-    let Some((utoc, assets)) = mod_assets(&mod_path).await else { return Ok(None) };
+    let Some((utoc, assets)) = mod_assets(mod_path).await else { return Ok(None) };
     if !is_ko_only(&assets) {
         return Ok(None);
     }
-    let paks = paks(&state)?;
+    let paks = paks?;
+    let usmap_path = usmap_path.to_string();
     // the editor's read has its own folder, so a preview reading its files at the same time keeps them
     let (dir, generation) = build_dir(&paks, &usmap_path, "");
     let name = if colors_only == Some(true) { "mod-open" } else { "mod" };
     let mut base = fresh_base(&dir, name).ok_or("The mod's folder could not be made")?;
-    let cached = read_own(&paks, generation, &utoc, &dir.join("hero"), &base.join("extract"), &base.join("slim")).await;
+    // While the command line extracts the mod, the library loads the mappings and readies its converter on a cached stock
+    // prompt (about 1.5 s the first time, then nothing). With no hero cached, a file that is not there loads the mappings alone.
+    let (heroes, ex, slim, warm) = (dir.join("hero"), base.join("extract"), base.join("slim"), dir.join("warm"));
+    let stock = std::fs::read_dir(&heroes).into_iter().flatten().flatten().map(|e| e.path()).filter(|c| c.join(".done").exists()).find_map(|c| {
+        let (mut files, ex) = (Vec::new(), c.join("extract"));
+        uassets(&ex, &mut files);
+        files.into_iter().find(|p| is_ko_widget(&p.to_string_lossy())).map(|p| (p.to_string_lossy().to_string(), Some(ex.to_string_lossy().to_string())))
+    });
+    let (file, file_base) = stock.unwrap_or_else(|| (warm.join("none.uasset").to_string_lossy().to_string(), None));
+    let ready = uat(VfxUatRequest { action: "batch_to_json", file_paths: Some(vec![file]), usmap_path: Some(&usmap_path), output_path: Some(warm.to_string_lossy().to_string()), base_path: file_base, ..Default::default() }, "Readying the converter");
+    let (cached, _) = tokio::join!(read_own(&paks, generation, &utoc, &heroes, &ex, &slim), ready);
     if cached.is_none() {
         // the failed try may hold links into the caches: a new folder, never the same one
         let _ = std::fs::remove_dir_all(&base);
@@ -613,11 +630,14 @@ pub async fn xtra_ko_mod(usmap_path: String, mod_path: String, colors_only: Opti
         return Ok(None);
     }
     let stem = r.rsplit('/').next().unwrap_or_default().to_string();
+    let (materials, textures) = (listed(&json, "json").into_iter().filter(|(k, _)| !k.ends_with(&stem)).collect::<Vec<_>>(), listed(&png, "png"));
+    let game = materials.iter().chain(&textures).map(|(k, _)| k).filter(|k| from.contains_key(&norm(&format!("Marvel/Content/{}", k.trim_start_matches("/Game/"))))).cloned().collect();
     Ok(Some(KoMod {
         hero,
         widget_json: out.to_string_lossy().replace('\\', "/"),
-        materials: listed(&json, "json").into_iter().filter(|(k, _)| !k.ends_with(&stem)).collect(),
-        textures: listed(&png, "png"),
+        materials,
+        textures,
+        game,
         own_parts: assets.iter().any(|a| is_ko_part(a)),
     }))
 }
@@ -693,6 +713,22 @@ mod tests {
         let theirs: std::collections::BTreeSet<String> = files.iter().map(|f| rel(&ex, f)).collect();
         let ours: std::collections::BTreeSet<String> = n.packages.iter().cloned().collect();
         println!("[ko needs] extract {} files; only extract: {:?}; only ours: {:?}", theirs.len(), theirs.difference(&ours).take(8).collect::<Vec<_>>(), ours.difference(&theirs).take(8).collect::<Vec<_>>());
+    }
+
+    #[test]
+    #[ignore = "reads the installed game"]
+    fn ko_mod_bench() {
+        let (Some(paks), Ok(usmap), Ok(m)) = (std::env::var_os("REPAKXTRA_BENCH_PAKS").map(PathBuf::from), std::env::var("REPAKXTRA_BENCH_USMAP"), std::env::var("REPAKXTRA_BENCH_MOD")) else { return };
+        crate::xtra_vfx::tune_dotnet_gc();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        for _ in 0..std::env::var("REPAKXTRA_BENCH_TIMES").ok().and_then(|n| n.parse().ok()).unwrap_or(1) {
+            let t = std::time::Instant::now();
+            // the app lists the heroes beside the mod read, and both open the game index
+            let (h, r) = rt.block_on(async { tokio::join!(list_heroes(&paks, &usmap), read_mod(Ok(paks.clone()), &usmap, &m, None)) });
+            h.unwrap();
+            let r = r.unwrap();
+            println!("[ko mod] {} ms {:?}", t.elapsed().as_millis(), r.map(|k| (k.hero, k.materials.len(), k.textures.len(), k.game.len())));
+        }
     }
 
     /// times a cold KO prompt load's three steps, run by hand with the REPAKXTRA_BENCH_PAKS and REPAKXTRA_BENCH_USMAP variables
