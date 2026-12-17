@@ -9473,6 +9473,7 @@ fn main() {
             emit_session_banner(app);
             // Plugin initialization has established that this is the primary instance. Secondary opens must not sweep live work.
             let mods = app.state::<Arc<Mutex<AppState>>>().lock().unwrap().game_path.clone();
+            if let Some(paks) = crate::xtra_broken::paks_dir(&mods).filter(|_| !crate::is_game_process_running()) { tauri::async_runtime::spawn(async move { crate::xtra_ko::ready_converter(&paks).await }); } // repakxtra: a KO preview's read at launch takes the readied library too
             std::thread::spawn(move || {
                 // first: a cut-short swap's files may still sit in a staging folder the sweep removes
                 let (said, waits) = crate::xtra_journal::recover(&mods);
@@ -9606,7 +9607,7 @@ fn main() {
             xtra_vfx_check::xtra_vfx_check_scan, // repakxtra: the same check in the background, for the date's blind spot
             xtra_layout::xtra_layout_scan, // repakxtra: Blueprint mods compared with the game's classes, in the background
             xtra_mesh::xtra_mesh_scan, // repakxtra: mesh mods against the game's rebuilt skeletons, in the background
-            xtra_ko::xtra_ko_heroes, xtra_ko::xtra_ko_load, xtra_ko::xtra_ko_file, xtra_ko::xtra_ko_stage, xtra_ko::xtra_ko_mod, xtra_ko::xtra_ko_is_mod, xtra_ko::xtra_ko_mod_hero, xtra_ko::xtra_ko_save_preview, xtra_ko::xtra_ko_preview_fresh, // repakxtra: KO Editor
+            xtra_ko::xtra_ko_heroes, xtra_ko::xtra_ko_load, xtra_ko::xtra_ko_file, xtra_ko::xtra_ko_stage, xtra_ko::xtra_ko_mod, xtra_ko::xtra_ko_is_mod, xtra_ko::xtra_ko_ready, xtra_ko::xtra_ko_mod_hero, xtra_ko::xtra_ko_save_preview, xtra_ko::xtra_ko_preview_fresh, // repakxtra: KO Editor
             xtra_ko::xtra_ko_portrait, xtra_ko::xtra_ko_hero_portrait, // repakxtra: hero logos in the installer and KO editor
             xtra_vfx::xtra_vfx_dirs, // repakxtra: VFX Updater
             xtra_vfx::xtra_vfx_run_done, // repakxtra: VFX Updater

@@ -29,7 +29,7 @@ export async function prepareKo(modPath: string, key: string, onKo: () => void, 
     const h = (await list).find(x => x.id === id)
     if (h) await loadHero(h, usmap, () => undefined)
   }).catch(() => undefined)
-  const m = await invoke<{ hero: string; widgetJson: string; materials: [string, string][]; textures: [string, string][] } | null>('xtra_ko_mod', { usmapPath: usmap, modPath })
+  const m = await invoke<{ hero: string; widgetJson: string; materials: [string, string][]; textures: [string, string][]; game: string[] } | null>('xtra_ko_mod', { usmapPath: usmap, modPath })
   if (!m) throw new Error('This KO prompt mod could not be read.')
   const hero = (await list).find(h => h.id === m.hero)
   if (!hero) return false
@@ -37,7 +37,9 @@ export async function prepareKo(modPath: string, key: string, onKo: () => void, 
   const game = await loadHero(hero, usmap, () => undefined)
   // the mod's widget (its colors and timing) with its own textures and materials over the game's
   const materials = new Map(game.scene.materials), images = new Map(game.scene.images)
-  await readFiles(m, materials, images)
+  // the game's own packages the hero's read already holds are the same files
+  const held = new Set(m.game)
+  await readFiles({ materials: m.materials.filter(([p]) => !held.has(p) || !materials.has(p)), textures: m.textures.filter(([p]) => !held.has(p) || !images.has(p)) }, materials, images)
   const scene = makeScene(readWidget(await readAsset(m.widgetJson)), materials, images)
   return async () => {
     const clip = await recordClip(scene, SIZE, 4, new Map())

@@ -16,6 +16,7 @@ import { blend, forText, learn, leftText, typical } from './eta'
 import { animatedUrls, coverStills, isIdle } from './idlePause'
 import { smallClipAway, smallCopyAway } from './thumbWorker'
 import { prepareKo } from './ko/koPreview'
+import { checkKoMod, knownKoMod } from './ko/openMod'
 import { verdictOf } from './brokenMods'
 import { APP_NAME } from './edition'
 import { fixInVfxWindow } from './vfx/handoff'
@@ -192,6 +193,13 @@ export const warmPreviews = () => {
   if (!available || active || performance.now() - warmedAt < 20_000) return
   warmedAt = performance.now()
   void invoke('warm_preview_reader', { blender: blenderPreviews() }).catch(() => undefined)
+}
+/** warmPreviews for one mod's Generate: a KO prompt is recorded in the app, so it readies only the KO converter, and the
+ *  kit's reader never takes the CPU from the click */
+export const warmPreviewFor = (path: string) => {
+  if (!available) return
+  const known = knownKoMod(path)
+  void (known === undefined ? checkKoMod(path) : Promise.resolve(known)).then(ko => ko ? invoke('xtra_ko_ready') : warmPreviews()).catch(() => undefined)
 }
 /** A dance's shaders compile while its clips export. A still's only at idle: during its export they cost what they saved. */
 const warmDraw = (stage: string) => {
@@ -1062,9 +1070,9 @@ export function ModPreview({ path, categories = [] }: { path: string; categories
   useEffect(() => { // its Generate preview in view for a second: likely the next click
     if (!unmade) return
     // oxlint-disable-next-line no-restricted-globals -- a real delay: a mod only passed over never starts the reader
-    const t = setTimeout(warmPreviews, 1000)
+    const t = setTimeout(() => warmPreviewFor(path), 1000)
     return () => clearTimeout(t)
-  }, [key, unmade])
+  }, [key, unmade, path])
   return (
     <div className="detail-section mod-preview">
       {threeD && <div className="mod-preview-frame is-3d"><Viewer3D viewKey={key} paths={[path]} name={modStem(path.split(/[\\/]/).pop()!).replace(/_\d+_P$/i, '')} /></div>}
@@ -1077,7 +1085,7 @@ export function ModPreview({ path, categories = [] }: { path: string; categories
       {!canGenerate && <div className="mod-preview-bar"><PreviewsUnavailable className="mod-preview-btn" /></div>}
       {canGenerate && <div className="mod-preview-bar">
         {(can3d || threeD) && <Rotate3DButton on={threeD} hasImage={Boolean(url)} onClick={() => setThreeD(v => !v)} className="mod-preview-btn" />}
-        <button type="button" className="mod-preview-btn" disabled={busy} onPointerEnter={warmPreviews} onFocus={warmPreviews}
+        <button type="button" className="mod-preview-btn" disabled={busy} onPointerEnter={() => warmPreviewFor(path)} onFocus={() => warmPreviewFor(path)}
           onClick={() => (queued ? unqueue(id) : ask(alert, { paths: [path], name: key, force: Boolean(url) }))}
           title={queued ? 'Remove from the preview queue' : running() ? `Queue it: previews for ${run.name} are generating` : 'Render this mod on its character in the lobby look (about 10 to 40 seconds)'}>
           {queued ? <X size={14} /> : running() && !busy ? <ListPlus size={14} /> : <WandSparkles size={14} />}
