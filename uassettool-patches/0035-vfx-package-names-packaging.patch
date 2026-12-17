@@ -38,7 +38,7 @@
 +            if (changes != null)
 +                return new UAssetResponse { Success = true, Message = $"Repaired {changes.Count} package names and verified all chunks" };
              return new UAssetResponse { Success = true, Message = "Decrypted and verified all chunks" };
-@@ -64,2 +74,95 @@ public partial class Program
+@@ -64,2 +74,107 @@ public partial class Program
      }
 +
 +    // The same displayed path can have different FNames. Only change the summary's two words.
@@ -67,6 +67,7 @@
 +                pending.Remove(id);
 +                var stockData = stock.ReadChunk(id);
 +                var data = mod.ReadChunk(id);
++                var raw = (byte[])data.Clone();
 +                string path = mod.GetChunkPath(id)!;
 +                var original = Header(stockData, id, path);
 +                var packed = Header(data, id, path);
@@ -82,7 +83,8 @@
 +                BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(12), name.Number);
 +                var repaired = Header(data, id, path);
 +                if (!repaired.NameMap.Take(packed.NameMap.Count).SequenceEqual(packed.NameMap) ||
-+                    !repaired.GetName(repaired.Summary.Name).Equals(original.GetName(name), StringComparison.OrdinalIgnoreCase))
++                    !repaired.GetName(repaired.Summary.Name).Equals(original.GetName(name), StringComparison.OrdinalIgnoreCase) ||
++                    !SameAfterNames(raw, data))
 +                    throw new InvalidDataException($"The repaired package name of {path} did not read back.");
 +                changes.Add(id, data);
 +            }
@@ -123,6 +125,16 @@
 +        BinaryPrimitives.WriteUInt32LittleEndian(r.AsSpan(Names + 4), (uint)(stringsEnd - lengthsEnd + text.Length));
 +        foreach (int field in offsets) BinaryPrimitives.WriteUInt32LittleEndian(r.AsSpan(field), (uint)(U32(mod, field) + grow + pad));
 +        return r;
++    }
++
++    // Every section from the imported export hashes on, and the export data after the header, must be byte for byte the
++    // mod's own, with HeaderSize and each section offset moved by exactly the bytes the name batch grew.
++    private static bool SameAfterNames(byte[] before, byte[] after)
++    {
++        int Off(byte[] b, int o) => checked((int)BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan(o)));
++        int grown = after.Length - before.Length;
++        return new[] { 4, 24, 28, 32, 36, 40, 44, 48 }.All(f => Off(after, f) - Off(before, f) == grown)
++            && after.AsSpan(Off(after, 24)).SequenceEqual(before.AsSpan(Off(before, 24)));
 +    }
 +
 +    private static ZenPackage.FZenPackageHeader Header(byte[] data, FIoChunkId id, string path)
