@@ -311,8 +311,8 @@ function Say([string]$msg) {
 }
 function Fail([string]$msg) {
     if ($env:RX_TEST -ne '1') { try { Start-Process -FilePath $exe } catch { } }
-    # a move from a zip copy ($inPlace false): the copy started above says it once, on its own card, unless files are left broken
-    if ($inPlace -ne $false -or ($broken -and $msg.Contains($broken))) { Say $msg }
+    # the zip copy's move (RX_MOVE): the copy started above says it once, on its own card, unless files are left broken
+    if ($env:RX_MOVE -ne '1' -or ($broken -and $msg.Contains($broken))) { Say $msg }
     exit 1
 }
 $waitFor = [int]$env:RX_PID
@@ -668,8 +668,9 @@ pub fn installed_version() -> Option<semver::Version> {
     None
 }
 
-/// starts a hidden helper that installs the new copy after this process exits, restoring the old one if that fails
-pub fn launch_installer(installer: &Path, app_dir: &Path, exe: &Path) -> Result<(), String> {
+/// starts a hidden helper that installs the new copy after this process exits, restoring the old one if that fails.
+/// `moving`: the zip copy's move (xtra_zip_move.rs), whose reopened copy says a failure on its own card
+pub fn launch_installer(installer: &Path, app_dir: &Path, exe: &Path, moving: bool) -> Result<(), String> {
     let temp = installer.parent().ok_or("The update has no folder")?;
     require_idle_update(temp)?;
     let target = install_dir().ok_or("Could not find the folder for installed apps")?;
@@ -685,6 +686,7 @@ pub fn launch_installer(installer: &Path, app_dir: &Path, exe: &Path) -> Result<
         .env("RX_SHA256", digest)
         .env("RX_NEW", format!("{}.exe", crate::xtra_edition::APP_NAME)) // installer.nsi's exe (build.ps1 mainBinaryName)
         .env("RX_EDITION", crate::xtra_edition::NAME)
+        .env("RX_MOVE", if moving { "1" } else { "" })
         .spawn()
         .map(|_| ())
         .map_err(|e| format!("Failed to launch updater: {e}"))

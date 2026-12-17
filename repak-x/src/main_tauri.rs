@@ -7375,7 +7375,7 @@ async fn apply_update(downloaded_path: String, window: Window) -> Result<(), Str
             crate::xtra_updater::launch_zip(&download_path, &crate::xtra_updater::verified(&download_path)?, app_dir, &exe_path, &[])?;
         } else if downloaded_path.to_ascii_lowercase().ends_with("-setup.exe") && crate::xtra_updater::installs_itself() {
             // repakxtra: this edition's installer, run silently over the installed copy (or moving this zip copy there)
-            crate::xtra_updater::launch_installer(&download_path, app_dir, &exe_path)?;
+            crate::xtra_updater::launch_installer(&download_path, app_dir, &exe_path, false)?;
         } else {
             return Err(format!("Not an update this app can install: {downloaded_path}"));
         }

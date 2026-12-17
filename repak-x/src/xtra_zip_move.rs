@@ -216,7 +216,7 @@ fn restart(app: &tauri::AppHandle) -> Result<(), String> {
     let installer = INSTALLER.lock().unwrap().clone().ok_or("No installer")?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     set_result("launched", false);
-    crate::xtra_updater::launch_installer(&installer, exe.parent().ok_or("No folder")?, &exe)?;
+    crate::xtra_updater::launch_installer(&installer, exe.parent().ok_or("No folder")?, &exe, true)?;
     app.exit(0);
     Ok(())
 }
