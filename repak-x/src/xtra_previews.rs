@@ -815,7 +815,7 @@ pub fn generate_mod_previews(app: AppHandle, jobs: Vec<(String, String)>, set: O
 #[tauri::command]
 pub async fn warm_preview_reader(blender: Option<bool>, state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<(), String> {
     let paks = state.lock().unwrap().game_path.parent().map(|p| p.to_path_buf());
-    tauri::async_runtime::spawn_blocking(move || warm_reader(paks, blender)).await.map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || warm_reader(paks, blender, false)).await.map_err(|e| e.to_string())
 }
 
 /// The app's start, before its window loads: the reader warms with the engine Settings last saved, so a Generate
@@ -823,7 +823,7 @@ pub async fn warm_preview_reader(blender: Option<bool>, state: State<'_, Arc<Mut
 /// itself: the kept reader would hold files in the folder it leaves.
 pub(crate) fn warm_reader_at_start(paks: Option<PathBuf>) {
     if crate::xtra_zip_move::keeps_running() { return }
-    warm_reader(paks, Some(blender_saved(crate::xtra_storage::xtra_storage_snapshot_read().as_deref())));
+    warm_reader(paks, Some(blender_saved(crate::xtra_storage::xtra_storage_snapshot_read().as_deref())), true);
 }
 
 /// Whether the saved settings (xtra_storage's snapshot, `{"at", "data"}` or the first version's bare data) select Blender.
@@ -835,7 +835,7 @@ fn blender_saved(snapshot: Option<&str>) -> bool {
 /// When a warm-up last started a reader: another within 20 s only adds a Python start that a click would wait behind.
 static WARMED: Mutex<Option<std::time::Instant>> = Mutex::new(None);
 
-fn warm_reader(paks: Option<PathBuf>, blender: Option<bool>) {
+fn warm_reader(paks: Option<PathBuf>, blender: Option<bool>, boost: bool) {
     if crate::is_game_process_running() || app_usmap().is_none() {
         return; // without the app's mappings the run downloads them first and mounts with those
     }
@@ -850,6 +850,12 @@ fn warm_reader(paks: Option<PathBuf>, blender: Option<bool>) {
     }
     cmd.arg("--out").arg(previews_dir().join(if three { "three" } else { "blender" })).arg("--warm");
     cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    // above normal only until the game is mounted (keeper.py drops it at READY): the launch mount races the window's start
+    #[cfg(windows)]
+    if boost {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000 | 0x0000_8000).env("REPAKXTRA_WARM_BOOST", "1");
+    }
     if prepare_reader(&mut cmd).is_ok() {
         *WARMED.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
         let _ = cmd.spawn().and_then(|mut c| c.wait());
