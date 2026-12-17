@@ -1,0 +1,8 @@
+- Fixed the Mod Updater stopping on "Missing package name" for mods whose file names differ from the game's copy
+- Fixed the Mod Updater calling known update problems unexpected, so it now says why in plain words and offers the mod's page
+- Fixed a mod proven to crash the game losing its May crash warning after a failed update
+- Fixed the Mod Updater asking to try again when a material could not be rewritten, and its log now names each file and why
+- Fixed the Mod Updater listing one warning per material, so each kind of warning is now one line
+- Fixed updates that keep materials which may show gray being marked Updated without saying they are partial
+- Fixed the Mod Updater not saying that only material values and colors are carried over
+- Fixed the Mod Updater showing a raw error for mods that are a single .pak file
