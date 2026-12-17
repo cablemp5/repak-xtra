@@ -9473,6 +9473,7 @@ fn main() {
             emit_session_banner(app);
             // Plugin initialization has established that this is the primary instance. Secondary opens must not sweep live work.
             let mods = app.state::<Arc<Mutex<AppState>>>().lock().unwrap().game_path.clone();
+            if let Some(paks) = crate::xtra_broken::paks_dir(&mods).filter(|_| !crate::is_game_process_running()) { tauri::async_runtime::spawn(async move { crate::xtra_ko::ready_converter(&paks).await }); } // repakxtra: a KO preview's read at launch takes the readied library too
             std::thread::spawn(move || {
                 // first: a cut-short swap's files may still sit in a staging folder the sweep removes
                 let (said, waits) = crate::xtra_journal::recover(&mods);

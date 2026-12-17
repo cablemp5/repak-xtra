@@ -764,6 +764,9 @@ pub async fn warm_preview_reader(blender: Option<bool>, state: State<'_, Arc<Mut
         return Ok(()); // without the app's mappings the run downloads them first and mounts with those
     }
     let paks = state.lock().unwrap().game_path.parent().map(|p| p.to_path_buf());
+    if let Ok(game) = crate::xtra_ko::paks(&state) {
+        tauri::async_runtime::spawn(async move { crate::xtra_ko::ready_converter(&game).await }); // repakxtra: a KO mod's preview is read in this process
+    }
     tauri::async_runtime::spawn_blocking(move || {
         let Ok(_hold) = crate::xtra_viewer::reserve_waiting("prepare") else { return };
         let three = blender != Some(true);

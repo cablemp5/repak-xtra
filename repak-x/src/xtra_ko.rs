@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use serde::Serialize;
 use tauri::{Emitter, State, Window};
 
-use crate::vfx_updater::uasset_tool::{run_vfx_uat_request, VfxUatRequest};
+use crate::vfx_updater::uasset_tool::{run_vfx_uat_request, VfxUatRequest, VfxUatResponse};
 use crate::AppState;
 
 const WIDGETS: &str = "Marvel/Content/Marvel/UI/Blueprints/Battle/Custom/";
@@ -483,7 +483,7 @@ fn fresh_base(dir: &Path, name: &str) -> Option<PathBuf> {
 
 /// The mod's own packages extracted with only the game containers they need, the game's packages they import taken from the
 /// hero caches (the same files the game gives). None when anything is not there, so the whole read runs instead.
-async fn read_own(paks: &Path, generation: u64, utoc: &Path, heroes: &Path, ex: &Path, slim: &Path) -> Option<std::collections::HashMap<String, PathBuf>> {
+async fn read_own(paks: &Path, generation: u64, utoc: &Path, heroes: &Path, ex: &Path, slim: &Path, library: bool) -> Option<std::collections::HashMap<String, PathBuf>> {
     let (p, u) = (paks.to_path_buf(), utoc.to_path_buf());
     let needed = tauri::async_runtime::spawn_blocking(move || { let index = game_index(&p, generation)?; needs(&index, &u) }).await.ok()??;
     let mut cached = std::collections::HashMap::new();
@@ -508,9 +508,15 @@ async fn read_own(paks: &Path, generation: u64, utoc: &Path, heroes: &Path, ex: 
     for utoc in needed.containers.iter().chain([&paks.join("global.utoc")]) {
         link_container(paks, utoc, slim, &|a, b| std::fs::hard_link(a, b))?;
     }
-    // not named Paks: the long-lived command line keeps only the whole game
     let request = VfxUatRequest { action: "extract_iostore_legacy", game_paks: Some(slim.to_string_lossy().to_string()), mod_path: Some(utoc.to_string_lossy().to_string()), output_path: Some(ex.to_string_lossy().to_string()), with_deps: Some(false), ..Default::default() };
-    uat(request, "Reading the mod").await.ok()?;
+    if library {
+        let request = serde_json::to_string(&request).ok()?;
+        let done = tauri::async_runtime::spawn_blocking(move || uasset_toolkit::invoke_json(&request)).await.ok()?.ok()?;
+        serde_json::from_str::<VfxUatResponse>(&done).ok().filter(|r| r.success)?;
+    } else {
+        // not named Paks: the long-lived command line keeps only the whole game
+        uat(request, "Reading the mod").await.ok()?;
+    }
     Some(from)
 }
 
@@ -572,6 +578,38 @@ pub async fn xtra_ko_mod(usmap_path: String, mod_path: String, colors_only: Opti
     read_mod(paks(&state), &usmap_path, &mod_path, colors_only).await
 }
 
+/// The mappings the library's converter was readied on: a mod's extract then runs in the library, which reads its few
+/// containers sooner than a command line starts. Unreadied, the command line extracts while the readying runs.
+static READIED: Mutex<Option<String>> = Mutex::new(None);
+
+fn readied(usmap: &str) -> bool {
+    READIED.lock().unwrap_or_else(|e| e.into_inner()).as_deref() == Some(usmap)
+}
+
+/// Loads the mappings and readies the converter on a cached stock prompt (about 1.2 s the first time, then nothing). With no
+/// hero cached, a file that is not there loads the mappings alone.
+async fn ready(dir: &Path, usmap: &str) {
+    if readied(usmap) {
+        return;
+    }
+    let warm = dir.join("warm");
+    let stock = std::fs::read_dir(dir.join("hero")).into_iter().flatten().flatten().map(|e| e.path()).filter(|c| c.join(".done").exists()).find_map(|c| {
+        let (mut files, ex) = (Vec::new(), c.join("extract"));
+        uassets(&ex, &mut files);
+        files.into_iter().find(|p| is_ko_widget(&p.to_string_lossy())).map(|p| (p.to_string_lossy().to_string(), Some(ex.to_string_lossy().to_string())))
+    });
+    let (file, file_base) = stock.unwrap_or_else(|| (warm.join("none.uasset").to_string_lossy().to_string(), None));
+    if uat(VfxUatRequest { action: "batch_to_json", file_paths: Some(vec![file]), usmap_path: Some(usmap), output_path: Some(warm.to_string_lossy().to_string()), base_path: file_base, ..Default::default() }, "Readying the converter").await.is_ok() {
+        *READIED.lock().unwrap_or_else(|e| e.into_inner()) = Some(usmap.to_string());
+    }
+}
+
+/// Before a likely preview (warm_preview_reader), so a KO mod's read finds the converter readied
+pub(crate) async fn ready_converter(paks: &Path) {
+    let Some(usmap) = crate::vfx_updater::commands::saved_usmap_path() else { return };
+    ready(&dir_of(paks, &usmap, "").0, &usmap).await
+}
+
 async fn read_mod(paks: Result<PathBuf, String>, usmap_path: &str, mod_path: &str, colors_only: Option<bool>) -> Result<Option<KoMod>, String> {
     let _one = ONE.lock().await;
     let Some((utoc, assets)) = mod_assets(mod_path).await else { return Ok(None) };
@@ -584,17 +622,9 @@ async fn read_mod(paks: Result<PathBuf, String>, usmap_path: &str, mod_path: &st
     let (dir, generation) = build_dir(&paks, &usmap_path, "");
     let name = if colors_only == Some(true) { "mod-open" } else { "mod" };
     let mut base = fresh_base(&dir, name).ok_or("The mod's folder could not be made")?;
-    // While the command line extracts the mod, the library loads the mappings and readies its converter on a cached stock
-    // prompt (about 1.5 s the first time, then nothing). With no hero cached, a file that is not there loads the mappings alone.
-    let (heroes, ex, slim, warm) = (dir.join("hero"), base.join("extract"), base.join("slim"), dir.join("warm"));
-    let stock = std::fs::read_dir(&heroes).into_iter().flatten().flatten().map(|e| e.path()).filter(|c| c.join(".done").exists()).find_map(|c| {
-        let (mut files, ex) = (Vec::new(), c.join("extract"));
-        uassets(&ex, &mut files);
-        files.into_iter().find(|p| is_ko_widget(&p.to_string_lossy())).map(|p| (p.to_string_lossy().to_string(), Some(ex.to_string_lossy().to_string())))
-    });
-    let (file, file_base) = stock.unwrap_or_else(|| (warm.join("none.uasset").to_string_lossy().to_string(), None));
-    let ready = uat(VfxUatRequest { action: "batch_to_json", file_paths: Some(vec![file]), usmap_path: Some(&usmap_path), output_path: Some(warm.to_string_lossy().to_string()), base_path: file_base, ..Default::default() }, "Readying the converter");
-    let (cached, _) = tokio::join!(read_own(&paks, generation, &utoc, &heroes, &ex, &slim), ready);
+    let (heroes, ex, slim) = (dir.join("hero"), base.join("extract"), base.join("slim"));
+    let library = readied(&usmap_path);
+    let (cached, _) = tokio::join!(read_own(&paks, generation, &utoc, &heroes, &ex, &slim, library), ready(&dir, &usmap_path));
     if cached.is_none() {
         // the failed try may hold links into the caches: a new folder, never the same one
         let _ = std::fs::remove_dir_all(&base);
@@ -721,6 +751,10 @@ mod tests {
         let (Some(paks), Ok(usmap), Ok(m)) = (std::env::var_os("REPAKXTRA_BENCH_PAKS").map(PathBuf::from), std::env::var("REPAKXTRA_BENCH_USMAP"), std::env::var("REPAKXTRA_BENCH_MOD")) else { return };
         crate::xtra_vfx::tune_dotnet_gc();
         let rt = tokio::runtime::Runtime::new().unwrap();
+        // a click after intent: warm_preview_reader readied the converter (the app's saved mappings, not REPAKXTRA_BENCH_USMAP)
+        if std::env::var_os("REPAKXTRA_BENCH_READY").is_some() {
+            rt.block_on(ready_converter(&paks));
+        }
         for _ in 0..std::env::var("REPAKXTRA_BENCH_TIMES").ok().and_then(|n| n.parse().ok()).unwrap_or(1) {
             let t = std::time::Instant::now();
             // the app lists the heroes beside the mod read, and both open the game index
