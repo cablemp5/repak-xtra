@@ -311,7 +311,8 @@ function Say([string]$msg) {
 }
 function Fail([string]$msg) {
     if ($env:RX_TEST -ne '1') { try { Start-Process -FilePath $exe } catch { } }
-    Say $msg
+    # a move from a zip copy ($inPlace false): the copy started above says it once, on its own card, unless files are left broken
+    if ($inPlace -ne $false -or ($broken -and $msg.Contains($broken))) { Say $msg }
     exit 1
 }
 $waitFor = [int]$env:RX_PID
