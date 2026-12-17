@@ -415,7 +415,7 @@ export default function FirstRun({ alert, gamePath, mods: allMods, details, inst
   const begin = () => { startMods.current = new Set(installed.map(m => m.path)) } // leaving the welcome: what is there now is not "just added"
   const page = PAGES.find(p => p.id === at) ?? welcome
   useEffect(() => {
-    if (!firstLaunch()) upgradePreviewRenderer()
+    if (!firstLaunch()) void upgradePreviewRenderer()
   }, [])
 
   const railAt = RAIL.indexOf(page.step ?? '')
@@ -517,7 +517,10 @@ export default function FirstRun({ alert, gamePath, mods: allMods, details, inst
       const g = await invoke<Galacta>('setup_galacta_status', { online: true })
         .catch(() => invoke<Galacta>('setup_galacta_status', { online: false }))
       setGalacta(g)
-      if (!g.installed || (!g.disabled && g.up_to_date === false)) { setBusy('galacta'); setGalacta(await invoke<Galacta>('setup_galacta_install', { folder: null })); finish('galacta'); did.push(LOADER_NAME) }
+      if (!g.installed || (!g.disabled && g.up_to_date === false)) {
+        setBusy('galacta'); setGalacta(await invoke<Galacta>('setup_galacta_install', { folder: null })); finish('galacta'); did.push(LOADER_NAME)
+        window.dispatchEvent(new Event('bypass-changed')) // the header's Setup dot rechecks the loader too
+      }
     } catch (e) { alert.warning('Setup', String(e)); return null } finally { setBusy(null) }
     return did
   }

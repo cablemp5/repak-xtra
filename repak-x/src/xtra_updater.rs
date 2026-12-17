@@ -422,8 +422,9 @@ $lock.Dispose()
 $edition = try { (Get-Content -Raw -LiteralPath (Join-Path $target 'edition.json') | ConvertFrom-Json).edition } catch { $null }
 if ($code -ne 0 -or -not (Test-Path -LiteralPath $new) -or $edition -ne $env:RX_EDITION) {
     $bad = Undo
-    if ($bad) { Fail "The update could not be installed (setup ended with $code), and $bad files could not be put back. $broken" }
-    Fail "The update could not be installed (setup ended with $code). The previous version was kept."
+    $why = if ($null -eq $code) { 'setup could not start, an antivirus may have blocked it' } else { "setup ended with $code" }
+    if ($bad) { Fail "The update could not be installed ($why), and $bad files could not be put back. $broken" }
+    Fail "The update could not be installed ($why). The previous version was kept."
 }
 if ($keep) { try { Save-State 'copied' } catch { } } # installed: a start from now on is the new version's
 

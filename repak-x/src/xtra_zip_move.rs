@@ -133,14 +133,15 @@ pub fn capture() {
         }
     }
     let moved = var(crate::xtra_migrate::MOVED_FROM).map(PathBuf::from);
-    if let Some((result, shown, show)) = record.and_then(|r| after(&r, &me, &version, installed, moved.as_deref())) {
+    let forwarded = crate::xtra_migrate::moved_to().is_some();
+    if let Some((result, shown, show)) = record.and_then(|r| after(&r, &me, &version, installed, moved.as_deref(), forwarded)) {
         set_result(result, shown);
         if let Some(p) = show { set(p, None) }
     }
 }
 
 /// At an ordinary start: what a past attempt still has to say (new result, shown, what to show now).
-fn after(r: &Record, me: &Path, version: &semver::Version, installed: bool, moved: Option<&Path>) -> Option<(&'static str, bool, Option<Phase>)> {
+fn after(r: &Record, me: &Path, version: &semver::Version, installed: bool, moved: Option<&Path>, forwarded: bool) -> Option<(&'static str, bool, Option<Phase>)> {
     if r.version != version.to_string() || r.result == "done" { return None }
     if installed {
         // the installer moved this copy here: Update complete, once
@@ -150,7 +151,9 @@ fn after(r: &Record, me: &Path, version: &semver::Version, installed: bool, move
     match r.result.as_str() {
         "started" => Some(("failed", false, Some(Phase::Failed))), // cut off before the installer: said once
         "failed" if !r.shown => Some(("failed", false, Some(Phase::Failed))),
-        "launched" => Some(("failed", true, None)), // the installer's script already said why
+        "launched" if forwarded => Some(("failed", true, None)), // installed, only its first start went missing
+        // the installer's script was stopped before it could say why (an antivirus): the card says it once
+        "launched" => Some(("failed", false, Some(Phase::Failed))),
         _ => None,
     }
 }
@@ -309,16 +312,17 @@ mod tests {
         let installed = c.dir.path().join("Programs").join("repakxtra").join("repakxtra.exe");
         let r = |result: &str, shown: bool| Record { version: "1.0.3".into(), exe: c.me.clone(), result: result.into(), shown };
         let v = &c.version;
-        assert_eq!(after(&r("started", false), &c.me, v, false, None), Some(("failed", false, Some(Phase::Failed))), "cut off: said at the next start");
-        assert_eq!(after(&r("failed", false), &c.me, v, false, None), Some(("failed", false, Some(Phase::Failed))), "closed before it failed");
-        assert_eq!(after(&r("failed", true), &c.me, v, false, None), None, "said already");
-        assert_eq!(after(&r("launched", false), &c.me, v, false, None), Some(("failed", true, None)), "the installer script reopened this copy and said why");
-        assert_eq!(after(&r("launched", false), &installed, v, true, Some(&c.me)), Some(("done", true, Some(Phase::Complete))));
-        assert_eq!(after(&r("launched", false), &installed, v, true, None), None, "an installed copy started by hand");
-        assert_eq!(after(&r("failed", true), &installed, v, true, Some(&c.me)), None, "only the installer this move started says complete");
-        assert_eq!(after(&r("done", true), &installed, v, true, Some(&c.me)), None, "Update complete only once");
+        assert_eq!(after(&r("started", false), &c.me, v, false, None, false), Some(("failed", false, Some(Phase::Failed))), "cut off: said at the next start");
+        assert_eq!(after(&r("failed", false), &c.me, v, false, None, false), Some(("failed", false, Some(Phase::Failed))), "closed before it failed");
+        assert_eq!(after(&r("failed", true), &c.me, v, false, None, false), None, "said already");
+        assert_eq!(after(&r("launched", false), &c.me, v, false, None, false), Some(("failed", false, Some(Phase::Failed))), "the installer script was stopped or reopened this copy: said once");
+        assert_eq!(after(&r("launched", false), &c.me, v, false, None, true), Some(("failed", true, None)), "installed: this old copy forwards to it");
+        assert_eq!(after(&r("launched", false), &installed, v, true, Some(&c.me), false), Some(("done", true, Some(Phase::Complete))));
+        assert_eq!(after(&r("launched", false), &installed, v, true, None, false), None, "an installed copy started by hand");
+        assert_eq!(after(&r("failed", true), &installed, v, true, Some(&c.me), false), None, "only the installer this move started says complete");
+        assert_eq!(after(&r("done", true), &installed, v, true, Some(&c.me), false), None, "Update complete only once");
         let old = Record { version: "1.0.2".into(), ..r("started", false) };
-        assert_eq!(after(&old, &c.me, v, false, None), None, "another version's attempt");
+        assert_eq!(after(&old, &c.me, v, false, None, false), None, "another version's attempt");
     }
 
     #[test]
