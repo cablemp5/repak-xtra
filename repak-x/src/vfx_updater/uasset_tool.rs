@@ -60,9 +60,6 @@ pub struct VfxUatRequest<'a> {
     /// lost the game's class names (xtra_uat_cli.rs): the caller looks at what it needs itself
     #[serde(skip)]
     pub unnamed: bool,
-    /// repakxtra: someone waits on it (a click), so the command line runs at normal priority, not below the PC's other work
-    #[serde(skip)]
-    pub urgent: bool,
 }
 
 #[derive(Deserialize, Debug, Clone)]

@@ -52,6 +52,20 @@ pub(crate) fn extract_flags(urgent: bool) -> u32 {
     if urgent { 0x0800_0000 } else { 0x0800_0000 | 0x0000_4000 }
 }
 
+// a task-local, not a request field: uasset_tool.rs is part of the decode stamp, and changing it would drop every KO cache
+tokio::task_local! {
+    static URGENT: bool;
+}
+
+/// runs `work` as a read someone waits on (a click): its command line extracts run at normal priority
+pub(crate) async fn waited_on<F: std::future::Future>(work: F) -> F::Output {
+    URGENT.scope(true, work).await
+}
+
+pub(crate) fn urgent() -> bool {
+    URGENT.try_with(|u| *u).unwrap_or(false)
+}
+
 fn files(dir: &Path) -> Vec<(PathBuf, Option<SystemTime>)> {
     walkdir::WalkDir::new(dir)
         .into_iter()
@@ -72,7 +86,7 @@ pub(crate) async fn extract(request: &VfxUatRequest<'_>) -> Option<Result<VfxUat
     let one = ONE.lock().await;
     let (Some(paks), Some(out)) = (request.game_paks.clone(), request.output_path.clone()) else { return None };
     let filters = request.filter_patterns.clone().unwrap_or_default();
-    let (mod_path, with_deps, no_bulk, may_lack, urgent) = (request.mod_path.clone(), request.with_deps.unwrap_or(false), request.no_bulk, request.unnamed, request.urgent);
+    let (mod_path, with_deps, no_bulk, may_lack, urgent) = (request.mod_path.clone(), request.with_deps.unwrap_or(false), request.no_bulk, request.unnamed, urgent());
     let (mut asked, gone) = asked();
     let (ending, ended) = std::sync::mpsc::channel::<()>();
     asked.1 = Some(ended);
@@ -679,11 +693,12 @@ fn uniq() -> u64 {
 mod tests {
     use super::*;
 
-    #[test]
-    fn only_urgent_extracts_leave_below_normal_priority() {
+    #[tokio::test]
+    async fn only_urgent_extracts_leave_below_normal_priority() {
         const BELOW_NORMAL: u32 = 0x0000_4000;
-        assert_eq!(extract_flags(VfxUatRequest::default().urgent) & BELOW_NORMAL, BELOW_NORMAL, "background requests stay below normal");
-        assert_eq!(extract_flags(true) & BELOW_NORMAL, 0);
+        assert_eq!(extract_flags(urgent()) & BELOW_NORMAL, BELOW_NORMAL, "background requests stay below normal");
+        assert_eq!(extract_flags(waited_on(async { urgent() }).await) & BELOW_NORMAL, 0);
+        assert!(!urgent(), "the scope ends with the work");
         assert!(extract_flags(true) & extract_flags(false) & 0x0800_0000 != 0, "never a console window");
     }
 
