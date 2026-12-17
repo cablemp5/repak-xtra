@@ -510,6 +510,7 @@ async fn relayout_with_moves(usmap: &str, mod_extract: &Path, rels: &[String], a
                 (None, _) => Some("does not read back whole"),
                 _ => Some("reads back with other values"),
             },
+            (None, _) if fixed.join(format!("{r}.uasset")).is_file() => Some("does not read back"),
             (None, _) => Some("was not written"),
             _ => Some("its rewrite could not be read"),
         };

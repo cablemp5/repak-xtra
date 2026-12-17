@@ -262,9 +262,12 @@ export async function fixVfxMod(o: FixOptions): Promise<VfxReport> {
     const why = refusal(e)
     if (why) { report.status = 'refused'; report.error = why; if (neverTouched(e)) report.never = true; log(why, 'warning'); return report }
     report.status = 'failed'
-    report.error = `Not decrypted: ${String(e).replace(/[.!]?\s*$/, '')}. The mod was not changed. Try again later.`
+    const raw = String(e).replace(/[.!]?\s*$/, '')
+    const known = knownFailure(raw)
+    if (known) { log(raw, 'warning'); report.next = 'page' }
+    report.error = known ?? `Not decrypted: ${raw}. The mod was not changed. Try again later.`
     log(report.error, 'warning')
-    if (beforeDecrypt) await invoke('xtra_vfx_outcome', { modPath: o.modPath, snapshot: beforeDecrypt, decryptOnly: true, status: 'failed', error: report.error, next: 'again', usmap: o.usmapPath, game: null }).then(() => { report.kept = true }, () => {})
+    if (beforeDecrypt) await invoke('xtra_vfx_outcome', { modPath: o.modPath, snapshot: beforeDecrypt, decryptOnly: true, status: 'failed', error: report.error, next: known ? 'page' : 'again', usmap: o.usmapPath, game: null }).then(() => { report.kept = true }, () => {})
     void recordActivity('update_failed', [], [o.modPath])
   }
   // only a decrypt that worked says how long it took: a failed one never counts as a rebuild's time (ms 0 is never recorded)
@@ -416,7 +419,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
             : `the layout of ${plural(untold, 'material or blueprint', 'materials and blueprints')} could not be told (no older USMAP read ${untold === 1 ? 'it' : 'them'})`
       // a rewrite that fails, or a layout no older USMAP reads, fails the same way next time: the mod's page, not Try again.
       // Only a write that did not happen (a tool or disk hiccup) may pass on another try
-      const passing = Boolean(unrewritten && re?.why?.length) && re!.why!.every(w => /: (was not written|could not be copied into the mod)$/.test(w))
+      const passing = Boolean(unrewritten && !untold && re?.why?.length) && re!.why!.every(w => /: (was not written|could not be copied into the mod)$/.test(w))
       if (passing) report.next = 'again'
       report.error = `Not updated: ${why}. The mod was not changed. ${held ? "Close what uses the game's files, or verify them in Steam, then try again." : offline ? 'Check the internet connection, then try again.' : re === undefined ? 'Check the USMAP in Advanced, then try again.' : passing ? 'Try again.' : 'If the USMAP in Advanced is current, a newer copy of the mod may be needed.'}`
       re?.why?.slice(0, 5).forEach(w => log(`Not rewritten: ${w}`, 'warning'))
