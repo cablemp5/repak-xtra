@@ -41,8 +41,13 @@ fn dir_of(paks: &Path, usmap: &str, kind: &str) -> (PathBuf, u64) {
     (root().join(format!("{kind}{g:016x}-{}", crate::xtra_vfx::usmap_hash(usmap))), g)
 }
 
+/// every KO read is one the person is waiting on: the editor or a preview they asked for
+fn waited_on(request: VfxUatRequest<'_>) -> VfxUatRequest<'_> {
+    VfxUatRequest { urgent: true, ..request }
+}
+
 pub(crate) async fn uat(request: VfxUatRequest<'_>, what: &str) -> Result<serde_json::Value, String> {
-    let r = run_vfx_uat_request(Path::new(""), &request).await?;
+    let r = run_vfx_uat_request(Path::new(""), &waited_on(request)).await?;
     if !r.success {
         return Err(format!("{what} failed: {}", r.message));
     }
@@ -704,6 +709,12 @@ pub fn xtra_ko_preview_fresh(mod_path: String, key: String) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ko_reads_are_not_held_below_the_pcs_other_work() {
+        let request = waited_on(VfxUatRequest { action: "extract_iostore_legacy", ..Default::default() });
+        assert_eq!(crate::xtra_uat_cli::extract_flags(request.urgent) & 0x0000_4000, 0, "BELOW_NORMAL_PRIORITY_CLASS");
+    }
 
     #[test]
     fn the_game_is_read_only_when_a_needed_package_is_not_cached() {
