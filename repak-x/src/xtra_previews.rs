@@ -399,7 +399,7 @@ pub fn list_preview_files(blender: Option<bool>) -> serde_json::Value {
 
 /// The fingerprint runtime.py adds to the kit's VERSION for Three.js previews (its `revision`). Raise both together when
 /// the Three.js look changes: saved previews with an older stamp then redraw when they come into view (previews.tsx)
-const THREE_REVISION: u64 = 10009;
+const THREE_REVISION: u64 = 10010;
 
 /// The look stamp a Three.js preview drawn now carries in its signature: the kit's VERSION plus THREE_REVISION.
 fn three_look() -> Option<u64> {

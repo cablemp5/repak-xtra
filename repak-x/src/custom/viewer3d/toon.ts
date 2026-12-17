@@ -58,15 +58,15 @@ export function rimSlotMaterial() {
 export const FX_TEXTURES = ['FX_FlowMask', 'FX_FlowTex', 'GalaxyMask', 'GalaxyTex1', 'GalaxyTex2', 'StarTex1', 'StarTex2', 'StarTex3', 'StarTex4',
   'IrisBaseColor', 'IrisBaseColorLeft', 'IrisBaseColorRight', 'IrisBaseAO', 'ScleraBaseColor', 'HighlightMask', 'ToothBaseColor', 'Matcap - Tex', 'SubSurfaceNoise1', 'CubeMap', 'GalaxyColorTex', 'Unique_Hair_Value', 'AnisotropyBrightness',
   'BackBaseColor', 'BaseTex', 'DiaColorTex', 'CrystalNormal', 'BaseNormal', 'Snow - EmissiveFlickerMap']
-/** Of those, the ones sampled as color (sRGB): the rest are masks. */
-const FX_COLOR = /^(IrisBaseColor(?:Left|Right)?|ScleraBaseColor|ToothBaseColor|Matcap - Tex|BackBaseColor)$/
+/** Of those, the ones decoded as sRGB: the rest are linear masks. The game flags its flow masks sRGB too (15 of 16 in the reference skins). */
+const FX_COLOR = /^(IrisBaseColor(?:Left|Right)?|ScleraBaseColor|ToothBaseColor|Matcap - Tex|BackBaseColor|FX_FlowMask|FX_FlowTex)$/
 // A diffuse filename can also be bound to a data slot. Decode by role first.
 export const fxColor = (role: string, path: string) => FX_COLOR.test(role) ||
   (role === 'BaseTex' || role === 'DiaColorTex') && /_D(?:\.|$)/i.test(path)
 
 if (import.meta.env.DEV) {
-  console.assert(fxColor('IrisBaseColorLeft', '/Game/Left') && fxColor('BaseTex', '/Game/Coat_D.Coat_D'))
-  console.assert(!['GalaxyMask', 'IrisBaseAO', 'FX_FlowTex', 'CubeMap', 'BaseNormal'].some(k => fxColor(k, '/Game/Coat_D')))
+  console.assert(fxColor('IrisBaseColorLeft', '/Game/Left') && fxColor('BaseTex', '/Game/Coat_D.Coat_D') && fxColor('FX_FlowTex', '/Game/T_Noise_M'))
+  console.assert(!['GalaxyMask', 'IrisBaseAO', 'CubeMap', 'BaseNormal'].some(k => fxColor(k, '/Game/Coat_D')))
 }
 
 /** a galaxy master by name; other masters list galaxy textures among their defaults with the layer off, so a texture check misfires */
