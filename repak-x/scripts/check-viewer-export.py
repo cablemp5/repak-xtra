@@ -189,6 +189,21 @@ def check_cancel_keeps_entry(reader, root):
         assert reader["run_ended"](), "a Stop must end the run"
 
 
+def check_stop_keeps_clip(reader, root):
+    # A run ended while effects record after the early still: the draw fails, so the mod's previous clip is not removed
+    import io
+    folder = root / "stopped.3d"
+    folder.mkdir()
+    reader["Image"].new("RGBA", (16, 16), "gray").save(folder / "poster.png")
+    for ended in (True, False):
+        with patch.dict(reader, run_ended=lambda: ended), patch.object(sys, "stdin", io.StringIO('{"still": true}\nnull\n')):
+            try:
+                got = reader["draw_preview"](folder, raw=True, early=lambda poster: True)
+            except RuntimeError:
+                got = None
+        assert (got is None) == ended, "an ended run must fail the draw" if ended else "a failed recording keeps the still"
+
+
 def check_staging(reader, root):
     def before_stop(_, out):
         folder = reader["preview_folder"]()
@@ -629,6 +644,7 @@ if __name__ == "__main__":
         check_forms(reader, root)
         check_failed_redraw(reader, root)
         check_cancel_keeps_entry(reader, root)
+        check_stop_keeps_clip(reader, root)
         check_effects(reader, root)
         check_dance(reader, root)
         check_staging(reader, root)

@@ -111,7 +111,7 @@ def draw_preview(folder, raw=False, early=None):
         try:
             reply = finish_reply(folder, json.loads(sys.stdin.readline()))
         except Exception as e:
-            if not shown:
+            if not shown or run_ended():   # a stopped run keeps the previous clip beside the early still
                 raise
             print(f"# {folder.stem}: effects skipped: {e}", file=sys.stderr, flush=True)
             EXTRA["no_effects"] = True   # kept in its index entry so the next run records it again
@@ -155,6 +155,7 @@ def three_character(work, targets, pkgs, out_png, bl, meshes=()):
     targets = [targets] if isinstance(targets, str) else targets
     made = []
     motion = []
+    live = []
     for target in targets:
         folder = preview_folder()
         try:
@@ -170,7 +171,6 @@ def three_character(work, targets, pkgs, out_png, bl, meshes=()):
                 info = json.loads(manifest.read_text(encoding="utf-8"))
                 info["effects"] = True
                 manifest.write_text(json.dumps(info), encoding="utf-8")
-            live = []
 
             def early(poster):
                 # One form only: a set of forms is published together after the last one is drawn.

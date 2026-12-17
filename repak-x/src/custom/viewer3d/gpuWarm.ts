@@ -136,13 +136,17 @@ export async function warmPipelines(only?: Draw, busy?: () => boolean) {
   for (let i = 0; i < todo.length; i += step) {
     if (busy?.()) return
     device.pushErrorScope('validation')
-    const chunk = todo.slice(i, i + step).flatMap(([json, r]) => {
-      if (made.has(json)) return [] // another warm-up made it meanwhile
-      made.add(json)
-      const d = rebuild(device, json, modules)
-      return d ? [(r.kind === 'render' ? device.createRenderPipelineAsync(d) : device.createComputePipelineAsync(d)).then(p => { held.push(p) }, () => undefined)] : []
-    })
-    void device.popErrorScope().catch(() => undefined)
+    let chunk: Promise<void>[]
+    try {
+      chunk = todo.slice(i, i + step).flatMap(([json, r]) => {
+        if (made.has(json)) return [] // another warm-up made it meanwhile
+        made.add(json)
+        const d = rebuild(device, json, modules)
+        return d ? [(r.kind === 'render' ? device.createRenderPipelineAsync(d) : device.createComputePipelineAsync(d)).then(p => { held.push(p) }, () => undefined)] : []
+      })
+    } finally {
+      void device.popErrorScope().catch(() => undefined)
+    }
     if (busy) await Promise.all(chunk)
   }
 }

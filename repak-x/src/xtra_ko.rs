@@ -633,6 +633,7 @@ async fn read_mod(paks: Result<PathBuf, String>, usmap_path: &str, mod_path: &st
     let (heroes, ex, slim) = (dir.join("hero"), base.join("extract"), base.join("slim"));
     let library = readied(&usmap_path);
     let (cached, _) = tokio::join!(read_own(&paks, generation, &utoc, &heroes, &ex, &slim, library), ready(&dir, &usmap_path));
+    let _ = std::fs::remove_dir_all(&slim); // its hard links would keep a patched game's old containers on disk
     if cached.is_none() {
         // the failed try may hold links into the caches: a new folder, never the same one
         let _ = std::fs::remove_dir_all(&base);

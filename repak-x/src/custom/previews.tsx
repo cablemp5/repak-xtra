@@ -774,7 +774,8 @@ function redrawRefused(job: QueuedJob) {
   redrawWanted.unshift(job)
   redrawAt = Date.now() + REDRAW_RETRY_MS
   notify()
-  nextRedraw()
+  if (queue.length) startNext() // a user's Generate queued while this one was asked
+  else nextRedraw()
   return null
 }
 
@@ -874,6 +875,8 @@ const start = async (job: QueuedJob): Promise<string | null> => {
     const took = await invoke<boolean>('generate_mod_previews', { jobs: kit, set: job.set ?? null, force: Boolean(job.force), blender: generatingWithBlender, background: Boolean(job.redraw) }).finally(() => { asking = false })
     if (took) {
       launched = true
+      // a Stop sent while this start was asked counted for nothing: the backend resets it when a run starts
+      if (run.stopping) invoke('cancel_mod_previews').catch(() => undefined)
       if (earlyDone !== null) finish(earlyDone)
       return null
     }

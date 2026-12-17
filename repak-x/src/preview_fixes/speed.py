@@ -23,9 +23,11 @@ def _running(pid, since=None):
     `since`, the time its state file was written, a process started after that is another one with a reused id."""
     try:
         k = ctypes.windll.kernel32
+        k.OpenProcess.restype = ctypes.c_void_p   # a 64-bit handle, not the default 32-bit int
         h = k.OpenProcess(0x1000, False, pid)   # PROCESS_QUERY_LIMITED_INFORMATION
         if not h:
             return False
+        h = ctypes.c_void_p(h)
         code = ctypes.c_ulong()
         ok = k.GetExitCodeProcess(h, ctypes.byref(code))
         made, other = ctypes.c_ulonglong(), ctypes.c_ulonglong()

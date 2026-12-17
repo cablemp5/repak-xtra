@@ -147,14 +147,16 @@ const clock = { now: 0 }
 function session(available = true, early = false) {
   const calls = [], toasts = [], cleanups = [], sounds = []
   const context = vm.createContext({
-    window: { setTimeout: () => 1 }, performance: { now: () => clock.now }, olderLook: new Set(), isKoPreview: () => false, took: true,
+    window: { setTimeout: () => 1 }, performance: { now: () => clock.now }, olderLook: new Set(), isKoPreview: () => false, took: true, answers: [], onAsk: null,
     blenderPreviews: () => storage.get('repakxtra.show.blender-previews') === '1',
     revs: new Map(), lastRev: 1, dropCached() {}, previewFiles: {}, reread: new Map(),
     console, Date, setTimeout: () => 0, pending: new Set(), outcome: new Map(), failureListeners: new Set(), warnListeners: new Set(), koKeys: new Set(),
     available, FAILED: 'failed', SET_FAILED: 'set failed', APP_NAME: 'test', KO_KEYS: 'ko',
     localStorage: { getItem: k => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, v), removeItem: k => storage.delete(k) },
     jobId: j => j.set ?? j.paths.join(), nameKey: p => p.split('/').at(-1), keysOf: j => j.paths,
-    prepareKo: async () => false, invoke: async (command, args) => { calls.push({ command, args }); if (early && command === 'generate_mod_previews') vm.runInContext('if (asking) earlyDone = true', context); return command !== 'generate_mod_previews' || context.took },
+    prepareKo: async () => false, invoke: async (command, args) => { calls.push({ command, args }); if (early && command === 'generate_mod_previews') vm.runInContext('if (asking) earlyDone = true', context)
+      if (command === 'generate_mod_previews' && context.onAsk) { const f = context.onAsk; context.onAsk = null; await f() } // a click while the start is asked
+      return command !== 'generate_mod_previews' || (context.answers.length ? context.answers.shift() : context.took) },
     play: cue => sounds.push(cue), learn() {}, showPreviewCover() {}, verdictOf() {}, syncPreviewList() { context.refreshes++ }, refreshes: 0,
     useEffect: fn => cleanups.push(fn()), plural: (n, word) => `${n} ${word}`, previewSetKey: n => `loadout-${n}`,
     alert: { info: (...args) => { toasts.push(args); return 1 }, dismissAlert() {}, error() {}, warning() {} },
@@ -320,5 +322,31 @@ assert.equal(saved(), null)
   await s.flush()
   assert.equal(kit().length, 5)
   assert.equal(saved(), null, 'redraws never enter the saved queue')
+}
+// A Generate clicked while a redraw's start is still being asked never waits on it
+{
+  const s = session()
+  s.mount()
+  const kit = () => s.calls.filter(c => c.command === 'generate_mod_previews')
+  const cancels = () => s.calls.filter(c => c.command === 'cancel_mod_previews').length
+  const tick = () => new Promise(resolve => setImmediate(resolve))
+  clock.now = 61_000
+  const redraw = async (n, answer, click) => {
+    s.context.olderLook.add(`C:/zz/${n}.pak`)
+    s.context.answers = [answer]
+    s.context.onAsk = () => s.run(`generatePreviews(${JSON.stringify(job(click))})`)
+    s.run(`redrawAt = 0; redrawIfOlderLook(['C:/zz/${n}.pak'], ${JSON.stringify(job(n))})`)
+    for (let i = 0; i < 5; i++) await tick()
+  }
+  await redraw('refused', false, 'first')
+  assert.deepEqual([kit().length, kit()[1]?.args.jobs[0][1], kit()[1]?.args.background], [2, 'first.pak', false], 'a refused redraw starts the click')
+  s.run('pending.clear(); run.made = 1; finish(true)')
+  await tick()
+  const before = cancels()
+  await redraw('taken', true, 'second')
+  assert.equal(cancels(), before + 2, 'a redraw taken after the click is told to stop again')
+  s.run('finish(false)')
+  await tick()
+  assert.deepEqual([kit().at(-1).args.jobs[0][1], kit().at(-1).args.background], ['second.pak', false], 'then the click runs')
 }
 console.log('Preview queue: restart, a generator left running, startup race, unavailable kit, remount, counts, stop, failure, completion, invalid data, quiet jobs, and redraws passed')
