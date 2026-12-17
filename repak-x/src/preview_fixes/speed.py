@@ -18,8 +18,9 @@ _kit_run_spec, _kit_close_exporters = run_spec, close_exporters
 KEEP_IDLE = int(v) if (v := os.environ.get("REPAKXTRA_KEEP_IDLE", "")).isdigit() else 90
 
 
-def _running(pid):
-    """Whether a process with this id is still running (true when it cannot tell: the connection then decides)."""
+def _running(pid, since=None):
+    """Whether a process with this id is still running (true when it cannot tell: the connection then decides). With
+    `since`, the time its state file was written, a process started after that is another one with a reused id."""
     try:
         k = ctypes.windll.kernel32
         h = k.OpenProcess(0x1000, False, pid)   # PROCESS_QUERY_LIMITED_INFORMATION
@@ -27,13 +28,18 @@ def _running(pid):
             return False
         code = ctypes.c_ulong()
         ok = k.GetExitCodeProcess(h, ctypes.byref(code))
+        made, other = ctypes.c_ulonglong(), ctypes.c_ulonglong()
+        timed = since is not None and k.GetProcessTimes(h, ctypes.byref(made), ctypes.byref(other), ctypes.byref(other), ctypes.byref(other))
         k.CloseHandle(h)
+        if timed and made.value / 1e7 - 11644473600 > since + 2:   # FILETIME to Unix seconds, 2 s for coarse file times
+            return False
         return not ok or code.value == 259   # STILL_ACTIVE
     except Exception:
         return True
 
 
-assert os.name != "nt" or (_running(os.getpid()) and not _running(0x7FFFFFF0))
+assert os.name != "nt" or (_running(os.getpid()) and not _running(0x7FFFFFF0)
+                           and _running(os.getpid(), time.time()) and not _running(os.getpid(), time.time() - 3600))
 
 
 class _Lines:
@@ -104,7 +110,8 @@ class _Kept:
         goes to stdout as if just printed); None without a keeper that answers."""
         try:
             st = json.loads(state.read_text(encoding="utf-8"))
-            if not _running(int(st["pid"])):   # a killed keeper's port refuses only after about 2 s on Windows
+            # a killed keeper's port refuses only after about 2 s on Windows, and its id may belong to a new process by now
+            if not _running(int(st["pid"]), state.stat().st_mtime):
                 return None
             sock = socket.create_connection(("127.0.0.1", int(st["port"])), timeout=3)
             sock.settimeout(10)
