@@ -609,10 +609,17 @@ async fn ready(dir: &Path, usmap: &str) {
     }
 }
 
-/// Before a likely preview (warm_preview_reader), so a KO mod's read finds the converter readied
+/// At launch and before a KO mod's likely preview, so its read finds the converter readied
 pub(crate) async fn ready_converter(paks: &Path) {
     let Some(usmap) = crate::vfx_updater::commands::saved_usmap_path() else { return };
     ready(&dir_of(paks, &usmap, "").0, &usmap).await
+}
+
+/// A KO mod's Generate is likely: only the converter, never the kit's reader, which would take the CPU the click needs
+#[tauri::command]
+pub async fn xtra_ko_ready(state: State<'_, Arc<Mutex<AppState>>>) -> Result<(), String> {
+    ready_converter(&paks(&state)?).await;
+    Ok(())
 }
 
 async fn read_mod(paks: Result<PathBuf, String>, usmap_path: &str, mod_path: &str, colors_only: Option<bool>) -> Result<Option<KoMod>, String> {
