@@ -668,9 +668,17 @@ pub fn installed_version() -> Option<semver::Version> {
     None
 }
 
-/// starts a hidden helper that installs the new copy after this process exits, restoring the old one if that fails.
-/// `moving`: the zip copy's move (xtra_zip_move.rs), whose reopened copy says a failure on its own card
-pub fn launch_installer(installer: &Path, app_dir: &Path, exe: &Path, moving: bool) -> Result<(), String> {
+/// starts a hidden helper that installs the new copy after this process exits, restoring the old one if that fails
+pub fn launch_installer(installer: &Path, app_dir: &Path, exe: &Path) -> Result<(), String> {
+    start_installer(installer, app_dir, exe, false)
+}
+
+/// the zip copy's move (xtra_zip_move.rs): its reopened copy says a failed install on its own card
+pub fn launch_move_installer(installer: &Path, app_dir: &Path, exe: &Path) -> Result<(), String> {
+    start_installer(installer, app_dir, exe, true)
+}
+
+fn start_installer(installer: &Path, app_dir: &Path, exe: &Path, moving: bool) -> Result<(), String> {
     let temp = installer.parent().ok_or("The update has no folder")?;
     require_idle_update(temp)?;
     let target = install_dir().ok_or("Could not find the folder for installed apps")?;
