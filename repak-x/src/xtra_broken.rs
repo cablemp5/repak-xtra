@@ -1234,10 +1234,10 @@ pub struct Shown {
 
 /// repakxtra: the Mod Updater's saved failed updates over the verdicts: a Needs update of a mod whose update failed goes
 /// (until the mod, the game or the mappings change). `never`: whether a mod is one the updater never touches. A crash its
-/// files prove on such a mod becomes its May crash first, so no saved outcome can take it away.
+/// files prove, on such a mod or one whose update failed, becomes its May crash first, so no saved outcome can take it away.
 fn apply_outcomes(verdicts: &mut Vec<Verdict>, never: &dyn Fn(&str) -> bool, failed: &dyn Fn(&str) -> bool) {
     for v in verdicts.iter_mut() {
-        if v.kind == "vfx" && v.crash && never(&v.path) {
+        if v.kind == "vfx" && v.crash && (never(&v.path) || failed(&v.path)) {
             *v = protected(std::mem::replace(v, Verdict { path: String::new(), kind: "", reason: String::new(), stale_niagara: 0, usmap_wait: 0, off_only: false, crash: false }));
         }
     }
@@ -2202,6 +2202,18 @@ mod tests {
         apply_outcomes(&mut vs, &|p| p == "fov.pak", &|_| true);
         let shown: Vec<_> = vs.into_iter().filter_map(|v| { let never = v.path == "fov.pak"; hand_out(v, never, None) }).map(|s| (s.verdict.path.clone(), s.verdict.kind, s.verdict.off_only)).collect();
         assert_eq!(shown, vec![("fov.pak".to_string(), "risky", true)], "the crash stays, the failed one's Needs update goes");
+    }
+
+    #[test]
+    fn a_failed_update_leaves_a_proven_crash_as_may_crash() {
+        let crash = Verdict { path: "panther.pak".into(), kind: "vfx", reason: "Its materials are stored in the layout of an older game build, whatever the file's date says, so the game can crash loading them. The Mod Updater rewrites them in the new layout.".into(), stale_niagara: 0, usmap_wait: 0, off_only: false, crash: true };
+        let unsure = Verdict { path: "glow.pak".into(), crash: false, ..crash.clone() };
+        let untried = Verdict { path: "other.pak".into(), ..crash.clone() };
+        let mut vs = vec![crash, unsure, untried];
+        apply_outcomes(&mut vs, &|_| false, &|p| p != "other.pak");
+        let shown: Vec<_> = vs.iter().map(|v| (v.path.as_str(), v.kind, v.off_only)).collect();
+        assert_eq!(shown, vec![("panther.pak", "risky", true), ("other.pak", "vfx", false)], "a proven crash keeps a badge, an unsure one has none");
+        assert!(!vs[0].reason.contains("Mod Updater"), "{}", vs[0].reason);
     }
 
     #[test]
