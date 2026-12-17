@@ -61,6 +61,10 @@ impl Drop for Hold {
     }
 }
 
+/// Tests that take the one reservation run one at a time.
+#[cfg(test)]
+pub(crate) static OWNER_TEST: Mutex<()> = Mutex::new(());
+
 /// Reserves the kit's folders for `who` ("previews", "kit" or "doctor"); Err names who has them.
 pub fn reserve(who: &'static str) -> Result<Hold, &'static str> {
     let mut owner = OWNER.lock().unwrap_or_else(|e| e.into_inner());
@@ -1490,6 +1494,7 @@ mod tests {
 
     #[test]
     fn the_kit_has_one_owner_at_a_time() {
+        let _one = OWNER_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let hold = reserve("kit").unwrap();
         assert_eq!(reserve("previews").err(), Some("kit"));
         assert_eq!(reserve("doctor").err(), Some("kit"));

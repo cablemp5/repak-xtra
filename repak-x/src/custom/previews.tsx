@@ -187,7 +187,7 @@ const firstLook = refreshPreviewsAvailable()
 export const usePreviewsAvailable = () => useSyncExternalStore(subscribe, () => available)
 let warmedAt = -Infinity
 /** Starts the preview reader ahead of a likely Generate (its control in view or pointed at, an install that will get a
- *  preview, the app idle after launch), so the first export skips most of the game's 2 to 3 s mount. At most every 20 s, quiet. */
+ *  preview, the app's launch), so the first export skips most of the game's 2 to 3 s mount. At most every 20 s, quiet. */
 export const warmPreviews = () => {
   if (!available || active || performance.now() - warmedAt < 20_000) return
   warmedAt = performance.now()
@@ -203,7 +203,7 @@ const warmDraw = (stage: string) => {
 }
 /** Heavier work the idle warm-up gives way to: a preview run, a scan, or an install or update in line. */
 const busyForWarm = () => active || scanRunning() || inLine() > 0
-/** Once the app is idle after launch the reader mounts the game and recent shaders compile, so an early Generate skips both. */
+/** Once the app is idle after launch recent shaders compile and the reader started at launch is kept, so an early Generate skips both. */
 const warmWhenIdle = () => {
   // oxlint-disable-next-line no-restricted-properties -- a real delay: busy has three sources with no shared end event, checked again shortly
   if (busyForWarm()) { window.setTimeout(warmWhenIdle, IDLE_RETRY_MS); return }
@@ -214,12 +214,13 @@ const warmWhenIdle = () => {
 }
 const IDLE_WARM_MS = 3000, IDLE_RETRY_MS = 2000
 let idleArmed = false
-/** The main window (App.tsx), once: the idle warm-up a few seconds after launch, when this PC can make previews. */
+/** The main window (App.tsx), once, when this PC can make previews: the reader starts at launch, beside the mod scan (a
+ *  Generate during the scan waited 2 s on the game's mount, the scan takes about 0.6 s longer), and the shaders once idle. */
 export const warmPreviewsWhenIdle = () => {
   if (idleArmed) return
   idleArmed = true
   // oxlint-disable-next-line no-restricted-properties -- a real delay: the window's own start-up work goes first
-  void firstLook.then(() => { if (available) window.setTimeout(warmWhenIdle, IDLE_WARM_MS) })
+  void firstLook.then(() => { if (available) { warmPreviews(); window.setTimeout(warmWhenIdle, IDLE_WARM_MS) } })
 }
 let lastRev = 0 // one counter for every key, so a key deleted and rendered again never gets back a revision it had
 listen<string>('mod-preview-draw', async ({ payload: key }) => {

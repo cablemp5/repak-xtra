@@ -415,7 +415,7 @@ function App() {
   const [filterTag, setFilterTag] = useState('')
   const tagsOff = useTagsOff() // repakxtra: Hide tag features
   useEffect(() => { if (tagsOff) setFilterTag('') }, [tagsOff]) // repakxtra: no hidden tag filter left on
-  useEffect(warmPreviewsWhenIdle, []) // repakxtra: the preview reader and shaders get ready once the app is idle
+  useEffect(warmPreviewsWhenIdle, []) // repakxtra: the preview reader gets ready at launch, the shaders once the app is idle
   const [filterType, setFilterType] = useState('')
   const [modDetails, setModDetails] = useState<Record<string, any>>({}) // { [path]: ModDetails }
   // Latest details for callbacks with stale closures (e.g. the file watcher's loadMods)

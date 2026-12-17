@@ -318,6 +318,7 @@ pub(crate) fn reserve_waiting(who: &'static str) -> Result<crate::xtra_previews:
 }
 
 /// a paused texture check's kit ends its current mod, and a click that comes meanwhile goes first
+/// It waits out the launch's reader warm-up ("prepare"): the scan's check stopped for good when it met one
 fn reserve_texcheck(wanted: &dyn Fn() -> bool) -> Result<crate::xtra_previews::Hold, &'static str> {
     let until = std::time::Instant::now() + std::time::Duration::from_secs(180);
     loop {
@@ -325,7 +326,7 @@ fn reserve_texcheck(wanted: &dyn Fn() -> bool) -> Result<crate::xtra_previews::H
             return Err("texcheck");
         }
         match reserve("texcheck") {
-            Err("texcheck" | "redraw") if wanted() && std::time::Instant::now() < until => std::thread::sleep(std::time::Duration::from_millis(200)),
+            Err("texcheck" | "redraw" | "prepare") if wanted() && std::time::Instant::now() < until => std::thread::sleep(std::time::Duration::from_millis(200)),
             other => return other,
         }
     }
@@ -559,6 +560,18 @@ pub(crate) fn texcheck_reasons(mod_paths: &[String]) -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_texture_check_waits_out_the_reader_warm_up() {
+        let _one = crate::xtra_previews::OWNER_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let warm = reserve_waiting("prepare").expect("free");
+        let freed = std::thread::spawn(move || { std::thread::sleep(std::time::Duration::from_millis(300)); drop(warm) });
+        assert!(reserve_texcheck(&|| true).is_ok(), "the check runs once the warm-up lets go");
+        freed.join().unwrap();
+        let warm = reserve_waiting("prepare").expect("free again");
+        assert_eq!(reserve_texcheck(&|| false).err(), Some("prepare"), "a paused check still gives way at once");
+        drop(warm);
+    }
 
     #[test]
     fn a_drawn_poster_lands_where_the_viewer_reads_its_draw() {
