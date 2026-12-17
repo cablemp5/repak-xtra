@@ -9479,11 +9479,13 @@ fn main() {
                 for s in said {
                     ui_log::warn("Mods", s);
                 }
-                crate::xtra_trash::purge_expired(); // after it: what it puts back can be older than that
+                // repakxtra: after the recovery, which may move mod files. The sweeps below only tidy ~mods and the app's own folders, which the game-only mount never reads
+                let paks = mods.parent().map(Path::to_path_buf);
+                std::thread::spawn(move || crate::xtra_previews::warm_reader_at_start(paks));
+                crate::xtra_trash::purge_expired(); // after the recovery: what it puts back can be older than that
                 // one that waits for the game to close needs its staging folder at the next start
                 if !waits { crate::xtra_bundle::sweep_staging(&mods, started); }
                 crate::xtra_snapshot::sweep_staging(started);
-                crate::xtra_previews::warm_reader_at_start(mods.parent().map(Path::to_path_buf)); // repakxtra: after the recovery, which may move mod files
             });
             crate::xtra_kit::sweep(&crate::xtra_kit::kit_dir()); // repakxtra: what a kit install stopped half way left
             xtra_project::on_open(app.handle());
