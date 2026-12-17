@@ -11,7 +11,7 @@ const SIZE = { w: 640, h: 904 } // the kit's preview size (640 by 905), even for
 
 let heroes: Promise<Hero[]> | null = null
 // The clip format each saved preview was made with: an older one is recorded again even when the mod did not change
-const VERSIONS = 'repakxtra.koPreviewVersion', CLIP = 3 // 2: encoded offline at 60 fps (record.ts), 3: draws another hero's sheets the widget uses
+const VERSIONS = 'repakxtra.koPreviewVersion', CLIP = 4 // 2: encoded offline at 60 fps (record.ts), 3: draws another hero's sheets the widget uses, 4: colors in the range players decode
 const versions = (): Record<string, number> => { try { return JSON.parse(localStorage.getItem(VERSIONS) || '{}') } catch { return {} } }
 
 /** reads what a KO mod's clip needs, so the next mod can read while this one records: false when the kit should render it,

@@ -25,9 +25,13 @@ export async function encodeClip(ctx: CanvasRenderingContext2D | null, size: { w
   const config = vp8(size)
   if (!await encoderSupported(size)) return null
   const made: { color: EncodedVideoChunk[]; alpha: EncodedVideoChunk[] } = { color: [], alpha: [] }
-  let failed: unknown = null
+  let failed: unknown = null, space: VideoColorSpaceInit | null = null
   const encoder = (into: EncodedVideoChunk[], bitrate: number) => {
-    const e = new VideoEncoder({ output: c => into.push(c), error: err => { failed = err } })
+    const e = new VideoEncoder({
+      // the RGB to YUV conversion is the encoder's: its matrix and range go in the file, or players guess wrong
+      output: (c, meta) => { if (into === made.color && meta?.decoderConfig?.colorSpace) space = meta.decoderConfig.colorSpace; into.push(c) },
+      error: err => { failed = err },
+    })
     e.configure({ ...config, bitrate, ...(dance ? { latencyMode: 'realtime' as const } : {}) })
     return e
   }
@@ -40,7 +44,7 @@ export async function encodeClip(ctx: CanvasRenderingContext2D | null, size: { w
     const count = dance ? Math.max(1, Math.round(length * FPS)) : Math.ceil(length * FPS) + 1
     let start = performance.now(), poses = 0
     const reads: Promise<Uint8ClampedArray | null>[] = []
-    const gray = dance ? new Uint8Array(size.w * size.h * 1.5).fill(128) : new Uint8ClampedArray(size.w * size.h * 4)
+    const gray = new Uint8Array(size.w * size.h * 1.5).fill(128)
     for (let i = 0; i < count && !failed; i++) {
       if (ctx && resume) await resume()
       let painted: ReturnType<typeof paint> = undefined
@@ -56,16 +60,12 @@ export async function encodeClip(ctx: CanvasRenderingContext2D | null, size: { w
       // straight (not premultiplied) color, so edges keep their color when the alpha is put back
       const rgba = ctx ? (painted instanceof Uint8ClampedArray ? painted : ctx.getImageData(0, 0, size.w, size.h).data) : await reads.shift()
       if (!rgba || rgba.length !== size.w * size.h * 4) return null
-      // WebM uses the luma plane as opacity, including its full 0 to 255 range.
-      if (dance) {
-        for (let p = 0; p < rgba.length; p += 4) gray[p / 4] = rgba[p + 3] ?? 0
-      } else {
-        for (let p = 0; p < rgba.length; p += 4) gray[p] = gray[p + 1] = gray[p + 2] = rgba[p + 3] ?? 0
-      }
+      // WebM uses the luma plane as opacity, including its full 0 to 255 range: written directly, as gray RGB an encoder may squeeze it
+      for (let p = 0; p < rgba.length; p += 4) gray[p / 4] = rgba[p + 3] ?? 0
       const timestamp = Math.round(i * 1e6 / FPS), key = i % FPS === 0 // both streams keyed on the same frames
       for (const [enc, data] of [[color, rgba], [alpha, gray]] as const) {
         if (enc.state !== 'configured') continue // failed: its error ends the loop
-        const frame = new VideoFrame(data, { format: dance && enc === alpha ? 'I420' : 'RGBX', codedWidth: size.w, codedHeight: size.h, timestamp })
+        const frame = new VideoFrame(data, { format: enc === alpha ? 'I420' : 'RGBX', codedWidth: size.w, codedHeight: size.h, timestamp })
         try { enc.encode(frame, { keyFrame: key }) } finally { frame.close() }
       }
       // backpressure, and a breath for the page: wait for the encoders, not the display clock
@@ -88,5 +88,5 @@ export async function encodeClip(ctx: CanvasRenderingContext2D | null, size: { w
   if (!made.color.length || made.color.length !== made.alpha.length || made.color.some((c, i) => c.type !== made.alpha[i]?.type)) return null
   const bytes = (c: EncodedVideoChunk) => { const b = new Uint8Array(c.byteLength); c.copyTo(b); return b }
   const frames: Frame[] = made.color.map((c, i) => ({ ms: Math.round(c.timestamp / 1000), key: c.type === 'key', color: bytes(c), alpha: bytes(made.alpha[i]!) }))
-  return new Blob([muxWebm(frames, size.w, size.h, Math.round(length * 1000))], { type: 'video/webm' })
+  return new Blob([muxWebm(frames, size.w, size.h, Math.round(length * 1000), space)], { type: 'video/webm' })
 }
