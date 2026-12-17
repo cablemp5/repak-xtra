@@ -199,3 +199,10 @@ left out of the read id and the scan cache stamps.
 `0033-preview-compression.patch` adds `ensure_oodle` to the asset tool. It uses the same checked
 download as the game reader when the compression library is missing. The app checks the file hash
 again before handing its path to the preview reader.
+
+`0035-vfx-package-names-packaging.patch` adds `repair_package_names`: a mod package named as one name ("SK_1026_1026001",
+number 0) gets the game's base name and number ("SK_1026", 1026002), which read as the same text but are another name to the
+game. When the mod's name map lacks the base name, the game's entry (hash, length, and text) is added at the end of the
+map and every header offset after it moves by the growth, padded to 8 bytes. The repaired header is read back and must keep
+every old name in place and spell the game's name. Export data offsets count from the header's end, so they stay as they are.
+Tested by `uasset_toolkit/uasset_app/tests/package_names.rs` on synthetic containers (`cargo test -p uasset_app --test package_names`).
