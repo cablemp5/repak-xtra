@@ -14,7 +14,7 @@ export function danceWidth(box: HTMLElement) {
 
 export function cachePath(src: string, key: string, width: number) {
   const name = key.replace(/^((?:three:|blender:)?)dance2?:/, '$1')
-  return '/dance/' + encodeURIComponent(name) + '?look=3&w=' + width + '&source=' + encodeURIComponent(key) + '&poster=' + encodeURIComponent(src)
+  return '/dance/' + encodeURIComponent(name) + '?look=4&w=' + width + '&source=' + encodeURIComponent(key) + '&poster=' + encodeURIComponent(src)
 }
 
 export async function cachedDance(path: string): Promise<Recording | null> {

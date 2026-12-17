@@ -4,15 +4,34 @@ const FPS = 60
 /** A turn of the event loop that a hidden or minimized window does not throttle (its timers wait up to a second). */
 const yieldNow = () => new Promise<void>(r => { const c = new MessageChannel(); c.port1.onmessage = () => r(); c.port2.postMessage(0) })
 
+const vp8 = (size: { w: number; h: number }): VideoEncoderConfig => ({ codec: 'vp8', width: size.w, height: size.h, framerate: FPS, bitrate: 4_000_000, alpha: 'discard' })
+const support = new Map<string, Promise<boolean>>()
+/** Whether this WebView encodes the clip. The first answer takes about 1 s, so a caller can ask early, while it reads. */
+export function encoderSupported(size: { w: number; h: number }): Promise<boolean> {
+  if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined') return Promise.resolve(false)
+  const key = `${size.w}x${size.h}`
+  let p = support.get(key)
+  if (!p) {
+    p = VideoEncoder.isConfigSupported(vp8(size)).then(r => Boolean(r.supported), () => false)
+    p.then(ok => { if (!ok) support.delete(key) }) // asked again next time, as before
+    support.set(key, p)
+  }
+  return p
+}
+
 /** rendered offline so a busy window never drops frames; WebCodecs cannot keep alpha, so color and alpha are two VP8 streams */
-export async function encodeClip(ctx: CanvasRenderingContext2D | null, size: { w: number; h: number }, length: number, paint: (t: number) => void | Promise<Uint8ClampedArray>, dance = false, resume?: () => Promise<void>): Promise<Blob | null> {
+export async function encodeClip(ctx: CanvasRenderingContext2D | null, size: { w: number; h: number }, length: number, paint: (t: number) => void | Uint8ClampedArray | Promise<Uint8ClampedArray>, dance = false, resume?: () => Promise<void>): Promise<Blob | null> {
   if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined') return null
-  const config: VideoEncoderConfig = { codec: 'vp8', width: size.w, height: size.h, framerate: FPS, bitrate: 4_000_000, alpha: 'discard' }
-  if (!(await VideoEncoder.isConfigSupported(config).catch(() => null))?.supported) return null
+  const config = vp8(size)
+  if (!await encoderSupported(size)) return null
   const made: { color: EncodedVideoChunk[]; alpha: EncodedVideoChunk[] } = { color: [], alpha: [] }
-  let failed: unknown = null
+  let failed: unknown = null, space: VideoColorSpaceInit | null = null
   const encoder = (into: EncodedVideoChunk[], bitrate: number) => {
-    const e = new VideoEncoder({ output: c => into.push(c), error: err => { failed = err } })
+    const e = new VideoEncoder({
+      // the RGB to YUV conversion is the encoder's: its matrix and range go in the file, or players guess wrong
+      output: (c, meta) => { if (into === made.color && meta?.decoderConfig?.colorSpace) space = meta.decoderConfig.colorSpace; into.push(c) },
+      error: err => { failed = err },
+    })
     e.configure({ ...config, bitrate, ...(dance ? { latencyMode: 'realtime' as const } : {}) })
     return e
   }
@@ -25,31 +44,28 @@ export async function encodeClip(ctx: CanvasRenderingContext2D | null, size: { w
     const count = dance ? Math.max(1, Math.round(length * FPS)) : Math.ceil(length * FPS) + 1
     let start = performance.now(), poses = 0
     const reads: Promise<Uint8ClampedArray | null>[] = []
-    const gray = dance ? new Uint8Array(size.w * size.h * 1.5).fill(128) : new Uint8ClampedArray(size.w * size.h * 4)
+    const gray = new Uint8Array(size.w * size.h * 1.5).fill(128)
     for (let i = 0; i < count && !failed; i++) {
       if (ctx && resume) await resume()
-      if (ctx) paint(Math.min(i / FPS, length))
+      let painted: ReturnType<typeof paint> = undefined
+      if (ctx) painted = paint(Math.min(i / FPS, length))
       else {
         await resume?.()
         while (reads.length < 4 && i + reads.length < count) {
           const next = paint((i + reads.length) / FPS)
           if (!next) return null
-          reads.push(next.catch(() => null))
+          reads.push(Promise.resolve(next).catch(() => null))
         }
       }
       // straight (not premultiplied) color, so edges keep their color when the alpha is put back
-      const rgba = ctx ? ctx.getImageData(0, 0, size.w, size.h).data : await reads.shift()
+      const rgba = ctx ? (painted instanceof Uint8ClampedArray ? painted : ctx.getImageData(0, 0, size.w, size.h).data) : await reads.shift()
       if (!rgba || rgba.length !== size.w * size.h * 4) return null
-      // WebM uses the luma plane as opacity, including its full 0 to 255 range.
-      if (dance) {
-        for (let p = 0; p < rgba.length; p += 4) gray[p / 4] = rgba[p + 3] ?? 0
-      } else {
-        for (let p = 0; p < rgba.length; p += 4) gray[p] = gray[p + 1] = gray[p + 2] = rgba[p + 3] ?? 0
-      }
+      // WebM uses the luma plane as opacity, including its full 0 to 255 range: written directly, as gray RGB an encoder may squeeze it
+      for (let p = 0; p < rgba.length; p += 4) gray[p / 4] = rgba[p + 3] ?? 0
       const timestamp = Math.round(i * 1e6 / FPS), key = i % FPS === 0 // both streams keyed on the same frames
       for (const [enc, data] of [[color, rgba], [alpha, gray]] as const) {
         if (enc.state !== 'configured') continue // failed: its error ends the loop
-        const frame = new VideoFrame(data, { format: dance && enc === alpha ? 'I420' : 'RGBX', codedWidth: size.w, codedHeight: size.h, timestamp })
+        const frame = new VideoFrame(data, { format: enc === alpha ? 'I420' : 'RGBX', codedWidth: size.w, codedHeight: size.h, timestamp })
         try { enc.encode(frame, { keyFrame: key }) } finally { frame.close() }
       }
       // backpressure, and a breath for the page: wait for the encoders, not the display clock
@@ -72,5 +88,5 @@ export async function encodeClip(ctx: CanvasRenderingContext2D | null, size: { w
   if (!made.color.length || made.color.length !== made.alpha.length || made.color.some((c, i) => c.type !== made.alpha[i]?.type)) return null
   const bytes = (c: EncodedVideoChunk) => { const b = new Uint8Array(c.byteLength); c.copyTo(b); return b }
   const frames: Frame[] = made.color.map((c, i) => ({ ms: Math.round(c.timestamp / 1000), key: c.type === 'key', color: bytes(c), alpha: bytes(made.alpha[i]!) }))
-  return new Blob([muxWebm(frames, size.w, size.h, Math.round(length * 1000))], { type: 'video/webm' })
+  return new Blob([muxWebm(frames, size.w, size.h, Math.round(length * 1000), space)], { type: 'video/webm' })
 }

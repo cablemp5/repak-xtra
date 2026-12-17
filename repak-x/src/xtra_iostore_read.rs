@@ -734,13 +734,13 @@ impl Index {
 
     /// The shared game index, opened without the lock held: a rayon thread waiting on the open could re-enter here.
     pub(crate) fn game(paks: &Path, key: &[u8; 32]) -> Result<Arc<Index>, String> {
-        static GAME: Mutex<Kept> = Mutex::new(None);
+        static GAME: (Mutex<Kept>, Mutex<()>) = (Mutex::new(None), Mutex::new(()));
         Self::game_in(&GAME, paks, key, false, &|utocs, key| Index::open(utocs, key))
     }
 
     /// A loose mod in Paks must never supply its own reference name.
     pub(crate) fn stock(paks: &Path, key: &[u8; 32]) -> Result<Arc<Index>, String> {
-        static STOCK: Mutex<Kept> = Mutex::new(None);
+        static STOCK: (Mutex<Kept>, Mutex<()>) = (Mutex::new(None), Mutex::new(()));
         Self::game_in(&STOCK, paks, key, true, &|paths, key| {
             let index = Index::open(paths, key)?;
             if let Some(c) = index.containers.iter().find(|c| !c.signed) {
@@ -751,7 +751,7 @@ impl Index {
     }
 
     /// Kept per game_generation: an index whose files changed while it was opened is neither kept nor handed out.
-    fn game_in(slot: &Mutex<Kept>, paks: &Path, key: &[u8; 32], stock_only: bool, open: &Opener<'_>) -> Result<Arc<Index>, String> {
+    fn game_in((slot, opening): &(Mutex<Kept>, Mutex<()>), paks: &Path, key: &[u8; 32], stock_only: bool, open: &Opener<'_>) -> Result<Arc<Index>, String> {
         // a failure from a moment's lock on a file is tried again after this
         const RETRY: std::time::Duration = std::time::Duration::from_secs(60);
         let now = game_generation(paks, stock_only)?;
@@ -764,6 +764,13 @@ impl Index {
         };
         if let Some(index) = kept(&slot.lock().unwrap_or_else(|e| e.into_inner())) {
             return index;
+        }
+        // one open at a time so a second caller shares the first's index, except on rayon threads the open in progress may need
+        let waited = rayon::current_thread_index().is_none().then(|| opening.lock().unwrap_or_else(|e| e.into_inner()));
+        if waited.is_some() {
+            if let Some(index) = kept(&slot.lock().unwrap_or_else(|e| e.into_inner())) {
+                return index;
+            }
         }
         let utocs: Vec<PathBuf> = now.iter().map(|(p, _)| p.clone()).collect();
         let index = open(&utocs, key).map(|mut i| {
@@ -795,6 +802,12 @@ impl Index {
     /// Whether a package is in these containers (a /Game path, an object path, or a raw path).
     pub(crate) fn has(&self, path: &str) -> bool {
         self.packages.contains_key(&hashed(&lookup_key(path)))
+    }
+
+    /// The container that holds a package (the last one that does), None when it is not there.
+    pub(crate) fn container_of(&self, path: &str) -> Option<&Container> {
+        let &(at, _) = self.packages.get(&hashed(&lookup_key(path)))?;
+        self.containers.get(at as usize)
     }
 
     /// The package's bytes (its package chunk), None when it is not there.
@@ -1384,11 +1397,32 @@ pub(crate) mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let data: Vec<u8> = (0..5000u32).map(|i| i as u8).collect();
         write(tmp.path(), &made(&data, 64));
+        // its own slot: another test opening the shared game index from another folder would replace it midway
+        let slot = (Mutex::new(None), Mutex::new(()));
+        let game = || Index::game_in(&slot, tmp.path(), &[0; 32], false, &opened).unwrap();
         // many calls at once from rayon's own threads, while the index is opened on rayon too: none waits on itself
-        let all: Vec<Arc<Index>> = (0..64).into_par_iter().map(|_| Index::game(tmp.path(), &[0; 32]).unwrap()).collect();
+        let all: Vec<Arc<Index>> = (0..64).into_par_iter().map(|_| game()).collect();
         assert!(all.iter().all(|i| Arc::ptr_eq(i, &all[0])), "every caller holds the one index");
-        assert!(Arc::ptr_eq(&Index::game(tmp.path(), &[0; 32]).unwrap(), &all[0]), "and it is kept");
+        assert!(Arc::ptr_eq(&game(), &all[0]), "and it is kept");
         assert_eq!(all[0].package("/Game/a", &[0; 32]).unwrap(), data);
+    }
+
+    #[test]
+    fn callers_at_the_same_moment_share_one_open_of_the_game() {
+        let tmp = tempfile::tempdir().unwrap();
+        write(tmp.path(), &made(&[7; 300], 64));
+        let (slot, opens) = ((Mutex::new(None), Mutex::new(())), std::sync::atomic::AtomicUsize::new(0));
+        let slow = |utocs: &[PathBuf], key: &[u8; 32]| {
+            opens.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            Index::open(utocs, key)
+        };
+        let all: Vec<Arc<Index>> = std::thread::scope(|s| {
+            let calls: Vec<_> = (0..4).map(|_| s.spawn(|| Index::game_in(&slot, tmp.path(), &[0; 32], false, &slow).unwrap())).collect();
+            calls.into_iter().map(|c| c.join().unwrap()).collect()
+        });
+        assert_eq!(opens.load(std::sync::atomic::Ordering::SeqCst), 1, "the others waited for the first open");
+        assert!(all.iter().all(|i| Arc::ptr_eq(i, &all[0])));
     }
 
     /// Rewrites `path` with `bytes` and dates it `secs` seconds after the epoch, so a same-size rewrite is told apart.
@@ -1437,7 +1471,7 @@ pub(crate) mod tests {
     #[test]
     fn a_game_index_follows_a_same_size_payload_or_part_change() {
         let tmp = tempfile::tempdir().unwrap();
-        let slot = Mutex::new(None);
+        let slot = (Mutex::new(None), Mutex::new(()));
         let (one, two): (Vec<u8>, Vec<u8>) = ((0..150u8).collect(), (0..150u8).rev().collect());
         let utoc = write(tmp.path(), &made(&one, 64));
         let first = Index::game_in(&slot, tmp.path(), &[0; 32], false, &opened).unwrap();
@@ -1456,7 +1490,7 @@ pub(crate) mod tests {
     #[test]
     fn a_game_container_without_its_payload_fails_the_game_index() {
         let tmp = tempfile::tempdir().unwrap();
-        let slot = Mutex::new(None);
+        let slot = (Mutex::new(None), Mutex::new(()));
         write(tmp.path(), &made(&[1, 2, 3], 64));
         std::fs::write(tmp.path().join("pakchunk9-Windows.utoc"), made(&[4, 5, 6], 64).utoc).unwrap();
         let e = Index::game_in(&slot, tmp.path(), &[0; 32], false, &opened).err().expect("never an index without pakchunk9");
@@ -1468,7 +1502,7 @@ pub(crate) mod tests {
     #[test]
     fn a_half_copied_mod_in_paks_neither_fails_the_game_index_nor_goes_unseen() {
         let tmp = tempfile::tempdir().unwrap();
-        let slot = Mutex::new(None);
+        let slot = (Mutex::new(None), Mutex::new(()));
         write(tmp.path(), &made(&[1, 2, 3], 64));
         std::fs::write(tmp.path().join("z_mod_P.utoc"), made(&[4, 5, 6], 64).utoc).unwrap();
         let first = Index::game_in(&slot, tmp.path(), &[0; 32], false, &opened).unwrap();
@@ -1482,7 +1516,7 @@ pub(crate) mod tests {
     #[test]
     fn a_game_index_opened_while_its_files_changed_is_never_kept() {
         let tmp = tempfile::tempdir().unwrap();
-        let slot = Mutex::new(None);
+        let slot = (Mutex::new(None), Mutex::new(()));
         let (one, two): (Vec<u8>, Vec<u8>) = ((0..150u8).collect(), (0..150u8).rev().collect());
         let ucas = write(tmp.path(), &made(&one, 64)).with_extension("ucas");
         // an older call: the files change while it opens them, and it finishes after the newer call below
@@ -1492,7 +1526,7 @@ pub(crate) mod tests {
             index
         };
         assert!(Index::game_in(&slot, tmp.path(), &[0; 32], false, &older).is_err(), "not handed out");
-        assert!(slot.lock().unwrap().is_none(), "nor kept");
+        assert!(slot.0.lock().unwrap().is_none(), "nor kept");
         let newer = Index::game_in(&slot, tmp.path(), &[0; 32], false, &opened).unwrap();
         assert_eq!(newer.package("/Game/a", &[0; 32]).unwrap(), two);
         assert!(Arc::ptr_eq(&newer, &Index::game_in(&slot, tmp.path(), &[0; 32], false, &opened).unwrap()));

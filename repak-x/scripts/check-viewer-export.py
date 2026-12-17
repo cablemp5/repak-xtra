@@ -47,7 +47,7 @@ def check_effects(reader, root):
         folder.mkdir()
         (folder / "model.json").write_text("{}")
 
-    def draw(folder, raw=False):
+    def draw(folder, raw=False, early=None):
         assert json.loads((folder / "model.json").read_text())["effects"]
         batches = [[600, i, *(frames * 6)] for i in range(0, 600, 12)]
         with patch.object(sys, "stdin", io.StringIO("\n".join(map(json.dumps, batches[1:] + [{"count": 600}])))):
@@ -148,6 +148,60 @@ def check_forms(reader, root):
         for path in neighbors:
             assert path.is_file() and path.read_bytes() == b"keep", f"Changed unrelated preview {path.name}"
         assert lock.exists() and released == [(count == 2, False)], "Stop can see obsolete forms at unlock"
+
+
+def check_failed_redraw(reader, root):
+    # A preview drawn in an older look is drawn again, and a failed redraw keeps its still and glow loop
+    poster = root / "redraw" / "Skin.png"
+    poster.parent.mkdir()
+    clip = poster.with_name("Skin.effects.webm")
+    poster.write_bytes(b"older look")
+    clip.write_bytes(b"older loop")
+    assert reader["cache_hit"]({"sig": "1:x", "kind": "character"}, "2:x", poster.parent, "Skin") is None
+
+    def fail(*a, **kw):
+        raise RuntimeError("draw failed")
+    with patch.dict(reader, WORK=root / "scratch", export_viewer=lambda *a: None, draw_preview=fail):
+        try:
+            reader["three_character"](root, ["A"], ["mod"], poster, None)
+            raise AssertionError("Expected the redraw to fail")
+        except RuntimeError as e:
+            assert str(e) == "draw failed"
+    assert poster.read_bytes() == b"older look" and clip.read_bytes() == b"older loop", "A failed redraw must keep the old preview"
+
+
+def check_cancel_keeps_entry(reader, root):
+    # A Stop, a user's Generate over a redraw, or the app closing breaks the mod in hand: no error saved at this look
+    source = Path(reader["generate"].__code__.co_filename).read_text(encoding="utf-8")
+    guard = '        except Exception as e:  # one broken mod must not stop the rest\n            if run_ended():\n                break\n            kind = f"error: {e}"\n'
+    assert source.count(guard) == 1, "an ended run would save the mod in hand as an error, and it would never redraw"
+
+    class Closed:
+        def write(self, s): raise OSError(22, "Invalid argument")
+        def flush(self): raise OSError(22, "Invalid argument")
+    work = root / "ended" / "previews" / "work"
+    work.mkdir(parents=True)
+    with patch.dict(reader, WORK=work):
+        assert not reader["run_ended"]()
+        with patch.object(sys, "stdout", Closed()):
+            assert reader["run_ended"](), "the app closing must end the run"
+        (root / "ended" / "cancel").write_bytes(b"")
+        assert reader["run_ended"](), "a Stop must end the run"
+
+
+def check_stop_keeps_clip(reader, root):
+    # A run ended while effects record after the early still: the draw fails, so the mod's previous clip is not removed
+    import io
+    folder = root / "stopped.3d"
+    folder.mkdir()
+    reader["Image"].new("RGBA", (16, 16), "gray").save(folder / "poster.png")
+    for ended in (True, False):
+        with patch.dict(reader, run_ended=lambda: ended), patch.object(sys, "stdin", io.StringIO('{"still": true}\nnull\n')):
+            try:
+                got = reader["draw_preview"](folder, raw=True, early=lambda poster: True)
+            except RuntimeError:
+                got = None
+        assert (got is None) == ended, "an ended run must fail the draw" if ended else "a failed recording keeps the still"
 
 
 def check_staging(reader, root):
@@ -588,6 +642,9 @@ if __name__ == "__main__":
         check_textures(reader, root)
         check_audio(reader, root)
         check_forms(reader, root)
+        check_failed_redraw(reader, root)
+        check_cancel_keeps_entry(reader, root)
+        check_stop_keeps_clip(reader, root)
         check_effects(reader, root)
         check_dance(reader, root)
         check_staging(reader, root)

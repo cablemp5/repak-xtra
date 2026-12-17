@@ -19,8 +19,16 @@ from pathlib import Path
 state, idle = Path(sys.argv[1]), float(sys.argv[2])
 cmd, extra = json.loads(sys.argv[3]), json.loads(sys.argv[4])
 OLD = 1800
+BOOST = os.environ.get("REPAKXTRA_WARM_BOOST") == "1"   # the app's launch warm: above normal until READY, then the usual below normal
 child = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                         encoding="utf-8", errors="replace", creationflags=0x08000000, env={**os.environ, **extra})
+                         encoding="utf-8", errors="replace", creationflags=0x08000000 | (0x8000 if BOOST else 0),
+                         env={**os.environ, **extra})
+if BOOST:
+    import ctypes
+    _k32 = ctypes.windll.kernel32
+    _k32.GetCurrentProcess.restype = ctypes.c_void_p
+    _k32.SetPriorityClass.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    _k32.SetPriorityClass(_k32.GetCurrentProcess(), 0x8000)
 alive = state.with_suffix(".alive")
 state.parent.mkdir(parents=True, exist_ok=True)
 alive.write_text(str(os.getpid()), encoding="utf-8")
@@ -54,6 +62,10 @@ def send(tag, line):
 def pump(pipe, tag):
     for line in pipe:
         note(f"out {tag} " + line[:120].rstrip())
+        if BOOST and tag == "O" and line.startswith("READY"):
+            _k32.SetPriorityClass(int(child._handle), 0x4000)
+            _k32.SetPriorityClass(_k32.GetCurrentProcess(), 0x4000)
+            note("priority back to below normal")
         send(tag, line if line.endswith("\n") else line + "\n")
     note(f"end of {tag}")
     if tag == "O":   # the program ended by itself: the generator must see that now, not wait on an answer that never comes

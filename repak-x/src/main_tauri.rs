@@ -9473,13 +9473,17 @@ fn main() {
             emit_session_banner(app);
             // Plugin initialization has established that this is the primary instance. Secondary opens must not sweep live work.
             let mods = app.state::<Arc<Mutex<AppState>>>().lock().unwrap().game_path.clone();
+            if let Some(paks) = crate::xtra_broken::paks_dir(&mods).filter(|_| !crate::is_game_process_running()) { tauri::async_runtime::spawn(async move { crate::xtra_ko::ready_converter(&paks).await }); } // repakxtra: a KO preview's read at launch takes the readied library too
             std::thread::spawn(move || {
                 // first: a cut-short swap's files may still sit in a staging folder the sweep removes
                 let (said, waits) = crate::xtra_journal::recover(&mods);
                 for s in said {
                     ui_log::warn("Mods", s);
                 }
-                crate::xtra_trash::purge_expired(); // after it: what it puts back can be older than that
+                // repakxtra: after the recovery, which may move mod files. The sweeps below only tidy ~mods and the app's own folders, which the game-only mount never reads
+                let paks = mods.parent().map(Path::to_path_buf);
+                std::thread::spawn(move || crate::xtra_previews::warm_reader_at_start(paks));
+                crate::xtra_trash::purge_expired(); // after the recovery: what it puts back can be older than that
                 // one that waits for the game to close needs its staging folder at the next start
                 if !waits { crate::xtra_bundle::sweep_staging(&mods, started); }
                 crate::xtra_snapshot::sweep_staging(started);
@@ -9551,7 +9555,7 @@ fn main() {
             xtra_dupes::xtra_find_duplicates, // repakxtra
             xtra_unpacked::forget_unpacked_archives, // repakxtra
             xtra_trash::empty_trashed_mods,
-            xtra_previews::list_mod_previews, xtra_previews::delete_loadout_previews,
+            xtra_previews::list_mod_previews, xtra_previews::delete_loadout_previews, xtra_previews::warm_preview_reader,
             xtra_previews::list_preview_files, // repakxtra: pictures load as files (asset protocol)
             xtra_viewer::get_viewer_file, xtra_viewer::viewer_state, xtra_viewer::generate_mod_viewer, xtra_viewer::prepare_mod_viewer, xtra_viewer::generate_default_viewer, xtra_viewer::run_texcheck, // repakxtra: Rotate in 3D, texture check
             xtra_soundmerge::sound_merge_plan, xtra_soundmerge::sound_merge_play, xtra_soundmerge::sound_merge_make, xtra_soundmerge::sound_merge_info, xtra_soundmerge::sound_merge_cleanup, xtra_soundmerge::sound_merge_done, xtra_soundmerge::sound_bank_clashes, // repakxtra: Merge sounds, and the toast that offers it
@@ -9603,7 +9607,7 @@ fn main() {
             xtra_vfx_check::xtra_vfx_check_scan, // repakxtra: the same check in the background, for the date's blind spot
             xtra_layout::xtra_layout_scan, // repakxtra: Blueprint mods compared with the game's classes, in the background
             xtra_mesh::xtra_mesh_scan, // repakxtra: mesh mods against the game's rebuilt skeletons, in the background
-            xtra_ko::xtra_ko_heroes, xtra_ko::xtra_ko_load, xtra_ko::xtra_ko_file, xtra_ko::xtra_ko_stage, xtra_ko::xtra_ko_mod, xtra_ko::xtra_ko_is_mod, xtra_ko::xtra_ko_save_preview, xtra_ko::xtra_ko_preview_fresh, // repakxtra: KO Editor
+            xtra_ko::xtra_ko_heroes, xtra_ko::xtra_ko_load, xtra_ko::xtra_ko_file, xtra_ko::xtra_ko_stage, xtra_ko::xtra_ko_mod, xtra_ko::xtra_ko_is_mod, xtra_ko::xtra_ko_ready, xtra_ko::xtra_ko_mod_hero, xtra_ko::xtra_ko_save_preview, xtra_ko::xtra_ko_preview_fresh, // repakxtra: KO Editor
             xtra_ko::xtra_ko_portrait, xtra_ko::xtra_ko_hero_portrait, // repakxtra: hero logos in the installer and KO editor
             xtra_vfx::xtra_vfx_dirs, // repakxtra: VFX Updater
             xtra_vfx::xtra_vfx_run_done, // repakxtra: VFX Updater

@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use serde::Serialize;
 use tauri::{Emitter, State, Window};
 
-use crate::vfx_updater::uasset_tool::{run_vfx_uat_request, VfxUatRequest};
+use crate::vfx_updater::uasset_tool::{run_vfx_uat_request, VfxUatRequest, VfxUatResponse};
 use crate::AppState;
 
 const WIDGETS: &str = "Marvel/Content/Marvel/UI/Blueprints/Battle/Custom/";
@@ -26,8 +26,7 @@ pub(crate) fn paks(state: &State<'_, Arc<Mutex<AppState>>>) -> Result<PathBuf, S
 /// per game files (any part of any container rewritten, even to the same size), USMAP and `kind`, so other files never hand
 /// out stale results and two USMAPs never purge each other's folder. With the generation the reader must have opened.
 fn build_dir(paks: &Path, usmap: &str, kind: &str) -> (PathBuf, u64) {
-    let g = crate::xtra_iostore_read::generation_hash(&crate::xtra_iostore_read::game_stamps(paks));
-    let dir = root().join(format!("{kind}{g:016x}-{}", crate::xtra_vfx::usmap_hash(usmap)));
+    let (dir, g) = dir_of(paks, usmap, kind);
     if let Ok(entries) = std::fs::read_dir(root()) {
         for e in entries.flatten().filter(|e| e.path() != dir && e.file_name().to_string_lossy().starts_with("logos-") == kind.starts_with("logos-")) {
             let _ = std::fs::remove_dir_all(e.path());
@@ -36,8 +35,15 @@ fn build_dir(paks: &Path, usmap: &str, kind: &str) -> (PathBuf, u64) {
     (dir, g)
 }
 
+/// build_dir's folder without the sweep, for a look that takes no lock
+fn dir_of(paks: &Path, usmap: &str, kind: &str) -> (PathBuf, u64) {
+    let g = crate::xtra_iostore_read::generation_hash(&crate::xtra_iostore_read::game_stamps(paks));
+    (root().join(format!("{kind}{g:016x}-{}", crate::xtra_vfx::usmap_hash(usmap))), g)
+}
+
+/// every KO read is one the person is waiting on: the editor or a preview they asked for
 pub(crate) async fn uat(request: VfxUatRequest<'_>, what: &str) -> Result<serde_json::Value, String> {
-    let r = run_vfx_uat_request(Path::new(""), &request).await?;
+    let r = crate::xtra_uat_cli::waited_on(run_vfx_uat_request(Path::new(""), &request)).await?;
     if !r.success {
         return Err(format!("{what} failed: {}", r.message));
     }
@@ -139,10 +145,7 @@ fn version(widget: &str) -> u32 {
 /// Every hero with a KO prompt in the installed game, by name.
 #[tauri::command]
 pub async fn xtra_ko_heroes(usmap_path: String, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Vec<KoHero>, String> {
-    let paks = paks(&state)?;
-    // warms the file index while a hero is picked, so the first hero's load does not wait about 6 s for it
-    tauri::async_runtime::spawn(crate::xtra_vfx::xtra_vfx_warm(paks.to_string_lossy().into_owned()));
-    list_heroes(&paks, &usmap_path).await
+    list_heroes(&paks(&state)?, &usmap_path).await
 }
 
 async fn list_heroes(paks: &Path, usmap_path: &str) -> Result<Vec<KoHero>, String> {
@@ -201,7 +204,7 @@ pub(crate) fn game_path(r: &str) -> String {
 /// The hero's widget with its materials and textures: JSON and PNGs, made once per game build (about 20 s).
 #[tauri::command]
 pub async fn xtra_ko_load(window: Window, usmap_path: String, widget: String, state: State<'_, Arc<Mutex<AppState>>>) -> Result<KoLoaded, String> {
-    let _one = ONE.lock().await;
+    let _open = crate::xtra_vfx::preview_open();
     // the editor's loading bar: which of the three slow steps runs now (custom/ko/KoEditor.tsx)
     let step = |n: u8| { let _ = window.emit("ko-progress", n); };
     // case-insensitive: the game's file lists and a patch can spell a folder differently
@@ -210,7 +213,10 @@ pub async fn xtra_ko_load(window: Window, usmap_path: String, widget: String, st
     }
     let paks = paks(&state)?;
     let stem = widget.rsplit('/').next().unwrap_or("widget").to_string();
-    let base = build_dir(&paks, &usmap_path, "").0.join("hero").join(&stem);
+    // a finished cache is only read, so it never waits for a mod's read under way
+    let cached = dir_of(&paks, &usmap_path, "").0.join("hero").join(&stem).join(".done").exists();
+    let _one = if cached { None } else { Some(ONE.lock().await) };
+    let base = if cached { dir_of(&paks, &usmap_path, "") } else { build_dir(&paks, &usmap_path, "") }.0.join("hero").join(&stem);
     let (ex, json, png) = (base.join("extract"), base.join("json"), base.join("png"));
     let done = base.join(".done");
     if !done.exists() {
@@ -318,6 +324,12 @@ pub async fn xtra_ko_is_mod(mod_path: String) -> bool {
     mod_assets(&mod_path).await.is_some_and(|(_, assets)| is_ko_only(&assets))
 }
 
+/// A KO-only mod's hero id from its file list alone, so its hero loads while the mod itself is read
+#[tauri::command]
+pub async fn xtra_ko_mod_hero(mod_path: String) -> Option<String> {
+    portrait_hero(&mod_assets(&mod_path).await?.1)
+}
+
 fn portrait_hero(assets: &[String]) -> Option<String> {
     if !is_ko_only(assets) { return None; }
     let widget = norm(assets.iter().find(|a| is_ko_widget(a))?);
@@ -366,6 +378,149 @@ fn game_index(paks: &Path, generation: u64) -> Option<Arc<crate::xtra_iostore_re
     own.then_some(index)
 }
 
+/// What a KO mod's packages need from the game, read natively: every game package they import all the way down
+/// (extract-relative, no extension), and the containers that hold those or a path the mod replaces
+#[derive(Debug, Default, PartialEq)]
+struct Needs {
+    packages: std::collections::BTreeSet<String>,
+    containers: std::collections::BTreeSet<PathBuf>,
+}
+
+/// None when anything cannot be read or named here, so the caller takes UAssetTool's whole read instead
+fn needs(index: &crate::xtra_iostore_read::Index, mod_utoc: &Path) -> Option<Needs> {
+    use crate::xtra_iostore_read::{lookup_key, package_imports, Container};
+    let key = crate::xtra_iostore_read::aes_key();
+    let packed = Container::open(mod_utoc, &key).ok()?;
+    let own: std::collections::HashMap<String, u32> = packed.files()?.into_iter().filter(|f| norm(&f.raw).ends_with(".uasset")).map(|f| (lookup_key(&f.raw), f.entry)).collect();
+    let mut out = Needs::default();
+    let (mut seen, mut todo) = (std::collections::HashSet::new(), Vec::new());
+    for (k, &entry) in &own {
+        // a path the game also holds: its container is read for the names the mod's package leaves out
+        if let Some(c) = index.container_of(k) {
+            out.containers.insert(c.utoc().to_path_buf());
+        }
+        todo.extend(package_imports(&packed.read_entry(entry, &key)?)?);
+    }
+    while let Some(name) = todo.pop() {
+        if name.starts_with("/Script/") {
+            continue;
+        }
+        let k = lookup_key(&name);
+        let content = name.strip_prefix("/Game/").map(|r| format!("Marvel/Content/{r}")).or_else(|| name.strip_prefix("/Engine/").map(|r| format!("Engine/Content/{r}")))?;
+        if !seen.insert(k.clone()) {
+            continue;
+        }
+        let bytes = if let Some(&entry) = own.get(&k) {
+            packed.read_entry(entry, &key)?
+        } else {
+            out.containers.insert(index.container_of(&name)?.utoc().to_path_buf());
+            out.packages.insert(content);
+            index.package(&name, &key)?
+        };
+        todo.extend(package_imports(&bytes)?);
+    }
+    Some(out)
+}
+
+/// every file under a hero cache's extract folder, by lowercase extract-relative path without extension
+fn cached_files(extract: &Path) -> std::collections::HashMap<String, Vec<PathBuf>> {
+    let mut out = std::collections::HashMap::<String, Vec<PathBuf>>::new();
+    for e in walkdir::WalkDir::new(extract).into_iter().flatten().filter(|e| e.file_type().is_file()) {
+        if let Ok(r) = e.path().strip_prefix(extract) {
+            out.entry(norm(&r.with_extension("").to_string_lossy())).or_default().push(r.to_path_buf());
+        }
+    }
+    out
+}
+
+/// Whether the caches hold every package the mod needs from the game: one missing means the game's containers are read
+fn all_cached<V>(needed: &std::collections::BTreeSet<String>, cached: &std::collections::HashMap<String, V>) -> bool {
+    needed.iter().all(|p| cached.contains_key(&norm(p)))
+}
+
+/// A hard link, or with `copy` a copy when linking fails: the game's containers are too big to copy, a cached package is not.
+/// The destination is always unlinked first and never written through, so a link into a cache cannot be changed by a later write.
+fn place(from: &Path, to: &Path, link: &dyn Fn(&Path, &Path) -> std::io::Result<()>, copy: bool) -> Option<()> {
+    std::fs::create_dir_all(to.parent()?).ok()?;
+    if std::fs::symlink_metadata(to).is_ok() && std::fs::remove_file(to).is_err() {
+        return None;
+    }
+    link(from, to).or_else(|e| if copy { std::fs::copy(from, to).map(|_| ()) } else { Err(e) }).ok()
+}
+
+fn link_or_copy(from: &Path, to: &Path) -> Option<()> {
+    place(from, to, &|a, b| std::fs::hard_link(a, b), true)
+}
+
+/// a container's .utoc and its .ucas parts (name.ucas, name_s1.ucas...) hard-linked into `into`, never copied
+fn link_container(paks: &Path, utoc: &Path, into: &Path, link: &dyn Fn(&Path, &Path) -> std::io::Result<()>) -> Option<()> {
+    let stem = norm(&utoc.file_stem()?.to_string_lossy());
+    for e in std::fs::read_dir(paks).ok()?.flatten() {
+        let name = norm(&e.file_name().to_string_lossy());
+        let Some(rest) = name.strip_prefix(&stem) else { continue };
+        let part = rest.strip_suffix(".ucas").is_some_and(|p| p.is_empty() || p.strip_prefix("_s").is_some_and(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit())));
+        if rest == ".utoc" || part {
+            place(&e.path(), &into.join(e.file_name()), link, false)?;
+        }
+    }
+    Some(())
+}
+
+/// A new folder for one request, so no earlier request's files (or links into a cache) are ever reused.
+/// Older folders of the same kind are removed when they can be and left alone when they cannot.
+fn fresh_base(dir: &Path, name: &str) -> Option<PathBuf> {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let n = e.file_name().to_string_lossy().to_string();
+        if n == name || n.starts_with(&format!("{name}.")) {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let base = dir.join(format!("{name}.{nanos}.{}", N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    std::fs::create_dir_all(base.join("extract")).ok()?;
+    Some(base)
+}
+
+/// The mod's own packages extracted with only the game containers they need, the game's packages they import taken from the
+/// hero caches (the same files the game gives). None when anything is not there, so the whole read runs instead.
+async fn read_own(paks: &Path, generation: u64, utoc: &Path, heroes: &Path, ex: &Path, slim: &Path, library: bool) -> Option<std::collections::HashMap<String, PathBuf>> {
+    let (p, u) = (paks.to_path_buf(), utoc.to_path_buf());
+    let needed = tauri::async_runtime::spawn_blocking(move || { let index = game_index(&p, generation)?; needs(&index, &u) }).await.ok()??;
+    let mut cached = std::collections::HashMap::new();
+    for c in std::fs::read_dir(heroes).ok()?.flatten().map(|e| e.path()).filter(|c| c.join(".done").exists()) {
+        for (k, files) in cached_files(&c.join("extract")) {
+            cached.entry(k).or_insert((c.clone(), files));
+        }
+    }
+    if !all_cached(&needed.packages, &cached) {
+        return None;
+    }
+    let mut from = std::collections::HashMap::new();
+    for package in &needed.packages {
+        let key = norm(package);
+        let (cache, files) = cached.get(&key)?;
+        for f in files {
+            link_or_copy(&cache.join("extract").join(f), &ex.join(f))?;
+        }
+        from.insert(key, cache.clone());
+    }
+    std::fs::create_dir_all(slim).ok()?;
+    for utoc in needed.containers.iter().chain([&paks.join("global.utoc")]) {
+        link_container(paks, utoc, slim, &|a, b| std::fs::hard_link(a, b))?;
+    }
+    let request = VfxUatRequest { action: "extract_iostore_legacy", game_paks: Some(slim.to_string_lossy().to_string()), mod_path: Some(utoc.to_string_lossy().to_string()), output_path: Some(ex.to_string_lossy().to_string()), with_deps: Some(false), ..Default::default() };
+    if library {
+        let request = serde_json::to_string(&request).ok()?;
+        let done = tauri::async_runtime::spawn_blocking(move || uasset_toolkit::invoke_json(&request)).await.ok()?.ok()?;
+        serde_json::from_str::<VfxUatResponse>(&done).ok().filter(|r| r.success)?;
+    } else {
+        // not named Paks: the long-lived command line keeps only the whole game
+        uat(request, "Reading the mod").await.ok()?;
+    }
+    Some(from)
+}
+
 async fn hero_portrait(hero: String, state: &State<'_, Arc<Mutex<AppState>>>) -> Result<KoPortrait, String> {
     let rel = hero_logo_asset(&hero)?;
     let usmap = crate::vfx_updater::commands::saved_usmap_path().ok_or("No game mappings are available to read the hero logo.")?;
@@ -411,6 +566,8 @@ pub struct KoMod {
     /// the mod's materials and textures replace the game's at the same package path, since its widget draws them
     materials: Vec<(String, String)>,
     textures: Vec<(String, String)>,
+    /// Which of those are the game's own packages, the hero caches' files: a caller holding the hero's read has them already
+    game: Vec<String>,
     /// The mod ships its own textures or materials: the KO Editor, which colors the game's prompt, leaves them out
     own_parts: bool,
 }
@@ -418,18 +575,75 @@ pub struct KoMod {
 /// None for any other mod, which the preview kit renders; colors_only skips the texture PNGs, which the KO Editor does not need
 #[tauri::command]
 pub async fn xtra_ko_mod(usmap_path: String, mod_path: String, colors_only: Option<bool>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Option<KoMod>, String> {
+    let _open = crate::xtra_vfx::preview_open();
+    read_mod(paks(&state), &usmap_path, &mod_path, colors_only).await
+}
+
+/// The mappings the library's converter was readied on: a mod's extract then runs in the library, which reads its few
+/// containers sooner than a command line starts. Unreadied, the command line extracts while the readying runs.
+static READIED: Mutex<Option<String>> = Mutex::new(None);
+
+fn readied(usmap: &str) -> bool {
+    READIED.lock().unwrap_or_else(|e| e.into_inner()).as_deref() == Some(usmap)
+}
+
+/// Loads the mappings and readies the converter on a cached stock prompt (about 1.2 s the first time, then nothing). With no
+/// hero cached, a file that is not there loads the mappings alone.
+async fn ready(dir: &Path, usmap: &str) {
+    if readied(usmap) {
+        return;
+    }
+    let warm = dir.join("warm");
+    let stock = std::fs::read_dir(dir.join("hero")).into_iter().flatten().flatten().map(|e| e.path()).filter(|c| c.join(".done").exists()).find_map(|c| {
+        let (mut files, ex) = (Vec::new(), c.join("extract"));
+        uassets(&ex, &mut files);
+        files.into_iter().find(|p| is_ko_widget(&p.to_string_lossy())).map(|p| (p.to_string_lossy().to_string(), Some(ex.to_string_lossy().to_string())))
+    });
+    let (file, file_base) = stock.unwrap_or_else(|| (warm.join("none.uasset").to_string_lossy().to_string(), None));
+    if uat(VfxUatRequest { action: "batch_to_json", file_paths: Some(vec![file]), usmap_path: Some(usmap), output_path: Some(warm.to_string_lossy().to_string()), base_path: file_base, ..Default::default() }, "Readying the converter").await.is_ok() {
+        *READIED.lock().unwrap_or_else(|e| e.into_inner()) = Some(usmap.to_string());
+    }
+}
+
+/// At launch and before a KO mod's likely preview, so its read finds the converter readied
+pub(crate) async fn ready_converter(paks: &Path) {
+    let Some(usmap) = crate::vfx_updater::commands::saved_usmap_path() else { return };
+    ready(&dir_of(paks, &usmap, "").0, &usmap).await
+}
+
+/// A KO mod's Generate is likely: only the converter, never the kit's reader, which would take the CPU the click needs
+#[tauri::command]
+pub async fn xtra_ko_ready(state: State<'_, Arc<Mutex<AppState>>>) -> Result<(), String> {
+    ready_converter(&paks(&state)?).await;
+    Ok(())
+}
+
+async fn read_mod(paks: Result<PathBuf, String>, usmap_path: &str, mod_path: &str, colors_only: Option<bool>) -> Result<Option<KoMod>, String> {
     let _one = ONE.lock().await;
-    let Some((utoc, assets)) = mod_assets(&mod_path).await else { return Ok(None) };
+    let Some((utoc, assets)) = mod_assets(mod_path).await else { return Ok(None) };
     if !is_ko_only(&assets) {
         return Ok(None);
     }
-    let paks = paks(&state)?;
+    let paks = paks?;
+    let usmap_path = usmap_path.to_string();
     // the editor's read has its own folder, so a preview reading its files at the same time keeps them
-    let base = build_dir(&paks, &usmap_path, "").0.join(if colors_only == Some(true) { "mod-open" } else { "mod" });
-    let _ = std::fs::remove_dir_all(&base);
+    let (dir, generation) = build_dir(&paks, &usmap_path, "");
+    let name = if colors_only == Some(true) { "mod-open" } else { "mod" };
+    let mut base = fresh_base(&dir, name).ok_or("The mod's folder could not be made")?;
+    let (heroes, ex, slim) = (dir.join("hero"), base.join("extract"), base.join("slim"));
+    let library = readied(&usmap_path);
+    let (cached, _) = tokio::join!(read_own(&paks, generation, &utoc, &heroes, &ex, &slim, library), ready(&dir, &usmap_path));
+    let _ = std::fs::remove_dir_all(&slim); // its hard links would keep a patched game's old containers on disk
+    if cached.is_none() {
+        // the failed try may hold links into the caches: a new folder, never the same one
+        let _ = std::fs::remove_dir_all(&base);
+        base = fresh_base(&dir, name).ok_or("The mod's folder could not be made")?;
+    }
     let (ex, json, png) = (base.join("extract"), base.join("json"), base.join("png"));
-    std::fs::create_dir_all(&ex).map_err(|e| e.to_string())?;
-    uat(VfxUatRequest { action: "extract_iostore_legacy", game_paks: Some(paks.to_string_lossy().to_string()), mod_path: Some(utoc.to_string_lossy().to_string()), output_path: Some(ex.to_string_lossy().to_string()), with_deps: Some(true), ..Default::default() }, "Reading the mod").await?;
+    if cached.is_none() {
+        uat(VfxUatRequest { action: "extract_iostore_legacy", game_paks: Some(paks.to_string_lossy().to_string()), mod_path: Some(utoc.to_string_lossy().to_string()), output_path: Some(ex.to_string_lossy().to_string()), with_deps: Some(true), ..Default::default() }, "Reading the mod").await?;
+    }
+    let from = cached.unwrap_or_default();
     let mut files = Vec::new();
     uassets(&ex, &mut files);
     let text = |p: &PathBuf| p.to_string_lossy().to_string();
@@ -438,8 +652,13 @@ pub async fn xtra_ko_mod(usmap_path: String, mod_path: String, colors_only: Opti
     let Some(hero) = r.split('/').rev().nth(1).filter(|id| id.chars().all(|c| c.is_ascii_digit())).map(str::to_string) else { return Ok(None) };
     // its dependencies come along too: the materials and textures it points at, which need not be its own hero's
     let mi = |p: &PathBuf| norm(&text(p)).contains("/ui/materials/") && p.file_name().is_some_and(|n| n.to_string_lossy().to_ascii_lowercase().starts_with("mi_"));
-    let to_json: Vec<String> = files.iter().filter(|p| **p == widget || mi(p)).map(text).collect();
-    let pngs: Vec<String> = files.iter().filter(|p| norm(&text(p)).contains("/ui/textures/")).map(text).collect();
+    // a game package's JSON and PNG are the hero cache's own files, only the mod's get converted
+    let taken = |p: &PathBuf, kind: &str, ext: &str| {
+        let r = rel(&ex, p);
+        from.get(&norm(&r)).is_some_and(|c| link_or_copy(&c.join(kind).join(format!("{r}.{ext}")), &base.join(kind).join(format!("{r}.{ext}"))).is_some())
+    };
+    let to_json: Vec<String> = files.iter().filter(|p| (**p == widget || mi(p)) && !taken(p, "json", "json")).map(text).collect();
+    let pngs: Vec<String> = files.iter().filter(|p| norm(&text(p)).contains("/ui/textures/") && (colors_only == Some(true) || !taken(p, "png", "png"))).map(text).collect();
     let base_path = Some(ex.to_string_lossy().to_string());
     uat(VfxUatRequest { action: "batch_to_json", file_paths: Some(to_json), usmap_path: Some(&usmap_path), output_path: Some(json.to_string_lossy().to_string()), base_path: base_path.clone(), ..Default::default() }, "Reading the mod's KO prompt").await?;
     if !pngs.is_empty() && colors_only != Some(true) {
@@ -450,11 +669,14 @@ pub async fn xtra_ko_mod(usmap_path: String, mod_path: String, colors_only: Opti
         return Ok(None);
     }
     let stem = r.rsplit('/').next().unwrap_or_default().to_string();
+    let (materials, textures) = (listed(&json, "json").into_iter().filter(|(k, _)| !k.ends_with(&stem)).collect::<Vec<_>>(), listed(&png, "png"));
+    let game = materials.iter().chain(&textures).map(|(k, _)| k).filter(|k| from.contains_key(&norm(&format!("Marvel/Content/{}", k.trim_start_matches("/Game/"))))).cloned().collect();
     Ok(Some(KoMod {
         hero,
         widget_json: out.to_string_lossy().replace('\\', "/"),
-        materials: listed(&json, "json").into_iter().filter(|(k, _)| !k.ends_with(&stem)).collect(),
-        textures: listed(&png, "png"),
+        materials,
+        textures,
+        game,
         own_parts: assets.iter().any(|a| is_ko_part(a)),
     }))
 }
@@ -493,6 +715,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_game_is_read_only_when_a_needed_package_is_not_cached() {
+        let cached: std::collections::HashMap<String, ()> = [("marvel/content/ui/a".to_string(), ())].into();
+        let mut needed: std::collections::BTreeSet<String> = ["Marvel/Content/UI/A".to_string()].into();
+        assert!(all_cached(&needed, &cached));
+        needed.insert("Marvel/Content/UI/B".into());
+        assert!(!all_cached(&needed, &cached));
+        assert!(all_cached(&Default::default(), &std::collections::HashMap::<String, ()>::new()));
+    }
+
+    #[test]
     fn a_half_copied_mod_in_paks_falls_back_to_uasset_tool_instead_of_failing() {
         let d = tempfile::tempdir().unwrap();
         let m = crate::xtra_iostore_read::tests::made(&[1, 2, 3], 64);
@@ -502,6 +734,44 @@ mod tests {
         assert!(game_index(d.path(), g(d.path())).is_some(), "the whole game is read natively");
         std::fs::write(d.path().join("z_mod_P.utoc"), &m.utoc).unwrap();
         assert!(game_index(d.path(), g(d.path())).is_none(), "UAssetTool reads it, never an error");
+    }
+
+    /// what a mod needs from the game, against UAssetTool's with-dependencies extract of it (REPAKXTRA_BENCH_PAKS, REPAKXTRA_BENCH_MOD, REPAKXTRA_BENCH_EXTRACT)
+    #[test]
+    #[ignore = "reads the installed game"]
+    fn ko_needs_match_the_dependency_extract() {
+        let var = |k: &str| std::env::var_os(k).map(PathBuf::from);
+        let (Some(paks), Some(m), Some(ex)) = (var("REPAKXTRA_BENCH_PAKS"), var("REPAKXTRA_BENCH_MOD"), var("REPAKXTRA_BENCH_EXTRACT")) else { return };
+        let g = crate::xtra_iostore_read::generation_hash(&crate::xtra_iostore_read::game_stamps(&paks));
+        let index = game_index(&paks, g).expect("index");
+        let t = std::time::Instant::now();
+        let n = needs(&index, &m).expect("needs");
+        println!("[ko needs] {:.2} s, {} packages, containers {:?}", t.elapsed().as_secs_f32(), n.packages.len(), n.containers.iter().map(|c| c.file_name().unwrap().to_string_lossy().to_string()).collect::<Vec<_>>());
+        let mut files = Vec::new();
+        uassets(&ex, &mut files);
+        let theirs: std::collections::BTreeSet<String> = files.iter().map(|f| rel(&ex, f)).collect();
+        let ours: std::collections::BTreeSet<String> = n.packages.iter().cloned().collect();
+        println!("[ko needs] extract {} files; only extract: {:?}; only ours: {:?}", theirs.len(), theirs.difference(&ours).take(8).collect::<Vec<_>>(), ours.difference(&theirs).take(8).collect::<Vec<_>>());
+    }
+
+    #[test]
+    #[ignore = "reads the installed game"]
+    fn ko_mod_bench() {
+        let (Some(paks), Ok(usmap), Ok(m)) = (std::env::var_os("REPAKXTRA_BENCH_PAKS").map(PathBuf::from), std::env::var("REPAKXTRA_BENCH_USMAP"), std::env::var("REPAKXTRA_BENCH_MOD")) else { return };
+        crate::xtra_vfx::tune_dotnet_gc();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        // a click after intent: warm_preview_reader readied the converter (the app's saved mappings, not REPAKXTRA_BENCH_USMAP)
+        if std::env::var_os("REPAKXTRA_BENCH_READY").is_some() {
+            rt.block_on(ready_converter(&paks));
+        }
+        for _ in 0..std::env::var("REPAKXTRA_BENCH_TIMES").ok().and_then(|n| n.parse().ok()).unwrap_or(1) {
+            let t = std::time::Instant::now();
+            // the app lists the heroes beside the mod read, and both open the game index
+            let (h, r) = rt.block_on(async { tokio::join!(list_heroes(&paks, &usmap), read_mod(Ok(paks.clone()), &usmap, &m, None)) });
+            h.unwrap();
+            let r = r.unwrap();
+            println!("[ko mod] {} ms {:?}", t.elapsed().as_millis(), r.map(|k| (k.hero, k.materials.len(), k.textures.len(), k.game.len())));
+        }
     }
 
     /// times a cold KO prompt load's three steps, run by hand with the REPAKXTRA_BENCH_PAKS and REPAKXTRA_BENCH_USMAP variables
@@ -683,5 +953,63 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(list.len(), 2);
         assert!(list.iter().any(|h| h.id == "1026" && h.widget.ends_with("_V4")));
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("ko-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn containers_are_linked_never_copied() {
+        let (paks, slim) = (scratch("paks"), scratch("slim"));
+        for f in ["pakchunk0-WindowsClient.utoc", "pakchunk0-WindowsClient.ucas", "pakchunk0-WindowsClient_s1.ucas", "other.ucas"] {
+            std::fs::write(paks.join(f), b"container").unwrap();
+        }
+        let utoc = paks.join("pakchunk0-WindowsClient.utoc");
+        let broken = |_: &Path, _: &Path| Err(std::io::Error::other("different volume"));
+        assert!(link_container(&paks, &utoc, &slim, &broken).is_none());
+        assert_eq!(std::fs::read_dir(&slim).unwrap().count(), 0, "a failed link must not fall back to a copy");
+        assert!(link_container(&paks, &utoc, &slim, &|a, b| std::fs::hard_link(a, b)).is_some());
+        assert_eq!(std::fs::read_dir(&slim).unwrap().count(), 3);
+        let _ = (std::fs::remove_dir_all(&paks), std::fs::remove_dir_all(&slim));
+    }
+
+    #[test]
+    fn a_cached_file_is_copied_when_linking_fails() {
+        let d = scratch("copy");
+        std::fs::write(d.join("a.json"), b"cached").unwrap();
+        let broken = |_: &Path, _: &Path| Err(std::io::Error::other("different volume"));
+        assert!(place(&d.join("a.json"), &d.join("out/a.json"), &broken, true).is_some());
+        assert_eq!(std::fs::read(d.join("out/a.json")).unwrap(), b"cached");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn placing_over_a_link_never_writes_into_the_cache() {
+        let d = scratch("through");
+        let (cache, other, dest) = (d.join("cache.json"), d.join("other.json"), d.join("ex/a.json"));
+        std::fs::write(&cache, b"cached").unwrap();
+        std::fs::write(&other, b"new").unwrap();
+        assert!(link_or_copy(&cache, &dest).is_some());
+        assert!(place(&other, &dest, &|_, _| Err(std::io::Error::other("no links")), true).is_some());
+        assert_eq!(std::fs::read(&dest).unwrap(), b"new");
+        assert_eq!(std::fs::read(&cache).unwrap(), b"cached");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn each_request_gets_a_new_folder_and_old_ones_go() {
+        let d = scratch("fresh");
+        let a = fresh_base(&d, "mod").unwrap();
+        std::fs::write(a.join("extract/x"), b"1").unwrap();
+        std::fs::create_dir_all(d.join("mod-open.1")).unwrap();
+        let b = fresh_base(&d, "mod").unwrap();
+        assert_ne!(a, b);
+        assert!(!a.exists() && b.join("extract").is_dir());
+        assert!(d.join("mod-open.1").exists(), "the editor's folder is not this kind");
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

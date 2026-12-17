@@ -50,6 +50,9 @@ function stateAt(s: Scene, t: number): State {
   return st
 }
 
+/** a frame is drawn from this alone: two times with one key draw the same pixels */
+export const frameKey = (s: Scene, t: number) => { const st = stateAt(s, t); return JSON.stringify([[...st.opacity], [...st.tx], [...st.params]]) }
+
 const v2 = (v: any, d: number) => ({ x: v?.X ?? d, y: v?.Y ?? d })
 /** A panel's children back to front: a canvas panel's by their slots' ZOrder, in slot order within one. */
 const ordered = (w: KoWidget, l: Layer) => l.children
@@ -154,26 +157,73 @@ export type DrawOptions = { kills: number; colors: Map<string, string>; focus?: 
 const srgb = (c: number) => Math.round(255 * Math.min(1, Math.max(0, c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055)))
 
 const grounds: Partial<Record<'black' | 'white', CanvasRenderingContext2D>> = {}
-/** transparent by drawing over black and over white: additive layers need a ground, and a glow's brightness becomes its opacity */
-export function drawClear(ctx: CanvasRenderingContext2D, s: Scene, t: number, size: { w: number; h: number }, o: DrawOptions) {
-  const read = (ground: 'black' | 'white') => {
-    let g = grounds[ground]
+const BOTH_GROUNDS = 'black and white grounds'
+
+const readBacks = new WeakMap<CanvasRenderingContext2D, Uint8Array | null>()
+/**
+ * What a straight color put into `ctx` reads back as, by opacity << 8 | channel value: a canvas keeps color
+ * premultiplied, so low opacities lose steps. Measured on `ctx` itself at every alignment, null when it is not one table.
+ */
+function readBack(ctx: CanvasRenderingContext2D) {
+  let table = readBacks.get(ctx)
+  if (table !== undefined) return table
+  table = null
+  const { width: w, height: h } = ctx.canvas, n = w * h
+  if (n >= 1 << 16) {
+    const probe = ctx.createImageData(w, h), d = probe.data
+    for (let p = 0; p < n; p++) { const c = p & 255; d[p * 4] = c; d[p * 4 + 1] = (c + 85) & 255; d[p * 4 + 2] = (c + 170) & 255; d[p * 4 + 3] = (p >> 8) & 255 }
+    ctx.putImageData(probe, 0, 0)
+    const back = ctx.getImageData(0, 0, w, h).data, stored = new Int16Array(1 << 16).fill(-1)
+    let same = true
+    for (let p = 0; p < n && same; p++) {
+      const a = (p >> 8) & 255
+      if (back[p * 4 + 3] !== a) same = false
+      for (let ch = 0; ch < 3 && same; ch++) {
+        const k = a << 8 | (d[p * 4 + ch] ?? 0), v = back[p * 4 + ch] ?? -2, was = stored[k] ?? -1
+        if (was < 0) stored[k] = v; else if (was !== v) same = false
+      }
+    }
+    if (same && !stored.subarray(1 << 8).includes(-1)) table = Uint8Array.from(stored)
+  }
+  readBacks.set(ctx, table)
+  return table
+}
+
+/**
+ * transparent by drawing over black and over white: additive layers need a ground, and a glow's brightness becomes its opacity.
+ * `read` returns the frame as ctx.getImageData would give it back, without the canvas round trip when readBack measured it.
+ */
+export function drawClear(ctx: CanvasRenderingContext2D, s: Scene, t: number, size: { w: number; h: number }, o: DrawOptions, read = false): Uint8ClampedArray | undefined {
+  const ground = (k: 'black' | 'white') => {
+    let g = grounds[k]
     if (!g || g.canvas.width !== size.w || g.canvas.height !== size.h) {
       const c = document.createElement('canvas'); c.width = size.w; c.height = size.h
-      g = grounds[ground] = c.getContext('2d', { willReadFrequently: true })!
+      g = grounds[k] = c.getContext('2d', { willReadFrequently: true })!
     }
-    draw(g, s, t, size, { ...o, checker: false, ground })
-    return g.getImageData(0, 0, size.w, size.h).data
+    return g
   }
-  const b = read('black'), w = read('white')
+  const gb = ground('black'), gw = ground('white')
+  // one pass draws both grounds, so each layer's tinted sheet (drawImage's scratch) is made once, not once per ground
+  const both = new Proxy(gb, {
+    get: (c, k) => { const v = (c as any)[k]; return typeof v === 'function' ? (...a: unknown[]) => { (gw as any)[k](...a); return (gb as any)[k](...a) } : v },
+    set: (_, k, v) => { (gb as any)[k] = k === 'fillStyle' && v === BOTH_GROUNDS ? 'black' : v; (gw as any)[k] = k === 'fillStyle' && v === BOTH_GROUNDS ? 'white' : v; return true },
+  })
+  draw(both, s, t, size, { ...o, checker: false, ground: BOTH_GROUNDS })
+  const b = gb.getImageData(0, 0, size.w, size.h).data, w = gw.getImageData(0, 0, size.w, size.h).data
+  const b32 = new Uint32Array(b.buffer), w32 = new Uint32Array(w.buffer)
+  const table = read && ctx.canvas.width === size.w && ctx.canvas.height === size.h ? readBack(ctx) : null
   const out = ctx.createImageData(size.w, size.h), px = out.data
   for (let i = 0; i < px.length; i += 4) {
+    if (b32[i >> 2] === 0xFF000000 && w32[i >> 2] === 0xFFFFFFFF) continue // both grounds bare (little endian): opacity 0
     const a = 255 - Math.min(w[i] - b[i], w[i + 1] - b[i + 1], w[i + 2] - b[i + 2])
     if (a <= 0) continue
     const k = 255 / a
     px[i] = Math.min(255, b[i] * k); px[i + 1] = Math.min(255, b[i + 1] * k); px[i + 2] = Math.min(255, b[i + 2] * k); px[i + 3] = a
+    if (table) for (let c = i, row = (px[i + 3] ?? 0) << 8; c < i + 3; c++) px[c] = table[row | (px[c] ?? 0)] ?? 0
   }
+  if (table) return px
   ctx.putImageData(out, 0, 0)
+  return read ? ctx.getImageData(0, 0, size.w, size.h).data : undefined
 }
 
 /** Draws the prompt at `t` seconds into `ctx` (canvas pixels), fit to `size`. `colors`: role id to hex, the edits. */

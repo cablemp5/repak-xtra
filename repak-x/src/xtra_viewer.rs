@@ -272,8 +272,8 @@ fn run_kit(who: &'static str, extra: &str, jobs: &[(String, String)], set: Optio
 pub(crate) fn reserve_waiting(who: &'static str) -> Result<crate::xtra_previews::Hold, &'static str> {
     use std::sync::atomic::Ordering;
     // a background prepare gets the kit now or not at all: never ahead of a waiting click, never stopping a texture check
-    if who == "prepare" {
-        return if WAITERS.load(Ordering::SeqCst) > 0 { Err("prepare") } else { crate::xtra_previews::reserve(who) };
+    if who == "prepare" || who == "redraw" {
+        return if WAITERS.load(Ordering::SeqCst) > 0 { Err(who) } else { crate::xtra_previews::reserve(who) };
     }
     // someone else (a click) is waiting: the texture check steps aside instead of taking its next batch first
     if who == "texcheck" && WAITERS.load(Ordering::SeqCst) > 0 {
@@ -298,10 +298,15 @@ pub(crate) fn reserve_waiting(who: &'static str) -> Result<crate::xtra_previews:
                 if !stopped {
                     stopped = std::fs::write(&stop, b"").is_ok();
                 }
-                std::thread::sleep(std::time::Duration::from_millis(200))
+                crate::xtra_previews::wait_freed(std::time::Duration::from_millis(200))
             }
-            // a click waits its turn behind the default skin's background export, instead of failing
-            Err("viewer" | "prepare") if who != "texcheck" && std::time::Instant::now() < until => std::thread::sleep(std::time::Duration::from_millis(200)),
+            // a click waits its turn behind the default skin's background export, and ends a background redraw (its old preview stays)
+            Err(busy @ ("viewer" | "prepare" | "redraw")) if who != "texcheck" && std::time::Instant::now() < until => {
+                if busy == "redraw" && !stopped {
+                    stopped = crate::xtra_previews::cancel_mod_previews().is_ok();
+                }
+                crate::xtra_previews::wait_freed(std::time::Duration::from_millis(200))
+            }
             other => {
                 if stopped {
                     let _ = std::fs::remove_file(&stop); // only the Stop this click wrote, before its own run starts
@@ -313,6 +318,7 @@ pub(crate) fn reserve_waiting(who: &'static str) -> Result<crate::xtra_previews:
 }
 
 /// a paused texture check's kit ends its current mod, and a click that comes meanwhile goes first
+/// It waits out the launch's reader warm-up ("prepare"): the scan's check stopped for good when it met one
 fn reserve_texcheck(wanted: &dyn Fn() -> bool) -> Result<crate::xtra_previews::Hold, &'static str> {
     let until = std::time::Instant::now() + std::time::Duration::from_secs(180);
     loop {
@@ -320,7 +326,7 @@ fn reserve_texcheck(wanted: &dyn Fn() -> bool) -> Result<crate::xtra_previews::H
             return Err("texcheck");
         }
         match reserve("texcheck") {
-            Err("texcheck") if wanted() && std::time::Instant::now() < until => std::thread::sleep(std::time::Duration::from_millis(200)),
+            Err("texcheck" | "redraw" | "prepare") if wanted() && std::time::Instant::now() < until => crate::xtra_previews::wait_freed(std::time::Duration::from_millis(200)),
             other => return other,
         }
     }
@@ -554,6 +560,30 @@ pub(crate) fn texcheck_reasons(mod_paths: &[String]) -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_texture_check_waits_out_the_reader_warm_up() {
+        let _one = crate::xtra_previews::OWNER_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let warm = reserve_waiting("prepare").expect("free");
+        let freed = std::thread::spawn(move || { std::thread::sleep(std::time::Duration::from_millis(300)); drop(warm) });
+        assert!(reserve_texcheck(&|| true).is_ok(), "the check runs once the warm-up lets go");
+        freed.join().unwrap();
+        let warm = reserve_waiting("prepare").expect("free again");
+        assert_eq!(reserve_texcheck(&|| false).err(), Some("prepare"), "a paused check still gives way at once");
+        drop(warm);
+    }
+
+    #[test]
+    fn a_click_starts_the_moment_the_warm_up_lets_go() {
+        let _one = crate::xtra_previews::OWNER_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let warm = reserve_waiting("prepare").expect("free");
+        let freed = std::thread::spawn(move || { std::thread::sleep(std::time::Duration::from_millis(20)); drop(warm) });
+        let start = std::time::Instant::now();
+        let click = reserve_waiting("previews").expect("the click gets the kit");
+        assert!(start.elapsed() < std::time::Duration::from_millis(150), "waited {:?}, a 200 ms poll", start.elapsed());
+        drop(click);
+        freed.join().unwrap();
+    }
 
     #[test]
     fn a_drawn_poster_lands_where_the_viewer_reads_its_draw() {

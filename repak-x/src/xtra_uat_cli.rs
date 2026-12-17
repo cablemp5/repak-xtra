@@ -45,6 +45,27 @@ fn tool(exe: &Path) -> std::process::Command {
     cmd
 }
 
+/// CREATE_NO_WINDOW (no console flashing up), and BELOW_NORMAL_PRIORITY_CLASS for background work so the PC stays
+/// responsive: never for an urgent one, which any busy program would otherwise starve
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn extract_flags(urgent: bool) -> u32 {
+    if urgent { 0x0800_0000 } else { 0x0800_0000 | 0x0000_4000 }
+}
+
+// a task-local, not a request field: uasset_tool.rs is part of the decode stamp, and changing it would drop every KO cache
+tokio::task_local! {
+    static URGENT: bool;
+}
+
+/// runs `work` as a read someone waits on (a click): its command line extracts run at normal priority
+pub(crate) async fn waited_on<F: std::future::Future>(work: F) -> F::Output {
+    URGENT.scope(true, work).await
+}
+
+pub(crate) fn urgent() -> bool {
+    URGENT.try_with(|u| *u).unwrap_or(false)
+}
+
 fn files(dir: &Path) -> Vec<(PathBuf, Option<SystemTime>)> {
     walkdir::WalkDir::new(dir)
         .into_iter()
@@ -65,7 +86,7 @@ pub(crate) async fn extract(request: &VfxUatRequest<'_>) -> Option<Result<VfxUat
     let one = ONE.lock().await;
     let (Some(paks), Some(out)) = (request.game_paks.clone(), request.output_path.clone()) else { return None };
     let filters = request.filter_patterns.clone().unwrap_or_default();
-    let (mod_path, with_deps, no_bulk, may_lack) = (request.mod_path.clone(), request.with_deps.unwrap_or(false), request.no_bulk, request.unnamed);
+    let (mod_path, with_deps, no_bulk, may_lack, urgent) = (request.mod_path.clone(), request.with_deps.unwrap_or(false), request.no_bulk, request.unnamed, urgent());
     let (mut asked, gone) = asked();
     let (ending, ended) = std::sync::mpsc::channel::<()>();
     asked.1 = Some(ended);
@@ -99,7 +120,7 @@ pub(crate) async fn extract(request: &VfxUatRequest<'_>) -> Option<Result<VfxUat
             #[cfg(windows)]
             {
                 use std::os::windows::process::CommandExt;
-                cmd.creation_flags(0x0800_0000 | 0x0000_4000); // CREATE_NO_WINDOW (no console flashing up), BELOW_NORMAL_PRIORITY_CLASS (the PC stays responsive)
+                cmd.creation_flags(extract_flags(urgent));
             }
             // the long-lived command line first (the game's containers stay loaded between calls), else a one-shot run
             let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().to_string()).collect();
@@ -110,6 +131,7 @@ pub(crate) async fn extract(request: &VfxUatRequest<'_>) -> Option<Result<VfxUat
                 return Err(GONE.into());
             }
             let game = Path::new(&paks).file_name().is_some_and(|n| n.eq_ignore_ascii_case("Paks"));
+            // shortcut: a served extract keeps the server's below-normal priority even when urgent, raise it per request if a click's whole-game read is slow on a busy PC
             let served = if game { serve(&exe, &args, &gone) } else { None };
             let changed = || files(&out_dir).into_iter().filter(|(p, at)| before.get(p).is_none_or(|old| old != at)).map(|(p, _)| p).collect::<Vec<_>>();
             let ran = match served {
@@ -670,6 +692,15 @@ fn uniq() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn only_urgent_extracts_leave_below_normal_priority() {
+        const BELOW_NORMAL: u32 = 0x0000_4000;
+        assert_eq!(extract_flags(urgent()) & BELOW_NORMAL, BELOW_NORMAL, "background requests stay below normal");
+        assert_eq!(extract_flags(waited_on(async { urgent() }).await) & BELOW_NORMAL, 0);
+        assert!(!urgent(), "the scope ends with the work");
+        assert!(extract_flags(true) & extract_flags(false) & 0x0800_0000 != 0, "never a console window");
+    }
 
     #[test]
     fn listing_key_changes_with_companion_files() {

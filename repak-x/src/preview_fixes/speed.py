@@ -4,6 +4,7 @@ mounting the game again (about 2.3 s). An older one serves every "game alone" ex
 colors, sound banks, skin tables, the "before" renders) and each mod gets its own, as before. A VFX card's game colors
 are cached per game version, so only instances no earlier card read are exported. The dance outline grows its alpha
 with numpy, the same pixels as MaxFilter in a fifteenth of the time."""
+import ctypes
 import socket
 # The bundled reader shares the app's asset tool, including single-shot list and repack calls.
 if not UAT.is_file() and os.environ.get("REPAKXTRA_UAT"):
@@ -15,6 +16,32 @@ _kit_run_spec, _kit_close_exporters = run_spec, close_exporters
 # processing on, 60 with it off: a 3D view opened after that loads the game again, 17 s instead of 4, and until then the
 # helpers hold about 3 GB). The app ends them when the game starts (stop_kept)
 KEEP_IDLE = int(v) if (v := os.environ.get("REPAKXTRA_KEEP_IDLE", "")).isdigit() else 90
+
+
+def _running(pid, since=None):
+    """Whether a process with this id is still running (true when it cannot tell: the connection then decides). With
+    `since`, the time its state file was written, a process started after that is another one with a reused id."""
+    try:
+        k = ctypes.windll.kernel32
+        k.OpenProcess.restype = ctypes.c_void_p   # a 64-bit handle, not the default 32-bit int
+        h = k.OpenProcess(0x1000, False, pid)   # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return False
+        h = ctypes.c_void_p(h)
+        code = ctypes.c_ulong()
+        ok = k.GetExitCodeProcess(h, ctypes.byref(code))
+        made, other = ctypes.c_ulonglong(), ctypes.c_ulonglong()
+        timed = since is not None and k.GetProcessTimes(h, ctypes.byref(made), ctypes.byref(other), ctypes.byref(other), ctypes.byref(other))
+        k.CloseHandle(h)
+        if timed and made.value / 1e7 - 11644473600 > since + 2:   # FILETIME to Unix seconds, 2 s for coarse file times
+            return False
+        return not ok or code.value == 259   # STILL_ACTIVE
+    except Exception:
+        return True
+
+
+assert os.name != "nt" or (_running(os.getpid()) and not _running(0x7FFFFFF0)
+                           and _running(os.getpid(), time.time()) and not _running(os.getpid(), time.time() - 3600))
 
 
 class _Lines:
@@ -85,6 +112,9 @@ class _Kept:
         goes to stdout as if just printed); None without a keeper that answers."""
         try:
             st = json.loads(state.read_text(encoding="utf-8"))
+            # a killed keeper's port refuses only after about 2 s on Windows, and its id may belong to a new process by now
+            if not _running(int(st["pid"]), state.stat().st_mtime):
+                return None
             sock = socket.create_connection(("127.0.0.1", int(st["port"])), timeout=3)
             sock.settimeout(10)
             sock.sendall((st["token"] + "\n").encode("utf-8"))
@@ -190,16 +220,33 @@ def paks_stamp(cfg):
     return max((f.stat().st_mtime for f in paks.iterdir() if f.is_file()), default=0) if paks.is_dir() else 0
 
 
+def _game_exporter(exe, text):
+    """The exporter serving this game config: the one the last run left mounted, when there is one and the game has not
+    changed since (a patched game: a new one)."""
+    config = WORK / "_game" / (hashlib.sha1(text.encode()).hexdigest()[:16] + ".json")
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text(text, encoding="utf-8")
+    return kept([str(exe), "--serve", str(config)], {"REPAKXTRA_GAME": str(paks_stamp(json.loads(text)))}, merge=True)
+
+
+def start_exporter(cfg):
+    """--warm (xtra_previews.rs warm_preview_reader): the exporter started with the game alone and handed to its keeper
+    at once, still mounting, so the app's warm-up ends in under a second and the next run's first export waits only for
+    what is left of the mount. One already kept is only touched, which restarts its idle time."""
+    text = json.dumps({k: v for k, v in cfg.items() if k != "extra_paks"}, sort_keys=True)
+    proc = _game_exporter(CUE, text)
+    if isinstance(proc, _Kept):
+        proc.release()
+    else:   # no keeper: nothing would hold it for the next run
+        stop(proc)
+
+
 def _shared_exporter(exe, text):
     key = (str(exe), text)
     s = _SHARED.get(key)
     if s and s["server"][0].poll() is None:
         return s
-    config = WORK / "_game" / (hashlib.sha1(text.encode()).hexdigest()[:16] + ".json")
-    config.parent.mkdir(parents=True, exist_ok=True)
-    config.write_text(text, encoding="utf-8")
-    # the one the last run left mounted, when there is one and the game has not changed since (a patched game: a new one)
-    proc = kept([str(exe), "--serve", str(config)], {"REPAKXTRA_GAME": str(paks_stamp(json.loads(text)))}, merge=True)
+    proc = _game_exporter(exe, text)
     q = queue.Queue()
 
     def pump():
@@ -313,6 +360,22 @@ def close_shared_exporters():
 atexit.register(close_shared_exporters)
 
 
+_NO_VECTORS = set()   # exporters that do not know mode mi_vectors
+
+
+def export_vectors(work, mis, name, out, config="config.json"):
+    """The instances' JSON for mi_vectors: with only their vector parameters when the exporter can write that (mode
+    mi_vectors, the same file names), else the full export of an older one."""
+    if str(CUE) not in _NO_VECTORS:
+        try:
+            return export(work, [{"op": "export", "mode": "mi_vectors", "paths": mis}], name=name, out=out, config=config)
+        except RuntimeError as e:
+            if "unknown mode" not in str(e):
+                raise
+            _NO_VECTORS.add(str(CUE))
+    return export(work, [{"op": "export", "mode": "json", "paths": mis}], name=name, out=out, config=config)
+
+
 def vanilla_vectors(work, mis):
     """mi_vectors of the game's own copy of these instances, from the per game version cache; the rest exported with only
     the game mounted and cached (an instance the game lacks as missing: a mod's own adds no game colors)."""
@@ -326,7 +389,7 @@ def vanilla_vectors(work, mis):
     if todo:
         cfg.pop("extra_paks", None)
         (work / "vanilla.json").write_text(json.dumps(cfg), encoding="utf-8")
-        out = export(work, [{"op": "export", "mode": "json", "paths": todo}], name="vfx_vanilla", out=work / "vfx_vanilla", config="vanilla.json")
+        out = export_vectors(work, todo, "vfx_vanilla", work / "vfx_vanilla", "vanilla.json")
         cache.mkdir(parents=True, exist_ok=True)
         for g in todo:
             f = content_file(out, g, ".json")
@@ -583,6 +646,7 @@ def unpack_ahead(work, cfg, entries):
     slots pointing at a material only an encrypted mod ships) are written by package hash, and the repacked encrypted mod
     hashes its packages differently from the tool that made the original, so a mod left as shipped lost them: the
     HonnasPhoenix loadout rendered bald (its four hair slots read as no material, 2026-11-13)."""
+    warm_exporter(cfg)   # beside the unpack and the mounts, so the first export finds it mounted (1.6 s)
     TOGETHER[0] = len([e for e in entries if e[1]]) > 1 and any(e[1] and obfuscated(e[1]) for e in entries)
     if TOGETHER[0]:
         return unpack_together(work, cfg, entries)
@@ -591,7 +655,6 @@ def unpack_ahead(work, cfg, entries):
     todo = [e for e in entries if obfuscated(e[1]) and not (kept_at(e) / (e[0] + ".utoc")).exists()]
     if not todo:
         return
-    warm_exporter(cfg)
     stage("unpack")
     def one(e):
         stem, utoc = e[0], e[1]
@@ -621,7 +684,6 @@ def unpack_together(work, cfg, entries):
     todo = [e for e in mods if not (repack_dir(entries, e[1], e[2], e[3]) / (e[0] + ".utoc")).exists()]
     if not todo:
         return
-    warm_exporter(cfg)
     stage("unpack")
     legacy = work / "legacy" / "_set"
     shutil.rmtree(legacy, ignore_errors=True)

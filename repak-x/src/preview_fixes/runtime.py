@@ -13,6 +13,10 @@ runtime = Path(__file__).resolve().parent
 prepare = "--prepare" in sys.argv
 if prepare:
     sys.argv.remove("--prepare")
+# --warm (xtra_previews.rs warm_preview_reader): only the exporter is started (speed.py start_exporter), the kit's main never runs
+warm = "--warm" in sys.argv
+if warm:
+    sys.argv.remove("--warm")
 original = kit / "previews" / "mod_previews.py"
 draw_three = os.environ.get("REPAKXTRA_DRAW") == "three"
 viewer_mode = "--viewer" in sys.argv
@@ -284,6 +288,10 @@ def _build_patched():
     if source.count(vfx_vanilla) != 1:
         raise RuntimeError("This preview kit does not support the app's faster previews. Update it in Setup.")
     source = source.replace(vfx_vanilla, '    bands = palette(changed_colors(mi_vectors(work / "vfx_raw"), vanilla_vectors(work, mis)))', 1)
+    # The mod's instances: only their vector parameters are read (a kit that words this line differently keeps the full export)
+    raw_export = '    export(work, [{"op": "export", "mode": "json", "paths": mis}], name="vfx", out=work / "vfx_raw")\n'
+    if source.count(raw_export) == 1:
+        source = source.replace(raw_export, '    export_vectors(work, mis, "vfx", work / "vfx_raw")\n', 1)
     source = source.replace(main_guard, (runtime / "speed.py").read_text(encoding="utf-8") + "\n" + main_guard, 1)
     dispatch = "viewer(a, out_dir) if a.viewer else"
     if prepare and source.count(dispatch) == 1:
@@ -494,8 +502,10 @@ def _build_patched():
     # the setting must not render every preview again
     # (10001: painted galaxy skins, flow lines and their animation. 10002: blueprint skins, galaxy masks and sprites, borrowed
     # idles, no shell outline: cached previews and before pictures render again once. 10003: mesh swaps fitted to another
-    # body keep their own proportions in the lobby pose, borrowed_pose.py)
-    revision = 10008 if draw_three else 10003
+    # body keep their own proportions in the lobby pose, borrowed_pose.py. Three.js 10009: metal trims reflect as in game,
+    # glow loops move every frame. 10010: flow glow masks decode as sRGB, as the game flags them. 10011: glow loop clips
+    # keep the still's shadows and highlights. xtra_previews.rs THREE_REVISION matches it, so older Three.js stills redraw in view)
+    revision = 10011 if draw_three else 10003
     source = re.sub(r"(?m)^VERSION = (\d+)", lambda m: "VERSION = " + str(int(m[1]) + revision), source, count=1)
     # Phase 1 & 2 pre-draw optimizations: hard-link instead of byte-copy, widen repacked cache,
     # gate kit's import-time self-check, parallelize cold mod listings, share 3d-base for vanilla,
@@ -572,6 +582,10 @@ def _build_patched():
             if source.count(marker) != 1:
                 raise RuntimeError("The preview reader does not support Three.js rendering.")
             source = source.replace(marker, replacement, 1)
+        # an ended run breaks the mod in hand: an error saved at this look would keep its older picture from redrawing
+        broken = '        except Exception as e:  # one broken mod must not stop the rest\n            kind = f"error: {e}"\n'
+        if source.count(broken) == 1:
+            source = source.replace(broken, broken.replace('            kind', '            if run_ended():\n                break\n            kind', 1), 1)
         source = source.replace(main_guard, (runtime / "three_preview.py").read_text(encoding="utf-8") + "\n" + main_guard, 1)
     return source
 
@@ -594,11 +608,13 @@ if not _cache_file.is_file() or (not skip_blender_patch and not (patched.is_file
         if not _cache_file.is_file():
             raise
     _prune_cache(_cache_dir, _cache_file)
-_mod_name = "__main__" if __name__ == "__main__" else f"_mod_previews_{_fp}"
+_mod_name = "__main__" if __name__ == "__main__" and not warm else f"_mod_previews_{_fp}"
 _spec = importlib.util.spec_from_file_location(_mod_name, _cache_file)
 _mod = importlib.util.module_from_spec(_spec)
 _mod.__file__ = str(original)
 _mod.runtime = runtime
 _spec.loader.exec_module(_mod)
-if __name__ != "__main__":
+if warm:
+    _mod.start_exporter(_mod.cue_config())
+elif __name__ != "__main__":
     globals().update(_mod.__dict__)

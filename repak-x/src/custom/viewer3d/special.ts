@@ -84,7 +84,7 @@ export const isEyeShadow = (m: Mat) => /fakeeyeshadow/i.test(m.Parent ?? '')
 export const isEyeGlint = (m: Mat) => /eyes?highlight|simpleglass.*eye/i.test(m.Parent ?? '')
 
 /** the crystal master: lit like a plain surface, with cube-map and rim glints scaled by the brightness mask; no refraction, as the master has none */
-export function crystalMaterial(m: Mat, t: { diffuse: Tex; normal: Tex; cube: Tex; base: Tex; dia: Tex; rimLine: Tex }, fx: Record<string, Tex>, masked: boolean) {
+export function crystalMaterial(m: Mat, t: { diffuse: Tex; normal: Tex; cube: Tex; base: Tex; dia: Tex; rimLine: Tex }, fx: Record<string, Tex>, masked: boolean, clock?: Node) {
   const mat = new THREE.MeshStandardNodeMaterial()
   if (t.normal) mat.normalNode = normalMap(normalTex(t.normal), uniform(new THREE.Vector2(1, -1)))
   const V = normalize(cameraPosition.sub(positionWorld)), N = normalWorld
@@ -113,7 +113,7 @@ export function crystalMaterial(m: Mat, t: { diffuse: Tex; normal: Tex; cube: Te
   const e = num(m, ['EmissionWeight'], 0.4), hi = num(m, ['Cyr_Base_High'], e), lo = num(m, ['Cyr_Base_Low'], e)
   const bright = pow(max(mask.g, 1e-8), num(m, ['Cyr_DarkNum'], 0.5)).mul(hi).add(lo)
   let glow: Node = albedo.add(extra.mul(bright))
-  if (fx.GalaxyTex1) glow = glow.add(galaxyLayer(m, fx))
+  if (fx.GalaxyTex1) glow = glow.add(galaxyLayer(m, fx, clock))
   mat.emissiveNode = glow
   if (masked) { mat.opacityNode = d.a; mat.alphaTest = maskClip(m) }
   mat.mrtNode = CHARACTER

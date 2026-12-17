@@ -21,20 +21,40 @@ def blueprint_mesh(hero, skin):
         BP_SKINS[(hero, skin)] = None
         work = WORK / "_blueprints" / skin
         try:
-            drop_work(work)
-            work.mkdir(parents=True)
-            (work / "config.json").write_text(json.dumps(cue_config()), encoding="utf-8")
-            base = f"/Game/Marvel/Characters/{hero}/{skin}/{skin}_"
-            out = export(work, [{"op": "export", "mode": "json", "paths": [base + "ChildBP", base + "ShowBP"]}], name="blueprint", out=work / "bp")
-            for f in sorted(out.rglob("*.json")):
-                for o in json.loads(f.read_text(encoding="utf-8")):
-                    p = o.get("Properties") or {}
-                    mesh = game_ref((p.get("SkeletalMeshAsset_SoftPtr") or {}).get("AssetPathName", ""))
-                    mats = [game_ref(m.get("AssetPathName", "")) for m in p.get("Materials_SoftPtr") or []]
-                    if SKIN_MESH.match(mesh) and any(f"/{skin}/" in m for m in mats):
-                        BP_SLOTS[(skin, mesh)] = mats
-                        if not mesh.endswith("_Lobby"):
-                            BP_SKINS[(hero, skin)] = mesh
+            config = json.dumps(cue_config())
+            work.mkdir(parents=True, exist_ok=True)
+            (work / "config.json").write_text(config, encoding="utf-8")
+            # the game alone, so it holds until the game or the mappings change (a hit leaves the mounted mods mounted)
+            usmap = Path(json.loads(config).get("usmap") or "")
+            maps = f"{usmap.name}|{usmap.stat().st_size}|{usmap.stat().st_mtime_ns}" if usmap.is_file() else ""
+            cache = vanilla_dir(work) / "blueprint" / hashlib.sha1(maps.encode()).hexdigest()[:12] / f"{hero}_{skin}.json"
+            try:
+                found = json.loads(cache.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                drop_work(work)
+                work.mkdir(parents=True)
+                (work / "config.json").write_text(config, encoding="utf-8")
+                found = {"mesh": None, "slots": []}
+                base = f"/Game/Marvel/Characters/{hero}/{skin}/{skin}_"
+                out = export(work, [{"op": "export", "mode": "json", "paths": [base + "ChildBP", base + "ShowBP"]}], name="blueprint", out=work / "bp")
+                files = sorted(out.rglob("*.json"))
+                for f in files:
+                    for o in json.loads(f.read_text(encoding="utf-8")):
+                        p = o.get("Properties") or {}
+                        mesh = game_ref((p.get("SkeletalMeshAsset_SoftPtr") or {}).get("AssetPathName", ""))
+                        mats = [game_ref(m.get("AssetPathName", "")) for m in p.get("Materials_SoftPtr") or []]
+                        if SKIN_MESH.match(mesh) and any(f"/{skin}/" in m for m in mats):
+                            found["slots"].append([mesh, mats])
+                            if not mesh.endswith("_Lobby"):
+                                found["mesh"] = mesh
+                if found["slots"] or len(files) == 2:   # an export that returned less than both blueprints is not an answer to keep
+                    cache.parent.mkdir(parents=True, exist_ok=True)
+                    tmp = cache.with_suffix(".tmp")
+                    tmp.write_text(json.dumps(found), encoding="utf-8")
+                    os.replace(tmp, cache)
+            for mesh, mats in found["slots"]:
+                BP_SLOTS[(skin, mesh)] = mats
+            BP_SKINS[(hero, skin)] = found["mesh"]
         except Exception as e:   # the old fallback (the hero's default mesh) rather than no preview
             print(f"# the blueprint of skin {skin} could not be read: {e}", file=sys.stderr, flush=True)
     return BP_SKINS[(hero, skin)]

@@ -9,6 +9,7 @@ import { studioLights, portrait, fittedLegs, danceCrop, dancePlayer, type Crop }
 import { lobbyPhysics, type PhysicsData } from './physics'
 import { flameSheet, isCrystal, isFoxTail, isFlipbook, isHairCard, isEyeShadow, isEyeGlint, crystalMaterial, foxTailMaterial, flipbookMaterial, asHairCard, eyeShadowMaterial, eyeGlintMaterial, furShells } from './special'
 import { postChain, type RimBand } from './post'
+import { gpuDevice } from './gpuWarm'
 import { viewerLook, OUTLINE_EVENT } from '../viewerOutline'
 
 type Track = { b: string; m: number; q: number; qo: number; t: number; to: number; rq: number[]; rt: number[] }
@@ -50,18 +51,6 @@ const pick = (t: Record<string, string>, keys: string[], byParam: RegExp, byName
   return keys.map(k => t[k]).find(v => v && ok(['', v]))
     ?? rows.find(([k]) => byParam.test(k))?.[1] ?? rows.find(([, v]) => byName.test(v.split('/').pop() ?? ''))?.[1]
 }
-
-/** one GPU device for every view: a view compiling its own shaders stalled the GPU process 2 to 3 s; the driver keeps what it compiled */
-let sharedDevice: Promise<unknown> | null = null
-const gpuDevice = () => sharedDevice ??= (async () => {
-  type Adapter = { features: Set<string>; requestDevice: (d: unknown) => Promise<{ lost: Promise<unknown> }> }
-  const gpu = (navigator as unknown as { gpu?: { requestAdapter: (o: unknown) => Promise<Adapter | null> } }).gpu
-  const adapter = await gpu?.requestAdapter({ powerPreference: 'high-performance', featureLevel: 'compatibility' })
-  if (!adapter) return undefined
-  const device = await adapter.requestDevice({ requiredFeatures: [...adapter.features] }) // as three asks for its own
-  void device.lost.then(() => { sharedDevice = null })
-  return device
-})().catch(() => { sharedDevice = null; return undefined })
 
 type PosterPool = {
   host: HTMLDivElement
@@ -161,7 +150,28 @@ function installPreviewBufferNamer(renderer: InstanceType<typeof THREE.WebGPURen
   }
 }
 
+let posterMaking: Promise<void> | null = null
+/** Builds the poster renderer and its no-rim post chain while the reader still mounts, so the first draw skips both. */
+export function preparePosterRenderer() {
+  if (posterPool || posterMaking) return
+  posterMaking = acquirePosterPool().then(async pool => {
+    try {
+      pool.renderer.setPixelRatio(1)
+      pool.renderer.setSize(POSTER_WIDTH, POSTER_HEIGHT, false) // the bloom sizes its kernels from it, as a draw's resize() does
+      pool.post = postChain(pool.renderer, pool.scene, pool.camera, SHOW_RIM, pool.rimOn, pool.bands, true, false)
+      pool.postKey = 'norim'
+      await pool.post.compile()
+      pool.post.render()
+    } finally {
+      pool.busy = false
+      if (pool.lost || pool.disposeAfter) destroyPosterPool(pool)
+      else schedulePosterIdleDispose()
+    }
+  }).catch(() => undefined).finally(() => { posterMaking = null })
+}
+
 async function acquirePosterPool(): Promise<PosterPool> {
+  await posterMaking // a pool being prepared is waited for, never made twice
   clearPosterIdleTimer()
   if (posterPool && posterPool.lost) destroyPosterPool(posterPool)
   if (posterPool) {
@@ -363,6 +373,7 @@ export async function createViewer(host: HTMLElement | null, key: string, still:
       kit.rates = new Set()
     }
     const dancing = Boolean(preview && model.dance)
+    kit.dancing = dancing
     let dance: ReturnType<typeof dancePlayer> | undefined, crop: Crop | undefined
     const [texMap, gltf] = await Promise.all([
       dancing ? {} as Record<string, string> : readJson<Record<string, string>>(key, 'textures.json').catch(() => ({} as Record<string, string>)),
@@ -472,12 +483,12 @@ export async function createViewer(host: HTMLElement | null, key: string, still:
     const skin = /\/Characters\/(\d+)\/(\d+)\//.exec(model.target ?? model.mesh ?? '')
     const sky: RigLight[] = skin && skin[2] !== skin[1] + '001' ? [{ name: 'sky', kind: 'hemisphere', color: [1, 1, 1], groundColor: [0.1458, 0.139, 0.142], intensity: 0.4775 }] : []
     const rig = [...(Array.isArray(rigData) && rigData.length ? rigData : RIG), ...sky].map(l => {
-      // a rim light lights no surface: it only draws its band on the edges facing it, as the game does (post.ts showRim)
+      // a rim light also draws its band on the edges facing it (post.ts showRim). Stills and clips keep the studio lamps in its place
       if (l.kind === 'directional' && /rim/i.test(l.name ?? '')) {
         const to = new THREE.Vector3(-1, 0, 0).applyQuaternion(new THREE.Quaternion().fromArray(l.quaternion ?? [0, 0, 0, 1])).normalize()
         // color capped at full strength and scaled 0.75: the game's bands read at about 0.6 of the light's color on screen
         bands.push({ to, dir: uniform(to.clone()), color: l.color.map(c => c * Math.min(l.intensity, 1) * 0.75) })
-        return null
+        if (preview) return null
       }
       const color = new THREE.Color().setRGB(l.color[0], l.color[1], l.color[2], THREE.LinearSRGBColorSpace)
       if (l.kind === 'hemisphere') {
@@ -658,13 +669,16 @@ export async function createViewer(host: HTMLElement | null, key: string, still:
       if (pool) pool.onLost = finish
       else void (renderer.backend as { device?: { lost?: Promise<unknown> } }).device?.lost?.then(finish)
     })
-    // Three updates skinned meshes once per display frame. Offline encoding draws several poses per frame.
-    const paint = dance && preview?.poster ? (dt: number) => {
-      check()
+    // Three redraws the scene pass and skinned meshes once per display frame. Offline encoding draws several frames per display frame.
+    const nextFrame = () => {
       const frame = renderer._nodes?.nodeFrame
       if (!frame?.update) throw new Error('Offline animation unavailable')
       frame.update()
       renderer.info.frame = frame.frameId
+    }
+    const paint = dance && preview?.poster ? (dt: number) => {
+      check()
+      nextFrame()
       dance.update(dt)
       post!.render()
       return renderer.domElement
@@ -681,6 +695,7 @@ export async function createViewer(host: HTMLElement | null, key: string, still:
         camera.updateProjectionMatrix()
         post!.resize()
       }
+      nextFrame()
       timer.value = seconds
       post!.render()
       return renderer.domElement
@@ -756,6 +771,7 @@ async function dress(root: InstanceType<typeof THREE.Object3D>, matOf: (name: st
   const lenses: InstanceType<typeof THREE.MeshStandardNodeMaterial>[] = []
   // Repeated sections of a flame share a material only within this model.
   const flames = new Map<string, ReturnType<typeof flameSheet>>()
+  const fxClock = kit.effectClock ?? (kit.studio && !kit.dancing ? float(0) : undefined) // a still stops its effects at 0, so the same files draw the same picture
   root.traverse((o: InstanceType<typeof THREE.Mesh>) => { if (o.isMesh) meshes.push(o) })
   // all meshes load at once (one after another was a fifth slower); allSettled, so a failed mesh does not leave the others unfreed
   const done = await Promise.allSettled(meshes.map(async mesh => {
@@ -786,11 +802,11 @@ async function dress(root: InstanceType<typeof THREE.Object3D>, matOf: (name: st
         const seq = isFire(m) ? await tex(t0.SequencesTex, false) as never : null
         if (isEyeShadow(m)) return own(eyeShadowMaterial(m))
         if (isEyeGlint(m)) return own(eyeGlintMaterial(m, await tex(t0.HighlightMask, false) as never))
-        if (seq && isFoxTail(m)) return own(foxTailMaterial(m, seq, kit.effectClock, kit.rates))
+        if (seq && isFoxTail(m)) return own(foxTailMaterial(m, seq, fxClock, kit.rates))
         // a body master's own fire (Devil Dinosaur's burning tube), then every other flipbook: the lobby flames and wisps
-        if (seq && m.Vectors?.FireColor01 && t0.CloudTex) return own(fireMaterial(m, seq, null, await tex(t0.CloudTex, false) as never, kit.effectClock, kit.rates))
+        if (seq && m.Vectors?.FireColor01 && t0.CloudTex) return own(fireMaterial(m, seq, null, await tex(t0.CloudTex, false) as never, fxClock, kit.rates))
         // strips the game widens toward the camera look like sheets of light at mesh width, so translucent ones skip the flipbook except fox tails
-        if (seq && isFlipbook(m) && (!/Translucent|Additive/.test(m.BlendMode ?? '') || /FoxTail/i.test(m.Parent ?? ''))) return own(flipbookMaterial(m, seq, t0.Mask ? await tex(t0.Mask, false) as never : null, mesh.geometry.hasAttribute('color'), kit.effectClock, kit.rates))
+        if (seq && isFlipbook(m) && (!/Translucent|Additive/.test(m.BlendMode ?? '') || /FoxTail/i.test(m.Parent ?? ''))) return own(flipbookMaterial(m, seq, t0.Mask ? await tex(t0.Mask, false) as never : null, mesh.geometry.hasAttribute('color'), fxClock, kit.rates))
       }
       const hairCard = !gone && isHairCard(m, name)
       const hidden = gone || (!hairCard && (Boolean(m.Parameters?.IsTranslucent) || /Translucent|Additive/.test(m.BlendMode ?? '')))
@@ -804,7 +820,7 @@ async function dress(root: InstanceType<typeof THREE.Object3D>, matOf: (name: st
       const [baseMap, normal, orm, emissive, spec, cube, cubeMask, rimMask, shadow, opacity, shift] = await Promise.all([
         tex(base, true), tex(pick(t, ['Normal', 'PM_Normals'], /Normal/i, /_N$/), false, true), tex(pick(t, ['ORM', 'MRO'], /ORM|MRA/i, /_ORM$/), false),
         tex(pick(t, ['Emissive', 'PM_Emissive'], /Emissive/i, /_E$/), true), tex(t.SpecularTexture ?? t.PM_SpecularMasks, !!t.SpecularTexture && !fabricGlow(m)), tex(t.CubeMap_Tex, true),
-        tex(t.CubeMap_Mask, false), tex(t.RimLightMask, false), tex(t['ShadowColor(UV1)'] ?? t.ShadowColor, true, false, 1),
+        tex(t.CubeMap_Mask, true), tex(t.RimLightMask, false), tex(t['ShadowColor(UV1)'] ?? t.ShadowColor, true, false, 1),
         tex(t.OpacityMask ?? t.OpacityTexture, false), tex(t.SpecularShift, false, false, 2),
       ]) as never[]
       // BaseTint multiplies the base color: a gray one at full strength, a colored one at half (the kit's values)
@@ -827,7 +843,7 @@ async function dress(root: InstanceType<typeof THREE.Object3D>, matOf: (name: st
         mat.dispose()
         kit.cosmic = kit.cosmic || Boolean(fx.GalaxyTex1)
         return own(crystalMaterial(m, { diffuse: await tex(t.DiffuseTex, true) as never, normal: await tex(t.CrystalNormal ?? t.BaseNormal ?? t.NormalMap ?? t.Normal, false, true) as never,
-          cube: await tex(t.CubeMap ?? t.ReflectTex, false) as never, base: fx.BaseTex, dia: fx.DiaColorTex, rimLine: await tex(t.RimLine, false) as never }, fx, /Masked/.test(m.BlendMode ?? '')))
+          cube: await tex(t.CubeMap ?? t.ReflectTex, false) as never, base: fx.BaseTex, dia: fx.DiaColorTex, rimLine: await tex(t.RimLine, false) as never }, fx, /Masked/.test(m.BlendMode ?? ''), fxClock))
       }
       if (hairCard) return own(asHairCard(mat, baseMap, opacity))
       if (recipe === 'eye') proceduralEye(mat, m, fx)
@@ -835,7 +851,7 @@ async function dress(root: InstanceType<typeof THREE.Object3D>, matOf: (name: st
       const glow = fxGlow(m, fx, kit.effectClock ?? (kit.studio ? float(0) : undefined), kit.rates)
       if (isGalaxy(m) && (fx.GalaxyTex1 || fx.GalaxyTex2 || fx.StarTex1 || fx.StarTex2 || fx.StarTex3 || fx.StarTex4)) kit.cosmic = true
       if (isJellyGalaxy(m)) { // the game's jelly galaxy: its own unlit recipe in place of the toon one
-        const jelly = jellyGalaxyMaterial(m, baseMap, fx, opacity, /Masked/.test(m.BlendMode ?? ''))
+        const jelly = jellyGalaxyMaterial(m, baseMap, fx, opacity, /Masked/.test(m.BlendMode ?? ''), fxClock)
         kit.owned.push(jelly)
         if (!Array.isArray(mesh.material)) mesh.userData.outlineFrom = jelly
         return jelly

@@ -1,0 +1,5 @@
+- Previews open faster: the 3D viewer warms up during the startup scan, so a skin, mesh, or KO preview shows in about 4 to 5.5 seconds even when clicked right after launch
+- KO previews play as a clip straight away instead of showing a still first
+- Previews saved in an older look redraw in the background, and a Generate you click takes over a running redraw
+- Fixed glow and effect colors in preview stills and clips so they match the mod in game
+- Fixed animated previews whose colors drifted from the still

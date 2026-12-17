@@ -15,13 +15,16 @@ import { ordinal, plural } from './modName'
 import { blend, forText, learn, leftText, typical } from './eta'
 import { animatedUrls, coverStills, isIdle } from './idlePause'
 import { smallClipAway, smallCopyAway } from './thumbWorker'
-import { koPreview } from './ko/koPreview'
+import { prepareKo } from './ko/koPreview'
+import { checkKoMod, knownKoMod } from './ko/openMod'
 import { verdictOf } from './brokenMods'
 import { APP_NAME } from './edition'
 import { fixInVfxWindow } from './vfx/handoff'
 import { KO_BEAT } from './ko/render'
 import { Rotate3DButton, Viewer3D, shows3d, use3dPossible, usePrepare3d } from './viewer3d/Rotate3D'
 import { modStem } from './loadoutIdentity'
+import { scanRunning } from './scanProgress'
+import { inLine } from './modOpLine'
 
 const NOTHING = 'Nothing to show for this mod: previews cover skins, meshes, textures, animations, UI icons, VFX colors, and sounds.'
 const FAILED = 'The last render failed. The full error is in Logs.'
@@ -75,7 +78,8 @@ const dropCached = (key: string) => {
   urlLoads.delete(key)
 }
 /** a run's mods, the loadout's combined render key, a name to show, and force (render even when nothing changed) */
-type Job = { paths: string[]; set?: string; name: string; force?: boolean; show?: boolean; quiet?: boolean } // quiet: ends without a summary or failure toast (a background render)
+// quiet: ends without a summary or failure toast (a background render). redraw: a preview drawn in an older look, unseen and first to give way
+type Job = { paths: string[]; set?: string; name: string; force?: boolean; show?: boolean; quiet?: boolean; redraw?: boolean }
 type QueuedJob = Job & { id: string }
 /** identity is the loadout render key, else the mods in any order; the name is display only, since a loadout can be renamed mid-run */
 export const jobId = (j: { paths: string[]; set?: string }) => j.set ?? `mods:${JSON.stringify([...new Set(j.paths.map(nameKey))].sort())}`
@@ -104,7 +108,7 @@ const PREVIEW_MS = 20_000 // fallback until this PC has finished 3 runs: about 2
 const perMod = () => typical('preview') ?? PREVIEW_MS
 type SetResult = 'ok' | 'none' | 'failed' | undefined
 let run = { id: '', total: 0, made: 0, none: 0, failed: 0, stopping: false, summary: '', set: undefined as string | undefined, name: '', setResult: undefined as SetResult, busy: '',
-  show: false, step: undefined as string | undefined, quiet: false }
+  show: false, step: undefined as string | undefined, quiet: false, redraw: false }
 let runPaths = new Map<string, string>() // the run's mods by preview key, for the failure toast
 let version = 0
 const listeners = new Set<() => void>()
@@ -122,8 +126,10 @@ type PreviewFiles = {
   covers: Record<string, Covers>
   anim?: Record<string, string[]>
   audio?: Record<string, [string, string[]]>
+  stale?: string[] // Three.js previews drawn in an older look (xtra_previews.rs stale_previews)
 }
 let catalog: PreviewFiles = { dir: '', files: {}, covers: {} }
+let olderLook = new Set<string>()
 let listing = 0
 export const previewEngine = (key: string) => catalog.files[key]?.[3]
 async function syncPreviewList() {
@@ -145,11 +151,12 @@ async function syncPreviewList() {
       }
     }
     catalog = next
+    olderLook = new Set(next.stale)
     setPreviewSounds(next.anim, next.audio)
   } catch (error) {
     console.warn('Could not read saved previews', error)
   } finally {
-    if (mine === listing) { listed = true; notify() }
+    if (mine === listing) { listed = true; notify(); nextRedraw() }
   }
 }
 onPreviewChoice(syncPreviewList)
@@ -177,8 +184,52 @@ export const formKeys = (key: string) => [2, 3, 4, 5, 6, 7, 8].map(n => `${key}@
 let available = false
 /** Asks the backend again (after the preview kit was installed or removed in Setup). */
 export const refreshPreviewsAvailable = () => invoke<boolean>('previews_available').then(v => { available = v; notify() }).catch(() => undefined)
-refreshPreviewsAvailable()
+const firstLook = refreshPreviewsAvailable()
 export const usePreviewsAvailable = () => useSyncExternalStore(subscribe, () => available)
+let warmedAt = -Infinity
+/** Starts the preview reader ahead of a likely Generate (its control in view or pointed at, an install that will get a
+ *  preview, the app's launch), so the first export skips most of the game's 2 to 3 s mount. At most every 20 s, quiet. */
+export const warmPreviews = () => {
+  if (!available || active || performance.now() - warmedAt < 20_000) return
+  warmedAt = performance.now()
+  void invoke('warm_preview_reader', { blender: blenderPreviews() }).catch(() => undefined)
+}
+/** warmPreviews for one mod's Generate: a KO prompt is recorded in the app, so it readies only the KO converter, and the
+ *  kit's reader never takes the CPU from the click */
+export const warmPreviewFor = (path: string) => {
+  if (!available) return
+  const known = knownKoMod(path)
+  void (known === undefined ? checkKoMod(path) : Promise.resolve(known)).then(ko => ko ? invoke('xtra_ko_ready') : warmPreviews()).catch(() => undefined)
+}
+/** A dance's shaders compile while its clips export. A still's only at idle: during its export they cost what they saved. */
+const warmDraw = (stage: string) => {
+  if (generatingWithBlender || (stage !== 'read' && stage !== 'clips')) return
+  void import('./viewer3d/gpuWarm').then(m => {
+    m.recordDraw(stage === 'clips' ? 'dance' : 'still')
+    if (stage === 'clips') void m.warmPipelines('dance')
+  }).catch(() => undefined)
+}
+/** Heavier work the idle warm-up gives way to: a preview run, a scan, or an install or update in line. */
+const busyForWarm = () => active || scanRunning() || inLine() > 0
+/** Once the app is idle after launch recent shaders compile and the reader started at launch is kept, so an early Generate skips both. */
+const warmWhenIdle = () => {
+  // oxlint-disable-next-line no-restricted-properties -- a real delay: busy has three sources with no shared end event, checked again shortly
+  if (busyForWarm()) { window.setTimeout(warmWhenIdle, IDLE_RETRY_MS); return }
+  warmPreviews()
+  if (blenderPreviews()) return
+  void import('./viewer3d/draw').catch(() => undefined) // three and the scene code load now, not at the first draw
+  void import('./viewer3d/gpuWarm').then(m => m.warmPipelines(undefined, busyForWarm)).catch(() => undefined)
+}
+const IDLE_WARM_MS = 3000, IDLE_RETRY_MS = 2000
+let idleArmed = false
+/** The main window (App.tsx), once, when this PC can make previews: the reader starts at launch, beside the mod scan (a
+ *  Generate during the scan waited 2 s on the game's mount, the scan takes about 0.6 s longer), and the shaders once idle. */
+export const warmPreviewsWhenIdle = () => {
+  if (idleArmed) return
+  idleArmed = true
+  // oxlint-disable-next-line no-restricted-properties -- a real delay: the window's own start-up work goes first
+  void firstLook.then(() => { if (available) { warmPreviews(); window.setTimeout(warmWhenIdle, IDLE_WARM_MS) } })
+}
 let lastRev = 0 // one counter for every key, so a key deleted and rendered again never gets back a revision it had
 listen<string>('mod-preview-draw', async ({ payload: key }) => {
   if (!/^draw-[a-f0-9]{32}$/.test(key)) return
@@ -186,7 +237,8 @@ listen<string>('mod-preview-draw', async ({ payload: key }) => {
   try {
     const { drawPoster } = await import('./viewer3d/draw')
     const rim = await invoke<boolean>('preview_rim_get')
-    await emit(event, await drawPoster('draw:' + key, rim, batch => emit(event, batch)))
+    await emit(event, await drawPoster('draw:' + key, rim, batch => emit(event, batch), keepDrawnCopy))
+    void import('./viewer3d/gpuWarm').then(m => m.savePipelines()).catch(() => undefined)
   } catch (error) {
     await emit(event, { error: 'Three.js could not draw the preview. ' + String(error).slice(0, 300) })
   }
@@ -204,6 +256,7 @@ listen<string>('mod-preview-ready', e => {
 }).catch(() => undefined)
 listen<string>('mod-preview-stage', e => { // what the generator is doing now (previewStages.ts)
   if (!active || run.step === e.payload) return
+  warmDraw(e.payload)
   run.step = e.payload
   notify()
 }).catch(() => undefined)
@@ -225,7 +278,7 @@ listen<string>('mod-preview-none', e => {
   notify()
 }).catch(() => undefined)
 listen<string>('mod-preview-failed', e => { // its last good preview stays
-  if (!active) return
+  if (!active || run.redraw) return
   if (e.payload === run.set) {
     run.setResult = 'failed'
     outcome.set(e.payload, SET_FAILED)
@@ -239,7 +292,7 @@ listen<string>('mod-preview-failed', e => { // its last good preview stays
 const warnListeners = new Set<(key: string) => void>()
 listen<string>('mod-preview-warn', e => { if (active && !run.quiet) warnListeners.forEach(l => l(e.payload)) }).catch(() => undefined)
 listen('mod-previews-busy', () => { // the generator refused: another one holds its lock. Nothing starts until done
-  if (!active) return
+  if (!active || run.redraw) return
   leftPending = unfinished()
   if (resuming) { active = false; launched = false; pending.clear(); queue.length = 0; retryLater(); return } // the last session's generator, still ending
   run.busy = BUSY
@@ -259,6 +312,12 @@ function finish(ok: boolean) {
   if (!active) return // a window that did not start this run (Asset Explorer, VFX Updater) stays quiet
   active = false
   launched = false
+  if (run.redraw) { // no sound, summary, or pace. One that gave way to a click redraws later, a failed one keeps its old preview
+    pending.clear()
+    if (run.stopping && current) { redrawTried.delete(current.id); redrawWanted.unshift(current) }
+    run = { ...run, stopping: false }
+    return settle()
+  }
   if (!run.busy) resuming = false // a picked-up batch is under way: later refusals are ordinary ones again
   const left = pending.size
   pending.forEach(k => outcome.set(k, run.stopping ? 'Stopped before this mod.' : FAILED))
@@ -285,10 +344,14 @@ function finish(ok: boolean) {
   // a run that went through teaches this PC's time per mod (KO prompts and unchanged mods take no time: they count too)
   if (ok && !stopped && !run.busy && run.total > 0 && run.made + run.none > 0) { const ms = (Date.now() - runStart) / run.total; if (ms >= 2000) learn('preview', ms) } // under 2 s a mod: kept unchanged, not rendered
   if (!run.busy) { batchDone++; batchMods += run.total }
+  settle()
+}
+/** After a run: the saved previews read again (a redraw waits for them) and the next queued job. */
+function settle() {
   notify()
   syncPreviewList()
   startNext()
-  if (!running()) { batchDone = 0; batchMods = 0; batchStart = 0; void import('./viewer3d/draw').then(m => m.disposePosterRenderer()).catch(() => undefined) }
+  if (!active) { batchDone = 0; batchMods = 0; batchStart = 0; void import('./viewer3d/draw').then(m => m.disposePosterRenderer()).catch(() => undefined) }
 }
 
 export const usePreviewVersion = () => useSyncExternalStore(subscribe, () => version)
@@ -445,6 +508,11 @@ const clipWidth = () => {
   const card = document.querySelector('.lo-card-image')?.clientWidth ?? 0
   return card ? Math.min(THUMB_W, Math.ceil(card * devicePixelRatio / 32) * 32) : THUMB_W
 }
+/** a WebP's first 21 bytes (its kind and animation flag), read by range so a large file is not read whole */
+async function headOf(url: string) {
+  const bytes = new Uint8Array(await (await fetch(url, { headers: { Range: 'bytes=0-20' } })).arrayBuffer())
+  return bytes.subarray(0, 21)
+}
 async function fingerprint(blob: Blob) {
   const sha = new Uint8Array(await crypto.subtle.digest('SHA-1', await blob.arrayBuffer()))
   return [...sha].map(x => x.toString(16).padStart(2, '0')).join('')
@@ -471,6 +539,20 @@ async function keptCopy(hash: string | undefined, width: number, boost: string, 
 
 /** the card copy's width: cards show a 640 px render under 200 px, and drawn pictures stay decoded at full size */
 const THUMB_W = 400
+/** Card copies of drawn posters by the PNG's SHA-1, made while the generator saves and publishes it. */
+const drawnCopies = new Map<string, Promise<Blob | null>>()
+function keepDrawnCopy(png: Uint8Array<ArrayBuffer>) {
+  const copy = smallCopyAway(new Blob([png], { type: 'image/png' }), THUMB_W, false, BOOST).catch(() => null)
+  void fingerprint(new Blob([png])).then(sha => {
+    drawnCopies.set(sha, copy)
+    for (const old of drawnCopies.keys()) if (drawnCopies.size > 4) drawnCopies.delete(old)
+  })
+}
+const takeDrawnCopy = (sha: string) => {
+  const copy = drawnCopies.get(sha)
+  drawnCopies.delete(sha)
+  return copy
+}
 /** a card-sized copy made once from the full picture, which is decoded only for that moment; the full URL when it is a video or the copy fails */
 function loadThumb(key: string, rev: number): Promise<string | null | undefined> {
   const c = thumbs.get(key)
@@ -494,7 +576,8 @@ function loadThumb(key: string, rev: number): Promise<string | null | undefined>
         const stillKey = `still-${encodeURIComponent(entry[0])}-${entry[1]}`
         const small = await keptCopy(stillKey, THUMB_W, boost, async () => {
           const blob = await (await fetch(full)).blob()
-          return smallCopyAway(blob, THUMB_W, false, boost)
+          const drawn = boost === BOOST ? await takeDrawnCopy(await fingerprint(blob)) : undefined
+          return drawn ?? smallCopyAway(blob, THUMB_W, false, boost)
         }, true)
         if (small) {
           const copy = URL.createObjectURL(small)
@@ -502,22 +585,29 @@ function loadThumb(key: string, rev: number): Promise<string | null | undefined>
           if (boost) boosted.add(copy)
         }
       } else {
-        const blob = await (await fetch(full)).blob()
-        const head = new Uint8Array(await blob.slice(0, 21).arrayBuffer())
+        const head = await headOf(full)
         // an animated WebP would freeze as its first-frame copy, so the full one plays and its first-frame copy holds while the grid scrolls
         const animated = new TextDecoder().decode(head.subarray(12, 16)) === 'VP8X' && (head[20] & 0x02) !== 0
         const effects = animated && previewEngine(key) === 'three' && !isKoPreview(key)
-        // Play the same source as the detail page while a long effect is hashed and converted.
-        if (effects) {
-          if (thumbLoads.get(key)?.p !== p || revs.get(key) !== rev) return undefined
-          thumbs.set(key, { rev, url: full })
-          notify()
-        }
-        const hash = animated ? await fingerprint(blob).catch(() => undefined) : undefined
+        let read: Promise<Blob> | undefined
+        const whole = () => read ??= fetch(full).then(r => r.blob())
+        // kept copies are found by file and revision, so a launch with them reads no whole animation (an old effect one is 300 MB)
+        const hash = animated && entry ? `${encodeURIComponent(entry[0])}-${entry[1]}` : animated ? await fingerprint(await whole()).catch(() => undefined) : undefined
+        // Play the same source as the detail page while a long effect is converted (never while a kept clip is read: it costs seconds to show).
+        const showFull = () => { if (thumbLoads.get(key)?.p === p && revs.get(key) === rev) { thumbs.set(key, { rev, url: full }); notify() } }
         const width = animated ? clipWidth() : 0
         const clipHash = effects && hash ? `effects60-${hash}` : hash
-        const clip = animated ? keptCopy(clipHash, width, boost, () => smallClipAway(blob, width, boost, effects)).catch(() => null) : null
-        const make = () => smallCopyAway(blob, THUMB_W, animated, animated ? '' : boost)
+        let converting!: () => void
+        const missed = new Promise<undefined>(r => { converting = () => r(undefined) })
+        const clip = animated ? keptCopy(clipHash, width, boost, async () => { if (effects) { showFull(); converting() } return smallClipAway(await whole(), width, boost, effects) }).catch(() => null) : null
+        const clipUrl = (made: Blob) => {
+          const u = URL.createObjectURL(made)
+          videoUrls.add(u); loopClips.add(u); if (boost) boosted.add(u)
+          const still = coverStills.get(full)
+          if (still) clipStills.set(u, still)
+          return u
+        }
+        const make = async () => smallCopyAway(await whole(), THUMB_W, animated, animated ? '' : boost)
         const small = animated ? await keptCopy(hash, THUMB_W, '', make, true) : await make()
         if (small) {
           const copy = URL.createObjectURL(small)
@@ -529,22 +619,20 @@ function loadThumb(key: string, rev: number): Promise<string | null | undefined>
           }
           else URL.revokeObjectURL(copy) // the preview changed meanwhile
         }
+        // a kept effect clip is the card's first picture: the full animation never mounts for it
+        if (effects && clip) { const made = await Promise.race([clip, missed]); if (made) url = clipUrl(made) }
         // an animated one also gets a card-sized looping video, kept between launches: making them all took 15 s of each launch
-        if (clip) void p.then(ready => ready ? clip : undefined).then(clip => {
+        if (clip && !loopClips.has(url)) void p.then(ready => ready ? clip : undefined).then(clip => {
           if (clip === undefined) return
           if (thumbs.get(key)?.url !== url || revs.get(key) !== rev) return
           if (!clip) { thumbs.set(key, { rev, url: full }); notify(); return }
-          const u = URL.createObjectURL(clip)
-          videoUrls.add(u); loopClips.add(u); if (boost) boosted.add(u)
-          const still = coverStills.get(full)
-          if (still) clipStills.set(u, still)
-          thumbs.set(key, { rev, url: u })
+          thumbs.set(key, { rev, url: clipUrl(clip) })
           notify()
         }, () => undefined)
       }
     } catch { /* the full picture then */ }
-    if (again) await decode(url)
-    if (thumbLoads.get(key)?.p !== p || revs.get(key) !== rev) { if (url !== full) { URL.revokeObjectURL(url); boosted.delete(url) } return undefined }
+    if (again && !videoUrls.has(url)) await decode(url)
+    if (thumbLoads.get(key)?.p !== p || revs.get(key) !== rev) { if (url !== full) { URL.revokeObjectURL(url); boosted.delete(url); videoUrls.delete(url); loopClips.delete(url) } return undefined }
     thumbLoads.delete(key)
     thumbs.set(key, { rev, url })
     return url
@@ -635,14 +723,72 @@ function armLeft() {
   leftArmed = true
 }
 
-const running = () => active
+/** A run the user can see: a redraw (redrawIfOlderLook) is not one. `active` counts every run */
+const running = () => active && !run.redraw
 /** The run going now: done of total counts its mods (a loadout's combined render is not one of them). */
 const doneOf = () => Math.min(run.total - pending.size + 1, run.total)
+
+// Saved Three.js previews drawn in an older look redraw one at a time as they come into view, behind anything asked for
+const REDRAW_AFTER_MS = 60_000 // never at launch: the start-up scans have the reader then
+const REDRAW_RETRY_MS = 60_000 // the reader was busy or the game running: the redraw waits instead of failing
+const redrawWanted: QueuedJob[] = []
+const redrawTried = new Set<string>() // a redraw runs once a session, so a failed one is never retried in a loop
+let redrawArmed = false // the main window only (usePreviewFailureToast), as with the saved queue
+let redrawAt = 0
+let redrawTimer = 0
+/** A preview's card or details came into view: when one of `keys` was drawn in an older look, its job redraws later. */
+export const redrawIfOlderLook = (keys: string[], job: Job) => {
+  if (blenderPreviews() || !keys.some(k => olderLook.has(k) && !isKoPreview(k))) return
+  const id = jobId(job)
+  if (redrawTried.has(id) || redrawWanted.some(j => j.id === id)) return
+  redrawWanted.push({ ...job, id, force: false, show: false, quiet: true, redraw: true })
+  nextRedraw()
+}
+/** The details panel's mod: its own preview. */
+export const isOlderLook = (key: string) => olderLook.has(key)
+/** A loadout's card: its combined render and the mods' own previews it shows beside it. */
+export const redrawLoadoutIfOlderLook = (l: LoadoutList[number], mods: { path: string }[]) => {
+  const job = loadoutJobs([l], mods, 'all')[0]
+  const covered = new Set(catalog.covers[previewSetKey(l.id)]?.covers)
+  if (job) redrawIfOlderLook([previewSetKey(l.id), ...l.on.flatMap(namesOf).filter(k => !covered.has(k))], job)
+}
+function nextRedraw() {
+  if (!redrawArmed || !available || active || queue.length || leftPending?.jobs.length || blenderPreviews()) return
+  const wait = Math.max(REDRAW_AFTER_MS - performance.now(), redrawAt - Date.now())
+  if (wait > 0) {
+    // oxlint-disable-next-line no-restricted-properties -- a real delay: nothing redraws in the first minute or right after a refusal
+    redrawTimer ||= window.setTimeout(() => { redrawTimer = 0; nextRedraw() }, wait)
+    return
+  }
+  let job = redrawWanted.shift()
+  while (job && !keysOf(job).some(k => olderLook.has(k))) job = redrawWanted.shift() // drawn since it was asked for
+  if (!job) return
+  redrawTried.add(job.id)
+  void start(job)
+}
+/** The backend did not take the redraw (the reader busy, the game running): it waits its turn again. */
+function redrawRefused(job: QueuedJob) {
+  active = false
+  pending.clear()
+  redrawTried.delete(job.id)
+  redrawWanted.unshift(job)
+  redrawAt = Date.now() + REDRAW_RETRY_MS
+  notify()
+  if (queue.length) startNext() // a user's Generate queued while this one was asked
+  else nextRedraw()
+  return null
+}
 
 /** renders now or queues behind the running job; returns the reason it could not start, or null when started or queued */
 export const generatePreviews = (job: Job): Promise<string | null> => {
   const q: QueuedJob = { ...job, id: jobId(job) }
-  if (leftPending && !running()) {
+  if (active && run.redraw) { // the redraw gives way: it ends now, keeping its old preview, and this job starts next
+    if (!queue.some(x => x.id === q.id)) queue.unshift(q)
+    if (!run.stopping) { run.stopping = true; invoke('cancel_mod_previews').catch(() => undefined) }
+    notify()
+    return Promise.resolve(null)
+  }
+  if (leftPending && !active) {
     batchDone = leftPending.done
     for (const j of leftPending.jobs) {
       const id = jobId(j)
@@ -682,17 +828,26 @@ const start = async (job: QueuedJob): Promise<string | null> => {
   if (job.set) outcome.delete(job.set)
   runPaths = new Map(job.paths.map(p => [nameKey(p), p]))
   runStart = Date.now()
-  if (!batchStart) batchStart = runStart
-  run = { id: job.id, total: jobs.length, made: 0, none: 0, failed: 0, stopping: false, summary: '', set: job.set, name: job.name, setResult: undefined, busy: '',
-    show: Boolean(job.show), step: undefined, quiet: Boolean(job.quiet) }
+  if (!batchStart && !job.redraw) batchStart = runStart
+  run = { id: job.id, total: jobs.length, made: 0, none: 0, failed: 0, stopping: false, summary: job.redraw ? run.summary : '', set: job.set, name: job.name, setResult: undefined, busy: '',
+    show: Boolean(job.show), step: undefined, quiet: Boolean(job.quiet), redraw: Boolean(job.redraw) }
   notify()
   // KO prompt mods: the KO Editor's renderer plays theirs into an animated WebP (custom/ko/koPreview.ts), the kit the rest
   const kit: typeof jobs = []
-  for (const [dir, k] of jobs) {
-    if (run.stopping) break
-    const path = job.paths.find(p => nameKey(p) === k)!
+  const mine = run
+  // the next mod is read while this one records: one never waits on the other
+  const read = (at: number) => {
+    const k = jobs[at]?.[1], path = job.paths.find(p => nameKey(p) === k)
+    return k && path ? prepareKo(path, k, () => { if (run === mine) { run.step = 'ko'; notify() } }, Boolean(job.force)).then(ready => ({ ready }), error => ({ error })) : undefined
+  }
+  let ahead = read(0)
+  for (const [i, [dir, k]] of jobs.entries()) {
+    const got = await ahead
+    if (!got || run.stopping) break
+    ahead = read(i + 1)
     try {
-      const ko = await koPreview(path, k, () => { run.step = 'ko'; notify() }, Boolean(job.force))
+      if ('error' in got) throw got.error
+      const ko = typeof got.ready === 'function' ? await got.ready() : got.ready
       if (!ko) kit.push([dir, k])
       else {
         koKeys.add(k); localStorage.setItem(KO_KEYS, JSON.stringify([...koKeys]))
@@ -715,22 +870,26 @@ const start = async (job: QueuedJob): Promise<string | null> => {
     asking = true
     earlyDone = null
     generatingWithBlender = blenderPreviews()
-    const took = await invoke<boolean>('generate_mod_previews', { jobs: kit, set: job.set ?? null, force: Boolean(job.force), blender: generatingWithBlender }).finally(() => { asking = false })
+    // the poster renderer builds while the reader mounts and exports: the main thread waits on it then
+    if (!generatingWithBlender) void invoke<boolean>('preview_rim_get').then(rim => rim ? undefined : import('./viewer3d/draw').then(m => m.preparePosterRenderer())).catch(() => undefined)
+    const took = await invoke<boolean>('generate_mod_previews', { jobs: kit, set: job.set ?? null, force: Boolean(job.force), blender: generatingWithBlender, background: Boolean(job.redraw) }).finally(() => { asking = false })
     if (took) {
       launched = true
+      // a Stop sent while this start was asked counted for nothing: the backend resets it when a run starts
+      if (run.stopping) invoke('cancel_mod_previews').catch(() => undefined)
       if (earlyDone !== null) finish(earlyDone)
       return null
     }
-    return refuse(job, 'Another preview run is still going.')
+    return job.redraw ? redrawRefused(job) : refuse(job, 'Another preview run is still going.')
   } catch (e) {
-    return refuse(job, String(e))
+    return job.redraw ? redrawRefused(job) : refuse(job, String(e))
   }
 }
 
 /** After a run: the next queued job that has mods. */
 const startNext = () => {
   let next: QueuedJob | undefined
-  while (!running() && (next = queue.shift())) start(next)
+  while (!active && (next = queue.shift())) start(next)
 }
 
 /** once its combined render lands the card is done; mods it does not show (emotes, UI, sound) run on without this card's steps */
@@ -816,7 +975,7 @@ const unqueue = (id: string) => {
   if (i >= 0) { queue.splice(i, 1); notify() }
 }
 
-/** one toast per run with failures, mounted once on Home; its Open logs button opens the log drawer (App.tsx) */
+/** one toast per run with failures, mounted once in the main window (LoadoutsScreen, whichever view it opens on); its Open logs button opens the log drawer (App.tsx) */
 export function usePreviewFailureToast(alert: ReturnType<typeof useAlert>) {
   useEffect(() => {
     const show = (f: Failure) => {
@@ -837,9 +996,11 @@ export function usePreviewFailureToast(alert: ReturnType<typeof useAlert>) {
       })
     }
     armLeft()
+    redrawArmed = true
+    nextRedraw()
     let told = false // one toast for the whole pickup, however many tries it takes
     const resume = () => {
-      if (!leftPending || !available || running() || gaveUp || Date.now() < retryAt) return
+      if (!leftPending || !available || active || gaveUp || Date.now() < retryAt) return
       if (!resuming && (run.busy || run.summary)) return // a batch this session started and ended is not picked up again
       if (!resuming) { resuming = true; tries = 0; void invoke('cancel_mod_previews').catch(() => undefined) }
       const left = leftPending
@@ -897,8 +1058,10 @@ export function ModPreview({ path, categories = [] }: { path: string; categories
   const key = nameKey(path)
   const url = usePreviewUrl(key)
   const id = jobId({ paths: [path] })
-  const busy = pending.has(key)
+  const busy = running() && pending.has(key)
   const queued = queue.some(q => q.id === id)
+  const older = isOlderLook(key)
+  useEffect(() => { if (older) redrawIfOlderLook([key], { paths: [path], name: key }) }, [older, key, path])
   const message = outcome.get(key)
   const forms = formKeys(key)
   const stage = usePreviewStage(busy)
@@ -906,6 +1069,13 @@ export function ModPreview({ path, categories = [] }: { path: string; categories
   useEffect(() => setThreeD(false), [key])
   const can3d = use3dPossible(key, usePreviewVersion()) && shows3d(categories) // a mesh, retexture, or material mod
   usePrepare3d(can3d, key, [path], null)
+  const unmade = canGenerate && !hasPreview(key)
+  useEffect(() => { // its Generate preview in view for a second: likely the next click
+    if (!unmade) return
+    // oxlint-disable-next-line no-restricted-globals -- a real delay: a mod only passed over never starts the reader
+    const t = setTimeout(() => warmPreviewFor(path), 1000)
+    return () => clearTimeout(t)
+  }, [key, unmade, path])
   return (
     <div className="detail-section mod-preview">
       {threeD && <div className="mod-preview-frame is-3d"><Viewer3D viewKey={key} paths={[path]} name={modStem(path.split(/[\\/]/).pop()!).replace(/_\d+_P$/i, '')} /></div>}
@@ -918,7 +1088,7 @@ export function ModPreview({ path, categories = [] }: { path: string; categories
       {!canGenerate && <div className="mod-preview-bar"><PreviewsUnavailable className="mod-preview-btn" /></div>}
       {canGenerate && <div className="mod-preview-bar">
         {(can3d || threeD) && <Rotate3DButton on={threeD} hasImage={Boolean(url)} onClick={() => setThreeD(v => !v)} className="mod-preview-btn" />}
-        <button type="button" className="mod-preview-btn" disabled={busy}
+        <button type="button" className="mod-preview-btn" disabled={busy} onPointerEnter={() => warmPreviewFor(path)} onFocus={() => warmPreviewFor(path)}
           onClick={() => (queued ? unqueue(id) : ask(alert, { paths: [path], name: key, force: Boolean(url) }))}
           title={queued ? 'Remove from the preview queue' : running() ? `Queue it: previews for ${run.name} are generating` : 'Render this mod on its character in the lobby look (about 10 to 40 seconds)'}>
           {queued ? <X size={14} /> : running() && !busy ? <ListPlus size={14} /> : <WandSparkles size={14} />}
@@ -992,7 +1162,7 @@ export function GeneratePreviewsButton({ paths, set, name, className = 'btn-ghos
     )
   }
   return (
-    <button type="button" className={className} disabled={n === 0} onClick={() => ask(alert, job)}
+    <button type="button" className={className} disabled={n === 0} onClick={() => ask(alert, job)} onPointerEnter={warmPreviews} onFocus={warmPreviews}
       title={run.summary ? `Last run: ${run.summary}` : again ? `Render this loadout's previews again (${previewsTake(n)})` : `Render previews for these ${n} mods (${previewsTake(n)})`}>
       <WandSparkles size={16} />
       <span className="bulk-btn-label">{text}</span>

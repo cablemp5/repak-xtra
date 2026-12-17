@@ -27,7 +27,7 @@ export function normalTex(t: NonNullable<Tex>) {
 /** The textures a slot draws, by role (scene.ts loads them). */
 export type Maps = { base: Tex; normal: Tex; orm: Tex; emissive: Tex; spec: Tex; cube: Tex; cubeMask: Tex; rimMask: Tex; shadow: Tex; opacity: Tex; shift: Tex; fx?: Record<string, Tex> }
 /** One viewer's shared state: GPU objects to free on dispose, ramps by band values, the outline switch. */
-export type Kit = { effectClock?: ReturnType<typeof uniform>; rates?: Set<number>; studio?: boolean; owned: { dispose?: () => void }[]; ramps: Map<string, unknown>; outline: Node; outlineDist: Node; rim: ShowRim; shells: { visible: boolean }[]; cosmic?: boolean }
+export type Kit = { effectClock?: ReturnType<typeof uniform>; rates?: Set<number>; studio?: boolean; dancing?: boolean; owned: { dispose?: () => void }[]; ramps: Map<string, unknown>; outline: Node; outlineDist: Node; rim: ShowRim; shells: { visible: boolean }[]; cosmic?: boolean }
 /** the skin's show rim light values the post material reads (direction in view space, colors linear) */
 export type ShowRim = { direction: number[]; fresnelPower: number; range: number; separation: number; color: number[]; outline: number[]; offset: number[] }
 // Black Panther's default skin; its RimColor and TintColor overrides are ignored, since the master no longer reads them
@@ -58,15 +58,15 @@ export function rimSlotMaterial() {
 export const FX_TEXTURES = ['FX_FlowMask', 'FX_FlowTex', 'GalaxyMask', 'GalaxyTex1', 'GalaxyTex2', 'StarTex1', 'StarTex2', 'StarTex3', 'StarTex4',
   'IrisBaseColor', 'IrisBaseColorLeft', 'IrisBaseColorRight', 'IrisBaseAO', 'ScleraBaseColor', 'HighlightMask', 'ToothBaseColor', 'Matcap - Tex', 'SubSurfaceNoise1', 'CubeMap', 'GalaxyColorTex', 'Unique_Hair_Value', 'AnisotropyBrightness',
   'BackBaseColor', 'BaseTex', 'DiaColorTex', 'CrystalNormal', 'BaseNormal', 'Snow - EmissiveFlickerMap']
-/** Of those, the ones sampled as color (sRGB): the rest are masks. */
-const FX_COLOR = /^(IrisBaseColor(?:Left|Right)?|ScleraBaseColor|ToothBaseColor|Matcap - Tex|BackBaseColor)$/
+/** Of those, the ones decoded as sRGB: the rest are linear masks. The game flags its flow masks sRGB too (15 of 16 in the reference skins). */
+const FX_COLOR = /^(IrisBaseColor(?:Left|Right)?|ScleraBaseColor|ToothBaseColor|Matcap - Tex|BackBaseColor|FX_FlowMask|FX_FlowTex)$/
 // A diffuse filename can also be bound to a data slot. Decode by role first.
 export const fxColor = (role: string, path: string) => FX_COLOR.test(role) ||
   (role === 'BaseTex' || role === 'DiaColorTex') && /_D(?:\.|$)/i.test(path)
 
 if (import.meta.env.DEV) {
-  console.assert(fxColor('IrisBaseColorLeft', '/Game/Left') && fxColor('BaseTex', '/Game/Coat_D.Coat_D'))
-  console.assert(!['GalaxyMask', 'IrisBaseAO', 'FX_FlowTex', 'CubeMap', 'BaseNormal'].some(k => fxColor(k, '/Game/Coat_D')))
+  console.assert(fxColor('IrisBaseColorLeft', '/Game/Left') && fxColor('BaseTex', '/Game/Coat_D.Coat_D') && fxColor('FX_FlowTex', '/Game/T_Noise_M'))
+  console.assert(!['GalaxyMask', 'IrisBaseAO', 'CubeMap', 'BaseNormal'].some(k => fxColor(k, '/Game/Coat_D')))
 }
 
 /** a galaxy master by name; other masters list galaxy textures among their defaults with the layer off, so a texture check misfires */
@@ -222,14 +222,14 @@ export function proceduralEye(mat: InstanceType<typeof THREE.MeshStandardNodeMat
 }
 
 /** the galaxy seen through a cosmic surface: fixed to the screen, with cloud layers, star maps and scattered stars kept to the galaxy mask */
-export function galaxyLayer(m: Mat, fx: Record<string, Tex>): Node {
+export function galaxyLayer(m: Mat, fx: Record<string, Tex>, clock: Node = time): Node {
   const edge = float(1).sub(saturate(dot(normalWorld, normalize(cameraPosition.sub(positionWorld)))))
   // the galaxy: screen coordinates (1 = the view's diagonal), scaled up as the camera backs off (1 m to 3 m: 0.125 to 0.75)
   const k = clamp(length(cameraPosition).sub(1).div(2), 0, 1).mul(0.625).add(0.125)
   const sp = screenUV.sub(0.5).mul(screenSize).div(length(screenSize)).mul(0.5774).mul(k)
   const uvsOf = (name: string, d: number[]) => vec(m, [`${name}_UVS`], d)
   const layer = (name: string, size: number, uvs: number[]) =>
-    vec2(uvs[2], uvs[3]).mul(time).add(sp.mul(vec2(uvs[0], uvs[1])).div(Math.max(num(m, [`${name}_Size`], size), 1e-3)))
+    vec2(uvs[2], uvs[3]).mul(clock).add(sp.mul(vec2(uvs[0], uvs[1])).div(Math.max(num(m, [`${name}_Size`], size), 1e-3)))
   let galaxy: Node = vec3(0)
   if (fx.GalaxyTex1) {
     const g1 = pow(max(texture(fx.GalaxyTex1, layer('GalaxyTex1', 0.1, uvsOf('GalaxyTex1', [1, 1, -0.01, -0.02]))).rgb, 1e-4), vec3(num(m, ['GalaxyTex1_Power'], 1)))
@@ -255,7 +255,7 @@ export function galaxyLayer(m: Mat, fx: Record<string, Tex>): Node {
 }
 
 /** the jelly galaxy master, unlit as the game draws it: painted color in a fake three-step shade, plus matcap, cube map and the galaxy through the body */
-export function jellyGalaxyMaterial(m: Mat, base: Tex, fx: Record<string, Tex>, opacity: Tex, masked: boolean) {
+export function jellyGalaxyMaterial(m: Mat, base: Tex, fx: Record<string, Tex>, opacity: Tex, masked: boolean, clock?: Node) {
   const mat = new THREE.MeshBasicNodeMaterial()
   const V = normalize(cameraPosition.sub(positionWorld)), N = normalWorld
   const ndv = saturate(dot(N, V)), edge = float(1).sub(ndv)
@@ -287,7 +287,7 @@ export function jellyGalaxyMaterial(m: Mat, base: Tex, fx: Record<string, Tex>, 
   const H = normalize(V.add(normalize(vec3(fd[0], fd[2], fd[1]))))
   sum = sum.add(col(vec(m, ['FakeSpecularColorTint'], [1, 1, 1])).mul(pow(max(dot(N, H), 0), Math.max(1000 - 980 * num(m, ['FakeSpecularRoughness'], 0), 1))))
   sum = sum.add(col(vec(m, ['RimLightColor'], [0.02, 0.1, 0.2])).mul(smoothstep(0, 1, saturate(pow(max(edge, 1e-4), num(m, ['RimFresnelPower'], 3)).div(Math.max(1 - num(m, ['RimRange'], 0.2), 1e-3))))))
-  const galaxy = galaxyLayer(m, fx)
+  const galaxy = galaxyLayer(m, fx, clock)
   mat.colorNode = vec4(sum.add(galaxy).mul(num(m, ['FakeSpecularNormalStrength'], 1)), 1)
   mat.emissiveNode = galaxy
   if (masked && opacity) { mat.opacityNode = texture(opacity, uv()).r; mat.alphaTest = maskClip(m) }

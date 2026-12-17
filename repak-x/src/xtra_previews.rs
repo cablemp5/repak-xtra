@@ -61,6 +61,16 @@ impl Drop for Hold {
     }
 }
 
+/// Sleeps up to `max`, waking the moment the reservation is let go, so a waiting click starts without a poll's delay.
+pub(crate) fn wait_freed(max: std::time::Duration) {
+    let owner = OWNER.lock().unwrap_or_else(|e| e.into_inner());
+    let _ = KIT_IDLE.wait_timeout_while(owner, max, |o| o.is_some());
+}
+
+/// Tests that take the one reservation run one at a time.
+#[cfg(test)]
+pub(crate) static OWNER_TEST: Mutex<()> = Mutex::new(());
+
 /// Reserves the kit's folders for `who` ("previews", "kit" or "doctor"); Err names who has them.
 pub fn reserve(who: &'static str) -> Result<Hold, &'static str> {
     let mut owner = OWNER.lock().unwrap_or_else(|e| e.into_inner());
@@ -82,6 +92,7 @@ pub fn busy_text(who: &str) -> String {
         "texcheck" => "The preview kit is checking textures. Try again in a moment.", // repakxtra
         "viewer" | "prepare" => "The 3D model is being prepared. Try again in a moment.", // repakxtra
         "rename" => "Another mod is updating its previews. Try again in a moment.", // repakxtra
+        "redraw" => "A saved preview is being redrawn in the current look. Try again in a moment.",
         _ => "This PC is being checked for previews. Try again in a moment.",
     }
     .into()
@@ -379,7 +390,44 @@ fn delete_sets(dir: &Path, keys: &[String]) -> usize {
 /// The asset protocol scope in tauri.conf.json must cover this folder
 #[tauri::command(async)]
 pub fn list_preview_files(blender: Option<bool>) -> serde_json::Value {
-    catalog(&previews_dir(), blender == Some(true))
+    let root = previews_dir();
+    let mut listed = catalog(&root, blender == Some(true));
+    let stale = three_look().zip(listed["files"].as_object()).map(|(look, files)| stale_previews(&root, files, look));
+    if let Some(stale) = stale { listed["stale"] = stale.into(); }
+    listed
+}
+
+/// The fingerprint runtime.py adds to the kit's VERSION for Three.js previews (its `revision`). Raise both together when
+/// the Three.js look changes: saved previews with an older stamp then redraw when they come into view (previews.tsx)
+const THREE_REVISION: u64 = 10011;
+
+/// The look stamp a Three.js preview drawn now carries in its signature: the kit's VERSION plus THREE_REVISION.
+fn three_look() -> Option<u64> {
+    let kit = std::fs::File::open(generator(false)?.join("previews/mod_previews.py")).ok()?;
+    BufReader::new(kit).lines().take(400).map_while(Result::ok)
+        .find_map(|l| l.strip_prefix("VERSION = ")?.split(|c: char| !c.is_ascii_digit()).next()?.parse::<u64>().ok())
+        .map(|v| v + THREE_REVISION)
+}
+
+/// A character render drawn in an older look: its stamp (the signature's first field) is older than `look`, or unreadable.
+/// Other kinds (dances, icons, sounds) and failed renders keep their look, so they never redraw for it
+fn drawn_in_older_look(kind: Option<&str>, sig: Option<&str>, sep: char, look: u64) -> bool {
+    if kind.is_some_and(|k| k != "character") { return false }
+    sig.and_then(|s| s.split(sep).next()?.parse::<u64>().ok()).map_or(true, |stamp| stamp < look)
+}
+
+/// The shown Three.js previews (a family's first key) drawn in an older look; Blender previews never are.
+fn stale_previews(root: &Path, files: &serde_json::Map<String, serde_json::Value>, look: u64) -> Vec<String> {
+    let read = |p: PathBuf| std::fs::read_to_string(p).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).unwrap_or_default();
+    let mut indexes = std::collections::HashMap::new();
+    files.iter().filter(|(key, file)| file[3] == "three" && family(key) == key.as_str()).filter(|(key, file)| {
+        let dir = root.join(file[0].as_str().unwrap_or_default()).parent().map(Path::to_path_buf).unwrap_or_default();
+        if key.starts_with("loadout-") {
+            return drawn_in_older_look(None, read(dir.join(format!("{key}.json")))["sig"].as_str(), '|', look);
+        }
+        let entry = &indexes.entry(dir.clone()).or_insert_with(|| read(dir.join("index.json")))[key.as_str()];
+        drawn_in_older_look(entry["kind"].as_str(), entry["sig"].as_str(), ':', look)
+    }).map(|(key, _)| key.clone()).collect()
 }
 
 fn family(key: &str) -> &str {
@@ -592,8 +640,14 @@ pub(crate) fn draw_work_dir() -> PathBuf {
     previews_dir().join("work").join("work")
 }
 
+/// Effect frames and the "still saved" notice go on to the generator, anything else ends the draw.
+fn relays(frame: &str) -> bool {
+    frame.starts_with('[') || frame.starts_with("{\"still\":true")
+}
+
 // Only the generator chooses paths. Array messages carry effect frames, then one final poster or error.
-fn draw_preview(app: &AppHandle, key: &str, child: &mut std::process::Child) -> std::io::Result<()> {
+// The generator's own lines (its early PREVIEW for a saved still) are handled here too, as the line loop waits on this.
+fn draw_preview(app: &AppHandle, key: &str, child: &mut std::process::Child, lines: &std::sync::mpsc::Receiver<String>, on_line: &dyn Fn(&str)) -> std::io::Result<()> {
     use std::io::Write;
     use std::time::{Duration, Instant};
     let Some(id) = key.strip_prefix("draw-").filter(|_| valid_draw_key(key)) else {
@@ -612,8 +666,11 @@ fn draw_preview(app: &AppHandle, key: &str, child: &mut std::process::Child) -> 
     let mut reply = None;
     if app.emit_to("main", "mod-preview-draw", key).is_ok() {
         while Instant::now() < until && !STOPPED.load(std::sync::atomic::Ordering::SeqCst) {
+            while let Ok(line) = lines.try_recv() {
+                on_line(&line);
+            }
             match recv.recv_timeout(Duration::from_millis(250)) {
-                Ok(frame) if frame.starts_with('[') => {
+                Ok(frame) if relays(&frame) => {
                     if writeln!(input, "{frame}").is_err() { break }
                     until = Instant::now() + Duration::from_secs(120);
                 }
@@ -632,15 +689,22 @@ fn draw_preview(app: &AppHandle, key: &str, child: &mut std::process::Child) -> 
 /// renders the picked mods one after another, replacing existing ones; a loadout's mods render once together; unchanged ones are reused unless forced
 /// Returns Ok(false) when this app already runs one; progress arrives as the mod-preview-* events
 #[tauri::command(async)]
-pub fn generate_mod_previews(app: AppHandle, jobs: Vec<(String, String)>, set: Option<String>, force: Option<bool>, blender: Option<bool>, state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<bool, String> {
+pub fn generate_mod_previews(app: AppHandle, jobs: Vec<(String, String)>, set: Option<String>, force: Option<bool>, blender: Option<bool>, background: Option<bool>, state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<bool, String> {
     if let Some(bad) = jobs.iter().map(|(_, k)| k).chain(set.iter()).find(|k| !valid_key(k)) {
         return Err(format!("Invalid preview key: {bad}"));
     }
-    let hold = match crate::xtra_viewer::reserve_waiting("previews") { // repakxtra: waits out a background texture check
+    // background: a redraw of a preview in an older look, which gives way to anything else and never runs beside the game
+    let background = background == Some(true);
+    if background && crate::is_game_process_running() {
+        return Ok(false);
+    }
+    let hold = match crate::xtra_viewer::reserve_waiting(if background { "redraw" } else { "previews" }) { // repakxtra: waits out a background texture check
         Ok(h) => h,
+        Err(_) if background => return Ok(false),
         Err("previews") => return Ok(false),
         Err(other) => return Err(busy_text(other)),
     };
+    let open = (!background).then(crate::xtra_vfx::preview_open);
     let paks = state.lock().unwrap().game_path.parent().map(|p| p.to_path_buf());
     let three = blender != Some(true);
     let mut cmd = generator_command(paks, !three)?;
@@ -671,7 +735,7 @@ pub fn generate_mod_previews(app: AppHandle, jobs: Vec<(String, String)>, set: O
     let mut log = std::fs::create_dir_all(previews_dir()).and_then(|_| std::fs::File::create(previews_dir().join("generator.log"))).ok();
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
     std::thread::spawn(move || {
-        let hold = hold; // the run owns the kit until its generator exits
+        let (hold, _open) = (hold, open); // the run owns the kit until its generator exits
         let mut ok = false;
         // the kit's own mappings go stale at each game update and misread changed tables; throttle checks to once per hour
         {
@@ -706,23 +770,30 @@ pub fn generate_mod_previews(app: AppHandle, jobs: Vec<(String, String)>, set: O
                 // stderr drains on its own thread so both pipes are read at once; joined before done, so the next run cannot truncate the log
                 let logger = child.stderr.take().map(|err| std::thread::spawn(move || log_generator(err, log)));
                 if let Some(out) = child.stdout.take() {
-                    for line in BufReader::new(out).lines().map_while(Result::ok) {
+                    let (tx, lines) = std::sync::mpsc::channel();
+                    std::thread::spawn(move || {
+                        for line in BufReader::new(out).lines().map_while(Result::ok) {
+                            if tx.send(line).is_err() { break }
+                        }
+                    });
+                    let report = |line: &str| match parse_line(line) {
+                        Some((event, Some(key))) => {
+                            let _ = app.emit(event, key);
+                        }
+                        Some((event, None)) => {
+                            let _ = app.emit(event, ());
+                        }
+                        None => {}
+                    };
+                    for line in lines.iter() {
                         if let Some(key) = line.strip_prefix("PREVIEW_DRAW ").filter(|_| three) {
-                            if let Err(e) = draw_preview(&app, key, &mut child) {
+                            if let Err(e) = draw_preview(&app, key, &mut child, &lines, &report) {
                                 crate::ui_log::error("Previews", format!("Could not return the preview: {e}"));
                                 child.stdin.take();
                             }
                             continue;
                         }
-                        match parse_line(&line) {
-                            Some((event, Some(key))) => {
-                                let _ = app.emit(event, key);
-                            }
-                            Some((event, None)) => {
-                                let _ = app.emit(event, ());
-                            }
-                            None => {}
-                        }
+                        report(&line);
                     }
                 }
                 ok = child.wait().map(|s| s.success()).unwrap_or(false);
@@ -736,6 +807,59 @@ pub fn generate_mod_previews(app: AppHandle, jobs: Vec<(String, String)>, set: O
         let _ = app.emit("mod-previews-done", ok);
     });
     Ok(true)
+}
+
+/// starts the preview reader with the game mounted on the user's intent (a generate control, an install that will get a
+/// preview), so the click's first export skips most of the 2 to 3 s mount; the kit hands it to its keeper and the next run
+/// reuses it. Quiet: busy, missing, or with the game running, nothing starts
+#[tauri::command]
+pub async fn warm_preview_reader(blender: Option<bool>, state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<(), String> {
+    let paks = state.lock().unwrap().game_path.parent().map(|p| p.to_path_buf());
+    tauri::async_runtime::spawn_blocking(move || warm_reader(paks, blender, false)).await.map_err(|e| e.to_string())
+}
+
+/// The app's start, before its window loads: the reader warms with the engine Settings last saved, so a Generate
+/// right after launch finds the game mounted instead of waiting out most of the mount. Not while a ZIP copy moves
+/// itself: the kept reader would hold files in the folder it leaves.
+pub(crate) fn warm_reader_at_start(paks: Option<PathBuf>) {
+    if crate::xtra_zip_move::keeps_running() { return }
+    warm_reader(paks, Some(blender_saved(crate::xtra_storage::xtra_storage_snapshot_read().as_deref())), true);
+}
+
+/// Whether the saved settings (xtra_storage's snapshot, `{"at", "data"}` or the first version's bare data) select Blender.
+fn blender_saved(snapshot: Option<&str>) -> bool {
+    let saved = snapshot.and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok()).unwrap_or_default();
+    saved.get("data").unwrap_or(&saved)["repakxtra.show.blender-previews"] == "1"
+}
+
+/// When a warm-up last started a reader: another within 20 s only adds a Python start that a click would wait behind.
+static WARMED: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+
+fn warm_reader(paks: Option<PathBuf>, blender: Option<bool>, boost: bool) {
+    if crate::is_game_process_running() || app_usmap().is_none() {
+        return; // without the app's mappings the run downloads them first and mounts with those
+    }
+    if WARMED.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(20)) {
+        return;
+    }
+    let Ok(_hold) = crate::xtra_viewer::reserve_waiting("prepare") else { return };
+    let three = blender != Some(true);
+    let Ok(mut cmd) = generator_command(paks, !three) else { return };
+    if three {
+        cmd.env("REPAKXTRA_DRAW", "three").env_remove("REPAKXTRA_BLENDER");
+    }
+    cmd.arg("--out").arg(previews_dir().join(if three { "three" } else { "blender" })).arg("--warm");
+    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    // above normal only until the game is mounted (keeper.py drops it at READY): the launch mount races the window's start
+    #[cfg(windows)]
+    if boost {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000 | 0x0000_8000).env("REPAKXTRA_WARM_BOOST", "1");
+    }
+    if prepare_reader(&mut cmd).is_ok() {
+        *WARMED.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
+        let _ = cmd.spawn().and_then(|mut c| c.wait());
+    }
 }
 
 /// removes the work folders a stopped run left, only while no generator holds its lock, so a manual run's folders stay
@@ -1085,6 +1209,17 @@ pub fn cancel_mod_previews() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn the_start_warm_up_reads_the_saved_engine() {
+        use super::blender_saved;
+        assert!(blender_saved(Some(r#"{"at":5,"data":{"repakxtra.show.blender-previews":"1"}}"#)));
+        assert!(blender_saved(Some(r#"{"repakxtra.show.blender-previews":"1"}"#)));
+        assert!(!blender_saved(Some(r#"{"at":5,"data":{"repakxtra.show.blender-previews":"auto"}}"#)));
+        assert!(!blender_saved(Some(r#"{"at":5,"data":{}}"#)));
+        assert!(!blender_saved(Some("not json")));
+        assert!(!blender_saved(None));
+    }
+
+    #[test]
     fn generator_errors_are_told_from_notes() {
         assert!(super::generator_error("A_Magik_II_DiscoDazzlerHair: error: the character render failed (1.5 s)"));
         assert!(super::generator_error("loadout-3a8c: error: Blender not found"));
@@ -1166,6 +1301,33 @@ mod tests {
         assert!(hook.contains("'        wwise_export(work, steps, cfg)\\n'") && hook.contains("(runtime / \"wwise_refresh.py\")"));
         assert!(include_str!("preview_fixes/wwise_refresh.py").contains("def wwise_export(work, steps, cfg):"));
         assert!(include_str!("xtra_previews.rs").contains(&format!("(\"wwise_refresh.py\", include_str!(\"preview_fixes/{}.py\"))", "wwise_refresh")));
+    }
+
+    #[test]
+    fn older_look_three_previews_are_stale_and_blender_ones_never() {
+        assert!(include_str!("preview_fixes/runtime.py").contains(&format!("revision = {THREE_REVISION} if draw_three")), "the stamp the kit writes");
+        assert!(drawn_in_older_look(Some("character"), Some("6:1:2"), ':', 7), "old stamp");
+        assert!(drawn_in_older_look(None, None, ':', 7) && drawn_in_older_look(Some("character"), Some(""), ':', 7), "missing stamp");
+        assert!(!drawn_in_older_look(Some("character"), Some("7:1:2"), ':', 7), "current stamp");
+        assert!(!drawn_in_older_look(Some("anim"), Some("6:1"), ':', 7) && !drawn_in_older_look(Some("error: x"), Some("7:1"), ':', 7));
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        for folder in ["three", "blender"] {
+            let dir = root.join(folder);
+            std::fs::create_dir(&dir).unwrap();
+            for name in ["Old.png", "Unlisted.png", "Now.png", "Dance.webp", "Failed.png", "Both.png", "Old@2.png", "loadout-a.png", "loadout-b.png"] {
+                std::fs::write(dir.join(name), folder).unwrap();
+            }
+            std::fs::write(dir.join("index.json"), r#"{"Old":{"sig":"6:1","kind":"character"},"Now":{"sig":"7:1","kind":"character"},
+                "Dance":{"sig":"6:1","kind":"anim"},"Failed":{"sig":"7:1","kind":"error: draw"},"Both":{"sig":"6:1","kind":"character"}}"#).unwrap();
+            std::fs::write(dir.join("loadout-a.json"), r#"{"sig":"6|/Game/Mesh|Old=6:1"}"#).unwrap();
+            std::fs::write(dir.join("loadout-b.json"), r#"{"sig":"7|/Game/Mesh|Now=7:1"}"#).unwrap();
+        }
+        std::fs::remove_file(root.join("three/Both.png")).unwrap();
+        let stale = |blender| { let c = catalog(root, blender); stale_previews(root, c["files"].as_object().unwrap(), 7) };
+        assert_eq!(stale(false), ["Old", "Unlisted", "loadout-a"], "Both shows its Blender preview");
+        assert!(stale(true).is_empty(), "a Blender preview never redraws");
     }
 
     #[test]
@@ -1376,6 +1538,7 @@ mod tests {
 
     #[test]
     fn the_kit_has_one_owner_at_a_time() {
+        let _one = OWNER_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let hold = reserve("kit").unwrap();
         assert_eq!(reserve("previews").err(), Some("kit"));
         assert_eq!(reserve("doctor").err(), Some("kit"));
@@ -1398,6 +1561,15 @@ mod tests {
         let v = doctor_line("# a note\nDOCTOR {\"ok\": false, \"problems\": [\"Blender was not found.\"]}\r\n").unwrap();
         assert_eq!((v["ok"].as_bool(), v["problems"][0].as_str()), (Some(false), Some("Blender was not found.")));
         assert!(doctor_line("PREVIEW_BUSY").is_none());
+    }
+
+    #[test]
+    fn draw_messages_that_go_on_to_the_generator() {
+        assert!(relays("[384,0,\"AAAA\"]"));
+        assert!(relays("{\"still\":true}"));
+        assert!(!relays("{\"camera\":null,\"savedPoster\":true,\"hasEffects\":true}"));
+        assert!(!relays("{\"error\":\"Three.js could not draw the preview.\"}"));
+        assert!(!relays("null"));
     }
 
     #[test]
