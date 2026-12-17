@@ -1,9 +1,9 @@
 import { invoke } from '@tauri-apps/api/core'
 import { encodeClip } from '../ko/encodeClip'
-import { createViewer, disposePosterRenderer } from './scene'
+import { createViewer, disposePosterRenderer, preparePosterRenderer } from './scene'
 import type { Crop } from './studio'
 
-export { disposePosterRenderer }
+export { disposePosterRenderer, preparePosterRenderer }
 
 // a layer repeats after a whole number of tiles or flipbooks, so search multiples of the slowest one (float32 slack)
 export function effectPeriod(rates: Set<number>) {

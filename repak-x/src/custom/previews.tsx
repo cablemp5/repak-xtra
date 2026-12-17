@@ -861,6 +861,8 @@ const start = async (job: QueuedJob): Promise<string | null> => {
     asking = true
     earlyDone = null
     generatingWithBlender = blenderPreviews()
+    // the poster renderer builds while the reader mounts and exports: the main thread waits on it then
+    if (!generatingWithBlender) void invoke<boolean>('preview_rim_get').then(rim => rim ? undefined : import('./viewer3d/draw').then(m => m.preparePosterRenderer())).catch(() => undefined)
     const took = await invoke<boolean>('generate_mod_previews', { jobs: kit, set: job.set ?? null, force: Boolean(job.force), blender: generatingWithBlender, background: Boolean(job.redraw) }).finally(() => { asking = false })
     if (took) {
       launched = true

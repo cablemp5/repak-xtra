@@ -150,7 +150,28 @@ function installPreviewBufferNamer(renderer: InstanceType<typeof THREE.WebGPURen
   }
 }
 
+let posterMaking: Promise<void> | null = null
+/** Builds the poster renderer and its no-rim post chain while the reader still mounts, so the first draw skips both. */
+export function preparePosterRenderer() {
+  if (posterPool || posterMaking) return
+  posterMaking = acquirePosterPool().then(async pool => {
+    try {
+      pool.renderer.setPixelRatio(1)
+      pool.renderer.setSize(POSTER_WIDTH, POSTER_HEIGHT, false) // the bloom sizes its kernels from it, as a draw's resize() does
+      pool.post = postChain(pool.renderer, pool.scene, pool.camera, SHOW_RIM, pool.rimOn, pool.bands, true, false)
+      pool.postKey = 'norim'
+      await pool.post.compile()
+      pool.post.render()
+    } finally {
+      pool.busy = false
+      if (pool.lost || pool.disposeAfter) destroyPosterPool(pool)
+      else schedulePosterIdleDispose()
+    }
+  }).catch(() => undefined).finally(() => { posterMaking = null })
+}
+
 async function acquirePosterPool(): Promise<PosterPool> {
+  await posterMaking // a pool being prepared is waited for, never made twice
   clearPosterIdleTimer()
   if (posterPool && posterPool.lost) destroyPosterPool(posterPool)
   if (posterPool) {
