@@ -261,6 +261,8 @@ export default function LoadoutsScreen(p: LoadoutProps) {
   const home = useView() === 'home'
   const [seen, setSeen] = useState(home)
   if (home && !seen) setSeen(true)
+  // here, not in Home: a launch into the Library must still resume the saved queue, redraw older looks, and toast failures
+  usePreviewFailureToast(p.alert)
   if (!seen) return null
   return <div style={{ display: home ? 'contents' : 'none' }}><LoadoutsHome {...p} /></div>
 }
@@ -362,7 +364,6 @@ function LoadoutsHome(p: LoadoutProps) {
     flipFrom.current = null
   })
   usePreviewVersion()
-  usePreviewFailureToast(p.alert)
   useUpstreamWatch(p.alert) // Repak X open beside it
   const mediaTarget = useRef<string | null>(null)
   const hovered = useRef<Hovered | null>(null)

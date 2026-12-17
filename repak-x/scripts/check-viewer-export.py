@@ -170,6 +170,13 @@ def check_failed_redraw(reader, root):
     assert poster.read_bytes() == b"older look" and clip.read_bytes() == b"older loop", "A failed redraw must keep the old preview"
 
 
+def check_cancel_keeps_entry(reader):
+    # A Stop, or a user's Generate taking over a redraw, kills the reader mid-mod: that must not record an error at this look
+    source = Path(reader["generate"].__code__.co_filename).read_text(encoding="utf-8")
+    guard = '        except Exception as e:  # one broken mod must not stop the rest\n            if (WORK.parent.parent / "cancel").exists():\n                break\n            kind = f"error: {e}"\n'
+    assert source.count(guard) == 1, "a cancelled mod would be saved as an error and never redrawn"
+
+
 def check_staging(reader, root):
     def before_stop(_, out):
         folder = reader["preview_folder"]()
@@ -609,6 +616,7 @@ if __name__ == "__main__":
         check_audio(reader, root)
         check_forms(reader, root)
         check_failed_redraw(reader, root)
+        check_cancel_keeps_entry(reader)
         check_effects(reader, root)
         check_dance(reader, root)
         check_staging(reader, root)

@@ -972,7 +972,7 @@ const unqueue = (id: string) => {
   if (i >= 0) { queue.splice(i, 1); notify() }
 }
 
-/** one toast per run with failures, mounted once on Home; its Open logs button opens the log drawer (App.tsx) */
+/** one toast per run with failures, mounted once in the main window (LoadoutsScreen, whichever view it opens on); its Open logs button opens the log drawer (App.tsx) */
 export function usePreviewFailureToast(alert: ReturnType<typeof useAlert>) {
   useEffect(() => {
     const show = (f: Failure) => {
