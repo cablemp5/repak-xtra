@@ -170,11 +170,23 @@ def check_failed_redraw(reader, root):
     assert poster.read_bytes() == b"older look" and clip.read_bytes() == b"older loop", "A failed redraw must keep the old preview"
 
 
-def check_cancel_keeps_entry(reader):
-    # A Stop, or a user's Generate taking over a redraw, kills the reader mid-mod: that must not record an error at this look
+def check_cancel_keeps_entry(reader, root):
+    # A Stop, a user's Generate over a redraw, or the app closing breaks the mod in hand: no error saved at this look
     source = Path(reader["generate"].__code__.co_filename).read_text(encoding="utf-8")
-    guard = '        except Exception as e:  # one broken mod must not stop the rest\n            if (WORK.parent.parent / "cancel").exists():\n                break\n            kind = f"error: {e}"\n'
-    assert source.count(guard) == 1, "a cancelled mod would be saved as an error and never redrawn"
+    guard = '        except Exception as e:  # one broken mod must not stop the rest\n            if run_ended():\n                break\n            kind = f"error: {e}"\n'
+    assert source.count(guard) == 1, "an ended run would save the mod in hand as an error, and it would never redraw"
+
+    class Closed:
+        def write(self, s): raise OSError(22, "Invalid argument")
+        def flush(self): raise OSError(22, "Invalid argument")
+    work = root / "ended" / "previews" / "work"
+    work.mkdir(parents=True)
+    with patch.dict(reader, WORK=work):
+        assert not reader["run_ended"]()
+        with patch.object(sys, "stdout", Closed()):
+            assert reader["run_ended"](), "the app closing must end the run"
+        (root / "ended" / "cancel").write_bytes(b"")
+        assert reader["run_ended"](), "a Stop must end the run"
 
 
 def check_staging(reader, root):
@@ -616,7 +628,7 @@ if __name__ == "__main__":
         check_audio(reader, root)
         check_forms(reader, root)
         check_failed_redraw(reader, root)
-        check_cancel_keeps_entry(reader)
+        check_cancel_keeps_entry(reader, root)
         check_effects(reader, root)
         check_dance(reader, root)
         check_staging(reader, root)

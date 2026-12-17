@@ -135,6 +135,17 @@ def draw_preview(folder, raw=False, early=None):
         return image.convert("RGBA"), reply.get("camera")
 
 
+def run_ended():
+    """A Stop, a user's Generate over a redraw, or the app closing ended the run under the mod in hand."""
+    if (WORK.parent.parent / "cancel").exists():
+        return True
+    try:
+        print(flush=True)   # a blank line the app skips: it fails once the app has closed its end
+        return False
+    except OSError:
+        return True
+
+
 def preview_folder():
     return WORK / ("draw-" + uuid.uuid4().hex + ".3d")
 

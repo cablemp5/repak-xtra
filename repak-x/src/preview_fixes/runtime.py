@@ -582,10 +582,10 @@ def _build_patched():
             if source.count(marker) != 1:
                 raise RuntimeError("The preview reader does not support Three.js rendering.")
             source = source.replace(marker, replacement, 1)
-        # a Stop kills the reader mid-mod: an error saved at this look would keep that mod's older picture from redrawing
+        # an ended run breaks the mod in hand: an error saved at this look would keep its older picture from redrawing
         broken = '        except Exception as e:  # one broken mod must not stop the rest\n            kind = f"error: {e}"\n'
         if source.count(broken) == 1:
-            source = source.replace(broken, broken.replace('            kind', '            if (WORK.parent.parent / "cancel").exists():\n                break\n            kind', 1), 1)
+            source = source.replace(broken, broken.replace('            kind', '            if run_ended():\n                break\n            kind', 1), 1)
         source = source.replace(main_guard, (runtime / "three_preview.py").read_text(encoding="utf-8") + "\n" + main_guard, 1)
     return source
 
