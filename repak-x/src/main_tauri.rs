@@ -9483,6 +9483,7 @@ fn main() {
                 // one that waits for the game to close needs its staging folder at the next start
                 if !waits { crate::xtra_bundle::sweep_staging(&mods, started); }
                 crate::xtra_snapshot::sweep_staging(started);
+                crate::xtra_previews::warm_reader_at_start(mods.parent().map(Path::to_path_buf)); // repakxtra: after the recovery, which may move mod files
             });
             crate::xtra_kit::sweep(&crate::xtra_kit::kit_dir()); // repakxtra: what a kit install stopped half way left
             xtra_project::on_open(app.handle());

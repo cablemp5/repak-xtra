@@ -61,6 +61,12 @@ impl Drop for Hold {
     }
 }
 
+/// Sleeps up to `max`, waking the moment the reservation is let go, so a waiting click starts without a poll's delay.
+pub(crate) fn wait_freed(max: std::time::Duration) {
+    let owner = OWNER.lock().unwrap_or_else(|e| e.into_inner());
+    let _ = KIT_IDLE.wait_timeout_while(owner, max, |o| o.is_some());
+}
+
 /// Tests that take the one reservation run one at a time.
 #[cfg(test)]
 pub(crate) static OWNER_TEST: Mutex<()> = Mutex::new(());
@@ -808,25 +814,46 @@ pub fn generate_mod_previews(app: AppHandle, jobs: Vec<(String, String)>, set: O
 /// reuses it. Quiet: busy, missing, or with the game running, nothing starts
 #[tauri::command]
 pub async fn warm_preview_reader(blender: Option<bool>, state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<(), String> {
-    if crate::is_game_process_running() || app_usmap().is_none() {
-        return Ok(()); // without the app's mappings the run downloads them first and mounts with those
-    }
     let paks = state.lock().unwrap().game_path.parent().map(|p| p.to_path_buf());
-    tauri::async_runtime::spawn_blocking(move || {
-        let Ok(_hold) = crate::xtra_viewer::reserve_waiting("prepare") else { return };
-        let three = blender != Some(true);
-        let Ok(mut cmd) = generator_command(paks, !three) else { return };
-        if three {
-            cmd.env("REPAKXTRA_DRAW", "three").env_remove("REPAKXTRA_BLENDER");
-        }
-        cmd.arg("--out").arg(previews_dir().join(if three { "three" } else { "blender" })).arg("--warm");
-        cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-        if prepare_reader(&mut cmd).is_ok() {
-            let _ = cmd.spawn().and_then(|mut c| c.wait());
-        }
-    })
-    .await
-    .map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || warm_reader(paks, blender)).await.map_err(|e| e.to_string())
+}
+
+/// The app's start, before its window loads: the reader warms with the engine Settings last saved, so a Generate
+/// right after launch finds the game mounted instead of waiting out most of the mount. Not while a ZIP copy moves
+/// itself: the kept reader would hold files in the folder it leaves.
+pub(crate) fn warm_reader_at_start(paks: Option<PathBuf>) {
+    if crate::xtra_zip_move::keeps_running() { return }
+    warm_reader(paks, Some(blender_saved(crate::xtra_storage::xtra_storage_snapshot_read().as_deref())));
+}
+
+/// Whether the saved settings (xtra_storage's snapshot, `{"at", "data"}` or the first version's bare data) select Blender.
+fn blender_saved(snapshot: Option<&str>) -> bool {
+    let saved = snapshot.and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok()).unwrap_or_default();
+    saved.get("data").unwrap_or(&saved)["repakxtra.show.blender-previews"] == "1"
+}
+
+/// When a warm-up last started a reader: another within 20 s only adds a Python start that a click would wait behind.
+static WARMED: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+
+fn warm_reader(paks: Option<PathBuf>, blender: Option<bool>) {
+    if crate::is_game_process_running() || app_usmap().is_none() {
+        return; // without the app's mappings the run downloads them first and mounts with those
+    }
+    if WARMED.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(20)) {
+        return;
+    }
+    let Ok(_hold) = crate::xtra_viewer::reserve_waiting("prepare") else { return };
+    let three = blender != Some(true);
+    let Ok(mut cmd) = generator_command(paks, !three) else { return };
+    if three {
+        cmd.env("REPAKXTRA_DRAW", "three").env_remove("REPAKXTRA_BLENDER");
+    }
+    cmd.arg("--out").arg(previews_dir().join(if three { "three" } else { "blender" })).arg("--warm");
+    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    if prepare_reader(&mut cmd).is_ok() {
+        *WARMED.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
+        let _ = cmd.spawn().and_then(|mut c| c.wait());
+    }
 }
 
 /// removes the work folders a stopped run left, only while no generator holds its lock, so a manual run's folders stay
@@ -1175,6 +1202,17 @@ pub fn cancel_mod_previews() -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_start_warm_up_reads_the_saved_engine() {
+        use super::blender_saved;
+        assert!(blender_saved(Some(r#"{"at":5,"data":{"repakxtra.show.blender-previews":"1"}}"#)));
+        assert!(blender_saved(Some(r#"{"repakxtra.show.blender-previews":"1"}"#)));
+        assert!(!blender_saved(Some(r#"{"at":5,"data":{"repakxtra.show.blender-previews":"auto"}}"#)));
+        assert!(!blender_saved(Some(r#"{"at":5,"data":{}}"#)));
+        assert!(!blender_saved(Some("not json")));
+        assert!(!blender_saved(None));
+    }
+
     #[test]
     fn generator_errors_are_told_from_notes() {
         assert!(super::generator_error("A_Magik_II_DiscoDazzlerHair: error: the character render failed (1.5 s)"));

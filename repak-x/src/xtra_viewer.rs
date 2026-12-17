@@ -298,14 +298,14 @@ pub(crate) fn reserve_waiting(who: &'static str) -> Result<crate::xtra_previews:
                 if !stopped {
                     stopped = std::fs::write(&stop, b"").is_ok();
                 }
-                std::thread::sleep(std::time::Duration::from_millis(200))
+                crate::xtra_previews::wait_freed(std::time::Duration::from_millis(200))
             }
             // a click waits its turn behind the default skin's background export, and ends a background redraw (its old preview stays)
             Err(busy @ ("viewer" | "prepare" | "redraw")) if who != "texcheck" && std::time::Instant::now() < until => {
                 if busy == "redraw" && !stopped {
                     stopped = crate::xtra_previews::cancel_mod_previews().is_ok();
                 }
-                std::thread::sleep(std::time::Duration::from_millis(200))
+                crate::xtra_previews::wait_freed(std::time::Duration::from_millis(200))
             }
             other => {
                 if stopped {
@@ -326,7 +326,7 @@ fn reserve_texcheck(wanted: &dyn Fn() -> bool) -> Result<crate::xtra_previews::H
             return Err("texcheck");
         }
         match reserve("texcheck") {
-            Err("texcheck" | "redraw" | "prepare") if wanted() && std::time::Instant::now() < until => std::thread::sleep(std::time::Duration::from_millis(200)),
+            Err("texcheck" | "redraw" | "prepare") if wanted() && std::time::Instant::now() < until => crate::xtra_previews::wait_freed(std::time::Duration::from_millis(200)),
             other => return other,
         }
     }
@@ -571,6 +571,18 @@ mod tests {
         let warm = reserve_waiting("prepare").expect("free again");
         assert_eq!(reserve_texcheck(&|| false).err(), Some("prepare"), "a paused check still gives way at once");
         drop(warm);
+    }
+
+    #[test]
+    fn a_click_starts_the_moment_the_warm_up_lets_go() {
+        let _one = crate::xtra_previews::OWNER_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let warm = reserve_waiting("prepare").expect("free");
+        let freed = std::thread::spawn(move || { std::thread::sleep(std::time::Duration::from_millis(20)); drop(warm) });
+        let start = std::time::Instant::now();
+        let click = reserve_waiting("previews").expect("the click gets the kit");
+        assert!(start.elapsed() < std::time::Duration::from_millis(150), "waited {:?}, a 200 ms poll", start.elapsed());
+        drop(click);
+        freed.join().unwrap();
     }
 
     #[test]
