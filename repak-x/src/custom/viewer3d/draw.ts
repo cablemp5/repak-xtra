@@ -26,7 +26,7 @@ const yieldNow = () => new Promise<void>(resolve => {
   c.port2.postMessage(0)
 })
 
-const canvasPngBytes = (canvas: HTMLCanvasElement) => new Promise<Uint8Array>((resolve, reject) => {
+const canvasPngBytes = (canvas: HTMLCanvasElement) => new Promise<Uint8Array<ArrayBuffer>>((resolve, reject) => {
   canvas.toBlob(blob => {
     if (!blob) { reject(new Error('Failed to encode preview PNG')); return }
     void blob.arrayBuffer().then(buf => resolve(new Uint8Array(buf)), reject)
@@ -68,13 +68,13 @@ function isBlankPoster(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D)
 let posterQueue: Promise<unknown> = Promise.resolve()
 
 /** Draw offscreen at twice the saved resolution. Read the canvas in the same frame it was rendered. */
-export function drawPoster(key: string, rim: boolean, send: (batch: unknown) => Promise<void>) {
-  const run = posterQueue.catch(() => undefined).then(() => drawPosterSerial(key, rim, send))
+export function drawPoster(key: string, rim: boolean, send: (batch: unknown) => Promise<void>, saving?: (png: Uint8Array<ArrayBuffer>) => void) {
+  const run = posterQueue.catch(() => undefined).then(() => drawPosterSerial(key, rim, send, saving))
   posterQueue = run
   return run
 }
 
-async function drawPosterSerial(key: string, rim: boolean, send: (batch: unknown) => Promise<void>) {
+async function drawPosterSerial(key: string, rim: boolean, send: (batch: unknown) => Promise<void>, saving?: (png: Uint8Array<ArrayBuffer>) => void) {
   const canvas = document.createElement('canvas')
   canvas.width = 640
   canvas.height = 905
@@ -99,6 +99,7 @@ async function drawPosterSerial(key: string, rim: boolean, send: (batch: unknown
     let image: string | undefined
     if (/^draw-[a-f0-9]{32}$/.test(drawKey)) {
       const posterBytes = await canvasPngBytes(canvas)
+      saving?.(posterBytes)
       await invoke('save_preview_draw_bytes', posterBytes, { headers: { key: drawKey, name: 'poster.png' } })
       savedPoster = true
     } else {

@@ -229,7 +229,7 @@ listen<string>('mod-preview-draw', async ({ payload: key }) => {
   try {
     const { drawPoster } = await import('./viewer3d/draw')
     const rim = await invoke<boolean>('preview_rim_get')
-    await emit(event, await drawPoster('draw:' + key, rim, batch => emit(event, batch)))
+    await emit(event, await drawPoster('draw:' + key, rim, batch => emit(event, batch), keepDrawnCopy))
     void import('./viewer3d/gpuWarm').then(m => m.savePipelines()).catch(() => undefined)
   } catch (error) {
     await emit(event, { error: 'Three.js could not draw the preview. ' + String(error).slice(0, 300) })
@@ -531,6 +531,20 @@ async function keptCopy(hash: string | undefined, width: number, boost: string, 
 
 /** the card copy's width: cards show a 640 px render under 200 px, and drawn pictures stay decoded at full size */
 const THUMB_W = 400
+/** Card copies of drawn posters by the PNG's SHA-1, made while the generator saves and publishes it. */
+const drawnCopies = new Map<string, Promise<Blob | null>>()
+function keepDrawnCopy(png: Uint8Array<ArrayBuffer>) {
+  const copy = smallCopyAway(new Blob([png], { type: 'image/png' }), THUMB_W, false, BOOST).catch(() => null)
+  void fingerprint(new Blob([png])).then(sha => {
+    drawnCopies.set(sha, copy)
+    for (const old of drawnCopies.keys()) if (drawnCopies.size > 4) drawnCopies.delete(old)
+  })
+}
+const takeDrawnCopy = (sha: string) => {
+  const copy = drawnCopies.get(sha)
+  drawnCopies.delete(sha)
+  return copy
+}
 /** a card-sized copy made once from the full picture, which is decoded only for that moment; the full URL when it is a video or the copy fails */
 function loadThumb(key: string, rev: number): Promise<string | null | undefined> {
   const c = thumbs.get(key)
@@ -554,7 +568,8 @@ function loadThumb(key: string, rev: number): Promise<string | null | undefined>
         const stillKey = `still-${encodeURIComponent(entry[0])}-${entry[1]}`
         const small = await keptCopy(stillKey, THUMB_W, boost, async () => {
           const blob = await (await fetch(full)).blob()
-          return smallCopyAway(blob, THUMB_W, false, boost)
+          const drawn = boost === BOOST ? await takeDrawnCopy(await fingerprint(blob)) : undefined
+          return drawn ?? smallCopyAway(blob, THUMB_W, false, boost)
         }, true)
         if (small) {
           const copy = URL.createObjectURL(small)
