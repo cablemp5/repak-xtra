@@ -3,3 +3,4 @@
 - Previews saved in an older look redraw in the background, and a Generate you click takes over a running redraw
 - Fixed glow and effect colors in preview stills and clips so they match the mod in game
 - Fixed animated previews whose colors drifted from the still
+- Fixed mods made before the latest game patch waiting on a mappings check, since that patch moved no material layout

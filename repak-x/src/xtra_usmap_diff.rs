@@ -571,7 +571,7 @@ pub(crate) async fn age(names: &[&str], made: u64) -> (crate::xtra_mi_layout::Ag
 }
 
 /// KNOWN_MOVES has every move up to this build (every mapping from 3006564 on was compared).
-const KNOWN_UP_TO: u64 = 4_190_311;
+const KNOWN_UP_TO: u64 = 4_228_930;
 
 /// Whether each comparison starts where the one before it ended: a mappings file that could not be read leaves a gap.
 fn chained(moves: &[Moved]) -> bool {
