@@ -20,6 +20,8 @@ pub struct Relaid {
     unread: Vec<String>,
     /// In an older layout but not rewritten safely (staging, writing or the read-back failed): the update stops on them
     pub(crate) failed: Vec<String>,
+    /// Why each of `failed` was not rewritten, as "<file name>: <why>", in its order
+    why: Vec<String>,
     /// The build whose USMAP read the newest of them
     old_build: Option<u64>,
     /// Every file's layout was told (none left unread, or unsettled for want of an older USMAP)
@@ -349,6 +351,7 @@ async fn relayout_with_moves(usmap: &str, mod_extract: &Path, rels: &[String], a
     let new_layout = layout(&current);
     let fixed_json = work.join("fixed_json");
     let _ = std::fs::remove_dir_all(&fixed_json);
+    let mut reasons: std::collections::HashMap<String, String> = Default::default();
     let mut read_any = false;
     // an older USMAP that cannot be had ends the search: what is left stays untold and is asked again, never told by an older one
     let mut missing = false;
@@ -460,6 +463,7 @@ async fn relayout_with_moves(usmap: &str, mod_extract: &Path, rels: &[String], a
                     if std::env::var_os("REPAKXTRA_TIMING").is_some() {
                         eprintln!("[relayout] {r}: {e}");
                     }
+                    reasons.insert(r.clone(), e);
                     out.failed.push(r);
                 }
             }
@@ -481,6 +485,7 @@ async fn relayout_with_moves(usmap: &str, mod_extract: &Path, rels: &[String], a
     out.untold = pending.iter().filter(|(_, today, _)| today.is_some()).map(|(r, ..)| r.clone()).collect();
     out.unread = pending.into_iter().filter(|(_, today, _)| today.is_none()).map(|(r, ..)| r).collect();
     if out.files.is_empty() {
+        out.why = reasons_of(&out.failed, &reasons);
         return Ok(out);
     }
     // a rewrite is read back with today's USMAP, and only a file with the same values goes into the mod
@@ -505,6 +510,7 @@ async fn relayout_with_moves(usmap: &str, mod_extract: &Path, rels: &[String], a
                 (None, _) => Some("does not read back whole"),
                 _ => Some("reads back with other values"),
             },
+            (None, _) if fixed.join(format!("{r}.uasset")).is_file() => Some("does not read back"),
             (None, _) => Some("was not written"),
             _ => Some("its rewrite could not be read"),
         };
@@ -518,7 +524,12 @@ async fn relayout_with_moves(usmap: &str, mod_extract: &Path, rels: &[String], a
                 eprintln!("[relayout] {r}: {why}");
             }
         }
-        if copied { kept.push(r) } else { out.failed.push(r) }
+        if copied {
+            kept.push(r)
+        } else {
+            reasons.insert(r.clone(), why.unwrap_or("could not be copied into the mod").into());
+            out.failed.push(r)
+        }
     }
     out.files = kept;
     // In old_first mode, a file whose rewrite failed readback may already decode identically under today's USMAP.
@@ -530,8 +541,13 @@ async fn relayout_with_moves(usmap: &str, mod_extract: &Path, rels: &[String], a
             settle_unchanged_failures(&mut out.failed, &orig_json, &fixed_json, &moved);
         }
     }
+    out.why = reasons_of(&out.failed, &reasons);
     lap("compare and copy into the mod");
     Ok(out)
+}
+
+fn reasons_of(failed: &[String], reasons: &std::collections::HashMap<String, String>) -> Vec<String> {
+    failed.iter().map(|r| format!("{}: {}", r.rsplit('/').next().unwrap_or(r), reasons.get(r).map_or("not rewritten", String::as_str))).collect()
 }
 
 /// rewrites files in today's layout where they are in an older one; mod_path's date says whether it predates the last game update

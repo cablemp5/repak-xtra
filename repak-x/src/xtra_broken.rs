@@ -1233,15 +1233,16 @@ pub struct Shown {
 }
 
 /// repakxtra: the Mod Updater's saved failed updates over the verdicts: a Needs update of a mod whose update failed goes
-/// (until the mod, the game or the mappings change). `never`: whether a mod is one the updater never touches. A crash its
-/// files prove on such a mod becomes its May crash first, so no saved outcome can take it away.
+/// (until the mod, the game or the mappings change). `never`: whether a mod is one the updater never touches or can no
+/// longer update (its failure asks for a newer copy). A crash its files prove on such a mod becomes its May crash first, so
+/// no saved outcome can take it away. A proven crash another try may fix keeps its Needs update, so the updater offers it.
 fn apply_outcomes(verdicts: &mut Vec<Verdict>, never: &dyn Fn(&str) -> bool, failed: &dyn Fn(&str) -> bool) {
     for v in verdicts.iter_mut() {
         if v.kind == "vfx" && v.crash && never(&v.path) {
             *v = protected(std::mem::replace(v, Verdict { path: String::new(), kind: "", reason: String::new(), stale_niagara: 0, usmap_wait: 0, off_only: false, crash: false }));
         }
     }
-    verdicts.retain(|v| v.kind != "vfx" || !failed(&v.path));
+    verdicts.retain(|v| v.kind != "vfx" || v.crash || !failed(&v.path));
 }
 
 /// A crash Needs update on a mod the Mod Updater never touches, as May crash with Turn off only.
@@ -2047,11 +2048,12 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
         // the Mod Updater's last attempt, while it holds (Outcome): a failed one no longer needs an update, a waiting one
         // waits for the mappings whatever the per-file check above found. Broken, May crash and Safety unknown stay
         let (outcomes, usmap_now) = (load_outcomes(&outcome_store()), usmap_name());
-        let failed = |p: &str| {
+        let failed_with = |p: &str, page: bool| {
             let Ok(utoc) = crate::xtra_vfx_check::selected_toc(Path::new(p)) else { return false; };
-            outcomes.get(&checked_key(&utoc)).is_some_and(|o| o.status == "failed" && outcome_holds(o, mod_stamp(&utoc, o.decrypt_only), (game_updated, &build), &usmap_now))
+            outcomes.get(&checked_key(&utoc)).is_some_and(|o| o.status == "failed" && (!page || o.next == "page") && outcome_holds(o, mod_stamp(&utoc, o.decrypt_only), (game_updated, &build), &usmap_now))
         };
-        apply_outcomes(&mut verdicts, &|p| crate::xtra_never_touch::no_needs_update(crate::xtra_never_touch::never_touch_at(Path::new(p))), &failed);
+        let failed = |p: &str| failed_with(p, false);
+        apply_outcomes(&mut verdicts, &|p| crate::xtra_never_touch::no_needs_update(crate::xtra_never_touch::never_touch_at(Path::new(p))) || failed_with(p, true), &failed);
         // a waiting one: its verdict waits (a May crash or Safety unknown keeps its badge, the Mod Updater keeps it out of
         // Update), and one with no verdict of its own (updated from All mods, or Add .utoc) gets a Waiting one
         for p in &mod_paths {
@@ -2202,6 +2204,20 @@ mod tests {
         apply_outcomes(&mut vs, &|p| p == "fov.pak", &|_| true);
         let shown: Vec<_> = vs.into_iter().filter_map(|v| { let never = v.path == "fov.pak"; hand_out(v, never, None) }).map(|s| (s.verdict.path.clone(), s.verdict.kind, s.verdict.off_only)).collect();
         assert_eq!(shown, vec![("fov.pak".to_string(), "risky", true)], "the crash stays, the failed one's Needs update goes");
+    }
+
+    #[test]
+    fn an_update_that_needs_a_newer_copy_leaves_a_proven_crash_as_may_crash() {
+        let crash = Verdict { path: "panther.pak".into(), kind: "vfx", reason: "Its materials are stored in the layout of an older game build, whatever the file's date says, so the game can crash loading them. The Mod Updater rewrites them in the new layout.".into(), stale_niagara: 0, usmap_wait: 0, off_only: false, crash: true };
+        let unsure = Verdict { path: "glow.pak".into(), crash: false, ..crash.clone() };
+        let retry = Verdict { path: "retry.pak".into(), ..crash.clone() };
+        let untried = Verdict { path: "other.pak".into(), ..crash.clone() };
+        let mut vs = vec![crash, unsure, retry, untried];
+        // panther and glow failed asking for a newer copy, retry failed in a way another try may fix
+        apply_outcomes(&mut vs, &|p| p != "retry.pak" && p != "other.pak", &|p| p != "other.pak");
+        let shown: Vec<_> = vs.iter().map(|v| (v.path.as_str(), v.kind, v.off_only)).collect();
+        assert_eq!(shown, vec![("panther.pak", "risky", true), ("retry.pak", "vfx", false), ("other.pak", "vfx", false)], "a proven crash keeps a badge, a retryable one keeps Needs update, an unsure one has none");
+        assert!(!vs[0].reason.contains("Mod Updater"), "{}", vs[0].reason);
     }
 
     #[test]

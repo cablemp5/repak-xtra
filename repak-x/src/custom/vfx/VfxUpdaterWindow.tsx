@@ -151,15 +151,16 @@ export const MAPPINGS_NOTE = 'Mappings usually arrive within 24 hours of a game 
 const KIND_ORDER: AssetKind[] = ['failed', 'left', 'unreadable', 'added', 'updated', 'same', 'passed']
 const KIND_LABEL: Record<AssetKind, string> = { updated: 'Rebuilt', same: 'Match the game', added: 'The mod\'s own', passed: 'Kept as they were', left: 'Left out', unreadable: 'Could not be read', failed: 'Not updated' }
 /** An update that left out Niagara files made for an older game build: it works, without those effects' colors */
-const isPartial = (r?: VfxReport) => r?.status === 'fixed' && (r.counts.left + r.counts.ownGame + r.counts.unreadable > 0 || r.assets.some(a => a.kind === 'failed') || Boolean(r.lost))
-/** under a partial update's Updated pill: how many of its files the game plays its own version of */
+const isPartial = (r?: VfxReport) => r?.status === 'fixed' && (r.counts.left + r.counts.ownGame + r.counts.unreadable > 0 || r.assets.some(a => a.kind === 'failed') || Boolean(r.lost) || Boolean(r.gray))
+/** under a partial update's Updated pill: how many of its files the game plays its own version of, and how many may show gray */
 const keptText = (r: VfxReport) => {
   const effects = r.counts.left + r.counts.ownGame, files = incompleteAssets(r) - effects + (r.lost ?? 0)
   const parts = [effects ? plural(effects, 'effect') : '', files ? plural(files, 'file') : ''].filter(Boolean)
-  return `${parts.join(' and ')} ${effects + files === 1 ? 'uses' : 'use'} the game's version`
+  return [parts.length ? `${parts.join(' and ')} ${effects + files === 1 ? 'uses' : 'use'} the game's version` : '', r.gray ? `${plural(r.gray, 'material')} may show gray` : ''].filter(Boolean).join(', and ')
 }
 console.assert(keptText({ counts: { left: 1, ownGame: 0, unreadable: 0 }, assets: [] } as unknown as VfxReport) === "1 effect uses the game's version"
-  && keptText({ counts: { left: 2, ownGame: 1, unreadable: 0 }, assets: [], lost: 1 } as unknown as VfxReport) === "3 effects and 1 file use the game's version", 'the kept line counts effects, then other files')
+  && keptText({ counts: { left: 2, ownGame: 1, unreadable: 0 }, assets: [], lost: 1 } as unknown as VfxReport) === "3 effects and 1 file use the game's version"
+  && keptText({ counts: { left: 0, ownGame: 0, unreadable: 0 }, assets: [], gray: 7 } as unknown as VfxReport) === '7 materials may show gray', 'the kept line counts effects, then other files, then gray materials')
 const statusText = (r: VfxReport) => (r.turnedOff && r.status !== 'fixed' ? `${r.counts.relaid ? 'Not updated' : 'May crash'}, turned off` : r.status === 'fixed' || r.status === 'failed' || r.status === 'mappings' || r.status === 'refused' ? repairOutcome(r) : STATUS[r.status])
 const leftText = (r: VfxReport) => `Left out ${plural(r.counts.left, 'effect file')} made for an older game build, so the game uses its own and ${r.counts.left === 1 ? 'that effect shows' : 'those effects show'} their usual colors.`
 /** Niagara files the update could not carry with today's USMAP: the game's own effect, for good (a partial repair). */

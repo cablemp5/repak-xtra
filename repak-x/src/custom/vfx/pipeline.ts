@@ -33,7 +33,17 @@ export const unsupportedFailure = (r: Pick<VfxReport, 'status' | 'error'>) =>
   r.status === 'failed' && (/without the game's class names/.test(r.error ?? '') // that extract was already read again one-shot (xtra_uat_cli.rs)
     || !GAME_UNREAD.test(r.error ?? '') && !/^(Not updated yet|Stopped on an unexpected problem|Not decrypted|Could not turn it off)|internet|game updated|could not be encrypted|layout could not be checked|could not be listed/i.test(r.error ?? ''))
 
-export const repairOutcome = (r: VfxReport) => (r.status === 'mappings' ? 'Waiting for mappings' : r.status === 'refused' ? 'Not updated' : r.status !== 'fixed' ? 'Failed' : 'Updated')
+/** A tool error another try fails the same way on, in plain words with the mod's page as the way on (the log keeps the tool's own words) */
+export function knownFailure(why: string): string | undefined {
+  const plain = /Missing package name|Different packages for|Invalid package name in|hash their names differently|package header is not laid out|repaired package name of .* did not read back/i.test(why)
+    ? "a file in it is named differently from the game's copy in a way the updater cannot correct"
+    : /cannot be (de|en)crypted here|so it cannot be decrypted/i.test(why)
+      ? 'its files are packed in a way the updater cannot read'
+      : undefined
+  return plain && `Not updated: ${plain}. The mod was not changed. An updated copy from its author is needed.`
+}
+
+export const repairOutcome =(r: VfxReport) => (r.status === 'mappings' ? 'Waiting for mappings' : r.status === 'refused' ? 'Not updated' : r.status !== 'fixed' ? 'Failed' : 'Updated')
 
 /** what a Failed row offers: Retry in Best effort for a Strict-only rejection, Try again if another try may pass, else the mod's page */
 export const failedNext = (r: Pick<VfxReport, 'status' | 'error' | 'strictOnly' | 'next'>): 'best' | 'again' | 'page' =>
@@ -80,6 +90,8 @@ export type VfxReport = {
   kept?: boolean
   /** Rebuilt assets that lost an edit the game no longer has a place for: the update is partial */
   lost?: number
+  /** Materials kept as the mod's own with an older game build's shader data: they may show gray, so the update is partial */
+  gray?: number
   /** A kept outcome's next step as it was saved (savedFailure): wins over working it out again from the error */
   next?: 'best' | 'again' | 'page'
   assets: AssetResult[]
@@ -250,9 +262,12 @@ export async function fixVfxMod(o: FixOptions): Promise<VfxReport> {
     const why = refusal(e)
     if (why) { report.status = 'refused'; report.error = why; if (neverTouched(e)) report.never = true; log(why, 'warning'); return report }
     report.status = 'failed'
-    report.error = `Not decrypted: ${String(e).replace(/[.!]?\s*$/, '')}. The mod was not changed. Try again later.`
+    const raw = String(e).replace(/[.!]?\s*$/, '')
+    const known = knownFailure(raw)
+    if (known) { log(raw, 'warning'); report.next = 'page' }
+    report.error = known ?? `Not decrypted: ${raw}. The mod was not changed. Try again later.`
     log(report.error, 'warning')
-    if (beforeDecrypt) await invoke('xtra_vfx_outcome', { modPath: o.modPath, snapshot: beforeDecrypt, decryptOnly: true, status: 'failed', error: report.error, next: 'again', usmap: o.usmapPath, game: null }).then(() => { report.kept = true }, () => {})
+    if (beforeDecrypt) await invoke('xtra_vfx_outcome', { modPath: o.modPath, snapshot: beforeDecrypt, decryptOnly: true, status: 'failed', error: report.error, next: known ? 'page' : 'again', usmap: o.usmapPath, game: null }).then(() => { report.kept = true }, () => {})
     void recordActivity('update_failed', [], [o.modPath])
   }
   // only a decrypt that worked says how long it took: a failed one never counts as a rebuild's time (ms 0 is never recorded)
@@ -380,7 +395,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     // a patch that inserts properties moves every later one, and a file cooked before it crashes the game; rewritten to today's layout here
     const older = ask.filter(p => !NIAGARA_BY_NAME.test(fileName(p))).map(p => rel(p).replace(/\.uasset$/i, ''))
     let held = false // a game file another program holds: nothing about the mod or its mappings
-    const re = older.length ? await invoke<{ files: string[]; failed: string[]; unread: string[]; untold: string[]; complete: boolean; oldBuild: number | null; noUsmap: boolean }>('xtra_vfx_relayout', { modPath: from, gamePaks: o.gamePaksPath, usmapPath: o.usmapPath, modExtract: dirs.modExtract, files: older, stageDir: dirs.stage })
+    const re = older.length ? await invoke<{ files: string[]; failed: string[]; why?: string[]; unread: string[]; untold: string[]; complete: boolean; oldBuild: number | null; noUsmap: boolean }>('xtra_vfx_relayout', { modPath: from, gamePaks: o.gamePaksPath, usmapPath: o.usmapPath, modExtract: dirs.modExtract, files: older, stageDir: dirs.stage })
       .catch(e => { warn(`Could not check its material layout (${e}).`); held = GAME_UNREAD.test(String(e)); return undefined }) : null
     check()
     layoutsTold = re === null || Boolean(re && re.complete && !re.unread.length)
@@ -402,9 +417,14 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
         : unrewritten ? `${plural(unrewritten, 'file')} could not be rewritten in the new game build's layout`
           : offline ? `checking the layout of ${plural(untold, 'material or blueprint', 'materials and blueprints')} needs an older game build's USMAP, and none could be downloaded`
             : `the layout of ${plural(untold, 'material or blueprint', 'materials and blueprints')} could not be told (no older USMAP read ${untold === 1 ? 'it' : 'them'})`
-      report.error = `Not updated: ${why}. The mod was not changed. ${held ? "Close what uses the game's files, or verify them in Steam" : offline ? 'Check the internet connection' : 'Check the USMAP in Advanced'}, then try again.`
+      // a rewrite that fails, or a layout no older USMAP reads, fails the same way next time: the mod's page, not Try again.
+      // Only a write that did not happen (a tool or disk hiccup) may pass on another try
+      const passing = Boolean(unrewritten && !untold && re?.why?.length) && re!.why!.every(w => /: (was not written|could not be copied into the mod)$/.test(w))
+      if (passing) report.next = 'again'
+      report.error = `Not updated: ${why}. The mod was not changed. ${held ? "Close what uses the game's files, or verify them in Steam, then try again." : offline ? 'Check the internet connection, then try again.' : re === undefined ? 'Check the USMAP in Advanced, then try again.' : passing ? 'Try again.' : 'If the USMAP in Advanced is current, a newer copy of the mod may be needed.'}`
+      re?.why?.slice(0, 5).forEach(w => log(`Not rewritten: ${w}`, 'warning'))
       log(report.error, 'warning')
-      return report // failed: Try again stays
+      return report
     }
     if (re?.files.length) log(`Rewrote ${plural(re.files.length, 'file')} cooked in an older game build's layout${re.oldBuild ? ` (build ${re.oldBuild})` : ''}.`, 'warning')
     log(`Read ${plural(extracted.length, 'asset')}. Reading the type of ${ask.length}.`)
@@ -739,6 +759,8 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     enter(6)
     const own: string[] = []
     let done = 0, lost = false, swapped = 0 // swapped: kept for references an update cannot carry
+    // one warning a kind for the whole mod, each file's own words go to the log: a mod can have hundreds
+    const gray: string[] = [], rebuilt: string[] = [], matched: string[] = [], uncarried: string[] = []
     await mapLimit(editable, 6, async p => {
       check()
       const r = rel(p), key = assetKey(r), vRel = vanillaRel(r), vKey = assetKey(vRel)
@@ -757,7 +779,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
         // a different parent material, mesh or material than the game's would be lost on a rebuild, so the mod's own copy stays
         const extra = uncarriedPackages(e.packages, json, e.params).map(k => k.split('/').pop())
         // one cooked for an older build keeps its shader data, which the game may draw gray: said in the report
-        if (relaid.has(key) || [...relaid].some(k => key.endsWith('/' + k))) warn(`${stem(p)}: kept with its own parent material and the shader data of an older game build. It may show gray in the game.`)
+        if (relaid.has(key) || [...relaid].some(k => key.endsWith('/' + k))) { gray.push(stem(p)); log(`${stem(p)}: kept with its own parent material and the shader data of an older game build. It may show gray in the game.`, 'warning') }
         swapped++; own.push(p); asset(p, 'passed', `Kept as it was: it uses ${namesMore(extra.map(String))} where the game's file does not, which an update cannot carry.`)
       }
       else {
@@ -773,23 +795,33 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
           if (res === 'changed') changed.push(c.label)
           else if (res === 'missing') notes.push(`${c.label} is no longer in the game's file`)
         }
-        notes.forEach(n => warn(`${stem(p)}: ${n}.`))
+        notes.forEach(n => log(`${stem(p)}: ${n}.`, 'warning'))
+        if (notes.length) uncarried.push(stem(p))
         if (!changed.length && notes.length) {
           // its edits had nowhere to go: the game's file is not known to match the mod's
           own.push(p); asset(p, 'failed', `Its edits could not be carried (${notes.slice(0, 2).join(', ')}${notes.length > 2 ? ', and more' : ''}): the mod's copy is kept, unfixed.`)
         } else if (changed.length) {
-          warn(`${stem(p)}: rebuilt on vanilla using supported parameters. Other creator edits are not proven preserved.`)
+          rebuilt.push(stem(p))
           await writeJsonText(`${dirs.editedJson}/${jsonRel}`, JSON.stringify(json))
           report.counts.changes += changed.length
           if (notes.length) report.lost = (report.lost ?? 0) + 1 // known edits left behind: partial, not whole
           asset(p, 'updated', `Rebuilt on the game's file with ${plural(changed.length, 'edit')}: ${changed.slice(0, 6).join(', ')}${changed.length > 6 ? `, and ${changed.length - 6} more` : ''}.${notes.length ? ` ${plural(notes.length, 'edit')} could not be carried.` : ''} Other creator edits are not proven preserved.`)
         } else {
-          warn(`${stem(p)}: supported parameters match, but replacing the original with vanilla may lose other creator edits.`)
+          matched.push(stem(p))
           asset(p, 'same', 'Supported parameters match the game. Original asset omitted, so vanilla is used. Other creator edits are not proven preserved.')
         }
       }
       o.onProgress?.(++done, editable.length, `Carrying the edits over: ${done} of ${editable.length} assets`)
     })
+    const named = (list: string[]) => namesMore([...new Set(list)], list.length)
+    const them = (n: number, one: string, many: string) => (n === 1 ? one : many)
+    if (gray.length) {
+      report.gray = gray.length
+      warn(`${plural(gray.length, 'material')} (${named(gray)}) ${them(gray.length, 'was', 'were')} kept as the mod made ${them(gray.length, 'it', 'them')}, with an older game build's shader data, so ${them(gray.length, 'it', 'they')} may show gray in the game.`)
+    }
+    if (rebuilt.length) warn(`${plural(rebuilt.length, 'file')} (${named(rebuilt)}) ${them(rebuilt.length, 'was', 'were')} rebuilt on the game's new ${them(rebuilt.length, 'file', 'files')}. Only material values and colors were carried over, so any other creator edits in ${them(rebuilt.length, 'it', 'them')} now match the game.`)
+    if (matched.length) warn(`${plural(matched.length, 'file')} (${named(matched)}) ${them(matched.length, 'matches', 'match')} the game in every material value and color, so the game's own ${them(matched.length, 'file is', 'files are')} used. Any other creator edits in ${them(matched.length, 'it', 'them')} are not kept.`)
+    if (uncarried.length) warn(`Some edits in ${plural(uncarried.length, 'file')} (${named(uncarried)}) could not be carried over, because the game's new files no longer have a place for them.`)
     if (lost) await saveIndex()
     if (own.length) await invoke('vfx_copy_uasset_files', { sourcePaths: own, sourceBaseDir: dirs.modExtract, destBaseDir: dirs.finalUassets })
     log(`Rebuilt ${plural(report.counts.updated, 'asset')} with ${plural(report.counts.changes, 'edit')}, ${report.counts.same} match the game, ${report.counts.added} are the mod's own.`)
@@ -852,7 +884,12 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     else {
       // a tool's own message, said as what it is: the run stopped on it (the log keeps it word for word)
       const why = String(e instanceof Error ? e.message : e).replace(/^\[VFX\]\s*/, '').replace(/[.!]?\s*$/, '')
-      report.status = 'failed'; report.error = `Stopped on an unexpected problem: ${why}.`; log(report.error, 'error')
+      const known = knownFailure(why)
+      // a .pak-only mod, or one missing its .ucas, has nothing the updater works on: no retry, and the rest go on
+      if (/has no \.utoc and \.ucas/.test(why)) { report.status = 'refused'; report.never = true; report.error = 'Not updated: the Mod Updater only updates mods that come with both a .utoc and a .ucas file, and this one does not.' }
+      else { report.status = 'failed'; report.error = known ?? `Stopped on an unexpected problem: ${why}.` }
+      if (known || report.status === 'refused') log(why, 'warning')
+      log(report.error, report.status === 'refused' ? 'warning' : 'error')
     }
   } finally {
     const now = performance.now()
@@ -919,7 +956,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
         : { modPath: o.modPath, status: null, error: null, next: null, usmap: null, game: null }).then(() => { report.kept = failed || report.status === 'mappings' }, e => log(`Could not save how the update ended: ${e}`, 'warning'))
     }
     // What changed? before a crash (crashTimeline.ts): an installed update, or an attempt that left the mod as it was
-    if (!o.outputDir && report.status === 'fixed' && report.placed) void recordActivity('update', [report.placed.fixed], [], incompleteAssets(report) || report.lost ? 'partial' : '')
+    if (!o.outputDir && report.status === 'fixed' && report.placed) void recordActivity('update', [report.placed.fixed], [], incompleteAssets(report) || report.lost || report.gray ? 'partial' : '')
     else if (!o.outputDir && report.status === 'failed') void recordActivity('update_failed', [], [o.modPath])
   }
   return report
@@ -944,6 +981,10 @@ if (import.meta.env.DEV) {
     && failedNext({ status: 'failed', error: 'Not updated: none of its materials or blueprints could be rebuilt. If the USMAP in Advanced is current, a newer copy of the mod may be needed.' }) === 'page'
     && failedNext({ status: 'failed', error: "Not updated: 1 material or blueprint could not be rebuilt or read, and the game can crash on it. The mod was not changed. Try again: the game's files are read again." }) === 'again'
     && failedNext({ status: 'failed', error: 'Not updated: x. Check the internet connection, then try again.' }) === 'again', 'what a Failed row offers')
+  const named = knownFailure('Missing package name /Game/Marvel/Characters/1026/SK_1026 in /Game/Marvel/Characters/1026/SK_1026_1026001')
+  console.assert(Boolean(named) && !/;|Missing|SK_/.test(named!) && failedNext({ status: 'failed', error: named }) === 'page'
+    && failedNext({ status: 'failed', error: knownFailure('Signed or multi-part containers cannot be decrypted here') }) === 'page'
+    && knownFailure("The mod's file list could not be read. Close what uses the mod and check it again") === undefined && knownFailure('x') === undefined, 'a known tool error says what happened in plain words and offers the mod page')
   console.assert(unsupportedFailure({ status: 'failed', error: 'Not updated: none of its materials or blueprints could be rebuilt. If the USMAP in Advanced is current, a newer copy of the mod may be needed.' })
     && !unsupportedFailure({ status: 'failed', error: 'Stopped on an unexpected problem: x.' }) && !unsupportedFailure({ status: 'failed', error: 'Not updated yet. Waits.' })
     && !unsupportedFailure({ status: 'failed', error: 'Not updated: x. Check the internet connection, then try again.' }) && !unsupportedFailure({ status: 'cancelled' })
