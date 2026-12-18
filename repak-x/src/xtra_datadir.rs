@@ -448,18 +448,20 @@ fn replace_ci(text: &str, pat: &str, rep: &str) -> String {
     out
 }
 
-/// Written whole to a temporary file and synced first, so a crash never leaves half a marker (read as nothing to move).
+/// Written to a temporary file beside `path`, then renamed over it: a reader sees the old text or the new, never half.
 pub(crate) fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
-    use std::io::Write;
-    // this process's own name: two starts at the same moment never write into one temporary file
-    let tmp = path.with_file_name(format!("{}.{}.tmp", path.file_name().unwrap_or_default().to_string_lossy(), std::process::id()));
-    let mut f = fs::File::create(&tmp)?;
-    f.write_all(text.as_bytes())?;
-    f.sync_all()?;
-    drop(f);
-    fs::rename(&tmp, path).inspect_err(|_| {
-        let _ = fs::remove_file(&tmp);
-    })
+    replace_with(path, |f| io::Write::write_all(f, text.as_bytes()))
+}
+
+fn replace_with(path: &Path, fill: impl FnOnce(&mut fs::File) -> io::Result<()>) -> io::Result<()> {
+    let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    // a unique name per call: two writers at the same moment never share one temporary file, and a drop removes it
+    let mut tmp = tempfile::Builder::new().prefix(&format!("{name}.")).suffix(".tmp").tempfile_in(dir)?;
+    fill(tmp.as_file_mut())?;
+    tmp.as_file().sync_all()?;
+    // std's rename replaces a file a reader holds with delete sharing, tempfile's persist does not
+    fs::rename(tmp.into_temp_path(), path)
 }
 
 #[cfg(test)]
@@ -791,6 +793,39 @@ mod tests {
         let held = fs::OpenOptions::new().read(true).share_mode(0x1 | 0x4).open(&p).unwrap();
         write_atomic(&p, "new").unwrap();
         drop(held);
+        assert_eq!(read(&p), "new");
+        assert_eq!(fs::read_dir(t.path()).unwrap().count(), 1, "no temporary file left");
+    }
+
+    #[test]
+    fn a_write_that_fails_midway_keeps_the_old_file_whole() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join("repakxtra_live.txt");
+        fs::write(&p, "1|off").unwrap();
+        let half = replace_with(&p, |f| {
+            io::Write::write_all(f, b"2|o")?;
+            Err(io::Error::other("disk full"))
+        });
+        assert!(half.is_err());
+        assert_eq!(read(&p), "1|off");
+        assert_eq!(fs::read_dir(t.path()).unwrap().count(), 1, "no temporary file left");
+        write_atomic(&p, "2|on").unwrap();
+        assert_eq!(read(&p), "2|on");
+    }
+
+    // a poller holding the file without delete sharing for the whole call: the old text stays and the error lets the caller retry
+    #[cfg(windows)]
+    #[test]
+    fn a_file_held_without_delete_sharing_keeps_its_old_text() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join("repakxtra_status.txt");
+        fs::write(&p, "old").unwrap();
+        let reading = fs::OpenOptions::new().read(true).share_mode(0x1).open(&p).unwrap();
+        assert!(write_atomic(&p, "new").is_err());
+        assert_eq!(read(&p), "old");
+        drop(reading);
+        write_atomic(&p, "new").unwrap();
         assert_eq!(read(&p), "new");
         assert_eq!(fs::read_dir(t.path()).unwrap().count(), 1, "no temporary file left");
     }
