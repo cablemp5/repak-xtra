@@ -5,3 +5,4 @@
 - Fixed animated previews whose colors drifted from the still
 - Fixed mods made before the latest game patch waiting on a mappings check, since that patch moved no material layout
 - Fixed files the app replaces being left half written when a save failed or the game had the file open
+- Loadout cards with mods that are not installed now show an amber tint and the "not installed" count above the name, and partly on cards get a grey tint

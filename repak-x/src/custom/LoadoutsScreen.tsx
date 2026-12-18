@@ -198,7 +198,7 @@ const LoadoutCard = memo(function LoadoutCard({ p, l, groupBy, canGenerate, busy
   const label = present === 0 ? 'No installed mods' : active || partial ? `Turn ${l.name} off` : `Turn ${l.name} on`
   const renamedAtDown = useRef(false)
   const missing = l.on.length - present
-  // Missing mods have their own warning and don't count toward the installed total.
+  const state = missing > 0 && p.mods.length > 0 ? 'is-missing' : active ? 'is-on' : partial ? 'is-some' : ''
   const count = l.on.length === 0 ? 'No mods yet' : present > 0 ? `${onNow} of ${plural(present, 'mod')} on` : ''
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null)
   const closeMenu = useCallback(() => setMenuAt(null), [])
@@ -209,7 +209,7 @@ const LoadoutCard = memo(function LoadoutCard({ p, l, groupBy, canGenerate, busy
     if (deleteWithUndo(p, l)) beside?.focus({ preventScroll: true })
   }
   return (
-    <article ref={card} data-loadout={l.id} className={`lo-card ${active ? 'is-on' : partial ? 'is-some' : ''}${over ? ' is-over' : ''}${placeholder ? ' is-placeholder' : ''}`}
+    <article ref={card} data-loadout={l.id} className={`lo-card ${state}${over ? ' is-over' : ''}${placeholder ? ' is-placeholder' : ''}`}
       onPointerDown={!renaming ? e => onPick(e, l.id) : undefined}
       onPointerDownCapture={() => { renamedAtDown.current = renaming }}
       onContextMenu={e => { e.preventDefault(); if (!renaming) setMenuAt({ x: e.clientX, y: e.clientY }) }}
@@ -229,6 +229,7 @@ const LoadoutCard = memo(function LoadoutCard({ p, l, groupBy, canGenerate, busy
           cue('tap', { emphasis: 'subtle' }) // the picture's button plays this on its own
           openLoadout(l.id)
         }}>
+        {state === 'is-missing' && <span className="lo-missing"><CircleAlert size={12} aria-hidden="true" />{missing} not installed</span>}
         <div className="lo-card-title">
           {renaming ? (
             <input className="lo-rename" autoFocus value={draft} aria-label="Loadout name"
@@ -242,14 +243,12 @@ const LoadoutCard = memo(function LoadoutCard({ p, l, groupBy, canGenerate, busy
           <Switch size="sm" color="primary" checked={active} isDisabled={present === 0} disabled={anyBusy || present === 0}
             title={label} aria-label={label} onChange={(checked: boolean) => onToggle(l, checked && !partial)} />
         </div>
-        <p className="lo-card-meta">
+        {(busy || !p.mods.length || groupBy === 'hero' || count) && <p className="lo-card-meta">
           {busy ? 'Switching mods…' : p.mods.length === 0 ? 'Loading mods…' : <>
-            {/* a phrase holds the separator after it and never splits, so a long line breaks only after a separator (<wbr>) */}
-            {groupBy === 'hero' && <><span>{l.label}<span className="lo-sep">·</span></span><wbr /></>}
-            {count && <><span>{count}</span><wbr /></>}
-            {missing > 0 && <span className="lo-missing"><CircleAlert size={12} aria-hidden="true" />{missing} not installed</span>}
+            {groupBy === 'hero' && <><span>{l.label}{count && <span className="lo-sep">·</span>}</span><wbr /></>}
+            {count && <span>{count}</span>}
           </>}
-        </p>
+        </p>}
       </div>
       {menuAt && <CardMenu at={menuAt} l={l} close={closeMenu} onRename={() => onStartRename(l)} onDelete={remove} />}
     </article>
