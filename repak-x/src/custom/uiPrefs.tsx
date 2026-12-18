@@ -175,8 +175,11 @@ export const blenderPreviews = () => isOn('blender-previews')
 export const previewChoice = () => savedItem(storageKey('blender-previews'))
 export const usePreviewChoice = () => useSyncExternalStore(subscribe, previewChoice)
 // Only '1' selects Blender. 'auto' uses Three.js immediately and keeps the upgrade notice until acknowledged.
-export function upgradePreviewRenderer() {
-  if (previewChoice() === null) update(storageKey('blender-previews'), 'auto')
+// Only someone with the Blender kit had Blender previews to explain: everyone else gets Three.js quietly.
+export async function upgradePreviewRenderer() {
+  if (previewChoice() !== null) return
+  const kit = await invoke<{ version: string | null }>('preview_kit_status').catch(() => null)
+  if (previewChoice() === null) update(storageKey('blender-previews'), kit?.version ? 'auto' : '0')
 }
 
 /** a show/hide flip says so in a toast, and that toast's Undo flips it back */

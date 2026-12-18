@@ -311,7 +311,8 @@ function Say([string]$msg) {
 }
 function Fail([string]$msg) {
     if ($env:RX_TEST -ne '1') { try { Start-Process -FilePath $exe } catch { } }
-    Say $msg
+    # the zip copy's move (RX_MOVE): the copy started above says it once, on its own card, unless files are left broken
+    if ($env:RX_MOVE -ne '1' -or ($broken -and $msg.Contains($broken))) { Say $msg }
     exit 1
 }
 $waitFor = [int]$env:RX_PID
@@ -422,8 +423,9 @@ $lock.Dispose()
 $edition = try { (Get-Content -Raw -LiteralPath (Join-Path $target 'edition.json') | ConvertFrom-Json).edition } catch { $null }
 if ($code -ne 0 -or -not (Test-Path -LiteralPath $new) -or $edition -ne $env:RX_EDITION) {
     $bad = Undo
-    if ($bad) { Fail "The update could not be installed (setup ended with $code), and $bad files could not be put back. $broken" }
-    Fail "The update could not be installed (setup ended with $code). The previous version was kept."
+    $why = if ($null -eq $code) { 'setup could not start, an antivirus may have blocked it' } else { "setup ended with $code" }
+    if ($bad) { Fail "The update could not be installed ($why), and $bad files could not be put back. $broken" }
+    Fail "The update could not be installed ($why). The previous version was kept."
 }
 if ($keep) { try { Save-State 'copied' } catch { } } # installed: a start from now on is the new version's
 
@@ -668,6 +670,15 @@ pub fn installed_version() -> Option<semver::Version> {
 
 /// starts a hidden helper that installs the new copy after this process exits, restoring the old one if that fails
 pub fn launch_installer(installer: &Path, app_dir: &Path, exe: &Path) -> Result<(), String> {
+    start_installer(installer, app_dir, exe, false)
+}
+
+/// the zip copy's move (xtra_zip_move.rs): its reopened copy says a failed install on its own card
+pub fn launch_move_installer(installer: &Path, app_dir: &Path, exe: &Path) -> Result<(), String> {
+    start_installer(installer, app_dir, exe, true)
+}
+
+fn start_installer(installer: &Path, app_dir: &Path, exe: &Path, moving: bool) -> Result<(), String> {
     let temp = installer.parent().ok_or("The update has no folder")?;
     require_idle_update(temp)?;
     let target = install_dir().ok_or("Could not find the folder for installed apps")?;
@@ -683,6 +694,7 @@ pub fn launch_installer(installer: &Path, app_dir: &Path, exe: &Path) -> Result<
         .env("RX_SHA256", digest)
         .env("RX_NEW", format!("{}.exe", crate::xtra_edition::APP_NAME)) // installer.nsi's exe (build.ps1 mainBinaryName)
         .env("RX_EDITION", crate::xtra_edition::NAME)
+        .env("RX_MOVE", if moving { "1" } else { "" })
         .spawn()
         .map(|_| ())
         .map_err(|e| format!("Failed to launch updater: {e}"))

@@ -11,6 +11,7 @@ import { motion } from 'framer-motion'
 import { Check, ChevronRight, ExternalLink, ListChecks, ShieldCheck, TriangleAlert, Wrench } from 'lucide-react'
 import { open as pickFile } from '@tauri-apps/plugin-dialog'
 import { type Doctor, isNewerKit, usePreviewKit } from './previewKit'
+import { usePreviewsAvailable } from './previews'
 import { BypassTrack, GalactaTrack, KitTrack, useFinished } from './installTrack'
 import Checkbox from '../components/ui/Checkbox'
 import CustomDropdown from '../components/CustomDropdown'
@@ -143,6 +144,7 @@ function PreviewKitCard({ alert, primary, onNeedsAction, onDone }: { alert: Aler
     if (typeof f === 'string') k.pickBlender(f)
   }
   const ready = Boolean(kit?.version && kit?.blender)
+  const readerHere = usePreviewsAvailable()
   const missing = kit && !ready
   const failed = !!error || k.doctor?.ok === false
   const chip = !kit || checking ? 'Checking…' : missing ? 'Needs setup'
@@ -164,6 +166,7 @@ function PreviewKitCard({ alert, primary, onNeedsAction, onDone }: { alert: Aler
             `${selected ? 'Blender' : 'Built-in Three.js'} creates new previews. Both versions are kept.`}</p>
         </div>
       </div>
+      {!selected && !readerHere && <PreviewWarning>The preview reader that comes with {APP_NAME} is missing, so new previews cannot be made. An antivirus may have removed it. To put it back, open Settings &gt; Updates &gt; App files, press Check app files, then Repair.</PreviewWarning>}
       <RendererOptions blender={showBlender} checking={Boolean(busy)} ready={ready}
         onThree={() => { setRequested(false); setAsking(false); clearError() }}
         choose={() => { setRequested(true); if (ready) void choose() }} />
@@ -551,7 +554,7 @@ export default function SetupButton({ alert, gamePath, onPickInstall }: { alert:
     return () => window.removeEventListener('repakxtra-open-setup', show)
   }, [])
 
-  const recheck = () => invoke<Bypass>('setup_bypass_status').then(b => setAttention(b.state !== 'installed')).catch(() => {})
+  const recheck = () => { checkLoader(); invoke<Bypass>('setup_bypass_status').then(b => setAttention(b.state !== 'installed')).catch(() => {}) }
   useEffect(() => {
     window.addEventListener('bypass-changed', recheck)
     return () => window.removeEventListener('bypass-changed', recheck)
