@@ -777,7 +777,12 @@ html[data-motion="off"] .lo-screen { animation: none; }
 .lo-card:hover { border-color: rgba(255, 255, 255, 0.14); }
 /* the tint says the state: every mod on is the accent, some on is grey, off stays plain */
 .lo-card.is-on, .lo-card.is-on:hover { border-color: color-mix(in srgb, var(--accent-primary), transparent 50%); background: color-mix(in srgb, var(--accent-primary) 15%, var(--panel-bg)); }
-.lo-card.is-some, .lo-card.is-some:hover { border-color: rgba(255, 255, 255, 0.32); background: var(--bg-lighter); }
+.lo-card.is-some { --lo-tint: rgb(145, 145, 145); }
+.lo-card.is-missing { --lo-tint: #f5a524; }
+.lo-card:is(.is-some, .is-missing):not(.is-placeholder) {
+  border-color: color-mix(in srgb, var(--lo-tint) 60%, transparent);
+  background: color-mix(in srgb, var(--lo-tint) 18%, var(--panel-bg));
+}
 .lo-card-image {
   display: block !important; aspect-ratio: 16 / 9; width: 100%; padding: 0 !important;
   border: none !important; border-radius: 0 !important; background: var(--bg-dark) !important;
@@ -2642,7 +2647,7 @@ html[data-motion] .hold-delete.holding::after { transition-duration: 2s !importa
 /* Card size on Home (custom/cardZoom.tsx): the cards' own zoom, apart from the app's UI scale */
 .lo-screen .lo-grid { zoom: var(--lo-card-zoom, 1); }
 /* a counter zoom keeps the words at 80% of their size when a card is zoomed far out */
-:is(.lo-screen .lo-grid, .lo-drag-ghost-inner) :is(.lo-card-name h3, .lo-card-meta, .lo-skel-label, .lo-media-arrow,
+:is(.lo-screen .lo-grid, .lo-drag-ghost-inner) :is(.lo-card-name h3, .lo-card-meta, .lo-missing, .lo-skel-label, .lo-media-arrow,
   .lo-media-label, .lo-media-mute, .lo-renderers, .ct-btn, .lo-card-placeholder:not(.lo-card-caption) > span) { zoom: max(1, calc(0.8 / var(--lo-card-zoom, 1))); }
 /* "Nothing to render" stays readable on small cards: both lines undo most of the card size (85%), not only the title */
 :is(.lo-screen .lo-grid, .lo-drag-ghost-inner) .lo-card-placeholder:not(.lo-card-caption) > svg { zoom: max(1, calc(0.8 / var(--lo-card-zoom, 1))); }   /* the icon shrinks no further than the words */
@@ -3670,7 +3675,7 @@ html[data-motion="off"] .ms-cell.is-picked .ms-check { animation: none; }
    or, with Over picked in the head, over a fade at the picture's bottom */
 :root { --media-fade: rgba(0, 0, 0, 0.82); }
 .lo-card .lo-card-body, .lo-card .lo-card-title h3 { cursor: pointer; }
-/* the longest line (collection, count, not installed) takes a second line instead of hiding its end; phrases stay whole */
+/* the longest line (collection, count) takes a second line instead of hiding its end; phrases stay whole */
 :is(.lo-screen, .lo-drag-ghost-inner) .lo-card .lo-card-meta { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
 .lo-card .lo-card-meta > span { white-space: nowrap; }
 .lo-card.is-over { position: relative; }
@@ -3682,9 +3687,13 @@ html[data-motion="off"] .ms-cell.is-picked .ms-check { animation: none; }
   background: linear-gradient(to top, var(--pick-fade) 0%, var(--pick-fade) 40%, transparent 100%); }
 .lo-card.is-over .lo-card-body :is(.lo-rename, .repakx-switch) { pointer-events: auto; }
 .lo-card.is-over .lo-card-meta { color: color-mix(in srgb, var(--text-primary), transparent 30%); }   /* grey under the name, still readable on the fade */
-.lo-card-meta .lo-missing { display: inline-flex; align-items: center; gap: 4px; vertical-align: top; color: #f5a524; }   /* the icon, not a dot, starts the second fact */
-.lo-card-meta > span:has(+ wbr + .lo-missing) { margin-right: 12px; }   /* the gap trails the first fact, so a wrapped second line starts flush */
-[data-theme="light"] .lo-card-meta .lo-missing { color: #a35d00; }
+.lo-missing { display: inline-flex; align-items: center; gap: 4px; margin-bottom: 4px; font-size: var(--fs-small); line-height: 16px; color: #f5a524; }
+.lo-card.is-over:is(.is-some, .is-missing) .lo-card-body {
+  --status-fade: color-mix(in srgb, var(--media-fade), var(--lo-tint) 25%);
+  background: linear-gradient(to top, var(--status-fade) 40%, transparent);
+}
+[data-theme="light"] .lo-card.is-over { --media-fade: rgba(255, 255, 255, 0.94); }
+[data-theme="light"] .lo-missing { color: #834900; }
 .lo-card.is-over :is(.lo-media-label, .lo-media-mute) { top: 6px; bottom: auto; }
 .lo-card.is-over .lo-media-label { top: 38px; }
 .lo-card.is-over .lo-card-placeholder { box-sizing: border-box; padding-bottom: 96px; }   /* centered above the name, not under it */
