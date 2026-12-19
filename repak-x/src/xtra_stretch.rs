@@ -134,31 +134,50 @@ impl Config {
         }
     }
 
-    // Windows can silently rearrange displays when their rectangles overlap or become disconnected.
-    fn connected(&self) -> bool {
-        let rects: Vec<_> = self.modes.iter().filter(|m| m.infoType == DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE).map(|m| {
+    // Walk the shared edges so displays attached through a neighbor travel with it.
+    fn connected_layout(&self, resize: Option<(Source, Size)>) -> Option<Layout> {
+        let screens: Vec<_> = self.modes.iter().filter(|m| m.infoType == DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE).map(|m| {
             let s = unsafe { m.Anonymous.sourceMode };
             let (x, y) = (i64::from(s.position.x), i64::from(s.position.y));
-            (x, y, x + i64::from(s.width), y + i64::from(s.height))
+            (source_key(m), [x, y, x + i64::from(s.width), y + i64::from(s.height)])
         }).collect();
-        let Some(primary) = rects.iter().position(|r| r.0 == 0 && r.1 == 0) else { return false };
-        let mut seen = vec![false; rects.len()];
-        seen[primary] = true;
-        let mut stack = vec![primary];
-        while let Some(i) = stack.pop() {
-            let a = rects[i];
-            for (j, b) in rects.iter().enumerate() {
+        let primary = screens.iter().position(|(_, r)| r[0] == 0 && r[1] == 0)?;
+        let root = match resize {
+            Some((key, _)) => screens.iter().position(|(k, _)| *k == key)?,
+            None => primary,
+        };
+        let mut shifts = vec![None; screens.len()];
+        shifts[root] = Some([0i64; 2]);
+        let mut queue = std::collections::VecDeque::from([root]);
+        while let Some(i) = queue.pop_front() {
+            let (key, a) = screens[i];
+            for (j, &(_, b)) in screens.iter().enumerate() {
                 if i == j { continue; }
-                let x = a.2.min(b.2) - a.0.max(b.0);
-                let y = a.3.min(b.3) - a.1.max(b.1);
-                if x > 0 && y > 0 { return false; }
-                if !seen[j] && ((x == 0 && y > 0) || (x > 0 && y == 0)) {
-                    seen[j] = true;
-                    stack.push(j);
+                let x = a[2].min(b[2]) - a[0].max(b[0]);
+                let y = a[3].min(b[3]) - a[1].max(b[1]);
+                if x > 0 && y > 0 { return None; }
+                if shifts[j].is_some() || !((x == 0 && y > 0) || (x > 0 && y == 0)) { continue; }
+                let mut shift = shifts[i]?;
+                if let Some((_, size)) = resize.filter(|(source, _)| *source == key) {
+                    if a[2] == b[0] { shift[0] += i64::from(size[0]) - (a[2] - a[0]); }
+                    if a[3] == b[1] { shift[1] += i64::from(size[1]) - (a[3] - a[1]); }
                 }
+                shifts[j] = Some(shift);
+                queue.push_back(j);
             }
         }
-        seen.into_iter().all(|v| v)
+        // Windows keeps the primary anchored at (0, 0), even if the game is to its left.
+        let [px, py] = shifts[primary]?;
+        let mut layout = Layout::new();
+        for ((key, [x, y, ..]), shift) in screens.into_iter().zip(shifts) {
+            let [dx, dy] = shift?;
+            layout.insert(key, [(x + dx - px).try_into().ok()?, (y + dy - py).try_into().ok()?]);
+        }
+        Some(layout)
+    }
+
+    fn connected(&self) -> bool {
+        self.connected_layout(None).is_some()
     }
 
     fn stretch(&self, i: usize, size: Size) -> Option<Self> {
@@ -168,17 +187,9 @@ impl Config {
     fn resize_connected(&self, i: usize, size: Size, scaling: DISPLAYCONFIG_SCALING) -> Option<Self> {
         let mut next = self.resized(i, size, scaling)?;
         if next.connected() { return Some(next); }
-        let source = unsafe { self.modes[self.source_index(i)?].Anonymous.sourceMode };
-        // Close the gap at the old edge while keeping the primary at (0, 0).
-        let shift = |p: i32, start: i32, old: u32, new: u32| {
-            let edge = i64::from(start) + i64::from(old);
-            let side = i64::from(i64::from(p) >= edge) - i64::from(0 >= edge);
-            (i64::from(p) + side * (i64::from(new) - i64::from(old))) as i32
-        };
-        next.move_sources(|_, [x, y]| [
-            shift(x, source.position.x, source.width, size[0]),
-            shift(y, source.position.y, source.height, size[1]),
-        ]);
+        let key = source_key(&self.modes[self.source_index(i)?]);
+        let layout = self.connected_layout(Some((key, size)))?;
+        next.move_sources(|key, pos| layout.get(&key).copied().unwrap_or(pos));
         next.connected().then_some(next)
     }
 
@@ -860,6 +871,21 @@ mod tests {
         let restored = session.revert(&below, true).unwrap();
         assert_eq!(restored.layout()[&(0, 0, 1)], [0, 1080]);
         assert_eq!(restored.size(1), pair.size(1));
+
+        // A third display hangs off the right peer, offset across the game's old edge.
+        let mut chain = pair.stretch(0, [1440, 900]).unwrap();
+        chain.modes[1].Anonymous.sourceMode.width = 1200;
+        chain.modes[1].Anonymous.sourceMode.height = 1200;
+        let mut third = chain.modes[1];
+        third.id = 2;
+        third.Anonymous.sourceMode.width = 600;
+        third.Anonymous.sourceMode.height = 900;
+        third.Anonymous.sourceMode.position.x = 1200;
+        third.Anonymous.sourceMode.position.y = 1200;
+        chain.modes.push(third);
+        let restored = session.revert(&chain, true).unwrap();
+        assert_eq!(restored.layout()[&(0, 0, 2)], [1680, 1200]);
+        assert!(restored.connected());
     }
 
     #[test]
