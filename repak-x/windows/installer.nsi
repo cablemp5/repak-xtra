@@ -1,7 +1,7 @@
 ; repakxtra: Tauri CLI 2.9.5's own NSIS template (build.ps1 checks the CLI version still matches), with its changes
 ; marked '; repakxtra:'. The pages are license, install, and finish. The default folder is %LOCALAPPDATA%\Programs\<app>.
 ; Nothing is ever killed by name (repakxtra.exe can be another copy elsewhere): only this folder's exe is checked.
-; The uninstaller never offers to delete app data (both editions share the WebView2 folder, which holds loadouts).
+; Shared storage cleanup requires an interactive choice and a second check for other copies.
 Unicode true
 ManifestDPIAware true
 ; Add in `dpiAwareness` `PerMonitorV2` to manifest for Windows 10 1607+ (note this should not affect lower versions since they should be able to ignore this and pick up `dpiAware` `true` set by `ManifestDPIAware true`)
@@ -29,14 +29,23 @@ ManifestDPIAwareness PerMonitorV2
 ${StrCase}
 ${StrLoc}
 
-{{#if installer_hooks}}
-!include "{{installer_hooks}}"
-{{/if}}
-
 ; repakxtra: whether this folder's exe is running (a running exe cannot be opened for writing). The template's own check
 ; kills every process of this user with the exe's name, which would close another copy (a zip copy, a test build). Asks
 ; to close it and retry. A silent run stops instead (exit code 2), and the app's updater puts the previous version back
 !macro RepakxtraCheckAppClosed
+  ; A custom /D= can put two editions over the same resources and uninstall.exe.
+  FindFirst $R8 $R9 "$INSTDIR\repakx*.exe"
+  ${While} $R9 != ""
+    ${If} $R9 != "${MAINBINARYNAME}.exe"
+      FindClose $R8
+      MessageBox MB_ICONEXCLAMATION|MB_OK "Another copy may use this folder. Keep each edition in its own folder and try again." /SD IDOK
+      SetErrorLevel 2
+      Abort
+    ${EndIf}
+    FindNext $R8 $R9
+  ${EndWhile}
+  FindClose $R8
+  ClearErrors
   !define RepakxtraID ${__LINE__}
   ${If} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
     retry_${RepakxtraID}:
@@ -479,47 +488,8 @@ Function FinishDesktopShortcut
 FunctionEnd
 
 ; Uninstaller Pages
-; 1. Confirm uninstall page
-Var DeleteAppDataCheckbox
-Var DeleteAppDataCheckboxState
-!define /ifndef WS_EX_LAYOUTRTL         0x00400000
-!define MUI_PAGE_CUSTOMFUNCTION_SHOW un.ConfirmShow
-Function un.ConfirmShow ; Add add a `Delete app data` check box
-  Return ; repakxtra: never offered, the other edition and its loadouts share that folder
-  ; $1 inner dialog HWND
-  ; $2 window DPI
-  ; $3 style
-  ; $4 x
-  ; $5 y
-  ; $6 width
-  ; $7 height
-  FindWindow $1 "#32770" "" $HWNDPARENT ; Find inner dialog
-  System::Call "user32::GetDpiForWindow(p r1) i .r2"
-  ${If} $(^RTL) = 1
-    StrCpy $3 "${__NSD_CheckBox_EXSTYLE} | ${WS_EX_LAYOUTRTL}"
-    IntOp $4 50 * $2
-  ${Else}
-    StrCpy $3 "${__NSD_CheckBox_EXSTYLE}"
-    IntOp $4 0 * $2
-  ${EndIf}
-  IntOp $5 100 * $2
-  IntOp $6 400 * $2
-  IntOp $7 25 * $2
-  IntOp $4 $4 / 96
-  IntOp $5 $5 / 96
-  IntOp $6 $6 / 96
-  IntOp $7 $7 / 96
-  System::Call 'user32::CreateWindowEx(i r3, w "${__NSD_CheckBox_CLASS}", w "$(deleteAppData)", i ${__NSD_CheckBox_STYLE}, i r4, i r5, i r6, i r7, p r1, i0, i0, i0) i .s'
-  Pop $DeleteAppDataCheckbox
-  SendMessage $HWNDPARENT ${WM_GETFONT} 0 0 $1
-  SendMessage $DeleteAppDataCheckbox ${WM_SETFONT} $1 1
-FunctionEnd
-!define MUI_PAGE_CUSTOMFUNCTION_LEAVE un.ConfirmLeave
-Function un.ConfirmLeave
-  SendMessage $DeleteAppDataCheckbox ${BM_GETCHECK} 0 0 $DeleteAppDataCheckboxState
-FunctionEnd
-!define MUI_PAGE_CUSTOMFUNCTION_PRE un.SkipIfPassive
-!insertmacro MUI_UNPAGE_CONFIRM
+!include "{{installer_hooks}}"
+UninstPage custom un.Options un.ReadOptions
 
 ; 2. Uninstalling Page
 !insertmacro MUI_UNPAGE_INSTFILES
@@ -746,13 +716,20 @@ Section Install
     {{/each}}
   {{/each}}
 
-  ; Register deep links
-  {{#each deep_link_protocols as |protocol| ~}}
-    WriteRegStr SHCTX "Software\Classes\\{{protocol}}" "URL Protocol" ""
-    WriteRegStr SHCTX "Software\Classes\\{{protocol}}" "" "URL:${BUNDLEID} protocol"
-    WriteRegStr SHCTX "Software\Classes\\{{protocol}}\DefaultIcon" "" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\",0"
-    WriteRegStr SHCTX "Software\Classes\\{{protocol}}\shell\open\command" "" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\""
-  {{/each}}
+  ; Save a displaced portable or test copy before setup takes its callback.
+  ReadRegStr $R7 SHCTX "Software\Classes\${MAINBINARYNAME}\shell\open\command" ""
+  StrCpy $R8 $R7 -6 1
+  ${If} $R7 == "$\"$R8$\" $\"%1$\""
+  ${AndIf} $R8 != "$INSTDIR\${MAINBINARYNAME}.exe"
+    ReadRegStr $R9 SHCTX "Software\${MAINBINARYNAME}\PortableCopies" "$R8"
+    ${If} $R9 == ""
+      WriteRegStr SHCTX "Software\${MAINBINARYNAME}\PortableCopies" "$R8" "$R8"
+    ${EndIf}
+  ${EndIf}
+  WriteRegStr SHCTX "Software\Classes\${MAINBINARYNAME}" "URL Protocol" ""
+  WriteRegStr SHCTX "Software\Classes\${MAINBINARYNAME}" "" "URL:${MAINBINARYNAME} Protocol"
+  WriteRegStr SHCTX "Software\Classes\${MAINBINARYNAME}\DefaultIcon" "" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\",0"
+  WriteRegStr SHCTX "Software\Classes\${MAINBINARYNAME}\shell\open\command" "" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\""
 
   ; Create uninstaller
   WriteUninstaller "$INSTDIR\uninstall.exe"
@@ -856,6 +833,19 @@ Function un.onInit
   ${EndIf}
 FunctionEnd
 
+!macro RemoveOwnedProtocol scheme
+  ReadRegStr $R7 SHCTX "Software\Classes\${scheme}\shell\open\command" ""
+  ${If} $R7 == "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\""
+    ${If} $R8 != ""
+    ${AndIf} ${FileExists} "$R8"
+      WriteRegStr SHCTX "Software\Classes\${scheme}\DefaultIcon" "" "$\"$R8$\",0"
+      WriteRegStr SHCTX "Software\Classes\${scheme}\shell\open\command" "" "$\"$R8$\" $\"%1$\""
+    ${Else}
+      DeleteRegKey SHCTX "Software\Classes\${scheme}"
+    ${EndIf}
+  ${EndIf}
+!macroend
+
 Section Uninstall
 
   !ifmacrodef NSIS_HOOK_PREUNINSTALL
@@ -863,21 +853,35 @@ Section Uninstall
   !endif
 
   !insertmacro RepakxtraCheckAppClosed ; repakxtra: this folder's exe only, never killed
+  Call un.ApplyOptions
 
-  ; Delete the app directory and its content from disk
-  ; Copy main executable
   Delete "$INSTDIR\${MAINBINARYNAME}.exe"
+  Delete "$INSTDIR\${MAINBINARYNAME}.exe.repakxtra-part"
   Delete "$INSTDIR\${MAINBINARYNAME}.exe.partial" ; repakxtra: what an interrupted install left
 
   ; Delete resources
   {{#each resources}}
     Delete "$INSTDIR\\{{this.[1]}}"
+    Delete "$INSTDIR\\{{this.[1]}}.repakxtra-part"
   {{/each}}
 
   ; Delete external binaries
   {{#each binaries}}
     Delete "$INSTDIR\\{{this}}"
+    Delete "$INSTDIR\\{{this}}.repakxtra-part"
   {{/each}}
+
+  ; Keep exported logs and anything the user saved here. A junction may lead outside this copy.
+  System::Call 'kernel32::GetFileAttributesW(w "$INSTDIR\Logs") i.r0'
+  IntOp $0 $0 & 0x400
+  ${If} $0 = 0
+  ${AndIf} $UpdateMode <> 1
+  ${AndIfNot} ${Silent}
+    Delete "$INSTDIR\Logs\startup.log"
+    Delete "$INSTDIR\Logs\repakx.log"
+    Delete "$INSTDIR\Logs\repakx.old.log"
+    RMDir "$INSTDIR\Logs"
+  ${EndIf}
 
   ; Delete app associations
   {{#each file_associations as |association| ~}}
@@ -886,13 +890,90 @@ Section Uninstall
     {{/each}}
   {{/each}}
 
-  ; Delete deep links
-  {{#each deep_link_protocols as |protocol| ~}}
-    ReadRegStr $R7 SHCTX "Software\Classes\\{{protocol}}\shell\open\command" ""
-    ${If} $R7 == "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\""
-      DeleteRegKey SHCTX "Software\Classes\\{{protocol}}"
+  ${If} $UpdateMode <> 1
+    ; A running copy reclaims its scheme, so the last setup to run need not own it.
+    StrCpy $R8 ""
+    !if "${PRODUCTNAME}" == "${MAINBINARYNAME}"
+      StrCpy $R6 "${MAINBINARYNAME} test"
+    !else
+      StrCpy $R6 "${MAINBINARYNAME}"
+    !endif
+    ReadRegStr $R7 SHCTX "${MANUKEY}\$R6" ""
+    ReadRegStr $R9 SHCTX "Software\Microsoft\Windows\CurrentVersion\Uninstall\$R6" "InstallLocation"
+    ${If} $R7 != ""
+    ${AndIf} $R9 == "$\"$R7$\""
+    ${AndIf} ${FileExists} "$R7\${MAINBINARYNAME}.exe"
+      StrCpy $R8 "$R7\${MAINBINARYNAME}.exe"
     ${EndIf}
-  {{/each}}
+    StrCpy $R6 0
+    ${Do}
+      EnumRegValue $R7 SHCTX "Software\${MAINBINARYNAME}\PortableCopies" $R6
+      ${If} $R7 == ""
+        ${ExitDo}
+      ${EndIf}
+      ${If} ${FileExists} "$R7"
+        ${GetFileName} "$R7" $R9
+        ReadRegStr $R5 SHCTX "Software\${MAINBINARYNAME}\PortableCopies" "$R7"
+        ${If} $R8 == ""
+          ${If} $R9 == "${MAINBINARYNAME}.exe"
+          ${OrIf} $R5 == "${MAINBINARYNAME}"
+            StrCpy $R8 $R7
+          ${Else}
+            ; Only a legacy renamed portable needs an edition check.
+            InitPluginsDir
+            File "/oname=$PLUGINSDIR\uninstall.ps1" "${CleanupSource}"
+            nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "$PLUGINSDIR\uninstall.ps1" -App "${MAINBINARYNAME}" -Product "${PRODUCTNAME}" -Install "$INSTDIR" -Mode Handler -Candidate "$R7"'
+            Pop $R5
+            Pop $R9
+            ${If} $R5 == "0"
+            ${AndIf} $R9 == "match"
+              StrCpy $R8 $R7
+            ${EndIf}
+          ${EndIf}
+        ${EndIf}
+        IntOp $R6 $R6 + 1
+      ${Else}
+        ; Prune only the uninstalled copy or a file missing on its original volume.
+        ${If} $R7 != "$INSTDIR\${MAINBINARYNAME}.exe"
+          ${GetRoot} "$R7" $R9
+          ${IfNot} ${FileExists} "$R9\*.*"
+            IntOp $R6 $R6 + 1
+            ${Continue}
+          ${EndIf}
+          ReadRegStr $R5 SHCTX "Software\${MAINBINARYNAME}\PortableCopies\Volumes" "$R7"
+          ${If} $R5 == ""
+            ${GetRoot} "$WINDIR" $R4
+          ${Else}
+            System::Call 'kernel32::GetVolumePathNameW(w R7, w .R9, i ${NSIS_MAX_STRLEN}) i.R3'
+            ${If} $R3 == 1
+              System::Call 'kernel32::GetVolumeNameForVolumeMountPointW(w R9, w .R4, i ${NSIS_MAX_STRLEN}) i.R3'
+            ${EndIf}
+            StrLen $R2 $R9
+            ${If} $R3 != 1
+              StrCpy $R4 ""
+            ${ElseIf} $R2 > 3
+              StrCpy $R4 "$R4|$R9"
+            ${EndIf}
+            StrCpy $R9 $R5
+          ${EndIf}
+          ${If} $R9 != $R4
+            IntOp $R6 $R6 + 1
+            ${Continue}
+          ${EndIf}
+        ${EndIf}
+        DeleteRegValue SHCTX "Software\${MAINBINARYNAME}\PortableCopies\Volumes" "$R7"
+        ClearErrors
+        DeleteRegValue SHCTX "Software\${MAINBINARYNAME}\PortableCopies" "$R7"
+        ${If} ${Errors}
+          ${ExitDo}
+        ${EndIf}
+      ${EndIf}
+    ${Loop}
+    DeleteRegKey /ifempty SHCTX "Software\${MAINBINARYNAME}\PortableCopies\Volumes"
+    DeleteRegKey /ifempty SHCTX "Software\${MAINBINARYNAME}\PortableCopies"
+    DeleteRegKey /ifempty SHCTX "Software\${MAINBINARYNAME}"
+    !insertmacro RemoveOwnedProtocol "${MAINBINARYNAME}"
+  ${EndIf}
 
 
   ; Delete uninstaller
@@ -905,7 +986,9 @@ Section Uninstall
 
   ; Remove shortcuts if not updating
   ${If} $UpdateMode <> 1
-    !insertmacro DeleteAppUserModelId
+    ${If} $Copies == "last"
+      !insertmacro DeleteAppUserModelId
+    ${EndIf}
 
     ; Remove start menu shortcut
     !insertmacro MUI_STARTMENU_GETFOLDER Application $AppStartMenuFolder
@@ -930,42 +1013,37 @@ Section Uninstall
       !insertmacro UnpinShortcut "$DESKTOP\${PRODUCTNAME}.lnk"
       Delete "$DESKTOP\${PRODUCTNAME}.lnk"
     ${EndIf}
+    !if "${PRODUCTNAME}" == "${MAINBINARYNAME} test"
+      !insertmacro IsShortcutTarget "$DESKTOP\${MAINBINARYNAME}test.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
+      Pop $0
+      ${If} $0 = 1
+        !insertmacro UnpinShortcut "$DESKTOP\${MAINBINARYNAME}test.lnk"
+        Delete "$DESKTOP\${MAINBINARYNAME}test.lnk"
+      ${EndIf}
+    !endif
   ${EndIf}
 
-  ; Remove registry information for add/remove programs
-  !if "${INSTALLMODE}" == "both"
+  ; repakxtra: an old uninstaller must not unregister a newer copy elsewhere.
+  ReadRegStr $R7 SHCTX "${UNINSTKEY}" "UninstallString"
+  ${If} $R7 == "$\"$INSTDIR\uninstall.exe$\""
     DeleteRegKey SHCTX "${UNINSTKEY}"
-  !else if "${INSTALLMODE}" == "perMachine"
-    DeleteRegKey HKLM "${UNINSTKEY}"
-  !else
-    DeleteRegKey HKCU "${UNINSTKEY}"
-  !endif
-
-  ; Removes the Autostart entry for ${PRODUCTNAME} from the HKCU Run key if it exists.
-  ; This ensures the program does not launch automatically after uninstallation if it exists.
-  ; If it doesn't exist, it does nothing.
-  ; We do this when not updating (to preserve the registry value on updates)
+  ${EndIf}
   ${If} $UpdateMode <> 1
-    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${PRODUCTNAME}"
+    ReadRegStr $R7 SHCTX "${MANUPRODUCTKEY}" ""
+    ${If} $R7 == "$INSTDIR"
+      DeleteRegValue SHCTX "${MANUPRODUCTKEY}" ""
+      DeleteRegValue SHCTX "${MANUPRODUCTKEY}" "Installer Language"
+      DeleteRegKey /ifempty SHCTX "${MANUPRODUCTKEY}"
+      DeleteRegKey /ifempty SHCTX "${MANUKEY}"
+    ${EndIf}
+    ReadRegStr $R7 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${PRODUCTNAME}"
+    ${If} $R7 == "$\"$INSTDIR\${MAINBINARYNAME}.exe$\""
+    ${OrIf} $R7 == "$INSTDIR\${MAINBINARYNAME}.exe"
+      DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${PRODUCTNAME}"
+    ${EndIf}
   ${EndIf}
 
-  ; Delete app data if the checkbox is selected
-  ; and if not updating
-  ${If} $DeleteAppDataCheckboxState = 1
-  ${AndIf} $UpdateMode <> 1
-    ; Clear the install location $INSTDIR from registry
-    DeleteRegKey SHCTX "${MANUPRODUCTKEY}"
-    DeleteRegKey /ifempty SHCTX "${MANUKEY}"
 
-    ; Clear the install language from registry
-    DeleteRegValue HKCU "${MANUPRODUCTKEY}" "Installer Language"
-    DeleteRegKey /ifempty HKCU "${MANUPRODUCTKEY}"
-    DeleteRegKey /ifempty HKCU "${MANUKEY}"
-
-    SetShellVarContext current
-    RmDir /r "$APPDATA\${BUNDLEID}"
-    RmDir /r "$LOCALAPPDATA\${BUNDLEID}"
-  ${EndIf}
 
   !ifmacrodef NSIS_HOOK_POSTUNINSTALL
     !insertmacro NSIS_HOOK_POSTUNINSTALL
@@ -989,9 +1067,6 @@ Function Skip
 FunctionEnd
 
 Function SkipIfPassive
-  ${IfThen} $PassiveMode = 1  ${|} Abort ${|}
-FunctionEnd
-Function un.SkipIfPassive
   ${IfThen} $PassiveMode = 1  ${|} Abort ${|}
 FunctionEnd
 

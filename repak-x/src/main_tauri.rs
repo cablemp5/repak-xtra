@@ -9129,9 +9129,13 @@ fn register_protocol_handler() -> Result<(), Box<dyn std::error::Error>> {
     use winreg::RegKey;
 
     let exe_path = std::env::current_exe()?;
-    let exe_path_str = exe_path.to_string_lossy();
-
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    register_protocol_at(&hkcu, &exe_path)
+}
+
+#[cfg(windows)]
+fn register_protocol_at(hkcu: &winreg::RegKey, exe_path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
+    let exe_path_str = exe_path.to_string_lossy();
     // repakxtra: its own scheme (Claim role's answer). repakx:// is Repak X's (its browser extension): an older
     // repakxtra pointed it here, so that is handed back by removing it when it still names this program.
     let scheme = format!(r"Software\Classes\{}", xtra_role::SCHEME);
@@ -9154,6 +9158,25 @@ fn register_protocol_handler() -> Result<(), Box<dyn std::error::Error>> {
     // Create the shell\open\command key
     let (command_key, _) = hkcu.create_subkey(format!(r"{scheme}\shell\open\command"))?;
     let command = format!("\"{}\" \"%1\"", exe_path_str);
+    // Record the edition at launch, even for renamed ZIP copies. Keep older handlers too:
+    // their only registration may be the command we are about to replace.
+    let (copies, _) = hkcu.create_subkey(format!(r"Software\{}\PortableCopies", xtra_role::SCHEME))?;
+    if let Ok(previous) = command_key.get_value::<String, _>("") {
+        if let Some(path) = previous.strip_prefix('"').and_then(|s| s.strip_suffix("\" \"%1\"")) {
+            if !path.eq_ignore_ascii_case(&exe_path_str) && path.to_ascii_lowercase().ends_with(".exe")
+                && copies.get_raw_value(path).is_err()
+            {
+                copies.set_value(path, &path)?;
+            }
+        }
+    }
+    copies.set_value(exe_path.as_os_str(), &xtra_role::SCHEME)?;
+    // Drive letters can be reassigned while a portable is unplugged.
+    if let Some(volume) = callback_volume(exe_path) {
+        if let Ok((volumes, _)) = copies.create_subkey("Volumes") {
+            let _ = volumes.set_value(exe_path.as_os_str(), &volume);
+        }
+    }
     command_key.set_value("", &command)?;
 
     info!(
@@ -9161,6 +9184,65 @@ fn register_protocol_handler() -> Result<(), Box<dyn std::error::Error>> {
         xtra_role::SCHEME, exe_path_str
     );
     Ok(())
+}
+
+#[cfg(windows)]
+fn callback_volume(path: &std::path::Path) -> Option<String> {
+    use std::os::windows::ffi::OsStrExt;
+    if !path.is_absolute() { return None; }
+    let path: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut root = vec![0u16; path.len() + 1];
+    let mut name = [0u16; 64];
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetVolumePathNameW(path: *const u16, root: *mut u16, size: u32) -> i32;
+        fn GetVolumeNameForVolumeMountPointW(root: *const u16, name: *mut u16, size: u32) -> i32;
+    }
+    // A folder mount can have a different volume from its drive letter.
+    // Inputs are terminated, both output lengths are in UTF-16 units.
+    if unsafe { GetVolumePathNameW(path.as_ptr(), root.as_mut_ptr(), root.len() as u32) } == 0
+        || unsafe { GetVolumeNameForVolumeMountPointW(root.as_ptr(), name.as_mut_ptr(), name.len() as u32) } == 0
+    {
+        return None;
+    }
+    let decode = |s: &[u16]| String::from_utf16(&s[..s.iter().position(|&c| c == 0)?]).ok();
+    let (id, mount) = (decode(&name)?, decode(&root)?);
+    Some(if mount.len() == 3 { id } else { format!("{id}|{mount}") })
+}
+
+#[cfg(all(windows, test))]
+#[test]
+fn installed_restart_remembers_a_renamed_portable() {
+    let dir = tempfile::tempdir().unwrap();
+    let portable = dir.path().join("my portable.exe");
+    let installed = dir.path().join("installed.exe");
+    std::fs::write(&portable, b"fixture").unwrap();
+    let key = format!(r"Software\CallbackTest-{}", dir.path().file_name().unwrap().to_string_lossy());
+    let user = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER);
+    struct TestKey<'a>(&'a winreg::RegKey, String);
+    impl Drop for TestKey<'_> {
+        fn drop(&mut self) { let _ = self.0.delete_subkey_all(&self.1); }
+    }
+    let (root, _) = user.create_subkey(&key).unwrap();
+    let _cleanup = TestKey(&user, key);
+    for exe in [&installed, &portable, &installed] {
+        register_protocol_at(&root, exe).unwrap();
+    }
+    let (copies, _) = root.create_subkey(format!(r"Software\{}\PortableCopies", xtra_role::SCHEME)).unwrap();
+    if let Some(volume) = callback_volume(&portable) {
+        let volumes = copies.open_subkey("Volumes").unwrap();
+        assert_eq!(volumes.get_value::<String, _>(portable.as_os_str()).unwrap(), volume);
+    }
+    let saved = copies.get_value::<String, _>(portable.as_os_str());
+    assert_eq!(saved.unwrap(), xtra_role::SCHEME);
+
+    // An older portable can be disconnected before the installed app reclaims its callback.
+    let legacy = dir.path().join("disconnected").join("old portable.exe");
+    register_protocol_at(&root, &legacy).unwrap();
+    copies.delete_value(legacy.as_os_str()).unwrap();
+    register_protocol_at(&root, &installed).unwrap();
+    let displaced: String = copies.get_value(legacy.as_os_str()).unwrap();
+    assert_eq!(displaced, legacy.to_string_lossy());
 }
 
 #[cfg(target_os = "linux")]
