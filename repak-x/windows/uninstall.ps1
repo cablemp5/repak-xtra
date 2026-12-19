@@ -22,10 +22,16 @@ function Assert-PlainPath([string]$Path) {
     }
 }
 
+function Test-AbsolutePath([string]$Path) {
+    return $Path -match '^(?:[a-z]:\\|\\\\(?![?.]\\)[^\\]+\\[^\\]+(?:\\|$))' -and
+        $Path -notmatch '(^|\\)\.\.?(\\|$)'
+}
+
 # Older portable releases only registered their command. Read the edition from the
 # Windows version resource without launching a renamed executable.
 function Test-Handler([string]$Path) {
-    if ($Path -notmatch '^[a-z]:\\.+\.exe$' -or ![IO.File]::Exists($Path)) { return $false }
+    if (!(Test-AbsolutePath $Path) -or $Path -notmatch '\.exe$') { return $false }
+    if (![IO.File]::Exists($Path)) { return $false }
     try {
         Assert-PlainPath $Path
         $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($Path)
@@ -125,15 +131,19 @@ function Get-SavedGamePaths {
             $paths += $current.Replace('/', '\')
         }
     }
-    $paths | Sort-Object -Unique
+    foreach ($entry in ($paths | Sort-Object -Unique)) {
+        # An invalid old receipt must not block cleanup at the other locations.
+        if (!(Test-AbsolutePath $entry)) { continue }
+        try { [IO.Path]::GetFullPath($entry) } catch { continue }
+    }
 }
 
 function Remove-GameFiles([string]$path) {
-    if (!$path) { return }
-    # Validate and access the game folder only when game cleanup was selected.
-    if ($path -notmatch '^(?:[a-z]:\\|\\\\(?![?.]\\)[^\\]+\\[^\\]+(?:\\|$))' -or
-        $path -match '(^|\\)\.\.?(\\|$)') { throw 'Invalid game folder' }
-    $path = [IO.Path]::GetFullPath($path)
+    # Only touch the game drive when game cleanup was selected.
+    if (![IO.Directory]::Exists([IO.Path]::GetPathRoot($path))) {
+        $script:result = 'unavailable'
+        return
+    }
     $mods = $path
     if ($path -match '^(?<mods>.+\\~mods)(?:\\|$)') { $mods = $Matches.mods }
     $folder = Join-Path $mods '.repakxtra-builtin'
@@ -158,7 +168,7 @@ function Remove-GameFiles([string]$path) {
 }
 
 function Remove-SavedData {
-    if (!$Game) {
+    if (!$Game -or $result -ne 'ok') {
         # Keep deferred game locations even if a reinstall selects a different folder.
         $paths = @(Get-SavedGamePaths)
         if ($paths.Count) {
@@ -185,7 +195,7 @@ function Remove-SavedData {
         Remove-OwnedFile (Join-Path $store $name)
     }
     # A later game cleanup still needs the built-in receipts if game files were kept.
-    if ($Game) {
+    if ($Game -and $result -eq 'ok') {
         Remove-OwnedFile (Join-Path $store 'repakxtra-builtins.json')
         Remove-OwnedFile (Join-Path $store 'repakxtra-builtins.json.tmp')
     }
@@ -201,11 +211,12 @@ try {
     $created = $false
     $lock = [Threading.Mutex]::new($true, "$profileId-sim", [ref]$created)
     if (!$created -or [Diagnostics.Process]::GetProcessesByName('Marvel-Win64-Shipping').Length) { throw 'In use' }
+    $result = 'ok'
     if ($Game) { foreach ($path in (Get-SavedGamePaths)) { Remove-GameFiles $path } }
-    if ($Game -and $Mode -eq 'last') { Remove-OwnedFile $gameReceipt }
+    if ($Game -and $Mode -eq 'last' -and $result -eq 'ok') { Remove-OwnedFile $gameReceipt }
     if ($Data) { Remove-SavedData }
     Remove-EmptyFolder $store
-    [Console]::Write('ok')
+    [Console]::Write($result)
 } catch {
     [Console]::Error.WriteLine("Cleanup stopped at line $($_.InvocationInfo.ScriptLineNumber).")
     exit 1

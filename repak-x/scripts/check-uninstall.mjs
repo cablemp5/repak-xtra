@@ -134,6 +134,13 @@ try {
   put(join(store, 'repakxtra-state.json'), { game_path: mods.replaceAll('\\', '/') })
   assert.equal(check('last', 0, 1), 'ok')
   assert(exists(own) && exists(built) && !exists(join(store, 'repakxtra-state.json')))
+  // Simulate a disconnected drive without mounting anything or contacting a share.
+  const offline = script.replace('[IO.Path]::GetPathRoot($path)', () => "([IO.Path]::Combine($PSScriptRoot, 'disconnected'))")
+  put(file, offline)
+  assert.equal(check('last', 1, 1), 'unavailable')
+  assert(exists(built) && exists(own) && read(savedPath, 'utf8') === mods)
+  put(file, script)
+  put(savedPath, [mods, 'C:\\Games\\..\\old', 'not a path'].join('\n'))
   put(customBuilt)
   put(join(store, 'repakxtra-state.json'), { game_path: customMods })
   assert.equal(check('last', 1, 1), 'ok')

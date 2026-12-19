@@ -81,7 +81,10 @@ Function un.ApplyOptions
   ${OrIf} $DataChoice = 1
     StrCpy $R5 $Copies
     Call un.RunCleanup
-    ${If} $R6 != "0"
+    ${If} $R6 == "0"
+    ${AndIf} $R7 == "unavailable"
+      MessageBox MB_ICONEXCLAMATION|MB_OK "A game drive or network share was unavailable. Setup kept the cleanup records so a later uninstall can retry."
+    ${ElseIf} $R6 != "0"
     ${OrIf} $R7 != "ok"
       MessageBox MB_ICONEXCLAMATION|MB_OK "Cleanup could not finish. Close both editions and the game, check your files, and run Uninstall again. Some selected files may already be gone."
       SetErrorLevel 2
