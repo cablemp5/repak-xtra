@@ -91,13 +91,13 @@ type SettingsPanelProps = {
   onCheckForUpdates: () => void;
   onViewChangelog: () => void;
   isCheckingUpdates: boolean;
-  onReplayTour: () => void;
+  onGuides: () => void;
   onOpenShortcuts: () => void;
   page?: CategoryId | null; // repakxtra: the page it opens at (custom/showInLibrary.ts openSettings)
 };
 
 
-export default function SettingsPanel({ page, settings, onSave, onClose, theme, setTheme, accentColor, setAccentColor, gamePath, foundGamePath, onUseFoundGamePath, onKeepGamePath, onAutoDetectGamePath, onBrowseGamePath, onSetGamePath, isGamePathLoading, setParallelProcessing, onCheckForUpdates, onViewChangelog, isCheckingUpdates, onReplayTour, onOpenShortcuts }: SettingsPanelProps) {
+export default function SettingsPanel({ page, settings, onSave, onClose, theme, setTheme, accentColor, setAccentColor, gamePath, foundGamePath, onUseFoundGamePath, onKeepGamePath, onAutoDetectGamePath, onBrowseGamePath, onSetGamePath, isGamePathLoading, setParallelProcessing, onCheckForUpdates, onViewChangelog, isCheckingUpdates, onGuides, onOpenShortcuts }: SettingsPanelProps) {
   const alert = useAlert();
   const [activeCategory, setActiveCategory] = useState<CategoryId>(page ?? 'general');
   const focus = useDialogFocus(); // repakxtra
@@ -551,11 +551,11 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
                   <div className="setting-group">{/* repakxtra: a label, a gray note and a button per row, like the other sections */}
                     <div className="xs-row">
                       <div className="xs-text">
-                        <span className="xs-label">App tour</span>
-                        <span className="setting-subtext">A short walk through the main screens and features.</span>
+                        <span className="xs-label">Guides</span>
+                        <span className="setting-subtext">Short demos for installing mods, previews and tools.</span>
                       </div>
-                      <button onClick={onReplayTour} className="action-btn" title="Replay the onboarding tour">
-                        <GraduationCap size={16} aria-hidden="true" /> Replay tour
+                      <button onClick={onGuides} className="action-btn" title="Open Guides">
+                        <GraduationCap size={16} aria-hidden="true" /> Open Guides
                       </button>
                     </div>
                     <div className="xs-row">

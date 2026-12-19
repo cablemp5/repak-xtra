@@ -28,6 +28,7 @@ const PREFS: { key: string; label: string; on?: boolean; group?: 'header' | 'mod
   { key: 'broken', label: 'Broken and May crash warnings, and the Problems tab (B)', on: true, group: 'warn' },
   { key: 'ban-risk', label: 'Ban risk badge on mods that match what Marvel Rivals bans', on: true, group: 'warn' },
   { key: 'conflicts', label: 'Conflict warnings, the badge, and the count on Check conflicts (Shift+C)', on: true, group: 'warn' },
+  { key: 'automatic-previews', label: 'Automatic previews', on: true },
   { key: 'quick-organize', label: 'Show Quick Organize when dropping files on the window' }, // shown under Installing mods
   { key: 'new-strip', label: 'New this week on the Loadouts screen' }, // off by default (NewStripPref)
   { key: 'library-sections', label: 'Group mods by loadout (G)' }, // off by default (SectionsPref, librarySections.tsx)
@@ -359,6 +360,11 @@ export function InstallingSection() {
     <div className="setting-section">
       <h3>Installing mods</h3>
       <div className="setting-group">
+        <div className="setting-item">
+          <Checkbox checked={isOn('automatic-previews')} onChange={(on: boolean) => setPref('automatic-previews', on)}>
+            <span>Generate previews for new loadouts automatically</span>
+          </Checkbox>
+        </div>
         <div className="setting-item">
           <Checkbox checked={installsPlain()} onChange={(checked: boolean) => update(PLAIN_INSTALL_KEY, checked ? '1' : '0')}>
             <span>Install mods without a loadout by default (classic Repak X installer)</span>

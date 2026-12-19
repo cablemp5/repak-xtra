@@ -340,10 +340,10 @@ function finish(ok: boolean) {
     const stale = [...runPaths].filter(([k]) => run.setResult === 'failed' || outcome.get(k) === FAILED).map(([, p]) => p).filter(p => verdictOf(p)?.kind === 'vfx')
     failureListeners.forEach(f => f({ name: run.name, failed, setFailed: run.setResult === 'failed', stale }))
   }
-  play(run.busy ? 'warning' : stoppedEarly ? 'close' : run.made && !failed && run.setResult !== 'failed' ? 'ready' : run.made ? 'warning' : 'error')
+  if (!run.quiet) play(run.busy ? 'warning' : stoppedEarly ? 'close' : run.made && !failed && run.setResult !== 'failed' ? 'ready' : run.made ? 'warning' : 'error')
   // a run that went through teaches this PC's time per mod (KO prompts and unchanged mods take no time: they count too)
   if (ok && !stopped && !run.busy && run.total > 0 && run.made + run.none > 0) { const ms = (Date.now() - runStart) / run.total; if (ms >= 2000) learn('preview', ms) } // under 2 s a mod: kept unchanged, not rendered
-  if (!run.busy) { batchDone++; batchMods += run.total }
+  if (!run.busy && !run.quiet) { batchDone++; batchMods += run.total }
   settle()
 }
 /** After a run: the saved previews read again (a redraw waits for them) and the next queued job. */
@@ -782,7 +782,7 @@ function redrawRefused(job: QueuedJob) {
 /** renders now or queues behind the running job; returns the reason it could not start, or null when started or queued */
 export const generatePreviews = (job: Job): Promise<string | null> => {
   const q: QueuedJob = { ...job, id: jobId(job) }
-  if (active && run.redraw) { // the redraw gives way: it ends now, keeping its old preview, and this job starts next
+  if (active && (run.redraw || (run.quiet && !job.quiet))) { // deliberate requests take priority over background work
     if (!queue.some(x => x.id === q.id)) queue.unshift(q)
     if (!run.stopping) { run.stopping = true; invoke('cancel_mod_previews').catch(() => undefined) }
     notify()
@@ -805,6 +805,12 @@ export const generatePreviews = (job: Job): Promise<string | null> => {
 
 /** A start that was refused or threw: this job and everything queued behind it get the reason; nothing else starts. */
 const refuse = (job: Job, reason: string) => {
+  if (job.quiet) {
+    active = false
+    pending.clear()
+    settle()
+    return reason
+  }
   leftPending = unfinished()
   active = false
   batchStart = 0; batchMods = 0 // a retry's wait is not the batch's pace
@@ -812,7 +818,7 @@ const refuse = (job: Job, reason: string) => {
   pending.clear()
   for (const j of [job, ...queue]) keysOf(j).forEach(k => outcome.set(k, reason))
   queue.length = 0
-  run.summary = job.quiet ? '' : reason
+  run.summary = reason
   notify()
   return reason
 }
@@ -892,6 +898,40 @@ const startNext = () => {
   while (!active && (next = queue.shift())) start(next)
 }
 
+/** Reserve an unpublished loadout id until the matching pak has actually landed. */
+export function prepareInstallPreview(path: string) {
+  const id = crypto.randomUUID()
+  const set = previewSetKey(id)
+  let committed = false
+  const pending = () => (active && run.set === set) || queue.some(j => j.set === set)
+  const after = (done: () => void) => {
+    if (!pending()) return done()
+    const off = subscribe(() => { if (!pending()) { off(); done() } })
+  }
+  let discarded = false
+  const stopAtStart = stopVersion
+  queueMicrotask(() => {
+    if (!discarded) void generatePreviews({ paths: [path], set, name: nameKey(path), quiet: true })
+  })
+  const discard = () => {
+    if (discarded) return
+    discarded = true
+    unqueue(set)
+    after(() => dropLoadoutPreviews([set]))
+  }
+  return {
+    id, path,
+    commit: () => { committed = true },
+    cancel: () => { if (!committed) discard() },
+    discard,
+    finish: (retry: () => void) => after(() => {
+      void syncPreviewList().then(() => {
+        if (stopAtStart === stopVersion && !hasPreview(set) && !hasPreview(nameKey(path)) && loadoutOf(set)) retry()
+      })
+    }),
+  }
+}
+
 /** once its combined render lands the card is done; mods it does not show (emotes, UI, sound) run on without this card's steps */
 export function usePreviewState(set: string) {
   usePreviewVersion()
@@ -934,7 +974,7 @@ const previewLeft = (now = Date.now()) => {
 /** The run going now and how many wait behind it (Home's status line); null when idle. */
 export function usePreviewBatch() {
   usePreviewVersion()
-  if (!running()) return null
+  if (!running() || run.quiet) return null
   return { name: run.name, done: doneOf(), total: run.total, left: queue.length, leftText: queuedText(), stopping: run.stopping,
     job: batchDone + 1, jobs: batchDone + 1 + queue.length, timeLeft: run.stopping ? '' : leftText(previewLeft()) }
 }
@@ -969,7 +1009,8 @@ export async function generateAllLoadouts(loadouts: LoadoutList, mods: { path: s
 
 /** Stops the run now (the generator is ended mid-render) and drops everything queued behind it. */
 export const stopPreviews = () => stop()
-const stop = () => { leftPending = null; queue.length = 0; run.stopping = true; notify(); invoke('cancel_mod_previews').catch(() => undefined) }
+let stopVersion = 0
+const stop = () => { stopVersion++; leftPending = null; queue.length = 0; run.stopping = true; notify(); invoke('cancel_mod_previews').catch(() => undefined) }
 const unqueue = (id: string) => {
   const i = queue.findIndex(q => q.id === id)
   if (i >= 0) { queue.splice(i, 1); notify() }

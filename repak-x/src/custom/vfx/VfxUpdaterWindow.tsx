@@ -1,3 +1,4 @@
+import { ToolHint } from '../Guides'
 import { APP_NAME } from '../edition'
 // repakxtra: the VFX Updater window; mods that need an update come first, ticked, so a game update is one press of Update
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
@@ -1186,6 +1187,7 @@ export function VfxUpdaterPanel() {
 
   return (
     <div className="vf-panel">
+      <ToolHint topic="updater" />
       <div className="vf-body">
         <div className="lp-filters vf-filters">
           {/* always there, while the folder is read and while mods update too, so the bar never appears or goes under the pointer */}

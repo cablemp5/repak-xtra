@@ -32,6 +32,7 @@ export type Loadout = {
   captionBlur?: boolean
   captionDark?: boolean
   captureRev?: number     // an in-game capture, stored apart from its own image (loadoutMedia.ts under captureKey(id))
+  previewAlias?: [string, string] // a preview begun before install names the source pak, which Install can normalize
   cover?: Cover           // which of its pictures its card shows (the page's Cover switch); unset: the first it has
   edited?: number         // when it was made or last changed by hand (ms), for "most recent first" lists; unset: before this existed
 }

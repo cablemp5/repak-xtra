@@ -49,7 +49,10 @@ const rank = (c?: string | null) => { const i = TYPE_ORDER.indexOf(c ?? ''); ret
 type Slide = { key: string; label: string; older?: boolean; keys?: string[] }
 function usePreviewSlides(p: LoadoutProps, l: Loadout, visible: boolean): [Slide[], string[]] {
   const set = previewSetKey(l.id)
-  const info = useCovers(set, visible)
+  const original = useCovers(set, visible)
+  const alias = l.previewAlias
+  const info = alias && original?.members?.length === 1 && original.members[0] === alias[0]
+    ? { members: [alias[1]], covers: original.covers.map(k => k === alias[0] ? alias[1] : k) } : original
   if (!visible) return [[], []]
   const byKey = modsByKey(p.mods)
   // Previews are cached by name (nameKey), not by member key: each member's preview is its mod's, by that mod's name

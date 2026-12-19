@@ -1,3 +1,4 @@
+import { modsRoot } from './loadoutIdentity'
 // repakxtra: Home: loadouts as cards, grouped, where a card's switch turns only its own mods on or off
 import { type CSSProperties, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -706,8 +707,10 @@ function LoadoutsHome(p: LoadoutProps) {
         {loadouts.length === 0 && (
           <div className="lo-first-run">
             <h3>No loadouts yet</h3>
-            <p>A loadout is a set of mods you switch on and off together, like one look, one VFX color, or one hero's full set of mods.</p>
+            <p>{!modsRoot() ? 'Set up Marvel Rivals before adding your first mod.' : p.mods.length ? 'A loadout lets you switch a group of mods on or off together.' : 'Drop a mod file here, then choose Install and save loadout.'}</p>
             <div className="lo-first-actions">
+              {!modsRoot() ? <button type="button" className="lo-text-btn is-primary" onClick={() => window.dispatchEvent(new Event('repakxtra-first-run'))}>Set up mods</button>
+                : !p.mods.length && <button type="button" className="lo-text-btn" onClick={() => window.dispatchEvent(new Event('repakxtra-guides'))}>Show me how</button>}
               {/* repakxtra: with mods and no loadouts, Smart loadouts makes them all at once: the first thing to offer */}
               {p.mods.length > 0 && (
                 <button type="button" className="lo-text-btn is-primary" onClick={() => setSmart(true)}>
@@ -720,7 +723,7 @@ function LoadoutsHome(p: LoadoutProps) {
                   <ListChecks size={14} /> Make one from the {plural(p.mods.filter(m => m.enabled).length, 'mod')} that {p.mods.filter(m => m.enabled).length === 1 ? 'is' : 'are'} on now
                 </button>
               )}
-              <button type="button" className={`lo-text-btn${p.mods.length ? '' : ' is-primary'}`} onClick={createEmpty}><Plus size={14} /> Start an empty one</button>
+              <button type="button" className={`lo-text-btn${p.mods.length || !modsRoot() ? '' : ' is-primary'}`} onClick={createEmpty}><Plus size={14} /> Start an empty one</button>
             </div>
           </div>
         )}
