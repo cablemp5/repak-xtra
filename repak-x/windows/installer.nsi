@@ -915,10 +915,21 @@ Section Uninstall
       ${If} ${FileExists} "$R7"
         ${GetFileName} "$R7" $R9
         ReadRegStr $R5 SHCTX "Software\${MAINBINARYNAME}\PortableCopies" "$R7"
-        ${If} $R9 == "${MAINBINARYNAME}.exe"
-        ${OrIf} $R5 == "${MAINBINARYNAME}"
-          ${If} $R8 == ""
+        ${If} $R8 == ""
+          ${If} $R9 == "${MAINBINARYNAME}.exe"
+          ${OrIf} $R5 == "${MAINBINARYNAME}"
             StrCpy $R8 $R7
+          ${Else}
+            ; Only a legacy renamed portable needs an edition check.
+            InitPluginsDir
+            File "/oname=$PLUGINSDIR\uninstall.ps1" "${CleanupSource}"
+            nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "$PLUGINSDIR\uninstall.ps1" -App "${MAINBINARYNAME}" -Product "${PRODUCTNAME}" -Install "$INSTDIR" -Mode Handler -Candidate "$R7"'
+            Pop $R5
+            Pop $R9
+            ${If} $R5 == "0"
+            ${AndIf} $R9 == "match"
+              StrCpy $R8 $R7
+            ${EndIf}
           ${EndIf}
         ${EndIf}
         IntOp $R6 $R6 + 1

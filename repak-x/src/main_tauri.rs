@@ -9189,13 +9189,17 @@ fn installed_restart_remembers_a_renamed_portable() {
     std::fs::write(&portable, b"fixture").unwrap();
     let key = format!(r"Software\CallbackTest-{}", dir.path().file_name().unwrap().to_string_lossy());
     let user = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER);
+    struct TestKey<'a>(&'a winreg::RegKey, String);
+    impl Drop for TestKey<'_> {
+        fn drop(&mut self) { let _ = self.0.delete_subkey_all(&self.1); }
+    }
     let (root, _) = user.create_subkey(&key).unwrap();
+    let _cleanup = TestKey(&user, key);
     for exe in [&installed, &portable, &installed] {
         register_protocol_at(&root, exe).unwrap();
     }
     let copies = root.open_subkey(format!(r"Software\{}\PortableCopies", xtra_role::SCHEME)).unwrap();
     let saved = copies.get_value::<String, _>(portable.as_os_str());
-    user.delete_subkey_all(key).unwrap();
     assert_eq!(saved.unwrap(), xtra_role::SCHEME);
 }
 

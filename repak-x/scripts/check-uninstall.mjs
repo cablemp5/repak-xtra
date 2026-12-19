@@ -41,8 +41,9 @@ function drop(path) {
   execFileSync('reg.exe', ['delete', (path ? hive + '\\' + path : hive), '/f', '/reg:64'])
 }
 function check(mode = 'Check', game = 0, data = 0, fail = false) {
+  const candidate = mode === 'Handler' ? ['-Candidate', portable] : []
   const result = spawnSync(exists(wow) ? wow : 'powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned', '-File', file,
-    '-App', app, '-Product', app, '-Install', install, '-Mode', mode, '-Game', game, '-Data', data],
+    '-App', app, '-Product', app, '-Install', install, '-Mode', mode, ...candidate, '-Game', game, '-Data', data],
   { encoding: 'utf8', timeout: 30000 })
   assert.equal(result.status, fail ? 1 : 0, result.stdout + result.stderr)
   return result.stdout
@@ -71,6 +72,15 @@ try {
   put(custom)
   put(media)
   put(portable)
+  assert.equal(check('Handler'), '')
+  // Windows version metadata still identifies a renamed portable from before launch tracking.
+  const compiler = join(process.env.SystemRoot, 'Microsoft.NET', 'Framework', 'v4.0.30319', 'csc.exe')
+  if (exists(compiler)) {
+    const source = join(root, 'version.cs')
+    put(source, `using System.Reflection; [assembly: AssemblyTitle("${app}")] [assembly: AssemblyProduct("${app}")] [assembly: AssemblyFileVersion("1.0.0.0")]`)
+    execFileSync(compiler, ['/nologo', '/target:library', '/out:' + portable, source], { cwd: root })
+    assert.equal(check('Handler'), 'match')
+  }
   put(snapshot, { at: 10, data: { 'repakxtra.loadouts': loadouts } })
   put(built, { 'skip-intro-movies': { built_for: '123', on: true } })
   assert.equal(check(), 'last')
@@ -111,10 +121,23 @@ try {
   check('last', 0, 1, true)
   assert(exists(outside) && exists(snapshot))
   unlinkSync(join(store, 'previews'))
+  const savedPath = join(store, 'managed-game-path.txt')
+  const network = '\\\\server\\share\\Mods'
+  put(join(store, 'repakxtra-state.json'), { game_path: network })
+  assert.equal(check('last', 0, 1), 'ok')
+  assert.deepEqual(read(savedPath, 'utf8').split(/\r?\n/).sort(), [network, mods].sort())
+  assert(!exists(media) && exists(own))
+  unlinkSync(savedPath) // never touch the network in the game test
+  put(join(store, 'repakxtra-state.json'), '{"game_path":')
+  assert.equal(check('last', 0, 1), 'ok')
+  assert(!exists(savedPath))
+  put(join(store, 'repakxtra-state.json'), { game_path: mods.replaceAll('\\', '/') })
   assert.equal(check('last', 0, 1), 'ok')
   assert(exists(own) && exists(built) && !exists(join(store, 'repakxtra-state.json')))
+  put(customBuilt)
+  put(join(store, 'repakxtra-state.json'), { game_path: customMods })
   assert.equal(check('last', 1, 1), 'ok')
-  assert(!exists(join(store, 'managed-game-path.txt')))
+  assert(!exists(savedPath) && !exists(customBuilt))
   assert(exists(migration) && !exists(snapshot + '.tmp'))
   assert(!exists(cache) && !exists(own) && !exists(media) && !exists(snapshot))
   assert(exists(custom) && exists(portable) && exists(join(web, 'repakxtra-carried-over')))

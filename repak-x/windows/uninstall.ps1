@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory)][string]$App,
     [Parameter(Mandatory)][string]$Product,
     [Parameter(Mandatory)][string]$Install,
-    [ValidateSet('Check','last','other')][string]$Mode = 'Check',
+    [ValidateSet('Check','last','other','Handler')][string]$Mode = 'Check',
+    [string]$Candidate,
     [int]$Game = 0, [int]$Data = 0
 )
 $ErrorActionPreference = 'Stop'
@@ -19,6 +20,22 @@ function Assert-PlainPath([string]$Path) {
         catch [IO.DirectoryNotFoundException] { continue }
         if ($attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Linked path' }
     }
+}
+
+# Older portable releases only registered their command. Read the edition from the
+# Windows version resource without launching a renamed executable.
+function Test-Handler([string]$Path) {
+    if ($Path -notmatch '^[a-z]:\\.+\.exe$' -or ![IO.File]::Exists($Path)) { return $false }
+    try {
+        Assert-PlainPath $Path
+        $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($Path)
+        return $info.ProductName -eq $App -and $info.FileDescription -eq $App
+    } catch { return $false }
+}
+
+if ($Mode -eq 'Handler') {
+    if (Test-Handler $Candidate) { [Console]::Write('match') }
+    exit 0
 }
 
 function Get-Copies {
@@ -48,7 +65,7 @@ function Get-Copies {
         foreach ($path in $known.GetValueNames()) {
             if ($path -eq $exe -or ![IO.File]::Exists($path)) { continue }
             $leaf = [IO.Path]::GetFileName($path)
-            if ($name -eq $App -and $known.GetValue($path) -eq $App) { return 'same' }
+            if ($name -eq $App -and ($known.GetValue($path) -eq $App -or (Test-Handler $path))) { return 'same' }
             if ($leaf -eq "$App.exe" -or ($name -eq $App -and $leaf -notmatch '^repakx[a-z]+\.exe$')) { return 'same' }
             $other = 'other'
         }
@@ -95,21 +112,28 @@ function Remove-EmptyFolder([string]$Path) {
 
 $gameReceipt = Join-Path $store 'managed-game-path.txt'
 
-function Get-GamePath {
+function Get-SavedGamePaths {
     $state = Join-Path $store 'repakxtra-state.json'
     Assert-PlainPath $state
     Assert-PlainPath $gameReceipt
-    $path = if ([IO.File]::Exists($state)) { ([IO.File]::ReadAllText($state) | ConvertFrom-Json).game_path }
-    if (!$path -and [IO.File]::Exists($gameReceipt)) { $path = [IO.File]::ReadAllText($gameReceipt) }
-    if (!$path) { return }
-    $path = $path.Replace('/', '\')
-    if ($path -notmatch '^[a-z]:\\' -or $path -match '(^|\\)\.\.?(\\|$)') { throw 'Invalid game folder' }
-    return [IO.Path]::GetFullPath($path)
+    $paths = @()
+    if ([IO.File]::Exists($gameReceipt)) { $paths += [IO.File]::ReadAllLines($gameReceipt) }
+    if ([IO.File]::Exists($state)) {
+        try { $current = ([IO.File]::ReadAllText($state) | ConvertFrom-Json).game_path }
+        catch { if ($Game) { throw } else { $current = $null } }
+        if ($current -is [string] -and $current -and $current -notmatch '[\r\n]') {
+            $paths += $current.Replace('/', '\')
+        }
+    }
+    $paths | Sort-Object -Unique
 }
 
-function Remove-GameFiles {
-    $path = Get-GamePath
+function Remove-GameFiles([string]$path) {
     if (!$path) { return }
+    # Validate and access the game folder only when game cleanup was selected.
+    if ($path -notmatch '^(?:[a-z]:\\|\\\\(?![?.]\\)[^\\]+\\[^\\]+(?:\\|$))' -or
+        $path -match '(^|\\)\.\.?(\\|$)') { throw 'Invalid game folder' }
+    $path = [IO.Path]::GetFullPath($path)
     $mods = $path
     if ($path -match '^(?<mods>.+\\~mods)(?:\\|$)') { $mods = $Matches.mods }
     $folder = Join-Path $mods '.repakxtra-builtin'
@@ -135,11 +159,11 @@ function Remove-GameFiles {
 
 function Remove-SavedData {
     if (!$Game) {
-        # Retain only the location needed to remove managed game files on a later uninstall.
-        $path = Get-GamePath
-        if ($path) {
+        # Keep deferred game locations even if a reinstall selects a different folder.
+        $paths = @(Get-SavedGamePaths)
+        if ($paths.Count) {
             Remove-OwnedFile $gameReceipt
-            [IO.File]::WriteAllText($gameReceipt, $path)
+            [IO.File]::WriteAllText($gameReceipt, ($paths -join [Environment]::NewLine))
         }
     }
     foreach ($name in 'hero','previews','preview-kit','usmap','mod-class-listings','builtin-cache') {
@@ -177,7 +201,7 @@ try {
     $created = $false
     $lock = [Threading.Mutex]::new($true, "$profileId-sim", [ref]$created)
     if (!$created -or [Diagnostics.Process]::GetProcessesByName('Marvel-Win64-Shipping').Length) { throw 'In use' }
-    if ($Game) { Remove-GameFiles }
+    if ($Game) { foreach ($path in (Get-SavedGamePaths)) { Remove-GameFiles $path } }
     if ($Game -and $Mode -eq 'last') { Remove-OwnedFile $gameReceipt }
     if ($Data) { Remove-SavedData }
     Remove-EmptyFolder $store
