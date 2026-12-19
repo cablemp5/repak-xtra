@@ -48,7 +48,7 @@ export default function WelcomeIntro({ onNext, onSkip }: { onNext: () => void; o
   return (
     <div className="fr-cover">
       <div className="fr-art" aria-hidden="true">
-        <img src={grape} alt="" />
+        <img src={magik} alt="" />
         <img src={phoenix} alt="" />
         <img src={esu} alt="" />
       </div>

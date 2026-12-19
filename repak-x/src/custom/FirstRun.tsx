@@ -134,13 +134,15 @@ function FirstMod({ mods, details, addFiles, finish }: { mods: Mod[]; details?: 
     <>
       <div className="wi-head">
         <h2 className="wi-title" id="fr-title">{count ? `${plural(count, 'mod')} found` : 'Add your first mod'}</h2>
-        <p className="wi-lede">{count ? (canGroup ? 'Review suggested loadouts or go straight to your mods.' : 'Your mods are already here. Go to Loadouts or add another mod.') : 'Drop the file here or choose it below. Review the mod, then click Install.'}</p>
+        <p className="wi-lede">{count ? (canGroup ? 'Review suggested loadouts or go straight to Loadouts.' : 'Your mods are already here. Go to Loadouts or add another mod.') : 'Drop the file here or choose it below. Review the mod, then click Install.'}</p>
       </div>
       <div className="modal-body fr-body ob-choices">
         {canGroup ? <Choice onClick={sort} stage={<Smart f={{ smart, shots }} />} title="Smart loadouts" text="Review suggested groups and keep the ones you want." />
           : <Choice onClick={() => void openUrl(NEXUS)} stage={<img className="ob-nexus" src={nexusBanner} alt="" />} title="Browse Nexus Mods" text="Download a mod in your browser, then come back here." />}
         <Choice onClick={addFiles} stage={<Upload className="ob-upload" size={38} strokeWidth={1.5} />} title="Choose a file" text="Pick a .zip, .rar, .7z or .pak file. No need to unzip it." />
-        <p className="fr-hint">{auto ? 'After installation, supported previews appear in Loadouts.' : 'Automatic previews are off. You can generate previews in Loadouts.'}</p>
+        <p className="fr-hint">{!available ? 'Previews are unavailable. You can still install and use mods.' : auto
+          ? 'Save a loadout to switch the mod on or off and see its preview when available.'
+          : 'Automatic previews are off. You can generate previews in Loadouts.'}</p>
       </div>
     </>
   )
@@ -156,7 +158,7 @@ function Sounds() {
         <p>Choose a sound pack and try it below.</p>
         <div className="ob-sound-list" role="radiogroup" aria-label="Sound pack">
           {(['off', ...SOUND_PACKS] as const).map(pack => { const [name, about, Icon] = PACK[pack]; return (
-            <button key={pack} type="button" role="radio" aria-checked={choice === pack}
+            <button key={pack} type="button" role="radio" title={about} aria-checked={choice === pack}
               onClick={() => { setSoundChoice(pack); if (pack !== 'off') cue('select') }}>
               <span><Icon size={15} aria-hidden="true" />{name}</span><small>{about}</small>
             </button>

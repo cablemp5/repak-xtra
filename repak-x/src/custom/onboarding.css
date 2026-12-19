@@ -118,12 +118,6 @@
 /* a brighter edge keeps the outlined button reading as the same 32px as the blue one beside it */
 .ob-pref-action .lo-text-btn:not(.is-working) { border-color: rgba(255, 255, 255, 0.14) !important; }
 .ob-ok { display: inline-flex; align-items: center; gap: 6px; height: 32px; font-size: var(--fs-body); font-weight: 600; color: #3ecf6e; }
-.ob-pref-text .fr-admin { display: flex; align-items: center; gap: 6px; font-size: var(--fs-small); color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.fr-admin svg { flex: none; color: #f5a524; }   /* the app's warning amber: a heads-up, on the icon only */
-.ob-pref-text .fr-admin.is-waiting { color: #f5a524; }   /* Windows is asking now: the whole line */
-.ob-pref .su-track { margin: 4px 0 0; }
-.ob-pref:not(:has(.ob-pref-action)) .ob-pref-text { padding-bottom: 18px; }   /* room under the progress bar while the button is away */
-.ob-pref-text li { overflow-wrap: anywhere; }   /* a problem naming a long path wraps inside the card */
 .ob-choice:disabled { cursor: default; opacity: 0.5; }
 .ob-choice:disabled:hover { border-color: var(--panel-border); }
 
@@ -149,7 +143,7 @@
 .ob-seg button[aria-checked="true"] { color: var(--text-primary); background: rgba(255, 255, 255, 0.07); font-weight: 600; }
 .app .ob-seg button:focus-visible { outline: none !important; color: var(--text-primary); }   /* no loud ring: focus reads like hover */
 
-/* each pack says what it sounds like, so picking needs no listening */
+/* Preferences and sound samples */
 .ob-prefs { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 32px; padding-block: 8px; }
 .ob-options { display: flex; flex-direction: column; justify-content: center; }
 .ob-pref { display: flex; gap: 16px; align-items: center; justify-content: space-between; padding: 19px 0; }
@@ -216,6 +210,7 @@ html[data-motion="off"] :is(.ob-tree li, .ob-spin, .ob-pop) { animation: none !i
 .fr-cover { min-height: min(430px, 63vh); position: relative; display: flex; align-items: center; overflow: auto; }
 .fr-art { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
 .fr-art img { position: absolute; height: 132%; width: 47%; object-fit: contain; object-position: center top; top: 9%; left: 34%; mask-image: linear-gradient(90deg, transparent 4%, black 27%); filter: brightness(.78); }
+.fr-art img:first-child { left: 29%; }
 .fr-art img:nth-child(2) { left: 65%; top: 4%; }
 .fr-art img:nth-child(3) { height: 145%; left: 47%; top: 16%; filter: none; }
 .fr-art::after { content: ''; position: absolute; inset: 0; background: linear-gradient(0deg, var(--bg-dark), transparent 23%); }
@@ -254,7 +249,11 @@ html[data-motion="off"] :is(.ob-tree li, .ob-spin, .ob-pop) { animation: none !i
 .fr-files code { display: block; margin-top: 6px; font-size: var(--fs-small); }
 .fr-files strong { display: block; color: var(--text-primary); font: 500 var(--fs-body) var(--font-primary); margin-bottom: 8px; }
 .fr-setup:has(.fr-current) { min-height: calc(min(430px, 63vh) + 69px); }
-.fr-setup .ins-rows { margin-top: 22px; }
+.fr-setup .ins-rows { display: grid; grid-auto-rows: 1fr; grid-template-columns: minmax(0, 1fr); margin-top: 22px; }
+.fr-setup .ins-rows > li { display: grid; min-width: 0; }
+.fr-setup .ins-rows > li:first-child { border-top: 1px solid transparent; }
+.fr-setup .ins-path { font-size: var(--fs-small); white-space: normal; overflow-wrap: anywhere; line-height: 1.4; }
+.fr-setup .fr-copy > p { max-width: 345px; }
 .fr-copy:has(.ins-rows) + .fr-examples { left: 50%; }
 .fr-setup .ins-rows .ins-row { height: auto !important; min-height: 64px !important; padding: 10px 14px !important; }
 .fr-current { margin-top: 24px; }
