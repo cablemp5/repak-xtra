@@ -103,6 +103,8 @@ export type VfxReport = {
 }
 
 export type FixOptions = {
+  batch?: ExtractQueue
+  nextMod?: string
   modPath: string
   /** The selected main file when the caller knows it. Safety turns off this copy. */
   mainPath?: string
@@ -226,6 +228,45 @@ if (import.meta.env.DEV) {
 const neverTouch = async (path: string) => {
   const state = (await neverStates([path])).get(path)
   return state === 'never' ? true : state === 'ordinary' ? false : null
+}
+
+const freshId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+const discard = (runId: string) => invoke('xtra_vfx_run_done', { runId }).catch(() => {})
+
+async function prepare(o: FixOptions, modPath: string, generation: string) {
+  if (o.cancelled?.() || await neverTouch(modPath) !== false) return
+  const snapshot = await invoke<string>('xtra_vfx_snapshot', { modPath })
+  const runId = freshId()
+  const gamePaks = o.gamePaksPath, usmapPath = o.usmapPath
+  const dirs = await invoke<Dirs>('xtra_vfx_dirs', { gamePaks, runId, usmapPath, ahead: true })
+  try {
+    if (!o.cancelled?.()) {
+      const extracted = await invoke<string[]>('vfx_extract_mod_assets', { gamePaks, modPath, outputDir: dirs.modExtract, ahead: true })
+      if (extracted.length && !o.cancelled?.() && snapshot === await invoke<string>('xtra_vfx_snapshot', { modPath }))
+        return { runId, modPath, snapshot, generation, gamePaks, usmapPath, dirs, extracted }
+    }
+  } catch { /* The normal run owns the error and any decision about the mod. */ }
+  await discard(runId)
+}
+
+export class ExtractQueue {
+  private pending?: ReturnType<typeof prepare>
+  start(o: FixOptions, generation: string) {
+    if (!this.pending && o.nextMod) this.pending = prepare(o, o.nextMod, generation).catch(() => undefined)
+  }
+  async take(o: FixOptions, path: string, snapshot: string | undefined, generation: string) {
+    const next = await this.pending
+    this.pending = undefined
+    if (!next) return
+    if (!o.cancelled?.() && next.modPath === path && next.snapshot === snapshot && next.generation === generation &&
+        next.gamePaks === o.gamePaksPath && next.usmapPath === o.usmapPath) return next
+    await discard(next.runId)
+  }
+  async close() {
+    const next = await this.pending
+    this.pending = undefined
+    if (next) await discard(next.runId)
+  }
 }
 
 /** an encrypted mod with nothing else to update is decrypted in place, unless Keep mods encrypted is on */
@@ -386,10 +427,12 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     const wait = await invoke<UsmapWait | null>('xtra_vfx_usmap_wait', { modPath: from, gamePaks: o.gamePaksPath, usmapPath: o.usmapPath })
     // not a policy refusal: it waits for the game's new mappings, and its files stay as they are
     if (wait?.changed) { report.status = 'mappings'; report.error = `Not updated yet. ${usmapWaitText(wait)}`; return report }
-    runId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
-    const dirs = await invoke<Dirs>('xtra_vfx_dirs', { gamePaks: o.gamePaksPath, runId, usmapPath: o.usmapPath }) // the game files' cache is per USMAP too
+    const ready = await o.batch?.take(o, from, input, generation)
+    runId = ready?.runId ?? freshId()
+    check()
+    const dirs = ready?.dirs ?? await invoke<Dirs>('xtra_vfx_dirs', { gamePaks: o.gamePaksPath, runId, usmapPath: o.usmapPath })
     checkedSelected = from === o.modPath
-    const extracted = await invoke<string[]>('vfx_extract_mod_assets', { gamePaks: o.gamePaksPath, modPath: from, outputDir: dirs.modExtract })
+    const extracted = ready?.extracted ?? await invoke<string[]>('vfx_extract_mod_assets', { gamePaks: o.gamePaksPath, modPath: from, outputDir: dirs.modExtract })
     check()
     // a hybrid mod's .pak half: raw files like audio banks go along into the update's .pak, or the update would lose them
     const half = await invoke<string[]>('xtra_vfx_pak_half', { modPath: from, modExtract: dirs.modExtract })
@@ -400,6 +443,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     if (!extracted.length) throw new Error('No assets could be read from the mod. Check the game folder in Setup and that the mod is a .utoc mod.')
     const rel = (p: string) => relativeTo(p, dirs.modExtract)
     const manifest = extracted.map(rel)
+    o.batch?.start(o, generation)
     // by name, unless the mod's listing says a file named like a texture or mesh is a material or blueprint
     const classes = await invoke<Record<string, string> | null>('xtra_vfx_classes', { modPath: from, gamePaks: o.gamePaksPath }).catch(() => null)
     const passes = (p: string) => PASS_BY_NAME.test(fileName(p)) && !/^(MaterialInstance|.*BlueprintGeneratedClass$|DataTable$|StringTable$)/i.test(classes?.[assetKey(rel(p))] ?? '')

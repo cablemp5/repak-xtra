@@ -631,7 +631,7 @@ fn sweep_caches(base: &Path, vanilla: &Path) {
     }
 }
 
-fn make_dirs(game_paks: &str, run_id: &str, usmap: &str) -> Result<VfxDirs, String> {
+fn make_dirs(game_paks: &str, run_id: &str, usmap: &str, ahead: bool) -> Result<VfxDirs, String> {
     if !valid_run_id(run_id) {
         return Err(format!("Invalid run id: {run_id}"));
     }
@@ -640,9 +640,19 @@ fn make_dirs(game_paks: &str, run_id: &str, usmap: &str) -> Result<VfxDirs, Stri
     let vanilla = vanilla_dir(game_paks, usmap).ok_or("The game's files are incomplete. Finish updating the game first.")?;
     // other game builds and USMAPs are swept, since their decodes would hand out wrong files. Other runs stay, as a batch's packed update waits in its folder
     // Each run removes its own folder when it ends (xtra_vfx_run_done), and retire_stale_vfx clears what a closed app left
-    sweep_caches(&base, &vanilla);
-    let _ = crate::vfx_updater::file_ops::cleanup_vfx_temp_directories(); // the upstream updater's rvfx_* leftovers
-    let _ = std::fs::remove_dir_all(&run);
+    if ahead {
+        let mut sys = sysinfo::System::new();
+        sys.refresh_memory();
+        let available = sys.available_memory();
+        let enough = can_prepare(available) && !game_running() && vanilla.is_dir();
+        if std::env::var_os("REPAKXTRA_TIMING").is_some() { eprintln!("[ahead] available={available} prepare={enough}"); }
+        if !enough { return Err("No spare memory for a second extract".into()); }
+        std::fs::create_dir(&run).map_err(|e| e.to_string())?;
+    } else {
+        sweep_caches(&base, &vanilla);
+        let _ = crate::vfx_updater::file_ops::cleanup_vfx_temp_directories(); // the upstream updater's rvfx_* leftovers
+        let _ = std::fs::remove_dir_all(&run);
+    }
     let s = |p: PathBuf| -> Result<String, String> {
         std::fs::create_dir_all(&p).map_err(|e| format!("Could not create {}: {e}", p.display()))?;
         Ok(p.to_string_lossy().replace('\\', "/"))
@@ -702,8 +712,14 @@ pub fn xtra_vfx_run_done(run_id: String) {
 }
 
 #[tauri::command(async)]
-pub fn xtra_vfx_dirs(game_paks: String, run_id: String, usmap_path: Option<String>) -> Result<VfxDirs, String> {
-    make_dirs(&game_paks, &run_id, usmap_path.as_deref().unwrap_or(""))
+pub fn xtra_vfx_dirs(game_paks: String, run_id: String, usmap_path: Option<String>, ahead: Option<bool>) -> Result<VfxDirs, String> {
+    make_dirs(&game_paks, &run_id, usmap_path.as_deref().unwrap_or(""), ahead.unwrap_or(false))
+}
+
+fn can_prepare(available: u64) -> bool {
+    #[cfg(test)]
+    if std::env::var_os("VFX_TEST_PRESSURE").is_some() { return false; }
+    available >= 4 * 1024 * 1024 * 1024
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
@@ -3198,7 +3214,7 @@ mod tests {
                 json!(pipeline::step_pack_to_iostore(&tool, &s(a, "usmapPath"), &s(a, "inputDir"), &s(a, "outputBase"), allowed.as_deref(), p).await?)
             }
             "vfx_check_usmap_update" => json!(c::vfx_check_usmap_update(a.get("force").and_then(Value::as_bool).unwrap_or(false)).await?),
-            "xtra_vfx_dirs" => json!(make_dirs(&s(a, "gamePaks"), &s(a, "runId"), &s(a, "usmapPath"))?),
+            "xtra_vfx_dirs" => json!(make_dirs(&s(a, "gamePaks"), &s(a, "runId"), &s(a, "usmapPath"), a["ahead"] == true)?),
             "xtra_vfx_run_done" => json!(run_done(&s(a, "runId"))),
             "xtra_vfx_warm" => json!(xtra_vfx_warm(s(a, "gamePaks")).await),
             "xtra_vfx_stale" => json!(stale(&s(a, "modPath"), &s(a, "gamePaks"), &list(a, "files"))?),
@@ -3246,6 +3262,18 @@ mod tests {
             let Ok(line) = line else { break };
             let Ok(req) = serde_json::from_str::<Value>(&line) else { continue };
             let args = req.get("args").cloned().unwrap_or(Value::Null);
+            // The real bridge lets this read run alongside the current decode.
+            if req["cmd"] == "vfx_extract_mod_assets" && args["ahead"] == true {
+                let handle = rt.handle().clone();
+                std::thread::spawn(move || {
+                    let answer = match handle.block_on(call("vfx_extract_mod_assets", &args)) {
+                        Ok(value) => json!({ "id": req["id"], "ok": true, "value": value }),
+                        Err(error) => json!({ "id": req["id"], "ok": false, "error": error }),
+                    };
+                    println!("@@RPC {answer}");
+                });
+                continue;
+            }
             let answer = match rt.block_on(call(&s(&req, "cmd"), &args)) {
                 Ok(value) => json!({ "id": req["id"], "ok": true, "value": value }),
                 Err(error) => json!({ "id": req["id"], "ok": false, "error": error }),
