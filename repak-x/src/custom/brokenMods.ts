@@ -110,6 +110,18 @@ export const waitingCount = () => [...verdicts.values()].filter(v => shown(v) &&
 /** One mod as the watch sees it: a new date or size is a changed mod. */
 const entry = (m: { path: string; modified_date?: number; file_size?: number; files_stamp?: string }) => `${norm(m.path)}|${m.modified_date ?? ''}|${m.file_size ?? ''}|${m.files_stamp ?? ''}`
 
+// Wait for both scans even on failure, so a new pass cannot start over a running check.
+async function bothChecks(effects: Promise<number>, materials: Promise<number>, finished: (found: number, first: boolean) => Promise<void>) {
+  let first = true
+  const done = (found: number) => {
+    const before = first
+    first = false
+    return finished(found, before)
+  }
+  const results = await Promise.allSettled([effects.then(done), materials.then(done)])
+  for (const result of results) if (result.status === 'rejected') throw result.reason
+}
+
 /** re-checks after mods are added, removed or replaced, at each launch and each Scan */
 export function useBrokenWatch(mods: { path: string; modified_date?: number; file_size?: number; files_stamp?: string }[], details: () => Promise<void>) {
   const key = mods.map(entry).sort().join('\n')
@@ -156,11 +168,18 @@ export function useBrokenWatch(mods: { path: string; modified_date?: number; fil
     // Pause and Cancel stop each scan mid-mod, and none starts after it
     const on = () => live && !scanHeld()
     const scans = (vfx: string[], meshes: string[], materials: string[], at: number | null) => Promise.resolve()
-      .then(() => { step(at, 0); return on() ? invoke<number>('xtra_vfx_layout_scan', { modPaths: vfx }) : 0 })
-      .then(found => (live && found ? unlessHeld(check()) : undefined))
-      // materials that match no current game copy wait for the deep pass at the end (deep, below)
-      .then(() => { step(at, 1); return on() ? invoke<number>('xtra_vfx_check_scan', { modPaths: materials, defer: true }) : 0 })
-      .then(found => (live && found ? unlessHeld(check()) : undefined))
+      .then(() => {
+        if (!on()) return
+        step(at, 0)
+        return bothChecks(
+          invoke<number>('xtra_vfx_layout_scan', { modPaths: vfx }),
+          invoke<number>('xtra_vfx_check_scan', { modPaths: materials, defer: true }),
+          async (found, first) => {
+            if (first) step(at, 1)
+            if (live && found) await unlessHeld(check())
+          },
+        )
+      })
       .then(() => { step(at, 2); return on() ? invoke<number>('xtra_layout_scan', { modPaths: vfx }) : 0 })
       .then(checked => (live && checked ? unlessHeld(check()) : undefined))
       // and mesh mods whose skeleton the game rebuilt: more bones than it has gets May crash (xtra_mesh.rs)
@@ -320,6 +339,14 @@ export const devSeed = import.meta.env.DEV ? (vs: Verdict[], saved: Dismissals) 
 export const useMade = (path: string) => useSyncExternalStore(subscribe, () => made.get(norm(path)))
 
 if (import.meta.env.DEV) {
+  void (async () => {
+    const seen: number[] = []
+    const done = async (n: number, first: boolean) => { seen.push(first ? n : -n) }
+    await bothChecks(Promise.resolve(1), Promise.resolve(2), done)
+    console.assert(seen.join() === '1,-2', 'only the first completion advances the step')
+    const ok = await bothChecks(Promise.reject('stopped'), new Promise<number>(r => setTimeout(() => r(3), 0)), done).catch(e => e)
+    console.assert(ok === 'stopped' && seen.join() === '1,-2,3', 'a failed check waits for its sibling')
+  })()
   console.assert(verdictLabel('unknown') === 'Safety unknown', 'inconclusive checks do not claim a confirmed crash risk')
   console.assert(verdictLabel('risky') === 'May crash', 'confirmed risks keep their warning')
   console.assert(norm('C:/Games/~mods/A_9999999_P.pak') === norm('c:\\games\\~MODS\\a_9999999_p.pak'), 'broken paths match across slashes and case')
