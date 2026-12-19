@@ -25,7 +25,8 @@ function Get-Copies {
     $user = [Microsoft.Win32.RegistryKey]::OpenBaseKey('CurrentUser','Registry64')
     $other = 'last'
     $uninstall = $user.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Uninstall')
-    if (!$uninstall -or $uninstall.OpenSubKey($Product).GetValue('UninstallString') -ne ('"' + (Join-Path $Install 'uninstall.exe') + '"')) { return 'same' }
+    $self = if ($uninstall) { $uninstall.OpenSubKey($Product) }
+    if (!$self -or $self.GetValue('UninstallString') -ne ('"' + (Join-Path $Install 'uninstall.exe') + '"')) { return 'same' }
     foreach ($name in $uninstall.GetSubKeyNames()) {
         if ($name -eq $Product -or $name -notmatch '^repakx.+') { continue }
         if ($name -eq $App -or $name -eq "$App test") { return 'same' }
@@ -33,20 +34,38 @@ function Get-Copies {
     }
     # A portable launch registers its own callback. The ZIP mover can also remember its source.
     $classes = $user.OpenSubKey('Software\Classes')
-    $previous = $uninstall.OpenSubKey($Product).GetValue('PreviousCallback')
-    if ($previous -and $previous -ne $exe -and [IO.File]::Exists($previous)) { return 'same' }
-    $paths = @()
+    if (!$classes) { return 'same' }
+    $previous = $self.GetValue('PreviousCallback')
+    if ($previous -and $previous -ne $exe -and [IO.File]::Exists($previous)) {
+        $leaf = [IO.Path]::GetFileName($previous)
+        if ($leaf -eq "$App.exe" -or $leaf -notmatch '^repakx[a-z]+\.exe$') { return 'same' }
+        $other = 'other'
+    }
+    foreach ($name in $user.OpenSubKey('Software').GetSubKeyNames()) {
+        if ($name -notmatch '^repakx[a-z]+$') { continue }
+        $known = $user.OpenSubKey(('Software\' + $name + '\PortableCopies'))
+        if (!$known) { continue }
+        foreach ($path in $known.GetValueNames()) {
+            if ($path -eq $exe -or ![IO.File]::Exists($path)) { continue }
+            $leaf = [IO.Path]::GetFileName($path)
+            if ($leaf -eq "$App.exe" -or ($name -eq $App -and $leaf -notmatch '^repakx[a-z]+\.exe$')) { return 'same' }
+            $other = 'other'
+        }
+    }
     foreach ($name in $classes.GetSubKeyNames()) {
         if ($name -notmatch '^repakx[a-z]+$') { continue }
         $key = $classes.OpenSubKey("$name\shell\open\command")
-        if ($key -and $key.GetValue('') -match '^"([^"]+\.exe)"') { $paths += $Matches[1] }
+        if (!$key -or $key.GetValue('') -notmatch '^"([^"]+\.exe)"') { continue }
+        $path = $Matches[1]
+        if ($path -eq $exe -or ![IO.File]::Exists($path)) { continue }
+        if ($name -eq $App -or [IO.Path]::GetFileName($path) -eq "$App.exe") { return 'same' }
+        $other = 'other'
     }
     $move = Join-Path $store 'zip-move.json'
-    if ([IO.File]::Exists($move)) { $paths += ([IO.File]::ReadAllText($move) | ConvertFrom-Json).exe }
-    foreach ($path in $paths) {
-        if (!$path -or $path -eq $exe -or ![IO.File]::Exists($path)) { continue }
-        if ([IO.Path]::GetFileName($path) -eq "$App.exe") { return 'same' }
-        $other = 'other'
+    Assert-PlainPath $move
+    if ([IO.File]::Exists($move)) {
+        $path = ([IO.File]::ReadAllText($move) | ConvertFrom-Json).exe
+        if ($path -and $path -ne $exe -and [IO.File]::Exists($path)) { return 'same' }
     }
     return $other
 }
@@ -79,11 +98,12 @@ function Remove-GameFiles {
     if (![IO.File]::Exists($state)) { return }
     $path = ([IO.File]::ReadAllText($state) | ConvertFrom-Json).game_path
     if (!$path) { return }
+    $path = $path.Replace('/', '\')
     if ($path -notmatch '^[a-z]:\\' -or $path -match '(^|\\)\.\.?(\\|$)') { throw 'Invalid game folder' }
     $path = [IO.Path]::GetFullPath($path)
-    if ($path -notmatch '^(?<root>.+\\Marvel)\\Content\\Paks\\~mods(?:\\|$)') { throw 'Unknown game folder' }
-    $root = $Matches.root
-    $folder = Join-Path $root 'Content\Paks\~mods\.repakxtra-builtin'
+    $mods = $path
+    if ($path -match '^(?<mods>.+\\~mods)(?:\\|$)') { $mods = $Matches.mods }
+    $folder = Join-Path $mods '.repakxtra-builtin'
     Assert-PlainPath $folder
     $records = Join-Path $store 'repakxtra-builtins.json'
     $ids = @()
@@ -105,22 +125,30 @@ function Remove-GameFiles {
 }
 
 function Remove-SavedData {
-    foreach ($name in 'hero','previews','preview-kit','usmap-server','mod-class-listings') {
+    foreach ($name in 'hero','previews','preview-kit','usmap','mod-class-listings','builtin-cache') {
         Remove-OwnedTree (Join-Path $store $name)
     }
     Remove-OwnedTree (Join-Path $web 'EBWebView')
     foreach ($name in 'repakxtra-state.json','repakxtra-state.json.tmp','webview-storage.json','webview-storage.backup.json',
-        'repakxtra-builtins.json','repakxtra-builtins.json.tmp',
+        'webview-storage.json.tmp','webview-storage.backup.json.tmp','repakxtra-mod-classes.json','repakxtra-suspect-mods.json',
+        'repakxtra-unreadable-mods.json','preview-kit-download.zip','repakxtra_last_seen_version.txt','sound-merges.json',
+        'repakxtra-game-lists.bin','repakxtra-game-lists.prev.bin','repakxtra-game-assets.bin','repakxtra-game-assets.prev.bin',
+        'repakxtra-moved-classes.txt',
         'installed_sources.json','repakxtra-activity.json','repakxtra-game-sessions.json','repakxtra-game.json',
         'repakxtra-details-cache.json','repakxtra-game-containers.json','repakxtra-anim-checked.json','repakxtra-layout-checked.json',
         'repakxtra-mesh-checked-v2.json','repakxtra-vfx-check-scan-v2.json','repakxtra-vfx-checked.json','repakxtra-vfx-layout-v2.json',
         'repakxtra-vfx-outcomes.json','repakxtra-vfx-unjudged.json','repakxtra-safe-off.json','repakxtra-clear-at-start.json',
-        'repakxtra-deep-found.json','repakxtra-made-for.json','repakxtra-galacta.json','repakxtra-moved.json','zip-move.json',
+        'repakxtra-deep-found.json','repakxtra-made-for.json','repakxtra-galacta.json','zip-move.json',
         'preview-rim.json','preview-kit-latest.json','blender.json','hero_cache.json','character_data.json','character_data_last_check.txt',
         'vfx_settings.json','repak_vfx.log','repak_vfx.log.old','install_debug.log','extract_pak_debug.log') {
         Remove-OwnedFile (Join-Path $store $name)
     }
-    Remove-OwnedFile (Join-Path $web 'repakxtra-carried-over')
+    # A later game cleanup still needs the built-in receipts if game files were kept.
+    if ($Game) {
+        Remove-OwnedFile (Join-Path $store 'repakxtra-builtins.json')
+        Remove-OwnedFile (Join-Path $store 'repakxtra-builtins.json.tmp')
+    }
+    # Keep the carry-over marker so a reinstall cannot import the legacy profile again.
     Remove-EmptyFolder $web
 }
 

@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os'
 import { strict as assert } from 'node:assert'
 import { randomUUID } from 'node:crypto'
 
+if (process.platform !== 'win32') process.exit(0)
+const wow = join(process.env.SystemRoot, 'SysWOW64', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
 const id = randomUUID()
 const root = mkdtempSync(join(tmpdir(), 'uninstall-test-'))
 const key = 'Software\\UninstallTest-' + id
@@ -25,7 +27,7 @@ const media = join(web, 'EBWebView', 'Default', 'IndexedDB', 'mine')
 const snapshot = join(store, 'webview-storage.json')
 const built = join(store, 'repakxtra-builtins.json')
 const loadouts = '["café 🐢"]'
-const portable = join(root, 'portable', app + '.exe')
+const portable = join(root, 'portable', 'renamed.exe')
 const sibling = programs + 'repakxexample'
 
 function put(path, value = 'fixture') {
@@ -39,7 +41,7 @@ function drop(path) {
   execFileSync('reg.exe', ['delete', (path ? hive + '\\' + path : hive), '/f', '/reg:64'])
 }
 function check(mode = 'Check', game = 0, data = 0, fail = false) {
-  const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned', '-File', file,
+  const result = spawnSync(exists(wow) ? wow : 'powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned', '-File', file,
     '-App', app, '-Product', app, '-Install', install, '-Mode', mode, '-Game', game, '-Data', data],
   { encoding: 'utf8', timeout: 30000 })
   assert.equal(result.status, fail ? 1 : 0, result.stdout + result.stderr)
@@ -51,12 +53,20 @@ try {
     .replace(/^\$store = .*$/m, () => "$store = Join-Path $PSScriptRoot 'store'")
     .replace(/^\$web = .*$/m, () => "$web = Join-Path $PSScriptRoot 'web'")
     .replaceAll("'Software\\", "'" + key + "\\Software\\")
+    .replaceAll("OpenSubKey('Software')", "OpenSubKey('" + key + "\\Software')")
     .replaceAll('com.cablemp5.repakxtra', id).replaceAll('Marvel-Win64-Shipping', 'MockGame' + id)
   assert(!script.includes('GetFolderPath') && !script.includes("'Software\\Microsoft"))
   put(file, script)
-  reg(programs + app, 'UninstallString', '"' + join(install, 'uninstall.exe') + '"')
   reg(classes + 'fixture', '', 'test')
-  put(join(store, 'repakxtra-state.json'), { game_path: mods })
+  assert.equal(check(), 'same')
+  reg(programs + app, 'UninstallString', '"' + join(install, 'uninstall.exe') + '"')
+  const cache = join(store, 'repakxtra-game-assets.prev.bin')
+  put(cache)
+  const migration = join(store, 'repakxtra-moved.json')
+  put(migration, { started: 1, pending: [] })
+  put(snapshot + '.tmp')
+  put(join(store, 'repakxtra-state.json'), { game_path: mods.replaceAll('\\', '/') })
+  put(join(web, 'repakxtra-carried-over'))
   put(own)
   put(custom)
   put(media)
@@ -66,7 +76,18 @@ try {
   assert.equal(check(), 'last')
   reg(programs + app, 'PreviousCallback', portable)
   assert.equal(check(), 'same')
+  const old = join(root, 'repakxexample.exe')
+  put(old)
+  reg(programs + app, 'PreviousCallback', old)
+  assert.equal(check(), 'other')
   reg(programs + app, 'PreviousCallback', '')
+  const move = join(store, 'zip-move.json')
+  put(move, { exe: portable })
+  assert.equal(check(), 'same')
+  unlinkSync(move)
+  reg('Software\\' + app + '\\PortableCopies', portable, portable)
+  assert.equal(check(), 'same')
+  drop('Software\\' + app)
   reg(sibling, 'UninstallString', 'other')
   assert.equal(check(), 'other')
   check('last', 1, 1, true)
@@ -77,6 +98,13 @@ try {
   drop(classes + app)
   check('other', 1, 0, true)
   drop(sibling)
+  const customMods = join(root, 'My Mods')
+  const customBuilt = join(customMods, '.repakxtra-builtin', 'repakxtra-skip-intro-movies_9999999_P.pak')
+  put(customBuilt)
+  put(join(store, 'repakxtra-state.json'), { game_path: customMods })
+  assert.equal(check('last', 1), 'ok')
+  assert(!exists(customBuilt) && exists(own))
+  put(join(store, 'repakxtra-state.json'), { game_path: mods })
   const outside = join(root, 'outside', 'mine')
   put(outside)
   symlinkSync(dirname(outside), join(store, 'previews'), 'junction')
@@ -84,8 +112,9 @@ try {
   assert(exists(outside) && exists(snapshot))
   unlinkSync(join(store, 'previews'))
   assert.equal(check('last', 1, 1), 'ok')
-  assert(!exists(own) && !exists(media) && !exists(snapshot))
-  assert(exists(custom) && exists(portable))
+  assert(exists(migration) && !exists(snapshot + '.tmp'))
+  assert(!exists(cache) && !exists(own) && !exists(media) && !exists(snapshot))
+  assert(exists(custom) && exists(portable) && exists(join(web, 'repakxtra-carried-over')))
   console.log(app, 'uninstall checks passed')
 } finally {
   drop('')

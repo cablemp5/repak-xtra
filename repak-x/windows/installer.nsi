@@ -722,7 +722,7 @@ Section Install
   ${If} $R7 == "$\"$R8$\" $\"%1$\""
   ${AndIf} $R8 != "$INSTDIR\${MAINBINARYNAME}.exe"
   ${AndIf} ${FileExists} "$R8"
-    WriteRegStr SHCTX "${UNINSTKEY}" "PreviousCallback" $R8
+    WriteRegStr SHCTX "Software\${MAINBINARYNAME}\PortableCopies" "$R8" "$R8"
   ${EndIf}
   WriteRegStr SHCTX "Software\Classes\${MAINBINARYNAME}" "URL Protocol" ""
   WriteRegStr SHCTX "Software\Classes\${MAINBINARYNAME}" "" "URL:${MAINBINARYNAME} Protocol"
@@ -834,7 +834,13 @@ FunctionEnd
 !macro RemoveOwnedProtocol scheme
   ReadRegStr $R7 SHCTX "Software\Classes\${scheme}\shell\open\command" ""
   ${If} $R7 == "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\""
-    DeleteRegKey SHCTX "Software\Classes\${scheme}"
+    ${If} $R8 != ""
+    ${AndIf} ${FileExists} "$R8"
+      WriteRegStr SHCTX "Software\Classes\${scheme}\DefaultIcon" "" "$\"$R8$\",0"
+      WriteRegStr SHCTX "Software\Classes\${scheme}\shell\open\command" "" "$\"$R8$\" $\"%1$\""
+    ${Else}
+      DeleteRegKey SHCTX "Software\Classes\${scheme}"
+    ${EndIf}
   ${EndIf}
 !macroend
 
@@ -867,6 +873,8 @@ Section Uninstall
   System::Call 'kernel32::GetFileAttributesW(w "$INSTDIR\Logs") i.r0'
   IntOp $0 $0 & 0x400
   ${If} $0 = 0
+  ${AndIf} $UpdateMode <> 1
+  ${AndIfNot} ${Silent}
     Delete "$INSTDIR\Logs\startup.log"
     Delete "$INSTDIR\Logs\repakx.log"
     Delete "$INSTDIR\Logs\repakx.old.log"
@@ -881,16 +889,44 @@ Section Uninstall
   {{/each}}
 
   ${If} $UpdateMode <> 1
-    ReadRegStr $R8 SHCTX "${UNINSTKEY}" "PreviousCallback"
-    ReadRegStr $R7 SHCTX "Software\Classes\${MAINBINARYNAME}\shell\open\command" ""
-    ${If} $R7 == "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\""
-    ${AndIf} $R8 != ""
-    ${AndIf} ${FileExists} "$R8"
-      WriteRegStr SHCTX "Software\Classes\${MAINBINARYNAME}\DefaultIcon" "" "$\"$R8$\",0"
-      WriteRegStr SHCTX "Software\Classes\${MAINBINARYNAME}\shell\open\command" "" "$\"$R8$\" $\"%1$\""
-    ${Else}
-      !insertmacro RemoveOwnedProtocol "${MAINBINARYNAME}"
+    ; A running copy reclaims its scheme, so the last setup to run need not own it.
+    StrCpy $R8 ""
+    !if "${PRODUCTNAME}" == "${MAINBINARYNAME}"
+      StrCpy $R6 "${MAINBINARYNAME} test"
+    !else
+      StrCpy $R6 "${MAINBINARYNAME}"
+    !endif
+    ReadRegStr $R7 SHCTX "${MANUKEY}\$R6" ""
+    ReadRegStr $R9 SHCTX "Software\Microsoft\Windows\CurrentVersion\Uninstall\$R6" "InstallLocation"
+    ${If} $R7 != ""
+    ${AndIf} $R9 == "$\"$R7$\""
+    ${AndIf} ${FileExists} "$R7\${MAINBINARYNAME}.exe"
+      StrCpy $R8 "$R7\${MAINBINARYNAME}.exe"
     ${EndIf}
+    StrCpy $R6 0
+    ${Do}
+      EnumRegValue $R7 SHCTX "Software\${MAINBINARYNAME}\PortableCopies" $R6
+      ${If} $R7 == ""
+        ${ExitDo}
+      ${EndIf}
+      ${If} ${FileExists} "$R7"
+        ${GetFileName} "$R7" $R9
+        ${If} $R8 == ""
+        ${AndIf} $R9 == "${MAINBINARYNAME}.exe"
+          StrCpy $R8 $R7
+        ${EndIf}
+        IntOp $R6 $R6 + 1
+      ${Else}
+        ClearErrors
+        DeleteRegValue SHCTX "Software\${MAINBINARYNAME}\PortableCopies" "$R7"
+        ${If} ${Errors}
+          ${ExitDo}
+        ${EndIf}
+      ${EndIf}
+    ${Loop}
+    DeleteRegKey /ifempty SHCTX "Software\${MAINBINARYNAME}\PortableCopies"
+    DeleteRegKey /ifempty SHCTX "Software\${MAINBINARYNAME}"
+    !insertmacro RemoveOwnedProtocol "${MAINBINARYNAME}"
   ${EndIf}
 
 
