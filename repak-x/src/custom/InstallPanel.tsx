@@ -347,7 +347,7 @@ export default function InstallPanel({ mods, installedMods, folders = [], curren
                   </span>
                 : <h2 className="ip-title is-static">{loadoutName}</h2>}
               <p className="ip-meta">{count === 0 ? 'No mods picked' : <>
-                {count} {count === 1 ? 'mod' : 'mods'} installing into {where.length === 1 ? <>your <code className="ip-folder">{whereText}</code> folder</> : whereText}
+                {count} {count === 1 ? 'mod' : 'mods'} ready to install in {where.length === 1 ? <>your <code className="ip-folder">{whereText}</code> folder</> : whereText}
               </>}</p>
               <div className="ip-settings">
                 {/* a div, not a label: a label passes a click on a menu item back to the trigger, which opened the list again */}

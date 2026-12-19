@@ -615,8 +615,8 @@ export default function SoundsScreen({ alert, blocked, mods, folder, onInstall, 
         ))}
       </aside>
 
-      {shown && <ToolHint topic="sounds" />}
       <div className="snd-main">
+        {shown && <ToolHint topic="sounds" />}
         <ul className="snd-slots" key={q ? 'search' : group} aria-label={q ? `Sounds matching ${query.trim()}` : GROUPS.find(g => g.id === group)?.name}>
           {!inGroup.length && <li className="snd-none">No sound matches “{query.trim()}”. Try a group name, like Announcer.</li>}
           {inGroup.map(s => {

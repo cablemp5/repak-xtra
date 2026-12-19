@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { ArrowRight, Check, FolderOpen, Gamepad2, Info, LoaderCircle, Package, ScanEye, TriangleAlert } from 'lucide-react'
+import { ArrowRight, Info, TriangleAlert } from 'lucide-react'
 import InstallRows, { type Install, LAUNCHERS } from './InstallPicker'
-import { Portraits } from './WelcomeIntro'
+import { LoadoutExamples } from './WelcomeIntro'
 import { cue } from './sounds'
 import { refreshPreviewsAvailable, usePreviewsAvailable } from './previews'
 import { LOADER_NAME, LOADER_PAK } from './edition'
@@ -109,26 +109,23 @@ export default function ModSetup({ gamePath, onAutoDetect, onPickInstall, onBrow
     choose: 'Which copy do you play?', game: 'Close Marvel Rivals', missing: 'Find Marvel Rivals', error: 'Setup paused',
   }[stage]
   const rows = [
-    [launcher?.[1] ?? <Gamepad2 />, shown > 0 ? 'Marvel Rivals' : 'Find Marvel Rivals'],
-    [<FolderOpen />, shown > 1 ? (kept ? 'Existing support kept' : 'Mod support ready') : 'Check mod support'],
-    [<Package />, shown > 2 ? 'Mods enabled' : 'Enable mods'],
-    [<ScanEye />, ready ? (previews ? 'Previews available' : 'Previews unavailable') : 'Check previews'],
+    shown > 0 ? 'Marvel Rivals' : 'Find Marvel Rivals',
+    shown > 1 ? (kept ? 'Existing support kept' : 'Mod support ready') : 'Check mod support',
+    shown > 2 ? 'Mods enabled' : 'Enable mods',
+    ready ? (previews ? 'Previews available' : 'Previews unavailable') : 'Check previews',
   ] as const
   return (
     <>
+      {(stage === 'idle' || ready) && <button className="fr-info" aria-expanded={details} aria-controls={details ? 'fr-details' : undefined} aria-label="Setup details" title="Setup details" onClick={() => showDetails(!details)}><Info size={16} /></button>}
       <div className="fr-cover fr-setup">
-        <Portraits pair />
         <div className="fr-copy" aria-live="polite">
-          <div className="fr-heading">
-            <h2 id="fr-setup-title">{heading}</h2>
-            {(stage === 'idle' || ready) && <button aria-expanded={details} aria-label="Setup files" title="Setup files" onClick={() => showDetails(!details)}><Info size={16} /></button>}
-          </div>
+          <h2 id="fr-setup-title">{heading}</h2>
           {stage === 'idle' && <p>We’ll find Marvel Rivals and add mod support to your game folder.</p>}
-          {details && <div className="fr-files">{kept ? 'Existing mod support kept' : <>dsound.dll<br />MarvelRivalsUTOCSignatureBypass.asi</>}<br />{LOADER_PAK}</div>}
-          {(running || ready) && !details && <ol className="fr-checks">
-            {rows.map(([icon, label], n) => <li key={n} className={shown > n ? 'checked' : shown === n ? 'active' : ''}>
-              {icon}<span>{label}</span>{!n && shown > 0 && launcher && <small>{launcher[0]}</small>}
-              {ready && n === 3 && !previews ? <Info aria-label="Unavailable" /> : shown > n ? <Check aria-label="Complete" /> : shown === n && <LoaderCircle className="ob-spin" aria-label="In progress" />}
+          {(running || ready) && <ol className="fr-checks">
+            {rows.map((label, n) => <li key={n} aria-current={shown === n ? 'step' : undefined} className={shown > n ? 'checked' : shown === n ? 'active' : ''}>
+              <span aria-hidden="true">{n + 1}</span>
+              {label}
+              {!n && shown > 0 && launcher && <small>{launcher[1]}{launcher[0]}</small>}
             </li>)}
           </ol>}
           {running && <progress aria-label="Mod setup" max={4} value={Math.min(completed, shown + 1)} />}
@@ -137,13 +134,22 @@ export default function ModSetup({ gamePath, onAutoDetect, onPickInstall, onBrow
           {stage === 'missing' && <p>We couldn’t find the game. Choose the folder where you installed Marvel Rivals.</p>}
           {error && <p role="alert">{error}</p>}
         </div>
+        {details ? <aside id="fr-details" className="fr-files">
+          <strong>What changes?</strong>
+          <p>Setup adds files to the game folder so Marvel Rivals can load mods. Your downloaded mods stay in place.</p>
+          <p>Using mods can lead to an account ban. To stop loading mods, open Setup and turn off Loader and bypass.</p>
+          <details><summary>Setup files</summary><code>{kept ? 'Existing mod support kept' : <>dsound.dll<br />MarvelRivalsUTOCSignatureBypass.asi</>}<br />{LOADER_PAK}</code></details>
+        </aside> : <LoadoutExamples />}
       </div>
       <div className="modal-footer fr-nav">
-        {!running && <button className="lo-text-btn" onClick={onBack}>Back</button>}
-        {stage === 'idle' && <small><TriangleAlert size={14} /> Mods can put your game account at risk.</small>}
+        {!running && <button className="lo-text-btn" onClick={() => { showDetails(false); onBack() }}>Back</button>}
+        {stage === 'idle' && <button className="fr-risk" aria-expanded={details} aria-controls={details ? 'fr-details' : undefined} onClick={() => showDetails(!details)}><TriangleAlert size={14} /> Using mods can lead to an account ban.</button>}
         {ready && <button className="lo-text-btn" onClick={onSkip}>Skip to mods</button>}
         {stage === 'missing' && <button className="lo-text-btn" onClick={() => void start()}>Try again</button>}
-        {!running && stage !== 'choose' && <button className="btn-primary" onClick={() => ready ? onNext() : void start(stage === 'missing' ? 'browse' : undefined)}>
+        {!running && stage !== 'choose' && <button className="btn-primary" onClick={() => {
+          if (ready) { showDetails(false); onNext() }
+          else void start(stage === 'missing' ? 'browse' : undefined)
+        }}>
           {ready ? 'Make it yours' : stage === 'idle' ? 'Set up mods' : stage === 'missing' ? 'Choose folder' : 'Try again'} <ArrowRight size={15} />
         </button>}
         {running && <span role="status">Step {shown + 1} of 4</span>}

@@ -3,15 +3,8 @@
 .guide-body nav { display: flex; flex-direction: column; gap: 3px; }
 .guide-body button, .tool-hint button { display: inline-flex; align-items: center; justify-content: flex-start; gap: 10px; padding: 10px; border-radius: 8px; border: none; background: transparent; color: var(--text-secondary); font: 500 var(--fs-body) var(--font-primary); cursor: pointer; }
 .guide-body button:hover, .tool-hint button:hover, .guide-body button[aria-current], .guide-body button[aria-pressed=true], .tool-hint button[aria-pressed=true] { color: var(--text-primary); background: var(--panel-border); }
-.guide-stage { background: var(--bg-darker); border: 1px solid var(--panel-border); border-radius: 12px; display: grid; place-items: center; height: 208px; }
-.guide-mini { position: relative; display: flex; gap: 12px; align-items: center; color: var(--text-primary); width: 88%; padding: 16px; box-sizing: border-box; background: var(--bg-dark); border-radius: 12px; border: 1px solid var(--panel-border); }
-.guide-mini img { width: 64px; height: 85px; object-fit: cover; object-position: top; border-radius: 7px; background: var(--panel-border); }
-.guide-shadow { filter: grayscale(1) brightness(.35); }
-.guide-mini small, .guide-mini b { display: block; line-height: 1.7; }
-.guide-mini small { color: var(--text-secondary); }
-.guide-mini > span { margin-left: auto; display: flex; align-items: center; gap: 6px; font-size: var(--fs-small); padding: 8px; border-radius: 7px; background: var(--panel-border); }
-.guide-frame .guide-cursor { position: absolute; right: 13%; bottom: 23%; fill: var(--text-primary); color: var(--bg-darker); animation: guide-tap 1.5s ease both; }
-@keyframes guide-tap { from { transform: translate(-82px, 25px); } 65%, 100% { transform: none; } 80% { transform: scale(.76); } }
+.guide-stage { display: grid; place-items: center; height: 252px; background: var(--bg-darker); border: 1px solid var(--panel-border); border-radius: 12px; padding: 12px; box-sizing: border-box; }
+.guide-stage img { display: block; max-width: 100%; max-height: 226px; min-width: 0; border-radius: 8px; }
 .guide-steps { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin: 12px 0; }
 .guide-steps button { padding: 8px; font-size: var(--fs-small); }
 .guide-steps button:last-child { margin-left: auto; }
@@ -22,25 +15,11 @@
 .tool-hint > div:first-child span { flex: 1; }
 .tool-hint button { padding: 6px; color: var(--text-primary); }
 .tool-hint .guide-demo { max-width: 540px; margin: 12px auto; }
-.tool-hint .guide-stage { height: 135px; }
-@media (prefers-reduced-motion: reduce) { .guide-cursor { display: none; } }
-
-.guide-frame { width: 100%; position: relative; display: grid; place-items: center; font-size: var(--fs-body); }
+.tool-hint .guide-stage { height: 148px; }
+.tool-hint .guide-stage img { max-height: 122px; }
+.guide-demo { min-width: 0; }
+.guide-dialog .guide-demo p { min-height: 4.8em; }
 .guide-body nav button { min-height: 38px; }
-.guide-drop, .guide-group { display: flex; width: 74%; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
-.guide-drop { padding: 12px; border: 1px dashed var(--text-secondary); border-radius: 10px; color: var(--text-secondary); }
-.guide-group > div, .guide-card b, .guide-tick { display: flex; align-items: center; gap: 9px; }
-.guide-group > div { width: 90%; padding: 8px; background: var(--bg-dark); border-radius: 7px; }
-.guide-group i, .guide-tick svg { display: grid; place-items: center; width: 16px; height: 16px; border-radius: 5px; border: 1px solid var(--panel-border); }
-.guide-group i:has(svg), .guide-tick svg { background: var(--accent-primary); color: white; }
-.guide-frame .guide-switch { width: 26px; height: 15px; border-radius: 20px; background: var(--accent-primary); display: flex; align-items: center; justify-content: flex-end; padding-right: 2px; }
-.guide-switch::before { content: ''; width: 11px; height: 11px; border-radius: 50%; background: white; }
-.guide-card { border: 1px solid var(--panel-border); border-radius: 10px; overflow: hidden; background: var(--bg-dark); }
-.guide-card img { display: block; height: 116px; width: 100%; object-fit: cover; object-position: top; }
-.guide-card b { padding: 9px; }
-.guide-tick { margin-top: 8px; font-size: var(--fs-small); }
-.guide-mini .guide-ko { background: var(--accent-primary); color: white; font-weight: 600; }
-.guide-group .guide-wave { width: 50%; background: repeating-linear-gradient(90deg, var(--text-secondary) 0 2px, transparent 2px 5px); }
-.tool-hint .guide-card img { height: 82px; }
-.tool-hint .guide-stage { height: 160px; }
-@media (max-width: 820px) { .guide-dialog .guide-body { grid-template-columns: 150px minmax(0, 1fr); gap: 12px; } .guide-mini { width: 98%; flex-wrap: wrap; } }
+.guide-steps .guide-replay { gap: 6px; }
+.snd-main > .tool-hint { margin-right: 24px; }
+@media (max-width: 820px) { .guide-dialog .guide-body { grid-template-columns: 150px minmax(0, 1fr); gap: 12px; } }

@@ -16,20 +16,22 @@ export function MiniCard({ name, src, className = '', children }: { name: string
   )
 }
 
-export function Portraits({ pair = false }: { pair?: boolean }) {
-  return (
-    <div className={pair ? 'fr-art fr-pair' : 'fr-art'} aria-hidden="true">
-      <img src={grape} alt="" />
-      <img src={phoenix} alt="" />
-      {!pair && <img src={esu} alt="" />}
-    </div>
-  )
+export function LoadoutExamples() {
+  return <figure className="fr-examples">
+    <MiniCard src={esu} name="ESU Black" />
+    <MiniCard src={grape} name="Galactic Grape" />
+    <figcaption>Example loadouts</figcaption>
+  </figure>
 }
 
 export default function WelcomeIntro({ onNext, onSkip }: { onNext: () => void; onSkip: () => void }) {
   return (
     <div className="fr-cover">
-      <Portraits />
+      <div className="fr-art" aria-hidden="true">
+        <img src={grape} alt="" />
+        <img src={phoenix} alt="" />
+        <img src={esu} alt="" />
+      </div>
       <div className="fr-copy">
         <h2>Welcome to<Wordmark height={44} /></h2>
         <p>Install Marvel Rivals mods, preview your looks and switch between them.</p>
