@@ -20,12 +20,14 @@ use crate::xtra_usmap_diff::{any_moved, Mapping};
 /// package the game has no copy of. One of those that is there has to read whole with today's mappings.
 pub(crate) struct Kind {
     classes: Classes,
+    niagara_batch: bool,
     controls: &'static [&'static str],
 }
 type Classes = &'static [&'static str];
 
 /// The classes stored with AnimSequenceBase's properties.
 pub(crate) const ANIMATIONS: Kind = Kind {
+    niagara_batch: false,
     classes: &["AnimSequence", "AnimMontage", "AnimComposite", "AnimStreamable"],
     controls: &[
         "Marvel/Content/Marvel/Characters/1021/1021001/Animations/Emotes/Emote_99990012970",
@@ -37,6 +39,7 @@ pub(crate) const ANIMATIONS: Kind = Kind {
 
 /// What a Niagara system is made of.
 pub(crate) const EFFECTS: Kind = Kind {
+    niagara_batch: true,
     classes: &["Niagara"],
     controls: &[
         "Marvel/Content/Marvel/VFX/Particles/Characters/1011/1011001/101121/NS_101121_Explosions_01",
@@ -189,7 +192,7 @@ fn differ(old: &Mapping, new: &Mapping, classes: Classes) -> bool {
 pub(crate) async fn in_older_layout(game_paks: &str, usmap: &str, dir: &Path, rels: &[String], work: &Path, kind: &'static Kind, one: bool) -> Result<(Vec<String>, Option<String>), String> {
     // Only complete reads qualify. Final verification and failure retries always call the tool.
     static WHOLE: std::sync::Mutex<Vec<[u8; 32]>> = std::sync::Mutex::new(Vec::new());
-    let niagara = kind.classes == ["Niagara"];
+    let niagara = kind.niagara_batch;
     let key = isolated_key(dir, rels, usmap, niagara);
     if key.is_some_and(|k| WHOLE.lock().unwrap().contains(&k)) {
         return Ok((Vec::new(), None));
@@ -425,7 +428,13 @@ mod tests {
         assert_eq!(answers.get("absent"), None);
     }
 
-    // NIAGARA_ASSET names a cooked system with companions, NIAGARA_USMAP its mappings.
+    #[test]
+    fn only_effects_use_the_niagara_batch() {
+        assert!(EFFECTS.niagara_batch);
+        assert!(!ANIMATIONS.niagara_batch);
+    }
+
+    // NIAGARA_ASSET names a cooked system with companions and a NiagaraScript import, NIAGARA_USMAP its mappings.
     #[tokio::test]
     #[ignore]
     async fn niagara_count_matches_isolated_decode() {
@@ -436,12 +445,28 @@ mod tests {
         let rels = [asset.file_stem().unwrap().to_str().unwrap().to_string()];
         stage_links(asset.parent().unwrap(), dir, &rels).unwrap();
         let json = decode_alone(dir, &rels, &map, dir).await.unwrap();
-        let (all, raw) = exports_of(json[0].as_ref().unwrap(), EFFECTS.classes);
+        let (all, _) = exports_of(json[0].as_ref().unwrap(), EFFECTS.classes);
         assert!(!all.is_empty());
+        // An unknown script class leaves raw exports beside the whole system. Those still require a full decode.
+        let mut header = std::fs::read(&asset).unwrap();
+        let script = b"NiagaraScript\0";
+        let at = header.windows(script.len()).position(|s| s == script).unwrap();
+        header[at] = b'Q';
+        std::fs::write(dir.join("mixed.uasset"), header).unwrap();
+        for ext in ["uexp", "ubulk"] {
+            if asset.with_extension(ext).is_file() {
+                std::fs::copy(asset.with_extension(ext), dir.join(format!("mixed.{ext}"))).unwrap();
+            }
+        }
+        let mixed = decode_alone(dir, &["mixed".into()], &map, dir).await.unwrap();
+        let (all, raw) = exports_of(mixed[0].as_ref().unwrap(), EFFECTS.classes);
+        assert!(!all.is_empty() && raw.is_empty());
         let cut = format!("{}-cut", rels[0]);
         std::fs::write(dir.join(format!("{cut}.uasset")), b"cut").unwrap();
-        let batch = [rels[0].clone(), cut];
-        assert_eq!(niagara_counts(dir, &batch, &map).await.unwrap(), [Some(raw.len()), None]);
+        let batch = [rels[0].clone(), "mixed".into(), cut];
+        let expected = raw_alone(dir, &batch, &map, dir).await.unwrap();
+        assert!(expected[1].is_some_and(|n| n > 0) && expected[2].is_none());
+        assert_eq!(niagara_counts(dir, &batch, &map).await.unwrap(), expected);
     }
 
     #[tokio::test]
