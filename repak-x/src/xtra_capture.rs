@@ -6,6 +6,9 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 use tauri::{AppHandle, Manager};
 
+#[cfg(windows)]
+pub(crate) use sys::per_monitor_dpi;
+
 const GAME_EXE: &str = "Marvel-Win64-Shipping.exe";
 /// The loadout card's portrait ratio.
 const CARD_W: f64 = 1358.0;

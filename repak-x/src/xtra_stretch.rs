@@ -18,6 +18,7 @@ type Size = [u32; 2];
 const GUARD: &str = "--repakxtra-display-guard";
 static LAUNCH: AtomicU64 = AtomicU64::new(0);
 static DISPLAY: Mutex<()> = Mutex::new(());
+static BEFORE_STRETCH: Mutex<Option<Config>> = Mutex::new(None);
 const TIMEOUT: Duration = Duration::from_secs(15);
 
 // The source is the desktop surface. Leave the target signal and its exact timings alone.
@@ -157,10 +158,15 @@ fn select(current: Size, request: Size, accepts: impl Fn(Size) -> bool) -> Optio
     })
 }
 
+// Settings must measure against the desktop the next launch will start from.
+fn settings_config(original: &Mutex<Option<Config>>, read: impl FnOnce() -> Option<Config>) -> Option<Config> {
+    original.lock().unwrap_or_else(|e| e.into_inner()).clone().or_else(read)
+}
+
 #[tauri::command]
 pub async fn stretch_modes() -> Result<Vec<Vec<Size>>, String> {
     tauri::async_runtime::spawn_blocking(|| {
-        let config = Config::read().ok_or("Windows couldn't check the connected displays.")?;
+        let config = settings_config(&BEFORE_STRETCH, Config::read).ok_or("Windows couldn't check the connected displays.")?;
         let mut result = Vec::new();
         for i in 0..config.paths.len() {
             let Some(current) = config.size(i).filter(|_| config.target_index(i).is_some()) else {
@@ -188,6 +194,12 @@ struct Window {
     area: i64,
     device: Option<Device>,
 }
+impl Window {
+    fn still_on(&self, device: Device) -> bool {
+        // A minimized game has no visible client area.
+        self.area == 0 || self.device == Some(device)
+    }
+}
 unsafe extern "system" fn visit(hwnd: HWND, data: isize) -> i32 {
     let found = &mut *(data as *mut Window);
     let mut pid = 0;
@@ -195,7 +207,6 @@ unsafe extern "system" fn visit(hwnd: HWND, data: isize) -> i32 {
     if found.pid == pid
         && IsWindowVisible(hwnd) != 0
         && IsIconic(hwnd) == 0
-        && GetWindowLongW(hwnd, GWL_STYLE) as u32 & (WS_CAPTION | WS_THICKFRAME) == 0
     {
         let mut r = zeroed();
         let mut origin = zeroed();
@@ -206,20 +217,20 @@ unsafe extern "system" fn visit(hwnd: HWND, data: isize) -> i32 {
             if area > found.area
                 && GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL), &mut info.monitorInfo) != 0
                 && ClientToScreen(hwnd, &mut origin) != 0
-                && origin.x == info.monitorInfo.rcMonitor.left
-                && origin.y == info.monitorInfo.rcMonitor.top
-                && r.right == info.monitorInfo.rcMonitor.right - info.monitorInfo.rcMonitor.left
-                && r.bottom == info.monitorInfo.rcMonitor.bottom - info.monitorInfo.rcMonitor.top
             {
                 found.area = area;
-                found.device = Some(info.szDevice);
+                let bounds = info.monitorInfo.rcMonitor;
+                let fills = GetWindowLongW(hwnd, GWL_STYLE) as u32 & (WS_CAPTION | WS_THICKFRAME) == 0
+                    && origin.x == bounds.left && origin.y == bounds.top
+                    && r.right == bounds.right - bounds.left && r.bottom == bounds.bottom - bounds.top;
+                found.device = fills.then_some(info.szDevice);
             }
         }
     }
     1
 }
 
-fn monitor(pid: u32) -> Option<Device> {
+fn game_window(pid: u32) -> Window {
     let mut w = Window {
         pid,
         area: 0,
@@ -228,7 +239,11 @@ fn monitor(pid: u32) -> Option<Device> {
     unsafe {
         EnumWindows(Some(visit), &mut w as *mut Window as isize);
     }
-    w.device
+    w
+}
+
+fn monitor(pid: u32) -> Option<Device> {
+    game_window(pid).device
 }
 
 #[derive(PartialEq)]
@@ -394,6 +409,7 @@ const BORDERLESS: i32 = 4;
 const SIGNAL_CHANGED: i32 = 5;
 
 fn guard(request: Size, pid: u32) -> Option<i32> {
+    crate::xtra_capture::per_monitor_dpi();
     let (tx, rx) = std::sync::mpsc::channel();
     let closed = tx.clone();
     thread::spawn(move || {
@@ -455,7 +471,7 @@ fn guard(request: Size, pid: u32) -> Option<i32> {
         if !keep(
             confirmed,
             start.elapsed(),
-            crate::game_start_info().is_some_and(|p| p.1 == pid) && monitor(pid).is_none_or(|d| d == device),
+            crate::game_start_info().is_some_and(|p| p.1 == pid) && game_window(pid).still_on(device),
         ) {
             break;
         }
@@ -509,6 +525,7 @@ fn wait_for_pid(id: u64, mut poll: impl FnMut() -> (Duration, Option<u32>), mut 
 pub fn launch(app: tauri::AppHandle, (id, request): (u64, Size), pid: Option<u32>) {
     thread::spawn(move || {
         use tauri::Emitter;
+        crate::xtra_capture::per_monitor_dpi();
         if LAUNCH.load(Ordering::Acquire) != id { return; }
         let pid = pid.or_else(|| {
             // The launch record has already been restored. Slow launchers get a separate, cancellable wait.
@@ -527,7 +544,9 @@ pub fn launch(app: tauri::AppHandle, (id, request): (u64, Size), pid: Option<u32
         };
         // Let the previous helper finish restoring before the new one snapshots the display.
         let _display = DISPLAY.lock().unwrap_or_else(|e| e.into_inner());
-        let reason = match watch(id, request, pid) {
+        let result = watch(id, request, pid);
+        BEFORE_STRETCH.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let reason = match result {
             Ok(0) => return,
             Ok(UNSUPPORTED) => "The monitor running Rivals doesn’t support this stretch. Try a different ratio or an unmirrored display.",
             Ok(BORDERLESS) => "Rivals didn’t fill the game monitor. Set the game to Borderless and launch again.",
@@ -547,6 +566,7 @@ fn watch(id: u64, [w, h]: Size, pid: u32) -> Result<i32, ()> {
             return Ok(0);
         }
         if monitor(pid).is_some() {
+            *BEFORE_STRETCH.lock().unwrap_or_else(|e| e.into_inner()) = Config::read();
             let mut child = crate::hidden_command(std::env::current_exe().map_err(|_| ())?)
                 .arg(GUARD)
                 .stdin(Stdio::piped())
@@ -693,6 +713,28 @@ mod tests {
         changed.paths[0].sourceInfo.Anonymous.modeInfoIdx = u32::MAX;
         assert!(changed.size(0).is_none());
     }
+    #[test]
+    fn settings_use_the_unstretched_desktop_only_during_play() {
+        let saved = Mutex::new(Some(displays()));
+        let live = || displays().resized(0, [1728, 1080], DISPLAYCONFIG_SCALING_STRETCHED);
+        let settings = || settings_config(&saved, live).unwrap().size(0).unwrap();
+        assert_eq!(settings(), [1920, 1080]);
+        assert!(presets(settings()).contains(&[1728, 1080]));
+        saved.lock().unwrap().take();
+        assert_eq!(settings(), [1728, 1080]);
+    }
+
+    #[test]
+    fn windowed_play_ends_stretch_but_minimizing_does_not() {
+        let mut window = Window { pid: 1, area: 0, device: None };
+        assert!(window.still_on([1; 32]));
+        window.area = 1280 * 720;
+        assert!(!window.still_on([1; 32]));
+        window.device = Some([1; 32]);
+        assert!(window.still_on([1; 32]));
+        assert!(!window.still_on([2; 32]));
+    }
+
     #[test]
     fn confirmation_never_outlives_the_game() {
         assert!(keep(false, Duration::from_secs(14), true));
