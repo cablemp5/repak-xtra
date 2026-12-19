@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { ArrowRight, Info, TriangleAlert } from 'lucide-react'
+import { ArrowRight, Info } from 'lucide-react'
 import InstallRows, { type Install, LAUNCHERS } from './InstallPicker'
 import { LoadoutExamples } from './WelcomeIntro'
 import { cue } from './sounds'
@@ -137,13 +137,12 @@ export default function ModSetup({ gamePath, onAutoDetect, onPickInstall, onBrow
         {details ? <aside id="fr-details" className="fr-files">
           <strong>What changes?</strong>
           <p>Setup adds files to the game folder so Marvel Rivals can load mods. Your downloaded mods stay in place.</p>
-          <p>Using mods can lead to an account ban. To stop loading mods, open Setup and turn off Loader and bypass.</p>
+          <p>To stop loading mods, open Setup and turn off Loader and bypass.</p>
           <details><summary>Setup files</summary><code>{kept ? 'Existing mod support kept' : <>dsound.dll<br />MarvelRivalsUTOCSignatureBypass.asi</>}<br />{LOADER_PAK}</code></details>
         </aside> : <LoadoutExamples />}
       </div>
       <div className="modal-footer fr-nav">
         {!running && <button className="lo-text-btn" onClick={() => { showDetails(false); onBack() }}>Back</button>}
-        {stage === 'idle' && <button className="fr-risk" aria-expanded={details} aria-controls={details ? 'fr-details' : undefined} onClick={() => showDetails(!details)}><TriangleAlert size={14} /> Using mods can lead to an account ban.</button>}
         {ready && <button className="lo-text-btn" onClick={onSkip}>Skip to mods</button>}
         {stage === 'missing' && <button className="lo-text-btn" onClick={() => void start()}>Try again</button>}
         {!running && stage !== 'choose' && <button className="btn-primary" onClick={() => {

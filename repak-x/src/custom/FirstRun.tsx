@@ -17,6 +17,7 @@ import { PACK_ICON, holdToasts, previewChoice, setPref, setSoundChoice, upgradeP
 import { open as pick } from '@tauri-apps/plugin-dialog'
 import { OFF_EXT } from './offFiles'
 import esuBlack from './covers/welcome/esu-black.webp'
+import phoenix from './covers/welcome/momiji-phoenix.webp'
 import pjMagik from './covers/welcome/pj-magik.webp'
 import silhouette from './covers/silhouettes/1011.webp'
 import { isBuiltin } from './builtinRows'
@@ -147,8 +148,8 @@ function FirstMod({ mods, details, addFiles, finish }: { mods: Mod[]; details?: 
       </div>
       <div className="modal-body fr-body ob-choices">
         {count ? <Choice onClick={sort} stage={<Smart f={{ smart, shots }} />} title="Smart loadouts" text="Review suggested groups and keep the ones you want." />
-          : <Choice onClick={() => void openUrl(NEXUS)} stage={<MiniCard name="ESU Black" src={esuBlack} />} title="Browse Nexus Mods" icon={<ExternalLink size={15} />} text="Download a mod, then come back here with the file." />}
-        <Choice onClick={addFiles} stage={<span className="ob-fan ob-ghosts"><i /><i><Upload size={22} /></i><i /></span>}
+          : <Choice onClick={() => void openUrl(NEXUS)} stage={<span className="ob-fan"><MiniCard name="PJ Magik" src={pjMagik} /><MiniCard name="ESU Black" src={esuBlack} /><MiniCard name="Momiji" src={phoenix} /></span>} title="Browse Nexus Mods" icon={<ExternalLink size={15} />} text="Download a mod, then come back here with the file." />}
+        <Choice onClick={addFiles} stage={<span className="ob-fan ob-ghosts"><i>.zip</i><i><Upload size={22} /></i><i>.pak</i></span>}
           title="Choose a file" icon={<Upload size={15} />} text="Pick a .zip, .rar, .7z or .pak file. No need to unzip it." />
         <p className="fr-hint">After installation, supported previews appear in Loadouts.</p>
       </div>

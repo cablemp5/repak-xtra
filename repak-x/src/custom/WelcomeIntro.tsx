@@ -1,6 +1,8 @@
 import { ArrowRight } from 'lucide-react'
 import Wordmark from './Wordmark'
 import './welcome.css'
+import magik from './covers/welcome/pj-magik.webp'
+import cosmic from './covers/welcome/kow-cosmic.webp'
 import grape from './covers/welcome/galactic-grape.webp'
 import phoenix from './covers/welcome/momiji-phoenix.webp'
 import esu from './covers/welcome/esu-black.webp'
@@ -17,10 +19,18 @@ export function MiniCard({ name, src, className = '', children }: { name: string
 }
 
 export function LoadoutExamples() {
-  return <figure className="fr-examples">
-    <MiniCard src={esu} name="ESU Black" />
-    <MiniCard src={grape} name="Galactic Grape" />
-    <figcaption>Example loadouts</figcaption>
+  return <figure className="fr-examples" role="img" aria-label="Example loadouts">
+    <div aria-hidden="true">
+      <span>
+        <MiniCard src={cosmic} name="Cosmic" />
+        <MiniCard src={grape} name="Galactic Grape" />
+        <MiniCard src={esu} name="ESU Black" />
+      </span>
+      <span>
+        <MiniCard src={phoenix} name="Momiji" />
+        <MiniCard src={magik} name="PJ Magik" />
+      </span>
+    </div>
   </figure>
 }
 
