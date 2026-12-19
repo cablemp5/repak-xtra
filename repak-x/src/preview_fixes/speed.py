@@ -646,6 +646,35 @@ if "--texcheck" in sys.argv and "--force" in sys.argv:
             r = uat_extract(["list_iostore", utoc], 120, listing=True)
         return r.stdout + r.stderr
 
+    _no_textures = json.loads(os.environ.pop("REPAKXTRA_NO_TEXTURES", "{}"))
+    _kit_mount, _kit_export = mount, export
+    _empty_work = None
+
+    def no_textures(utoc, ucas, pak):
+        before = _no_textures.get(str(pak))
+        if not before or not utoc or not ucas:
+            return False
+        # The app listed both indexes. Check the actual kit selection again after any rename or replacement.
+        parts = [p.stat() for p in (pak, utoc, ucas)]
+        names = listing(utoc)
+        return (before == [[p.st_size, p.st_mtime_ns] for p in parts]
+                and names and "<unknown:" not in names and not re.search(r"(^|[\\/])t_", names, re.I | re.M))
+
+    def mount(work, cfg, entries):
+        global _empty_work
+        _empty_work = None
+        if len(entries) == 1 and no_textures(*entries[0][1:]):
+            _empty_work = work
+            return
+        return _kit_mount(work, cfg, entries)
+
+    def export(work, steps, **kwargs):
+        if work == _empty_work and steps == [{"op": "texcheck"}]:
+            work.mkdir(parents=True, exist_ok=True)
+            write_atomic(work / "texcheck.result.json", '{"steps":[{"checked":0,"unreadable":[]}]}')
+            return
+        return _kit_export(work, steps, **kwargs)
+
 
 def close_uat_serve():
     proc = _TEXTURE_SERVE.get("proc")

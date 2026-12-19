@@ -247,7 +247,11 @@ fn run_kit(who: &'static str, extra: &str, jobs: &[(String, String)], set: Optio
     if let Some(s) = set {
         cmd.arg("--set").arg(s);
     }
-    cmd.args(more);
+    if who == "texcheck" {
+        cmd.arg("--force").env("REPAKXTRA_NO_TEXTURES", more.first().copied().unwrap_or("{}"));
+    } else {
+        cmd.args(more);
+    }
     if app_usmap().is_none() {
         let _ = tauri::async_runtime::block_on(crate::vfx_updater::commands::vfx_check_usmap_update(false));
     }
@@ -451,10 +455,32 @@ fn texture_id(path: &Path, game: &str, reader: &str) -> Option<String> {
     Some(format!("{}|{}|{game}|{reader}", utoc.display(), crate::xtra_vfx::files_id(&utoc)?))
 }
 
+// Cue4Export checks only packages whose basename starts with T_. Demand both indexes and every name.
+fn no_texture_names(files: &[String], toc: Option<usize>, partial: bool) -> bool {
+    !partial && toc.is_some_and(|n| n > 0 && n <= files.len()) && files.iter().all(|f| {
+        let name = f.rsplit(['/', '\\']).next().unwrap_or_default();
+        !name.is_empty() && !f.contains("<unknown:") && !name.as_bytes().get(..2).is_some_and(|p| p.eq_ignore_ascii_case(b"T_"))
+    })
+}
+
+fn without_textures<'a>(path: &'a Path, state: &Mutex<crate::AppState>) -> Option<(&'a str, Vec<(u64, u64)>)> {
+    let stamps = crate::mod_fingerprint_for(path, &utoc_of(path));
+    let mut parts = Vec::new();
+    for part in stamps {
+        let (at, len) = part?;
+        parts.push((len, u64::try_from(at.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos()).ok()?));
+    }
+    let locked = state.lock().ok()?;
+    let (before, d) = locked.mod_details_cache.get(path)?;
+    if before != &stamps || !d.is_iostore || !no_texture_names(&d.files, d.utoc_files, d.files_partial || d.unlisted) { return None; }
+    Some((path.to_str()?, parts))
+}
+
 /// checks textures with the kit, cached per mod file in texcheck.json, a few mods at a time so a click is not held long
 #[tauri::command]
 pub async fn run_texcheck(app: AppHandle, paths: Vec<String>, state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<usize, String> {
     let paks = paks_of(&state);
+    let state = state.inner().clone();
     // Pause ends it here, the kit ends its current mod by itself (xtra_previews.rs pause_texture_check)
     let (asked, gone) = crate::xtra_uat_cli::asked();
     let answer = crate::xtra_vfx::unless_held(tauri::async_runtime::spawn_blocking(move || {
@@ -479,7 +505,9 @@ pub async fn run_texcheck(app: AppHandle, paths: Vec<String>, state: State<'_, A
         let wanted = || !gone() && !crate::xtra_vfx::held();
         // Only changed jobs reach the kit. Its own result key omits the reader and some companions.
         let began = uasset_toolkit::trace::enabled().then(std::time::Instant::now);
-        let ok = run_kit("texcheck", "--texcheck", &jobs, None, &["--force"], paks, &wanted, |l| {
+        let empty: std::collections::HashMap<_, _> = todo.iter().filter_map(|p| without_textures(Path::new(p), &state)).collect();
+        let hints = serde_json::to_string(&empty).unwrap_or_else(|_| "{}".into());
+        let ok = run_kit("texcheck", "--texcheck", &jobs, None, &[&hints], paks, &wanted, |l| {
             if began.is_some() && l.starts_with("[uat start] ") { eprintln!("{l}"); }
             // TEXCHECK <key> {json} or TEXCHECK_FAIL <key>: either way the kit has had its say on this mod
             if let Some((key, bad)) = texture_answer(l) {
@@ -577,6 +605,21 @@ pub(crate) fn texcheck_reasons(mod_paths: &[String]) -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_texture_can_be_in_either_half_of_a_mod() {
+        let mut names = vec!["Game/FX/A.uasset".to_string(), "chunknames.txt".to_string()];
+        assert!(no_texture_names(&names, Some(1), false));
+        assert!(!no_texture_names(&names, Some(1), true));
+        assert!(!no_texture_names(&names, None, false));
+        for candidate in ["Textures/t_Fire.uasset", r"X\T_Glow.uasset", "<unknown:01>", ""] {
+            names[1] = candidate.into();
+            assert!(!no_texture_names(&names, Some(1), false));
+            names.swap(0, 1);
+            assert!(!no_texture_names(&names, Some(1), false));
+            names.swap(0, 1);
+        }
+    }
 
     #[test]
     fn texture_keys_with_spaces() {
