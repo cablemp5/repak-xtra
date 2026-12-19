@@ -162,7 +162,11 @@ impl Config {
     }
 
     fn stretch(&self, i: usize, size: Size) -> Option<Self> {
-        let mut next = self.resized(i, size, DISPLAYCONFIG_SCALING_STRETCHED)?;
+        self.resize_connected(i, size, DISPLAYCONFIG_SCALING_STRETCHED)
+    }
+
+    fn resize_connected(&self, i: usize, size: Size, scaling: DISPLAYCONFIG_SCALING) -> Option<Self> {
+        let mut next = self.resized(i, size, scaling)?;
         if next.connected() { return Some(next); }
         let source = unsafe { self.modes[self.source_index(i)?].Anonymous.sourceMode };
         // Close the gap at the old edge while keeping the primary at (0, 0).
@@ -401,7 +405,10 @@ impl Session {
             }
             pos
         });
-        if !next.connected() { return None; }
+        // A new or moved neighbor may now touch the smaller desktop's edge.
+        if !next.connected() {
+            next = config.resize_connected(i, self.original, self.target.scaling)?;
+        }
         if !verified {
             next.modes[config.target_index(i)?] = self.timing;
             next.paths[i].targetInfo.refreshRate = self.target.refreshRate;
@@ -828,6 +835,31 @@ mod tests {
             broken.modes[1].Anonymous.sourceMode.position.x = x;
             assert!(!broken.connected());
         }
+    }
+
+    #[test]
+    fn restore_makes_room_for_a_new_or_repositioned_display() {
+        let pair = displays();
+        let live = pair.stretch(0, [1440, 900]).unwrap();
+        let mut solo = pair.clone();
+        solo.paths.truncate(1);
+        solo.modes.truncate(1);
+        let mut session = Session {
+            before: solo.layout(), during: solo.stretch(0, [1440, 900]).unwrap().layout(),
+            target: solo.paths[0].targetInfo, timing: unsafe { zeroed() },
+            original: [1920, 1080], request: [1440, 900],
+            signal: Signal { hdr: 0, depth: 8, rate: (144, 1) },
+        };
+        let restored = session.revert(&live, true).unwrap();
+        assert_eq!(restored.layout(), pair.layout());
+        assert_eq!(restored.size(0), Some([1920, 1080]));
+        session.before = pair.layout();
+        session.during = live.layout();
+        let mut below = live;
+        below.move_sources(|key, pos| if key.2 == 1 { [0, 900] } else { pos });
+        let restored = session.revert(&below, true).unwrap();
+        assert_eq!(restored.layout()[&(0, 0, 1)], [0, 1080]);
+        assert_eq!(restored.size(1), pair.size(1));
     }
 
     #[test]
