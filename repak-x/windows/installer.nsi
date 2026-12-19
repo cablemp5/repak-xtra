@@ -721,7 +721,6 @@ Section Install
   StrCpy $R8 $R7 -6 1
   ${If} $R7 == "$\"$R8$\" $\"%1$\""
   ${AndIf} $R8 != "$INSTDIR\${MAINBINARYNAME}.exe"
-  ${AndIf} ${FileExists} "$R8"
     ReadRegStr $R9 SHCTX "Software\${MAINBINARYNAME}\PortableCopies" "$R8"
     ${If} $R9 == ""
       WriteRegStr SHCTX "Software\${MAINBINARYNAME}\PortableCopies" "$R8" "$R8"
@@ -934,6 +933,12 @@ Section Uninstall
         ${EndIf}
         IntOp $R6 $R6 + 1
       ${Else}
+        ; Keep a displaced portable if its drive or network share is offline.
+        ${GetRoot} "$R7" $R9
+        ${IfNot} ${FileExists} "$R9\*.*"
+          IntOp $R6 $R6 + 1
+          ${Continue}
+        ${EndIf}
         ClearErrors
         DeleteRegValue SHCTX "Software\${MAINBINARYNAME}\PortableCopies" "$R7"
         ${If} ${Errors}

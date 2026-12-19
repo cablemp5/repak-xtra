@@ -9164,7 +9164,7 @@ fn register_protocol_at(hkcu: &winreg::RegKey, exe_path: &std::path::Path) -> Re
     if let Ok(previous) = command_key.get_value::<String, _>("") {
         if let Some(path) = previous.strip_prefix('"').and_then(|s| s.strip_suffix("\" \"%1\"")) {
             if !path.eq_ignore_ascii_case(&exe_path_str) && path.to_ascii_lowercase().ends_with(".exe")
-                && std::path::Path::new(path).is_file() && copies.get_raw_value(path).is_err()
+                && copies.get_raw_value(path).is_err()
             {
                 copies.set_value(path, &path)?;
             }
@@ -9198,9 +9198,17 @@ fn installed_restart_remembers_a_renamed_portable() {
     for exe in [&installed, &portable, &installed] {
         register_protocol_at(&root, exe).unwrap();
     }
-    let copies = root.open_subkey(format!(r"Software\{}\PortableCopies", xtra_role::SCHEME)).unwrap();
+    let (copies, _) = root.create_subkey(format!(r"Software\{}\PortableCopies", xtra_role::SCHEME)).unwrap();
     let saved = copies.get_value::<String, _>(portable.as_os_str());
     assert_eq!(saved.unwrap(), xtra_role::SCHEME);
+
+    // An older portable can be disconnected before the installed app reclaims its callback.
+    let legacy = dir.path().join("disconnected").join("old portable.exe");
+    register_protocol_at(&root, &legacy).unwrap();
+    copies.delete_value(legacy.as_os_str()).unwrap();
+    register_protocol_at(&root, &installed).unwrap();
+    let displaced: String = copies.get_value(legacy.as_os_str()).unwrap();
+    assert_eq!(displaced, legacy.to_string_lossy());
 }
 
 #[cfg(target_os = "linux")]

@@ -44,6 +44,12 @@ if ($Mode -eq 'Handler') {
     exit 0
 }
 
+# A disconnected drive cannot prove the portable was deleted.
+function Test-KnownCopy([string]$path) {
+    if ($path -eq $exe -or !(Test-AbsolutePath $path)) { return $false }
+    return [IO.File]::Exists($path) -or ![IO.Directory]::Exists([IO.Path]::GetPathRoot($path))
+}
+
 function Get-Copies {
     $user = [Microsoft.Win32.RegistryKey]::OpenBaseKey('CurrentUser','Registry64')
     $other = 'last'
@@ -59,7 +65,7 @@ function Get-Copies {
     $classes = $user.OpenSubKey('Software\Classes')
     if (!$classes) { return 'same' }
     $previous = $self.GetValue('PreviousCallback')
-    if ($previous -and $previous -ne $exe -and [IO.File]::Exists($previous)) {
+    if (Test-KnownCopy $previous) {
         $leaf = [IO.Path]::GetFileName($previous)
         if ($leaf -eq "$App.exe" -or $leaf -notmatch '^repakx[a-z]+\.exe$') { return 'same' }
         $other = 'other'
@@ -69,7 +75,7 @@ function Get-Copies {
         $known = $user.OpenSubKey(('Software\' + $name + '\PortableCopies'))
         if (!$known) { continue }
         foreach ($path in $known.GetValueNames()) {
-            if ($path -eq $exe -or ![IO.File]::Exists($path)) { continue }
+            if (!(Test-KnownCopy $path)) { continue }
             $leaf = [IO.Path]::GetFileName($path)
             if ($name -eq $App -and ($known.GetValue($path) -eq $App -or (Test-Handler $path))) { return 'same' }
             if ($leaf -eq "$App.exe" -or ($name -eq $App -and $leaf -notmatch '^repakx[a-z]+\.exe$')) { return 'same' }
@@ -81,7 +87,7 @@ function Get-Copies {
         $key = $classes.OpenSubKey("$name\shell\open\command")
         if (!$key -or $key.GetValue('') -notmatch '^"([^"]+\.exe)"') { continue }
         $path = $Matches[1]
-        if ($path -eq $exe -or ![IO.File]::Exists($path)) { continue }
+        if (!(Test-KnownCopy $path)) { continue }
         if ($name -eq $App -or [IO.Path]::GetFileName($path) -eq "$App.exe") { return 'same' }
         $other = 'other'
     }
@@ -89,7 +95,7 @@ function Get-Copies {
     Assert-PlainPath $move
     if ([IO.File]::Exists($move)) {
         $path = ([IO.File]::ReadAllText($move) | ConvertFrom-Json).exe
-        if ($path -and $path -ne $exe -and [IO.File]::Exists($path)) { return 'same' }
+        if (Test-KnownCopy $path) { return 'same' }
     }
     return $other
 }
