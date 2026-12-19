@@ -1,0 +1,30 @@
+diff --git a/src/UAssetTool/Program.cs b/src/UAssetTool/Program.cs
+--- a/src/UAssetTool/Program.cs
++++ b/src/UAssetTool/Program.cs
+@@ -32,5 +32,26 @@
+         // CLI mode: command-line arguments
+         if (args.Length > 0)
+         {
++            // The texture reader starts its own CLI and captures both output streams.
++            if (Environment.GetEnvironmentVariable("REPAKXTRA_TIMING") != null)
++            {
++                bool oodle = args[0] == "ensure_oodle";
++                if (oodle || (args[0] == "list_iostore" && args.Length >= 2 && Environment.GetEnvironmentVariable("REPAKXTRA_WORK") != null))
++                {
++                    string mod = oodle ? "-" : Path.GetFileName(args[1]).Replace('\n', ' ').Replace('\r', ' ');
++                    string miss = oodle ? "oodle-not-ready" : "texture-listing-absent";
++                    int pid = Environment.ProcessId;
++                    string line = $"[uat start] cli action=\"{args[0]}\" mod=\"{mod}\" miss={miss} pid={pid}";
++                    try
++                    {
++                        using var log = new StreamWriter(Path.Combine(Path.GetTempPath(), $"repakxtra-uat-{pid}.log"), append: true);
++                        log.WriteLine(line);
++                    }
++                    catch (Exception e) when (e is IOException or UnauthorizedAccessException)
++                    {
++                        Console.Error.WriteLine(line);
++                    }
++                }
++            }
+             return RunCliMode(args);
+         }

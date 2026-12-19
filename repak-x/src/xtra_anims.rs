@@ -112,19 +112,22 @@ pub(crate) async fn scan(app: &tauri::AppHandle, mod_paths: &[String], paks: &Pa
         let utoc = crate::xtra_bundle::companion(&path, "utoc");
         let Some(files) = files_id(&utoc) else { continue };
         let key = crate::xtra_broken::decoder_key(&utoc, &id);
-        if all.get(&key).is_some_and(|d| d.files == files && d.parser == parser && d.usmap == id && !d.partial) {
-            continue;
-        }
+        let miss = match all.get(&key) {
+            Some(d) if d.files == files && d.parser == parser && d.usmap == id && !d.partial => continue,
+            Some(d) if d.partial => "animation-partial",
+            Some(_) => "animation-stale",
+            None => "animation-key-absent",
+        };
         let (st, pc) = (state.clone(), path.clone());
         let details = crate::xtra_vfx::unless_held(tauri::async_runtime::spawn_blocking(move || crate::compute_mod_details(&pc, &st).ok())).await;
         let Some(d) = details.and_then(|r| r.ok().flatten()).filter(|d| !d.unread()) else { continue };
         if d.files.iter().any(|f| crate::xtra_broken::is_package(f) && crate::xtra_broken::is_animation(&crate::xtra_broken::match_key(f))) {
-            todo.push((path, utoc, files, key, d.files, !d.unlisted));
+            todo.push((path, utoc, files, key, d.files, !d.unlisted, miss));
         }
     }
     let (total, mut n) = (todo.len(), 0);
     let work = crate::xtra_vfx::run_work_dir("xanims")?;
-    for (i, (path, utoc, files, key, inside, whole)) in todo.into_iter().enumerate() {
+    for (i, (path, utoc, files, key, inside, whole, miss)) in todo.into_iter().enumerate() {
         // asked only before the tool runs: a mod with nothing to read never counts as work left
         if !crate::xtra_vfx::background_may_run() {
             break;
@@ -146,7 +149,8 @@ pub(crate) async fn scan(app: &tauri::AppHandle, mod_paths: &[String], paks: &Pa
         let old = if anims.is_empty() {
             Ok((0, None))
         } else {
-            let Some(r) = crate::xtra_vfx::unless_stopped(check(paks, usmap, &utoc, &anims, &work)).await else { break };
+            let read = uasset_toolkit::trace::scan(&utoc, miss, check(paks, usmap, &utoc, &anims, &work));
+            let Some(r) = crate::xtra_vfx::unless_stopped(read).await else { break };
             r
         };
         match old {

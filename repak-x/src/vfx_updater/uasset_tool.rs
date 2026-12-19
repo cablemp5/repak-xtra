@@ -113,8 +113,9 @@ pub async fn run_vfx_uat_request(
     // repakxtra: the action and size, not the whole request or response: they list every file, and each line is flushed
     vfx_debug(&format!("UAT request: {} ({} bytes)", request.action, request_json.len()));
 
+    // repakxtra: the scan miss follows the request onto the blocking thread
     let response_json =
-        tokio::task::spawn_blocking(move || uasset_toolkit::invoke_json(&request_json))
+        tokio::task::spawn_blocking(uasset_toolkit::trace::blocking(move || uasset_toolkit::invoke_json(&request_json)))
             .await
             .map_err(|e| format!("[VFX] UAT request task failed: {}", e))?
             .map_err(|e| format!("[VFX] UAT invoke failed: {}", e))?;

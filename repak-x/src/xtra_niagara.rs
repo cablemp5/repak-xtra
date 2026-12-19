@@ -976,7 +976,8 @@ async fn old_layout_of(game_paks: &str, usmap: &str, mod_utoc: &Path, rels: &[St
             let _ = std::fs::remove_dir_all(&x);
             // only what the container lists: for a hybrid mod's .pak half the extract hands back the game's own copy
             let u = mod_utoc.to_path_buf();
-            let listed: std::collections::HashSet<String> = tokio::task::spawn_blocking(move || crate::utoc_utils::try_read_utoc(&u)).await.map_err(|e| e.to_string())??.iter().map(|e| crate::xtra_broken::match_key(&e.file_path)).collect();
+            let read = uasset_toolkit::trace::blocking(move || crate::utoc_utils::try_read_utoc(&u));
+            let listed: std::collections::HashSet<String> = tokio::task::spawn_blocking(read).await.map_err(|e| e.to_string())??.iter().map(|e| crate::xtra_broken::match_key(&e.file_path)).collect();
             let here: Vec<&String> = rels.iter().filter(|r| listed.contains(&crate::xtra_broken::match_key(&format!("{r}.uasset")))).collect();
             let req = crate::vfx_updater::uasset_tool::VfxUatRequest {
                 action: "extract_iostore_legacy",
@@ -996,7 +997,7 @@ async fn old_layout_of(game_paks: &str, usmap: &str, mod_utoc: &Path, rels: &[St
             if here.len() < rels.len() {
                 std::fs::create_dir_all(&x).map_err(|e| e.to_string())?;
                 let (u, to) = (mod_utoc.to_path_buf(), x.clone());
-                tokio::task::spawn_blocking(move || crate::xtra_vfx::pak_half(&u, &to)).await.map_err(|e| e.to_string())??;
+                tokio::task::spawn_blocking(uasset_toolkit::trace::blocking(move || crate::xtra_vfx::pak_half(&u, &to))).await.map_err(|e| e.to_string())??;
             }
             x
         }
@@ -1104,7 +1105,8 @@ pub async fn xtra_vfx_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>,
         }
         crate::xtra_broken::scan_progress(&app, "effects", i, total, &path);
         let _ = std::fs::remove_dir_all(&work); // nothing of the mod before it
-        let Some(outcome) = crate::xtra_vfx::unless_stopped(old_layout_of(&game_paks, &usmap, &utoc, &probes, None, &work)).await else { break };
+        let check = old_layout_of(&game_paks, &usmap, &utoc, &probes, None, &work);
+        let Some(outcome) = crate::xtra_vfx::unless_stopped(uasset_toolkit::trace::scan(&utoc, "effects-key-absent", check)).await else { break };
         match outcome {
             Ok(_) if layout_build(&usmap, &paks).as_ref() != Some(&build) => break, // the next scan reads the rest
             Ok(old) => {
@@ -1118,7 +1120,7 @@ pub async fn xtra_vfx_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>,
                 // it decodes once more: asked again, the game may have started meanwhile. Counted only for the files it was
                 // decoded from
                 let again = match crate::xtra_vfx::background_may_run() {
-                    true => crate::xtra_vfx::unless_stopped(cannot_load(&game_paks, &usmap, &probes, &work, &vanilla)).await,
+                    true => crate::xtra_vfx::unless_stopped(uasset_toolkit::trace::scan(&utoc, "effects-decode-failed", cannot_load(&game_paks, &usmap, &probes, &work, &vanilla))).await,
                     false => None,
                 };
                 let Some(again) = again else { break };

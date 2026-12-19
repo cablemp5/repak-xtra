@@ -5,6 +5,7 @@ use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
 use std::path::Path;
 use std::sync::{Mutex as StdMutex, OnceLock};
+pub mod trace; // repakxtra: optional scan timings
 
 // ============================================================================
 // SYNCHRONOUS UASSETTOOL WRAPPER (in-process NativeAOT FFI)
@@ -160,6 +161,7 @@ impl SyncToolkit {
                 .get(b"uat_free\0")
                 .map_err(|e| anyhow::anyhow!("FFI symbol `uat_free` not found: {}", e))?;
 
+            trace::dll(request_json); // repakxtra: count starts after taking the lock
             let response_ptr = invoke(c_request.as_ptr());
             if response_ptr.is_null() {
                 anyhow::bail!("uat_invoke returned null (native fatal error)");

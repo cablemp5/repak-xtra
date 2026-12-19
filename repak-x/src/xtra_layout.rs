@@ -674,7 +674,10 @@ pub async fn xtra_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>, sta
         let (pk, us, ut, wk, va) = (paks.clone(), usmap.clone(), utoc.clone(), work.clone(), vanilla.clone());
         let this = crate::xtra_vfx::this_scan();
         let whole = !details.unlisted;
-        let outcome = tauri::async_runtime::spawn_blocking(move || tauri::async_runtime::block_on(crate::xtra_vfx::as_scan(this, crate::xtra_vfx::unless_stopped(check_mod(&pk, &us, &ut, &details.files, &wk, &va)))))
+        let outcome = tauri::async_runtime::spawn_blocking(move || {
+            let check = uasset_toolkit::trace::scan(&ut, "blueprint-no-current-record", check_mod(&pk, &us, &ut, &details.files, &wk, &va));
+            tauri::async_runtime::block_on(crate::xtra_vfx::as_scan(this, crate::xtra_vfx::unless_stopped(check)))
+        })
             .await
             .unwrap_or_else(|e| Some(Err(e.to_string())));
         let Some(outcome) = outcome else { break };

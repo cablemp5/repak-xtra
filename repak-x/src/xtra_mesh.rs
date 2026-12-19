@@ -197,7 +197,8 @@ async fn check_mod(paks: &Path, usmap: &str, utoc: &Path, meshes: &[String], own
     }
     // only what the container lists: for anything else (a hybrid mod's .pak half) the extract hands back the game's own copy
     let u = utoc.to_path_buf();
-    let listed: HashSet<String> = tauri::async_runtime::spawn_blocking(move || crate::utoc_utils::try_read_utoc(&u)).await.map_err(|e| e.to_string())??.iter().map(|e| crate::xtra_broken::match_key(&e.file_path)).collect();
+    let read = uasset_toolkit::trace::blocking(move || crate::utoc_utils::try_read_utoc(&u));
+    let listed: HashSet<String> = tauri::async_runtime::spawn_blocking(read).await.map_err(|e| e.to_string())??.iter().map(|e| crate::xtra_broken::match_key(&e.file_path)).collect();
     let here: Vec<String> = meshes.iter().filter(|m| listed.contains(&crate::xtra_broken::match_key(&format!("{m}.uasset")))).cloned().collect();
     if !here.is_empty() {
         extract(paks, Some(utoc), &here, &mx).await?;
@@ -205,7 +206,7 @@ async fn check_mod(paks: &Path, usmap: &str, utoc: &Path, meshes: &[String], own
     if here.len() < meshes.len() {
         std::fs::create_dir_all(&mx).map_err(|e| e.to_string())?;
         let (u, to) = (utoc.to_path_buf(), mx.clone());
-        tauri::async_runtime::spawn_blocking(move || crate::xtra_vfx::pak_half(&u, &to)).await.map_err(|e| e.to_string())??;
+        tauri::async_runtime::spawn_blocking(uasset_toolkit::trace::blocking(move || crate::xtra_vfx::pak_half(&u, &to))).await.map_err(|e| e.to_string())??;
     }
     let file = |dir: &Path, r: &str| dir.join(format!("{r}.uasset")).to_string_lossy().to_string();
     let mine = bones_of(meshes.iter().map(|m| file(&mx, m)).collect(), usmap).await?;
@@ -435,7 +436,8 @@ pub async fn xtra_mesh_scan(app: tauri::AppHandle, mod_paths: Vec<String>, state
         }
         crate::xtra_broken::scan_progress(&app, "meshes", i, total, &path);
         let taken = taken_before(&all, &utoc);
-        let Some(outcome) = crate::xtra_vfx::unless_stopped(check_mod(&paks, &usmap, &utoc, &meshes, &own, &taken, &work, &vanilla)).await else { break };
+        let check = check_mod(&paks, &usmap, &utoc, &meshes, &own, &taken, &work, &vanilla);
+        let Some(outcome) = crate::xtra_vfx::unless_stopped(uasset_toolkit::trace::scan(&utoc, "mesh-no-current-record", check)).await else { break };
         match outcome {
             Ok(_) if crate::xtra_vfx::build_hash(&paks).as_ref() != Some(&build) => break, // the next scan reads the rest
             Ok(_) if files_id(&utoc).as_ref() != Some(&parts) => {} // replaced meanwhile: the next scan reads what came in

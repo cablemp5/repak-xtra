@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
+use uasset_toolkit::trace;
 
 use crate::vfx_updater::uasset_tool::{VfxUatRequest, VfxUatResponse};
 
@@ -91,7 +92,7 @@ pub(crate) async fn extract(request: &VfxUatRequest<'_>) -> Option<Result<VfxUat
     let (ending, ended) = std::sync::mpsc::channel::<()>();
     asked.1 = Some(ended);
     let answer = Some(
-        tokio::task::spawn_blocking(move || -> Result<VfxUatResponse, String> {
+        tokio::task::spawn_blocking(trace::blocking(move || -> Result<VfxUatResponse, String> {
             // held until the process has ended, also when nobody waits for it any more
             let (_ending, _one) = (ending, one);
             if gone() {
@@ -172,7 +173,7 @@ pub(crate) async fn extract(request: &VfxUatRequest<'_>) -> Option<Result<VfxUat
                 message: format!("Extracted {packages} packages from IoStore"),
                 data: Some(serde_json::json!({ "extracted_count": packages, "output_dir": out, "files": wrote })),
             })
-        })
+        }))
         .await
         .map_err(|e| e.to_string())
         .and_then(|r| r),
@@ -208,6 +209,7 @@ const GONE: &str = "not needed any more";
 fn run_until(cmd: &mut std::process::Command, stop: &dyn Fn() -> bool) -> std::io::Result<(bool, String)> {
     use std::process::Stdio;
     let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn()?;
+    trace::cli("extract_iostore_legacy", child.id());
     let mut pipe = child.stderr.take();
     // read meanwhile: a full pipe would hold the tool
     let reader = std::thread::spawn(move || {
@@ -319,9 +321,19 @@ pub(crate) fn unsure(lines: &Listing) -> bool {
 }
 
 fn saved_in(dir: &Path, utoc: &Path, key: &ListingKey) -> Option<Listing> {
-    let data = std::fs::read(listing_file(dir, utoc, &key.parser)).ok()?;
-    let (saved, lines) = serde_json::from_slice::<(ListingKey, Listing)>(&data).ok()?;
-    (saved == *key).then_some(lines)
+    read_listing(dir, utoc, key).ok()
+}
+
+fn read_listing(dir: &Path, utoc: &Path, key: &ListingKey) -> Result<Listing, &'static str> {
+    let data = std::fs::read(listing_file(dir, utoc, &key.parser)).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => "listing-absent",
+        _ => "listing-unreadable",
+    })?;
+    let (saved, lines) = serde_json::from_slice::<(ListingKey, Listing)>(&data).map_err(|_| "listing-invalid")?;
+    if saved.files != key.files { return Err("listing-files-changed"); }
+    if saved.game != key.game { return Err("listing-game-changed"); }
+    if saved.parser != key.parser { return Err("listing-parser-changed"); }
+    Ok(lines)
 }
 
 fn save_in(dir: &Path, utoc: &Path, key: &ListingKey, lines: &Listing) {
@@ -408,6 +420,7 @@ fn run_output(mut cmd: std::process::Command, stop: &dyn Fn() -> bool) -> std::i
         return Ok(None);
     }
     let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+    trace::cli("list_iostore", child.id());
     let mut pipe = child.stdout.take();
     // read meanwhile: a full pipe would hold the tool
     let reader = std::thread::spawn(move || {
@@ -434,9 +447,10 @@ pub(crate) fn listing_until(utoc: &Path, paks: &Path, stop: &dyn Fn() -> bool) -
     let Some(exe) = cli() else { return Some(None) };
     let parser = crate::xtra_vfx::parser_id();
     let key = listing_key(utoc, paks, parser);
-    if let Some(lines) = key.as_ref().and_then(|k| saved_in(&listings(), utoc, k)) {
-        return Some(Some(lines));
-    }
+    let miss = match key.as_ref().ok_or("listing-no-key").and_then(|k| read_listing(&listings(), utoc, k)) {
+        Ok(lines) => return Some(Some(lines)),
+        Err(reason) => reason,
+    };
     let mut cmd = tool(&exe);
     cmd.arg("list_iostore").arg(utoc).arg("--types").arg("--class-marks").arg("--game-paks").arg(paks);
     #[cfg(windows)]
@@ -447,11 +461,11 @@ pub(crate) fn listing_until(utoc: &Path, paks: &Path, stop: &dyn Fn() -> bool) -
     let place = Place::take(stop)?;
     // through a listing server (0030): the process start and the game's class names once, not for every mod
     let args: Option<Vec<String>> = cmd.get_args().map(|a| a.to_str().map(String::from)).collect();
-    let out = match args.and_then(|args| list_served(&exe, &args, stop)) {
+    let out = trace::listing(utoc, miss, || match args.and_then(|args| list_served(&exe, &args, stop)) {
         Some(out) => Some(out),
         None if stop() => None,
         None => output_until(cmd, stop),
-    };
+    });
     drop(place);
     let Some(out) = out? else { return Some(None) };
     let lines: Vec<_> = String::from_utf8_lossy(&out).lines().filter_map(class_line).collect();
@@ -472,10 +486,12 @@ fn class_line(line: &str) -> Option<(String, String, String)> {
     Some((path.to_string(), class.to_string(), mark.to_string()))
 }
 
-fn start(exe: &Path) -> std::io::Result<Server> {
+fn start(exe: &Path, action: &str) -> std::io::Result<Server> {
     let mut cmd = tool(exe);
     cmd.arg("serve");
-    server_of(cmd)
+    let server = server_of(cmd)?;
+    trace::cli(action, server.child.id());
+    Ok(server)
 }
 
 fn server_of(mut cmd: std::process::Command) -> std::io::Result<Server> {
@@ -564,7 +580,7 @@ fn list_served(exe: &Path, args: &[String], stop: &dyn Fn() -> bool) -> Option<O
     // (one that exited after idling 90 s is started again)
     let mut s = match idle.map(|mut s| (matches!(s.child.try_wait(), Ok(None)), s)) {
         Some((true, s)) => s,
-        _ => start(exe).ok()?,
+        _ => start(exe, "list_iostore").ok()?,
     };
     // a token of this request alone (no listing line can be its done line)
     let token = format!("{:016x}", std::hash::BuildHasher::hash_one(&std::collections::hash_map::RandomState::new(), std::time::SystemTime::now()));
@@ -628,7 +644,7 @@ fn serve(exe: &Path, args: &[String], stop: &dyn Fn() -> bool) -> Option<(bool, 
     let mut slot = SERVER.lock().unwrap_or_else(|e| e.into_inner());
     for _ in 0..2 {
         if slot.as_mut().is_none_or(|s| !matches!(s.child.try_wait(), Ok(None))) {
-            *slot = start(exe).ok();
+            *slot = start(exe, "extract_iostore_legacy").ok();
         }
         let s = slot.as_mut()?;
         match ask(s, &line, stop) {
@@ -745,7 +761,12 @@ mod tests {
         assert_eq!(saved_in(&saved, &utoc, &of("one")), Some(lines("One")), "a copy with another tool kept this one's");
         assert_eq!(saved_in(&saved, &utoc, &of("two")), Some(lines("Two")));
         assert_eq!(saved_in(&saved, &utoc, &of("three")), None);
+        assert_eq!(read_listing(&saved, &utoc, &of("three")), Err("listing-absent"));
+        let mut changed = of("one");
+        changed.game.push('x');
+        assert_eq!(read_listing(&saved, &utoc, &changed), Err("listing-game-changed"));
         std::fs::write(utoc.with_extension("ucas"), b"another version").unwrap();
+        assert_eq!(read_listing(&saved, &utoc, &of("one")), Err("listing-files-changed"));
         assert_eq!(saved_in(&saved, &utoc, &of("one")), None, "the mod changed");
     }
 
