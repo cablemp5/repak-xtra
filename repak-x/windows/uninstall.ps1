@@ -45,9 +45,19 @@ if ($Mode -eq 'Handler') {
 }
 
 # A disconnected drive cannot prove the portable was deleted.
-function Test-KnownCopy([string]$path) {
+function Test-KnownCopy([string]$path, [string]$volume = '') {
     if ($path -eq $exe -or !(Test-AbsolutePath $path)) { return $false }
-    return [IO.File]::Exists($path) -or ![IO.Directory]::Exists([IO.Path]::GetPathRoot($path))
+    if ([IO.File]::Exists($path)) { return $true }
+    $root = [IO.Path]::GetPathRoot($path)
+    if (![IO.Directory]::Exists($root)) { return $true }
+    # A drive letter can now point at another disk. For older records only trust
+    # absence on the running Windows volume, whose letter cannot be reassigned.
+    if (!$volume) { return $root -ne "$env:SystemDrive\" }
+    if ($root -notmatch '^[a-z]:\\$') { return $true }
+    try {
+        $id = & "$env:SystemRoot\System32\mountvol.exe" $root /L 2>$null
+        return $LASTEXITCODE -ne 0 -or !$id -or ([string]$id).Trim() -ne $volume
+    } catch { return $true }
 }
 
 function Get-Copies {
@@ -74,8 +84,10 @@ function Get-Copies {
         if ($name -notmatch '^repakx[a-z]+$') { continue }
         $known = $user.OpenSubKey(('Software\' + $name + '\PortableCopies'))
         if (!$known) { continue }
+        $volumes = $known.OpenSubKey('Volumes')
         foreach ($path in $known.GetValueNames()) {
-            if (!(Test-KnownCopy $path)) { continue }
+            $volume = if ($volumes) { $volumes.GetValue($path) }
+            if (!(Test-KnownCopy $path $volume)) { continue }
             $leaf = [IO.Path]::GetFileName($path)
             if ($name -eq $App -and ($known.GetValue($path) -eq $App -or (Test-Handler $path))) { return 'same' }
             if ($leaf -eq "$App.exe" -or ($name -eq $App -and $leaf -notmatch '^repakx[a-z]+\.exe$')) { return 'same' }

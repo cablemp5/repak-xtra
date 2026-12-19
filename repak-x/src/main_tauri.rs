@@ -9171,6 +9171,12 @@ fn register_protocol_at(hkcu: &winreg::RegKey, exe_path: &std::path::Path) -> Re
         }
     }
     copies.set_value(exe_path.as_os_str(), &xtra_role::SCHEME)?;
+    // Drive letters can be reassigned while a portable is unplugged.
+    if let Some(volume) = callback_volume(exe_path) {
+        if let Ok((volumes, _)) = copies.create_subkey("Volumes") {
+            let _ = volumes.set_value(exe_path.as_os_str(), &volume);
+        }
+    }
     command_key.set_value("", &command)?;
 
     info!(
@@ -9178,6 +9184,24 @@ fn register_protocol_at(hkcu: &winreg::RegKey, exe_path: &std::path::Path) -> Re
         xtra_role::SCHEME, exe_path_str
     );
     Ok(())
+}
+
+#[cfg(windows)]
+fn callback_volume(exe: &std::path::Path) -> Option<String> {
+    use std::path::{Component, Prefix};
+    let Component::Prefix(prefix) = exe.components().next()? else { return None };
+    let (Prefix::Disk(drive) | Prefix::VerbatimDisk(drive)) = prefix.kind() else { return None };
+    let root = [u16::from(drive), b':' as u16, b'\\' as u16, 0];
+    let mut name = [0u16; 64];
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetVolumeNameForVolumeMountPointW(root: *const u16, name: *mut u16, size: u32) -> i32;
+    }
+    // Both buffers live through the call. The root is terminated and size is in UTF-16 units.
+    if unsafe { GetVolumeNameForVolumeMountPointW(root.as_ptr(), name.as_mut_ptr(), name.len() as u32) } == 0 {
+        return None;
+    }
+    String::from_utf16(&name[..name.iter().position(|&c| c == 0)?]).ok()
 }
 
 #[cfg(all(windows, test))]
@@ -9199,6 +9223,10 @@ fn installed_restart_remembers_a_renamed_portable() {
         register_protocol_at(&root, exe).unwrap();
     }
     let (copies, _) = root.create_subkey(format!(r"Software\{}\PortableCopies", xtra_role::SCHEME)).unwrap();
+    if let Some(volume) = callback_volume(&portable) {
+        let volumes = copies.open_subkey("Volumes").unwrap();
+        assert_eq!(volumes.get_value::<String, _>(portable.as_os_str()).unwrap(), volume);
+    }
     let saved = copies.get_value::<String, _>(portable.as_os_str());
     assert_eq!(saved.unwrap(), xtra_role::SCHEME);
 

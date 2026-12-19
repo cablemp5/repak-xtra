@@ -105,6 +105,15 @@ try {
   check('last', 0, 1, true)
   assert(exists(media))
   put(file, script)
+  // A replacement disk may be reachable under the missing portable's drive letter.
+  const volumes = 'Software\\' + app + '\\PortableCopies\\Volumes'
+  const detached = join(root, 'disconnected', app + '.exe')
+  reg(volumes, detached, 'different volume')
+  assert.equal(check(), 'same')
+  check('last', 0, 1, true)
+  const current = execFileSync(join(process.env.SystemRoot, 'System32', 'mountvol.exe'),
+    [root.slice(0, 3), '/L'], { encoding: 'utf8' }).trim()
+  reg(volumes, detached, current)
   assert.equal(check(), 'last')
   drop('Software\\' + app)
   reg(sibling, 'UninstallString', 'other')

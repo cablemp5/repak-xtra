@@ -933,12 +933,30 @@ Section Uninstall
         ${EndIf}
         IntOp $R6 $R6 + 1
       ${Else}
-        ; Keep a displaced portable if its drive or network share is offline.
-        ${GetRoot} "$R7" $R9
-        ${IfNot} ${FileExists} "$R9\*.*"
-          IntOp $R6 $R6 + 1
-          ${Continue}
+        ; Prune only the uninstalled copy or a file missing on its original volume.
+        ${If} $R7 != "$INSTDIR\${MAINBINARYNAME}.exe"
+          ${GetRoot} "$R7" $R9
+          ${IfNot} ${FileExists} "$R9\*.*"
+            IntOp $R6 $R6 + 1
+            ${Continue}
+          ${EndIf}
+          ReadRegStr $R5 SHCTX "Software\${MAINBINARYNAME}\PortableCopies\Volumes" "$R7"
+          ${If} $R5 == ""
+            ${GetRoot} "$WINDIR" $R4
+          ${Else}
+            StrCpy $R9 "$R9\"
+            System::Call 'kernel32::GetVolumeNameForVolumeMountPointW(w R9, w .R4, i ${NSIS_MAX_STRLEN}) i.R3'
+            ${If} $R3 != 1
+              StrCpy $R4 ""
+            ${EndIf}
+            StrCpy $R9 $R5
+          ${EndIf}
+          ${If} $R9 != $R4
+            IntOp $R6 $R6 + 1
+            ${Continue}
+          ${EndIf}
         ${EndIf}
+        DeleteRegValue SHCTX "Software\${MAINBINARYNAME}\PortableCopies\Volumes" "$R7"
         ClearErrors
         DeleteRegValue SHCTX "Software\${MAINBINARYNAME}\PortableCopies" "$R7"
         ${If} ${Errors}
@@ -946,6 +964,7 @@ Section Uninstall
         ${EndIf}
       ${EndIf}
     ${Loop}
+    DeleteRegKey /ifempty SHCTX "Software\${MAINBINARYNAME}\PortableCopies\Volumes"
     DeleteRegKey /ifempty SHCTX "Software\${MAINBINARYNAME}\PortableCopies"
     DeleteRegKey /ifempty SHCTX "Software\${MAINBINARYNAME}"
     !insertmacro RemoveOwnedProtocol "${MAINBINARYNAME}"
