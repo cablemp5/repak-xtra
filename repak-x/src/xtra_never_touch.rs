@@ -224,8 +224,8 @@ pub(crate) fn new_scan() {
 
 /// true for never-touch, false for ordinary, None when it cannot be told now
 /// A known answer is cached while the indexes keep their size and time; an unknown one lasts only for this scan
-pub(crate) fn never_touch_at(path: &Path) -> Option<bool> {
-    cached_with(path, &native_read)
+pub(crate) fn never_touch_at(path: &Path, game: &str) -> Option<bool> {
+    notice(path, game, crate::xtra_vfx::parser_id(), &crate::app_dir().join("mod-notices"), &native_read)
 }
 
 /// an unknown answer never gives Needs update, since the mod may be a screen shake or FOV slider mod
@@ -233,21 +233,55 @@ pub(crate) fn no_needs_update(answer: Option<bool>) -> bool {
     answer != Some(false)
 }
 
+#[cfg(test)]
 fn cached_with(path: &Path, read: Read) -> Option<bool> {
+    notice(path, "test", "reader", &path.parent().unwrap().join("notices"), read)
+}
+
+// Only Library notices can reuse this answer. The guard before a file change always reads the indexes.
+fn notice(path: &Path, game: &str, reader: &str, dir: &Path, read: Read) -> Option<bool> {
     type Seen = std::collections::HashMap<PathBuf, (String, Option<bool>, u64)>;
     static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
     let scan = SCAN.load(std::sync::atomic::Ordering::Relaxed);
     let idx = bundles(&[path.to_path_buf()]).into_iter().next().unwrap_or_default();
-    let id: String = idx.iter().map(|p| format!("{}|{:?};", p.display(), crate::xtra_broken::file_stamp(p))).collect();
     let key = crate::xtra_bundle::base(path);
+    let identity = || {
+        let mut id = format!("{game}|{reader}|");
+        for p in crate::xtra_bundle::bundle_files(&key) {
+            let m = p.metadata().ok()?;
+            let ns = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
+            id.push_str(&format!("{}|{}|{ns};", p.to_str()?, m.len()));
+            if is_utoc(&p) && p.with_extension("ucas").try_exists().ok()? {
+                id.push_str(&crate::xtra_vfx::files_id(&p)?);
+            }
+        }
+        Some(id)
+    };
+    if idx.is_empty() { return None; }
+    let id = identity()?;
     if let Some((was, answer, seen)) = SEEN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().get(&key) {
         if *was == id && (answer.is_some() || *seen == scan) {
             return *answer;
         }
     }
-    let answer = classify(&idx, read);
+    let file = dir.join(format!("{:016x}.json", crate::xtra_broken::fingerprint(&key.to_string_lossy())));
+    let answer = notice_in(&file, &id, || classify(&idx, read), || identity().as_ref() == Some(&id));
     SEEN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().insert(key, (id, answer, scan));
     answer
+}
+
+fn notice_in(file: &Path, id: &str, read: impl FnOnce() -> Option<bool>, unchanged: impl FnOnce() -> bool) -> Option<bool> {
+    if let Some((_, answer)) = std::fs::read(file).ok().and_then(|b| serde_json::from_slice::<(String, bool)>(&b).ok()).filter(|(was, _)| was == id) {
+        return Some(answer);
+    }
+    let answer = read()?;
+    if !unchanged() { return None; }
+    if let Some(dir) = file.parent().filter(|d| std::fs::create_dir_all(d).is_ok()) {
+        if let Ok(mut tmp) = tempfile::NamedTempFile::new_in(dir) {
+            if serde_json::to_writer(tmp.as_file_mut(), &(id, answer)).is_ok() { let _ = tmp.persist(file); }
+        }
+    }
+    Some(answer)
 }
 
 /// answers per path before anything is read or changed: never, ordinary, or unknown
@@ -259,6 +293,40 @@ pub async fn xtra_vfx_never_touch(mod_paths: Vec<String>) -> Result<Vec<Answer>,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_stable_known_notice_survives_a_restart() {
+        let d = tempfile::tempdir().unwrap();
+        let file = d.path().join("notice");
+        assert_eq!(notice_in(&file, "a", || None, || true), None);
+        assert_eq!(notice_in(&file, "a", || Some(false), || false), None);
+        assert!(!file.exists());
+        assert_eq!(notice_in(&file, "a", || Some(true), || true), Some(true));
+        assert_eq!(notice_in(&file, "a", || panic!("already read"), || true), Some(true));
+        assert_eq!(notice_in(&file, "b", || Some(false), || true), Some(false));
+    }
+
+    #[test]
+    fn notices_follow_each_bundle_game_and_reader() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("notices");
+        let a = put(d.path(), "a.pak", "Marvel/Content/X.uasset");
+        let b = put(d.path(), "b.pak", "Marvel/Content/Y.uasset");
+        let calls = std::cell::Cell::new(0);
+        let read = |path: &Path| { calls.set(calls.get() + 1); fake(path) };
+        let scan = |game: &str, reader: &str| {
+            for p in [&a, &b] { assert_eq!(notice(p, game, reader, &dir, &read), Some(false)); }
+            calls.get()
+        };
+        assert_eq!(scan("one", "r"), 2);
+        assert_eq!(scan("one", "r"), 2);
+        std::fs::write(&a, "Marvel/Content/Changed.uasset").unwrap();
+        assert_eq!(scan("one", "r"), 3);
+        assert_eq!(scan("two", "r"), 5);
+        assert_eq!(scan("two", "new"), 7);
+        std::fs::write(a.with_extension("ucas"), b"changed").unwrap();
+        assert_eq!(scan("two", "new"), 8);
+    }
 
     fn v(f: &[&str]) -> Vec<String> {
         f.iter().map(|s| s.to_string()).collect()

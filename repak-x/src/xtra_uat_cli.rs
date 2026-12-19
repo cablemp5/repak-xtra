@@ -253,7 +253,7 @@ pub(crate) fn class_marks(utoc: &Path, paks: &Path) -> Option<Vec<(String, Strin
     Some(listing(utoc, paks)?.into_iter().filter(|(_, _, mark)| !mark.is_empty()).map(|(p, _, mark)| (p, mark)).collect())
 }
 
-type Listing = Vec<(String, String, String)>;
+pub(crate) type Listing = Vec<(String, String, String)>;
 
 #[derive(serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 struct ListingKey {
@@ -351,6 +351,28 @@ pub(crate) fn saved(utoc: &Path, paks: &Path) -> Option<Listing> {
     saved_in(&listings(), utoc, &listing_key(utoc, paks, crate::xtra_vfx::parser_id())?)
 }
 
+// A partial listing is never proof of a class or of a clean mod. Only the background notice can skip it.
+fn partials() -> PathBuf {
+    listings().join("partial")
+}
+
+pub(crate) fn partial(utoc: &Path, paks: &Path) -> bool {
+    let parser = crate::xtra_vfx::parser_id();
+    let dir = partials();
+    listing_file(&dir, utoc, parser).is_file() && listing_key(utoc, paks, parser).is_some_and(|k| saved_in(&dir, utoc, &k).is_some())
+}
+
+pub(crate) fn forget_partial(utoc: &Path) {
+    let _ = std::fs::remove_file(listing_file(&partials(), utoc, crate::xtra_vfx::parser_id()));
+}
+
+pub(crate) fn remember_partial(utoc: &Path, game: &str, files: Files, rows: &Listing) {
+    let parser = crate::xtra_vfx::parser_id();
+    if !parser.starts_with(crate::xtra_vfx::NO_PARSER) {
+        save_in(&partials(), utoc, &ListingKey { files, parser: parser.into(), game: game.into() }, rows);
+    }
+}
+
 /// at start, removes the old one-file listing store, listings of deleted mods, and files named before the per-parser change
 pub(crate) fn sweep_listings() {
     let _ = std::fs::remove_file(crate::app_dir().join("repakxtra-mod-classes.json"));
@@ -359,6 +381,7 @@ pub(crate) fn sweep_listings() {
         let _ = std::fs::remove_file(f.path());
     }
     sweep_in(&listings());
+    sweep_in(&partials());
 }
 
 fn sweep_in(dir: &Path) {
@@ -473,6 +496,7 @@ pub(crate) fn listing_until(utoc: &Path, paks: &Path, stop: &dyn Fn() -> bool) -
         // a parser that could not be read has another id at each start: nothing would ever read such a file
         if let Some(key) = key.filter(|k| !parser.starts_with(crate::xtra_vfx::NO_PARSER) && listing_key(utoc, paks, parser).as_ref() == Some(k)) {
             save_in(&listings(), utoc, &key, &lines);
+            forget_partial(utoc);
         }
     }
     Some(Some(lines))
@@ -746,6 +770,29 @@ mod tests {
         }
         let saved = dir.path().join("listings");
         (dir, utoc, saved)
+    }
+
+    #[test]
+    fn partial_listings_are_separate_and_match_only_their_own_inputs() {
+        let (dir, a, saved) = library();
+        let paks = dir.path().join("Paks");
+        let b = paks.join("~mods/other/A_P.utoc");
+        std::fs::create_dir_all(b.parent().unwrap()).unwrap();
+        for ext in ["utoc", "ucas"] { std::fs::write(b.with_extension(ext), b"x").unwrap(); }
+        let partial = saved.join("partial");
+        let of = |p: &Path, reader: &str| listing_key(p, &paks, reader).unwrap();
+        for p in [&a, &b] {
+            let rows = vec![(p.display().to_string(), "unknown".into(), String::new())];
+            save_in(&partial, p, &of(p, "reader"), &rows);
+            assert_eq!(saved_in(&saved, p, &of(p, "reader")), None);
+        }
+        let ask = |reader| [&a, &b].map(|p| saved_in(&partial, p, &of(p, reader)).is_none());
+        assert_eq!(ask("reader"), [false, false]);
+        assert_eq!(ask("new"), [true, true]);
+        std::fs::write(a.with_extension("ucas"), b"changed").unwrap();
+        assert_eq!(ask("reader"), [true, false]);
+        std::fs::write(paks.join("global.utoc"), b"patched").unwrap();
+        assert_eq!(ask("reader"), [true, true]);
     }
 
     #[test]

@@ -148,7 +148,27 @@ type Found = (Stamp, String, Option<Marks>);
 type Stamp = Option<crate::xtra_uat_cli::Files>;
 static MARKS: Mutex<Option<HashMap<PathBuf, Found>>> = Mutex::new(None);
 /// The mods whose listing in this game names not every class, and when that was found: the same again while the app runs, until a Scan.
-static UNNAMED: std::sync::LazyLock<Mutex<HashMap<(PathBuf, Stamp, String), u32>>> = std::sync::LazyLock::new(Default::default);
+static UNNAMED: std::sync::LazyLock<Mutex<HashMap<(PathBuf, Stamp, String), Option<crate::xtra_uat_cli::Listing>>>> = std::sync::LazyLock::new(Default::default);
+
+fn repeated_partial(key: (PathBuf, Stamp, String), rows: &crate::xtra_uat_cli::Listing) -> bool {
+    use std::collections::hash_map::Entry;
+    match UNNAMED.lock().unwrap_or_else(|e| e.into_inner()).entry(key) {
+        Entry::Vacant(first) => { first.insert(Some(rows.clone())); false }
+        Entry::Occupied(mut seen) => seen.get_mut().take().as_ref() == Some(rows) && partial_classes(rows),
+    }
+}
+
+fn partial_classes(rows: &[(String, String, String)]) -> bool {
+    let mut known = false;
+    let mut unknown = false;
+    for (_, class, mark) in rows {
+        if mark.ends_with("unsure") || class.is_empty() { return false; }
+        if mark.is_empty() {
+            if class.eq_ignore_ascii_case("unknown") { unknown = true; } else { known = true; }
+        }
+    }
+    known && unknown
+}
 /// The mods whose class listing waits: the scan is not done until they are read (xtra_vfx.rs xtra_scan_stopped).
 static MARKS_LEFT: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
@@ -194,8 +214,10 @@ fn class_marks_of(app: &tauri::AppHandle, paks: &Path, mods_dir: &Path, game: &s
         let read = crate::xtra_uat_cli::listing_until(u, paks, &|| stop() || !crate::xtra_vfx::background_may_run())?;
         // read to its end, and one class has no name (a tool that failed gives nothing)
         // (one where no class has a name is the tool's: the game's script objects could not be read)
-        if read.as_ref().is_some_and(|l| !l.is_empty() && !crate::xtra_uat_cli::classes_named(l) && !crate::xtra_uat_cli::unsure(l) && l.iter().any(|(_, c, m)| m.is_empty() && !c.is_empty() && !c.to_ascii_lowercase().contains("unknown"))) {
-            *UNNAMED.lock().unwrap_or_else(|e| e.into_inner()).entry((u.to_path_buf(), at, game.to_string())).or_default() += 1;
+        if let Some(rows) = read.as_ref().filter(|l| !crate::xtra_uat_cli::classes_named(l) && !crate::xtra_uat_cli::unsure(l) && l.iter().any(|(_, c, m)| m.is_empty() && !c.is_empty() && !c.to_ascii_lowercase().contains("unknown"))) {
+            if repeated_partial((u.to_path_buf(), at.clone(), game.to_string()), rows) && at == crate::xtra_uat_cli::files_of(u) && build_key(&game_containers(paks)) == game {
+                if let Some(files) = at { crate::xtra_uat_cli::remember_partial(u, game, files, rows); }
+            }
         }
         Some(read.and_then(told).and_then(marks_in))
     })
@@ -1799,10 +1821,11 @@ pub async fn xtra_scan_forget(mod_paths: Vec<String>) -> Result<usize, String> {
 fn scan_forget(mod_paths: Vec<String>) -> usize {
     let forgotten: HashSet<PathBuf> = mod_paths.iter().map(|p| companion(Path::new(p), "utoc")).collect();
     UNNAMED.lock().unwrap_or_else(|e| e.into_inner()).retain(|(u, ..), _| !forgotten.contains(u));
+    for u in &forgotten { crate::xtra_uat_cli::forget_partial(u); }
     let utocs: HashSet<String> = forgotten.iter().map(|p| checked_key(p)).collect();
     forget_checks(&checked_store(), &utocs);
     crate::xtra_unjudged::forget(&utocs);
-    [crate::xtra_vfx_check::scan_store(), crate::xtra_layout::store(), crate::xtra_niagara::layout_store(), crate::xtra_unjudged::store(), crate::xtra_anims::store()]
+    [crate::xtra_vfx_check::scan_store(), crate::xtra_layout::store(), crate::xtra_niagara::layout_store(), crate::xtra_unjudged::store(), crate::xtra_mesh::unjudged_store(), crate::xtra_anims::store()]
         .iter()
         .map(|s| forget_in(s, &utocs))
         .sum::<usize>()
@@ -1898,7 +1921,8 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
                 if !details.files.iter().any(|f| is_package(f)) { return None; }
                 // one without animations whose listing has a class it cannot name (a Project Galacta skin's own) is not listed again at every check
                 let emote = details.files.iter().any(|f| is_package(f) && is_animation(&match_key(f)));
-                (emote || UNNAMED.lock().unwrap_or_else(|e| e.into_inner()).get(&(utoc.clone(), crate::xtra_uat_cli::files_of(&utoc), build_key(&containers))).is_none_or(|n| *n < 2)).then_some(utoc)
+                if !emote && (crate::xtra_uat_cli::partial(&utoc, &paks) || UNNAMED.lock().unwrap_or_else(|e| e.into_inner()).get(&(utoc.clone(), crate::xtra_uat_cli::files_of(&utoc), build_key(&containers))).is_some_and(Option::is_none)) { return None; }
+                Some(utoc)
             })
             .collect();
         let asked: Vec<PathBuf> = mod_paths.iter().filter_map(|p| selected_toc(Path::new(p)).ok()).collect();
@@ -2053,7 +2077,8 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
             outcomes.get(&checked_key(&utoc)).is_some_and(|o| o.status == "failed" && (!page || o.next == "page") && outcome_holds(o, mod_stamp(&utoc, o.decrypt_only), (game_updated, &build), &usmap_now))
         };
         let failed = |p: &str| failed_with(p, false);
-        apply_outcomes(&mut verdicts, &|p| crate::xtra_never_touch::no_needs_update(crate::xtra_never_touch::never_touch_at(Path::new(p))) || failed_with(p, true), &failed);
+        let protected = |p: &str| crate::xtra_never_touch::never_touch_at(Path::new(p), &build);
+        apply_outcomes(&mut verdicts, &|p| crate::xtra_never_touch::no_needs_update(protected(p)) || failed_with(p, true), &failed);
         // a waiting one: its verdict waits (a May crash or Safety unknown keeps its badge, the Mod Updater keeps it out of
         // Update), and one with no verdict of its own (updated from All mods, or Add .utoc) gets a Waiting one
         for p in &mod_paths {
@@ -2089,7 +2114,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
         // main's judged list (mods it could not finish judging left out), then a mod whose never-touch answer is not known
         // now leaves it too, with no Needs update (hand_out_all)
         let judged_paths = judged_paths(&mod_paths, &incomplete, &verdicts);
-        let (shown, judged_paths) = hand_out_all(verdicts, judged_paths, &|p| crate::xtra_never_touch::never_touch_at(Path::new(p)), &mut |p| {
+        let (shown, judged_paths) = hand_out_all(verdicts, judged_paths, &protected, &mut |p| {
             build_id.as_deref().map(|g| notice_stamp_in(Path::new(p), g, &mut parts))
         });
         let mut rechecks = Vec::new();
@@ -2526,6 +2551,20 @@ mod tests {
         assert!(!outcome_holds(&o, Some((10, 20)), (200, "stock"), "a.usmap"), "a new game build");
         assert!(!outcome_holds(&o, Some((10, 20)), (100, "stock"), "b.usmap"), "new mappings");
         assert!(!outcome_holds(&o, None, (100, "stock"), "a.usmap"), "the mod is gone");
+    }
+
+    #[test]
+    fn a_partially_named_class_list_is_not_a_failed_listing() {
+        let row = |class: &str, mark: &str| ("a".into(), class.into(), mark.into());
+        assert!(partial_classes(&[row("SkeletalMesh", ""), row("unknown", "")]));
+        assert!(!partial_classes(&[row("unknown", "")]));
+        assert!(!partial_classes(&[row("SkeletalMesh", ""), row("unknown", "unsure")]));
+        assert!(!partial_classes(&[row("SkeletalMesh", ""), row("", "")]));
+        let key = (PathBuf::from("partial.utoc"), None, String::from("test"));
+        let rows = vec![row("SkeletalMesh", ""), row("unknown", "")];
+        assert!(!repeated_partial(key.clone(), &rows));
+        assert!(repeated_partial(key.clone(), &rows));
+        assert!(!repeated_partial(key, &rows));
     }
 
     #[test]

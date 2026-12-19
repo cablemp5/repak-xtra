@@ -577,31 +577,54 @@ def on_threads(fn, items, most=16):
 
 _UAT_SERVE = {}   # "proc": the app's tool in serve mode (kept), "q": its lines; "off": it cannot serve
 _UAT_LOCK = threading.Lock()
+_TEXTURE_SERVE = {}  # Collecting after a listing is costly in a process that has mounted the game.
 
 
-def uat_extract(args, timeout=600):
-    """An extract_iostore_legacy run. Through the app's own tool in `serve` mode when the app gave one (REPAKXTRA_UAT,
+def uat_extract(args, timeout=600, *, listing=False):
+    """List or extract through the app's tool in serve mode when the app gave one (REPAKXTRA_UAT,
     xtra_uat_cli.rs): it keeps the game's containers loaded between requests, which a one-shot run opens every time (5 to
     9 s of each encrypted mod's unpack). One request at a time. Without it, or on any trouble: the kit's tool, one-shot."""
-    tool, s = os.environ.get("REPAKXTRA_UAT"), _UAT_SERVE
+    tool = os.environ.get("REPAKXTRA_UAT")
+    s = _TEXTURE_SERVE if listing else _UAT_SERVE
     if tool and not s.get("off"):
         with _UAT_LOCK:
             try:
                 if not s.get("proc") or s["proc"].poll() is not None:
-                    proc, q = kept([tool, "serve"], merge=True), queue.Queue()
+                    if listing:
+                        proc = subprocess.Popen([tool, "serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                                stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+                                                creationflags=NO_WINDOW)
+                        if os.environ.get("REPAKXTRA_TIMING"):
+                            mod = json.dumps(Path(args[1]).name, ensure_ascii=False)
+                            print(f'[uat start] cli action="list_iostore" mod={mod} miss=texture-listing-absent pid={proc.pid}', flush=True)
+                    else:
+                        proc = kept([tool, "serve"], merge=True)
+                    q = queue.Queue()
                     threading.Thread(target=lambda: ([q.put(l) for l in proc.stdout], q.put(None)), daemon=True).start()
                     s["proc"], s["q"] = proc, q
-                s["proc"].stdin.write("\x1f".join(str(a) for a in args) + "\n")
+                # A package name can contain a newline and look like an answer.
+                token = os.urandom(16).hex() if listing else None
+                sent = [*args, "--serve-token", token] if listing else args
+                marker = f"@@DONE:{token} " if listing else "@@DONE "
+                lines = []
+                s["proc"].stdin.write("\x1f".join(str(a) for a in sent) + "\n")
                 s["proc"].stdin.flush()
                 end = time.time() + timeout
                 while True:
                     line = s["q"].get(timeout=max(1, end - time.time()))
-                    if line is None:
+                    if line is None or (listing and not line.endswith("\n")):
                         raise EOFError("the tool ended")
-                    if line.startswith("@@DONE "):
-                        if line[7:].split("\x1f")[0].strip() == "0":
+                    if line.startswith(marker):
+                        code, *log = line[len(marker):].rstrip("\r\n").split("\x1f")
+                        if code == "0":
+                            if listing:
+                                return subprocess.CompletedProcess(args, 0, "".join(lines), "\n".join(log))
                             return
                         raise RuntimeError(line[:300])
+                    if listing:
+                        if line.startswith("@@DONE ") and "serve runs extract_iostore_legacy only" in line:
+                            raise RuntimeError("the tool cannot serve listings")
+                        lines.append(line)
             except Exception as e:   # this run goes on one-shot
                 print(f"# unpack: the tool's serve mode is off for this run ({e})", file=sys.stderr, flush=True)
                 if s.get("proc"):
@@ -610,10 +633,28 @@ def uat_extract(args, timeout=600):
                 s["off"] = True
                 if isinstance(e, queue.Empty):   # no answer in time: it may still be writing these files, so no second run on them
                     raise RuntimeError("the tool did not answer an unpack in time") from None
-    run([UAT, *args], timeout)
+    return run([UAT, *args], timeout)
+
+
+# The app has already filtered unchanged bundles. The kit's disk listing only checks the .utoc.
+if "--texcheck" in sys.argv and "--force" in sys.argv:
+    @functools.lru_cache(maxsize=1)
+    def listing(utoc):
+        if os.environ.get("REPAKXTRA_UAT_SERVE", "").lower() == "off":
+            r = run([UAT, "list_iostore", utoc], 120)
+        else:
+            r = uat_extract(["list_iostore", utoc], 120, listing=True)
+        return r.stdout + r.stderr
 
 
 def close_uat_serve():
+    proc = _TEXTURE_SERVE.get("proc")
+    if proc:
+        try:
+            proc.stdin.close()
+            proc.wait(5)
+        except Exception:
+            stop(proc)
     if _UAT_SERVE.get("proc"):
         try:
             _UAT_SERVE["proc"].stdin.close()   # kept: handed back running, for the next run

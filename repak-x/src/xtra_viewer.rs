@@ -434,6 +434,23 @@ pub async fn generate_default_viewer(app: AppHandle, target: String, state: Stat
     .map_err(|e| e.to_string())?
 }
 
+// A key can contain spaces or braces. Only the trailing JSON separates it from the result.
+fn texture_answer(line: &str) -> Option<(&str, bool)> {
+    if let Some(key) = line.strip_prefix("TEXCHECK_FAIL ") {
+        return Some((key, false));
+    }
+    let data = line.strip_prefix("TEXCHECK ")?;
+    data.match_indices(" {").find_map(|(at, _)| {
+        let result = serde_json::from_str::<serde_json::Value>(data.get(at + 1..)?).ok()?;
+        Some((data.get(..at)?, result["unreadable"].as_array().is_some_and(|a| !a.is_empty())))
+    })
+}
+
+fn texture_id(path: &Path, game: &str, reader: &str) -> Option<String> {
+    let utoc = utoc_of(path);
+    Some(format!("{}|{}|{game}|{reader}", utoc.display(), crate::xtra_vfx::files_id(&utoc)?))
+}
+
 /// checks textures with the kit, cached per mod file in texcheck.json, a few mods at a time so a click is not held long
 #[tauri::command]
 pub async fn run_texcheck(app: AppHandle, paths: Vec<String>, state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<usize, String> {
@@ -448,12 +465,11 @@ pub async fn run_texcheck(app: AppHandle, paths: Vec<String>, state: State<'_, A
         static SEEN: Mutex<()> = Mutex::new(());
         let read = || -> serde_json::Map<String, serde_json::Value> { std::fs::read_to_string(&seen_path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default() };
         let seen = { let _one = SEEN.lock().unwrap_or_else(|e| e.into_inner()); read() };
-        let sig = |p: &Path| -> Option<String> {
-            let m = std::fs::metadata(utoc_of(p)).ok()?;
-            let ns = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
-            Some(format!("{}:{ns}:{game}", m.len()))
-        };
-        let todo: Vec<String> = paths.into_iter().filter(|p| sig(Path::new(p)).is_some_and(|s| seen.get(&kit_key(&utoc_of(Path::new(p)))).and_then(|v| v.as_str()) != Some(s.as_str()))).collect();
+        let sig = |p: &Path| texture_id(p, &game, crate::xtra_vfx::parser_id());
+        let (todo, before): (Vec<String>, Vec<String>) = paths.into_iter().filter_map(|p| {
+            let id = sig(Path::new(&p))?;
+            (seen.get(&kit_key(&utoc_of(Path::new(&p)))).and_then(|v| v.as_str()) != Some(id.as_str())).then_some((p, id))
+        }).unzip();
         if todo.is_empty() {
             return Ok(0);
         }
@@ -461,22 +477,23 @@ pub async fn run_texcheck(app: AppHandle, paths: Vec<String>, state: State<'_, A
         let mut found = 0;
         let mut answered: Vec<String> = Vec::new();
         let wanted = || !gone() && !crate::xtra_vfx::held();
-        let ok = run_kit("texcheck", "--texcheck", &jobs, None, &[], paks, &wanted, |l| {
+        // Only changed jobs reach the kit. Its own result key omits the reader and some companions.
+        let began = uasset_toolkit::trace::enabled().then(std::time::Instant::now);
+        let ok = run_kit("texcheck", "--texcheck", &jobs, None, &["--force"], paks, &wanted, |l| {
+            if began.is_some() && l.starts_with("[uat start] ") { eprintln!("{l}"); }
             // TEXCHECK <key> {json} or TEXCHECK_FAIL <key>: either way the kit has had its say on this mod
-            if let Some(key) = l.strip_prefix("TEXCHECK_FAIL ").or_else(|| l.strip_prefix("TEXCHECK ").and_then(|r| r.split(' ').next())) {
-                answered.push(key.trim().to_string());
+            if let Some((key, bad)) = texture_answer(l) {
+                answered.push(key.to_string());
+                found += usize::from(bad);
             }
-            let bad = l.strip_prefix("TEXCHECK ").and_then(|rest| rest.split_once(' '))
-                .and_then(|(_, json)| serde_json::from_str::<serde_json::Value>(json).ok())
-                .is_some_and(|v| v["unreadable"].as_array().is_some_and(|a| !a.is_empty()));
-            found += usize::from(bad);
         })?;
+        if let Some(t) = began { eprintln!("[texture check] {} jobs {} ms", jobs.len(), t.elapsed().as_millis()); }
         let one = SEEN.lock().unwrap_or_else(|e| e.into_inner());
         let mut seen = read();
-        for p in &todo {
+        for (p, id) in todo.iter().zip(before) {
             let key = kit_key(&utoc_of(Path::new(p)));
-            if let (true, Some(s)) = (answered.contains(&key), sig(Path::new(p))) {
-                seen.insert(key, serde_json::Value::String(s));
+            if answered.contains(&key) && sig(Path::new(p)).as_ref() == Some(&id) {
+                seen.insert(key, serde_json::Value::String(id));
             }
         }
         let _ = std::fs::write(&seen_path, serde_json::Value::Object(seen).to_string());
@@ -560,6 +577,27 @@ pub(crate) fn texcheck_reasons(mod_paths: &[String]) -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn texture_keys_with_spaces() {
+        assert_eq!(texture_answer(r#"TEXCHECK Panther X Clean (Galacta) {"checked":12,"unreadable":[]}"#), Some(("Panther X Clean (Galacta)", false)));
+        assert_eq!(texture_answer(r#"TEXCHECK A {x} B {"unreadable":[{"path":"one two"}]}"#), Some(("A {x} B", true)));
+        assert_eq!(texture_answer("TEXCHECK_FAIL Key With Spaces"), Some(("Key With Spaces", false)));
+        assert_eq!(texture_answer(r#"TEXCHECK 雪 山 {}"#), Some(("雪 山", false)));
+        assert_eq!(texture_answer("TEXCHECK Key {"), None);
+    }
+
+    #[test]
+    fn texture_identity_tracks_the_bundle_game_and_reader() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("A.pak");
+        for ext in ["pak", "ucas", "utoc"] { std::fs::write(path.with_extension(ext), b"x").unwrap(); }
+        let id = texture_id(&path, "g", "r").unwrap();
+        assert_ne!(texture_id(&path, "g2", "r").unwrap(), id);
+        assert_ne!(texture_id(&path, "g", "r2").unwrap(), id);
+        std::fs::write(path.with_extension("ucas"), b"changed").unwrap();
+        assert_ne!(texture_id(&path, "g", "r").unwrap(), id);
+    }
 
     #[test]
     fn a_texture_check_waits_out_the_reader_warm_up() {
