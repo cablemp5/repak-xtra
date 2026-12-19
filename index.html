@@ -16,8 +16,9 @@
 <meta name="twitter:card" content="summary">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preload" href="fonts/Geist-Variable.ttf" as="font" type="font/ttf" crossorigin>
-<link rel="stylesheet" href="styles.css?v=59">
+<link rel="stylesheet" href="styles.css?v=60">
 <script src="site.js?v=16" defer></script>
+<script src="windows.js?v=1" defer></script>
 </head>
 <body class="xt-page">
 <svg class="sprite" aria-hidden="true">
@@ -38,7 +39,7 @@
     </nav>
     <a class="mark-link" href="https://discord.gg/C7geHdWBP5" aria-label="Discord server"><svg class="mk"><use href="#i-discord"/></svg></a>
     <a class="mark-link" href="https://github.com/cablemp5/repak-xtra" aria-label="repakxtra on GitHub"><svg class="mk"><use href="#i-github"/></svg></a>
-    <a class="buy buy-sm" href="https://github.com/cablemp5/repak-xtra/releases/latest"><span class="buy-label">Download</span></a>
+    <a class="buy buy-sm" data-windows href="https://github.com/cablemp5/repak-xtra/releases/latest"><span class="buy-label">Download</span></a>
   </div>
 </header>
 
@@ -50,10 +51,11 @@
         <div class="hero-side">
           <p class="pitch">Group your mods into loadouts, see every skin on its hero before you play, and fix the mods a game update broke.</p>
           <div class="actions">
-            <a class="buy" href="https://github.com/cablemp5/repak-xtra/releases/latest"><svg class="mk"><use href="#i-windows"/></svg><span class="buy-label">Download repakxtra</span></a>
-            <a class="free" href="https://github.com/cablemp5/repak-xtra"><svg class="mk"><use href="#i-github"/></svg>View the source<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg></a>
+            <a class="buy" data-windows href="https://github.com/cablemp5/repak-xtra/releases/latest"><svg class="mk"><use href="#i-windows"/></svg><span class="buy-label">Download repakxtra</span></a>
+            <a class="free" href="https://github.com/cablemp5/repak-xtra/releases/latest"><svg class="mk"><use href="#i-github"/></svg>View on GitHub<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg></a>
           </div>
-          <p class="note"><svg class="mk"><use href="#i-windows"/></svg><span>Windows 10 or 11. Free and open source, <span class="nw">no account.</span></span></p>
+          <p class="note"><span><span data-file></span>Windows 10 or 11 · Free and open source · No account</span></p>
+          <p id="after-download" role="status" hidden><span></span> <a href="xtra-install.html">Installation guide</a> · <a href="https://github.com/cablemp5/repak-xtra/releases/latest">Retry on GitHub</a></p>
           <ul class="nums live" role="list">
             <li data-live="downloads"><a class="stat" href="https://github.com/cablemp5/repak-xtra/releases"><b></b><span><svg class="mk"><use href="#i-github"/></svg>downloads</span></a></li>
             <li data-live="members"><a class="stat" href="https://discord.gg/C7geHdWBP5"><b></b><span><svg class="mk"><use href="#i-discord"/></svg>members</span></a></li>
@@ -169,7 +171,7 @@
           <summary>How do I get started?<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
           <div class="a">
             <p>Follow the <a href="xtra-install.html">installation guide</a> to download repakxtra, add your first mod and launch Marvel Rivals.</p>
-            <a class="buy buy-sm" href="https://github.com/cablemp5/repak-xtra/releases/latest"><svg class="mk"><use href="#i-windows"/></svg><span class="buy-label">Download repakxtra</span></a>
+            <a class="buy buy-sm" data-windows href="https://github.com/cablemp5/repak-xtra/releases/latest"><svg class="mk"><use href="#i-windows"/></svg><span class="buy-label">Download repakxtra</span></a>
           </div>
         </details>
         <details>
