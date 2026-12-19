@@ -1,7 +1,7 @@
 diff --git a/src/UAssetTool/Program.cs b/src/UAssetTool/Program.cs
 --- a/src/UAssetTool/Program.cs
 +++ b/src/UAssetTool/Program.cs
-@@ -32,5 +32,26 @@
+@@ -32,5 +32,23 @@
          // CLI mode: command-line arguments
          if (args.Length > 0)
          {
@@ -20,10 +20,7 @@ diff --git a/src/UAssetTool/Program.cs b/src/UAssetTool/Program.cs
 +                        using var log = new StreamWriter(Path.Combine(Path.GetTempPath(), $"repakxtra-uat-{pid}.log"), append: true);
 +                        log.WriteLine(line);
 +                    }
-+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-+                    {
-+                        Console.Error.WriteLine(line);
-+                    }
++                    catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
 +                }
 +            }
              return RunCliMode(args);

@@ -3,7 +3,26 @@ use std::future::Future;
 use std::path::Path;
 use std::sync::{Arc, LazyLock};
 
-static TIMING: LazyLock<bool> = LazyLock::new(|| std::env::var_os("REPAKXTRA_TIMING").is_some());
+static TIMING: LazyLock<bool> = LazyLock::new(|| {
+    if std::env::var_os("REPAKXTRA_TIMING").is_none() {
+        return false;
+    }
+    clear_logs(&std::env::temp_dir());
+    true
+});
+
+pub fn enabled() -> bool {
+    *TIMING
+}
+
+fn clear_logs(dir: &Path) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        if name.to_str().and_then(|s| s.strip_prefix("repakxtra-uat-")?.strip_suffix(".log")?.parse::<u32>().ok()).is_some() {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
 
 struct Miss {
     name: String,
@@ -75,15 +94,27 @@ fn dll_line(json: &str) -> String {
     line("dll", &r.action, &miss)
 }
 
-pub(super) fn dll(json: &str) {
-    if *TIMING {
-        eprintln!("{}", dll_line(json));
-    }
+pub(super) fn dll(json: &str) -> Option<String> {
+    enabled().then(|| dll_line(json))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clears_only_worker_logs() {
+        let dir = std::env::temp_dir().join(format!("uat-logs-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("repakxtra-uat-123.log");
+        let keep = dir.join("repakxtra-uat-other.log");
+        std::fs::write(&log, "").unwrap();
+        std::fs::write(&keep, "").unwrap();
+        clear_logs(&dir);
+        assert!(!log.exists() && keep.exists());
+        std::fs::remove_file(keep).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
 
     #[tokio::test]
     async fn only_the_requested_action_and_mod_cross_the_thread_boundary() {

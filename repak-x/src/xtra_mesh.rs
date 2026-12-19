@@ -399,7 +399,15 @@ pub async fn xtra_mesh_scan(app: tauri::AppHandle, mod_paths: Vec<String>, state
             continue;
         }
         let Some(parts) = files_id(&utoc) else { continue }; // half of it is there: not now
-        let earlier = record(&all, &utoc).filter(|d| crate::xtra_vfx_names::can_carry(&paks, &mut prior, d.game, &d.build, game, &build)).cloned();
+        let previous = record(&all, &utoc);
+        let miss = if previous.is_some() {
+            "mesh-not-carried"
+        } else if uasset_toolkit::trace::enabled() && all.contains_key(&crate::xtra_broken::decoder_key(&utoc, parser)) {
+            "mesh-files-changed"
+        } else {
+            "mesh-key-absent"
+        };
+        let earlier = previous.filter(|d| crate::xtra_vfx_names::can_carry(&paks, &mut prior, d.game, &d.build, game, &build)).cloned();
         let (st, pc, pk) = (state.clone(), path.clone(), paks.clone());
         let Some(looked) = crate::xtra_vfx::unless_held(tauri::async_runtime::spawn_blocking(move || {
             let d = crate::compute_mod_details(&pc, &st).ok().filter(|d| !d.unlisted)?;
@@ -417,7 +425,7 @@ pub async fn xtra_mesh_scan(app: tauri::AppHandle, mod_paths: Vec<String>, state
             continue;
         }
         if !meshes.is_empty() {
-            todo.push((p, path, utoc, parts, meshes, own));
+            todo.push((p, path, utoc, parts, meshes, own, miss));
         }
     }
     save(&all); // the records carried to this game
@@ -429,7 +437,7 @@ pub async fn xtra_mesh_scan(app: tauri::AppHandle, mod_paths: Vec<String>, state
     }
     let total = todo.len();
     let work = crate::xtra_vfx::run_work_dir("xmesh")?;
-    for (i, (p, path, utoc, parts, meshes, own)) in todo.into_iter().enumerate() {
+    for (i, (p, path, utoc, parts, meshes, own, miss)) in todo.into_iter().enumerate() {
         // asked only before the tool runs: a mod with nothing to read never counts as work left
         if !crate::xtra_vfx::background_may_run() {
             break;
@@ -437,7 +445,7 @@ pub async fn xtra_mesh_scan(app: tauri::AppHandle, mod_paths: Vec<String>, state
         crate::xtra_broken::scan_progress(&app, "meshes", i, total, &path);
         let taken = taken_before(&all, &utoc);
         let check = check_mod(&paks, &usmap, &utoc, &meshes, &own, &taken, &work, &vanilla);
-        let Some(outcome) = crate::xtra_vfx::unless_stopped(uasset_toolkit::trace::scan(&utoc, "mesh-no-current-record", check)).await else { break };
+        let Some(outcome) = crate::xtra_vfx::unless_stopped(uasset_toolkit::trace::scan(&utoc, miss, check)).await else { break };
         match outcome {
             Ok(_) if crate::xtra_vfx::build_hash(&paks).as_ref() != Some(&build) => break, // the next scan reads the rest
             Ok(_) if files_id(&utoc).as_ref() != Some(&parts) => {} // replaced meanwhile: the next scan reads what came in
