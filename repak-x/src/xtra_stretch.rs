@@ -15,6 +15,12 @@ use windows_sys::Win32::{Devices::Display::*, Foundation::HWND, Graphics::Gdi::*
 
 type Device = [u16; 32];
 type Size = [u32; 2];
+type Source = (i32, u32, u32);
+type Layout = std::collections::BTreeMap<Source, [i32; 2]>;
+
+fn source_key(mode: &DISPLAYCONFIG_MODE_INFO) -> Source {
+    (mode.adapterId.HighPart, mode.adapterId.LowPart, mode.id)
+}
 const GUARD: &str = "--repakxtra-display-guard";
 static LAUNCH: AtomicU64 = AtomicU64::new(0);
 static DISPLAY: Mutex<()> = Mutex::new(());
@@ -113,6 +119,65 @@ impl Config {
         Some(next)
     }
 
+    fn layout(&self) -> Layout {
+        self.modes.iter().filter(|m| m.infoType == DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE).map(|m| {
+            let p = unsafe { m.Anonymous.sourceMode.position };
+            (source_key(m), [p.x, p.y])
+        }).collect()
+    }
+
+    fn move_sources(&mut self, mut place: impl FnMut(Source, [i32; 2]) -> [i32; 2]) {
+        for mode in self.modes.iter_mut().filter(|m| m.infoType == DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE) {
+            let key = source_key(mode);
+            let p = unsafe { &mut mode.Anonymous.sourceMode.position };
+            [p.x, p.y] = place(key, [p.x, p.y]);
+        }
+    }
+
+    // Windows can silently rearrange displays when their rectangles overlap or become disconnected.
+    fn connected(&self) -> bool {
+        let rects: Vec<_> = self.modes.iter().filter(|m| m.infoType == DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE).map(|m| {
+            let s = unsafe { m.Anonymous.sourceMode };
+            let (x, y) = (i64::from(s.position.x), i64::from(s.position.y));
+            (x, y, x + i64::from(s.width), y + i64::from(s.height))
+        }).collect();
+        let Some(primary) = rects.iter().position(|r| r.0 == 0 && r.1 == 0) else { return false };
+        let mut seen = vec![false; rects.len()];
+        seen[primary] = true;
+        let mut stack = vec![primary];
+        while let Some(i) = stack.pop() {
+            let a = rects[i];
+            for (j, b) in rects.iter().enumerate() {
+                if i == j { continue; }
+                let x = a.2.min(b.2) - a.0.max(b.0);
+                let y = a.3.min(b.3) - a.1.max(b.1);
+                if x > 0 && y > 0 { return false; }
+                if !seen[j] && ((x == 0 && y > 0) || (x > 0 && y == 0)) {
+                    seen[j] = true;
+                    stack.push(j);
+                }
+            }
+        }
+        seen.into_iter().all(|v| v)
+    }
+
+    fn stretch(&self, i: usize, size: Size) -> Option<Self> {
+        let mut next = self.resized(i, size, DISPLAYCONFIG_SCALING_STRETCHED)?;
+        if next.connected() { return Some(next); }
+        let source = unsafe { self.modes[self.source_index(i)?].Anonymous.sourceMode };
+        // Close the gap at the old edge while keeping the primary at (0, 0).
+        let shift = |p: i32, start: i32, old: u32, new: u32| {
+            let edge = i64::from(start) + i64::from(old);
+            let side = i64::from(i64::from(p) >= edge) - i64::from(0 >= edge);
+            (i64::from(p) + side * (i64::from(new) - i64::from(old))) as i32
+        };
+        next.move_sources(|_, [x, y]| [
+            shift(x, source.position.x, source.width, size[0]),
+            shift(y, source.position.y, source.height, size[1]),
+        ]);
+        next.connected().then_some(next)
+    }
+
     fn find(&self, device: &Device) -> Option<usize> {
         self.paths.iter().position(|p| unsafe {
             let mut name: DISPLAYCONFIG_SOURCE_DEVICE_NAME = zeroed();
@@ -177,7 +242,7 @@ pub async fn stretch_modes() -> Result<Vec<Vec<Size>>, String> {
                 .into_iter()
                 .filter(|&size| {
                     config
-                        .resized(i, size, DISPLAYCONFIG_SCALING_STRETCHED)
+                        .stretch(i, size)
                         .is_some_and(|c| c.submit(SDC_VALIDATE))
                 })
                 .collect();
@@ -292,6 +357,8 @@ fn same_timing(a: &DISPLAYCONFIG_MODE_INFO, b: &DISPLAYCONFIG_MODE_INFO) -> bool
 }
 
 struct Session {
+    before: Layout,
+    during: Layout,
     target: DISPLAYCONFIG_PATH_TARGET_INFO,
     timing: DISPLAYCONFIG_MODE_INFO,
     original: Size,
@@ -307,12 +374,12 @@ impl Session {
         })
     }
 
-    fn matches(&self, size: Size, scaling: DISPLAYCONFIG_SCALING, check_signal: bool) -> Option<bool> {
+    fn matches(&self, size: Size, scaling: DISPLAYCONFIG_SCALING, check_signal: bool, layout: &Layout) -> Option<bool> {
         let config = Config::read()?;
         let i = self.index(&config)?;
         let t = config.paths[i].targetInfo;
         Some(
-            config.size(i)? == size
+            config.layout() == *layout && config.size(i)? == size
                 && t.scaling == scaling
                 && (!check_signal
                     || (same_timing(&self.timing, &config.modes[config.target_index(i)?])
@@ -324,6 +391,17 @@ impl Session {
         // Rebuild from the live layout so a hotplug or a user change elsewhere survives.
         let i = self.index(config)?;
         let mut next = config.resized(i, self.original, self.target.scaling)?;
+        next.move_sources(|key, mut pos| {
+            if let (Some(before), Some(during)) = (self.before.get(&key), self.during.get(&key)) {
+                for axis in 0..2 {
+                    if !verified || pos[axis] == during[axis] {
+                        pos[axis] = before[axis];
+                    }
+                }
+            }
+            pos
+        });
+        if !next.connected() { return None; }
         if !verified {
             next.modes[config.target_index(i)?] = self.timing;
             next.paths[i].targetInfo.refreshRate = self.target.refreshRate;
@@ -362,7 +440,7 @@ impl Session {
                 }
             }
         }
-        self.matches(self.original, self.target.scaling, !verified)
+        self.matches(self.original, self.target.scaling, !verified, &next.layout())
     }
 }
 
@@ -428,10 +506,10 @@ fn guard(request: Size, pid: u32) -> Option<i32> {
     let signal = signal(target)?;
     let Some(request) = select(original, request, |size| {
         config
-            .resized(i, size, DISPLAYCONFIG_SCALING_STRETCHED)
+            .stretch(i, size)
             .is_some_and(|c| c.submit(SDC_VALIDATE))
     }) else { return Some(UNSUPPORTED) };
-    let selected = config.resized(i, request, DISPLAYCONFIG_SCALING_STRETCHED)?;
+    let selected = config.stretch(i, request)?;
     if rx.try_recv().is_ok() || monitor(pid) != Some(device) {
         return None;
     }
@@ -440,6 +518,8 @@ fn guard(request: Size, pid: u32) -> Option<i32> {
     }
     let mut restore = Restore {
         session: Session {
+            before: config.layout(),
+            during: selected.layout(),
             target,
             timing,
             original,
@@ -451,7 +531,7 @@ fn guard(request: Size, pid: u32) -> Option<i32> {
     let applied = Instant::now();
     if !restore
         .session
-        .matches(request, DISPLAYCONFIG_SCALING_STRETCHED, true)?
+        .matches(request, DISPLAYCONFIG_SCALING_STRETCHED, true, &restore.session.during)?
     {
         return Some(SIGNAL_CHANGED);
     }
@@ -649,6 +729,7 @@ mod tests {
             m.id = i as u32;
             m.Anonymous.sourceMode.width = 1920;
             m.Anonymous.sourceMode.height = 1080;
+            m.Anonymous.sourceMode.position.x = i as i32 * 1920;
             p.targetInfo.scaling = DISPLAYCONFIG_SCALING_IDENTITY;
         }
         Config { paths, modes }
@@ -665,7 +746,10 @@ mod tests {
         assert_eq!(c.size(1), Some([1920, 1080]));
         next.paths.swap(0, 1);
         let mut changed = next.resized(1, [2560, 1440], DISPLAYCONFIG_SCALING_IDENTITY).unwrap();
+        changed.modes[1].Anonymous.sourceMode.position.x = 2560;
         let mut session = Session {
+            before: c.layout(),
+            during: next.layout(),
             target: c.paths[1].targetInfo,
             timing: unsafe { zeroed() },
             original: c.size(1).unwrap(),
@@ -713,6 +797,39 @@ mod tests {
         changed.paths[0].sourceInfo.Anonymous.modeInfoIdx = u32::MAX;
         assert!(changed.size(0).is_none());
     }
+    #[test]
+    fn neighboring_displays_stay_connected_and_return_to_their_positions() {
+        for (peer, expected) in [([1920, 0], [1440, 0]), ([0, 1080], [0, 900]), ([-1920, 0], [-1920, 0])] {
+            let mut config = displays();
+            config.move_sources(|key, pos| if key.2 == 1 { peer } else { pos });
+            assert!(config.connected());
+            let next = config.stretch(0, [1440, 900]).unwrap();
+            assert_eq!(next.layout()[&(0, 0, 1)], expected);
+            assert_eq!(next.size(1), config.size(1));
+            let session = Session {
+                before: config.layout(), during: next.layout(), target: config.paths[0].targetInfo,
+                timing: unsafe { zeroed() }, original: [1920, 1080], request: [1440, 900],
+                signal: Signal { hdr: 0, depth: 8, rate: (144, 1) },
+            };
+            assert_eq!(session.revert(&next, true).unwrap().layout(), config.layout());
+            if peer == [1920, 0] {
+                let mut moved = next.clone();
+                moved.modes[1].Anonymous.sourceMode.position.y = 80;
+                assert_eq!(session.revert(&moved, true).unwrap().layout()[&(0, 0, 1)], [1920, 80]);
+            }
+        }
+        let mut left = displays();
+        left.move_sources(|_, [x, y]| [x - 1920, y]);
+        let next = left.stretch(0, [1440, 1080]).unwrap();
+        assert_eq!(next.layout()[&(0, 0, 0)], [-1440, 0]);
+        assert_eq!(next.layout()[&(0, 0, 1)], [0, 0]);
+        for x in [1800, 2000] {
+            let mut broken = displays();
+            broken.modes[1].Anonymous.sourceMode.position.x = x;
+            assert!(!broken.connected());
+        }
+    }
+
     #[test]
     fn settings_use_the_unstretched_desktop_only_during_play() {
         let saved = Mutex::new(Some(displays()));
