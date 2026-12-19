@@ -722,7 +722,10 @@ Section Install
   ${If} $R7 == "$\"$R8$\" $\"%1$\""
   ${AndIf} $R8 != "$INSTDIR\${MAINBINARYNAME}.exe"
   ${AndIf} ${FileExists} "$R8"
-    WriteRegStr SHCTX "Software\${MAINBINARYNAME}\PortableCopies" "$R8" "$R8"
+    ReadRegStr $R9 SHCTX "Software\${MAINBINARYNAME}\PortableCopies" "$R8"
+    ${If} $R9 == ""
+      WriteRegStr SHCTX "Software\${MAINBINARYNAME}\PortableCopies" "$R8" "$R8"
+    ${EndIf}
   ${EndIf}
   WriteRegStr SHCTX "Software\Classes\${MAINBINARYNAME}" "URL Protocol" ""
   WriteRegStr SHCTX "Software\Classes\${MAINBINARYNAME}" "" "URL:${MAINBINARYNAME} Protocol"
@@ -911,9 +914,12 @@ Section Uninstall
       ${EndIf}
       ${If} ${FileExists} "$R7"
         ${GetFileName} "$R7" $R9
-        ${If} $R8 == ""
-        ${AndIf} $R9 == "${MAINBINARYNAME}.exe"
-          StrCpy $R8 $R7
+        ReadRegStr $R5 SHCTX "Software\${MAINBINARYNAME}\PortableCopies" "$R7"
+        ${If} $R9 == "${MAINBINARYNAME}.exe"
+        ${OrIf} $R5 == "${MAINBINARYNAME}"
+          ${If} $R8 == ""
+            StrCpy $R8 $R7
+          ${EndIf}
         ${EndIf}
         IntOp $R6 $R6 + 1
       ${Else}

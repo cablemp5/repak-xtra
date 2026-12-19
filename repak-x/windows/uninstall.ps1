@@ -48,6 +48,7 @@ function Get-Copies {
         foreach ($path in $known.GetValueNames()) {
             if ($path -eq $exe -or ![IO.File]::Exists($path)) { continue }
             $leaf = [IO.Path]::GetFileName($path)
+            if ($name -eq $App -and $known.GetValue($path) -eq $App) { return 'same' }
             if ($leaf -eq "$App.exe" -or ($name -eq $App -and $leaf -notmatch '^repakx[a-z]+\.exe$')) { return 'same' }
             $other = 'other'
         }
@@ -92,15 +93,23 @@ function Remove-EmptyFolder([string]$Path) {
     }
 }
 
-function Remove-GameFiles {
+$gameReceipt = Join-Path $store 'managed-game-path.txt'
+
+function Get-GamePath {
     $state = Join-Path $store 'repakxtra-state.json'
     Assert-PlainPath $state
-    if (![IO.File]::Exists($state)) { return }
-    $path = ([IO.File]::ReadAllText($state) | ConvertFrom-Json).game_path
+    Assert-PlainPath $gameReceipt
+    $path = if ([IO.File]::Exists($state)) { ([IO.File]::ReadAllText($state) | ConvertFrom-Json).game_path }
+    if (!$path -and [IO.File]::Exists($gameReceipt)) { $path = [IO.File]::ReadAllText($gameReceipt) }
     if (!$path) { return }
     $path = $path.Replace('/', '\')
     if ($path -notmatch '^[a-z]:\\' -or $path -match '(^|\\)\.\.?(\\|$)') { throw 'Invalid game folder' }
-    $path = [IO.Path]::GetFullPath($path)
+    return [IO.Path]::GetFullPath($path)
+}
+
+function Remove-GameFiles {
+    $path = Get-GamePath
+    if (!$path) { return }
     $mods = $path
     if ($path -match '^(?<mods>.+\\~mods)(?:\\|$)') { $mods = $Matches.mods }
     $folder = Join-Path $mods '.repakxtra-builtin'
@@ -125,6 +134,14 @@ function Remove-GameFiles {
 }
 
 function Remove-SavedData {
+    if (!$Game) {
+        # Retain only the location needed to remove managed game files on a later uninstall.
+        $path = Get-GamePath
+        if ($path) {
+            Remove-OwnedFile $gameReceipt
+            [IO.File]::WriteAllText($gameReceipt, $path)
+        }
+    }
     foreach ($name in 'hero','previews','preview-kit','usmap','mod-class-listings','builtin-cache') {
         Remove-OwnedTree (Join-Path $store $name)
     }
@@ -161,6 +178,7 @@ try {
     $lock = [Threading.Mutex]::new($true, "$profileId-sim", [ref]$created)
     if (!$created -or [Diagnostics.Process]::GetProcessesByName('Marvel-Win64-Shipping').Length) { throw 'In use' }
     if ($Game) { Remove-GameFiles }
+    if ($Game -and $Mode -eq 'last') { Remove-OwnedFile $gameReceipt }
     if ($Data) { Remove-SavedData }
     Remove-EmptyFolder $store
     [Console]::Write('ok')

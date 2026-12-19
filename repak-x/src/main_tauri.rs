@@ -9129,9 +9129,13 @@ fn register_protocol_handler() -> Result<(), Box<dyn std::error::Error>> {
     use winreg::RegKey;
 
     let exe_path = std::env::current_exe()?;
-    let exe_path_str = exe_path.to_string_lossy();
-
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    register_protocol_at(&hkcu, &exe_path)
+}
+
+#[cfg(windows)]
+fn register_protocol_at(hkcu: &winreg::RegKey, exe_path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
+    let exe_path_str = exe_path.to_string_lossy();
     // repakxtra: its own scheme (Claim role's answer). repakx:// is Repak X's (its browser extension): an older
     // repakxtra pointed it here, so that is handed back by removing it when it still names this program.
     let scheme = format!(r"Software\Classes\{}", xtra_role::SCHEME);
@@ -9154,6 +9158,19 @@ fn register_protocol_handler() -> Result<(), Box<dyn std::error::Error>> {
     // Create the shell\open\command key
     let (command_key, _) = hkcu.create_subkey(format!(r"{scheme}\shell\open\command"))?;
     let command = format!("\"{}\" \"%1\"", exe_path_str);
+    // Record the edition at launch, even for renamed ZIP copies. Keep older handlers too:
+    // their only registration may be the command we are about to replace.
+    let (copies, _) = hkcu.create_subkey(format!(r"Software\{}\PortableCopies", xtra_role::SCHEME))?;
+    if let Ok(previous) = command_key.get_value::<String, _>("") {
+        if let Some(path) = previous.strip_prefix('"').and_then(|s| s.strip_suffix("\" \"%1\"")) {
+            if !path.eq_ignore_ascii_case(&exe_path_str) && path.to_ascii_lowercase().ends_with(".exe")
+                && std::path::Path::new(path).is_file() && copies.get_raw_value(path).is_err()
+            {
+                copies.set_value(path, &path)?;
+            }
+        }
+    }
+    copies.set_value(exe_path.as_os_str(), &xtra_role::SCHEME)?;
     command_key.set_value("", &command)?;
 
     info!(
@@ -9161,6 +9178,25 @@ fn register_protocol_handler() -> Result<(), Box<dyn std::error::Error>> {
         xtra_role::SCHEME, exe_path_str
     );
     Ok(())
+}
+
+#[cfg(all(windows, test))]
+#[test]
+fn installed_restart_remembers_a_renamed_portable() {
+    let dir = tempfile::tempdir().unwrap();
+    let portable = dir.path().join("my portable.exe");
+    let installed = dir.path().join("installed.exe");
+    std::fs::write(&portable, b"fixture").unwrap();
+    let key = format!(r"Software\CallbackTest-{}", dir.path().file_name().unwrap().to_string_lossy());
+    let user = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER);
+    let (root, _) = user.create_subkey(&key).unwrap();
+    for exe in [&installed, &portable, &installed] {
+        register_protocol_at(&root, exe).unwrap();
+    }
+    let copies = root.open_subkey(format!(r"Software\{}\PortableCopies", xtra_role::SCHEME)).unwrap();
+    let saved = copies.get_value::<String, _>(portable.as_os_str());
+    user.delete_subkey_all(key).unwrap();
+    assert_eq!(saved.unwrap(), xtra_role::SCHEME);
 }
 
 #[cfg(target_os = "linux")]
