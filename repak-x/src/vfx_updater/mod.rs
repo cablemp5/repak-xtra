@@ -9,6 +9,7 @@ pub mod logging;
 pub mod models;
 pub mod pipeline;
 pub mod progress;
+pub(crate) mod reuse; // repakxtra: identical inputs on a retry
 pub mod uasset_tool;
 
 pub use commands::*;

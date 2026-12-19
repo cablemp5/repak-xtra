@@ -30,6 +30,23 @@ fn all_named(toc: &[u8], names: &[String]) -> Result<bool, String> {
     Ok(chunks == named.len())
 }
 
+/// A partial extract must never stand in for a later attempt.
+pub(crate) fn complete_extract(toc: &Path, dir: &Path, paths: &[String]) -> Option<bool> {
+    let names = crate::utoc_utils::list_raw(toc).ok()?;
+    if !all_named(&std::fs::read(toc).ok()?, &names).ok()? { return None; }
+    matches_extract(&names, dir, paths)
+}
+
+fn matches_extract(names: &[String], dir: &Path, paths: &[String]) -> Option<bool> {
+    let mut files = names.iter().map(|name| io_key(name)).collect::<BTreeSet<_>>();
+    if files.len() != names.len() { return None; }
+    for path in paths {
+        let rel = Path::new(path).strip_prefix(dir).ok()?.to_str()?;
+        if !files.remove(&key(rel)) || !Path::new(path).with_extension("uexp").is_file() { return None; }
+    }
+    Some(files.is_empty())
+}
+
 fn list(main: &Path, staged: bool, source_warning: &mut Option<String>) -> Result<(Vec<String>, String, Vec<String>), String> {
     let aes = Some(crate::install_mod::AES_KEY_HEX);
     let base = crate::xtra_bundle::owner(main).ok_or("Could not tell which mod owns these files")?;
@@ -152,6 +169,19 @@ mod tests {
         let after = inventory(Path::new("out"), |_| Ok((vec![], "../../../Marvel/Plugins/MarvelGAS/Content".into(), vec!["FX/A.uasset".into()]))).unwrap();
         assert!(before.keys().eq(after.keys()));
         assert!(!before.contains_key(&io_key("AnotherPlugin/FX/A.uasset")));
+    }
+
+    #[test]
+    fn a_reusable_extract_has_every_package_and_export() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("a.uasset");
+        let names = ["../../../a.uasset".into()];
+        let assets = [file.display().to_string()];
+        assert_ne!(matches_extract(&names, root.path(), &assets), Some(true));
+        std::fs::write(file.with_extension("uexp"), b"bytes").unwrap();
+        assert_eq!(matches_extract(&names, root.path(), &assets), Some(true));
+        assert_ne!(matches_extract(&names, root.path(), &[]), Some(true));
+        assert_ne!(matches_extract(&[names[0].clone(), "a.uasset".into()], root.path(), &assets), Some(true));
     }
 
     #[test]

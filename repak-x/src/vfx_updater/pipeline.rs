@@ -54,7 +54,9 @@ pub async fn step_extract_mod_assets(
     progress: &dyn VfxProgressSink,
 ) -> Result<Vec<String>, String> {
     vfx_info("=== Step 1: Extract Mod Assets ===");
-    extract_mod_assets(tool_path, game_paks, mod_path, output_dir, progress).await
+    // repakxtra: a retry gets its own copy of a complete, unchanged extract.
+    let extract = extract_mod_assets(tool_path, game_paks, mod_path, output_dir, progress);
+    super::reuse::run(super::reuse::Input::Mod(game_paks.into(), mod_path.into()), output_dir, progress, extract).await
 }
 
 /// Step 2: Convert mod UAssets to JSON
@@ -66,7 +68,9 @@ pub async fn step_convert_mod_to_json(
     progress: &dyn VfxProgressSink,
 ) -> Result<Vec<String>, String> {
     vfx_info("=== Step 2: Convert Mod UAssets to JSON ===");
-    convert_uassets_to_json(tool_path, usmap_path, input_dir, output_dir, progress).await
+    // repakxtra: only identical decode batches, never the read-back of a rebuild.
+    let decode = convert_uassets_to_json(tool_path, usmap_path, input_dir, output_dir, progress);
+    super::reuse::run(super::reuse::Input::Assets(usmap_path.into(), input_dir.into()), output_dir, progress, decode).await
 }
 
 /// Step 4: Extract vanilla assets matching mod asset paths
