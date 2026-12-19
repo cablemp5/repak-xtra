@@ -20,7 +20,7 @@ import { modKey, useLoadouts } from '../loadoutStore'
 import { BATCH_DONE_EVENT, DELETED_EVENT, DELETE_EVENT, FIXED_EVENT, onHandoff, openLoadoutInMain, onReport, takeHandoff, takeReport, utocOf, type BatchDone, type DeleteMessage, type Fixed } from './handoff'
 import { batchProblem, batchText, plural, readResult, readingText, took } from './updaterText'
 import { KEEP_ENCRYPTED, KEEP_NAME, ORIGINALS, REPAIR_POLICY, SAFE_OFF, claimRun, readKeepEncrypted, newRunToken, onRunChange, readNaming, readOriginals, readRepairPolicy, readSafety, releaseRun, retireUnsafe, runLock, type Naming, type Originals, type RepairPolicy, type RunLock, type Safety } from './prefs'
-import { ExtractQueue, NEVER_TOUCH, leftOut, neverStates, plainReportError, STEPS, failedNext, fixVfxMod, incompleteAssets, neverTouched, refusal, repairOutcome, type AssetKind, type VfxReport } from './pipeline'
+import { NEVER_TOUCH, leftOut, neverStates, plainReportError, STEPS, failedNext, fixVfxMod, incompleteAssets, neverTouched, refusal, repairOutcome, type AssetKind, type VfxReport } from './pipeline'
 import { live as dismissals, noticeKey as norm, reasonHash, type Dismissals } from '../updateDismiss'
 import { actionNeeds, addRows, afterDialog, allPicked, bulkPick, dismissedKeys, droppedOnReload, handoffPicks, moveModRow, queueOf, riskyRowVerdicts, shownNeeds } from './queue'
 import { ENCRYPTED, SCAN_FINDINGS, VERDICTS_CHANGED, VERDICTS_RESCAN, isUnsupported, keptVerdict, mappingsChanged, rescanForced, resumeScan, skipsUpdater, verdictsChanged } from '../brokenMods'
@@ -905,9 +905,7 @@ export function VfxUpdaterPanel() {
         for (const k of part) { if (cancel.current) break; const e = await refusesAll([k]); if (e && !cancel.current) { over.add(k); refuse(k, opText(e)) } }
       }
     }
-    const batch = new ExtractQueue()
-    try {
-    for (const [index, key] of todo.entries()) {
+    for (const key of todo) {
       if (over.has(key)) continue
       const mod = byKey.get(key)!
       // one that could not go in is not rebuilt. A May crash mod is only turned off, or left on: turning it off asks itself
@@ -962,10 +960,7 @@ export function VfxUpdaterPanel() {
         else if (wait <= 0) flushProgress()
         else timer ??= setTimeout(flushProgress, wait)
       }
-      const nextKey = todo[index + 1]
-      const next = nextKey && !over.has(nextKey) && !quick(nextKey) ? byKey.get(nextKey) : undefined
       const r = await fixVfxMod({
-        batch, nextMod: next && !next.risky ? next.utoc : undefined,
         // Retry in Best effort: that mod alone, this once
         policy: policy ?? repairPolicy,
         // new mappings mid-run: the next mod reads them
@@ -982,7 +977,6 @@ export function VfxUpdaterPanel() {
       // one the Mod Updater never touches is left out alone, any other refusal stops the rest
       if (r.status === 'refused' && !r.never) await stopRest(key)
     }
-    } finally { await batch.close() }
     if (fixed || turnedOff) await emit('mods_dir_changed').catch(() => {})
     await releaseRun(token)
     myToken.current = null

@@ -64,14 +64,9 @@ pub async fn vfx_extract_mod_assets(
     game_paks: String,
     mod_path: String,
     output_dir: String,
-    ahead: Option<bool>,
 ) -> Result<Vec<String>, String> {
     crate::xtra_lock::output(std::path::Path::new(&output_dir)).map_err(crate::xtra_lock::plain)?; // repakxtra
     let tool_path = get_uasset_tool_path(&app)?;
-    // repakxtra: only the mod being updated owns the window's progress.
-    if ahead == Some(true) {
-        return step_extract_mod_assets(&tool_path, &game_paks, &mod_path, &output_dir, &super::progress::NoOpProgressSink).await;
-    }
     let progress = TauriVfxProgressSink::new(&window);
 
     step_extract_mod_assets(&tool_path, &game_paks, &mod_path, &output_dir, &progress).await
