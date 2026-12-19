@@ -2,6 +2,10 @@ import { ArrowRight } from 'lucide-react'
 import Wordmark from './Wordmark'
 import './welcome.css'
 import magik from './covers/welcome/pj-magik.webp'
+import flames from './covers/welcome/flames.webp'
+import unmasked from './covers/welcome/unmasked.webp'
+import biohazard from './covers/welcome/biohazard.webp'
+import rainbow from './covers/welcome/rainbow.webp'
 import cosmic from './covers/welcome/kow-cosmic.webp'
 import grape from './covers/welcome/galactic-grape.webp'
 import phoenix from './covers/welcome/momiji-phoenix.webp'
@@ -22,13 +26,19 @@ export function LoadoutExamples() {
   return <figure className="fr-examples" role="img" aria-label="Example loadouts">
     <div aria-hidden="true">
       <span>
-        <MiniCard src={cosmic} name="Cosmic" />
+        <MiniCard src={flames} name="Flames" />
         <MiniCard src={grape} name="Galactic Grape" />
         <MiniCard src={esu} name="ESU Black" />
       </span>
       <span>
+        <MiniCard src={cosmic} name="Cosmic" />
         <MiniCard src={phoenix} name="Momiji" />
+        <MiniCard src={biohazard} name="Biohazard" />
+      </span>
+      <span>
+        <MiniCard src={unmasked} name="Unmasked" />
         <MiniCard src={magik} name="PJ Magik" />
+        <MiniCard src={rainbow} name="Rainbow" />
       </span>
     </div>
   </figure>

@@ -2,7 +2,7 @@ import { APP_NAME } from './edition'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { listen } from '@tauri-apps/api/event'
 import { motion } from 'framer-motion'
-import { ArrowRight, Bell, Check, CircleAlert, Lock, MousePointerClick, ToggleRight, VolumeX, ExternalLink, Upload } from 'lucide-react'
+import { ArrowRight, Bell, Check, CircleAlert, Lock, MousePointerClick, ToggleRight, VolumeX, Upload } from 'lucide-react'
 import type { useAlert } from '../components/AlertHandler'
 import Switch from '../components/ui/Switch'
 import { expectMods, kitDrop } from './previewKit'
@@ -16,8 +16,8 @@ import { SOUND_PACKS, type SoundName, cue, tryCue } from './sounds'
 import { PACK_ICON, holdToasts, previewChoice, setPref, setSoundChoice, upgradePreviewRenderer, useSoundChoice, useUiPref } from './uiPrefs'
 import { open as pick } from '@tauri-apps/plugin-dialog'
 import { OFF_EXT } from './offFiles'
-import esuBlack from './covers/welcome/esu-black.webp'
-import phoenix from './covers/welcome/momiji-phoenix.webp'
+import nexusBanner from './covers/welcome/nexus.webp'
+import grape from './covers/welcome/galactic-grape.webp'
 import pjMagik from './covers/welcome/pj-magik.webp'
 import silhouette from './covers/silhouettes/1011.webp'
 import { isBuiltin } from './builtinRows'
@@ -68,12 +68,9 @@ export function Choice({ stage, title, text, icon, onClick, disabled, hint }: { 
     </button>
   )
 }
-/** Smart loadouts in miniature: loose mods, each dot the color of the look it belongs to, sorted into two loadouts. */
-const SMART_ROWS: [string, string, number][] = [['EsuFistMesh', 'Mesh', 0], ['MagikPjMesh', 'Mesh', 1], ['EsuFistVFX', 'VFX', 0], ['MagikPjIcons', 'UI', 1]]
 /** repakxtra: a miniature of the Smart loadouts card: two mods from each of the first two loadouts it would make */
 function Smart({ f }: { f: Flow }) {
   const two = pickTwo(f)
-  if (!two.length) return <SampleSmart />
   // each loadout's rows lead with the mod its picture shows
   const rows = two.flatMap((l, g) => {
     const shown = f.shots[g] ? modKey(f.shots[g].path) : undefined
@@ -115,18 +112,11 @@ export function smartShots(smart: Proposal[], mods: { path: string }[], details:
   const second = picks.find(x => x !== first && x.l.hero && x.l.hero !== first?.l.hero) ?? picks[1]
   return first ? second ? [first, second] : [first] : []
 }
-const SampleSmart = () => (
-  <span className="ob-smart">
-    <span className="ob-smart-mods">{SMART_ROWS.map(([name, type, g], i) => <span key={name} className={`is-g${g}`} style={{ '--i': i } as React.CSSProperties}><i />{name}<small>{type}</small></span>)}</span>
-    <ArrowRight size={16} className="ob-smart-arrow" />
-    <span className="ob-smart-out"><MiniCard name="ESU Black" src={esuBlack} className="is-g0" /><MiniCard name="PJ Magik" src={pjMagik} className="is-g1" /></span>
-  </span>
-)
-
 function FirstMod({ mods, details, addFiles, finish }: { mods: Mod[]; details?: Record<string, Details | undefined>; addFiles: () => void; finish: () => void }) {
   const loadouts = useLoadouts()
   const count = realMods(mods).length
   const smart = useMemo(() => propose(freeMods(mods, details, loadouts), loadouts.map(l => l.name), smartRules()), [mods, details, loadouts])
+  const canGroup = smart.length > 0
   const previews = usePreviewVersion()
   const shots = useMemo(() => smartShots(smart, mods, details), [smart, mods, details, previews])
   const available = usePreviewsAvailable()
@@ -144,14 +134,13 @@ function FirstMod({ mods, details, addFiles, finish }: { mods: Mod[]; details?: 
     <>
       <div className="wi-head">
         <h2 className="wi-title" id="fr-title">{count ? `${plural(count, 'mod')} found` : 'Add your first mod'}</h2>
-        <p className="wi-lede">{count ? 'Group your mods into loadouts or add another mod.' : 'Drop a mod anywhere here. Review it, then click Install.'}</p>
+        <p className="wi-lede">{count ? (canGroup ? 'Review suggested loadouts or go straight to your mods.' : 'Your mods are already here. Go to Loadouts or add another mod.') : 'Drop the file here or choose it below. Review the mod, then click Install.'}</p>
       </div>
       <div className="modal-body fr-body ob-choices">
-        {count ? <Choice onClick={sort} stage={<Smart f={{ smart, shots }} />} title="Smart loadouts" text="Review suggested groups and keep the ones you want." />
-          : <Choice onClick={() => void openUrl(NEXUS)} stage={<span className="ob-fan"><MiniCard name="PJ Magik" src={pjMagik} /><MiniCard name="ESU Black" src={esuBlack} /><MiniCard name="Momiji" src={phoenix} /></span>} title="Browse Nexus Mods" icon={<ExternalLink size={15} />} text="Download a mod, then come back here with the file." />}
-        <Choice onClick={addFiles} stage={<span className="ob-fan ob-ghosts"><i>.zip</i><i><Upload size={22} /></i><i>.pak</i></span>}
-          title="Choose a file" icon={<Upload size={15} />} text="Pick a .zip, .rar, .7z or .pak file. No need to unzip it." />
-        <p className="fr-hint">After installation, supported previews appear in Loadouts.</p>
+        {canGroup ? <Choice onClick={sort} stage={<Smart f={{ smart, shots }} />} title="Smart loadouts" text="Review suggested groups and keep the ones you want." />
+          : <Choice onClick={() => void openUrl(NEXUS)} stage={<img className="ob-nexus" src={nexusBanner} alt="" />} title="Browse Nexus Mods" text="Download a mod in your browser, then come back here." />}
+        <Choice onClick={addFiles} stage={<Upload className="ob-upload" size={38} strokeWidth={1.5} />} title="Choose a file" text="Pick a .zip, .rar, .7z or .pak file. No need to unzip it." />
+        <p className="fr-hint">{auto ? 'After installation, supported previews appear in Loadouts.' : 'Automatic previews are off. You can generate previews in Loadouts.'}</p>
       </div>
     </>
   )
@@ -161,10 +150,10 @@ function Sounds() {
   const choice = useSoundChoice()
   const off = choice === 'off'
   return (
-    <section className="ob-pref ob-sound-band sound-pack">
+    <section className="ob-sound-band sound-pack">
       <div className="ob-sound-pick">
         <h3>App sounds</h3>
-        <p>Small sounds on clicks, switches, and alerts.</p>
+        <p>Choose a sound pack and try it below.</p>
         <div className="ob-sound-list" role="radiogroup" aria-label="Sound pack">
           {(['off', ...SOUND_PACKS] as const).map(pack => { const [name, about, Icon] = PACK[pack]; return (
             <button key={pack} type="button" role="radio" aria-checked={choice === pack}
@@ -182,7 +171,7 @@ function Sounds() {
             </button>
           ))}
         </div>
-        <p>{off ? 'Sounds are off' : `Press a key to hear what ${PACK[choice][0]} sounds like`}</p>
+        <p>{off ? 'Sounds are off' : `Try a ${PACK[choice][0]} sound`}</p>
       </div>
     </section>
   )
@@ -204,17 +193,24 @@ function Yours({ enableDrp, onSetDrp }: { enableDrp: boolean; onSetDrp: (on: boo
   const previews = useUiPref('automatic-previews')
   return (
     <div className="ob-prefs">
-      <Pref title="Automatic previews" action={<Switch size="sm" checked={previews} onChange={on => setPref('automatic-previews', on)} aria-label="Automatic previews" />}>
-        <p>Show supported looks in Loadouts after install.</p>
-      </Pref>
-      <Pref title="Discord status" action={<Switch size="sm" checked={enableDrp} onChange={onSetDrp} aria-label="Discord status" />}>
-        <p>Show friends when you’re using {APP_NAME}.</p>
-      </Pref>
-      <Pref title="Desktop shortcut" action={shortcut.exists ? <span className="ob-ok"><Check size={14} /> On your desktop</span> : <ShortcutButton s={shortcut} />}>
-        <p>Launch {APP_NAME} from your desktop.</p>
-      </Pref>
-
-      <Sounds />
+      <div className="ob-options">
+        <Pref title="Automatic previews" action={<Switch size="sm" checked={previews} onChange={on => setPref('automatic-previews', on)} aria-label="Automatic previews" />}>
+          <p>Generate images for supported mods in Loadouts.</p>
+        </Pref>
+        <Pref title="Discord status" action={<Switch size="sm" checked={enableDrp} onChange={onSetDrp} aria-label="Discord status" />}>
+          <p>Show friends when you’re using {APP_NAME}.</p>
+        </Pref>
+        <Pref title="Desktop shortcut" action={shortcut.exists ? <span className="ob-ok"><Check size={14} /> Added</span> : <ShortcutButton s={shortcut} />}>
+          <p>Launch {APP_NAME} from your desktop.</p>
+        </Pref>
+      </div>
+      <div className="ob-sample">
+        <div className={`ob-look${previews ? '' : ' is-off'}`} aria-hidden="true">
+          <MiniCard name="Galactic Grape" src={grape} />
+          <MiniCard name="PJ Magik" src={pjMagik} />
+        </div>
+        <Sounds />
+      </div>
     </div>
   )
 }
@@ -300,7 +296,7 @@ export default function FirstRun({ alert, gamePath, installing, enableDrp, onSet
           onSkip={() => { setComplete(true); setAt('loadout') }} />}
         </div>
         {at === 'yours' && <>
-          <div className="wi-head"><h2 className="wi-title" id="fr-title">Make it yours</h2><p className="wi-lede">All optional. You can change these later in Settings.</p></div>
+          <div className="wi-head"><h2 className="wi-title" id="fr-title">Make it yours</h2><p className="wi-lede">All optional. Change these anytime in Settings.</p></div>
           <div className="modal-body fr-body"><Yours enableDrp={enableDrp} onSetDrp={onSetDrp} /></div>
         </>}
         {at === 'loadout' && <FirstMod mods={mods} details={details} addFiles={addFiles} finish={finish} />}
