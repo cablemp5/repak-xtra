@@ -944,10 +944,15 @@ Section Uninstall
           ${If} $R5 == ""
             ${GetRoot} "$WINDIR" $R4
           ${Else}
-            StrCpy $R9 "$R9\"
-            System::Call 'kernel32::GetVolumeNameForVolumeMountPointW(w R9, w .R4, i ${NSIS_MAX_STRLEN}) i.R3'
+            System::Call 'kernel32::GetVolumePathNameW(w R7, w .R9, i ${NSIS_MAX_STRLEN}) i.R3'
+            ${If} $R3 == 1
+              System::Call 'kernel32::GetVolumeNameForVolumeMountPointW(w R9, w .R4, i ${NSIS_MAX_STRLEN}) i.R3'
+            ${EndIf}
+            StrLen $R2 $R9
             ${If} $R3 != 1
               StrCpy $R4 ""
+            ${ElseIf} $R2 > 3
+              StrCpy $R4 "$R4|$R9"
             ${EndIf}
             StrCpy $R9 $R5
           ${EndIf}

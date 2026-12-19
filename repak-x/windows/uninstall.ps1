@@ -45,6 +45,17 @@ if ($Mode -eq 'Handler') {
 }
 
 # A disconnected drive cannot prove the portable was deleted.
+function Test-OriginalVolume([string]$path, [string]$volume) {
+    $id, $mount = $volume.Split('|', 2)
+    if (!$mount) { $mount = [IO.Path]::GetPathRoot($path) }
+    if (!$id -or $mount -notmatch '^[a-z]:\\' -or !$mount.EndsWith('\') -or
+        !$path.StartsWith($mount, [StringComparison]::OrdinalIgnoreCase)) { return $false }
+    try {
+        $actual = & "$env:SystemRoot\System32\mountvol.exe" $mount /L 2>$null
+        return $LASTEXITCODE -eq 0 -and $actual -and ([string]$actual).Trim() -eq $id
+    } catch { return $false }
+}
+
 function Test-KnownCopy([string]$path, [string]$volume = '') {
     if ($path -eq $exe -or !(Test-AbsolutePath $path)) { return $false }
     if ([IO.File]::Exists($path)) { return $true }
@@ -53,11 +64,7 @@ function Test-KnownCopy([string]$path, [string]$volume = '') {
     # A drive letter can now point at another disk. For older records only trust
     # absence on the running Windows volume, whose letter cannot be reassigned.
     if (!$volume) { return $root -ne "$env:SystemDrive\" }
-    if ($root -notmatch '^[a-z]:\\$') { return $true }
-    try {
-        $id = & "$env:SystemRoot\System32\mountvol.exe" $root /L 2>$null
-        return $LASTEXITCODE -ne 0 -or !$id -or ([string]$id).Trim() -ne $volume
-    } catch { return $true }
+    return !(Test-OriginalVolume $path $volume)
 }
 
 function Get-Copies {

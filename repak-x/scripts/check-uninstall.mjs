@@ -113,6 +113,9 @@ try {
   check('last', 0, 1, true)
   const current = execFileSync(join(process.env.SystemRoot, 'System32', 'mountvol.exe'),
     [root.slice(0, 3), '/L'], { encoding: 'utf8' }).trim()
+  // A removed folder mount no longer identifies the volume that held this copy.
+  reg(volumes, detached, current + '|' + dirname(detached) + '\\')
+  assert.equal(check(), 'same')
   reg(volumes, detached, current)
   assert.equal(check(), 'last')
   drop('Software\\' + app)

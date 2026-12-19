@@ -9187,21 +9187,27 @@ fn register_protocol_at(hkcu: &winreg::RegKey, exe_path: &std::path::Path) -> Re
 }
 
 #[cfg(windows)]
-fn callback_volume(exe: &std::path::Path) -> Option<String> {
-    use std::path::{Component, Prefix};
-    let Component::Prefix(prefix) = exe.components().next()? else { return None };
-    let (Prefix::Disk(drive) | Prefix::VerbatimDisk(drive)) = prefix.kind() else { return None };
-    let root = [u16::from(drive), b':' as u16, b'\\' as u16, 0];
+fn callback_volume(path: &std::path::Path) -> Option<String> {
+    use std::os::windows::ffi::OsStrExt;
+    if !path.is_absolute() { return None; }
+    let path: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut root = vec![0u16; path.len() + 1];
     let mut name = [0u16; 64];
     #[link(name = "kernel32")]
     unsafe extern "system" {
+        fn GetVolumePathNameW(path: *const u16, root: *mut u16, size: u32) -> i32;
         fn GetVolumeNameForVolumeMountPointW(root: *const u16, name: *mut u16, size: u32) -> i32;
     }
-    // Both buffers live through the call. The root is terminated and size is in UTF-16 units.
-    if unsafe { GetVolumeNameForVolumeMountPointW(root.as_ptr(), name.as_mut_ptr(), name.len() as u32) } == 0 {
+    // A folder mount can have a different volume from its drive letter.
+    // Inputs are terminated, both output lengths are in UTF-16 units.
+    if unsafe { GetVolumePathNameW(path.as_ptr(), root.as_mut_ptr(), root.len() as u32) } == 0
+        || unsafe { GetVolumeNameForVolumeMountPointW(root.as_ptr(), name.as_mut_ptr(), name.len() as u32) } == 0
+    {
         return None;
     }
-    String::from_utf16(&name[..name.iter().position(|&c| c == 0)?]).ok()
+    let decode = |s: &[u16]| String::from_utf16(&s[..s.iter().position(|&c| c == 0)?]).ok();
+    let (id, mount) = (decode(&name)?, decode(&root)?);
+    Some(if mount.len() == 3 { id } else { format!("{id}|{mount}") })
 }
 
 #[cfg(all(windows, test))]
