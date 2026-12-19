@@ -116,7 +116,7 @@ fn sweep_in(root: &Path) {
     }
 }
 
-pub(crate) fn base_dir() -> PathBuf {
+fn base_dir() -> PathBuf {
     std::env::temp_dir().join("repak-x").join("xvfx")
 }
 
@@ -413,7 +413,6 @@ pub(crate) fn game_running() -> bool {
 
 /// the app's game poll shares its fresh answer, so the scan it resumes on a close never reads a stale "running"
 pub(crate) fn note_game(running: bool) {
-    if running { crate::vfx_updater::reuse::clear(); }
     *GAME_SEEN.lock().unwrap_or_else(|e| e.into_inner()) = Some((std::time::Instant::now(), running));
 }
 
@@ -642,7 +641,6 @@ fn make_dirs(game_paks: &str, run_id: &str, usmap: &str) -> Result<VfxDirs, Stri
     // other game builds and USMAPs are swept, since their decodes would hand out wrong files. Other runs stay, as a batch's packed update waits in its folder
     // Each run removes its own folder when it ends (xtra_vfx_run_done), and retire_stale_vfx clears what a closed app left
     sweep_caches(&base, &vanilla);
-    crate::vfx_updater::reuse::start(&vanilla);
     let _ = crate::vfx_updater::file_ops::cleanup_vfx_temp_directories(); // the upstream updater's rvfx_* leftovers
     let _ = std::fs::remove_dir_all(&run);
     let s = |p: PathBuf| -> Result<String, String> {
