@@ -18,6 +18,8 @@ mod xtra_edition;
 #[cfg(test)]
 mod xtra_details_lock_bench; // repakxtra: by hand, the details wait on the native tool lock
 mod xtra_launch; // repakxtra: one pending launch_record restore at a time
+#[cfg(windows)]
+mod xtra_stretch;
 mod xtra_snapshot; // repakxtra: mods folder snapshots (Setup > Snapshots)
 mod xtra_safety; // repakxtra: ban risk check (plugins and mods)
 mod xtra_why; // repakxtra: Why isn't this mod working? (custom/WhyNotWorking.tsx)
@@ -6161,9 +6163,18 @@ pub(crate) fn is_game_process_running() -> bool {
 
 /// repakxtra: when the running game process started (Unix seconds), if it runs.
 fn game_started_at() -> Option<u64> {
+    game_start_info()?.0
+}
+
+// A game with a hidden start time can still be tracked by its process ID.
+fn game_start_info() -> Option<(Option<u64>, u32)> {
     use sysinfo::{ProcessRefreshKind, RefreshKind, System};
     let s = System::new_with_specifics(RefreshKind::new().with_processes(ProcessRefreshKind::new()));
-    s.processes().values().filter(|p| p.name().to_string_lossy().eq_ignore_ascii_case("marvel-win64-shipping.exe")).map(|p| p.start_time()).filter(|t| *t > 0).min()
+    s.processes().values()
+        .filter(|p| p.name().to_string_lossy().eq_ignore_ascii_case("marvel-win64-shipping.exe"))
+        .map(|p| (p.start_time(), p.pid().as_u32()))
+        .min_by_key(|&(time, pid)| (time == 0, time, pid))
+        .map(|(time, pid)| ((time > 0).then_some(time), pid))
 }
 
 /// Launch Marvel Rivals via Steam, temporarily skipping the launcher
@@ -6178,8 +6189,12 @@ fn game_started_at() -> Option<u64> {
 /// This ensures the game launches without the launcher when using our app,
 /// but preserves the user's Steam launch settings for manual launches
 #[tauri::command]
-async fn launch_game(app: tauri::AppHandle, state: State<'_, Arc<Mutex<AppState>>>) -> Result<(), String> {
+async fn launch_game(app: tauri::AppHandle, state: State<'_, Arc<Mutex<AppState>>>, stretch: Option<[u32; 2]>) -> Result<(), String> {
     use std::process::Command;
+    #[cfg(not(windows))]
+    let _ = stretch;
+    #[cfg(windows)]
+    let stretch = xtra_stretch::prepare(stretch);
 
     // Get game path (this is the ~mods folder inside Paks)
     let (mods_path, launcher_type) = {
@@ -6290,6 +6305,8 @@ async fn launch_game(app: tauri::AppHandle, state: State<'_, Arc<Mutex<AppState>
 
             // Spawn a background task to restore the launch_record after the game starts
             let launch_record_path_clone = launch_record_path.clone();
+            #[cfg(windows)]
+            let display_app = app.clone();
             std::thread::spawn(move || {
                 use sysinfo::{ProcessRefreshKind, RefreshKind, System};
 
@@ -6339,6 +6356,10 @@ async fn launch_game(app: tauri::AppHandle, state: State<'_, Arc<Mutex<AppState>
                         {
                             let process_name = process.name().to_string_lossy().to_lowercase();
                             if process_name == "marvel-win64-shipping.exe" {
+                                #[cfg(windows)]
+                                if let Some(request) = stretch {
+                                    xtra_stretch::launch(display_app.clone(), request, Some(_pid.as_u32()));
+                                }
                                 info!("Game process detected, waiting 2 more seconds before restoring launch_record");
                                 std::thread::sleep(std::time::Duration::from_secs(2));
                                 found = true;
@@ -6355,6 +6376,10 @@ async fn launch_game(app: tauri::AppHandle, state: State<'_, Arc<Mutex<AppState>
 
                 if !game_started {
                     warn!("Timeout waiting for game to start, restoring launch_record anyway");
+                    #[cfg(windows)]
+                    if let Some(request) = stretch {
+                        xtra_stretch::launch(display_app, request, None);
+                    }
                 }
 
                 // DELETE and RECREATE with original value
@@ -9245,6 +9270,8 @@ fn handle_deep_link_url(url: &str, app_handle: &tauri::AppHandle) {
 // ============================================================================
 
 fn main() {
+    #[cfg(windows)]
+    if xtra_stretch::helper() { return; }
     let started = std::time::SystemTime::now(); // repakxtra: the start sweeps never touch a file this run wrote
     let context = tauri::generate_context!();
     // repakxtra: a second start only hands its arguments (a link) to the open copy, which the single-instance plugin does
@@ -9731,6 +9758,10 @@ fn main() {
             quick_organize_locked,
             check_game_running,
             launch_game,
+            #[cfg(windows)]
+            xtra_stretch::stretch_modes,
+            #[cfg(windows)]
+            xtra_stretch::cancel_stretch,
             skip_launcher_patch,
             get_skip_launcher_status,
             get_sig_bypasser_status,

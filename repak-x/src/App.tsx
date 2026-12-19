@@ -84,6 +84,7 @@ import { finishInstallLoadout, sameRow, takeInstallLoadout, type InstallTicket, 
 import SetupButton from './custom/SetupPanel'
 import { openInstallSetup, type Install, type Launcher } from './custom/InstallPicker' // repakxtra
 import { REPAKXTRA_VERSION, latestRelease, versionTag } from './custom/version'
+import { stretchChoice, supportsStretch } from './custom/StretchSetting'
 import { installedReleaseNotes } from './custom/releaseNotes'
 import { APP_NAME } from './custom/edition'
 import FirstRun from './custom/FirstRun' // repakxtra: first-launch setup
@@ -627,6 +628,24 @@ function App() {
 
   const alert = useAlert();
   useSoundBankToast(mods, gamePath, alert) // repakxtra: a sound mod came on whose bank another one uses
+  useEffect(() => {
+    if (!supportsStretch()) return
+    const off = listen<string>('stretch-unavailable', ({ payload }) => alert.warning('Resolution unavailable', payload))
+    const waiting = new Map<number, number>()
+    const slow = listen<[number, boolean]>('stretch-wait', ({ payload: [id, pending] }) => {
+      if (pending) {
+        const toast = alert.info('Waiting for Rivals', 'Stretch will start when the game opens.', {
+          duration: 90000, action: { label: 'Skip stretch', onClick: () => { void invoke('cancel_stretch', { id }) } },
+        })
+        waiting.set(id, toast)
+      } else {
+        const toast = waiting.get(id)
+        if (toast !== undefined) alert.dismissAlert(toast)
+        waiting.delete(id)
+      }
+    })
+    return () => { for (const subscription of [off, slow]) void subscription.then(stop => stop()) }
+  }, [alert])
   useScanProgress() // repakxtra: the background mod checks' progress line
   useGameUpdateWatch(alert, isModsLoading, mods.length, () => { showAll(); setModState('broken') }) // repakxtra: game update notice
   useUsmapWatch() // repakxtra: checks and built-ins again once this game build's USMAP is out
@@ -4223,7 +4242,7 @@ function App() {
             onClick={async () => {
               if (gameRunning || launchSuccess) return
               try {
-                await invoke('launch_game')
+                await invoke('launch_game', { stretch: supportsStretch() ? stretchChoice() : null })
                 setStatus('Game launched')
                 setLaunchSuccess(true)
                 setTimeout(() => setLaunchSuccess(false), 3000)
