@@ -1,5 +1,5 @@
 // Run with Node on Windows. Redirect all registry, mutex, and file access before starting the helper.
-import { readFileSync as read, writeFileSync as write, existsSync as exists, mkdirSync, mkdtempSync, symlinkSync, unlinkSync, rmSync } from 'node:fs'
+import { readFileSync as read, writeFileSync as write, existsSync as exists, mkdirSync, mkdtempSync, realpathSync, symlinkSync, unlinkSync, rmSync } from 'node:fs'
 import { spawnSync, execFileSync } from 'node:child_process'
 import { join, dirname } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -9,7 +9,8 @@ import { randomUUID } from 'node:crypto'
 if (process.platform !== 'win32') process.exit(0)
 const wow = join(process.env.SystemRoot, 'SysWOW64', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
 const id = randomUUID()
-const root = mkdtempSync(join(tmpdir(), 'uninstall-test-'))
+// PowerShell expands short names in TEMP when it saves a game path.
+const root = mkdtempSync(join(realpathSync.native(tmpdir()), 'uninstall-test-'))
 const key = 'Software\\UninstallTest-' + id
 const hive = 'HKCU\\' + key
 const app = 'repakxtra'
