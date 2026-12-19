@@ -1,0 +1,47 @@
+diff --git a/src/UAssetTool/Program.cs b/src/UAssetTool/Program.cs
+--- a/src/UAssetTool/Program.cs
++++ b/src/UAssetTool/Program.cs
+@@ -3072,3 +3072,4 @@
+                 // repakxtra: how many exports of each file the tool could not read (0019)
+                 "batch_raw_export_counts" => RawExportCountsJson(request.FilePaths, request.UsmapPath),
++                "batch_niagara_export_counts" => RawExportCountsJson(request.FilePaths, request.UsmapPath, niagara: true),
+                 "to_json" or "batch_to_json" => ToJsonJson(request.FilePath, request.FilePaths, request.UsmapPath, request.OutputPath, request.Compact, request.BasePath),
+@@ -8601,2 +8602,23 @@
++    // repakxtra: isolated packages have no siblings to search for up the directory tree.
++    private static int NiagaraRawCount(string path, Usmap? mappings)
++    {
++        var asset = new UAsset(path, EngineVersion.VER_UE5_3, mappings, CustomSerializationFlags.SkipPreloadDependencyLoading);
++        asset.UseSeparateBulkDataFiles = true;
++        PreloadReferencedAssetsForSchemas(asset);
++        bool found = false;
++        int raw = 0;
++        foreach (var export in asset.Exports)
++        {
++            int index = export.ClassIndex.Index;
++            if (index >= 0 || index < -asset.Imports.Count) continue;
++            var name = asset.Imports[-index - 1].ObjectName?.ToString();
++            if (name?.StartsWith("Niagara", StringComparison.Ordinal) != true) continue;
++            found = true;
++            if (export is RawExport) raw++;
++        }
++        // With raw data but no class name, the full check still has to report an unknown.
++        return found ? raw : asset.Exports.Count(e => e is RawExport);
++    }
++
+     // repakxtra: for each file that loads, how many of its exports the tool kept as raw bytes, as "count<TAB>path"
+     // lines in the message. The app's read-back check before packing asked for the whole JSON of every rebuilt file
+@@ -8605,3 +8627,3 @@
+     // assets), and a file that does not load has no line, as it had no JSON
+-    private static UAssetResponse RawExportCountsJson(List<string>? filePaths, string? usmapPath)
++    private static UAssetResponse RawExportCountsJson(List<string>? filePaths, string? usmapPath, bool niagara = false)
+     {
+@@ -8614,4 +8636,9 @@
+             try
+             {
++                if (niagara)
++                {
++                    lines.Add(NiagaraRawCount(fp, mappings) + "\t" + fp);
++                    return;
++                }
+                 var asset = LoadAssetWithMappings(fp, mappings);
+                 PreloadReferencedAssetsForSchemas(asset);

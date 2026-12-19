@@ -57,15 +57,30 @@ const BACK: usize = 60;
 
 /// How many exports of each file (a .uasset's path) the tool cannot read with `usmap`. One that does not load has no entry.
 pub(crate) async fn raw_counts(files: Vec<String>, usmap: &str) -> Result<HashMap<String, usize>, String> {
+    count_exports("batch_raw_export_counts", files, usmap).await
+}
+
+async fn count_exports(action: &str, files: Vec<String>, usmap: &str) -> Result<HashMap<String, usize>, String> {
     if files.is_empty() {
         return Ok(HashMap::new());
     }
-    let req = VfxUatRequest { action: "batch_raw_export_counts", file_paths: Some(files), usmap_path: Some(usmap), ..Default::default() };
+    let req = VfxUatRequest { action, file_paths: Some(files), usmap_path: Some(usmap), ..Default::default() };
     let answer = run_vfx_uat_request(Path::new(""), &req).await?;
     if !answer.success {
         return Err(answer.message);
     }
-    Ok(answer.message.lines().filter_map(|l| l.split_once('\t')).filter_map(|(n, p)| Some((p.to_string(), n.parse().ok()?))).collect())
+    Ok(parse_counts(&answer.message))
+}
+
+fn parse_counts(message: &str) -> HashMap<String, usize> {
+    message.lines().filter_map(|l| l.split_once('\t')).filter_map(|(n, p)| Some((p.to_string(), n.parse().ok()?))).collect()
+}
+
+// The Niagara reader never opens dependencies, so each package is isolated without staging links.
+async fn niagara_counts(dir: &Path, rels: &[String], usmap: &str) -> Result<Vec<Option<usize>>, String> {
+    let files: Vec<_> = rels.iter().map(|r| dir.join(format!("{r}.uasset")).to_string_lossy().into_owned()).collect();
+    let counts = count_exports("batch_niagara_export_counts", files.clone(), usmap).await?;
+    Ok(files.iter().map(|f| counts.get(f).copied()).collect())
 }
 
 /// `rels` (packages under `dir`), each alone in a folder of its own under `to` ("<number>/<rel>"): it is read seeing only itself.
@@ -75,9 +90,10 @@ fn alone(dir: &Path, rels: &[String], to: &Path) -> Result<Vec<String>, String> 
 }
 
 // Only an isolated decode depends on exactly these bytes and mappings.
-fn isolated_key(dir: &Path, rels: &[String], usmap: &str) -> Option<[u8; 32]> {
+fn isolated_key(dir: &Path, rels: &[String], usmap: &str, niagara: bool) -> Option<[u8; 32]> {
     use sha2::{Digest, Sha256};
     let mut hash = Sha256::new();
+    hash.update([niagara as u8]);
     hash.update(crate::xtra_usmap_diff::content_id(Path::new(usmap))?);
     for r in rels {
         hash.update(r.len().to_le_bytes());
@@ -173,13 +189,14 @@ fn differ(old: &Mapping, new: &Mapping, classes: Classes) -> bool {
 pub(crate) async fn in_older_layout(game_paks: &str, usmap: &str, dir: &Path, rels: &[String], work: &Path, kind: &'static Kind, one: bool) -> Result<(Vec<String>, Option<String>), String> {
     // Only complete reads qualify. Final verification and failure retries always call the tool.
     static WHOLE: std::sync::Mutex<Vec<[u8; 32]>> = std::sync::Mutex::new(Vec::new());
-    let key = isolated_key(dir, rels, usmap);
+    let niagara = kind.classes == ["Niagara"];
+    let key = isolated_key(dir, rels, usmap, niagara);
     if key.is_some_and(|k| WHOLE.lock().unwrap().contains(&k)) {
         return Ok((Vec::new(), None));
     }
-    let counts = raw_alone(dir, rels, usmap, work).await?;
+    let counts = if niagara { niagara_counts(dir, rels, usmap).await? } else { raw_alone(dir, rels, usmap, work).await? };
     if counts.iter().all(|n| *n == Some(0)) {
-        if let Some(k) = key.filter(|_| isolated_key(dir, rels, usmap) == key) {
+        if let Some(k) = key.filter(|_| isolated_key(dir, rels, usmap, niagara) == key) {
             let mut whole = WHOLE.lock().unwrap();
             if whole.len() >= 128 {
                 whole.remove(0);
@@ -381,11 +398,12 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
         let map = dir.join("test.usmap");
-        let key = || isolated_key(dir, &["A".into()], map.to_str().unwrap());
+        let key = || isolated_key(dir, &["A".into()], map.to_str().unwrap(), false);
         std::fs::write(&map, "one").unwrap();
         assert!(key().is_none());
         std::fs::write(dir.join("A.uasset"), "asset").unwrap();
         let first = key().unwrap();
+        assert_ne!(first, isolated_key(dir, &["A".into()], map.to_str().unwrap(), true).unwrap());
         std::fs::write(&map, "two").unwrap();
         assert_ne!(key().unwrap(), first);
         std::fs::write(&map, "one").unwrap();
@@ -398,8 +416,37 @@ mod tests {
         }
     }
 
+    #[test]
+    fn incomplete_count_answers_never_clear_a_package() {
+        let answers = parse_counts("1\traw\r\n0\twhole\n?\tfailed\ntruncated");
+        assert_eq!(answers.get("whole"), Some(&0));
+        assert_eq!(answers.get("raw"), Some(&1));
+        assert_eq!(answers.get("failed"), None);
+        assert_eq!(answers.get("absent"), None);
+    }
+
+    // NIAGARA_ASSET names a cooked system with companions, NIAGARA_USMAP its mappings.
+    #[tokio::test]
+    #[ignore]
+    async fn niagara_count_matches_isolated_decode() {
+        let asset = std::path::PathBuf::from(std::env::var("NIAGARA_ASSET").unwrap());
+        let map = std::env::var("NIAGARA_USMAP").unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let rels = [asset.file_stem().unwrap().to_str().unwrap().to_string()];
+        stage_links(asset.parent().unwrap(), dir, &rels).unwrap();
+        let json = decode_alone(dir, &rels, &map, dir).await.unwrap();
+        let (all, raw) = exports_of(json[0].as_ref().unwrap(), EFFECTS.classes);
+        assert!(!all.is_empty());
+        let cut = format!("{}-cut", rels[0]);
+        std::fs::write(dir.join(format!("{cut}.uasset")), b"cut").unwrap();
+        let batch = [rels[0].clone(), cut];
+        assert_eq!(niagara_counts(dir, &batch, &map).await.unwrap(), [Some(raw.len()), None]);
+    }
+
     #[tokio::test]
     async fn nothing_to_read_asks_no_tool() {
+        assert_eq!(niagara_counts(Path::new(""), &[], "x.usmap").await, Ok(vec![]));
         assert_eq!(raw_counts(Vec::new(), "x.usmap").await, Ok(HashMap::new()), "the tool refuses an empty list: a mod of only its own animations was never told");
     }
 }
