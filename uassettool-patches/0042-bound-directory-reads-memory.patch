@@ -1,0 +1,22 @@
+--- a/src/UAssetTool/IoStore/IoStoreReader.cs
++++ b/src/UAssetTool/IoStore/IoStoreReader.cs
+@@ -857,4 +857,6 @@
+     private static string ReadLengthPrefixedString(BinaryReader reader)
+     {
+         int length = reader.ReadInt32();
++        // The raw directory probe can see a huge length. ReadBytes returns at most the remaining bytes anyway.
++        long remaining = reader.BaseStream.Length - reader.BaseStream.Position;
+         if (length == 0)
+@@ -865,5 +867,5 @@
+             // UTF-16 string
+             int charCount = -length;
+-            byte[] bytes = reader.ReadBytes(charCount * 2);
++            byte[] bytes = reader.ReadBytes((int)Math.Min(charCount * 2, remaining));
+             string str = Encoding.Unicode.GetString(bytes);
+             // Trim null terminator
+@@ -875,4 +877,4 @@
+             // ASCII/UTF-8 string
+-            byte[] bytes = reader.ReadBytes(length);
++            byte[] bytes = reader.ReadBytes((int)Math.Min(length, remaining));
+             string str = Encoding.UTF8.GetString(bytes);
+             // Trim null terminator
