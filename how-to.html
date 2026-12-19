@@ -16,8 +16,9 @@
 <meta name="twitter:card" content="summary">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preload" href="fonts/Geist-Variable.ttf" as="font" type="font/ttf" crossorigin>
-<link rel="stylesheet" href="styles.css?v=59">
+<link rel="stylesheet" href="styles.css?v=60">
 <script src="site.js?v=16" defer></script>
+<script src="windows.js?v=1" defer></script>
 </head>
 <body class="xt-page">
 <svg class="sprite" aria-hidden="true">
@@ -38,7 +39,7 @@
     </nav>
     <a class="mark-link" href="https://discord.gg/C7geHdWBP5" aria-label="Discord server"><svg class="mk"><use href="#i-discord"/></svg></a>
     <a class="mark-link" href="https://github.com/cablemp5/repak-xtra" aria-label="repakxtra on GitHub"><svg class="mk"><use href="#i-github"/></svg></a>
-    <a class="buy buy-sm" href="https://github.com/cablemp5/repak-xtra/releases/latest"><span class="buy-label">Download</span></a>
+    <a class="buy buy-sm" data-windows href="https://github.com/cablemp5/repak-xtra/releases/latest"><span class="buy-label">Download</span></a>
   </div>
 </header>
 
@@ -46,6 +47,7 @@
   <div class="wrap">
     <header class="dl-head">
       <h1>How-to guides</h1>
+      <p id="after-download" role="status" hidden><span></span> <a href="xtra-install.html">Installation guide</a> · <a href="https://github.com/cablemp5/repak-xtra/releases/latest">Retry on GitHub</a></p>
       <p>New to mods? Start with the <a href="xtra-install.html">installation guide</a>, then follow these in order.</p>
       <ul>
         <li><a href="#setup">Set up repakxtra the first time</a></li>

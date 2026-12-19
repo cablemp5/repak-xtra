@@ -281,11 +281,15 @@ body:not(.xt-page) .foot nav { align-items: center; }
 .aux h1 { font-size: clamp(36px, 5vw, 64px); line-height: 1.06; letter-spacing: -.045em; }
 .aux p { margin-top: 16px; font-size: clamp(16px, 2vw, 19px); color: var(--prose); }
 .aux-actions { margin-top: 32px; display: flex; align-items: center; flex-wrap: wrap; gap: 20px 28px; }
+#after-download { max-width: 56ch; margin-top: 18px; color: var(--prose); scroll-margin-block: 90px 24px; }
+#installer { margin-top: 20px; }
+#installer summary { cursor: pointer; color: var(--accent-hover); width: fit-content; }
+.first-launch { margin-top: 40px; }
 body:has(> .lost) { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; }
 .lost { flex: 1; display: grid; align-items: center; }
-.lost, .thank-you { text-align: center; }
-.lost .aux-actions, .thank-you .aux-actions { justify-content: center; }
-.lost p, .thank-you p { max-width: 52ch; margin-inline: auto; }
+.lost { text-align: center; }
+.lost .aux-actions { justify-content: center; }
+.lost p { max-width: 52ch; margin-inline: auto; }
 .lost-art { position: relative; isolation: isolate; margin-bottom: 24px; color: var(--accent-hover); font: 850 clamp(104px, 15vw, 192px)/1 var(--font); letter-spacing: -.065em; }
 .lost-art::before { content: ""; position: absolute; inset: -36% 0 -16%; background: var(--skin-a) 15% 12% / auto 150% no-repeat, var(--skin-b) 85% 12% / auto 150% no-repeat; opacity: .33; z-index: -1;
   mask-image: linear-gradient(rgb(0 0 0 / 0) 0%, rgb(0 0 0 / 0.036) 5.25%, rgb(0 0 0 / 0.137) 10.5%, rgb(0 0 0 / 0.288) 15.75%, rgb(0 0 0 / 0.467) 21%, rgb(0 0 0 / 0.645) 26.25%, rgb(0 0 0 / 0.797) 31.5%, rgb(0 0 0 / 0.898) 36.75%, rgb(0 0 0 / 0.933) 42%,
@@ -406,6 +410,7 @@ body:not(.xt-page) video.shot-img { background: var(--panel) url("/og.png") cent
 .dl-head h1 { font-size: clamp(34px, 4vw, 52px); letter-spacing: -.045em; line-height: 1.1; }
 .dl-head p, .dl .row-text p, .dl #help { color: var(--prose); font-size: 16px; line-height: 1.55; }
 .dl-head p, .dl #help p { margin-top: 10px; }
+.dl .row-text p + p { margin-top: 10px; }
 .steps { margin: 36px 0 0; padding: 0; list-style: none; }
 .steps > li, .dl #help { border-top: 1px solid var(--line); }
 .steps h2 { font-size: clamp(23px, 2.2vw, 30px); font-weight: 650; letter-spacing: -.03em; line-height: 1.2; }
