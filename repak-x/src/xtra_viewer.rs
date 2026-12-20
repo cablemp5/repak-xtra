@@ -451,8 +451,7 @@ fn texture_answer(line: &str) -> Option<(&str, bool)> {
     })
 }
 
-// A display name may occur in several folders or at several priorities.
-// Give the kit a short filename-safe key for the exact index it is checking.
+// A display name can repeat across folders and priorities, so give the kit a filename-safe key per index.
 fn texture_key(path: &Path) -> String {
     use sha2::{Digest, Sha256};
     format!("tc-{:x}", Sha256::digest(utoc_of(path).to_string_lossy().as_bytes()))
