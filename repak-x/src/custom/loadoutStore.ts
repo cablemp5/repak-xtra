@@ -183,15 +183,24 @@ export const useLoadouts = (on = true): Loadout[] => {
 /** The loadouts holding each mod (by canonKey), built once per change of the saved list: every Library row reads it. */
 let holders: { json: string; by: Map<string, { id: string; name: string }[]> } | null = null
 const NONE: { id: string; name: string }[] = []
-/** The loadouts that turn the mod at `path` on, in their saved order. */
-export function useLoadoutsHolding(path: string) {
+export function useLoadoutIndex() {
   const json = useSyncExternalStore(subscribe, () => savedItem(STORAGE) || '[]')
   if (holders?.json !== json) {
     const by = new Map<string, { id: string; name: string }[]>()
     for (const l of decode(json)) for (const k of new Set(l.on.map(canonKey))) by.set(k, [...(by.get(k) ?? []), { id: l.id, name: l.name }])
     holders = { json, by }
   }
-  return holders.by.get(canonKey(memberKey(path))) ?? NONE
+  return holders.by
+}
+
+export function useLoadoutsHolding(path: string) {
+  return useLoadoutIndex().get(canonKey(memberKey(path))) ?? NONE
+}
+
+/** Restore the original spacing only when the loadout name maps back to this file. */
+export function useModMembership(path: string, name: string) {
+  const held = useLoadoutsHolding(path)
+  return { held, label: held.find(l => respaced(l.name) === name)?.name ?? name }
 }
 
 let swept = false

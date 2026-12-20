@@ -8,7 +8,7 @@ import { useStableCallback } from '../hooks/useStableCallback'
 import type { LoadoutProps } from './Loadouts'
 import { showInLibrary } from './showInLibrary'
 import { useMediaUrl } from './loadoutMedia'
-import { COVERS, type Cover, type Loadout, type Mod, captureKey, coverFills, displayName, flipMods, memberName, modKey, modsByKey, nameKey, patchLoadout, pickCover } from './loadoutStore'
+import { useModMembership, COVERS, type Cover, type Loadout, type Mod, captureKey, coverFills, displayName, flipMods, memberName, modKey, modsByKey, nameKey, patchLoadout, pickCover } from './loadoutStore'
 import { ModName, ordinal } from './modName'
 import { predecode, revealOnLoad, SwapText } from './motion'
 import { isIdle } from './idlePause'
@@ -445,7 +445,8 @@ export function ModRow({ p, k: key, mod, onToggle, onRename, unsure, children }:
   p: LoadoutProps; k: string; mod?: Mod; onToggle?: boolean; onRename?: (mod: Mod, name: string) => void; children?: React.ReactNode
   unsure?: boolean // not installed under its key, but installed mods could be it: the row offers them (LoadoutPage)
 }) {
-  const k = mod ? nameKey(mod.path) : memberName(key) // the name it shows: the file's own, "!" included
+  const k = mod ? nameKey(mod.path) : memberName(key)
+  const { label } = useModMembership(mod?.path ?? key, k)
   const category = mod && p.modDetails?.[mod.path]?.category
   const verdict = useVerdict(mod?.path ?? '') // Broken or May crash, as in the Library
   const vfxUpdating = useVfxUpdating(mod?.path) // a right-click VFX update is working on it: its name shimmers
@@ -463,7 +464,7 @@ export function ModRow({ p, k: key, mod, onToggle, onRename, unsure, children }:
             onChange={e => setDraft(e.target.value)} onBlur={finish}
             onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') { cancelled.current = true; e.currentTarget.blur() } }} />
         : <span className="mod-row-main">
-            <span className="mod-row-name" onDoubleClick={canRename ? begin : undefined}>{vfxUpdating ? <span className="t-shimmer"><ModName name={k} /></span> : <ModName name={k} />}</span>
+            <span className="mod-row-name" title={label === k ? undefined : k} onDoubleClick={canRename ? begin : undefined}>{vfxUpdating ? <span className="t-shimmer"><ModName name={label} /></span> : <ModName name={label} />}</span>
             {mod && (
               <button type="button" className="lo-icon row-rename" title="Show in Library" aria-label={`Show ${k} in the Library`} onClick={() => showInLibrary([mod.path])}>
                 <Library size={13} />

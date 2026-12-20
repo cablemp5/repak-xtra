@@ -1,6 +1,7 @@
 import { LoadedLock, isLoaded, useLock } from '../custom/galactaLock' // repakxtra
 import React, { useState, useRef, useEffect, memo } from 'react'
 import { ModName } from '../custom/modName'
+import { useModMembership } from '../custom/loadoutStore'
 import { motion } from 'framer-motion'
 import HoverTip from '../custom/HoverTip' // repakxtra: in place of MUI's Tooltip
 import { RiDeleteBin2Fill } from 'react-icons/ri'
@@ -199,6 +200,8 @@ const ModItem = memo(function ModItem({
     const renameInputRef = useRef<HTMLInputElement | null>(null)
     const rawName = mod.custom_name || mod.path.split(/[/\\]/).pop() || mod.path
     const { name: cleanName, suffix } = rowName(mod) // repakxtra: what the search reads too
+    const { label: memberLabel, held } = useModMembership(mod.path, cleanName)
+    const showLoadout = useUiPref('loadout-tag') && !builtin && held.some(l => l.id !== section)
     const shouldShowSuffix = !hideSuffix && suffix
     const tags = toTagArray(mod.custom_tags)
     const MAX_VISIBLE_TAGS = 3
@@ -430,7 +433,7 @@ const ModItem = memo(function ModItem({
                         >
                             <span ref={nameReveal.innerRef} className="mod-name-inner">
                                 {/* repakxtra: slug + tags + version chip (custom/modName.tsx) */}
-                                {vfxUpdating || builtinBusy ? <span className="t-shimmer"><ModName name={cleanName} /></span> : <ModName name={cleanName} />}{/* repakxtra: a right-click VFX update shimmers it */}
+                                {vfxUpdating || builtinBusy ? <span className="t-shimmer"><ModName name={memberLabel} /></span> : <ModName name={memberLabel} />}
                                 {shouldShowSuffix && <span className="mod-name-suffix">{suffix}</span>}
                             </span>
                         </span>
@@ -439,7 +442,7 @@ const ModItem = memo(function ModItem({
             </div>
 
             {/* Hero icon + Mod Type Badge + Tags row */}
-            {((heroImage && showHeroIcons && isCardView) || (showModType && category) || tags.length > 0 || conflicting || showSize || builtinStatus || verdict || unreadable || modDetails?.is_encrypted /* repakxtra */) ? (
+            {((heroImage && showHeroIcons && isCardView) || (showModType && category) || tags.length > 0 || conflicting || showLoadout || showSize || builtinStatus || verdict || unreadable || modDetails?.is_encrypted /* repakxtra */) ? (
                 <div className="mod-tags-row">
                     {heroImage && showHeroIcons && isCardView && (
                         isMultiHero && heroesList.length > 0 ? (
@@ -517,7 +520,7 @@ const ModItem = memo(function ModItem({
                     {builtinStatus && <span className="bi-status" title={builtinStatus}><span>{builtinStatus}</span></span>}
                     <NexusTag path={mod.path} />{/* repakxtra: installed from Nexus Mods (custom/nexusSource.tsx), right of the file size */}
                     {modDetails?.is_encrypted && <span className="mod-type-badge mod-lock" title="Encrypted. The game's Season 11 check reports it, and Project Galacta skips it. The Mod Updater decrypts it."><Lock size={9} aria-hidden="true" />Encrypted</span>}{/* repakxtra: Settings > On each mod hides it */}
-                    {!builtin && <LoadoutTag path={mod.path} except={section} />}{/* repakxtra: the loadouts it is in (custom/LoadoutTag.tsx) */}
+                    {showLoadout && <LoadoutTag path={mod.path} except={section} />}
                     {/* repakxtra: Project Galacta compatible mods (xtra_classify.rs) */}
                     {typeof modDetails?.mod_type === 'string' && /\[[^\]]*Project Galacta[^\]]*\]$/.test(modDetails.mod_type) && (
                         <span className="mod-type-badge pg-badge" title="Project Galacta compatible: pick it per skin in the Galacta Companion App"><i className="tag-logo pg-logo" aria-hidden="true" />Galacta</span>
