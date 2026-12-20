@@ -20,7 +20,7 @@
 .guide-caption .guide-replay { display: inline-flex; justify-content: center; align-items: center; gap: 7px; min-width: 88px; }
 .guide-stage { display: grid; place-items: center; height: 242px; padding: 16px; box-sizing: border-box; border-radius: 12px; border: 1px solid var(--panel-border);
   background: var(--bg-darker); }
-.guide-stage img { display: block; max-width: 100%; max-height: 208px; min-width: 0; border-radius: 8px; box-shadow: 0 10px 26px rgb(0 0 0 / 24%); }
+.guide-stage img { display: block; max-width: 100%; max-height: 208px; min-width: 0; border-radius: 8px; }
 .guide-demo p { line-height: 1.55; font-size: var(--fs-group); color: var(--text-secondary); margin: 12px 0 18px; text-wrap: pretty; }
 .guide-body .guide-demo p { min-height: 3.1em; }
 @media (prefers-reduced-motion: no-preference) {

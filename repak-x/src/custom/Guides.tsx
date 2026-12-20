@@ -16,7 +16,7 @@ const guides = {
       ['Loadouts', 'card', 'Choose Install and save loadout. Open Loadouts to see the picture when it’s ready.'],
       ['Missing images', 'generate', 'For older loadouts, click Generate all previews. Some mods, including sounds, have no picture.'],
     ] },
-  smart: { title: 'Smart loadouts', icon: Layers, hint: 'Group related mods under one switch.',
+  smart: { title: 'Smart loadouts', icon: Layers, hint: 'Double-click a group to rename it.',
     steps: [
       ['New', 'menu', 'Open Loadouts, click New, then choose Smart loadouts. Only mods outside existing loadouts appear here.'],
       ['Pick groups', 'pick', 'Each group becomes one loadout. Untick any groups you want to leave in Library.'],
