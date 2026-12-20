@@ -55,7 +55,7 @@ export default function WelcomeIntro({ onNext, onSkip }: { onNext: () => void; o
       </div>
       <div className="fr-copy">
         <h2>Welcome to<Wordmark height={44} /></h2>
-        <p>Install Marvel Rivals mods, preview your skins and save favorites together in a loadout you can switch on with one click.</p>
+        <p>Install Marvel Rivals mods, preview your skins, and save favorites together in a loadout you can switch on with one click.</p>
         <div className="fr-actions">
           <button type="button" className="btn-primary wi-next" onClick={onNext}>Continue <ArrowRight size={16} /></button>
           <button type="button" className="lo-text-btn" onClick={onSkip}>Set up later</button>
