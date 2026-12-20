@@ -1312,12 +1312,6 @@ html[data-motion="off"] .snd-notes { animation: none; }
 .log-drawer-chip:hover { color: var(--text-primary) !important; }
 .log-drawer-chip.active { background: var(--bg-lighter) !important; color: var(--text-primary) !important; }   /* clear of the row's switch and actions, so the remove x is its own target */
 
-.new-strip { margin-bottom: 28px; }
-.new-strip-more { margin-left: auto; height: 24px !important; min-height: 0 !important; padding: 0 8px !important; border: none !important;
-  background: transparent !important; color: var(--text-secondary) !important; font-size: var(--fs-small) !important; text-transform: none; }
-.new-strip-more:hover { color: var(--text-primary) !important; }
-.new-strip .lo-group-head { display: flex; }
-
 .lo-first-run { padding: 28px; border: 1px dashed var(--panel-border); border-radius: 12px; width: fit-content; max-width: 100%; } /* as wide as its buttons on one line: they wrap only when the screen is too narrow */
 .lo-first-run h3 { margin: 0 0 8px; font-size: var(--fs-title); font-weight: 600; text-box: trim-start cap alphabetic; } /* no line leading over the title: 28px to the text on top as under the buttons, and the body's gap (not a margin too) below the card */
 .lo-first-run p { margin: 0 0 16px; color: var(--text-secondary); font-size: var(--fs-body); max-width: 584px; }
@@ -1427,7 +1421,7 @@ html[data-motion="off"] .snd-notes { animation: none; }
 .lp-types button[aria-pressed="true"] { background: var(--bg-lighter) !important; color: var(--text-primary) !important; border-color: rgba(255, 255, 255, 0.2) !important; }
 .lp-show-more { margin-top: 12px; }
 /* Fixed headings read as written; only saved group names get the capitalized look */
-.lp .lo-group-head, .new-strip .lo-group-head { text-transform: none; }
+.lp .lo-group-head { text-transform: none; }
 
 /* Row badges match the Library's; "Add to loadout" sizes to its label (the trigger kept 2.5rem for a caret the theme hides) */
 .mod-row .mod-type-badge { flex: none; }

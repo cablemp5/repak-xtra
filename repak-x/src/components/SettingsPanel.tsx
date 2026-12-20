@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { AnimatedThemeToggler } from './ui/AnimatedThemeToggler'
 import Checkbox from './ui/Checkbox'
 import { WindowOpacitySection } from '../custom/WindowOpacity' // repakxtra
-import { UiScaleSection, MotionSection, InstallingSection, HeaderButtonsSection, SearchSection, ModPrefs, WarningPrefs, NewStripPref, SectionsPref, BuiltinsPref, AutoUpdatePref, resetUiPrefs } from '../custom/uiPrefs' // repakxtra
+import { UiScaleSection, MotionSection, InstallingSection, HeaderButtonsSection, SearchSection, ModPrefs, WarningPrefs, SectionsPref, AutoUpdatePref, resetUiPrefs } from '../custom/uiPrefs' // repakxtra
 import RecentlyDeleted from '../custom/RecentlyDeleted' // repakxtra: Settings > Recently deleted
 import CrashReports from '../custom/CrashReports' // repakxtra: Settings > Crash reports
 import { ArchiveRestore, BookOpen, Bug, FileText, Folder, FolderOpen, GraduationCap, HardDrive, Keyboard, List, Palette, RefreshCw, RotateCcw, Settings, Settings2, TriangleAlert } from 'lucide-react' // repakxtra: one icon set, brand logos below stay
@@ -21,12 +21,12 @@ import AppFiles from '../custom/AppFiles' // repakxtra: Check app files and Repa
 import StorageCleanup from '../custom/StorageCleanup' // repakxtra: Settings > Storage
 import Support from '../custom/Support'
 import IsItSafe from '../custom/TrustSection' // repakxtra: Settings > Is it safe?
-import { invoke } from '@tauri-apps/api/core'
 import { ShortcutSetting } from '../custom/shortcut' // repakxtra
-import { PreviewRimSetting } from '../custom/PreviewRimSetting' // repakxtra
+import { CardAppearance, PreviewSettings } from '../custom/PreviewSettings'
 import { APP_NAME } from '../custom/edition' // repakxtra
 import './SettingsPanel.css'
 import StretchSetting, { supportsStretch } from '../custom/StretchSetting'
+import { invoke } from '@tauri-apps/api/core'
 import { useAlert } from './AlertHandler'
 import { motion } from 'framer-motion'
 
@@ -157,9 +157,6 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
       showSubfolderMods: true, enableAnimations: true, holdToDelete: false, bypassGameRunningLock: false, galactaMode: false, allowModOverwrite: false, windowOpacity: 100 })
     setHideSuffix(true); setAutoOpenDetails(false); setShowHeroIcons(true); setShowHeroBg(true); setShowModType(true)
     setShowSubfolderMods(true); setEnableAnimations(true); setHoldToDelete(false); setBypassGameRunningLock(false); setGalactaMode(false); setAllowModOverwrite(false)
-    void invoke('preview_rim_set', { on: false })
-      .then(() => window.dispatchEvent(new CustomEvent('repakxtra-preview-rim-changed', { detail: false })))
-      .catch(e => alert.warning('Could not reset Rim lighting', String(e)))
   }} />
 
   // Sync local state with props when opening/changing
@@ -410,6 +407,7 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
                     <p className="setting-subtext">The hero art behind mods drifts slowly, and the drop zones pulse while you drag files in.</p>
                   </div>
                 } />
+                <CardAppearance />
                 <HeaderButtonsSection />
                 <SearchSection />{/* repakxtra */}
                 {resetSection}
@@ -442,6 +440,7 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
                     <ModPrefs />
                   </div>
                 </div>
+                <PreviewSettings />
                 <WarningPrefs />{/* repakxtra */}
 
                 <div className="setting-section">
@@ -464,11 +463,8 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
                       <p className="setting-subtext">Picking a folder also shows the mods in its subfolders.</p>
                     </div>
                     <SectionsPref />{/* repakxtra */}
-                    <NewStripPref />{/* repakxtra */}
-                    <BuiltinsPref />{/* repakxtra */}
                   </div>
                 </div>
-                <PreviewRimSetting />{/* repakxtra: rim light on previews, with the other look-of-a-mod settings */}
 
                 <div className="setting-section">
                   <h3>Advanced</h3>

@@ -30,10 +30,9 @@ const PREFS: { key: string; label: string; on?: boolean; group?: 'header' | 'mod
   { key: 'conflicts', label: 'Conflict warnings, the badge, and the count on Check conflicts (Shift+C)', on: true, group: 'warn' },
   { key: 'automatic-previews', label: 'Automatic previews', on: true },
   { key: 'quick-organize', label: 'Show Quick Organize when dropping files on the window' }, // shown under Installing mods
-  { key: 'new-strip', label: 'New this week on the Loadouts screen' }, // off by default (NewStripPref)
+  { key: 'automatic-previews', label: 'Automatic previews', on: true },
   { key: 'library-sections', label: 'Group mods by loadout (G)' }, // off by default (SectionsPref, librarySections.tsx)
-  { key: 'builtins', label: 'Built-in mods on the Loadouts screen and in the Library', on: true }, // shown by default (BuiltinsPref)
-  { key: 'clean-loadouts', label: 'Clean mode on Loadouts', on: true },
+  { key: 'clean-loadouts', label: 'Names over artwork on Loadouts', on: true },
   { key: 'auto-update', label: 'Install updates automatically', on: true }, // AutoUpdatePref, read by App's start-up check
   // Settings > Interface > Search (SearchSection), read by the Library's and the Loadouts screen's search (smartSearch.ts)
   { key: 'search-exact', label: 'Exact match', group: 'search' },
@@ -425,19 +424,6 @@ export function SearchSection() {
   )
 }
 
-/** Settings > Library: Hide New this week, checked (hidden) until switched off. */
-export function NewStripPref() {
-  const shown = useUiPref('new-strip')
-  return (
-    <div className="setting-item">
-      <Checkbox checked={shown} onChange={(checked: boolean) => update(storageKey('new-strip'), checked ? '1' : '0')}>
-        <span>Show New this week on the Loadouts screen</span>
-      </Checkbox>
-      <p className="setting-subtext">The strip of mods added in the last 7 days that no loadout turns on.</p>
-    </div>
-  )
-}
-
 /** Settings > Library: the Library's loadout sections, off until switched on (librarySections.tsx). */
 export function SectionsPref() {
   const on = useUiPref('library-sections')
@@ -464,19 +450,6 @@ export function AutoUpdatePref() {
   )
 }
 
-/** Settings > Library: Hide built-in mods, unchecked (shown) until switched on. */
-export function BuiltinsPref() {
-  const shown = useUiPref('builtins')
-  return (
-    <div className="setting-item">
-      <Checkbox checked={!shown} onChange={(checked: boolean) => update(storageKey('builtins'), checked ? '0' : '1')}>
-        <span>Hide built-in mods</span>
-      </Checkbox>
-      <p className="setting-subtext">{'Skip startup logos'}, on the Loadouts screen and in the Library. Uncheck to turn them on.</p>
-    </div>
-  )
-}
-
 /** Warnings: the show/hide prefs that flag a mod (Broken, May crash, conflicts), their own section under On each mod. */
 export function WarningPrefs() {
   useAll()
@@ -490,15 +463,28 @@ export function WarningPrefs() {
   )
 }
 
-/** Every Interface setting kept in this file back to how it starts (App's own ones are reset by SettingsPanel). */
+// Only Interface and Library own these keys. General includes independent download choices.
+const resetKeys = [
+  ...PREFS.filter(p => p.group || p.key.startsWith('clean-')).map(p => storageKey(p.key)),
+  ...['quick-organize', 'library-sections', 'automatic-previews'].map(storageKey),
+  SCALE_KEY, SOUND_KEY, SOUND_PACK_KEY, MOTION_KEY, LITE_KEY, MINIMAL_TOASTS_KEY, PLAIN_INSTALL_KEY, TAGS_OFF_KEY, HIDE_TAGS_KEY,
+  ...(BUILD === 'test' ? [RELEASE_LOOK_KEY] : []),
+]
 export function resetUiPrefs() {
-  for (const p of PREFS) localStorage.removeItem(storageKey(p.key))
-  for (const k of [SCALE_KEY, SOUND_KEY, SOUND_PACK_KEY, MOTION_KEY, LITE_KEY, MINIMAL_TOASTS_KEY, PLAIN_INSTALL_KEY, TAGS_OFF_KEY, HIDE_TAGS_KEY]) localStorage.removeItem(k)
+  for (const key of resetKeys) localStorage.removeItem(key)
+  // An explicit choice also prevents the first-run renderer upgrade from taking over.
+  localStorage.setItem(storageKey('blender-previews'), '0')
+  void currentMonitor().then(m => {
+    if (m && savedItem(SCALE_KEY) === null) update(SCALE_KEY, String(scaleFor(m.size.height / m.scaleFactor)))
+  }).catch(() => undefined)
   apply()
   listeners.forEach(l => l())
 }
 
 if (import.meta.env.DEV) {
+  console.assert(!resetKeys.includes(storageKey('auto-update')), 'general settings survive reset')
+  console.assert(resetKeys.includes(storageKey('automatic-previews')), 'automatic previews reset')
+  console.assert(resolvePref('automatic-previews', null) && !resolvePref('automatic-previews', '0'), 'automatic previews start on and respect off')
   console.assert(resolveMotion(null, false) === true && resolveMotion(null, true) === false, 'unset Animations follows the OS reduce motion setting')
   console.assert(resolveMotion('1', true) === true && resolveMotion('0', false) === false, 'a saved 1 or 0 overrides the OS')
   console.assert(resolveMotion('junk', true) === false, 'an unknown saved value counts as System')
@@ -506,7 +492,7 @@ if (import.meta.env.DEV) {
   console.assert(resolveLite('0', 2, 2) === false && resolveLite('1', 32, 8) === true, 'a saved 1 or 0 overrides the PC')
   console.assert([864, 1080, 1440, 2160].map(scaleFor).join() === '90,90,100,110', 'scaleFor: 1080p 90, 1440p 100, 4K 110')
   // Galacta Converter, KO Editor, Sounds, and Mod Updater show by default, and a choice already saved stands
-  console.assert(resolvePref('clean-loadouts', null) && !resolvePref('clean-loadouts', '0'), 'Clean mode starts on and remembers off')
+  console.assert(resolvePref('clean-loadouts', null) && !resolvePref('clean-loadouts', '0'), 'Names over artwork starts on and remembers off')
   const shownByDefault = ['galacta', 'ko-tab', 'sounds-tab', 'vfx-updater']
   console.assert(shownByDefault.every(k => resolvePref(k, null)), 'Galacta Converter, KO Editor, Sounds, and Mod Updater show by default')
   console.assert(shownByDefault.every(k => !resolvePref(k, '0') && resolvePref(k, '1')), 'a saved choice stands')
