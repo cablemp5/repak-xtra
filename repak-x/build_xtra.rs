@@ -11,6 +11,9 @@ use std::path::Path;
 /// a fix there can change the file lists any one saved.
 pub fn cache_stamps() {
     let native = native_reader_text();
+    let notice = [no_tests("src/xtra_never_touch.rs"), whole("src/utoc_utils.rs"), whole("src/xtra_bundle.rs")];
+    println!("cargo:rustc-env=REPAKXTRA_NOTICE_LOGIC={:016x}", fnv(&(notice.concat() + &native)));
+    println!("cargo:rustc-env=REPAKXTRA_MESH_READ_LOGIC={:016x}", fnv(&(no_tests("src/xtra_mesh.rs") + &native)));
     // without the background scans' loops: which mods they visit and in what order changes no decoded file or answer
     // (a change there that changes what a saved record means bumps that store's file name instead)
     let decode = [

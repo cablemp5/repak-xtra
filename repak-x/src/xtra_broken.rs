@@ -1819,6 +1819,7 @@ pub async fn xtra_scan_forget(mod_paths: Vec<String>) -> Result<usize, String> {
 }
 
 fn scan_forget(mod_paths: Vec<String>) -> usize {
+    for path in &mod_paths { crate::xtra_never_touch::forget_notice(Path::new(path)); }
     let forgotten: HashSet<PathBuf> = mod_paths.iter().map(|p| companion(Path::new(p), "utoc")).collect();
     UNNAMED.lock().unwrap_or_else(|e| e.into_inner()).retain(|(u, ..), _| !forgotten.contains(u));
     for u in &forgotten { crate::xtra_uat_cli::forget_partial(u); }

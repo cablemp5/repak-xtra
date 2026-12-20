@@ -46,7 +46,7 @@ pub(crate) fn unjudged_store() -> PathBuf {
 }
 
 fn unread_key(utoc: &Path, parser: &str, build: &str, mapping: &str, files: &str) -> String {
-    format!("{}|{build}|{mapping}|{files}", crate::xtra_broken::decoder_key(utoc, parser))
+    format!("{}|{build}|{mapping}|{files}|{}", crate::xtra_broken::decoder_key(utoc, parser), env!("REPAKXTRA_MESH_READ_LOGIC"))
 }
 
 pub(crate) fn load_done() -> HashMap<String, Done> {
@@ -524,6 +524,10 @@ mod tests {
         assert!(serde_json::from_slice::<HashMap<String, Done>>(&std::fs::read(store).unwrap()).is_err());
         let ask = |r: &str, g: &str, m: &str| [&a, &b].map(|p| !saved.contains_key(&key(p, r, g, m)));
         assert_eq!(ask("r", "g", "m"), [false, false]);
+        let now = key(&a, "r", "g", "m");
+        let legacy = now.strip_suffix(concat!("|", env!("REPAKXTRA_MESH_READ_LOGIC"))).unwrap();
+        assert!(!saved.contains_key(legacy));
+        assert!(!saved.contains_key(&format!("{legacy}|another-reader")));
         assert_eq!(ask("new", "g", "m"), [true, true]);
         assert_eq!(ask("r", "patch", "m"), [true, true]);
         assert_eq!(ask("r", "g", "map"), [true, true]);
