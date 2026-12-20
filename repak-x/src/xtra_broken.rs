@@ -1874,8 +1874,7 @@ fn name_check_file(dir: &Path, toc: &Path) -> PathBuf {
     dir.join("mod-package-names").join(format!("{:016x}.json", fingerprint(&checked_key(toc))))
 }
 
-// Only for the Library. A numbered package can require opening the entire stock index to compare two names.
-// Keep that comparison, never the verdict: fixes, other findings and dismissals still apply on every call.
+// Save only the name comparison so fixes, other findings and dismissals still apply on every Library check.
 #[derive(serde::Serialize, serde::Deserialize, PartialEq)]
 struct NameCheck {
     files: crate::xtra_uat_cli::Files,
