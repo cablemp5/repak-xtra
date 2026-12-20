@@ -57,7 +57,7 @@ export default function AppFiles({ alert }: { alert: ReturnType<typeof useAlert>
   }
 
   return (
-    <div className="xs-row xs-app-files">
+    <div className="xs-row xs-app-files" data-search="repair verify updates">
       <div className="xs-text">
         <span className="xs-label">App files</span>
         <span className="setting-subtext">

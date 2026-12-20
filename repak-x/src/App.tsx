@@ -158,7 +158,7 @@ import { namesMore } from './custom/crashTimeline' // repakxtra
 import { keepThisOne, setModsBlocked } from './custom/keepOne' // repakxtra: Use only this one
 import { NEXUS_TYPE, followRelinks, recordSourceAs, recordSources, renameSource, sourceOf, useNexusScan, useNexusSources } from './custom/nexusSource' // repakxtra: Nexus source
 import { stageOffFiles } from './custom/offFiles' // repakxtra: .pak.off files
-import CrashSuspects, { previousCrashes, withSuspects } from './custom/CrashSuspects' // repakxtra: crash suspects
+import CrashSuspects, { crashSummary, previousCrashes, withSuspects } from './custom/CrashSuspects' // repakxtra: crash suspects
 import { fitHeader } from './custom/fit' // repakxtra: header buttons fall back to icons when their names do not fit
 import { crashOfTest } from './custom/crashBisect' // repakxtra: a crash test shows its own crash note
 import { revealBuiltin, toggleBuiltin, useBuiltins, watchBuiltins } from './custom/BuiltinMods' // repakxtra: built-in mods
@@ -1117,7 +1117,7 @@ function App() {
       // Try to call backend
       await invoke('set_parallel_processing', { enabled });
 
-      setStatus(enabled ? 'Faster processing on' : 'Faster processing off'); // repakxtra: the setting's own name
+      setStatus(enabled ? 'Higher CPU and memory use on' : 'Higher CPU and memory use off'); // repakxtra: the setting's own name
     } catch (error) {
       console.warn('Backend command for parallel processing failed (expected):', error);
       // We don't revert state here because this is a placeholder feature on frontend
@@ -1646,9 +1646,9 @@ function App() {
       if (await crashOfTest(payload.crash_folder)) return // repakxtra: Find the crashing mod asked about this crash itself
 
       // Show persistent error toast for crashes
-      const crashId: number = alert.crash(payload.title, payload.description, {
-        action: withSuspects({ // repakxtra: See suspects beside Details
-          label: 'Details',
+      const crashId: number = alert.crash(payload.title, await crashSummary(payload), {
+        action: withSuspects({
+          label: 'View log',
           onClick: () => {
             // Appended, not assigned. Replacing the entries threw away the
             // install and startup history that explains the crash.

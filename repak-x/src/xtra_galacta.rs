@@ -1551,7 +1551,7 @@ pub struct Listed {
 /// the Library's mods a Galacta version can be made from, read from their .utoc; Galacta mods and copies made here are left out
 #[tauri::command]
 pub async fn xtra_galacta_list(state: State<'_, Arc<Mutex<AppState>>>) -> Result<Vec<Listed>, String> {
-    let mods = crate::get_pak_files(None, state.clone()).await?;
+    let mods = crate::get_pak_files(None, None, state.clone()).await?;
     let state = state.inner().clone();
     crate::blocking(move || {
         let galacta_state = {

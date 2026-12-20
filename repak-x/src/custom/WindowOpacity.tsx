@@ -105,7 +105,7 @@ export function WindowOpacitySection({ value }: { value: number }) {
               <button key={p} type="button" aria-pressed={shown === p} onClick={() => pick(p)}>{p === 100 ? 'Solid' : `${p}%`}</button>
             ))}
           </div>
-          <p className="setting-subtext">Makes every {APP_NAME} window see-through, so what is behind it shows. Solid is 100%.</p>
+          <p className="setting-subtext">Applies to all {APP_NAME} windows. 100% is opaque.</p>
         </div>
       </div>
     </div>

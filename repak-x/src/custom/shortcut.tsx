@@ -99,7 +99,6 @@ export function ShortcutSetting() {
     <div className="setting-section">
       <h3>Desktop shortcut</h3>
       <div className="setting-group shortcut-setting">
-        <p className="setting-hint">Start {APP_NAME} from your desktop. An existing {APP_NAME} shortcut stays as it is.</p>
         <ShortcutButton s={s} className="action-btn" />
       </div>
     </div>

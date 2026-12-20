@@ -153,7 +153,6 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
       // the second Why pass and Check Conflicts' hidden mods: set mock.whyOverrides / mock.hidden in localStorage to show them
       case 'xtra_why_overrides': return wait(1.2).then(() => JSON.parse(localStorage.getItem('mock.whyOverrides') || '[]'))
       case 'xtra_load_order': return wait(0.6).then(() => { const get = (k: string, d: string) => JSON.parse(localStorage.getItem(k) || d); return { hidden: get('mock.hidden', '[]'), tied: get('mock.tied', '[]'), unsure: get('mock.unsure', '[]'), unread: get('mock.unread', '[]') } })
-      case 'xtra_self_sha256': return wait(0.2).then(() => '1ed6e63a2417' + 'f'.repeat(52))
       case 'xtra_safety_plugins': return [{ name: 'dsound.dll', place: '', kind: 'bundled' }, { name: 'MarvelRivalsUTOCSignatureBypass.asi', place: 'plugins', kind: 'bundled' }]
       case 'xtra_safety_mods': return { risks: [], unread: [] } // the mock's file lists are guessed: no risk badges
       case 'snapshot_estimate': return [data.mods.length * 3, data.mods.length * 3 * 4e7]
@@ -242,8 +241,6 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
       case 'shortcut_create':
         if (localStorage.getItem('mock.shortcut') === 'taken') throw 'A desktop shortcut named repakxtra already exists and was left as it is. Remove it to make a new one.'
         localStorage.setItem('mock.shortcut', '1'); return null
-      case 'preview_rim_get': return localStorage.getItem('mock.rim') === '1'
-      case 'preview_rim_set': localStorage.setItem('mock.rim', args?.on ? '1' : '0'); return null
       case 'plugin:window|is_maximized': return false   // polled every second: answered, so the console stays readable
       case 'get_ui_log_backlog': return []
       case 'preview_kit_install_blender': return (async () => {
