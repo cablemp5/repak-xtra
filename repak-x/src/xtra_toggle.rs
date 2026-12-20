@@ -6,6 +6,26 @@ use tauri::State;
 
 use crate::xtra_bundle::flipped;
 
+/// Only the Library asks for the actual destination. Other callers still get a boolean.
+pub(crate) fn reply(enabled: bool, path: PathBuf, confirmed: Option<bool>) -> serde_json::Value {
+    if confirmed == Some(true) {
+        serde_json::json!({ "enabled": enabled, "path": path.to_string_lossy() })
+    } else {
+        enabled.into()
+    }
+}
+
+/// Before deduplication, reject even a write to the same file alongside the rename.
+pub(crate) fn single_rename(events: &[notify::Event]) -> Option<[PathBuf; 2]> {
+    use notify::event::{EventKind::Modify, ModifyKind::Name, RenameMode::{From, To}};
+    let [old, new] = events else { return None };
+    if old.need_rescan() || new.need_rescan() || old.kind != Modify(Name(From)) || new.kind != Modify(Name(To)) {
+        return None;
+    }
+    let ([from], [to]) = (&old.paths[..], &new.paths[..]) else { return None };
+    (!from.try_exists().ok()? && to.is_file()).then(|| [from.clone(), to.clone()])
+}
+
 /// A mod that was not switched, and why (its own reason: missing, an on and an off copy, kept off for safety).
 #[derive(serde::Serialize, Debug)]
 pub struct Failed {
@@ -109,6 +129,27 @@ pub async fn xtra_toggle_mods(mod_paths: Vec<String>, also: Option<Vec<String>>,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_switch_can_return_its_real_path_and_only_its_own_rename() {
+        use notify::{Event, event::{EventKind::Modify, ModifyKind::Name, RenameMode::{From, To}}};
+        let d = tempfile::tempdir().unwrap();
+        let from = d.path().join("X.pak.bak_repak");
+        std::fs::write(&from, "").unwrap();
+        std::fs::write(d.path().join("X.pak.utoc"), "").unwrap();
+        let to = crate::toggle_file(&from, false).unwrap();
+        assert_eq!(to, d.path().join("X.pak.pak"));
+        assert_eq!(reply(false, to.clone(), None), false);
+        assert_eq!(reply(true, to.clone(), Some(true)), serde_json::json!({"enabled":true,"path":to}));
+        let a = Event::new(Modify(Name(From))).add_path(from.clone());
+        let b = Event::new(Modify(Name(To))).add_path(to.clone());
+        assert_eq!(single_rename(&[a.clone(), b.clone()]), Some([from.clone(), to.clone()]));
+        assert_eq!(single_rename(&[a.clone()]), None);
+        assert_eq!(single_rename(&[b.clone(), a.clone()]), None);
+        assert_eq!(single_rename(&[a.clone(), b.clone(), Event::new(Modify(notify::event::ModifyKind::Any)).add_path(to)]), None);
+        std::fs::write(from, "another copy").unwrap();
+        assert_eq!(single_rename(&[a, b]), None);
+    }
     use crate::xtra_lock::test::*;
 
     fn run(f: &Fake, names: &[&str]) -> Result<Vec<Failed>, String> {

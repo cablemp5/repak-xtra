@@ -1,5 +1,6 @@
 // browser preview only: answers invoke() from a snapshot of the real library, so it never runs in the app
 import { lockKey } from '../custom/galactaLock'
+import { flippedPath } from '../custom/loadoutIdentity'
 import soundSlots from '../data/sound_slots.json'
 import characters from '../data/character_data.json'
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks'
@@ -530,6 +531,10 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
         if (mock.__mockGameRunning && mock.__mockLoaded?.some((x: string) => String(args?.modPath).includes(x))) throw `[loaded] The game has ${String(args?.modPath).split(/[\\/]/).pop()} loaded: press F7 in the game to unload its mods, or close the game. Nothing was changed.`
         const mod = data.mods.find((m: any) => m.path === args?.modPath)
         if (mod) mod.enabled = !mod.enabled
+        if (mod && args?.confirmedPath) {
+          mod.path = flippedPath(mod.path)
+          return { path: mod.path, enabled: mod.enabled }
+        }
         return mod?.enabled ?? null
       }
       // window.__soundNames fills sound slots; localStorage 'mock.soundsLong' gives every slot a very long file name

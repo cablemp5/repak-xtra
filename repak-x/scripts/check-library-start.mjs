@@ -71,6 +71,52 @@ test('startup waits for setup with a saved path and skips the Library with no pa
   }
 })
 
+test('only the exact, unsuperseded switch consumes a rename, once', () => {
+  const names = load('loadoutIdentity', {})
+  const { setRowHooks, changeRows, settleRow, acceptRename, withPending } = load('optimisticRows', names)
+  const from = 'M/A/Same.bak_repak', path = 'M/A/Same.pak'
+  const before = [from, 'M/B/Same.bak_repak'].map(path => ({ path, enabled: false, custom_name: 'Same' }))
+  let rows = before
+  setRowHooks({ rows: apply => { rows = apply(rows) } })
+  const toggle = () => changeRows(rows, [{ path: from, set: { path, enabled: true } }])
+  const cancelled = toggle()
+  assert.equal(rows[0].enabled, true)
+  assert.equal(rows[1], before[1])
+  cancelled.undo()
+  assert.deepEqual(rows, before)
+  const flip = toggle()
+  const receipt = { from, path, enabled: true, listing: 1, retire: flip.retire }
+  const exact = [from, path]
+  assert.equal(acceptRename(receipt, exact, rows, 1), false)
+  settleRow(path, path, { enabled: true })
+  flip.done()
+  for (const change of [undefined, [], [from], [path, from], [before[1].path, path], [...exact, 'another']]) {
+    assert.equal(acceptRename(receipt, change, rows, 1), false)
+  }
+  assert.equal(acceptRename(receipt, exact, rows, 2), false)
+  assert.equal(acceptRename(receipt, exact, before, 1), false)
+  const confirmed = rows
+  assert.equal(acceptRename(receipt, exact, rows, 1), true)
+  assert.equal(acceptRename(receipt, exact, rows, 1), false)
+  assert.equal(rows, confirmed)
+  assert.equal(withPending(before), before)
+})
+
+test('the backend path wins for a legacy double ending, even across an older listing', () => {
+  const names = load('loadoutIdentity', {})
+  const { setRowHooks, changeRows, settleRow, markListing, withPending } = load('optimisticRows', names)
+  const from = 'M/X.pak.bak_repak', predicted = names.flippedPath(from), actual = 'M/X.pak.pak'
+  const before = [{ path: from, enabled: false }], older = {}
+  let rows = before
+  setRowHooks({ rows: apply => { rows = apply(rows) } })
+  markListing(older)
+  const flip = changeRows(rows, [{ path: from, set: { path: predicted, enabled: true } }])
+  settleRow(predicted, actual, { enabled: true })
+  flip.done()
+  assert.deepEqual(rows, [{ path: actual, enabled: true }])
+  assert.deepEqual(withPending(before, older), rows)
+})
+
 test('fast process checks still catch short sessions, delayed crash reports, resume and exit', async () => {
   let now = 0, next, resume, running = false, reads = 0
   const crashes = []

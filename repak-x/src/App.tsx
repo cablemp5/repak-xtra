@@ -46,8 +46,8 @@ import KoEditor from './custom/ko/KoView' // repakxtra: the KO Editor view, its 
 import SoundsScreen, { type SoundStamp } from './custom/SoundsScreen' // repakxtra: the Sounds tab, a sound mod maker
 import ViewModeMenu from './custom/ViewModeMenu' // repakxtra: view buttons folded into one when narrow
 import { loadoutable, modKey, nameKey, renameModKey, setView, syncLoadoutKeys, useLoadoutIndex } from './custom/loadoutStore'
-import { flippedPath, modBase, modStem, modsRoot, rowName, setModsRoot, switchedPath } from './custom/loadoutIdentity' // repakxtra
-import { changeRows, dropRows, isPending, movedPath, moveFolderTree, renamedPath, markListing, setRowHooks, settleRow, someStayed, specialPath, underFolder, withPending } from './custom/optimisticRows' // repakxtra
+import { flippedPath, modBase, modStem, modsRoot, rowName, setModsRoot } from './custom/loadoutIdentity' // repakxtra
+import { acceptRename, changeRows, type ConfirmedToggle, dropRows, isPending, movedPath, moveFolderTree, renamedPath, markListing, setRowHooks, settleRow, someStayed, specialPath, underFolder, withPending } from './custom/optimisticRows' // repakxtra
 import { GalactaNotice, lockNarrowed, refreshLock, useLock } from './custom/galactaLock' // repakxtra: Galacta Mode
 import { OpDialogs, gameClosed, opKind, opText, retryAfter, runOp, silentRefusal } from './custom/opDialogs' // repakxtra: game open, file in use, name taken
 
@@ -428,6 +428,7 @@ function App() {
   // `modified_date:file_size` each mod had when its details were fetched
   const modDetailsSigRef = useRef<Record<string, string>>({})
   const toggleReloadRef = useRef<ReturnType<typeof setTimeout> | null>(null) // repakxtra: a toggle's reload if no watcher event comes
+  const confirmedToggle = useRef<ConfirmedToggle | null>(null)
   const commitModDetails = (next: Record<string, any>) => {
     modDetailsRef.current = next
     setModDetails(next)
@@ -1545,6 +1546,20 @@ function App() {
     }
   }, [])
 
+  const showLoadedCount = (rows: ModRecord[]) => {
+    const listed = rows.filter((m: ModRecord) => loadoutable(modKey(m.path))).length
+    setStatus(`Loaded ${listed} mod${listed === 1 ? '' : 's'}`)
+  }
+  const knownSwitch = useStableCallback((rename?: string[]) => {
+    const change = confirmedToggle.current
+    confirmedToggle.current = null
+    if (loadsRunning.current || !acceptRename(change, rename, mods, loadModsSeq.current)) return false
+    installListing.current = null // never replay an earlier install's cached list over this switch
+    saved.finish(mods)
+    showLoadedCount(mods)
+    return true
+  })
+
   // StrictMode double-invokes mount effects in development. The listeners in
   // the effect below must re-register on the second pass (their cleanup tore
   // them down), but the one-shot startup work must not: it was running two full
@@ -1615,9 +1630,9 @@ function App() {
     })
 
     // Listen for directory changes (new folders, deleted folders, etc.)
-    const unlistenDirChanged = listen('mods_dir_changed', () => {
-      console.log('Directory changed, reloading mods and folders...')
+    const unlistenDirChanged = listen<{ rename?: string[] } | null>('mods_dir_changed', event => {
       if (toggleReloadRef.current) { clearTimeout(toggleReloadRef.current); toggleReloadRef.current = null } // repakxtra: this is a toggle's one reload
+      if (knownSwitch(event.payload?.rename)) return
       loadMods()
       loadFolders()
     })
@@ -1978,8 +1993,7 @@ function App() {
       if (mine !== loadModsSeq.current) return modList as ModRecord[] // repakxtra: a newer load took over: its status stands
 
       // repakxtra: leaves the Galacta loader out of the All count. shortcut: matched by pak name, so a renamed loader counts
-      const listed = modList.filter((m: ModRecord) => loadoutable(modKey(m.path))).length
-      setStatus(`Loaded ${listed} mod${listed === 1 ? '' : 's'}`)
+      showLoadedCount(modList)
       return modList as ModRecord[]
     } catch (error) {
       uiLog.error('Mods', `Could not load the mod list: ${error}`)
@@ -2447,28 +2461,24 @@ function App() {
     // repakxtra: the row switches on click; a refusal, a Cancel, or a failure puts it back (custom/optimisticRows.ts)
     const was = mods.find(m => m.path === modPath)
     const on = !(was ? was.enabled !== false : /\.pak$/i.test(modPath))
-    let newPath = flippedPath(modPath)
-    const flip = changeRows(mods, [{ path: modPath, set: { path: newPath, enabled: on } }])
+    const listing = loadModsSeq.current
+    const flip = changeRows(mods, [{ path: modPath, set: { path: flippedPath(modPath), enabled: on } }])
     const putBack = () => flip.undo()
     try {
-      const toggled = await runOp('switch this mod', () => invoke('toggle_mod', { modPath }), { modes: false }) // repakxtra: game open or file in use asks
+      const toggled = await runOp('switch this mod', () => invoke<{ enabled: boolean; path: string }>('toggle_mod', { modPath, confirmedPath: true }), { modes: false })
       if (!toggled) { putBack(); alert.error('Mod not switched', 'It stays as it was.'); return } // repakxtra: Cancel in the dialog: the row went back, the toast says why
-      setStatus(toggled.value ? 'Mod enabled' : 'Mod disabled')
-
-      // repakxtra: the folder watcher's event does the one reload; the fallback runs only without it
-      if (/\.pak\.bak_repak$/i.test(modPath)) { // a mod X.pak.pak that v1.0.2 turned off comes on under that name (xtra_bundle.rs flipped): the files tell
-        const fresh = await invoke<ModRecord[]>('get_pak_files').catch(() => [] as ModRecord[])
-        const real = switchedPath(modPath, mods, p => fresh.some(m => m.path === p))
-        newPath = real
-      }
-      settleRow(flip.applied[0]?.at ?? modPath, newPath, { enabled: on }) // where the file is now (also when its row could not move: the other copy was there)
+      const { path: newPath, enabled } = toggled.value
+      setStatus(enabled ? 'Mod enabled' : 'Mod disabled')
+      settleRow(flip.applied[0]?.at ?? modPath, newPath, { enabled })
       flip.done()
-      setSelectedMod(now => (now && now.path === modPath ? { ...now, path: newPath, enabled: on } : now)) // the details panel follows, now the file is there
+      setSelectedMod(now => (now && now.path === modPath ? { ...now, path: newPath, enabled } : now))
+      confirmedToggle.current = flip.applied.length && enabled === on ? { from: modPath, path: newPath, enabled, listing, retire: flip.retire } : null
       if (toggleReloadRef.current) clearTimeout(toggleReloadRef.current)
-      toggleReloadRef.current = setTimeout(() => { toggleReloadRef.current = null; void loadMods() }, 3000)
+      toggleReloadRef.current = setTimeout(() => { confirmedToggle.current = null; toggleReloadRef.current = null; void loadMods() }, 3000)
       return true
     } catch (error) {
       putBack()
+      void loadMods() // a missing or externally moved file must also recover when there is no watcher event
       const why = blockedReason(error) // repakxtra: turned off because it can crash the game
       if (why) showKeptOff(alert, [{ path: modPath, reason: why }], loadMods)
       else { setStatus('Error toggling mod: ' + error); if (silentRefusal(error)) alert.error('Mod not switched', opText(error)) } // repakxtra: the backend toasts every other failure

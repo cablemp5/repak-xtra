@@ -763,19 +763,21 @@ fn watch_mods_folder(window: &Window, game_path: &Path, watcher_state: &WatcherS
 
     // repakxtra: trailing-edge debounce. One reload 750 ms after the folder goes quiet, instead of the first event and then
     // one every 500 ms while a big file copies (each reload re-lists the library and restarts its background scans).
-    let (tx, rx) = std::sync::mpsc::channel::<Vec<std::path::PathBuf>>();
+    let (tx, rx) = std::sync::mpsc::channel::<Event>();
     let window_clone = window.clone();
     std::thread::spawn(move || {
         // Ends when the watcher (and with it the sender) is dropped
         while let Ok(first) = rx.recv() {
-            let mut paths = first;
+            let mut events = vec![first];
             loop {
                 match rx.recv_timeout(std::time::Duration::from_millis(750)) {
-                    Ok(more) => paths.extend(more),
+                    Ok(more) => events.push(more),
                     Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
                     Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
                 }
             }
+            let rename = xtra_toggle::single_rename(&events);
+            let mut paths: Vec<_> = events.into_iter().flat_map(|e| e.paths).collect();
             paths.sort();
             paths.dedup();
             let changed_paths: Vec<String> = paths.iter().map(|p| p.to_string_lossy().to_string()).collect();
@@ -787,7 +789,7 @@ fn watch_mods_folder(window: &Window, game_path: &Path, watcher_state: &WatcherS
                 .into_iter()
                 .collect();
             window_clone
-                .emit("mods_dir_changed", serde_json::json!({ "paths": changed_paths, "folders": changed_folders }))
+                .emit("mods_dir_changed", serde_json::json!({ "paths": changed_paths, "folders": changed_folders, "rename": rename }))
                 .unwrap_or_else(|e| error!("Failed to emit mods_dir_changed: {}", e));
         }
     });
@@ -796,8 +798,8 @@ fn watch_mods_folder(window: &Window, game_path: &Path, watcher_state: &WatcherS
         match res {
             Ok(event) => {
                 // We only care about Create, Remove, Rename, and Modify events (files and directories)
-                if matches!(event.kind, EventKind::Create(_) | EventKind::Remove(_) | EventKind::Modify(_)) {
-                    let _ = tx.send(event.paths);
+                if event.need_rescan() || matches!(event.kind, EventKind::Create(_) | EventKind::Remove(_) | EventKind::Modify(_)) {
+                    let _ = tx.send(event);
                 }
             }
             Err(e) => error!("Watch error: {:?}", e),
@@ -5630,14 +5632,16 @@ async fn toggle_mod(
     mod_path: String,
     window: Window,
     state: State<'_, Arc<Mutex<AppState>>>,
-) -> Result<bool, String> {
+    confirmed_path: Option<bool>,
+) -> Result<serde_json::Value, String> {
     let _mutation = crate::xtra_mutation::edit()?;
     crate::xtra_identity::upstream_guard()?; // repakxtra: not while Repak X is open (both change the same files)
-    toggle_one(mod_path, &window, state.inner())
+    let (enabled, path) = toggle_one(mod_path, &window, state.inner())?;
+    Ok(xtra_toggle::reply(enabled, path, confirmed_path))
 }
 
 /// repakxtra: one switch, the mutation gate held by the caller (toggle_mod, xtra_toggle.rs).
-pub(crate) fn toggle_one(mod_path: String, window: &Window, state: &Arc<Mutex<AppState>>) -> Result<bool, String> {
+pub(crate) fn toggle_one(mod_path: String, window: &Window, state: &Arc<Mutex<AppState>>) -> Result<(bool, PathBuf), String> {
     let path = PathBuf::from(&mod_path);
 
     if !path.exists() {
@@ -5670,13 +5674,13 @@ pub(crate) fn toggle_one(mod_path: String, window: &Window, state: &Arc<Mutex<Ap
     {
         let mut state_guard = state.lock().unwrap();
         if let Some(entry) = state_guard.mod_details_cache.remove(&path) {
-            state_guard.mod_details_cache.insert(new_path, entry);
+            state_guard.mod_details_cache.insert(new_path.clone(), entry);
             xtra_details_cache::mark_dirty(); // repakxtra: the saved copy follows
         }
     }
 
     xtra_activity::record(if is_enabled { "disable" } else { "enable" }, &[mod_path], &[], ""); // repakxtra: What changed?
-    Ok(!is_enabled)
+    Ok((!is_enabled, new_path))
 }
 
 #[derive(Clone, Serialize, Deserialize)]
