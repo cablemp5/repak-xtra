@@ -7,14 +7,16 @@ import { APP_NAME, MOD_LOADERS } from './edition'
 type Mod = { path: string; enabled?: boolean }
 export type Phase = 'baseline' | 'halve' | 'confirm' | 'reproduce'
 /** start: mods on at the start; off: suspects off this test; found: other crashing mods kept off; prev: the test before */
-export type Bisect = { start: string[]; candidates: string[]; off: string[]; phase: Phase; tests: number; found?: string[]; ok?: string[]; likely?: string[]; at?: number; prev?: Bisect; restoring?: boolean }
-export type Outcome =
-  | { kind: 'run'; run: Bisect }
-  | { kind: 'partial'; missing: string[] }
+export type Bisect = { start: string[]; candidates: string[]; off: string[]; phase: Phase; tests: number; found?: string[]; ok?: string[]; likely?: string[]; at?: number; prev?: Bisect; restoring?: boolean; outcome?: Diagnosis }
+type Diagnosis =
   | { kind: 'found'; culprits: string[] }   // turning these off stopped the crash
   | { kind: 'not-mods' }                    // it crashed with every suspect off
   | { kind: 'unsure'; culprit: string }     // still crashed with every suspect but this one ruled out: an unsteady crash
   | { kind: 'no-repro'; culprit: string }   // no crash with the last suspect back on either: the crash did not come back
+type Decision = Diagnosis | { kind: 'run'; run: Bisect }
+export type Outcome = { kind: 'run'; run: Bisect } | { kind: 'partial'; missing: string[] } | (Diagnosis & { missing?: string[] })
+
+const completeList = () => invoke<Mod[]>('get_pak_files', { requireComplete: true })
 
 const KEY = 'repakxtra.bisect'
 export const OPEN_BISECT = 'repakxtra-crash-bisect'
@@ -68,13 +70,13 @@ export function testOff(b: Bisect) {
 export const firstTest = (on: string[], likely?: string[]): Bisect => ({ start: on, candidates: on, off: on, phase: 'baseline', tests: 0, ...(likely?.length ? { likely } : {}) })
 
 /** What one answer leads to. Pure: the file changes happen in the async steps below. */
-export function next(b: Bisect, crashed: boolean): Outcome {
+export function next(b: Bisect, crashed: boolean): Decision {
   const found = b.found ?? []
   const ok = b.ok ?? []
-  const run = (phase: Phase, candidates: string[], off: string[], f: string[], k: string[]): Outcome =>
+  const run = (phase: Phase, candidates: string[], off: string[], f: string[], k: string[]): Decision =>
     ({ kind: 'run', run: { start: b.start, candidates, off, phase, tests: b.tests + 1, found: f, ok: k, likely: b.likely, at: b.at, prev: b } })
   // halve the rest, or test the last mod; a setup that already played fine is never repeated, so reproduce turns the last one on
-  const search = (rest: string[], f: string[], k: string[], hit: boolean): Outcome => {
+  const search = (rest: string[], f: string[], k: string[], hit: boolean): Decision => {
     if (rest.length > 1) return run('halve', rest, split(rest, b.likely), f, k)
     const [x] = rest
     if (!b.start.every(p => p === x || f.includes(p) || k.includes(p))) return run('confirm', rest, rest, f, k)
@@ -143,7 +145,7 @@ const mismatched = (now: Mod[], b: Bisect, off: string[]) => {
 /** Is the mod setup on disk the one this test needs? The answer only means something then. Null when it is. */
 export async function verify(b: Bisect) {
   let now: Mod[]
-  try { now = await invoke<Mod[]>('get_pak_files') } catch (e) { return `The mod list could not be read: ${String(e)}` }
+  try { now = await completeList() } catch (e) { return `The mod list could not be read: ${String(e)}` }
   const hand = mismatched(now, b, testOff(b))
   const changed = drift(now, b) ?? (hand ? `${hand === 1 ? '1 mod was' : `${hand} mods were`} switched by hand.` : null)
   return changed && `Your mods changed during this test: ${changed} Stop and restore mods, then start testing again.`
@@ -161,7 +163,7 @@ async function apply(d: KeepDeps, b: Bisect, off: string[], strict: boolean) {
   const want = new Map(b.start.map(p => [stem(p), true]))
   for (const p of off) want.set(stem(p), false)
   let now: Mod[]
-  try { now = await invoke<Mod[]>('get_pak_files') } catch (e) { return `The mod list could not be read: ${String(e)}` }
+  try { now = await completeList() } catch (e) { return `The mod list could not be read: ${String(e)}` }
   const twice = duplicates(now, b.start)
   if (twice.length) return `${twice.join(', ')} ${twice.length === 1 ? 'is' : 'are'} in the mods folder twice, once on and once off. Delete the extra copy, then try again.`
   const changed = strict ? drift(now, b) : null
@@ -185,7 +187,7 @@ async function goTo(d: KeepDeps, from: Bisect | null, to: Bisect) {
   const refused = await apply(d, to, testOff(to), true)
   if (!refused) return to
   // the saved run goes back only when the files did too: otherwise it stays, so Stop and restore mods can still fix them
-  const now = await invoke<Mod[]>('get_pak_files').catch(() => null)
+  const now = await completeList().catch(() => null)
   const back = now && mismatched(now, to, from ? testOff(from) : []) === 0
   if (back) save(from)
   d.alert.warning(back ? 'Nothing changed' : 'Some mods did not switch', back ? refused : `${refused} Stop and restore mods to put them all back.`)
@@ -222,8 +224,8 @@ export const answerBisect = serial(async (d: KeepDeps, b: Bisect, crashed: boole
   if (wrong) { d.alert.warning('Answer not counted', wrong); return null }
   const o = next(b, crashed)
   if (o.kind === 'run') { const r = await goTo(d, b, o.run); return r && o }
-  const missing = await restore(d, b)
-  return !missing ? null : missing.length ? { kind: 'partial', missing } : o
+  const missing = await restore(d, { ...b, outcome: o })
+  return missing && { ...o, missing }
 })
 
 /** Back to a test: Undo last answer (its `prev`), or from the outcome the last test again (mods were already back). */
@@ -264,7 +266,7 @@ async function restore(d: KeepDeps, b: Bisect) {
   }
   const refused = await apply(d, b, [], false)
   if (refused) { d.alert.warning('Mods not restored yet', refused); return null }
-  const now = await invoke<Mod[]>('get_pak_files').catch(() => null)
+  const now = await completeList().catch(() => null)
   if (!now || duplicates(now, b.start).length || mismatched(now, b, [])) {
     d.alert.warning('Could not verify the restored mods', 'Check the mods folder and try again.')
     return null

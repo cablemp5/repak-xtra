@@ -2,7 +2,6 @@
 import { type ReactNode, useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { motion } from 'framer-motion'
-import { FileSearch, Shirt, History, UserRound, CircleAlert } from 'lucide-react'
 import Checkbox from '../components/ui/Checkbox'
 import { detectHeroesWithData } from '../utils/heroes'
 import { useDialogFocus } from './dialogFocus'
@@ -28,7 +27,6 @@ export type Suspect = { mod: Mod; reason: string; tier: Tier; why?: string; full
 /** what the dialog knows beyond the toast: the hero from the game's log, the scan's flagged mods, and mods changed before the crash */
 export type Evidence = { heroId?: string | null; flagged?: { path: string; why: string; full?: string }[]; changed?: { path: string; why: string }[] }
 
-const clueIcons = { asset: FileSearch, skin: Shirt, flagged: CircleAlert, changed: History, hero: UserRound }
 const OPEN = 'repakxtra-crash-suspects'
 /** crashes from before the app started: suspects are the mods on now, since the report does not say which were on then */
 export const previousCrashes = new Set<string>()
@@ -211,11 +209,9 @@ export default function CrashSuspects({ deps, mods, details, heroes }: {
           {suspects && suspects.length > 0 && <>
             {!ctx.atCrash && <p className="cs-note">No saved mod list. Showing current matches.</p>}
             {failed && ctx.place?.notMods && <p className="cs-note">Could not check the reported file.</p>}
-            {grouped(suspects).map(g => {
-              if (!g.rows[0]) return null
-              const Icon = clueIcons[g.rows[0].tier]
-              return <section key={g.title} className="cs-group" aria-label={g.title}>
-                <h3 className="cs-group-title"><Icon size={15} aria-hidden="true" />{g.title}</h3>
+            {grouped(suspects).map(g => (
+              <section key={g.title} className="cs-group" aria-label={g.title}>
+                <h3 className="cs-group-title">{g.title}</h3>
                 <ul className="cs-list">{g.rows.map(s => (
                   <li key={s.mod.path}>
                     {/* a mod turned off since the crash stays listed (it was on then), but there is nothing to turn off */}
@@ -232,7 +228,7 @@ export default function CrashSuspects({ deps, mods, details, heroes }: {
                   </li>
                 ))}</ul>
               </section>
-            })}
+            ))}
           </>}
         </div>
         <div className="modal-footer cs-footer">

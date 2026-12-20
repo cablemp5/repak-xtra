@@ -2444,16 +2444,28 @@ html[data-motion="off"] .t-matrix i { animation: none; opacity: 0.6; }
 .crs-summary:hover { color: var(--text-primary); }
 .crs-summary .su-caret { transition: transform 150ms ease; }
 .crs-summary[aria-expanded="true"] .su-caret { transform: rotate(90deg); }
-.crs-summary .rd-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.clue-tag { display: inline-flex; gap: 4px; align-items: center; padding: 4px 8px; border-radius: 6px; color: color-mix(in srgb, var(--accent-primary) 52%, var(--text-primary)); background: color-mix(in srgb, var(--accent-primary) 10%, transparent); font-size: var(--fs-small); font-weight: 600; }
+.crs-summary .rd-name { font-size: var(--fs-group); font-weight: 600; }
+.clue-tag { --clue: #f5a524; display: inline-flex; gap: 4px; align-items: center; padding: 4px 8px; border-radius: 6px; color: color-mix(in srgb, var(--clue) 82%, var(--text-primary)); background: color-mix(in srgb, var(--clue) 10%, transparent); font-size: var(--fs-small); font-weight: 600; }
+.clue-tag[data-kind="File match"] { --clue: #44cfdb; }
+.clue-tag[data-kind="Graphics"] { --clue: #81b4ff; }
+.clue-tag[data-kind="Memory"] { --clue: #bb98ff; }
+.clue-tag[data-kind="Software"] { --clue: #ec8bbf; }
+[data-theme="light"] .clue-tag { color: color-mix(in srgb, var(--clue) 40%, black); }
 .crs-row .rd-text { margin: 8px 0 0; gap: 4px; line-height: 1.45; }
 .crs-time, .crs-session { font-size: var(--fs-small); font-variant-numeric: tabular-nums; }
 .crs-time { text-align: right; }
 .crs-step { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; margin-top: 4px; color: var(--text-primary); font-size: var(--fs-body); }
 .crs-step > span { flex: 1 1 240px; }
-.crs-extra { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
-.crs-extra .cs-sub { white-space: pre-wrap; }
-.crs-extra > button { align-self: flex-start; }
+.crs-extra { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; padding-top: 12px; border-top: 1px solid var(--panel-border); }
+.crs-detail-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.crs-detail-head h4, .bs-summary h3 { margin: 0; font-size: var(--fs-group); font-weight: 600; color: var(--text-primary); }
+.crs-fields { display: grid; gap: 8px; margin: 0; padding-bottom: 12px; border-bottom: 1px solid var(--panel-border); font-size: var(--fs-body); }
+.crs-fields > div { display: grid; grid-template-columns: min(28%, 124px) minmax(0, 1fr); gap: 12px; }
+.crs-fields dt, .crs-source { color: var(--text-secondary); }
+.crs-fields dd { margin: 0; color: var(--text-primary); white-space: pre-wrap; }
+.crs-source { display: block; margin-top: 4px; font-size: var(--fs-small); }
+.crs-stack summary { cursor: pointer; color: var(--text-secondary); font-size: var(--fs-body); padding: 8px 0; }
+.crs-extra .cs-sub { white-space: pre-wrap; max-height: 176px; overflow: auto; }
 /* A crash's Details from the game's log (CrashLog.tsx): the fold toggle under the row's lines, then small labeled parts */
 .crs-row .crl-toggle { align-self: flex-start; margin-top: 4px; }
 .crl-body { display: flex; flex-direction: column; gap: 12px; padding: 8px 0 4px 22px; }   /* under the words, past the caret */
@@ -2617,8 +2629,9 @@ button.btn-icon, .view-switcher .btn-icon-small, .copy-paths-btn.icon-only { wid
 .cs-group .cs-list { border: 0; }
 .cs-group .cs-list li { min-height: 32px; padding: 4px 0; border: 0; }
 .modal-overlay:has(> .cs-modal) { z-index: 2001; }
-.cs-group-title { display: flex; align-items: center; gap: 8px; margin: 0; font-size: var(--fs-small); font-weight: 600; color: var(--text-secondary); }
-.cs-group-title svg { flex: none; color: color-mix(in srgb, var(--accent-primary) 52%, var(--text-primary)); }
+.cs-group-title { margin: 0 0 4px; font-size: var(--fs-small); font-weight: 600; color: var(--text-secondary); }
+.cs-group .cs-name { font-weight: 600; }
+.cs-group + .cs-group { border-top: 1px solid var(--panel-border); padding-top: 12px; }
 .cs-row-text { display: flex; flex-direction: column; min-width: 0; }
 .cs-list .repakx-checkbox, .cs-list .repakx-checkbox-label { min-width: 0; flex: 1; }   /* the evidence line cuts with an ellipsis inside the row */
 .cs-why { font-size: var(--fs-small); color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -3271,7 +3284,7 @@ html[data-motion="off"] .ct-pop, html[data-motion="off"] .ct-btn svg { animation
 @keyframes scan-status-spin { to { transform: rotate(360deg); } }
 
 /* Find the crashing mod (custom/BisectPanel.tsx): the crash suspects dialog's shell, with steps, a round bar and a result */
-.bs-body { gap: 16px !important; }
+.bs-body { gap: 12px !important; }
 .bs-lead { margin: 0; font-size: var(--fs-body); line-height: 1.55; color: var(--text-primary); text-wrap: pretty; }
 .bs-progress { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; font-size: var(--fs-body); color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 .bs-bar { display: flex; gap: 4px; }
@@ -3286,8 +3299,10 @@ html[data-motion="off"] .ct-pop, html[data-motion="off"] .ct-btn svg { animation
 .bs-link { align-self: flex-start; padding: 0; border: 0; background: none; font: inherit; font-size: var(--fs-small); color: var(--text-secondary);
   text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .bs-link:hover { color: var(--text-primary); }
-.bs-mod { padding: 12px 14px; border: 1px solid var(--panel-border); border-radius: 10px; }
-.bs-mod .cs-name { font-size: var(--fs-group); font-weight: 600; }
+.bs-summary { display: flex; flex-direction: column; gap: 4px; padding-bottom: 12px; border-bottom: 1px solid var(--panel-border); }
+.bs-summary .cs-name { margin-top: 4px; white-space: normal; overflow-wrap: anywhere; }
+.bs-body .fr-step:first-child { padding-top: 4px; }
+.bs-body .fr-step:last-child { padding-bottom: 4px; }
 .bs-bar i.is-now { background: color-mix(in srgb, var(--accent-primary), transparent 65%); }
 .bs-off > summary { cursor: pointer; width: fit-content; font-size: var(--fs-small); color: var(--text-secondary); }
 .bs-off > summary:hover { color: var(--text-primary); }
@@ -3317,8 +3332,7 @@ body:has(:is(.modal-overlay, .install-mod-overlay, .input-prompt-overlay, .quick
 
 /* Find the crashing mod: motion (transitions.dev recipes:
    Page side-by-side for each step, Texts reveal for lists, Number pop-in for the test number and done checks) */
-.bs-counts { display: flex; gap: 16px; margin: 0; color: var(--text-secondary); font-size: var(--fs-small); font-variant-numeric: tabular-nums; }
-.bs-counts span:first-child { color: color-mix(in srgb, var(--accent-primary) 52%, var(--text-primary)); }
+.bs-counts { margin: 0; color: var(--text-secondary); font-size: var(--fs-small); font-variant-numeric: tabular-nums; }
 .bs-modal .cs-footer > .bs-stop { margin-left: auto; }
 .bs-stop { display: inline-flex; align-items: center; gap: 6px; }
 .bs-steps .fr-step.is-done .fr-num svg { animation: t-num-pop var(--digit-dur) var(--digit-ease) backwards; }

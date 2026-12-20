@@ -39,9 +39,10 @@ function reportAdvice(c: RecentCrash, facts: CrashFacts | null, mods: ReportSour
   const keys = new Set(c.held.map(onKey))
   const active = mods.filter(m => m.enabled && keys.has(onKey(m.path)))
   const candidates = active.filter(m => !replacedAfter(m, c.time))
-  const target = one ? 'the matching mod' : candidates.map(m => nameKey(m.path)).join(', ')
+  const names = candidates.map(m => nameKey(m.path))
+  const target = one ? 'the matching mod' : names.length < 3 ? names.join(' and ') : `${names.slice(0, -1).join(', ')}, and ${names[names.length - 1]}`
   const step = !active.length ? (one ? 'This match is already off.' : 'These matches are already off.') + ' Launch Rivals again.'
-    : !candidates.length ? (active.length === 1 ? 'The matching file has changed' : 'The matching files have changed') + ' since the crash. Review mods for other matches.'
+    : !candidates.length ? (active.length === 1 ? 'The matching file has changed' : 'The matching files have changed') + ' since the crash. ' + (facts && c.id ? 'Review mods for other matches.' : 'Launch Rivals again.')
     : `Try turning off ${target}, then relaunch Rivals.`
   return { title: null, step }
 }
@@ -74,13 +75,11 @@ function ReportRow({ c, reports, mods }: { c: SavedCrash; reports: SavedCrash[];
     : f?.faulting_class === 'GPU driver' ? [Gpu, 'Graphics']
     : externalCrash(f) ? [Layers, 'Software'] : [CircleHelp, 'Unknown']
   const line = summary && summaryLine(summary)
-  const label = c.onAt === 'now' ? 'Current matches · no saved mod list' : 'Current file matches from the saved list of enabled mods'
-  const evidence = names.length ? `${label} · ${names.join(', ')}` : ''
+  const source = c.onAt === 'now' ? 'No saved mod list. These matches are enabled now.' : 'Checked installed files against the saved list of enabled mods.'
   const session = [
     f?.seconds_since_start != null && `Played ${duration(f.seconds_since_start)}`,
     summary && plural(summary.mounted.length, 'mod') + ' loaded',
-    f?.build_version && 'Build ' + f.build_version,
-    match && (c.onAt === 'now' ? 'No saved mod list' : 'Saved mod list'),
+    match && c.onAt === 'now' && 'No saved mod list',
     repeatNote(c, reports),
   ].filter(Boolean).join(' · ')
   const clue = [
@@ -89,22 +88,28 @@ function ReportRow({ c, reports, mods }: { c: SavedCrash; reports: SavedCrash[];
     f?.faulting_module && 'Module ' + f.faulting_module,
     f?.faulting_class === 'GPU driver' && f.gpu_driver && 'Driver ' + f.gpu_driver,
   ].filter(Boolean).join(' · ')
-  const details = [
-    f?.message ?? c.type, f?.detail, f?.asset_path ?? c.asset,
-    f?.thread && 'Thread · ' + f.thread,
-    f?.gpu && [f.gpu, f.gpu_driver, f.rhi].filter(Boolean).join(' · '),
-    ...(f?.stack ?? []),
-  ].filter(Boolean).join('\n')
+  const fields = [
+    ['Error', f?.message || c.type],
+    ['Details', f?.detail],
+    ['Reported file', f?.asset_path || c.asset],
+    ['Matching mods', names.length ? names.join(', ') : null],
+    ['Module', f?.faulting_module],
+    ['Thread', f?.thread],
+    ['Graphics', [f?.gpu, f?.gpu_driver, f?.rhi].filter(Boolean).join(' · ')],
+    ['Game build', f?.build_version],
+  ] as const
+  const stack = f?.stack?.join('\n')
+  const details = fields.flatMap(([key, value]) => value ? [key + ' · ' + value] : [])
   const copy = async () => {
     try {
-      await copyText(scrub([whenText(c.time), title ?? c.type, session, line, clue, evidence, step, details].filter(Boolean).join('\n')))
+      await copyText(scrub([whenText(c.time), title ?? c.type, session, line, step, ...details, names.length && source, stack].filter(Boolean).join('\n')))
       alert.success('Report copied')
     } catch (e) { alert.error('Could not copy report', String(e)) }
   }
   return (
     <li className="rd-row crs-row">
       <button type="button" className="crs-summary" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span className="clue-tag"><Icon size={14} aria-hidden="true" />{badge}</span>
+        <span className="clue-tag" data-kind={badge}><Icon size={14} aria-hidden="true" />{badge}</span>
         <span className="rd-name">{match && names[0] ? <>
           <ModName name={names[0]} />{names.length > 1 ? ` + ${names.length - 1}` : ''}
         </> : title === 'Cause unknown' ? 'Game crash' : title}</span>
@@ -113,16 +118,27 @@ function ReportRow({ c, reports, mods }: { c: SavedCrash; reports: SavedCrash[];
       </button>
       <div className="rd-text">
         {session && <span className="rd-meta crs-session">{session}</span>}
-        {clue && (open || !line) && <span className="rd-meta">{clue}</span>}
+        {clue && !open && !line && <span className="rd-meta">{clue}</span>}
         {line && <span className="rd-meta">{line}</span>}
         <div className="crs-step">
           <span>{step}</span>
           {c.id && f && !externalCrash(f) && <button type="button" className="lo-text-btn" onClick={() => openSuspects({ ...f, crash_folder: c.id })}>Review mods</button>}
         </div>
         {open && <div className="crs-extra">
-          {evidence && <span className="rd-meta">{evidence}</span>}
-          <pre className="cs-sub">{details}</pre>
-          <button type="button" className="lo-text-btn" onClick={copy}>Copy report</button>
+          <div className="crs-detail-head">
+            <h4>Report details</h4>
+            <button type="button" className="lo-text-btn" onClick={copy}>Copy report</button>
+          </div>
+          <dl className="crs-fields">
+            {fields.map(([key, value]) => value && <div key={key}>
+              <dt>{key}</dt>
+              <dd>{value}{key === 'Matching mods' && <span className="crs-source">{source}</span>}</dd>
+            </div>)}
+          </dl>
+          {stack && <details className="crs-stack">
+            <summary>Call stack</summary>
+            <pre className="cs-sub">{stack}</pre>
+          </details>}
           {why && <span className="rd-meta">{why}</span>}
           {c.id && summary && <CrashLog id={c.id} time={c.time} alert={alert} modPaths={mods.map(m => m.path)} summary={summary} />}
           {c.id && <CrashChanges id={c.id} />}
@@ -189,12 +205,13 @@ if (import.meta.env.DEV) {
   console.assert(reportAdvice(mixed, null, [mod, newer]).step.includes('turning off A,'), 'mixed copies should name the one unchanged match')
   const third = { path: 'C.pak', enabled: true }
   const advice = reportAdvice({ ...mixed, held: [mod.path, newer.path, third.path] }, null, [mod, newer, third])
-  console.assert(advice.step.includes('A, C'), 'name only the unchanged candidates')
+  console.assert(advice.step.includes('A and C'), 'name only the unchanged candidates')
   console.assert(reportAdvice({ ...mixed, onAt: 'now' }, null, [newer]).step.includes('now'), 'missing history takes priority over modified dates')
   console.assert(summary(mod, { ...report, held: [] }).step.includes('installed'), 'deleted files cannot be checked')
   console.assert(summary().step.includes('turning off'), 'an active file match can be tested')
   console.assert(summary({ ...mod, enabled: false }).step.includes('already off'), 'do not tell the user to turn off a disabled match')
   console.assert(reportAdvice(report, null, [{ ...mod, modified_date: 12 }]).step.includes('changed'), 'a different copy is not the same evidence')
+  console.assert(!reportAdvice({ ...report, id: 'gone' }, null, [{ ...mod, modified_date: 12 }]).step.includes('Review mods'), 'missing report details cannot offer Review mods')
   console.assert(summary(mod, { ...report, held: undefined }).step.includes('Could not'), 'failed file checks are not empty matches')
   console.assert(summary(mod, { ...report, onAt: 'now' }).step.includes('now'), 'distinguish current matches from saved ones')
 }

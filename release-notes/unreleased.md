@@ -8,6 +8,8 @@
 - Added a clue badge to each crash report and an icon to each group of possible matches
 - Fixed crash tests using the wrong report and mistaking a failed game check for a closed game
 - Fixed incomplete mod restores after a crash test and explained when a mod conflict may be involved
+- Kept crash test results through interrupted restores and let players retry when a folder was unreadable
+- Organized expanded crash reports by error, matching mods, and system details
 - Combined startup update choices and moved app repair to Help & Community
 - Simplified first launch with guided mod setup and a summary of what changed
 - Replaced the automatic tour with optional screenshot guides and one-line tips

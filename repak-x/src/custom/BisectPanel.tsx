@@ -87,6 +87,10 @@ export default function BisectPanel({ deps, mods }: { deps: KeepDeps; mods: Mod[
   const stop = (run: Bisect) => work(async () => {
     const missing = await restoreBisect(d, run)
     if (!missing) return null
+    if (run.outcome) {
+      const last = { ...run, restoring: undefined, outcome: undefined }
+      return { step: 'end', end: { ...run.outcome, missing }, last }
+    }
     if (missing.length) return { step: 'end', end: { kind: 'partial', missing }, last: run }
     close()
     deps.alert.success('Mods restored', `${plural(run.start.length, 'mod')} back on.`)
@@ -104,6 +108,7 @@ export default function BisectPanel({ deps, mods }: { deps: KeepDeps; mods: Mod[
         <div className="modal-header">
           <div>
             <h2 id="bs-title">{title}</h2>
+            {view.step === 'intro' && on.length > 0 && <p className="cs-lead">{plural(on.length, 'mod')} to test · Up to {estimate(firstTest(on.map(m => m.path), hint?.likely))} launches for one problem mod</p>}
             {view.step === 'test' && !view.run.restoring && <Progress run={view.run} />}
           </div>
           {/* only where Esc closes it too: mid-test, Stop and restore mods is the way out, so no mod is left off */}
@@ -113,13 +118,19 @@ export default function BisectPanel({ deps, mods }: { deps: KeepDeps; mods: Mod[
 
         {view.step === 'intro' && <>
           <div className="modal-body cs-body bs-body">
-            <p className="bs-lead">{on.length ? <>First, {APP_NAME} turns off {plural(on.length, 'mod')}. {loader && 'The mod loader stays on. '}Repeat the same steps in Rivals and say whether it crashes.</> : 'Turn on the mods you were using when the game crashed, then try again.'}</p>
-            {on.length > 0 && <>
-              <p className="cs-note">After that, {APP_NAME} tests smaller groups and restores your mods when you finish.</p>
-              {hint && <p className="cs-note">The {when(hint.time)} report mentions <b>{hint.asset}</b>. The next test checks {hint.likely.length === 1
-                ? <ModName name={nameKey(hint.likely[0])} /> : plural(hint.likely.length, 'matching mod')}.</p>}
-              <p className="bs-lead">Up to {estimate(firstTest(on.map(m => m.path), hint?.likely))} launches for one problem mod{hint && `, as few as ${estimateLikely(hint.likely.length)} if the file match explains it`}.</p>
-            </>}
+            {on.length ? <ol className="fr-steps bs-steps">
+              <Step n={1} done={false} title="Start with the mods off">
+                <p>{APP_NAME} turns off {plural(on.length, 'mod')}. {loader && 'The mod loader stays on. '}Try the same action that caused the crash.</p>
+              </Step>
+              <Step n={2} done={false} title="Report what happened">
+                <p>After each launch, say whether the game crashed. {APP_NAME} changes the group for the next test.</p>
+                {hint && <p>The {when(hint.time)} report points to {hint.likely.length === 1
+                  ? <ModName name={nameKey(hint.likely[0])} /> : plural(hint.likely.length, 'matching mod')}. If that explains it, you may finish in {estimateLikely(hint.likely.length)} launches.</p>}
+              </Step>
+              <Step n={3} done={false} title="Review the result">
+                <p>{APP_NAME} restores your mods. You choose whether to leave a match off.</p>
+              </Step>
+            </ol> : <p className="bs-lead">Turn on the mods you were using when the game crashed, then try again.</p>}
           </div>
           <div className="modal-footer cs-footer">
             {/* a hint, not a section: the way back is on every step, so it only needs saying once, quietly */}
@@ -134,7 +145,7 @@ export default function BisectPanel({ deps, mods }: { deps: KeepDeps; mods: Mod[
 
         {view.step === 'test' && view.run.restoring && <>
           <div className="modal-body cs-body bs-body">
-            <p className="bs-lead">The test stopped. Finish restoring your mods before starting another test.</p>
+            <p className="bs-lead">{view.run.outcome ? 'Your result is saved. Finish restoring your mods to see it.' : 'The test stopped. Finish restoring your mods before starting another test.'}</p>
           </div>
           <div className="modal-footer cs-footer">
             <button type="button" className="btn-primary" disabled={busy} onClick={() => stop(view.run)}>Finish restoring mods</button>
@@ -155,10 +166,10 @@ export default function BisectPanel({ deps, mods }: { deps: KeepDeps; mods: Mod[
         {view.step === 'end' && <End view={view} busy={busy} close={close} loader={loader}
           undo={() => work(async () => { cue('navigate'); const r = await returnTo(d, null, view.last); return r && { step: 'test', run: r } })}
           turnOff={culprits => work(async () => {
-            const off = mods.filter(m => culprits.some(c => stem(c) === stem(m.path)))
+            const off = mods.filter(m => m.enabled && culprits.some(c => stem(c) === stem(m.path)))
             if (await gameOpen(d)) return null
             const text = off.length === 1 ? `Turned off ${nameKey(off[0].path)}.` : `Turned off ${plural(off.length, 'mod')}.`
-            if (off.length && await turnOffWithUndo(d, off, off.length === 1 ? 'Crashing mod off' : 'Crashing mods off', text)) setView(null)
+            if (off.length && await turnOffWithUndo(d, off, off.length === 1 ? 'Mod turned off' : 'Mods turned off', text)) setView(null)
             return null
           })} />}
       </motion.div>
@@ -253,18 +264,20 @@ function Test({ run, resumed, busy, deps, loader, answer, undo, stop }: {
   }
   const offNow = testOff(run)
   const found = run.found ?? []
-  const what = run.phase === 'baseline' ? `Try playing without the tested mods.${loader ? ' The mod loader stays on.' : ''}`
-    : run.phase === 'reproduce' ? 'This mod is back on. See if the crash returns.'
-    : run.phase === 'confirm' ? 'This mod is off. See if the crash stops.'
-    : 'Repeat the same steps with this group of mods.'
+  const what = run.phase === 'baseline' ? `Test without mods${loader ? ' (loader still on)' : ''}`
+    : run.phase === 'reproduce' ? 'Check if the crash returns'
+    : run.phase === 'confirm' ? 'Check if the crash stops'
+    : 'Test a smaller group'
   const live = running || starting || unknown
   const state = busy ? 'Switching mods…' : !ready ? 'Checking your mods…' : unknown ? 'Game status unavailable. Checking again…' : running ? 'Game running' : starting ? 'Starting the game…' : played ? 'Game closed' : null
   const waiting = busy || live || !played || !ready
   return <>
     <div className="modal-body cs-body bs-body">
-      <p className="bs-lead">{resumed && !played && !launched && <span className="bs-resumed">Resuming your saved test. </span>}{what}</p>
-      <p className="bs-counts"><span>{run.start.length - offNow.length} on</span><span>{offNow.length} off</span><span>{plural(run.candidates.length, 'suspect')} left</span></p>
-      {(run.phase === 'confirm' || run.phase === 'reproduce' || offNow.length === 1) && <div className="bs-mod"><span className="cs-name">{run.phase === 'reproduce' ? 'On' : 'Off'} · <ModName name={nameKey(run.phase === 'halve' ? offNow[0] : run.candidates[0])} /></span></div>}
+      <div className="bs-summary">
+        <h3>{resumed && !played && !launched && <span className="bs-resumed">Resuming your saved test. </span>}{what}</h3>
+        <p className="bs-counts">{run.start.length - offNow.length} on · {offNow.length} off · {plural(run.candidates.length, 'suspect')} left</p>
+        {(run.phase === 'confirm' || run.phase === 'reproduce' || offNow.length === 1) && <span className="cs-name">{run.phase === 'reproduce' ? 'On' : 'Off'} · <ModName name={nameKey(run.phase === 'halve' ? offNow[0] : run.candidates[0])} /></span>}
+      </div>
       {found.length > 0 && <p className="bs-found">{plural(found.length, 'possible match')} left off while testing the other mods.</p>}
       <ol className="fr-steps bs-steps" data-test={run.tests}>
         <Step n={1} done={running || played} title="Launch the game" action={
@@ -310,33 +323,36 @@ function End({ view, busy, close, loader, undo, turnOff }: {
 }) {
   const e = view.end
   const one = e.kind === 'found' && e.culprits.length === 1
+  const missing = e.missing ?? []
+  const incomplete = missing.length > 0
   return <>
     <div className="modal-body cs-body bs-body">
-      {e.kind === 'partial' && <>
-        <p className="bs-lead">Restored {view.last.start.length - e.missing.length} of {plural(view.last.start.length, 'mod')}. Check the mods folder for {e.missing.length === 1 ? 'this file' : 'these files'}.</p>
-        <ul className="bs-culprits">{e.missing.map(p => <li className="bs-culprit" key={p}><ModName name={nameKey(p)} /></li>)}</ul>
-      </>}
+      {incomplete && <div className="bs-summary">
+        <h3>Restored {view.last.start.length - missing.length} of {plural(view.last.start.length, 'mod')}</h3>
+        <p className="cs-note">Check the mods folder for {missing.length === 1 ? 'this file' : 'these files'}.</p>
+        {missing.map(p => <span className="cs-name" key={p}><ModName name={nameKey(p)} /></span>)}
+      </div>}
       {e.kind === 'found' && <>
         <ul className="bs-culprits">{e.culprits.map(c => <li key={c} className="bs-culprit"><Check size={16} aria-hidden="true" /><span className="cs-name"><ModName name={nameKey(c)} /></span></li>)}</ul>
-        <p className="cs-note">The game ran with {one ? 'this mod' : 'these mods'} off. {one ? 'It may conflict with another mod.' : 'They may conflict with other mods.'} All tested mods are back on.</p>
+        <p className="cs-note">The game ran with {one ? 'this mod' : 'these mods'} off. {one ? 'It may conflict with another mod.' : 'They may conflict with other mods.'}{!incomplete && ' All tested mods are back on.'}</p>
       </>}
       {e.kind === 'not-mods' && <>
-        <p className="bs-lead">The crash happened without the tested mods. They are back on. Verify the game files in your launcher, or update your graphics driver.</p>
+        <p className="bs-lead">The crash happened without the tested mods.{!incomplete && ' They are back on.'} Verify the game files in your launcher, or update your graphics driver.</p>
         {/* never tested: every mod made for it needs it on, but an old loader crashes the game by itself */}
         {loader && <p className="cs-note">The mod loader stayed on in every test. If the game crashes without mods only since a game update, turn the loader off and launch once to rule it out.</p>}
       </>}
       {e.kind === 'no-repro' && <>
         <p className="bs-lead">The game played fine with <strong><ModName name={nameKey(e.culprit)} /></strong> off, and with it back on too. The crash may not happen every time.</p>
-        <p className="cs-note">Every mod is back as it was. Test again and repeat the same thing each launch.</p>
+        <p className="cs-note">{!incomplete && 'Every mod is back as it was. '}Test again and repeat the same thing each launch.</p>
       </>}
       {e.kind === 'unsure' && <>
         <p className="bs-lead">The game kept crashing with <strong><ModName name={nameKey(e.culprit)} /></strong> off, and every other mod tested fine. The crash may not happen every time, or it needs several mods at once.</p>
-        <p className="cs-note">Every mod is back as it was. Test again and repeat the same thing each launch, or turn off the mods you added most recently.</p>
+        <p className="cs-note">{!incomplete && 'Every mod is back as it was. '}Test again and repeat the same thing each launch, or turn off the mods you added most recently.</p>
       </>}
     </div>
     <div className="modal-footer cs-footer">
-      {e.kind !== 'partial' && <button type="button" className="lo-text-btn bs-back" disabled={busy} onClick={undo}><Undo2 size={14} aria-hidden="true" />Undo last answer</button>}
-      {e.kind === 'found'
+      {!incomplete && <button type="button" className="lo-text-btn bs-back" disabled={busy} onClick={undo}><Undo2 size={14} aria-hidden="true" />Undo last answer</button>}
+      {e.kind === 'found' && !incomplete
         ? <>
             <button type="button" className="lo-text-btn" disabled={busy} onClick={close}>{one ? 'Keep it on' : 'Keep them on'}</button>
             <button type="button" className="btn-primary" disabled={busy} onClick={() => turnOff(e.culprits)}>{one ? 'Turn it off' : `Turn off ${e.culprits.length} mods`}</button>

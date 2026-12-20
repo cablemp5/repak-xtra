@@ -819,7 +819,13 @@ fn watch_mods_folder(window: &Window, game_path: &Path, watcher_state: &WatcherS
 }
 
 #[tauri::command]
-async fn get_pak_files(updater_list: Option<bool>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Vec<ModEntry>, String> {
+async fn get_pak_files(updater_list: Option<bool>, require_complete: Option<bool>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Vec<ModEntry>, String> {
+    if require_complete == Some(true) {
+        let root = state.lock().unwrap().game_path.clone();
+        let (mods, _) = walk_mods(state.inner(), &root, None, &|_| (), &|| false, true)?;
+        if state.lock().unwrap().game_path != root { return Err("The mods folder changed. Try again.".into()); }
+        return Ok(mods);
+    }
     let stop = xtra_vfx::list_stop();
     list_mods(state.inner(), &|_| (), &|| updater_list == Some(true) && stop()) // repakxtra
 }
@@ -831,10 +837,10 @@ async fn get_pak_files(updater_list: Option<bool>, state: State<'_, Arc<Mutex<Ap
 /// other window).
 fn list_mods(state: &Arc<Mutex<AppState>>, at: &dyn Fn(ListStep), stop: &dyn Fn() -> bool) -> Result<Vec<ModEntry>, String> {
     let game_path = state.lock().unwrap().game_path.clone(); // copied, so the walk never holds up other commands
-    let (mut mods, walk) = walk_mods(state, &game_path, None, at, stop)?;
+    let (mut mods, walk) = walk_mods(state, &game_path, None, at, stop, false)?;
     if let Walk::Outdated(era) = walk {
         at(ListStep::Again);
-        if let Ok((again, Walk::Followed)) = walk_mods(state, &game_path, Some(era), at, stop) {
+        if let Ok((again, Walk::Followed)) = walk_mods(state, &game_path, Some(era), at, stop, false) {
             mods = again;
         }
     }
@@ -859,12 +865,13 @@ enum Walk {
 }
 
 /// repakxtra: the mods in `game_path`. `since`: the era the walk this one repeats began in.
-fn walk_mods(state: &Arc<Mutex<AppState>>, game_path: &PathBuf, since: Option<u64>, at: &dyn Fn(ListStep), stop: &dyn Fn() -> bool) -> Result<(Vec<ModEntry>, Walk), String> {
+fn walk_mods(state: &Arc<Mutex<AppState>>, game_path: &PathBuf, since: Option<u64>, at: &dyn Fn(ListStep), stop: &dyn Fn() -> bool, require_complete: bool) -> Result<(Vec<ModEntry>, Walk), String> {
     let scan_started = std::time::Instant::now();
 
     info!("Loading mods from: {}", game_path.display());
 
     if game_path.as_os_str().is_empty() {
+        if require_complete { return Err("Select the original mods folder before restoring mods.".into()); }
         return Ok((Vec::new(), Walk::Followed)); // repakxtra: no game folder yet (a first launch): no mods, not an error toast
     }
     if !game_path.exists() {
@@ -962,6 +969,7 @@ fn walk_mods(state: &Arc<Mutex<AppState>>, game_path: &PathBuf, since: Option<u6
     // repakxtra: tags, previews, and install records follow mods Repak X renamed with "_" for spaces, and mods renamed or
     // moved outside the app (xtra_fingerprints.rs)
     if walk_failed {
+        if require_complete { return Err("A folder could not be read. Check access to the mods folder and try again.".into()); }
         log::warn!("[relink] skipped: a folder in the mods folder could not be read");
     }
     let paths: Vec<PathBuf> = mods.iter().map(|m| m.path.clone()).collect();
@@ -4515,7 +4523,7 @@ mod list_mods_tests {
         }
         /// The Mod Updater's window lists the folder at the same time and is first to the records.
         fn other_window(&self) {
-            walk_mods(&self.state, &self.mods, None, &|_| (), &|| false).unwrap();
+            walk_mods(&self.state, &self.mods, None, &|_| (), &|| false, false).unwrap();
         }
         fn add(&self, name: &str) {
             std::fs::write(self.mods.join(name), b"new").unwrap();
@@ -4538,6 +4546,17 @@ mod list_mods_tests {
         v
     }
     const HAT: &str = "zzListHat_9999999_P.pak";
+
+    #[test]
+    fn crash_recovery_rejects_an_incomplete_walk() {
+        let r = Renamed::new();
+        let result = walk_mods(&r.state, &r.mods, None, &|step| {
+            if step == ListStep::Begins {
+                std::fs::rename(&r.mods, r.mods.with_extension("unavailable")).unwrap();
+            }
+        }, &|| false, true);
+        assert!(matches!(result, Err(e) if e.contains("could not be read")));
+    }
 
     #[test]
     fn a_mod_switched_while_the_list_is_read_keeps_its_size_date_and_container() {
