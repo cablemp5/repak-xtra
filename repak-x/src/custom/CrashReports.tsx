@@ -1,7 +1,7 @@
 // repakxtra: five recent crashes, the evidence for each, and the next step
 import { useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { FileSearch, MemoryStick, Gpu, Layers, CircleHelp, ChevronRight, FolderOpen, ListChecks } from 'lucide-react'
+import { FileSearch, Monitor, Layers, CircleHelp, ChevronRight, FolderOpen, ListChecks } from 'lucide-react'
 import { useAlert } from '../components/AlertHandler'
 import { nameKey } from './loadoutStore'
 import { ModName, plural } from './modName'
@@ -71,8 +71,7 @@ function ReportRow({ c, reports, mods }: { c: SavedCrash; reports: SavedCrash[];
   const names = c.held?.map(nameKey) ?? []
   const match = title === null
   const [Icon, badge] = match ? [FileSearch, 'File match']
-    : f?.oom ? [MemoryStick, 'Memory']
-    : f?.faulting_class === 'GPU driver' ? [Gpu, 'Graphics']
+    : f?.oom || f?.faulting_class === 'GPU driver' ? [Monitor, 'System']
     : externalCrash(f) ? [Layers, 'Software'] : [CircleHelp, 'Unknown']
   const line = summary && summaryLine(summary)
   const source = c.onAt === 'now' ? 'No saved mod list. These matches are enabled now.' : 'Checked installed files against the saved list of enabled mods.'

@@ -146,8 +146,10 @@ export default function BisectPanel({ deps, mods }: { deps: KeepDeps; mods: Mod[
         {view.step === 'test' && view.run.restoring && <>
           <div className="modal-body cs-body bs-body">
             <p className="bs-lead">{view.run.outcome ? 'Your result is saved. Finish restoring your mods to see it.' : 'The test stopped. Finish restoring your mods before starting another test.'}</p>
+            <p className="cs-note">To return later, open Settings, then Crash reports and choose Find the crashing mod.</p>
           </div>
           <div className="modal-footer cs-footer">
+            <button type="button" className="lo-text-btn" disabled={busy} onClick={close}>Close for now</button>
             <button type="button" className="btn-primary" disabled={busy} onClick={() => stop(view.run)}>Finish restoring mods</button>
           </div>
         </>}
@@ -352,7 +354,7 @@ function End({ view, busy, close, loader, undo, turnOff }: {
     </div>
     <div className="modal-footer cs-footer">
       {!incomplete && <button type="button" className="lo-text-btn bs-back" disabled={busy} onClick={undo}><Undo2 size={14} aria-hidden="true" />Undo last answer</button>}
-      {e.kind === 'found' && !incomplete
+      {e.kind === 'found' && e.culprits.every(p => !missing.includes(p))
         ? <>
             <button type="button" className="lo-text-btn" disabled={busy} onClick={close}>{one ? 'Keep it on' : 'Keep them on'}</button>
             <button type="button" className="btn-primary" disabled={busy} onClick={() => turnOff(e.culprits)}>{one ? 'Turn it off' : `Turn off ${e.culprits.length} mods`}</button>

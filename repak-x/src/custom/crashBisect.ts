@@ -7,7 +7,7 @@ import { APP_NAME, MOD_LOADERS } from './edition'
 type Mod = { path: string; enabled?: boolean }
 export type Phase = 'baseline' | 'halve' | 'confirm' | 'reproduce'
 /** start: mods on at the start; off: suspects off this test; found: other crashing mods kept off; prev: the test before */
-export type Bisect = { start: string[]; candidates: string[]; off: string[]; phase: Phase; tests: number; found?: string[]; ok?: string[]; likely?: string[]; at?: number; prev?: Bisect; restoring?: boolean; outcome?: Diagnosis }
+export type Bisect = { root?: string; start: string[]; candidates: string[]; off: string[]; phase: Phase; tests: number; found?: string[]; ok?: string[]; likely?: string[]; at?: number; prev?: Bisect; restoring?: boolean; outcome?: Diagnosis }
 type Diagnosis =
   | { kind: 'found'; culprits: string[] }   // turning these off stopped the crash
   | { kind: 'not-mods' }                    // it crashed with every suspect off
@@ -16,7 +16,15 @@ type Diagnosis =
 type Decision = Diagnosis | { kind: 'run'; run: Bisect }
 export type Outcome = { kind: 'run'; run: Bisect } | { kind: 'partial'; missing: string[] } | (Diagnosis & { missing?: string[] })
 
-const completeList = () => invoke<Mod[]>('get_pak_files', { requireComplete: true })
+const folderKey = (path: string) => path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+const inFolder = (root: string, paths: string[]) => Boolean(root) && paths.every(p => folderKey(p).startsWith(folderKey(root) + '/'))
+
+async function completeList(b: Bisect) {
+  // Older saved tests have absolute paths but no root. Check those paths before accepting a scan.
+  const testRoot = b.root ?? await invoke<string>('get_game_path')
+  if (!inFolder(testRoot, b.start)) throw new Error('Select the original mods folder in Settings > General, then try again.')
+  return invoke<Mod[]>('get_pak_files', { testRoot })
+}
 
 const KEY = 'repakxtra.bisect'
 export const OPEN_BISECT = 'repakxtra-crash-bisect'
@@ -74,7 +82,7 @@ export function next(b: Bisect, crashed: boolean): Decision {
   const found = b.found ?? []
   const ok = b.ok ?? []
   const run = (phase: Phase, candidates: string[], off: string[], f: string[], k: string[]): Decision =>
-    ({ kind: 'run', run: { start: b.start, candidates, off, phase, tests: b.tests + 1, found: f, ok: k, likely: b.likely, at: b.at, prev: b } })
+    ({ kind: 'run', run: { root: b.root, start: b.start, candidates, off, phase, tests: b.tests + 1, found: f, ok: k, likely: b.likely, at: b.at, prev: b } })
   // halve the rest, or test the last mod; a setup that already played fine is never repeated, so reproduce turns the last one on
   const search = (rest: string[], f: string[], k: string[], hit: boolean): Decision => {
     if (rest.length > 1) return run('halve', rest, split(rest, b.likely), f, k)
@@ -145,7 +153,7 @@ const mismatched = (now: Mod[], b: Bisect, off: string[]) => {
 /** Is the mod setup on disk the one this test needs? The answer only means something then. Null when it is. */
 export async function verify(b: Bisect) {
   let now: Mod[]
-  try { now = await completeList() } catch (e) { return `The mod list could not be read: ${String(e)}` }
+  try { now = await completeList(b) } catch (e) { return `The mod list could not be read: ${String(e)}` }
   const hand = mismatched(now, b, testOff(b))
   const changed = drift(now, b) ?? (hand ? `${hand === 1 ? '1 mod was' : `${hand} mods were`} switched by hand.` : null)
   return changed && `Your mods changed during this test: ${changed} Stop and restore mods, then start testing again.`
@@ -159,16 +167,21 @@ const serial = <A extends unknown[], R>(fn: (...a: A) => Promise<R>) => (...a: A
   return run
 }
 
-async function apply(d: KeepDeps, b: Bisect, off: string[], strict: boolean) {
+async function planSwitch(b: Bisect, off: string[], strict: boolean) {
   const want = new Map(b.start.map(p => [stem(p), true]))
   for (const p of off) want.set(stem(p), false)
   let now: Mod[]
-  try { now = await completeList() } catch (e) { return `The mod list could not be read: ${String(e)}` }
+  try { now = await completeList(b) } catch (e) { return `The mod list could not be read: ${String(e)}` }
   const twice = duplicates(now, b.start)
   if (twice.length) return `${twice.join(', ')} ${twice.length === 1 ? 'is' : 'are'} in the mods folder twice, once on and once off. Delete the extra copy, then try again.`
   const changed = strict ? drift(now, b) : null
   if (changed) return `Your mods changed during this test: ${changed} Stop and restore mods, then start testing again.`
-  const refused = await flipAll(now.filter(m => want.has(stem(m.path)) && (m.enabled !== false) !== want.get(stem(m.path))))
+  return now.filter(m => want.has(stem(m.path)) && (m.enabled !== false) !== want.get(stem(m.path)))
+}
+
+async function apply(d: KeepDeps, plan: Mod[] | string) {
+  if (typeof plan === 'string') return plan
+  const refused = await flipAll(plan)
   await d.reload()
   return refused
 }
@@ -181,13 +194,15 @@ export const gameOpen = async (d: KeepDeps) => {
   return running
 }
 
-/** saves the move first, so a restart mid-switch knows how to put mods back; a refusal returns to the from test */
+/** Read the entire folder before saving anything. Save before the first switch so a restart can undo it. */
 async function goTo(d: KeepDeps, from: Bisect | null, to: Bisect) {
+  const plan = await planSwitch(to, testOff(to), true)
+  if (typeof plan === 'string') { d.alert.warning('Nothing changed', plan); return null }
   if (!save(to)) { d.alert.warning('Nothing changed', 'The test could not be saved, so no mods were switched.'); return null }
-  const refused = await apply(d, to, testOff(to), true)
+  const refused = await apply(d, plan)
   if (!refused) return to
   // the saved run goes back only when the files did too: otherwise it stays, so Stop and restore mods can still fix them
-  const now = await completeList().catch(() => null)
+  const now = await completeList(to).catch(() => null)
   const back = now && mismatched(now, to, from ? testOff(from) : []) === 0
   if (back) save(from)
   d.alert.warning(back ? 'Nothing changed' : 'Some mods did not switch', back ? refused : `${refused} Stop and restore mods to put them all back.`)
@@ -200,7 +215,7 @@ export const resumeBisect = serial(async (d: KeepDeps, b: Bisect): Promise<{ ref
   if (!saved || saved.restoring) return { refused: 'This test was already stopped.', changed: false }
   if (!(await verify(b))) return { changed: false }
   if (await gameOpen(d)) return { refused: 'Close the game, then reopen this.', changed: false }
-  const refused = await apply(d, b, testOff(b), true)
+  const refused = await apply(d, await planSwitch(b, testOff(b), true))
   return { refused: refused ?? undefined, changed: true }
 })
 
@@ -212,7 +227,8 @@ export const startBisect = serial(async (d: KeepDeps, mods: Mod[], likely?: stri
   const on = suspects(mods).map(m => m.path)
   if (!on.length) { d.alert.warning('No mods are on', 'Turn on the mods you played with when it crashed, then try again.'); return null }
   if (await gameOpen(d)) return null
-  return goTo(d, null, { ...firstTest(on, likely?.filter(p => on.includes(p))), at: Date.now() })
+  const root = await invoke<string>('get_game_path')
+  return goTo(d, null, { ...firstTest(on, likely?.filter(p => on.includes(p))), root, at: Date.now() })
 })
 
 /** One answer: the next test, or the outcome with every mod already back as it was. Null when nothing changed. */
@@ -258,15 +274,15 @@ function missingMods(now: Mod[], start: string[]) {
 
 export const restoreBisect = serial((d: KeepDeps, b: Bisect) => restore(d, b))
 async function restore(d: KeepDeps, b: Bisect) {
-  if (await gameOpen(d)) return null
-  // A restart during restoration must never reapply the test's off list.
-  if (!b.restoring && !save({ ...b, restoring: true, prev: undefined })) {
+  // Save a diagnosis before checking the game again. A failed check must not lose the last answer.
+  if (!b.restoring && !save({ ...b, restoring: true, prev: b.outcome ? b.prev : undefined })) {
     d.alert.warning('Could not save the restore request', 'No mods changed. Free up some storage and try again.')
     return null
   }
-  const refused = await apply(d, b, [], false)
+  if (await gameOpen(d)) return null
+  const refused = await apply(d, await planSwitch(b, [], false))
   if (refused) { d.alert.warning('Mods not restored yet', refused); return null }
-  const now = await completeList().catch(() => null)
+  const now = await completeList(b).catch(() => null)
   if (!now || duplicates(now, b.start).length || mismatched(now, b, [])) {
     d.alert.warning('Could not verify the restored mods', 'Check the mods folder and try again.')
     return null
@@ -282,6 +298,7 @@ async function restore(d: KeepDeps, b: Bisect) {
 }
 
 if (import.meta.env.DEV) {
+  console.assert(inFolder('C:/Game/~mods/', ['C:\\Game\\~mods\\sub\\a.pak']) && !inFolder('C:/Game/~mods', ['C:/Game/~mods2/a.pak']), 'saved test folder boundary')
   const mods = Array.from({ length: 30 }, (_, i) => `m${i}.pak`)
   console.assert(missingMods([{ path: 'a.pak' }], ['a.pak', 'b.pak']).join() === 'b.pak', 'report missing mods after restoring the others')
   console.assert(halve(['a', 'b', 'c']).join('|') === 'a,b|c', 'odd counts keep the bigger half on')

@@ -2446,9 +2446,9 @@ html[data-motion="off"] .t-matrix i { animation: none; opacity: 0.6; }
 .crs-summary[aria-expanded="true"] .su-caret { transform: rotate(90deg); }
 .crs-summary .rd-name { font-size: var(--fs-group); font-weight: 600; }
 .clue-tag { --clue: #f5a524; display: inline-flex; gap: 4px; align-items: center; padding: 4px 8px; border-radius: 6px; color: color-mix(in srgb, var(--clue) 82%, var(--text-primary)); background: color-mix(in srgb, var(--clue) 10%, transparent); font-size: var(--fs-small); font-weight: 600; }
-.clue-tag[data-kind="File match"] { --clue: #44cfdb; }
-.clue-tag[data-kind="Graphics"] { --clue: #81b4ff; }
-.clue-tag[data-kind="Memory"] { --clue: #bb98ff; }
+.clue-tag[data-kind="File match"] { --clue: #f4cd4b; }
+.clue-tag[data-kind="System"] { --clue: #ff7279; }
+.clue-tag[data-kind="Unknown"] { --clue: var(--text-secondary); }
 .clue-tag[data-kind="Software"] { --clue: #ec8bbf; }
 [data-theme="light"] .clue-tag { color: color-mix(in srgb, var(--clue) 40%, black); }
 .crs-row .rd-text { margin: 8px 0 0; gap: 4px; line-height: 1.45; }

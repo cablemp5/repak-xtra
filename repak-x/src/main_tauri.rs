@@ -818,13 +818,21 @@ fn watch_mods_folder(window: &Window, game_path: &Path, watcher_state: &WatcherS
     }
 }
 
+// A complete scan of a different folder cannot tell us which test files are missing.
+fn crash_test_mods(state: &Arc<Mutex<AppState>>, expected: &Path) -> Result<Vec<ModEntry>, String> {
+    let root = state.lock().unwrap().game_path.clone();
+    if root != expected {
+        return Err(format!("Select the original mods folder in Settings > General, then try again: {}", expected.display()));
+    }
+    let (mods, _) = walk_mods(state, &root, None, &|_| (), &|| false, true)?;
+    if state.lock().unwrap().game_path != root { return Err("The mods folder changed. Try again.".into()); }
+    Ok(mods)
+}
+
 #[tauri::command]
-async fn get_pak_files(updater_list: Option<bool>, require_complete: Option<bool>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Vec<ModEntry>, String> {
-    if require_complete == Some(true) {
-        let root = state.lock().unwrap().game_path.clone();
-        let (mods, _) = walk_mods(state.inner(), &root, None, &|_| (), &|| false, true)?;
-        if state.lock().unwrap().game_path != root { return Err("The mods folder changed. Try again.".into()); }
-        return Ok(mods);
+async fn get_pak_files(updater_list: Option<bool>, test_root: Option<PathBuf>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Vec<ModEntry>, String> {
+    if let Some(expected) = test_root {
+        return crash_test_mods(state.inner(), &expected);
     }
     let stop = xtra_vfx::list_stop();
     list_mods(state.inner(), &|_| (), &|| updater_list == Some(true) && stop()) // repakxtra
@@ -4546,6 +4554,17 @@ mod list_mods_tests {
         v
     }
     const HAT: &str = "zzListHat_9999999_P.pak";
+
+    #[test]
+    fn crash_recovery_rejects_a_different_readable_folder() {
+        let r = Renamed::new();
+        let other = r.mods.with_extension("other");
+        std::fs::create_dir(&other).unwrap();
+        r.state.lock().unwrap().game_path = other;
+        assert!(matches!(crash_test_mods(&r.state, &r.mods), Err(e) if e.contains("original mods folder")));
+        r.state.lock().unwrap().game_path = r.mods.clone();
+        assert_eq!(names(&crash_test_mods(&r.state, &r.mods).unwrap()), [HAT]);
+    }
 
     #[test]
     fn crash_recovery_rejects_an_incomplete_walk() {
