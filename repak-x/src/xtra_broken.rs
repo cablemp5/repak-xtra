@@ -151,10 +151,15 @@ static MARKS: Mutex<Option<HashMap<PathBuf, Found>>> = Mutex::new(None);
 static UNNAMED: std::sync::LazyLock<Mutex<HashMap<(PathBuf, Stamp, String), Option<crate::xtra_uat_cli::Listing>>>> = std::sync::LazyLock::new(Default::default);
 
 fn repeated_partial(key: (PathBuf, Stamp, String), rows: &crate::xtra_uat_cli::Listing) -> bool {
-    use std::collections::hash_map::Entry;
-    match UNNAMED.lock().unwrap_or_else(|e| e.into_inner()).entry(key) {
-        Entry::Vacant(first) => { first.insert(Some(rows.clone())); false }
-        Entry::Occupied(mut seen) => seen.get_mut().take().as_ref() == Some(rows) && partial_classes(rows),
+    let mut seen = UNNAMED.lock().unwrap_or_else(|e| e.into_inner());
+    if !partial_classes(rows) {
+        seen.remove(&key);
+        return false;
+    }
+    match seen.get(&key) {
+        Some(None) => false,
+        Some(Some(previous)) if previous == rows => { seen.insert(key, None); true }
+        _ => { seen.insert(key, Some(rows.clone())); false }
     }
 }
 
@@ -200,7 +205,7 @@ fn read_marks<M: Send>(todo: &[&PathBuf], may_run: impl Fn() -> bool + Sync, rea
 /// (xtra_uat_cli.rs). One that has to wait keeps the marks found before for the same file. `unread`: no marks are known
 /// at all, so no verdict can be given for it yet. `asked`: every mod of this check, `mods_dir`: the library, whose waiting
 /// mods keep the scan open.
-fn class_marks_of(app: &tauri::AppHandle, paks: &Path, mods_dir: &Path, game: &str, asked: &[PathBuf], utocs: &[PathBuf], stop: &(dyn Fn() -> bool + Sync)) -> (HashMap<PathBuf, Marks>, HashSet<PathBuf>) {
+fn class_marks_of(app: &tauri::AppHandle, paks: &Path, mods_dir: &Path, (game, build): (&str, &str), asked: &[PathBuf], utocs: &[PathBuf], stop: &(dyn Fn() -> bool + Sync)) -> (HashMap<PathBuf, Marks>, HashSet<PathBuf>) {
     use rayon::prelude::*;
     // one pass at a time: the Library's and the Mod Updater's checks at once would list everything twice
     static READING: Mutex<()> = Mutex::new(());
@@ -217,8 +222,8 @@ fn class_marks_of(app: &tauri::AppHandle, paks: &Path, mods_dir: &Path, game: &s
         // read to its end, and one class has no name (a tool that failed gives nothing)
         // (one where no class has a name is the tool's: the game's script objects could not be read)
         if let Some(rows) = read.as_ref().filter(|l| !crate::xtra_uat_cli::classes_named(l) && !crate::xtra_uat_cli::unsure(l) && l.iter().any(|(_, c, m)| m.is_empty() && !c.is_empty() && !c.to_ascii_lowercase().contains("unknown"))) {
-            if repeated_partial((u.to_path_buf(), at.clone(), game.to_string()), rows) && at == crate::xtra_uat_cli::files_of(u) && build_key(&game_containers(paks)) == game {
-                if let Some(files) = at { crate::xtra_uat_cli::remember_partial(u, game, files, rows); }
+            if repeated_partial((u.to_path_buf(), at.clone(), build.to_string()), rows) && at == crate::xtra_uat_cli::files_of(u) && crate::xtra_vfx::build_hash(paks).as_deref() == Some(build) {
+                if let Some(files) = at { crate::xtra_uat_cli::remember_partial(u, build, files, rows); }
             }
         }
         Some(read.and_then(told).and_then(marks_in))
@@ -2008,14 +2013,15 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
                 let emote = details.files.iter().any(|f| is_package(f) && is_animation(&match_key(f)));
                 if !emote {
                     let files = crate::xtra_uat_cli::files_of(&utoc);
-                    if files.as_ref().is_some_and(|f| crate::xtra_uat_cli::partial(&utoc, f, &game_key))
-                        || UNNAMED.lock().unwrap_or_else(|e| e.into_inner()).get(&(utoc.clone(), files, game_key.clone())).is_some_and(Option::is_none) { return None; }
+                    // Partial answers depend on the script objects in global.ucas, even after a same-size replacement.
+                    if files.as_ref().is_some_and(|f| crate::xtra_uat_cli::partial(&utoc, f, &build))
+                        || UNNAMED.lock().unwrap_or_else(|e| e.into_inner()).get(&(utoc.clone(), files, build.clone())).is_some_and(Option::is_none) { return None; }
                 }
                 Some(utoc)
             })
             .collect();
         let asked: Vec<PathBuf> = mod_paths.iter().filter_map(|p| selected_toc(Path::new(p)).ok()).collect();
-        let (marked, unread) = class_marks_of(&app, &paks, &mods_dir, &game_key, &asked, &with_classes, &stop);
+        let (marked, unread) = class_marks_of(&app, &paks, &mods_dir, (&game_key, &build), &asked, &with_classes, &stop);
         // of a mod without animations only what this very game's listing says: an emote keeps its badge while the listing waits
         // stale only of an animation mod, as main lists only those: proven on emote notifies only (uassettool-patches 0027). Of
         // any other mod a stale package says nothing, and neither do its other marks: the Mod Updater would fail on the stale one
@@ -2188,7 +2194,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
             }
         }
         // textures the game cannot read, from the preview kit's texture check (xtra_viewer.rs): Broken, over a weaker verdict
-        for (path, reason) in crate::xtra_viewer::texcheck_reasons(&mod_paths) {
+        for (path, reason) in crate::xtra_viewer::texcheck_reasons(&mod_paths, &game_key) {
             match verdicts.iter_mut().find(|v| v.path == path) {
                 Some(v) if v.kind == "broken" => {}
                 Some(v) => *v = Verdict { path, kind: "broken", reason, stale_niagara: 0, usmap_wait: 0, off_only: false, crash: false },
@@ -2706,6 +2712,11 @@ mod tests {
         let key = (PathBuf::from("partial.utoc"), None, String::from("test"));
         let rows = vec![row("SkeletalMesh", ""), row("unknown", "")];
         assert!(!repeated_partial(key.clone(), &rows));
+        for class in ["Texture2D", "", "SkeletalMesh"] {
+            let other = vec![row(class, ""), row("unknown", "")];
+            assert!(!repeated_partial(key.clone(), &other));
+            assert!(!UNNAMED.lock().unwrap().get(&key).is_some_and(Option::is_none));
+        }
         assert!(repeated_partial(key.clone(), &rows));
         assert!(!repeated_partial(key, &rows));
     }
