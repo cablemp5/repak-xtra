@@ -179,10 +179,13 @@ export async function finishInstallLoadout(installed: Installed[], alert: Return
   const id = early?.id ?? crypto.randomUUID()
   const previewAlias: [string, string] | undefined = early && landedFile && nameKey(early.path) !== nameKey(landedFile.path)
     ? [nameKey(early.path), nameKey(landedFile.path)] : undefined
-  writeLoadouts([...readLoadouts(), { id, name: job.name, label: job.label || 'Other', scope: keys, on: keys, previewAlias }])
+  const existing = readLoadouts()
+  writeLoadouts([...existing, { id, name: job.name, label: job.label || 'Other', scope: keys, on: keys, previewAlias }])
   const missing = landed.filter(l => !found(l)).length
-  // the end of an install: one click to the new loadout's page (its switch, mods and preview)
-  alert.success(`Loadout ${job.name} created`, `${keys.length} mod${keys.length === 1 ? '' : 's'}${missing ? `. ${missing} could not be found` : ''}.${job.preview && !early ? ' Generating its preview.' : ''}`,
+  if (!existing.length && !missing && installed.length && onDisk.every(m => m.enabled)) {
+    openLoadout(id)
+    alert.success(`${job.name} installed`, 'Your loadout is on. You can switch it off here.')
+  } else alert.success(`Loadout ${job.name} created`, `${keys.length} mod${keys.length === 1 ? '' : 's'}${missing ? `. ${missing} could not be found` : ''}.${job.preview && !early ? ' Generating its preview.' : ''}`,
     { duration: 10000, action: { label: 'Open', onClick: () => openLoadout(id) } })
   if (!job.preview) return
   const render = async () => {

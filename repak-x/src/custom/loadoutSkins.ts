@@ -36,6 +36,20 @@ export function skinLooks(d: SkinDetails) {
   return skins
 }
 
+export function outfitHint(details: (SkinDetails | undefined)[]) {
+  const looks = new Set<string>()
+  for (const d of details) {
+    if (!d || d.files_partial) return
+    for (const id of skinLooks(d)) looks.add(id)
+  }
+  if (looks.size !== 1) return
+  const [id] = looks
+  const outfit = id && shownNames.get(id)
+  if (!outfit) return
+  const [hero, ...skin] = outfit.split(' - ')
+  return `In Marvel Rivals, equip the ${skin.join(' - ')} outfit for ${hero}.`
+}
+
 export function looksOf(mods: { path: string; enabled?: boolean }[], details: Record<string, SkinDetails | undefined>, loadout: { on: string[] }) {
   const on = new Set(loadout.on.map(canonKey))
   const skins = new Set<string>()
@@ -50,6 +64,8 @@ if (import.meta.env.DEV) {
   const mesh = { character_name: 'Black Panther', files: ['Marvel/Content/Marvel/Characters/1026/1026300/Meshes/SK_panther.uasset'], category: 'Mesh' }
   const material = { character_name: 'Black Panther', files: ['../../../Marvel/Content/Marvel/characters/1026/1026300/Materials/MI_suit.uasset'], category: 'Material' }
   const other = { files: ['Marvel\\Characters\\1026\\1026001\\Textures\\T_suit.uasset'] }
+  console.assert(outfitHint([other]) === 'In Marvel Rivals, equip the Default outfit for Black Panther.', 'known outfit on a single skin')
+  console.assert(!outfitHint([mesh, other]) && !outfitHint([{ character_name: 'Black Panther' }]) && !outfitHint([{ ...other, files_partial: true }]), 'no outfit guess for a bundle, hero alone, or partial scan')
   const overlap = (a: SkinDetails, b: SkinDetails) => [...skinLooks(a)].some(s => skinLooks(b).has(s))
   console.assert(overlap(mesh, material), 'same skin conflicts even with bare hero labels and material category')
   console.assert(!overlap(mesh, other), 'different skins of the same hero do not conflict')
