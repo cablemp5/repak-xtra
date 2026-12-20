@@ -114,7 +114,7 @@ for (const outcome of ['ready', 'failed', 'replaced']) {
 }
 
 const names = new Set(`queue active generatingWithBlender batchDone run runPaths version listeners notify subscribe current leftArmed leftSaved leftPending LEFT_KEY
-readLeft unfinished saveLeft armLeft running generatePreviews refuse start startNext finish stop usePreviewFailureToast
+readLeft unfinished saveLeft armLeft running generatePreviews refuse start startNext finish stopVersion stop usePreviewFailureToast
 resuming retryAt tries RETRY_MS TRIES retryLater launched asking earlyDone gaveUp batchStart settle
 REDRAW_AFTER_MS REDRAW_RETRY_MS redrawWanted redrawTried redrawArmed redrawAt redrawTimer redrawIfOlderLook nextRedraw redrawRefused`.split(/\s+/))
 const declarations = ast.statements.filter(n => names.has(n.name?.text) || n.declarationList?.declarations.some(d => names.has(d.name.text)))
