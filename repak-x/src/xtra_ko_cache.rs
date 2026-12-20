@@ -1,51 +1,14 @@
-//! repakxtra: keep decoded stock prompts beside the app's other caches, with the old temporary copies still readable.
+//! repakxtra: reuse decoded stock prompts within the current temporary generation.
 use std::path::{Path, PathBuf};
 
-pub(super) fn root() -> PathBuf {
-    let dir = if cfg!(test) { std::env::temp_dir().join("repakxtra-test-ko") } else { crate::app_dir() };
-    dir.join("ko")
-}
-
-fn roots(dir: &Path, keep: &Path) -> [PathBuf; 2] {
-    let generation = dir.file_name().expect("a game and mappings key");
-    [keep.join(generation).join("hero"), dir.join("hero")]
-}
-
 pub(super) fn entries(dir: &Path) -> impl Iterator<Item = PathBuf> {
-    roots(dir, &root()).into_iter()
-        .flat_map(|p| std::fs::read_dir(p).into_iter().flatten().flatten())
+    std::fs::read_dir(dir.join("hero")).into_iter().flatten().flatten()
         .map(|e| e.path()).filter(|p| p.join(".done").is_file())
 }
 
 pub(super) fn saved(dir: &Path, stem: &str, widget: &str) -> Option<PathBuf> {
-    find(&roots(dir, &root()), stem, widget)
-}
-
-fn find(dirs: &[PathBuf], stem: &str, widget: &str) -> Option<PathBuf> {
-    dirs.iter().map(|d| d.join(stem)).find(|p| p.join(".done").is_file() && p.join("json").join(format!("{widget}.json")).is_file())
-}
-
-fn sweep(keep: &Path, current: &Path) {
-    for entry in std::fs::read_dir(keep).into_iter().flatten().flatten() {
-        let name = entry.file_name();
-        let hex = |s: &str| s.len() == 16 && s.bytes().all(|b| b.is_ascii_hexdigit());
-        if name.to_string_lossy().split_once('-').is_some_and(|(game, map)| hex(game) && hex(map))
-            && entry.path() != current && entry.file_type().is_ok_and(|t| t.is_dir()) {
-            let _ = std::fs::remove_dir_all(entry.path());
-        }
-    }
-}
-
-/// The writer holds ONE. Keep just this game and mappings generation, like the temporary cache.
-pub(super) fn destination(dir: &Path, stem: &str) -> PathBuf {
-    let keep = root();
-    let [current, old] = roots(dir, &keep);
-    if let Err(e) = std::fs::create_dir_all(&current) {
-        log::warn!("Could not keep decoded KO prompts, using temporary storage: {e}");
-        return old.join(stem);
-    }
-    sweep(&keep, current.parent().unwrap());
-    current.join(stem)
+    let base = dir.join("hero").join(stem);
+    (base.join(".done").is_file() && base.join("json").join(format!("{widget}.json")).is_file()).then_some(base)
 }
 
 /// Stock files in the same generation have the same mappings and game inputs. Never share a mod's output.
@@ -121,30 +84,18 @@ mod tests {
     }
 
     #[test]
-    fn a_kept_prompt_survives_temp_cleanup_and_only_complete_prompts_win() {
+    fn only_complete_prompts_in_the_same_generation_are_reused() {
         let d = tempfile::tempdir().unwrap();
-        let keep = d.path().join("data/ko");
-        let temp = d.path().join("temp/0000000000000001-0000000000000002");
-        let paths = roots(&temp, &keep);
-        let [new, old] = paths.clone().map(|p| p.join("W"));
-        let cached = || find(&paths, "W", "W");
+        let base = d.path().join("hero/W");
+        std::fs::create_dir_all(base.join("json")).unwrap();
+        let cached = || saved(d.path(), "W", "W");
+        std::fs::write(base.join(".done"), "").unwrap();
         assert_eq!(cached(), None);
-        for dir in [&old, &new] {
-            std::fs::create_dir_all(dir.join("json")).unwrap();
-            std::fs::write(dir.join(".done"), "").unwrap();
-        }
-        std::fs::write(old.join("json/W.json"), "{}").unwrap();
-        assert_eq!(cached(), Some(old));
-        std::fs::write(new.join("json/W.json"), "{}").unwrap();
-        assert_eq!(cached(), Some(new.clone()));
-        std::fs::remove_dir_all(temp).unwrap();
-        assert_eq!(cached(), Some(new));
-        let other = keep.join("unrelated");
-        std::fs::create_dir_all(&other).unwrap();
-        sweep(&keep, paths[0].parent().unwrap());
-        assert!(cached().is_some());
-        sweep(&keep, &keep.join("0000000000000002-0000000000000002"));
+        std::fs::write(base.join("json/W.json"), "{}").unwrap();
+        assert_eq!(cached(), Some(base.clone()));
+        assert_eq!(saved(&d.path().join("next"), "W", "W"), None);
+        std::fs::remove_file(base.join(".done")).unwrap();
         assert_eq!(cached(), None);
-        assert!(other.exists());
+        assert_eq!(entries(d.path()).count(), 0);
     }
 }

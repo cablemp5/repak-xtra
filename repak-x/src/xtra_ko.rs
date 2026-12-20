@@ -18,8 +18,7 @@ const WIDGETS: &str = "Marvel/Content/Marvel/UI/Blueprints/Battle/Custom/";
 /// Serialize each cache separately. build_dir only sweeps folders of the same kind.
 static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 static LOGOS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-// Storage cleanup needs exclusive access, but reading a saved prompt can overlap a mod import.
-pub(crate) static PROMPTS: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
+static WIDGET_LIST: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn root() -> PathBuf {
     std::env::temp_dir().join("repak-x").join("ko")
@@ -30,8 +29,7 @@ pub(crate) fn paks(state: &State<'_, Arc<Mutex<AppState>>>) -> Result<PathBuf, S
     crate::xtra_broken::paks_dir(&mods).ok_or_else(|| "Set the game folder in Setup first.".to_string())
 }
 
-/// per game files (any part of any container rewritten, even to the same size), USMAP and `kind`, so other files never hand
-/// out stale results and two USMAPs never purge each other's folder. With the generation the reader must have opened.
+/// Keep one generation per kind. The caller holds that kind's lock through extraction and use.
 fn build_dir(paks: &Path, usmap: &str, kind: &str) -> (PathBuf, u64) {
     let (dir, g) = dir_of(paks, usmap, kind);
     sweep(&root(), &dir, kind);
@@ -40,7 +38,11 @@ fn build_dir(paks: &Path, usmap: &str, kind: &str) -> (PathBuf, u64) {
 
 fn sweep(root: &Path, dir: &Path, kind: &str) {
     if let Ok(entries) = std::fs::read_dir(root) {
-        for e in entries.flatten().filter(|e| e.path() != dir && e.file_name().to_string_lossy().starts_with("logos-") == kind.starts_with("logos-")) {
+        for e in entries.flatten() {
+            let name = e.file_name();
+            let name = name.to_string_lossy();
+            let owner = ["logos-", "widgets-"].into_iter().find(|prefix| name.starts_with(prefix)).unwrap_or("");
+            if owner != kind || e.path() == dir { continue; }
             let _ = std::fs::remove_dir_all(e.path());
         }
     }
@@ -170,7 +172,9 @@ async fn list_heroes(paks: &Path, usmap_path: &str) -> Result<Vec<KoHero>, Strin
     if let Some(list) = listed.filter(|l| !l.is_empty()) {
         return Ok(list);
     }
-    let dir = dir_of(paks, usmap_path, "").0.join("widgets");
+    // Extracting names uses no mappings. A mod import can sweep mapped prompts at the same time.
+    let _list = WIDGET_LIST.lock().await;
+    let dir = build_dir(paks, "", "widgets-").0;
     let done = dir.join(".done");
     if !done.exists() {
         let _ = std::fs::remove_dir_all(&dir);
@@ -230,7 +234,6 @@ pub async fn xtra_ko_load(window: Window, usmap_path: String, widget: String, st
     let paks = paks(&state)?;
     let stem = widget.rsplit('/').next().unwrap_or("widget").to_string();
     // a finished cache is only read, so it never waits for a mod's read under way
-    let _using_cache = PROMPTS.read().await;
     let dir = dir_of(&paks, &usmap_path, "").0;
     let cached = hero_cache::saved(&dir, &stem, &widget);
     let _one = if cached.is_some() { None } else { Some(ONE.lock().await) };
@@ -238,7 +241,7 @@ pub async fn xtra_ko_load(window: Window, usmap_path: String, widget: String, st
         Some(base) => (dir, base),
         None => {
             let dir = build_dir(&paks, &usmap_path, "").0;
-            let base = hero_cache::saved(&dir, &stem, &widget).unwrap_or_else(|| hero_cache::destination(&dir, &stem));
+            let base = dir.join("hero").join(&stem);
             (dir, base)
         }
     };
@@ -289,9 +292,8 @@ async fn decode_hero(base: &Path, widget: &str, usmap: &str, previous: &[PathBuf
 /// A file the editor made (a texture's PNG), as bytes. Only from its own folder.
 #[tauri::command]
 pub async fn xtra_ko_file(path: String) -> Result<tauri::ipc::Response, String> {
-    let _using_cache = PROMPTS.read().await;
     let p = PathBuf::from(&path);
-    let inside = p.canonicalize().is_ok_and(|p| [root(), hero_cache::root()].iter().any(|r| r.canonicalize().is_ok_and(|r| p.starts_with(r))));
+    let inside = p.canonicalize().is_ok_and(|p| root().canonicalize().is_ok_and(|r| p.starts_with(r)));
     if !inside {
         return Err("Not a KO Editor file".into());
     }
@@ -684,7 +686,6 @@ async fn ready(dir: &Path, usmap: &str) {
 /// At launch and before a KO mod's likely preview, so its read finds the converter readied
 pub(crate) async fn ready_converter(paks: &Path) {
     let Some(usmap) = crate::vfx_updater::commands::saved_usmap_path() else { return };
-    let _using_cache = PROMPTS.read().await;
     ready(&dir_of(paks, &usmap, "").0, &usmap).await
 }
 
@@ -696,7 +697,6 @@ pub async fn xtra_ko_ready(state: State<'_, Arc<Mutex<AppState>>>) -> Result<(),
 }
 
 async fn read_mod(paks: Result<PathBuf, String>, usmap_path: &str, mod_path: &str, colors_only: Option<bool>) -> Result<Option<KoMod>, String> {
-    let _using_cache = PROMPTS.read().await;
     let _one = ONE.lock().await;
     let Some((utoc, assets)) = mod_assets(mod_path).await else { return Ok(None) };
     if !is_ko_only(&assets) {
@@ -800,6 +800,22 @@ mod tests {
         needed.insert("Marvel/Content/UI/B".into());
         assert!(!all_cached(&needed, &cached));
         assert!(all_cached(&Default::default(), &std::collections::HashMap::<String, ()>::new()));
+    }
+
+    #[test]
+    fn importing_with_new_mappings_preserves_active_widget_extraction() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path();
+        let widgets = root.join("widgets-current");
+        let prompt = root.join("new-mappings");
+        for dir in [&widgets, &prompt] { std::fs::create_dir(dir).unwrap(); }
+        let file = widgets.join("active.uasset");
+        std::fs::write(&file, "active").unwrap();
+        sweep(root, &prompt, "");
+        sweep(root, &root.join("logos-current"), "logos-");
+        assert!(file.is_file());
+        sweep(root, &root.join("widgets-next"), "widgets-");
+        assert!(!widgets.exists() && prompt.exists());
     }
 
     #[test]
