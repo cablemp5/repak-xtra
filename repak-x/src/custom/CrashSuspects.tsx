@@ -101,7 +101,18 @@ const replacedAfter = (m: Mod, crashTime?: number) => Boolean(crashTime && m.mod
 /** a comma ends the reason's opening unless a count follows, so a list stays whole; the row's ellipsis cuts a long one */
 export const shortWhy = (label: string, reason: string) => { const head = reason.split(/[.:(]|, (?!(?:and )?\d)/)[0].trim(); return head ? `${label}. ${head}` : label }
 
-/** The UECC folder's name, the id the crash's history and log are read by. */
+function guidance(suspects: Suspect[] | null, place: ReturnType<typeof crashPlace>, failed: boolean) {
+  return suspects === null ? 'Checking the report…'
+    : place?.notMods ? place.text
+    : failed ? 'Could not check the game file. Try again or test mods in groups.'
+    : !suspects.length ? 'No matching mods found. Test mods in groups to narrow down the cause.'
+    : !suspects.some(s => s.mod.enabled) ? 'The matching mods are already off. Try launching Rivals again.'
+    : suspects.some(s => s.tier === 'asset' && s.mod.enabled) ? 'Turn off the mods that replace the file in the report, then retry.'
+    : suspects.some(s => s.tier === 'asset') ? 'The mods that replace this file are already off. Try the other matches one at a time.'
+    : 'These are possible matches. Turn off one at a time and retry the same action in Rivals.'
+}
+
+/** Use the same folder as the dialog so an older crash cannot explain a newer one. */
 export async function crashSummary(p: CrashPayload) {
   const id = crashId(p.crash_folder)
   const facts = id ? await invoke<CrashFacts | null>('xtra_crash_by_id', { id }).catch(() => null) : null
@@ -119,7 +130,7 @@ export default function CrashSuspects({ deps, mods, details, heroes }: {
   const [crash, setCrash] = useState<{ payload: CrashPayload; previous: boolean } | null>(null)
   const [suspects, setSuspects] = useState<Suspect[] | null>(null)
   // atCrash: the mods on when it crashed are known (else the mods on now), place: where it crashed when not the game's code
-  const [ctx, setCtx] = useState<{ atCrash: boolean; place: string | null; time?: number; log?: Summary | null }>({ atCrash: false, place: null })
+  const [ctx, setCtx] = useState<{ atCrash: boolean; place: ReturnType<typeof crashPlace>; time?: number; log?: Summary | null }>({ atCrash: false, place: null })
   const [failed, setFailed] = useState(false)
   const [picked, setPicked] = useState<Set<string>>(new Set())
   const [busy, setBusy] = useState(false)
@@ -161,7 +172,7 @@ export default function CrashSuspects({ deps, mods, details, heroes }: {
       if (!live) return
       const s = found.rows
       const place = crashPlace(facts)
-      setCtx({ atCrash: Boolean(keys), place: place?.text ?? null, time, log })
+      setCtx({ atCrash: Boolean(keys), place, time, log })
       setFailed(found.failed)
       setSuspects(s)
       // a crash outside the game's code pre-checks only mods holding the crashed file, skipping any turned off or replaced since
@@ -184,12 +195,7 @@ export default function CrashSuspects({ deps, mods, details, heroes }: {
   const unsaved = 'No mod list was saved at the crash. Matches use the mods enabled now.'
   // every row already off: nothing to turn off, the way out is Close (and the test)
   const canTurnOff = Boolean(suspects?.some(s => s.mod.enabled))
-  const next = suspects === null ? 'Checking the report…'
-    : ctx.place || (failed ? 'Could not check the game file. Try again or test mods in groups.'
-      : !suspects.length ? 'No matching mods found. Test mods in groups to narrow down the cause.'
-      : !canTurnOff ? 'The matching mods are already off. Try launching Rivals again.'
-      : suspects[0]?.tier === 'asset' ? 'Start with mods that replace the file Rivals was loading. Turn those off and retry.'
-      : 'These are possible matches. Turn off one at a time and retry the same action in Rivals.')
+  const next = guidance(suspects, ctx.place, failed)
   return (<>{bisect}
     <div className="modal-overlay" onClick={close}>
       <motion.div className="modal-content cs-modal" role="dialog" aria-modal="true" aria-label="Crash suspects" onClick={e => e.stopPropagation()}
@@ -204,6 +210,7 @@ export default function CrashSuspects({ deps, mods, details, heroes }: {
           <button className="modal-close" onClick={close} aria-label="Close">×</button>
         </div>
         <div className="modal-body cs-body">
+          {ctx.place && !ctx.place.notMods && <p className="cs-note">{ctx.place.text}</p>}
           {suspects === null
             ? <p className="cs-note">Looking through the mods that are on…</p>
             : suspects.length === 0 ? null
@@ -211,7 +218,7 @@ export default function CrashSuspects({ deps, mods, details, heroes }: {
               : <>
 
                   {!ctx.atCrash && <p className="cs-note">{unsaved}</p>}
-                  {failed && ctx.place && <p className="cs-note">The mods that hold the crashed file or change its hero could not be checked just now. Open this again to check them.</p>}
+                  {failed && ctx.place?.notMods && <p className="cs-note">The mods that replace the reported file or change its hero could not be checked just now. Open this again to check them.</p>}
                   {suspects.every(s => s.tier === 'hero') && <p className="cs-note">Only hero matches came up. These mods change the hero the crash names, which makes them less likely the cause.</p>}
                   {grouped(suspects).map(g => (
                     <section key={g.title} className="cs-group" aria-label={g.title}>
@@ -299,6 +306,11 @@ if (import.meta.env.DEV) {
     'b.pak': { character_id: '', files: ['Marvel/Content/Marvel/Characters/1026/1026001/Meshes/SK_1026_1026001.uasset', 'Marvel/Content/Marvel/Characters/1011/1011001/Meshes/SK_1011.uasset'] },
     'c.pak': { character_id: '1011' },
   }
+  const asset: Suspect = { tier: 'asset', mod: { path: 'a', enabled: true }, reason: 'file' }
+  const off = { ...asset, mod: { path: 'a', enabled: false } }
+  console.assert(guidance([off, { ...asset, tier: 'hero' }], null, false).includes('already off'), 'never ask to disable an inactive file match')
+  console.assert(guidance([asset], crashPlace({ faulting_class: 'Windows' }), false).includes('replace'), 'a Windows frame does not outweigh a file match')
+  console.assert(guidance([asset], crashPlace({ oom: true }), false).includes('memory'), 'memory guidance takes priority')
   const s = heroSuspects(on, details, heroes, '1026')
   console.assert(s.map(x => x.mod.path).join() === 'a.pak,b.pak' && s[0].reason === 'Black Panther', 'hero suspects: own id and multi-hero files', s)
   console.assert(heroSuspects(on, details, heroes, '9999').length === 0, 'an unknown hero id names no suspects')

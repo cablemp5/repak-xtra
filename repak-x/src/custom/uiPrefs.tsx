@@ -8,7 +8,7 @@ import type { useAlert } from '../components/AlertHandler'
 import { MotionGlobalConfig } from 'framer-motion'
 import Checkbox from '../components/ui/Checkbox'
 import { SOUND_PACKS, type ThemeName, cue, setSoundOn, setSoundPack, soundPackOf, unlockSound } from './sounds'
-import { savedItem } from './storageCarryOver'
+import { carryOver, savedItem } from './storageCarryOver'
 import ConfirmRow from './ConfirmRow'
 import { BUILD } from './version'
 
@@ -137,9 +137,8 @@ window.addEventListener('storage', e => { if (e.key?.startsWith('repakxtra.')) {
 // Animations not chosen yet: every window follows a Windows change while it runs (this module lives as long as the window)
 reduceQuery?.addEventListener('change', () => { apply(); listeners.forEach(l => l()) })
 
-const update = (key: string, value: string | null) => {
-  if (value === null) localStorage.removeItem(key)
-  else localStorage.setItem(key, value)
+const update = (key: string, value: string) => {
+  localStorage.setItem(key, value)
   apply()
   listeners.forEach(l => l())
 }
@@ -310,7 +309,7 @@ function AutomaticMode({ pref, label, automatic, on, children }: {
     <h4>{label}</h4>
     <Options label={label} options={[saved === '1' || saved === '0' ? automatic : `${automatic} (${on ? 'on' : 'off'})`, 'On', 'Off']}
       selected={saved === '1' ? 1 : saved === '0' ? 2 : 0}
-      choose={i => update(pref, i === 0 ? null : i === 1 ? '1' : '0')} />
+      choose={i => update(pref, i === 0 ? 'system' : i === 1 ? '1' : '0')} />
     {children && <fieldset className="settings-motion-child" disabled={!on}>{children}</fieldset>}
   </div>
 }
@@ -481,6 +480,12 @@ const resetKeys = [
 ]
 export function resetUiPrefs() {
   for (const key of resetKeys) localStorage.removeItem(key)
+  // An old profile must not bring back a reset preference on the next launch.
+  for (const [key] of carryOver({ ...localStorage })) {
+    if (!resetKeys.includes(key)) continue
+    const on = key === SOUND_KEY || resolvePref(key.slice(storageKey('').length), null)
+    localStorage.setItem(key, key === MOTION_KEY ? 'system' : on ? '1' : '0')
+  }
   // An explicit choice also prevents the first-run renderer upgrade from taking over.
   localStorage.setItem(storageKey('blender-previews'), '0')
   void currentMonitor().then(m => {
@@ -494,6 +499,7 @@ if (import.meta.env.DEV) {
   console.assert(!resetKeys.includes(storageKey('auto-update')), 'general settings survive reset')
   console.assert(resetKeys.includes(storageKey('automatic-previews')), 'automatic previews reset')
   console.assert(resolvePref('automatic-previews', null) && !resolvePref('automatic-previews', '0'), 'automatic previews start on and respect off')
+  console.assert(resolveMotion('system', false) && !resolveMotion('system', true), 'System stays automatic after a previous Off')
   console.assert(resolveMotion(null, false) === true && resolveMotion(null, true) === false, 'unset Animations follows the OS reduce motion setting')
   console.assert(resolveMotion('1', true) === true && resolveMotion('0', false) === false, 'a saved 1 or 0 overrides the OS')
   console.assert(resolveMotion('junk', true) === false, 'an unknown saved value counts as System')

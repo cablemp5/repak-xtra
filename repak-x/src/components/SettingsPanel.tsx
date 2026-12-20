@@ -7,7 +7,7 @@ import RecentlyDeleted from '../custom/RecentlyDeleted' // repakxtra: Settings >
 import CrashReports from '../custom/CrashReports' // repakxtra: Settings > Crash reports
 import { ArchiveRestore, BookOpen, Bug, FileText, Folder, FolderOpen, GraduationCap, HardDrive, Keyboard, List, Palette, RefreshCw, RotateCcw, Settings, Settings2, TriangleAlert } from 'lucide-react' // repakxtra: one icon set, brand logos below stay
 import { useDialogFocus } from '../custom/dialogFocus' // repakxtra
-import { SettingsSearch, matches, pageKeywords, searchText, sectionMatches, useSettingsFilter } from '../custom/settingsSearch' // repakxtra: Settings search
+import { SettingsSearch, matches, pageKeywords, recoveryMatch, searchText, sectionMatches, useSettingsFilter } from '../custom/settingsSearch' // repakxtra: Settings search
 import { NeedsGalacta, useNeedsGalacta } from '../custom/galactaLock' // repakxtra
 import TailInput from './ui/TailInput'
 import ConfirmRow from '../custom/ConfirmRow' // repakxtra: Auto-detect asks before it replaces a saved folder
@@ -107,9 +107,11 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
   useSettingsFilter(contentRef, query, setMatchPages);
   // sidebar label matches take priority over body text (including unmounted pages like Recently deleted and Crash reports)
   const exactLabel = searching ? CATEGORIES.find(c => c.label.toLowerCase() === query.trim().toLowerCase())?.id : undefined;
-  const labelMatches = searching ? CATEGORIES.filter(c => matches(c.label + ' ' + (c.id === 'trash' || c.id === 'crashes' ? pageKeywords[c.id] : ''), query)).map(c => c.id) : [];
-  const matchedPages = searching ? [...new Set([...(exactLabel ? [exactLabel] : []), ...labelMatches, ...matchPages])] : [];
-  const labelOnlyMatches = searching ? CATEGORIES.filter(c => labelMatches.includes(c.id) && !matchPages.includes(c.id)) : [];
+  const labels = searching ? CATEGORIES.filter(c => matches(c.label, query)).map(c => c.id) : [];
+  const recovery = searching ? CATEGORIES.filter(c =>
+    (c.id === 'trash' || c.id === 'crashes') && recoveryMatch(c.id, query)).map(c => c.id) : [];
+  const matchedPages = searching ? [...new Set([...(exactLabel ? [exactLabel] : []), ...labels, ...recovery, ...matchPages])] : [];
+  const labelOnlyMatches = CATEGORIES.filter(c => matchedPages.includes(c.id) && !matchPages.includes(c.id));
   const shows = (id: CategoryId) => searching ? id !== 'trash' && id !== 'crashes' : activeCategory === id;
   const mark = (id: CategoryId) => searching && <span data-page={id} hidden />; // where a page starts, for the search
   const jump = useRef('')
@@ -229,7 +231,7 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
 
         <div className="settings-layout">
           <nav className="settings-sidebar" aria-label="Settings categories">
-            <SettingsSearch value={query} onChange={setQuery} onEnter={() => { if (matchedPages[0]) { jump.current = query.trim(); openPage(matchedPages[0] as CategoryId) } }} />{/* repakxtra */}
+            <SettingsSearch value={query} onChange={setQuery} onEnter={() => { if (matchedPages[0]) { jump.current = exactLabel ? '' : query.trim(); openPage(matchedPages[0] as CategoryId) } }} />{/* repakxtra */}
             {CATEGORIES.map(({ id, label, icon: Icon }) => (
               <button
                 key={id}
@@ -626,7 +628,7 @@ function ResetInterface({ onReset }: { onReset: () => void }) {
     <div className="setting-section">
       <h3>Reset</h3>
       <div className="setting-group">
-        <p className="setting-hint">Restores display, search, preview, and mod preferences. General settings, mods, and loadouts stay unchanged.</p>
+        <p className="setting-hint">Resets display, search, preview, and mod preferences. General settings, mods, and loadouts stay unchanged.</p>
         <div><button ref={btnRef} type="button" className="action-btn settings-reset-btn" onClick={() => setSure(true)}><RotateCcw size={15} aria-hidden="true" /> Reset Interface and Library to defaults</button></div>
         {sure && <ConfirmRow text="Reset every Interface and Library setting?" yes="Reset" onYes={() => { onReset(); close() }} onNo={close} />}
       </div>

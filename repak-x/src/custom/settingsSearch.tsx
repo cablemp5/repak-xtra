@@ -13,6 +13,11 @@ export const pageKeywords = {
   crashes: 'find the crashing mod crash reports folder game log troubleshoot',
 }
 
+// Generic words like "folder" and "loadouts" should find the live controls.
+export const recoveryMatch = (id: keyof typeof pageKeywords, query: string) =>
+  (id === 'trash' ? /\b(restore|recover|deleted|recycle|trash|undo)\b/i : /\b(crash|crashes|crashing|troubleshoot)\b/i).test(query)
+    && matches(pageKeywords[id], query)
+
 export const searchText = (el: HTMLElement) => [
   el.textContent, el.dataset.search, el.title, el.ariaLabel,
   ...Array.from(el.querySelectorAll('[title], [aria-label]'), e => [e.getAttribute('title'), e.getAttribute('aria-label')].join(' ')),
@@ -71,6 +76,7 @@ export function SettingsSearch({ value, onChange, onEnter }: { value: string; on
 }
 
 if (import.meta.env.DEV) {
-  console.assert(matches(pageKeywords.trash, 'restore loadouts') && matches(pageKeywords.crashes, 'crashing mod'), 'recovery actions are searchable without loading reports')
+  console.assert(recoveryMatch('trash', 'restore loadouts') && recoveryMatch('crashes', 'crashing mod'), 'recovery actions are searchable without loading reports')
+  console.assert(!recoveryMatch('trash', 'loadouts') && !recoveryMatch('crashes', 'folder'), 'ordinary searches do not jump to recovery pages')
   console.assert(matches('Hold to delete (2 s)', 'delete hold') && !matches('Hold to delete', 'delete mods') && matches('Anything', '  '), 'settings search words')
 }

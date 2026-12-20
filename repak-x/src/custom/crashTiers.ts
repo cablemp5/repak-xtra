@@ -11,7 +11,7 @@ export const ordered = <T extends { tier: Tier }>(rows: T[]): T[] => [...rows].s
 
 /** the heading over a group of suspects; hero is the name when known, otherSkin when the crash names a skin */
 export function reasonFor(tier: Tier, hero?: string, otherSkin = false): string {
-  if (tier === 'asset') return 'Has the crashed file'
+  if (tier === 'asset') return 'Replaces the reported file'
   if (tier === 'flagged') return 'Flagged by the scan'
   if (tier === 'changed') return 'Changed before this crash'
   if (tier === 'skin') return hero ? `Same ${hero} skin` : 'Same skin'
@@ -93,16 +93,16 @@ export function crashAdvice(facts: CrashFacts | null, asset?: string | null): st
   if (facts?.faulting_class === 'GPU driver') return 'Rivals crashed in the graphics driver. Check for a driver update, then retry.'
   if (crashPlace(facts)?.notMods) return 'Rivals crashed in another program’s module. Close overlays and recorders, then retry.'
   const file = asset?.split('/').pop()
-  if (file) return `Rivals crashed loading ${file.length > 36 ? file.slice(0, 33) + '…' : file}. Check mods that replace it.`
+  if (file) return `The report mentions ${file.length > 36 ? file.slice(0, 33) + '…' : file}. Check mods that replace it.`
   return 'The cause is unknown. Check recent mod changes or test with mods turned off.'
 }
 
 if (import.meta.env.DEV) {
   console.assert(crashAdvice({ oom: true }, '/Game/A').includes('Close'), 'memory advice wins over file matches')
   console.assert(crashAdvice({ faulting_class: 'GPU driver' }).includes('driver'), 'driver advice')
-  console.assert(crashAdvice(null, '/Game/Hero/Mesh').includes('Mesh'), 'short asset name')
+  console.assert(crashAdvice(null, '/Game/Hero/Mesh').includes('mentions Mesh'), 'short asset name')
   console.assert(crashAdvice(null).includes('unknown'), 'missing evidence never blames a mod')
-  console.assert(reasonFor('asset', 'Black Panther') === 'Has the crashed file', 'asset heading')
+  console.assert(reasonFor('asset', 'Black Panther') === 'Replaces the reported file', 'asset heading')
   console.assert(reasonFor('skin', 'Black Panther') === 'Same Black Panther skin', 'skin heading')
   console.assert(reasonFor('hero', 'Black Panther', true) === 'Black Panther, other skins', 'hero heading')
   console.assert(reasonFor('hero', 'Black Panther') === 'Black Panther', 'hero heading when the crash names no skin')

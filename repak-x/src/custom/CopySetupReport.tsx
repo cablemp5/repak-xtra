@@ -1,5 +1,6 @@
 // repakxtra: while the report is read, the button takes the header's Scanning look, shown only past 300 ms
 import { useState } from 'react'
+import { AnimatePresence, motion } from 'framer-motion'
 import { createPortal } from 'react-dom'
 import { useDialogFocus } from './dialogFocus'
 import { invoke } from '@tauri-apps/api/core'
@@ -70,8 +71,8 @@ export default function CopySetupReport({ alert, className = 'action-btn' }: { a
         : <>{copied ? <Check size={14} /> : <ClipboardCopy size={14} />}{' '}
           <span key={copied ? 'copied' : 'idle'} className={copied ? 't-text-in' : undefined}>{copied ? 'Copied' : 'Review setup report'}</span></>}
     </button>
-    {report && createPortal(<div className="modal-overlay" onClick={e => { e.stopPropagation(); close() }}>
-      <div className="modal-content settings-report" role="dialog" aria-modal="true" aria-label="Setup report"
+    {createPortal(<AnimatePresence>{report && <motion.div className="modal-overlay" exit={{ opacity: 0 }} transition={{ duration: 0.12 }} onClick={e => { e.stopPropagation(); close() }}>
+      <motion.div className="modal-content settings-report" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.15 }} role="dialog" aria-modal="true" aria-label="Setup report"
         ref={focus.ref} tabIndex={-1} onClick={e => e.stopPropagation()}
         onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); close() } else focus.onKeyDown(e) }}>
         <div className="modal-header"><h2>Setup report</h2><button type="button" className="modal-close" aria-label="Close" onClick={close}>×</button></div>
@@ -83,7 +84,7 @@ export default function CopySetupReport({ alert, className = 'action-btn' }: { a
           <button type="button" className="lo-text-btn" onClick={close}>Cancel</button>
           <button type="button" className="btn-primary" onClick={run} disabled={busy}>Copy report</button>
         </div>
-      </div>
-    </div>, document.body)}</>
+      </motion.div>
+    </motion.div>}</AnimatePresence>, document.body)}</>
   )
 }
