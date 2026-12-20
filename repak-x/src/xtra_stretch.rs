@@ -190,6 +190,21 @@ impl Config {
         let key = source_key(&self.modes[self.source_index(i)?]);
         let layout = self.connected_layout(Some((key, size)))?;
         next.move_sources(|key, pos| layout.get(&key).copied().unwrap_or(pos));
+        if next.connected() { return Some(next); }
+
+        // A new neighbor can cross the restored edge without touching the smaller display.
+        let mut next = self.resized(i, size, scaling)?;
+        let s = unsafe { self.modes[self.source_index(i)?].Anonymous.sourceMode };
+        let shift = |p: i32, start: i32, old: u32, new: u32| {
+            let edge = i64::from(start) + i64::from(old);
+            let side = i64::from(i64::from(p) >= edge) - i64::from(0 >= edge);
+            let delta = side * (i64::from(new) - i64::from(old));
+            (i64::from(p) + delta).try_into().unwrap_or(p)
+        };
+        next.move_sources(|_, [x, y]| [
+            shift(x, s.position.x, s.width, size[0]),
+            shift(y, s.position.y, s.height, size[1]),
+        ]);
         next.connected().then_some(next)
     }
 
@@ -885,6 +900,24 @@ mod tests {
         chain.modes.push(third);
         let restored = session.revert(&chain, true).unwrap();
         assert_eq!(restored.layout()[&(0, 0, 2)], [1680, 1200]);
+        assert!(restored.connected());
+
+        // A screen hanging from an upper neighbor can overlap the expanding game display.
+        let mut upper = pair.stretch(0, [1440, 900]).unwrap();
+        upper.modes[1].Anonymous.sourceMode.position.x = 1200;
+        upper.modes[1].Anonymous.sourceMode.position.y = -1080;
+        let mut right = upper.modes[1];
+        right.id = 2;
+        right.Anonymous.sourceMode.width = 1280;
+        right.Anonymous.sourceMode.height = 720;
+        right.Anonymous.sourceMode.position.x = 1680;
+        right.Anonymous.sourceMode.position.y = 0;
+        upper.modes.push(right);
+        assert!(upper.connected());
+        let restored = session.revert(&upper, true).unwrap();
+        assert_eq!(restored.size(0), Some([1920, 1080]));
+        assert_eq!(restored.layout()[&(0, 0, 1)], [1200, -1080]);
+        assert_eq!(restored.layout()[&(0, 0, 2)], [2160, 0]);
         assert!(restored.connected());
     }
 
