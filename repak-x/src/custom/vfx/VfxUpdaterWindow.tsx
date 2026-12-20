@@ -1,4 +1,4 @@
-import { ToolHint } from '../Guides'
+import { Guides, ToolHint } from '../Guides'
 import { APP_NAME } from '../edition'
 // repakxtra: the VFX Updater window; mods that need an update come first, ticked, so a game update is one press of Update
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
@@ -1093,6 +1093,7 @@ export function VfxUpdaterPanel() {
   const updateWidth = useRef(0) // Update's width when pressed: while it runs it keeps it, so Cancel never moves under the pointer
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (document.querySelector('.guide-dialog')) return
       if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); keys.current.go() }
       else if (e.key === 'Escape' && !(e.target instanceof HTMLInputElement) && !e.defaultPrevented) keys.current.stop()
     }
@@ -1411,6 +1412,7 @@ export default function VfxUpdaterWindow() {
     <div className="vfx-window-container vf-window">
       <TitleBar title="Mod Updater" hideMaximize={true} />
       <VfxUpdaterPanel />
+      <Guides />
       <OpDialogs />{/* its own window: the shared game open and file in use dialogs */}
     </div>
   )

@@ -16,25 +16,25 @@ const guides = {
       ['Loadouts', 'card', 'Choose Install and save loadout. Open Loadouts to see the picture when it’s ready.'],
       ['Missing images', 'generate', 'For older loadouts, click Generate all previews. Some mods, including sounds, have no picture.'],
     ] },
-  smart: { title: 'Smart loadouts', icon: Layers, hint: 'Group related mods under one switch. Use Advanced to review individual files.',
+  smart: { title: 'Smart loadouts', icon: Layers, hint: 'Group related mods under one switch.',
     steps: [
       ['New', 'menu', 'Open Loadouts, click New, then choose Smart loadouts. Only mods outside existing loadouts appear here.'],
       ['Pick groups', 'pick', 'Each group becomes one loadout. Untick any groups you want to leave in Library.'],
       ['Create', 'create', 'Keep Generate previews checked if you want pictures, then click Create. Switch each group on or off in Loadouts.'],
     ] },
-  updater: { title: 'Mod Updater', icon: RefreshCw, hint: 'After a game update, start with one mod that stopped working.',
+  updater: { title: 'Mod Updater', icon: RefreshCw, hint: 'Repair effects that broke after a game update.',
     steps: [
-      ['Select', 'select', 'Expand All mods and tick the mod you want to fix. Use the search box to find it by name.'],
+      ['Select', 'select', 'Select a mod under All mods. If the list is empty, check the mod’s download page for an update.'],
       ['Update', 'update', 'Click Update at the bottom right. Check the number on the button before you start.'],
       ['Check results', 'report', 'Expand the result to see what changed. If the fix failed, check for a newer version from the author.'],
     ] },
-  ko: { title: 'KO Editor', icon: Crosshair, hint: 'Choose a hero to customize the graphic that appears when you score a KO.',
+  ko: { title: 'KO Editor', icon: Crosshair, hint: 'Choose a hero to edit their KO graphic.',
     steps: [
       ['Hero', 'hero', 'Search for a hero on the left. Select their name and wait for the KO graphic to load.'],
       ['Colors', 'color', 'Drag All colors to change the entire graphic, or edit one color at a time.'],
       ['Preview', 'scene', 'Switch from Grid to Scene to see the colors against a game background. Name your mod and click Install when you’re happy with it.'],
     ] },
-  sounds: { title: 'Sound Editor', icon: FileMusic, hint: 'Try a built-in sound or drop an audio file on the sound you want to change.',
+  sounds: { title: 'Sound Editor', icon: FileMusic, hint: 'Drop an audio file on a sound to replace it.',
     steps: [
       ['Search', 'sound', 'Search for a sound, like Bodyshot hit. Click the play button to hear the original.'],
       ['Replace', 'upload', 'Click Built in to pick a preset, or Upload to choose your own audio file.'],
@@ -88,15 +88,14 @@ function Demo({ topic }: { topic: Topic }) {
 export function ToolHint({ topic }: { topic: Topic }) {
   const key = 'repakxtra.hint.' + topic
   const [visible, show] = useState(() => !localStorage.getItem(key))
-  const [expanded, expand] = useState(false)
   useEffect(() => { if (visible) localStorage.setItem(key, '1') }, [visible, key])
   if (!visible) return null
   return <aside className="tool-hint">
-    <div><CircleHelp size={16} /><span>{guides[topic].hint}</span>
-      <button className="guide-more" aria-expanded={expanded} onClick={() => expand(!expanded)}>{expanded ? 'Hide demo' : 'Show me'}</button>
-      <button title="Dismiss hint" aria-label="Dismiss hint" onClick={() => show(false)}><X size={15} /></button>
-    </div>
-    {expanded && <Demo topic={topic} />}
+    <button type="button" className="guide-more" aria-haspopup="dialog"
+      onClick={() => window.dispatchEvent(new CustomEvent<Topic>('repakxtra-guides', { detail: topic }))}>
+      <CircleHelp size={16} aria-hidden="true" /><span>{guides[topic].hint}</span><span>Open guide</span>
+    </button>
+    <button type="button" title="Dismiss hint" aria-label="Dismiss hint" onClick={() => show(false)}><X size={15} /></button>
   </aside>
 }
 
@@ -110,7 +109,10 @@ export function Guides() {
   const close = () => show(false)
   const focus = useDialogFocus(open, close)
   useEffect(() => {
-    const launch = () => { choose('install'); show(true) }
+    const launch = (event: Event) => {
+      choose(event instanceof CustomEvent && Object.keys(guides).includes(event.detail) ? event.detail : 'install')
+      show(true)
+    }
     window.addEventListener('repakxtra-guides', launch)
     return () => window.removeEventListener('repakxtra-guides', launch)
   }, [])
