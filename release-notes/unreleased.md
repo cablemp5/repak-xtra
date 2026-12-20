@@ -4,6 +4,7 @@
 - Grouped automatic preview preferences with renderer choices and kept built-in mods visible without changing their switches
 - Removed New this week, rim lighting, and the safety section in Settings
 - Updated crash messages to explain the strongest clue and suggest what to try next
+- Grouped crash suspects by reason and added session details, repeat matches, and next steps to each crash report
 - Combined startup update choices and moved app repair to Help & Community
 - Simplified first launch with guided mod setup and a summary of what changed
 - Replaced the automatic tour with optional screenshot guides and one-line tips

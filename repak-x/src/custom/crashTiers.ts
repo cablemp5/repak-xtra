@@ -14,7 +14,7 @@ export function reasonFor(tier: Tier, hero?: string, otherSkin = false): string 
   if (tier === 'asset') return 'Replaces the reported file'
   if (tier === 'flagged') return 'Flagged by the scan'
   if (tier === 'changed') return 'Changed before this crash'
-  if (tier === 'skin') return hero ? `Same ${hero} skin` : 'Same skin'
+  if (tier === 'skin') return 'Replaces the same skin'
   return `${hero ?? 'Same hero'}${otherSkin ? ', other skins' : ''}`
 }
 
@@ -87,11 +87,18 @@ export function tierLines(tiers: Tiered[] | undefined, name: (path: string) => s
   ]
 }
 
+/** The same diagnosis leads the toast and the saved report. */
+export function externalCrash(facts: CrashFacts | null) {
+  if (facts?.oom) return { title: 'Rivals ran out of memory', step: 'Close other apps and try again with lower texture quality.' }
+  if (facts?.faulting_class === 'GPU driver') return { title: 'Rivals crashed in the graphics driver', step: 'Check for a driver update, then retry.' }
+  if (crashPlace(facts)?.notMods) return { title: 'Rivals crashed in another program’s module', step: 'Close overlays and recorders, then retry.' }
+  return null
+}
+
 /** Keep the next step visible even when there are no matching mods. */
 export function crashAdvice(facts: CrashFacts | null, asset?: string | null): string {
-  if (facts?.oom) return 'Rivals ran out of memory. Close other apps and try again with lower texture quality.'
-  if (facts?.faulting_class === 'GPU driver') return 'Rivals crashed in the graphics driver. Check for a driver update, then retry.'
-  if (crashPlace(facts)?.notMods) return 'Rivals crashed in another program’s module. Close overlays and recorders, then retry.'
+  const cause = externalCrash(facts)
+  if (cause) return `${cause.title}. ${cause.step}`
   const file = asset?.split('/').pop()
   if (file) return `The report mentions ${file.length > 36 ? file.slice(0, 33) + '…' : file}. Check mods that replace it.`
   return 'The cause is unknown. Check recent mod changes or test with mods turned off.'
@@ -103,7 +110,7 @@ if (import.meta.env.DEV) {
   console.assert(crashAdvice(null, '/Game/Hero/Mesh').includes('mentions Mesh'), 'short asset name')
   console.assert(crashAdvice(null).includes('unknown'), 'missing evidence never blames a mod')
   console.assert(reasonFor('asset', 'Black Panther') === 'Replaces the reported file', 'asset heading')
-  console.assert(reasonFor('skin', 'Black Panther') === 'Same Black Panther skin', 'skin heading')
+  console.assert([undefined, 'Black Panther'].every(hero => reasonFor('skin', hero) === 'Replaces the same skin'), 'skin matches describe the replacement')
   console.assert(reasonFor('hero', 'Black Panther', true) === 'Black Panther, other skins', 'hero heading')
   console.assert(reasonFor('hero', 'Black Panther') === 'Black Panther', 'hero heading when the crash names no skin')
   console.assert(reasonFor('hero', undefined, true) === 'Same hero, other skins', 'hero heading without a name')

@@ -120,7 +120,7 @@ export function logStatusText(e: unknown): string {
 const settled = <T,>(p: Promise<T>) => p.then(v => v, () => undefined)
 type Opt = string | null | undefined
 /** xtra_crash.rs NewestCrash, already redacted */
-type Crash = {
+export type Crash = {
   id: string; time: number; crash_type?: Opt; asset_path?: Opt; character_id?: Opt; seconds_since_start?: number | null; message?: Opt; detail?: Opt
   build_version?: Opt; engine_version?: Opt; cpu?: Opt; gpu?: Opt; gpu_driver?: Opt; rhi?: Opt; os?: Opt; ram_gb?: number | null
   oom?: boolean; thread?: Opt; faulting_module?: Opt; faulting_class?: Opt; stack?: string[]; third_party?: string[]; dump_assets?: string[]

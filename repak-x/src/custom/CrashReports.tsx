@@ -1,28 +1,139 @@
-// repakxtra: the game's five newest crashes, the file each loaded, and the installed mods that replace it
+// repakxtra: five recent crashes, the evidence for each, and the next step
 import { useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { FolderOpen, ListChecks } from 'lucide-react'
+import { ChevronRight, FolderOpen, ListChecks } from 'lucide-react'
 import { useAlert } from '../components/AlertHandler'
 import { nameKey } from './loadoutStore'
-import { ModName } from './modName'
-import { type RecentCrash, recentCrashes, reportSource } from './setupReport'
+import { ModName, plural } from './modName'
+import { type Crash, type RecentCrash, type ReportSource, onKey, recentCrashes, reportSource } from './setupReport'
+import { openSuspects, replacedAfter } from './CrashSuspects'
+import { type CrashFacts, externalCrash } from './crashTiers'
 import { OPEN_BISECT } from './crashBisect'
-import CrashLog from './CrashLog'
+import { whenText } from './crashTimeline'
+import { copyText } from './CopySetupReport'
+import { scrub } from './scrub'
+import CrashLog, { summaryLine, useCrashLog } from './CrashLog'
 import CrashChanges from './CrashChanges'
 
-const when = (secs: number) => new Date(secs * 1000).toLocaleString(undefined, { year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' })
+const NO_MODS: ReportSource['mods'] = []
+type SavedCrash = RecentCrash & { facts: Crash | null }
+
+async function readReport(c: RecentCrash): Promise<SavedCrash> {
+  const facts = c.id ? await invoke<SavedCrash['facts']>('xtra_crash_by_id', { id: c.id }).catch(() => null) : null
+  return { ...c, facts }
+}
+
+function reportAdvice(c: RecentCrash, facts: CrashFacts | null, mods: ReportSource['mods']) {
+  const cause = externalCrash(facts)
+  if (cause) return cause
+  const title = c.type === 'Crash' ? 'Cause unknown' : c.type
+  if (!c.asset) return { title, step: 'No game file was named. Check recent mod changes first.' }
+  if (!c.held) return { title, step: 'Could not check which mods replace the reported file. Check recent changes.' }
+  const now = c.onAt === 'now'
+  if (!c.held.length) return { title, step: now
+    ? 'No mods on now replace the reported file. Check recent changes.'
+    : 'No mods enabled at the crash replace this file. Check recent changes.' }
+  const keys = new Set(c.held.map(onKey))
+  const active = mods.filter(m => m.enabled && keys.has(onKey(m.path)))
+  const step = !active.length ? 'Matches are already off. Launch Rivals again.'
+    : active.every(m => replacedAfter(m, c.time)) ? 'The matching files have changed since the crash. Launch Rivals again.'
+    : now ? 'These mods match now. Check which were on at the crash before testing.'
+    : `Try turning off ${active.length === 1 ? 'the matching mod' : 'the matching mods'}, then relaunch Rivals.`
+  return { title: null, step }
+}
+
+function duration(seconds: number) {
+  const minutes = Math.floor(seconds / 60)
+  return [minutes && `${minutes}m`, (!minutes || seconds % 60) && `${seconds % 60}s`].filter(Boolean).join(' ')
+}
+
+// Match the full file path, or the same error and stack. A repeated crash type alone says very little.
+function repeatNote(c: SavedCrash, reports: SavedCrash[]) {
+  const f = c.facts
+  if (!f) return ''
+  const count = reports.filter(({ facts: other }) => f.asset_path
+    ? other?.asset_path === f.asset_path
+    : f.message && f.stack?.length && other?.message === f.message && other.stack?.join('\n') === f.stack.join('\n')).length
+  return count > 1 ? `Same ${f.asset_path ? 'file' : 'error'} in ${count} reports` : ''
+}
+
+function ReportRow({ c, reports, mods }: { c: SavedCrash; reports: SavedCrash[]; mods: ReportSource['mods'] }) {
+  const alert = useAlert()
+  const [open, setOpen] = useState(false)
+  const { summary, why } = useCrashLog(c.id)
+  const f = c.facts
+  const { title, step } = reportAdvice(c, f, mods)
+  const names = c.held?.map(nameKey) ?? []
+  const match = title === null
+  const line = summary && summaryLine(summary)
+  const label = names.length === 1 ? 'replaces' : 'replace'
+  const session = [
+    f?.seconds_since_start != null && `Played ${duration(f.seconds_since_start)}`,
+    summary && plural(summary.mounted.length, 'mod') + ' loaded',
+    f?.build_version && 'Build ' + f.build_version,
+    repeatNote(c, reports),
+  ].filter(Boolean).join(' · ')
+  const clue = [
+    match && c.type !== 'Crash' && c.type,
+    c.asset && 'File ' + c.asset,
+    f?.faulting_module && 'Module ' + f.faulting_module,
+    f?.faulting_class === 'GPU driver' && f.gpu_driver && 'Driver ' + f.gpu_driver,
+  ].filter(Boolean).join('  ·  ')
+  const details = [
+    f?.message ?? c.type, f?.detail, f?.asset_path ?? c.asset,
+    f?.thread && 'Thread · ' + f.thread,
+    f?.gpu && [f.gpu, f.gpu_driver, f.rhi].filter(Boolean).join(' · '),
+    ...(f?.stack ?? []),
+  ].filter(Boolean).join('\n')
+  const copy = async () => {
+    try {
+      await copyText(scrub([whenText(c.time), title ?? c.type, session, line, clue, ...names, details].filter(Boolean).join('\n')))
+      alert.success('Report copied')
+    } catch (e) { alert.error('Could not copy report', String(e)) }
+  }
+  return (
+    <li className="rd-row crs-row">
+      <button type="button" className="crs-summary" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <ChevronRight size={15} className="su-caret" aria-hidden="true" />
+        <span className="rd-name">{match && names[0] ? <>
+          <ModName name={names[0]} />{names.length > 1 ? ` + ${names.length - 1}` : ''} {c.onAt === 'now' ? '· current file match' : label + ' the reported file'}
+        </> : title}</span>
+        <span className="rd-meta crs-time">{whenText(c.time)}</span>
+      </button>
+      <div className="rd-text">
+        {session && <span className="rd-meta crs-session">{session}</span>}
+        {clue && <span className="rd-meta">{clue}</span>}
+        {line && <span className="rd-meta">{line}</span>}
+        <div className="crs-step">
+          <span>{step}</span>
+          {c.id && f && !externalCrash(f) && <button type="button" className="lo-text-btn" onClick={() => openSuspects({ ...f, crash_folder: c.id })}>Review mods</button>}
+        </div>
+        {open && <div className="crs-extra">
+          {(!match || names.length > 1) && names.length > 0 && <span className="rd-meta">{c.onAt === 'now' ? 'File matches now' : 'File matches at crash'} · {names.join(', ')}</span>}
+          <pre className="cs-sub">{details}</pre>
+          <button type="button" className="lo-text-btn" onClick={copy}>Copy report</button>
+          {why && <span className="rd-meta">{why}</span>}
+          {c.id && summary && <CrashLog id={c.id} time={c.time} alert={alert} modPaths={mods.map(m => m.path)} summary={summary} />}
+          {c.id && <CrashChanges id={c.id} />}
+        </div>}
+      </div>
+    </li>
+  )
+}
 
 export default function CrashReports() {
   const alert = useAlert()
-  const [crashes, setCrashes] = useState<RecentCrash[] | null>(null)
-  const [modPaths, setModPaths] = useState<string[]>([])
+  const [crashes, setCrashes] = useState<SavedCrash[] | null>(null)
+  const mods = reportSource.get?.().mods ?? NO_MODS
   useEffect(() => {
     let live = true
-    const mods = reportSource.get?.().mods ?? []
-    setModPaths(mods.map(m => m.path))
-    recentCrashes(mods.map(m => m.path), mods.filter(m => m.enabled).map(m => m.path)).then(c => { if (live) setCrashes(c) })
+    recentCrashes(mods.map(m => m.path), mods.filter(m => m.enabled).map(m => m.path)).then(async list => {
+      if (!live) return
+      const reports = await Promise.all(list.map(readReport))
+      if (live) setCrashes(reports)
+    })
     return () => { live = false }
-  }, [])
+  }, [mods])
   const openFolder = () => invoke<string>('get_crash_log_path')
     .then(path => invoke('open_in_explorer', { path }))
     .catch(e => alert.error('Could not open crash reports', String(e)))
@@ -44,30 +155,27 @@ export default function CrashReports() {
             ? <p className="rd-empty">No crashes found.</p>
             : (
               <ul className="rd-list">
-                {crashes.map(c => (
-                  <li key={c.id ?? c.time} className="rd-row crs-row">
-                    <div className="rd-text">
-                      <span className="rd-meta crs-time">{when(c.time)}</span>
-                      <span className="rd-name">{c.asset ? <>Report mentions <b>{c.asset}</b></> : `Crashed (${c.type})`}</span>
-                      {!c.asset && <span className="rd-meta">The report didn’t name a file. Check recent changes below.</span>}
-                      {c.asset && (
-                        <span className="rd-meta">
-                          {!c.held ? 'Could not check which mods replace that file.'
-                            : !c.held.length ? (c.onAt === 'crash' ? 'None of the mods that were on replace that file.' : 'None of the mods on now replace that file.')
-                            : <>{c.onAt === 'crash' ? 'Replaced this file at the crash:' : 'Replace this file now:'} {c.held.map((p, i) => <span key={p}>{i ? ', ' : ''}<ModName name={nameKey(p)} /></span>)}</>}
-                        </span>
-                      )}
-                      {c.id && <CrashLog id={c.id} time={c.time} alert={alert} modPaths={modPaths} />}
-                      {c.id && <CrashChanges id={c.id} />}
-                    </div>
-                  </li>
-                ))}
+                {crashes.map(c => <ReportRow key={c.id ?? c.time} c={c} reports={crashes} mods={mods} />)}
               </ul>
             )}
       </div>
-      <p className="setting-subtext crs-note">
-        A file match is a clue. Turn off the matching mod and retry to test it.
-      </p>
     </div>
   )
+}
+
+if (import.meta.env.DEV) {
+  console.assert(duration(754) === '12m 34s' && duration(0) === '0s', 'show session length even for startup crashes')
+  const f = { id: 'a', time: 1, asset_path: '/Game/A/Skin' }
+  const a = { type: 'Crash', time: 1, facts: f }
+  const b = { ...a, facts: { ...f, id: 'b', asset_path: '/Game/B/Skin' } }
+  console.assert(!repeatNote(a, [a, b]) && repeatNote(a, [a, { ...b, facts: f }]).includes('2 reports'), 'different folders can contain files with the same name')
+  const mod = { path: 'A.pak', enabled: true }
+  const report = { time: 10, type: 'Crash', asset: 'File', held: [mod.path], onAt: 'crash' as const }
+  const summary = (m = mod, c: RecentCrash = report) => reportAdvice(c, null, [m])
+  console.assert(reportAdvice(report, { oom: true }, [mod]).title?.includes('memory'), 'memory takes priority over file matches')
+  console.assert(summary().step.includes('turning off'), 'an active file match can be tested')
+  console.assert(summary({ ...mod, enabled: false }).step.includes('already off'), 'do not tell the user to turn off a disabled match')
+  console.assert(reportAdvice(report, null, [{ ...mod, modified_date: 12 }]).step.includes('changed'), 'a different copy is not the same evidence')
+  console.assert(summary(mod, { ...report, held: undefined }).step.includes('Could not'), 'failed file checks are not empty matches')
+  console.assert(summary(mod, { ...report, onAt: 'now' }).step.includes('now'), 'distinguish current matches from saved ones')
 }
