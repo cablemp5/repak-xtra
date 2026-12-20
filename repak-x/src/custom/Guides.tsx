@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, Pause, CircleHelp, FileArchive, FileMusic, Image, Layers, Play, RefreshCw, RotateCcw, Crosshair, X } from 'lucide-react'
 import { useDialogFocus } from './dialogFocus'
 import './guides.css'
@@ -49,9 +49,12 @@ function Demo({ topic }: { topic: Topic }) {
   const [playing, setPlaying] = useState(false)
   const last = frame === steps.length - 1
   const [stepName, image, instruction] = steps[frame] ?? steps[0]
+  const playback = useRef<HTMLButtonElement>(null)
   function move(delta: number) {
+    const next = frame + delta
+    if (next === 0 || next === steps.length - 1) playback.current?.focus()
     setPlaying(false)
-    setFrame(frame + delta)
+    setFrame(next)
   }
   const action = playing ? 'Pause' : last ? 'Replay' : 'Play'
   const Icon = playing ? Pause : last ? RotateCcw : Play
@@ -70,7 +73,7 @@ function Demo({ topic }: { topic: Topic }) {
         <h3>{guides[topic].title}</h3>
         <div className="guide-controls" role="group" aria-label="Guide playback">
           <button className="guide-skip" title="Previous screenshot" aria-label="Previous screenshot" disabled={frame === 0} onClick={() => move(-1)}><ChevronLeft size={16} /></button>
-          <button className="lo-text-btn guide-replay" onClick={() => { if (last) setFrame(0); setPlaying(!playing) }}><Icon size={14} />{action}</button>
+          <button ref={playback} className="lo-text-btn guide-replay" onClick={() => { if (last) setFrame(0); setPlaying(!playing) }}><Icon size={14} />{action}</button>
           <button className="guide-skip" title="Next screenshot" aria-label="Next screenshot" disabled={last} onClick={() => move(1)}><ChevronRight size={16} /></button>
         </div>
       </div>
