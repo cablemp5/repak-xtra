@@ -38,6 +38,39 @@ for (const reason of ['failed listing', 'empty listing', 'storage full']) {
   })
 }
 
+test('startup waits for setup with a saved path and skips the Library with no path', async () => {
+  const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8')
+  const start = app.indexOf('const loadInitialData =')
+  const end = app.indexOf('await listed.catch(', start)
+  const startup = app.slice(start, end)
+  const data = startup.indexOf('const characters =')
+  const splash = startup.lastIndexOf('requestAnimationFrame(hideSplash)')
+  assert.ok(start > 0 && end > start && data > 0 && splash > data)
+  const source = startup.slice(0, data) + startup.slice(splash) + '} catch (e) { throw e } }'
+  const js = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+  for (const [path, first] of [['', true], ['', false], ['mods', true], ['mods', false]]) {
+    const calls = []
+    const noop = () => {}
+    let resume
+    const setup = new Promise(resolve => { resume = resolve })
+    const bindings = {
+      invoke: async name => { assert.equal(name, 'get_game_path'); return path },
+      setModsRoot: noop, setGamePath: noop, setGamePathLoaded: noop, shownList: { current: null },
+      saved: { show: () => calls.push('saved') }, firstLaunch: () => first,
+      listMods: () => { calls.push('list'); return Promise.resolve([]) },
+      showMods: listed => { calls.push('show'); return listed },
+      requestAnimationFrame: noop, hideSplash: noop, modsRoot: noop, setFiltersReadFor: noop,
+      waitForSetup: () => first ? setup : Promise.resolve(),
+    }
+    const run = Function(...Object.keys(bindings), js + '\nreturn loadInitialData()')(...Object.values(bindings))
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(calls, path && !first ? ['saved', 'list', 'show'] : [])
+    resume()
+    await run
+    assert.deepEqual(calls.filter(c => c !== 'saved'), path ? ['list', 'show'] : [])
+  }
+})
+
 test('fast process checks still catch short sessions, delayed crash reports, resume and exit', async () => {
   let now = 0, next, resume, running = false, reads = 0
   const crashes = []

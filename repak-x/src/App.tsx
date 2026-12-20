@@ -89,7 +89,7 @@ import { REPAKXTRA_VERSION, latestRelease, versionTag } from './custom/version'
 import { stretchChoice, supportsStretch } from './custom/StretchSetting'
 import { installedReleaseNotes } from './custom/releaseNotes'
 import { APP_NAME } from './custom/edition'
-import FirstRun, { waitForSetup } from './custom/FirstRun' // repakxtra: first-launch setup
+import FirstRun, { firstLaunch, waitForSetup } from './custom/FirstRun' // repakxtra: first-launch setup
 import { installDroppedKit } from './custom/previewKit'
 import { refreshPreviewsAfterRename, warmPreviews, warmPreviewsWhenIdle } from './custom/previews' // repakxtra: reload preview cache after a Special (!) rename
 import { useGlobalTooltips } from './hooks/useGlobalTooltips'
@@ -1795,11 +1795,14 @@ function App() {
       setModsRoot(path) // repakxtra
       setGamePath(path)
       setGamePathLoaded(true)
-      if (!shownList.current) saved.show() // repakxtra: only before this folder's first listing
-
-      // repakxtra: disk listing and character data do not depend on the version marker
-      const listed = listMods()
-      const loading = showMods(listed)
+      const startLibrary = () => {
+        const listed = listMods()
+        return { listed, loading: showMods(listed) }
+      }
+      // A saved path can belong to a player who still needs to finish setup.
+      const ready = path && !firstLaunch()
+      if (ready && !shownList.current) saved.show()
+      const early = ready ? startLibrary() : null
       const characters = Promise.allSettled([invoke('get_character_data')])
       const xver = REPAKXTRA_VERSION // repakxtra: the changelog after an update is repakxtra's own (its version and releases)
 
@@ -1915,6 +1918,7 @@ function App() {
       requestAnimationFrame(hideSplash)
       if (!path) { setFiltersReadFor(modsRoot()); return 0 }
       await waitForSetup()
+      const { listed, loading } = early ?? startLibrary()
       // repakxtra: folders, the game check and the folder watcher wait for the mod list only, not every mod's details
       await listed.catch(() => {})
       await Promise.all([loadFolders(), poll.check()])
