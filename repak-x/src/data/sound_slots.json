@@ -29,6 +29,10 @@
    "name": "Announcer"
   },
   {
+   "id": "black-panther",
+   "name": "Black Panther"
+  },
+  {
    "id": "ult-team",
    "name": "Ally Ultimate (Yours)"
   },
@@ -507,6 +511,39 @@
    "sounds": [
     46166121
    ]
+  },
+  {
+   "id": "black-panther-dash",
+   "group": "black-panther",
+   "name": "Dash",
+   "banks": [
+    "wwiseaudio/bnk_sfx_1026001.bnk"
+   ],
+   "sounds": [
+    140497829,
+    427496447,
+    523736418
+   ]
+  },
+  {
+   "id": "black-panther-dash-reset",
+   "group": "black-panther",
+   "name": "Dash reset",
+   "banks": [
+    "wwiseaudio/bnk_sfx_1026001.bnk"
+   ],
+   "sounds": [
+    486102221,
+    393690502,
+    47046378
+   ],
+   "skin_banks": {
+    "wwiseaudio/bnk_sfx_1026501.bnk": [
+     124451881,
+     652473522,
+     646723025
+    ]
+   }
   },
   {
    "id": "ult-1046-team",
