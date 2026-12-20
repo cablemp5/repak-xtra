@@ -1,3 +1,9 @@
+- Simplified first launch with guided mod setup and a summary of what changed
+- Replaced the automatic tour with optional screenshot guides and one-line tips
+- Started preparing supported previews while you review an install
+- Opened the first new loadout after installation and showed which outfit to equip when known
+- Added Library search by loadout name and restored missing links to loadouts
+- Explained empty Mod Updater lists and moved manual file selection to Advanced
 - Added optional stretched resolution for Borderless play on Windows. It also stretches the desktop on the game monitor until you exit Rivals or quit repakxtra
 - Previews open faster: the 3D viewer warms up during the startup scan, so a skin, mesh, or KO preview shows in about 4 to 5.5 seconds even when clicked right after launch
 - KO previews play as a clip straight away instead of showing a still first

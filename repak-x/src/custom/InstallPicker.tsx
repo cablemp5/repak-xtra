@@ -10,7 +10,7 @@ import './installPicker.css'
 export type Launcher = 'steam' | 'epic' | 'loadingbay'
 export type Install = { paks: string; launcher: Launcher; reason: string | null; current: boolean }
 
-const LAUNCHERS: Record<Launcher, [string, React.ReactNode]> = {
+export const LAUNCHERS: Record<Launcher, [string, React.ReactNode]> = {
   steam: ['Steam', <FaSteam key="s" size={16} />], epic: ['Epic Games', <SiEpicgames key="e" size={16} />], loadingbay: ['Loading Bay', <LoadingBayIcon key="l" size={16} />],
 }
 /** The install's folder: its Paks folder without the part every install has. Pure. */

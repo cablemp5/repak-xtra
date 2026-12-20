@@ -21,7 +21,7 @@
 .ob-choice:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
 .ob-choice .ob-stage { align-self: stretch; height: 172px; border: none; border-bottom: 1px solid var(--panel-border); border-radius: 0; }
 .ob-choice-text { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; width: 100%; box-sizing: border-box; padding: 14px 16px 16px; text-align: left; }
-.ob-choice-text b { display: inline-flex; align-items: center; gap: 8px; font-size: var(--fs-title); font-weight: 700; letter-spacing: -0.01em; }
+.ob-choice-text b { display: inline-flex; align-items: center; gap: 8px; font-size: var(--fs-title); font-weight: 600; letter-spacing: -0.01em; }
 .ob-choice-text span { font-size: var(--fs-body); line-height: 1.5; color: var(--text-secondary); text-wrap: pretty; }
 .fr-hint { grid-column: 1 / -1; margin: 0; font-size: var(--fs-body); color: var(--text-secondary); }
 /* two cards share the row (the hint spans every column, so auto-fit would keep an empty third one) */
@@ -31,27 +31,11 @@
 .ob-choices:has(> .ob-choice:only-of-type) > .ob-choice { width: min(100%, 400px); }
 .ob-choices:has(> .ob-choice:only-of-type) > .fr-hint { text-align: center; }
 
-/* three dashed cards fanned out: the Install a new mod pick */
-.ob-fan { display: flex; align-items: center; justify-content: center; }
-.ob-choice .ob-stage > .wi-card { width: 88px; }
-.ob-ghosts i { display: grid; place-items: center; width: 86px; aspect-ratio: 1358 / 1920; margin: 0 -12px; box-sizing: border-box; border-radius: 9px;
-  border: 1px dashed color-mix(in srgb, var(--text-secondary), transparent 55%); background: var(--bg-dark); color: var(--accent-primary);
-  transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.25s ease; }
-.ob-ghosts i:nth-child(1) { transform: rotate(-8deg) translateY(6px); }
-.ob-ghosts i:nth-child(2) { position: relative; z-index: 1; width: 98px; border: 1px dashed color-mix(in srgb, var(--accent-primary), transparent 35%);
-  background: color-mix(in srgb, var(--accent-primary) 12%, var(--bg-dark)); }
-.ob-ghosts i:nth-child(3) { transform: rotate(8deg) translateY(6px); }
-.ob-choice:hover .ob-ghosts i:nth-child(1) { transform: rotate(-12deg) translate(-8px, 4px); }
-.ob-choice:hover .ob-ghosts i:nth-child(3) { transform: rotate(12deg) translate(8px, 4px); }
-.ob-choice:hover .ob-ghosts i:nth-child(2) { border-color: var(--accent-primary); }
-.ob-ghosts.ob-one i { transform: none; width: 98px; border-color: color-mix(in srgb, var(--accent-primary), transparent 35%); background: color-mix(in srgb, var(--accent-primary) 12%, var(--bg-dark)); }   /* I will make my own: the middle card alone */
-.ob-choice:hover .ob-ghosts.ob-one i { transform: none; border-color: var(--accent-primary); }
 
 .ob-smart { --g0: var(--accent-primary); --g1: #3ecf6e; display: flex; align-items: center; gap: 12px; }
 .ob-smart-mods { display: flex; flex-direction: column; gap: 5px; }
 .ob-smart-mods > span { display: flex; align-items: center; gap: 7px; width: 128px; height: 22px; padding: 0 8px; border-radius: 6px; background: rgba(255, 255, 255, 0.04);
   font-size: 10.5px; color: var(--text-primary); white-space: nowrap; }
-.ob-smart-mods small { margin-left: auto; font-size: 10px; color: var(--text-secondary); }
 .ob-smart-mods em { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-style: normal; }   /* a real mod's name, cut to the row */
 .ob-smart-mods i { flex: none; width: 7px; height: 7px; border-radius: 50%; }
 .ob-smart-mods .is-g0 i { background: var(--g0); }
@@ -128,43 +112,8 @@
 .ob-drop .ob-done { margin-top: 14px; font-size: var(--fs-body); }
 .ob-next { display: inline-flex !important; align-items: center; justify-content: center; gap: 7px; }
 
-/* the controls sit at each card's foot, so the two line up across the row */
-.ob-prefs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding-top: 6px; }
-.ob-pref { display: flex; flex-direction: column; min-width: 0; overflow: hidden; border: 1px solid var(--panel-border); border-radius: 14px; background: var(--bg-darker); }
-.ob-pref .ob-stage { height: 96px; border: none; border-bottom: 1px solid var(--panel-border); border-radius: 0; }
-.ob-pref-text { display: flex; flex-direction: column; gap: 6px; padding: 14px 16px 0; flex: 1; }
-.ob-pref-text h3 { margin: 0; font-size: var(--fs-group); font-weight: 700; color: var(--text-primary); }
-.ob-pref-text p { margin: 0; font-size: var(--fs-body); line-height: 1.5; color: var(--text-secondary); text-wrap: pretty; }
-.ob-pref-action { display: flex; align-items: center; min-height: 32px; padding: 12px 16px 16px; }
-.ob-pref-action > * { max-width: 100%; }
-.ob-pref-action :is(.btn-primary, .lo-text-btn) { width: auto !important; height: 32px !important; min-height: 0 !important; padding: 0 14px !important; white-space: nowrap;
-  box-sizing: border-box !important; border-width: 1px !important; border-radius: 8px !important; font: 600 var(--fs-body)/1 var(--font-primary) !important; }   /* one size for every card's button */
-.ob-pref-action .btn-primary:not(.is-working) { border-color: transparent !important; }
-/* a brighter edge keeps the outlined button reading as the same 32px as the blue one beside it */
-.ob-pref-action .lo-text-btn:not(.is-working) { border-color: rgba(255, 255, 255, 0.14) !important; }
-.ob-ok { display: inline-flex; align-items: center; gap: 6px; height: 32px; font-size: var(--fs-body); font-weight: 600; color: #3ecf6e; }
-.ob-pref-text .fr-admin { display: flex; align-items: center; gap: 6px; font-size: var(--fs-small); color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.fr-admin svg { flex: none; color: #f5a524; }   /* the app's warning amber: a heads-up, on the icon only */
-.ob-pref-text .fr-admin.is-waiting { color: #f5a524; }   /* Windows is asking now: the whole line */
-.ob-pref .su-track { margin: 4px 0 0; }
-.ob-pref:not(:has(.ob-pref-action)) .ob-pref-text { padding-bottom: 18px; }   /* room under the progress bar while the button is away */
-.ob-pref-text li { overflow-wrap: anywhere; }   /* a problem naming a long path wraps inside the card */
 .ob-choice:disabled { cursor: default; opacity: 0.5; }
 .ob-choice:disabled:hover { border-color: var(--panel-border); }
-
-/* The app's mark: the shortcut's icon and the Discord status's picture are the same tile */
-.ob-mark { width: 52px; height: 52px; display: grid; place-items: center; flex: none; border-radius: 12px; background: #0e1014; border: 1px solid var(--panel-border);
-  font: 800 38px/1 var(--font-primary); color: var(--accent-primary); box-shadow: 0 8px 18px -10px rgba(0, 0, 0, 0.8); }
-.ob-mark { box-sizing: border-box; padding-bottom: 0.14em; }   /* a lowercase x sits low in its line: lift the ink to the tile's middle */
-.ob-presence { display: flex; align-items: center; gap: 12px; padding: 10px 16px 10px 10px; border-radius: 12px; background: rgba(255, 255, 255, 0.04); }
-.ob-presence .ob-mark { width: 44px; height: 44px; font-size: 32px; border-radius: 10px; }
-.ob-presence > span { display: flex; flex-direction: column; justify-content: center; gap: 2px; line-height: 1.2; }
-.ob-presence small { font-size: var(--fs-small); color: var(--text-secondary); }
-.ob-presence > span b { font-size: var(--fs-body); color: var(--text-primary); }
-.ob-presence > span small:last-child { color: #3ecf6e; }
-.ob-activity { display: inline-flex; align-items: center; gap: 4px; }   /* the activity line and its controller, as Discord draws a game */
-.ob-icon { display: flex; flex-direction: column; align-items: center; gap: 6px; }
-.ob-icon small { font-size: 10.5px; color: var(--text-primary); }
 
 /* The segmented pick (also the KO Editor's Mod only / Mod and loadout) */
 .ob-seg { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid var(--panel-border); border-radius: 9px; background: var(--bg-dark); }
@@ -173,36 +122,6 @@
 .ob-seg button:hover { color: var(--text-primary); background: var(--quiet-hover); }
 .ob-seg button[aria-checked="true"] { color: var(--text-primary); background: rgba(255, 255, 255, 0.07); font-weight: 600; }
 .app .ob-seg button:focus-visible { outline: none !important; color: var(--text-primary); }   /* no loud ring: focus reads like hover */
-
-/* each pack says what it sounds like, so picking needs no listening */
-.ob-pref.ob-sound-band { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); grid-column: 1 / -1; }
-.ob-sound-pick { display: flex; flex-direction: column; gap: 6px; padding: 14px 16px 16px; border-right: 1px solid var(--panel-border); }
-.ob-sound-pick h3 { margin: 0; font-size: var(--fs-group); font-weight: 700; color: var(--text-primary); }
-.ob-sound-pick > p { margin: 0 0 4px; font-size: var(--fs-body); line-height: 1.5; color: var(--text-secondary); }
-.ob-sound-list { display: flex; flex-direction: column; gap: 2px; margin: 0 -8px; }
-.ob-sound-list button { display: flex; align-items: center; justify-content: space-between; gap: 10px; height: 32px; padding: 0 8px;
-  border: 0; border-radius: var(--quiet-radius); background: transparent; color: var(--text-secondary); font: 500 var(--fs-body) var(--font-primary); text-align: left; cursor: pointer;
-  transition: color 0.15s, background 0.15s; }
-.ob-sound-list button:hover { color: var(--text-primary); background: var(--quiet-hover); }
-.ob-sound-list button[aria-checked="true"] { color: var(--text-primary); background: rgba(255, 255, 255, 0.07); font-weight: 600; }
-.ob-sound-list button > span { display: inline-flex; align-items: center; gap: 9px; }
-.ob-sound-list button svg { flex: none; color: var(--text-secondary); }
-.ob-sound-list button[aria-checked="true"] svg { color: var(--text-primary); }
-.ob-sound-list small { font-size: var(--fs-small); font-weight: 400; color: var(--text-secondary); }
-.app .ob-sound-list button:focus-visible { outline: none !important; color: var(--text-primary); background: var(--quiet-hover); }
-.ob-sound-keys { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 16px; background: var(--bg-dark); }
-.ob-sound-keys > div { display: flex; gap: 8px; }
-.ob-sound-keys > p { margin: 0; font-size: var(--fs-body); color: var(--text-secondary); }
-.ob-key { width: 72px; height: 56px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; padding: 0; box-sizing: border-box;
-  border: 1px solid var(--panel-border); border-radius: var(--quiet-radius); background: transparent; color: var(--text-primary);
-  font: 500 var(--fs-small) var(--font-primary); cursor: pointer; transition: background 0.15s, border-color 0.15s, transform 0.1s; }   /* the app's quiet button (.lo-text-btn), stood up */
-.ob-key:hover:not(:disabled) { background: var(--quiet-hover); border-color: rgba(255, 255, 255, 0.14); }
-.ob-key:active:not(:disabled) { transform: scale(0.95); }
-.ob-key:disabled { opacity: 0.5; cursor: default; }   /* Off: locked, each key showing a lock */
-.ob-key svg { color: var(--text-secondary); }
-.modal-content.fr-modal .ob-key svg.lucide { width: 16px !important; height: 16px !important; }
-.app .ob-key:focus-visible { outline: none !important; border-color: var(--text-secondary); }
-html[data-motion="off"] .ob-key { transition: none; }
 
 /* Where they are: the five steps by name, the same five whatever the answers (Goal-gradient: the end in sight) */
 .fr-rail { display: flex; align-items: center; gap: 14px; margin: 0 auto 0 0; padding: 0; list-style: none; font-size: var(--fs-small); color: color-mix(in srgb, var(--text-secondary), transparent 35%); white-space: nowrap; }
@@ -215,9 +134,123 @@ html[data-motion="off"] .ob-key { transition: none; }
 .fr-rail li.is-now::before { background: var(--accent-primary); }
 
 @media (max-width: 760px) {
-  .ob-split, .ob-prefs { grid-template-columns: minmax(0, 1fr); }
+  .ob-split { grid-template-columns: minmax(0, 1fr); }
 }
 html[data-motion="off"] :is(.ob-tree li, .ob-spin, .ob-pop) { animation: none !important; }
 
-.modal-content.fr-modal .ob-ghosts svg.lucide { width: 22px !important; height: 22px !important; }   /* past the app's button icon size */
 .ob-note { margin: 14px 0 0; }   /* a warning the flow held back from a toast (FirstRun.tsx) */
+
+/* First launch shares the app's modal frame, control sizes and surfaces. */
+.fr-modal { isolation: isolate; overflow: hidden; }
+.fr-cover { min-height: min(430px, 63vh); position: relative; display: flex; align-items: center; overflow: auto; }
+.fr-art { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.fr-art img { position: absolute; height: 132%; width: 47%; object-fit: contain; object-position: center top; top: 9%; left: 34%; mask-image: linear-gradient(90deg, transparent 4%, black 27%); filter: brightness(.78); }
+.fr-art img:first-child { left: 29%; }
+.fr-art img:nth-child(2) { left: 65%; top: 4%; }
+.fr-art img:nth-child(3) { height: 145%; left: 47%; top: 16%; filter: none; }
+.fr-art::after { content: ''; position: absolute; inset: 0; background: linear-gradient(0deg, var(--bg-dark), transparent 23%); }
+.fr-copy { width: 43%; padding: 38px; position: relative; box-sizing: border-box; }
+.fr-copy h2 { margin: 0; font-size: var(--fs-page); letter-spacing: -.035em; font-weight: 600; }
+.fr-copy h2 > :first-child { display: block; margin-top: 7px; max-width: 100%; }
+.fr-copy p { margin: 18px 0; color: var(--text-secondary); font-size: var(--fs-group); line-height: 1.55; text-wrap: pretty; overflow-wrap: anywhere; }
+.fr-actions, .fr-nav, .fr-modal .btn-primary { display: flex; align-items: center; gap: 8px; }
+.fr-actions { margin-top: 28px; flex-wrap: wrap; }
+.fr-modal .fr-info { position: absolute; min-width: 0; padding: 0; z-index: 2; top: 14px; right: 50px; width: 30px; height: 30px; display: grid; place-items: center; border-radius: 8px; border: none; background: transparent; color: var(--text-secondary); cursor: pointer; }
+.fr-modal .fr-info:is(:hover, [aria-expanded=true]) { color: var(--text-primary); background: var(--quiet-hover); }
+.fr-setup .fr-copy { width: 53%; flex: none; }
+.fr-examples {
+  position: absolute; inset: 0 0 0 42%; margin: 0; overflow: clip; pointer-events: none;
+  mask-image: linear-gradient(to right, transparent 6%, black 34%), linear-gradient(to bottom, transparent 4%, black 30%, black 70%, transparent);
+  mask-composite: intersect;
+}
+.fr-examples > div {
+  position: absolute; width: 96%; left: 5%; top: 50%; transform: translateY(-50%) rotate(8deg);
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: center;
+}
+.fr-examples > div > span { display: grid; gap: 12px; min-width: 0; }
+.fr-examples > div > span:nth-child(2) { transform: translateY(47px); }
+.fr-examples > div > span:last-child { transform: translateY(-34px); }
+.fr-examples .wi-card { width: auto; border-radius: 14px; }
+.fr-examples .wi-card-img { aspect-ratio: 4 / 5; }
+.fr-examples .wi-shot { object-position: top; }
+.fr-examples .wi-card-body {
+  padding: 52px 9px 9px;
+  background: linear-gradient(to top, color-mix(in srgb, var(--media-fade), var(--accent-primary) 25%) 25%, transparent);
+}
+.fr-examples .wi-card-body b { font-size: var(--fs-small); font-weight: 500; }
+.fr-files { flex: 1; min-width: 0; margin: 56px 38px 28px 0; padding-left: 24px; border-left: 1px solid var(--panel-border); font-size: var(--fs-body); line-height: 1.5; overflow-wrap: anywhere; color: var(--text-secondary); }
+.fr-files p { margin: 4px 0 14px; text-wrap: pretty; }
+.fr-files summary { color: var(--text-primary); cursor: pointer; }
+.fr-files code { display: block; margin-top: 6px; font-size: var(--fs-small); }
+.fr-files strong { display: block; color: var(--text-primary); font: 500 var(--fs-body) var(--font-primary); }
+.fr-setup:has(.fr-current) { min-height: calc(min(430px, 63vh) + 69px); }
+.fr-setup .ins-rows { display: grid; grid-auto-rows: 1fr; grid-template-columns: minmax(0, 1fr); margin-top: 22px; }
+.fr-setup .ins-rows > li { display: grid; min-width: 0; }
+.fr-setup .ins-rows > li:first-child { border-top: 1px solid transparent; }
+.fr-setup .ins-path { font-size: var(--fs-small); white-space: normal; overflow-wrap: anywhere; line-height: 1.4; }
+.fr-setup .fr-copy > p { max-width: 345px; }
+.fr-setup .fr-copy:has(.ins-rows) p { margin-bottom: 0; }
+.fr-setup .fr-copy:has(.ins-rows) .ins-rows { margin-top: 14px; }
+.fr-copy:has(.ins-rows) + .fr-examples { left: 50%; }
+.fr-setup .ins-rows .ins-row { height: auto !important; min-height: 64px !important; padding: 10px 14px !important; }
+.fr-current > div:first-child, .fr-results li, .fr-copy small { display: flex; align-items: center; gap: 12px; }
+.fr-current > div:first-child { font-size: var(--fs-body); color: var(--text-secondary); margin-bottom: 12px; }
+.fr-modal :is(.fr-setup h2, .wi-title) { font: 600 calc(var(--fs-page) * 1.68)/1.13 var(--font-primary); letter-spacing: -.035em; text-wrap: balance; }
+.fr-modal .fr-setup .fr-current h2 { max-width: 8.4em; text-wrap: balance; }
+.fr-examples .wi-card.is-dim { filter: grayscale(.65); opacity: .4; }
+.fr-copy small { gap: 6px; color: var(--text-secondary); font-size: var(--fs-small); font-weight: 400; }
+.fr-results { list-style: none; padding: 0; margin: 20px 0 0; }
+.fr-results li { min-height: 37px; font-size: var(--fs-group); gap: 9px; line-height: 1.4; }
+.fr-results small { font: inherit; color: inherit; }
+.fr-results li > svg { flex: none; color: #3ecf6e; }
+.fr-results li > svg.lucide-minus { color: var(--text-secondary); }
+.fr-setup .fr-current { display: flex; flex-direction: column; justify-content: flex-end; min-height: 292px; }
+.fr-current b { display: inline-block; font-weight: inherit; font-variant-numeric: tabular-nums; }
+.fr-setup .fr-current p { margin: 14px 0 24px; min-height: 3.1em; }
+.fr-progress { width: 100%; max-width: 345px; height: 5px; border-radius: 8px; overflow: hidden; background: var(--panel-border); }
+.fr-progress span { display: block; height: 100%; transform-origin: left; background: var(--accent-primary); border-radius: inherit; }
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-motion="off"]) .fr-current b { animation: t-num-pop var(--digit-dur) var(--digit-ease) backwards; }
+  html:not([data-motion="off"]) .fr-setup h2 { animation: t-text-in var(--text-swap-dur) var(--text-swap-ease) backwards; }
+  html:not([data-motion="off"]) :is(.fr-current p, .fr-files, .fr-results li) { animation: t-rise-in var(--stagger-dur) var(--stagger-ease) backwards; }
+  html:not([data-motion="off"]) .fr-progress span { transition: transform 1.12s cubic-bezier(.32, 0, .2, 1); }
+  @starting-style { .fr-progress span { transform: scaleX(0) !important; } }
+  html:not([data-motion="off"]) .fr-examples .wi-card { transition: opacity .35s ease, filter .35s ease; }
+}
+
+.fr-modal .fr-nav { min-height: 69px; padding: 14px 26px; flex: none; box-sizing: border-box; }
+.fr-nav > button:first-child { margin-right: auto; }
+.fr-copy { z-index: 3; }
+.fr-modal .fr-body { min-height: 0; }
+.fr-modal .ob-stage { background: radial-gradient(ellipse at 50% 100%, color-mix(in srgb, var(--accent-primary) 21%, transparent), transparent 76%), var(--bg-dark); }
+.ob-nexus { width: 100%; height: 100%; position: absolute; inset: 0; object-fit: cover; }
+.ob-choice .ob-stage > .ob-upload.lucide { width: 38px !important; height: 38px !important; color: var(--accent-primary); }
+.fr-modal .ob-smart { gap: 8px; }
+.fr-modal .ob-smart-mods > span { width: 112px; }
+.fr-modal .ob-smart-out .wi-card { width: 104px; }
+.fr-modal .ob-choice .wi-card-body b { font-size: var(--fs-small); }
+.fr-modal .ob-choice:hover { background: var(--quiet-hover); }
+.fr-modal .fr-setup-slot { min-height: 0; overflow: auto; }
+.fr-modal .ob-choices { display: grid; gap: 14px; }
+.fr-modal .ob-choice-text b { display: flex; align-items: center; gap: 7px; }
+.fr-modal .ob-hint, .fr-modal .ob-note { padding: 0 28px; color: var(--text-secondary); }
+
+@media (max-width: 760px) {
+  .fr-copy, .fr-setup .fr-copy { width: 63%; padding: 24px; }
+  .fr-art { left: 28%; }
+  .fr-setup .fr-examples, .fr-copy:has(.ins-rows) + .fr-examples { left: 61%; }
+  .fr-examples > div { width: 75%; grid-template-columns: minmax(0, 1fr); }
+  .fr-examples > div > span + span { display: none; }
+  .fr-nav { flex-wrap: wrap; }
+  .fr-setup:has(.fr-files) { display: block; padding: 48px 24px 22px; }
+  .fr-setup:has(.fr-files) .fr-copy { width: auto; padding: 0; }
+  .fr-files { margin: 18px 0 0; border: none; padding: 0; }
+}
+
+@media (max-height: 740px) and (min-width: 761px) {
+  .fr-modal .wi-head { padding-top: 16px; }
+  .fr-modal .fr-body { padding-bottom: 12px !important; }
+  .fr-modal .fr-setup:has(.fr-current) { min-height: calc(min(430px, 63vh) + 58px); }
+  .fr-modal .fr-nav { min-height: 58px; padding-block: 10px; }
+
+}

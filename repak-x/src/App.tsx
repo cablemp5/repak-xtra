@@ -45,7 +45,7 @@ import LoadoutsScreen, { ViewTabs } from './custom/LoadoutsScreen'
 import KoEditor from './custom/ko/KoView' // repakxtra: the KO Editor view, its code loaded when it first opens
 import SoundsScreen, { type SoundStamp } from './custom/SoundsScreen' // repakxtra: the Sounds tab, a sound mod maker
 import ViewModeMenu from './custom/ViewModeMenu' // repakxtra: view buttons folded into one when narrow
-import { loadoutable, modKey, nameKey, renameModKey, setView, syncLoadoutKeys } from './custom/loadoutStore' // repakxtra
+import { loadoutable, modKey, nameKey, renameModKey, setView, syncLoadoutKeys, useLoadoutIndex } from './custom/loadoutStore'
 import { flippedPath, modBase, modStem, modsRoot, rowName, setModsRoot, switchedPath } from './custom/loadoutIdentity' // repakxtra
 import { changeRows, dropRows, isPending, movedPath, moveFolderTree, renamedPath, markListing, setRowHooks, settleRow, someStayed, specialPath, underFolder, withPending } from './custom/optimisticRows' // repakxtra
 import { GalactaNotice, lockNarrowed, refreshLock, useLock } from './custom/galactaLock' // repakxtra: Galacta Mode
@@ -80,14 +80,14 @@ import { revealSection, setSection, toggleGroup, useLibrarySections } from './cu
 import { PREF_TOGGLED, type PrefToggled, fewerPopups, liteOn, newDefaultsOnce, prefOn, setPref } from './custom/uiPrefs' // repakxtra
 import { reportSource } from './custom/setupReport' // repakxtra: Copy setup report reads the live list
 import { oneAtATime } from './custom/oneAtATime' // repakxtra
-import { finishInstallLoadout, sameRow, takeInstallLoadout, type InstallTicket, type SameMod } from './custom/installLoadout'
+import { discardInstallPreview, finishInstallLoadout, sameRow, takeInstallLoadout, type InstallTicket, type SameMod } from './custom/installLoadout'
 import SetupButton from './custom/SetupPanel'
 import { openInstallSetup, type Install, type Launcher } from './custom/InstallPicker' // repakxtra
 import { REPAKXTRA_VERSION, latestRelease, versionTag } from './custom/version'
 import { stretchChoice, supportsStretch } from './custom/StretchSetting'
 import { installedReleaseNotes } from './custom/releaseNotes'
 import { APP_NAME } from './custom/edition'
-import FirstRun from './custom/FirstRun' // repakxtra: first-launch setup
+import FirstRun, { waitForSetup } from './custom/FirstRun' // repakxtra: first-launch setup
 import { installDroppedKit } from './custom/previewKit'
 import { refreshPreviewsAfterRename, warmPreviews, warmPreviewsWhenIdle } from './custom/previews' // repakxtra: reload preview cache after a Special (!) rename
 import { useGlobalTooltips } from './hooks/useGlobalTooltips'
@@ -113,7 +113,7 @@ import ModularLogo from './components/ui/ModularLogo'
 import HeroFilterDropdown from './components/HeroFilterDropdown'
 import CustomDropdown from './components/CustomDropdown'
 import ShortcutsHelpModal from './components/ShortcutsHelpModal'
-import OnboardingTour from './components/OnboardingTour'
+import { Guides, GuidesButton } from './custom/Guides'
 
 // Utility functions
 import { toTagArray } from './utils/tags'
@@ -508,7 +508,6 @@ function App() {
   const { list: builtinList, busy: builtinBusy } = useBuiltins() // repakxtra: built-in mods, listed in the Library
   const [isDragging, setIsDragging] = useState(false)
   const [renamingModPath, setRenamingModPath] = useState<string | null>(null) // Track which mod should start inline renaming
-  const [showOnboarding, setShowOnboarding] = useState(false)
   const [newFolderPrompt, setNewFolderPrompt] = useState<NewFolderPromptState | null>(null) // {paths: []} when prompting for new folder name
   const [newTagPrompt, setNewTagPrompt] = useState<NewTagPromptState | null>(null) // { callback: (tag) => void } when prompting for new tag name
   const [newFolderFromInstall, setNewFolderFromInstall] = useState<NewFolderFromInstallState | null>(null) // { callback: (name) => void } when prompting for new folder from install panel
@@ -1916,6 +1915,10 @@ function App() {
       // or unreachable GitHub must never hold up the mods list.
       void initHeroImages()
 
+      // repakxtra: avoid reading an empty path or scanning a saved library under the welcome screen.
+      requestAnimationFrame(hideSplash)
+      if (!path) { setFiltersReadFor(modsRoot()); return 0 }
+      await waitForSetup()
       // repakxtra: folders, the game check and the folder watcher wait for the mod list only, not every mod's details
       const listed = listMods()
       const loading = showMods(listed)
@@ -2270,6 +2273,7 @@ function App() {
       setStatus('Game path detected: ' + path)
       await loadMods()
       await loadFolders()
+      return path
     } catch (error) {
       setStatus('Failed to auto-detect: ' + error)
       if (!quiet) alert.error('Game not found', String(error)) // repakxtra: first-launch setup asks quietly and shows its own "Not found yet"
@@ -2291,6 +2295,7 @@ function App() {
       // repakxtra: a folder with no game files next to it is kept (a mods folder can live anywhere), but said
       const build = await invoke<{ updated: number }>('xtra_game_build').catch(() => null)
       if (build && !build.updated) alert.warning('Not the game folder?', 'No Marvel Rivals files were found with this folder, so mods put here may not load.', { action: { label: 'Choose again', onClick: () => { void handleBrowseGamePath() } } })
+      return build && !build.updated ? undefined : stored
     } catch (error) {
       setStatus('Error setting game path: ' + error)
       alert.error('Game folder not set', String(error)) // repakxtra: a toast, not only the log bar's status line
@@ -2306,7 +2311,7 @@ function App() {
         title: 'Select the Marvel Rivals install folder'
       })
 
-      if (selected && typeof selected === 'string') await applyGamePath(selected)
+      if (selected && typeof selected === 'string') return await applyGamePath(selected)
     } catch (error) {
       setStatus('Error setting game path: ' + error)
       alert.error('Game folder not set', String(error)) // repakxtra: a toast, not only the log bar's status line
@@ -3204,6 +3209,10 @@ function App() {
   const exactSearch = useUiPref('search-exact')
   useReleaseLook() // the version line drops "test build" while Release look is on
   const libraryName = (m: ModRecord) => { const { name, suffix } = rowName(m); return hideSuffix ? name : name + suffix } // the name a row shows
+  const loadoutsByMod = useLoadoutIndex()
+  const matchesLibrary = (m: ModRecord) => directMatch(libraryName(m), searchQuery, exactSearch)
+    || directMatch(m.path.split(/[/\\]/).pop() ?? '', searchQuery, exactSearch)
+    || loadoutsByMod.get(modKey(m.path))?.some(l => directMatch(l.name, searchQuery, exactSearch))
   // repakxtra: withSearch false keeps every other filter for close matches; `only` keeps just that one filter (unhide)
   const keepMod = useCallback((mod: ModRecord, withSearch: boolean, only?: 'tag' | 'heroes' | 'types') => {
     // Project Galacta is managed from its own Tools panel toggle, not the mods list
@@ -3212,7 +3221,7 @@ function App() {
     if (!loadoutable(modKey(mod.path))) return false
 
     // Search query
-    if (searchQuery && withSearch && !directMatch(libraryName(mod), searchQuery, exactSearch)) return false
+    if (searchQuery && withSearch && !matchesLibrary(mod)) return false
 
     const modTags = toTagArray(mod.custom_tags)
 
@@ -3256,7 +3265,7 @@ function App() {
     }
 
     return true
-  }, [projectGalactaMod, searchQuery, exactSearch, hideSuffix, filterTag, selectedCharacters, selectedCategories, modDetails, nexusSources]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [projectGalactaMod, searchQuery, exactSearch, hideSuffix, filterTag, selectedCharacters, selectedCategories, modDetails, nexusSources, loadoutsByMod]) // eslint-disable-line react-hooks/exhaustive-deps
   const baseFilteredMods = useMemo(() => mods.filter(mod => keepMod(mod, true)), [mods, keepMod])
 
   // Apply folder filter to get final list for display
@@ -3297,7 +3306,7 @@ function App() {
   // only the filters that hide one of them
   const unhide = (list: ModRecord[]) => {
     if (!list.every(inFolder)) setSelectedFolderId('all')
-    if (searchQuery && !list.every(m => directMatch(libraryName(m), searchQuery, exactSearch))) { setLocalSearch(''); debouncedSetSearch(''); setSearchQuery('') }
+    if (searchQuery && !list.every(matchesLibrary)) { setLocalSearch(''); debouncedSetSearch(''); setSearchQuery('') }
     if (!list.every(m => keepMod(m, false, 'heroes'))) setSelectedCharacters(new Set())
     if (!list.every(m => keepMod(m, false, 'types'))) setSelectedCategories(new Set())
     if (!list.every(m => keepMod(m, false, 'tag'))) setFilterTag('')
@@ -3581,7 +3590,6 @@ function App() {
   const handleInstallMods = async (sent: InstallModPayload[], ticket: InstallTicket = takeInstallLoadout()) => { // repakxtra: its loadout choice, taken as Install is pressed
     const modsWithSettings = sent.filter(m => m.enabled !== false) // repakxtra: left-out archive mods go to the backend only, to be skipped
     setPanel('install', false)
-    window.dispatchEvent(new Event('repakxtra-install-started')) // repakxtra: Install was pressed, the first-run tour starts now (FirstRun.tsx)
     if (ticket.job?.preview) warmPreviews() // repakxtra: the reader mounts the game while the install runs
     // Deliberately not cleared: the startup diagnostics above are exactly the
     // context a failed install needs, and wiping them here meant a bug report
@@ -3741,6 +3749,7 @@ function App() {
         const listed = listAfterInstall(request, tagged) // repakxtra: one listing for the loadout step and the reload below
         if (tagged) void showMods(listed) // repakxtra: a listing made for the tags, which nothing has shown yet
         if (fresh.length || kept.length) await finishInstallLoadout(fresh, alert, kept, listed, ticket)
+        else discardInstallPreview(ticket)
         await recordSources(fresh) // repakxtra: Nexus source from the archive name
 
         // Reload in background so alert shows success immediately
@@ -3764,7 +3773,7 @@ function App() {
         }
     }, e => { // the failure is the toast's. repakxtra: game open or file in use also asks, and Retry installs again
       whenIdle(() => { setIsModsLoading(false); setModLoadingProgress(0); discordBusy(null) }) // repakxtra: a refused install never sends install_complete, so the bar and the Discord status stop here
-      void retryAfter(e, 'install these mods').then(again => { if (again) void handleInstallMods(sent, ticket) })
+      void retryAfter(e, 'install these mods').then(again => { if (again) void handleInstallMods(sent, ticket); else discardInstallPreview(ticket) })
     }).catch(e => console.error('[install] after the install', e))
   }
 
@@ -3955,7 +3964,6 @@ function App() {
         uiLog.error('Startup', `Could not load app settings: ${err}`);
       });
 
-    // repakxtra: a first launch opens the setup screen instead (custom/FirstRun.tsx), which offers the tour
   }, []);
 
 
@@ -3972,15 +3980,10 @@ function App() {
     saveAllSettings({ viewMode: newMode });
   };
 
-  const handleCloseTour = () => {
-    setShowOnboarding(false);
-    localStorage.setItem('hasSeenOnboarding', 'true');
-  };
-
-  const handleReplayTour = () => {
-    setPanel('settings', false);
-    setTimeout(() => setShowOnboarding(true), 300);
-  };
+  const handleGuides = () => {
+    setPanel('settings', false)
+    window.dispatchEvent(new Event('repakxtra-guides'))
+  }
 
   // Remove static splash screen
   // repakxtra: once the mod list is in (loadMods calls hideSplash), so the first screen is not a page of "Loading mods…"
@@ -3997,6 +4000,7 @@ function App() {
         <InstallModPanel
           characterData={characterData} // repakxtra: hero portraits for heroes newer than the bundled list
           mods={modsToInstall}
+          installedMods={mods}
           koBuilt={koBuilt}
           allTags={allTags}
           folders={folders}
@@ -4046,13 +4050,13 @@ function App() {
           foundGamePath={foundGamePath} onUseFoundGamePath={() => void handleAutoDetect(false, true)} onKeepGamePath={() => setFoundGamePath(null)}
           onAutoDetectGamePath={() => handleAutoDetect()}
           onBrowseGamePath={handleBrowseGamePath}
-          onSetGamePath={applyGamePath}
+          onSetGamePath={async path => { await applyGamePath(path) }}
           isGamePathLoading={loading}
           setParallelProcessing={handleSetParallelProcessing}
           onCheckForUpdates={() => void handleCheckForUpdates(false)} /* repakxtra: the click event was read as silent */
           onViewChangelog={handleViewChangelog}
           isCheckingUpdates={isCheckingUpdates}
-          onReplayTour={handleReplayTour}
+          onGuides={handleGuides}
           onOpenShortcuts={() => setPanel('shortcuts', true)}
         /></Suspense>
       )}
@@ -4314,6 +4318,7 @@ function App() {
           >
             <Toolbox size={16} /> <span className="hdr-label">Tools</span>{/* repakxtra: hdr-label, Icons only hides it */}
           </button>
+          <GuidesButton />
           <button
             onClick={() => setPanel('settings', true)}
             className="btn-settings"
@@ -4888,12 +4893,9 @@ function App() {
         onClose={() => setPanel('shortcuts', false)}
       />
 
-      <OnboardingTour
-        isOpen={showOnboarding}
-        onClose={handleCloseTour}
-      />
-      {gamePathLoaded && <FirstRun alert={alert} gamePath={gamePath} mods={mods} details={modDetails} installing={panels.install} enableDrp={enableDrp} onSetDrp={on => saveAllSettings({ enableDrp: on })}
-        onAutoDetect={() => handleAutoDetect(true)} onPickInstall={pickInstall} onBrowse={handleBrowseGamePath} onAddFiles={handleFileDrop} onTour={() => setShowOnboarding(true)} />}{/* repakxtra */}
+      <Guides hasMods={mods.some(m => !isBuiltin(m.path) && loadoutable(modKey(m.path)))} />
+      {gamePathLoaded && <FirstRun alert={alert} gamePath={gamePath} mods={mods} details={modDetails} installing={panels.install}
+        onAutoDetect={() => handleAutoDetect(true)} onPickInstall={pickInstall} onBrowse={handleBrowseGamePath} onAddFiles={handleFileDrop} />}{/* repakxtra */}
     </div >
   )
 }

@@ -10,6 +10,7 @@ import { CardMedia, ModRow, typeClass } from './loadoutBits'
 import { deleteMedia } from './loadoutMedia'
 import CustomDropdown from '../components/CustomDropdown'
 import { HeroFilter, heroOfName } from './heroFilter'
+import { outfitHint } from './loadoutSkins'
 import {
   type Loadout, type Mod, OTHER, OTHER_LABEL, loadoutable, addGroup, captureKey, addModToLoadout, changesToTurnOff, changesToTurnOn, displayName, duplicateLoadout, groupKey, setLoadoutGroup,
   useGroups, hotkeyOf, hotkeySlots, modKey, openLoadout, patchLoadout, pinHotkey, readLoadouts, removeModFromLoadout,
@@ -173,6 +174,7 @@ export default function LoadoutPage({ p, l, busy, onToggle, onBack, onPickMedia,
   const onNow = onMods.length
   const present = onMods.length + offMods.length
   const active = present > 0 && offMods.length === 0
+  const outfit = active && present === mine.length && outfitHint(onMods.map(m => p.modDetails?.[m.path]))
   const partial = !active && onNow > 0 // partly on: a click turns it off, the way a half-checked box clears
   const switchTitle = present === 0 ? 'No installed mods' : active || partial ? `Turn ${l.name}'s mods off` : `Turn ${l.name}'s mods on`
   const hasMedia = Boolean(l.mediaRev || l.image)
@@ -295,6 +297,7 @@ export default function LoadoutPage({ p, l, busy, onToggle, onBack, onPickMedia,
               <Pencil size={14} />
             </button>
           </span>
+          {outfit && <div className="lp-group">{outfit}</div>}
           <div className="lp-group">
             <span>Collection</span>
             {newGroup === null
@@ -379,7 +382,9 @@ export default function LoadoutPage({ p, l, busy, onToggle, onBack, onPickMedia,
           </div>
         </div>
         {matches.length === 0
-          ? <p className="lp-empty">No mods match{needle ? ` “${q.trim()}”` : ''}{type ? ` in ${type}` : ''}{hero ? ` for ${hero}` : ''}.</p>
+          ? <p className="lp-empty">{others.length
+            ? <>No mods match. <button type="button" className="su-link" onClick={() => { setQ(''); setHero(''); setType(null) }}>Clear filters</button></>
+            : 'Install another mod in Library to add it here.'}</p>
           : (
             <ul className="mod-rows">
               {matches.slice(0, limit).map(k => (

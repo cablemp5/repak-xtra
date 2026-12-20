@@ -7,10 +7,10 @@ import type { useAlert } from '../components/AlertHandler'
 import { normalizeModBaseName } from '../utils/format'
 import { type Mod, displayName, modKey, nameKey, openLoadout, openLoadoutId, readLoadouts, useLoadouts, withMods, writeLoadouts } from './loadoutStore'
 import { plural } from './modName'
-import { PreviewsUnavailable, generatePreviews, previewSetKey, usePreviewsAvailable } from './previews'
+import { type prepareInstallPreview, PreviewsUnavailable, generatePreviews, previewSetKey, usePreviewsAvailable } from './previews'
 
 /** A new loadout (name, collection) or an existing one the mods join (into), and whether to render its preview. */
-type Options = { name: string; preview: boolean; label?: string } | { into: string; preview: boolean }
+type Options = { name: string; preview: boolean; label?: string; prepared?: ReturnType<typeof prepareInstallPreview> } | { into: string; preview: boolean }
 let draft: Options | null = null   // what the open panel shows
 let pending: Options | null = null // what the install in progress asked for
 const draftListeners = new Set<() => void>()
@@ -21,9 +21,15 @@ const setDraft = (next: Options | null) => {
 }
 
 export const setInstallDraft = (next: Options | null) => setDraft(next)
-export const commitInstallLoadout = () => { pending = draft }
+export const commitInstallLoadout = () => {
+  pending = draft
+  if (pending && 'name' in pending) pending.prepared?.commit()
+}
 
 export type InstallTicket = { job: Options | null }
+export const discardInstallPreview = ({ job }: InstallTicket) => {
+  if (job && 'name' in job) job.prepared?.discard()
+}
 export const takeInstallLoadout = (): InstallTicket => {
   const ticket = { job: pending }
   pending = null
@@ -162,18 +168,32 @@ export async function finishInstallLoadout(installed: Installed[], alert: Return
   const onDisk = all.filter(m => wanted.has(modKey(m.path)))
   const keys = [...new Set(onDisk.map(m => modKey(m.path)))]
   if (keys.length === 0) {
+    discardInstallPreview(ticket)
     alert.warning('Loadout not created', `None of the ${plural(landed.length, 'installed mod')} were found in the mods folder. Refresh the Library, then make it there.`)
     return
   }
-  const id = crypto.randomUUID()
-  writeLoadouts([...readLoadouts(), { id, name: job.name, label: job.label || 'Other', scope: keys, on: keys }])
+  const source = installed[0], landedFile = onDisk[0]
+  const early = job.prepared && !kept.length && installed.length === 1 && onDisk.length === 1 && landedFile && source
+    && source.path === job.prepared.path && nameKey(landedFile.path) === installedKey(source) ? job.prepared : undefined
+  if (!early) discardInstallPreview(ticket)
+  const id = early?.id ?? crypto.randomUUID()
+  const previewAlias: [string, string] | undefined = early && landedFile && nameKey(early.path) !== nameKey(landedFile.path)
+    ? [nameKey(early.path), nameKey(landedFile.path)] : undefined
+  const existing = readLoadouts()
+  writeLoadouts([...existing, { id, name: job.name, label: job.label || 'Other', scope: keys, on: keys, previewAlias }])
   const missing = landed.filter(l => !found(l)).length
-  // the end of an install: one click to the new loadout's page (its switch, mods and preview)
-  alert.success(`Loadout ${job.name} created`, `${keys.length} mod${keys.length === 1 ? '' : 's'}${missing ? `. ${missing} could not be found` : ''}.${job.preview ? ' Generating its preview.' : ''}`,
+  if (!existing.length && !missing && installed.length && onDisk.every(m => m.enabled)) {
+    openLoadout(id)
+    alert.success(`${job.name} installed`, 'Your loadout is on. You can switch it off here.')
+  } else alert.success(`Loadout ${job.name} created`, `${keys.length} mod${keys.length === 1 ? '' : 's'}${missing ? `. ${missing} could not be found` : ''}.${job.preview && !early ? ' Generating its preview.' : ''}`,
     { duration: 10000, action: { label: 'Open', onClick: () => openLoadout(id) } })
   if (!job.preview) return
-  const error = await generatePreviews({ paths: onDisk.map(m => m.path), set: previewSetKey(id), name: job.name, show: true })
-  if (error) alert.warning('Preview not started', error)
+  const render = async () => {
+    const error = await generatePreviews({ paths: onDisk.map(m => m.path), set: previewSetKey(id), name: job.name, show: true })
+    if (error) alert.warning('Preview not started', error)
+  }
+  if (early) early.finish(() => void render())
+  else await render()
 }
 
 if (import.meta.env.DEV) {

@@ -8,13 +8,14 @@ import Checkbox from '../components/ui/Checkbox'
 import CustomDropdown from '../components/CustomDropdown'
 import bundledHeroes from '../data/character_data.json'
 import { type CharacterDataEntry, FALLBACK_HERO_ID, resolveHeroImage, useHeroImages } from '../utils/heroImages'
-import { commitInstallLoadout, setInstallDraft, startingLoadouts } from './installLoadout'
+import { commitInstallLoadout, installedKey, setInstallDraft, startingLoadouts } from './installLoadout'
 import { OTHER, OTHER_LABEL, addGroup, byRecent, useGroups, useLoadouts } from './loadoutStore'
 import { useMediaUrl } from './loadoutMedia'
 import { silhouetteOf } from './silhouettes'
 import { useKoPortraits } from './ko/portraits'
-import { installsPlain } from './uiPrefs'
-import { PreviewsUnavailable, usePreviewsAvailable } from './previews'
+import { installsPlain, useUiPref, blenderPreviews } from './uiPrefs'
+import { PreviewsUnavailable, usePreviewsAvailable, prepareInstallPreview, warmPreviews, hasPreview } from './previews'
+import { nameKey } from './loadoutIdentity'
 import { useDialogFocus } from './dialogFocus'
 // Not for this dialog: the dropdown, switch tile and button styles other dialogs share (they loaded with InstallModPanel)
 import '../components/InstallModPanel.css'
@@ -33,6 +34,7 @@ type ModSetting = {
 }
 type Props = {
   mods: ModInput[]
+  installedMods?: { path: string }[]
   allTags: string[]
   folders?: Folder[]
   currentFolderId?: string
@@ -173,7 +175,7 @@ function Cover({ id, rev, image }: { id: string; rev?: number; image?: string })
   return url ? <img src={url} alt="" /> : null
 }
 
-export default function InstallPanel({ mods, folders = [], currentFolderId, onCreateFolder, onInstall, onCancel, onNewFolder, onMergeHybrid, characterData, koBuilt }: Props) {
+export default function InstallPanel({ mods, installedMods, folders = [], currentFolderId, onCreateFolder, onInstall, onCancel, onNewFolder, onMergeHybrid, characterData, koBuilt }: Props) {
   useHeroImages()
   const heroes = characterData?.length ? characterData : (bundledHeroes as CharacterDataEntry[])
   const loadouts = useLoadouts()
@@ -219,7 +221,8 @@ export default function InstallPanel({ mods, folders = [], currentFolderId, onCr
   const koPortraits = useKoPortraits(koMods)
   const picked = mods.map((_, i) => i).filter(i => settings[i]?.enabled !== false)
   const count = picked.length
-  const preview = previewPick ?? (count === 0 || picked.some(i => mods[i]?.contains_uassets !== false && !koBuilt?.includes(mods[i]?.path ?? '')))
+  const automatic = useUiPref('automatic-previews')
+  const preview = previewPick ?? (automatic && (count === 0 || picked.some(i => mods[i]?.contains_uassets !== false && !koBuilt?.includes(mods[i]?.path ?? ''))))
   // a skin table mod names no hero in its files, so its table is read for the one hero whose skins it changes
   const [tableHero, setTableHero] = useState<Record<string, string | null>>({})
   useEffect(() => {
@@ -247,10 +250,29 @@ export default function InstallPanel({ mods, folders = [], currentFolderId, onCr
   const whereText = where.length === 1 ? folderOptions.find(o => o.value === where[0])?.label ?? where[0] : `${where.length} folders`
   const willPreview = preview && canGenerate
 
+  // Only a directly readable pak can render before Install without unpacking or rebuilding it.
+  const first = picked[0]
+  const source = first !== undefined && count === 1 && into === NEW && willPreview && !blenderPreviews()
+    && !settings[first]?.toRepak && !settings[first]?.customName
+    ? mods[first]?.path : undefined
+  const destination = first === undefined ? undefined : installedKey(mods[first] ?? {}).toLowerCase()
+  const existingName = source && installedMods?.some(m => {
+    const key = nameKey(m.path).toLowerCase()
+    return key === nameKey(source).toLowerCase() || key === destination
+  })
+  const prepared = useRef<ReturnType<typeof prepareInstallPreview>>()
+  useEffect(() => {
+    if (!willPreview || into === NONE) return
+    if (!source || existingName || !/\.pak$/i.test(source) || hasPreview(nameKey(source))) { warmPreviews(); return }
+    const early = prepareInstallPreview(source)
+    prepared.current = early
+    return () => { early.cancel(); prepared.current = undefined }
+  }, [source, into, willPreview, existingName])
+
   // What Install does with the loadout, handed to App's install flow (commitInstallLoadout) when Install is pressed
   useEffect(() => {
-    setInstallDraft(count === 0 || into === NONE ? null : into === NEW ? { name: loadoutName, label, preview: willPreview } : { into, preview: willPreview })
-  }, [count, into, loadoutName, label, willPreview])
+    setInstallDraft(count === 0 || into === NONE ? null : into === NEW ? { name: loadoutName, label, preview: willPreview, prepared: prepared.current } : { into, preview: willPreview })
+  }, [count, into, loadoutName, label, willPreview, source, existingName])
   useEffect(() => () => setInstallDraft(null), [])
 
   const install = () => {
@@ -304,7 +326,7 @@ export default function InstallPanel({ mods, folders = [], currentFolderId, onCr
                     {willPreview && coverShape && <span className={`ip-cover-shape${coverLogo ? ' is-ko-logo' : ''}`} style={{ maskImage: `url(${coverShape})`, WebkitMaskImage: `url(${coverShape})` }} />}
                     {willPreview
                       // the hero's shape with a quiet note in its middle: its icon over two short lines
-                      ? <span className="ip-cover-after"><WandSparkles size={14} aria-hidden="true" /><span>Renders</span><span>after install</span></span>
+                      ? <span className="ip-cover-after"><WandSparkles size={14} aria-hidden="true" /><span>Preview in</span><span>Loadouts</span></span>
                       // no render: the other ways to give it a cover, which its page has
                       : <span className="ip-cover-note">
                           <span className="ip-cover-ways" aria-hidden="true"><Camera size={15} /><ImagePlus size={15} /><Type size={15} /></span>
@@ -325,7 +347,7 @@ export default function InstallPanel({ mods, folders = [], currentFolderId, onCr
                   </span>
                 : <h2 className="ip-title is-static">{loadoutName}</h2>}
               <p className="ip-meta">{count === 0 ? 'No mods picked' : <>
-                {count} {count === 1 ? 'mod' : 'mods'} installing into {where.length === 1 ? <>your <code className="ip-folder">{whereText}</code> folder</> : whereText}
+                {count} {count === 1 ? 'mod' : 'mods'} ready to install in {where.length === 1 ? <>your <code className="ip-folder">{whereText}</code> folder</> : whereText}
               </>}</p>
               <div className="ip-settings">
                 {/* a div, not a label: a label passes a click on a menu item back to the trigger, which opened the list again */}

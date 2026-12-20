@@ -11,13 +11,14 @@ import './ModDetailsPanel.css'
 import { ModPreview } from '../custom/previews' // repakxtra
 import { MergedPackNote } from '../custom/MergeSounds' // repakxtra
 import { ModName } from '../custom/modName' // repakxtra
+import { useModMembership } from '../custom/loadoutStore'
 import { NexusSourceLine } from '../custom/nexusSource' // repakxtra
 import { heroLabel } from '../custom/silhouettes' // repakxtra
 import { TypeHint, useTypeHint } from '../custom/typeHints' // repakxtra
 import { WhyButton } from '../custom/WhyNotWorking' // repakxtra
 import { UpdateNoticeAction } from '../custom/UpdateNoticeAction' // repakxtra
 import { ModLinks } from '../custom/ModLinks' // repakxtra
-import { modBase } from '../custom/loadoutIdentity' // repakxtra
+import { modBase, rowName } from '../custom/loadoutIdentity'
 
 type CharacterDataEntry = {
   name: string
@@ -166,12 +167,9 @@ export default function ModDetailsPanel({ mod, initialDetails, onClose, characte
     titleReveal.reset()
   }, [mod?.path])
 
+  const cleanName = mod ? rowName(mod).name : ''
+  const { label: memberLabel } = useModMembership(mod?.path ?? '', cleanName)
   if (!mod) return null
-
-  const rawName = mod.custom_name || mod.path.split(/[/\\]/).pop() || mod.path
-  const nameWithoutExt = modBase(rawName) // repakxtra
-  const suffixMatch = nameWithoutExt.match(/(_\d+_P)$/i)
-  const cleanName = suffixMatch ? nameWithoutExt.slice(0, -suffixMatch[0].length) : nameWithoutExt
 
   return (
     <div className="details-panel">
@@ -184,7 +182,7 @@ export default function ModDetailsPanel({ mod, initialDetails, onClose, characte
           onMouseLeave={titleReveal.onMouseLeave}
         >
           <span className="mod-title-text" ref={titleReveal.innerRef} title={cleanName}>
-            <ModName name={cleanName} />{/* repakxtra: slug, tags and version, like the list */}
+            <ModName name={memberLabel} />
           </span>
         </h2>
         {onUpdateMod && (

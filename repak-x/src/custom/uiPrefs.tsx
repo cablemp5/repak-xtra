@@ -28,6 +28,7 @@ const PREFS: { key: string; label: string; on?: boolean; group?: 'header' | 'mod
   { key: 'broken', label: 'Broken and May crash warnings, and the Problems tab (B)', on: true, group: 'warn' },
   { key: 'ban-risk', label: 'Ban risk badge on mods that match what Marvel Rivals bans', on: true, group: 'warn' },
   { key: 'conflicts', label: 'Conflict warnings, the badge, and the count on Check conflicts (Shift+C)', on: true, group: 'warn' },
+  { key: 'automatic-previews', label: 'Automatic previews', on: true },
   { key: 'quick-organize', label: 'Show Quick Organize when dropping files on the window' }, // shown under Installing mods
   { key: 'new-strip', label: 'New this week on the Loadouts screen' }, // off by default (NewStripPref)
   { key: 'library-sections', label: 'Group mods by loadout (G)' }, // off by default (SectionsPref, librarySections.tsx)
@@ -56,8 +57,7 @@ const PLAIN_INSTALL_KEY = 'repakxtra.install.plain' // off by default: '1' = the
 const TAGS_OFF_KEY = 'repakxtra.tagsOff' // tag features hidden by default: '0' = shown
 const RELEASE_LOOK_KEY = 'repakxtra.releaseLook' // test copies only: '1' = release colors and no test build label, for screenshots
 
-/** Each sound pack's icon, the same in Settings and the welcome screen (FirstRun.tsx). */
-export const PACK_ICON: Record<ThemeName, typeof Bell> = { default: Bell, mech: Keyboard, bubble: Droplets, press: Music }
+const PACK_ICON: Record<ThemeName, typeof Bell> = { default: Bell, mech: Keyboard, bubble: Droplets, press: Music }
 
 const storageKey = (key: string) => `repakxtra.show.${key}`
 const listeners = new Set<() => void>()
@@ -148,16 +148,6 @@ const update = (key: string, value: string) => {
 const subscribe = (l: () => void) => {
   listeners.add(l)
   return () => listeners.delete(l)
-}
-
-/** The first-launch flow's sound tiles (FirstRun.tsx): Off or a pack, the same keys Sound effects below uses. */
-export type SoundChoice = ThemeName | 'off'
-export const useSoundChoice = () => useSyncExternalStore(subscribe, (): SoundChoice => (soundOn() ? soundPack() : 'off'))
-export const setSoundChoice = (c: SoundChoice) => {
-  if (c === 'off') { update(SOUND_KEY, '0'); return }
-  localStorage.setItem(SOUND_PACK_KEY, c)
-  update(SOUND_KEY, '1')
-  unlockSound()
 }
 
 /** Whether a show/hide pref is on, re-rendering when it changes (e.g. 'mod-size'). */
@@ -359,6 +349,11 @@ export function InstallingSection() {
     <div className="setting-section">
       <h3>Installing mods</h3>
       <div className="setting-group">
+        <div className="setting-item">
+          <Checkbox checked={isOn('automatic-previews')} onChange={(on: boolean) => setPref('automatic-previews', on)}>
+            <span>Generate previews for new loadouts automatically</span>
+          </Checkbox>
+        </div>
         <div className="setting-item">
           <Checkbox checked={installsPlain()} onChange={(checked: boolean) => update(PLAIN_INSTALL_KEY, checked ? '1' : '0')}>
             <span>Install mods without a loadout by default (classic Repak X installer)</span>

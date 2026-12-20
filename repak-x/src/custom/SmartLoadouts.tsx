@@ -1,3 +1,5 @@
+import { useUiPref } from './uiPrefs'
+import { ToolHint } from './Guides'
 // repakxtra: Smart loadouts groups the mods no loadout holds by the words in their names, and rules bend the grouping
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -114,7 +116,8 @@ export default function SmartLoadouts({ p, onBack }: { p: LoadoutProps; onBack: 
   const [off, setOff] = useState<Set<string>>(new Set())
   const [skipped, setSkipped] = useState<Set<string>>(new Set())
   const [sel, setSel] = useState<string | null>(null)
-  const [preview, setPreview] = useState(true)
+  const auto = useUiPref('automatic-previews')
+  const [preview, setPreview] = useState(auto)
   // Simple: the loadouts it found, a tick each, and Create. Advanced: the editor (moves, merges, word rules)
   const [advanced, setAdvancedState] = useState(() => localStorage.getItem(ADVANCED) === '1')
   const setAdvanced = (on: boolean) => { setAdvancedState(on); localStorage.setItem(ADVANCED, on ? '1' : '0') }
@@ -302,6 +305,7 @@ export default function SmartLoadouts({ p, onBack }: { p: LoadoutProps; onBack: 
         )}
       </header>
 
+      <ToolHint topic="smart" />
       {/* the rules bend every loadout, so they sit above both panes, always in sight, and are saved for next time */}
       {g && advanced && (
         <div className="sl-rules" role="group" aria-label="Rules, saved for next time">

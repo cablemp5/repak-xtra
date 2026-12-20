@@ -1,67 +1,37 @@
-import { LOADER_NAME, LOADER_PAK, APP_NAME } from './edition'
-// repakxtra: the first-launch flow, one page at a time, shown once; PAGES is the one ordered list of pages
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { invoke } from '@tauri-apps/api/core'
+import { APP_NAME } from './edition'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { listen } from '@tauri-apps/api/event'
-import { open as pick } from '@tauri-apps/plugin-dialog'
 import { motion } from 'framer-motion'
-import { ArrowRight, Bell, Check, ChevronDown, CircleAlert, Gamepad2, ExternalLink, FileCode, FolderOpen, LoaderCircle, Lock, MousePointerClick, Package, Plus, ToggleRight, Upload, VolumeX } from 'lucide-react'
+import { ArrowRight, Check, Upload } from 'lucide-react'
 import type { useAlert } from '../components/AlertHandler'
-import Switch from '../components/ui/Switch'
-import { BypassTrack, GalactaTrack, InstallTrack, type GalactaStep, useFinished, useGalactaStep } from './installTrack'
 import { expectMods, kitDrop } from './previewKit'
-import { OFF_EXT } from './offFiles'
-import WelcomeIntro, { MiniCard } from './WelcomeIntro'
-import esuBlack from './covers/welcome/esu-black.webp'
-import pjMagik from './covers/welcome/pj-magik.webp'
-import silhouette from './covers/silhouettes/1011.webp'
-import { ShortcutButton, useShortcut } from './shortcut'
+import WelcomeIntro from './WelcomeIntro'
+import ModSetup from './ModSetup'
 import { useDialogFocus } from './dialogFocus'
-import { createFromMods } from './Loadouts'
-import { type Mod, loadoutable, memberName, modKey, openLoadout, setView, useLoadouts } from './loadoutStore'
+import { setView, type Mod, memberName, modKey, loadoutable, useLoadouts } from './loadoutStore'
+import type { Install } from './InstallPicker'
+import { holdToasts, previewChoice, setPref, upgradePreviewRenderer, useUiPref } from './uiPrefs'
+import { open as pick } from '@tauri-apps/plugin-dialog'
+import { OFF_EXT } from './offFiles'
+import nexusBanner from './covers/welcome/nexus.webp'
+import silhouette from './covers/silhouettes/1011.webp'
 import { isBuiltin } from './builtinRows'
 import { freeMods, smartRules } from './SmartLoadouts'
 import { type Proposal, propose } from './smartGroups'
 import { silhouetteOf } from './silhouettes'
-import InstallRows, { type Install, useInstalls } from './InstallPicker'
-import { generatePreviews, hasPreview, refreshPreviewsAvailable, usePreviewsAvailable, usePreviewUrl, usePreviewVersion } from './previews'
+import { usePreviewUrl, hasPreview, usePreviewVersion, generatePreviews, usePreviewsAvailable } from './previews'
 import { nameKey } from './loadoutIdentity'
 import { plural } from './modName'
-import { SOUND_PACKS, type SoundName, cue, tryCue } from './sounds'
-import { PACK_ICON, holdToasts, previewChoice, setPref, setSoundChoice, upgradePreviewRenderer, useSoundChoice } from './uiPrefs'
 import './onboarding.css'
 
 type Alert = ReturnType<typeof useAlert>
-const bypassAction = (s?: Bypass['state']) => s === 'disabled' ? 'enable' : s === 'outdated' ? 'update' : 'install'
-type Bypass = { state: 'installed' | 'disabled' | 'outdated' | 'partial' | 'other' | 'missing' }
-type Galacta = { installed: string | null; disabled: boolean; up_to_date?: boolean | null }
-type Pending = 'smart' | string | null // what Finish opens on Loadouts home, picked on the first loadout page (a string: that loadout's id)
-type Auto = 'checking' | 'game-open' | 'no-game' | 'working' | 'failed' | 'done'
-
-const NEXUS = 'https://www.nexusmods.com/marvelrivals/mods'
 const ONBOARDED = 'repakxtra.onboarded2'
-const TOUR_AFTER = 'repakxtra.tourAfterInstall' // set when the flow closes: the next Install pressed plays the tour
-/** Mods a person installed: not the loader pak or built-ins. */
-const realMods = (mods: Mod[]) => mods.filter(m => loadoutable(modKey(m.path)) && !isBuiltin(m.path))
-const openUrl = (url: string) => import('@tauri-apps/plugin-shell').then(m => m.open(url)).catch(() => window.open(url, '_blank'))
 export const firstLaunch = () => !localStorage.getItem(ONBOARDED)
 
-/** Everything a page reads and does: the flow's state lives in FirstRun, so Back and Next keep it. */
-export type Flow = {
-  alert: Alert; gamePath: string; hasMods: boolean; installedCount: number; smart: Proposal[]; shots: { l: Proposal; path: string }[]; freeCount: number; newMods: string[]; made?: { id: string; name: string } // the loadout the install saved them as
-  busy: string | null; finished: string | null; bypass: Bypass | null; bypassError: string | null; galacta: Galacta | null; galactaStep: GalactaStep | null
-  auto: Auto; setAuto: (a: Auto) => void
-  checkStatus: () => void; run: (what: string, f: () => Promise<void>) => Promise<void>
-  setUpMissing: () => Promise<string[] | null>
-  onAutoDetect: () => Promise<void>; onBrowse: () => Promise<void>; addFiles: () => void
-  installs: Install[]; picking: string | null; pickInstall: (i: Install) => Promise<void> // the installs to pick from, when there are several
-  shortcut: ReturnType<typeof useShortcut>
-  enableDrp: boolean; onSetDrp: (on: boolean) => void
-  finish: (p?: Pending) => void
-  next: () => void; back: () => void; close: () => void
-}
-/** A page: a `choice` page moves on by a pick (its footer offers Skip, not Next). */
-export type Page = { id: string; title: string | ((f: Flow) => string); step?: string; sub?: (f: Flow) => React.ReactNode | undefined; choice?: boolean; body: (f: Flow) => React.ReactNode }
+// A returning player may already have a saved path. Leave it alone until setup starts or is dismissed.
+let resumeStartup: () => void
+const startup = new Promise<void>(resolve => { resumeStartup = resolve })
+export const waitForSetup = () => firstLaunch() ? startup : Promise.resolve()
 
 /** One numbered step (or an icon's row): its number (a check once done), title, text and its action on the right. */
 export function Step({ n, icon, done, title, optional, children, action }: {
@@ -79,7 +49,12 @@ export function Step({ n, icon, done, title, optional, children, action }: {
   )
 }
 
-/** A pick with a picture on top, like the welcome page's demos (Jakob: it reads like the loadout cards it leads to). */
+const NEXUS = 'https://www.nexusmods.com/marvelrivals/mods'
+/** Mods a person installed: not the loader pak or built-ins. */
+const realMods = (mods: Mod[]) => mods.filter(m => loadoutable(modKey(m.path)) && !isBuiltin(m.path))
+const openUrl = (url: string) => import('@tauri-apps/plugin-shell').then(m => m.open(url)).catch(() => window.open(url, '_blank'))
+
+type Flow = { smart: Proposal[]; shots: { l: Proposal; path: string }[] }
 export function Choice({ stage, title, text, icon, onClick, disabled, hint }: { stage: React.ReactNode; title: string; text: string; icon?: React.ReactNode; onClick: () => void; disabled?: boolean; hint?: string }) {
   return (
     <button type="button" className="ob-choice" onClick={onClick} disabled={disabled} title={hint}>
@@ -88,118 +63,9 @@ export function Choice({ stage, title, text, icon, onClick, disabled, hint }: { 
     </button>
   )
 }
-/** repakxtra: the button's working words shimmer inside while it runs, then a green Installed for a moment */
-function StepButton({ working, label, className = 'lo-text-btn', ...rest }: { working?: string | false | null; label: string } & React.ButtonHTMLAttributes<HTMLButtonElement>) {
-  return (
-    <button type="button" {...rest} className={`${className}${working ? ' is-working' : ''}`} aria-busy={Boolean(working)} disabled={rest.disabled || Boolean(working)}>
-      {working ? <span key={working} className="t-text-in"><span className="t-shimmer">{working}</span></span> : label}
-    </button>
-  )
-}
-type Row = 'done' | 'busy' | 'todo' | 'kept' | 'off'
-/** The game folder in miniature, each file lit as it goes in: what setup actually changes, shown, not described. */
-function Folder({ f }: { f: Flow }) {
-  const b = f.bypass?.state
-  const bypass: Row = f.busy === 'bypass' ? 'busy' : b === 'installed' ? 'done' : b === 'other' ? 'kept' : 'todo'
-  // the bypass setup.rs installs: Ultimate ASI Loader as dsound.dll, and the bypass .asi it loads from plugins
-  const all: [string, string, Row][] = [
-    ['Marvel Rivals', '', f.busy === 'find' ? 'busy' : f.gamePath ? 'done' : 'todo'],
-    ['dsound.dll', b === 'other' ? 'Your own bypass, kept' : 'Bypass loader, in Win64', bypass],
-    ['MarvelRivalsUTOCSignatureBypass.asi', 'Signature bypass, in plugins', bypass],
-    [LOADER_PAK, 'Mod loader, in ~mods', f.busy === 'galacta' ? 'busy' : !f.galacta?.installed ? 'todo' : f.galacta.disabled ? 'off' : 'done'],
-  ]
-  const rows = b === 'other' ? all.filter(([name]) => !name.endsWith('.asi')) : all // someone else's bypass: its files are not ours to name
-  // Windows Explorer's navigation pane (option 1): typed icons, a bar on the row going in
-  const row = ([name, note, state]: [string, string, Row], i: number) => (
-    <li key={name} className={`is-${state}`} style={{ '--d': i } as React.CSSProperties}>
-      {i ? (name.endsWith('.pak') ? <Package size={15} className="ob-pak" /> : <FileCode size={15} className="ob-dll" />)
-        : <><ChevronDown size={14} className="ob-caret" /><FolderOpen size={15} className="ob-dir" /></>}
-      <span title={name}><b>{name}</b>{i > 0 && <small>{state === 'busy' ? 'Installing' : state === 'off' ? 'Switched off' : note}</small>}</span>
-      <i className="ob-end">{state === 'busy' ? <LoaderCircle size={13} className="ob-spin" /> : (state === 'done' || state === 'kept') && <Check size={14} strokeWidth={2.75} />}</i>
-    </li>
-  )
-  return (
-    <ul className="ob-tree" aria-hidden="true">
-      {row(rows[0], 0)}
-      <li className="ob-tree-kids"><ul>{rows.slice(1).map((r, i) => row(r, i + 1))}</ul></li>
-    </ul>
-  )
-}
-
-/** Shown only when the background setup cannot find the game, or finds more than one install. */
-const findGame = (f: Flow) => {
-  const where = '…\\' + f.gamePath.split(/[\\/]/).filter(Boolean).slice(-2).join('\\') // the last two folders, the whole path in its tooltip
-  return (
-    <div className="ob-find">
-      <h3>{f.gamePath ? 'Game found' : f.installs.length ? 'Which copy do you play?' : 'Where is Marvel Rivals?'}</h3>
-      <p>{!f.gamePath ? (f.installs.length ? <>Marvel Rivals is installed more than once. Pick one, or <button type="button" className="su-link" onClick={() => f.onBrowse()}>browse to another folder</button>.</> : 'Find it looks in Steam, Epic Games, and Loading Bay. Browse lets you pick the folder.') : <>Mods go to <code title={f.gamePath}>{where}</code></>}</p>
-      {!f.gamePath && !f.installs.length && <div className="ob-find-actions">
-        <StepButton className="btn-primary" working={f.busy === 'find' && 'Looking'} label="Find it" disabled={Boolean(f.busy)} onClick={() => f.run('find', f.onAutoDetect)} />
-        <button type="button" className="lo-text-btn" onClick={() => f.onBrowse()}>Browse…</button></div>}
-      {f.installs.length > 0 && <InstallRows installs={f.installs} busy={f.picking} disabled={Boolean(f.busy)} onPick={i => void f.pickInstall(i)} />}
-    </div>
-  )
-}
-
-const welcome: Page = { id: 'welcome', title: 'Welcome', body: () => null } // drawn by WelcomeIntro, below
-
-/** repakxtra: installs what is missing by itself; waits while the game is open, and leaves another loader or bypass alone */
-function AutoSetup({ f }: { f: Flow }) {
-  const { auto: state, setAuto: setState } = f // in FirstRun: the footer's Next waits for it
-  const [again, setAgain] = useState(0) // Check again, once the game is closed
-  const looked = useRef(false) // one search for the game, then the Find it and Browse buttons
-  // repakxtra: only the newest run acts, so Strict Mode's double mount and an older run never install twice
-  useEffect(() => {
-    let live = true
-    ;(async () => {
-      const running = await invoke<boolean>('check_game_running').catch(() => false)
-      if (!live) return
-      if (running) { setState('game-open'); return }
-      if (!f.gamePath) {
-        if (!looked.current) { looked.current = true; await f.onAutoDetect().catch(() => undefined) } // found: gamePath changes and this runs again
-        if (live) setState('no-game')
-        return
-      }
-      setState('working')
-      const done = await f.setUpMissing()
-      if (!live) return
-      if (!done) { setState('failed'); return } // the warning says why: Retry, never a check mark
-      setState('done')
-      if (done.length) cue('success')
-    })()
-    return () => { live = false }
-  }, [f.gamePath, again])
-  const other = f.bypass?.state === 'other' ? ' Your own bypass stays as it is.' : ''
-  // switched off on purpose (Setup turns it on), so it stays off: said, never called set up
-  const off = f.galacta?.installed && f.galacta.disabled ? ` ${LOADER_NAME} is off. Turn it on in Setup.` : ''
-  const status = state === 'checking' ? <InstallTrack text="Checking the game" share={null} />
-    : state === 'game-open' ? <>
-        <p>Marvel Rivals is open. Close the game, then check again.</p>
-        <button type="button" className="btn-primary" onClick={() => setAgain(a => a + 1)}>Check again</button></>
-    : state === 'no-game' ? findGame(f)
-    : state === 'failed' ? <>
-        <p>Setup did not finish. The note below says why.</p>
-        <button type="button" className="btn-primary" onClick={() => setAgain(a => a + 1)}>Try again</button></>
-    : state === 'working' ? <>
-        <p>Adding what is missing.</p>
-        <BypassTrack on={f.busy === 'bypass'} done={f.finished === 'bypass' ? 'Signature bypass installed' : undefined} />
-        <GalactaTrack on={f.busy === 'galacta'} done={f.finished === 'galacta' ? `${LOADER_NAME} is in your mods folder` : undefined} /></>
-    : <p className="ob-done"><Check size={16} strokeWidth={2.75} aria-hidden="true" />
-        <span>{off ? '' : 'Modding is set up.'}{other}{off}
-</span></p>
-  return <div className="ob-split"><div className="ob-col ob-status" aria-live="polite">{status}</div><Folder f={f} /></div>
-}
-const auto: Page = {
-  id: 'auto', title: f => f.auto === 'done' ? 'Ready for mods' : 'Setting up mods', step: 'Setup', body: f => <AutoSetup f={f} />,
-  sub: f => f.auto === 'done' ? 'Mods load the next time you start Marvel Rivals.' : 'Adds only the files mods need. The game\'s own files stay as they are.',
-}
-
-/** Smart loadouts in miniature: loose mods, each dot the color of the look it belongs to, sorted into two loadouts. */
-const SMART_ROWS: [string, string, number][] = [['EsuFistMesh', 'Mesh', 0], ['MagikPjMesh', 'Mesh', 1], ['EsuFistVFX', 'VFX', 0], ['MagikPjIcons', 'UI', 1]]
 /** repakxtra: a miniature of the Smart loadouts card: two mods from each of the first two loadouts it would make */
 function Smart({ f }: { f: Flow }) {
   const two = pickTwo(f)
-  if (!two.length) return <SampleSmart />
   // each loadout's rows lead with the mod its picture shows
   const rows = two.flatMap((l, g) => {
     const shown = f.shots[g] ? modKey(f.shots[g].path) : undefined
@@ -241,220 +107,79 @@ export function smartShots(smart: Proposal[], mods: { path: string }[], details:
   const second = picks.find(x => x !== first && x.l.hero && x.l.hero !== first?.l.hero) ?? picks[1]
   return first ? second ? [first, second] : [first] : []
 }
-const SampleSmart = () => (
-  <span className="ob-smart">
-    <span className="ob-smart-mods">{SMART_ROWS.map(([name, type, g], i) => <span key={name} className={`is-g${g}`} style={{ '--i': i } as React.CSSProperties}><i />{name}<small>{type}</small></span>)}</span>
-    <ArrowRight size={16} className="ob-smart-arrow" />
-    <span className="ob-smart-out"><MiniCard name="ESU Black" src={esuBlack} className="is-g0" /><MiniCard name="PJ Magik" src={pjMagik} className="is-g1" /></span>
-  </span>
-)
-
-const loadout: Page = {
-  id: 'loadout', title: f => f.hasMods ? `${plural(f.installedCount, 'mod')} found` : 'Add your first mod', step: 'Loadouts', choice: true,
-  sub: f => f.hasMods ? 'A loadout turns a whole skin on with one switch. Loadouts are optional.'
-    : 'Pick a mod file below, or drop one anywhere on this window.',
-  body: f => (
-    <div className="ob-choices">
-      {f.hasMods && (
-        <Choice onClick={() => f.finish('smart')} stage={<Smart f={f} />}
-          title="Sort them for me" text={f.smart.length
-            ? `Groups your ${plural(f.freeCount, 'mod')} into ${plural(f.smart.length, 'loadout')} by look. You keep the ones you want.`
-            : 'Groups your mods into loadouts by look. You keep the ones you want.'} />
-      )}
-      {f.made ? (
-        <Choice onClick={() => f.finish(f.made!.id)} stage={<MiniCard name={f.made.name} src={silhouette} />}
-          title={`Open ${f.made.name}`} text="Your new mods were saved as this loadout." />
-      ) : f.newMods.length > 0 ? (
-        <Choice onClick={() => f.finish(createFromMods(f.newMods).id)} stage={<MiniCard name="New loadout" src={silhouette} />}
-          title={`Group the ${plural(f.newMods.length, 'mod')} you added`} text="Makes one loadout from them and opens it." />
-      ) : f.hasMods ? (
-        <Choice onClick={() => f.finish(createFromMods([]).id)} stage={<span className="ob-fan ob-ghosts ob-one"><i><Plus size={22} /></i></span>}
-          title="I will make my own" text="Starts one empty loadout. Add mods to it from its page." />
-      ) : (
-        <Choice onClick={f.addFiles} disabled={!f.gamePath} hint={f.gamePath ? undefined : 'Find the game in Setup first'}
-          stage={<span className="ob-fan ob-ghosts"><i /><i><Upload size={22} /></i><i /></span>}
-          title="Install a mod" text="Pick a .pak, .zip, .rar, or .7z file. It installs right away." />
-      )}
-      <p className="fr-hint">{f.hasMods ? 'Not now? Skip keeps your mods as they are. ' : ''}Need mods? <a className="su-link ob-out" href={NEXUS}
-        onClick={e => { e.preventDefault(); openUrl(NEXUS) }}>Browse Nexus Mods<ExternalLink size={13} aria-hidden="true" /></a></p>
-    </div>
-  ),
-}
-
-/** repakxtra: packs listed on the left, four keys on the right play the picked pack; .sound-pack keeps the global click quiet */
-function Sounds() {
-  const choice = useSoundChoice()
-  const off = choice === 'off'
+function FirstMod({ mods, details, addFiles, finish }: { mods: Mod[]; details?: Record<string, Details | undefined>; addFiles: () => void; finish: () => void }) {
+  const loadouts = useLoadouts()
+  const count = realMods(mods).length
+  const smart = useMemo(() => propose(freeMods(mods, details, loadouts), loadouts.map(l => l.name), smartRules()), [mods, details, loadouts])
+  const canGroup = smart.length > 0
+  const previews = usePreviewVersion()
+  const shots = useMemo(() => smartShots(smart, mods, details), [smart, mods, details, previews])
+  const available = usePreviewsAvailable()
+  const auto = useUiPref('automatic-previews')
+  const paths = JSON.stringify(shots.map(s => s.path).filter(p => !hasPreview(nameKey(p))))
+  useEffect(() => {
+    if (auto && available && paths !== '[]') void generatePreviews({ paths: JSON.parse(paths), name: 'Smart loadouts', quiet: true })
+  }, [auto, available, paths])
+  const sort = () => {
+    finish()
+    sessionStorage.setItem('repakxtra.smartPending', '1')
+    window.dispatchEvent(new Event('repakxtra-smart-loadouts'))
+  }
   return (
-    <section className="ob-pref ob-sound-band sound-pack">
-      <div className="ob-sound-pick">
-        <h3>App sounds</h3>
-        <p>Small sounds on clicks, switches, and alerts.</p>
-        <div className="ob-sound-list" role="radiogroup" aria-label="Sound pack">
-          {(['off', ...SOUND_PACKS] as const).map(pack => { const [name, about, Icon] = PACK[pack]; return (
-            <button key={pack} type="button" role="radio" aria-checked={choice === pack}
-              onClick={() => { setSoundChoice(pack); if (pack !== 'off') cue('select') }}>
-              <span><Icon size={15} aria-hidden="true" />{name}</span><small>{about}</small>
-            </button>
-          ) })}
-        </div>
+    <>
+      <div className="wi-head">
+        <h2 className="wi-title" id="fr-title">{count ? `${plural(count, 'mod')} found` : 'Add your first mod'}</h2>
+        <p className="wi-lede">{count ? (canGroup ? 'We found mods you can switch on together. Review the suggested groups or go straight to Loadouts.' : 'Your mods are already in Library. Open Loadouts to switch between saved sets, or add another mod below.') : 'Drop your download here or choose a file below. Review the mod, then select “Install and save loadout”.'}</p>
       </div>
-      <div className="ob-sound-keys">
-        <div>
-          {TRY.map(([cueName, label, Icon]) => (
-            <button key={cueName} type="button" className="ob-key" disabled={off} onClick={() => tryCue(cueName, choice as typeof SOUND_PACKS[number])}>
-              {off ? <Lock size={16} aria-hidden="true" /> : <Icon size={16} aria-hidden="true" />}<span>{label}</span>
-            </button>
-          ))}
-        </div>
-        <p>{off ? 'Sounds are off' : `Press a key to hear what ${PACK[choice][0]} sounds like`}</p>
+      <div className="modal-body fr-body ob-choices">
+        {canGroup ? <Choice onClick={sort} stage={<Smart f={{ smart, shots }} />} title="Smart loadouts" text="Review suggested groups and keep the ones you want." />
+          : <Choice onClick={() => void openUrl(NEXUS)} stage={<img className="ob-nexus" src={nexusBanner} alt="" />} title="Browse Nexus Mods" text="Download a Marvel Rivals mod, then drag it here from Downloads." />}
+        <Choice onClick={addFiles} stage={<Upload className="ob-upload" size={38} strokeWidth={1.5} />} title="Choose a file" text="Pick a .zip, .rar, .7z or .pak file. No need to unzip it." />
+        <p className="fr-hint">{!available ? 'Previews are unavailable. You can still install and use mods.' : auto
+          ? 'Save a loadout to switch the mod on or off and see its preview when available.'
+          : 'Automatic previews are off. You can generate previews in Loadouts.'}</p>
       </div>
-    </section>
+    </>
   )
 }
-const PACK: Record<string, [string, string, typeof Bell]> = { off: ['Off', 'Quiet', VolumeX], default: ['Bell', 'Soft chimes', PACK_ICON.default], mech: ['Mech', 'Keyboard clicks', PACK_ICON.mech],
-  bubble: ['Bubble', 'Round pops', PACK_ICON.bubble], press: ['Press', 'Instrumental hums', PACK_ICON.press] }
-const TRY: [SoundName, string, typeof Bell][] = [['tap', 'Click', MousePointerClick], ['toggle', 'Switch', ToggleRight], ['success', 'Done', Check], ['error', 'Oops', CircleAlert]]
-/** repakxtra: the app's icon, the Geist x, drawn the same way scripts/make-icon.py draws the real one */
-const AppMark = () => <b className="ob-mark">x</b>
-function Pref({ stage, title, children, action }: { stage?: React.ReactNode; title: string; children: React.ReactNode; action?: React.ReactNode }) {
-  return (
-    <section className="ob-pref">
-      {stage && <div className="wi-stage ob-stage" aria-hidden="true">{stage}</div>}
-      <div className="ob-pref-text"><h3>{title}</h3>{children}</div>
-      {action && <div className="ob-pref-action">{action}</div>}
-    </section>
-  )
-}
-/** The optional settings, each with its control. */
-function Yours({ f }: { f: Flow }) {
-  return (
-    <div className="ob-prefs">
-      <Pref title="Discord status" stage={<span className="ob-presence"><AppMark /><span><small>Playing</small><b>{APP_NAME}</b><small className="ob-activity"><Gamepad2 size={12} aria-hidden="true" />Switching loadouts</small></span></span>}
-        action={<Switch size="sm" checked={f.enableDrp} onChange={f.onSetDrp} aria-label={`Show ${APP_NAME} in your Discord status`} />}>
-        <p>Friends see {APP_NAME} in your Discord status while it is open.</p>
-      </Pref>
-      <Pref title="Desktop shortcut" stage={<span className="ob-icon"><AppMark /><small>{APP_NAME}</small></span>}
-        action={f.shortcut.exists ? <span className="ob-ok"><Check size={14} strokeWidth={2.75} /> On your desktop</span> : <ShortcutButton s={f.shortcut} />}>
-        <p>Open {APP_NAME} from your desktop.</p>
-      </Pref>
-      <Sounds />
-    </div>
-  )
-}
-const yours: Page = { id: 'yours', title: 'Make it yours', step: 'Make it yours', sub: () => 'All optional. You can change these later in Settings.', body: f => <Yours f={f} /> }
 
-/** repakxtra: the flow in order; another edition's pages go before the first loadout, which always ends it */
-export const PAGES: Page[] = [
-  welcome,
-  auto,
-  yours,
-  loadout,
-]
-/** repakxtra: the rail's step names, one per page after the welcome */
-const RAIL = [...new Set(PAGES.flatMap(p => p.step ? [p.step] : []))]
-
-export default function FirstRun({ alert, gamePath, mods: allMods, details, installing, enableDrp, onSetDrp, onAutoDetect, onPickInstall, onBrowse, onAddFiles, onTour }: {
+type Page = 'welcome' | 'setup' | 'loadout'
+export default function FirstRun({ alert, gamePath, installing, onAutoDetect, onPickInstall, onBrowse, mods, details, onAddFiles }: {
   alert: Alert
-  onTour: () => void
-  installing: boolean // App's install panel is open
   gamePath: string
-  mods: Mod[]
-  details?: Record<string, Details | undefined> // App's modDetails: the heroes Smart loadouts groups by, the types a preview can show
-  enableDrp: boolean
-  onSetDrp: (on: boolean) => void
-  onAutoDetect: () => Promise<void>
+  installing: boolean
+  onAutoDetect: () => Promise<string | undefined>
   onPickInstall: (i: Install) => Promise<string[] | null | undefined>
-  onBrowse: () => Promise<void>
+  onBrowse: () => Promise<string | undefined>
+  mods: Mod[]
+  details?: Record<string, Details | undefined>
   onAddFiles: (paths: string[], asMods?: boolean) => Promise<void>
 }) {
   const [open, setOpen] = useState(firstLaunch)
-  const [at, setAt] = useState('welcome')
-  const [bypass, setBypass] = useState<Bypass | null>(null)
-  const [bypassError, setBypassError] = useState<string | null>(null)
-  const [galacta, setGalacta] = useState<Galacta | null>(null)
-  const [auto, setAuto] = useState<Auto>('checking')
-  const [note, setNote] = useState<string | null>(null) // a warning, said on the page: no toasts while the flow is open
-  const loadouts = useLoadouts()
-  const title = useRef<HTMLHeadingElement>(null)
-  const asked = useRef(0) // the newest status check: answers to an older one (another game folder) are dropped
-  const [busy, setBusy] = useState<string | null>(null)
-  const { finished, finish } = useFinished() // a step that just installed, said in it for a moment
-  const galactaStep = useGalactaStep(busy === 'galacta')
-  const canPreview = usePreviewsAvailable()
-  const shortcut = useShortcut(open && at === 'yours') // the flow stays mounted: ask only while its step is on screen
-  const detected = useRef(false)
-  const [installs, findInstalls] = useInstalls(gamePath, open)
-  const [picking, setPicking] = useState<string | null>(null)
-  const startMods = useRef<Set<string> | null>(null) // the mods there when the flow opened: the rest are "just added"
-  const resume = useRef<{ count: number; seen: boolean } | null>(null) // hidden for an install: the mod count then, and whether the install panel opened
-  const focus = useDialogFocus(open, () => close()) // focus inside, Tab stays inside, Esc closes (a changelog above it first), back to the opener
-
-  const installed = realMods(allMods)
-  const installingNow = useRef(installing)
-  installingNow.current = installing // read after a drop, once the render that opens the install panel is in
-  const atNow = useRef(at)
-  atNow.current = at
-  const hasMods = installed.length > 0
-  const ids = PAGES.map(p => p.id)
-  const newMods = startMods.current ? installed.map(m => m.path).filter(p => !startMods.current!.has(p)) : []
-  const made = newMods.length ? loadouts.find(l => newMods.every(p => l.scope.includes(modKey(p)))) : undefined
-  const free = useMemo(() => freeMods(allMods, details, loadouts), [allMods, details, loadouts])
-  const smart = useMemo(() => free.length ? propose(free, loadouts.map(l => l.name), smartRules()) : [], [free, loadouts])
-  const previews = usePreviewVersion()
-  const shots = useMemo(() => smartShots(smart, allMods, details), [smart, allMods, details, previews])
-  // repakxtra: with previews set up, the Smart card's two mods render in the background, each pair asked once
-  const rendered = useRef('')
-  useEffect(() => {
-    const paths = shots.map(s => s.path).filter(p => !hasPreview(nameKey(p)))
-    const pair = paths.join('|')
-    if (!open || !canPreview || !paths.length || rendered.current === pair) return
-    rendered.current = pair
-    void refreshPreviewsAvailable().then(() => generatePreviews({ paths, name: 'Smart loadouts', quiet: true }))
-  }, [open, canPreview, shots])
-  const begin = () => { startMods.current = new Set(installed.map(m => m.path)) } // leaving the welcome: what is there now is not "just added"
-  const page = PAGES.find(p => p.id === at) ?? welcome
-  useEffect(() => {
-    if (!firstLaunch()) void upgradePreviewRenderer()
+  const [at, setAt] = useState<Page>('welcome')
+  const [busy, setBusy] = useState(false)
+  const setupBusy = useCallback((working: boolean) => {
+    if (working) resumeStartup()
+    setBusy(working)
   }, [])
-
-  const railAt = RAIL.indexOf(page.step ?? '')
-  const move = (d: 1 | -1) => setAt(ids[Math.max(0, Math.min(ids.length - 1, ids.indexOf(at) + d))])
-
-  useEffect(() => {
-    const show = () => { begin(); setAt('auto'); setOpen(true) } // Setup > Guided setup
-    window.addEventListener('repakxtra-first-run', show)
-    return () => window.removeEventListener('repakxtra-first-run', show)
-  }, [allMods])
+  const [note, setNote] = useState<string | null>(null)
   const close = () => {
+    if (busy) return
+    resumeStartup()
     if (firstLaunch() && previewChoice() === null) setPref('blender-previews', false)
     localStorage.setItem(ONBOARDED, '1')
-    if (!localStorage.getItem('hasSeenOnboarding')) localStorage.setItem(TOUR_AFTER, '1')
     setOpen(false)
   }
-  /** The first Install pressed after the flow (App's repakxtra-install-started): the tour, while the files go in. */
+  const finish = () => { close(); setView('home') }
+  const focus = useDialogFocus(open && (!installing || busy), close)
+  const atNow = useRef(at)
+  atNow.current = at
   useEffect(() => {
-    const done = () => { if (localStorage.getItem(TOUR_AFTER)) { localStorage.removeItem(TOUR_AFTER); onTour() } }
-    window.addEventListener('repakxtra-install-started', done)
-    return () => window.removeEventListener('repakxtra-install-started', done)
+    if (!firstLaunch()) void upgradePreviewRenderer()
+    const show = () => { setAt('setup'); setOpen(true) }
+    window.addEventListener('repakxtra-first-run', show)
+    return () => window.removeEventListener('repakxtra-first-run', show)
   }, [])
-  /** repakxtra: hidden while the install panel is open and shown again after; not marked seen, so a restart shows it */
-  const hide = () => { resume.current = { count: installed.length, seen: false }; setOpen(false) }
-  useEffect(() => {
-    const r = resume.current
-    if (open || !r) return
-    if (installing) { r.seen = true; return }
-    if (!r.seen && installed.length <= r.count) return // the panel has not opened yet
-    resume.current = null
-    setOpen(true)
-  }, [installing, installed.length])
-  useEffect(() => { // a drop the install panel refused or could not read: hidden for it, so back now (App.tsx)
-    // after this turn: the drop handler opened the panel in a render that may not be in yet
-    const dropped = () => setTimeout(() => { if (resume.current && !resume.current.seen && !installingNow.current) { resume.current = null; setOpen(true) } })
-    window.addEventListener('repakxtra-drop-done', dropped)
-    return () => window.removeEventListener('repakxtra-drop-done', dropped)
-  }, [])
-  useEffect(() => { if (open && at !== 'welcome') title.current?.focus() }, [open, at]) // a screen reader hears the new page
   useEffect(() => {
     if (!open) return
     // repakxtra: a toast with its own button shows after the flow; an everyday one (an Undo) is dropped, its moment passed
@@ -467,132 +192,46 @@ export default function FirstRun({ alert, gamePath, mods: allMods, details, inst
     return () => { holdToasts(null); later.forEach(t => alert.showAlert(t)) }
   }, [open])
   useEffect(() => setNote(null), [at])
-  const checkStatus = () => {
-    const id = ++asked.current
-    const mine = () => asked.current === id
-    setBypass(null); setBypassError(null); setGalacta(null)
-    invoke<Bypass>('setup_bypass_status').then(b => { if (mine()) setBypass(b) }, e => { if (mine()) setBypassError(String(e)) })
-    invoke<Galacta>('setup_galacta_status', { online: false }).then(g => { if (mine()) setGalacta(g) }, () => undefined)
-  }
+
   useEffect(() => {
-    if (!open) return
-    checkStatus()
-    void refreshPreviewsAvailable()
-    if (!gamePath && !detected.current) { detected.current = true; onAutoDetect().catch(() => undefined) } // most installs are found, and their mods counted by the loadout page
-    // repakxtra: mods dropped on the window go to the install panel; a kit zip stays here, except on the loadout page
+    if (!open || at !== 'loadout') return
+    expectMods(true)
     const off = listen<{ paths?: string[] } | string[]>('tauri://drag-drop', e => {
       const paths = Array.isArray(e.payload) ? e.payload : e.payload?.paths ?? []
-      // on the first loadout page a drop ends the flow: the install card shows, the tour follows the install
-      if (!kitDrop(paths, installingNow.current)) atNow.current === 'loadout' ? finishFlow() : hide()
+      if (atNow.current === 'loadout' && !kitDrop(paths, installing)) finish()
     })
-    return () => { asked.current++; off.then(f => f()).catch(() => undefined) }
-  }, [open, gamePath])
-  useEffect(() => { expectMods(open && at === 'loadout'); return () => expectMods(false) }, [open, at])
-  if (!open) return null
-
-  const run = async (what: string, f: () => Promise<void>) => {
-    setBusy(what)
-    try { await f(); finish(what) } catch (e) { alert.warning('Setup', String(e)) } finally { setBusy(null) }
-  }
-  // a failed one (an antivirus took a file) still shows where the files stand, so the row's next try is the right action
-  const bypassAct = (action: string) => invoke<Bypass>('setup_bypass', { action })
-    .catch(e => { invoke<Bypass>('setup_bypass_status').then(setBypass, () => undefined); throw e })
-  /** repakxtra: installs the bypass and loader only when missing; another loader is replaced only by its row's Install */
-  const setUpMissing = async (): Promise<string[] | null> => {
-    const did: string[] = []
-    try {
-      const b = await invoke<Bypass>('setup_bypass_status')
-      setBypass(b)
-      if (b.state !== 'installed' && b.state !== 'other') {
-        setBusy('bypass')
-        let n = await bypassAct(bypassAction(b.state))
-        if (n.state === 'disabled') n = await invoke<Bypass>('setup_bypass', { action: 'enable' }) // an older one that was off: updated, then on
-        setBypass(n)
-        window.dispatchEvent(new Event('bypass-changed'))
-        finish('bypass')
-        did.push('the signature bypass')
-      }
-      // repakxtra: when online, an older loader copy in ~mods is updated too; the check's download is cached for the install
-      setBusy('galacta')
-      const g = await invoke<Galacta>('setup_galacta_status', { online: true })
-        .catch(() => invoke<Galacta>('setup_galacta_status', { online: false }))
-      setGalacta(g)
-      if (!g.installed || (!g.disabled && g.up_to_date === false)) {
-        setBusy('galacta'); setGalacta(await invoke<Galacta>('setup_galacta_install', { folder: null })); finish('galacta'); did.push(LOADER_NAME)
-        window.dispatchEvent(new Event('bypass-changed')) // the header's Setup dot rechecks the loader too
-      }
-    } catch (e) { alert.warning('Setup', String(e)); return null } finally { setBusy(null) }
-    return did
-  }
-  const pickInstall = async (i: Install) => {
-    setPicking(i.paks); setBusy('find') // the installs' buttons wait: they act on the one in use
-    try {
-      const there = await onPickInstall(i)
-      if (there !== undefined) startMods.current = there && new Set(there) // what the install already holds is not "just added" (unread: nothing is)
-    } finally { setPicking(null); setBusy(b => (b === 'find' ? null : b)) } // the background setup may have begun its own step
-  }
+    return () => { expectMods(false); void off.then(f => f()).catch(() => undefined) }
+  }, [open, at, installing])
   const addFiles = async () => {
     const got = await pick({ multiple: true, title: 'Mods to install', filters: [{ name: 'Mod files', extensions: ['pak', 'zip', 'rar', '7z', OFF_EXT] }] }).catch(() => null)
     const paths = Array.isArray(got) ? got : got ? [got] : []
-    if (!paths.length) return
-    finishFlow() // the flow ends here: the install card shows, the tour follows the install
-    await onAddFiles(paths, true) // picked as mods: a kit-named zip is not the kit here
+    if (paths.length) { finish(); await onAddFiles(paths, true) }
   }
-  /** Done: Loadouts home, plus what the first loadout page picked. */
-  const finishFlow = (pending: Pending = null) => {
-    close()
-    setView('home')
-    if (pending === 'smart') { sessionStorage.setItem('repakxtra.smartPending', '1'); window.dispatchEvent(new Event('repakxtra-smart-loadouts')) } // Loadouts home may mount after this event
-    else if (pending) openLoadout(pending)
-  }
-
-  const f: Flow = {
-    alert, gamePath, hasMods, installedCount: installed.length, smart, shots, freeCount: free.length, newMods, made, auto, setAuto, busy, finished, bypass, bypassError, galacta, galactaStep, checkStatus, run,
-    setUpMissing, onAutoDetect: async () => { await onAutoDetect(); findInstalls() }, onBrowse, installs, picking, pickInstall, addFiles, shortcut, enableDrp, onSetDrp, finish: finishFlow,
-    next: () => move(1), back: () => move(-1), close,
-  }
-  const last = at === ids[ids.length - 1]
-  // Next waits while something runs. With setup unfinished, moving on is a quiet Skip for now, so it never reads as done
-  const working = Boolean(busy) || (at === 'auto' && (auto === 'checking' || auto === 'working'))
-  const unfinished = at === 'auto' && auto !== 'done' && !working
-
+  useEffect(() => { if (open) focus.ref.current?.focus() }, [at, open])
+  if (!open || (installing && !busy)) return null
   return (
-    <div className="modal-overlay fr-overlay" onClick={close}>
+    <div className="modal-overlay fr-overlay">
       <motion.div ref={focus.ref} onKeyDown={focus.onKeyDown} tabIndex={-1} className="modal-content fr-modal" role="dialog" aria-modal="true"
-        {...(at === 'welcome' ? { 'aria-label': `Set up ${APP_NAME}` } : { 'aria-labelledby': 'fr-title' })}
-        onClick={e => e.stopPropagation()}
+        {...(at === 'welcome' ? { 'aria-label': `Set up ${APP_NAME}` } : { 'aria-labelledby': at === 'setup' ? 'fr-setup-title' : 'fr-title' })}
         initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.18 }}>
-        {at === 'welcome' ? <>
-          <button className="modal-close fr-intro-close" onClick={close} aria-label="Close">×</button>
-          <WelcomeIntro steps={RAIL.length} onNext={() => { begin(); move(1) }} onSkip={close} />
-        </> : <>
-        <button className="modal-close fr-intro-close" onClick={close} aria-label="Close">×</button>
-        <div className="wi-head ob-head">
-          <h2 className="wi-title fr-welcome" id="fr-title" ref={title} tabIndex={-1}>{typeof page.title === 'string' ? page.title : page.title(f)}</h2>
-          {page.sub?.(f) && <p className="wi-lede">{page.sub(f)}</p>}
-        </div>
-        {/* transitions.dev: each page rises in; the key remounts it so Back and Next both play it */}
-        <div key={at} className="modal-body fr-body t-rise-in">{page.body(f)}{note && <ul className="su-problems ob-note" role="alert"><li>{note}</li></ul>}</div>
-        <div className="modal-footer fr-foot">
-          <ol className="fr-rail" aria-label={`Step ${railAt + 1} of ${RAIL.length}`}>
-            {RAIL.map((s, i) => <li key={s} className={i < railAt ? 'is-done' : i === railAt ? 'is-now' : ''} aria-current={i === railAt ? 'step' : undefined}>{i < railAt && <Check size={12} strokeWidth={3} aria-hidden="true" />}{s}</li>)}
-          </ol>
-          {/* Back and one way on: the X above closes for later, a choice page moves on
-              by its cards, and the last page can end without a pick */}
-          <button type="button" className="lo-text-btn" onClick={() => move(-1)}>Back</button>
-          {last ? <button type="button" className="lo-text-btn" onClick={() => finishFlow()}>Skip</button>
-            : unfinished ? <button type="button" className="lo-text-btn" disabled={working} onClick={() => move(1)}>Skip for now</button>
-            : !page.choice && <button type="button" className="btn-primary ob-next" disabled={working} onClick={() => move(1)}>Next <ArrowRight size={15} aria-hidden="true" /></button>}
-        </div>
-        </>}
+        {!busy && <button className="modal-close fr-intro-close" onClick={close} title="Close" aria-label="Close">×</button>}
+        {at === 'welcome' && <WelcomeIntro onNext={() => setAt('setup')} onSkip={close} />}
+        {at !== 'welcome' && <div hidden={at === 'loadout'} className="fr-setup-slot">
+          <ModSetup gamePath={gamePath} onAutoDetect={onAutoDetect} onPickInstall={onPickInstall} onBrowse={onBrowse}
+            onBusy={setupBusy} onBack={() => setAt('welcome')} onNext={() => setAt('loadout')} />
+        </div>}
+        {at === 'loadout' && <FirstMod mods={mods} details={details} addFiles={addFiles} finish={finish} />}
+        {note && <p className="ob-note" role="alert">{note}</p>}
+        {at === 'loadout' && <div className="modal-footer fr-nav">
+          <button className="lo-text-btn" onClick={() => setAt('setup')}>Back</button>
+          <button className="lo-text-btn" onClick={finish}>Go to Loadouts</button>
+        </div>}
       </motion.div>
     </div>
   )
 }
 
 if (import.meta.env.DEV) {
-  const installedMods = [{ path: 'C:/G/~mods/skin_9999999_P.pak' }, { path: `C:/G/~mods/${LOADER_PAK}` }, { path: 'C:/G/~mods/.repakxtra-builtin/repakxtra-skip-intro-movies_9999999_P.pak' }]
-  console.assert(realMods(installedMods).length === 1 && realMods(installedMods)[0].path.includes('skin'), 'realMods leaves out the loader and the built-ins')
   {
     const mods = ['C:/m/HulkUi_P.pak', 'C:/m/HulkMesh_P.pak', 'C:/m/HulkTex_P.pak', 'C:/m/StormTex_P.pak'].map(path => ({ path }))
     const [ui, mesh, tex, storm] = mods.map(m => m.path)
@@ -606,6 +245,4 @@ if (import.meta.env.DEV) {
     const one = smartShots(smart, mods, details).slice(0, 1)
     console.assert(pickTwo({ shots: one, smart }).map(x => x.id).join() === 'a,b', 'pickTwo: the pictured one, then the next suggestion, never twice')
   }
-  const shared = PAGES.map(p => p.id).filter(id => ['welcome', 'auto', 'yours', 'loadout'].includes(id)).join() // another edition's pages left out
-  console.assert(shared === 'welcome,auto,yours,loadout', 'no question first: setup runs by itself, then Make it yours, then the loadout page')
 }

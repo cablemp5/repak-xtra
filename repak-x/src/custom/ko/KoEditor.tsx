@@ -1,3 +1,4 @@
+import { ToolHint } from '../Guides'
 // repakxtra: the KO Editor view: pick a hero, watch its KO prompt, change its colors, then install
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
@@ -54,7 +55,7 @@ export default function KoEditor(p: KoEditorProps) {
   const [seen, setSeen] = useState(shown)
   if (shown && !seen) setSeen(true)
   if (!seen) return null
-  return <div className="ko" hidden={!shown}><Editor {...p} shown={shown} /></div>
+  return <div className="ko" hidden={!shown}>{shown && <ToolHint topic="ko" />}<Editor {...p} shown={shown} /></div>
 }
 
 function Editor({ onInstall, onReplace, alert, blocked, shown }: KoEditorProps & { shown: boolean }) {
