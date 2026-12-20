@@ -647,6 +647,19 @@ if "--texcheck" in sys.argv and "--force" in sys.argv:
         return r.stdout + r.stderr
 
     _no_textures = json.loads(os.environ.pop("REPAKXTRA_NO_TEXTURES", "{}"))
+    _texture_keys = {Path(p): k for p, k in json.loads(os.environ.pop("REPAKXTRA_TEXTURE_KEYS", "{}")).items()}
+    if _texture_keys:
+        # Only forced texture checks need every copy. Keep the kit's file pairing
+        # but prevent its newest-per-name rule from merging jobs before the check.
+        _kit_installed = installed
+
+        def mod_key(stem):
+            return stem
+
+        def installed(mods_dirs, bare=False):
+            return {_texture_keys[entry[1]]: entry for folder in mods_dirs
+                    for entry in _kit_installed([folder], bare).values() if entry[1] in _texture_keys}
+
     _kit_mount, _kit_export = mount, export
     _empty_work = None
 

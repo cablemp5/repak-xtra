@@ -169,7 +169,8 @@ fn partial_classes(rows: &[(String, String, String)]) -> bool {
     for (_, class, mark) in rows {
         if mark.ends_with("unsure") || class.is_empty() { return false; }
         if mark.is_empty() {
-            if class.eq_ignore_ascii_case("unknown") { unknown = true; } else { known = true; }
+            if class.eq_ignore_ascii_case("unknown") { unknown = true; }
+            else if !class.to_ascii_lowercase().contains("unknown") { known = true; }
         }
     }
     known && unknown
@@ -219,9 +220,8 @@ fn class_marks_of(app: &tauri::AppHandle, paks: &Path, mods_dir: &Path, (game, b
         scan_progress(app, "classes", at, todo.len(), u);
         let at = crate::xtra_uat_cli::files_of(u);
         let read = crate::xtra_uat_cli::listing_until(u, paks, &|| stop() || !crate::xtra_vfx::background_may_run())?;
-        // read to its end, and one class has no name (a tool that failed gives nothing)
-        // (one where no class has a name is the tool's: the game's script objects could not be read)
-        if let Some(rows) = read.as_ref().filter(|l| !crate::xtra_uat_cli::classes_named(l) && !crate::xtra_uat_cli::unsure(l) && l.iter().any(|(_, c, m)| m.is_empty() && !c.is_empty() && !c.to_ascii_lowercase().contains("unknown"))) {
+        // Feed every completed listing through the reset, even if no class could be named.
+        if let Some(rows) = read.as_ref() {
             if repeated_partial((u.to_path_buf(), at.clone(), build.to_string()), rows) && at == crate::xtra_uat_cli::files_of(u) && crate::xtra_vfx::build_hash(paks).as_deref() == Some(build) {
                 if let Some(files) = at { crate::xtra_uat_cli::remember_partial(u, build, files, rows); }
             }
@@ -2712,6 +2712,10 @@ mod tests {
         let key = (PathBuf::from("partial.utoc"), None, String::from("test"));
         let rows = vec![row("SkeletalMesh", ""), row("unknown", "")];
         assert!(!repeated_partial(key.clone(), &rows));
+        for other in [vec![row("unknown", "")], vec![row("SkeletalMesh", ""), row("unknown", "unsure")]] {
+            assert!(!repeated_partial(key.clone(), &other));
+            assert!(!repeated_partial(key.clone(), &rows));
+        }
         for class in ["Texture2D", "", "SkeletalMesh"] {
             let other = vec![row(class, ""), row("unknown", "")];
             assert!(!repeated_partial(key.clone(), &other));

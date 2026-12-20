@@ -249,6 +249,7 @@ fn run_kit(who: &'static str, extra: &str, jobs: &[(String, String)], set: Optio
     }
     if who == "texcheck" {
         cmd.arg("--force").env("REPAKXTRA_NO_TEXTURES", more.first().copied().unwrap_or("{}"));
+        cmd.env("REPAKXTRA_TEXTURE_KEYS", more.get(1).copied().unwrap_or("{}"));
     } else {
         cmd.args(more);
     }
@@ -450,6 +451,13 @@ fn texture_answer(line: &str) -> Option<(&str, bool)> {
     })
 }
 
+// A display name may occur in several folders or at several priorities.
+// Give the kit a short filename-safe key for the exact index it is checking.
+fn texture_key(path: &Path) -> String {
+    use sha2::{Digest, Sha256};
+    format!("tc-{:x}", Sha256::digest(utoc_of(path).to_string_lossy().as_bytes()))
+}
+
 fn texture_id(path: &Path, game: &str, reader: &str) -> Option<String> {
     let utoc = utoc_of(path);
     Some(format!("{}|{}|{game}|{reader}", utoc.display(), crate::xtra_vfx::files_id(&utoc)?))
@@ -496,7 +504,7 @@ fn record_texture(seen: &mut TextureChecks, key: String, id: String, bad: bool) 
 }
 
 fn current_warning(seen: &TextureChecks, path: &Path, game: &str, reader: &str) -> bool {
-    seen.get(&kit_key(&utoc_of(path))).is_some_and(|answer| {
+    seen.get(&texture_key(path)).is_some_and(|answer| {
         answer.bad && texture_id(path, game, reader).as_ref() == Some(&answer.id)
     })
 }
@@ -517,12 +525,18 @@ pub async fn run_texcheck(app: AppHandle, paths: Vec<String>, state: State<'_, A
         let sig = |p: &Path| texture_id(p, &game, crate::xtra_vfx::parser_id());
         let (todo, before): (Vec<String>, Vec<String>) = paths.into_iter().filter_map(|p| {
             let id = sig(Path::new(&p))?;
-            (seen.get(&kit_key(&utoc_of(Path::new(&p)))).map(|v| &v.id) != Some(&id)).then_some((p, id))
+            (seen.get(&texture_key(Path::new(&p))).map(|v| &v.id) != Some(&id)).then_some((p, id))
         }).unzip();
         if todo.is_empty() {
             return Ok(0);
         }
-        let jobs = jobs_of(&todo);
+        let mut jobs = jobs_of(&todo);
+        let mut keys = std::collections::HashMap::new();
+        for (path, (_, key)) in todo.iter().map(Path::new).zip(&mut jobs) {
+            *key = texture_key(path);
+            keys.insert(utoc_of(path), key.clone());
+        }
+        let keys = serde_json::to_string(&keys).map_err(|e| e.to_string())?;
         let mut found = 0;
         let mut answered = std::collections::HashMap::new();
         let wanted = || !gone() && !crate::xtra_vfx::held();
@@ -530,7 +544,7 @@ pub async fn run_texcheck(app: AppHandle, paths: Vec<String>, state: State<'_, A
         let began = uasset_toolkit::trace::enabled().then(std::time::Instant::now);
         let empty: std::collections::HashMap<_, _> = todo.iter().filter_map(|p| without_textures(Path::new(p), &state)).collect();
         let hints = serde_json::to_string(&empty).unwrap_or_else(|_| "{}".into());
-        let ok = run_kit("texcheck", "--texcheck", &jobs, None, &[&hints], paks, &wanted, |l| {
+        let ok = run_kit("texcheck", "--texcheck", &jobs, None, &[&hints, &keys], paks, &wanted, |l| {
             if began.is_some() && l.starts_with("[uat start] ") { eprintln!("{l}"); }
             // TEXCHECK <key> {json} or TEXCHECK_FAIL <key>: either way the kit has had its say on this mod
             if let Some((key, bad)) = texture_answer(l) {
@@ -541,7 +555,7 @@ pub async fn run_texcheck(app: AppHandle, paths: Vec<String>, state: State<'_, A
         let one = TEXTURE_WRITES.lock().unwrap_or_else(|e| e.into_inner());
         let mut seen = texture_checks(&seen_path);
         for (p, id) in todo.iter().zip(before) {
-            let key = kit_key(&utoc_of(Path::new(p)));
+            let key = texture_key(Path::new(p));
             let Some(&bad) = answered.get(&key) else { continue };
             if sig(Path::new(p)).as_ref() == Some(&id) {
                 found += usize::from(record_texture(&mut seen, key, id, bad));
@@ -587,7 +601,7 @@ fn texcheck_store() -> serde_json::Value {
 
 /// the kit's texture check entry, used only while the .utoc size and time still match
 fn texcheck_entry<'a>(store: &'a serde_json::Value, path: &Path) -> Option<&'a serde_json::Value> {
-    let entry = store.get(kit_key(&utoc_of(path)))?;
+    let entry = store.get(texture_key(path))?;
     let meta = std::fs::metadata(utoc_of(path)).ok()?;
     let ns = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
     let sig: Vec<&str> = entry["sig"].as_str()?.split(':').collect();
@@ -665,7 +679,10 @@ mod tests {
         for ext in ["pak", "ucas", "utoc"] { std::fs::write(path.with_extension(ext), b"x").unwrap(); }
         let mut seen = TextureChecks::new();
         let id = || texture_id(&path, "g", "r").unwrap();
-        assert!(record_texture(&mut seen, "A".into(), id(), true));
+        assert!(record_texture(&mut seen, texture_key(&path), id(), true));
+        assert_ne!(texture_key(&path), texture_key(&d.path().join("two/A.pak")));
+        assert_ne!(texture_key(&path), texture_key(&d.path().join("A_88_P.pak")));
+        assert_eq!(texture_key(&path), texture_key(&path.with_extension("bak_repak")));
         let saved = d.path().join("seen.json");
         std::fs::write(&saved, serde_json::to_vec(&seen).unwrap()).unwrap();
         let mut seen = texture_checks(&saved);
@@ -673,9 +690,9 @@ mod tests {
         assert!(!current_warning(&seen, &path, "g", "changed"));
         std::fs::write(&path, b"repaired").unwrap();
         assert!(!current_warning(&seen, &path, "g", "r"));
-        assert!(record_texture(&mut seen, "A".into(), id(), false), "refresh the old warning");
+        assert!(record_texture(&mut seen, texture_key(&path), id(), false), "refresh the old warning");
         assert!(!current_warning(&seen, &path, "g", "r"));
-        assert!(!record_texture(&mut seen, "A".into(), id(), false), "no extra refresh");
+        assert!(!record_texture(&mut seen, texture_key(&path), id(), false), "no extra refresh");
     }
 
     #[test]
