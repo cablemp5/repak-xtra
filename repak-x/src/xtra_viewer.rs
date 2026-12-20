@@ -476,8 +476,7 @@ fn without_textures<'a>(path: &'a Path, state: &Mutex<crate::AppState>) -> Optio
     Some((path.to_str()?, parts))
 }
 
-// A failed kit read leaves its previous texcheck.json entry intact. Only a matching positive
-// answer for this whole bundle can make that entry a warning.
+// A failed kit read leaves the old entry intact, so a warning needs a matching positive answer.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct TextureCheck {
     id: String,
