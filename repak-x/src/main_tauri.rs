@@ -20,6 +20,8 @@ mod xtra_details_lock_bench; // repakxtra: by hand, the details wait on the nati
 mod xtra_launch; // repakxtra: one pending launch_record restore at a time
 #[cfg(windows)]
 mod xtra_stretch;
+#[cfg(windows)]
+mod xtra_process; // repakxtra: a names-only snapshot for the game poll
 mod xtra_snapshot; // repakxtra: mods folder snapshots (Setup > Snapshots)
 mod xtra_safety; // repakxtra: ban risk check (plugins and mods)
 mod xtra_why; // repakxtra: Why isn't this mod working? (custom/WhyNotWorking.tsx)
@@ -6073,6 +6075,10 @@ async fn extract_mod_assets_inner(
 
 #[tauri::command]
 async fn check_game_running(state: State<'_, Arc<Mutex<AppState>>>) -> Result<bool, String> {
+    #[cfg(windows)]
+    let running = xtra_lock::sandbox_game().map(|game| game.is_some()) // repakxtra: preserve the dev sandbox
+        .or_else(|| xtra_process::running("marvel-win64-shipping.exe")).unwrap_or_else(is_game_process_running);
+    #[cfg(not(windows))]
     let running = is_game_process_running();
     crate::xtra_vfx::note_game(running); // repakxtra
     // repakxtra: the mods on as the game starts, and when it ends, so a crash report names only those (xtra_crash.rs).
@@ -8787,6 +8793,7 @@ struct SingleModConflict {
 #[tauri::command]
 async fn check_mod_clashes(
     quiet: Option<bool>,
+    pairs_only: Option<bool>, // repakxtra: Library badges only need the two paths
     state: State<'_, Arc<Mutex<AppState>>>,
 ) -> Result<Vec<ModClash>, String> {
     // repakxtra: only the path under the lock: the scan below no longer holds every other command up (it runs by itself
@@ -8796,7 +8803,7 @@ async fn check_mod_clashes(
     let game_path = state.lock().unwrap().game_path.clone();
     let _turn = ONE_SCAN.lock().await;
     let state = state.inner().clone();
-    tokio::task::spawn_blocking(move || scan_mod_clashes(quiet == Some(true), &game_path, &state))
+    tokio::task::spawn_blocking(move || scan_mod_clashes(quiet == Some(true), pairs_only == Some(true), &game_path, &state))
         .await
         .map_err(|e| format!("Conflict check stopped: {e}"))?
 }
@@ -8818,7 +8825,7 @@ fn clash_files_from_details(state: &Arc<Mutex<AppState>>, pak: &Path, is_iostore
     }
 }
 
-fn scan_mod_clashes(quiet: bool, game_path: &Path, state: &Arc<Mutex<AppState>>) -> Result<Vec<ModClash>, String> {
+fn scan_mod_clashes(quiet: bool, pairs_only: bool, game_path: &Path, state: &Arc<Mutex<AppState>>) -> Result<Vec<ModClash>, String> {
     let started = std::time::Instant::now();
 
     if !quiet { // repakxtra
@@ -8909,6 +8916,10 @@ fn scan_mod_clashes(quiet: bool, game_path: &Path, state: &Arc<Mutex<AppState>>)
                         mod1.path.to_string_lossy().to_string(),
                         mod2.path.to_string_lossy().to_string(),
                     ];
+                    if pairs_only { // repakxtra: keep file lists and descriptions out of the background response
+                        clashes.push(ModClash { mod_paths, file_path: String::new(), files: Vec::new() });
+                        continue;
+                    }
                     // Build a description showing which characters are affected
                     let mut affected_characters = HashSet::new();
 

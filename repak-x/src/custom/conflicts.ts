@@ -2,7 +2,7 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 
-type Clash = { file_path: string; mod_paths: string[] }
+type Clash = { mod_paths: string[] }
 
 /** One spelling per file: the clash check walks the folder itself, so slashes and case may differ from the mod list. */
 const norm = (path: string) => path.replace(/\//g, '\\').toLowerCase()
@@ -51,7 +51,7 @@ export function useConflictWatch(mods: { path: string; enabled?: boolean; modifi
     if (!key) { if (clashing.size) set(new Map()); return }
     let live = true
     const t = setTimeout(() => {
-      invoke<Clash[]>('check_mod_clashes', { quiet: true })
+      invoke<Clash[]>('check_mod_clashes', { quiet: true, pairsOnly: true })
         .then(r => { if (!live) return; spelled = new Map(r.flatMap(c => c.mod_paths.map(p => [norm(p), p] as const))); set(clashPairs(r), countGroups(r)) })
         .catch(() => { if (live && clashing.size) set(new Map()) }) // no game folder (or the check failed): no stale red marks
     }, 600)

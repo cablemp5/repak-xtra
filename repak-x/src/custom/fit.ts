@@ -16,7 +16,8 @@ export const fitGrid = (row: HTMLElement | null) => {
   }
   // the window's width, and the parts' own (a button shown or hidden, Launch's words, a count, the font)
   const ro = new ResizeObserver(() => { if (!frame) frame = requestAnimationFrame(fit) })
-  const watch = (el: Element) => getComputedStyle(el).display === 'contents' ? [...el.children].forEach(watch) : ro.observe(el) // a display: contents box never resizes, its parts do
+  // These display: contents wrappers have no box. Reading computed styles here forces layout mid-mount.
+  const watch = (el: Element) => el.matches('.lo-head-main, .lo-title-row') ? [...el.children].forEach(watch) : ro.observe(el)
   ro.observe(row)
   for (const el of row.children) watch(el)
   return () => { ro.disconnect(); cancelAnimationFrame(frame) }

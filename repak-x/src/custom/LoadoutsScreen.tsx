@@ -751,7 +751,7 @@ function LoadoutsHome(p: LoadoutProps) {
               ? <GroupHead p={p} name={group} count={list.length} at={savedGroups.findIndex(g => groupKey(g) === groupKey(group))} total={savedGroups.length} folded={isFolded} onFold={() => fold(foldIds)}
                   editing={editingGroup !== null && groupKey(editingGroup) === groupKey(group)} setEditing={setEditingGroup} />
               : <div className="lo-group-head is-hero" data-flip={`head:${group}`}><FoldButton name={group} folded={isFolded} onFold={() => fold(foldIds)} />
-                  {portrait(group, false) && <img className="lo-group-face" src={portrait(group, false)} alt="" />}
+                  {portrait(group, false) && <img className="lo-group-face" decoding="async" src={portrait(group, false)} alt="" />}
                   <span className="lo-group-name" role="heading" aria-level={3} onClick={() => fold(foldIds)} title={`Click to ${isFolded ? 'show' : 'collapse'}`}>{group}</span><span className="lo-group-count">{list.length}</span></div>}
             {isFolded ? null : <>
             {list.length === 0 && <p className="lo-group-empty">Empty. Drag a loadout card here, or pick this collection on a loadout's page.</p>}

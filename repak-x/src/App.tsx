@@ -67,6 +67,8 @@ import { MergeSoundsButton, MergeSoundsHost } from './custom/MergeSounds' // rep
 import { useSafetyWatch } from './custom/safetyScan' // repakxtra
 import { WhyNotWorking } from './custom/WhyNotWorking' // repakxtra
 import { scanGame, useScanProgress } from './custom/scanProgress' // repakxtra
+import { useGamePoll } from './custom/gamePoll' // repakxtra
+import { useSavedList } from './custom/savedList' // repakxtra
 import ScanStatus from './custom/ScanStatus' // repakxtra
 import { useGameUpdateWatch } from './custom/gameUpdate' // repakxtra
 import { useUsmapWatch } from './custom/usmapWatch' // repakxtra
@@ -388,6 +390,7 @@ function App() {
   const [foundGamePath, setFoundGamePath] = useState<string | null>(null) // repakxtra: Auto-detect's find, asked before it replaces a saved folder
   useEffect(() => setModsRoot(gamePath), [gamePath]) // repakxtra: loadout member keys are relative to the mods folder
   const [mods, setMods] = useState<ModRecord[]>([])
+  const saved = useSavedList(hideSplash) // repakxtra: only the live list feeds scans, actions and shortcuts
   // repakxtra: the listing on screen, while no row was changed since (a switch or a delete changes its row at once)
   const shownList = useRef<ModRecord[] | null>(null)
   const [folders, setFolders] = useState<FolderRecord[]>([])
@@ -836,7 +839,6 @@ function App() {
         setStatus('No installable mods found in dropped items')
         return
       }
-      console.log('Parsed mods:', modsData)
       setStatus(`Found ${modsData.length} mod(s) in the dropped items`) // repakxtra: "Processing..." stayed after the install was cancelled
 
       // repakxtra: raw paks (audio, config) open the same install dialog as every other drop, loadouts included. The old
@@ -1785,20 +1787,7 @@ function App() {
     gameRunningRef.current = gameRunning
   }, [gameRunning])
 
-  // Periodically check game running state every 5 seconds
-  useEffect(() => {
-    // repakxtra: no checks while minimized, and one the moment the window shows again
-    const intervalId = setInterval(() => {
-      if (!document.hidden) checkGame()
-    }, 5000)
-    const onShow = () => { if (!document.hidden) checkGame() }
-    document.addEventListener('visibilitychange', onShow)
-
-    return () => {
-      clearInterval(intervalId)
-      document.removeEventListener('visibilitychange', onShow)
-    }
-  }, [])
+  const poll = useGamePoll(processOnly => checkGame(processOnly)) // repakxtra: startup, launch and visibility share one check
 
   const loadInitialData = async () => {
     try {
@@ -1806,9 +1795,12 @@ function App() {
       setModsRoot(path) // repakxtra
       setGamePath(path)
       setGamePathLoaded(true)
+      if (!shownList.current) saved.show() // repakxtra: only before this folder's first listing
 
-      const ver = await invoke('get_app_version') as any
-      setVersion(ver)
+      // repakxtra: disk listing and character data do not depend on the version marker
+      const listed = listMods()
+      const loading = showMods(listed)
+      const characters = Promise.allSettled([invoke('get_character_data')])
       const xver = REPAKXTRA_VERSION // repakxtra: the changelog after an update is repakxtra's own (its version and releases)
 
       // Check if we just updated — show changelog if version changed.
@@ -1842,7 +1834,9 @@ function App() {
         }
       }
 
-      let lastSeen = await readLastSeen()
+      const [ver, previous] = await Promise.all([invoke<string>('get_app_version'), readLastSeen()])
+      setVersion(ver)
+      let lastSeen = previous
 
       // One-time migration: adopt the old localStorage value so existing users
       // are not shown the changelog again for a version they already saw.
@@ -1903,7 +1897,9 @@ function App() {
 
       // Fetch character data from backend (up-to-date from GitHub sync)
       try {
-        const charData = await invoke('get_character_data') as any
+        const [result] = await characters
+        if (result.status === 'rejected') throw result.reason
+        const charData = result.value as any
         setCharacterData(charData)
         uiLog.debug('CharDB', `Loaded ${plural(charData?.length ?? 0, 'character skin')}`)
       } catch (charErr) {
@@ -1920,11 +1916,8 @@ function App() {
       if (!path) { setFiltersReadFor(modsRoot()); return 0 }
       await waitForSetup()
       // repakxtra: folders, the game check and the folder watcher wait for the mod list only, not every mod's details
-      const listed = listMods()
-      const loading = showMods(listed)
       await listed.catch(() => {})
-      await loadFolders()
-      await checkGame()
+      await Promise.all([loadFolders(), poll.check()])
 
       // Fire and forget: each command logs its own status, and neither result
       // is needed here.
@@ -1959,11 +1952,11 @@ function App() {
       // after the scan, which reads them; of another folder (one picked meanwhile) they say nothing about this list
       const held = await invoke<[string, string[]] | null>('xtra_other_install_keys').catch(() => null)
       const away = held && (!modsRoot() || held[0] === modsRoot()) ? held[1] : null
-      console.log('Loaded mods:', modList)
       if (mine !== loadModsSeq.current) return modList as ModRecord[] // a newer load is on its way, with the newer list
       syncLoadoutKeys(modList, away) // repakxtra: loadout members follow moved mods and old saves migrate, before the list shows
       followRelinks(modList, away) // repakxtra: and Nexus sources follow mods renamed outside the app
       shownList.current = modList // repakxtra
+      saved.finish(modList) // repakxtra: retire the preview even when the folder is empty
       setMods(withPending(modList, listing)) // repakxtra: a switch or rename still out stays on the rows (custom/optimisticRows.ts)
       requestAnimationFrame(hideSplash) // repakxtra: after the list paints
       setStatus(`Loading details for ${plural(modList.length, 'mod')}...`)
@@ -1990,6 +1983,7 @@ function App() {
       alert.error('Could not load mods', String(error)) // repakxtra: a toast, not only the log bar's status line
       // repakxtra: no skeleton rows waiting on a list that will not come, and no filters left from a list read before
       if (mine === loadModsSeq.current) { setAvailableCharacters([]); setAvailableCategories([]); setFiltersReadFor(modsRoot()) }
+      if (mine === loadModsSeq.current) saved.finish() // repakxtra: never leave saved rows after a failed read
       return []
     } finally {
       if (--loadsRunning.current === 0) { // repakxtra: not while another load is still at work
@@ -2213,15 +2207,17 @@ function App() {
     }
   }
 
-  const checkGame = async () => {
+  const checkGame = async (processOnly: boolean) => {
     try {
-      const running = await invoke('check_game_running') as any
+      const running = await invoke<boolean>('check_game_running')
+      if (processOnly && !running) return false
       setGameRunning(running)
       if (scanGame(Boolean(running))) void resumeScan() // repakxtra: the scan the game stopped goes on once it closes
       discordGame(Boolean(running)) // repakxtra
       void refreshLock(Boolean(running)) // repakxtra
-      // repakxtra: a crash's toast shows once the game is gone; each closed-game poll checks, since a crash can end between polls
+      // A crash can end between sightings, and its report can arrive later. Check every five seconds while closed.
       if (!running) void invoke('check_for_previous_crash').catch(() => {})
+      return Boolean(running) // repakxtra: the first sighting ends the launch window
     } catch (error) {
       console.error('Failed to check game status:', error)
     }
@@ -4247,6 +4243,7 @@ function App() {
               if (gameRunning || launchSuccess) return
               try {
                 await invoke('launch_game', { stretch: supportsStretch() ? stretchChoice() : null })
+                poll.launched() // repakxtra
                 setStatus('Game launched')
                 setLaunchSuccess(true)
                 setTimeout(() => setLaunchSuccess(false), 3000)
@@ -4499,14 +4496,14 @@ function App() {
                   onSelect={setSelectedFolderId}
                   onDelete={handleDeleteFolder}
                   onContextMenu={handleFolderContextMenu}
-                  getCount={(id: string) => id === 'all' ? baseFilteredMods.length : countsByFolder.get(id) ?? 0 /* repakxtra */}
+                  getCount={(id: string) => id === 'all' ? (saved.rows ?? baseFilteredMods).length : countsByFolder.get(id) ?? 0 /* repakxtra */}
                   hasFilters={selectedCharacters.size > 0 || selectedCategories.size > 0}
                 />
               </div>
             </div>
 
             {/* Center Panel - Mod List */}
-            <div className="center-panel" data-tour="mod-list">
+            <div className="center-panel" data-tour="mod-list" {...{ inert: Boolean(saved.rows) }}>{/* repakxtra: temporary rows take no input */}
               <div className="center-header">
                 <div className="header-title">
                   <h2>
@@ -4523,7 +4520,7 @@ function App() {
                     <button type="button" className="btn-ghost lib-show-all" onClick={showAll}
                       title="Every mod again: all folders, no hero, type, or tag filter, no search. Checked mods stay checked">Show all</button>
                   )}
-                  <ModStateFilter value={modState} onChange={setModState} mods={closePool ?? folderMods} encrypted={isEncrypted} searching={Boolean(searchQuery.trim())} />
+                  <ModStateFilter value={modState} onChange={setModState} mods={saved.rows ?? closePool ?? folderMods} encrypted={isEncrypted} searching={Boolean(searchQuery.trim())} />
                 </div>
                 <div className="header-actions" data-tour="header-actions">
                   {/* repakxtra: no Asset Explorer button and no dividers here: it opens from Tools, a mod's menu, and its details */}
@@ -4696,8 +4693,9 @@ function App() {
               {closeMods.length > 0 && <p className="lib-close-label">Close matches for “{searchQuery.trim()}”</p>}{/* repakxtra */}
               <span className="xtra-sr-only" aria-live="polite">{closeMods.length ? `No exact matches, ${closeMods.length} close ${closeMods.length === 1 ? 'match' : 'matches'}` : ''}</span>
               <ModsList
-                mods={shownMods}
-                sections={sections} // repakxtra
+                key={saved.rows ? 'preview' : 'live'} // repakxtra: no gestures survive the switch
+                mods={saved.rows ?? shownMods}
+                sections={saved.rows ? null : sections} // repakxtra
                 onSelectGroup={selectGroup}
                 viewMode={viewMode}
                 selectedMod={selectedMod}
@@ -4740,6 +4738,7 @@ function App() {
                   ) : undefined}
                 onRenameBlocked={stableRenameBlocked}
                 onDeleteBlocked={stableDeleteBlocked}
+                {...saved.actions} // repakxtra: even a programmatic click cannot act on a saved path
               />
             </div>
           </motion.div>
