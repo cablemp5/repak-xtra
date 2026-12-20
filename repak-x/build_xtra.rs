@@ -14,6 +14,8 @@ pub fn cache_stamps() {
     let notice = [no_tests("src/xtra_never_touch.rs"), whole("src/utoc_utils.rs"), whole("src/xtra_bundle.rs")];
     println!("cargo:rustc-env=REPAKXTRA_NOTICE_LOGIC={:016x}", fnv(&(notice.concat() + &native)));
     println!("cargo:rustc-env=REPAKXTRA_MESH_READ_LOGIC={:016x}", fnv(&(no_tests("src/xtra_mesh.rs") + &native)));
+    let names = [part("src/xtra_vfx_names.rs", "pub(crate) fn mismatch("), part("src/xtra_broken.rs", "fn numbered_mismatch("), no_tests("src/xtra_iostore_read.rs")];
+    println!("cargo:rustc-env=REPAKXTRA_NAME_LOGIC={:016x}", fnv(&(names.concat() + &native)));
     // without the background scans' loops: which mods they visit and in what order changes no decoded file or answer
     // (a change there that changes what a saved record means bumps that store's file name instead)
     let decode = [

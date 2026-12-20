@@ -54,7 +54,11 @@ pub(crate) fn found(all: &HashMap<String, Done>, utoc: &Path, id: &str) -> usize
 
 /// The saved mappings and the game a scan reads with, as its records are kept.
 pub(crate) fn scan_id(paks: &Path) -> Option<String> {
-    Some(format!("{}|{}", crate::xtra_layout::usmap_id(), crate::xtra_vfx::build_hash(paks)?))
+    Some(scan_id_in(&crate::xtra_layout::usmap_id(), &crate::xtra_vfx::build_hash(paks)?))
+}
+
+pub(crate) fn scan_id_in(mappings: &str, build: &str) -> String {
+    format!("{mappings}|{build}")
 }
 
 fn found_in(all: &HashMap<String, Done>, key: &str, files: &str, parser: &str) -> usize {

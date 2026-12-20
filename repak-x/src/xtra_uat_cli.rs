@@ -351,15 +351,25 @@ pub(crate) fn saved(utoc: &Path, paks: &Path) -> Option<Listing> {
     saved_in(&listings(), utoc, &listing_key(utoc, paks, crate::xtra_vfx::parser_id())?)
 }
 
+// The Library has already read the game containers and verifies them again before returning any badges.
+fn in_game(dir: &Path, utoc: &Path, files: Files, game: &str, parser: &str) -> Option<Listing> {
+    if game.is_empty() { return None; }
+    saved_in(dir, utoc, &ListingKey { files, parser: parser.into(), game: game.into() })
+}
+
+pub(crate) fn saved_for_game(utoc: &Path, files: Files, game: &str) -> Option<Listing> {
+    in_game(&listings(), utoc, files, game, crate::xtra_vfx::parser_id())
+}
+
 // A partial listing is never proof of a class or of a clean mod. Only the background notice can skip it.
 fn partials() -> PathBuf {
     listings().join("partial")
 }
 
-pub(crate) fn partial(utoc: &Path, paks: &Path) -> bool {
+pub(crate) fn partial(utoc: &Path, files: &Files, game: &str) -> bool {
     let parser = crate::xtra_vfx::parser_id();
     let dir = partials();
-    listing_file(&dir, utoc, parser).is_file() && listing_key(utoc, paks, parser).is_some_and(|k| saved_in(&dir, utoc, &k).is_some())
+    listing_file(&dir, utoc, parser).is_file() && in_game(&dir, utoc, files.clone(), game, parser).is_some()
 }
 
 pub(crate) fn forget_partial(utoc: &Path) {
@@ -770,6 +780,27 @@ mod tests {
         }
         let saved = dir.path().join("listings");
         (dir, utoc, saved)
+    }
+
+    #[test]
+    fn a_shared_game_key_keeps_listings_separate_and_rejects_stale_answers() {
+        let (dir, a, saved) = library();
+        let paks = dir.path().join("Paks");
+        let b = paks.join("~mods/other/A_P.utoc");
+        std::fs::create_dir_all(b.parent().unwrap()).unwrap();
+        for ext in ["utoc", "ucas"] { std::fs::write(b.with_extension(ext), b"x").unwrap(); }
+        for (path, class) in [(&a, "A"), (&b, "B")] {
+            save_in(&saved, path, &listing_key(path, &paks, "p").unwrap(), &vec![("same".into(), class.into(), String::new())]);
+        }
+        let build = || crate::xtra_broken::build_key(&crate::xtra_broken::game_containers(&paks));
+        let ask = |game: &str, parser: &str| [&a, &b].map(|u| in_game(&saved, u, files_of(u).unwrap(), game, parser).map(|l| l[0].1.clone()));
+        assert_eq!(ask(&build(), "p"), [Some("A".into()), Some("B".into())]);
+        assert_eq!(ask("", "p"), [None, None]);
+        assert_eq!(ask(&build(), "new"), [None, None]);
+        std::fs::write(a.with_extension("ucas"), b"replacement").unwrap();
+        assert_eq!(ask(&build(), "p"), [None, Some("B".into())]);
+        std::fs::write(paks.join("global.utoc"), b"patched").unwrap();
+        assert_eq!(ask(&build(), "p"), [None, None]);
     }
 
     #[test]
