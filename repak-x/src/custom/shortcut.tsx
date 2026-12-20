@@ -1,4 +1,4 @@
-// repakxtra: Create desktop shortcut, offered in setup and Settings; a shortcut already on the desktop is never replaced
+// repakxtra: Create desktop shortcut, offered in Settings; a shortcut already on the desktop is never replaced
 import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { Check } from 'lucide-react'
@@ -52,7 +52,7 @@ if (import.meta.env.DEV) {
 }
 
 /** asked only while the row is on screen; an answer older than the newest ask or a made shortcut is dropped */
-export function useShortcut(active = true) {
+function useShortcut(active = true) {
   const alert = useAlert()
   const [exists, setExists] = useState<boolean | null>(null)
   const [taken, setTaken] = useState<string | null>(null)
@@ -81,8 +81,8 @@ export function useShortcut(active = true) {
   return { exists, taken, busy, create }
 }
 
-/** `s` is the caller's useShortcut, so a step that shows the shortcut done updates when it is made */
-export function ShortcutButton({ s, className = 'lo-text-btn' }: { s: ReturnType<typeof useShortcut>; className?: string }) {
+/** `s` is the caller's useShortcut, so the setting updates when the shortcut is made */
+function ShortcutButton({ s, className = 'lo-text-btn' }: { s: ReturnType<typeof useShortcut>; className?: string }) {
   return s.exists
     ? <span className="shortcut-done"><Check size={14} /> On the desktop</span>
     : s.taken ? <span className="shortcut-done">A desktop shortcut named {s.taken} already exists and was left as it is. Remove it to make a new one.</span>

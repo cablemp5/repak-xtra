@@ -20,18 +20,16 @@ type Props = {
   onBusy: (busy: boolean) => void
   onBack: () => void
   onNext: () => void
-  onSkip: () => void
-  complete: boolean
 }
 
-export default function ModSetup({ gamePath, onAutoDetect, onPickInstall, onBrowse, onBusy, onBack, onNext, onSkip, complete }: Props) {
-  const [stage, setStage] = useState<Stage>(complete ? 'done' : 'idle')
+export default function ModSetup({ gamePath, onAutoDetect, onPickInstall, onBrowse, onBusy, onBack, onNext }: Props) {
+  const [stage, setStage] = useState<Stage>('idle')
   const [installs, setInstalls] = useState<Install[]>([])
   const [game, setGame] = useState<Install>()
   const [error, setError] = useState('')
   const [details, showDetails] = useState(false)
   const [completed, setCompleted] = useState(0)
-  const [shown, setShown] = useState(complete ? 4 : 0)
+  const [shown, setShown] = useState(0)
   const previews = usePreviewsAvailable()
   const [files, setFiles] = useState<Bypass['state']>()
   const [loaderAction, setLoaderAction] = useState<'check' | 'install' | 'update' | 'keep'>('check')
@@ -136,13 +134,10 @@ export default function ModSetup({ gamePath, onAutoDetect, onPickInstall, onBrow
     <>
       {(stage === 'idle' || ready) && <button className="fr-info" aria-expanded={details} aria-controls={details ? 'fr-details' : undefined} aria-label="Setup details" title="Setup details" onClick={() => showDetails(!details)}><Info size={16} /></button>}
       <div className="fr-cover fr-setup">
-        <div className="fr-copy" aria-live="polite">
-          <h2 id="fr-setup-title">{heading}</h2>
+        <div className={running ? 'fr-copy fr-current' : 'fr-copy'} aria-live="polite" aria-atomic="true">
+          {running && <div>Step {shown + 1} of {steps.length} {shown > 0 && source}</div>}
+          <h2 id="fr-setup-title" key={running ? shown : stage}>{running ? steps[shown]?.[0] ?? heading : heading}</h2>
           {stage === 'idle' && <p>We’ll find Marvel Rivals and get the files ready. Your mods and loadouts stay in place.</p>}
-          {running && <div className="fr-current" key={shown}>
-            <div>Step {shown + 1} of 4 {shown > 0 && source}</div>
-            <strong>{steps[shown]?.[0]}</strong>
-          </div>}
           {ready && <ul className="fr-results">
             {steps.map(([, label], n) => <li key={n}>{label}{n === 0 && source}</li>)}
           </ul>}
@@ -156,17 +151,16 @@ export default function ModSetup({ gamePath, onAutoDetect, onPickInstall, onBrow
           <p>Setup checks your game folder and installs or updates the files needed to load mods. Your downloaded mods stay in place.</p>
           <p>To stop loading mods, open Setup and turn off Loader and bypass.</p>
           <details><summary>Setup files</summary><code>{files === 'other' ? 'Existing modding files kept' : <>dsound.dll<br />MarvelRivalsUTOCSignatureBypass.asi</>}<br />{LOADER_PAK}</code></details>
-        </aside> : <LoadoutExamples />}
+        </aside> : <LoadoutExamples revealed={running ? shown : steps.length} />}
       </div>
       {!running && <div className="modal-footer fr-nav">
         <button className="lo-text-btn" onClick={() => { showDetails(false); onBack() }}>Back</button>
-        {ready && <button className="lo-text-btn" onClick={onSkip}>Skip to mods</button>}
         {stage === 'missing' && <button className="lo-text-btn" onClick={() => void start()}>Try again</button>}
         {stage !== 'choose' && <button className="btn-primary" onClick={() => {
           if (ready) { showDetails(false); onNext() }
           else void start(stage === 'missing' ? 'browse' : undefined)
         }}>
-          {ready ? 'Make it yours' : stage === 'idle' ? 'Set up mods' : stage === 'missing' ? 'Choose folder' : 'Try again'} <ArrowRight size={15} />
+          {ready ? 'Continue' : stage === 'idle' ? 'Set up mods' : stage === 'missing' ? 'Choose folder' : 'Try again'} <ArrowRight size={15} />
         </button>}
       </div>}
     </>

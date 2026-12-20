@@ -22,23 +22,24 @@ export function MiniCard({ name, src, className = '', children }: { name: string
   )
 }
 
-export function LoadoutExamples() {
+export function LoadoutExamples({ revealed }: { revealed: number }) {
+  const dim = (step: number) => step > revealed ? 'is-dim' : ''
   return <figure className="fr-examples" role="img" aria-label="Example loadouts">
     <div aria-hidden="true">
       <span>
-        <MiniCard src={flames} name="Flames" />
-        <MiniCard src={grape} name="Galactic Grape" />
-        <MiniCard src={esu} name="ESU Black" />
+        <MiniCard src={flames} name="Flames" className={dim(1)} />
+        <MiniCard src={grape} name="Galactic Grape" className={dim(2)} />
+        <MiniCard src={esu} name="ESU Black" className={dim(0)} />
       </span>
       <span>
-        <MiniCard src={cosmic} name="Cosmic" />
-        <MiniCard src={phoenix} name="Momiji" />
-        <MiniCard src={biohazard} name="Biohazard" />
+        <MiniCard src={cosmic} name="Cosmic" className={dim(2)} />
+        <MiniCard src={phoenix} name="Momiji" className={dim(3)} />
+        <MiniCard src={biohazard} name="Biohazard" className={dim(2)} />
       </span>
       <span>
-        <MiniCard src={unmasked} name="Unmasked" />
-        <MiniCard src={magik} name="PJ Magik" />
-        <MiniCard src={rainbow} name="Rainbow" />
+        <MiniCard src={unmasked} name="Unmasked" className={dim(3)} />
+        <MiniCard src={magik} name="PJ Magik" className={dim(4)} />
+        <MiniCard src={rainbow} name="Rainbow" className={dim(4)} />
       </span>
     </div>
   </figure>

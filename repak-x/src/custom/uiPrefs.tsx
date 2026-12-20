@@ -57,8 +57,7 @@ const PLAIN_INSTALL_KEY = 'repakxtra.install.plain' // off by default: '1' = the
 const TAGS_OFF_KEY = 'repakxtra.tagsOff' // tag features hidden by default: '0' = shown
 const RELEASE_LOOK_KEY = 'repakxtra.releaseLook' // test copies only: '1' = release colors and no test build label, for screenshots
 
-/** Each sound pack's icon, the same in Settings and the welcome screen (FirstRun.tsx). */
-export const PACK_ICON: Record<ThemeName, typeof Bell> = { default: Bell, mech: Keyboard, bubble: Droplets, press: Music }
+const PACK_ICON: Record<ThemeName, typeof Bell> = { default: Bell, mech: Keyboard, bubble: Droplets, press: Music }
 
 const storageKey = (key: string) => `repakxtra.show.${key}`
 const listeners = new Set<() => void>()
@@ -149,16 +148,6 @@ const update = (key: string, value: string) => {
 const subscribe = (l: () => void) => {
   listeners.add(l)
   return () => listeners.delete(l)
-}
-
-/** The first-launch flow's sound tiles (FirstRun.tsx): Off or a pack, the same keys Sound effects below uses. */
-export type SoundChoice = ThemeName | 'off'
-export const useSoundChoice = () => useSyncExternalStore(subscribe, (): SoundChoice => (soundOn() ? soundPack() : 'off'))
-export const setSoundChoice = (c: SoundChoice) => {
-  if (c === 'off') { update(SOUND_KEY, '0'); return }
-  localStorage.setItem(SOUND_PACK_KEY, c)
-  update(SOUND_KEY, '1')
-  unlockSound()
 }
 
 /** Whether a show/hide pref is on, re-rendering when it changes (e.g. 'mod-size'). */

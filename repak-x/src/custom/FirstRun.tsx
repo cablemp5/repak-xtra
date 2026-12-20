@@ -2,23 +2,18 @@ import { APP_NAME } from './edition'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { listen } from '@tauri-apps/api/event'
 import { motion } from 'framer-motion'
-import { ArrowRight, Bell, Check, CircleAlert, Lock, MousePointerClick, ToggleRight, VolumeX, Upload } from 'lucide-react'
+import { ArrowRight, Check, Upload } from 'lucide-react'
 import type { useAlert } from '../components/AlertHandler'
-import Switch from '../components/ui/Switch'
 import { expectMods, kitDrop } from './previewKit'
-import WelcomeIntro, { MiniCard } from './WelcomeIntro'
+import WelcomeIntro from './WelcomeIntro'
 import ModSetup from './ModSetup'
-import { ShortcutButton, useShortcut } from './shortcut'
 import { useDialogFocus } from './dialogFocus'
 import { setView, type Mod, memberName, modKey, loadoutable, useLoadouts } from './loadoutStore'
 import type { Install } from './InstallPicker'
-import { SOUND_PACKS, type SoundName, cue, tryCue } from './sounds'
-import { PACK_ICON, holdToasts, previewChoice, setPref, setSoundChoice, upgradePreviewRenderer, useSoundChoice, useUiPref } from './uiPrefs'
+import { holdToasts, previewChoice, setPref, upgradePreviewRenderer, useUiPref } from './uiPrefs'
 import { open as pick } from '@tauri-apps/plugin-dialog'
 import { OFF_EXT } from './offFiles'
 import nexusBanner from './covers/welcome/nexus.webp'
-import grape from './covers/welcome/galactic-grape.webp'
-import pjMagik from './covers/welcome/pj-magik.webp'
 import silhouette from './covers/silhouettes/1011.webp'
 import { isBuiltin } from './builtinRows'
 import { freeMods, smartRules } from './SmartLoadouts'
@@ -148,82 +143,11 @@ function FirstMod({ mods, details, addFiles, finish }: { mods: Mod[]; details?: 
   )
 }
 
-function Sounds() {
-  const choice = useSoundChoice()
-  const off = choice === 'off'
-  return (
-    <section className="ob-sound-band sound-pack">
-      <div className="ob-sound-pick">
-        <h3>App sounds</h3>
-        <p>Choose a sound pack and try it below.</p>
-        <div className="ob-sound-list" role="radiogroup" aria-label="Sound pack">
-          {(['off', ...SOUND_PACKS] as const).map(pack => { const [name, about, Icon] = PACK[pack]; return (
-            <button key={pack} type="button" role="radio" title={about} aria-checked={choice === pack}
-              onClick={() => { setSoundChoice(pack); if (pack !== 'off') cue('select') }}>
-              <span><Icon size={15} aria-hidden="true" />{name}</span><small>{about}</small>
-            </button>
-          ) })}
-        </div>
-      </div>
-      <div className="ob-sound-keys">
-        <div>
-          {TRY.map(([cueName, label, Icon]) => (
-            <button key={cueName} type="button" className="ob-key" disabled={off} onClick={() => tryCue(cueName, choice as typeof SOUND_PACKS[number])}>
-              {off ? <Lock size={16} aria-hidden="true" /> : <Icon size={16} aria-hidden="true" />}<span>{label}</span>
-            </button>
-          ))}
-        </div>
-        <p>{off ? 'Sounds are off' : `Try a ${PACK[choice][0]} sound`}</p>
-      </div>
-    </section>
-  )
-}
-const PACK: Record<string, [string, string, typeof Bell]> = { off: ['Off', 'Quiet', VolumeX], default: ['Bell', 'Soft chimes', PACK_ICON.default], mech: ['Mech', 'Keyboard clicks', PACK_ICON.mech],
-  bubble: ['Bubble', 'Round pops', PACK_ICON.bubble], press: ['Press', 'Instrumental hums', PACK_ICON.press] }
-const TRY: [SoundName, string, typeof Bell][] = [['tap', 'Click', MousePointerClick], ['toggle', 'Switch', ToggleRight], ['success', 'Done', Check], ['error', 'Oops', CircleAlert]]
-function Pref({ title, children, action }: { title: string; children: React.ReactNode; action?: React.ReactNode }) {
-  return (
-    <section className="ob-pref">
-      <div className="ob-pref-text"><h3>{title}</h3>{children}</div>
-      {action && <div className="ob-pref-action">{action}</div>}
-    </section>
-  )
-}
-
-function Yours({ enableDrp, onSetDrp }: { enableDrp: boolean; onSetDrp: (on: boolean) => void }) {
-  const shortcut = useShortcut(true)
-  const previews = useUiPref('automatic-previews')
-  return (
-    <div className="ob-prefs">
-      <div className="ob-options">
-        <Pref title="Automatic previews" action={<Switch size="sm" checked={previews} onChange={on => setPref('automatic-previews', on)} aria-label="Automatic previews" />}>
-          <p>Generate images for supported mods in Loadouts.</p>
-        </Pref>
-        <Pref title="Discord status" action={<Switch size="sm" checked={enableDrp} onChange={onSetDrp} aria-label="Discord status" />}>
-          <p>Show friends when you’re using {APP_NAME}.</p>
-        </Pref>
-        <Pref title="Desktop shortcut" action={shortcut.exists ? <span className="ob-ok"><Check size={14} /> Added</span> : <ShortcutButton s={shortcut} />}>
-          <p>Launch {APP_NAME} from your desktop.</p>
-        </Pref>
-      </div>
-      <div className="ob-sample">
-        <div className={`ob-look${previews ? '' : ' is-off'}`} aria-hidden="true">
-          <MiniCard name="Galactic Grape" src={grape} />
-          <MiniCard name="PJ Magik" src={pjMagik} />
-        </div>
-        <Sounds />
-      </div>
-    </div>
-  )
-}
-
-type Page = 'welcome' | 'setup' | 'yours' | 'loadout'
-export default function FirstRun({ alert, gamePath, installing, enableDrp, onSetDrp, onAutoDetect, onPickInstall, onBrowse, mods, details, onAddFiles }: {
+type Page = 'welcome' | 'setup' | 'loadout'
+export default function FirstRun({ alert, gamePath, installing, onAutoDetect, onPickInstall, onBrowse, mods, details, onAddFiles }: {
   alert: Alert
   gamePath: string
   installing: boolean
-  enableDrp: boolean
-  onSetDrp: (on: boolean) => void
   onAutoDetect: () => Promise<string | undefined>
   onPickInstall: (i: Install) => Promise<string[] | null | undefined>
   onBrowse: () => Promise<string | undefined>
@@ -238,7 +162,6 @@ export default function FirstRun({ alert, gamePath, installing, enableDrp, onSet
     if (working) resumeStartup()
     setBusy(working)
   }, [])
-  const [complete, setComplete] = useState(false)
   const [note, setNote] = useState<string | null>(null)
   const close = () => {
     if (busy) return
@@ -253,7 +176,7 @@ export default function FirstRun({ alert, gamePath, installing, enableDrp, onSet
   atNow.current = at
   useEffect(() => {
     if (!firstLaunch()) void upgradePreviewRenderer()
-    const show = () => { setComplete(false); setAt('setup'); setOpen(true) }
+    const show = () => { setAt('setup'); setOpen(true) }
     window.addEventListener('repakxtra-first-run', show)
     return () => window.removeEventListener('repakxtra-first-run', show)
   }, [])
@@ -293,20 +216,15 @@ export default function FirstRun({ alert, gamePath, installing, enableDrp, onSet
         initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.18 }}>
         {!busy && <button className="modal-close fr-intro-close" onClick={close} title="Close" aria-label="Close">×</button>}
         {at === 'welcome' && <WelcomeIntro onNext={() => setAt('setup')} onSkip={close} />}
-        <div hidden={at !== 'setup'} className="fr-setup-slot">{(at === 'setup' || complete) && <ModSetup gamePath={gamePath} onAutoDetect={onAutoDetect} onPickInstall={onPickInstall} onBrowse={onBrowse}
-          complete={complete} onBusy={setupBusy} onBack={() => { setComplete(false); setAt('welcome') }} onNext={() => { setComplete(true); setAt('yours') }}
-          onSkip={() => { setComplete(true); setAt('loadout') }} />}
-        </div>
-        {at === 'yours' && <>
-          <div className="wi-head"><h2 className="wi-title" id="fr-title">Make it yours</h2><p className="wi-lede">All optional. Change these anytime in Settings.</p></div>
-          <div className="modal-body fr-body"><Yours enableDrp={enableDrp} onSetDrp={onSetDrp} /></div>
-        </>}
+        {at !== 'welcome' && <div hidden={at === 'loadout'} className="fr-setup-slot">
+          <ModSetup gamePath={gamePath} onAutoDetect={onAutoDetect} onPickInstall={onPickInstall} onBrowse={onBrowse}
+            onBusy={setupBusy} onBack={() => setAt('welcome')} onNext={() => setAt('loadout')} />
+        </div>}
         {at === 'loadout' && <FirstMod mods={mods} details={details} addFiles={addFiles} finish={finish} />}
         {note && <p className="ob-note" role="alert">{note}</p>}
-        {(at === 'yours' || at === 'loadout') && <div className="modal-footer fr-nav">
-          <button className="lo-text-btn" disabled={busy} onClick={() => setAt(at === 'loadout' ? 'yours' : 'setup')}>Back</button>
-          {at === 'loadout' ? <button className="lo-text-btn" onClick={finish}>Go to Loadouts</button>
-            : <button className="btn-primary" onClick={() => setAt('loadout')}>Continue <ArrowRight size={15} /></button>}
+        {at === 'loadout' && <div className="modal-footer fr-nav">
+          <button className="lo-text-btn" onClick={() => setAt('setup')}>Back</button>
+          <button className="lo-text-btn" onClick={finish}>Go to Loadouts</button>
         </div>}
       </motion.div>
     </div>
