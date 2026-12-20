@@ -480,11 +480,14 @@ const resetKeys = [
 ]
 export function resetUiPrefs() {
   for (const key of resetKeys) localStorage.removeItem(key)
-  // An old profile must not bring back a reset preference on the next launch.
+  // Keep explicit defaults wherever an older profile would restore its previous value.
+  const defaults: Record<string, string> = { [SOUND_KEY]: '1', [MOTION_KEY]: 'system', [HIDE_TAGS_KEY]: '0' }
   for (const [key] of carryOver({ ...localStorage })) {
     if (!resetKeys.includes(key)) continue
-    const on = key === SOUND_KEY || resolvePref(key.slice(storageKey('').length), null)
-    localStorage.setItem(key, key === MOTION_KEY ? 'system' : on ? '1' : '0')
+    const value = key.startsWith(storageKey(''))
+      ? resolvePref(key.slice(storageKey('').length), null) ? '1' : '0'
+      : defaults[key]
+    if (value !== undefined) localStorage.setItem(key, value)
   }
   // An explicit choice also prevents the first-run renderer upgrade from taking over.
   localStorage.setItem(storageKey('blender-previews'), '0')

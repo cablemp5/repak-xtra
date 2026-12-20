@@ -107,7 +107,7 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
   useSettingsFilter(contentRef, query, setMatchPages);
   // sidebar label matches take priority over body text (including unmounted pages like Recently deleted and Crash reports)
   const exactLabel = searching ? CATEGORIES.find(c => c.label.toLowerCase() === query.trim().toLowerCase())?.id : undefined;
-  const labels = searching ? CATEGORIES.filter(c => matches(c.label, query)).map(c => c.id) : [];
+  const labels = searching ? CATEGORIES.filter(c => c.id !== 'trash' && c.id !== 'crashes' && matches(c.label, query)).map(c => c.id) : [];
   const recovery = searching ? CATEGORIES.filter(c =>
     (c.id === 'trash' || c.id === 'crashes') && recoveryMatch(c.id, query)).map(c => c.id) : [];
   const matchedPages = searching ? [...new Set([...(exactLabel ? [exactLabel] : []), ...labels, ...recovery, ...matchPages])] : [];
