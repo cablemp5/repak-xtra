@@ -65,11 +65,14 @@ impl Config {
     }
 
     fn submit(&self, action: u32) -> bool {
+        let (Ok(paths), Ok(modes)) = (self.paths.len().try_into(), self.modes.len().try_into()) else {
+            return false;
+        };
         unsafe {
             SetDisplayConfig(
-                self.paths.len() as u32,
+                paths,
                 self.paths.as_ptr(),
-                self.modes.len() as u32,
+                modes,
                 self.modes.as_ptr(),
                 SDC_USE_SUPPLIED_DISPLAY_CONFIG | action,
             ) == 0
@@ -209,11 +212,12 @@ impl Config {
     }
 
     fn find(&self, device: &Device) -> Option<usize> {
+        let size = size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>().try_into().ok()?;
         self.paths.iter().position(|p| unsafe {
             let mut name: DISPLAYCONFIG_SOURCE_DEVICE_NAME = zeroed();
             name.header = DISPLAYCONFIG_DEVICE_INFO_HEADER {
                 r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
-                size: size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32,
+                size,
                 adapterId: p.sourceInfo.adapterId,
                 id: p.sourceInfo.id,
             };
@@ -308,7 +312,8 @@ unsafe extern "system" fn visit(hwnd: HWND, data: isize) -> i32 {
         if GetClientRect(hwnd, &mut r) != 0 && r.right >= 640 && r.bottom >= 360 {
             let area = i64::from(r.right) * i64::from(r.bottom);
             let mut info: MONITORINFOEXW = zeroed();
-            info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+            let Ok(size) = size_of::<MONITORINFOEXW>().try_into() else { return 1 };
+            info.monitorInfo.cbSize = size;
             if area > found.area
                 && GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL), &mut info.monitorInfo) != 0
                 && ClientToScreen(hwnd, &mut origin) != 0
@@ -353,7 +358,7 @@ fn signal(t: DISPLAYCONFIG_PATH_TARGET_INFO) -> Option<Signal> {
         let mut color: DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO = zeroed();
         color.header = DISPLAYCONFIG_DEVICE_INFO_HEADER {
             r#type: DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO,
-            size: size_of::<DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO>() as u32,
+            size: size_of::<DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO>().try_into().ok()?,
             adapterId: t.adapterId,
             id: t.id,
         };
@@ -463,7 +468,7 @@ impl Session {
                 unsafe {
                     let mut state: DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE = zeroed();
                     state.header.r#type = DISPLAYCONFIG_DEVICE_INFO_SET_ADVANCED_COLOR_STATE;
-                    state.header.size = size_of::<DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE>() as u32;
+                    state.header.size = size_of::<DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE>().try_into().ok()?;
                     state.header.adapterId = t.adapterId;
                     state.header.id = t.id;
                     state.Anonymous.value = u32::from(self.signal.hdr != 0);
