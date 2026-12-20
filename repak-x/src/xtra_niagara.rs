@@ -818,6 +818,48 @@ pub(crate) async fn extract_again(mut req: crate::vfx_updater::uasset_tool::VfxU
 /// The game's copies of `rels`, extracted and decoded with `usmap` into the cache under `vanilla` (kept for the next
 /// mod): (packages, JSON) folders. xtra_layout.rs reads the game's Blueprints through it too.
 pub(crate) async fn game_copies(game_paks: &str, usmap: &str, rels: &[String], work: &Path, vanilla: &Path, progress: &dyn VfxProgressSink) -> Result<(PathBuf, PathBuf), String> {
+    game_copies_from(game_paks, usmap, rels, work, vanilla, progress, None).await
+}
+
+pub(crate) async fn extract_game(game_paks: &str, missing: &[String], work: &Path) -> Result<PathBuf, String> {
+    // the copies are kept for every mod: none from an extract that went on without a container it could not open
+    let held = crate::xtra_broken::hold_game(Path::new(game_paks)).ok_or("one of the game's files could not be read")?;
+    let fresh = work.join("game_extract");
+    let _ = std::fs::remove_dir_all(&fresh);
+    // without dependencies: the decode below runs on a folder holding only these, so the dependency packages a
+    // usual extract adds were written and never read (the same JSON, a fraction of the extract)
+    let mut req = crate::vfx_updater::uasset_tool::VfxUatRequest {
+        action: "extract_iostore_legacy",
+        game_paks: Some(game_paks.to_string()),
+        output_path: Some(fresh.to_string_lossy().to_string()),
+        // by whole path where the tool indexes it (gate_c.py: the same files, a fraction of the time)
+        filter_patterns: Some(missing.iter().map(|r| filter_of(r)).collect()),
+        with_deps: Some(false),
+        ..Default::default()
+    };
+    let r = crate::vfx_updater::uasset_tool::run_vfx_uat_request(&PathBuf::new(), &req).await?;
+    if !r.success {
+        // the request by whole path failed as a whole: main's own request by folder and name, in a clean folder
+        let _ = std::fs::remove_dir_all(&fresh);
+        req.filter_patterns = Some(missing.iter().map(|r| tail_filter(r)).collect());
+        let r = crate::vfx_updater::uasset_tool::run_vfx_uat_request(&PathBuf::new(), &req).await?;
+        if !r.success {
+            return Err(format!("one of the game's files could not be read: {}", r.message));
+        }
+    } else if !by_name_again(missing, |r| fresh.join(format!("{r}.uasset")).is_file()).is_empty() && !extract_again(req, missing, &fresh).await {
+        // a retry that fails is not known: the material check drops a material with no game copy from its comparison (verdicts), so a
+        // copy left out could end in a clearance. A finding it hides is not known too, which the bar allows
+        return Err("one of the game's files could not be read: the extract by name failed".to_string());
+    }
+    drop(held);
+    Ok(fresh)
+}
+
+fn contains_batch(dir: &Path, missing: &[String]) -> bool {
+    missing.iter().all(|r| dir.join(format!("{r}.uasset")).is_file())
+}
+
+pub(crate) async fn game_copies_from(game_paks: &str, usmap: &str, rels: &[String], work: &Path, vanilla: &Path, progress: &dyn VfxProgressSink, batch: Option<&Path>) -> Result<(PathBuf, PathBuf), String> {
     // one writer at a time: the Mod Updater, the Niagara, Blueprint, material and mesh checks all fill this cache
     static FILLING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _one = FILLING.lock().await;
@@ -833,39 +875,14 @@ pub(crate) async fn game_copies(game_paks: &str, usmap: &str, rels: &[String], w
         .cloned()
         .collect();
     if !missing.is_empty() {
-        // the copies are kept for every mod: none from an extract that went on without a container it could not open
-        let held = crate::xtra_broken::hold_game(Path::new(game_paks)).ok_or("one of the game's files could not be read")?;
-        let fresh = work.join("game_extract");
-        let _ = std::fs::remove_dir_all(&fresh);
-        // without dependencies: the decode below runs on a folder holding only these, so the dependency packages a
-        // usual extract adds were written and never read (the same JSON, a fraction of the extract)
-        let mut req = crate::vfx_updater::uasset_tool::VfxUatRequest {
-            action: "extract_iostore_legacy",
-            game_paks: Some(game_paks.to_string()),
-            output_path: Some(fresh.to_string_lossy().to_string()),
-            // by whole path where the tool indexes it (gate_c.py: the same files, a fraction of the time)
-            filter_patterns: Some(missing.iter().map(|r| filter_of(r)).collect()),
-            with_deps: Some(false),
-            ..Default::default()
+        // A mod always decodes on its own, with exactly the same sibling packages as a single extract.
+        let fresh = match batch.filter(|dir| contains_batch(dir, &missing)) {
+            Some(dir) => dir.to_owned(),
+            None => extract_game(game_paks, &missing, work).await?,
         };
-        let r = crate::vfx_updater::uasset_tool::run_vfx_uat_request(&PathBuf::new(), &req).await?;
-        if !r.success {
-            // the request by whole path failed as a whole: main's own request by folder and name, in a clean folder
-            let _ = std::fs::remove_dir_all(&fresh);
-            req.filter_patterns = Some(missing.iter().map(|r| tail_filter(r)).collect());
-            let r = crate::vfx_updater::uasset_tool::run_vfx_uat_request(&PathBuf::new(), &req).await?;
-            if !r.success {
-                return Err(format!("one of the game's files could not be read: {}", r.message));
-            }
-        } else if !by_name_again(&missing, |r| fresh.join(format!("{r}.uasset")).is_file()).is_empty() && !extract_again(req, &missing, &fresh).await {
-            // a retry that fails is not known: the material check drops a material with no game copy from its comparison (verdicts), so a
-            // copy left out could end in a clearance. A finding it hides is not known too, which the bar allows
-            return Err("one of the game's files could not be read: the extract by name failed".to_string());
-        }
-        drop(held);
         // only these, not the dependencies the extract adds: a run folder for the JSON step, then into the cache
         let only = work.join("game_only");
-        stage(&fresh, &only, &missing, true)?;
+        stage_links(&fresh, &only, &missing)?;
         stage(&fresh, &gx, &missing, false)?;
         let tmp = work.join("game_json");
         to_json(usmap, &only, &tmp, progress).await?;
@@ -1360,6 +1377,35 @@ mod tests {
         assert_eq!(filter_of(&rels[2]), "C/MI_Z");
     }
     use serde_json::json;
+
+    #[test]
+    fn an_incomplete_batch_falls_back_to_a_single_extract() {
+        let d = tempfile::tempdir().unwrap();
+        let names = ["A".to_string(), "B".to_string()];
+        std::fs::write(d.path().join("A.uasset"), "first").unwrap();
+        assert!(!contains_batch(d.path(), &names));
+        std::fs::write(d.path().join("B.uasset"), "second").unwrap();
+        assert!(contains_batch(d.path(), &names));
+    }
+
+    #[test]
+    fn temporary_game_links_leave_the_cached_package_independent() {
+        let dir = tempfile::tempdir().unwrap();
+        let (from, only, cache) = (dir.path().join("from"), dir.path().join("only"), dir.path().join("cache"));
+        std::fs::create_dir_all(&from).unwrap();
+        let rels = ["MI_A".to_string()];
+        for part in ["uasset", "uexp", "ubulk"] {
+            std::fs::write(from.join(format!("MI_A.{part}")), part).unwrap();
+        }
+        stage_links(&from, &only, &rels).unwrap();
+        stage(&from, &cache, &rels, false).unwrap();
+        for part in ["uasset", "uexp", "ubulk"] {
+            let file = format!("MI_A.{part}");
+            assert_eq!(std::fs::read_to_string(only.join(&file)).unwrap(), part);
+            std::fs::write(from.join(&file), "next").unwrap();
+            assert_eq!(std::fs::read_to_string(cache.join(file)).unwrap(), part);
+        }
+    }
 
     #[test]
     fn a_file_named_twice_is_linked_once() {
