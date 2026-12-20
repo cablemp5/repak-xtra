@@ -18,7 +18,16 @@ fn mod_stem(name: &str) -> String {
 }
 
 #[derive(serde::Deserialize)]
-struct Slot { id: String, banks: Vec<String>, sounds: Vec<u32>, #[serde(default)] silence: Vec<u32> }
+struct Slot {
+    id: String,
+    banks: Vec<String>,
+    sounds: Vec<u32>,
+    #[serde(default)]
+    silence: Vec<u32>,
+    // Some skins play the same cue through their own bank and Sound objects.
+    #[serde(default)]
+    skin_banks: BTreeMap<String, Vec<u32>>,
+}
 
 fn slots() -> Vec<Slot> {
     #[derive(serde::Deserialize)]
@@ -202,7 +211,10 @@ pub fn sounds_clear(slot: String) -> Result<(), String> {
 #[tauri::command(async)]
 pub fn sounds_get(slot: String) -> Result<tauri::ipc::Response, String> {
     let _one = one();
-    std::fs::read(wav_of(&slot)?).map(tauri::ipc::Response::new).map_err(|_| "This slot has no sound.".to_string())
+    std::fs::read(wav_of(&slot)?).map(tauri::ipc::Response::new).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => "This slot has no sound.".to_string(),
+        _ => format!("Could not read the saved sound: {e}"),
+    })
 }
 
 /// A dropped or browsed audio file's bytes, for the page to decode. Only audio files, at most 64 MB.
@@ -300,6 +312,19 @@ pub async fn sounds_make(state: State<'_, Arc<Mutex<crate::AppState>>>, name: Op
     tauri::async_runtime::spawn_blocking(move || make(paks, &stem)).await.map_err(|e| e.to_string())?
 }
 
+fn bank_picks<'a>(slots: impl Iterator<Item = &'a Slot> + Clone, wems: &'a [Vec<u8>], quiet: &'a [u8]) -> BTreeMap<&'a str, Vec<(&'a [u32], &'a [u8])>> {
+    let mut by_bank: BTreeMap<&str, Vec<(&[u32], &[u8])>> = BTreeMap::new();
+    for (s, wem) in slots.clone().zip(wems) {
+        for b in &s.banks { by_bank.entry(b).or_default().push((&s.sounds, wem)) }
+        for (b, ids) in &s.skin_banks { by_bank.entry(b).or_default().push((ids, wem)) }
+    }
+    // Real sounds precede silence because put_sounds keeps the first replacement for each file.
+    for s in slots.filter(|s| !s.silence.is_empty()) {
+        for b in &s.banks { by_bank.entry(b).or_default().push((&s.silence, quiet)) }
+    }
+    by_bank
+}
+
 /// The build behind Make mod, from the game's Paks folder.
 fn make(paks: PathBuf, stem: &str) -> Result<String, String> {
     {
@@ -320,14 +345,7 @@ fn make(paks: PathBuf, stem: &str) -> Result<String, String> {
         let wems = wems.into_iter().collect::<Result<Vec<_>, _>>()?;
         let files = game_files(&paks);
         let quiet = crate::xtra_wem::silence();
-        // every real sound before any silence: a file both name keeps the real sound (put_sounds keeps the first)
-        let mut by_bank: BTreeMap<&str, Vec<(&[u32], &[u8])>> = BTreeMap::new();
-        for ((s, _), wem) in chosen.iter().zip(&wems) {
-            for b in &s.banks { by_bank.entry(b.as_str()).or_default().push((&s.sounds, wem)) }
-        }
-        for (s, _) in chosen.iter().filter(|(s, _)| !s.silence.is_empty()) {
-            for b in &s.banks { by_bank.entry(b.as_str()).or_default().push((&s.silence, &quiet)) }
-        }
+        let by_bank = bank_picks(chosen.iter().map(|(s, _)| s), &wems, &quiet);
         let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
         let mut entries = vec![];
         for (key, slots) in by_bank {
@@ -439,16 +457,13 @@ mod tests {
             let pcm: Vec<i16> = (0..48000).map(|n| ((n as f32 * f * std::f32::consts::TAU / 48000.0).sin() * 12000.0) as i16).collect();
             crate::xtra_wem::encode(&pcm, 48000, 1).unwrap()
         }).collect();
-        let keys: BTreeSet<&str> = all.iter().flat_map(|s| s.banks.iter().map(|b| b.as_str())).collect();
-        for key in keys {
+        let quiet = crate::xtra_wem::silence();
+        for (key, picks) in bank_picks(all.iter(), &wems, &quiet) {
             let rel = key.strip_prefix("wwiseaudio/").unwrap();
             let path = std::fs::read_dir(format!("{src}/Marvel/Content/WwiseAudio")).unwrap().flatten()
                 .flat_map(|e| if e.path().is_dir() { std::fs::read_dir(e.path()).unwrap().flatten().map(|f| f.path()).collect() } else { vec![e.path()] })
                 .find(|p| p.to_string_lossy().replace('\\', "/").to_lowercase().ends_with(rel)).unwrap();
             let game = std::fs::read(&path).unwrap();
-            let quiet = crate::xtra_wem::silence();
-            let picks: Vec<(&[u32], &[u8])> = all.iter().zip(&wems).filter(|(s, _)| s.banks.iter().any(|b| b == key))
-                .flat_map(|(s, w)| [(&s.sounds[..], &w[..]), (&s.silence[..], &quiet[..])]).filter(|(ids, _)| !ids.is_empty()).collect();
             let (bank, streamed) = put_sounds(&game, &picks).unwrap();
             let dest = PathBuf::from(&out).join(rel);
             std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
@@ -570,9 +585,24 @@ mod tests {
     }
 
     #[test]
+    fn panther_dash_and_resets_use_separate_sounds_across_skins() {
+        let all = slots();
+        let dash = all.iter().find(|s| s.id == "black-panther-dash").unwrap();
+        let reset = all.iter().find(|s| s.id == "black-panther-dash-reset").unwrap();
+        let wems = [b"dash".to_vec(), b"reset".to_vec()];
+        let picks = bank_picks([dash, reset].into_iter(), &wems, &[]);
+        assert_eq!(picks.len(), 2);
+        let base = &picks["wwiseaudio/bnk_sfx_1026001.bnk"];
+        assert_eq!(base.len(), 2);
+        assert_eq!(base[0], (&[140497829, 427496447, 523736418][..], &b"dash"[..]));
+        assert_eq!(base[1], (&[486102221, 393690502, 47046378][..], &b"reset"[..]));
+        assert_eq!(picks["wwiseaudio/bnk_sfx_1026501.bnk"], [(&[124451881, 652473522, 646723025][..], &b"reset"[..])]);
+    }
+
+    #[test]
     fn slot_table_is_whole() {
         let s = slots();
-        assert_eq!(s.len(), 149);
+        assert_eq!(s.len(), 151);
         assert!(s.iter().all(|s| !s.sounds.is_empty() && !s.banks.is_empty()));
     }
 }
