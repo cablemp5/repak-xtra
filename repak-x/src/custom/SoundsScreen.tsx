@@ -49,7 +49,7 @@ const MAX_SECONDS = 30
 const AUDIO = ['wav', 'mp3', 'ogg', 'flac', 'm4a']
 const EMPTY_STATE: State = { names: {}, can_play_original: false }
 /** Keep the saved WAV, not its source path. An upload may have moved and a preset may include random noise. */
-export async function revertSounds(slots: Slot[]) {
+export async function revertSounds(slots: Slot[], newest: Record<string, number>, cut: number) {
   const { names } = await invoke<State>('sounds_state')
   const removed: Reverted[] = [], failed: string[] = []
   for (const slot of slots) {
@@ -58,11 +58,27 @@ export async function revertSounds(slots: Slot[]) {
     try {
       const wav = new Blob([await invoke<ArrayBuffer>('sounds_get', { slot: slot.id })])
       await invoke('sounds_clear', { slot: slot.id })
+      // An already empty slot keeps its earlier Undo. A newer pick can also arrive while the WAV is read.
+      newest[slot.id] = Math.max(cut, newest[slot.id] ?? 0)
       removed.push({ slot, name, wav })
     } catch (e) { failed.push(`${slot.name}: ${String(e)}`) }
   }
   return { removed, failed }
 }
+
+/** A newer choice can arrive before a restore starts or while the save is queued. */
+export async function restoreSounds(removed: Reverted[], eligible: (slot: Slot) => boolean, save: (item: Reverted) => Promise<boolean>) {
+  const retry: Reverted[] = []
+  let kept = 0
+  for (const item of removed) {
+    if (!eligible(item.slot)) { kept++; continue }
+    if (await save(item)) continue
+    if (eligible(item.slot)) retry.push(item)
+    else kept++
+  }
+  return { retry, kept }
+}
+
 const PREVIEW_KIT_HELP = 'The sound decoder is missing. Reinstall the app or install the optional kit in Setup.'
 
 const norm = (s: string) => s.toLowerCase().replace(/\.[a-z0-9]+$/, '').replace(/[^a-z0-9]/g, '')
@@ -312,6 +328,7 @@ export default function SoundsScreen({ alert, blocked, mods, folder, onInstall, 
   const audio = useRef<{ el: HTMLAudioElement; url: string } | null>(null)
   const progress = useRef<HTMLSpanElement>(null)
   const newest = useRef<Record<string, number>>({}) // per slot, the latest drop or pick that reached it: an earlier one never lands over it
+  const lastClearAll = useRef(0) // cancels older imports without invalidating Undo on slots that were already empty
   const dropSeq = useRef(0) // numbers each drop or pick when it happens (a folder's files share their drop's number)
   const [batches, setBatches] = useState(0) // folders or file sets being read: Install waits for all of them
   const [menuFor, setMenuFor] = useState<{ slot: Slot; anchor: HTMLElement } | null>(null) // the slot whose Built-in menu is open
@@ -393,15 +410,16 @@ export default function SoundsScreen({ alert, blocked, mods, folder, onInstall, 
     focusBack.current = null
     if (document.activeElement === document.body) b.focus({ preventScroll: true })
   }, [reading])
-  const put = async (slot: Slot, name: string, load: () => Promise<{ wav: Uint8Array; cut: boolean }>, seq: number): Promise<boolean> => {
-    if (clearingRef.current || seq < (newest.current[slot.id] ?? 0)) return false // clearing, or a later drop already filled this slot
+  const put = async (slot: Slot, name: string, load: () => Promise<{ wav: Uint8Array; cut: boolean }>, seq: number, restoring = false): Promise<boolean> => {
+    const cancelled = () => (!restoring && seq < lastClearAll.current) || seq < (newest.current[slot.id] ?? 0)
+    if (clearingRef.current || cancelled()) return false
     if (playingNow.current?.key.startsWith(`${slot.id}:`)) stop()
     newest.current[slot.id] = seq
     setReading(r => ({ ...r, [slot.id]: { name, n: (r[slot.id]?.n ?? 0) + 1 } }))
     try {
       const { wav, cut } = await load()
       // a newer file was put on this slot while this one was read, or waited for another's save
-      const saved = await inOrder(async () => newest.current[slot.id] === seq
+      const saved = await inOrder(async () => !cancelled()
         && (await invoke('sounds_set', wav, { headers: { slot: slot.id, name: encodeURIComponent(name) } }), true))
       if (!saved) return false
       if (cut) alert.info(slot.name, `Only its first ${MAX_SECONDS} seconds are used.`)
@@ -490,28 +508,38 @@ export default function SoundsScreen({ alert, blocked, mods, folder, onInstall, 
     setBatches(n => n + 1)
     try {
       const { names } = await inOrder(() => invoke<State>('sounds_state'))
-      for (const { slot, name, wav } of removed) {
-        if (names[slot.id] || newest.current[slot.id] !== cut) continue
-        await put(slot, name, async () => ({ wav: new Uint8Array(await wav.arrayBuffer()), cut: false }), cut)
-      }
-    } catch (e) { alert.warning('Could not restore sounds', String(e)) }
+      const { retry, kept } = await restoreSounds(removed,
+        slot => !names[slot.id] && newest.current[slot.id] === cut,
+        ({ slot, name, wav }) => put(slot, name, async () => ({ wav: new Uint8Array(await wav.arrayBuffer()), cut: false }), cut, true))
+      if (kept) alert.info(kept === 1 ? 'Kept a newer sound choice' : `Kept ${kept} newer sound choices`)
+      if (retry.length) offerUndo(retry, cut, true)
+    } catch (e) { offerUndo(removed, cut, true, String(e)) }
     finally { setBatches(n => n - 1) }
   }
-  const revert = async (slots: Slot[], cut: number) => {
-    try {
-      const { removed, failed } = await inOrder(() => revertSounds(slots))
-      if (failed.length) { cue('warning'); alert.warning(failed.length === 1 ? 'One sound was not cleared' : `${failed.length} sounds were not cleared`, failed.join(', ')) }
-      const [first] = removed
-      if (!first) return
-      const title = removed.length === 1 ? `${first.slot.name} reverted` : `${removed.length} sounds reverted`
-      const id = alert.info(title, undefined, { duration: 10000, action: { label: 'Undo', onClick: () => {
+  const offerUndo = (removed: Reverted[], cut: number, retry = false, reason?: string) => {
+    const [first] = removed
+    if (!first) return
+    const what = removed.length === 1 ? first.slot.name : `${removed.length} sounds`
+    const title = retry ? `Could not restore ${what}` : `${what} reverted`
+    const id = alert.info(title, reason, {
+      duration: 10000,
+      onDismiss: () => { removed.length = 0 }, // release the WAVs even while the toast animates out
+      action: { label: retry ? 'Try again' : 'Undo', onClick: () => {
         if (clearingRef.current || pending.current) {
           alert.info(clearingRef.current ? 'Wait for Clear all to finish, then try Undo again.' : 'Wait for Install to finish, then try Undo again.')
           return
         }
+        const copies = removed.splice(0)
         alert.dismissAlert(id)
-        void restore(removed, cut)
-      } } })
+        void restore(copies, cut)
+      } },
+    })
+  }
+  const revert = async (slots: Slot[], cut: number) => {
+    try {
+      const { removed, failed } = await inOrder(() => revertSounds(slots, newest.current, cut))
+      if (failed.length) { cue('warning'); alert.warning(failed.length === 1 ? 'One sound was not cleared' : `${failed.length} sounds were not cleared`, failed.join(', ')) }
+      offerUndo(removed, cut)
     } catch (e) { alert.warning('Could not revert sounds', String(e)) }
   }
   const clear = async (slot: Slot) => {
@@ -543,7 +571,7 @@ export default function SoundsScreen({ alert, blocked, mods, folder, onInstall, 
     clearingRef.current = true
     setMenuFor(null)
     const cut = ++dropSeq.current
-    for (const s of SLOTS) newest.current[s.id] = cut // invalidates every slot, including empty ones
+    lastClearAll.current = cut
     stop()
     setClearing(true)
     try {
@@ -575,9 +603,13 @@ export default function SoundsScreen({ alert, blocked, mods, folder, onInstall, 
       const tick = () => {
         if (audio.current?.el !== el || el.ended) return
         if (progress.current && el.duration) progress.current.style.transform = `scaleX(${el.currentTime / el.duration})`
-        requestAnimationFrame(tick)
+        if (document.documentElement.dataset.motion === 'off') el.ontimeupdate = tick
+        else {
+          el.ontimeupdate = null
+          requestAnimationFrame(tick)
+        }
       }
-      requestAnimationFrame(tick)
+      tick()
     } catch (e) {
       if (token !== playToken.current) return
       stop() // its audio and blob URL go too, not just the loader

@@ -1239,7 +1239,6 @@ html[data-motion="off"] .snd-notes { animation: none; }
 .snd-audition .snd-listen + button { flex: none; }
 .snd-audition .snd-listen[data-state="b"] { background: var(--quiet-active) !important; color: var(--text-primary) !important; }
 .snd-progress { position: absolute; inset: auto 6px 0; height: 2px; background: var(--snd-accent-text); transform-origin: left; transform: scaleX(0); pointer-events: none; }
-html[data-motion="off"] .snd-progress { display: none; }
 /* The line under the name plays what the slot has, in words: In-game sound, or a replaced slot's sound name in the accent.
    Its 8px padding sits outside the column so the words line up with the name, and 2px above and below overlap the
    row's padding so the row stays 56 tall */

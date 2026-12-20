@@ -211,7 +211,10 @@ pub fn sounds_clear(slot: String) -> Result<(), String> {
 #[tauri::command(async)]
 pub fn sounds_get(slot: String) -> Result<tauri::ipc::Response, String> {
     let _one = one();
-    std::fs::read(wav_of(&slot)?).map(tauri::ipc::Response::new).map_err(|_| "This slot has no sound.".to_string())
+    std::fs::read(wav_of(&slot)?).map(tauri::ipc::Response::new).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => "This slot has no sound.".to_string(),
+        _ => format!("Could not read the saved sound: {e}"),
+    })
 }
 
 /// A dropped or browsed audio file's bytes, for the page to decode. Only audio files, at most 64 MB.
