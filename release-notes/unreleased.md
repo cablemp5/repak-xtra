@@ -5,6 +5,9 @@
 - Removed New this week, rim lighting, and the safety section in Settings
 - Updated crash messages to explain the strongest clue and suggest what to try next
 - Grouped crash suspects by reason and added session details, repeat matches, and next steps to each crash report
+- Added a clue badge to each crash report and an icon to each group of possible matches
+- Fixed crash tests using the wrong report and mistaking a failed game check for a closed game
+- Fixed incomplete mod restores after a crash test and explained when a mod conflict may be involved
 - Combined startup update choices and moved app repair to Help & Community
 - Simplified first launch with guided mod setup and a summary of what changed
 - Replaced the automatic tour with optional screenshot guides and one-line tips

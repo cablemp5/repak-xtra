@@ -2,6 +2,7 @@
 import { type ReactNode, useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { motion } from 'framer-motion'
+import { FileSearch, Shirt, History, UserRound, CircleAlert } from 'lucide-react'
 import Checkbox from '../components/ui/Checkbox'
 import { detectHeroesWithData } from '../utils/heroes'
 import { useDialogFocus } from './dialogFocus'
@@ -27,6 +28,7 @@ export type Suspect = { mod: Mod; reason: string; tier: Tier; why?: string; full
 /** what the dialog knows beyond the toast: the hero from the game's log, the scan's flagged mods, and mods changed before the crash */
 export type Evidence = { heroId?: string | null; flagged?: { path: string; why: string; full?: string }[]; changed?: { path: string; why: string }[] }
 
+const clueIcons = { asset: FileSearch, skin: Shirt, flagged: CircleAlert, changed: History, hero: UserRound }
 const OPEN = 'repakxtra-crash-suspects'
 /** crashes from before the app started: suspects are the mods on now, since the report does not say which were on then */
 export const previousCrashes = new Set<string>()
@@ -139,7 +141,7 @@ export default function CrashSuspects({ deps, mods, details, heroes }: {
   const [picked, setPicked] = useState<Set<string>>(new Set())
   const [busy, setBusy] = useState(false)
   // focus moves into the dialog, Tab stays in it, and it goes back to the toast's button on close
-  const { ref, onKeyDown } = useDialogFocus(Boolean(crash), () => setCrash(null))
+  const { ref, onKeyDown } = useDialogFocus(Boolean(crash), () => { if (!busy) setCrash(null) })
   useEffect(() => {
     const open = (e: Event) => { setCrash((e as CustomEvent).detail); setSuspects(null); setFailed(false); setCtx({ atCrash: false, place: null }) }
     window.addEventListener(OPEN, open)
@@ -176,15 +178,20 @@ export default function CrashSuspects({ deps, mods, details, heroes }: {
   }, [crash])   // once per opening: the list does not reshuffle while it is open
   const bisect = <BisectPanel deps={deps} mods={mods} />
   if (!crash) return bisect
-  const close = () => setCrash(null)
+  const close = () => { if (!busy) setCrash(null) }
   const turnOff = async () => {
     const chosen = (suspects ?? []).filter(s => picked.has(s.mod.path) && s.mod.enabled).map(s => s.mod)
     setBusy(true)
-    const done = await turnOffWithUndo(deps, chosen, 'Suspects off', chosen.length === 1 ? `Turned off ${name(chosen[0].path)}.` : `Turned off ${plural(chosen.length, 'mod')}.`)
-    setBusy(false)
-    if (done) close()
+    try {
+      const done = await turnOffWithUndo(deps, chosen, 'Suspects off', chosen.length === 1 ? `Turned off ${name(chosen[0].path)}.` : `Turned off ${plural(chosen.length, 'mod')}.`)
+      if (done) setCrash(null)
+    } finally { setBusy(false) }
   }
-  const testGroups = () => { close(); window.dispatchEvent(new Event(OPEN_BISECT)) }
+  const testGroups = () => {
+    if (busy) return
+    close()
+    window.dispatchEvent(new CustomEvent(OPEN_BISECT, { detail: crashId(crash.payload.crash_folder) }))
+  }
   // every row already off: nothing to turn off, the way out is Close (and the test)
   const canTurnOff = Boolean(suspects?.some(s => s.mod.enabled))
   const next = guidance(suspects, ctx.place, failed, ctx.time)
@@ -198,19 +205,21 @@ export default function CrashSuspects({ deps, mods, details, heroes }: {
             <h2>Crash suspects</h2>
             <p className="cs-lead" role="status">{next}</p>
           </div>
-          <button className="modal-close" onClick={close} aria-label="Close">×</button>
+          <button className="modal-close" disabled={busy} onClick={close} aria-label="Close">×</button>
         </div>
         <div className="modal-body cs-body">
           {suspects && suspects.length > 0 && <>
             {!ctx.atCrash && <p className="cs-note">No saved mod list. Showing current matches.</p>}
             {failed && ctx.place?.notMods && <p className="cs-note">Could not check the reported file.</p>}
-            {grouped(suspects).map(g => (
-              <section key={g.title} className="cs-group" aria-label={g.title}>
-                <h3 className="cs-group-title">{g.title}</h3>
+            {grouped(suspects).map(g => {
+              if (!g.rows[0]) return null
+              const Icon = clueIcons[g.rows[0].tier]
+              return <section key={g.title} className="cs-group" aria-label={g.title}>
+                <h3 className="cs-group-title"><Icon size={15} aria-hidden="true" />{g.title}</h3>
                 <ul className="cs-list">{g.rows.map(s => (
                   <li key={s.mod.path}>
                     {/* a mod turned off since the crash stays listed (it was on then), but there is nothing to turn off */}
-                    <Checkbox size="sm" isDisabled={!s.mod.enabled} checked={picked.has(s.mod.path) && Boolean(s.mod.enabled)} onChange={(v: boolean) => setPicked(prev => {
+                    <Checkbox size="sm" isDisabled={busy || !s.mod.enabled} checked={picked.has(s.mod.path) && Boolean(s.mod.enabled)} onChange={(v: boolean) => setPicked(prev => {
                       const next = new Set(prev)
                       if (v) next.add(s.mod.path); else next.delete(s.mod.path)
                       return next
@@ -223,14 +232,14 @@ export default function CrashSuspects({ deps, mods, details, heroes }: {
                   </li>
                 ))}</ul>
               </section>
-            ))}
+            })}
           </>}
         </div>
         <div className="modal-footer cs-footer">
-          {suspects && canTurnOff && <button type="button" className="lo-text-btn cs-test" onClick={testGroups}>Test in groups</button>}
-          <button type="button" className="lo-text-btn" onClick={close}>{canTurnOff ? 'Cancel' : 'Close'}</button>
+          {suspects && canTurnOff && <button type="button" className="lo-text-btn cs-test" disabled={busy} onClick={testGroups}>Test in groups</button>}
+          <button type="button" className="lo-text-btn" disabled={busy} onClick={close}>{canTurnOff ? 'Cancel' : 'Close'}</button>
           {suspects !== null && !canTurnOff && (
-            <button type="button" className="btn-primary" onClick={testGroups}>Find the crashing mod</button>
+            <button type="button" className="btn-primary" disabled={busy} onClick={testGroups}>Find the crashing mod</button>
           )}
           {canTurnOff && (
             <button type="button" className="btn-primary" disabled={busy || picked.size === 0} onClick={turnOff}>

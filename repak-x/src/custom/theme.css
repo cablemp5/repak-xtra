@@ -2440,12 +2440,13 @@ html[data-motion="off"] .t-matrix i { animation: none; opacity: 0.6; }
 /* Settings > Crash reports (custom/CrashReports.tsx): its folder button on the title's row, rows as Recently deleted */
 .crs-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
 .crs-row { display: block; padding: 12px 16px; overflow-wrap: anywhere; }
-.crs-summary { display: grid; grid-template-columns: auto 1fr auto; align-items: center; width: 100%; gap: 8px; padding: 0; border: 0; background: none; text-align: left; color: var(--text-secondary); cursor: pointer; font: inherit; }
+.crs-summary { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; width: 100%; gap: 8px; padding: 0; border: 0; background: none; text-align: left; color: var(--text-secondary); cursor: pointer; font: inherit; }
 .crs-summary:hover { color: var(--text-primary); }
 .crs-summary .su-caret { transition: transform 150ms ease; }
 .crs-summary[aria-expanded="true"] .su-caret { transform: rotate(90deg); }
-.crs-summary .rd-name { font-weight: 600; white-space: normal; }
-.crs-row .rd-text { margin: 4px 0 0 24px; gap: 4px; line-height: 1.45; }
+.crs-summary .rd-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.clue-tag { display: inline-flex; gap: 4px; align-items: center; padding: 4px 8px; border-radius: 6px; color: color-mix(in srgb, var(--accent-primary) 52%, var(--text-primary)); background: color-mix(in srgb, var(--accent-primary) 10%, transparent); font-size: var(--fs-small); font-weight: 600; }
+.crs-row .rd-text { margin: 8px 0 0; gap: 4px; line-height: 1.45; }
 .crs-time, .crs-session { font-size: var(--fs-small); font-variant-numeric: tabular-nums; }
 .crs-time { text-align: right; }
 .crs-step { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; margin-top: 4px; color: var(--text-primary); font-size: var(--fs-body); }
@@ -2616,7 +2617,8 @@ button.btn-icon, .view-switcher .btn-icon-small, .copy-paths-btn.icon-only { wid
 .cs-group .cs-list { border: 0; }
 .cs-group .cs-list li { min-height: 32px; padding: 4px 0; border: 0; }
 .modal-overlay:has(> .cs-modal) { z-index: 2001; }
-.cs-group-title { margin: 0; font-size: var(--fs-small); font-weight: 600; color: var(--text-secondary); }
+.cs-group-title { display: flex; align-items: center; gap: 8px; margin: 0; font-size: var(--fs-small); font-weight: 600; color: var(--text-secondary); }
+.cs-group-title svg { flex: none; color: color-mix(in srgb, var(--accent-primary) 52%, var(--text-primary)); }
 .cs-row-text { display: flex; flex-direction: column; min-width: 0; }
 .cs-list .repakx-checkbox, .cs-list .repakx-checkbox-label { min-width: 0; flex: 1; }   /* the evidence line cuts with an ellipsis inside the row */
 .cs-why { font-size: var(--fs-small); color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -3305,37 +3307,25 @@ body:has(.bs-modal) .toast-container:not(.has-modal-toast) { z-index: 1999; }
 /* toasts from before a dialog wait behind it, so they never cover its footer */
 body:has(:is(.modal-overlay, .install-mod-overlay, .input-prompt-overlay, .quick-organize-overlay, .extension-overlay)) .toast-container:not(.has-modal-toast) { z-index: 980; }
 .bs-resumed { color: var(--text-secondary); }
-/* the two answers: red for a crash and green for no crash, icon and a quiet tint, white words */
+/* The answer icons keep their meaning on neutral buttons. */
 .bs-ans { display: inline-flex; align-items: center; gap: 6px; }
 .bs-ans.is-crash svg { color: #f06a6a; }
 .bs-ans.is-fine svg { color: #3ecf6e; }
-.bs-ans.is-crash:not(:disabled) { border-color: rgba(240, 106, 106, 0.35) !important; background: rgba(240, 106, 106, 0.08) !important; }
-.bs-ans.is-fine:not(:disabled) { border-color: rgba(62, 207, 110, 0.35) !important; background: rgba(62, 207, 110, 0.08) !important; }
-.bs-ans.is-crash:hover:not(:disabled) { background: rgba(240, 106, 106, 0.16) !important; }
-.bs-ans.is-fine:hover:not(:disabled) { background: rgba(62, 207, 110, 0.16) !important; }
-.bs-found { margin: 0; padding: 12px 14px; border: 1px solid var(--panel-border); border-radius: 10px; font-size: var(--fs-body); line-height: 1.5; color: var(--text-secondary); }
-.bs-found > :first-child { color: var(--text-primary); font-weight: 600; }
+.bs-found { margin: 0; font-size: var(--fs-body); line-height: 1.5; color: var(--text-secondary); }
 .crs-actions { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .bs-overlay { z-index: 2100 !important; }   /* above Settings, where Crash reports opens it */
 
 /* Find the crashing mod: motion (transitions.dev recipes:
    Page side-by-side for each step, Texts reveal for lists, Number pop-in for the test number and done checks) */
-.bs-roles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.bs-role { padding: 12px 14px; border: 1px solid var(--panel-border); border-radius: 10px; }
-.bs-role h3 { margin: 0 0 6px; font-size: var(--fs-small); font-weight: 600; color: var(--text-secondary); }
-.bs-role :is(ol, ul) { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
-.bs-role li > svg { flex: none; color: var(--text-secondary); }
-.bs-role li { display: flex; align-items: center; gap: 8px; font-size: var(--fs-body); line-height: 1.5; color: var(--text-primary); }
+.bs-counts { display: flex; gap: 16px; margin: 0; color: var(--text-secondary); font-size: var(--fs-small); font-variant-numeric: tabular-nums; }
+.bs-counts span:first-child { color: color-mix(in srgb, var(--accent-primary) 52%, var(--text-primary)); }
 .bs-modal .cs-footer > .bs-stop { margin-left: auto; }
 .bs-stop { display: inline-flex; align-items: center; gap: 6px; }
 .bs-steps .fr-step.is-done .fr-num svg { animation: t-num-pop var(--digit-dur) var(--digit-ease) backwards; }
 .bs-ans { transition: background-color 200ms var(--reveal-ease), border-color 200ms var(--reveal-ease), opacity 200ms var(--reveal-ease); }
 .bs-bar i.is-done { animation: bs-fill 300ms var(--page-slide-ease) backwards; }
 @keyframes bs-fill { from { transform: scaleX(0.2); transform-origin: left; } }
-.bs-facts { display: grid; grid-template-columns: 1fr; gap: 8px; margin: 0; }
-.bs-facts > div { padding: 12px 14px; border: 1px solid var(--panel-border); border-radius: 10px; }
-.bs-facts dt { font-size: var(--fs-small); color: var(--text-secondary); }
-.bs-facts dd { margin: 2px 0 0; font-size: 24px; font-weight: 600; line-height: 1.2; font-variant-numeric: tabular-nums; color: var(--text-primary); }
+
 .bs-hint { display: inline-flex; align-items: center; gap: 6px; margin-right: auto; font-size: var(--fs-small); color: var(--text-secondary); }
 .bs-modal .cs-footer { flex-wrap: wrap; row-gap: 8px; }   /* Undo, Not sure, and Stop never squeeze each other */
 .bs-modal .cs-footer > * { flex: none; white-space: nowrap; }

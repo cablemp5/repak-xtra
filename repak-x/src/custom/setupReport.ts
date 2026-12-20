@@ -227,9 +227,9 @@ export async function gatherReport(onStage?: (stage: ReportStage) => void): Prom
   const recentLines = (await recentCrashes(mods.map(m => m.path), onPaths, recent)).map(c => {
     const head = `${when(c.time)}, ${c.asset ? `report mentions ${c.asset}` : `crashed (${c.type})`}`
     const held = c.held?.map(p => relativeToMods(p, src.gamePath))
-    const on = c.onAt === 'crash' ? 'that was on' : 'that is on now'
-    const by = c.onAt === 'crash' ? 'replaced by, on at the time,' : 'replaced by, on now,'
-    return !c.asset ? head : `${head}: ${!held ? 'not checked' : held.length ? `${by} ${held.join(', ')}` : `no mod ${on} replaces it`}`
+    const source = c.onAt === 'crash' ? 'from the saved list of enabled mods' : 'among enabled mods (no saved list)'
+    const matches = held?.length ? `current file matches ${source}: ${held.join(', ')}` : `no installed file matches ${source}`
+    return !c.asset ? head : `${head}: ${held ? matches : 'not checked'}`
   })
   // recent activity: before the newest crash by its report's id, as its What changed? shows it, or the newest events
   const changes = crash ? timelineLines(await crashTimeline(crash.id)) : activityLines(await settled(invoke<Timeline>('xtra_recent_activity')))

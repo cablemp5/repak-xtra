@@ -1,7 +1,7 @@
 // repakxtra: five recent crashes, the evidence for each, and the next step
 import { useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { ChevronRight, FolderOpen, ListChecks } from 'lucide-react'
+import { FileSearch, MemoryStick, Gpu, Layers, CircleHelp, ChevronRight, FolderOpen, ListChecks } from 'lucide-react'
 import { useAlert } from '../components/AlertHandler'
 import { nameKey } from './loadoutStore'
 import { ModName, plural } from './modName'
@@ -39,11 +39,9 @@ function reportAdvice(c: RecentCrash, facts: CrashFacts | null, mods: ReportSour
   const keys = new Set(c.held.map(onKey))
   const active = mods.filter(m => m.enabled && keys.has(onKey(m.path)))
   const candidates = active.filter(m => !replacedAfter(m, c.time))
-  const target = candidates.length === 1 && candidates[0]
-    ? one ? 'the matching mod' : nameKey(candidates[0].path)
-    : `the ${candidates.length} selected mods`
+  const target = one ? 'the matching mod' : candidates.map(m => nameKey(m.path)).join(', ')
   const step = !active.length ? (one ? 'This match is already off.' : 'These matches are already off.') + ' Launch Rivals again.'
-    : !candidates.length ? (active.length === 1 ? 'The matching file has changed' : 'The matching files have changed') + ' since the crash. Launch Rivals again.'
+    : !candidates.length ? (active.length === 1 ? 'The matching file has changed' : 'The matching files have changed') + ' since the crash. Review mods for other matches.'
     : `Try turning off ${target}, then relaunch Rivals.`
   return { title: null, step }
 }
@@ -71,6 +69,10 @@ function ReportRow({ c, reports, mods }: { c: SavedCrash; reports: SavedCrash[];
   const { title, step } = reportAdvice(c, f, mods)
   const names = c.held?.map(nameKey) ?? []
   const match = title === null
+  const [Icon, badge] = match ? [FileSearch, 'File match']
+    : f?.oom ? [MemoryStick, 'Memory']
+    : f?.faulting_class === 'GPU driver' ? [Gpu, 'Graphics']
+    : externalCrash(f) ? [Layers, 'Software'] : [CircleHelp, 'Unknown']
   const line = summary && summaryLine(summary)
   const label = c.onAt === 'now' ? 'Current matches · no saved mod list' : 'Current file matches from the saved list of enabled mods'
   const evidence = names.length ? `${label} · ${names.join(', ')}` : ''
@@ -78,6 +80,7 @@ function ReportRow({ c, reports, mods }: { c: SavedCrash; reports: SavedCrash[];
     f?.seconds_since_start != null && `Played ${duration(f.seconds_since_start)}`,
     summary && plural(summary.mounted.length, 'mod') + ' loaded',
     f?.build_version && 'Build ' + f.build_version,
+    match && (c.onAt === 'now' ? 'No saved mod list' : 'Saved mod list'),
     repeatNote(c, reports),
   ].filter(Boolean).join(' · ')
   const clue = [
@@ -101,15 +104,16 @@ function ReportRow({ c, reports, mods }: { c: SavedCrash; reports: SavedCrash[];
   return (
     <li className="rd-row crs-row">
       <button type="button" className="crs-summary" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <ChevronRight size={15} className="su-caret" aria-hidden="true" />
+        <span className="clue-tag"><Icon size={14} aria-hidden="true" />{badge}</span>
         <span className="rd-name">{match && names[0] ? <>
-          <ModName name={names[0]} />{names.length > 1 ? ` + ${names.length - 1}` : ''} · {c.onAt === 'now' ? 'current file match' : 'current file match from the saved mod list'}
-        </> : title}</span>
+          <ModName name={names[0]} />{names.length > 1 ? ` + ${names.length - 1}` : ''}
+        </> : title === 'Cause unknown' ? 'Game crash' : title}</span>
         <span className="rd-meta crs-time">{whenText(c.time)}</span>
+        <ChevronRight size={15} className="su-caret" aria-hidden="true" />
       </button>
       <div className="rd-text">
         {session && <span className="rd-meta crs-session">{session}</span>}
-        {clue && <span className="rd-meta">{clue}</span>}
+        {clue && (open || !line) && <span className="rd-meta">{clue}</span>}
         {line && <span className="rd-meta">{line}</span>}
         <div className="crs-step">
           <span>{step}</span>
@@ -183,6 +187,9 @@ if (import.meta.env.DEV) {
   const newer = { path: 'B.pak', enabled: true, modified_date: 12 }
   const mixed = { ...report, held: [mod.path, newer.path] }
   console.assert(reportAdvice(mixed, null, [mod, newer]).step.includes('turning off A,'), 'mixed copies should name the one unchanged match')
+  const third = { path: 'C.pak', enabled: true }
+  const advice = reportAdvice({ ...mixed, held: [mod.path, newer.path, third.path] }, null, [mod, newer, third])
+  console.assert(advice.step.includes('A, C'), 'name only the unchanged candidates')
   console.assert(reportAdvice({ ...mixed, onAt: 'now' }, null, [newer]).step.includes('now'), 'missing history takes priority over modified dates')
   console.assert(summary(mod, { ...report, held: [] }).step.includes('installed'), 'deleted files cannot be checked')
   console.assert(summary().step.includes('turning off'), 'an active file match can be tested')

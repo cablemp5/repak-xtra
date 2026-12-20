@@ -7,9 +7,10 @@ import { APP_NAME, MOD_LOADERS } from './edition'
 type Mod = { path: string; enabled?: boolean }
 export type Phase = 'baseline' | 'halve' | 'confirm' | 'reproduce'
 /** start: mods on at the start; off: suspects off this test; found: other crashing mods kept off; prev: the test before */
-export type Bisect = { start: string[]; candidates: string[]; off: string[]; phase: Phase; tests: number; found?: string[]; ok?: string[]; likely?: string[]; at?: number; prev?: Bisect }
+export type Bisect = { start: string[]; candidates: string[]; off: string[]; phase: Phase; tests: number; found?: string[]; ok?: string[]; likely?: string[]; at?: number; prev?: Bisect; restoring?: boolean }
 export type Outcome =
   | { kind: 'run'; run: Bisect }
+  | { kind: 'partial'; missing: string[] }
   | { kind: 'found'; culprits: string[] }   // turning these off stopped the crash
   | { kind: 'not-mods' }                    // it crashed with every suspect off
   | { kind: 'unsure'; culprit: string }     // still crashed with every suspect but this one ruled out: an unsteady crash
@@ -103,7 +104,11 @@ export const readBisect = (): Bisect | null => {
   try { return JSON.parse(localStorage.getItem(KEY) ?? 'null') } catch { return null }
 }
 const save = (b: Bisect | null) => {
-  try { if (b) localStorage.setItem(KEY, JSON.stringify(b)); else localStorage.removeItem(KEY); return true } catch { return false }
+  try {
+    if (b) localStorage.setItem(KEY, JSON.stringify(b))
+    else localStorage.removeItem(KEY)
+    return b !== null || localStorage.getItem(KEY) === null
+  } catch { return false }
 }
 
 /** The game process itself (not the app's game lock, which a setting can bypass). Throws when it cannot be checked. */
@@ -189,7 +194,8 @@ async function goTo(d: KeepDeps, from: Bisect | null, to: Bisect) {
 
 /** after a restart: finishes a cut-off switch; changed means files moved, so play before the restart was with other mods */
 export const resumeBisect = serial(async (d: KeepDeps, b: Bisect): Promise<{ refused?: string; changed: boolean }> => {
-  if (!readBisect()) return { refused: 'This test was already stopped.', changed: false }
+  const saved = readBisect()
+  if (!saved || saved.restoring) return { refused: 'This test was already stopped.', changed: false }
   if (!(await verify(b))) return { changed: false }
   if (await gameOpen(d)) return { refused: 'Close the game, then reopen this.', changed: false }
   const refused = await apply(d, b, testOff(b), true)
@@ -209,13 +215,15 @@ export const startBisect = serial(async (d: KeepDeps, mods: Mod[], likely?: stri
 
 /** One answer: the next test, or the outcome with every mod already back as it was. Null when nothing changed. */
 export const answerBisect = serial(async (d: KeepDeps, b: Bisect, crashed: boolean): Promise<Outcome | null> => {
-  if (!readBisect()) return null   // stopped while this answer waited its turn
+  const saved = readBisect()
+  if (!saved || saved.restoring) return null   // stopped while this answer waited its turn
   if (await gameOpen(d)) return null
   const wrong = await verify(b)
   if (wrong) { d.alert.warning('Answer not counted', wrong); return null }
   const o = next(b, crashed)
   if (o.kind === 'run') { const r = await goTo(d, b, o.run); return r && o }
-  return (await restore(d, b)) ? o : null
+  const missing = await restore(d, b)
+  return !missing ? null : missing.length ? { kind: 'partial', missing } : o
 })
 
 /** Back to a test: Undo last answer (its `prev`), or from the outcome the last test again (mods were already back). */
@@ -241,20 +249,39 @@ export async function crashOfTest(folder?: string | null) {
   return c ? c.time * 1000 <= end && c.time * 1000 + 999 >= begin : Date.now() - end < 120_000   // time: whole seconds
 }
 
-/** Every start mod on again (mods off at the start were never touched). The run stays saved until this works. */
+function missingMods(now: Mod[], start: string[]) {
+  const installed = new Set(now.map(m => stem(m.path)))
+  return start.filter(p => !installed.has(stem(p)))
+}
+
 export const restoreBisect = serial((d: KeepDeps, b: Bisect) => restore(d, b))
 async function restore(d: KeepDeps, b: Bisect) {
-  if (await gameOpen(d)) return false
+  if (await gameOpen(d)) return null
+  // A restart during restoration must never reapply the test's off list.
+  if (!b.restoring && !save({ ...b, restoring: true, prev: undefined })) {
+    d.alert.warning('Could not save the restore request', 'No mods changed. Free up some storage and try again.')
+    return null
+  }
   const refused = await apply(d, b, [], false)
-  if (refused) { d.alert.warning('Mods not restored yet', `${refused} The test stays open so you can try again.`); return false }
-  save(null)
+  if (refused) { d.alert.warning('Mods not restored yet', refused); return null }
+  const now = await invoke<Mod[]>('get_pak_files').catch(() => null)
+  if (!now || duplicates(now, b.start).length || mismatched(now, b, [])) {
+    d.alert.warning('Could not verify the restored mods', 'Check the mods folder and try again.')
+    return null
+  }
+  const missing = missingMods(now, b.start)
+  if (!save(null)) {
+    d.alert.warning('Could not clear the saved test', 'Try again to finish. The test will stay stopped.')
+    return null
+  }
   ended = Date.now()
   began = b.at ?? 0
-  return true
+  return missing
 }
 
 if (import.meta.env.DEV) {
   const mods = Array.from({ length: 30 }, (_, i) => `m${i}.pak`)
+  console.assert(missingMods([{ path: 'a.pak' }], ['a.pak', 'b.pak']).join() === 'b.pak', 'report missing mods after restoring the others')
   console.assert(halve(['a', 'b', 'c']).join('|') === 'a,b|c', 'odd counts keep the bigger half on')
   // this edition's own loader (another edition's is an ordinary mod)
   console.assert(drift([{ path: `C:/g/~mods/!${MOD_LOADERS[0]}_9999999_P.pak`, enabled: true }, { path: 'C:/g/~mods/a.pak', enabled: true }], firstTest(['C:/g/~mods/a.pak'])) === null, 'an enabled loader is no drift')
