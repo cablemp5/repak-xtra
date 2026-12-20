@@ -315,7 +315,7 @@ type Facts = {
 /** what to check next, at most five, each one step in the app; never asks to turn off antivirus or Windows protection */
 export function nextSteps(f: Facts): string[] {
   const out: string[] = []
-  if (f.folder === 'unset') out.push('No game folder is set. Choose it in Settings > Game folder.')
+  if (f.folder === 'unset') out.push('No game folder is set. Choose it in Settings > General > Mods folder.')
   if (f.folder === 'no-game') out.push('The game files were not found in the game folder, or could not be read. Choose the Marvel Rivals folder again in Settings.')
   const bypass: Record<string, string> = {
     missing: 'Signature bypass is not installed, so the game skips mods. Open Setup to see what the game needs.',

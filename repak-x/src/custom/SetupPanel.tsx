@@ -166,7 +166,7 @@ function PreviewKitCard({ alert, primary, onNeedsAction, onDone }: { alert: Aler
             `${selected ? 'Blender' : 'Built-in Three.js'} creates new previews. Both versions are kept.`}</p>
         </div>
       </div>
-      {!selected && !readerHere && <PreviewWarning>The preview reader that comes with {APP_NAME} is missing, so new previews cannot be made. An antivirus may have removed it. To put it back, open Settings &gt; Updates &gt; App files, press Check app files, then Repair.</PreviewWarning>}
+      {!selected && !readerHere && <PreviewWarning>The preview reader that comes with {APP_NAME} is missing, so new previews cannot be made. An antivirus may have removed it. To put it back, open Settings &gt; Help &amp; Community &gt; Troubleshooting, press Check app files, then Repair.</PreviewWarning>}
       <RendererOptions blender={showBlender} checking={Boolean(busy)} ready={ready}
         onThree={() => { setRequested(false); setAsking(false); clearError() }}
         choose={() => { setRequested(true); if (ready) void choose() }} />

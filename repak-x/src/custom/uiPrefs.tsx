@@ -14,29 +14,28 @@ import { BUILD } from './version'
 
 // `on`: shown until switched off, since the rest start hidden; `group`: the Settings section it is drawn in
 const PREFS: { key: string; label: string; on?: boolean; group?: 'header' | 'mod' | 'warn' | 'search' }[] = [
-  { key: 'ko-tab', label: 'KO Editor tab (Shift+K)', on: true, group: 'header' },
-  { key: 'sounds-tab', label: 'Sound Editor tab (Shift+U)', on: true, group: 'header' },
+  { key: 'ko-tab', label: 'KO Editor (Shift+K)', on: true, group: 'header' },
+  { key: 'sounds-tab', label: 'Sound Editor (Shift+U)', on: true, group: 'header' },
   { key: 'vfx-updater', label: 'Mod Updater (Shift+M)', on: true, group: 'header' },
   { key: 'galacta', label: 'Galacta Converter (Shift+G)', on: true, group: 'header' }, // also in Tools
   { key: 'tools', label: 'Tools (Shift+T)', group: 'header' },
-  { key: 'header-icons', label: 'Icons only, without names (Shift+I)', group: 'header' }, // off by default: theme.css hides .hdr-label
+  { key: 'header-icons', label: 'Icons only (Shift+I)', group: 'header' }, // off by default: theme.css hides .hdr-label
   { key: 'mod-size', label: 'File size', group: 'mod' },
   { key: 'priority', label: 'Load priority counter (P)', group: 'mod' },
-  { key: 'nexus', label: 'Nexus tag on mods installed from Nexus Mods', on: true, group: 'mod' },
+  { key: 'nexus', label: 'Nexus source badge', on: true, group: 'mod' },
   { key: 'loadout-tag', label: 'In loadout tag, the loadouts a mod is in (I)', on: true, group: 'mod' },
   { key: 'encrypted', label: 'Encrypted tag on encrypted mods, and the Encrypted tab (E)', group: 'mod' },
   { key: 'broken', label: 'Broken and May crash warnings, and the Problems tab (B)', on: true, group: 'warn' },
   { key: 'ban-risk', label: 'Ban risk badge on mods that match what Marvel Rivals bans', on: true, group: 'warn' },
   { key: 'conflicts', label: 'Conflict warnings, the badge, and the count on Check conflicts (Shift+C)', on: true, group: 'warn' },
-  { key: 'automatic-previews', label: 'Automatic previews', on: true },
   { key: 'quick-organize', label: 'Show Quick Organize when dropping files on the window' }, // shown under Installing mods
   { key: 'automatic-previews', label: 'Automatic previews', on: true },
   { key: 'library-sections', label: 'Group mods by loadout (G)' }, // off by default (SectionsPref, librarySections.tsx)
   { key: 'clean-loadouts', label: 'Names over artwork on Loadouts', on: true },
   { key: 'auto-update', label: 'Install updates automatically', on: true }, // AutoUpdatePref, read by App's start-up check
   // Settings > Interface > Search (SearchSection), read by the Library's and the Loadouts screen's search (smartSearch.ts)
-  { key: 'search-exact', label: 'Exact match', group: 'search' },
-  { key: 'search-in-loadouts', label: 'Search inside loadouts', on: true, group: 'search' },
+  { key: 'search-exact', label: 'Match exact phrase', group: 'search' },
+  { key: 'search-in-loadouts', label: 'Include mod names in loadout search', on: true, group: 'search' },
 ]
 
 // 100% is the webview's 120%, the old 125% step made a little smaller; the key is new, so everyone starts at 100%
@@ -138,8 +137,9 @@ window.addEventListener('storage', e => { if (e.key?.startsWith('repakxtra.')) {
 // Animations not chosen yet: every window follows a Windows change while it runs (this module lives as long as the window)
 reduceQuery?.addEventListener('change', () => { apply(); listeners.forEach(l => l()) })
 
-const update = (key: string, value: string) => {
-  localStorage.setItem(key, value)
+const update = (key: string, value: string | null) => {
+  if (value === null) localStorage.removeItem(key)
+  else localStorage.setItem(key, value)
   apply()
   listeners.forEach(l => l())
 }
@@ -266,9 +266,12 @@ function TagsToggleButton({ tags, mods, onChanged, alert }: {
 /** One show/hide pref as a checkbox (applies right away, in every window). */
 function PrefBox({ k, label }: { k: string; label: string }) {
   const on = useSyncExternalStore(subscribe, () => isOn(k))
+  const shortcut = label.match(/ \((Shift\+[^)]+)\)$/)
   return (
     <div className="setting-item">
-      <Checkbox checked={on} onChange={(checked: boolean) => update(storageKey(k), checked ? '1' : '0')}><span>{label}</span></Checkbox>
+      <Checkbox checked={on} onChange={(checked: boolean) => update(storageKey(k), checked ? '1' : '0')}>
+        <span>{shortcut ? label.slice(0, shortcut.index) : label}</span>{shortcut && <kbd>{shortcut[1]}</kbd>}
+      </Checkbox>
     </div>
   )
 }
@@ -289,6 +292,27 @@ export function UiScaleSection() {
       </div>
     </div>
   )
+}
+
+function Options({ label, options, selected, choose }: {
+  label: string; options: string[]; selected: number; choose: (index: number) => void
+}) {
+  return <div className="mod-state-filter ui-scale" role="group" aria-label={label}>
+    {options.map((name, i) => <button key={name} type="button" aria-pressed={selected === i} onClick={() => choose(i)}>{name}</button>)}
+  </div>
+}
+
+function AutomaticMode({ pref, label, automatic, on, children }: {
+  pref: string; label: string; automatic: string; on: boolean; children?: React.ReactNode
+}) {
+  const saved = useSyncExternalStore(subscribe, () => savedItem(pref))
+  return <div className="setting-item" data-search={pref === LITE_KEY ? 'lighter graphics performance glass' : 'motion windows'}>
+    <h4>{label}</h4>
+    <Options label={label} options={[saved === '1' || saved === '0' ? automatic : `${automatic} (${on ? 'on' : 'off'})`, 'On', 'Off']}
+      selected={saved === '1' ? 1 : saved === '0' ? 2 : 0}
+      choose={i => update(pref, i === 0 ? null : i === 1 ? '1' : '0')} />
+    {children && <fieldset className="settings-motion-child" disabled={!on}>{children}</fieldset>}
+  </div>
 }
 
 /** Sound, motion and pop-ups. `extra` is the card animations setting (App state), drawn under Animations. */
@@ -312,24 +336,13 @@ export function MotionSection({ extra }: { extra?: React.ReactNode }) {
             </div>
           </div>
         </div>
-        <div className="setting-item">
-          <Checkbox checked={motionOn()} onChange={(checked: boolean) => update(MOTION_KEY, checked ? '1' : '0')}>
-            <span>Animations</span>
-          </Checkbox>
-          <p className="setting-subtext">Page slides, menus, switches, and pop-ups. Unchecked stops every animation in the app. Until you change it, it follows the Windows animation effects setting.</p>
-          {extra && <div className={`setting-sub${motionOn() ? '' : ' is-off'}`}>{extra}</div>}
-        </div>
-        <div className="setting-item">
-          <Checkbox checked={liteOn()} onChange={(checked: boolean) => update(LITE_KEY, checked ? '1' : '0')}>
-            <span>Lighter graphics</span>
-          </Checkbox>
-          <p className="setting-subtext">Skips blur and glass effects, the heaviest part to draw on a slower PC. Until you change it, it turns on by itself on a PC with 4 CPU threads or fewer, or 4 GB of memory or less.</p>
-        </div>
+        <AutomaticMode label="Animations" pref={MOTION_KEY} automatic="System" on={motionOn()}>{extra}</AutomaticMode>
+        <AutomaticMode label="Reduce blur and transparency" pref={LITE_KEY} automatic="Auto" on={liteOn()} />
         <div className="setting-item">
           <Checkbox checked={minimalToasts()} onChange={(checked: boolean) => update(MINIMAL_TOASTS_KEY, checked ? '1' : '0')}>
             <span>Fewer pop-ups</span>
           </Checkbox>
-          <p className="setting-subtext">Skips the small messages after everyday actions like switching loadouts or installing mods. Errors, warnings, updates, and deletions you can undo still show.</p>
+          <p className="setting-subtext">Hide routine confirmations. Errors, warnings, updates, and Undo still appear.</p>
         </div>
         {BUILD === 'test' && <div className="setting-item">
           <Checkbox checked={releaseLook()} onChange={(checked: boolean) => update(RELEASE_LOOK_KEY, checked ? '1' : '0')}>
@@ -349,15 +362,9 @@ export function InstallingSection() {
       <h3>Installing mods</h3>
       <div className="setting-group">
         <div className="setting-item">
-          <Checkbox checked={isOn('automatic-previews')} onChange={(on: boolean) => setPref('automatic-previews', on)}>
-            <span>Generate previews for new loadouts automatically</span>
-          </Checkbox>
-        </div>
-        <div className="setting-item">
-          <Checkbox checked={installsPlain()} onChange={(checked: boolean) => update(PLAIN_INSTALL_KEY, checked ? '1' : '0')}>
-            <span>Install mods without a loadout by default (classic Repak X installer)</span>
-          </Checkbox>
-          <p className="setting-subtext">The install window starts on Install without a loadout. Save as a loadout stays one click away in it.</p>
+          <h4>Default install</h4>
+          <Options label="Default install" options={['Save as a loadout', 'Install without a loadout']} selected={installsPlain() ? 1 : 0}
+            choose={i => update(PLAIN_INSTALL_KEY, i ? '1' : '0')} />
         </div>
         <div className="setting-item">
           <Checkbox checked={isOn('quick-organize')} onChange={(checked: boolean) => update(storageKey('quick-organize'), checked ? '1' : '0')}>
@@ -377,7 +384,7 @@ export function HeaderButtonsSection() {
     <div className="setting-section">
       <h3>Header buttons</h3>
       <div className="setting-group">
-        <p className="setting-hint">Which of the optional buttons show at the top of the window.</p>
+        <p className="setting-hint">Shortcuts show or hide these buttons.</p>
         {PREFS.filter(p => p.group === 'header').map(p => <PrefBox key={p.key} k={p.key} label={p.label} />)}
       </div>
     </div>
@@ -409,15 +416,14 @@ export function SearchSection() {
       <div className="setting-group">
         <div className="setting-item">
           <Checkbox checked={isOn('search-exact')} onChange={(checked: boolean) => update(storageKey('search-exact'), checked ? '1' : '0')}>
-            <span>Exact match</span>
+            <span>Match exact phrase</span>
           </Checkbox>
-          <p className="setting-subtext">The Library and Loadouts searches find the words in the order typed, with no close matches for typos.</p>
+          <p className="setting-subtext">Match words in order in Library and Loadouts. Spaces and underscores count as the same.</p>
         </div>
-        <div className="setting-item">
+        <div className="setting-item" data-search="search inside loadouts">
           <Checkbox checked={isOn('search-in-loadouts')} onChange={(checked: boolean) => update(storageKey('search-in-loadouts'), checked ? '1' : '0')}>
-            <span>Search inside loadouts</span>
+            <span>Include mod names in loadout search</span>
           </Checkbox>
-          <p className="setting-subtext">A loadout also shows when one of its mods matches. Off: only its own name does.</p>
         </div>
       </div>
     </div>
@@ -437,17 +443,20 @@ export function SectionsPref() {
   )
 }
 
-/** Settings > Updates: a found update downloads by itself at start-up, checked until switched off. */
-export function AutoUpdatePref() {
-  const on = useUiPref('auto-update')
-  return (
-    <div className="setting-item">
-      <Checkbox checked={on} onChange={(checked: boolean) => update(storageKey('auto-update'), checked ? '1' : '0')}>
-        <span>Install updates automatically</span>
-      </Checkbox>
-      <p className="setting-subtext">An update found at start-up downloads by itself and waits for your restart. Off: it asks first.</p>
-    </div>
-  )
+export function AutoUpdatePref({ check, setCheck }: { check: boolean; setCheck: (check: boolean) => void }) {
+  const download = useUiPref('auto-update')
+  return <div className="setting-item" data-search="install updates automatically check at startup">
+    <h4>At startup</h4>
+    <Options label="App updates at startup" options={['Manual', 'Ask first', 'Auto-download']}
+      selected={!check ? 0 : download ? 2 : 1}
+      choose={i => {
+        if (i) setPref('auto-update', i === 2)
+        if (check !== (i !== 0)) setCheck(i !== 0)
+      }} />
+    <p className="setting-hint">{!check ? 'Only check when you choose Check now.' : download
+      ? 'Download updates at startup. Restart when you’re ready to install.'
+      : 'Check at startup and ask before downloading.'}</p>
+  </div>
 }
 
 /** Warnings: the show/hide prefs that flag a mod (Broken, May crash, conflicts), their own section under On each mod. */

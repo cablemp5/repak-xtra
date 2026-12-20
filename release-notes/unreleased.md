@@ -1,3 +1,10 @@
+- Fixed Reset changing download preferences and leaving the preview renderer unchanged
+- Added a setup report preview so you can check the text before copying it
+- Improved settings search and grouped display, search, and install options by task
+- Grouped automatic preview preferences with renderer choices and kept built-in mods visible without changing their switches
+- Removed New this week, rim lighting, and the safety section in Settings
+- Updated crash messages to explain the strongest clue and suggest what to try next
+- Combined startup update choices and moved app repair to Help & Community
 - Simplified first launch with guided mod setup and a summary of what changed
 - Replaced the automatic tour with optional screenshot guides and one-line tips
 - Started preparing supported previews while you review an install

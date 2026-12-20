@@ -12,10 +12,10 @@ type Section = { id: string; bytes: number; pending: boolean }
 
 /** Each section's name, and what deleting it does. */
 const INFO: Record<string, { name: string; warn: string }> = {
-  caches: { name: 'Caches', warn: 'The next mod check reads the game files again and takes longer.' },
-  'preview-work': { name: 'Preview work files', warn: 'The next preview run takes longer while it rebuilds its cache.' },
-  vfx: { name: 'VFX game files', warn: 'The next mod check or VFX update decodes the game again and takes longer.' },
-  browser: { name: 'Browser cache', warn: 'The window loads a little slower the first time. Nothing you saved is lost.' },
+  caches: { name: 'Mod check cache', warn: 'The next mod check takes longer.' },
+  'preview-work': { name: 'Preview work files', warn: 'The next preview takes longer.' },
+  vfx: { name: 'VFX cache', warn: 'The next check or VFX update takes longer.' },
+  browser: { name: 'Browser cache', warn: 'The next launch may take longer.' },
   previews: { name: 'Mod previews', warn: 'Deletes every preview you made. Generating them again takes time.' },
   kit: { name: 'Preview kit', warn: 'Blender previews need this kit. Three.js previews will still work.' },
   trash: { name: 'Recently deleted', warn: 'Mods you deleted can no longer be restored.' },
@@ -25,7 +25,7 @@ const INFO: Record<string, { name: string; warn: string }> = {
 }
 /** repakxtra: sections the app rebuilds itself come first, then the safe pick, then what only the person can bring back */
 const GROUPS: { title: string; ids: string[] }[] = [
-  { title: `Rebuilt by ${APP_NAME} on its own`, ids: ['caches', 'preview-work', 'vfx', 'browser'] },
+  { title: 'Recreated automatically', ids: ['caches', 'preview-work', 'vfx', 'browser'] },
   { title: 'What you made or kept', ids: ['previews', 'kit', 'trash', 'snapshots', 'encryption', 'plugins'] },
 ]
 /** Sections that clear at the next start (xtra_storage_clear_at_start), the rest clear now. */

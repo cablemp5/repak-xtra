@@ -1117,7 +1117,7 @@ function App() {
       // Try to call backend
       await invoke('set_parallel_processing', { enabled });
 
-      setStatus(enabled ? 'Faster processing on' : 'Faster processing off'); // repakxtra: the setting's own name
+      setStatus(enabled ? 'Higher CPU and memory use on' : 'Higher CPU and memory use off'); // repakxtra: the setting's own name
     } catch (error) {
       console.warn('Backend command for parallel processing failed (expected):', error);
       // We don't revert state here because this is a placeholder feature on frontend

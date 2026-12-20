@@ -188,7 +188,7 @@ export default function CrashSuspects({ deps, mods, details, heroes }: {
     : ctx.place || (failed ? 'Could not check the game file. Try again or test mods in groups.'
       : !suspects.length ? 'No matching mods found. Test mods in groups to narrow down the cause.'
       : !canTurnOff ? 'The matching mods are already off. Try launching Rivals again.'
-      : suspects[0].tier === 'asset' ? 'These mods replace the file Rivals was loading. Turn off the closest matches and retry.'
+      : suspects[0]?.tier === 'asset' ? 'Start with mods that replace the file Rivals was loading. Turn those off and retry.'
       : 'These are possible matches. Turn off one at a time and retry the same action in Rivals.')
   return (<>{bisect}
     <div className="modal-overlay" onClick={close}>

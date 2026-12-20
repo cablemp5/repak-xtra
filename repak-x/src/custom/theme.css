@@ -737,6 +737,12 @@ button.ml-badge:hover { color: var(--text-primary) !important; background: var(-
 [data-theme="light"] .gal-logo { color: currentColor; }
 .vf-foot .btn-primary .gal-logo { margin-right: 4px; }  /* like the footer button's Lucide icons */
 .ui-scale button { font-variant-numeric: tabular-nums; }
+.settings-report pre { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; font: var(--fs-body) var(--font-mono); }
+.settings-motion-child { border: 0; padding: 0; margin: 4px 0 0; min-width: 0; }
+.settings-motion-child:disabled { opacity: 0.45; }
+.settings-content .setting-item h4 { margin: 4px 0 8px; font-size: var(--fs-body); font-weight: 500; }
+.settings-content .setting-item kbd { margin-left: 8px; color: var(--text-secondary); font: inherit; }
+.settings-content .setting-item .ui-scale { max-width: 100%; flex-wrap: wrap; }
 
 .lo-head-actions { display: inline-flex; gap: 2px; }
 .lo-screen {
@@ -1960,6 +1966,7 @@ html[data-motion="off"] .lo-skel, html[data-motion="off"] .lo-media.is-running .
 .settings-content .setting-section > .setting-subtext { padding-left: 0 !important; margin-top: -8px !important; }
 .settings-content .setting-group > .setting-hint:first-child { margin-top: -8px !important; }
 .settings-content .setting-group label.repakx-checkbox { min-height: 32px; padding-top: 0 !important; padding-bottom: 0 !important; }
+.settings-content .mod-state-filter button { border: 1px solid transparent; }
 .settings-content .mod-state-filter.ui-scale { align-self: flex-start; width: auto !important; }
 .settings-content .setting-group:has(> .ui-scale) { align-items: flex-start; }
 .settings-content .opacity-steps button { padding-left: 10px; padding-right: 10px; }   /* eleven steps still fit the narrowest window at 125% UI scale */
@@ -2566,7 +2573,7 @@ button.btn-icon, .view-switcher .btn-icon-small, .copy-paths-btn.icon-only { wid
 .toast-container:has(.cs-toast-actions) { width: 560px; max-width: calc(100vw - 32px); }
 .toast-item:has(.cs-toast-actions) { align-items: center !important; }
 .toast-item:has(.cs-toast-actions) .toast-content { flex: 1; min-width: 0; }
-.toast-item:has(.cs-toast-actions) .toast-description { overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.toast-item:has(.cs-toast-actions) .toast-description { overflow-wrap: anywhere; }
 .toast-item:has(.cs-toast-actions) .toast-end-content { max-width: none; flex: none; }
 .cs-modal { width: min(560px, 92vw) !important; max-width: none !important; max-height: 80vh; display: flex; flex-direction: column; padding: 0 !important; }
 .cs-modal .modal-header { padding: 16px 20px !important; border-bottom: 1px solid var(--panel-border); align-items: flex-start; }
