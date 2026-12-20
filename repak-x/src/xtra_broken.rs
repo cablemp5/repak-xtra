@@ -1845,16 +1845,21 @@ pub async fn xtra_scan_forget(mod_paths: Vec<String>) -> Result<usize, String> {
     .map_err(|e| e.to_string())?
 }
 
+fn rescan_tocs(mod_paths: &[String]) -> HashSet<PathBuf> {
+    mod_paths.iter().map(|p| {
+        let path = Path::new(p);
+        selected_toc(path).unwrap_or_else(|_| companion(path, "utoc"))
+    }).collect()
+}
+
 fn scan_forget(mod_paths: Vec<String>) -> usize {
     for path in &mod_paths { crate::xtra_never_touch::forget_notice(Path::new(path)); }
-    for path in &mod_paths {
-        if let Ok(toc) = selected_toc(Path::new(path)) {
-            let _ = std::fs::remove_file(name_check_file(&crate::app_dir(), &toc));
-        }
-    }
-    let forgotten: HashSet<PathBuf> = mod_paths.iter().map(|p| companion(Path::new(p), "utoc")).collect();
+    let forgotten = rescan_tocs(&mod_paths);
     UNNAMED.lock().unwrap_or_else(|e| e.into_inner()).retain(|(u, ..), _| !forgotten.contains(u));
-    for u in &forgotten { crate::xtra_uat_cli::forget_partial(u); }
+    for u in &forgotten {
+        crate::xtra_uat_cli::forget_partial(u);
+        let _ = std::fs::remove_file(name_check_file(&crate::app_dir(), u));
+    }
     let utocs: HashSet<String> = forgotten.iter().map(|p| checked_key(p)).collect();
     forget_checks(&checked_store(), &utocs);
     crate::xtra_unjudged::forget(&utocs);
@@ -2704,6 +2709,25 @@ mod tests {
         assert!(!repeated_partial(key.clone(), &rows));
         assert!(repeated_partial(key.clone(), &rows));
         assert!(!repeated_partial(key, &rows));
+    }
+
+    #[test]
+    fn rescan_uses_the_same_disabled_container_as_the_scan() {
+        let dir = tempfile::tempdir().unwrap();
+        let off = dir.path().join("X.pak.bak_repak");
+        let paths = [off.to_string_lossy().into_owned()];
+        std::fs::write(&off, []).unwrap();
+        for name in ["X.pak.utoc", "X.utoc"] {
+            let toc = dir.path().join(name);
+            std::fs::write(&toc, []).unwrap();
+            assert_eq!(rescan_tocs(&paths), HashSet::from([toc.clone()]));
+            std::fs::remove_file(toc).unwrap();
+        }
+        let own = dir.path().join("X.utoc");
+        std::fs::write(&own, []).unwrap();
+        std::fs::write(dir.path().join("X.pak.utoc"), []).unwrap();
+        assert!(selected_toc(&off).is_err());
+        assert_eq!(rescan_tocs(&paths), HashSet::from([own]));
     }
 
     #[test]
