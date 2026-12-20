@@ -37,6 +37,25 @@ export default function ModSetup({ gamePath, onAutoDetect, onPickInstall, onBrow
   const running = stage === 'running'
   const launcher = game && LAUNCHERS[game.launcher]
 
+  const fileChange = files && files !== 'installed' && files !== 'other' ? bypassAction(files) : undefined
+  const loaderStep = {
+    check: ['Checking mod support', 'We’re checking which parts of your setup are already installed.', ''],
+    install: ['Installing the mod loader', 'The loader starts your enabled mods each time you launch Marvel Rivals.', 'Installed the mod loader'],
+    update: ['Updating the mod loader', 'We’re replacing the older loader without changing your installed mods.', 'Updated the mod loader'],
+    keep: ['Verifying the mod loader', 'We’re checking that your existing loader is active and ready for launch.', 'Mod loader already active'],
+  }[loaderAction]
+  const supportStep = fileChange && loaderAction === 'keep' ? {
+    enable: ['Restoring mod support', 'We’re turning game support back on without reinstalling your mods.', 'Restored mod support'],
+    update: ['Updating mod support', 'We’re updating the files that let Marvel Rivals read your mods.', 'Updated mod support'],
+    install: ['Installing mod support', 'We’re adding the missing files that let Marvel Rivals read your mods.', 'Installed missing support files'],
+  }[fileChange] : loaderStep
+  const steps = [
+    ['Locating Marvel Rivals', 'We’re finding the game folder where your mods belong.', 'Found Marvel Rivals'],
+    supportStep,
+    ['Checking 3D previews', 'We’re checking whether this PC can render installed skins for Loadouts.', previews ? '3D previews available in Loadouts' : 'Previews unavailable. Mods still work.'],
+  ]
+  const last = steps.length - 1
+
   // Work never waits for animation. A step can only advance after its operation succeeds.
   const canAdvance = running && shown < completed
   useEffect(() => {
@@ -45,11 +64,11 @@ export default function ModSetup({ gamePath, onAutoDetect, onPickInstall, onBrow
     // oxlint-disable-next-line no-restricted-globals -- minimum reading time for each step
     const timer = setTimeout(() => {
       setShown(shown + 1)
-      if (shown === 3) { setStage('done'); onBusy(false); cue('success') }
+      if (shown === last) { setStage('done'); onBusy(false); cue('success') }
       else if (delay) cue('select')
     }, delay)
     return () => clearTimeout(timer)
-  }, [canAdvance, shown, onBusy])
+  }, [canAdvance, shown, last, onBusy])
 
   async function start(choice?: Install | 'browse') {
     if (running) return
@@ -90,7 +109,6 @@ export default function ModSetup({ gamePath, onAutoDetect, onPickInstall, onBrow
         window.dispatchEvent(new Event('bypass-changed'))
         if (b.state !== 'installed') throw Error('Couldn’t prepare the modding files. Check Setup for details.')
       }
-      setCompleted(2)
       const status = (online: boolean) => invoke<Galacta>('setup_galacta_status', { online })
       let loader = await status(true).catch(() => status(false))
       if (!loader.installed || (!loader.disabled && loader.up_to_date === false)) {
@@ -100,9 +118,9 @@ export default function ModSetup({ gamePath, onAutoDetect, onPickInstall, onBrow
       }
       if (!loader.installed || loader.disabled) throw Error(`Turn on ${LOADER_NAME} in Setup, then try again.`)
       setLoaderAction(action => action === 'check' ? 'keep' : action)
-      setCompleted(3)
+      setCompleted(2)
       await refreshPreviewsAvailable()
-      setCompleted(4)
+      setCompleted(steps.length)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
       stop('error')
@@ -113,24 +131,6 @@ export default function ModSetup({ gamePath, onAutoDetect, onPickInstall, onBrow
     idle: 'Set up mods', running: 'Setting up mods', done: 'Mod setup complete',
     choose: 'Which copy do you play?', game: 'Close Marvel Rivals', missing: 'Find Marvel Rivals', error: 'Setup paused',
   }[stage]
-  const fileAction = !files || files === 'installed' || files === 'other' ? 'keep' : bypassAction(files)
-  const fileStep = {
-    install: ['Preparing the game for mods', 'We’re adding support for mods like custom skins, sounds and effects.', 'Game ready to read your mods'],
-    update: ['Updating your setup', 'We found an older version of the files that let the game read mods.', 'Updated support for custom mods'],
-    enable: ['Turning mods back on', 'We found your setup and can use it again without reinstalling your mods.', 'Turned mod support back on'],
-    keep: ['Checking your setup', 'We’re checking what’s already in your game folder so we can reuse it.', 'Kept your existing setup'],
-  }[fileAction]
-  const loaderStep = {
-    check: ['Checking how mods load', 'We’re checking what loads your mods when the game starts.', ''],
-    keep: ['Checking how mods load', 'You already have the tool that loads your enabled mods when the game starts.', 'Kept your current mod loader'],
-    install: ['Setting up mods for launch', 'Choose which mods to turn on in Library. The game will load them at launch.', 'Enabled mods will load at launch'],
-    update: ['Updating how mods load', 'We’re updating the tool that loads your enabled mods when the game starts.', 'Updated how mods load at launch'],
-  }[loaderAction]
-  const steps = [
-    ['Finding Marvel Rivals', 'We’re checking where the game is installed so your mods go in the right folder.', 'Found Marvel Rivals'],
-    fileStep, loaderStep,
-    ['Checking skin previews', 'We’re checking if this PC can create 3D previews for Loadouts.', previews ? 'Skin previews available in Loadouts' : 'Previews unavailable. Mods still work.'],
-  ]
   const progress = Math.min(completed, shown + 1)
   const source = launcher && <small>{launcher[1]}{launcher[0]}</small>
   return (
@@ -149,7 +149,7 @@ export default function ModSetup({ gamePath, onAutoDetect, onPickInstall, onBrow
           {stage === 'idle' && <p>We’ll find Marvel Rivals and set it up to load the mods you turn on in Library. Your existing mods and loadouts stay in place.</p>}
           {ready && <ul className="fr-results">
             {steps.map(([, , label], n) => <li key={n} style={{ animationDelay: `calc(${n} * var(--stagger-stagger))` }}>
-              {n === 3 && !previews ? <Minus aria-hidden="true" /> : <Check aria-hidden="true" strokeWidth={2.75} />}
+              {n === last && !previews ? <Minus aria-hidden="true" /> : <Check aria-hidden="true" strokeWidth={2.75} />}
               {label}{n === 0 && source}
             </li>)}
           </ul>}

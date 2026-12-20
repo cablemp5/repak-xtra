@@ -6,9 +6,9 @@ import './guides.css'
 const guides = {
   install: { title: 'Install a mod', icon: FileArchive, hint: 'You can drop a zipped download anywhere in the app.',
     steps: [
-      ['Pick a file', 'library', 'Drag a .zip, .rar, .7z, or .pak into the app, or open Library and click Install. You can leave it zipped.'],
-      ['Install', 'install', 'Check the mod name, then click Install and save loadout. A loadout lets you switch several mods on or off together.'],
-      ['Loadouts', 'card', 'Open Loadouts. A colored switch means the mod is on. Click Launch at the top to play.'],
+      ['Pick a file', 'library', 'Click Install in Library or drag a .zip, .rar, .7z, or .pak into the app. Leave the file zipped.'],
+      ['Install', 'install', 'Check the mod name, then click “Install and save loadout” to save it with its own on/off switch.'],
+      ['Loadouts', 'card', 'A colored switch in Loadouts means your mod is on. Click Launch at the top to play.'],
     ] },
   preview: { title: 'See a preview', icon: Image, hint: 'Leave Generate preview on when installing a skin.',
     steps: [
@@ -19,7 +19,7 @@ const guides = {
   smart: { title: 'Smart loadouts', icon: Layers, hint: 'Group related mods under one switch. Use Advanced to review individual files.',
     steps: [
       ['New', 'menu', 'Open Loadouts, click New, then choose Smart loadouts. Only mods outside existing loadouts appear here.'],
-      ['Pick groups', 'pick', 'Each group becomes one loadout. Untick any you want to leave out. Your files stay in Library.'],
+      ['Pick groups', 'pick', 'Each group becomes one loadout. Untick any groups you want to leave in Library.'],
       ['Create', 'create', 'Keep Generate previews checked if you want pictures, then click Create. Switch each group on or off in Loadouts.'],
     ] },
   updater: { title: 'Mod Updater', icon: RefreshCw, hint: 'After a game update, start with one mod that stopped working.',
@@ -38,7 +38,7 @@ const guides = {
     steps: [
       ['Search', 'sound', 'Search for a sound, like Bodyshot hit. Click the play button to hear the original.'],
       ['Replace', 'upload', 'Click Built in to pick a preset, or Upload to choose your own audio file.'],
-      ['Listen', 'listen', 'Use the play button again to hear your replacement. Name the mod and click Install to save all changed sounds together.'],
+      ['Listen', 'listen', 'Play your replacement to check it. Name the mod and click Install to save all your sound changes.'],
     ] },
 } as const
 type Topic = keyof typeof guides
@@ -62,14 +62,19 @@ function Demo({ topic }: { topic: Topic }) {
   }, [playing, frame, last, steps.length])
   return (
     <div className="guide-demo">
-      <div className="guide-stage">
-        <img src={new URL(`./guides/${image}.webp`, import.meta.url).href} alt={`${guides[topic].title}, step ${frame + 1}: ${stepName}`} />
-      </div>
-      <div className="guide-steps">
-        {steps.map(([step], i) => <button key={step} aria-pressed={i === frame} onClick={() => { setPlaying(false); setFrame(i) }}>{i + 1}. {step}</button>)}
-        <button className="guide-replay" onClick={() => { if (last) setFrame(0); setPlaying(!playing) }}><Icon size={14} />{action}</button>
+      <div className="guide-caption">
+        <h3>{guides[topic].title}</h3>
+        <button className="lo-text-btn guide-replay" onClick={() => { if (last) setFrame(0); setPlaying(!playing) }}><Icon size={14} />{action}</button>
       </div>
       <p aria-live="polite">{instruction}</p>
+      <div className="guide-stage">
+        <img key={image} src={new URL(`./guides/${image}.webp`, import.meta.url).href} alt={`${guides[topic].title}, step ${frame + 1}: ${stepName}`} />
+      </div>
+      <div className="guide-steps" role="group" aria-label="Guide steps">
+        {steps.map(([step], i) => <button key={step} aria-current={i === frame ? 'step' : undefined} onClick={() => { setPlaying(false); setFrame(i) }}>
+          <span>{i + 1}</span>{step}
+        </button>)}
+      </div>
     </div>
   )
 }
@@ -106,12 +111,15 @@ export function Guides() {
   if (!open) return null
   return <div className="modal-overlay" onClick={close}>
     <div className="modal-content guide-dialog" role="dialog" aria-modal="true" aria-labelledby="guide-heading" tabIndex={-1} ref={focus.ref} onKeyDown={focus.onKeyDown} onClick={e => e.stopPropagation()}>
-      <div className="modal-header"><h2 id="guide-heading">Guides</h2><button className="modal-close" onClick={close} title="Close Guides" aria-label="Close Guides">×</button></div>
+      <button className="modal-close" onClick={close} title="Close Guides" aria-label="Close Guides">×</button>
       <div className="modal-body guide-body">
-        <nav aria-label="Guides">{(Object.keys(guides) as Topic[]).map(id => {
-          const { title, icon: Icon } = guides[id]
-          return <button key={id} className="guide-topic" aria-current={topic === id ? 'page' : undefined} onClick={() => choose(id)}><Icon size={16} />{title}</button>
-        })}</nav>
+        <nav aria-label="Guides">
+          <h2 id="guide-heading">Guides</h2>
+          {(Object.keys(guides) as Topic[]).map(id => {
+            const { title, icon: Icon } = guides[id]
+            return <button key={id} className="guide-topic" aria-current={topic === id ? 'page' : undefined} onClick={() => choose(id)}><Icon size={16} />{title}</button>
+          })}
+        </nav>
         <Demo key={topic} topic={topic} />
       </div>
     </div>

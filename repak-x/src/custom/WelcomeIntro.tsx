@@ -28,18 +28,18 @@ export function LoadoutExamples({ revealed }: { revealed: number }) {
     <div aria-hidden="true">
       <span>
         <MiniCard src={flames} name="Flames" className={dim(1)} />
-        <MiniCard src={grape} name="Galactic Grape" className={dim(2)} />
+        <MiniCard src={grape} name="Galactic Grape" className={dim(1)} />
         <MiniCard src={esu} name="ESU Black" className={dim(0)} />
       </span>
       <span>
         <MiniCard src={cosmic} name="Cosmic" className={dim(2)} />
-        <MiniCard src={phoenix} name="Momiji" className={dim(3)} />
+        <MiniCard src={phoenix} name="Momiji" className={dim(2)} />
         <MiniCard src={biohazard} name="Biohazard" className={dim(2)} />
       </span>
       <span>
         <MiniCard src={unmasked} name="Unmasked" className={dim(3)} />
-        <MiniCard src={magik} name="PJ Magik" className={dim(4)} />
-        <MiniCard src={rainbow} name="Rainbow" className={dim(4)} />
+        <MiniCard src={magik} name="PJ Magik" className={dim(3)} />
+        <MiniCard src={rainbow} name="Rainbow" className={dim(3)} />
       </span>
     </div>
   </figure>
