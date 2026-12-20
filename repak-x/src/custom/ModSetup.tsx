@@ -115,7 +115,7 @@ export default function ModSetup({ gamePath, onAutoDetect, onPickInstall, onBrow
   }[stage]
   const fileAction = !files || files === 'installed' || files === 'other' ? 'keep' : bypassAction(files)
   const fileStep = {
-    install: ['Preparing the game', 'We’re adding the files the game needs to read custom skins and sounds.', 'Game ready for custom skins and sounds'],
+    install: ['Preparing the game for mods', 'We’re adding support for mods like custom skins, sounds and effects.', 'Game ready to read your mods'],
     update: ['Updating your setup', 'We found an older version of the files that let the game read mods.', 'Updated support for custom mods'],
     enable: ['Turning mods back on', 'We found your setup and can use it again without reinstalling your mods.', 'Turned mod support back on'],
     keep: ['Checking your setup', 'We’re checking what’s already in your game folder so we can reuse it.', 'Kept your existing setup'],
@@ -127,7 +127,7 @@ export default function ModSetup({ gamePath, onAutoDetect, onPickInstall, onBrow
     update: ['Updating how mods load', 'We’re updating the tool that loads your enabled mods when the game starts.', 'Updated how mods load at launch'],
   }[loaderAction]
   const steps = [
-    ['Finding Marvel Rivals', 'We’ll look for your game folder. If we find two copies, you can pick one.', 'Found Marvel Rivals'],
+    ['Finding Marvel Rivals', 'We’re checking where the game is installed so your mods go in the right folder.', 'Found Marvel Rivals'],
     fileStep, loaderStep,
     ['Checking skin previews', 'We’re checking if this PC can create 3D previews for Loadouts.', previews ? 'Skin previews available in Loadouts' : 'Previews unavailable. Mods still work.'],
   ]

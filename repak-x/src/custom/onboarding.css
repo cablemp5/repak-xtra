@@ -193,16 +193,17 @@ html[data-motion="off"] :is(.ob-tree li, .ob-spin, .ob-pop) { animation: none !i
 .fr-setup .ins-rows .ins-row { height: auto !important; min-height: 64px !important; padding: 10px 14px !important; }
 .fr-current > div:first-child, .fr-results li, .fr-copy small { display: flex; align-items: center; gap: 12px; }
 .fr-current > div:first-child { font-size: var(--fs-body); color: var(--text-secondary); margin-bottom: 12px; }
-.fr-modal .fr-setup .fr-current h2 { font-size: calc(var(--fs-page) * 1.68); line-height: 1.13; max-width: 9.6em; text-wrap: balance; }
+.fr-modal .fr-setup .fr-current h2 { font-size: calc(var(--fs-page) * 1.68); line-height: 1.13; max-width: 8.4em; text-wrap: balance; }
 .fr-examples .wi-card.is-dim { filter: grayscale(.65); opacity: .4; }
 .fr-copy small { gap: 6px; color: var(--text-secondary); font-size: var(--fs-small); font-weight: 400; }
 .fr-results { list-style: none; padding: 0; margin: 20px 0 0; }
 .fr-results li { min-height: 37px; font-size: var(--fs-group); gap: 9px; line-height: 1.4; }
 .fr-results li > svg { flex: none; color: #3ecf6e; }
 .fr-results li > svg.lucide-minus { color: var(--text-secondary); }
+.fr-setup .fr-current { display: flex; flex-direction: column; justify-content: flex-end; min-height: 292px; }
 .fr-current b { display: inline-block; font-weight: inherit; font-variant-numeric: tabular-nums; }
 .fr-setup .fr-current p { margin: 14px 0 24px; min-height: 3.1em; }
-.fr-progress { max-width: 345px; height: 5px; border-radius: 8px; overflow: hidden; background: var(--panel-border); }
+.fr-progress { width: 100%; max-width: 345px; height: 5px; border-radius: 8px; overflow: hidden; background: var(--panel-border); }
 .fr-progress span { display: block; height: 100%; transform-origin: left; background: var(--accent-primary); border-radius: inherit; }
 @media (prefers-reduced-motion: no-preference) {
   html:not([data-motion="off"]) .fr-current b { animation: t-num-pop var(--digit-dur) var(--digit-ease) backwards; }
