@@ -779,7 +779,9 @@ export function VfxUpdaterPanel() {
     const paths = await withoutNeverTouch(p ? (Array.isArray(p) ? p : [p]) : [])
     if (!paths.length) return
     setQ('')
+    setHero('')
     choosePaths(paths, false)
+    showAdvanced(false)
   }
 
   const elsewhere = busy || !held || held.token === myToken.current ? null : held
@@ -1112,6 +1114,13 @@ export function VfxUpdaterPanel() {
   const needle = q.trim().toLowerCase()
   const heroes = [...new Set(list.map(m => heroOfName(m.hero)).filter(Boolean))].sort()
   const shown = list.filter(m => (!needle || m.name.toLowerCase().includes(needle) || heroMatches(m.hero ?? '', needle)) && (!hero || heroOfName(m.hero) === hero))
+  const filteredOut = list.length > 0 && !shown.length
+  const emptyHelp = library.current.length
+    ? 'This tool repairs effects and materials after game updates. Add a mod under Advanced or check the mod’s download page for a newer version.'
+    : 'Install a mod in Library first. Mods with effects or materials appear here automatically.'
+  const guideHelp = loadError || scanProblems.length ? 'Read the warning in Mod Updater and retry the scan before selecting a mod.'
+    : filteredOut ? 'Click Clear filters to see the mods you can update.'
+    : mods && !list.length ? emptyHelp : undefined
   // groups: chosen files, Needs an update, all others, the run now, and those updated this session
   const updatedNow = (m: Mod) => runs[norm(m.path)]?.status === 'fixed'
   const updatingNow = (m: Mod) => { const s = runs[norm(m.path)]?.status; return (busy && s === 'waiting') || s === 'running' }
@@ -1178,7 +1187,7 @@ export function VfxUpdaterPanel() {
   })() : undefined
   const state = cancelling ? 'Cancelling. The current step finishes first.'
     : busy ? `Updating ${runningAt + 1} of ${batch.length}${runningMod ? `: ${runningMod.name}` : '…'}${left !== undefined ? `. ${timeLeft(left).replace(/^./, c => c.toUpperCase())} left` : ''}` // its row shows the step
-      : scan ? `Scanning mods: ${scan}` : lock ?? (todo ? '' : reports.length ? `${updated === reports.length ? plural(updated, 'mod') : `${updated} of ${plural(reports.length, 'mod')}`} updated${lastTook ? ` in ${took(lastTook)}` : ''}` : 'Tick the mods to update')
+      : scan ? `Scanning mods: ${scan}` : lock ?? (todo ? '' : reports.length ? `${updated === reports.length ? plural(updated, 'mod') : `${updated} of ${plural(reports.length, 'mod')}`} updated${lastTook ? ` in ${took(lastTook)}` : ''}` : shown.length ? 'Select the mods to update' : '')
 
   // the last batch's result, until the ticks change
   const summary = !busy && !scan && !lock && ended && ended.edits === pickEdits ? ended : null
@@ -1188,6 +1197,7 @@ export function VfxUpdaterPanel() {
 
   return (
     <div className="vf-panel">
+      <Guides updaterHelp={guideHelp} />
       <ToolHint topic="updater" />
       <div className="vf-body">
         <div className="lp-filters vf-filters">
@@ -1199,8 +1209,6 @@ export function VfxUpdaterPanel() {
             {q && <button type="button" className="lo-icon vf-search-clear" onClick={() => setQ('')} aria-label="Clear the search" title="Clear the search"><X size={14} /></button>}
           </label>
           <HeroFilter heroes={heroes} value={hero} onChange={setHero} always />
-          <button type="button" className="lo-text-btn vf-add" disabled={busy || mods === null} onClick={() => void addUtoc()}
-            title="Update a mod this list does not show: choose its .utoc file"><FilePlus size={14} aria-hidden="true" /> Add .utoc</button>
         </div>
         {/* Try again: the progress while the folder is read, then what the read found (it stays in the warning when a place still cannot be read) */}
         {again?.phase === 'reading' && (
@@ -1247,7 +1255,12 @@ export function VfxUpdaterPanel() {
         {mods === null
           ? <ModRowsSkeleton />
           : shown.length === 0
-            ? (loadError ? null : <p className="lp-empty">{needle || hero ? `No mods match${needle ? ` “${q.trim()}”` : ''}${hero ? ` for ${hero}` : ''}.` : 'No VFX mods in the mods folder. VFX mods and mods with material instances (MI_ files) appear here. Add .utoc takes any other mod.'}</p>)
+            ? (loadError || scanProblems.length ? null : <div className="lp-empty vf-empty">
+                <strong>{filteredOut ? 'No mods match your filters' : library.current.length ? 'No effects or materials detected' : 'No mods installed yet'}</strong>
+                {filteredOut
+                  ? <button type="button" className="su-link" onClick={() => { setQ(''); setHero('') }}>Clear filters</button>
+                  : <span>{emptyHelp}</span>}
+              </div>)
             : <div className="vf-groups">{groups.map(g => g.mods.length > 0 && (
               <Group key={g.id} title={g.title} count={g.count} tone={g.id === 'needs' ? 'needs' : g.id === 'failed' ? 'failed' : g.id === 'updating' ? 'busy' : g.id === 'updated' ? 'done' : g.id === 'waiting' ? 'waiting' : undefined} busy={busy} all={g.all} none={g.none}
                 about={g.id === 'waiting' ? MAPPINGS_NOTE : undefined} selectable={!['waiting', 'updating', 'updated'].includes(g.id)}
@@ -1286,6 +1299,9 @@ export function VfxUpdaterPanel() {
           <div className="t-acc-panel" data-open={advanced}>
             <div className="t-acc-panel-inner" {...folded(!advanced)}>
               <div className="vf-adv-body">
+                <Section icon={<FilePlus size={15} aria-hidden="true" />} title="Add a mod manually" about="For a mod that isn’t listed, choose its .utoc file next to the .pak file.">
+                  <button type="button" className="lo-text-btn" disabled={busy || mods === null} onClick={() => void addUtoc()}>Choose .utoc file</button>
+                </Section>
                 <Section icon={<Check size={15} aria-hidden="true" />} title="Repair policy" about="Which checks must pass before an update can replace the original.">
                   <Seg label="Repair policy" value={repairPolicy} disabled={busy}
                     note={repairPolicy === 'strict' ? 'Strict installs only an update it can prove whole. Anything less is listed under Failed, and the mod stays as it was.' : 'Best effort installs an update that passes the checks, even when part of it could not be rebuilt. Those parts use the game\'s own version.'}
@@ -1412,7 +1428,6 @@ export default function VfxUpdaterWindow() {
     <div className="vfx-window-container vf-window">
       <TitleBar title="Mod Updater" hideMaximize={true} />
       <VfxUpdaterPanel />
-      <Guides />
       <OpDialogs />{/* its own window: the shared game open and file in use dialogs */}
     </div>
   )

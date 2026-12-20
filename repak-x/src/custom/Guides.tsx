@@ -8,7 +8,7 @@ const guides = {
     steps: [
       ['Pick a file', 'library', 'Click Install in Library or drag a .zip, .rar, .7z, or .pak into the app. Leave the file zipped.'],
       ['Install', 'install', 'Check the mod name, then click “Install and save loadout” to save it with its own on/off switch.'],
-      ['Loadouts', 'card', 'A colored switch in Loadouts means your mod is on. Click Launch at the top to play.'],
+      ['Loadouts', 'card', 'Open the loadout to see which outfit to equip, when known. Turn it on before launching Marvel Rivals.'],
     ] },
   preview: { title: 'See a preview', icon: Image, hint: 'Leave Generate preview on when installing a skin.',
     steps: [
@@ -24,7 +24,7 @@ const guides = {
     ] },
   updater: { title: 'Mod Updater', icon: RefreshCw, hint: 'Repair effects that broke after a game update.',
     steps: [
-      ['Select', 'select', 'Select a mod under All mods. If the list is empty, check the mod’s download page for an update.'],
+      ['Select', 'select', 'Select a mod in the list. If it’s missing, open Advanced and choose its .utoc file.'],
       ['Update', 'update', 'Click Update at the bottom right. Check the number on the button before you start.'],
       ['Check results', 'report', 'Expand the result to see what changed. If the fix failed, check for a newer version from the author.'],
     ] },
@@ -43,12 +43,19 @@ const guides = {
 } as const
 type Topic = keyof typeof guides
 
-function Demo({ topic }: { topic: Topic }) {
+type GuideContext = { hasMods?: boolean; updaterHelp?: string }
+
+function Demo({ topic, hasMods, updaterHelp }: { topic: Topic } & GuideContext) {
   const { steps } = guides[topic]
   const [frame, setFrame] = useState(0)
   const [playing, setPlaying] = useState(false)
   const last = frame === steps.length - 1
   const [stepName, image, instruction] = steps[frame] ?? steps[0]
+  const start = topic === 'updater' ? updaterHelp ?? (hasMods === false ? 'Install a mod first. Mod Updater can repair certain effects and materials after a game update.' : undefined)
+    : hasMods === false && topic === 'smart' ? 'Install mods first. Only mods outside a loadout can be grouped here.'
+    : hasMods === false && topic === 'preview' ? 'Start by installing a skin. Leave Generate preview on to see it in Loadouts.'
+    : hasMods && topic === 'install' ? 'To add another mod, drop the downloaded archive into the app. You can leave it zipped.'
+    : undefined
   const playback = useRef<HTMLButtonElement>(null)
   function move(delta: number) {
     const next = frame + delta
@@ -77,8 +84,9 @@ function Demo({ topic }: { topic: Topic }) {
           <button className="guide-skip" title="Next screenshot" aria-label="Next screenshot" disabled={last} onClick={() => move(1)}><ChevronRight size={16} /></button>
         </div>
       </div>
-      <p aria-live="polite">{instruction}</p>
+      <p aria-live="polite">{frame === 0 && start ? start : instruction}</p>
       <div className="guide-stage">
+        <span>Example</span>
         <img key={image} src={new URL(`./guides/${image}.webp`, import.meta.url).href} alt={`${guides[topic].title}, step ${frame + 1}: ${stepName}`} />
       </div>
     </div>
@@ -103,7 +111,7 @@ export function GuidesButton() {
   return <button className="btn-settings" title="Guides" aria-label="Guides" onClick={() => window.dispatchEvent(new Event('repakxtra-guides'))}><CircleHelp size={19} /></button>
 }
 
-export function Guides() {
+export function Guides(context: GuideContext) {
   const [open, show] = useState(false)
   const [topic, choose] = useState<Topic>('install')
   const close = () => show(false)
@@ -128,7 +136,7 @@ export function Guides() {
             return <button key={id} className="guide-topic" aria-current={topic === id ? 'page' : undefined} onClick={() => choose(id)}><Icon size={16} />{title}</button>
           })}
         </nav>
-        <Demo key={topic} topic={topic} />
+        <Demo key={topic} topic={topic} {...context} />
       </div>
     </div>
   </div>

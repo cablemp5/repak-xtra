@@ -18,9 +18,10 @@
 .guide-body .guide-caption { padding-right: 38px; }
 .guide-caption h3 { font: 600 calc(var(--fs-page) * 1.25)/1.2 var(--font-primary); letter-spacing: -.03em; color: var(--text-primary); margin: 0; }
 .guide-caption .guide-replay { display: inline-flex; justify-content: center; align-items: center; gap: 7px; min-width: 88px; }
-.guide-stage { display: grid; place-items: center; height: 242px; padding: 16px; box-sizing: border-box; border-radius: 12px; border: 1px solid var(--panel-border);
+.guide-stage { display: grid; grid-template-rows: auto minmax(0, 1fr); place-items: center; gap: 6px; height: 242px; padding: 10px 16px; box-sizing: border-box; border-radius: 12px; border: 1px solid var(--panel-border);
   background: var(--bg-darker); }
-.guide-stage img { display: block; max-width: 100%; max-height: 208px; min-width: 0; border-radius: 8px; }
+.guide-stage span { justify-self: start; color: var(--text-secondary); font-size: var(--fs-small); }
+.guide-stage img { display: block; max-width: 100%; max-height: 100%; min-width: 0; border-radius: 8px; }
 .guide-demo p { line-height: 1.55; font-size: var(--fs-group); color: var(--text-secondary); margin: 12px 0 18px; text-wrap: pretty; }
 .guide-body .guide-demo p { min-height: 3.1em; }
 @media (prefers-reduced-motion: no-preference) {

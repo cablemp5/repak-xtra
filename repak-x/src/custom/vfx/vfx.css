@@ -16,8 +16,8 @@
 .vf-search-clear { flex: none; width: 28px; height: 28px !important; min-height: 0 !important; }
 /* the hero filter: as tall as the search and sort beside it (the loadout page's is 32px) */
 .vf-body .vf-filters .lp-hero.custom-dropdown-container { height: auto; }
-.vf-body .vf-add { flex: none; margin-left: auto; height: auto !important; min-height: 32px !important; } /* as tall as the search beside it */
-.vf-body .vf-add:hover:not(:disabled) { background: color-mix(in srgb, var(--accent-primary), white 12%) !important; border-color: color-mix(in srgb, var(--accent-primary), white 12%) !important; } /* stays blue on hover */
+.vf-empty { display: grid; gap: 6px; justify-items: start; }
+.vf-empty strong { color: var(--text-primary); font-weight: 600; }
 
 /* a group: its heading folds it away (the Loadouts screen's collections), Select all sits at the far end */
 .vf-grp-head { display: flex; align-items: center; gap: 12px; height: 32px; margin-bottom: 8px; }

@@ -45,7 +45,7 @@ import LoadoutsScreen, { ViewTabs } from './custom/LoadoutsScreen'
 import KoEditor from './custom/ko/KoView' // repakxtra: the KO Editor view, its code loaded when it first opens
 import SoundsScreen, { type SoundStamp } from './custom/SoundsScreen' // repakxtra: the Sounds tab, a sound mod maker
 import ViewModeMenu from './custom/ViewModeMenu' // repakxtra: view buttons folded into one when narrow
-import { loadoutable, modKey, nameKey, renameModKey, setView, syncLoadoutKeys } from './custom/loadoutStore' // repakxtra
+import { loadoutable, modKey, nameKey, renameModKey, setView, syncLoadoutKeys, useLoadoutIndex } from './custom/loadoutStore'
 import { flippedPath, modBase, modStem, modsRoot, rowName, setModsRoot, switchedPath } from './custom/loadoutIdentity' // repakxtra
 import { changeRows, dropRows, isPending, movedPath, moveFolderTree, renamedPath, markListing, setRowHooks, settleRow, someStayed, specialPath, underFolder, withPending } from './custom/optimisticRows' // repakxtra
 import { GalactaNotice, lockNarrowed, refreshLock, useLock } from './custom/galactaLock' // repakxtra: Galacta Mode
@@ -3209,6 +3209,10 @@ function App() {
   const exactSearch = useUiPref('search-exact')
   useReleaseLook() // the version line drops "test build" while Release look is on
   const libraryName = (m: ModRecord) => { const { name, suffix } = rowName(m); return hideSuffix ? name : name + suffix } // the name a row shows
+  const loadoutsByMod = useLoadoutIndex()
+  const matchesLibrary = (m: ModRecord) => directMatch(libraryName(m), searchQuery, exactSearch)
+    || directMatch(m.path.split(/[/\\]/).pop() ?? '', searchQuery, exactSearch)
+    || loadoutsByMod.get(modKey(m.path))?.some(l => directMatch(l.name, searchQuery, exactSearch))
   // repakxtra: withSearch false keeps every other filter for close matches; `only` keeps just that one filter (unhide)
   const keepMod = useCallback((mod: ModRecord, withSearch: boolean, only?: 'tag' | 'heroes' | 'types') => {
     // Project Galacta is managed from its own Tools panel toggle, not the mods list
@@ -3217,7 +3221,7 @@ function App() {
     if (!loadoutable(modKey(mod.path))) return false
 
     // Search query
-    if (searchQuery && withSearch && !directMatch(libraryName(mod), searchQuery, exactSearch)) return false
+    if (searchQuery && withSearch && !matchesLibrary(mod)) return false
 
     const modTags = toTagArray(mod.custom_tags)
 
@@ -3261,7 +3265,7 @@ function App() {
     }
 
     return true
-  }, [projectGalactaMod, searchQuery, exactSearch, hideSuffix, filterTag, selectedCharacters, selectedCategories, modDetails, nexusSources]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [projectGalactaMod, searchQuery, exactSearch, hideSuffix, filterTag, selectedCharacters, selectedCategories, modDetails, nexusSources, loadoutsByMod]) // eslint-disable-line react-hooks/exhaustive-deps
   const baseFilteredMods = useMemo(() => mods.filter(mod => keepMod(mod, true)), [mods, keepMod])
 
   // Apply folder filter to get final list for display
@@ -3302,7 +3306,7 @@ function App() {
   // only the filters that hide one of them
   const unhide = (list: ModRecord[]) => {
     if (!list.every(inFolder)) setSelectedFolderId('all')
-    if (searchQuery && !list.every(m => directMatch(libraryName(m), searchQuery, exactSearch))) { setLocalSearch(''); debouncedSetSearch(''); setSearchQuery('') }
+    if (searchQuery && !list.every(matchesLibrary)) { setLocalSearch(''); debouncedSetSearch(''); setSearchQuery('') }
     if (!list.every(m => keepMod(m, false, 'heroes'))) setSelectedCharacters(new Set())
     if (!list.every(m => keepMod(m, false, 'types'))) setSelectedCategories(new Set())
     if (!list.every(m => keepMod(m, false, 'tag'))) setFilterTag('')
@@ -4889,7 +4893,7 @@ function App() {
         onClose={() => setPanel('shortcuts', false)}
       />
 
-      <Guides />
+      <Guides hasMods={mods.some(m => !isBuiltin(m.path) && loadoutable(modKey(m.path)))} />
       {gamePathLoaded && <FirstRun alert={alert} gamePath={gamePath} mods={mods} details={modDetails} installing={panels.install}
         onAutoDetect={() => handleAutoDetect(true)} onPickInstall={pickInstall} onBrowse={handleBrowseGamePath} onAddFiles={handleFileDrop} />}{/* repakxtra */}
     </div >
