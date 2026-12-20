@@ -1,3 +1,4 @@
+- Added optional stretched resolution for Borderless play on Windows. It also stretches the desktop on the game monitor until you exit Rivals or quit repakxtra
 - Previews open faster: the 3D viewer warms up during the startup scan, so a skin, mesh, or KO preview shows in about 4 to 5.5 seconds even when clicked right after launch
 - KO previews play as a clip straight away instead of showing a still first
 - Previews saved in an older look redraw in the background, and a Generate you click takes over a running redraw

@@ -26,6 +26,7 @@ import { ShortcutSetting } from '../custom/shortcut' // repakxtra
 import { PreviewRimSetting } from '../custom/PreviewRimSetting' // repakxtra
 import { APP_NAME } from '../custom/edition' // repakxtra
 import './SettingsPanel.css'
+import StretchSetting, { supportsStretch } from '../custom/StretchSetting'
 import { useAlert } from './AlertHandler'
 import { motion } from 'framer-motion'
 
@@ -314,6 +315,8 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
                     </div>
                   </div>
                 </div>
+
+                {supportsStretch() && <StretchSetting />}
 
                 <div className="setting-section">
                   <h3>Performance</h3>
