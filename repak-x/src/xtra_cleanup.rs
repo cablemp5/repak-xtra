@@ -16,6 +16,7 @@ const SECTIONS: &[(&str, &[&str])] = &[
     ("snapshots", &["snapshots"]),
     ("plugins", &["removed-plugins"]),
     ("caches", &[
+        "ko", "ko-heroes.json",
         "repakxtra-game-lists.bin", "repakxtra-game-lists.prev.bin", "repakxtra-game-assets.bin", "repakxtra-game-assets.prev.bin", "repakxtra-details-cache.json", "repakxtra-mod-classes.json", "mod-class-listings",
         "builtin-cache", // the logs here are Repak X's too (same names, same folder): never listed
     ]),
@@ -133,6 +134,10 @@ fn clear_at(root: &Path, ids: &[String]) -> Result<u64, String> {
     for (_, parts) in picked {
         // of Recently deleted, not what a change that was cut short still needs
         for p in parts.iter().flat_map(|part| if *part == "trash" { crate::xtra_trash::clearable(&root.join(part)) } else { part_paths(root, part) }) {
+            let _ko = if p == root.join("ko") {
+                let Ok(lock) = crate::xtra_ko::PROMPTS.try_write() else { continue };
+                Some(lock)
+            } else { None };
             let before = size(&p);
             let _ = if p.is_dir() { fs::remove_dir_all(&p) } else { fs::remove_file(&p) };
             freed += before.saturating_sub(size(&p));
@@ -196,12 +201,22 @@ mod tests {
         put("previews/a/b.png", 10);
         put("trash/1/x.pak", 5);
         put("repakxtra-details-cache.json", 3);
+        put("ko/stock/hero/prompt.json", 9);
+        put("ko-heroes.json", 2);
         put("webview-storage.json", 7); // settings and loadouts
         put("state.json", 7); // Repak X's own
         let by_id = |id: &str| sections_at(r).into_iter().find(|s| s.id == id).unwrap().bytes;
-        assert_eq!((by_id("previews"), by_id("trash"), by_id("caches")), (10, 5, 3));
+        assert_eq!((by_id("previews"), by_id("trash"), by_id("caches")), (10, 5, 14));
         assert!(clear_at(r, &["../x".into()]).is_err(), "an id outside the list");
-        assert_eq!(clear_at(r, &["previews".into(), "caches".into()]).unwrap(), 13);
+        let importing = crate::xtra_ko::PROMPTS.try_read().unwrap();
+        let opening = crate::xtra_ko::PROMPTS.try_read().unwrap();
+        assert_eq!(clear_at(r, &["previews".into(), "caches".into()]).unwrap(), 15);
+        assert!(r.join("ko/stock/hero/prompt.json").is_file());
+        drop(importing);
+        assert_eq!(clear_at(r, &["caches".into()]).unwrap(), 0);
+        drop(opening);
+        assert_eq!(clear_at(r, &["caches".into()]).unwrap(), 9);
+        assert!(!r.join("ko").exists() && !r.join("ko-heroes.json").exists());
         assert!(!r.join("previews/a").exists() && !r.join("repakxtra-details-cache.json").exists());
         assert!(r.join("trash/1/x.pak").exists() && r.join("webview-storage.json").exists() && r.join("state.json").exists());
     }

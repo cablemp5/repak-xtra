@@ -1,0 +1,64 @@
+// Exercise editor reads with delayed replies, independent of the game installation.
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import vm from 'node:vm'
+import ts from 'typescript'
+
+const src = readFileSync(new URL('../src/custom/ko/load.ts', import.meta.url), 'utf8')
+const { outputText } = ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } })
+const calls = [], api = {}
+const pending = () => { let resolve; const promise = new Promise(r => { resolve = r }); return { promise, resolve } }
+const settings = pending(), list = pending(), old = pending(), prompt = pending(), font = pending(), texture = pending(), material = pending()
+const heroes = [{ id: '1', widget: 'one' }, { id: '2', widget: 'two' }]
+const tick = () => new Promise(r => setImmediate(r))
+const modules = {
+  '@tauri-apps/api/core': { invoke(command, args) {
+    calls.push([command, args])
+    switch (command) {
+      case 'vfx_get_settings': return settings.promise
+      case 'vfx_usmap_exists': return Promise.resolve(true)
+      case 'xtra_ko_heroes': return list.promise
+      case 'xtra_ko_mod_hero': return Promise.resolve(args.modPath)
+      case 'xtra_ko_mod': return args.modPath === '1' ? old.promise : Promise.resolve({ hero: '2', widgetJson: 'mod' })
+      case 'xtra_ko_load': return prompt.promise
+      case 'xtra_ko_file': return texture.promise
+      default: throw Error(command)
+    }
+  } },
+  '@tauri-apps/api/event': { listen: async () => () => {} },
+  './export': { readAsset(path) { calls.push(['asset', path]); return path === 'material' ? material.promise : Promise.resolve(path) } },
+  './model': { readWidget: path => ({ roles: [path] }), readMaterial: x => x },
+  './render': { KO_FONT: 'font', makeScene: (w, materials, images) => ({ w, materials, images }) },
+  '../edition': {},
+}
+vm.runInNewContext(outputText, { exports: api, require: k => modules[k], document: { fonts: { load: () => font.promise } }, Blob, createImageBitmap: async () => 'image' })
+const inputs = api.editorInputs()
+let latest = '1'
+const open = id => api.readOpening(id, inputs, () => latest === id)
+const stale = open('1')
+assert.deepEqual(calls.map(([cmd]) => cmd), ['vfx_get_settings', 'xtra_ko_heroes', 'xtra_ko_mod_hero'])
+settings.resolve({ usmapPath: 'map' })
+await tick()
+assert.ok(calls.some(([cmd]) => cmd === 'xtra_ko_mod'), 'a slow list cannot block the mod')
+latest = '2'
+const current = open('2')
+list.resolve(heroes)
+assert.equal((await current).heroId, '2')
+old.resolve({ hero: '1', widgetJson: 'old' })
+assert.equal(await stale, null, 'late colors must not apply to the new selection')
+const a = api.loadHero(heroes[1], 'map', () => {})
+assert.equal(a, api.loadHero(heroes[1], 'map', () => {}))
+await tick()
+assert.deepEqual(calls.filter(([cmd]) => cmd === 'xtra_ko_load').map(([, args]) => args.widget), ['two'])
+prompt.resolve({ widgetJson: 'widget', materials: [['m', 'material']], textures: [['t', 'png']] })
+await tick()
+assert.ok(calls.some(([cmd]) => cmd === 'xtra_ko_file'), 'a slow material or font cannot block textures')
+assert.ok(calls.some(([, f]) => f === 'material'))
+texture.resolve(new Uint8Array([1]))
+material.resolve('color')
+font.resolve()
+const { scene } = await a
+assert.equal(scene.w.roles[0], 'widget')
+assert.equal(scene.materials.get('m'), 'color')
+assert.equal(scene.images.get('t'), 'image')
+console.log('KO editor overlap, latest selection, shared reads and scene inputs passed')

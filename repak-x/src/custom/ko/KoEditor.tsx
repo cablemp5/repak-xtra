@@ -12,10 +12,10 @@ import { readLoadouts, useView, writeLoadouts } from '../loadoutStore'
 import { useKoHeroPortraits } from './portraits'
 import { cue } from '../sounds'
 import { modalOpen } from '../dialogFocus'
-import { type Role, colorsFrom, hexOf, readWidget, shiftHue } from './model'
+import { type Role, colorsFrom, hexOf, shiftHue } from './model'
 import { draw, duration, frameFor } from './render'
-import { type KoStep, buildKo, koStem, readAsset } from './export'
-import { type Hero, type Loaded, type Progress, forgetHero, heroCached, loadHero, usmapPath } from './load'
+import { type KoStep, buildKo, koStem } from './export'
+import { type Hero, type Loaded, type Progress, editorInputs, forgetHero, heroCached, loadHero, readOpening, usmapPath } from './load'
 import sceneBackground from './scene-background.jpg'
 import { randomizeColors } from './randomize'
 import RandomizeButton from './RandomizeButton'
@@ -135,26 +135,28 @@ function Editor({ onInstall, onReplace, alert, blocked, shown }: KoEditorProps &
   const heroNow = useRef(heroId)
   heroNow.current = heroId
   const openRun = useRef(0) // the newest open: an older one still reading drops its result
+  const inputs = useRef<ReturnType<typeof editorInputs> | null>(null)
+  const start = () => inputs.current ??= editorInputs()
+  const pick = (id: string) => {
+    openRun.current++
+    setOpening(null); setFromMod(null); setHeroId(id); cue('select')
+  }
   useEffect(() => {
-    if (!openRequest || !usmap || !heroes) return
+    if (!openRequest) return
     const r = takeKoOpen()
     if (!r) return
     const run = ++openRun.current
     setOpening({ name: r.name, since: Date.now() }); setAskReplace(null); setFromMod(null)
-    invoke<{ hero: string; widgetJson: string; ownParts: boolean } | null>('xtra_ko_mod', { usmapPath: usmap, modPath: r.path, colorsOnly: true })
-      .then(async m => {
-        if (!m) throw new Error('It is not a KO prompt mod (one KO prompt, maybe with its textures, and nothing else).')
-        const h = heroes.find(x => x.id === m.hero)
-        if (!h) throw new Error(`Your game has no KO prompt for hero ${m.hero}.`)
-        const roles = readWidget(await readAsset(m.widgetJson)).roles
-        if (run !== openRun.current) return
-        setFromMod({ heroId: h.id, roles, name: r.name, ownParts: m.ownParts, path: r.path })
-        if (h.id !== heroNow.current) setLoadError(null) // the last hero's error: not this one's
-        setQuery(''); setHeroId(h.id)
+    readOpening(r.path, start(), () => run === openRun.current)
+      .then(m => {
+        if (!m || run !== openRun.current) return
+        setFromMod({ ...m, name: r.name, path: r.path })
+        if (m.heroId !== heroNow.current) setLoadError(null) // the last hero's error: not this one's
+        setQuery(''); setHeroId(m.heroId)
       })
       .catch(e => { if (run === openRun.current) { cue('warning'); alert.warning(`Could not open ${r.name}`, e instanceof Error ? e.message : String(e)) } })
       .finally(() => { if (run === openRun.current) setOpening(null) })
-  }, [openRequest, usmap, heroes]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [openRequest]) // eslint-disable-line react-hooks/exhaustive-deps
   // another hero picked, or the mod's hero failed to load: the open is dropped, never applied later out of nowhere
   useEffect(() => { if (fromMod && (heroId !== fromMod.heroId || loadError)) setFromMod(null) }, [heroId, loadError]) // eslint-disable-line react-hooks/exhaustive-deps
   const applyMod = (heroId: string, patch: Saved[string], ownParts: boolean, path: string) => {
@@ -181,10 +183,10 @@ function Editor({ onInstall, onReplace, alert, blocked, shown }: KoEditorProps &
   // the heroes the installed game has, read once the page is first shown
   useEffect(() => {
     let on = true
-    // the first hero's load skips about 6 s of file index; only the editor warms, a warm holds a Library KO preview's read
-    void invoke('xtra_tool_warm').catch(() => {})
-    usmapPath().then(u => { if (!on) return null; setUsmap(u); setInit(i => ({ step: 'Finding the heroes in your game files', at: i?.at ?? Date.now() })); return invoke<Hero[]>('xtra_ko_heroes', { usmapPath: u }) })
-      .then(list => { if (on && list) { setHeroes(list); setHeroId(id => (id && list.some(h => h.id === id) ? id : list[0]?.id ?? null)) } })
+    const { mappings, heroes } = start()
+    const path = mappings.then(u => { if (on) setInit(i => i && { ...i, step: 'Finding the heroes in your game files' }); return u })
+    Promise.all([path, heroes])
+      .then(([u, list]) => { if (on) { setUsmap(u); setHeroes(list); setHeroId(id => (id && list.some(h => h.id === id) ? id : list[0]?.id ?? null)) } })
       .catch(e => on && setListError(String(e)))
       .finally(() => on && setInit(null))
     return () => { on = false }
@@ -192,7 +194,7 @@ function Editor({ onInstall, onReplace, alert, blocked, shown }: KoEditorProps &
 
   const reading = useRef<Promise<void> | null>(null)
   useEffect(() => {
-    if (!hero || !usmap) return
+    if (!hero || !usmap || opening) return
     let on = true
     localStorage.setItem(`${STORE}.hero`, hero.id)
     if (loaded?.hero.id === hero.id) { setLoading(null); setLoadError(null); return }
@@ -213,7 +215,7 @@ function Editor({ onInstall, onReplace, alert, blocked, shown }: KoEditorProps &
     if (reading.current && !heroCached(hero, usmap)) void reading.current.then(open)
     else open()
     return () => { on = false }
-  }, [hero, usmap, loaded]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [hero, usmap, loaded, opening]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- the stage: one canvas, drawn every frame while playing, on demand while paused ----
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -352,7 +354,7 @@ function Editor({ onInstall, onReplace, alert, blocked, shown }: KoEditorProps &
               <div key={group} role="group" aria-label={group} className="ko-hero-group">
                 <div className="ko-group-head" aria-hidden><RoleIcon role={group} size={22} />{group}</div>
                 {inGroup.map(h => (
-                  <button key={h.id} type="button" role="option" aria-selected={h.id === heroId} className="ko-hero" onClick={() => { setHeroId(h.id); cue('select') }}
+                  <button key={h.id} type="button" role="option" aria-selected={h.id === heroId} className="ko-hero" onClick={() => pick(h.id)}
                     tabIndex={h.id === (shownHeroes.some(x => x.id === heroId) ? heroId : shownHeroes[0]?.id) ? 0 : -1}>
                     <img src={portrait(h.id)} alt="" />
                     <span>{h.name}</span>

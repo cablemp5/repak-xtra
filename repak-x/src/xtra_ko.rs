@@ -9,10 +9,17 @@ use tauri::{Emitter, State, Window};
 use crate::vfx_updater::uasset_tool::{run_vfx_uat_request, VfxUatRequest, VfxUatResponse};
 use crate::AppState;
 
+#[path = "xtra_ko_heroes.rs"]
+mod hero_list;
+#[path = "xtra_ko_cache.rs"]
+mod hero_cache;
+
 const WIDGETS: &str = "Marvel/Content/Marvel/UI/Blueprints/Battle/Custom/";
 /// Serialize each cache separately. build_dir only sweeps folders of the same kind.
 static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 static LOGOS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+// Storage cleanup needs exclusive access, but reading a saved prompt can overlap a mod import.
+pub(crate) static PROMPTS: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
 
 fn root() -> PathBuf {
     std::env::temp_dir().join("repak-x").join("ko")
@@ -27,12 +34,16 @@ pub(crate) fn paks(state: &State<'_, Arc<Mutex<AppState>>>) -> Result<PathBuf, S
 /// out stale results and two USMAPs never purge each other's folder. With the generation the reader must have opened.
 fn build_dir(paks: &Path, usmap: &str, kind: &str) -> (PathBuf, u64) {
     let (dir, g) = dir_of(paks, usmap, kind);
-    if let Ok(entries) = std::fs::read_dir(root()) {
+    sweep(&root(), &dir, kind);
+    (dir, g)
+}
+
+fn sweep(root: &Path, dir: &Path, kind: &str) {
+    if let Ok(entries) = std::fs::read_dir(root) {
         for e in entries.flatten().filter(|e| e.path() != dir && e.file_name().to_string_lossy().starts_with("logos-") == kind.starts_with("logos-")) {
             let _ = std::fs::remove_dir_all(e.path());
         }
     }
-    (dir, g)
 }
 
 /// build_dir's folder without the sweep, for a look that takes no lock
@@ -116,6 +127,8 @@ fn heroes_from(rels: impl Iterator<Item = String>) -> Vec<KoHero> {
 
 /// The KO widgets from the game's file lists, with no extraction. None when the containers cannot be read, so the caller extracts.
 fn heroes_listed(paks: &Path, generation: u64) -> Option<Vec<KoHero>> {
+    #[cfg(test)]
+    println!("[ko list] walking container files");
     let index = game_index(paks, generation)?;
     let want = WIDGETS.to_ascii_uppercase();
     // a later container wins a path, and a folder lists names in the file system's (upper-cased) order
@@ -144,18 +157,20 @@ fn version(widget: &str) -> u32 {
 
 /// Every hero with a KO prompt in the installed game, by name.
 #[tauri::command]
-pub async fn xtra_ko_heroes(usmap_path: String, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Vec<KoHero>, String> {
-    list_heroes(&paks(&state)?, &usmap_path).await
+pub async fn xtra_ko_heroes(usmap_path: Option<String>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Vec<KoHero>, String> {
+    // Widget names do not require mappings. Use the saved path for the cache while the editor checks it.
+    let path = usmap_path.or_else(crate::vfx_updater::commands::saved_usmap_path).unwrap_or_default();
+    list_heroes(&paks(&state)?, &path).await
 }
 
 async fn list_heroes(paks: &Path, usmap_path: &str) -> Result<Vec<KoHero>, String> {
     // repakxtra: the container reader's file lists first, UAssetTool's extraction when it cannot read them
-    let (dir, g) = build_dir(paks, usmap_path, "");
-    let listed = { let p = paks.to_path_buf(); tauri::async_runtime::spawn_blocking(move || heroes_listed(&p, g)).await.ok().flatten() };
+    let (p, u) = (paks.to_path_buf(), usmap_path.to_owned());
+    let listed = tauri::async_runtime::spawn_blocking(move || hero_list::listed(&p, &u)).await.ok().flatten();
     if let Some(list) = listed.filter(|l| !l.is_empty()) {
         return Ok(list);
     }
-    let dir = dir.join("widgets");
+    let dir = dir_of(paks, usmap_path, "").0.join("widgets");
     let done = dir.join(".done");
     if !done.exists() {
         let _ = std::fs::remove_dir_all(&dir);
@@ -201,48 +216,46 @@ pub(crate) fn game_path(r: &str) -> String {
     format!("/Game/{}", r.trim_start_matches("Marvel/Content/"))
 }
 
-/// The hero's widget with its materials and textures: JSON and PNGs, made once per game build (about 20 s).
+/// The hero's widget with its materials and textures: JSON and PNGs, made once per game build.
 #[tauri::command]
 pub async fn xtra_ko_load(window: Window, usmap_path: String, widget: String, state: State<'_, Arc<Mutex<AppState>>>) -> Result<KoLoaded, String> {
     let _open = crate::xtra_vfx::preview_open();
     // the editor's loading bar: which of the three slow steps runs now (custom/ko/KoEditor.tsx)
     let step = |n: u8| { let _ = window.emit("ko-progress", n); };
     // case-insensitive: the game's file lists and a patch can spell a folder differently
-    if widget.contains("..") || !widget.to_ascii_lowercase().starts_with(&WIDGETS.to_ascii_lowercase()) {
+    if widget.contains("..") || widget.contains(['\\', ':']) || !is_ko_widget(&format!("{widget}.uasset"))
+        || !widget.to_ascii_lowercase().starts_with(&WIDGETS.to_ascii_lowercase()) {
         return Err("Not a KO prompt".into());
     }
     let paks = paks(&state)?;
     let stem = widget.rsplit('/').next().unwrap_or("widget").to_string();
     // a finished cache is only read, so it never waits for a mod's read under way
-    let cached = dir_of(&paks, &usmap_path, "").0.join("hero").join(&stem).join(".done").exists();
-    let _one = if cached { None } else { Some(ONE.lock().await) };
-    let base = if cached { dir_of(&paks, &usmap_path, "") } else { build_dir(&paks, &usmap_path, "") }.0.join("hero").join(&stem);
+    let _using_cache = PROMPTS.read().await;
+    let dir = dir_of(&paks, &usmap_path, "").0;
+    let cached = hero_cache::saved(&dir, &stem, &widget);
+    let _one = if cached.is_some() { None } else { Some(ONE.lock().await) };
+    let (dir, base) = match cached {
+        Some(base) => (dir, base),
+        None => {
+            let dir = build_dir(&paks, &usmap_path, "").0;
+            let base = hero_cache::saved(&dir, &stem, &widget).unwrap_or_else(|| hero_cache::destination(&dir, &stem));
+            (dir, base)
+        }
+    };
     let (ex, json, png) = (base.join("extract"), base.join("json"), base.join("png"));
     let done = base.join(".done");
-    if !done.exists() {
+    if !done.exists() || !json.join(format!("{widget}.json")).is_file() {
         let _ = std::fs::remove_dir_all(&base);
         step(1);
         // Prepare the JSON converter while the command line extracts the widget and its dependencies.
         let (assets, session) = tokio::join!(
-            extract(&paks, &ex, vec![widget.clone()], true),
+            extract_hero(&paks, &ex, &widget),
             crate::vfx_updater::uasset_tool::ensure_vfx_uat_session(Path::new("")),
         );
         assets?;
         session?;
-        let mut files = Vec::new();
-        uassets(&ex, &mut files);
-        let ui = |p: &PathBuf, dir: &str| rel(&ex, p).starts_with(&format!("Marvel/Content/Marvel/UI/{dir}/"));
-        let name = |p: &PathBuf| p.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-        let to_json: Vec<String> = files.iter().filter(|p| rel(&ex, p).eq_ignore_ascii_case(&widget) || (ui(p, "Materials") && name(p).starts_with("mi_")))
-            .map(|p| p.to_string_lossy().to_string()).collect();
-        let pngs: Vec<String> = files.iter().filter(|p| ui(p, "Textures")).map(|p| p.to_string_lossy().to_string()).collect();
-        let base_path = Some(ex.to_string_lossy().to_string());
-        step(2);
-        uat(VfxUatRequest { action: "batch_to_json", file_paths: Some(to_json), usmap_path: Some(&usmap_path), output_path: Some(json.to_string_lossy().to_string()), base_path: base_path.clone(), ..Default::default() }, "Reading the KO prompt").await?;
-        if !pngs.is_empty() {
-            step(3);
-            uat(VfxUatRequest { action: "batch_extract_texture_png", file_paths: Some(pngs), usmap_path: Some(&usmap_path), output_path: Some(png.to_string_lossy().to_string()), base_path, parallel: Some(true), ..Default::default() }, "Reading its textures").await?;
-        }
+        let previous: Vec<_> = hero_cache::entries(&dir).collect();
+        decode_hero(&base, &widget, &usmap_path, &previous, step).await?;
         let _ = std::fs::write(&done, "");
     }
     let widget_json = json.join(format!("{widget}.json"));
@@ -259,11 +272,26 @@ pub async fn xtra_ko_load(window: Window, usmap_path: String, widget: String, st
     })
 }
 
+async fn decode_hero(base: &Path, widget: &str, usmap: &str, previous: &[PathBuf], step: impl Fn(u8)) -> Result<(usize, usize), String> {
+    let (dir, name, sources) = (base.to_owned(), widget.to_owned(), previous.to_vec());
+    let (to_json, pngs) = crate::blocking(move || Ok(hero_cache::conversions(&dir, &name, &sources))).await?;
+    let counts = (to_json.len(), pngs.len());
+    let base_path = Some(base.join("extract").to_string_lossy().to_string());
+    step(2);
+    uat(VfxUatRequest { action: "batch_to_json", file_paths: Some(to_json), usmap_path: Some(usmap), output_path: Some(base.join("json").to_string_lossy().to_string()), base_path: base_path.clone(), ..Default::default() }, "Reading the KO prompt").await?;
+    if !pngs.is_empty() {
+        step(3);
+        uat(VfxUatRequest { action: "batch_extract_texture_png", file_paths: Some(pngs), usmap_path: Some(usmap), output_path: Some(base.join("png").to_string_lossy().to_string()), base_path, parallel: Some(true), ..Default::default() }, "Reading its textures").await?;
+    }
+    Ok(counts)
+}
+
 /// A file the editor made (a texture's PNG), as bytes. Only from its own folder.
 #[tauri::command]
 pub async fn xtra_ko_file(path: String) -> Result<tauri::ipc::Response, String> {
+    let _using_cache = PROMPTS.read().await;
     let p = PathBuf::from(&path);
-    let inside = p.canonicalize().ok().zip(root().canonicalize().ok()).is_some_and(|(p, r)| p.starts_with(r));
+    let inside = p.canonicalize().is_ok_and(|p| [root(), hero_cache::root()].iter().any(|r| r.canonicalize().is_ok_and(|r| p.starts_with(r))));
     if !inside {
         return Err("Not a KO Editor file".into());
     }
@@ -393,7 +421,7 @@ fn needs(index: &crate::xtra_iostore_read::Index, mod_utoc: &Path) -> Option<Nee
     let packed = Container::open(mod_utoc, &key).ok()?;
     let own: std::collections::HashMap<String, u32> = packed.files()?.into_iter().filter(|f| norm(&f.raw).ends_with(".uasset")).map(|f| (lookup_key(&f.raw), f.entry)).collect();
     let mut out = Needs::default();
-    let (mut seen, mut todo) = (std::collections::HashSet::new(), Vec::new());
+    let mut todo = Vec::new();
     for (k, &entry) in &own {
         // a path the game also holds: its container is read for the names the mod's package leaves out
         if let Some(c) = index.container_of(k) {
@@ -401,6 +429,16 @@ fn needs(index: &crate::xtra_iostore_read::Index, mod_utoc: &Path) -> Option<Nee
         }
         todo.extend(package_imports(&packed.read_entry(entry, &key)?)?);
     }
+    dependencies(index, todo, out, |k| own.get(k).map(|&entry| packed.read_entry(entry, &key)))
+}
+
+fn dependencies(
+    index: &crate::xtra_iostore_read::Index, mut todo: Vec<String>, mut out: Needs,
+    mod_entry: impl Fn(&str) -> Option<Option<Vec<u8>>>,
+) -> Option<Needs> {
+    use crate::xtra_iostore_read::{lookup_key, package_imports};
+    let key = crate::xtra_iostore_read::aes_key();
+    let mut seen = std::collections::HashSet::new();
     while let Some(name) = todo.pop() {
         if name.starts_with("/Script/") {
             continue;
@@ -410,8 +448,8 @@ fn needs(index: &crate::xtra_iostore_read::Index, mod_utoc: &Path) -> Option<Nee
         if !seen.insert(k.clone()) {
             continue;
         }
-        let bytes = if let Some(&entry) = own.get(&k) {
-            packed.read_entry(entry, &key)?
+        let bytes = if let Some(bytes) = mod_entry(&k) {
+            bytes? // an unreadable mod package must never be replaced by the game's
         } else {
             out.containers.insert(index.container_of(&name)?.utoc().to_path_buf());
             out.packages.insert(content);
@@ -420,6 +458,39 @@ fn needs(index: &crate::xtra_iostore_read::Index, mod_utoc: &Path) -> Option<Nee
         todo.extend(package_imports(&bytes)?);
     }
     Some(out)
+}
+
+fn hero_inputs(paks: &Path, widget: &str) -> Option<(tempfile::TempDir, Needs)> {
+    let g = crate::xtra_iostore_read::generation_hash(&crate::xtra_iostore_read::game_stamps(paks));
+    let index = game_index(paks, g)?;
+    let needed = dependencies(&index, vec![game_path(widget)], Needs::default(), |_| None)?;
+    let slim = slim_dir(&root())?;
+    link_inputs(paks, &needed, slim.path())?;
+    Some((slim, needed))
+}
+
+// After an interrupted extract the next KO sweep must release the old game files' hard links.
+fn slim_dir(root: &Path) -> Option<tempfile::TempDir> {
+    std::fs::create_dir_all(root).ok()?;
+    tempfile::Builder::new().prefix("slim-").tempdir_in(root).ok()
+}
+
+/// Resolve imports once, so the tool opens just their containers and can convert the packages together.
+async fn extract_hero(paks: &Path, out: &Path, widget: &str) -> Result<(), String> {
+    let (p, w) = (paks.to_owned(), widget.to_owned());
+    let input = tauri::async_runtime::spawn_blocking(move || hero_inputs(&p, &w)).await.ok().flatten();
+    if let Some((slim, needed)) = input {
+        #[cfg(test)]
+        println!("[ko inputs] {} packages in {} containers", needed.packages.len(), needed.containers.len());
+        let packages = needed.packages.iter().cloned().collect();
+        extract(slim.path(), out, packages, true).await?;
+        if needed.packages.iter().all(|p| out.join(format!("{p}.uasset")).is_file()) {
+            return Ok(());
+        }
+        log::warn!("Incomplete KO extract from the selected containers, reading from the full game");
+        std::fs::remove_dir_all(out).map_err(|e| e.to_string())?;
+    }
+    extract(paks, out, vec![widget.to_owned()], true).await
 }
 
 /// every file under a hero cache's extract folder, by lowercase extract-relative path without extension
@@ -466,6 +537,14 @@ fn link_container(paks: &Path, utoc: &Path, into: &Path, link: &dyn Fn(&Path, &P
     Some(())
 }
 
+fn link_inputs(paks: &Path, needed: &Needs, slim: &Path) -> Option<()> {
+    std::fs::create_dir_all(slim).ok()?;
+    for utoc in needed.containers.iter().chain([&paks.join("global.utoc")]) {
+        link_container(paks, utoc, slim, &|a, b| std::fs::hard_link(a, b))?;
+    }
+    Some(())
+}
+
 /// A new folder for one request, so no earlier request's files (or links into a cache) are ever reused.
 /// Older folders of the same kind are removed when they can be and left alone when they cannot.
 fn fresh_base(dir: &Path, name: &str) -> Option<PathBuf> {
@@ -484,11 +563,11 @@ fn fresh_base(dir: &Path, name: &str) -> Option<PathBuf> {
 
 /// The mod's own packages extracted with only the game containers they need, the game's packages they import taken from the
 /// hero caches (the same files the game gives). None when anything is not there, so the whole read runs instead.
-async fn read_own(paks: &Path, generation: u64, utoc: &Path, heroes: &Path, ex: &Path, slim: &Path, library: bool) -> Option<std::collections::HashMap<String, PathBuf>> {
+async fn read_own(paks: &Path, generation: u64, utoc: &Path, dir: &Path, ex: &Path, slim: &Path, library: bool) -> Option<std::collections::HashMap<String, PathBuf>> {
     let (p, u) = (paks.to_path_buf(), utoc.to_path_buf());
     let needed = tauri::async_runtime::spawn_blocking(move || { let index = game_index(&p, generation)?; needs(&index, &u) }).await.ok()??;
     let mut cached = std::collections::HashMap::new();
-    for c in std::fs::read_dir(heroes).ok()?.flatten().map(|e| e.path()).filter(|c| c.join(".done").exists()) {
+    for c in hero_cache::entries(dir) {
         for (k, files) in cached_files(&c.join("extract")) {
             cached.entry(k).or_insert((c.clone(), files));
         }
@@ -505,10 +584,7 @@ async fn read_own(paks: &Path, generation: u64, utoc: &Path, heroes: &Path, ex: 
         }
         from.insert(key, cache.clone());
     }
-    std::fs::create_dir_all(slim).ok()?;
-    for utoc in needed.containers.iter().chain([&paks.join("global.utoc")]) {
-        link_container(paks, utoc, slim, &|a, b| std::fs::hard_link(a, b))?;
-    }
+    link_inputs(paks, &needed, slim)?;
     let request = VfxUatRequest { action: "extract_iostore_legacy", game_paks: Some(slim.to_string_lossy().to_string()), mod_path: Some(utoc.to_string_lossy().to_string()), output_path: Some(ex.to_string_lossy().to_string()), with_deps: Some(false), ..Default::default() };
     if library {
         let request = serde_json::to_string(&request).ok()?;
@@ -594,7 +670,7 @@ async fn ready(dir: &Path, usmap: &str) {
         return;
     }
     let warm = dir.join("warm");
-    let stock = std::fs::read_dir(dir.join("hero")).into_iter().flatten().flatten().map(|e| e.path()).filter(|c| c.join(".done").exists()).find_map(|c| {
+    let stock = hero_cache::entries(dir).find_map(|c| {
         let (mut files, ex) = (Vec::new(), c.join("extract"));
         uassets(&ex, &mut files);
         files.into_iter().find(|p| is_ko_widget(&p.to_string_lossy())).map(|p| (p.to_string_lossy().to_string(), Some(ex.to_string_lossy().to_string())))
@@ -608,6 +684,7 @@ async fn ready(dir: &Path, usmap: &str) {
 /// At launch and before a KO mod's likely preview, so its read finds the converter readied
 pub(crate) async fn ready_converter(paks: &Path) {
     let Some(usmap) = crate::vfx_updater::commands::saved_usmap_path() else { return };
+    let _using_cache = PROMPTS.read().await;
     ready(&dir_of(paks, &usmap, "").0, &usmap).await
 }
 
@@ -619,6 +696,7 @@ pub async fn xtra_ko_ready(state: State<'_, Arc<Mutex<AppState>>>) -> Result<(),
 }
 
 async fn read_mod(paks: Result<PathBuf, String>, usmap_path: &str, mod_path: &str, colors_only: Option<bool>) -> Result<Option<KoMod>, String> {
+    let _using_cache = PROMPTS.read().await;
     let _one = ONE.lock().await;
     let Some((utoc, assets)) = mod_assets(mod_path).await else { return Ok(None) };
     if !is_ko_only(&assets) {
@@ -630,9 +708,9 @@ async fn read_mod(paks: Result<PathBuf, String>, usmap_path: &str, mod_path: &st
     let (dir, generation) = build_dir(&paks, &usmap_path, "");
     let name = if colors_only == Some(true) { "mod-open" } else { "mod" };
     let mut base = fresh_base(&dir, name).ok_or("The mod's folder could not be made")?;
-    let (heroes, ex, slim) = (dir.join("hero"), base.join("extract"), base.join("slim"));
+    let (ex, slim) = (base.join("extract"), base.join("slim"));
     let library = readied(&usmap_path);
-    let (cached, _) = tokio::join!(read_own(&paks, generation, &utoc, &heroes, &ex, &slim, library), ready(&dir, &usmap_path));
+    let (cached, _) = tokio::join!(read_own(&paks, generation, &utoc, &dir, &ex, &slim, library), ready(&dir, &usmap_path));
     let _ = std::fs::remove_dir_all(&slim); // its hard links would keep a patched game's old containers on disk
     if cached.is_none() {
         // the failed try may hold links into the caches: a new folder, never the same one
@@ -725,6 +803,23 @@ mod tests {
     }
 
     #[test]
+    fn the_next_load_releases_interrupted_container_links() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("ko");
+        let game = t.path().join("game.ucas");
+        std::fs::write(&game, b"original").unwrap();
+        let slim = slim_dir(&root).unwrap().into_path();
+        std::fs::hard_link(&game, slim.join("game.ucas")).unwrap();
+        let current = root.join("current");
+        std::fs::create_dir(&current).unwrap();
+        sweep(&root, &root.join("logos-current"), "logos-");
+        assert!(slim.is_dir());
+        sweep(&root, &current, "");
+        assert!(!slim.exists() && current.is_dir());
+        assert_eq!(std::fs::read(game).unwrap(), b"original");
+    }
+
+    #[test]
     fn a_half_copied_mod_in_paks_falls_back_to_uasset_tool_instead_of_failing() {
         let d = tempfile::tempdir().unwrap();
         let m = crate::xtra_iostore_read::tests::made(&[1, 2, 3], 64);
@@ -734,6 +829,80 @@ mod tests {
         assert!(game_index(d.path(), g(d.path())).is_some(), "the whole game is read natively");
         std::fs::write(d.path().join("z_mod_P.utoc"), &m.utoc).unwrap();
         assert!(game_index(d.path(), g(d.path())).is_none(), "UAssetTool reads it, never an error");
+        assert!(hero_inputs(d.path(), "Marvel/Content/X").is_none());
+    }
+
+    #[test]
+    #[ignore = "compares stock prompts from the installed game"]
+    fn ko_shared_decode_bench() {
+        use sha2::{Digest, Sha256};
+        let (Some(paks), Ok(usmap)) = (std::env::var_os("REPAKXTRA_BENCH_PAKS").map(PathBuf::from), std::env::var("REPAKXTRA_BENCH_USMAP")) else { return };
+        crate::xtra_vfx::tune_dotnet_gc();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let d = tempfile::tempdir().unwrap();
+        let widget = |id| format!("{WIDGETS}{id}/WBP_Battle_Kill_{id}_V3");
+        let seed = d.path().join("seed");
+        let base = d.path().join("second");
+        for (dir, id) in [(&seed, 1056), (&base, 1026)] {
+            rt.block_on(extract_hero(&paks, &dir.join("extract"), &widget(id))).unwrap();
+        }
+        rt.block_on(decode_hero(&seed, &widget(1056), &usmap, &[], |_| {})).unwrap();
+        let mut expected = None;
+        for _ in 0..5 {
+            for previous in [&[][..], std::slice::from_ref(&seed)] {
+                for kind in ["json", "png"] {
+                    let dir = base.join(kind);
+                    if dir.exists() { std::fs::remove_dir_all(dir).unwrap(); }
+                }
+                let t = std::time::Instant::now();
+                let (json, png) = rt.block_on(decode_hero(&base, &widget(1026), &usmap, previous, |_| {})).unwrap();
+                let ms = t.elapsed().as_millis();
+                let mut digests = Vec::new();
+                for (kind, count) in [("json", 33), ("png", 44)] {
+                    let dir = base.join(kind);
+                    let mut files: Vec<_> = walkdir::WalkDir::new(&dir).into_iter().map(Result::unwrap)
+                        .filter(|e| e.file_type().is_file()).map(|e| e.into_path()).collect();
+                    files.sort();
+                    assert_eq!(files.len(), count);
+                    let mut hash = Sha256::new();
+                    for p in files {
+                        hash.update(p.strip_prefix(&dir).unwrap().to_string_lossy().as_bytes());
+                        hash.update(std::fs::read(p).unwrap());
+                    }
+                    digests.push(format!("{:x}", hash.finalize()));
+                }
+                assert_eq!(expected.get_or_insert_with(|| digests.clone()), &digests);
+                println!("[ko shared] {json} JSON {png} PNG {ms} ms sha256 {digests:?}");
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "reads the installed game"]
+    fn ko_hero_matches_full_extract() {
+        use sha2::{Digest, Sha256};
+        let Some(paks) = std::env::var_os("REPAKXTRA_BENCH_PAKS").map(PathBuf::from) else { return };
+        let widget = std::env::var("REPAKXTRA_BENCH_WIDGET").unwrap_or_else(|_| format!("{WIDGETS}1026/WBP_Battle_Kill_1026_V3"));
+        crate::xtra_vfx::tune_dotnet_gc();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let d = tempfile::tempdir().unwrap();
+        let (full, chosen) = (d.path().join("full"), d.path().join("chosen"));
+        rt.block_on(extract(&paks, &full, vec![widget.clone()], true)).unwrap();
+        let (slim, needed) = hero_inputs(&paks, &widget).unwrap();
+        assert!(needed.containers.len() < crate::xtra_iostore_read::game_containers(&paks).len());
+        rt.block_on(extract(slim.path(), &chosen, needed.packages.into_iter().collect(), true)).unwrap();
+        let files = |root: &Path| walkdir::WalkDir::new(root).into_iter().map(Result::unwrap)
+            .filter(|e| e.file_type().is_file()).map(|e| {
+                (e.path().strip_prefix(root).unwrap().to_owned(), Sha256::digest(std::fs::read(e.path()).unwrap()))
+            }).collect::<std::collections::BTreeMap<_, _>>();
+        let expected = files(&full);
+        assert!(!expected.is_empty());
+        let result = files(&chosen);
+        assert_eq!(expected.len(), result.len());
+        for (name, digest) in &expected {
+            assert_eq!(result.get(name), Some(digest), "{name:?}");
+        }
+        println!("[ko gate] {} identical files", expected.len());
     }
 
     /// what a mod needs from the game, against UAssetTool's with-dependencies extract of it (REPAKXTRA_BENCH_PAKS, REPAKXTRA_BENCH_MOD, REPAKXTRA_BENCH_EXTRACT)
@@ -789,7 +958,7 @@ mod tests {
         let (ex, json, png) = (d.path().join("extract"), d.path().join("json"), d.path().join("png"));
         let mut clock = std::time::Instant::now();
         let mut lap = |what: &str| { println!("[ko timing] {what}: {:.2} s", clock.elapsed().as_secs_f32()); clock = std::time::Instant::now(); };
-        rt.block_on(extract(&paks, &ex, vec![widget.clone()], true)).unwrap();
+        rt.block_on(extract_hero(&paks, &ex, &widget)).unwrap();
         let mut files = Vec::new();
         uassets(&ex, &mut files);
         let bytes: u64 = walkdir::WalkDir::new(&ex).into_iter().flatten().filter_map(|e| e.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).sum();
@@ -906,6 +1075,12 @@ mod tests {
             }
         }
         println!("[ko first open] {} heroes in {} ms, {logos} logos, total {} ms", heroes.len(), listed.as_millis(), start.elapsed().as_millis());
+        for source in ["memory", "disk"] {
+            if source == "disk" { hero_list::forget(); }
+            let t = std::time::Instant::now();
+            assert_eq!(rt.block_on(list_heroes(&paks, &usmap)).unwrap(), heroes);
+            println!("[ko repeat] {source} {} ms", t.elapsed().as_millis());
+        }
     }
 
     #[test]
